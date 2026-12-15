@@ -6,9 +6,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { edgesInFocus, focusOf } from "../edge_focus";
 import type { EdgeFocus } from "../edge_focus";
+import { NEW_NODE, freeSpot } from "../free_spot";
 import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import type { GraphView, PaletteItem, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
-import { dropsOf, edgeLive, edgeText as liveEdgeText } from "../../shared/live_stats";
+import { dropsOf, edgeLive, edgeNote, edgeText as liveEdgeText, pinEdgeLive, pinEdgeNote, simEdgeLive } from "../../shared/live_stats";
 import type { Live } from "../../shared/live_stats";
 import { CLICK_SLOP, useClickWait } from "../click_wait";
 import { keepLinesOnPress, useNodePress, withFocus } from "../edge_lift";
@@ -17,6 +18,7 @@ import { OrthoEdgeView } from "../ortho_edge";
 import { keptRoute, routeAll } from "../ortho_route";
 import type { Point, Rect as RouteRect, Wire } from "../ortho_route";
 import { GlassControls } from "../glass_lens";
+import { Icon } from "../icons";
 import { foldedInto, foldGroups, groupOnly, groupPins, isLoopId, loopGroup, LOOP_ID, unfoldIds, unfoldMoves } from "../group_view";
 import { host } from "./host";
 import { BOX_ID, GROUP_ID, GROUP_MARGIN, GROUP_TITLE, MARGIN, PALETTE_DATA, PIN_ROOM, TITLE, isBoxId, isFrameId, isGroupId } from "./model";
@@ -26,7 +28,7 @@ import { SIM_EDGE, boxAt, boxOfNode, endpointText, groupMoves, handleEnd, heldOf
 import type { Held } from "./layout";
 import { Block, Box, Group, LoopBlock, Resource, Uri, pinNeed } from "./nodes";
 import { World } from "./world";
-import { Details, GroupDetails, HardwareMap, ResourceDetails, SimBinding } from "./details";
+import { Details, GroupDetails, HardwareMap, ResourceDetails, SimBinding, SubgraphProbes } from "./details";
 import { BudgetView, CrashList, EdgeHint, ParamsOutcome, ParamsPanel, ProblemList, RunButtons, WireHint, problemItems } from "./panels";
 import type { ParamsState, ProblemFix } from "./panels";
 import { hardwareFix } from "../sim_bind";
@@ -50,8 +52,13 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   // The last layout's lines: each stands while its two ends are where they were (keptRoute), a folded group's too
   const routes = allRoutes;
   const index = useMemo(() => indexProblems(problems), [problems]);
-  // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers
-  const droppingKey = graph.edges.filter((e) => { const l = edgeLive(graph, e, live); return l !== null && dropsOf(l) > 0; }).map((e) => e.id).join("\n");
+  // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers.
+  // Look up against full so edges folded onto a group's node (loop:<group>) resolve to their real inner blocks.
+  const droppingKey = graph.edges.filter((e) => {
+    const orig = full.edges.find((x) => x.id === e.id) ?? e;
+    const l = edgeLive(full, orig, live);
+    return l !== null && dropsOf(l) > 0;
+  }).map((e) => e.id).join("\n");
   const dropping = useMemo(() => new Set(droppingKey ? droppingKey.split("\n") : []), [droppingKey]);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph, target, focus));
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([...toEdges(graph, index, dropping, routes), ...pinEdges, ...bindEdges]);
@@ -76,6 +83,10 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   const [overPort, setOverPort] = useState<EdgeFocus | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [layoutError, setLayoutError] = useState<string | null>(null);
+  // The details folded to their bar, with what is selected still selected: they stay folded until opened again.
+  // Folded when the editor opens: a click selects without covering the canvas, and the bar names what is selected;
+  // opened once, they stay open for what is selected next.
+  const [detailsFolded, setDetailsFolded] = useState(true);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const flow = useReactFlow();
@@ -131,6 +142,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
       requestAnimationFrame(() => void flow.fitView(focus === null ? FIT : FIT_GROUP));
     }
   }, [graph, routes, index, dropping, pinEdges, bindEdges, target, setNodes, setEdges, flow]);
+
   // The lines worked out round the nodes: only the edges change, so that the frames (and their pins) are not made again
   useEffect(() => setEdges((previous) => withRoutes(previous, auto)), [auto, setEdges]);
 
@@ -208,7 +220,10 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
     if (!data) return;
     e.preventDefault();
     const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    host.postMessage({ type: "add", item: JSON.parse(data) as PaletteItem, box: boxAt(graph, nodes, at), x: at.x, y: at.y });
+    // The box is the one under the pointer; the node goes there, clear of the nodes already shown
+    const taken = nodes.map((n) => ({ ...n.position, width: n.measured?.width ?? NEW_NODE.width, height: n.measured?.height ?? NEW_NODE.height }));
+    const spot = freeSpot(at, NEW_NODE, taken);
+    host.postMessage({ type: "add", item: JSON.parse(data) as PaletteItem, box: boxAt(graph, nodes, at), x: spot.x, y: spot.y });
   };
 
   const pinHeight = useStore(useCallback((s) => pinNeed(s.nodeLookup, graph.blocks.map((b) => b.id), pins), [graph, pins]));
@@ -334,6 +349,9 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   const onlyBlock = only !== null && only.id === detailsFor && only.type === "block" ? (only as BlockNode).data.block : null;
   const onlyResource = only !== null && only.id === detailsFor && only.type === "resource" ? (only as ResourceNode).data.resource : null;
   const onlyLoop = only !== null && only.id === detailsFor && only.type === "loop" ? graph.groups.find((g) => g.id === loopGroup(only.id)) ?? null : null;
+  // A sub-graph's probes show when nothing is selected
+  const probesShown = Boolean(graph.subgraph) && Object.keys(graph.probes ?? {}).length > 0 && !nodes.some((n) => n.selected) &&
+    selectedBoxes.size === 0 && selectedGroups.size === 0;
 
   // A clicked line, and what the mouse is on or else what is selected; see focusOf. A node with no edges brings
   // nothing forward and dims nothing.
@@ -346,11 +364,38 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   const shownEdges = useMemo(() => withFocus(edges, lit), [edges, lit]);
 
   const edgeText = (() => {
+    if (!overEdge) return null;
     const e = graph.edges.find((x) => x.id === overEdge);
-    if (!e) return null;
-    const numbers = edgeLive(graph, e, live);
-    const lines = [...(numbers ? [liveEdgeText(numbers)] : []), ...(e.crossesBoxes ? ["Crosses boxes: serialized"] : []), ...(index.edges.get(edgeKey(e.from, e.to))?.messages ?? [])];
-    return lines.length > 0 ? lines : null;
+    if (e) {
+      const orig = full.edges.find((x) => x.id === e.id) ?? e;
+      const numbers = edgeLive(full, orig, live);
+      const note = numbers ? null : edgeNote(full, orig, target);
+      const lines = [...(numbers ? [liveEdgeText(numbers)] : note ? [note] : []), ...(e.crossesBoxes ? ["Crosses boxes: serialized"] : []), ...(index.edges.get(edgeKey(e.from, e.to))?.messages ?? [])];
+      return lines.length > 0 ? lines : null;
+    }
+    if (isPinEdge(overEdge)) {
+      const pe = pinEdges.find((x) => x.id === overEdge);
+      const ref = (pe?.data as { port?: string } | undefined)?.port;
+      const dot = ref?.indexOf(".") ?? -1;
+      if (pe && ref && dot > 0) {
+        const block = ref.slice(0, dot), port = ref.slice(dot + 1);
+        const side = isGroupId(pe.source) ? "in" : "out";
+        const numbers = pinEdgeLive(full, block, port, side, live);
+        if (numbers) return [liveEdgeText(numbers)];
+        const note = pinEdgeNote(full, block, port, side, target);
+        if (note) return [note];
+      }
+    }
+    if (overEdge.startsWith(SIM_EDGE)) {
+      const be = bindEdges.find((x) => x.id === overEdge);
+      const bind = (be?.data as { bind?: { node: string; port: string } } | undefined)?.bind;
+      if (be && bind) {
+        const side = be.source === WORLD_ID ? "in" : "out";
+        const numbers = simEdgeLive(full, bind.node, bind.port, side, live);
+        if (numbers) return [liveEdgeText(numbers)];
+      }
+    }
+    return null;
   })();
 
   return (
@@ -504,11 +549,27 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
           <ParamsOutcome result={params.result} forget={forgetParamsResult} />
           {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
           </div>
-          {onlyBlock && <Details block={onlyBlock} />}
-          {onlyBlock && <HardwareMap block={onlyBlock} />}
-          {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
-          {onlyResource && <ResourceDetails resource={onlyResource} />}
-          {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
+          {(onlyBlock || onlyResource || onlyGroup || onlyLoop || probesShown) && (
+            <div className={`details-stack${detailsFolded ? " details-folded" : ""}`}>
+              <button id="details-toggle" className="details-toggle" aria-expanded={!detailsFolded}
+                      title={detailsFolded ? "Show the details" : "Hide the details: what is selected stays selected"}
+                      onClick={() => setDetailsFolded(!detailsFolded)}>
+                <Icon name={detailsFolded ? "chevronRight" : "chevronDown"} size={14} className="details-toggle-mark" />
+                <span className="details-toggle-label">{detailsFolded ? "Details" : "Hide details"}</span>
+                {detailsFolded && <span className="details-toggle-name">{onlyBlock?.label ?? onlyResource?.id ?? (onlyGroup ?? onlyLoop)?.id ?? "Probes"}</span>}
+              </button>
+              {!detailsFolded && (
+                <>
+                  {onlyBlock && <Details block={onlyBlock} />}
+                  {onlyBlock && <HardwareMap block={onlyBlock} />}
+                  {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
+                  {onlyResource && <ResourceDetails resource={onlyResource} />}
+                  {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
+                  {probesShown && <SubgraphProbes />}
+                </>
+              )}
+            </div>
+          )}
         </Panel>
         <WireHint full={full} held={held} done={() => setHeld(null)} />
         {edgeText && <EdgeHint at={hintAt} lines={edgeText} />}

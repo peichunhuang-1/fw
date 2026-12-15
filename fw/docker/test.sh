@@ -2,7 +2,7 @@
 # Linux verification (Appendix D): builds fw_msgs (and the test-only fw_test_msgs) and fw, then runs every test. Run inside fw-dev:humble:
 #   docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v <path>/fw:/src:ro fw-dev:humble bash /src/docker/test.sh [ctest args]
 # (SYS_NICE / rtprio let test_priority check realtime boxes; priority_denied drops them again with prlimit / setpriv.)
-# BUILD_TYPE (default Release) selects the CMake build type. A compiler warning fails the build (FW_WARNINGS_AS_ERRORS).
+# BUILD_TYPE (default Release) selects the CMake build type. CCACHE_DIR set: built through ccache (CI). A compiler warning fails the build (FW_WARNINGS_AS_ERRORS).
 # With a volume at /cache (-v <volume>:/cache) the build is kept there and only what changed is built again (tar keeps
 # the files' times); docker/test_all.sh runs it so. One volume per checkout: two source trees in one build mix up.
 set -eo pipefail
@@ -17,7 +17,9 @@ cp -a "$W/fw_msgs" "$W/tests/fw_test_msgs" "$WS/src/"
 set +u
 source "$WS/install/setup.bash"
 # BUILD_TESTING set every time: docker/package.sh builds in the same /cache/b with it off
-cmake -S "$W" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" -DBUILD_TESTING=ON -DFW_WARNINGS_AS_ERRORS=ON | grep "fw:" || true
+# CCACHE_DIR set (CI, which keeps it between runs): compiled through ccache
+cmake -S "$W" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" -DBUILD_TESTING=ON -DFW_WARNINGS_AS_ERRORS=ON \
+    ${CCACHE_DIR:+-DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache} | grep "fw:" || true
 # The build's own exit code: with a kept build, the programs of an earlier build are there even when this one failed
 if ! cmake --build "$B" > "$B/build.log" 2>&1; then
     grep -E "error|warning:|FAILED|required from" "$B/build.log" | head -60 || tail -40 "$B/build.log"

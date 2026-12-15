@@ -17,6 +17,8 @@ Read A0 (environment and data) first. After that, tracks A and B do not depend o
 
 Each chapter explains only what it uses; for the full rules of a mechanism, follow the links in the text to the [concepts](../README.md#concepts).
 
+Where each chapter of track B leaves your project is a commit of `diffbot_fw`'s branch `tutorial`, named in [`examples/tutorial.yaml`](../../../examples/tutorial.yaml) (`b1` … `b6`; `start` is what `fw new` makes). To compare your project with the end of a chapter, or to start a chapter without doing the ones before it, check out that commit: `git -C <fw>/examples/diffbot_fw fetch origin tutorial`, then `git -C <fw>/examples/diffbot_fw diff <commit>` or `git archive <commit>`.
+
 | Chapter | Project | What gets done | Mechanisms used for the first time |
 |---|---|---|---|
 | [A0. Environment and data](a0-start.md) | — | Image, extensions, the two projects, EuRoC data | Dev container, submodules |
@@ -52,7 +54,7 @@ What the UI's questions finally run is `fw scaffold`. After each set of question
 
 ## How this tutorial was verified
 
-Every command, build, `fw check` and run in the test world of track B was done once, from an empty folder, following this text, in fw's development container; the finished project is the same as [`fw/examples/diffbot_fw/`](../../../examples/diffbot_fw/), and you can compare with it at any time. Every graph of track A was built and run on `orb_slam3_fw`, and A5's ATE is an actual result. Neither track has been through VS Code automation (tours): the steps on the canvas were written from the [editor reference](../reference/tools.md#fw-editor), and the screenshots are still to come. B6 only gets as far as `fw check`: driving to a goal in Isaac Sim with ORB-SLAM3's feedback needs a machine that runs Isaac Sim, and has not been verified.
+Every command, build, `fw check` and run in the test world of track B was done once, from an empty folder, following this text, in fw's development container; the finished project is the same as [`fw/examples/diffbot_fw/`](../../../examples/diffbot_fw/) (but for a lidar in `robots/diffbot/robot.yaml` and its world-only block `lidar` in `io`, kept for later work, which this tutorial does not use), and you can compare with it at any time. Every graph of track A was built and run on `orb_slam3_fw`, and A5's ATE is an actual result. Neither track has been through VS Code automation (tours): the steps on the canvas were written from the [editor reference](../reference/tools.md#fw-editor), and the screenshots are still to come. B6 only gets as far as `fw check`: driving to a goal in Isaac Sim with ORB-SLAM3's feedback needs a machine that runs Isaac Sim, and has not been verified.
 
 ---
 

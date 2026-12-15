@@ -38,7 +38,8 @@ async function until<T>(what: string, get: () => T | Promise<T>, ok: (v: T) => b
 
 function writeSetup() {
   fs.mkdirSync(path.dirname(setupScript), { recursive: true });
-  const prefixes = [process.env.FW_TEST_SAMPLE, path.join(root, "install")].filter(Boolean).join(":");
+  // opt: packages installed apart from this workspace's own build, as from apt
+  const prefixes = [process.env.FW_TEST_SAMPLE, path.join(root, "install"), path.join(root, "opt")].filter(Boolean).join(":");
   fs.writeFileSync(setupScript, `export PATH="${process.env.FW_BIN_DIR}:$PATH"\nexport AMENT_PREFIX_PATH="${prefixes}"\n`);
 }
 
@@ -184,6 +185,13 @@ suite("tree editor", () => {
     await new Promise((r) => setTimeout(r, 600));
     assert.equal(await count(session, `${card("1")}.selected`), 1);
     assert.equal(await count(session, "#tree-details"), 0, "a double-click opens no details");
+    // A click on what a double-click opens does not wait for one either: its details come at once, every time
+    for (const c of ["2", "1"]) {
+      const pressed = Date.now();
+      assert.equal(await session.probe({ action: "click", selector: card(c) }), true);
+      await until("its details", () => count(session, "#tree-details"), (n) => n === 1);
+      assert.ok(Date.now() - pressed < 150, `card ${c}'s details waited ${Date.now() - pressed} ms`);
+    }
     // Its source, where the manifest says: here, outside this workspace, so it says so
     await until("the source", () => vscode.window.visibleTextEditors.some((e) => e.document.fileName.endsWith("positive.cpp")) ? "open" : told.join(),
                 (v) => v === "open" || v.includes(path.join("algorithms", "positive", "positive.cpp")));
@@ -550,8 +558,10 @@ root:
     };
     try {
       // The trace, on the graph's panel of the behavior block
-      // Once: a click again before the details show waits them out anew (a double-click asks for no details)
+      // Once: two clicks in a row would be a double-click, which asks for no details. They open folded (canvas.tsx).
       await until("the click", () => r.gs.probe({ action: "click", selector: '.react-flow__node[data-id="nav"]' }), (v) => v !== null);
+      await until("the details bar", () => r.gs.probe({ action: "count", selector: "#details-toggle" }), (n) => n === 1);
+      await r.gs.probe({ action: "click", selector: '#details-toggle[aria-expanded="false"]' });
       await until("live on the graph", () => r.gs.probe({ action: "count", selector: '[data-tap="nav._trace/publish"]' }), (n) => n === 1);
       await r.gs.probe({ action: "click", selector: '[data-tap="nav._trace/publish"]' });
       await until("asked", () => sent.find((m) => m.trace === "nav"), (m) => m !== undefined && m.publish === true && m.pid === PID);
@@ -574,6 +584,98 @@ root:
       r.stop();
     }
   });
+  // An installed package's sub-graph runs a tree of that package: opened from the instance it shows what that instance
+  // runs, takes no edits, and what it records is written in the graph that places it
+  test("an installed sub-graph's tree opens read-only from its instance, bound to what runs, its key taps written in the parent", async () => {
+    const pkg = `bt_pkg${++counter}`;
+    const share = path.join(root, "opt", "share", pkg);
+    fs.mkdirSync(path.join(share, "subgraphs"), { recursive: true });
+    fs.mkdirSync(path.join(share, "trees", "inner"), { recursive: true });
+    fs.writeFileSync(path.join(share, "fw_manifest.json"), "{}");
+    fs.writeFileSync(path.join(share, "subgraphs", "inst.subgraph.yaml"),
+      "version: 1\nblocks:\n  t: { tree: trees/inner/t.tree.yaml }\nports:\n  inputs:\n    in: { to: t.x }\n");
+    // Its SubTree is named as its project names it, relative to graphs/: it is the package's too
+    const INSTALLED = `version: 1
+inputs:
+  x: { type: fw/int32, mode: trigger, queue: { depth: 1 } }
+root:
+  Sequence:
+    children:
+      - positive: { x: "{x}" }
+      - SubTree: { tree: trees/inner/leaf.tree.yaml, name: leaf, x: "{x}" }
+`;
+    const treePath = path.join(share, "trees", "inner", "t.tree.yaml");
+    fs.writeFileSync(treePath, INSTALLED);
+    const leafPath = path.join(share, "trees", "inner", "leaf.tree.yaml");
+    fs.writeFileSync(leafPath, SUB);
+    const treeUri = vscode.Uri.file(treePath);
+    const graph = vscode.Uri.file(path.join(root, "graphs", `g${counter}.graph.yaml`));
+    fs.writeFileSync(graph.fsPath, `version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      slam: { subgraph: pkg://${pkg}/inst.subgraph.yaml }\n`);
+    const a = await api();
+    const original = a.agent.request;
+    const sent: Record<string, unknown>[] = [];
+    a.agent.request = async (m) => {
+      sent.push(m);
+      return { ok: true };
+    };
+    let timer: ReturnType<typeof setInterval> | undefined;
+    try {
+      await vscode.commands.executeCommand("vscode.openWith", graph, "fw.graph");
+      const gs = (await until("the graph session", () => a.session(graph)))!;
+      await until("the instance", () => gs.probe({ action: "count", selector: '.react-flow__node[data-id="slam"]' }), (c) => c === 1);
+      // Its sub-graph read: fw check names the behavior block inside it
+      await until("the instance's tree", () => gs.treeInstances.map((i) => i.instance), (i) => i.includes("slam__t"));
+      const node = (p: string, status: number) => ({ path: p, kind: "X", status, last_result: status, last_tick: 3, ticks: 3, success: 0, failure: 0,
+        running: 0, skipped: 0, missing_input: 0, bad_status: 0, exceptions: 0, exec_total_ns: 0, exec_max_ns: 0 });
+      timer = setInterval(() => gs.liveSample({ box: "main", pid: 4343, state: "active", at: Date.now(), stats: {
+        ports: [], remote_in: [], remote_out: [], outputs: [], handlers: [], calls: [], health: [], taps: [], resources: [],
+        trees: [{ block: "slam__t", tree: `pkg://${pkg}/inner/t.tree.yaml`, sha256: sha(INSTALLED), tick_seq: 3, root: 1, root_running_ns: 0, snapshot_tick: 3,
+                  files: [{ path: `pkg://${pkg}/inner/t.tree.yaml`, sha256: sha(INSTALLED) }, { path: `pkg://${pkg}/inner/leaf.tree.yaml`, sha256: sha(SUB) }],
+                  nodes: [node("Sequence", 1), node("positive", 2), node("leaf", 1), node("leaf/positive", 3)],
+                  keys: [{ name: "x", aliases: ["leaf/x"], type: "fw/int32", writes: 2, has_value: true, stamp: 1_000_000_000, value: "5" }] }] } }), 200);
+      // The instance's view, then its behavior block
+      assert.equal(await gs.probe({ action: "dblclick", selector: '.react-flow__node[data-id="slam"] .block' }), true);
+      const sub = (await until("the instance's view", () => a.session(vscode.Uri.file(path.join(share, "subgraphs", "inst.subgraph.yaml")))))!;
+      await until("its block", () => sub.probe({ action: "count", selector: '.react-flow__node[data-id="t"]' }), (c) => c === 1);
+      assert.equal(await sub.probe({ action: "dblclick", selector: '.react-flow__node[data-id="t"] .block' }), true);
+      const ts = (await until("the tree's tab", () => a.trees!.session(treeUri)))!;
+      assert.equal(ts.rel, `pkg://${pkg}/inner/t.tree.yaml`, "named as fw names it");
+      assert.ok(ts.readOnly, "an installed tree takes no edits");
+      await until("bound to what runs", () => ts.bound, (b) => b?.graph === graph.fsPath && b.instance === "slam__t");
+      await until("listed, from fw check", () => ts.bindingOptions(), (o) => o.some((x) => x.instance === "slam__t" && !x.missing));
+      await until("the cards", () => count(ts, ".tree-card"), (n) => n === 3);
+      await until("its colours", () => status(ts, "0"), (v) => v === "success");
+      assert.equal(await count(ts, ".palette-item"), 0, "no palette");
+      // A key: tapped while it runs, and written in the graph that places it
+      assert.equal(await ts.probe({ action: "click", selector: "#view-data" }), true);
+      await until("the key's value", () => ts.probe({ action: "text", selector: '[data-key-live="x"]' }), (t) => /5/.test(String(t)));
+      assert.equal(await ts.probe({ action: "click", selector: '.react-flow__node[data-id="key:x"]' }), true);
+      await until("its switches", () => count(ts, '[data-tap="x/publish"]'), (n) => n === 1);
+      await ts.probe({ action: "click", selector: '[data-tap="x/publish"]' });
+      await until("asked", () => sent.find((m) => m.key === "slam__t/x"), (m) => m !== undefined && m.publish === true);
+      await until("the graph's switches", () => count(ts, '[data-file-tap="x/record"]'), (n) => n === 1);
+      await ts.probe({ action: "click", selector: '[data-file-tap="x/record"]' });
+      await editedTo(graph, (t) => t.includes("  - { key: slam/t/x, record: true }\n"));
+      assert.equal(fs.readFileSync(treePath, "utf8"), INSTALLED, "the installed tree is as it was");
+      assert.ok(!(await vscode.workspace.openTextDocument(treeUri)).isDirty);
+      // Its SubTree: the package's file, read-only too, bound to the SubTree of what runs, with its numbers
+      assert.equal(await ts.probe({ action: "click", selector: "#view-control" }), true);
+      await until("the SubTree's card", () => count(ts, card("1")), (n) => n === 1);
+      assert.equal(await ts.probe({ action: "dblclick", selector: card("1") }), true);
+      const leaf = (await until("the SubTree's tab", () => a.trees!.session(vscode.Uri.file(leafPath))))!;
+      assert.equal(leaf.rel, `pkg://${pkg}/inner/leaf.tree.yaml`);
+      assert.ok(leaf.readOnly);
+      await until("bound to it", () => leaf.bound?.instance, (i) => i === "slam__t/leaf");
+      await until("its colours", () => status(leaf, ""), (v) => v === "failure");
+      assert.equal(leaf.liveView()?.keys.x?.slot, "x", "its x is the parent's x");
+    } finally {
+      clearInterval(timer);
+      a.agent.request = original;
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      fs.rmSync(share, { recursive: true, force: true });
+    }
+  });
+
   // ---- The graph's side (S6e) ----
 
   const GRAPH_HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";

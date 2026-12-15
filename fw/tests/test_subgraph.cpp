@@ -194,6 +194,15 @@ TEST_CASE(two_instances_of_one_file_in_one_box) {
     // The graph's sha256 covers its sub-graphs; spec keeps the file's own
     CHECK(gf.spec.file_sha256 == fw::internal::sha256_hex(kParent));
     CHECK(gf.sha256 != gf.spec.file_sha256);
+    // Each sub-graph file read, in order: the editor makes the graph's sha256 from its text and these
+    CHECK(gf.sub_files.size() == 2);
+    std::string all = kParent;
+    for (const auto& [file, sha] : gf.sub_files) {
+        CHECK(fs::path(file).filename() == "chain.subgraph.yaml");
+        CHECK(sha == fw::internal::sha256_hex(kChain));
+        all += "\n" + file + "\n" + sha;
+    }
+    CHECK(gf.sha256 == fw::internal::sha256_hex(all));
     CHECK(fw::Container(g).validate().ok());
 }
 
@@ -593,6 +602,7 @@ edges:
 taps:
   - { output: left/speed.cmd, record: true }
   - { trace: nav/d/loc, record: true }
+  - { key: nav/d/loc/pose, publish: true }
 )",
                                         p.graph());
     CHECK(r.errors.empty());
@@ -613,7 +623,8 @@ taps:
     CHECK(es.count("left__speed.plan -> planner.plan") && es.count("asker.pose -> left__loc.pose"));
     CHECK(es.count("robot://r1/hardware -> left__speed.hw") && es.count("robot://r1/hardware -> nav__d__motors.hw"));
     // taps of inner blocks
-    CHECK(g.taps.size() == 2 && g.taps[0].output == "left__speed.cmd" && g.taps[1].trace == "nav__d__loc");
+    CHECK(g.taps.size() == 3 && g.taps[0].output == "left__speed.cmd" && g.taps[1].trace == "nav__d__loc" &&
+          g.taps[2].key == "nav__d__loc/pose");
     const auto& inst = r.graph->subgraphs;
     const auto left = std::find_if(inst.begin(), inst.end(), [](const fw::SubgraphInstance& i) { return i.name == "left"; });
     CHECK(left != inst.end() && left->calls.at("plan") == "left__speed.plan" && left->serves.at("pose") == "left__loc.pose" &&
@@ -639,6 +650,7 @@ edges:
   - feed.y -> left.in
 taps:
   - { output: left/zz.y }
+  - { key: left/zz/k }
 )",
                                         p.graph());
     CHECK(!r.graph);
@@ -647,6 +659,68 @@ taps:
     CHECK(has(r.errors, "nested.subgraph.yaml:3:"));
     CHECK(has(r.errors, "sub-graph instance 'x': sim belongs to the parent graph"));
     CHECK(has(r.errors, "tap 'left/zz.y': no such block inside a sub-graph instance"));
+    CHECK(has(r.errors, "tap key 'left/zz/k': no such behavior block inside a sub-graph instance"));
+}
+
+// A sub-graph's probes: sets of taps its author offers; the parent turns one on by name, and each entry is tapped
+// with its switches; a tap of the same output takes both. Mistakes say what the probes are.
+TEST_CASE(probes_of_a_sub_graph) {
+    Project p;
+    p.write("subgraphs/probed.subgraph.yaml", R"(version: 1
+blocks:
+  a: { algorithm: inc }
+  b: { algorithm: dbl }
+edges:
+  - a.y -> b.x
+ports:
+  inputs:
+    in: { to: a.x }
+  outputs:
+    out: { from: b.y }
+probes:
+  chain: [a.y, b.y]
+  last: [b.y]
+)");
+    const std::string head = R"(version: 1
+ros_distro: humble
+boxes:
+  box:
+    blocks:
+      feed: { algorithm: inc }
+      left: { subgraph: subgraphs/probed.subgraph.yaml }
+edges:
+  - feed.y -> left.in
+)";
+    const auto r = fw::parse_graph_text(head + R"(taps:
+  - { probe: left/chain, record: true }
+  - { output: left/b.y, publish: true }
+)",
+                                        p.graph());
+    CHECK(r.errors.empty());
+    for (const auto& e : r.errors) std::printf("  %s\n", e.c_str());
+    if (!r.graph) return;
+    const auto& taps = r.graph->spec.taps;
+    const auto at = [&](const std::string& out) {
+        return std::find_if(taps.begin(), taps.end(), [&](const fw::TapSpec& t) { return t.output == out; });
+    };
+    CHECK(taps.size() == 2);
+    CHECK(at("left__a.y") != taps.end() && at("left__a.y")->record && !at("left__a.y")->publish);
+    CHECK(at("left__b.y") != taps.end() && at("left__b.y")->record && at("left__b.y")->publish);
+    const auto& inst = r.graph->subgraphs.at(0);
+    CHECK(inst.probes.at("chain") == (std::vector<std::string>{"left__a.y", "left__b.y"}));
+
+    const auto bad = fw::parse_graph_text(head + R"(taps:
+  - { probe: left/nope }
+  - { probe: chain }
+)",
+                                          p.graph());
+    CHECK(!bad.graph);
+    CHECK(has(bad.errors, "tap probe 'left/nope': subgraphs/probed.subgraph.yaml has no probe 'nope' (its probes: chain, last)"));
+    CHECK(has(bad.errors, "tap probe 'chain': a probe is named <instance>/<probe>"));
+    p.write("subgraphs/probed.subgraph.yaml", "version: 1\nblocks:\n  a: { algorithm: inc }\nprobes:\n  x: [zz.y]\n  y: a.y\n");
+    const auto inner = fw::parse_graph_text(head, p.graph());
+    CHECK(has(inner.errors, "probes 'x': 'zz' is not a block of this sub-graph"));
+    CHECK(has(inner.errors, "probes 'y' is a list of outputs"));
 }
 
 // Where a sub-graph's URIs resolve (plan 2026-12-07 §1.3 A, §6.1): out/state/data are the instance's own; a data://

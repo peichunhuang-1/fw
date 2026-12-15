@@ -16,7 +16,8 @@ export interface CrashRecord {
 }
 
 // A tap as the graph file's taps: writes it (§4.10): ref is what follows its kind, e.g. imu.imu, grid, mission, mission/cmd
-export type FileTapKind = "output" | "resource" | "trace" | "key";
+// probe: a sub-graph instance's set of taps, by name (<instance>/<probe>)
+export type FileTapKind = "output" | "resource" | "trace" | "key" | "probe";
 export interface FileTap {
   kind: FileTapKind;
   ref: string;
@@ -84,7 +85,10 @@ export interface GraphBlock {
   box: string;
   kind: string;  // algorithm, driver, device, ros, transport, tree, subgraph
   // A placed sub-graph (kind subgraph): where it comes from and what it holds (UX plan §2.4)
-  subgraph?: { package: string | null; description: string; blocks: number; problem: string | null; config?: InstanceConfigView };
+  // ports: its ports as what runs names them (the flattened inner block.port), as fw check last read them
+  subgraph?: { package: string | null; description: string; blocks: number; problem: string | null; config?: InstanceConfigView;
+               ports?: { inputs: Record<string, string[]>; outputs: Record<string, string> };
+               probes?: Record<string, string[]> };  // its probes: name -> the taps it turns on (flattened names)
   type: string;  // the name after the kind, e.g. fw/Gate; a tree's file, relative to graphs/
   source?: { file: string; line: number; package?: string } | null;
   missing: boolean;  // the manifest was read and does not have this block
@@ -263,6 +267,8 @@ export interface GraphView {
   world: GraphWorld;  // its robot, for both targets; none: not chosen yet
   // A sub-graph file (UX plan §2.4): it drives no robot of its own, so no robot node; the graph that places it does
   subgraph?: boolean;
+  // A sub-graph's probes as its file writes them (a sub-graph's view only): name -> block.port or block (a trace)
+  probes?: Record<string, string[]>;
   // Why this file is shown only (an installed package's sub-graph, plan 2026-12-07 §1.3 B); absent: it can be edited
   readOnly?: string;
 }
@@ -296,12 +302,13 @@ export interface RunView {
   agentFailure: string | null;
   crashes: CrashRecord[];  // of this graph, oldest first
   recording: string | null;  // the session folder the running boxes record to (plan 2026-12-07 §1.3 C)
+  records: boolean;  // a running box writes into it; else it is empty, and removed when the run ends
 }
 
 // What both pages are sent, a graph's and a tree file's (the extension's CanvasSession sends these)
 export type CanvasToPage =
   // Why fw check has nothing to say right now; null when it ran
-  | { type: "status"; message: string | null }
+  | { type: "status"; message: string | null; build?: boolean }  // build: the project is not built yet, Build would help
   // Why the last change from the canvas was not made; null when it was
   | { type: "editResult"; error: string | null }
   | { type: "probe"; id: number; probe: Probe };  // tests only
@@ -314,7 +321,7 @@ export type ToWebview =
   // What fw check said last; nothing when it did not run
   | { type: "problems"; problems: Problem[]; budget: ThreadBudget | null; elsewhere?: Elsewhere | null }
   // What can be dragged in, and why there is nothing if fw manifest did not run
-  | { type: "palette"; items: PaletteItem[]; failure: string | null }
+  | { type: "palette"; items: PaletteItem[]; failure: string | null; hint?: string | null }  // hint: why it has no blocks
   | { type: "run"; run: RunView }
   // A box's statistics of the last second, and a box that is gone
   | { type: "live"; sample: LiveSample }
@@ -386,7 +393,12 @@ export type FromWebview =
   // target as the statistics' taps name it: block.port, a resource, block._trace, block._key/<key> (S6d L8)
   | { type: "tap"; pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }
   // A switch of a tap in the file's taps: (ref as the file writes it: imu.imu, grid, mission)
-  | { type: "setFileTap"; kind: Exclude<TapKind, "key">; ref: string; which: TapSwitch; on: boolean }
+  | { type: "setFileTap"; kind: Exclude<FileTapKind, "key">; ref: string; which: TapSwitch; on: boolean }
+  // A sub-graph's probes: entries added to one (asked which, or a new one); an entry or a whole probe (entry null)
+  // taken out; a probe renamed (the name asked for)
+  | { type: "probeAdd"; entries: string[] }
+  | { type: "probeDrop"; probe: string; entry: string | null }
+  | { type: "probeRename"; probe: string }
   // restart asks how long to wait first; backoff: what the file has now, to start from
   | { type: "setOnError"; node: string; value: "report" | "restart" | "stop_box"; backoff: string | null }
   // A ROS boundary block's names (the details' ROS names): the one named, or with none what is not written yet

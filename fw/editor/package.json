@@ -131,6 +131,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.probeFromSelection",
+        "title": "Make Probe from Selection…",
+        "category": "fw"
+      },
+      {
         "command": "fw.exportPackage",
         "title": "Export Package (.deb)",
         "category": "fw"
@@ -154,6 +159,11 @@
       {
         "command": "fw.exportLaunch",
         "title": "Export the launch file",
+        "category": "fw"
+      },
+      {
+        "command": "fw.build",
+        "title": "Build",
         "category": "fw"
       },
       {
@@ -311,6 +321,10 @@
         {
           "command": "fw.extractSubgraph",
           "when": "webviewId == 'fw.graph' && webviewSection == 'block'"
+        },
+        {
+          "command": "fw.probeFromSelection",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'block' && subgraphView"
         }
       ],
       "commandPalette": [
@@ -364,6 +378,10 @@
         },
         {
           "command": "fw.extractSubgraph",
+          "when": "false"
+        },
+        {
+          "command": "fw.probeFromSelection",
           "when": "false"
         },
         {
@@ -421,7 +439,7 @@
           "type": "string",
           "scope": "application",
           "default": "",
-          "description": "The image that creates a project when fw is not installed here. Empty: fw-humble:<this extension's version>."
+          "description": "The image that creates a project when fw is not installed here. Empty: fw's release of this extension's version, ghcr.io/peichunhuang-1/fw-humble:<version> (docker login ghcr.io first while the repository is private). A fw built on this machine: fw-humble:<version>."
         }
       }
     }

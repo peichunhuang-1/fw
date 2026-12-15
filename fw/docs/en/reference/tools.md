@@ -48,19 +48,21 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MANUAL"]}' | fw scaffold --spec -
 ```
 
-The flags' `fw scaffold` turns its flags into a spec first, and both write the same files. Where a spec leaves a part out (a role, an access, a type), fw writes a name starting with `TODO_` as well, and `fw spec check` warns of each.
+The flags' `fw scaffold` turns its flags into a spec first, and both write the same files. Where a spec leaves a part out (a role, an access, a type), fw writes a name starting with `TODO_` as well, and `fw spec check` warns of each; `fw scaffold` prints the same warnings as it writes the file (`fw scaffold: warning: ...`, with flags as with `--spec`).
 
 ## fw editor
 
 This section is a quick reference for the editor's operations. For complete walkthroughs with screenshots, see the [example tutorial](../example/README.md); for what the editor is based on and how it connects to boxes through `fw_agent` while running, see [The editor, statistics and fw_agent](../concepts/tools-agent.md).
 
-Opening a `*.graph.yaml` inside the container shows the canvas by default; the button at the top right switches back to text. When the project is not built yet, the canvas prompts to run `colcon build` first.
+Opening a `*.graph.yaml` inside the container shows the canvas by default; the button at the top right switches back to text. When the project is not built yet, the canvas prompts to run `colcon build` first, and the palette stays empty, the built-in blocks too: press **Build** in the canvas toolbar, and when it is done the palette lists the project's blocks and the built-in ones.
 
 | Goal | Operation |
 |---|---|
-| Adding a block | Drag it from the left palette onto the canvas. Dropped inside a box, it belongs to that box; dropped outside, you are asked for a new box's name |
-| Connecting | Drag from port to port. Type mismatches are refused immediately |
+| Creating a graph | `fw: New empty graph` in the command palette asks for the name and writes `graphs/<name>.graph.yaml` with one empty box `main`; double-click the box's name to rename it |
+| Adding a block | Drag it from the left palette onto the canvas. Dropped inside a box, it belongs to that box; dropped outside, you choose one of the boxes or `New box…` |
+| Connecting | Drag from port to port. Type mismatches are refused immediately. An input port takes one connection: a second one into it is drawn but marked as an error (fan-in); connect the second source to another block, or merge the two with `fw/Merge` ([Basics](../concepts/basics.md)) |
 | Deleting, renaming | Select and press Delete; double-click a name to rename it, and related connections are updated as well |
+| Seeing what is selected | Click a block, a resource or a group: the **Details** bar at the top right names it, and starts folded. Click the bar to open the details panel; it then stays open for whatever you select next, until you hide it again |
 | Connecting a URI | Right-click a port and choose `Connect a URI...` |
 | Replacing a block | Right-click a block and choose `Replace block...` |
 | Creating a new block | `New block…` in the palette: answer the kind, the name, and each port's name and type in turn; when done it runs `fw scaffold`, opens the generated file, and offers to build immediately. An algorithm's ports menu has "Add an output to a device" (what a device writes); after one, an emergency input is offered, and each command's watchdog is asked at the end; when the file is written from the canvas, an output wired to a device is one of these; a device asks only for the outputs it reads, the inputs it writes and its parameters, then for how often it reads. The kinds parameters, type and hardware write a struct's header, which is not built; hardware's fields can be the robot's entries, and the robot node's `New struct…` asks the same |
@@ -68,8 +70,9 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Adding a behavior tree | The "tree" group of the palette lists the tree files under `graphs/`; drag one into a box. Double-click a tree block to open its tree tab |
 | Viewing problems | The Problems panel, or the problem list at the top right of the canvas |
 | Starting and stopping | Run and Stop in the toolbar; output appears in the terminal below |
-| Statistics and taps | Select a block to view each port's statistics and switch taps in the details panel at the bottom right. A colored connection has dropped data |
+| Statistics and taps | While it runs, select a block to view each port's rate and count and switch taps in the details panel at the top right; hover over a connection to see its rate. A colored connection has dropped data |
 | Parameters and crash records | The parameter panel and crash list in the toolbar |
+| Building | **Build** in the toolbar, or `fw: Build` in the command palette: `colcon build` of the project's package, its output in Output, fw build. Before the first build the bar above the canvas and the palette offer it too |
 | Exporting the launch file | `fw: Export the launch file` in the command palette |
 
 The canvas and the text are two views of one file; the layout is stored separately in `<graph>.layout.json`, which is best version-controlled. Changes to a running graph do not take effect; the canvas indicates that what is running is not this content, and Run must be pressed again. Ports cannot be added to or removed from an existing block on the canvas, because that means changing C++ source.

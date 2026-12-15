@@ -27,6 +27,7 @@ export abstract class CanvasSession<ToPage> {
   readonly cspViolations: string[] = [];
   protected panels = new Set<vscode.WebviewPanel>();
   protected status: string | null = null;
+  protected statusBuild = false;  // the status says the project is not built: the page offers Build
   protected debounce: NodeJS.Timeout | undefined;
   protected running: AbortController | undefined;
   protected loading: AbortController | undefined;
@@ -118,9 +119,10 @@ export abstract class CanvasSession<ToPage> {
     for (const p of this.panels) void p.webview.postMessage(message);
   }
 
-  protected setStatus(message: string | null) {
+  protected setStatus(message: string | null, build = false) {
     this.status = message;
-    this.post({ type: "status", message });
+    this.statusBuild = build;
+    this.post({ type: "status", message, build });
   }
 
   // Tests look at the page through this (webview/test_probe.ts): its answer, or null when it gives none in time. A
@@ -146,8 +148,17 @@ export abstract class CanvasSession<ToPage> {
     this.probes.delete(id);
   }
 
-  // The canvas asks; the document is what changes, and everything else follows from that as with any other edit
-  protected async edit(change: (text: string) => EditResult): Promise<boolean> {
+  // The canvas asks; the document is what changes, and everything else follows from that as with any other edit.
+  // One at a time: each reads the text the one before it made. Two sent close together (quick deletes, a drag then a
+  // rename) both read the text before either landed, and the second was put at offsets the first had moved.
+  private editing: Promise<unknown> = Promise.resolve();
+  protected edit(change: (text: string) => EditResult): Promise<boolean> {
+    const run = this.editing.then(() => this.editNow(change));
+    this.editing = run.catch(() => undefined);
+    return run;
+  }
+
+  private async editNow(change: (text: string) => EditResult): Promise<boolean> {
     if (this.viewOnly !== null) {  // an installed package's file (plan 2026-12-07 §1.3 B): shown, not changed
       this.post({ type: "editResult", error: this.viewOnly });
       return false;

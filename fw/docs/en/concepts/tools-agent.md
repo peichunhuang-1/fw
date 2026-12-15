@@ -63,6 +63,6 @@ Other programs on the robot that need to activate or deactivate a box do not go 
 | Setting | Default | Meaning |
 |---|---|---|
 | `fw.setupScript` | `install/setup.bash` | The script that provides the fw environment; a relative path starts from the workspace root |
-| `fw.baseImage` | Empty (meaning `fw-humble:<extension version>`) | When fw is not installed locally, `fw: New project` creates the project with this image. It only decides which image runs `fw new`; the generated `.devcontainer/Dockerfile` always says `FROM fw-humble:<version>`, so an image pulled from a registry must first be `docker tag`ged to that name |
+| `fw.baseImage` | Empty (meaning fw's release of this version, `ghcr.io/peichunhuang-1/fw-humble:<extension version>`; while the repository is private, `docker login ghcr.io` first) | When fw is not installed locally, `fw: New project` creates the project with this image. It only decides which image runs `fw new`; the generated `.devcontainer/Dockerfile` is always based on the release, and to use an fw built on this machine (`fw-humble:<version>`) instead, set `FW_IMAGE` on the host and rebuild the container ([Versions and the ABI](versioning.md#after-upgrading-fw)) |
 | `fw.viewer.live.channelBudgetMB` | 16 | The maximum data kept per channel in the live view; the oldest is dropped first beyond it |
 | `fw.viewer.live.totalBudgetMB` | 256 | The maximum data kept in the live view in total |

@@ -582,7 +582,7 @@ code, out = checked(spec("algorithm", "Hand", inputs=[{"name": "a", "type": T("f
                          handlers=[{"kind": "data", "triggers": ["a"], "method": "take", "uses": [{"port": "p", "optional": True}], "max_wait": "unbounded"},
                                    {"kind": "activate"}]), p)
 hs = {h["method"]: h for h in out["spec"]["handlers"]} if out["spec"] else {}
-check(code == 0 and list(hs) == ["take", "on_b", "on_activate"] and out["derived"]["form"]["forced_by"] == "it has handlers (spec §1.5)",
+check(code == 0 and list(hs) == ["take", "on_b", "on_activate"] and out["derived"]["form"]["forced_by"] == "it has handlers",
       f"given handlers in fw's order, and fw's own for b: {out}")
 check(hs.get("take") == {"kind": "data", "method": "take", "triggers": ["a"], "uses": [{"port": "p", "optional": True}], "max_wait": "unbounded"},
       f"a handler as given, emits none: {hs.get('take')}")
@@ -607,7 +607,7 @@ check(out["derived"]["matrix"].get("read") == {"params": ["uses", "optional"], "
 code, out = checked(spec("algorithm", "SvcCheck", inputs=[{"name": "x", "type": T("fw/float64")}], calls=[CALL],
                          serves=[{"name": "s", "srv": T("std_srvs/srv/Trigger")}], handlers=[{"kind": "data", "triggers": ["x"], "uses": [{"port": "c"}]}]), p)
 check(code == 0 and [(h["kind"], h["method"]) for h in out["spec"]["handlers"]] == [("data", "on_x"), ("reply", "on_c_reply"), ("serve", "on_s")] and
-      out["derived"]["form"]["forced_by"] == "it has handlers (spec §1.5)" and out["derived"]["build"] == ["std_srvs"], f"calls and serves: {out}")
+      out["derived"]["form"]["forced_by"] == "it has handlers" and out["derived"]["build"] == ["std_srvs"], f"calls and serves: {out}")
 check(out["derived"]["signatures"] == {"on_x": "void on_x(fw::Context& ctx, const double& x)",
                                        "on_c_reply": "void on_c_reply(const fw::Reply<std_srvs::srv::Trigger>& reply)",
                                        "on_s": "void on_s(const std_srvs::srv::Trigger::Request& request, fw::Responder<std_srvs::srv::Trigger> responder)"},
@@ -629,7 +629,7 @@ check(code == 0 and [i["role"] for i in out["spec"]["inputs"]] == ["trigger", "t
 # Filesystem plugins (block editor plan 1.5b): a class; its handlers take fw::PluginContext& and send with ctx.emit
 code, out = checked(spec("fs_plugin", "Traj", prefix="traj", inputs=[{"name": "n", "type": T("fw/int32"), "queue": WQ}],
                          outputs=[{"name": "size", "type": T("fw/int32"), "guaranteed": True}]), p)
-check(code == 0 and out["derived"]["form"] == {"value": "class", "forced_by": "a filesystem plugin is a class (§4.8)"} and
+check(code == 0 and out["derived"]["form"] == {"value": "class", "forced_by": "a filesystem plugin is a class"} and
       out["derived"]["writes"] == ["filesystem/plugins/Traj/Traj.cpp"] and [(h["kind"], h["method"]) for h in out["spec"]["handlers"]] == [("data", "on_n"), ("configure", "on_configure")],
       f"a plugin: fw writes a handler per write port, and on_configure for what it reads: {out}")
 check(out["derived"]["signatures"].get("on_n") == "void on_n(fw::PluginContext& ctx, const std::int32_t& n)" and

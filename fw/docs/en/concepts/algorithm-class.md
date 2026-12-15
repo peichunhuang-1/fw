@@ -117,7 +117,7 @@ void on_period(ekf_nav::EkfState& state, PoseWithCovarianceStamped& pose, EkfSta
 Blocks are not reentrant, so while one handler runs for a long time, data on the block's other ports must wait. In every statistics window the framework checks the waiting time of each `trigger` port; if the 95th percentile exceeds the allowed value and the time was mostly taken by other handlers of the same block, it warns, for example:
 
 ```text
-[warn] estimator: on_imu(imu) allowed wait 5.0 ms, p95 wait 38.0 ms over 200 samples / 1.0 s, occupied by on_features (mean 40.0 ms); consider splitting the high-rate work into its own block (§5)
+[warn] estimator: on_imu(imu) allowed wait 5.0 ms, p95 wait 38.0 ms over 200 samples / 1.0 s, occupied by on_features (mean 40.0 ms); consider splitting the high-rate work into its own block
 ```
 
 The allowed value defaults to the mean interval between arrivals on that port, that is, it assumes each value should be processed before the next one arrives. The developer can set this threshold:

@@ -17,6 +17,8 @@
 
 各章只說明用到的部分；需要某個機制的完整規則時，循文中的連結參閱[概念說明](../README.md#概念)。
 
+B 章每一章結束時專案應有的樣子，是 `diffbot_fw` 的 `tutorial` 分支上的一個 commit，記在 [`examples/tutorial.yaml`](../../examples/tutorial.yaml)（`b1` … `b6`；`start` 是 `fw new` 做出的樣子）。要拿自己的專案和某章結束時比對，或不做前面幾章直接從某章開始，就取出那個 commit：先 `git -C <fw>/examples/diffbot_fw fetch origin tutorial`，再 `git -C <fw>/examples/diffbot_fw diff <commit>` 或 `git archive <commit>`。
+
 | 章 | 專案 | 完成的內容 | 首次使用的機制 |
 |---|---|---|---|
 | [A0. 環境與資料](a0-start.md) | — | 映像、擴充功能、兩個子專案、EuRoC 資料 | dev container、submodule |
@@ -52,7 +54,7 @@ fw 的開發分成兩種工作。**架構與資料流**（有哪些 block、各�
 
 ## 關於本教學的驗證
 
-B 章的每個指令、建置、`fw check` 與在測試世界中的執行，都從空資料夾依本文的文字在 fw 的開發容器中做過一遍；完成後的專案與 [`fw/examples/diffbot_fw/`](../../examples/diffbot_fw/) 相同，可以隨時對照。A 章的圖都在 `orb_slam3_fw` 上建置並執行過，A5 的 ATE 是實際的結果。兩條線都沒有經過 VS Code 的自動操作（tours）：畫布上的操作依[編輯器的操作對照表](../reference/tools.md#fw-editor)寫成，截圖待補。B6 只做到 `fw check`：在 Isaac Sim 中以 ORB-SLAM3 的回饋走到目標，需要能執行 Isaac Sim 的機器，尚未驗證。
+B 章的每個指令、建置、`fw check` 與在測試世界中的執行，都從空資料夾依本文的文字在 fw 的開發容器中做過一遍；完成後的專案與 [`fw/examples/diffbot_fw/`](../../examples/diffbot_fw/) 相同（除了 `robots/diffbot/robot.yaml` 的一個 lidar，以及 `io` 中它的世界端 block `lidar`：留給之後的工作，本教學不使用），可以隨時對照。A 章的圖都在 `orb_slam3_fw` 上建置並執行過，A5 的 ATE 是實際的結果。兩條線都沒有經過 VS Code 的自動操作（tours）：畫布上的操作依[編輯器的操作對照表](../reference/tools.md#fw-editor)寫成，截圖待補。B6 只做到 `fw check`：在 Isaac Sim 中以 ORB-SLAM3 的回饋走到目標，需要能執行 Isaac Sim 的機器，尚未驗證。
 
 ---
 

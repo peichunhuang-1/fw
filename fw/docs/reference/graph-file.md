@@ -98,7 +98,9 @@ left_ctrl:
 
 `hardware` 套用到經由此實例被 `robot://<機器人>/hardware` 連到的每個內部 block（與 block 的 `hardware` 意義相同），因此必須有一條 `robot://<機器人>/hardware -> <實例>.<接腳>` 的連線；`sim` 依 `ports.sim` 綁定內部的埠，規則與 block 的 `sim` 相同。
 
-載入時子圖即展開為一般的圖：實例 `i` 的內部 block `b` 成為框內的 block `i__b`（巢狀時為 `i__j__b`），group 與私有資源同樣加上前綴；連到 `i.<接腳>` 的連線改為連到該接腳所指的內部埠。因此所有檢查、排程與執行皆與手寫的同一張圖相同。子圖內的名稱不可含 `__`；展開後的名稱若與圖中既有的名稱相同則為錯誤。母圖的 `groups` 不可列出實例（迴圈寫在子圖自己的 `groups`）；`taps` 可以 `output: <實例>.<輸出接腳>` 指定實例的輸出接腳，或以 `output: <實例>/<block>.<埠>`、`trace: <實例>/<block>` 指定子圖內部的 block（巢狀時為 `<實例>/<實例>/<block>`）。`fw check --json` 的 `subgraphs` 列出每個實例與其接腳，關於內部 block 的診斷附有 `instance_path`；錯誤碼見 [指令](commands.md)（`fw explain`）。子圖檔的內容也計入 `fw launch` 產生的 launch 檔所記錄的圖的 sha256。
+載入時子圖即展開為一般的圖：實例 `i` 的內部 block `b` 成為框內的 block `i__b`（巢狀時為 `i__j__b`），group 與私有資源同樣加上前綴；連到 `i.<接腳>` 的連線改為連到該接腳所指的內部埠。因此所有檢查、排程與執行皆與手寫的同一張圖相同。子圖內的名稱不可含 `__`；展開後的名稱若與圖中既有的名稱相同則為錯誤。母圖的 `groups` 不可列出實例（迴圈寫在子圖自己的 `groups`）；`taps` 可以 `output: <實例>.<輸出接腳>` 指定實例的輸出接腳，或以 `output: <實例>/<block>.<埠>`、`trace: <實例>/<block>`、`key: <實例>/<block>/<key>` 指定子圖內部的 block（巢狀時為 `<實例>/<實例>/<block>`）。`fw check --json` 的 `subgraphs` 列出每個實例與其接腳，並在 `trees` 列出它自己的行為樹 block 與各自執行的樹檔（`{"slam__tracking": "pkg://orb_slam3_fw/tracking/tracking.tree.yaml"}`），關於內部 block 的診斷附有 `instance_path`；錯誤碼見 [指令](commands.md)（`fw explain`）。子圖檔的內容也計入 `fw launch` 產生的 launch 檔所記錄的圖的 sha256。
+
+**子圖的 probe**。子圖可以提供有名字的 tap 組合，讓放置它的人不必了解內部就能打開：`probes: { <名稱>: [<block>.<port>, <block>, ...] }`，每一項是內部的輸出，沒有點時是行為樹 block 的 trace，且都必須是子圖裡的 block。母圖在 `taps:` 以 `{ probe: <實例>/<名稱>, record: true, publish: false }` 打開（巢狀時為 `<實例>/<實例>/<名稱>`），以這些開關 tap 每一項；母圖另外寫了同一個輸出或 trace 的 tap 時，兩者的開關合併。已安裝套件的子圖檔是唯讀的，用法相同：tap 寫在放置它的圖裡。`fw check --json` 在 `subgraphs[].probes` 列出每個實例的 probe；不存在的 probe、或某一項指向子圖沒有的東西，都是錯誤（錯誤碼 `subgraph_probe`）。
 
 **子圖裡的 URI**。子圖裡連線寫的 URI 依實例與子圖的來源解析：
 

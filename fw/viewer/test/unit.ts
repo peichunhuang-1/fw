@@ -292,6 +292,22 @@ test("each image encoding to RGBA", () => {
   assert.match((compressedImage({ format: "tiff", data: new Uint8Array() }) as { error: string }).error, /'tiff'/);
 });
 
+test("two reads of one chunk at once count its bytes once", async () => {
+  await decompressReady();
+  const one = await McapFile.open(full, { cacheBytes: 1 << 30 });
+  const two = await McapFile.open(full, { cacheBytes: 1 << 30 });
+  try {
+    const c = [...one.channels.values()].find((x) => x.topic.endsWith("odom/out"))!;
+    await one.message(c.id, 3);
+    await Promise.all([two.message(c.id, 3), two.message(c.id, 3)]);
+    assert.ok(one.cachedBytes > 0);
+    assert.equal(two.cachedBytes, one.cachedBytes);
+  } finally {
+    await one.close();
+    await two.close();
+  }
+});
+
 test("a point cloud's fields, and even sampling above the limit", () => {
   const n = 10;
   const data = new Uint8Array(n * 16);
@@ -314,6 +330,8 @@ test("a point cloud's fields, and even sampling above the limit", () => {
   assert.match((cloudPoints({ ...c, is_bigendian: true }) as { error: string }).error, /big-endian/);
   assert.match((cloudPoints({ ...c, fields: [f("x", 0, 5), f("y", 4), f("z", 8)] }) as { error: string }).error, /x is INT32/);
   assert.match((cloudPoints({ ...c, fields: [f("x", 0)] }) as { error: string }).error, /no y, z field/);
+  // A field past its point's end is told, not a RangeError on the last points
+  assert.match((cloudPoints({ ...c, fields: [f("x", 0), f("y", 4), f("z", 14)] }) as { error: string }).error, /z at byte 14 does not fit in a point of 16 bytes/);
 });
 
 test("the panels' frames from sensors.mcap: images, clouds, the tree, json, curves", async () => {

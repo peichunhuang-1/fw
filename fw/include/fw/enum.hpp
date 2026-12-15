@@ -35,7 +35,7 @@ std::int64_t enum_value(const void* p) {
 
 template <class E>
 bool register_enum(std::vector<std::pair<std::string, std::int64_t>> values) {
-    static_assert(is_scoped_enum<E>, "fw: FW_ENUM takes an enum class (§4.13)");
+    static_assert(is_scoped_enum<E>, "fw: FW_ENUM takes an enum class");
     EnumDesc d;
     d.type = type_id<E>();
     d.values = std::move(values);
@@ -50,7 +50,7 @@ bool register_enum(std::vector<std::pair<std::string, std::int64_t>> values) {
 #define FW_DETAIL_ENUM_ENTRY(n) std::pair<std::string, std::int64_t>{#n, static_cast<std::int64_t>(fw_enum_type::n)}
 
 #define FW_ENUM(T, name, ...)                                                                          \
-    static_assert(::fw::detail::is_scoped_enum<T>, "fw: FW_ENUM takes an enum class (§4.13)");        \
+    static_assert(::fw::detail::is_scoped_enum<T>, "fw: FW_ENUM takes an enum class");        \
     FW_REGISTER_TYPE(T, name)                                                                          \
     namespace {                                                                                        \
     const bool FW_PP_CAT(fw_registered_enum_, __LINE__) = [] {                                         \

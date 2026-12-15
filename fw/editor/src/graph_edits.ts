@@ -8,7 +8,7 @@ import type { FileTap, FileTapKind, Target } from "../shared/protocol";
 export type EditResult = { text: string } | { error: string };
 
 export function emptyGraphText(rosDistro: string): string {
-  return `version: 1\nros_distro: ${JSON.stringify(rosDistro)}\nboxes:\n  main:\n    blocks: {}\nedges: []\n`;
+  return `version: 1\nros_distro: ${scalarText(rosDistro, false)}\nboxes:\n  main:\n    blocks: {}\nedges: []\n`;
 }
 
 type Splice = [start: number, end: number, text: string];
@@ -206,7 +206,11 @@ export function rosBoundOf(text: string, name: string): RosBound | null {
   const str = (v: unknown) => (isScalar(v) && v.value !== null ? String(v.value) : null);
   const topics = new Map<string, string>();
   const t = pairOf(d.pair.value, "topics")?.value;
-  if (isMap(t)) for (const pair of t.items) { const v = str(pair.value); if (v) topics.set(keyOf(pair), v); }
+  // A topic written in full ({ topic: /x, stamp: ... }) is bound to its topic
+  if (isMap(t)) for (const pair of t.items) {
+    const v = isMap(pair.value) ? str(pairOf(pair.value, "topic")?.value) : str(pair.value);
+    if (v) topics.set(keyOf(pair), v);
+  }
   const s = pairOf(d.pair.value, "service")?.value;
   const service = isMap(s) ? { name: str(pairOf(s, "name")?.value), timeout: str(pairOf(s, "timeout")?.value) }
     : str(s) !== null ? { name: str(s), timeout: null } : null;
@@ -227,6 +231,17 @@ export function setRosKey(text: string, name: string, map: "topics" | "service" 
   if (at && isScalar(at.value)) {
     const [start, end] = (at.value as unknown as Located).range;
     return { text: apply(text, [[start, end, scalarText(value, !!flow)]]) };
+  }
+  // A topic written in full ({ topic: /x, stamp: ... }): its topic changes, the rest stays
+  if (at && map === "topics" && isMap(at.value)) {
+    const topic = pairOf(at.value, "topic");
+    const inFlow = !!flow || at.value.flow === true;
+    if (topic && isScalar(topic.value)) {
+      const [start, end] = (topic.value as unknown as Located).range;
+      return { text: apply(text, [[start, end, scalarText(value, inFlow)]]) };
+    }
+    if (topic) return { error: `${name}.${map}.${key}.topic is not a single value: change it in the text` };
+    return placed(text, p.root!, ["boxes", d.box, "blocks", name, map, key], `topic: ${scalarText(value, inFlow)}`);
   }
   if (at) return { error: `${name}.${map}.${key} is not a single value: change it in the text` };
   return placed(text, p.root!, ["boxes", d.box, "blocks", name, map], `${key}: ${scalarText(value, !!flow)}`);
@@ -398,12 +413,19 @@ export function setRobot(text: string, name: string, kind: string, robotPath: st
   if (isMap(robots?.value) && pairOf(robots.value, name)) return { text };  // there already
   const fields = [`kind: ${scalarText(kind, true)}`, ...(robotPath ? [`path: ${scalarText(robotPath, true)}`] : []),
                   ...(instance ? [`instance: ${scalarText(instance, true)}`] : [])];
-  let out = placed(text, p.root, ["robots"], `${name}: { ${fields.join(", ")} }`);
+  const entry = `${name}: { ${fields.join(", ")} }`;
+  // A new robots: goes near the top, after ros_distro: (or version:), as the guide writes a graph; else at the end
+  const head = robots || p.root!.flow ? undefined : pairOf(p.root, "ros_distro") ?? pairOf(p.root, "version");
+  let out: EditResult;
+  if (head) {
+    const column = startOf(head.key) - lineStart(text, startOf(head.key));
+    const pad = " ".repeat(column);
+    out = { text: apply(text, [insertLine(text, contentEnd(head.value ?? head.key), `${pad}robots:${eolOf(text)}${pad}  ${entry}`)]) };
+  } else out = placed(text, p.root, ["robots"], entry);
   if ("error" in out || simMode === null) return out;
   const q = parse(out.text);
   if ("error" in q || pairOf(q.root, "sim")) return out;
-  out = placed(out.text, q.root, ["sim"], `mode: ${scalarText(simMode, false)}`);
-  return out;
+  return setSimKey(out.text, "mode", simMode);  // after robots:
 }
 
 // The world's settings (sim-protocol.md): sim: mode or step_timeout, set in place, added, or taken out (value null).
@@ -501,7 +523,7 @@ export function addEdge(text: string, from: string, to: string): EditResult {
 
 // ---- Taps ----
 
-const TAP_KINDS: FileTapKind[] = ["output", "resource", "trace", "key"];
+const TAP_KINDS: FileTapKind[] = ["output", "resource", "trace", "key", "probe"];
 const scalarString = (v: unknown) => (isScalar(v) && v.value !== null ? String(v.value) : null);
 
 function tapItemOf(item: unknown): FileTap | null {
@@ -524,8 +546,21 @@ export function tapsOf(text: string): { taps: FileTap[]; recording: string[] } {
   };
 }
 
-// The block a tap is on, or the resource
-const tapNode = (kind: FileTapKind, ref: string) => (kind === "output" ? nodeOf(ref) : kind === "key" ? ref.split("/")[0] : ref);
+// The boxes that write into the launch's session folder: tap_record: true, or a block whose path names {session}
+export function recordersOf(text: string): string[] {
+  const p = parse(text);
+  const boxes = "error" in p ? undefined : pairOf(p.root, "boxes")?.value;
+  if (!isMap(boxes)) return [];
+  return boxes.items.filter((b) => {
+    const v = pairOf(b.value, "tap_record")?.value;
+    return (isScalar(v) && v.value === true) || JSON.stringify(isMap(b.value) ? b.value.toJSON() : null).includes("{session}");
+  }).map(keyOf);
+}
+
+// The block a tap is on, or the resource. Inside a sub-graph instance (<instance>/<block>.<port>, <instance>/<block>),
+// the instance: the parent graph declares it, in its box.
+const tapNode = (kind: FileTapKind, ref: string) =>
+  kind === "key" || kind === "probe" || ((kind === "output" || kind === "trace") && ref.includes("/")) ? ref.split("/")[0] : kind === "output" ? nodeOf(ref) : ref;
 
 // Turns one switch of a tap on or off in the file. A tap with neither on is taken out; recording sets tap_record: true
 // on the box it is in, which recording needs. period: a new resource tap's, which it must have.
@@ -728,8 +763,10 @@ export function remove(text: string, what: Removal): EditResult {
       const resource = pairOf(t, "resource")?.value;
       const trace = pairOf(t, "trace")?.value;  // a tree's trace: the block
       const key = pairOf(t, "key")?.value;  // a tree's key: block/key
-      if (isScalar(output) && nodes.has(nodeOf(String(output.value)))) return true;
-      if (isScalar(trace) && nodes.has(String(trace.value))) return true;
+      const probe = pairOf(t, "probe")?.value;  // a sub-graph instance's probe: instance/name
+      if (isScalar(probe) && nodes.has(String(probe.value).split("/")[0])) return true;
+      if (isScalar(output) && (nodes.has(nodeOf(String(output.value))) || nodes.has(String(output.value).split("/")[0]))) return true;
+      if (isScalar(trace) && nodes.has(String(trace.value).split("/")[0])) return true;  // a block, or inside an instance
       if (isScalar(key) && nodes.has(String(key.value).split("/")[0])) return true;
       return isScalar(resource) && nodes.has(String(resource.value));
     }));
@@ -882,9 +919,23 @@ export function rename(text: string, from: string, to: string): EditResult {
   }
   const taps = pairOf(root, "taps")?.value;
   if (isSeq(taps)) {
+    // A tree's trace names its block, a tree's key is block/key: the name before the slash is the block's. Inside a
+    // sub-graph instance an output or trace is <instance>/<block>...: the name before the slash is the instance's.
+    const inTreeTap = (v: unknown, keyed: boolean) => {
+      if (!isScalar(v) || typeof v.value !== "string") return;
+      if (keyed ? !v.value.startsWith(from + "/") : v.value !== from) return;
+      const r = (v as unknown as Located).range;
+      const at = r[0] + text.slice(r[0], r[1]).indexOf(from);
+      splices.push([at, at + from.length, to]);
+    };
     for (const t of taps.items) {
       inScalar(pairOf(t, "output")?.value);
       inScalar(pairOf(t, "resource")?.value);
+      inTreeTap(pairOf(t, "trace")?.value, false);
+      inTreeTap(pairOf(t, "trace")?.value, true);
+      inTreeTap(pairOf(t, "output")?.value, true);
+      inTreeTap(pairOf(t, "key")?.value, true);
+      inTreeTap(pairOf(t, "probe")?.value, true);
     }
   }
   const groups = pairOf(root, "groups")?.value;  // a group lists its blocks by name (§4.3 groups)
@@ -1038,7 +1089,19 @@ export function dropSubgraphPortEnds(text: string, drop: (side: string, name: st
     }
     splices.push(...dropItems(text, sidePair.value, sidePair.key, (i) => whole.has(i)));
   }
+  // A sim port binds one inner port (bind: block.port): it goes with it
+  const sim = pairOf(ports, "sim");
+  if (sim && isMap(sim.value))
+    splices.push(...dropItems(text, sim.value, sim.key, (i) => {
+      const bind = simBind(i as Pair);
+      return isScalar(bind) && drop("sim", keyOf(i as Pair), String(bind.value));
+    }));
   return { text: splices.length ? apply(text, splices) : text };
+}
+
+// A sim port's inner port: { bind: block.port }
+function simBind(item: Pair): unknown {
+  return isMap(item.value) ? pairOf(item.value, "bind")?.value : undefined;
 }
 
 // The ports' inner ends that name a block renamed from `from` to `to`
@@ -1063,6 +1126,18 @@ export function renameSubgraphPortEnds(text: string, from: string, to: string): 
       else fix(value, true);
     }
   }
+  const sim = pairOf(ports, "sim");
+  if (sim && isMap(sim.value)) for (const item of sim.value.items) fix(simBind(item), true);
+  // A probe's entries: block.port, or a behavior block's trace (block)
+  const probes = pairOf(p.root, "probes")?.value;
+  if (isMap(probes))
+    for (const probe of probes.items)
+      if (isSeq(probe.value))
+        for (const i of probe.value.items) {
+          if (!isScalar(i) || String(i.value).split(".")[0] !== from) continue;
+          const r = (i as unknown as Located).range;
+          splices.push([r[0], r[1], scalarText(to + String(i.value).slice(from.length), probe.value.flow === true)]);
+        }
   return { text: splices.length ? apply(text, splices) : text };
 }
 
@@ -1072,4 +1147,87 @@ export function subgraphPortSide(text: string, name: string): string | null {
   if ("error" in p) return null;
   const ports = pairOf(p.root, "ports")?.value;
   return Object.keys(PORT_KEY).find((s) => pairOf(pairOf(ports, s)?.value, name)) ?? null;
+}
+
+// ---- A sub-graph's probes (probes: { <name>: [block.port, block] }): sets of taps its author offers ----
+
+export const PROBE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// The probes as written: name -> its entries
+export function probesOf(text: string): Record<string, string[]> {
+  const p = parse(text);
+  if ("error" in p) return {};
+  const probes = pairOf(p.root, "probes")?.value;
+  const out: Record<string, string[]> = {};
+  if (isMap(probes))
+    for (const probe of probes.items)
+      out[keyOf(probe)] = isSeq(probe.value) ? probe.value.items.filter(isScalar).map((i) => String(i.value)) : [];
+  return out;
+}
+
+// Adds entries to a probe, the probe and probes: too when they are not there; an entry it has stays once
+export function addProbeEntries(text: string, probe: string, entries: string[]): EditResult {
+  if (!PROBE_NAME.test(probe)) return { error: `'${probe}' cannot be a probe's name: letters, digits and _, not starting with a digit` };
+  for (const e of entries) {
+    const p = parse(text);
+    if ("error" in p) return { error: p.error! };
+    const probes = pairOf(p.root, "probes");
+    if (probes && !isEmptyValue(probes.value) && !isMap(probes.value)) return { error: "probes: is not a map: change it in the text" };
+    const item = isMap(probes?.value) ? pairOf(probes.value, probe) : undefined;
+    let r: EditResult;
+    if (!item) {
+      r = placed(text, p.root!, ["probes"], `${probe}: [${scalarText(e, true)}]`);
+    } else if (isSeq(item.value)) {
+      if (item.value.items.some((i) => isScalar(i) && String(i.value) === e)) continue;
+      r = { text: apply(text, [insertInto(text, item.value, { path: [], line: `- ${scalarText(e, item.value.flow === true)}` })]) };
+    } else {
+      return { error: `probe '${probe}' is not a list: change it in the text` };
+    }
+    if ("error" in r) return r;
+    text = r.text;
+  }
+  return { text };
+}
+
+// Takes entries out of the probes; a probe left with none goes, and the probes: with none says {}. A probe named:
+// that probe's only, else every probe's.
+export function dropProbeEntries(text: string, goes: (entry: string) => boolean, only: string | null = null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const pair = pairOf(p.root, "probes");
+  if (!pair || !isMap(pair.value)) return { text };
+  const splices: Splice[] = [];
+  const whole = new Set<unknown>();
+  for (const probe of pair.value.items) {
+    if (only !== null && keyOf(probe) !== only) continue;
+    if (!isSeq(probe.value)) continue;
+    const drop = (i: unknown) => isScalar(i) && goes(String(i.value));
+    const kept = probe.value.items.filter((i) => !drop(i));
+    if (kept.length === probe.value.items.length) continue;
+    if (kept.length === 0) whole.add(probe);
+    else splices.push(...dropItems(text, probe.value, probe.key, drop));
+  }
+  splices.push(...dropItems(text, pair.value, pair.key, (i) => whole.has(i)));
+  return { text: splices.length ? apply(text, splices) : text };
+}
+
+export function removeProbe(text: string, name: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const pair = pairOf(p.root, "probes");
+  if (!pair || !isMap(pair.value) || !pairOf(pair.value, name)) return { error: `there is no probe '${name}'` };
+  return { text: apply(text, dropItems(text, pair.value, pair.key, (i) => keyOf(i as Pair) === name)) };
+}
+
+export function renameProbe(text: string, from: string, to: string): EditResult {
+  if (!PROBE_NAME.test(to)) return { error: `'${to}' cannot be a probe's name: letters, digits and _, not starting with a digit` };
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const probes = pairOf(p.root, "probes")?.value;
+  const item = isMap(probes) ? pairOf(probes, from) : undefined;
+  if (!item) return { error: `there is no probe '${from}'` };
+  if (from === to) return { text };
+  if (pairOf(probes, to)) return { error: `there is a probe '${to}' already` };
+  const r = (item.key as unknown as Located).range;
+  return { text: apply(text, [[r[0], r[1], to]]) };
 }

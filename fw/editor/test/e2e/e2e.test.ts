@@ -45,6 +45,14 @@ root:
   Sequence:
     children:
       - pose_ok: { pose: "{pose}" }
+      - SubTree: { tree: trees/e2e_check.tree.yaml, name: check, pose: "{pose}" }
+`;
+// Its SubTree: its numbers run under nav/check
+const BT_SUB = `version: 1
+inputs:
+  pose: { type: geometry_msgs/msg/PoseStamped }
+root:
+  pose_ok: { pose: "{pose}" }
 `;
 const BT_GRAPH = `version: 1
 ros_distro: humble
@@ -81,6 +89,11 @@ async function open(text = GRAPH): Promise<{ uri: vscode.Uri; session: GraphSess
 
 type Page = Pick<GraphSession | TreeSession, "probe">;
 const count = (s: Page, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
+// The graph's details open folded (canvas.tsx): their bar comes with a selection, and opened they stay open
+async function openDetails(s: Page) {
+  await until("the details bar", () => count(s, "#details-toggle"), (n) => n === 1);
+  await s.probe({ action: "click", selector: '#details-toggle[aria-expanded="false"]' });
+}
 const runState = (s: GraphSession) => s.probe({ action: "text", selector: "#run-state" });
 const clickWhenThere = async (s: Page, id: string) => {
   await until(id, () => count(s, `${id}:not(:disabled)`), (n) => n === 1);
@@ -153,6 +166,7 @@ suite("the real fw launch", () => {
 
     // An int has no .msg form: Container::set_tap's own words
     await session.probe({ action: "click", selector: '.react-flow__node[data-id="t"]' });
+    await openDetails(session);
     const tick = '[data-tap="t.tick/publish"]';
     await clickWhenThere(session, tick);
     await until("refused", () => count(session, `${tick}:disabled`), (n) => n === 1);
@@ -232,6 +246,8 @@ suite("the real fw launch", () => {
     const tree = path.join(root, "graphs", "trees", "e2e_nav.tree.yaml");
     fs.mkdirSync(path.dirname(tree), { recursive: true });
     fs.writeFileSync(tree, BT_TREE);
+    const sub = path.join(root, "graphs", "trees", "e2e_check.tree.yaml");
+    fs.writeFileSync(sub, BT_SUB);
     const { uri, session, api } = await open(BT_GRAPH);
     await clickWhenThere(session, "#run");
     await until(`active, with fw check saying ${JSON.stringify(vscode.languages.getDiagnostics(uri).map((d) => d.message))}`, () => count(session, ".box-state-active"), (n) => n === 1);
@@ -246,6 +262,7 @@ suite("the real fw launch", () => {
 
     // The trace, from the graph's details panel
     await until("the click", () => session.probe({ action: "click", selector: nav }), (v) => v !== null);
+    await openDetails(session);
     await clickWhenThere(session, '[data-tap="nav._trace/publish"]');
     await until("the box says the trace is on", () => tapped("_trace"));
 
@@ -262,6 +279,18 @@ suite("the real fw launch", () => {
     assert.equal(await tab.probe({ action: "click", selector: '.react-flow__node[data-id="key:pose"]' }), true);
     await clickWhenThere(tab, '[data-tap="pose/publish"]');
     await until("the box says the key's tap is on", () => tapped("_key/pose"));
+
+    // The SubTree's tab, from its card: bound to nav/check, with its own numbers
+    assert.equal(await tab.probe({ action: "click", selector: "#view-control" }), true);
+    await until("the SubTree's card", () => count(tab, '.react-flow__node-card[data-id="1"]'), (n) => n === 1);
+    assert.equal(await tab.probe({ action: "dblclick", selector: '.react-flow__node-card[data-id="1"]' }), true);
+    const subTab = (await until("the SubTree's tab", () => api.trees!.session(vscode.Uri.file(sub))))!;
+    await until("bound to it", () => subTab.bound?.instance, (i) => i === "nav/check");
+    await until(`its numbers, with ${JSON.stringify(subTab.bindingOptions())} and ${trees()}`, () => subTab.liveView()?.nodes ?? null,
+                (n) => n !== null && Object.keys(n).length > 0);
+    await until("its root's colour", () => subTab.probe({ action: "attr", selector: '.react-flow__node-card[data-id=""] .tree-card', name: "data-status" }),
+                (v) => typeof v === "string" && v !== "");
+    assert.ok(await count(subTab, '.live-dot[data-last="success"]') >= 1, "pose_ok returned success last");
 
     await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
     await clickWhenThere(session, "#stop");
@@ -324,6 +353,7 @@ suite("the simulated world on the canvas", () => {
 
     // A device's output to a sensor of its type
     await until("its ports", () => count(session, '[data-port="wheels.speeds"] .react-flow__handle'), (n) => n === 1);
+    await until("the world in view", () => session.probe({ action: "onCanvas", selector: '[data-resource="joints"] .react-flow__handle' }), (v) => v === true);
     await session.probe({ action: "drag", from: '[data-port="wheels.speeds"] .react-flow__handle', to: '[data-resource="joints"] .react-flow__handle' });
     await until("the binding in the file", doc, (t) => t.includes("wheels: { device: WheelJs, sim: { speeds: joints } }"));
     await until("its line", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
@@ -337,6 +367,7 @@ suite("the simulated world on the canvas", () => {
 
     // The details: the written input to the actuator, from what fits
     await session.probe({ action: "click", selector: '.react-flow__node[data-id="wheels"] .block-name' });
+    await openDetails(session);
     await until("the binding's choice", () => count(session, '#details-sim select[data-sim-port="cmd"]'), (n) => n === 1);
     assert.deepEqual(await session.probe({ action: "texts", selector: '#details-sim select[data-sim-port="cmd"] option' }), ["— not bound", "wheels"]);
     await session.probe({ action: "select", selector: '#details-sim select[data-sim-port="cmd"]', value: "wheels" });
@@ -349,6 +380,7 @@ suite("the simulated world on the canvas", () => {
       return more[0];
     };
     session.pick = async () => "truth/base_link" as never;
+    session.ask = async (_prompt, _hint, _problem, value) => value;  // the output's name: the resource's, as offered
     await clickWhenThere(session, "#new-block");
     await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/.test(t));
     assert.deepEqual(kinds, ["from the world (sim only)"]);
@@ -398,15 +430,22 @@ suite("the simulated world on the canvas", () => {
     assert.equal(await count(session, ".world .world-row"), 4, "the robot node as it was");
     assert.equal(await count(session, ".react-flow__edge.edge-sim"), 1);
 
-    // Made again in one move: the sensor dragged out of the robot node to empty canvas, a block bound to it
+    // Made again in one move: the sensor dragged out of the robot node to empty canvas, a block bound to it, its
+    // output named as asked (2026-12-15, mission 03 F3: the tutorial's pose, not the resource's base_link)
+    let asked = "";
+    session.ask = async (prompt) => {
+      asked = prompt;
+      return "pose";
+    };
     await session.probe({ action: "dragBy", from: '[data-resource="truth/base_link"] .react-flow__handle', dx: -300, dy: 200 });
-    await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/.test(t));
+    await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ pose: truth\/base_link \}, targets: \[sim\] \}/.test(t));
+    assert.ok(asked.includes("truth/base_link"), asked);
     await until("its line", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
 
     // An error in the file (a block that names no kind): fw check does not read it, and the robot node stays
     const edit = new vscode.WorkspaceEdit();
     const live = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!;
-    const written = /sim: \{ base_link: truth\/base_link \}, /.exec(live.getText())!;
+    const written = /sim: \{ pose: truth\/base_link \}, /.exec(live.getText())!;
     edit.delete(uri, new vscode.Range(live.positionAt(written.index), live.positionAt(written.index + written[0].length)));
     await vscode.workspace.applyEdit(edit);
     await until("fw check's error", () => vscode.languages.getDiagnostics(uri).filter((d) => d.message.includes("names its kind once")).length,
@@ -503,6 +542,9 @@ suite("the simulated world on the canvas", () => {
     await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
     // Sim: both, and they cannot be hidden
     await until("its device's pins", async () => [await count(session, pin("speeds")), await count(session, pin("cmd"))], (v) => v[0] === 1 && v[1] === 1);
+    // The canvas fits the world into view a render after the pins come (fitView is queued): a drag before that ends
+    // where the sensor was, off a narrow canvas, and finds no handle there
+    await until("the world in view", () => session.probe({ action: "onCanvas", selector: '[data-resource="imu"] .react-flow__handle' }), (v) => v === true);
     // To a sensor of another type: refused from the node as from the block, with why (the rules read the group's block)
     const before = doc();
     await session.probe({ action: "drag", from: pin("speeds"), to: '[data-resource="imu"] .react-flow__handle' });
@@ -594,9 +636,10 @@ boxes:
       offered.push(choices.map((c) => c.value));
       return choices[0].value as never;
     };
-    // The robot's list shows at once and takes the running world's robots as they come: here, with all of it
-    second.session.pickSoon = async (title, now, later) => second.session.pick(title, [...(await later), ...now]);
+    // The robot's list shows at once and takes the running world's robots below it as they come: here, with all of it
+    second.session.pickSoon = async (title, now, later) => second.session.pick(title, [...now, ...(await later)]);
     second.session.pickKind = async (more: string[] = []) => more[0];
+    second.session.ask = async (_prompt, _hint, _problem, value) => value;  // the output's name: the resource's
     await clickWhenThere(second.session, "#new-block");
     await until("robots: in the file", doc2, (t) => t.includes(`rover: { kind: rover, path: ${path.join(robots, "rover")} }`));
     assert.deepEqual(offered[0], ["root:rover", "\0file", "\0root"]);
@@ -604,6 +647,21 @@ boxes:
     assert.ok(offered[1].includes("imu") && !offered[1].includes("wheels"), `the robot's sensors, not its actuators: ${offered[1]}`);
     await until("the robot node", () => count(second.session, ".world-real #add-robot"), (n) => n === 1);
     assert.equal(await second.session.probe({ action: "text", selector: "#add-robot" }), "Change robot…");
+    // A robot.yaml…: the file dialog starts in the project's robots/ (B1.2 keeps the robot there), else the graph's folder
+    const starts: string[] = [];
+    second.session.pickSoon = async () => "\0file" as never;
+    second.session.pickRobot = async (from: string) => (starts.push(from), undefined);
+    const robotsHere = path.join(root, "robots"), had = fs.existsSync(robotsHere);
+    if (had) fs.renameSync(robotsHere, robotsHere + ".away");
+    try {
+      await second.session.addRobot();
+      fs.mkdirSync(robotsHere);
+      await second.session.addRobot();
+    } finally {
+      fs.rmSync(robotsHere, { recursive: true, force: true });
+      if (had) fs.renameSync(robotsHere + ".away", robotsHere);
+    }
+    assert.deepEqual(starts, [path.join(root, "graphs"), robotsHere]);
   });
 
   // The robot's hardware mapped on the canvas (plan sim-usability A2), not in the text: a field whose name the robot
@@ -639,6 +697,7 @@ edges:
     await session.probe({ action: "click", selector: "#problems-button" });  // the list closed
     // The details: each field and the entries that fit it, with the value each gives in the field's unit
     await session.probe({ action: "click", selector: '.react-flow__node[data-id="go"] .block-name' });
+    await openDetails(session);
     const choice = (f: string) => `#details-hardware select[data-hardware-select="hw.${f}"]`;
     await until("the fields' choices", () => count(session, `${choice("track")}, ${choice("wheel_radius")}`), (n) => n === 2);
     assert.deepEqual(await session.probe({ action: "texts", selector: `${choice("track")} option` }), ["tracks = 0.34 m", "wheel_radius = 0.06 m (60 mm)"]);

@@ -43,6 +43,11 @@ cutoff: 25.0   # Hz
 #include "types/wheels.hpp"
 
 namespace {
+// The angle a wheel turned between two readings. The encoders' angle may wrap (the world's joint_state gives it within
+// [-2*pi, 2*pi)): a jump of a whole number of turns is a wrap, not motion. Exact while a wheel turns less than half a
+// turn a cycle (1570 rad/s at 500 Hz).
+double turned(double now, double before) { return std::remainder(now - before, 2 * M_PI); }
+
 class SpeedEstimator {
   public:
     void operator()(const fw::Msg<diffbot_fw::WheelAngles>& angles, const diffbot_fw::EstimatorParams& p,
@@ -51,8 +56,8 @@ class SpeedEstimator {
         if (have_ && now > last_ns_) {
             const double dt = (now - last_ns_) * 1e-9;
             const double a = 1.0 - std::exp(-2 * M_PI * p.cutoff * dt);  // the filter's step, for this dt
-            speed_.left += a * ((angles->left - last_.left) / dt - speed_.left);
-            speed_.right += a * ((angles->right - last_.right) / dt - speed_.right);
+            speed_.left += a * (turned(angles->left, last_.left) / dt - speed_.left);
+            speed_.right += a * (turned(angles->right, last_.right) / dt - speed_.right);
             speeds = fw::make_msg(speed_, angles.stamp());
         }
         if (!have_ || now > last_ns_) last_ = *angles, last_ns_ = now, have_ = true;
@@ -75,6 +80,7 @@ FW_REGISTER_ALGORITHM_CLASS(SpeedEstimator,
 
 - `fw::Msg<T>` carries the data's timestamp. The speed is computed from the angles' time difference and sent with the angles' timestamp: it is the speed *at that moment*, not at the moment it was computed.
 - The output is an `fw::Optional`: the first angle has no previous one to subtract, so nothing is sent.
+- `turned` takes a jump of a whole turn for no motion: the world's `joint_state` gives a wheel's angle within [-2π, 2π), so it wraps; `std::remainder` keeps the difference within half a turn, exact while a wheel turns less than half a turn a cycle.
 - `ON_ACTIVATE` clears the state: it is called at every start and whenever the world starts over ([When the world starts over](../concepts/sim.md#when-the-world-starts-over)), so an angle from before a reset is never subtracted from one after it.
 
 ## B3.2 The speed controller: the actuator WheelPid

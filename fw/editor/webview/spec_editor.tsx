@@ -1,7 +1,8 @@
 // Symbol Editor & Type Editor Webview (block editor plan 2a.3 / 2a.4).
 // Pure React JSX auto-escaping, strict CSP, zero unsafe DOM sinks, zero native browser popups.
 import "./spec_editor.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ErrorInfo, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   computeExplicitRenames,
@@ -46,6 +47,8 @@ import type {
   SpecTypeRow,
   ToSpecWebview,
 } from "../shared/spec_protocol";
+import { TYPE_TAG_LABEL } from "../shared/type_tags";
+import { Icon } from "./icons";
 import { SpecPropertyPanel } from "./spec_property_panel";
 import type { SubViewTarget } from "./spec_property_panel";
 import { TypeEditorStage } from "./spec_type_view";
@@ -140,6 +143,43 @@ function applySubViewRef(
   if (!list[target.index]) return parentSpec;
   list[target.index] = { ...list[target.index], [target.propKey]: typeRef };
   return { ...parentSpec, [target.arrayKey]: list };
+}
+
+// The row of fw types a type reference names, for its tag and its file: none for a {cpp} spelling or an ID not listed
+function typeRowOf(t: unknown, types: readonly SpecTypeRow[]): SpecTypeRow | undefined {
+  const id = t && typeof t === "object" ? (t as { id?: string }).id : undefined;
+  return id ? types.find((r) => r.id === id) : undefined;
+}
+
+// A pin's mark of what its type is (hardware, params, message...): quiet dot + mono label instead of loud bordered chip.
+function TypeTagChip({ row }: { row: SpecTypeRow | undefined }) {
+  if (!row?.tag) return null;
+  const l = TYPE_TAG_LABEL[row.tag];
+  return (
+    <span className={`se-tag-label se-tag-${row.tag}`} title={l.title}>
+      <span className="se-tag-dot" />
+      <span>{l.short}</span>
+    </span>
+  );
+}
+function tagClass(row: SpecTypeRow | undefined): string {
+  return row?.tag ? ` se-tagged se-tag-${row.tag}` : "";
+}
+
+// One of the block's settings in the middle of the symbol. One whose type is in the project opens its header on a
+// double-click, as a file on the canvas does.
+function CoreCard({ label, value, row, onOpen }: { label: string; value: string; row?: SpecTypeRow; onOpen?: () => void }) {
+  return (
+    <div
+      className={`se-core-item${tagClass(row)}${onOpen ? " se-core-link" : ""}`}
+      title={onOpen ? `${value}\nDouble-click to open ${row?.file ?? "its file"}` : value}
+      onDoubleClick={onOpen ? (e) => { e.stopPropagation(); onOpen(); } : undefined}
+    >
+      <span className="se-core-key">{label}</span>
+      <span className="se-core-value">{value}</span>
+      {onOpen && <span className="se-core-open"><Icon name="externalLink" size={12} /></span>}
+    </div>
+  );
 }
 
 function shortTypeLabel(t: unknown): string {
@@ -782,7 +822,8 @@ function App() {
             data-testid="btn-subview-back"
             onClick={cancelSubView}
           >
-            ← Back to {String(spec?.name ?? "Block")}
+            <Icon name="arrowLeft" size={13} />
+            <span>Back to {String(spec?.name ?? "Block")}</span>
           </button>
           <span>New type for {subViewTarget.label}</span>
         </div>
@@ -790,8 +831,8 @@ function App() {
       {isReadOnlyActive && (
         <div className="se-banner se-banner-warn" data-testid="readonly-banner">
           <span>
-            <strong>Read-only{fromManifest ? " (from manifest)" : ""}:</strong>{" "}
-            {readOnlyReason || "This registration cannot be edited automatically."}
+            <span className="se-banner-title">Read-only{fromManifest ? " (from manifest)" : ""}:</span>{" "}
+            {readOnlyReason || "This registration cannot be edited automatically"}
           </span>
           {sourceFile && (
             <button
@@ -826,15 +867,15 @@ function App() {
       {!inSubView && editMode && !isReadOnlyActive && effectiveLevel === "refused" && (
         <div className="se-banner se-banner-error" data-testid="level-refused-banner">
           <span>
-            <strong>Edit refused (BE7 Level 3):</strong>{" "}
-            {errors.map((e) => e.message).join("; ") || "This structural change must be performed manually."}
+            <span className="se-banner-title">Cannot apply automatically:</span>{" "}
+            {errors.map((e) => e.message).join("; ") || "This structural change must be performed manually"}
           </span>
         </div>
       )}
       {!inSubView && editMode && !isReadOnlyActive && effectiveLevel === "listed" && effectiveTodos.length > 0 && (
         <div className="se-banner se-banner-warn se-banner-stack" data-testid="level-listed-banner">
           <div className="se-banner-head">
-            <strong>Manual follow-up required (BE7 Level 2 — existing method bodies are kept):</strong>
+            <span className="se-banner-title">Manual updates required (method bodies preserved):</span>
           </div>
           <div className="se-todo-list">
             {effectiveTodos.map((t, i) => (
@@ -928,7 +969,7 @@ function App() {
             testId="kind-select"
             value={kind}
             includeEmptyOption={false}
-            searchPlaceholder="Search kinds…"
+            searchPlaceholder="Search kinds"
             minMenuWidth={200}
             groups={
               activeMode === "symbol"
@@ -1157,10 +1198,19 @@ function App() {
                           inputs.map((inp, idx) => {
                             const sev = highestSeverity(problemsAtPath(problems, `/inputs/${idx}`));
                             const isSel = activeSelection.kind === "input" && activeSelection.index === idx;
+                            const row = typeRowOf(inp.type, types);
+                            const mods = [
+                              typeof inp.role === "string" ? inp.role : "",
+                              inp.watchdog !== undefined ? "wd" : "",
+                              inp.queue !== undefined ? "q" : "",
+                              inp.init !== undefined ? "init" : "",
+                              Boolean(inp.optional) ? "opt" : "",
+                              Boolean(inp.coalesce) ? "coal" : "",
+                            ].filter(Boolean);
                             return (
                               <div
                                 key={idx}
-                                className={`se-pin-row ${isSel ? "selected" : ""}`}
+                                className={`se-pin-row ${isSel ? "selected" : ""}${tagClass(row)}`}
                                 data-testid={`pin-in-${idx}`}
                                 onClick={() => setActiveSelection({ kind: "input", index: idx })}
                               >
@@ -1169,42 +1219,43 @@ function App() {
                                   <div className="se-pin-name-line">
                                     {sev && <span className={`se-dot se-dot-${sev}`} />}
                                     <span>{String(inp.name ?? "")}</span>
-                                    {typeof inp.role === "string" && <span className="se-chip">{inp.role}</span>}
-                                    {inp.watchdog !== undefined && <span className="se-chip">wd</span>}
-                                    {inp.queue !== undefined && <span className="se-chip">q</span>}
-                                    {inp.init !== undefined && <span className="se-chip">init</span>}
-                                    {Boolean(inp.optional) && <span className="se-chip">opt</span>}
-                                    {Boolean(inp.coalesce) && <span className="se-chip">coal</span>}
+                                    <TypeTagChip row={row} />
                                   </div>
-                                  <div className="se-pin-type">{shortTypeLabel(inp.type)}</div>
+                                  <div className="se-pin-type">
+                                    {shortTypeLabel(inp.type)}
+                                    {mods.length > 0 ? ` · ${mods.join(" · ")}` : ""}
+                                  </div>
                                 </div>
                                 <div className="se-pin-controls" onClick={(e) => e.stopPropagation()}>
                                   <button
                                     type="button"
-                                    className="se-btn se-btn-xs se-btn-ghost"
+                                    className="se-btn se-btn-icon se-btn-ghost"
                                     disabled={idx === 0}
                                     title="Move up"
+                                    aria-label="Move up"
                                     onClick={() => reorderInArray("inputs", idx, -1, "input")}
                                   >
-                                    ↑
+                                    <Icon name="arrowUp" size={12} />
                                   </button>
                                   <button
                                     type="button"
-                                    className="se-btn se-btn-xs se-btn-ghost"
+                                    className="se-btn se-btn-icon se-btn-ghost"
                                     disabled={idx === inputs.length - 1}
                                     title="Move down"
+                                    aria-label="Move down"
                                     onClick={() => reorderInArray("inputs", idx, 1, "input")}
                                   >
-                                    ↓
+                                    <Icon name="arrowDown" size={12} />
                                   </button>
                                   <button
                                     type="button"
-                                    className="se-btn se-btn-xs se-btn-ghost"
+                                    className="se-btn se-btn-icon se-btn-ghost"
                                     data-testid={`remove-input-${idx}`}
                                     title="Remove input"
+                                    aria-label="Remove input"
                                     onClick={() => removeFromArray("inputs", idx)}
                                   >
-                                    ×
+                                    <Icon name="x" size={12} />
                                   </button>
                                 </div>
                               </div>
@@ -1215,26 +1266,33 @@ function App() {
 
                       {/* Center Core */}
                       <div className="se-symbol-core" onClick={() => setActiveSelection({ kind: "block" })}>
-                        {activeSpec.period !== undefined && (
-                          <div className="se-core-item">
-                            period: {formatDurationValue((activeSpec.period as Record<string, unknown>).period)}
-                          </div>
+                        {typeof activeSpec.period === "object" && activeSpec.period !== null && (
+                          <CoreCard label="period" value={formatDurationValue((activeSpec.period as Record<string, unknown>).period)} />
                         )}
-                        {activeSpec.params !== undefined && (
-                          <div className="se-core-item">params: {shortTypeLabel(activeSpec.params)}</div>
-                        )}
+                        {activeSpec.params !== undefined && (() => {
+                          const row = typeRowOf(activeSpec.params, types);
+                          const file = row?.file;
+                          return (
+                            <CoreCard
+                              label="params"
+                              value={shortTypeLabel(activeSpec.params)}
+                              row={row}
+                              onOpen={file ? () => vscodeApi.postMessage({ type: "openFile", file }) : undefined}
+                            />
+                          );
+                        })()}
                         {typeof activeSpec.prefix === "string" && activeSpec.prefix && (
-                          <div className="se-core-item">prefix: {activeSpec.prefix}://</div>
+                          <CoreCard label="prefix" value={`${activeSpec.prefix}://`} />
                         )}
-                        {Boolean(activeSpec.one_instance) && <div className="se-core-item">ONE_INSTANCE</div>}
+                        {Boolean(activeSpec.one_instance) && <CoreCard label="instance" value="ONE_INSTANCE" />}
                         {activeSpec.srv !== undefined && (
-                          <div className="se-core-item">srv: {shortTypeLabel(activeSpec.srv)}</div>
+                          <CoreCard label="srv" value={shortTypeLabel(activeSpec.srv)} />
                         )}
                         {typeof activeSpec.on_error === "string" && activeSpec.on_error && (
-                          <div className="se-core-item">on_error: {activeSpec.on_error}</div>
+                          <CoreCard label="on_error" value={activeSpec.on_error} />
                         )}
                         {!activeSpec.period && !activeSpec.params && !activeSpec.prefix && !activeSpec.srv && (
-                          <span>Click to edit block properties</span>
+                          <span className="se-core-empty">Click to edit block properties</span>
                         )}
                       </div>
 
@@ -1261,51 +1319,61 @@ function App() {
                           outputs.map((out, idx) => {
                             const sev = highestSeverity(problemsAtPath(problems, `/outputs/${idx}`));
                             const isSel = activeSelection.kind === "output" && activeSelection.index === idx;
+                            const row = typeRowOf(out.type, types);
+                            const mods = [
+                              Boolean(out.device) ? "dev" : "",
+                              out.stream !== undefined ? `stream:${String(out.stream)}` : "",
+                              Boolean(out.guaranteed) ? "guar" : "",
+                            ].filter(Boolean);
                             return (
                               <div
                                 key={idx}
-                                className={`se-pin-row se-pin-row-out ${isSel ? "selected" : ""}`}
+                                className={`se-pin-row se-pin-row-out ${isSel ? "selected" : ""}${tagClass(row)}`}
                                 data-testid={`pin-out-${idx}`}
                                 onClick={() => setActiveSelection({ kind: "output", index: idx })}
                               >
                                 <div className="se-pin-controls" onClick={(e) => e.stopPropagation()}>
                                   <button
                                     type="button"
-                                    className="se-btn se-btn-xs se-btn-ghost"
+                                    className="se-btn se-btn-icon se-btn-ghost"
                                     disabled={idx === 0}
                                     title="Move up"
+                                    aria-label="Move up"
                                     onClick={() => reorderInArray("outputs", idx, -1, "output")}
                                   >
-                                    ↑
+                                    <Icon name="arrowUp" size={12} />
                                   </button>
                                   <button
                                     type="button"
-                                    className="se-btn se-btn-xs se-btn-ghost"
+                                    className="se-btn se-btn-icon se-btn-ghost"
                                     disabled={idx === outputs.length - 1}
                                     title="Move down"
+                                    aria-label="Move down"
                                     onClick={() => reorderInArray("outputs", idx, 1, "output")}
                                   >
-                                    ↓
+                                    <Icon name="arrowDown" size={12} />
                                   </button>
                                   <button
                                     type="button"
-                                    className="se-btn se-btn-xs se-btn-ghost"
+                                    className="se-btn se-btn-icon se-btn-ghost"
                                     data-testid={`remove-output-${idx}`}
                                     title="Remove output"
+                                    aria-label="Remove output"
                                     onClick={() => removeFromArray("outputs", idx)}
                                   >
-                                    ×
+                                    <Icon name="x" size={12} />
                                   </button>
                                 </div>
                                 <div className="se-pin-info">
                                   <div className="se-pin-name-line">
-                                    {Boolean(out.device) && <span className="se-chip">dev</span>}
-                                    {out.stream !== undefined && <span className="se-chip">stream:{String(out.stream)}</span>}
-                                    {Boolean(out.guaranteed) && <span className="se-chip">guar</span>}
+                                    <TypeTagChip row={row} />
                                     <span>{String(out.name ?? "")}</span>
                                     {sev && <span className={`se-dot se-dot-${sev}`} />}
                                   </div>
-                                  <div className="se-pin-type">{shortTypeLabel(out.type)}</div>
+                                  <div className="se-pin-type">
+                                    {shortTypeLabel(out.type)}
+                                    {mods.length > 0 ? ` · ${mods.join(" · ")}` : ""}
+                                  </div>
                                 </div>
                                 <OutputPinIcon device={Boolean(out.device)} />
                               </div>
@@ -1337,13 +1405,14 @@ function App() {
                                   {Boolean(r.nonblocking) && <span className="se-chip">NB</span>}
                                   <button
                                     type="button"
-                                    className="se-btn se-btn-xs se-btn-ghost"
+                                    className="se-btn se-btn-icon se-btn-ghost"
+                                    aria-label="Remove resource"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       removeFromArray("resources", idx);
                                     }}
                                   >
-                                    ×
+                                    <Icon name="x" size={12} />
                                   </button>
                                 </span>
                               );
@@ -1376,13 +1445,14 @@ function App() {
                                   <span>{String(c.name ?? "")}</span>
                                   <button
                                     type="button"
-                                    className="se-btn se-btn-xs se-btn-ghost"
+                                    className="se-btn se-btn-icon se-btn-ghost"
+                                    aria-label="Remove call"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       removeFromArray("calls", idx);
                                     }}
                                   >
-                                    ×
+                                    <Icon name="x" size={12} />
                                   </button>
                                 </span>
                               );
@@ -1415,13 +1485,14 @@ function App() {
                                   <span>{String(s.name ?? "")}</span>
                                   <button
                                     type="button"
-                                    className="se-btn se-btn-xs se-btn-ghost"
+                                    className="se-btn se-btn-icon se-btn-ghost"
+                                    aria-label="Remove serve"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       removeFromArray("serves", idx);
                                     }}
                                   >
-                                    ×
+                                    <Icon name="x" size={12} />
                                   </button>
                                 </span>
                               );
@@ -1493,7 +1564,7 @@ function App() {
                             {matrixPorts.map((p) => (
                               <th key={`${p.group}:${p.name}`}>
                                 <div>{p.name}</div>
-                                <div className="se-chip">{p.group}</div>
+                                <div className="se-matrix-port-group">{p.group}</div>
                               </th>
                             ))}
                           </tr>
@@ -1513,21 +1584,22 @@ function App() {
                                   onClick={() => setActiveSelection({ kind: "handler", index: hIdx })}
                                 >
                                   <div className="se-handler-row-head">
-                                    <span>
-                                      {hSev && <span className={`se-dot se-dot-${hSev}`} />}{" "}
-                                      <span className="se-chip">{h.kind}</span>{" "}
+                                    <span className="se-handler-head-left">
+                                      {hSev && <span className={`se-dot se-dot-${hSev}`} />}
+                                      <span className="se-chip">{h.kind}</span>
                                       <span className="se-handler-method">{method}</span>
                                     </span>
                                     <button
                                       type="button"
-                                      className="se-btn se-btn-xs se-btn-ghost"
+                                      className="se-btn se-btn-icon se-btn-ghost"
                                       title="Remove handler"
+                                      aria-label="Remove handler"
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         removeHandler(hIdx);
                                       }}
                                     >
-                                      ×
+                                      <Icon name="x" size={12} />
                                     </button>
                                   </div>
                                   {sig && <div className="se-handler-sig">{sig}</div>}
@@ -1546,7 +1618,7 @@ function App() {
                                   return (
                                     <td key={`${p.group}:${p.name}`} data-testid={`matrix-${method}-${p.name}`}>
                                       <div className="se-matrix-cell-controls">
-                                        {allowed.includes("trigger") && <span className="se-pill">TRIG</span>}
+                                        {allowed.includes("trigger") && <span className="se-matrix-trig">trig</span>}
                                         {allowed.includes("uses") && (
                                           <label className="se-matrix-check" title={`USES("${p.name}")`}>
                                             <input
@@ -1606,7 +1678,7 @@ function App() {
                 onClick={() => setBottomTab("problems")}
               >
                 <span>Problems</span>
-                <span className="se-pill" data-testid="problems-count">
+                <span className={`se-tab-count${errors.length > 0 ? " se-tab-count-err" : ""}`} data-testid="problems-count">
                   {errors.length}E / {warnings.length}W
                 </span>
               </button>
@@ -1618,7 +1690,7 @@ function App() {
                   onClick={() => setBottomTab("diff")}
                 >
                   <span>Diff</span>
-                  <span className="se-pill" data-testid="diff-count">
+                  <span className="se-tab-count" data-testid="diff-count">
                     {applyDiffs.length}
                   </span>
                 </button>
@@ -1630,7 +1702,7 @@ function App() {
                 onClick={() => setBottomTab("preview")}
               >
                 <span>Preview</span>
-                <span className="se-pill">{previewFiles.length}</span>
+                <span className="se-tab-count">{previewFiles.length}</span>
               </button>
               <button
                 type="button"
@@ -1639,7 +1711,7 @@ function App() {
                 onClick={() => setBottomTab("build")}
               >
                 <span>Build</span>
-                <span className="se-pill">{derived?.build.length ?? 0}</span>
+                <span className="se-tab-count">{derived?.build.length ?? 0}</span>
               </button>
             </div>
 
@@ -1647,12 +1719,12 @@ function App() {
               {bottomTab === "problems" && (
                 <div className="se-problem-list" data-testid="problems-list">
                   {problems.length === 0 ? (
-                    <div className="se-muted">No problems.</div>
+                    <div className="se-muted">No problems</div>
                   ) : (
                     problems.map((p, i) => (
                       <div
                         key={i}
-                        className="se-problem-item"
+                        className={`se-problem-item se-problem-item-${p.severity}`}
                         data-testid={`problem-item-${i}`}
                         onClick={() => setActiveSelection(selectionFromPointer(p.path))}
                       >
@@ -1682,10 +1754,10 @@ function App() {
                   ) : applyDiffs.length === 0 ? (
                     <div className="se-muted">
                       {effectiveLevel === "refused"
-                        ? "Edit refused (BE7 Level 3): no files will be modified."
+                        ? "Cannot apply automatically — no files will be modified"
                         : hasErrors
-                          ? "Fix errors above to preview cross-file diff."
-                          : "No pending edits (byte-identical to source)."}
+                          ? "Fix errors above to preview cross-file diff"
+                          : "No pending edits (matches source)"}
                     </div>
                   ) : (
                     <>
@@ -1728,7 +1800,7 @@ function App() {
                 <div data-testid="preview-pane">
                   {previewFiles.length === 0 ? (
                     <div className="se-muted">
-                      {hasErrors ? "Fix errors above to preview generated files." : "No file preview available."}
+                      {hasErrors ? "Fix errors above to preview generated files" : "No file preview available"}
                     </div>
                   ) : (
                     <>
@@ -1812,4 +1884,43 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+class SpecErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Error is rendered in the fallback banner below.
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="se-root">
+          <div className="se-banner se-banner-error" data-testid="render-error">
+            <span>Spec Editor crashed: {this.state.error.message || String(this.state.error)}</span>
+            <button
+              type="button"
+              className="se-btn se-btn-xs"
+              onClick={() => this.setState({ error: null })}
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+createRoot(document.getElementById("root")!).render(
+  <SpecErrorBoundary>
+    <App />
+  </SpecErrorBoundary>,
+);

@@ -18,8 +18,8 @@ export type BoxNode = Node<BoxFrame, "box">;
 // A control-loop group's outline (§4.3 groups): around its blocks, inside their box's frame
 // pins: in the group's tab, the ports its folded node shows, on the outline's sides
 type GroupFrame = { group: GraphGroup; box: string | null; target: boolean; pins: { inputs: Pin[]; outputs: Pin[] } | null };
-export const PIN_STEP = 22;
-export const PIN_H = 18;  // a pin's height: .group-pin
+export const PIN_STEP = 24;
+export const PIN_H = 20;  // a pin's height: .group-pin
 // In a group's tab the outline's sides carry pins: room for their lines to turn into the blocks' ports
 export const PIN_ROOM = 56;
 export type GroupNode = Node<GroupFrame, "group">;
@@ -30,8 +30,8 @@ export const isBoxId = (id: string) => id.startsWith(BOX_ID) && !id.includes(":/
 export const GROUP_ID = "group:";
 export const isGroupId = (id: string) => id.startsWith(GROUP_ID) && !id.includes("://");
 export const isFrameId = (id: string) => isBoxId(id) || isGroupId(id);
-export const GROUP_MARGIN = 10;
+export const GROUP_MARGIN = 12;
 export const GROUP_TITLE = 24;
-export const MARGIN = 18;
-export const TITLE = 30;
+export const MARGIN = 20;
+export const TITLE = 32;
 export const EMPTY_BOX = { width: 220, height: 90 };

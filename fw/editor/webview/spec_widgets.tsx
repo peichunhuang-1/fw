@@ -2,6 +2,7 @@
 // Security: 100% React JSX auto-escaping; zero dangerouslySetInnerHTML / innerHTML; zero alert/confirm/prompt/console.log.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Icon } from "./icons";
 import {
   fieldKindCapabilities,
   fieldTypeCandidatesForKind,
@@ -29,50 +30,50 @@ import type {
 export function InputPinIcon({ role }: { role?: string }) {
   if (role === "latest") {
     return (
-      <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
-        <circle cx="5" cy="7" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-        <line x1="9" y1="7" x2="17" y2="7" stroke="currentColor" strokeWidth="1.6" />
+      <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
+        <circle cx="5" cy="7" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <line x1="8.5" y1="7" x2="17" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>
     );
   }
   if (role === "sync") {
     return (
-      <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
+      <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
         <polygon points="5,2.5 9.5,7 5,11.5 0.5,7" fill="currentColor" />
-        <line x1="9.5" y1="7" x2="17" y2="7" stroke="currentColor" strokeWidth="1.6" />
+        <line x1="9.5" y1="7" x2="17" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>
     );
   }
   if (role === "inout") {
     return (
-      <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
+      <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
         <polygon points="1,7 6,3.5 6,10.5" fill="currentColor" />
-        <line x1="6" y1="7" x2="12" y2="7" stroke="currentColor" strokeWidth="1.6" />
+        <line x1="6" y1="7" x2="12" y2="7" stroke="currentColor" strokeWidth="1.5" />
         <polygon points="17,7 12,3.5 12,10.5" fill="currentColor" />
       </svg>
     );
   }
   if (role === "trigger") {
     return (
-      <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
-        <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.6" />
+      <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
+        <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         <polygon points="10,2.5 17,7 10,11.5" fill="currentColor" />
       </svg>
     );
   }
   return (
-    <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
-      <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.4" />
-      <polygon points="10,3 16.5,7 10,11" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
+      <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <polygon points="10,3 16.5,7 10,11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
     </svg>
   );
 }
 
 export function OutputPinIcon({ device }: { device?: boolean }) {
   return (
-    <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
-      <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth={device ? "2.1" : "1.6"} />
-      <polygon points="10,2.5 17,7 10,11.5" fill={device ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" />
+    <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
+      <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <polygon points="10,2.5 17,7 10,11.5" fill={device ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -131,7 +132,7 @@ export function SearchableSelect({
   includeEmptyOption = true,
   footerActions,
   placeholder,
-  searchPlaceholder = "Search…",
+  searchPlaceholder = "Search",
   searchThreshold = 10,
   triggerClassName,
   ariaLabel,
@@ -411,7 +412,7 @@ export function SearchableSelect({
         }}
       >
         <span className="se-combo-label">{selectedLabel}</span>
-        <span className="se-combo-caret" aria-hidden="true">▾</span>
+        <span className="se-combo-caret"><Icon name="chevronDown" size={12} /></span>
       </button>
 
       {open &&
@@ -425,6 +426,7 @@ export function SearchableSelect({
           >
           {showSearch && (
             <div className="se-combo-search-wrap">
+              <Icon name="search" size={13} className="se-combo-search-icon" />
               <input
                 ref={searchRef}
                 type="text"
@@ -444,7 +446,7 @@ export function SearchableSelect({
                     searchRef.current?.focus();
                   }}
                 >
-                  ×
+                  <Icon name="x" size={12} />
                 </button>
               )}
             </div>
@@ -561,13 +563,13 @@ export function TypeValueEditor({
 }) {
   const obj = typeof value === "object" && value !== null ? (value as { id?: string; cpp?: string }) : {};
   const hasId = typeof obj.id === "string" && obj.id.length > 0;
-  const hasCpp = typeof obj.cpp === "string" && obj.cpp.length > 0;
-  const [cppMode, setCppMode] = useState(!hasId && hasCpp);
+  const hasCppProp = typeof obj.cpp === "string";
+  const [cppMode, setCppMode] = useState(!hasId && hasCppProp);
 
   useEffect(() => {
-    if (!hasId && hasCpp) setCppMode(true);
-    else if (hasId && !hasCpp) setCppMode(false);
-  }, [hasId, hasCpp]);
+    if (!hasId && hasCppProp) setCppMode(true);
+    else if (hasId || value === undefined) setCppMode(false);
+  }, [hasId, hasCppProp, value]);
 
   const groups = useMemo(() => {
     const map = new Map<string, { value: string; label: string }[]>();
@@ -595,10 +597,10 @@ export function TypeValueEditor({
 
   const currentId = obj.id ?? "";
   const allKnownIds = useMemo(() => new Set(groups.flatMap(([, items]) => items.map((x) => x.value))), [groups]);
-  const [customIdMode, setCustomIdMode] = useState(Boolean(currentId && !allKnownIds.has(currentId)));
+  const [customIdMode, setCustomIdMode] = useState(Boolean(currentId && allKnownIds.size > 0 && !allKnownIds.has(currentId)));
 
   useEffect(() => {
-    if (currentId && !allKnownIds.has(currentId)) setCustomIdMode(true);
+    if (currentId && allKnownIds.size > 0 && !allKnownIds.has(currentId)) setCustomIdMode(true);
   }, [currentId, allKnownIds]);
 
   const selectValue = customIdMode ? "__custom__" : currentId;
@@ -622,7 +624,7 @@ export function TypeValueEditor({
             value={selectValue}
             groups={selectGroups}
             emptyLabel={isService ? "— choose service —" : "— choose type —"}
-            searchPlaceholder={isService ? "Search services…" : "Search types…"}
+            searchPlaceholder={isService ? "Search services" : "Search types"}
             footerActions={footerActions}
             minMenuWidth={280}
             onChange={(v) => {
@@ -647,8 +649,7 @@ export function TypeValueEditor({
             placeholder="my_ns::MyType"
             value={obj.cpp ?? ""}
             onChange={(e) => {
-              const v = e.target.value;
-              onChange(v ? { cpp: v } : undefined);
+              onChange({ cpp: e.target.value });
             }}
           />
         )}
@@ -686,7 +687,7 @@ export function TypeValueEditor({
       )}
       {cppMode && (
         <div className="se-field-row">
-          <span className="se-pill se-pill-cpp">C++ expression — checked at build time (BE12)</span>
+          <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
         </div>
       )}
     </div>
@@ -794,7 +795,7 @@ export function DurationEditor({
             data-testid={testId ? `${testId}-cpp` : undefined}
             placeholder="std::chrono::milliseconds(20)"
             value={isCppExpr(value) ? value.cpp : ""}
-            onChange={(e) => onChange(e.target.value ? { cpp: e.target.value } : undefined)}
+            onChange={(e) => onChange({ cpp: e.target.value })}
           />
         )}
         {allowUnbounded && (
@@ -832,7 +833,7 @@ export function DurationEditor({
         </button>
       </div>
       {mode === "cpp" && (
-        <span className="se-pill se-pill-cpp">C++ expression — checked at build time (BE12)</span>
+        <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
       )}
     </div>
   );
@@ -878,7 +879,7 @@ export function ScalarValueEditor({
           value={literalText}
           onChange={(e) => {
             const v = e.target.value;
-            if (cppMode) onChange(v ? { cpp: v } : undefined);
+            if (cppMode) onChange({ cpp: v });
             else onChange(parseLiteral(v));
           }}
         />
@@ -895,7 +896,7 @@ export function ScalarValueEditor({
         </button>
       </div>
       {cppMode && (
-        <span className="se-pill se-pill-cpp">C++ expression — checked at build time (BE12)</span>
+        <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
       )}
     </div>
   );
@@ -934,6 +935,19 @@ export function FieldTypeEditor({
   const candidates = fieldTypeCandidatesForKind(types, effectiveKind);
   const placeholder = cap.placeholder;
   const allowCppToggle = cap.allowCpp;
+
+  const pickGroups: SearchableSelectGroup[] = useMemo(() => {
+    const out: SearchableSelectGroup[] = [
+      { label: "Scalars", options: scalarList.map((t) => ({ value: t, label: t })) },
+    ];
+    if (listPresets.length > 0) {
+      out.push({ label: "Lists", options: listPresets.map((t) => ({ value: t, label: t })) });
+    }
+    if (candidates) {
+      out.push({ label: candidates.label, options: candidates.ids.map((id) => ({ value: id, label: id })) });
+    }
+    return out;
+  }, [scalarList, listPresets, candidates]);
 
   if (effectiveKind !== "msg" && spellingMode) {
     const hasId = Boolean(objVal?.id);
@@ -988,23 +1002,10 @@ export function FieldTypeEditor({
             />
           </div>
         )}
-        <span className="se-pill se-pill-cpp">C++ spelling — checked at build time (BE12)</span>
+        <span className="se-pill se-pill-cpp">Raw C++ type · verified at build</span>
       </div>
     );
   }
-
-  const pickGroups: SearchableSelectGroup[] = useMemo(() => {
-    const out: SearchableSelectGroup[] = [
-      { label: "Scalars", options: scalarList.map((t) => ({ value: t, label: t })) },
-    ];
-    if (listPresets.length > 0) {
-      out.push({ label: "Lists", options: listPresets.map((t) => ({ value: t, label: t })) });
-    }
-    if (candidates) {
-      out.push({ label: candidates.label, options: candidates.ids.map((id) => ({ value: id, label: id })) });
-    }
-    return out;
-  }, [scalarList, listPresets, candidates]);
 
   return (
     <div className="se-field">
@@ -1066,7 +1067,7 @@ export function FieldValueEditor({
 
   useEffect(() => {
     const formatted = formatFieldValueInput(value);
-    if (formatted !== rawText && parseFieldValueInput(rawText) !== value) {
+    if (formatted !== rawText && JSON.stringify(parseFieldValueInput(rawText)) !== JSON.stringify(value)) {
       setRawText(formatted);
     }
   }, [value]);
@@ -1083,7 +1084,7 @@ export function FieldValueEditor({
           onChange={(e) => {
             const v = e.target.value;
             setRawText(v);
-            if (cppMode) onChange(v ? { cpp: v } : undefined);
+            if (cppMode) onChange({ cpp: v });
             else onChange(parseFieldValueInput(v));
           }}
         />
@@ -1105,7 +1106,7 @@ export function FieldValueEditor({
         </button>
       </div>
       {cppMode && (
-        <span className="se-pill se-pill-cpp">C++ expression — checked at build time (BE12)</span>
+        <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
       )}
     </div>
   );
@@ -1138,6 +1139,104 @@ export function UnitSelect({
       searchPlaceholder="Search units…"
       minMenuWidth={180}
       onChange={(v) => onChange(v || undefined)}
+    />
+  );
+}
+
+// ---- Comma-Separated Strings Editor (keeps trailing comma/space while typing) ----
+
+function StringsFieldEditor({
+  value,
+  onChange,
+  testId,
+}: {
+  value: unknown;
+  onChange: (next: unknown) => void;
+  testId?: string;
+}) {
+  const arr = useMemo(() => (Array.isArray(value) ? value.map(String) : []), [value]);
+  const [text, setText] = useState(arr.join(", "));
+
+  useEffect(() => {
+    const parsed = text
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (parsed.length !== arr.length || parsed.some((v, i) => v !== arr[i])) {
+      setText(arr.join(", "));
+    }
+  }, [arr]);
+
+  return (
+    <input
+      type="text"
+      className="se-input se-input-mono"
+      data-testid={testId}
+      placeholder="comma-separated names"
+      value={text}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        const items = raw
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean);
+        onChange(items.length > 0 ? items : undefined);
+      }}
+    />
+  );
+}
+
+// ---- Fallback Generic JSON Editor (BE11; keeps draft text while typing partial JSON) ----
+
+function JsonFieldEditor({
+  value,
+  onChange,
+  testId,
+}: {
+  value: unknown;
+  onChange: (next: unknown) => void;
+  testId?: string;
+}) {
+  const [text, setText] = useState(value === undefined ? "" : JSON.stringify(value));
+  const [invalid, setInvalid] = useState(false);
+
+  useEffect(() => {
+    const serialized = value === undefined ? "" : JSON.stringify(value);
+    const trimmed = text.trim();
+    if (!trimmed && value === undefined) return;
+    try {
+      if (trimmed && JSON.stringify(JSON.parse(trimmed)) === serialized) return;
+    } catch {
+      // External value changed while draft was invalid
+    }
+    setText(serialized);
+    setInvalid(false);
+  }, [value]);
+
+  return (
+    <textarea
+      className={`se-textarea${invalid ? " se-input-error" : ""}`}
+      rows={2}
+      data-testid={testId}
+      value={text}
+      onChange={(e) => {
+        const nextText = e.target.value;
+        setText(nextText);
+        const raw = nextText.trim();
+        if (!raw) {
+          setInvalid(false);
+          onChange(undefined);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          setInvalid(false);
+          onChange(parsed);
+        } catch {
+          setInvalid(true);
+        }
+      }}
     />
   );
 }
@@ -1266,23 +1365,9 @@ export function SchemaFieldControl({
   }
 
   if (field.widget === "strings") {
-    const arr = Array.isArray(value) ? value.map(String) : [];
     return (
       <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <input
-          type="text"
-          className="se-input se-input-mono"
-          data-testid={testId}
-          placeholder="comma-separated names"
-          value={arr.join(", ")}
-          onChange={(e) => {
-            const items = e.target.value
-              .split(",")
-              .map((x) => x.trim())
-              .filter(Boolean);
-            onChange(items.length > 0 ? items : undefined);
-          }}
-        />
+        <StringsFieldEditor value={value} onChange={onChange} testId={testId} />
       </FieldShell>
     );
   }
@@ -1431,24 +1516,7 @@ export function SchemaFieldControl({
   // Fallback generic JSON editor for any future unknown schema shape (BE11)
   return (
     <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-      <textarea
-        className="se-textarea"
-        rows={2}
-        data-testid={testId}
-        value={value === undefined ? "" : JSON.stringify(value)}
-        onChange={(e) => {
-          const raw = e.target.value.trim();
-          if (!raw) {
-            onChange(undefined);
-            return;
-          }
-          try {
-            onChange(JSON.parse(raw));
-          } catch {
-            // Keep editing until valid JSON
-          }
-        }}
-      />
+      <JsonFieldEditor value={value} onChange={onChange} testId={testId} />
     </FieldShell>
   );
 }

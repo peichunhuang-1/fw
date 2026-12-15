@@ -2,7 +2,7 @@
 // (S5-7); fw_agent is not started from here: without it there is no running graph to watch. No VS Code here.
 import { EventEmitter } from "node:events";
 import * as net from "node:net";
-import { agentSocketPath } from "../../../shared/agent_socket";
+import { agentDirProblem, agentSocketPath } from "../../../shared/agent_socket";
 
 export type StreamKind = "output" | "trace" | "key" | "resource";
 
@@ -134,7 +134,7 @@ export class AgentStream extends EventEmitter<AgentStreamEvents> {
   #socket: net.Socket | null = null;
   #replies: ((r: Reply) => void)[] = [];
   #boxes = new Map<number, LiveBox>();
-  #watched = new Map<string, { pid: number; kind: StreamKind; name: string; n: number }>();
+  #watched = new Map<string, { pid: number; kind: StreamKind; name: string; n: number; ready: Promise<string | undefined> }>();
   #timer: NodeJS.Timeout | undefined;
   #closed = false;
   #connecting = false;
@@ -182,6 +182,11 @@ export class AgentStream extends EventEmitter<AgentStreamEvents> {
 
   async #connect(): Promise<void> {
     if (this.#closed || this.#socket || this.#connecting || !this.#wanted.size) return;
+    // Not into a folder another user made: what answers there is not our agent (it is started by the editor or a box)
+    if (agentDirProblem(this.socketPath, false) !== undefined) {
+      this.#later();
+      return;
+    }
     this.#connecting = true;
     // Read every time into the same buffer (the parser keeps nothing of it): reading a camera's frames into a new
     // one each time was half of what the extension host's GC ran after (FrameParser)
@@ -278,15 +283,20 @@ export class AgentStream extends EventEmitter<AgentStreamEvents> {
   async watch(pid: number, kind: StreamKind, name: string): Promise<string | undefined> {
     const key = `${pid}\n${kind}\n${name}`;
     const w = this.#watched.get(key);
-    if (w) {
+    if (w) {  // the box was asked already: its answer is this one's too (it may not have come yet)
       w.n++;
-      return undefined;
+      return w.ready;
     }
-    this.#watched.set(key, { pid, kind, name, n: 1 });
-    const r = await this.request({ op: "stream", pid, kind, name, on: true });
-    if (r.ok) return undefined;
-    if (this.#watched.get(key)?.n === 1) this.#watched.delete(key);
-    return r.error ?? "refused";
+    const entry = { pid, kind, name, n: 1, ready: Promise.resolve<string | undefined>(undefined) };
+    entry.ready = this.request({ op: "stream", pid, kind, name, on: true }).then((r) => {
+      if (r.ok) return undefined;
+      // Refused: nobody watches it, those who asked meanwhile included (each is told, and none unwatches); kept, it
+      // would count them for good and never ask again
+      if (this.#watched.get(key) === entry) this.#watched.delete(key);
+      return r.error ?? "refused";
+    });
+    this.#watched.set(key, entry);
+    return entry.ready;
   }
 
   unwatch(pid: number, kind: StreamKind, name: string) {

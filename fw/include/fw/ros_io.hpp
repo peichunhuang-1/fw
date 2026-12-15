@@ -32,7 +32,7 @@ struct all_trigger<tlist<P...>> : std::bool_constant<(std::is_same_v<typename P:
 template <class... Cs>
 BlockDescriptor build_ros_input(const char* name, const Cs&... cs) {
     static_assert(sizeof...(Cs) == 1 && count_inst<OutputsClause, Cs...> == 1,
-                  "fw: a ROS input takes exactly one OUTPUTS clause; its topics are bound in the graph (§4.7)");
+                  "fw: a ROS input takes exactly one OUTPUTS clause; its topics are bound in the graph");
     auto outs = get_clause<OutputsClause>(cs...);
     using OutputList = typename ports_of<decltype(outs)>::type;
     static_assert(names_unique<OutputList>::value, "fw: output port names must be unique within a block");
@@ -49,7 +49,7 @@ BlockDescriptor build_ros_input(const char* name, const Cs&... cs) {
 template <class... Cs>
 BlockDescriptor build_ros_output(const char* name, const Cs&... cs) {
     static_assert(sizeof...(Cs) == 1 && count_inst<InputsClause, Cs...> == 1,
-                  "fw: a ROS output takes exactly one INPUTS clause; its topics are bound in the graph (§4.12)");
+                  "fw: a ROS output takes exactly one INPUTS clause; its topics are bound in the graph");
     auto ins = get_clause<InputsClause>(cs...);
     using InputList = typename ports_of<decltype(ins)>::type;
     static_assert(names_unique<InputList>::value, "fw: input port names must be unique within a block");
@@ -57,7 +57,7 @@ BlockDescriptor build_ros_output(const char* name, const Cs&... cs) {
                   "fw: ROS output ports carry ROS topics, so their types need a .msg form (a .msg type, or "
                   "FW_REGISTER_TYPE with one, see section 4.5)");
     static_assert(all_trigger<InputList>::value,
-                  "fw: ROS output ports publish every message they receive; latest and sync do not apply (§4.12)");
+                  "fw: ROS output ports publish every message they receive; latest and sync do not apply");
     BlockDescriptor d;
     d.name = name;
     d.kind = BlockKind::ros_output;

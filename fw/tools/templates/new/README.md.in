@@ -37,6 +37,9 @@ fw packages                               # the fw packages this project can use
 fw docs list --types                      # the types they offer; fw docs show <type> for one
 ```
 
+In VS Code with the graph editor, these are buttons: open `graphs/example.graph.yaml`, press **Build** on the canvas
+toolbar (no sourcing needed), then **Run · real**; **Stop** ends it.
+
 The documentation of this fw version is in `fw docs --path` (`README.md` there, and `en/` for English).
 
 ### In the simulated world

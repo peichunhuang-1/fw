@@ -258,7 +258,13 @@ export interface SpecTypeRow {
   cpp: string | null;
   header: string | null;
   enum: string[] | null;
+  // What kind of type it is, for the editor to colour it only (shared/type_tags.ts): the extension adds it, fw types
+  // does not say it, and a port takes every kind alike
+  tag?: TypeTag;
+  file?: string;  // its header, relative to the project, when it is there to open (the extension adds it)
 }
+
+export type TypeTag = "hardware" | "params" | "message" | "type" | "enum" | "value";
 
 export interface SpecServiceRow {
   id: string | null;

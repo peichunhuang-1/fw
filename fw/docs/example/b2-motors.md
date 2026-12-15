@@ -188,7 +188,7 @@ friction: 0.05
 encoder_cpr: 4096
 ```
 
-模型本身（`BenchMotors`：慣量、阻尼與摩擦的積分，以及以整數計數讀出角度）與 fw 無關，從範例複製：
+模型本身（`BenchMotors`：慣量、阻尼與摩擦的積分，以及以整數計數讀出角度）與 fw 無關，從範例複製，如 [B1.2](b1-robot-sim.md#b12-描述機器人) 在你本機的終端機執行（`<fw>` 是你 clone 的 fw）：
 
 ```bash
 mkdir -p devices/Motors
@@ -214,7 +214,7 @@ fw scaffold Motors --kind device --input params=diffbot_fw::BenchParams:latest \
     --output encoders=diffbot_fw/WheelAngles
 ```
 
-骨架寫在 `devices/Motors/Motors.cpp`，有 `open` / `close`（開關連線）、`read`（讀一次）與寫力矩的函式。模型不需要開關連線，所以拿掉 `open` / `close`，參數改由 `read` 使用：
+要先寫好 B2.1 的型別與 B2.2 的兩個結構：fw 找不到的型別會以 `TODO_…`（`TODO_diffbot_fw_WheelAngles`）寫進骨架，無法建置，`fw scaffold` 也會發出警告（`warning: fw cannot name diffbot_fw/WheelAngles`）。骨架寫在 `devices/Motors/Motors.cpp`，有 `open` / `close`（開關連線）、`read`（讀一次）與寫力矩的函式。模型不需要開關連線，所以拿掉 `open` / `close`，參數改由 `read` 使用：
 
 **`devices/Motors/Motors.cpp`**
 
@@ -263,7 +263,7 @@ FW_REGISTER_DEVICE(Motors,
 rm -r drivers/example_count drivers/example_pulse algorithms/example
 ```
 
-按 **Build**。device 的完整規則見 [Device 與致動者](../concepts/device.md#device)。
+按畫布工具列上的 **Build**（先開任一張圖，例如 `graphs/drive.graph.yaml`），或在圖在前景時執行命令面板的 `fw: Build`，或在終端機執行 `colcon build`。device 的完整規則見 [Device 與致動者](../concepts/device.md#device)。
 
 ## B2.4 放上圖
 
@@ -272,7 +272,7 @@ rm -r drivers/example_count drivers/example_pulse algorithms/example
 1. 把 `Motors` 拖進 `drive` 框，命名為 `motors`。
 2. `motors.params` 接上 `config://bench.yaml`（在埠上按右鍵 → **Connect a URI...**）。
 3. 從 robot 節點的 **hardware** 埠拉到 `motors.hw`。這個埠只接得上 `FW_HARDWARE` 型別的輸入；拉到其他輸入時放不下去，滑鼠旁會說明原因。
-4. 在 **Taps** 一欄勾選 `encoders` 的 **publish**。
+4. 點選 `motors`，在詳情面板的 **Startup taps (saved in graph file)** 勾選 `encoders` 的 **publish**。
 
 `fw check` 這時回報 `device 'motors' (Motors) has no period`：device 不在 group 裡時，要由圖指定多久讀一次。畫布沒有這一項，按分頁標題列的 **Open the graph as text** 圖示（命令面板的 `fw: Open the graph as text`），在 `motors` 加上 `period: 2ms`。B3 把它放進 group 之後，這一項會拿掉。
 
@@ -315,11 +315,11 @@ ros2 topic echo --once /fw/tap/drive/motors/encoders --field position
 ```
 
 ```text
-- 0.0
-- 0.0
+array('d', [0.0, 0.0])
+---
 ```
 
-還沒有 block 寫入力矩，輪子不動。測試世界還開著時（[B1.3](b1-robot-sim.md#b13-啟動測試世界)），按 **Stop**，切到 **Sim**，按 **Run · sim**，結果相同，只是資料來自世界。點選 `motors`，詳情面板列出每秒的讀取次數（約 500）與寫入次數（0）。
+還沒有 block 寫入力矩，輪子不動。測試世界還開著時（[B1.3](b1-robot-sim.md#b13-啟動測試世界)；若已經停掉，**Sim** 下的 robot 節點會顯示 `no world running`，照該節再啟動一次），按 **Stop**，切到 **Sim**，按 **Run · sim**，結果相同，只是資料來自世界。點選 `motors`，詳情面板計數寫入次數（0）與讀取次數，`encoders` 這一列顯示速率：real target 下約 500 /s；sim target 下 device 跟著世界的步調讀，是 500 /s 乘上 robot 節點顯示的 `/clock` 倍率（`0.50×` 時約 250 /s）。
 
 ## 確認
 

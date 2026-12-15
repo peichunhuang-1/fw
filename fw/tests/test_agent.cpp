@@ -389,6 +389,28 @@ TEST_CASE(an_agent_leaving_takes_only_its_own_socket) {
     CHECK(fw::AgentConnection::open(error, false) != nullptr);
 }
 
+// The agent's folder is a name anyone could make first (/tmp/fw-<uid>): one that is not a real folder of ours is not
+// used, and one of ours that others may read is made private
+TEST_CASE(the_agent_s_folder_must_be_a_private_one_of_this_user) {
+    const std::string run = ::getenv("XDG_RUNTIME_DIR");
+    const fs::path base = tmp / "run_private";
+    fs::create_directories(base / "elsewhere");
+    ::setenv("XDG_RUNTIME_DIR", base.c_str(), 1);
+    fs::create_directory_symlink(base / "elsewhere", base / "fw");  // a link in its place
+    std::string error;
+    CHECK(fw::AgentConnection::open(error, false) == nullptr);
+    CHECK(has(error, "is not a folder of this user"));
+    CHECK(!fw::agent_dir_private(error));
+    CHECK(!fs::exists(base / "elsewhere" / "agent.sock") && !fs::exists(base / "elsewhere" / "agent.log"));
+    fs::remove(base / "fw");
+    fs::create_directory(base / "fw");
+    fs::permissions(base / "fw", fs::perms::owner_all | fs::perms::group_read | fs::perms::others_read);
+    error.clear();
+    CHECK(fw::agent_dir_private(error) && error.empty());
+    CHECK(fs::status(base / "fw").permissions() == fs::perms::owner_all);
+    ::setenv("XDG_RUNTIME_DIR", run.c_str(), 1);
+}
+
 // review P10: an agent leaving idle closes its socket with a connection still in the backlog, unread. Played here by
 // a socket that listens and never accepts: fw connects, sends, reads the close, and asks again (a real agent starts)
 TEST_CASE(fw_asks_again_when_the_agent_leaves_with_its_connection_unread) {
@@ -866,9 +888,12 @@ TEST_CASE(a_stream_queue_keeps_order_and_budgets) {
     CHECK(q.push("t", true, "t89"));      // over: t12 and t4567 go, t89 stays
     CHECK(q.dropped("t") == 2);
     CHECK(q.push("u", true, std::string(11, 'x')) && q.dropped("u") == 1);  // alone over the budget
+    // An ordinary one alone over the budget goes by itself: what its group queued before it stays
+    CHECK(!q.push("o", false, "o12"));
+    CHECK(!q.push("o", false, std::string(11, 'x')) && q.dropped("o") == 1);
     std::vector<std::string> got;
     for (std::string b; q.pop(b);) got.push_back(b);
-    CHECK((got == std::vector<std::string>{"a5678", "a9", "t89"}));
+    CHECK((got == std::vector<std::string>{"a5678", "a9", "t89", "o12"}));
     CHECK(q.empty() && q.bytes() == 0);
     CHECK(!q.push("a", false, "x"));
     q.forget("a");

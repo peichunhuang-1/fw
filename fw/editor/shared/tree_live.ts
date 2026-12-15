@@ -142,6 +142,18 @@ export interface TreeLive {
   replay?: { known: boolean; gapAfter: number; tick: number; segment: number; segments: number; rootSince: number; hasTicked: boolean };
 }
 
+// An installed package's tree file (<prefix>/share/<pkg>/trees/<rel>) as fw names it: pkg://<pkg>/<rel>; null when the
+// file is not one
+export function installedTree(file: string): string | null {
+  const parts = file.split(/[\\/]/);
+  const share = parts.lastIndexOf("share");
+  if (share < 0 || parts[share + 2] !== "trees" || parts.length < share + 4 || !file.endsWith(".tree.yaml")) return null;
+  return `pkg://${parts[share + 1]}/${parts.slice(share + 3).join("/")}`;
+}
+
+// What an installed package installs: it is not edited here (its project is)
+export const isInstalledTree = (rel: string | null) => rel !== null && rel.startsWith("pkg://");
+
 export const keyTapTarget = (block: string, slot: string) => `${block}._key/${slot}`;
 export const traceTapTarget = (block: string) => `${block}._trace`;
 

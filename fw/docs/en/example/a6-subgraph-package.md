@@ -153,6 +153,16 @@ orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  
 
 Other projects place it as `pkg://orb_slam3_fw/stereo_inertial_slam.subgraph.yaml` (B6). The palette on the left of the canvas lists an installed package's blocks and sub-graphs in a group named after the package; drag one into a box to place it. "fw Library" in the explorer lists them too, under Installed Packages.
 
+**Probes: what whoever places it may want to record**. Someone who installs the package sees the sub-graph read-only, and does not know which of its 79 blocks matter. Offer them by name: open `stereo_inertial_slam.subgraph.yaml`, select a block, and in its details press **+ probe** on an output (or the trace of a behavior block), naming a new probe or choosing one; or select several blocks, right-click, **Make Probe from Selection…**, which takes all their outputs. With nothing selected, the details list the probes, to rename or remove one or take a tap out. They are written in the file's `probes:`:
+
+```yaml
+probes:
+  tracking: [tracking.pose, tracking.tracking, tracking]   # the pose, the tracking state, the tracking tree's trace
+  imu:      [imu_preintegration.frame_imu]
+```
+
+Whoever places it turns one on in the instance's details (**Probes**, record / publish), which writes `{ probe: slam/tracking, record: true }` in their graph's `taps:` ([Graph file: a sub-graph's probes](../reference/graph-file.md)). Opening the instance (double-click) shows the sub-graph read-only with what that instance runs, while the graph runs: each inner block's rates and health, and taps of any inner output, switched for the run or written in the placing graph's `taps:` as `slam/<block>.<port>`. Double-clicking a behavior block there (`tracking`) opens its installed tree in the tree editor, read-only and bound to `slam__tracking`, the block that runs it: which node is running, which failed, and each key's value. A key's tap is switched for the run, or under **in graph** written in the placing graph as `{ key: slam/tracking/<key>, record: true }`. A tree stuck in `initialize` shows here which condition keeps failing.
+
 ## A6.3 Packaging as a .deb
 
 Building in the same workspace is how development goes. To hand the package to a machine without the source code (the robot itself, a colleague), package it as a `.deb`:

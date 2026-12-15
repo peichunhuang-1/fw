@@ -62,7 +62,7 @@ struct KeyFrameTile {
     std::shared_ptr<Preintegrated> preint;   // every version would share one Preintegrated
 };
 FW_TILE_TYPE(KeyFrameTile, bias, preint);
-// error: fw: FW_TILE_TYPE: member `preint` is not a tile type (§4.4): ...
+// error: fw: FW_TILE_TYPE: member `preint` is not a tile type: ...
 }  // namespace slam
 ```
 

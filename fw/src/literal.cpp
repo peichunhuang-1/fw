@@ -71,7 +71,7 @@ std::shared_ptr<const void> decode_literal(TypeId type, const ParamsSchema* para
         return nullptr;
     }
     if (params && params->type == type && params->decode) return params->decode(n, dec);
-    dec.error(n, "type " + std::string(type) + " has no literal form; connect the port to a key (§4.13)");
+    dec.error(n, "type " + std::string(type) + " has no literal form; connect the port to a key");
     return nullptr;
 }
 

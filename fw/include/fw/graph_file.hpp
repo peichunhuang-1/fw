@@ -26,6 +26,9 @@ struct GraphFile {
     // of the file's bytes, and of every sub-graph file it places when it places any: a generated launch file names
     // the graph it was made from (spec.file_sha256 stays the graph file's own)
     std::string sha256;
+    // Every sub-graph file read, with the sha256 of its text, in the order sha256 takes them: the editor makes the same
+    // sha256 from its own text of the graph to tell whether what runs is that text
+    std::vector<std::pair<std::string, std::string>> sub_files;
     int version = 0;
     std::string ros_distro;
     bool use_sim_time = false;

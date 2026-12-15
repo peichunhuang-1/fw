@@ -49,6 +49,22 @@ export interface InstanceConfig {
   files: { key: string; uri: string; default_path: string; read_only: boolean; overridden_keys: string[] }[];
 }
 
+// A sub-graph file fw read, and the sha256 of its text
+export interface SubFile {
+  file: string;
+  sha256: string;
+}
+
+// A sub-graph instance's ports as what runs names them (fw check's flattened names, block.port): each input feeds one or
+// more inner ports, each output is one. A nested instance's are written through the instance that places it.
+export interface InstancePorts {
+  name: string;
+  inputs: Record<string, string[]>;
+  outputs: Record<string, string>;
+  probes: Record<string, string[]>;  // its probes: name -> the taps it turns on
+  trees?: Record<string, string>;     // its own behavior blocks (flattened) -> the tree file each runs (pkg://... when installed)
+}
+
 export interface CheckResult {
   diagnostics: CheckDiagnostic[];
   budget: ThreadBudget | null;  // none when the graph does not resolve
@@ -57,16 +73,20 @@ export interface CheckResult {
   robots: RobotInfo[];  // none from an fw before D10
   hardware: HardwareInfo[];  // none from an fw before plan sim-usability A2, or without a robot whose hardware is read
   subgraphs: InstanceConfig[];  // the top-level instances' config; none from an fw before plan 2026-12-07 phase 2
+  // Every sub-graph file the graph places, in the order fw takes them for the graph's sha256 (the box's); none from an fw
+  // before it gave them, or when the graph places none
+  subFiles: SubFile[];
+  instancePorts: InstancePorts[];  // every instance, nested ones too; none from an fw before it gave them
   targetsChecked: string[];  // the targets fw checked; none when its checks did not run, or from an fw before them
   // The graph file read (fw gives its sha256): when it did not, sim, robots, hardware and subgraphs say nothing of the
   // graph, which the editor keeps from the last check that read it
   graphRead: boolean;
 }
-export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; hardware: null; subgraphs: null; targetsChecked: null; graphRead: null; failure: string };
+export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; hardware: null; subgraphs: null; subFiles: null; instancePorts: null; targetsChecked: null; graphRead: null; failure: string };
 
 export function readCheckOutput(stdout: string): CheckResult | string {
   let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null; trees?: TreeInfo[]; sim?: SimInfo | null; robots?: RobotInfo[];
-             hardware?: HardwareInfo[]; targets_checked?: string[]; sha256?: string; subgraphs?: { name: string; config?: { overrides: string | null; files: InstanceConfig["files"] } | null }[] };
+             hardware?: HardwareInfo[]; targets_checked?: string[]; sha256?: string; sub_files?: SubFile[]; subgraphs?: { name: string; inputs?: Record<string, string[]>; outputs?: Record<string, string>; probes?: Record<string, string[]>; trees?: Record<string, string>; config?: { overrides: string | null; files: InstanceConfig["files"] } | null }[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -79,6 +99,8 @@ export function readCheckOutput(stdout: string): CheckResult | string {
            robots: Array.isArray(doc.robots) ? doc.robots : [], hardware: Array.isArray(doc.hardware) ? doc.hardware : [],
            subgraphs: (Array.isArray(doc.subgraphs) ? doc.subgraphs : []).flatMap((s) =>
              (s.config ? [{ name: s.name, overrides: s.config.overrides ?? null, files: Array.isArray(s.config.files) ? s.config.files : [] }] : [])),
+           subFiles: Array.isArray(doc.sub_files) ? doc.sub_files : [],
+           instancePorts: (Array.isArray(doc.subgraphs) ? doc.subgraphs : []).map((s) => ({ name: s.name, inputs: s.inputs ?? {}, outputs: s.outputs ?? {}, probes: s.probes ?? {}, trees: s.trees ?? {} })),
            targetsChecked: Array.isArray(doc.targets_checked) ? doc.targets_checked : [], graphRead: doc.sha256 !== "" };
 }
 
@@ -122,7 +144,7 @@ export async function runTreeCheck(file: string, unsaved: Record<string, string>
 async function runCheckWith(args: string[], file: string, stdin: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
                             timeoutMs: number): Promise<CheckOutcome> {
   const run = await runFw(args, { cwd: path.dirname(file), env, signal, stdin, timeoutMs });
-  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, hardware: null, subgraphs: null, targetsChecked: null, graphRead: null, failure });
+  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, hardware: null, subgraphs: null, subFiles: null, instancePorts: null, targetsChecked: null, graphRead: null, failure });
   switch (run.kind) {
     case "timeout": return fail(`fw check did not finish within ${timeoutMs / 1000} s`);
     case "not_found": return fail("fw is not on the PATH after sourcing the setup script");
@@ -132,4 +154,27 @@ async function runCheckWith(args: string[], file: string, stdin: string, env: No
   const read = readCheckOutput(run.stdout);
   if (typeof read !== "string") return { ...read, failure: null };
   return fail(`${read} (exit code ${run.code}): ${lastLine(run.stderr)}`);
+}
+
+// An instance's ports down to the blocks that run: through each nested instance an inner port names, in turn
+export function runningPorts(instances: InstancePorts[], name: string): { inputs: Record<string, string[]>; outputs: Record<string, string> } | null {
+  const byName = new Map(instances.map((i) => [i.name, i]));
+  const top = byName.get(name);
+  if (!top) return null;
+  const split = (ref: string) => { const dot = ref.indexOf("."); return dot < 0 ? null : { node: ref.slice(0, dot), port: ref.slice(dot + 1) }; };
+  const source = (ref: string, depth = 0): string => {
+    const at = split(ref);
+    const inner = at ? byName.get(at.node)?.outputs[at.port] : undefined;
+    return inner === undefined || depth > 64 ? ref : source(inner, depth + 1);
+  };
+  const targets = (ref: string, depth = 0): string[] => {
+    const at = split(ref);
+    const inner = at ? byName.get(at.node)?.inputs[at.port] : undefined;
+    return inner === undefined || depth > 64 ? [ref] : inner.flatMap((r) => targets(r, depth + 1));
+  };
+  const inputs: Record<string, string[]> = {};
+  for (const [port, ends] of Object.entries(top.inputs)) inputs[port] = ends.flatMap((r) => targets(r));
+  const outputs: Record<string, string> = {};
+  for (const [port, end] of Object.entries(top.outputs)) outputs[port] = source(end);
+  return { inputs, outputs };
 }

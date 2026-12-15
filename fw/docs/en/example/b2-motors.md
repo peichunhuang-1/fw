@@ -188,7 +188,7 @@ friction: 0.05
 encoder_cpr: 4096
 ```
 
-The model itself (`BenchMotors`: the integration of inertia, damping and friction, and the angle read as whole counts) has nothing to do with fw; copy it from the example:
+The model itself (`BenchMotors`: the integration of inertia, damping and friction, and the angle read as whole counts) has nothing to do with fw; copy it from the example, in a terminal on your machine as in [B1.2](b1-robot-sim.md#b12-describing-the-robot) (`<fw>` is your clone of fw):
 
 ```bash
 mkdir -p devices/Motors
@@ -214,7 +214,7 @@ fw scaffold Motors --kind device --input params=diffbot_fw::BenchParams:latest \
     --output encoders=diffbot_fw/WheelAngles
 ```
 
-The skeleton is in `devices/Motors/Motors.cpp`, with `open` / `close` (opening and closing the connection), `read` (one read) and a function that writes the torques. The model needs no connection, so `open` / `close` go, and `read` takes the parameters:
+It needs the types of B2.1 and the two structs of B2.2 written first: a type fw cannot find is written into the skeleton as `TODO_…` (`TODO_diffbot_fw_WheelAngles`), which does not build, and `fw scaffold` warns of it (`warning: fw cannot name diffbot_fw/WheelAngles`). The skeleton is in `devices/Motors/Motors.cpp`, with `open` / `close` (opening and closing the connection), `read` (one read) and a function that writes the torques. The model needs no connection, so `open` / `close` go, and `read` takes the parameters:
 
 **`devices/Motors/Motors.cpp`**
 
@@ -263,7 +263,7 @@ The project now has a block of its own, so the three example blocks from `fw new
 rm -r drivers/example_count drivers/example_pulse algorithms/example
 ```
 
-Press **Build**. The full rules for devices are in [Devices and actuators](../concepts/device.md#devices).
+Press **Build** on the canvas toolbar (open any graph, such as `graphs/drive.graph.yaml`), or `fw: Build` in the command palette with a graph in front, or run `colcon build` in a terminal. The full rules for devices are in [Devices and actuators](../concepts/device.md#devices).
 
 ## B2.4 On the graph
 
@@ -272,7 +272,7 @@ Open `graphs/drive.graph.yaml` and switch to **Real**:
 1. Drag `Motors` into the box `drive` and name it `motors`.
 2. Connect `config://bench.yaml` to `motors.params` (right-click the port → **Connect a URI...**).
 3. Drag from the robot node's **hardware** port to `motors.hw`. This port only connects to inputs of an `FW_HARDWARE` type; dragged onto another input it does not drop, and the reason is shown next to the pointer.
-4. In the **Taps** column, tick **publish** for `encoders`.
+4. Select `motors`, and in the details panel's **Startup taps (saved in graph file)** tick **publish** for `encoders`.
 
 `fw check` now reports `device 'motors' (Motors) has no period`: a device outside a group needs the graph to say how often it is read. The canvas has no field for it: press the **Open the graph as text** icon on the tab's title bar (`fw: Open the graph as text` in the command palette) and add `period: 2ms` to `motors`. When B3 puts it in a group, this goes away again.
 
@@ -315,11 +315,11 @@ ros2 topic echo --once /fw/tap/drive/motors/encoders --field position
 ```
 
 ```text
-- 0.0
-- 0.0
+array('d', [0.0, 0.0])
+---
 ```
 
-No block writes a torque yet, so the wheels stand still. With the test world still up ([B1.3](b1-robot-sim.md#b13-starting-the-test-world)), press **Stop**, switch to **Sim** and press **Run · sim**: the result is the same, only the data comes from the world. Select `motors`: the details panel shows the reads per second (about 500) and the writes (0).
+No block writes a torque yet, so the wheels stand still. With the test world still up ([B1.3](b1-robot-sim.md#b13-starting-the-test-world); if you stopped it, the robot node under **Sim** says `no world running`: start it again as there), press **Stop**, switch to **Sim** and press **Run · sim**: the result is the same, only the data comes from the world. Select `motors`: the details panel counts the writes (0) and the reads, and its `encoders` row shows the rate: about 500 /s under the real target; under the sim target the device reads at the world's pace, 500 /s times the `/clock` rate the robot node shows (about 250 /s at `0.50×`).
 
 ## Check
 

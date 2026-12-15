@@ -110,7 +110,7 @@ void Container::Core::build_device(BlockRt& b, const GraphSpec::Block* spec) {
     b.dev->drive = false;
     emit(Severity::info, "device '" + b.name + "' is not opened: the graph " +
                              (!replay.empty() ? "replays (mcap driver '" + replay + "')" : std::string("is a job")) +
-                             "; what is sent to it is counted, not written. actuate: true opens it (§4.7)");
+                             "; what is sent to it is counted, not written. actuate: true opens it");
 }
 
 void Container::Core::build_device_writers() {

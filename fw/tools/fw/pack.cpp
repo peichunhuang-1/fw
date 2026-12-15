@@ -6,10 +6,12 @@
 #include "fw/package_deps.hpp"
 #include "fw/package_index.hpp"
 
+#include <poll.h>
 #include <sys/stat.h>
 #include <utime.h>
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <cstdlib>
 #include <ctime>
@@ -87,20 +89,30 @@ ProcOut run_cmd(const std::vector<std::string>& args, const fs::path& cwd = {},
 
     close(out_p[1]);
     close(err_p[1]);
-    auto drain = [](int fd) {
-        std::string s;
-        char buf[4096];
-        for (;;) {
-            const ssize_t n = read(fd, buf, sizeof(buf));
-            if (n > 0) s.append(buf, static_cast<std::size_t>(n));
-            else if (n < 0 && errno == EINTR) continue;
-            else break;
+    // Both pipes at once: read to its end one after the other, a child that fills the second (a build's warnings on
+    // stderr, past the pipe's 64 KB) waits for it to be read while we wait for the first to end, and both hang
+    pollfd fds[2] = {{out_p[0], POLLIN, 0}, {err_p[0], POLLIN, 0}};
+    std::string* into[2] = {&res.out, &res.err};
+    for (int open_n = 2; open_n > 0;) {
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            break;
         }
-        close(fd);
-        return s;
-    };
-    res.out = drain(out_p[0]);
-    res.err = drain(err_p[0]);
+        for (int i = 0; i < 2; ++i) {
+            if (fds[i].fd < 0 || fds[i].revents == 0) continue;
+            char buf[4096];
+            const ssize_t n = read(fds[i].fd, buf, sizeof(buf));
+            if (n > 0) into[i]->append(buf, static_cast<std::size_t>(n));
+            else if (n < 0 && errno == EINTR) continue;
+            else {
+                close(fds[i].fd);
+                fds[i].fd = -1;  // poll skips it
+                --open_n;
+            }
+        }
+    }
+    for (const auto& f : fds)
+        if (f.fd >= 0) close(f.fd);
     int st = 0;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     res.code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
@@ -358,6 +370,39 @@ std::string undeclared_in_project(const std::string& root) {
 
 }  // namespace
 
+// The fw a .deb works with (docs/concepts/versioning.md): from the fw it is built with to the next minor version, which is
+// the one allowed to break the ABI. The lower bound is the installed fw-<distro> package's own version (0.2.0~rc.1 for
+// a pre-release), or this fw's when it is not installed as a package (a source build). "<< 0.3~" leaves out 0.3.0's
+// pre-releases too: ~ sorts before everything.
+struct FwPin {
+    std::string lower, upper;
+};
+FwPin fw_pin(const std::string& distro) {
+    std::string v = FW_VERSION;
+    const auto q = run_cmd({"dpkg-query", "-W", "-f=${Version}", "fw-" + distro});
+    if (q.code == 0 && !trim_ws(q.out).empty()) v = trim_ws(q.out);
+    // X.Y from the version: digits, a dot, digits
+    std::size_t i = 0;
+    auto digits = [&] {
+        const std::size_t s = i;
+        while (i < v.size() && std::isdigit(static_cast<unsigned char>(v[i]))) ++i;
+        return v.substr(s, i - s);
+    };
+    const std::string major = digits();
+    std::string minor;
+    if (i < v.size() && v[i] == '.') {
+        ++i;
+        minor = digits();
+    }
+    if (major.empty() || minor.empty()) return {v, ""};  // not X.Y...: the lower bound alone
+    return {v, major + "." + std::to_string(std::stoul(minor) + 1) + "~"};
+}
+std::string pin_text(const std::string& distro, const FwPin& p) {
+    std::string s = "fw-" + distro + " (>= " + p.lower + ")";
+    if (!p.upper.empty()) s += ", fw-" + distro + " (<< " + p.upper + ")";
+    return s;
+}
+
 int pack(int argc, char** argv) {
     std::string root, out_dir, prefix, version_override;
     bool no_build = false, allow_todo = false, verify = false;
@@ -591,8 +636,9 @@ int pack(int argc, char** argv) {
         if (dep_names_bare.insert(bare).second) dep_set.insert(d);
     };
 
-    // 4a. Framework ABI pin
-    add_dep("fw-" + distro + " (= " + std::string(FW_VERSION) + ")");
+    // 4a. Framework pin: this fw up to the next minor version (fw_pin). Both bounds in one item, so they stay in this
+    // order and the name is in dep_names_bare once
+    add_dep(pin_text(distro, fw_pin(distro)));
 
     // 4b. package.xml dependencies
     std::set<std::string> xml_deb_names;
@@ -719,8 +765,11 @@ int pack(int argc, char** argv) {
                          want_mf.c_str(), want_mk.c_str(), deb_path.c_str());
             return 1;
         }
-        if (info.out.find("fw-" + distro + " (= " + std::string(FW_VERSION) + ")") == std::string::npos) {
-            std::fprintf(stderr, "fw pack: --verify failed: missing fw ABI dependency pin in control file\n");
+        const FwPin pin = fw_pin(distro);
+        const std::string lower = "fw-" + distro + " (>= " + pin.lower + ")";
+        const std::string upper = "fw-" + distro + " (<< " + pin.upper + ")";
+        if (info.out.find(lower) == std::string::npos || (!pin.upper.empty() && info.out.find(upper) == std::string::npos)) {
+            std::fprintf(stderr, "fw pack: --verify failed: the control file does not pin fw to %s\n", pin_text(distro, pin).c_str());
             return 1;
         }
         std::printf("fw pack: verified %s\n", deb_path.c_str());

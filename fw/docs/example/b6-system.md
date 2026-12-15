@@ -48,6 +48,7 @@ orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  
 4. **相機的校正。** 子圖的 `calib` 是雙目與 IMU 的校正（`calib/StereoImuRig`）。`orb_slam3_fw` 的 `StereoRig` 由兩個 `camera_info` 與參數檔（雙目之間、相機到 IMU 的外參，以及 IMU 的雜訊）產生它。從面板的 `orb_slam3_fw` 一組把 `StereoRig` 拖進 `slam`，命名為 `rig`。
 5. 拉線：`cameras.left` → `slam.left`、`cameras.right` → `slam.right`、`imu.imu` → `slam.imu`、`cameras.left_info` → `rig.left_info`、`cameras.right_info` → `rig.right_info`、`rig.calib` → `slam.calib`。
 6. **回饋。** 刪除 `odom.pose` → `controller.pose`，改拉 `slam.pose` → `controller.pose`。里程計仍然發布 `/odom`；它的 `odom → base_link` 不再送到 `/tf`（刪除 `tf` 與 `odom.tf` → `tf.base`），以免兩個來源爭同一個座標系。
+7. 在 **Taps** 勾選 `slam.pose` 的 **record**，之後可以和 `odom.pose`、`truth.pose` 比較。
 
 `cameras` 與 `imu` 的埠型別：只存在於世界的 block 預設取世界的訊息型別（`sensor_msgs/msg/Image`），但這裡它們接到的輸入都要 fw 的原生型別 `fw::Image`，而 `fw::Image` 的 `.msg` 形式正是 `sensor_msgs/msg/Image`，所以埠取 `fw::Image`，可以直接相接（[模擬](../concepts/sim.md#把-block-綁到世界)）。真的機器人上，這裡會是相機與 IMU 的 driver，綁定寫法相同。
 
@@ -75,8 +76,11 @@ fw check systems/diffbot_slam.graph.yaml --target sim
 ```
 
 ```text
+note: lockstep: box 'slam' reads latest inputs … outside a group with several workers, so within a step it may read the value before or after it is written, and two runs can differ; …
 systems/diffbot_slam.graph.yaml: ok (4 box(es), 22 block(s))
 ```
+
+這則 note 是預期中的。圖沿用 B3 的 `sim: { mode: lockstep }`，而 `slam` 在 6 個 worker 上同時執行它的 block，所以 ORB-SLAM3 兩次 lockstep 執行不一定逐位元相同；B3 的 `drive` 為此設了 `workers: 1`，在這裡會讓 SLAM 太慢。輪速迴圈是一個 group，仍然可重複。
 
 22 個 block：B5 的 12 個，刪掉 `tf`，加上 `cameras`、`imu`、`rig` 與 `slam` 展開後的 8 個。這張圖只用在模擬：`--target real` 時沒有 `cameras` 與 `imu`，`fw check` 會指出 `slam__orb_extractor` 的 `sync` 輸入 `left`、`right` 沒有連接。
 

@@ -3,10 +3,12 @@
 #include "fw/data_file.hpp"
 
 #include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -253,13 +255,23 @@ DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool 
             return r;
         }
         fs::create_directories(sidecar, ec);
+        // copy-<box>-p<pid>-<start>: the same box may run twice at once (two launches of one graph), and each has
+        // its own copy. Only what a crash left goes: a copy of this process, or of one that is gone (or of an older
+        // fw, which put no pid in the name)
         const std::string prefix = "copy-" + box + "-";
-        for (fs::directory_iterator it(sidecar, ec), end; !ec && it != end; it.increment(ec))  // left by a crash
-            if (it->path().filename().string().rfind(prefix, 0) == 0) {
-                std::error_code e2;
-                fs::remove_all(it->path(), e2);
+        for (fs::directory_iterator it(sidecar, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = it->path().filename().string();
+            if (name.rfind(prefix, 0) != 0) continue;
+            if (name.size() > prefix.size() && name[prefix.size()] == 'p') {
+                char* stop = nullptr;
+                const long pid = std::strtol(name.c_str() + prefix.size() + 1, &stop, 10);
+                if (stop && *stop == '-' && pid > 0 && pid != ::getpid() && !(::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH))
+                    continue;  // a live process's copy
             }
-        r.copy = sidecar + "/" + prefix + start + ext_of(path);
+            std::error_code e2;
+            fs::remove_all(it->path(), e2);
+        }
+        r.copy = sidecar + "/" + prefix + "p" + std::to_string(::getpid()) + "-" + start + ext_of(path);
         if (auto why = copy_into(target, r.copy); !why.empty()) {
             r.error = why;
             return r;

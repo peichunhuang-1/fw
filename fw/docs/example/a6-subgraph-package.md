@@ -153,6 +153,16 @@ orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  
 
 別的專案以 `pkg://orb_slam3_fw/stereo_inertial_slam.subgraph.yaml` 放置它（B6）。畫布左側的面板以 package 的名稱為一組，列出已安裝 package 的 block 與子圖，拖入框內即可放置；檔案總管的「fw Library」在 Installed Packages 下也列出它們。
 
+**Probe：放置它的人可能要錄的東西**。安裝 package 的人看到的子圖是唯讀的，也不知道 79 個 block 裡哪些重要。用名字提供給他們：打開 `stereo_inertial_slam.subgraph.yaml`，選一個 block，在它的詳細面板對某個輸出（或行為樹 block 的 trace）按 **+ probe**，取一個新的 probe 名稱或選已有的；也可以選取多個 block、右鍵 **Make Probe from Selection…**，把它們的輸出全部加入。什麼都沒選時，詳細面板列出所有 probe，可以改名、刪除，或拿掉其中一個 tap。它們寫在檔案的 `probes:`：
+
+```yaml
+probes:
+  tracking: [tracking.pose, tracking.tracking, tracking]   # 位姿、tracking 狀態、tracking 行為樹的 trace
+  imu:      [imu_preintegration.frame_imu]
+```
+
+放置它的人在實例的詳細面板（**Probes**，record／publish）打開其中一組，會在他們的圖的 `taps:` 寫入 `{ probe: slam/tracking, record: true }`（[圖檔：子圖的 probe](../reference/graph-file.md)）。圖在執行時，雙擊實例會以唯讀方式打開子圖，並顯示這個實例實際在跑的數據：每個內部 block 的頻率與健康狀態；任何內部輸出都可以 tap，可以只開這次執行，或寫進放置它的圖的 `taps:`，寫成 `slam/<block>.<port>`。在其中雙擊行為樹 block（`tracking`）會以唯讀方式在樹編輯器打開安裝的樹，並綁定到實際執行它的 block `slam__tracking`：可以看到哪個節點在跑、哪個失敗，以及每個 key 的值。key 的 tap 可以只開這次執行，或在 **in graph** 打開，寫進放置它的圖，成為 `{ key: slam/tracking/<key>, record: true }`。樹卡在 `initialize` 時，就能在這裡看到是哪個條件一直不成立。
+
 ## A6.3 打包成 .deb
 
 在同一個工作區建置是開發時的做法。要交給沒有原始碼的機器（機器人本身、同事），打包成 `.deb`：

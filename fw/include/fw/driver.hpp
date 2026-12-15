@@ -114,7 +114,7 @@ template <class C, class... Rest>
 void add_params_port(BlockDescriptor& d, const C&, const Rest&... rest) {
     if constexpr (is_inst<ParamsClause, C>::value) {
         using T = typename params_of<C>::type;
-        static_assert(ParamsTraits<T>::declared, "fw: PARAMS(T) needs a structure declared with FW_PARAMS (§4.8)");
+        static_assert(ParamsTraits<T>::declared, "fw: PARAMS(T) needs a structure declared with FW_PARAMS");
         InputPortDesc p;
         p.name = "params";
         p.type = type_id<T>();

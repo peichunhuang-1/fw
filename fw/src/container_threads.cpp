@@ -367,7 +367,7 @@ void Container::Core::detect_blocking(SteadyTime now) {
                                    ms_text(allowed) + ", p95 wait " + ms_text(p95) + " over " +
                                    std::to_string(held.size()) + " samples / " + span.str() + ", occupied by " +
                                    dh.d->name + " (mean " + ms_text(mean_exec) +
-                                   "); consider splitting the high-rate work into its own block (§5)");
+                                   "); consider splitting the high-rate work into its own block");
             }
         }
         for (const auto& w : warnings) emit(Severity::warning, w);

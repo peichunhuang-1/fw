@@ -166,7 +166,7 @@ public:
                            });
         if (!ticks)
             error(t.path, t.root.line, t.root.column, {}, {}, "the tree has no tick source: give it a trigger, sync or wake input, or tick: "
-                                        "{ period: <duration> } (§4.13)");
+                                        "{ period: <duration> }");
         if (report_.errors.size() != errors) return nullptr;
         finish_plan(t, root);
         return descriptor(t);
@@ -309,7 +309,7 @@ private:
         if (u.write && s.inputs.count(key)) {
             error(u.file, u.line, u.column, u.node, key,
                   u.who + " writes '" + key + "', an input of " + s.spec->path + "; a tree's inputs are read-only inside "
-                  "it (their values come from outside, §4.13)");
+                  "it (their values come from outside)");
             return;
         }
         auto& sl = slots_[u.slot];
@@ -385,7 +385,7 @@ private:
         }
         if (d->bt_kind == BtKind::none) {
             error(file, n.line, n.column, node, {}, "'" + n.kind + "' is an ordinary block, not a BT algorithm; it goes in "
-                                                   "the graph (a tree's leaves are registered with FW_REGISTER_BT_*, §4.13)");
+                                                   "the graph (a tree's leaves are registered with FW_REGISTER_BT_*)");
             return;
         }
         threads_ = std::max(threads_, d->options.threads);
@@ -512,7 +512,7 @@ private:
             for (const auto& [k, p] : t.root_only)
                 diag(Severity::info, t.path, p.first, p.second, {}, {},
                      k + " has no effect here: " + t.path + " is used as a SubTree (in " + file + "), and a SubTree's "
-                     "ticks come from its parent (§4.13)");
+                     "ticks come from its parent");
         scopes_.emplace_back();
         Scope& c = scopes_.back();
         c.spec = &t;

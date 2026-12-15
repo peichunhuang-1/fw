@@ -278,11 +278,19 @@ export class McapFile {
           }
           const blob = this.#blobs.push({ offset: start, length, chunk: true }) - 1;
           const r = new McapByteReader(new DataView(records.buffer, records.byteOffset, records.byteLength));
-          for (;;) {
-            const at = r.offset;
-            const x = parseRecord(r, false);
-            if (!x) break;
-            inner(x, blob, at);
+          // A damaged record inside the chunk ends the scan there, as damage outside one does: what came before it
+          // is still read, and the file is told as cut short
+          try {
+            for (;;) {
+              const at = r.offset;
+              const x = parseRecord(r, false);
+              if (!x) break;
+              inner(x, blob, at);
+            }
+          } catch (e) {
+            this.truncated = true;
+            this.error = `a record in the chunk at byte ${start} cannot be read: ${(e as Error).message}`;
+            done = true;
           }
           break;
         }
@@ -339,6 +347,13 @@ export class McapFile {
       const rec = parseRecord(r, false);
       if (!rec || rec.type !== "Chunk") throw new Error(`${this.path}: no chunk at byte ${b.offset}`);
       records = decompress(rec.compression, rec.records, Number(rec.uncompressedSize));
+    }
+    // Two reads of the same blob at once (a panel and the timeline) each decompress it: the second replaces the
+    // first, and only its bytes count, or the count would grow for good and the cache keep less and less
+    const was = this.#cache.get(blob);
+    if (was) {
+      this.#cache.delete(blob);
+      this.#cacheBytes -= was.byteLength;
     }
     this.#cache.set(blob, records);
     this.#cacheBytes += records.byteLength;

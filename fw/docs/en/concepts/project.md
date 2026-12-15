@@ -18,8 +18,10 @@ demo/
 ├── filesystem/plugins/            custom file plugins
 ├── config/  bags/  data/          the folders of config://, bags:// and data://
 ├── graphs/*.graph.yaml            graph files
+├── graphs/*.graph.layout.json     where the canvas places each graph's nodes (written by the graph editor; does not change a run)
 ├── graphs/trees/*.tree.yaml       behavior-tree files
 ├── systems/*.graph.yaml           system graphs that place other packages' sub-graphs (not installed; see below)
+├── out/runs/                      a run's recordings, one folder per session (written by Run and fw launch; see Recording)
 └── .fw/                           pending parameters, history and run output (not version-controlled)
 ```
 
@@ -45,6 +47,10 @@ fw launch graphs/example.graph.yaml      # Ctrl-C to stop
 ```
 
 A line `example_print: 1 -> 2` appears every 500 ms. The other graph, `example_job.graph.yaml`, ends by itself: after counting to 20 it prints `done after 20 value(s)` and exits with code 0.
+
+In VS Code the same steps are buttons. Open `graphs/example.graph.yaml` (it opens in the graph editor), press **Build** on the canvas toolbar (a notification shows while it builds; when it ends, its output is in the Output panel under **fw build**), then **Run · real**. The lines appear in a terminal named `fw: example.graph.yaml`, and **Stop** ends the run. **Real** is the default target: a graph with no robot runs on this machine. **Sim** needs a robot ([Simulation](sim.md)).
+
+Each line is what a block prints itself: `example_print:` is the text of `algorithms/example/example_print.cpp`, and `[fw_container_main-1]` before it is the process of the box `main`, shared by all its blocks. Two blocks of the same algorithm therefore print the same kind of line, interleaved. To see what one block receives, select it on the canvas while the graph runs: the details panel lists each input with its rate and count (`in n` `2.0 /s · 14`), and hovering over a connection shows its rate. `int` values cannot be shown in fw viewer, which then lists no streams ([tap](recording.md#tap)).
 
 Development consists of repeating these four steps. A change to each of the three kinds of files calls for a different action:
 

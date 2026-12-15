@@ -2582,8 +2582,8 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
             const std::string bare_vfn = full_view_fn.substr(full_view_fn.rfind("::") == std::string::npos ? 0 : full_view_fn.rfind("::") + 2);
             if (!had_view) {
                 const std::string sig = "void " + bare_vfn + "(const " + new_view.name + "& t, " + view_msg_cpp + "& out)";
-                ns_insert_text += "\n// What a tap records of a " + new_view.name + " (VIEW, §4.5)\n" + sig + ";\n";
-                cpp_bodies += "\n// What a tap records of a " + new_view.name + " (VIEW, §4.5)\n" + sig +
+                ns_insert_text += "\n// What a tap records of a " + new_view.name + " (VIEW)\n" + sig + ";\n";
+                cpp_bodies += "\n// What a tap records of a " + new_view.name + " (VIEW)\n" + sig +
                               " {\n    // TODO: fill out from t\n    (void)t;\n    (void)out;\n}\n";
             } else if (view_changed) {
                 plan.level = "listed";

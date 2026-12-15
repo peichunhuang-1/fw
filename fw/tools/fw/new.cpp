@@ -102,6 +102,7 @@ int new_project(int argc, char** argv) {
     auto subst = [&](std::string t) {
         for (std::size_t p; (p = t.find("@NAME@")) != std::string::npos;) t.replace(p, 6, name);
         for (std::size_t p; (p = t.find("@VERSION@")) != std::string::npos;) t.replace(p, 9, FW_VERSION);
+        for (std::size_t p; (p = t.find("@IMAGE@")) != std::string::npos;) t.replace(p, 7, FW_BASE_IMAGE);
         for (std::size_t p; (p = t.find("@ROBOTS@")) != std::string::npos;) t.replace(p, 8, fw::sim_protocol::robots_root);
         return t;
     };

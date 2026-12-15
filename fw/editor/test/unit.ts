@@ -5,11 +5,12 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
-import { forTarget, readCheckOutput, runCheck } from "../src/check";
+import { forTarget, readCheckOutput, runCheck, runningPorts } from "../src/check";
 import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
-import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
+import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf, recordersOf } from "../src/graph_edits";
 import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets , dropOldSimKeys } from "../src/graph_edits";
 import { addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide } from "../src/graph_edits";
+import { addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
 import { bindProblem, hardwareFix, hardwareProblem, missingAdapter, modeNote, unmappedFields } from "../webview/sim_bind";
 import type { SimInfo } from "../src/check";
@@ -28,15 +29,16 @@ import { treeRootLive } from "../shared/tree_live";
 import { manifestStamp } from "../src/manifest";
 import { AgentClient } from "../src/agent_client";
 import { agentSocketPath } from "../../shared/agent_socket";
+import { buildProgress } from "../src/fw_process";
 import { readRobotsRoot, ROBOTS_ROOT } from "../src/robots_root";
 import type { BoxInfo } from "../src/agent_client";
 import type { CrashRecord, GraphView, SimPort } from "../shared/protocol";
 import { edgesInFocus, focusOf } from "../webview/edge_focus";
 import type { EdgeFocus } from "../webview/edge_focus";
-import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, NO_LIVE, removeBox, settleAsked, tapOf } from "../shared/live_stats";
+import { addSample, blockLive, dropsOf, edgeLive, edgeNote, edgeText, healthOf, instanceSample, NO_LIVE, pinEdgeLive, pinEdgeNote, removeBox, settleAsked, simEdgeLive, tapOf } from "../shared/live_stats";
 import type { BoxStatsJson, Live, LiveSample } from "../shared/live_stats";
 import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
-import { isFwLaunch, runView } from "../src/run_state";
+import { graphSha, isFwLaunch, runView } from "../src/run_state";
 import { configFilesOf, pendingGroups, unitKey } from "../shared/pending_view";
 import type { PendingLine } from "../shared/pending_view";
 import { layoutPath, readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
@@ -288,12 +290,24 @@ test("Run and Stop: what the agent says and what we started", () => {
   assert.equal(view({ stopping: true, childAlive: true }).state, "stopping", "its boxes are gone, it is not");
   assert.equal(view({ stopping: true }).state, "idle");
   assert.equal(view({ boxes: [box(5, "other")] }).stale, true);
+  // The box's sha256 (fw's GraphFile::sha256): the text's own; with sub-graphs, the text then each file and its sha256
+  assert.equal(graphSha("version: 1\n", []), "09bfcc6a14b83e2192b8673677725c84883ee9cd0c70e45c9ec09daa8f2b2847");
+  const sub = graphSha("version: 1\n", [{ file: "/p/graphs/subgraphs/c.subgraph.yaml", sha256: "abc" }]);
+  assert.equal(sub, "3a6eec8697d95337bf736570f02ef3bcbbac69bd351b395cc071d0f371f5f95d");
+  assert.equal(view({ boxes: [box(5, sub)], textSha: sub }).stale, false, "a graph with a sub-graph runs as it is written");
   assert.equal(view({ exit: "e", childAlive: true }).exit, null, "only once it is over");
   assert.equal(view({ exit: "e" }).exit, "e");
   // Where it records (plan 2026-12-07 §1.3 C): the session folder a box told, while it runs
   assert.equal(view({ boxes: [box(5), { ...box(5), session: "/p/out/runs/20260101-000000_g" }] }).recording, "/p/out/runs/20260101-000000_g");
   assert.equal(view({ boxes: [box(5)] }).recording, null, "a box from before it said");
   assert.equal(view({}).recording, null);
+  // Red only when a running box writes into it (tap_record: true, or a {session} path); else gray
+  assert.equal(view({ boxes: [box(5)], recorders: [] }).records, false);
+  assert.equal(view({ boxes: [box(5)], recorders: ["b"] }).records, true);
+  assert.equal(view({ boxes: [box(5)] }).records, true, "not told: as before");
+  assert.equal(view({ recorders: ["b"] }).records, false, "nothing runs");
+  assert.deepEqual(recordersOf("version: 1\nboxes:\n  a: { tap_record: true, blocks: {} }\n  b: { blocks: { l: { algorithm: L, path: 'out/{session}/x' } } }\n  c: { tap_record: false }\n"), ["a", "b"]);
+  assert.deepEqual(recordersOf("not: [yaml"), []);
 });
 
 test("only a fw launch gets the signal", () => {
@@ -310,6 +324,21 @@ test("the agent's socket: where fw_agent puts it", () => {
   assert.equal(agentSocketPath({ XDG_RUNTIME_DIR: "/run/user/7" }, 7), "/run/user/7/fw/agent.sock");
   assert.equal(agentSocketPath({}, 7), "/tmp/fw-7/agent.sock");
   assert.equal(agentSocketPath({ XDG_RUNTIME_DIR: "" }, 7), "/tmp/fw-7/agent.sock");
+});
+
+// The viewer leaves the uid to the default. It once came from os.userInfo(), which throws for a uid with no
+// /etc/passwd entry (a container started with -u <uid>): the viewer did not activate at all.
+test("the agent's socket: the default uid is the process's, with no user lookup", () => {
+  const nodeOs = require("node:os") as { userInfo: unknown };  // the module itself: an import cannot be assigned to
+  const lookup = nodeOs.userInfo;
+  nodeOs.userInfo = () => {
+    throw new Error("uv_os_get_passwd returned ENOENT");
+  };
+  try {
+    assert.equal(agentSocketPath({}), `/tmp/fw-${process.getuid!()}/agent.sock`);
+  } finally {
+    nodeOs.userInfo = lookup;
+  }
 });
 
 test("the robots root: fw robots root --json, and the same root as fw's sim_protocol.hpp", () => {
@@ -538,6 +567,11 @@ test("renaming finds the name as a whole, wherever it is an endpoint", () => {
   assert.match((rename(text, "nope", "c") as { error: string }).error, /no 'nope'/);
   const resource = "resources:\n  r: { type: a/B }\nedges:\n  - r -> b.q\n  - r.version -> b.r\ntaps:\n  - { resource: r, period: 1s }\n";
   assert.equal(ok(rename(resource, "r", "s")), "resources:\n  s: { type: a/B }\nedges:\n  - s -> b.q\n  - s.version -> b.r\ntaps:\n  - { resource: s, period: 1s }\n");
+  // A tree's trace and key taps name the behavior block: block, block/key; another block's that begins alike stays
+  const tree = "taps:\n  - { trace: bt, record: true }\n  - { key: bt/goal, publish: true }\n  - { key: \"bt/x\" }\n  - { trace: bt2 }\n  - { key: bt2/goal }\n";
+  assert.equal(ok(rename("boxes:\n  m:\n    blocks:\n      bt: { tree: t.xml }\n      bt2: { tree: u.xml }\n" + tree, "bt", "mission")),
+               "boxes:\n  m:\n    blocks:\n      mission: { tree: t.xml }\n      bt2: { tree: u.xml }\n" +
+               "taps:\n  - { trace: mission, record: true }\n  - { key: mission/goal, publish: true }\n  - { key: \"mission/x\" }\n  - { trace: bt2 }\n  - { key: bt2/goal }\n");
 });
 
 test("a name for a new block", () => {
@@ -994,11 +1028,13 @@ test("auto layout: the robot's node with the rest, and room between the blocks o
 });
 
 test("reading fw check's output", () => {
-  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], targetsChecked: [], graphRead: true });
+  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], subFiles: [], instancePorts: [], targetsChecked: [], graphRead: true });
   const budget = { cores: 4, cores_declared: true, total: 2, boxes: [{ name: "p", workers: 2, threads: 2 }] };
-  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], targetsChecked: [], graphRead: true });
+  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], subFiles: [], instancePorts: [], targetsChecked: [], graphRead: true });
   // The graph file did not read (an error in it): no sha256, and what fw says of the world is not the graph's
   assert.equal((readCheckOutput('{"fw_check":1,"sha256":"","diagnostics":[],"sim":null}') as { graphRead: boolean }).graphRead, false);
+  const subFiles = [{ file: "/p/graphs/subgraphs/c.subgraph.yaml", sha256: "abc" }];
+  assert.deepEqual((readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], sub_files: subFiles })) as { subFiles: unknown }).subFiles, subFiles);
   assert.equal((readCheckOutput('{"fw_check":1,"sha256":"ab12","diagnostics":[]}') as { graphRead: boolean }).graphRead, true);
   // A top-level instance's config pin (plan 2026-12-07 §1.3 B); a nested one has none (config: null)
   const files = [{ key: "g.yaml", uri: "config://g.yaml", default_path: "/p/config/g.yaml", read_only: false, overridden_keys: ["/k"] }];
@@ -1089,7 +1125,7 @@ test("a setup script that fails, or is not there, says so", async () => {
   const bad = await new ProjectEnv().get(script);
   assert.match(bad.failure!, /failed \(exit code 1\): broken/);
   const none = await new ProjectEnv().get(path.join(scratch, "none.bash"));
-  assert.match(none.failure!, /colcon build/);
+  assert.match(none.failure!, /does not exist: build the project first \(Build on the canvas, or fw: Build\)/);
 });
 
 // ---- What runs ----
@@ -1177,6 +1213,243 @@ test("the details: numbers of that block only", () => {
   assert.equal(blockLive(live, "a", "two"), null);
   const paired = blockLive(addSample(NO_LIVE, sample("one", 1, 1000, { ports: [{ ...port("a", "left", 9), sync_unmatched: 4 }] })), "a", "one")!;
   assert.equal(paired.inputs[0].note, "unpaired 4");
+});
+
+test("a sub-graph instance's ports are its inner ports in what runs: an edge's rate, its health, its details and taps", () => {
+  // b placed as an instance: its input a feeds b__p.x and b__q.x, its output out is b__q.y
+  const g: GraphView = structuredClone(LIVE_GRAPH);
+  const ports = { inputs: { a: ["b__p.x", "b__q.x"] }, outputs: { out: "b__q.y" } };
+  g.blocks.find((b) => b.id === "b")!.subgraph = { package: null, description: "", blocks: 2, problem: null, ports };
+  const into = g.edges.find((e) => e.from === "a.out" && e.to === "b.a")!;
+  let live: Live = addSample(NO_LIVE, sample("one", 1, 1000, { ports: [port("b__p", "x", 10), port("b__q", "x", 10, 1), port("b", "a", 99)] }));
+  live = addSample(live, sample("one", 1, 2000, {
+    ports: [port("b__p", "x", 14), port("b__q", "x", 14, 3), port("b", "a", 999)],
+    outputs: [{ block: "b__q", port: "y", sent: 7, age: noLatency }],
+    health: [{ block: "b__p", health: "ok", message: "", sources: [], restarts: 0 }, { block: "b__q", health: "degraded", message: "late", sources: [], restarts: 1 }],
+  }));
+  const e = edgeLive(g, into, live)!;
+  assert.deepEqual([e.rate, e.dropped], [8, 3], "both inner ports it feeds, not a block named like the instance");
+  assert.deepEqual(healthOf(live, "b", true), { health: "degraded", message: "late" });
+  assert.equal(healthOf(live, "b")!, null, "a block's own name only, unless it is an instance");
+  const d = blockLive(live, "b", "one", ports)!;
+  assert.deepEqual(d.inputs, [{ port: "a", rate: 8, count: 28, note: "dropped 3" }]);
+  assert.deepEqual(d.outputs, [{ port: "out", rate: null, count: 7, note: "", tap: "b__q.y" }], "a tap asks for the inner output");
+  assert.deepEqual([d.health?.health, d.health?.message, d.health?.restarts], ["degraded", "q: late", 1]);
+  // Out of an instance into another box: the subscription is the inner output's
+  const across = structuredClone(g);
+  across.blocks.find((b) => b.id === "c")!.box = "two";
+  across.edges.push({ ...into, id: "b.out -> c.a", from: "b.out", to: "c.a", source: "b", sourcePort: "out", target: "c", targetPort: "a" });
+  const remote = addSample(NO_LIVE, sample("two", 2, 0, { ports: [port("c", "a", 1)], remote_in: [{ topic: "/fw/one/b__q/y", received: 1, lost: 4 }] }));
+  assert.equal(edgeLive(across, across.edges.at(-1)!, remote)!.lost, 4);
+});
+
+test("in a sub-graph's view, an edge into its output port shows the inner output's rate as it sends", () => {
+  const g: GraphView = structuredClone(LIVE_GRAPH);
+  g.edges.push({ ...g.edges[0], id: "a.out -> port://pose", from: "a.out", to: "port://pose", source: "a", sourcePort: "out", target: "port://pose", targetPort: null });
+  const edge = g.edges.at(-1)!;
+  let live: Live = addSample(NO_LIVE, sample("one", 1, 1000, { outputs: [{ block: "a", port: "out", sent: 10, age: noLatency }] }));
+  assert.deepEqual(edgeLive(g, edge, live), { rate: null, dropped: 0, discarded: 0, lost: 0 });
+  live = addSample(live, sample("one", 1, 3000, { outputs: [{ block: "a", port: "out", sent: 50, age: noLatency }] }));
+  assert.equal(edgeLive(g, edge, live)!.rate, 20);
+  assert.equal(edgeLive(g, edge, addSample(NO_LIVE, sample("one", 1, 0, {}))), null, "not sent yet");
+  // A call port into port:// (ports.calls)
+  g.edges.push({ ...g.edges[0], id: "a.req -> port://req", from: "a.req", to: "port://req", source: "a", sourcePort: "req", target: "port://req", targetPort: null });
+  const callPortEdge = g.edges.at(-1)!;
+  let callLive: Live = addSample(NO_LIVE, sample("one", 1, 1000, { calls: [{ block: "a", port: "req", sent: 4, ok: 4, failed: 0, timeouts: 0, unavailable: 0 }] }));
+  callLive = addSample(callLive, sample("one", 1, 3000, { calls: [{ block: "a", port: "req", sent: 14, ok: 14, failed: 0, timeouts: 0, unavailable: 0 }] }));
+  assert.equal(edgeLive(g, callPortEdge, callLive)!.rate, 5);
+});
+
+test("edges into/out of a folded control-loop group, pin edges, ROS outputs, service calls, and sim bindings show live rates", () => {
+  const full = parse(`version: 1
+boxes:
+  one:
+    blocks:
+      src: { algorithm: fw/Not }
+      ctrl: { algorithm: fw/Not }
+      drv: { device: fw/Not }
+      ros_out: { ros: odom_out }
+      svc_in: { ros: reset_in }
+      svc_out: { ros: reset_out }
+  two:
+    blocks:
+      sink: { algorithm: fw/Not }
+groups:
+  loop1: { period: 10ms, blocks: [ctrl, drv] }
+edges:
+  - src.out -> ctrl.cmd
+  - ctrl.out -> drv.cmd
+  - drv.state -> sink.in
+  - src.out -> ros_out.odom
+  - src.call_a -> ctrl.srv
+  - svc_in.call -> svc_out.serve
+`);
+  const folded = foldGroups(full);
+  const intoGroup = folded.edges.find((e) => e.from === "src.out" && e.to === "ctrl.cmd")!;
+  assert.equal(intoGroup.target, "loop:loop1");
+  const outGroup = folded.edges.find((e) => e.from === "drv.state" && e.to === "sink.in")!;
+  assert.equal(outGroup.source, "loop:loop1");
+  const intoRosOut = folded.edges.find((e) => e.from === "src.out" && e.to === "ros_out.odom")!;
+  const callToServe = folded.edges.find((e) => e.from === "src.call_a" && e.to === "ctrl.srv")!;
+  const callToRosSvc = folded.edges.find((e) => e.from === "svc_in.call" && e.to === "svc_out.serve")!;
+
+  let live: Live = addSample(NO_LIVE, sample("one", 1, 1000, {
+    ports: [port("ctrl", "cmd", 10), port("ctrl", "srv (requests)", 2, 1), port("drv", "cmd", 20)],
+    outputs: [{ block: "drv", port: "state", sent: 100, age: noLatency }],
+    calls: [
+      { block: "src", port: "call_a", sent: 2, ok: 2, failed: 0, timeouts: 0, unavailable: 0 },
+      { block: "svc_in", port: "call", sent: 5, ok: 5, failed: 0, timeouts: 0, unavailable: 0 },
+    ],
+    ros_in: [{ block: "drv", port: "state", topic: "/sim/state", received: 100, zero_stamp: 0, not_active: 0, malformed: 0, qos_incompatible: 0, dropped: 1, old_epoch: 0 }],
+    ros_out: [
+      { block: "ros_out", port: "odom", topic: "/odom", sent: 30, failed: 0, qos_incompatible: 0 },
+      { block: "drv", port: "cmd", topic: "/sim/cmd", sent: 20, failed: 0, qos_incompatible: 0 },
+    ],
+    ros_services: [{ block: "svc_out", service: "/reset", requests: 5, unanswered: 0, unavailable: 1 }],
+  }));
+  live = addSample(live, sample("one", 1, 3000, {
+    ports: [port("ctrl", "cmd", 50, 2), port("ctrl", "srv (requests)", 8, 1), port("drv", "cmd", 60)],
+    outputs: [{ block: "drv", port: "state", sent: 300, age: noLatency }],
+    calls: [
+      { block: "src", port: "call_a", sent: 8, ok: 8, failed: 0, timeouts: 0, unavailable: 0 },
+      { block: "svc_in", port: "call", sent: 15, ok: 15, failed: 0, timeouts: 0, unavailable: 0 },
+    ],
+    ros_in: [{ block: "drv", port: "state", topic: "/sim/state", received: 300, zero_stamp: 0, not_active: 0, malformed: 0, qos_incompatible: 0, dropped: 2, old_epoch: 0 }],
+    ros_out: [
+      { block: "ros_out", port: "odom", topic: "/odom", sent: 90, failed: 3, qos_incompatible: 0 },
+      { block: "drv", port: "cmd", topic: "/sim/cmd", sent: 60, failed: 0, qos_incompatible: 0 },
+    ],
+    ros_services: [{ block: "svc_out", service: "/reset", requests: 15, unanswered: 0, unavailable: 1 }],
+  }));
+  live = addSample(live, sample("two", 2, 1000, { ports: [port("sink", "in", 100)], remote_in: [{ topic: "/fw/one/drv/state", received: 100, lost: 4 }] }));
+  live = addSample(live, sample("two", 2, 3000, { ports: [port("sink", "in", 300)], remote_in: [{ topic: "/fw/one/drv/state", received: 300, lost: 4 }] }));
+
+  // Folded group in & out (including cross-box lost resolution from loop: node)
+  const gIn = edgeLive(folded, intoGroup, live)!;
+  assert.deepEqual([gIn.rate, gIn.dropped], [20, 2], "folded group input resolves to inner block.port");
+  const gOut = edgeLive(folded, outGroup, live)!;
+  assert.deepEqual([gOut.rate, gOut.lost], [100, 4], "folded group output across boxes resolves remote_in topic");
+
+  // ROS output edge & blockLive details
+  const rOut = edgeLive(folded, intoRosOut, live)!;
+  assert.deepEqual([rOut.rate, rOut.failed], [30, 3]);
+  assert.equal(edgeText(rOut), "30 /s · failed 3");
+  assert.equal(dropsOf(rOut), 3);
+  const rosDetails = blockLive(live, "ros_out", "one")!;
+  assert.deepEqual(rosDetails.inputs, [{ port: "odom", rate: 30, count: 90, note: "failed to send 3" }]);
+  const svcOutDetails = blockLive(live, "svc_out", "one")!;
+  assert.deepEqual(svcOutDetails.inputs, [{ port: "serve", rate: 5, count: 15, note: "unavailable 1" }]);
+
+  // Service call edges (normal SERVES with "(requests)" suffix, and ros_service_out)
+  const cServe = edgeLive(folded, callToServe, live)!;
+  assert.deepEqual([cServe.rate, cServe.dropped], [3, 1]);
+  const cRosSvc = edgeLive(folded, callToRosSvc, live)!;
+  assert.equal(cRosSvc.rate, 5);
+
+  // port:// -> serve (subgraph serve port with no caller in view)
+  const subG: GraphView = structuredClone(full);
+  subG.edges.push({ id: "port://srv -> ctrl.srv", from: "port://srv", to: "ctrl.srv", source: "port://srv", sourcePort: null, target: "ctrl", targetPort: "srv", crossesBoxes: false });
+  assert.equal(edgeLive(subG, subG.edges.at(-1)!, live)!.rate, 3);
+
+  // Group tab pin edges (in and out)
+  assert.deepEqual(pinEdgeLive(full, "ctrl", "cmd", "in", live)!.rate, 20);
+  assert.deepEqual(pinEdgeLive(full, "drv", "state", "out", live)!.rate, 100);
+
+  // Sim binding edges (sensor out via ros_in, actuator in via ros_out)
+  const simSensor = simEdgeLive(full, "drv", "state", "out", live)!;
+  assert.deepEqual([simSensor.rate, simSensor.dropped], [100, 2]);
+  const simAct = simEdgeLive(full, "drv", "cmd", "in", live)!;
+  assert.equal(simAct.rate, 20);
+
+  // instanceSample preserves and strips prefix on ros_in / ros_out / ros_services
+  const prefixed = sample("one", 1, 1000, {
+    ros_in: [{ block: "sub__drv", port: "state", topic: "/s", received: 1, zero_stamp: 0, not_active: 0, malformed: 0, qos_incompatible: 0, dropped: 0, old_epoch: 0 }],
+    ros_out: [{ block: "sub__drv", port: "cmd", topic: "/c", sent: 2, failed: 0, qos_incompatible: 0 }],
+    ros_services: [{ block: "sub__svc", service: "/r", requests: 3, unanswered: 0, unavailable: 0 }],
+  });
+  const sliced = instanceSample(prefixed, "sub", "subgraph");
+  assert.equal(sliced.stats.ros_in?.[0].block, "drv");
+  assert.equal(sliced.stats.ros_out?.[0].block, "drv");
+  assert.equal(sliced.stats.ros_services?.[0].block, "svc");
+});
+
+test("live: edgeNote and pinEdgeNote explain sim-retired bridge inputs, target-excluded edges, and subgraph config overrides", () => {
+  const port = (name: string, extra: Partial<GraphView["blocks"][number]["inputs"][number]> = {}) => ({
+    name, role: "input" as const, type: "T", trigger: "latest" as const, generic: false, unknown: false, ...extra,
+  });
+  const block = (id: string, kind: string, inputs: GraphView["blocks"][number]["inputs"], extra: Partial<GraphView["blocks"][number]> = {}) => ({
+    id, label: id, box: "drive", kind, type: id, source: null, missing: false,
+    inputs, outputs: [], handlers: [], threads: null, reentrant: false, onError: null, restartBackoff: null,
+    canRestart: true, actuator: false, watchdogs: [], actuate: null, sim: {}, targets: null, simPorts: null, x: 0, y: 0, ...extra,
+  });
+  const g: GraphView = {
+    boxes: ["drive"],
+    blocks: [
+      block("motors", "device", [
+        port("params"),
+        port("hw", { hardware: [{ key: "wheel_radius", unit: "m" }] }),
+        port("torque", { trigger: "trigger" }),
+      ], { sim: { encoders: "encoders", torque: "motors" } }),
+      block("estimator", "algorithm", [port("params")]),
+      block("lidar", "driver", [port("params")], { sim: { scan: "lidar" } }),
+      block("real_only", "algorithm", [port("x")], { targets: ["real"] }),
+      block("slam", "subgraph", [port("config", { type: null, trigger: null, config: true })]),
+    ],
+    resources: [],
+    uris: [],
+    edges: [
+      { id: "config://bench.yaml -> motors.params", from: "config://bench.yaml", to: "motors.params", source: "config://bench.yaml", sourcePort: null, target: "motors", targetPort: "params", crossesBoxes: false },
+      { id: "robot://diffbot/hardware -> motors.hw", from: "robot://diffbot/hardware", to: "motors.hw", source: "@world", sourcePort: "@hardware", target: "motors", targetPort: "hw", crossesBoxes: false },
+      { id: "pid.torque -> motors.torque", from: "pid.torque", to: "motors.torque", source: "pid", sourcePort: "torque", target: "motors", targetPort: "torque", crossesBoxes: false },
+      { id: "config://estimator.yaml -> estimator.params", from: "config://estimator.yaml", to: "estimator.params", source: "config://estimator.yaml", sourcePort: null, target: "estimator", targetPort: "params", crossesBoxes: false },
+      { id: "config://lidar.yaml -> lidar.params", from: "config://lidar.yaml", to: "lidar.params", source: "config://lidar.yaml", sourcePort: null, target: "lidar", targetPort: "params", crossesBoxes: false },
+      { id: "a.y -> real_only.x", from: "a.y", to: "real_only.x", source: "a", sourcePort: "y", target: "real_only", targetPort: "x", crossesBoxes: false },
+      { id: "config://slam.yaml -> slam.config", from: "config://slam.yaml", to: "slam.config", source: "config://slam.yaml", sourcePort: null, target: "slam", targetPort: "config", crossesBoxes: false },
+    ],
+    groups: [{ id: "wheel_loop", period: "2ms", blocks: ["motors", "estimator"], jitterWarn: null, rtPriority: 80, cpu: null }],
+    world: { id: "@world", robot: "", name: null, robotName: "diffbot", inRobots: true, mode: "lockstep", stepTimeout: null, instance: null, resources: null, hardware: null, unmounted: null, rootHost: null, none: false, x: 0, y: 0 },
+  };
+  const byId = (id: string) => g.edges.find((e) => e.id === id)!;
+
+  // Under sim: sim-bound device's non-trigger inputs (params, hw) and bridged driver's inputs are retired
+  assert.equal(edgeNote(g, byId("config://bench.yaml -> motors.params"), "sim"), "Not used under sim (replaced by sim bridge)");
+  assert.equal(edgeNote(g, byId("robot://diffbot/hardware -> motors.hw"), "sim"), "Not used under sim (replaced by sim bridge)");
+  assert.equal(edgeNote(g, byId("pid.torque -> motors.torque"), "sim"), null);
+  assert.equal(edgeNote(g, byId("config://estimator.yaml -> estimator.params"), "sim"), null);
+  assert.equal(edgeNote(g, byId("config://lidar.yaml -> lidar.params"), "sim"), "Not used under sim (replaced by sim bridge)");
+
+  // Under real: device/driver inputs are active, so no retired note
+  assert.equal(edgeNote(g, byId("config://bench.yaml -> motors.params"), "real"), null);
+  assert.equal(edgeNote(g, byId("robot://diffbot/hardware -> motors.hw"), "real"), null);
+  assert.equal(edgeNote(g, byId("config://lidar.yaml -> lidar.params"), "real"), null);
+
+  // Target-excluded block and subgraph config overrides pin
+  assert.equal(edgeNote(g, byId("a.y -> real_only.x"), "sim"), "Not active under sim");
+  assert.equal(edgeNote(g, byId("a.y -> real_only.x"), "real"), null);
+  assert.equal(edgeNote(g, byId("config://slam.yaml -> slam.config"), "sim"), "Config overrides (applied at load)");
+  assert.equal(edgeNote(g, byId("config://slam.yaml -> slam.config"), "real"), "Config overrides (applied at load)");
+
+  // Also works when given a folded group edge (loop:wheel_loop / motors.params) and group-tab pin edges
+  const foldedEdge = { ...byId("config://bench.yaml -> motors.params"), target: "loop:wheel_loop", targetPort: "motors.params" };
+  assert.equal(edgeNote(g, foldedEdge, "sim"), "Not used under sim (replaced by sim bridge)");
+  assert.equal(pinEdgeNote(g, "motors", "params", "in", "sim"), "Not used under sim (replaced by sim bridge)");
+  assert.equal(pinEdgeNote(g, "motors", "hw", "in", "sim"), "Not used under sim (replaced by sim bridge)");
+  assert.equal(pinEdgeNote(g, "motors", "params", "in", "real"), null);
+  assert.equal(pinEdgeNote(g, "estimator", "params", "in", "sim"), null);
+});
+
+test("an instance's ports through the instances it places, down to the blocks that run", () => {
+  const instances = [
+    { name: "slam", inputs: { img: ["slam__front.img", "slam__track.img"] }, outputs: { pose: "slam__track.pose" }, probes: {} },
+    { name: "slam__track", inputs: { img: ["slam__track__orb.img"] }, outputs: { pose: "slam__track__ba.pose" }, probes: {} },
+  ];
+  assert.deepEqual(runningPorts(instances, "slam"), { inputs: { img: ["slam__front.img", "slam__track__orb.img"] }, outputs: { pose: "slam__track__ba.pose" } });
+  assert.equal(runningPorts(instances, "nope"), null);
+  const read = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" }, probes: { t: ["slam__a.pose"] }, trees: { slam__tracking: "pkg://orb/t.tree.yaml" }, config: null }] }));
+  assert.deepEqual((read as { instancePorts: unknown }).instancePorts, [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" }, probes: { t: ["slam__a.pose"] }, trees: { slam__tracking: "pkg://orb/t.tree.yaml" } }]);
+  // From an fw before it listed them: none
+  const old = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [{ name: "slam", config: null }] }));
+  assert.deepEqual((old as { instancePorts: { trees?: unknown }[] }).instancePorts[0].trees, {});
 });
 
 test("a tap shows what was asked for until the statistics say so", () => {
@@ -1364,8 +1637,8 @@ test("a project's name is a ROS package name, as fw new wants it", () => {
 });
 
 test("the base image follows the extension's version unless a setting names one", () => {
-  assert.equal(baseImage("", "1.2.3"), "fw-humble:1.2.3");
-  assert.equal(baseImage("  ", "1.2.3"), "fw-humble:1.2.3");
+  assert.equal(baseImage("", "1.2.3"), "ghcr.io/peichunhuang-1/fw-humble:1.2.3");
+  assert.equal(baseImage("  ", "1.2.3"), "ghcr.io/peichunhuang-1/fw-humble:1.2.3");
   assert.equal(baseImage("reg/x:1", "1.2.3"), "reg/x:1");
 });
 
@@ -1771,7 +2044,7 @@ test("the agent's messages are what the editor's types say", () => {
 
   const sample: Record<Exclude<keyof LiveSample, "at">, string> = { box: "string", pid: "number", state: "string", stats: "object" };
   sentAs("LiveSample", sample, "stats");
-  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array", actuators: "array", devices: "array", groups: "array" };
+  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array", actuators: "array", devices: "array", groups: "array", ros_in: "array", ros_out: "array", ros_services: "array" };
   sentAs("BoxStatsJson", stats, "stats/stats");
   // The lists with an item in the fixture's graph; remote_in, remote_out, calls, taps, resources, trees, actuators,
   // devices and groups have none
@@ -1808,6 +2081,16 @@ test("a ROS block's bindings are read, added to and changed in place, in either 
   assert.equal(text, HEAD + "      n:\n        ros: scan_in\n        topics:\n          scan: /scan\n          imu: /imu\n      m: { ros: x }\n");
   assert.equal(rosBoundOf(text, "nothing"), null);
   assert.ok("error" in setRosKey(text, "nothing", "topics", "a", "/a"));
+  // A topic written in full: bound to its topic, which changes in place; its stamp stays (diffbot's goal)
+  text = HEAD + "      goal: { ros: goal_in, topics: { goal: { topic: /goal_pose, stamp: header_or_receive } } }\n";
+  assert.deepEqual([...rosBoundOf(text, "goal")!.topics], [["goal", "/goal_pose"]]);
+  text = ok(setRosKey(text, "goal", "topics", "goal", "/nav/goal"));
+  assert.equal(text, HEAD + "      goal: { ros: goal_in, topics: { goal: { topic: /nav/goal, stamp: header_or_receive } } }\n");
+  text = HEAD + "      goal:\n        ros: goal_in\n        topics:\n          goal:\n            stamp: receive\n";
+  assert.equal(rosBoundOf(text, "goal")!.topics.size, 0, "no topic in it: unset");
+  text = ok(setRosKey(text, "goal", "topics", "goal", "/g"));
+  assert.equal(text, HEAD + "      goal:\n        ros: goal_in\n        topics:\n          goal:\n            stamp: receive\n            topic: /g\n");
+  assert.deepEqual([...rosBoundOf(text, "goal")!.topics], [["goal", "/g"]]);
 });
 
 test("on_error is set from the panel: report is taken out, and the restart keys go with anything but restart", () => {
@@ -1863,6 +2146,47 @@ test("a tap's switches are written in taps:, and recording sets the box's tap_re
   text = ok(setTap("version: 1\nboxes:\n  main: { tap_record: false, blocks: { imu: { driver: x } } }\ntaps: [{ output: imu.a, publish: true }]\n", "output", "imu.b", "record", true));
   assert.equal(text, "version: 1\nboxes:\n  main: { tap_record: true, blocks: { imu: { driver: x } } }\ntaps: [{ output: imu.a, publish: true }, { output: imu.b, record: true }]\n");
   assert.ok("error" in setTap(HEAD, "output", "nothing.x", "record", true));
+});
+
+test("a tap inside a sub-graph instance (<instance>/<block>...): written on the instance's box, renamed and removed with it", () => {
+  const ok = (r: EditResult) => { assert.ok(!("error" in r), JSON.stringify(r)); return (r as { text: string }).text; };
+  const HEAD = "version: 1\nboxes:\n  vision:\n    blocks:\n      slam: { subgraph: pkg://orb/slam.subgraph.yaml }\nedges: []\n";
+  let text = ok(setTap(HEAD, "output", "slam/tracking.pose", "record", true));
+  assert.equal(text, HEAD.replace("edges: []\n", "    tap_record: true\nedges: []\n") + "taps:\n  - { output: slam/tracking.pose, record: true }\n");
+  text = ok(setTap(text, "trace", "slam/tracking", "record", true));
+  assert.deepEqual(tapsOf(text).taps.map((t) => [t.kind, t.ref]), [["output", "slam/tracking.pose"], ["trace", "slam/tracking"]]);
+  const renamed = ok(rename(text, "slam", "vo"));
+  assert.match(renamed, /- \{ output: vo\/tracking\.pose, record: true \}\n  - \{ trace: vo\/tracking, record: true \}\n$/);
+  assert.match(ok(remove(text, { nodes: ["slam"], edges: [] })), /taps: \[\]\n$/);
+  // A probe: the instance's set of taps by name, written as one item
+  text = ok(setTap(HEAD, "probe", "slam/tracking", "record", true));
+  assert.match(text, /taps:\n  - \{ probe: slam\/tracking, record: true \}\n$/);
+  assert.deepEqual(tapsOf(text).taps, [{ kind: "probe", ref: "slam/tracking", record: true, publish: false, period: null }]);
+  assert.match(ok(rename(text, "slam", "vo")), /- \{ probe: vo\/tracking, record: true \}\n$/);
+  assert.match(ok(remove(text, { nodes: ["slam"], edges: [] })), /taps: \[\]\n$/);
+  // A key of an inner behavior block, from its tree's view: <instance>/<block>/<key>
+  text = ok(setTap(HEAD, "key", "slam/tracking/state", "publish", true));
+  assert.deepEqual(tapsOf(text).taps, [{ kind: "key", ref: "slam/tracking/state", record: false, publish: true, period: null }]);
+  assert.match(ok(rename(text, "slam", "vo")), /- \{ key: vo\/tracking\/state, publish: true \}\n$/);
+  assert.match(ok(remove(text, { nodes: ["slam"], edges: [] })), /taps: \[\]\n$/);
+});
+
+test("what runs as a sub-graph instance's own view shows it: its blocks by their names in the sub-graph", () => {
+  const h = (block: string) => ({ block, health: "ok", message: "", sources: [], restarts: 0 });
+  const s = sample("vision", 7, 1000, {
+    ports: [port("slam__tracking", "frame", 3), port("rig", "left_info", 1), port("slam__other", "x", 1)],
+    outputs: [{ block: "slam__tracking", port: "pose", sent: 2, age: noLatency }],
+    health: [h("slam__tracking"), h("rig"), h("slamx__a")],
+    taps: [{ block: "slam__tracking", port: "pose", record: true, publish: false }],
+    resources: [{ name: "slam__atlas", reads: 1, writes: 2, version: 3, wait: noLatency, hold: noLatency }, { name: "grid", reads: 0, writes: 0, version: 0, wait: noLatency, hold: noLatency }],
+  });
+  const v = instanceSample(s, "slam", "subgraph");
+  assert.deepEqual([v.box, v.pid], ["subgraph", 7]);
+  assert.deepEqual(v.stats.ports.map((p) => `${p.block}.${p.port}`), ["tracking.frame", "other.x"]);
+  assert.deepEqual(v.stats.health.map((x) => x.block), ["tracking"], "not another box's block, nor a name that only begins alike");
+  assert.deepEqual(v.stats.taps.map((t) => t.block), ["tracking"]);
+  assert.deepEqual(v.stats.resources.map((r) => r.name), ["atlas"]);
+  assert.deepEqual(tapOf(addSample(NO_LIVE, v), "tracking.pose"), { record: true, publish: false });
 });
 
 test("the magnifier draws at a zoom where text reads, and comes up only where it does not already", () => {
@@ -2399,11 +2723,15 @@ test("hardware: robots: written by Add robot or from the world; one robot only",
   const head = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\n";
   let text = ok(setRobot(head, "rover", "rover", "/robots/rover", null));
   assert.match(text, /^robots:\n  rover: \{ kind: rover, path: \/robots\/rover \}$/m);
+  assert.ok(text.startsWith("version: 1\nros_distro: humble\nrobots:\n  rover:"), "after ros_distro:, as the guide writes it (03-tutorial-b1 F3)");
+  assert.ok(ok(setRobot("version: 1\nboxes: {}\n", "rover", "rover", null, null)).startsWith("version: 1\nrobots:\n  rover:"), "or version:");
+  assert.ok(ok(setRobot("{ version: 1 }\n", "rover", "rover", null, null)).includes("robots"), "a flow root: as before");
+  assert.ok(emptyGraphText("humble").startsWith("version: 1\nros_distro: humble\n"), "unquoted when it can be");
   assert.equal(ok(setRobot(text, "rover", "rover", "/robots/rover", null)), text);  // there already
   assert.match(String((setRobot(text, "r2", "rover", null, null) as { error: string }).error), /the graph has the robot rover already: multi-robot is not supported yet/);
   text = ok(setRobot(head, "r1", "rover", null, "r1", "lockstep"));
   assert.match(text, /r1: \{ kind: rover, instance: r1 \}/);
-  assert.match(text, /^sim:\n  mode: lockstep$/m);
+  assert.ok(text.startsWith("version: 1\nros_distro: humble\nrobots:\n  r1: { kind: rover, instance: r1 }\nsim: { mode: lockstep }\nboxes:"), text);
   const g = parseGraph(text).graph!;
   assert.deepEqual([g.world!.robotName, g.world!.name, g.world!.instance, g.world!.mode], ["r1", "rover", "r1", "lockstep"]);
 });
@@ -3000,6 +3328,35 @@ test("a sub-graph's ports: exposed, fed to one more block, renamed with their bl
   d = ok(dropSubgraphPortEnds(t, (_s, _n, e) => e.startsWith("motor.")));
   assert.ok(d.includes("goal: { to: [ctl.goal] }") && d.includes("  outputs: {}") && !d.includes("torque"));
   assert.equal(ok(dropSubgraphPortEnds(file, () => false)), file);
+  // A sim port binds one inner port: it is renamed with its block, and goes with it
+  const sim = "ports:\n  inputs:\n    cmd: { to: drv.cmd }\n  sim:\n    wheel: { bind: drv.wheel }\n    arm:\n      bind: other.arm\n";
+  assert.equal(ok(renameSubgraphPortEnds(sim, "drv", "motor")),
+               "ports:\n  inputs:\n    cmd: { to: motor.cmd }\n  sim:\n    wheel: { bind: motor.wheel }\n    arm:\n      bind: other.arm\n");
+  assert.equal(ok(dropSubgraphPortEnds(sim, (_s, _n, e) => e.startsWith("drv."))), "ports:\n  inputs: {}\n  sim:\n    arm:\n      bind: other.arm\n");
+  assert.equal(ok(dropSubgraphPortEnds(sim, (_s, _n, e) => e.startsWith("drv.") || e.startsWith("other."))), "ports:\n  inputs: {}\n  sim: {}\n");
+});
+
+test("a sub-graph's probes: added from its view, kept through the file, renamed and taken out with their blocks", () => {
+  const ok = (r: EditResult) => { assert.ok(!("error" in r), JSON.stringify(r)); return (r as { text: string }).text; };
+  const file = "version: 1\nblocks:\n  a: { algorithm: inc }\n  t: { tree: trees/t.tree.yaml }\nedges: []\n";
+  // Added in the view: probes: and the probe come with the first; one it has stays once
+  let v = ok(addProbeEntries(subgraphToGraph(file), "chain", ["a.y", "t"]));
+  v = ok(addProbeEntries(v, "chain", ["a.y", "a.z"]));
+  v = ok(addProbeEntries(v, "last", ["t"]));
+  assert.deepEqual(probesOf(v), { chain: ["a.y", "t", "a.z"], last: ["t"] });
+  const back = graphToSubgraph(v) as string;
+  assert.match(back, /probes:\n  chain: \[a\.y, t, a\.z\]\n  last: \[t\]\n$/);
+  assert.ok("error" in addProbeEntries(v, "a/b", ["a.y"]));
+  // Renamed with their block (in the view, as the editor does), taken out with it; a probe left with none goes
+  v = ok(renameSubgraphPortEnds(ok(rename(v, "t", "tracking")), "t", "tracking"));
+  assert.deepEqual(probesOf(v), { chain: ["a.y", "tracking", "a.z"], last: ["tracking"] });
+  const dropped = ok(dropProbeEntries(v, (e) => e.split(".")[0] === "tracking"));
+  assert.deepEqual(probesOf(dropped), { chain: ["a.y", "a.z"] });
+  assert.deepEqual(probesOf(ok(dropProbeEntries(v, (e) => e === "a.y", "last"))), probesOf(v), "only the probe named");
+  // A probe renamed, or removed; every probe gone says {}
+  assert.deepEqual(Object.keys(probesOf(ok(renameProbe(v, "chain", "all")))), ["all", "last"]);
+  assert.ok("error" in renameProbe(v, "chain", "last"));
+  assert.match(ok(removeProbe(ok(removeProbe(v, "chain")), "last")), /probes: \{\}\n$/);
 });
 
 test("listInstalledTrees offers installed packages' trees by pkg://, the first prefix winning, not the project's own", () => {
@@ -3026,4 +3383,34 @@ test("listInstalledTrees offers installed packages' trees by pkg://, the first p
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+// The toolbar's Build shows the build's last step while colcon says nothing (ui-lab finding F2, 2026-12-13)
+test("a build's progress: the last step of make's or ninja's output", () => {
+  assert.equal(buildProgress("-- Configuring done\n-- Generating done\n"), null);
+  assert.deepEqual(buildProgress([
+    "[ 25%] Building CXX object CMakeFiles/demo_fw_blocks.dir/drivers/example_count/example_count.cpp.o",
+    "[ 50%] Building CXX object CMakeFiles/demo_fw_blocks.dir/drivers/example_pulse/example_pulse.cpp.o",
+    "",
+  ].join("\n")), { line: "Compiling example_pulse.cpp", percent: 50 });
+  assert.deepEqual(buildProgress("[100%] Linking CXX shared module libdemo_fw_blocks.so\n-- Installing: /x/package.xml\n"),
+                   { line: "Linking libdemo_fw_blocks.so", percent: 100 });
+  assert.deepEqual(buildProgress("[3/12] Building CXX object CMakeFiles/b.dir/algorithms/a.cpp.o\n"), { line: "Compiling a.cpp", percent: 25 });
+});
+
+import { NEW_NODE, freeSpot } from "../webview/free_spot";
+test("a dropped node: centered on the pointer, or at the nearest place clear of the others", () => {
+  const size = NEW_NODE;
+  assert.deepEqual(freeSpot({ x: 100, y: 100 }, size, []), { x: 10, y: 60 });
+  const robot = { x: 150, y: 0, width: 220, height: 300 };  // dropped at the robot node's left edge (04-tutorial-b2 F6)
+  const at = freeSpot({ x: 160, y: 150 }, size, [robot]);
+  const clear = (a: { x: number; y: number }, b: typeof robot) =>
+    a.x + size.width <= b.x || b.x + b.width <= a.x || a.y + size.height <= b.y || b.y + b.height <= a.y;
+  assert.ok(clear(at, robot), JSON.stringify(at));
+  assert.ok(at.x + size.width <= robot.x, "to the left, the near side");
+  assert.ok(Math.abs(at.y - 110) <= 20, "at the pointer's height");
+  // Between two nodes, the gap that fits
+  const two = [{ x: 0, y: 0, width: 180, height: 80 }, { x: 0, y: 200, width: 180, height: 80 }];
+  const mid = freeSpot({ x: 90, y: 40 }, size, two);
+  assert.ok(two.every((b) => clear(mid, b)), JSON.stringify(mid));
 });

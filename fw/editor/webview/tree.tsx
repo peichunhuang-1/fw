@@ -26,6 +26,7 @@ import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
 import { elkLayout } from "./elk_layout";
 import { OrthoEdgeView } from "./ortho_edge";
 import { GlassControls } from "./glass_lens";
+import { Icon } from "./icons";
 
 type Routes = Record<string, [number, number][]>;
 const dataEdgeTypes = { ortho: OrthoEdgeView };
@@ -91,7 +92,10 @@ function ProblemList({ problems, go }: { problems: Problem[]; go: (p: Problem) =
   const parts = [errors > 0 && `${errors} error${errors === 1 ? "" : "s"}`, warnings > 0 && `${warnings} warning${warnings === 1 ? "" : "s"}`].filter(Boolean);
   return (
     <span className="tree-problems">
-      <button id="tree-problems" className={`tool${errors > 0 ? " tool-error" : " tool-warning"}`} onClick={() => setOpen(!open)}>{parts.join(", ")}</button>
+      <button id="tree-problems" className={`notice ${errors > 0 ? "notice-error" : "notice-warning"}`} onClick={() => setOpen(!open)}>
+        <Icon name={errors > 0 ? "alertCircle" : "alertTriangle"} size={13} />
+        <span>{parts.join(", ")}</span>
+      </button>
       {open && (
         <div id="tree-problems-list" className="problem-list">
           {shown.map((p, i) => <div key={i} className={`problem problem-${p.severity}`} onClick={() => go(p)}>{p.message}</div>)}
@@ -282,7 +286,7 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
       >
         <Background />
         <GlassControls />
-        {!tree.hasRoot && <Panel position="top-center"><div className="tree-empty" id="tree-empty">Drag a node from the palette here: it becomes the root</div></Panel>}
+        {!tree.hasRoot && <Panel position="top-center"><div className="tree-empty" id="tree-empty">Drag a node from the palette to create the root</div></Panel>}
       </ReactFlow>
     </ProblemContext.Provider>
   );
@@ -364,7 +368,7 @@ function DKey({ id, data: { key } }: NodeProps<DKeyNode>) {
     <div className={`data-key data-key-${key.origin}${worst ? ` mark-${worst} tree-marked` : ""}`} data-key={key.name}
          title={problems.map((p) => p.message).join("\n") || undefined}>
       <Handle type="target" position={Position.Left} id={KEY_IN} className="data-handle" />
-      <div className="data-key-name">{key.origin === "inputs" ? "▶ " : key.origin === "outputs" ? "◀ " : ""}{key.name}</div>
+      <div className="data-key-name">{key.origin === "inputs" ? <span className="data-key-dir">▶ </span> : key.origin === "outputs" ? <span className="data-key-dir">◀ </span> : ""}{key.name}</div>
       <div className="data-key-type" title={key.type ?? undefined}>{key.type ?? "type not known"}{key.inferred ? " (inferred)" : ""}</div>
       {worst && <span className="badge">{problems.length}</span>}
       <Handle type="source" position={Position.Right} id={KEY_OUT} className="data-handle" />
@@ -618,6 +622,27 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
 // Key taps asked for and not yet in the statistics (as on the graph, §4.9): the switch shows what was asked meanwhile
 const TapContext = createContext<{ asked: ReadonlyMap<string, TapState>; press: (slot: string, which: TapSwitch, next: TapState) => void }>(
   { asked: new Map(), press: () => {} });
+// The key taps written in the bound graph's taps: (every run has them); null: none can be written here
+const FileKeyTapContext = createContext<{ slot: string; record: boolean; publish: boolean }[] | null>(null);
+
+// A key's tap in the graph's taps: (- { key: <block>/<key> }), written in the graph bound, also when the tree is installed
+function KeyFileTap({ slot }: { slot: string }) {
+  const taps = useContext(FileKeyTapContext);
+  if (taps === null) return null;
+  const t = taps.find((x) => x.slot === slot);
+  const one = (which: TapSwitch) => (
+    <label className="tap-switch" title="Written in the graph's taps: every run has it">
+      <input type="checkbox" data-file-tap={`${slot}/${which}`} checked={t?.[which] ?? false}
+             onChange={(e) => host.postMessage({ type: "fileKeyTap", slot, which, on: e.target.checked })} />
+      {which}
+    </label>
+  );
+  return (
+    <div className="stat-row" id="key-file-tap">
+      <span className="details-key">in graph</span> <span className="tap-switches">{one("record")}{one("publish")}</span>
+    </div>
+  );
+}
 
 // A key's tap switches (L8): only what runs changes; to keep it, it is written in the graph's taps:
 function KeyTap({ k }: { k: KeyLive }) {
@@ -626,7 +651,7 @@ function KeyTap({ k }: { k: KeyLive }) {
   const state = asked.get(k.slot) ?? k.tap;
   const why = (which: TapSwitch) => live.refused.find((r) => r.slot === k.slot && r.which === which)?.why;
   const one = (which: TapSwitch) => (
-    <label className="tap-switch" title={why(which) ?? "Only while it runs: to keep it, write it in the graph's taps:"}>
+    <label className="tap-switch" title={why(which) ?? "Only while it runs: to keep it, turn it on in graph below"}>
       <input type="checkbox" data-tap={`${k.slot}/${which}`} checked={state[which]} disabled={why(which) !== undefined}
              onChange={(e) => press(k.slot, which, { ...state, [which]: e.target.checked })} />
       {which}
@@ -658,6 +683,7 @@ function KeyNumbers({ name }: { name: string }) {
       <div className="tree-line key-value" id="key-value">{valueText(k)}</div>
       <div className="stat-note">{k.type} · writes {k.writes} · stamp {stampText(k.stamp)}{k.slot !== name ? ` · runs as ${k.slot}` : ""}</div>
       {tappable && <KeyTap k={k} />}
+      <KeyFileTap slot={k.slot} />
     </div>
   );
 }
@@ -678,7 +704,12 @@ function NodeNumbers({ node }: { node: TreeNodeView }) {
     .filter(([, v]) => v > 0).map(([w, v]) => `${w} ${v}`).join(", ");
   return (
     <div className="details-live" id="node-live">
-      <div className="stat-row"><span className="details-key">{n.status}</span> ticks <span className="stat">{formatRate(n.rate)} · {n.ticks}</span></div>
+      <div className="stat-row">
+        <div className="stat-row-top">
+          <span className="stat-row-label"><span className="details-key">{n.status}</span> ticks</span>
+          <span className="stat">{formatRate(n.rate)} · {n.ticks}</span>
+        </div>
+      </div>
       <div className="stat-note">success {n.success}, failure {n.failure}, running {n.running}, skipped {n.skipped}</div>
       {notes && <div className="stat-note">{notes}</div>}
       {node.cls === "leaf" && n.ticks > 0 && <div className="stat-note">mean {formatNs(n.meanNs)}, max {formatNs(n.maxNs)}</div>}
@@ -710,19 +741,24 @@ function KeyTable({ keys }: { keys: DataKey[] }) {
   };
   return (
     <div className="key-table" id="key-table">
-      <button className="tool" id="key-table-toggle" onClick={toggle}>{open ? "Keys ▸" : "◂ Keys"}</button>
-      {open && <AddPorts />}
+      <div className="key-table-head">
+        <button className="tool tool-sm" id="key-table-toggle" onClick={toggle}>
+          <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
+          <span>Keys</span>
+        </button>
+        {open && <AddPorts />}
+      </div>
       {open && (
         <table>
-          <thead><tr><th>key</th><th>value</th><th>writes</th></tr></thead>
+          <thead><tr><th>Key</th><th>Value</th><th className="key-table-num">Writes</th></tr></thead>
           <tbody>
             {keys.map((key) => {
               const k = live.keys[key.name];
               return (
                 <tr key={key.id} data-key-row={key.name}>
                   <td>{key.name}</td>
-                  <td className="key-table-value" title={k ? valueText(k) : undefined}>{k ? valueText(k) : "–"}</td>
-                  <td>{live.replay ? "–" : k?.writes ?? "–"}</td>
+                  <td className="key-table-value" title={k ? valueText(k) : undefined}>{k ? valueText(k) : "—"}</td>
+                  <td className="key-table-num">{live.replay ? "—" : k?.writes ?? "—"}</td>
                 </tr>
               );
             })}
@@ -866,14 +902,18 @@ function Palette({ items }: { items: TreePaletteItem[] }) {
   }, [items, q]);
   return (
     <div className="palette" id="palette">
-      <button id="new-block" className="tool palette-new" title="Write a new BT algorithm's source file: it shows here once it is built" onClick={() => host.postMessage({ type: "newBlock" })}>New block…</button>
+      <button id="new-block" className="tool palette-new" title="Create a new BT algorithm source file" onClick={() => host.postMessage({ type: "newBlock" })}>
+        <Icon name="plus" size={14} />
+        <span>New block…</span>
+      </button>
       <div className="palette-search-wrap">
+        <Icon name="search" size={14} className="palette-search-icon" />
         <input
           type="text"
           className="palette-search"
           id="palette-search"
           aria-label="Search nodes"
-          placeholder="Search nodes…"
+          placeholder="Search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -891,7 +931,7 @@ function Palette({ items }: { items: TreePaletteItem[] }) {
             title="Clear search"
             onClick={() => setQuery("")}
           >
-            ×
+            <Icon name="x" size={12} />
           </button>
         )}
       </div>
@@ -959,7 +999,15 @@ const PORT_NOTE = {
   in: "",
 } as const;
 
-const unquote = (t: string) => (/^"(.*)"$/.test(t) ? JSON.parse(t) as string : t);
+const unquote = (t: string): string => {
+  if (t.length < 2 || !t.startsWith('"') || !t.endsWith('"')) return t;
+  try {
+    const parsed = JSON.parse(t) as unknown;
+    return typeof parsed === "string" ? parsed : t;
+  } catch {
+    return t;
+  }
+};
 
 function Details({ node, builtins }: { node: TreeNodeView; builtins: Map<string, BuiltinView> }) {
   const set = (key: string, value: string | null) => host.postMessage({ type: "set", path: node.path, key, value });
@@ -999,19 +1047,33 @@ function ReplayControls({ bar, node }: { bar: ReplayBar; node: string | null }) 
   const changeOff = node === null ? "Select one node to go to its changes" : undefined;
   return (
     <div className="replay-bar" id="replay-bar">
-      <span className="replay-label" title="The fw viewer's replay this tab follows">{bar.label}</span>
-      <button className="tool" data-act="root-prev" disabled={!!rootOff} title={rootOff ?? "Previous root completion"} onClick={() => op({ op: "root", dir: -1 })}>⇤ root</button>
-      <button className="tool" data-act="change-prev" disabled={!!changeOff} title={changeOff ?? "The selected node's previous change"}
-              onClick={() => node !== null && op({ op: "change", dir: -1, node })}>◀ change</button>
-      <button className="tool" data-act="prev" title="Previous tick" onClick={() => op({ op: "step", dir: -1 })}>◀ tick</button>
-      <button className="tool" data-act="play" title="Play / pause" onClick={() => op(bar.playing ? { op: "pause" } : { op: "play", speed })}>
-        {bar.playing ? "❚❚" : "▶"}
-      </button>
-      <button className="tool" data-act="next" title="Next tick" onClick={() => op({ op: "step", dir: 1 })}>tick ▶</button>
-      <button className="tool" data-act="change-next" disabled={!!changeOff} title={changeOff ?? "The selected node's next change"}
-              onClick={() => node !== null && op({ op: "change", dir: 1, node })}>change ▶</button>
-      <button className="tool" data-act="root-next" disabled={!!rootOff} title={rootOff ?? "Next root completion"} onClick={() => op({ op: "root", dir: 1 })}>root ⇥</button>
-      <select id="replay-speed" value={speed} title="Playback speed"
+      <span className="replay-label" title="Replay session followed by this tab">{bar.label}</span>
+      <div className="replay-transport">
+        <button className="tool" data-act="root-prev" disabled={!!rootOff} title={rootOff ?? "Previous root completion"} onClick={() => op({ op: "root", dir: -1 })}>
+          <Icon name="skipBack" size={13} /><span>Root</span>
+        </button>
+        <button className="tool" data-act="change-prev" disabled={!!changeOff} title={changeOff ?? "Previous change on selected node"}
+                onClick={() => node !== null && op({ op: "change", dir: -1, node })}>
+          <Icon name="chevronLeft" size={13} /><span>Change</span>
+        </button>
+        <button className="tool" data-act="prev" title="Previous tick" onClick={() => op({ op: "step", dir: -1 })}>
+          <Icon name="chevronLeft" size={13} /><span>Tick</span>
+        </button>
+        <button className={`tool${bar.playing ? " tool-on" : ""}`} data-act="play" title="Play / pause" aria-label={bar.playing ? "Pause" : "Play"} onClick={() => op(bar.playing ? { op: "pause" } : { op: "play", speed })}>
+          <Icon name={bar.playing ? "pause" : "play"} size={13} />
+        </button>
+        <button className="tool" data-act="next" title="Next tick" onClick={() => op({ op: "step", dir: 1 })}>
+          <span>Tick</span><Icon name="chevronRight" size={13} />
+        </button>
+        <button className="tool" data-act="change-next" disabled={!!changeOff} title={changeOff ?? "Next change on selected node"}
+                onClick={() => node !== null && op({ op: "change", dir: 1, node })}>
+          <span>Change</span><Icon name="chevronRight" size={13} />
+        </button>
+        <button className="tool" data-act="root-next" disabled={!!rootOff} title={rootOff ?? "Next root completion"} onClick={() => op({ op: "root", dir: 1 })}>
+          <span>Root</span><Icon name="skipForward" size={13} />
+        </button>
+      </div>
+      <select id="replay-speed" className="replay-speed" value={speed} title="Playback speed"
               onChange={(e) => {
                 const v = Number(e.target.value);
                 setSpeed(v);
@@ -1043,6 +1105,7 @@ function App() {
   const [live, setLive] = useState<TreeLive | null>(null);
   const [replay, setReplay] = useState<{ bar: ReplayBar | null; readOnly: boolean }>({ bar: null, readOnly: false });
   const [asked, setAsked] = useState<ReadonlyMap<string, TapState>>(new Map());
+  const [fileKeyTaps, setFileKeyTaps] = useState<{ slot: string; record: boolean; publish: boolean }[] | null>(null);
   // What was asked shows until the statistics say the same; with nothing running there is nothing to wait for
   useEffect(() => setAsked((old) => {
     if (old.size === 0) return old;
@@ -1075,6 +1138,7 @@ function App() {
       else if (data.type === "editResult") setEditError(data.error);
       else if (data.type === "binding") setBinding({ options: data.options, current: data.current });
       else if (data.type === "live") setLive(data.live);
+      else if (data.type === "fileKeyTaps") setFileKeyTaps(data.taps);
       else if (data.type === "replay") setReplay({ bar: data.bar, readOnly: data.readOnly });
       else if (data.type === "tapDone" && !data.ok) setAsked((old) => {
         const next = new Map(old);
@@ -1117,12 +1181,12 @@ function App() {
   };
   return (
     <div className="page">
-      {parseError && <div className="banner banner-error" id="parse-error">This text is not a tree yet, so the last good one is shown: {parseError}</div>}
+      {parseError && <div className="banner banner-error" id="parse-error">Parse error — showing last valid tree: {parseError}</div>}
       {status && <div className="banner" id="check-status">{status}</div>}
       {palette.failure && <div className="banner" id="manifest-status">{palette.failure}</div>}
       {editError && <div className="banner banner-error" id="edit-error">{editError}</div>}
       {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
-      {live?.stale && <div className="banner" id="live-stale">What runs is another version of this tree file: the numbers are matched by name</div>}
+      {live?.stale && <div className="banner" id="live-stale">Running tree differs from this file — metrics matched by name</div>}
       {replay.bar?.mismatch && (
         <div className="banner" id="replay-mismatch">
           {replay.bar.mismatch.message}
@@ -1136,8 +1200,10 @@ function App() {
       )}
       {replay.bar?.note && <div className="banner" id="replay-note">{replay.bar.note}</div>}
       <div className="tree-toolbar">
-        <button id="view-control" className={`tool${view === "control" ? " tool-on" : ""}`} onClick={() => setView("control")}>Control</button>
-        <button id="view-data" className={`tool${view === "data" ? " tool-on" : ""}`} onClick={() => setView("data")}>Data</button>
+        <div className="tree-view-seg">
+          <button id="view-control" className={`tool${view === "control" ? " tool-on" : ""}`} onClick={() => setView("control")}>Control</button>
+          <button id="view-data" className={`tool${view === "data" ? " tool-on" : ""}`} onClick={() => setView("data")}>Data</button>
+        </div>
         {view === "data" && !replay.readOnly && (
           <button id="data-auto-layout" className="tool" title="Place every card, key and resource of the data view again, ignoring where it is now"
                   onClick={() => setLayoutNonce((n) => n + 1)}>Auto layout</button>
@@ -1163,6 +1229,7 @@ function App() {
       <ReadOnlyContext.Provider value={replay.readOnly}>
       <LiveContext.Provider value={live}>
       <TapContext.Provider value={tapControl}>
+      <FileKeyTapContext.Provider value={fileKeyTaps}>
       <div className="workspace">
         {view === "control" && !replay.readOnly && <Palette items={palette.items} />}
         <div className={`canvas${live?.replay && !live.replay.known ? " replay-unknown" : ""}`}>
@@ -1191,6 +1258,7 @@ function App() {
         </div>
         </div>
       </div>
+      </FileKeyTapContext.Provider>
       </TapContext.Provider>
       </LiveContext.Provider>
       </ReadOnlyContext.Provider>

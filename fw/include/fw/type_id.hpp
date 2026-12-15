@@ -86,7 +86,7 @@ struct TypeName<T, std::enable_if_t<rosidl_generator_traits::is_message<T>::valu
 template <class T>
 TypeId type_id() {
     static_assert(TypeName<T>::registered,
-                  "fw: type has no stable type ID; add FW_REGISTER_TYPE(T, \"pkg/Name\") at global scope (§4.5)");
+                  "fw: type has no stable type ID; add FW_REGISTER_TYPE(T, \"pkg/Name\") at global scope");
     return TypeName<T>::id();
 }
 

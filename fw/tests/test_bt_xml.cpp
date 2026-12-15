@@ -285,6 +285,7 @@ TEST_CASE(not_supported) {
       <Repeat num_cycles="{n}"><AlwaysSuccess/></Repeat>
       <Inverter><AlwaysSuccess/><AlwaysSuccess/></Inverter>
       <Timeout msec="1.5s"><AlwaysSuccess/></Timeout>
+      <Timeout msec="99999999999999999999999"><AlwaysSuccess/></Timeout>
       <Sequence bogus="1"><AlwaysSuccess/></Sequence>
       <Switch2 variable="mode" case_1="a" case_2="b"><AlwaysSuccess/><AlwaysSuccess/><AlwaysSuccess/></Switch2>
       <Delay><AlwaysSuccess/></Delay>
@@ -304,6 +305,7 @@ TEST_CASE(not_supported) {
     CHECK(any_note(e, "num_cycles is a constant"));
     CHECK(any_note(e, "decorator: it has one child, not 2"));
     CHECK(any_note(e, "msec is a number of milliseconds"));
+    CHECK(any_note(e, "msec is too large a number of milliseconds"));  // told, not thrown
     CHECK(any_note(e, "has no attribute 'bogus'"));
     CHECK(any_note(e, "variable names a key"));
     CHECK(any_note(e, "<Delay> needs delay_msec"));

@@ -155,7 +155,7 @@ ports:
 - A `config://` in a sub-graph resolves in the `config/` of **the project that places it**. A sub-graph has no `boxes`, `robots`, `sim` or `taps`: it runs in the box of its instance.
 - When loaded, a sub-graph expands into an ordinary graph: the inner block `go` of the instance `controller` becomes `controller__go` in the box `control`. Every check, the scheduling and the run are the same as for the same graph written by hand. A tap is written `controller.cmd` (the instance's port) or `controller/go.cmd` (the inner block).
 
-The instance node on the canvas lists the three ports; double-click it to open the sub-graph. The full rules of sub-graph files are in the sub-graph section of [Graph file](../reference/graph-file.md). Apart from comments, the finished graph is the same as the example's [`graphs/diffbot.graph.yaml`](../../../examples/diffbot_fw/graphs/diffbot.graph.yaml).
+The instance node on the canvas lists the three ports; double-click it to open the sub-graph. The full rules of sub-graph files are in the sub-graph section of [Graph file](../reference/graph-file.md). Apart from comments, the finished graph is the same as the example's [`graphs/diffbot.graph.yaml`](../../../examples/diffbot_fw/graphs/diffbot.graph.yaml), but for the world-only block `lidar` in `io`, kept there for later work: this tutorial does not use it.
 
 ## B5.4 Running
 

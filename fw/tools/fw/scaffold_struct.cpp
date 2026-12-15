@@ -260,7 +260,7 @@ int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
     for (const auto& f : r.fields) text += f.type + " " + f.name + "\n";
     out.files.push_back({out.file, text});
     if (!write) return 0;
-    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+    print_warnings(out, r.from_spec);
     const fs::path file = fs::path(root) / rel;
     fs::create_directories(file.parent_path(), ec);
     if (!(std::ofstream(file, std::ios::binary) << text).flush()) {
@@ -284,7 +284,7 @@ int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
 // gives it its ID and the names a tree file writes, in types/<name>.hpp
 int scaffold_enum(const StructRequest& r, bool write, const std::string& pkg, const fs::path& file, SpecResult& out) {
     const std::string id = pkg + "/" + r.name;
-    const std::string text = "#pragma once\n// " + r.name + ": written by fw scaffold. A tree file writes its values by name (FW_ENUM, §4.13); its type is " +
+    const std::string text = "#pragma once\n// " + r.name + ": written by fw scaffold. A tree file writes its values by name (FW_ENUM); its type is " +
                              id + ".\n\n#include \"fw/fw.hpp\"\n\nnamespace " + pkg + " {\n\nenum class " + r.name + " { " + joined(r.values, ", ") +
                              " };\n\n}  // namespace " + pkg + "\n\nFW_ENUM(" + pkg + "::" + r.name + ", \"" + id + "\", " + joined(r.values, ", ") + ")\n";
     out.files.push_back({out.file, text});
@@ -356,10 +356,10 @@ int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail)
             ScaffoldTypes scratch = types;
             if (shaped && !f.cpp.empty() && field_cpp(shape, scratch) == f.cpp) f.cpp.clear();
             const std::string c = shaped ? field_cpp(shape, types) : types.spelled("", f.cpp);
-            if (r.from_spec && shaped && c.find("TODO_") != std::string::npos)
+            if (shaped && c.find("TODO_") != std::string::npos)
                 out.warnings.push_back({f.path + "/type", fmt("fw cannot name %s (fw types does not list it): it is written as TODO_, which does not build",
                                                               shape.base.c_str())});
-            else if (r.from_spec && shaped && unlisted_message(shape.base, listed, root))
+            else if (shaped && unlisted_message(shape.base, listed, root))
                 out.warnings.push_back({f.path + "/type", fmt("fw types does not list %s: it is written as its C++ name, with its #include; the build "
                                                               "finds it, or fails", shape.base.c_str())});
             decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
@@ -398,7 +398,7 @@ int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail)
     out.packages = types.ros_packages;
     out.files.push_back({out.file, text});
     if (!write) return 0;
-    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+    print_warnings(out, r.from_spec);
     fs::create_directories(file.parent_path(), ec);
     if (!(std::ofstream(file, std::ios::binary) << text).flush()) {
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
@@ -468,10 +468,10 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     std::string view_msg_cpp;
     if (!r.view_msg.empty()) {
         if (!r.to.empty())
-            return fail("/view", "", "VIEW and a wire are both FW_REGISTER_TYPE's third argument: a type has one or the other (§4.5)");
+            return fail("/view", "", "VIEW and a wire are both FW_REGISTER_TYPE's third argument: a type has one or the other");
         const auto a = r.view_msg.find('/'), b = r.view_msg.rfind('/');
         if (a == std::string::npos || b == a || r.view_msg.substr(a + 1, b - a - 1) != "msg")
-            return fail(r.view_path + "/msg/id", "", fmt("%s is not a .msg type, <package>/msg/<Name>: VIEW records a .msg (§4.5)", r.view_msg.c_str()));
+            return fail(r.view_path + "/msg/id", "", fmt("%s is not a .msg type, <package>/msg/<Name>: VIEW records a .msg", r.view_msg.c_str()));
         if (!r.edit_mode) {
             std::string fn = r.view_fn;
             if (fn.rfind(pkg + "::", 0) == 0) fn = fn.substr(pkg.size() + 2);
@@ -485,17 +485,17 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         }
     }
     if (r.cow) {
-        if (fields.empty()) return fail("/cow", "", "FW_COW_TYPE lists every member, in order: give its fields (§4.4)");
+        if (fields.empty()) return fail("/cow", "", "FW_COW_TYPE lists every member, in order: give its fields");
         for (const auto& f : fields) {
             FieldShape sh;
             std::string why;
             if (!f.type.empty() && field_shape(f.type, sh, why) &&
                 (sh.base == "string" || std::find(sh.dims.begin(), sh.dims.end(), "") != sh.dims.end()))
-                return fail(f.path + "/type", "", fmt("a FW_COW_TYPE's member is fw::TiledMap, a COW type or trivially copyable without pointers (§4.4): "
+                return fail(f.path + "/type", "", fmt("a FW_COW_TYPE's member is fw::TiledMap, a COW type or trivially copyable without pointers: "
                                                       "%s would be copied whole on every versioned write", f.type.c_str()));
         }
     }
-    if (r.tile == "checked" && fields.empty()) return fail("/tile", "", "FW_TILE_TYPE lists every member, in order: give its fields (§4.4)");
+    if (r.tile == "checked" && fields.empty()) return fail("/tile", "", "FW_TILE_TYPE lists every member, in order: give its fields");
     std::vector<std::string> unread;
     ScaffoldTypes types;  // the fields' types: this project's are included by their header (block editor plan 1.6a)
     std::set<std::string> listed;  // every ID fw types lists
@@ -560,10 +560,10 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         ScaffoldTypes scratch = types;
         if (shaped && !f.cpp.empty() && field_cpp(shape, scratch) == f.cpp) f.cpp.clear();
         const std::string c = shaped ? field_cpp(shape, types) : types.spelled("", f.cpp);
-        if (r.from_spec && shaped && c.find("TODO_") != std::string::npos)
+        if (shaped && c.find("TODO_") != std::string::npos)
             out.warnings.push_back({f.path + "/type", fmt("fw cannot name %s (fw types does not list it): it is written as TODO_, which does not build",
                                                           shape.base.c_str())});
-        else if (r.from_spec && shaped && unlisted_message(shape.base, listed, root))  // 1.9
+        else if (shaped && unlisted_message(shape.base, listed, root))  // 1.9
             out.warnings.push_back({f.path + "/type", fmt("fw types does not list %s: it is written as its C++ name, with its #include; the build "
                                                           "finds it, or fails", shape.base.c_str())});
         decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
@@ -633,8 +633,8 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     if (!view_fn.empty()) {
         const std::string sig = "void " + view_fn + "(const " + name + "& t, " + view_msg + "& out)";
         out.signatures.push_back({view_fn, sig});
-        text += "\n// What a tap records of a " + name + " (VIEW, §4.5)\n" + sig + ";\n";
-        bodies += "\n// What a tap records of a " + name + " (VIEW, §4.5)\n" + sig + " {\n    // TODO: fill out from t\n    (void)t;\n    (void)out;\n}\n";
+        text += "\n// What a tap records of a " + name + " (VIEW)\n" + sig + ";\n";
+        bodies += "\n// What a tap records of a " + name + " (VIEW)\n" + sig + " {\n    // TODO: fill out from t\n    (void)t;\n    (void)out;\n}\n";
     }
     if (r.store) {
         const std::string save = "void fw_save(const " + name + "& t, const std::filesystem::path& file)",
@@ -662,7 +662,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     out.files.push_back({out.file, text});
     if (source) out.files.push_back({source_rel.generic_string(), source_text});
     if (!write) return 0;
-    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+    print_warnings(out, r.from_spec);
     fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);
     f << text;

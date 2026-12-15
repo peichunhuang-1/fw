@@ -1,0 +1,149 @@
+# fw's checks on every pull request and every push to main. Nothing is published here: releases are release.yml,
+# on tags (RELEASING.md). Runners: GitHub's, unless the repository variables RUNNER_AMD64 / RUNNER_ARM64 name others
+# (a label of self-hosted runners).
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  # A label's run (only the examples) apart from the code's, so adding the label does not cancel the checks
+  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && 'label' || 'code' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  DEV_REPO: ghcr.io/${{ github.repository_owner }}/fw-dev
+
+jobs:
+  cpp:
+    name: C++ build and tests (${{ matrix.arch }})
+    # A pull request: amd64 only (minutes); main: both architectures
+    if: github.event.action != 'labeled'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && (vars.RUNNER_ARM64 || 'ubuntu-24.04-arm') || (vars.RUNNER_AMD64 || 'ubuntu-24.04') }}
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: fw-dev image
+        id: dev
+        run: echo "image=$(fw/docker/ci_dev_image.sh "$DEV_REPO" ${{ github.event_name == 'push' && '--push' || '' }})" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ matrix.arch }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.arch }}-
+      - name: build (warnings fail it) and ctest
+        run: |
+          mkdir -p "$RUNNER_TEMP/ccache"
+          docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=2G \
+            -v "$RUNNER_TEMP/ccache:/ccache" -v "$PWD/fw:/src:ro" "${{ steps.dev.outputs.image }}" bash /src/docker/test.sh
+      - name: give the ccache back to the runner's user
+        if: always()
+        run: docker run --rm -v "$RUNNER_TEMP/ccache:/ccache" "${{ steps.dev.outputs.image }}" chown -R "$(id -u):$(id -g)" /ccache || true
+
+  editor-viewer:
+    name: editor and viewer (typecheck, unit tests, .vsix)
+    if: github.event.action != 'labeled'
+    runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            fw/editor/package-lock.json
+            fw/viewer/package-lock.json
+      - name: typecheck and unit tests
+        run: |
+          for pkg in editor viewer; do
+            echo "== $pkg"
+            (cd "fw/$pkg" && npm ci --no-audit --no-fund && npm run --silent typecheck && npm run --silent test:unit)
+          done
+      - name: .vsix (and that every bundle is in it)
+        run: fw/docker/package_vsix.sh "$RUNNER_TEMP/vsix"
+
+  deb:
+    name: .deb and its acceptance (amd64)
+    if: github.event.action != 'labeled'
+    runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: fw-dev image
+        id: dev
+        run: echo "image=$(fw/docker/ci_dev_image.sh "$DEV_REPO")" >> "$GITHUB_OUTPUT"
+      - name: package.sh
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD/fw:/src:ro" -v "$PWD/out:/out" "${{ steps.dev.outputs.image }}" bash /src/docker/package.sh
+      - name: accept.sh (installed in a plain ROS 2 Humble, fw new, colcon build, fw launch, removed)
+        run: |
+          cp fw/docker/accept.sh out/
+          docker run --rm -v "$PWD/out:/deb:ro" ros:humble-ros-base bash /deb/accept.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fw-humble-deb-amd64
+          path: out/fw-humble_*.deb
+          retention-days: 3
+
+  examples:
+    name: diffbot_fw and orb_slam3_fw on this fw (amd64)
+    # Pushes to main, by hand, and pull requests with the label "examples"
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'examples')
+    runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: the token for the example repositories
+        env:
+          EXAMPLES_TOKEN: ${{ secrets.EXAMPLES_TOKEN }}
+        run: |
+          [ -n "$EXAMPLES_TOKEN" ] || { echo "::error::The secret EXAMPLES_TOKEN is not set: a fine-grained token that can read diffbot_fw and orb_slam3_fw (RELEASING.md)"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          token: ${{ secrets.EXAMPLES_TOKEN }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: base image of this commit
+        run: |
+          DEV=$(fw/docker/ci_dev_image.sh "$DEV_REPO")
+          FW_DEV_IMAGE=$DEV FW_PKG_VOLUME='' fw/docker/build_base.sh amd64
+      - name: the projects, built and tested on it
+        run: fw/docker/ci_examples.sh

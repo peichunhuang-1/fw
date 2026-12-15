@@ -127,7 +127,7 @@ boxes:
 綁定的埠傳的是世界的訊息，所以埠型別的 `.msg` 形式必須是該資源的 msg 型別。`JointState` 的埠可以直接綁 `joint_state` 感測器。原生型別則透過它的 `.msg` 形式綁定：用那個 msg 註冊它，並寫一個 `TypeAdapter`（[TypeAdapter](types.md#typeadapter)）。這個 adapter 可以用 `fw scaffold <type> --kind adapter --to <msg>` 產生。沒有 `.msg` 形式的型別不能綁定。`fw check` 會說明缺了什麼：
 
 ```text
-error: sim target: 'wheels.cmd' has the type 'drive/MotorCommand' (.msg form drive_msgs/msg/MotorCommand) and the world's 'wheels' is sensor_msgs/msg/JointState; to bind it, register drive::MotorCommand with that message (FW_REGISTER_TYPE(drive::MotorCommand, "drive/MotorCommand", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter, §4.5)
+error: sim target: 'wheels.cmd' has the type 'drive/MotorCommand' (.msg form drive_msgs/msg/MotorCommand) and the world's 'wheels' is sensor_msgs/msg/JointState; to bind it, register drive::MotorCommand with that message (FW_REGISTER_TYPE(drive::MotorCommand, "drive/MotorCommand", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter)
 ```
 
 一個型別只有一個 `.msg` 形式，實機 device 與世界共用它。要模擬的 device，它的型別就選世界的 msg 當 `.msg` 形式。
@@ -232,8 +232,8 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 - 只存在於另一個 target 的 block 顯示為淡色。
 - 機器人的硬體參數：有 `robots:` 時，robot 節點在兩個 target 下都在畫布上（Real 下只有硬體參數）。它的 **hardware** 埠就是機器人全部的硬體參數：拖到 block 的 `FW_HARDWARE` 輸入，就寫入 `robot://<robot>/hardware -> block.port`；block 在 group 裡時，這個輸入一律露在 group 的節點上，拖到那裡。機器人命名不同的欄位，在 block 的 `hardware:` 裡對應：選取 block，詳情面板的 **Hardware** 每個欄位一個選單，只列單位相容的項目並附上換算後的值；機器人沒有同名項目時，問題列表裡那一則有 **Map <欄位> to <項目>**，一鍵寫入名字最接近的那個。從它拉到其他輸入，或從別處拉進 `FW_HARDWARE` 輸入，都會被拒絕並說明原因。
 - robot 節點的 **New struct…** 寫出一個 `FW_HARDWARE` 結構：逐一點選機器人的項目，每個欄位用它的名字與單位（名字相同，block 就不必寫 `hardware:`），也可以自己加欄位；值是 list 的項目要在檔案裡自己寫。**New block…** 的種類 **hardware** 問的是同樣的問題。產生的是 `fw scaffold --kind hardware` 的檔案（[工具](../reference/tools.md#fw-scaffold)）。
-- 每張圖的畫布上都有 robot 節點。還沒選機器人時，它寫 no robot yet。節點上有兩個按鈕：
-  - **Add robot…**（已有機器人時是 **Change robot…**）：列出執行中世界的機器人、robot 根目錄裡的機器人（`/robots/<kind>`，裡面有同名的 `robot.yaml`）、任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；`sim:` 舊的 `robot` 與 `instance` 會拿掉（寫在那裡的 instance 留給這台機器人）。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
+- 每張圖的畫布上都有 robot 節點。還沒選機器人時，它寫 `No robot configured (required for Sim)`。節點上有兩個按鈕：
+  - **Add robot…**（已有機器人時是 **Change robot…**）：列出執行中世界的機器人、robot 根目錄裡的機器人（`/robots/<kind>`，裡面有同名的 `robot.yaml`）、任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。清單立刻出現；執行中世界的機器人等世界回應（幾秒，清單在忙）才加在最下面，原本反白的那一項不會跳開。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；`sim:` 舊的 `robot` 與 `instance` 會拿掉（寫在那裡的 instance 留給這台機器人）。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
   - **robots root: <主機資料夾>**：目前掛在 `/robots` 的主機資料夾，按下去可以改（同 **fw: Set robots root…**）：寫入掛載（`fw robots root`），並提議 Rebuild Container。
   命令面板的 **fw: Add robot… / Change robot…** 與 **fw: Set robots root…** 做同樣的事。
 - robot 根目錄沒有預設的主機資料夾，由使用者自己選（與世界掛的同一個）。圖的機器人在 `/robots` 之下（或有 `robot://` 線而沒有資料夾），而這個 container 沒有掛 `/robots` 時，robot 節點顯示 **not mounted** 與 **Set robots root…** 按鈕，hardware 埠寫 not mounted，編輯器也跳出一次警告，按下去就寫入掛載並提議 Rebuild Container；`fw check` 則是錯誤。

@@ -2,13 +2,22 @@
 
 # A0. Environment and data
 
-This chapter only prepares: it builds fw's base image, installs the two VS Code extensions, fetches the two example projects, and converts the EuRoC dataset into the `.mcap` that `orb_slam3_fw` reads. After it, both track A and track B can start.
+This chapter only prepares: it gets fw's base image, installs the two VS Code extensions, fetches the two example projects, and converts the EuRoC dataset into the `.mcap` that `orb_slam3_fw` reads. After it, both track A and track B can start.
 
 You need Docker, Node.js, git, VS Code and the Dev Containers extension. fw is built and run in a container; macOS has no ROS, so `fw launch` always runs in the container.
 
-## A0.1 Building the image
+## A0.1 The image
 
-Run these in the folder above fw's source; once is enough:
+Each fw release is a base image on GitHub's container registry, `ghcr.io/peichunhuang-1/fw-humble:<version>` (amd64 and arm64 in one name), and the files of a GitHub Release. The image holds ROS 2 Humble, the framework installed in `/opt/fw`, and the installers of the two VS Code extensions. While fw's repository is private, sign in once on each machine, with a GitHub token (classic) that may read packages (`read:packages`):
+
+```bash
+echo <token> | docker login ghcr.io -u <GitHub user> --password-stdin
+docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
+```
+
+The two example projects' dev containers start from this image (the `FROM` of their `.devcontainer/Dockerfile`); pulling it now only saves the wait at their first start. The release's page on GitHub has the same fw as files: `fw-humble_0.2.0_amd64.deb` / `_arm64.deb` for a machine without Docker, and the two `.vsix`. `gh release download v0.2.0 -R peichunhuang-1/fw` fetches them all.
+
+To try a change of fw itself, build the image from fw's source instead, in the folder above it:
 
 ```bash
 docker build -t fw-dev:humble fw/docker
@@ -16,7 +25,7 @@ docker build -t fw-dev:humble fw/docker
 fw/docker/build_base.sh
 ```
 
-The last line builds the base image `fw-humble:0.1.0`, which holds ROS 2 Humble, the framework installed in `/opt/fw`, and the installers of the two VS Code extensions (`fw/editor/dist/fw-editor.vsix`, `fw/viewer/dist/fw-viewer.vsix`). To check the environment, run `fw/docker/accept_base.sh` as well; it passes when it prints `ACCEPTED` at the end.
+The last line builds `fw-humble:<version>`, a name on this machine only, and the two `.vsix` (`fw/editor/dist/fw-editor.vsix`, `fw/viewer/dist/fw-viewer.vsix`); `fw/docker/accept_base.sh` checks it and prints `ACCEPTED` at the end. A project's container builds on it instead of the release when `FW_IMAGE=fw-humble:<version>` is set on the host before **Dev Containers: Rebuild Container** ([Versions and the ABI](../concepts/versioning.md#after-upgrading-fw)).
 
 ## A0.2 The extensions
 
@@ -28,9 +37,9 @@ The last line builds the base image `fw-humble:0.1.0`, which holds ROS 2 Humble,
 Nothing needs installing in a project's container: the image's `/usr/local/share/fw/` holds the two `.vsix` files, and the project's `devcontainer.json` installs them when the container is created. To use them outside a container (running `fw: New project` on your machine, or only playing back recordings), install them with the `code` command:
 
 ```bash
-code --install-extension fw/editor/dist/fw-editor.vsix
-code --install-extension fw/viewer/dist/fw-viewer.vsix
-code --list-extensions --show-versions | grep '^fw\.'     # fw.fw-graph-editor@0.1.0, fw.fw-recording-viewer@0.1.0
+code --install-extension fw-editor-0.2.0.vsix     # from the release; built from source: fw/editor/dist/fw-editor.vsix
+code --install-extension fw-viewer-0.2.0.vsix     # built from source: fw/viewer/dist/fw-viewer.vsix
+code --list-extensions --show-versions | grep '^fw\.'     # fw.fw-graph-editor@0.2.0, fw.fw-recording-viewer@0.2.0
 ```
 
 To update to a newly built version, add `--force`, then run **Developer: Reload Window**. The extensions in a container are updated by **Dev Containers: Rebuild Container** after the image is rebuilt.
@@ -54,13 +63,13 @@ ls examples/        # orb_slam3_fw  diffbot_fw
 
 **How track A works.** Open `fw/examples/orb_slam3_fw` in VS Code and choose **Reopen in Container**. This project's container also handles the GPU: before the container is created, `.devcontainer/detect_gpu.sh` detects the host's GPU (Raspberry Pi 5, NXP i.MX95). macOS has no usable GPU, and feature extraction uses its CPU implementation instead: the same result, only slower. Every A chapter after this one works in this container.
 
-**How track B works.** B1 creates a new `diffbot_fw` with `fw: New project`; the finished project is the same as `fw/examples/diffbot_fw`, and you can compare with it at any time.
+**How track B works.** B1 creates a new `diffbot_fw` with `fw: New project`; the finished project is the same as `fw/examples/diffbot_fw` (but for a lidar in `robots/diffbot/robot.yaml` and its world-only block `lidar` in `io`, kept for later work, which this tutorial does not use), and you can compare with it at any time.
 
 With a terminal only, enter a project's container with the command below (the GPU setup of `orb_slam3_fw` only takes effect under VS Code's Dev Containers):
 
 ```bash
 docker run --rm -it --network=host --ipc=host --cap-add=SYS_NICE --cap-add=SYS_PTRACE --ulimit rtprio=99 \
-  -u fw -v "$PWD/examples/orb_slam3_fw:/workspaces/orb_slam3_fw" -w /workspaces/orb_slam3_fw fw-humble:0.1.0 bash
+  -u fw -v "$PWD/examples/orb_slam3_fw:/workspaces/orb_slam3_fw" -w /workspaces/orb_slam3_fw ghcr.io/peichunhuang-1/fw-humble:0.2.0 bash
 ```
 
 ## A0.4 The EuRoC dataset

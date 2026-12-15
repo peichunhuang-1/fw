@@ -228,7 +228,7 @@ struct InOutAccess {
 template <class P>
 struct Arg<P, ParamKind::inout> {
     using T = typename param_traits<P>::value_type;
-    static_assert(std::is_copy_constructible_v<T>, "fw: an fw::InOut<T> port needs a copyable T (§4.13)");
+    static_assert(std::is_copy_constructible_v<T>, "fw: an fw::InOut<T> port needs a copyable T");
     InOut<T> v;
     explicit Arg(AnyMsg* a) {
         if (!a || !a->data) return;

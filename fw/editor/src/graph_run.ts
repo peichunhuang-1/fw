@@ -185,13 +185,26 @@ export class GraphRun {
 
   private readMore() {
     if (!this.opened) return;
+    // Only what is new, from where the last read ended: reading the whole log each tick cost more the longer it ran
     let chunk: Buffer;
+    let fd: number | undefined;
     try {
-      const data = fs.readFileSync(this.logFile);
-      chunk = data.subarray(Math.min(this.offset, data.length));
-      this.offset = data.length;
+      fd = fs.openSync(this.logFile, "r");
+      const size = fs.fstatSync(fd).size;
+      if (size < this.offset) this.offset = size;  // cut short (a new run): nothing to add
+      chunk = Buffer.alloc(size - this.offset);
+      let at = 0;
+      while (at < chunk.length) {
+        const n = fs.readSync(fd, chunk, at, chunk.length - at, this.offset + at);
+        if (n === 0) break;
+        at += n;
+      }
+      chunk = chunk.subarray(0, at);
+      this.offset += at;
     } catch {
       return;
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
     }
     const text = this.decoder.write(chunk);
     if (text) this.write(text.replace(/\r?\n/g, "\r\n"));

@@ -54,4 +54,4 @@ Do not start `fw_container` directly under gdb: the outer process forks the inne
 
 ## Reporting problems
 
-When reporting a problem with the framework, include: the steps to reproduce it and the graph file; the output of `fw check <graph>`; the output of `fw launch` (or `.fw/launch/*.log`) and its exit code; on a crash, `crashes.jsonl` and gdb's `bt`; and the environment (`docker image inspect fw-humble:0.1.0 --format '{{.Architecture}} {{.Created}}'`, and whether the host is macOS or Linux). For editor problems, also include the contents of the `fw` channel of the Output panel and of the Developer Tools Console.
+When reporting a problem with the framework, include: the steps to reproduce it and the graph file; the output of `fw check <graph>`; the output of `fw launch` (or `.fw/launch/*.log`) and its exit code; on a crash, `crashes.jsonl` and gdb's `bt`; and the environment (`docker image inspect ghcr.io/peichunhuang-1/fw-humble:<version> --format '{{.Architecture}} {{.Created}}'`, and whether the host is macOS or Linux). For editor problems, also include the contents of the `fw` channel of the Output panel and of the Developer Tools Console.

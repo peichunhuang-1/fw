@@ -183,7 +183,7 @@ template <class T> void apply_in(InputPortDesc&, BadKeyword) {}
 template <class T> void apply_in(InputPortDesc& d, CoalesceOpt) { d.coalesce = true; }
 template <class T>
 void apply_in(InputPortDesc&, GuaranteedOpt) {
-    static_assert(always_false<T>, "fw: GUARANTEED belongs to the outputs of a filesystem plugin (§4.8)");
+    static_assert(always_false<T>, "fw: GUARANTEED belongs to the outputs of a filesystem plugin");
 }
 template <class T, class O>
 void apply_in(InputPortDesc&, O) {
@@ -193,7 +193,7 @@ void apply_in(InputPortDesc&, O) {
 template <class T, class Name, class Pol, class... Opts>
 InPort<T, Pol, Name, (std::is_same_v<Opts, QueueOpt> || ...)> in_port(Pol, Opts... opts) {
     static_assert(count_inst<InitOpt, Opts...> == 0 || std::is_same_v<Pol, latest_t>,
-                  "fw: INIT applies to latest ports: it is the value a handler reads before the first message (§4.3)");
+                  "fw: INIT applies to latest ports: it is the value a handler reads before the first message");
     InPort<T, Pol, Name, (std::is_same_v<Opts, QueueOpt> || ...)> p;
     p.desc.name = std::string(Name::view);
     {
@@ -298,13 +298,13 @@ struct ResPort {
 template <class T, class Name, class Mode, class... Opts>
 ResPort<T, Name, Mode::write, (std::is_same_v<Opts, res_opt_NONBLOCKING> || ...)> res_port(Mode, Opts...) {
     constexpr bool nb = (std::is_same_v<Opts, res_opt_NONBLOCKING> || ...);
-    static_assert(!(nb && Mode::write), "fw: NONBLOCKING applies to read resources: a writer always waits for its turn (§4.4)");
-    static_assert(std::is_default_constructible_v<T>, "fw: a resource type is default constructible (the box makes it, §4.4)");
+    static_assert(!(nb && Mode::write), "fw: NONBLOCKING applies to read resources: a writer always waits for its turn");
+    static_assert(std::is_default_constructible_v<T>, "fw: a resource type is default constructible (the box makes it)");
     constexpr bool file = std::is_same_v<T, File>;
     static_assert(!file || !(Mode::write && !Mode::read_write),
-                  "fw: a fw::File resource is read or read_write (the plugin owns the file; no lock is taken, §4.4)");
-    static_assert(file || !Mode::read_write, "fw: read_write is for fw::File; a shared resource is read or write (§4.4)");
-    static_assert(!(file && nb), "fw: NONBLOCKING does not apply to fw::File: it takes no lock (§4.4)");
+                  "fw: a fw::File resource is read or read_write (the plugin owns the file; no lock is taken)");
+    static_assert(file || !Mode::read_write, "fw: read_write is for fw::File; a shared resource is read or write");
+    static_assert(!(file && nb), "fw: NONBLOCKING does not apply to fw::File: it takes no lock");
     ResPort<T, Name, Mode::write, nb> p;
     p.desc.name = std::string(Name::view);
     p.desc.type = type_id<T>();
@@ -364,7 +364,7 @@ template <class Srv> struct has_srv_types {
 
 template <class Srv, class Name, class... Opts>
 CallPort<Srv, Name> call_port(Opts... opts) {
-    static_assert(has_srv_types<Srv>::value, "fw: a service type needs nested Request and Response types (§4.3)");
+    static_assert(has_srv_types<Srv>::value, "fw: a service type needs nested Request and Response types");
     CallPort<Srv, Name> p;
     p.desc.name = std::string(Name::view);
     p.desc.request = type_id<typename Srv::Request>();
@@ -375,7 +375,7 @@ CallPort<Srv, Name> call_port(Opts... opts) {
 
 template <class Srv, class Name>
 ServePort<Srv, Name> serve_port() {
-    static_assert(has_srv_types<Srv>::value, "fw: a service type needs nested Request and Response types (§4.3)");
+    static_assert(has_srv_types<Srv>::value, "fw: a service type needs nested Request and Response types");
     ServePort<Srv, Name> p;
     p.desc.name = std::string(Name::view);
     p.desc.request = type_id<typename Srv::Request>();
@@ -405,7 +405,7 @@ inline void apply_block(BlockOptions&, BadKeyword) {}
 template <class... Opts>
 OptionsClause<Opts...> make_options(Opts... opts) {
     static_assert(count_same<SyncExactOpt, Opts...> == 0 || count_same<SyncSlopOpt, Opts...> == 0,
-                  "fw: SYNC_SLOP applies to approximate matching; SYNC_EXACT has no slop (§4.3)");
+                  "fw: SYNC_SLOP applies to approximate matching; SYNC_EXACT has no slop");
     OptionsClause<Opts...> c;
     (apply_block(c.opts, opts), ...);
     return c;
@@ -475,7 +475,7 @@ template <class... Ps> std::tuple<Ps...> make_sync_ports(Ps... ps) { return {std
 
 template <class... Ps, class Fn, class... Os>
 auto make_on_sync(std::tuple<Ps...> ports, Fn fn, const char* fn_name, Os... os) {
-    static_assert(sizeof...(Ps) >= 2, "fw: ON_SYNC aligns two or more ports; a single port goes in ON (§4.3)");
+    static_assert(sizeof...(Ps) >= 2, "fw: ON_SYNC aligns two or more ports; a single port goes in ON");
     static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
     static_assert(count_same<catchup_t, Os...> == 0, "fw: catchup belongs to ON_PERIOD / PERIOD, not ON_SYNC");
     std::optional<MaxWait> mw;
@@ -544,7 +544,7 @@ auto make_on_eos(Fn fn, const char* fn_name, Os...) {
 template <HandlerKind K, class Fn, class... Os>
 auto make_lifecycle(Fn fn, const char* fn_name, Os...) {
     static_assert(count_inst<Emits, Os...> == 0,
-                  "fw: lifecycle callbacks cannot EMITS (§4.1); outputs at the end of the data go in ON_EOS");
+                  "fw: lifecycle callbacks cannot EMITS; outputs at the end of the data go in ON_EOS");
     static_assert(count_inst<Uses, Os...> <= 1, "fw: USES may appear at most once per handler");
     static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
                   "fw: lifecycle callbacks take only USES");
@@ -556,19 +556,19 @@ auto make_safe_stop(Fn fn, const char* fn_name, Os...) {
     static_assert(count_inst<Uses, Os...> <= 1 && count_inst<Emits, Os...> <= 1,
                   "fw: USES and EMITS may each appear at most once per handler");
     static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
-                  "fw: SAFE_STOP takes only USES and EMITS (§4.7)");
+                  "fw: SAFE_STOP takes only USES and EMITS");
     return SafeStopClause<Fn, typename first_inst<Uses, Os...>::type, typename first_inst<Emits, Os...>::type>{fn, fn_name};
 }
 
 template <class Port, class Fn, class... Os>
 auto make_emergency(Port port, Fn fn, const char* fn_name, Os...) {
-    static_assert(std::is_same_v<typename Port::policy, trigger_t>, "fw: ON_EMERGENCY takes one trigger port (§4.7)");
+    static_assert(std::is_same_v<typename Port::policy, trigger_t>, "fw: ON_EMERGENCY takes one trigger port");
     static_assert(count_inst<Emits, Os...> == 0,
                   "fw: ON_EMERGENCY cannot EMITS: it returns whether to stop, and SAFE_STOP(emergency) sends the stop "
-                  "values (§4.7)");
+                  "values");
     static_assert(count_inst<Uses, Os...> <= 1, "fw: USES may appear at most once per handler");
     static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
-                  "fw: ON_EMERGENCY takes only USES (§4.7)");
+                  "fw: ON_EMERGENCY takes only USES");
     return EmergencyClause<Port, Fn, typename first_inst<Uses, Os...>::type>{std::move(port), fn, fn_name};
 }
 
@@ -581,7 +581,7 @@ template <HandlerKind K, class Fn, class... Os>
 auto make_bt(Fn fn, const char* fn_name, Os...) {
     static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
     static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
-                  "fw: ON_TICK / ON_START / ON_RUNNING / ON_HALTED take only USES and EMITS (§4.13)");
+                  "fw: ON_TICK / ON_START / ON_RUNNING / ON_HALTED take only USES and EMITS");
     return BtClause<K, Fn, typename first_inst<Uses, Os...>::type, typename first_inst<Emits, Os...>::type>{fn, fn_name};
 }
 
@@ -915,18 +915,18 @@ template <class P, class S>
 constexpr bool check_special_param() {
     if constexpr (std::is_same_v<S, StopSrc>) {
         static_assert(std::is_same_v<P, StopReason>,
-                      "fw: SAFE_STOP takes fw::StopReason (by value) first, after an optional fw::Context& (§4.7)");
+                      "fw: SAFE_STOP takes fw::StopReason (by value) first, after an optional fw::Context&");
     } else if constexpr (is_res_src<S>::value) {
         using Port = typename S::port;
         using T = typename Port::type;
         if constexpr (std::is_same_v<T, File>) {
             static_assert(std::is_same_v<P, std::conditional_t<Port::write, File&, const File&>>,
-                          "fw: a fw::File parameter is const fw::File& (read) or fw::File& (read_write) (§4.4)");
+                          "fw: a fw::File parameter is const fw::File& (read) or fw::File& (read_write)");
         } else {
         using Want = std::conditional_t<Port::write, Write<T>, std::conditional_t<Port::nonblocking, Optional<Read<T>>, Read<T>>>;
         static_assert(std::is_same_v<P, Want>,
                       "fw: a resource parameter is fw::Read<T> (read), fw::Write<T> (write) or fw::Optional<fw::Read<T>> "
-                      "(read, NONBLOCKING), by value, with the resource's type (§4.4)");
+                      "(read, NONBLOCKING), by value, with the resource's type");
         }
     } else if constexpr (is_inst_srv<ReplySrc, S>::value) {
         using Srv = typename srv_of<S>::type;
@@ -955,27 +955,27 @@ constexpr bool check_param() {
         return check_special_param<P, S>();
     } else {
     using tr = param_traits<P>;
-    static_assert(tr::kind != ParamKind::invalid, "fw: unsupported parameter form (see the signature table in §4.2)");
+    static_assert(tr::kind != ParamKind::invalid, "fw: unsupported parameter form (see \"Parameter order and forms\" in fw's docs, concepts/algorithm-function.md)");
     if constexpr (tr::kind != ParamKind::invalid) {
         if constexpr (is_in_src<S>::value && (tr::kind == ParamKind::inout || src_is_inout<InputList, S>::value)) {
             using Port = typename tat<S::index, InputList>::type;
             static_assert(tr::kind == ParamKind::inout && std::is_same_v<typename Port::policy, inout_t>,
                           "fw: an inout port binds to an fw::InOut<T>& parameter, and fw::InOut<T>& binds to an inout "
-                          "port only (§4.13)");
+                          "port only");
             static_assert(std::is_same_v<typename tr::value_type, typename Port::type>,
                           "fw: parameter type differs from the type of the input port it is bound to");
         } else if constexpr (is_in_src<S>::value) {
             using Port = typename tat<S::index, InputList>::type;
             static_assert(is_input(tr::kind),
                           "fw: this parameter is bound to an input port but is an output form (non-const reference); "
-                          "check the parameter order (§4.1)");
+                          "check the parameter order");
             static_assert(std::is_same_v<typename tr::value_type, typename Port::type>,
                           "fw: parameter type differs from the type of the input port it is bound to");
             static_assert(!is_optional_input(tr::kind) || std::is_same_v<typename Port::policy, latest_t> ||
                               is_sync_opt_src<S>::value,
-                          "fw: fw::Optional input parameters are only allowed on latest ports (§4.3)");
+                          "fw: fw::Optional input parameters are only allowed on latest ports");
             static_assert(is_optional_input(tr::kind) || !is_sync_opt_src<S>::value,
-                          "fw: SYNC_TIMEOUT takes each sync port as fw::Optional<const T&>: a port may have nothing (§4.3)");
+                          "fw: SYNC_TIMEOUT takes each sync port as fw::Optional<const T&>: a port may have nothing");
         } else {
             using Port = typename tat<S::index, OutputList>::type;
             static_assert(is_output(tr::kind),
@@ -995,7 +995,7 @@ struct Binder<InputList, OutputList, std::tuple<P...>, tlist<S...>> {
     static constexpr bool count_ok = sizeof...(P) == sizeof...(S);
 
     static constexpr bool check() {
-        static_assert(count_ok, "fw: the handler's parameter count does not match its ports (§4.1 parameter order)");
+        static_assert(count_ok, "fw: the handler's parameter count does not match its ports (the order is inputs, resources, outputs)");
         if constexpr (count_ok) return (check_param<InputList, OutputList, P, S>() && ...);
         else return false;
     }
@@ -1070,7 +1070,7 @@ constexpr bool check_emergency_fn() {
         static_assert(std::is_same_v<typename sig::cls, Cls>, "fw: a handler must be a member function of the registered class");
         static_assert(std::is_same_v<typename sig::ret, bool>,
                       "fw: ON_EMERGENCY returns bool: true stops the actuator (SAFE_STOP(emergency)) until it is activated "
-                      "again (§4.7)");
+                      "again");
     }
     return true;
 }
@@ -1083,10 +1083,10 @@ constexpr bool check_bt_handler_fn() {
     if constexpr (sig::valid) {
         static_assert(std::is_same_v<typename sig::cls, Cls>, "fw: a handler must be a member function of the registered class");
         if constexpr (K == HandlerKind::bt_halted)
-            static_assert(std::is_void_v<typename sig::ret>, "fw: ON_HALTED returns void (§4.13)");
+            static_assert(std::is_void_v<typename sig::ret>, "fw: ON_HALTED returns void");
         else
             static_assert(std::is_same_v<typename sig::ret, bt::Status>,
-                          "fw: ON_TICK / ON_START / ON_RUNNING return fw::bt::Status (§4.13)");
+                          "fw: ON_TICK / ON_START / ON_RUNNING return fw::bt::Status");
     }
     return true;
 }
@@ -1099,7 +1099,7 @@ template <class... A> struct strip_ctx<std::tuple<PluginContext&, A...>> { using
 template <class C> C& ctx_of(Invocation& inv) {
     if constexpr (std::is_same_v<C, PluginContext>) {
         if (!inv.plugin_ctx)
-            throw std::logic_error("fw: fw::PluginContext& belongs to the write handlers of filesystem plugins (§4.8); "
+            throw std::logic_error("fw: fw::PluginContext& belongs to the write handlers of filesystem plugins; "
                                    "an algorithm's handler takes fw::Context&");
         return *inv.plugin_ctx;
     } else {
@@ -1235,11 +1235,11 @@ void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
         static_assert(RU::all_found, "fw: USES names a port that does not exist in this block");
         static_assert(RU::all_latest,
                       "fw: USES may name only latest ports, resources and call ports; a trigger port "
-                      "of another handler is not re-sent as latest (§4.1)");
+                      "of another handler is not re-sent as latest");
         static_assert(!(RU::has_calls && (is_on_eos<C>::value || is_lifecycle<C>::value || is_safe_stop<C>::value)),
-                      "fw: ON_EOS and lifecycle callbacks cannot USES call ports (§4.1)");
+                      "fw: ON_EOS and lifecycle callbacks cannot USES call ports");
         static_assert(!(RU::has_inout && is_lifecycle<C>::value),
-                      "fw: lifecycle callbacks cannot USES inout ports: they write their key, which only a tick does (§4.13)");
+                      "fw: lifecycle callbacks cannot USES inout ports: they write their key, which only a tick does");
         static_assert(RE::all_found, "fw: EMITS names an output that does not exist in this block");
         if constexpr (RU::all_found && RE::all_found) {
             using Params = bound_params_t<decltype(c.fn)>;
@@ -1310,11 +1310,11 @@ void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
             if constexpr (is_safe_stop<C>::value && B::count_ok)
                 static_assert(B::inputs_optional(),
                               "fw: SAFE_STOP is called whether its inputs have values or not (even before the first "
-                              "command); take each latest input it USES as fw::Optional (§4.7)");
+                              "command); take each latest input it USES as fw::Optional");
             if constexpr (is_bt_halted<C>::value && B::count_ok)
                 static_assert(B::inputs_optional(),
                               "fw: ON_HALTED is called whether its inputs have values or not; take each input it USES "
-                              "as fw::Optional (or fw::InOut) (§4.13)");
+                              "as fw::Optional (or fw::InOut)");
             h.uses = use_list<typename RU::srcs>::template get<B>(first_use);
             h.resources = RU::resources();
             h.emits = src_indices<typename RE::srcs>::get();
@@ -1348,9 +1348,9 @@ constexpr bool check_bt_rules() {
     if constexpr (BK == BtKind::none) {
         static_assert(n_bt == 0,
                       "fw: ON_TICK / ON_START / ON_RUNNING / ON_HALTED belong to BT algorithms; register with "
-                      "FW_REGISTER_BT_ACTION_CLASS / FW_REGISTER_BT_CONDITION_CLASS (§4.13)");
+                      "FW_REGISTER_BT_ACTION_CLASS / FW_REGISTER_BT_CONDITION_CLASS");
         static_assert(n_inout == 0,
-                      "fw: inout ports (fw::InOut<T>) belong to BT algorithms (FW_REGISTER_BT_*, §4.13)");
+                      "fw: inout ports (fw::InOut<T>) belong to BT algorithms (FW_REGISTER_BT_*)");
     } else {
         static_assert(count_if<is_on, Cs...> + count_if<is_on_sync, Cs...> + count_if<is_sync_timeout, Cs...> +
                               count_if<is_on_period, Cs...> + count_inst<PeriodClause, Cs...> +
@@ -1358,31 +1358,30 @@ constexpr bool check_bt_rules() {
                           0,
                       "fw: a BT algorithm takes INPUTS, OUTPUTS, RESOURCES, OPTIONS(THREADS(n)), ON_TICK / ON_START / "
                       "ON_RUNNING / ON_HALTED and ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP; ON, "
-                      "ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, PERIOD, ON_EOS, CALLS and SERVES are not for tree leaves (§4.13)");
+                      "ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, PERIOD, ON_EOS, CALLS and SERVES are not for tree leaves");
         static_assert(options_only_threads<Opts>::value,
-                      "fw: the OPTIONS of a BT algorithm hold only THREADS(n): the tree runs its leaves one at a time (§4.13)");
+                      "fw: the OPTIONS of a BT algorithm hold only THREADS(n): the tree runs its leaves one at a time");
         static_assert(count_policy<trigger_t, DeclIns>::value == 0 && count_policy<sync_t, DeclIns>::value == 0,
-                      "fw: the inputs of a BT algorithm are latest or inout: the tree ticks it, not its data (§4.13)");
+                      "fw: the inputs of a BT algorithm are latest or inout: the tree ticks it, not its data");
         static_assert(no_reserved_bt_names<typename tconcat<DeclIns, OutputList, ResList>::type>::value,
                       "fw: name, child and children are reserved words of tree files; a BT algorithm's ports cannot "
-                      "use them (§4.13)");
+                      "use them");
         static_assert(BK != BtKind::condition || tlen<OutputList>::value == 0,
-                      "fw: a BT condition has no outputs; register a node that writes as an action (§4.13)");
+                      "fw: a BT condition has no outputs; register a node that writes as an action");
         static_assert(BK != BtKind::condition || !has_write_res<ResList>::value,
-                      "fw: a BT condition does not write resources; register a node that writes as an action (§4.13)");
+                      "fw: a BT condition does not write resources; register a node that writes as an action");
         static_assert(BK != BtKind::condition || n_inout == 0,
-                      "fw: a BT condition has no inout ports (they write their key); register it as an action (§4.13)");
+                      "fw: a BT condition has no inout ports (they write their key); register it as an action");
         static_assert(count_if<is_bt_tick, Cs...> <= 1 && count_if<is_bt_start, Cs...> <= 1 &&
                           count_if<is_bt_running, Cs...> <= 1 && count_if<is_bt_halted, Cs...> <= 1,
-                      "fw: ON_TICK, ON_START, ON_RUNNING and ON_HALTED may each appear at most once (§4.13)");
+                      "fw: ON_TICK, ON_START, ON_RUNNING and ON_HALTED may each appear at most once");
         constexpr std::size_t n_stateful =
             count_if<is_bt_start, Cs...> + count_if<is_bt_running, Cs...> + count_if<is_bt_halted, Cs...>;
         static_assert(BK != BtKind::condition || n_stateful == 0,
                       "fw: a BT condition has ON_TICK only; ON_START / ON_RUNNING / ON_HALTED make a stateful action "
-                      "(FW_REGISTER_BT_ACTION_CLASS, §4.13)");
+                      "(FW_REGISTER_BT_ACTION_CLASS)");
         static_assert(BK != BtKind::stateful || (n_stateful == 3 && count_if<is_bt_tick, Cs...> == 0),
-                      "fw: a stateful BT action declares ON_START, ON_RUNNING and ON_HALTED, all three, and no ON_TICK "
-                      "(§4.13)");
+                      "fw: a stateful BT action declares ON_START, ON_RUNNING and ON_HALTED, all three, and no ON_TICK");
         static_assert(BK != BtKind::action || n_stateful == 0, "fw: internal: an action with stateful handlers");
     }
     return true;
@@ -1393,7 +1392,7 @@ inline void check_bt_ports(const BlockDescriptor& d) {
     auto err = [&](const std::string& port, const char* opt) {
         Registry::instance().add_error("BT algorithm '" + d.name + "': " + opt + " on port '" + port +
                                        "' does not apply; a tree leaf reads and writes blackboard keys, which keep only "
-                                       "the latest value (§4.13)");
+                                       "the latest value");
     };
     for (const auto& p : d.inputs) {
         if (p.queue) err(p.name, "QUEUE");
@@ -1410,20 +1409,20 @@ void apply_watchdog(BlockDescriptor& d, const C& c) {
     if constexpr (is_watchdog<C>::value) {
         using Name = typename C::name_t;
         constexpr std::size_t i = find_name<Name, InputList>::value;
-        static_assert(i != npos, "fw: WATCHDOG names a port that does not exist in this block (§4.7)");
+        static_assert(i != npos, "fw: WATCHDOG names a port that does not exist in this block");
         if constexpr (i != npos) {
             static_assert(std::is_same_v<typename tat<i, InputList>::type::policy, trigger_t>,
-                          "fw: WATCHDOG watches a trigger port: the commands it expects (§4.7)");
+                          "fw: WATCHDOG watches a trigger port: the commands it expects");
             const std::string port(Name::view);
             for (const auto& h : d.handlers)
                 if (h.emergency && !h.trigger_ports.empty() && h.trigger_ports[0] == i)
                     Registry::instance().add_error("block '" + d.name + "': WATCHDOG on '" + port +
-                                                   "', its emergency port; WATCHDOG watches a command port (§4.7)");
+                                                   "', its emergency port; WATCHDOG watches a command port");
             if (d.inputs[i].watchdog)
                 Registry::instance().add_error("block '" + d.name + "': WATCHDOG on '" + port + "' twice");
             if (c.d <= Duration::zero())
                 Registry::instance().add_error("block '" + d.name + "': WATCHDOG on '" + port +
-                                               "' needs a positive time (§4.7)");
+                                               "' needs a positive time");
             d.inputs[i].watchdog = c.d;
         }
     }
@@ -1434,14 +1433,14 @@ void apply_watchdog(BlockDescriptor& d, const C& c) {
 template <BtKind BK, class... Cs>
 constexpr bool check_actuator_rules() {
     constexpr std::size_t stops = count_if<is_safe_stop, Cs...>;
-    static_assert(stops <= 1, "fw: SAFE_STOP may appear at most once (§4.7)");
+    static_assert(stops <= 1, "fw: SAFE_STOP may appear at most once");
     static_assert(stops == 1 || count_if<is_emergency, Cs...> + count_if<is_watchdog, Cs...> == 0,
                   "fw: ON_EMERGENCY and WATCHDOG stop an actuator: declare SAFE_STOP(&Cls::fn, EMITS(...)), what it "
-                  "sends its devices when commands stop (§4.7)");
+                  "sends its devices when commands stop");
     static_assert(stops == 0 || count_if<is_on_eos, Cs...> == 0,
-                  "fw: an actuator ends with SAFE_STOP(eos), called in place of ON_EOS; it has no ON_EOS (§4.7)");
-    static_assert(stops == 0 || BK == BtKind::none, "fw: SAFE_STOP is for graph blocks, not BT algorithms (§4.7)");
-    static_assert(count_if<is_read, Cs...> == 0, "fw: ON_READ belongs to devices; register with FW_REGISTER_DEVICE (§4.7)");
+                  "fw: an actuator ends with SAFE_STOP(eos), called in place of ON_EOS; it has no ON_EOS");
+    static_assert(stops == 0 || BK == BtKind::none, "fw: SAFE_STOP is for graph blocks, not BT algorithms");
+    static_assert(count_if<is_read, Cs...> == 0, "fw: ON_READ belongs to devices; register with FW_REGISTER_DEVICE");
     return true;
 }
 
@@ -1455,14 +1454,14 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
                       count_inst<ResourcesClause, Cs...> <= 1,
                   "fw: INPUTS, OUTPUTS, RESOURCES, OPTIONS and PERIOD may each appear at most once");
     static_assert(count_if<is_on_eos, Cs...> <= 1, "fw: ON_EOS may appear at most once");
-    static_assert(count_if<is_on_sync, Cs...> <= 1, "fw: a block has at most one group of sync ports (§4.1)");
+    static_assert(count_if<is_on_sync, Cs...> <= 1, "fw: a block has at most one group of sync ports");
     static_assert(count_if<is_sync_timeout, Cs...> <= count_if<is_on_sync, Cs...>,
-                  "fw: SYNC_TIMEOUT needs ON_SYNC, and appears at most once (§4.1)");
+                  "fw: SYNC_TIMEOUT needs ON_SYNC, and appears at most once");
     static_assert(count_same<PrefixClause, Cs...> == 0 && count_inst<FileChangedClause, Cs...> == 0,
-                  "fw: PREFIX and ON_FILE_CHANGED belong to FW_REGISTER_FS_PLUGIN (§4.8)");
+                  "fw: PREFIX and ON_FILE_CHANGED belong to FW_REGISTER_FS_PLUGIN");
     static_assert(count_inst<ParamsClause, Cs...> == 0,
                   "fw: PARAMS is the drivers' parameter port; an algorithm takes parameters through a latest input of "
-                  "the FW_PARAMS type (§4.8)");
+                  "the FW_PARAMS type");
 
     auto ins = get_clause<InputsClause>(cs...);
     auto outs = get_clause<OutputsClause>(cs...);
@@ -1501,7 +1500,7 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
     for (const auto& o : d.outputs)
         if (o.guaranteed)
             Registry::instance().add_error("block '" + std::string(name) + "': GUARANTEED on output '" + o.name +
-                                           "' belongs to filesystem plugins (§4.8)");
+                                           "' belongs to filesystem plugins");
     auto thunks = std::make_shared<std::vector<Thunk>>();
 
     if constexpr (bt && !multi) {
@@ -1509,7 +1508,7 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
         // in their order; it uses every input and resource and emits every output
         using sig = fn_sig<ShortFn>;
         static_assert(std::is_same_v<typename sig::ret, bt::Status>,
-                      "fw: a BT algorithm's function returns fw::bt::Status (§4.13)");
+                      "fw: a BT algorithm's function returns fw::bt::Status");
         using Srcs = typename positional<std::make_index_sequence<NI>, std::make_index_sequence<NR>,
                                          std::make_index_sequence<NO>, ResList>::type;
         using B = Binder<InputList, OutputList, bound_params_t<ShortFn>, Srcs>;
@@ -1528,7 +1527,7 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
         static_assert(n_sources <= 1,
                       "fw: a block with two or more independent trigger sources (trigger ports, a set of sync ports, "
                       "PERIOD) must use FW_REGISTER_ALGORITHM_CLASS with ON / ON_PERIOD giving each source its own "
-                      "handler (§4.1)");
+                      "handler");
         static_assert(n_sources >= 1, "fw: block has no trigger source (trigger / sync port or PERIOD) and would never run");
         using sig = fn_sig<ShortFn>;
         static_assert(std::is_void_v<typename sig::ret>, "fw: algorithm functions must return void; results go through output parameters");
@@ -1553,10 +1552,10 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
         static_assert(!std::is_void_v<Cls>, "fw: ON / ON_PERIOD need a class; use FW_REGISTER_ALGORITHM_CLASS");
         static_assert(count_policy<trigger_t, DeclIns>::value == 0 && count_policy<sync_t, DeclIns>::value == 0,
                       "fw: with two or more data handlers, INPUTS holds only latest ports; declare each trigger port "
-                      "with ON and a sync group with ON_SYNC (§4.1)");
-        static_assert(!has_period, "fw: with ON / ON_PERIOD handlers, declare the timer with ON_PERIOD instead of PERIOD (§4.1)");
+                      "with ON and a sync group with ON_SYNC");
+        static_assert(!has_period, "fw: with ON / ON_PERIOD handlers, declare the timer with ON_PERIOD instead of PERIOD");
         static_assert(!reentrant,
-                      "fw: FW_REENTRANT is only allowed on blocks with a single data handler (§4.1); to run queries "
+                      "fw: FW_REENTRANT is only allowed on blocks with a single data handler; to run queries "
                       "and updates in parallel, put the shared state in a fw::Shared resource and split the block");
         static_assert(all_latest_used<DeclIns, Cs...>::value,
                       "fw: a latest port in INPUTS is not used by any handler; add it to a USES or remove it");
@@ -1604,7 +1603,7 @@ BlockDescriptor build_class(const char* name, const Cs&... cs) {
     } else {
         static_assert(has_call_op<Cls>::value,
                       "fw: a class block with a single handler implements operator(); with several handlers, or with "
-                      "ON_EMERGENCY, declare them with ON / ON_PERIOD (§4.1, §4.7)");
+                      "ON_EMERGENCY, declare them with ON / ON_PERIOD");
         if constexpr (has_call_op<Cls>::value) return build_block<Cls>(name, &Cls::operator(), cs...);
         else return BlockDescriptor{};
     }
@@ -1626,7 +1625,7 @@ BlockDescriptor build_bt_class(const char* name, const Cs&... cs) {
     constexpr bool stateful = count_if<is_bt_start, Cs...> + count_if<is_bt_running, Cs...> + count_if<is_bt_halted, Cs...> > 0;
     static_assert(count_if<is_bt, Cs...> > 0,
                   "fw: a BT class declares its handler: ON_TICK(&Cls::fn), or for a stateful action ON_START, ON_RUNNING "
-                  "and ON_HALTED (§4.13)");
+                  "and ON_HALTED");
     constexpr BtKind bk = Condition ? BtKind::condition : stateful ? BtKind::stateful : BtKind::action;
     if constexpr (count_if<is_bt, Cs...> > 0) return build_block<Cls, bk>(name, nullptr, cs...);
     else return BlockDescriptor{};

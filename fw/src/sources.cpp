@@ -164,7 +164,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             if (out && out->generic) {
                 const auto& t = type_vars[static_cast<std::size_t>(sb - g.blocks.data())];
                 if (!t) {
-                    report.error(at_edge(edge.from, edge.to), what + ": the type T of '" + sb->name + "' is not known; connect it to a port of a concrete type (§4.6)");
+                    report.error(at_edge(edge.from, edge.to), what + ": the type T of '" + sb->name + "' is not known; connect it to a port of a concrete type");
                     continue;
                 }
                 auto& p = resolved_out.emplace_back(*out);
@@ -225,7 +225,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         if (target->generic) {
             const auto& t = type_vars[static_cast<std::size_t>(tb - g.blocks.data())];
             if (!t) {
-                report.error(at_edge(edge.from, edge.to), what + ": the type T of '" + tb->name + "' is not known; connect it to a port of a concrete type (§4.6)");
+                report.error(at_edge(edge.from, edge.to), what + ": the type T of '" + tb->name + "' is not known; connect it to a port of a concrete type");
                 continue;
             }
             auto& p = resolved_in.emplace_back(*target);
@@ -596,7 +596,7 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
         const auto& [rbox, spec] = rit->second;
         if (box_of(*tb) != rbox) {
             report.error(at_edge(r, edge.to), what + ": '" + tb->name + "' is in box '" + box_of(*tb) + "', resource '" + r + "' in '" +
-                                    rbox + "'; a resource is used in its own box only (§4.4)");
+                                    rbox + "'; a resource is used in its own box only");
             continue;
         }
         if (spec->type != std::string(rp->type)) {
@@ -605,7 +605,7 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
         }
         if (spec->versioned && !rp->cow && not_cow.insert(r).second)
             report.error(at_resource(r), "resource '" + r + "' is policy: versioned, but its type " + spec->type +
-                                    " is not a COW type (fw::TiledMap, or a struct declared with FW_COW_TYPE, §4.4); "
+                                    " is not a COW type (fw::TiledMap, or a struct declared with FW_COW_TYPE); "
                                     "use policy: writer_pref, or make the type a COW type");
         if (tb->resources.count(port)) {
             report.error(at_edge(r, edge.to), what + ": '" + edge.to + "' is connected to a resource already");
@@ -641,10 +641,10 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
         if (!s.plugin.empty() && !written.count(name) &&
             (s.create_if_missing || s.backup_on_open || s.after_crash != ResourceSpec::AfterCrash::unset))
             report.error(at_resource(name), what + " is only read (no read_write user): create_if_missing, backup_on_open and "
-                                           "after_crash belong where it is written (§4.4)");
+                                           "after_crash belong where it is written");
         if (!s.store.empty() && !p->second->save)
             report.error(at_resource(name), what + ": store: needs fw_save(const " + s.type + "&, const std::filesystem::path&) and "
-                                           "fw_load(" + s.type + "&, const std::filesystem::path&), found by ADL (§4.4)");
+                                           "fw_load(" + s.type + "&, const std::filesystem::path&), found by ADL");
         // A sub-graph's private resource writes the instance's own file (plan 2026-12-07 §6.1)
         auto file_of = [&](const std::string& uri) {
             return s.scope.instance.empty() ? data::data_path(g.root, uri) : g.root + "/data/" + s.scope.instance + "/" + uri.substr(7);

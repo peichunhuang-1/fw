@@ -2,13 +2,22 @@
 
 # A0. 環境與資料
 
-這一章只做準備：建出 fw 的基底映像、安裝兩個 VS Code 擴充功能、取得兩個範例專案，並把 EuRoC 資料集轉成 `orb_slam3_fw` 讀取的 `.mcap`。完成後，A 章與 B 章都可以開始。
+這一章只做準備：取得 fw 的基底映像、安裝兩個 VS Code 擴充功能、取得兩個範例專案，並把 EuRoC 資料集轉成 `orb_slam3_fw` 讀取的 `.mcap`。完成後，A 章與 B 章都可以開始。
 
 需要 Docker、Node.js、git、VS Code 與 Dev Containers 擴充功能。fw 在容器內建置與執行；macOS 上沒有 ROS，因此 `fw launch` 一律在容器裡進行。
 
-## A0.1 建立映像
+## A0.1 映像
 
-在 fw 原始碼的上一層資料夾執行下列指令，只需執行一次：
+fw 的每個發行版都是 GitHub 容器 registry 上的基底映像 `ghcr.io/peichunhuang-1/fw-humble:<版本>`（同一個名稱涵蓋 amd64 與 arm64），以及 GitHub Release 上的檔案。映像包含 ROS 2 Humble、安裝在 `/opt/fw` 的框架，以及兩個 VS Code 擴充功能的安裝檔。fw 的 repository 仍為私有期間，每台機器先以可讀取套件（`read:packages`）的 GitHub token（classic）登入一次：
+
+```bash
+echo <token> | docker login ghcr.io -u <GitHub 帳號> --password-stdin
+docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
+```
+
+兩個範例專案的開發容器以這個映像為基底（`.devcontainer/Dockerfile` 的 `FROM`）；現在先拉下來，只是省去第一次啟動時的等待。同一版在 GitHub 的 Release 頁面也有檔案形式的 fw：給沒有 Docker 的機器用的 `fw-humble_0.2.0_amd64.deb`／`_arm64.deb`，以及兩個 `.vsix`。`gh release download v0.2.0 -R peichunhuang-1/fw` 可一次下載全部。
+
+要試用 fw 本身的修改時，改從 fw 原始碼建出映像，在 fw 原始碼的上一層資料夾執行：
 
 ```bash
 docker build -t fw-dev:humble fw/docker
@@ -16,7 +25,7 @@ docker build -t fw-dev:humble fw/docker
 fw/docker/build_base.sh
 ```
 
-最後一行建出基底映像 `fw-humble:0.1.0`，其中包含 ROS 2 Humble、安裝在 `/opt/fw` 的框架，以及兩個 VS Code 擴充功能的安裝檔（`fw/editor/dist/fw-editor.vsix`、`fw/viewer/dist/fw-viewer.vsix`）。要確認環境正常，可以再執行 `fw/docker/accept_base.sh`，最後印出 `ACCEPTED` 即通過。
+最後一行建出只存在於本機的 `fw-humble:<版本>`，以及兩個 `.vsix`（`fw/editor/dist/fw-editor.vsix`、`fw/viewer/dist/fw-viewer.vsix`）；`fw/docker/accept_base.sh` 會檢查它，最後印出 `ACCEPTED` 即通過。在主機設定 `FW_IMAGE=fw-humble:<版本>` 再執行 **Dev Containers: Rebuild Container**，專案的容器就改以它為基底，而不是發行版（[版本與 ABI](../concepts/versioning.md#升級-fw-之後)）。
 
 ## A0.2 擴充功能
 
@@ -28,9 +37,9 @@ fw/docker/build_base.sh
 專案的容器裡不需要另外安裝：映像的 `/usr/local/share/fw/` 帶有兩個 `.vsix`，專案的 `devcontainer.json` 會在容器建立時把它們裝上。在容器之外使用時（在本機執行 `fw: New project`，或只回放錄製檔），以 `code` 指令安裝：
 
 ```bash
-code --install-extension fw/editor/dist/fw-editor.vsix
-code --install-extension fw/viewer/dist/fw-viewer.vsix
-code --list-extensions --show-versions | grep '^fw\.'     # fw.fw-graph-editor@0.1.0、fw.fw-recording-viewer@0.1.0
+code --install-extension fw-editor-0.2.0.vsix     # 發行版；由原始碼建置的是 fw/editor/dist/fw-editor.vsix
+code --install-extension fw-viewer-0.2.0.vsix     # 由原始碼建置的是 fw/viewer/dist/fw-viewer.vsix
+code --list-extensions --show-versions | grep '^fw\.'     # fw.fw-graph-editor@0.2.0、fw.fw-recording-viewer@0.2.0
 ```
 
 更新到新建置的版本時加上 `--force`，再執行 **Developer: Reload Window**。容器內的擴充功能以重建映像後的 **Dev Containers: Rebuild Container** 更新。
@@ -54,13 +63,13 @@ ls examples/        # orb_slam3_fw  diffbot_fw
 
 **A 章的工作方式。** 以 VS Code 開啟 `fw/examples/orb_slam3_fw`，選擇 **Reopen in Container**。這個專案的容器另外處理 GPU：`.devcontainer/detect_gpu.sh` 在建立容器前偵測主機的 GPU（Raspberry Pi 5、NXP i.MX95）。macOS 上沒有可用的 GPU，特徵擷取改用 CPU 的實作：結果相同，只是較慢。之後的 A 章都在這個容器裡。
 
-**B 章的工作方式。** B1 以 `fw: New project` 建立一個新的 `diffbot_fw`，完成後的專案與 `fw/examples/diffbot_fw` 相同，可以隨時對照。
+**B 章的工作方式。** B1 以 `fw: New project` 建立一個新的 `diffbot_fw`，完成後的專案與 `fw/examples/diffbot_fw` 相同（除了 `robots/diffbot/robot.yaml` 的一個 lidar，以及 `io` 中它的世界端 block `lidar`：留給之後的工作，本教學不使用），可以隨時對照。
 
 只使用終端機時，以下列指令進入一個專案的容器（`orb_slam3_fw` 的 GPU 設定只在 VS Code 的 Dev Containers 下生效）：
 
 ```bash
 docker run --rm -it --network=host --ipc=host --cap-add=SYS_NICE --cap-add=SYS_PTRACE --ulimit rtprio=99 \
-  -u fw -v "$PWD/examples/orb_slam3_fw:/workspaces/orb_slam3_fw" -w /workspaces/orb_slam3_fw fw-humble:0.1.0 bash
+  -u fw -v "$PWD/examples/orb_slam3_fw:/workspaces/orb_slam3_fw" -w /workspaces/orb_slam3_fw ghcr.io/peichunhuang-1/fw-humble:0.2.0 bash
 ```
 
 ## A0.4 EuRoC 資料集

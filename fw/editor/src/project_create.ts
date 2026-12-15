@@ -8,7 +8,9 @@ const PULL_TIMEOUT_MS = 10 * 60_000;  // docker may first fetch the image
 export const packageNameProblem = (name: string): string | null =>
   /^[a-z][a-z0-9_]*$/.test(name) ? null : "Lowercase letters, digits and _, starting with a letter";
 
-export const baseImage = (setting: string, version: string): string => setting.trim() || `fw-humble:${version}`;
+// fw's release of this version on the registry, as fw new names it (fw/CMakeLists.txt FW_IMAGE_REPO)
+export const FW_IMAGE_REPO = "ghcr.io/peichunhuang-1/fw-humble";
+export const baseImage = (setting: string, version: string): string => setting.trim() || `${FW_IMAGE_REPO}:${version}`;
 
 // The files must belong to whoever runs this, and not to the container's root
 export function dockerNewArgs(name: string, parent: string, image: string, ids: { uid: number; gid: number } | null): string[] {

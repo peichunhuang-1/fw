@@ -48,19 +48,21 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MANUAL"]}' | fw scaffold --spec -
 ```
 
-旗標的 `fw scaffold` 也是先把旗標轉成 spec 再產生，兩者寫出的檔案相同。spec 留下沒給的部分（角色、存取方式、型別）時，fw 一樣寫上 `TODO_` 開頭的名稱，`fw spec check` 對每一處給 warning。
+旗標的 `fw scaffold` 也是先把旗標轉成 spec 再產生，兩者寫出的檔案相同。spec 留下沒給的部分（角色、存取方式、型別）時，fw 一樣寫上 `TODO_` 開頭的名稱，`fw spec check` 對每一處給 warning；`fw scaffold` 寫檔時也印出同樣的 warning（`fw scaffold: warning: ...`，用旗標或 `--spec` 都一樣）。
 
 ## fw editor
 
 本節是編輯器操作的對照表；完整的操作流程與畫面見[範例教學](../example/README.md)；編輯器依據什麼、執行中如何經 `fw_agent` 與各框連線，見[編輯器、統計與 fw_agent](../concepts/tools-agent.md)。
 
-在容器內開啟 `*.graph.yaml` 時，預設以畫布顯示，右上角的按鈕可切換回文字。專案尚未建置時，畫布會提示先執行 `colcon build`。
+在容器內開啟 `*.graph.yaml` 時，預設以畫布顯示，右上角的按鈕可切換回文字。專案尚未建置時，畫布會提示先執行 `colcon build`，且左側面板是空的，連內建 block 也沒有：按畫布工具列的 **Build**，建置完成後面板會列出專案的 block 與內建 block。
 
 | 目的 | 操作 |
 |---|---|
-| 加入 block | 從左側面板拖到畫布上。拖進框內即屬於該框；拖到框外時詢問新框的名稱 |
-| 連線 | 從埠拖到埠。型別不符時當場拒絕 |
+| 建立圖 | 命令面板的 `fw: New empty graph` 詢問名稱，寫出 `graphs/<名稱>.graph.yaml`，內含一個空的 box `main`；雙擊 box 的名稱可改名 |
+| 加入 block | 從左側面板拖到畫布上。拖進框內即屬於該框；拖到框外時從既有的框中選一個，或選 `New box…` |
+| 連線 | 從埠拖到埠。型別不符時當場拒絕。一個輸入埠只接一條連線：第二條會畫上但標為錯誤（fan-in）；把第二個來源接到另一個 block，或用 `fw/Merge` 合併兩者（[基本概念](../concepts/basics.md)） |
 | 刪除、改名 | 選取後按 Delete；雙擊名稱改名，相關的連線一併更新 |
+| 查看選取的東西 | 點選 block、resource 或群組：右上角的 **Details** 列顯示它的名稱，預設收合。點這一列打開細節面板；打開之後，之後選取的東西也都顯示細節，直到再次收起 |
 | 接上 URI | 在埠上按右鍵，選 `Connect a URI...` |
 | 替換 block | 在 block 上按右鍵，選 `Replace block...` |
 | 建立新 block | 面板的 `New block…`，依序回答種類、名稱、各埠的名稱與型別；完成後執行 `fw scaffold` 並開啟產生的檔案，可選擇立即建置。algorithm 的加埠選單有「Add an output to a device」（送給 device 寫的值），加了之後才出現緊急停止的輸入，最後問各命令的 watchdog；在畫布上從連線產生檔案時，接到 device 的輸出自動算是這種輸出；device 只問它讀的輸出、它寫的輸入與參數，再問讀取的預設週期。種類 parameters、type 與 hardware 寫出結構的標頭，不建置；hardware 的欄位可以直接選機器人的項目，robot 節點的 `New struct…` 也是同一組問題 |
@@ -68,8 +70,9 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 加入行為樹 | 面板的「tree」一組列出 `graphs/` 下的樹檔，拖入框內。雙擊 tree block 開啟樹分頁 |
 | 檢視問題 | Problems 面板，或畫布右上角的問題清單 |
 | 啟動與停止 | 工具列的 Run 與 Stop，輸出顯示於下方的終端 |
-| 統計與 tap | 點選 block，在右下的詳情面板查看各埠的統計並開關 tap。連線變色表示丟過資料 |
+| 統計與 tap | 執行中點選 block，在右上的詳情面板查看各埠的速率與筆數並開關 tap；滑鼠停在連線上可看它的速率。連線變色表示丟過資料 |
 | 參數與崩潰紀錄 | 工具列的參數面板與崩潰清單 |
+| 建置 | 工具列的 **Build**，或命令面板的 `fw: Build`：對專案的套件執行 `colcon build`，輸出在 Output 的 fw build。第一次建置之前，畫布上方的提示列與 palette 也提供這個按鈕 |
 | 匯出 launch 檔 | 命令面板的 `fw: Export the launch file` |
 
 畫布與文字是同一份檔案的兩種檢視，版面另存於 `<圖>.layout.json`，建議納入版本控制。執行中修改圖不會生效，畫布會提示目前執行的不是這份內容，需要重新 Run。已存在的 block 不能在畫布上增減埠，因為那是修改 C++ 原始碼。

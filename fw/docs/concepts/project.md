@@ -18,8 +18,10 @@ demo/
 ├── filesystem/plugins/            自訂的檔案 plugin
 ├── config/  bags/  data/          config://、bags://、data:// 對應的資料夾
 ├── graphs/*.graph.yaml            圖檔
+├── graphs/*.graph.layout.json     畫布上各節點的位置（圖編輯器寫出；不影響執行）
 ├── graphs/trees/*.tree.yaml       行為樹的樹檔
 ├── systems/*.graph.yaml           組合其他 package 子圖的系統圖（不安裝，見下）
+├── out/runs/                      執行的錄製檔，每個 session 一個資料夾（Run 與 fw launch 寫出；見錄製）
 └── .fw/                           待確認的參數、歷史紀錄與執行輸出（不進版本控制）
 ```
 
@@ -45,6 +47,10 @@ fw launch graphs/example.graph.yaml      # Ctrl-C 停止
 ```
 
 畫面上每 500 ms 出現一行 `example_print: 1 -> 2`。另一張圖 `example_job.graph.yaml` 會自行結束：數到 20 之後印出 `done after 20 value(s)`，結束碼為 0。
+
+在 VS Code 裡，同樣的步驟是按鈕：開啟 `graphs/example.graph.yaml`（以圖編輯器開啟），按畫布工具列的 **Build**（建置期間有一則通知；結束後輸出在 Output 面板的 **fw build**），再按 **Run · real**。輸出出現在名為 `fw: example.graph.yaml` 的終端機，按 **Stop** 結束。**Real** 是預設的目標：沒有機器人的圖就在本機執行；**Sim** 需要機器人（[模擬](sim.md)）。
+
+每一行都是 block 自己印的：`example_print:` 是 `algorithms/example/example_print.cpp` 寫的字，前面的 `[fw_container_main-1]` 是框 `main` 的行程，框內所有 block 共用。所以同一個 algorithm 的兩個 block 印出同樣的行，彼此交錯。要看某個 block 收到什麼，在執行中於畫布上點選它：詳情面板列出每個輸入的速率與筆數（`in n` `2.0 /s · 14`）；滑鼠停在連線上則顯示它的速率。`int` 的值無法在 fw viewer 顯示，那裡因此不列任何 stream（[tap](recording.md#tap)）。
 
 開發即反覆進行這四個步驟。三種檔案的修改各自對應不同的動作：
 

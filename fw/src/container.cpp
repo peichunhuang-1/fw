@@ -191,7 +191,10 @@ Container::~Container() {
             if (bp->driver.joinable()) bp->driver.detach();
             if (bp->writer) bp->writer->detach();
         }
-        if (core_->stopper.joinable()) core_->stopper.detach();
+        {
+            std::lock_guard<std::mutex> sl(core_->stopper_mu);
+            if (core_->stopper.joinable()) core_->stopper.detach();
+        }
         new std::shared_ptr<Core>(core_);  // intentional leak
         return;
     }
@@ -396,6 +399,10 @@ Result Container::activate() {
         c.box_error.clear();  // a stop_box stop, or a cleanup failure, is over once the box runs again
     }
     c.stop_pending = false;
+    {
+        std::lock_guard<std::mutex> sl(c.stopper_mu);
+        c.closing = false;  // a shutdown that did not finish (it could not deactivate) is over once the box runs again
+    }
     c.eos_reset();  // a new round (§4.3)
     c.replay_lossless = false;
     c.replay_last_ns = 0;
@@ -590,8 +597,17 @@ Result Container::cleanup() {
 }
 
 Result Container::shutdown() {
-    // A stop_box stop under way finishes first (it runs deactivate on its own thread)
-    if (core_->stopper.joinable() && core_->stopper.get_id() != std::this_thread::get_id()) core_->stopper.join();
+    // A stop_box stop under way finishes first (it runs deactivate on its own thread), and none starts from now on: a
+    // block's error during the deactivate below would start one this join had already missed
+    {
+        std::unique_lock<std::mutex> lk(core_->stopper_mu);
+        core_->closing = true;
+        if (core_->stopper.joinable() && core_->stopper.get_id() != std::this_thread::get_id()) {
+            std::thread t = std::move(core_->stopper);
+            lk.unlock();  // it may itself take stopper_mu (a block's error as it deactivates)
+            t.join();
+        }
+    }
     LifecycleState s = state();
     if (s == LifecycleState::needs_restart) return Result::restart_required;
     if (s == LifecycleState::active) {
@@ -1139,7 +1155,7 @@ std::string Container::set_trace_tap(const std::string& block, bool record, bool
         return "trace tap on '" + block + "': recording needs tap_record: true, and box '" + c.box_name + "' does not set it";
     for (auto& bp : c.blocks) {
         if (bp->name != block) continue;
-        if (!bp->bt) return "trace tap on '" + block + "': it is not a behavior block (§4.13)";
+        if (!bp->bt) return "trace tap on '" + block + "': it is not a behavior block";
         bool was;
         {
             std::lock_guard<std::mutex> tl(c.tap_mu);
@@ -1170,7 +1186,7 @@ std::string Container::set_key_tap(const std::string& key, bool record, bool pub
         TapRt* t = c.key_tap_of(*bp, *slot);
         if (!t)
             return "tap on key '" + key + "': its type " + std::string(bp->bt->plan->slots[*slot].type) +
-                   " is an in-process type without a view; it cannot be tapped (§4.10)";
+                   " is an in-process type without a view; it cannot be tapped";
         const bool was = Core::tap_on(t);
         t->record = record;
         t->publish = publish;
@@ -1210,7 +1226,7 @@ std::string Container::set_stream(StreamKind kind, const std::string& name, bool
         case StreamKind::trace:
             for (auto& bp : c.blocks) {
                 if (bp->name != name) continue;
-                if (!bp->bt) return "stream of the trace of '" + name + "': it is not a behavior block (§4.13)";
+                if (!bp->bt) return "stream of the trace of '" + name + "': it is not a behavior block";
                 bool was;
                 {
                     std::lock_guard<std::mutex> tl(c.tap_mu);
@@ -1237,7 +1253,7 @@ std::string Container::set_stream(StreamKind kind, const std::string& name, bool
                     TapRt* t = c.key_tap_of(*bp, *slot);
                     if (!t)
                         return "stream of key '" + name + "': its type " + std::string(bp->bt->plan->slots[*slot].type) +
-                               " is an in-process type without a view; it cannot be tapped (§4.10)";
+                               " is an in-process type without a view; it cannot be tapped";
                     was = t->stream;
                     t->stream = on;
                 }
@@ -1415,13 +1431,13 @@ BoxStats Container::stats() const {
             ds.suppressed = bp->dev->suppressed.get();
             s.devices.push_back(std::move(ds));
         }
-        if (bp->is_driver()) continue;
         for (std::size_t i = 0; i < bp->in.size(); ++i) {
             const auto& in = bp->in[i];
             s.ports.push_back({bp->name, in.name, in.received.get(), in.dropped.get(), in.coalesced.get(), in.discarded.get(),
                                in.expired.get(), in.track, in.records.load(std::memory_order_relaxed), in.wait.snapshot(),
                                in.blocked.snapshot(), in.sync_unmatched.get(), in.sync_out_of_order.get()});
         }
+        if (bp->is_driver()) continue;
         if (bp->sync)
             s.syncs.push_back({bp->name, bp->sync->groups.get(), bp->sync->timeouts.get(), bp->sync->ready_dropped.get(),
                                bp->sync->span.snapshot()});

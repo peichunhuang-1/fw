@@ -143,9 +143,9 @@ public:
     // Starts the IO thread; snapshots go out on `port` (an output of the plugin's type Value)
     void start(PluginContext& ctx, std::string port, Options o) {
         if (thread_.joinable()) throw std::logic_error("fw: WorkingSetLoader::start called twice");
-        if (o.max_tiles == 0) throw std::invalid_argument("fw: WorkingSetLoader needs max_tiles > 0 (no default, §4.8)");
+        if (o.max_tiles == 0) throw std::invalid_argument("fw: WorkingSetLoader needs max_tiles > 0 (no default)");
         if (!o.file || !o.read || !o.write)
-            throw std::invalid_argument("fw: WorkingSetLoader needs file, read and write (§4.8)");
+            throw std::invalid_argument("fw: WorkingSetLoader needs file, read and write");
         if (o.batch == 0) o.batch = 1;
         ctx_ = ctx.keep();
         folder_ = ctx.path();

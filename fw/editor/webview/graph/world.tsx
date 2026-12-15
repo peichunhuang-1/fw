@@ -6,6 +6,7 @@ import { useContext, useEffect } from "react";
 import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import type { GraphWorld } from "../../shared/protocol";
 import { host } from "./host";
+import { Icon } from "../icons";
 import type { WorldNode } from "./model";
 import { OverPortContext, TargetContext, WorldLiveContext } from "./contexts";
 import { modeNote } from "../sim_bind";
@@ -94,7 +95,7 @@ function NoRobot({ world }: { world: GraphWorld }) {
     <div className="block world world-none" data-world="">
       <div className="block-head">
         <div className="block-title"><span className="block-name">robot</span></div>
-        <div className="block-type">no robot yet: the sim target needs one</div>
+        <div className="block-type">No robot configured (required for Sim)</div>
         <RobotTools world={world} />
       </div>
     </div>
@@ -109,7 +110,7 @@ function WorldMode({ world }: { world: GraphWorld }) {
   return (
     <div className="world-mode">
       <span className="details-key">mode</span>{" "}
-      <select id="world-mode" value={world.mode}
+      <select id="world-mode" className="details-select" value={world.mode}
               title="sim: mode. realtime: the world runs at its own pace. lockstep: each step waits until every box has handled it, so a run gives the same results each time"
               onChange={(e) => host.postMessage({ type: "setSimMode", mode: e.target.value === "lockstep" ? "lockstep" : "realtime" })}>
         {[...new Set(["realtime", "lockstep", world.mode])].map((m) => <option key={m} value={m}>{m}</option>)}
@@ -141,20 +142,23 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
         <RobotTools world={world} />
         <div id="world-live" className="world-live">
           {failure ? <span className="tool-error">{failure}</span>
-            : !live ? <span>{looking ? "looking for the running world…" : "the running world: not looked at yet"}</span>
+            : !live ? <span>{looking ? "Checking running world…" : "World status not checked"}</span>
             : !live.found ? <span title={live.where}>no world running ({live.where})</span>
             : <>
-                <span title={live.where}>world {live.name || "?"} · {live.mode} · {live.clocks === 0 ? "/clock not moving" : `${Math.round(live.rate)}/s · ×${live.rtf.toFixed(2)}`}</span>
+                <span title={live.where}>world {live.name || "?"} · {live.mode} · {live.clocks === 0 ? "/clock paused" : `${Math.round(live.rate)}/s · ${live.rtf.toFixed(2)}×`}</span>
                 {live.problem ? <div className="tool-error" id="world-problem">{live.problem}</div>
-                  : <div id="world-drives">drives {live.instance}</div>}
+                  : live.instance && <div id="world-drives">drives {live.instance}</div>}
               </>}
-          <button id="probe-world" className="tool world-robot" disabled={looking} title="Look at the running world again (fw sim world)"
-                  onClick={() => host.postMessage({ type: "probeWorld" })}>{looking ? "…" : "Look again"}</button>
+          <button id="probe-world" className="tool world-robot" disabled={looking} title="Refresh running world status (fw sim world)"
+                  onClick={() => host.postMessage({ type: "probeWorld" })}>
+            <Icon name="refresh" size={12} />
+            <span>{looking ? "Checking…" : "Refresh"}</span>
+          </button>
         </div>
         {(sameKind.length > 1 || world.instance !== null) && (
           <div className="world-instance">
             <span className="details-key">instance</span>{" "}
-            <select id="world-instance" value={world.instance ?? ""} title="Which of the world's robots of this kind the graph drives (sim: instance:)"
+            <select id="world-instance" className="details-select" value={world.instance ?? ""} title="Which of the world's robots of this kind the graph drives (sim: instance:)"
                     onChange={(e) => host.postMessage({ type: "setInstance", instance: e.target.value || null })}>
               <option value="">the only one</option>
               {[...new Set([...(world.instance ? [world.instance] : []), ...sameKind.map((i) => i.ns)])].map((ns) => <option key={ns} value={ns}>{ns}</option>)}
@@ -171,12 +175,12 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
              onMouseEnter={() => setOverPort(null)}>
           <span className="port port-in">
             {r.actuator
-              ? <Handle type="source" position={Position.Left} id={r.name} />
-              : <Handle type="target" position={Position.Left} id={r.name} />}
+              ? <Handle type="source" position={Position.Left} id={r.name} className="world-grip" />
+              : <Handle type="target" position={Position.Left} id={r.name} className="world-grip" />}
             {r.actuator ? "← " : ""}{r.name}
             {topic(r.name) && <span className={`world-topic ${topic(r.name)!.peers > 0 ? "world-up" : "world-down"}`}
-              title={`${topic(r.name)!.topic}: ${topic(r.name)!.peers > 0 ? (r.actuator ? "the world subscribes" : "the world publishes") : (r.actuator ? "the world does not subscribe" : "the world does not publish")}`}>
-              {topic(r.name)!.peers > 0 ? " ●" : " ○"}</span>}
+              title={`${topic(r.name)!.topic}: ${topic(r.name)!.peers > 0 ? (r.actuator ? "world subscribed" : "world publishing") : (r.actuator ? "no subscriber in world" : "not published by world")}`}>
+              <span className={`ui-dot ${topic(r.name)!.peers > 0 ? "ui-dot-ok" : "ui-dot-error"}`} /></span>}
           </span>
           <span className="world-kind">{r.kind}</span>
         </div>

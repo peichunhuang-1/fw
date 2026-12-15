@@ -454,10 +454,15 @@ function sanitizeFieldsForKind(rawFields: unknown, targetKind: SpecKind): Record
   };
   const keep = allowed[targetKind];
   if (!keep) return null;
+  const allowCpp = fieldKindCapabilities(targetKind).allowCpp;
   return (rawFields as Record<string, unknown>[]).map((f) => {
     const out: Record<string, unknown> = {};
     for (const [fk, fv] of Object.entries(f)) {
       if (keep.has(fk) && fv !== undefined) out[fk] = fv;
+    }
+    if (!allowCpp && typeof out.type === "object" && out.type !== null && !Array.isArray(out.type)) {
+      const id = (out.type as { id?: unknown }).id;
+      out.type = typeof id === "string" && id.trim() ? id.trim() : "float64";
     }
     if (targetKind === "hardware" && !out.unit && typeof out.type === "string" && /^(float|int|uint)/.test(out.type)) {
       out.unit = "1";

@@ -136,7 +136,7 @@ NS=<docker hub 帳號>; V=0.1.0
 docker login
 
 # build_base.sh 用的建置映像（本機沒有才要建）；擴充功能的相依套件
-docker build -t fw-dev:humble fw/docker
+docker build --platform linux/arm64 -t fw-dev:humble-arm64 fw/docker
 docker build --platform linux/amd64 -t fw-dev:humble-amd64 fw/docker
 (cd fw/editor && npm ci) && (cd fw/viewer && npm ci)
 
@@ -154,7 +154,7 @@ docker buildx imagetools inspect $NS/fw-humble:$V        # 要列出 linux/arm64
 docker pull $NS/fw-humble:$V && docker tag $NS/fw-humble:$V fw-humble:$V
 ```
 
-- amd64 需要 `fw-dev:humble-amd64`。在 Apple Silicon 上是模擬執行，建置與驗收都慢很多。
+- 兩個架構各自使用 `fw-dev:humble-arm64` 與 `fw-dev:humble-amd64`（若本機已有架構相符的 `fw-dev:humble`，`build_base.sh` 也會自動沿用）。跨架構建置與驗收仰賴 QEMU／binfmt 模擬（Linux 若未註冊可先執行 `docker run --privileged --rm tonistiigi/binfmt --install all`），速度會慢很多。
 - 使用者拉下來之後要 `docker tag $NS/fw-humble:$V fw-humble:$V`。原因是 `fw new` 產生的 `.devcontainer/Dockerfile` 固定寫 `FROM fw-humble:<版本>`（`fw/tools/templates/new/Dockerfile.in`，原為 `fw/tools/fw.cpp` 的 `kDevDockerfile`），而 `fw.baseImage` 設定只決定由哪個映像執行 `fw new`。
 
 ```bash

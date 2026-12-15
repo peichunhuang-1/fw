@@ -51,9 +51,9 @@ FW_REGISTER_ALGORITHM(scan_deskew,
 順序、個數或型別不符都在編譯時報錯。編譯器的訊息通常很長，實際原因位於以 `fw:` 開頭的那一行，例如：
 
 ```text
-fw: this parameter is bound to an input port but is an output form (non-const reference); check the parameter order (§4.1)
+fw: this parameter is bound to an input port but is an output form (non-const reference); check the parameter order
 fw: parameter type differs from the type of the input port it is bound to
-fw: the handler's parameter count does not match its ports (§4.1 parameter order)
+fw: the handler's parameter count does not match its ports (the order is inputs, resources, outputs)
 ```
 
 輸入參數可以寫成下列形式，埠的型別同樣是 `T`：

@@ -4,7 +4,7 @@
 #   docker/accept_base.sh [image]        default: fw-humble:<version>
 set -eo pipefail
 FW=$(cd "$(dirname "$0")/.." && pwd)
-IMAGE=${1:-fw-humble:$(sed -n 's/^project(fw VERSION \([0-9.]*\).*/\1/p' "$FW/CMakeLists.txt")}
+IMAGE=${1:-fw-humble:$("$FW/docker/version.sh")}
 WORK=$(mktemp -d /tmp/fw-accept.XXXXXX)
 THIN=fw-accept-thin:$$
 # The image may be another architecture than this Docker's (amd64 on an arm64 Mac): build and run as its own, or
@@ -18,7 +18,9 @@ docker run --rm --platform "$PLATFORM" --user "$(id -u):$(id -g)" --volume "$WOR
 [ "$(stat -c %u "$WORK/demo/package.xml" 2>/dev/null || stat -f %u "$WORK/demo/package.xml")" = "$(id -u)" ] || { echo "the files are not this user's"; exit 1; }
 
 step "the project's Dockerfile"
-docker build -q --platform "$PLATFORM" -t "$THIN" "$WORK/demo/.devcontainer" > /dev/null
+# FW_IMAGE as devcontainer.json passes it: the image under test, not the release the Dockerfile names by default
+grep -q '^FROM ${FW_IMAGE:-' "$WORK/demo/.devcontainer/Dockerfile" || { echo "the Dockerfile does not take FW_IMAGE"; exit 1; }
+docker build -q --platform "$PLATFORM" --build-arg "FW_IMAGE=$IMAGE" -t "$THIN" "$WORK/demo/.devcontainer" > /dev/null
 
 step "the editor's and the viewer's vsix are where devcontainer.json says"
 VSIX=$(python3 -c "import json,re,sys; print(' '.join(json.loads(re.sub(r'^\s*//.*$', '', open(sys.argv[1]).read(), flags=re.M))['customizations']['vscode']['extensions']))" "$WORK/demo/.devcontainer/devcontainer.json")

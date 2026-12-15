@@ -9,6 +9,7 @@ import { downsample, type Shown } from "../src/core/fields";
 import { pixelsToRgba } from "../src/core/image";
 import { kindsFor } from "../src/core/kinds";
 import type { ChannelView, FromPage, LayoutView, PanelFrame, PanelKind, PanelSpec } from "../src/protocol";
+import { Icon } from "./icons";
 
 export interface PanelEnv {
   post: (m: FromPage) => void;
@@ -22,8 +23,9 @@ export interface PanelEnv {
 
 export const Env = createContext<PanelEnv>(null!);
 
-const KIND_LABEL: Record<PanelKind, string> = { message: "message", image: "image", cloud: "3D", plot: "plot" };
-const COLORS = ["#4e9fe5", "#e5a14e", "#5fbf6f", "#d7605f", "#a983d8", "#47b8b0", "#c9b44a", "#d77fb3"];
+const KIND_LABEL: Record<PanelKind, string> = { message: "Message", image: "Image", cloud: "3D", plot: "Plot" };
+// Calibrated instrument trace colors: distinct without neon glare on either light or dark surfaces
+const COLORS = ["#2f81f7", "#d29922", "#3fb950", "#e5534b", "#986ee2", "#39a8a0", "#c6842c", "#c96198"];
 const secs = (ns: number) => (ns / 1e9).toFixed(3);
 const PLOT_POINTS = 200_000;  // a curve's points drawn at most (a live one is kept whole, MAX_PLOT_POINTS)
 const VIEW_SETTLE_MS = 150;  // a panel's size told the host once it stops changing
@@ -34,7 +36,7 @@ export function AddButtons({ topic, type }: { topic: string; type: string }) {
   return (
     <span className="add-buttons">
       {kindsFor(type).map((k) => (
-        <button key={k} data-add={k} data-topic={topic} title={`Open a ${KIND_LABEL[k]} panel of ${topic}`}
+        <button key={k} className="btn-compact" data-add={k} data-topic={topic} title={`Open ${KIND_LABEL[k]} panel for ${topic}`}
                 onClick={() => post({ op: "addPanel", kind: k, topic })}>{KIND_LABEL[k]}</button>
       ))}
     </span>
@@ -49,14 +51,14 @@ export function PanelArea({ layout, frames, channels }: { layout: LayoutView | u
   const pick = topic || topics[0]?.[0] || "";
   const dragged = useRef<string | null>(null);
   if (!layout) return null;
-  const sourceText = layout.source === "personal" ? "this machine's layout" : layout.source === "project" ? "the project's layout" : "no layout saved";
+  const sourceText = layout.source === "personal" ? "Local layout" : layout.source === "project" ? "Project layout" : "Unsaved layout";
   return (
     <section className="panel-area">
       <div className="panel-bar">
-        <span>Panels</span>
+        <span className="section-title">Panels</span>
         {topics.length > 0 && (
           <>
-            <select id="add-topic" value={pick} onChange={(e) => setTopic(e.target.value)} title="A topic to open a panel of">
+            <select id="add-topic" value={pick} onChange={(e) => setTopic(e.target.value)} title="Choose topic to inspect">
               {topics.map(([t, ty]) => <option key={t} value={t}>{t} ({ty})</option>)}
             </select>
             <AddButtons topic={pick} type={topics.find(([t]) => t === pick)?.[1] ?? ""} />
@@ -64,28 +66,30 @@ export function PanelArea({ layout, frames, channels }: { layout: LayoutView | u
         )}
         <span className="grow" />
         <span className="layout-source" id="layout-source">
-          {sourceText}{layout.skipped ? ` · ${layout.skipped} panel${layout.skipped > 1 ? "s" : ""} of topics not in this replay` : ""}
+          {sourceText}{layout.skipped ? ` · ${layout.skipped} hidden (topic not in replay)` : ""}
         </span>
         <button id="save-layout" disabled={!layout.project} onClick={() => post({ op: "saveLayout" })}
-                title={layout.project ? `Save this layout to ${layout.project}, for everyone working on the project` : "No project's graph for these recordings: the layout is kept on this machine only"}>Save layout</button>
+                title={layout.project ? `Save layout to ${layout.project}` : "No project graph linked to this recording"}>Save layout</button>
         <button id="restore-layout" disabled={!layout.projectExists} onClick={() => post({ op: "restoreProject" })}
-                title={layout.projectExists ? `Back to ${layout.project}` : "The project has no saved layout"}>Restore project layout</button>
+                title={layout.projectExists ? `Restore ${layout.project}` : "No saved project layout"}>Restore project</button>
       </div>
       {layout.panels.length === 0 && topics.length > 0 && (
-        <div className="note" id="no-panels">No panel is open: choose a topic above, or click a channel's name on the timeline.</div>
+        <div className="panels-empty" id="no-panels">Choose a topic above or click a channel on the timeline to open a panel</div>
       )}
-      <div className="panels">
-        {layout.panels.map((p, i) => (
-          <div key={p.id} className="panel-slot" onDragOver={(e) => dragged.current && e.preventDefault()}
-               onDrop={(e) => {
-                 e.preventDefault();
-                 if (dragged.current && dragged.current !== p.id) post({ op: "movePanel", id: dragged.current, to: i });
-                 dragged.current = null;
-               }}>
-            <Panel spec={p} entry={frames.get(p.id)} onDrag={(id) => (dragged.current = id)} />
-          </div>
-        ))}
-      </div>
+      {layout.panels.length > 0 && (
+        <div className="panels">
+          {layout.panels.map((p, i) => (
+            <div key={p.id} className="panel-slot" onDragOver={(e) => dragged.current && e.preventDefault()}
+                 onDrop={(e) => {
+                   e.preventDefault();
+                   if (dragged.current && dragged.current !== p.id) post({ op: "movePanel", id: dragged.current, to: i });
+                   dragged.current = null;
+                 }}>
+              <Panel spec={p} entry={frames.get(p.id)} onDrag={(id) => (dragged.current = id)} />
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -112,7 +116,9 @@ function Panel({ spec, entry, onDrag }: { spec: PanelSpec; entry: { seq: number;
       <div className="panel-head" draggable onDragStart={() => onDrag(spec.id)} onDragEnd={() => onDrag(null)} title="Drag to reorder">
         <span className="kind">{KIND_LABEL[spec.kind]}</span>
         <span className="panel-title">{title}</span>
-        <button className="close" data-act="close-panel" title="Close the panel" onClick={() => post({ op: "closePanel", id: spec.id })}>×</button>
+        <button className="close" data-act="close-panel" title="Close panel" aria-label="Close panel" onClick={() => post({ op: "closePanel", id: spec.id })}>
+          <Icon name="x" size={14} />
+        </button>
       </div>
       <div className="panel-body">
         {spec.kind === "message" && <MessagePanel spec={spec} entry={entry} />}
@@ -143,16 +149,16 @@ function When({ at, stamp, topic }: { at: number | null; stamp?: number | null; 
   if (at === null)
     return (
       <span className="when">
-        nothing recorded by the cursor
+        No message at cursor
         {first !== undefined && first > cursor && (
-          <button className="to-first" data-act="to-first" title="Move the cursor to this topic's first message"
-                  onClick={() => post({ op: "seek", t: first })}>go to its first message (+{secs(first)} s)</button>
+          <button className="to-first" data-act="to-first" title="Seek to first message on this topic"
+                  onClick={() => post({ op: "seek", t: first })}>Jump to first (+{secs(first)} s)</button>
         )}
       </span>
     );
   return (
     <span className="when">
-      logTime +{secs(at)} s ({secs(cursor - at)} s before the cursor){stamp !== undefined && stamp !== null ? ` · stamp +${secs(stamp)} s` : ""}
+      logTime +{secs(at)} s ({secs(cursor - at)} s prior){stamp !== undefined && stamp !== null ? ` · stamp +${secs(stamp)} s` : ""}
     </span>
   );
 }
@@ -163,13 +169,26 @@ type Part = string | number;
 const pathText = (parts: Part[]) => parts.map((p, i) => (typeof p === "number" ? `[${p}]` : i ? `.${p}` : p)).join("");
 const isObj = (v: Shown): v is { [k: string]: Shown } => typeof v === "object" && v !== null && !("$array" in v) && !("$bytes" in v) && !("$big" in v);
 
-function leafText(v: Shown): string {
-  if (v === null) return "null";
-  if (typeof v === "string") return JSON.stringify(v);
-  if (typeof v !== "object") return String(v);
-  if ("$big" in v) return String(v.$big);
-  if ("$bytes" in v) return `${v.$bytes} bytes`;
-  return "";
+function formatNumber(n: number): string {
+  if (!Number.isFinite(n) || Number.isInteger(n)) return String(n);
+  const abs = Math.abs(n);
+  if (abs === 0) return "0";
+  if (abs < 1e-4 || abs >= 1e7) return n.toExponential(4);
+  return Number(n.toFixed(5)).toString();
+}
+
+function leafText(v: Shown): { display: string; full?: string } {
+  if (v === null) return { display: "null" };
+  if (typeof v === "string") return { display: JSON.stringify(v) };
+  if (typeof v === "number") {
+    const full = String(v);
+    const display = formatNumber(v);
+    return display !== full ? { display, full } : { display };
+  }
+  if (typeof v !== "object") return { display: String(v) };
+  if ("$big" in v) return { display: String(v.$big) };
+  if ("$bytes" in v) return { display: `${v.$bytes} bytes` };
+  return { display: "" };
 }
 
 const numeric = (v: Shown) => typeof v === "number" || typeof v === "boolean" || (typeof v === "object" && v !== null && "$big" in v);
@@ -177,11 +196,11 @@ const numeric = (v: Shown) => typeof v === "number" || typeof v === "boolean" ||
 function MessagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; frame: PanelFrame } | undefined }) {
   const f = entry?.frame.kind === "message" ? entry.frame : undefined;
   useDrawn(spec, entry, () => (f ? { at: f.at ?? -1 } : undefined), [entry]);
-  if (!f) return <div className="note">Reading…</div>;
+  if (!f) return <div className="note" style={{ padding: 12 }}>Reading…</div>;
   return (
     <div className="message">
-      <div className="caption">{f.type} · <When at={f.at} topic={spec.topic} /></div>
-      {f.error && <div className="warn">{f.error}</div>}
+      <div className="caption"><span>{f.type}</span> · <When at={f.at} topic={spec.topic} /></div>
+      {f.error && <div className="warn" style={{ padding: "4px 12px" }}>{f.error}</div>}
       {f.at !== null && <div className="tree"><Node name="" value={f.value} parts={[]} topic={spec.topic} depth={0} /></div>}
     </div>
   );
@@ -203,28 +222,35 @@ function Node({ name, value, parts, topic, depth }: { name: string; value: Shown
     setMenu(false);
     post({ op: "addPanel", kind: "plot", topic, field, into });
   };
+  const leaf = !branch ? leafText(value) : null;
   return (
     <div className="node" data-field={field}>
-      <div className="row" style={{ paddingLeft: (depth - 1) * 14 }}>
-        {branch ? <button className="twist" onClick={() => setOpen(!open)}>{open ? "▾" : "▸"}</button> : <span className="twist" />}
+      <div className="row" style={{ paddingLeft: (depth - 1) * 16 }}>
+        {branch
+          ? <button className="twist" aria-expanded={open} onClick={() => setOpen(!open)}>
+              <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
+            </button>
+          : <span className="twist" />}
         <span className="key">{name}</span>
-        {branch ? <span className="dim">{isObj(value) ? "" : `${len} items`}</span> : <span className="val">{leafText(value)}</span>}
+        {branch
+          ? <span className="dim">{isObj(value) ? "" : `${len} items`}</span>
+          : <span className="val" title={leaf?.full}>{leaf?.display}</span>}
         {numeric(value) && (
-          <button className="plot-btn" data-act="plot" title={`Plot ${field}`} onClick={() => (plots.length ? setMenu(!menu) : plot())}>plot</button>
+          <button className="plot-btn" data-act="plot" title={`Plot ${field}`} onClick={() => (plots.length ? setMenu(!menu) : plot())}>Plot</button>
         )}
       </div>
       {menu && (
-        <div className="plot-menu" style={{ paddingLeft: (depth - 1) * 14 + 30 }}>
-          <button data-act="plot-new" onClick={() => plot()}>new plot</button>
+        <div className="plot-menu" style={{ paddingLeft: (depth - 1) * 16 + 24 }}>
+          <button data-act="plot-new" onClick={() => plot()}>New plot</button>
           {plots.map((p) => (
             <button key={p.id} data-act="plot-into" data-into={p.id} onClick={() => plot(p.id)}>
-              into {(p.series ?? []).map((s) => s.field).join(", ")}
+              Add to {(p.series ?? []).map((s) => s.field).join(", ")}
             </button>
           ))}
         </div>
       )}
       {branch && open && kids.map(([k, v, p]) => <Node key={k} name={k} value={v} parts={[...p]} topic={topic} depth={depth + 1} />)}
-      {branch && open && more > 0 && <div className="dim" style={{ paddingLeft: depth * 14 + 16 }}>… and {more} more</div>}
+      {branch && open && more > 0 && <div className="dim" style={{ paddingLeft: depth * 16 + 24 }}>… {more} more</div>}
     </div>
   );
 }
@@ -295,15 +321,21 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
     const good = ready.series.filter((s) => !s.error).map((s) => (s.x.length > PLOT_POINTS ? { ...s, ...downsample(s.x, s.y, PLOT_POINTS) } : s));
     const data = good.length === 1 ? [good[0].x, good[0].y] as uPlot.AlignedData
       : good.length ? uPlot.join(good.map((s) => [s.x, s.y] as uPlot.AlignedData)) : [[], []] as unknown as uPlot.AlignedData;
-    const fg = cssVar("--vscode-foreground", "#ccc"), grid = cssVar("--vscode-editorWidget-border", "#444");
+    const fg = cssVar("--vscode-descriptionForeground", "#888");
+    const isDark = document.body.classList.contains("vscode-dark") || document.body.classList.contains("vscode-high-contrast");
+    const grid = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)";
+    const monoFont = `11px ${cssVar("--vscode-editor-font-family", "monospace")}`;
     let applying = false;
     let down: [number, number] | null = null;
     const u = new uPlot({
-      width: Math.max(200, el.clientWidth), height: Math.max(80, el.clientHeight - 4),
+      width: Math.max(200, el.clientWidth - 16), height: Math.max(80, el.clientHeight - 8),
       scales: { x: { time: false, auto: false } },
       legend: { show: false },
-      series: [{ label: "s" }, ...good.map((s, i) => ({ label: `${s.topic} ${s.field}`, stroke: COLORS[i % COLORS.length], width: 1.2, spanGaps: true, points: { show: false } }))],
-      axes: [{ stroke: fg, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid } }, { stroke: fg, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, size: 60 }],
+      series: [{ label: "s" }, ...good.map((s, i) => ({ label: `${s.topic} ${s.field}`, stroke: COLORS[i % COLORS.length], width: 1.5, spanGaps: true, points: { show: false } }))],
+      axes: [
+        { stroke: fg, font: monoFont, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid, width: 1, size: 4 } },
+        { stroke: fg, font: monoFont, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid, width: 1, size: 4 }, size: 56 },
+      ],
       cursor: { drag: { x: true, y: false, setScale: true }, bind: { dblclick: () => null } },
       hooks: {
         setScale: [(u, key) => {
@@ -315,7 +347,7 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
           const x = u.valToPos(cursorRef.current / 1e9, "x", true);
           const ctx = u.ctx;
           ctx.save();
-          ctx.strokeStyle = cssVar("--vscode-charts-red", "#e55");
+          ctx.strokeStyle = cssVar("--vscode-errorForeground", "#e5534b");
           ctx.lineWidth = 1.5 * devicePixelRatio;
           ctx.beginPath();
           ctx.moveTo(x, u.bbox.top);
@@ -351,7 +383,7 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
   }, [ready]);
   useEffect(() => {
     const el = box.current;
-    if (el && plotRef.current) plotRef.current.setSize({ width: Math.max(200, el.clientWidth), height: Math.max(80, el.clientHeight - 4) });
+    if (el && plotRef.current) plotRef.current.setSize({ width: Math.max(200, el.clientWidth - 16), height: Math.max(80, el.clientHeight - 8) });
   }, [width, spec.height]);
   useEffect(() => {
     rangeRef.current = env.xRange;
@@ -371,15 +403,18 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
           return (
             <span key={`${s.topic} ${s.field}`} className="series" data-series={i}>
               <i style={{ background: COLORS[(ready?.series.slice(0, i).filter((x) => !x.error).length ?? i) % COLORS.length] }} />
-              {s.topic} <b>{s.field}</b>
-              {got && !got.error && got.total > got.x.length ? ` (${got.x.length} of ${got.total} points)` : ""}
-              {got && !got.error && got.total <= got.x.length && got.x.length > PLOT_POINTS ? ` (${got.x.length} points, drawn downsampled)` : ""}
+              <span>{s.topic}</span>
+              <span className="series-field">{s.field}</span>
+              {got && !got.error && got.total > got.x.length ? ` (${got.x.length}/${got.total})` : ""}
+              {got && !got.error && got.total <= got.x.length && got.x.length > PLOT_POINTS ? ` (${got.x.length}, downsampled)` : ""}
               {got?.error ? <span className="err"> {got.error}</span> : null}
-              <button className="close" title="Remove this line" onClick={() => env.post({ op: "panel", id: spec.id, removeSeries: i })}>×</button>
+              <button className="close" title="Remove series" aria-label="Remove series" onClick={() => env.post({ op: "panel", id: spec.id, removeSeries: i })}>
+                <Icon name="x" size={12} />
+              </button>
             </span>
           );
         })}
-        {f?.progress && <span className="dim"> reading {f.progress}</span>}
+        {f?.progress && <span className="dim">Reading {f.progress}</span>}
       </div>
       <div className="plot-box" ref={box} />
     </div>
@@ -460,17 +495,21 @@ function ImagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
     if (d) setZoom((o) => ({ ...o, x: d.zx + e.clientX - d.x, y: d.zy + e.clientY - d.y }));
   };
   const img = f?.image ? pixelsToRgba(f.image) : f?.image;
-  const shownAt = img?.kind === "rgba" && img.of ? ` (sent at ${img.width}×${img.height})` : "";
+  const shownAt = img?.kind === "rgba" && img.of ? ` (sent ${img.width}×${img.height})` : "";
   return (
     <div className="image">
       <div className="caption">
-        {size ? `${size[0]}×${size[1]}${shownAt} · ` : ""}
-        {img?.kind === "rgba" ? img.encoding : img?.kind === "compressed" ? img.format : ""}
-        {img?.kind === "rgba" && img.range ? ` · shown ${img.range[0]} … ${img.range[1]} as black … white` : ""}
-        {zoom.z > 1 ? ` · ×${zoom.z.toFixed(1)} (double-click: whole)` : ""}
-        {f?.frameId ? ` · ${f.frameId}` : ""} · {f ? <When at={f.at} stamp={f.stamp} topic={spec.topic} /> : "Reading…"}
+        <span className="ui-num">
+          {size ? `${size[0]}×${size[1]}${shownAt} · ` : ""}
+          {img?.kind === "rgba" ? img.encoding : img?.kind === "compressed" ? img.format : ""}
+          {img?.kind === "rgba" && img.range ? ` · range ${img.range[0]}–${img.range[1]}` : ""}
+          {zoom.z > 1 ? ` · ${zoom.z.toFixed(1)}× (double-click to reset)` : ""}
+          {f?.frameId ? ` · ${f.frameId}` : ""}
+        </span>
+        {" · "}
+        {f ? <When at={f.at} stamp={f.stamp} topic={spec.topic} /> : "Reading…"}
       </div>
-      {(f?.error || img?.kind === "error") && <div className="warn">{f?.error ?? (img as { error: string }).error}</div>}
+      {(f?.error || img?.kind === "error") && <div className="warn" style={{ padding: "4px 12px" }}>{f?.error ?? (img as { error: string }).error}</div>}
       <div className="image-box" ref={box} onPointerDown={down} onPointerMove={move}
            onPointerUp={() => (drag.current = null)} onDoubleClick={() => setZoom({ z: 1, x: 0, y: 0 })}
            style={{ cursor: zoom.z > 1 ? "grab" : undefined }}>
@@ -518,7 +557,7 @@ function CloudPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true });
     } catch (e) {
-      setGlError(`WebGL is not available here: ${(e as Error).message}`);
+      setGlError(`WebGL unavailable: ${(e as Error).message}`);
       return;
     }
     renderer.setPixelRatio(devicePixelRatio);
@@ -585,24 +624,28 @@ function CloudPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
   return (
     <div className="cloud">
       <div className="caption">
-        {cloud ? `${cloud.count}${cloud.count < cloud.total ? ` of ${cloud.total} points (sampled evenly)` : " points"}` : ""}
-        {f?.frameId ? ` · in ${f.frameId} (no TF)` : ""} · {f ? <When at={f.at} stamp={f.stamp} topic={spec.topic} /> : "Reading…"}
+        <span className="ui-num">
+          {cloud ? `${cloud.count}${cloud.count < cloud.total ? ` / ${cloud.total} points (sampled)` : " points"}` : ""}
+          {f?.frameId ? ` · frame ${f.frameId} (no TF)` : ""}
+        </span>
+        {" · "}
+        {f ? <When at={f.at} stamp={f.stamp} topic={spec.topic} /> : "Reading…"}
       </div>
       <div className="cloud-tools">
-        <label>colour <select value={cloud?.colorField ?? o.colorField ?? ""} onChange={(e) => setOption({ colorField: e.target.value })}>
-          <option value="">none</option>
+        <label>Color <select value={cloud?.colorField ?? o.colorField ?? ""} onChange={(e) => setOption({ colorField: e.target.value })}>
+          <option value="">None</option>
           {(cloud?.fields ?? []).map((x) => <option key={x} value={x}>{x}</option>)}
         </select></label>
-        <label title="Empty: the frame's own">min <input type="number" value={o.colorMin ?? ""} placeholder={range ? String(range[0]) : ""}
+        <label title="Leave empty for auto range">Min <input type="number" value={o.colorMin ?? ""} placeholder={range ? String(range[0]) : ""}
           onChange={(e) => setOption({ colorMin: e.target.value === "" ? null : Number(e.target.value) })} /></label>
-        <label title="Empty: the frame's own">max <input type="number" value={o.colorMax ?? ""} placeholder={range ? String(range[1]) : ""}
+        <label title="Leave empty for auto range">Max <input type="number" value={o.colorMax ?? ""} placeholder={range ? String(range[1]) : ""}
           onChange={(e) => setOption({ colorMax: e.target.value === "" ? null : Number(e.target.value) })} /></label>
-        <label>size <input type="range" min={1} max={10} value={o.pointSize ?? 3} onChange={(e) => setOption({ pointSize: Number(e.target.value) })} /></label>
-        <label><input type="checkbox" checked={o.grid ?? true} onChange={(e) => setOption({ grid: e.target.checked })} /> grid</label>
-        <button data-act="top-view" onClick={() => sc.current && fit(sc.current, "top")}>top view</button>
+        <label>Point size <input type="range" min={1} max={10} value={o.pointSize ?? 3} onChange={(e) => setOption({ pointSize: Number(e.target.value) })} /></label>
+        <label><input type="checkbox" checked={o.grid ?? true} onChange={(e) => setOption({ grid: e.target.checked })} /> Grid</label>
+        <button data-act="top-view" onClick={() => sc.current && fit(sc.current, "top")}>Top view</button>
       </div>
-      {(f?.error || f?.cloud?.kind === "error") && <div className="warn">{f?.error ?? (f?.cloud as { error: string }).error}</div>}
-      {glError && <div className="warn">{glError}</div>}
+      {(f?.error || f?.cloud?.kind === "error") && <div className="warn" style={{ padding: "4px 12px" }}>{f?.error ?? (f?.cloud as { error: string }).error}</div>}
+      {glError && <div className="warn" style={{ padding: "4px 12px" }}>{glError}</div>}
       <div className="cloud-box" ref={box} />
     </div>
   );

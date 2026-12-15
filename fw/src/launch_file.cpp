@@ -124,9 +124,11 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path, 
       << "    print('fw: recorded %.1f MB in %s; see it with: fw rec show %s'\n"
       << "          % (size / 1e6, path, os.path.basename(path)), file=sys.stderr, flush=True)\n\n\n"
       << "def _box(name, stop_seconds, session):\n"
-      << "    # SIGINT asks the box to stop; it drains within its stop_timeout before launch escalates to SIGTERM\n"
+      << "    # SIGINT asks the box to stop; it drains within its stop_timeout before launch escalates to SIGTERM.\n"
+      << "    # --exit-with-parent: should launch itself end without stopping it (killed, or a SIGTERM to launch), the\n"
+      << "    # box stops as on SIGTERM rather than run on alone\n"
       << "    return ExecuteProcess(\n"
-      << "        cmd=[FindExecutable(name='fw_container'), '--graph', GRAPH, '--box', name, '--autostart',\n"
+      << "        cmd=[FindExecutable(name='fw_container'), '--graph', GRAPH, '--box', name, '--autostart', '--exit-with-parent',\n"
       << "             '--graph-sha256', GRAPH_SHA256, '--profile', LaunchConfiguration('profile'),\n"
       << "             '--runtime-dir', LaunchConfiguration('runtime_dir')"
       << (sim ? ",\n             '--target', LaunchConfiguration('target'), '--instance', LaunchConfiguration('instance')" : "")

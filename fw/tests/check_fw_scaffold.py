@@ -39,6 +39,7 @@ graphs = os.path.join(project, "graphs")
 r = run("dbl", "--kind", "algorithm", "--input", "x=fw/int32", "--output", "y=fw/float64", cwd=graphs)
 path = os.path.join(project, "algorithms", "dbl", "dbl.cpp")
 check(r.returncode == 0 and path in r.stdout, "written from a folder of the project: %s %s" % (r.stdout, r.stderr))
+check("warning" not in r.stderr, "every type known: no warning: %s" % r.stderr)
 text = open(path).read()
 check('INPUTS(("x", std::int32_t, trigger))' in text and 'OUTPUTS(("y", double))' in text, text)
 check("void dbl(const std::int32_t& x, double& y)" in text, text)
@@ -61,6 +62,9 @@ r = run("custom", "--kind", "algorithm", "--input", "x=sample/Counts", "--output
 path = os.path.join(project, "algorithms", "custom", "custom.cpp")
 text = open(path).read()
 check("TODO_sample_Counts" in text and "TODO_type" in text, text)
+# ... and says so as it writes it, with flags as with a spec (ui-lab 04 F5: a TODO_ found only by reading the file)
+check("warning: fw cannot name sample/Counts" in r.stderr and "warning: 'y' is given no type" in r.stderr,
+      "an unknown type and a missing one are warned of: %s" % r.stderr)
 ok, err = compiles(path)
 check(not ok and "TODO_sample_Counts" in err, "an unknown type stops the build")
 
@@ -69,11 +73,14 @@ r = run("many", "--kind", "algorithm", "--input", "a=fw/int32", "--input", "b=fw
 path = os.path.join(project, "algorithms", "many", "many.cpp")
 text = open(path).read()
 check(text.count("TODO_trigger_or_latest") == 2 and "TODO_read_or_write" in text and "TODO_Read_or_Write<std::int32_t> r" in text, text)
+check("'a' is given no role" in r.stderr and "'b' is given no role" in r.stderr and "'r' is given no access" in r.stderr,
+      "roles and access to decide are warned of: %s" % r.stderr)
 check(not compiles(path)[0], "several inputs stop the build until they are decided")
 
 # Nothing starts it: a period, not given
-run("timed", "--kind", "algorithm", "--output", "y=fw/int32", "--root", project)
+r = run("timed", "--kind", "algorithm", "--output", "y=fw/int32", "--root", project)
 path = os.path.join(project, "algorithms", "timed", "timed.cpp")
+check("warning: nothing starts it" in r.stderr, "a missing period is warned of: %s" % r.stderr)
 check("PERIOD(TODO_period)" in open(path).read(), "no input: a period to fill in")
 check(not compiles(path)[0], "a missing period stops the build")
 

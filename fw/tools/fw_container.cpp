@@ -1,6 +1,11 @@
 // fw_container (§5): runs one process box of a graph file as a ROS 2 LifecycleNode.
 //
 //   fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [--profile dev|prod]
+//                [--exit-with-parent]
+//
+// --exit-with-parent (from a launch file written by fw launch): when the process that started the box ends, the box
+// stops as on SIGTERM. ros2 launch stops its processes only when it ends in order (SIGINT); killed, or ended by a
+// SIGTERM sent to it rather than to fw launch, it would leave the boxes running, with no parent, on the robot.
 //
 // --profile (§4.3 同機快速連線): how the box's cross-box connections without a link of their own travel, dev
 // (default) over DDS, prod over the shared memory link; every box of a run takes the same one.
@@ -46,6 +51,9 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -119,7 +127,8 @@ bool backoff(fw::Duration d) {
     return !outer_signal;
 }
 
-int supervise(int argc, char** argv, const std::string& graph_path, const std::string& box, bool autostart) {
+int supervise(int argc, char** argv, const std::string& graph_path, const std::string& box, bool autostart,
+              bool exit_with_parent) {
     // The box's on_crash; an unreadable graph runs once, and the inner process reports why
     fw::BoxSpec policy;
     {
@@ -131,6 +140,12 @@ int supervise(int argc, char** argv, const std::string& graph_path, const std::s
     sigemptyset(&sa.sa_mask);
     sigaction(SIGINT, &sa, nullptr);  // no SA_RESTART: waitpid returns, and is called again
     sigaction(SIGTERM, &sa, nullptr);
+#ifdef __linux__
+    // The launcher ending sends us SIGTERM, which stops the inner process in order (forward_signal). It is asked for
+    // after the handler is set: a SIGTERM before it would end us without stopping the box. A launcher already gone
+    // (we were reparented before the request) is not noticed; ros2 launch only ends after its processes started.
+    if (exit_with_parent) prctl(PR_SET_PDEATHSIG, SIGTERM);
+#endif
 
     std::string target = autostart ? "active" : "unconfigured";
     std::deque<std::chrono::steady_clock::time_point> crashes;  // within restart_window
@@ -194,7 +209,7 @@ int supervise(int argc, char** argv, const std::string& graph_path, const std::s
         if (exited && (code == 0 || code == 1 || code == 2 || code == 4)) return code;
         if (exited && code == 3) {
             if (restart_to.empty()) return 3;
-            std::fprintf(stderr, "fw_container: box '%s': restarting the process (it comes back %s, §5)\n", box.c_str(),
+            std::fprintf(stderr, "fw_container: box '%s': restarting the process (it comes back %s)\n", box.c_str(),
                          restart_to.c_str());
             target = restart_to;
             continue;
@@ -249,7 +264,8 @@ const char* state_name(std::uint8_t id) {
 
 int usage() {
     std::fprintf(stderr, "usage: fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] "
-                         "[--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]\n");
+                         "[--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>] "
+                         "[--exit-with-parent]\n");
     return 2;
 }
 
@@ -301,7 +317,7 @@ private:
 
 int main(int argc, char** argv) {
     std::string graph_path, box, expected_sha, child_target;
-    bool autostart = false, child = false;
+    bool autostart = false, child = false, exit_with_parent = false;
     fw::Profile profile = fw::Profile::dev;
     fw::Target target = fw::Target::real;
     std::string instance, runtime_dir;
@@ -314,6 +330,7 @@ int main(int argc, char** argv) {
         else if (a == "--graph" && i + 1 < argc) graph_path = argv[++i];
         else if (a == "--box" && i + 1 < argc) box = argv[++i];
         else if (a == "--autostart") autostart = true;
+        else if (a == "--exit-with-parent") exit_with_parent = true;  // the inner process watches the outer one anyway
         else if (a == "--graph-sha256" && i + 1 < argc) expected_sha = argv[++i];
         else if (a == "--profile" && i + 1 < argc) {
             const std::string p = argv[++i];
@@ -337,7 +354,7 @@ int main(int argc, char** argv) {
         else return usage();
     }
     if (graph_path.empty() || box.empty()) return usage();
-    if (!child) return supervise(argc, argv, graph_path, box, autostart);
+    if (!child) return supervise(argc, argv, graph_path, box, autostart, exit_with_parent);
     fcntl(outer_fd, F_SETFD, FD_CLOEXEC);  // not inherited by what this process starts (fw_agent, ros2 tools)
     std::signal(SIGPIPE, SIG_IGN);         // a write to a gone outer process fails instead
     if (::pipe(stop_pipe) != 0) {

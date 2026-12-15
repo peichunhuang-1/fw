@@ -43,6 +43,11 @@ cutoff: 25.0   # Hz
 #include "types/wheels.hpp"
 
 namespace {
+// The angle a wheel turned between two readings. The encoders' angle may wrap (the world's joint_state gives it within
+// [-2*pi, 2*pi)): a jump of a whole number of turns is a wrap, not motion. Exact while a wheel turns less than half a
+// turn a cycle (1570 rad/s at 500 Hz).
+double turned(double now, double before) { return std::remainder(now - before, 2 * M_PI); }
+
 class SpeedEstimator {
   public:
     void operator()(const fw::Msg<diffbot_fw::WheelAngles>& angles, const diffbot_fw::EstimatorParams& p,
@@ -51,8 +56,8 @@ class SpeedEstimator {
         if (have_ && now > last_ns_) {
             const double dt = (now - last_ns_) * 1e-9;
             const double a = 1.0 - std::exp(-2 * M_PI * p.cutoff * dt);  // the filter's step, for this dt
-            speed_.left += a * ((angles->left - last_.left) / dt - speed_.left);
-            speed_.right += a * ((angles->right - last_.right) / dt - speed_.right);
+            speed_.left += a * (turned(angles->left, last_.left) / dt - speed_.left);
+            speed_.right += a * (turned(angles->right, last_.right) / dt - speed_.right);
             speeds = fw::make_msg(speed_, angles.stamp());
         }
         if (!have_ || now > last_ns_) last_ = *angles, last_ns_ = now, have_ = true;
@@ -75,6 +80,7 @@ FW_REGISTER_ALGORITHM_CLASS(SpeedEstimator,
 
 - `fw::Msg<T>` 帶著資料的時間戳記。轉速以角度的時間差計算，並沿用角度的時間戳記送出：它是「這個時刻」的轉速，不是「算出來的時刻」。
 - 輸出是 `fw::Optional`：第一筆角度沒有前一筆可以相減，不送出任何值。
+- `turned` 把整圈的跳動當作沒有轉動：世界的 `joint_state` 給的輪子角度在 [-2π, 2π) 之內，會繞回；`std::remainder` 把差值限在半圈之內，只要輪子一個週期轉不到半圈就是精確的。
 - `ON_ACTIVATE` 清掉狀態：每次啟動，以及世界重新開始時都會呼叫（[世界重新開始時](../concepts/sim.md#世界重新開始時)），因此不會拿重設前的角度與重設後的相減。
 
 ## B3.2 速度控制器：致動者 WheelPid

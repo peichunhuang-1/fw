@@ -616,7 +616,7 @@ TEST_CASE(binding_checks) {
         g.block("bus").type = "BusN";  // a type of the project: its TypeAdapter, and how to have it written
         CHECK(has(errors(g), "'bus.speed' has the in-process type 'drive/Speed' (no .msg form), so it cannot be bound to the world's 'joints' "
                              "(sensor_msgs/msg/JointState); to bind it, register drive::Speed with that message (FW_REGISTER_TYPE(drive::Speed, "
-                             "\"drive/Speed\", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter, §4.5; "
+                             "\"drive/Speed\", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter; "
                              "fw scaffold drive/Speed --kind adapter --to sensor_msgs/msg/JointState writes it)"));
     }
     {

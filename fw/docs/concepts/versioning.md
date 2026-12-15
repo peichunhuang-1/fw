@@ -45,20 +45,27 @@ ABI 標記是三者一起比較的：`FW_ABI_VERSION`、架構（`arm64`、`x86_
 
 ## fw 版本與 ABI 的關係
 
-- **修補版**（`0.1.0` → `0.1.1`）：不提升 ABI。
-- **次版**（`0.1` → `0.2`）：可能提升 ABI；發行說明會註明。
+- **修補版**（`0.2.0` → `0.2.1`）：不提升 ABI，也不改變 block 用到的東西。fw 發行時會檢查：修補版的 `FW_ABI_VERSION` 與該次版的第一版（`0.2.0`）不同，或 `abidiff` 判定其函式庫與之不相容，就不會發行。
+- **次版**（`0.2` → `0.3`）：可能提升 ABI；發行說明會註明。任何不相容的變更都進新的次版。
+- 某版的預發行版是 `X.Y.Z-rc.N`（套件版本為 `X.Y.Z~rc.N`，apt 將它排在 `X.Y.Z` 之前）。
 - 1.0 之前，次版也可能改變 graph 檔或 API；`fw check` 會指出需要修改的地方。
 
 無論 ABI 是否改變，fw 升級後一律重新建置專案最單純，見下方步驟。
 
 ## .deb 套件的相依
 
-`fw pack` 產生的 `.deb` 一律寫入 `Depends: fw-humble (= <建置時的 fw 版本>)`，以**精確版本**綁定建置它的 fw。因此：
+`fw pack` 產生的 `.deb` 一律寫明它能搭配的 fw：**從建置它的 fw 到下一個次版之前**。以 fw 0.2.1 建置的，寫入 `Depends: fw-humble (>= 0.2.1), fw-humble (<< 0.3~)`。因此：
 
-- 在已安裝另一版 fw 的機器上，`apt-get install` 會拒絕安裝這個套件，而不是裝上之後在載入時失敗；
-- 升級 fw（`apt-get install fw-humble`）時，apt 會要求一併移除或更新依賴舊版的套件。
+| 安裝的 fw | 以 0.2.1 建置的套件 |
+|---|---|
+| 0.2.1、0.2.2……（之後的修補版） | 可以安裝：修補版不改變 ABI |
+| 0.2.0（較舊） | 拒絕：它可能用到 0.2.1 才加入的東西 |
+| 0.3.0，或其預發行版 0.3.0-rc.1 | 拒絕：次版可能改變 ABI |
 
-升級 fw 後，要以新版 fw 重新執行 `fw pack`，產生新的 `.deb`。`fw pack --verify` 會確認產生的套件帶有這個相依。
+- 在 fw 版本不合的機器上，`apt-get install` 會拒絕安裝這個套件，而不是裝上之後在載入時失敗。
+- 把 fw 升級到新的次版（`apt-get install fw-humble`）時，apt 會要求一併移除或更新為舊次版建置的套件。
+
+下限取已安裝的 `fw-humble` 套件的版本（預發行版亦同）；fw 不是以套件安裝（由原始碼建置）時，取 fw 版本。fw 升級到新的次版後，要以它重新執行 `fw pack`，產生新的 `.deb`；只升修補版時，舊的 `.deb` 仍可安裝。`fw pack --verify` 會確認產生的套件帶有這個相依。
 
 其他相依來自兩處：
 
@@ -86,4 +93,4 @@ fw skill --update    # 更新 .claude/skills/fw/SKILL.md，使它指向新版的
 
 刪除 `build/`、`install/`、`log/` 是為了確保沒有任何 `.so` 仍以舊的標頭建置。`fw packages` 中仍為 `mismatch` 的套件是安裝在其他 prefix（例如 `/opt/ros/humble`）的套件，需要以新版 fw 重新建置並重新打包。
 
-開發容器（`.devcontainer/`）的基底映像以 fw 版本命名（`fw-humble:<版本>`）；升級時一併修改 `.devcontainer/Dockerfile` 的 `FROM` 並重建容器。
+開發容器（`.devcontainer/`）的基底映像是 fw 該版本的發行映像 `ghcr.io/peichunhuang-1/fw-humble:<版本>`，寫在 `.devcontainer/Dockerfile` 的 `FROM`；升級時一併修改那裡的版本並重建容器。fw 的 repository 仍為私有期間，每台機器要先以可讀取套件（`read:packages`）的 token 執行一次 `docker login ghcr.io`。要試用本機建置的 fw（`fw/docker/build_base.sh` 產生的 `fw-humble:<版本>`）而不改檔案，在主機設定 `FW_IMAGE=fw-humble:<版本>` 再重建容器：`devcontainer.json` 會把它傳給 Dockerfile。

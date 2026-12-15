@@ -253,12 +253,29 @@ std::string subgraphs_json(const fw::GraphFile& gf) {
     for (const auto& s : gf.subgraphs) {
         std::string outs = "{";
         for (const auto& [k, v] : s.outputs) outs += (outs.size() > 1 ? "," : "") + fw::json_string(k) + ":" + fw::json_string(v);
+        // Its own behavior blocks (flattened) and the tree file each runs, as the graph's trees name it: a tree view of
+        // an installed sub-graph binds to one of them
+        std::string trees = "{";
+        const std::string prefix = s.name + fw::kSubgraphSeparator;
+        for (const auto& b : gf.spec.blocks)
+            if (b.tree && b.name.rfind(prefix, 0) == 0 && b.name.find(fw::kSubgraphSeparator, prefix.size()) == std::string::npos)
+                trees += (trees.size() > 1 ? "," : "") + fw::json_string(b.name) + ":" + fw::json_string(b.tree->path);
+        trees += "}";
         out += (out.size() > 1 ? "," : "") + std::string("{\"name\":") + fw::json_string(s.name) + ",\"instance_path\":" +
                strings_json(s.instance_path) + ",\"box\":" + fw::json_string(s.box) + ",\"subgraph\":" + fw::json_string(s.subgraph) +
                ",\"file\":" + fw::json_string(s.subgraph_file) + ",\"sha256\":" + fw::json_string(s.sha256) +
+               ",\"probes\":" + lists(s.probes) + ",\"trees\":" + trees +
                ",\"description\":" + fw::json_string(s.description) + ",\"inputs\":" + lists(s.inputs) + ",\"outputs\":" + outs +
                "},\"resources\":" + lists(s.resources) + ",\"config\":" + instance_config_json(gf, s) + "}";
     }
+    return out + "]";
+}
+
+// Every sub-graph file the graph's sha256 takes, in its order: the editor makes that sha256 from its own text
+std::string sub_files_json(const fw::GraphFile& gf) {
+    std::string out = "[";
+    for (const auto& [file, sha] : gf.sub_files)
+        out += (out.size() > 1 ? "," : "") + std::string("{\"file\":") + fw::json_string(file) + ",\"sha256\":" + fw::json_string(sha) + "}";
     return out + "]";
 }
 
@@ -483,6 +500,7 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         }
         out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"sim\":" + sim + ",\"robots\":" + robots + ",\"hardware\":" + hardware +
                ",\"subgraphs\":" + (graph ? subgraphs_json(*graph) : std::string("[]")) +
+               ",\"sub_files\":" + (graph ? sub_files_json(*graph) : std::string("[]")) +
                ",\"targets_checked\":" + strings_json(targets_checked) +
                ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
         if (!emit(out)) return 1;

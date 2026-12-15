@@ -359,7 +359,9 @@ function rosNamesOf(m: ManifestBlock | undefined, b: unknown): RosName[] {
   const text = (v: unknown) => (v === null || v === undefined || typeof v === "object" ? null : String(v));
   const topics = isMap(spec.topics) ? spec.topics : {};
   const service = spec.service;
-  const out: RosName[] = needs.topics.map((port) => ({ map: "topics", key: port, value: text(topics[port]) }));
+  // A topic written in full ({ topic: /x, stamp: ... }) shows its topic
+  const topicOf = (v: unknown) => (isMap(v) ? text(v.topic) : text(v));
+  const out: RosName[] = needs.topics.map((port) => ({ map: "topics", key: port, value: topicOf(topics[port]) }));
   if (needs.service) out.push({ map: "service", key: "name", value: isMap(service) ? text(service.name) : text(service) });
   if (needs.service === "in") out.push({ map: "service", key: "timeout", value: isMap(service) ? text(service.timeout) : null });
   return out;

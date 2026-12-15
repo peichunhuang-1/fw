@@ -1,5 +1,6 @@
 #include "bt_xml.hpp"
 
+#include <charconv>
 #include <tinyxml2.h>
 #include <yaml-cpp/yaml.h>
 
@@ -441,7 +442,7 @@ private:
             v.text = raw.substr(1, raw.size() - 2);
             if (!v.text.empty() && v.text.front() == '@') {
                 error(file, line, what + ": '" + raw + "' is a root blackboard key (@), which fw does not have: a tree's "
-                                         "keys are its own, and a SubTree's interface is remapped (§4.13)");
+                                         "keys are its own, and a SubTree's interface is remapped");
                 return v;
             }
         } else {
@@ -482,10 +483,10 @@ private:
         }
         const bool script = n.kind == "Script" || n.kind == "ScriptCondition";
         if (script)
-            dropped(file, n.line, what + ": scripts are not supported (§4.13); kept as a placeholder leaf, to be written "
+            dropped(file, n.line, what + ": scripts are not supported; kept as a placeholder leaf, to be written "
                                   "as a BT algorithm");
         if (!n.builtin && !n.subtree && !kids.empty()) {
-            error(file, n.line, "fw has no " + what + ": only the built-in control and decorator nodes have children (§4.13)" +
+            error(file, n.line, "fw has no " + what + ": only the built-in control and decorator nodes have children" +
                                     (n.kind == "Precondition" ? "; Precondition is a script: use a condition leaf with IfThenElse or Sequence" : ""));
             return n;
         }
@@ -511,7 +512,7 @@ private:
                     if (av == "true" || av == "1") n.autoremap = true;
                     else if (av != "false" && av != "0") error(file, n.line, what + " _autoremap is true or false, not '" + av + "'");
                 } else if (script_attributes().count(an)) {
-                    error(file, n.line, what + " " + an + ": pre / post conditions are scripts, which fw does not support (§4.13); "
+                    error(file, n.line, what + " " + an + ": pre / post conditions are scripts, which fw does not support; "
                                                           "without it the tree would do something else");
                 } else if (info_attributes().count(an)) {
                     dropped(file, n.line, what + " " + an + " is not kept");
@@ -609,12 +610,17 @@ private:
                     if (!std::regex_match(av, integer_re())) error(file, n.line, pw + " is an integer, not '" + av + "'");
                     else n.params.emplace_back(p.fw, av.front() == '+' ? av.substr(1) : av);
                     return;
-                case XmlParam::Kind::duration:
+                case XmlParam::Kind::duration: {
+                    long long ms = 0;
+                    const auto [end, ec] = std::from_chars(av.data(), av.data() + av.size(), ms);
                     if (!std::regex_match(av, std::regex("[0-9]+")))
                         error(file, n.line, pw + " is a number of milliseconds, not '" + av + "'");
+                    else if (ec != std::errc() || end != av.data() + av.size())  // more digits than a duration holds
+                        error(file, n.line, pw + " is too large a number of milliseconds ('" + av + "')");
                     else
-                        n.params.emplace_back(p.fw, std::stoll(av) == 0 ? "0" : std::to_string(std::stoll(av)) + "ms");
+                        n.params.emplace_back(p.fw, ms == 0 ? "0" : std::to_string(ms) + "ms");
                     return;
+                }
                 case XmlParam::Kind::boolean:
                     if (av == "true" || av == "1") n.params.emplace_back(p.fw, "true");
                     else if (av == "false" || av == "0") n.params.emplace_back(p.fw, "false");
