@@ -34,6 +34,20 @@ set +u
 source /opt/fw/setup.bash
 log "fw $(fw --version 2>/dev/null | head -1)"
 
+# ---- packages the project needs (lab.sh up --deb): their dependencies from apt, then the package itself. fw-humble
+# is /opt/fw here, built from the source, so that dependency is not asked of dpkg ----
+shopt -s nullglob
+debs=(/lab/debs/*.deb)
+shopt -u nullglob
+if [ ${#debs[@]} -gt 0 ]; then
+    deps=$(for d in "${debs[@]}"; do dpkg-deb -f "$d" Depends; done | tr ',' '\n' | sed -E 's/\(.*\)//; s/\|.*//; s/ //g' \
+        | grep -v '^fw-humble$' | grep -v '^$' | sort -u)
+    log "installing ${debs[*]##*/} and $(echo "$deps" | wc -l) dependencies"
+    (apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $deps) > /cache/debs.log 2>&1 \
+        || { log "the dependencies did not install:"; tail -20 /cache/debs.log; exit 1; }
+    dpkg -i --ignore-depends=fw-humble "${debs[@]}" >> /cache/debs.log 2>&1 || { log "dpkg failed:"; tail -20 /cache/debs.log; exit 1; }
+fi
+
 # ---- the two extensions, packed (.vsix) and installed as a user installs them ----
 export npm_config_cache=/cache/npm
 # Their sources import ../../shared (fw/shared): the layout of fw/ is kept

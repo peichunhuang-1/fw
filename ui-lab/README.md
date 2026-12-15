@@ -64,6 +64,7 @@ cd ui-lab/mcp && npm install && cd ..
 ./lab.sh up --no-build   # fw 與擴充功能沒改時：跳過 build，約 15 秒
 ./lab.sh up --keep       # 保留上次的專案與 VS Code 狀態
 ./lab.sh up --start diffbot_fw@b1   # 專案是教學 B1 結束時的樣子（已 build），不是 fw new 的；B2 的任務從這裡開始
+./lab.sh up --start diffbot_fw@b6 --deb <orb_slam3_fw 的 .deb>   # 專案需要的套件：依賴由 apt 安裝，fw-humble 用實驗室自己的 /opt/fw
 ./lab.sh compare diffbot_fw@b2      # 實驗室的專案與 B2 的答案差在哪些檔案（不算 build 產物；YAML 比內容，不比註解與順序）
 ./lab.sh status | logs | down
 ```

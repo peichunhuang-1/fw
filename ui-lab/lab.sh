@@ -1,10 +1,12 @@
 #!/bin/bash
 # The UI lab: fw's VS Code extensions in a real VS Code, in a container, for an agent to operate like a person
 # (see README.md).
-#   lab.sh up [--keep] [--no-build] [--start <project>@<step>]
+#   lab.sh up [--keep] [--no-build] [--start <project>@<step>] [--deb <file>]...
 #                                     start it (a fresh profile and project unless --keep), wait until VS Code answers.
 #                                     --start: the project is a tutorial answer (fw/examples/tutorial.yaml), built,
 #                                     not fw new's: diffbot_fw@b1 is the project as B2 finds it
+#                                     --deb: a package the project needs installed, such as orb_slam3_fw's .deb for
+#                                     B6 (its dependencies from apt; fw-humble is the lab's own /opt/fw)
 #   lab.sh compare <project>@<step>   how the lab's project differs from that answer (answer.py compare)
 #   lab.sh down                       stop it
 #   lab.sh status                     is it up, and is CDP answering
@@ -26,11 +28,12 @@ cdp_up() { curl -sf "http://127.0.0.1:$PORT/json/version" > /dev/null; }
 case "${1:-}" in
   up)
     shift
-    fresh=1 build=1 start=""
+    fresh=1 build=1 start="" debs=()
     while [ $# -gt 0 ]; do
       case "$1" in
         --keep) fresh=0 ;; --no-build) build=0 ;;
         --start) start="${2:?--start <project>@<step>}"; shift ;;
+        --deb) debs+=("${2:?--deb <file>}"); [ -f "$2" ] || { echo "no file $2" >&2; exit 2; }; shift ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
       esac
       shift
@@ -46,6 +49,8 @@ case "${1:-}" in
       exit 1; }
     docker rm -f "$NAME" > /dev/null 2>&1 || true
     mkdir -p "$DIR/state"
+    rm -rf "$DIR/debs" && mkdir -p "$DIR/debs"   # only what this start names
+    for d in "${debs[@]}"; do cp "$d" "$DIR/debs/"; done
     echo "$PROJECT" > "$DIR/state/project"   # the MCP server's project/, and status's
     # Host network: VS Code's CDP listens on 127.0.0.1 only, and the host's MCP server must reach it.
     # ROS stays on this machine (ROS_LOCALHOST_ONLY) in a domain of its own.
