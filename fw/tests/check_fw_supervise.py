@@ -1,6 +1,7 @@
 """fw_container's outer process (§5 行程框監看, M4 S8) and fw params end to end (§4.8): on_crash restart with its
 backoff and max_restarts (exit 5), on_crash report, SIGINT forwarded, the inner process ends when the outer one is
-SIGKILLed, a lifecycle deactivate past stop_timeout comes back inactive, a cleanup of a RESTART_PROCESS box comes
+SIGKILLed, with --exit-with-parent the box stops in order when what started it is SIGKILLed (ros2 launch),
+a lifecycle deactivate past stop_timeout comes back inactive, a cleanup of a RESTART_PROCESS box comes
 back unconfigured; a parameter set through fw_agent reaches a running box.
 
 usage: check_fw_supervise.py <fw> <fw_container> <build dir> <scratch dir>
@@ -78,8 +79,10 @@ def relay_graph(name, box_keys, relay="pose_crash"):
 class Box:
     """One fw_container (the outer process), its output collected as it comes"""
 
-    def __init__(self, graph_path, box, autostart=True):
+    def __init__(self, graph_path, box, autostart=True, launcher=False):
         cmd = [fw_container] + PROFILE + ["--graph", graph_path, "--box", box] + (["--autostart"] if autostart else [])
+        if launcher:  # started by a shell that stands for ros2 launch, which self.p is then
+            cmd = ["sh", "-c", '"$0" "$@" & wait'] + cmd + ["--exit-with-parent"]
         self.p = subprocess.Popen(cmd, env=env, cwd=project, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   text=True)
         self.lines = []
@@ -230,6 +233,22 @@ end = time.time() + 15
 while inner and time.time() < end and running(inner):
     time.sleep(0.1)
 check(inner and not running(inner), "kill: the inner process ended with the outer one")
+
+# --exit-with-parent: the launcher SIGKILLed (or ended by a SIGTERM, which ros2 launch does not pass on), the box
+# stops in order, as on SIGTERM, rather than run on with no parent
+b = Box(g, "rep", launcher=True)
+check(t.flows(1.0), "launcher: data")
+outer = b.inner_pid()  # the launcher's child is the outer process
+r = subprocess.run(["ps", "-o", "pid=", "--ppid", str(outer or 0)], capture_output=True, text=True)
+inner = int(r.stdout.split()[0]) if r.stdout.split() else None
+check(outer is not None and inner is not None, "launcher: the outer and inner processes")
+b.p.kill()
+b.wait_exit()
+end = time.time() + 20
+while time.time() < end and any(x and running(x) for x in (outer, inner)):
+    time.sleep(0.1)
+check(outer and inner and not running(outer) and not running(inner), "launcher: the box ended with what started it")
+check("crashed" not in b.text(), "launcher: it stopped in order, not as a crash")
 b = Box(g, "rep")
 check(t.flows(1.0), "report: data before the crash")
 t.send(-1)
