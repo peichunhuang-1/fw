@@ -131,8 +131,14 @@ jobs:
           [ -n "$EXAMPLES_TOKEN" ] || { echo "::error::The secret EXAMPLES_TOKEN is not set: a fine-grained token that can read diffbot_fw and orb_slam3_fw (RELEASING.md)"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
-          token: ${{ secrets.EXAMPLES_TOKEN }}
+          # fw with this workflow's own token; its credentials are not kept, so the submodules below use theirs
+          persist-credentials: false
+      - name: the example projects (submodules), with EXAMPLES_TOKEN
+        env:
+          EXAMPLES_TOKEN: ${{ secrets.EXAMPLES_TOKEN }}
+        # The token reads only diffbot_fw and orb_slam3_fw. -c is for this command (and the git it starts) only:
+        # nothing is written to a git config, which a self-hosted runner would keep
+        run: git -c "url.https://x-access-token:${EXAMPLES_TOKEN}@github.com/.insteadOf=https://github.com/" submodule update --init
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
