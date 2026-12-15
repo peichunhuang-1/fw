@@ -4,7 +4,8 @@
 # Protocol open on 127.0.0.1:$LAB_CDP_PORT, for the MCP server (../mcp/server.mjs) on the host.
 #
 # Mounts: /src = the repo's fw/ (read only), /lab = the lab folder on the host, /cache = a volume kept between runs.
-# Env: LAB_UID/LAB_GID (who owns /lab on the host), LAB_PROJECT, LAB_CDP_PORT, LAB_REBUILD (1: build again).
+# Env: LAB_UID/LAB_GID (who owns /lab on the host), LAB_PROJECT, LAB_CDP_PORT, LAB_REBUILD (1: build again),
+# LAB_SEED (1: the project is /lab/seed/$LAB_PROJECT, a tutorial answer, not fw new's).
 set -eo pipefail
 : "${LAB_UID:?}" "${LAB_GID:?}" "${LAB_PROJECT:=demo}" "${LAB_CDP_PORT:=9222}"
 log() { echo "[lab] $*"; }
@@ -95,7 +96,13 @@ CODE=/cache/vscode/bin/code
 for e in editor viewer; do
     as_user "$CODE" --user-data-dir "$PROFILE" --extensions-dir "$PROFILE/ext" --install-extension "/cache/fw-$e.vsix" --force > /dev/null
 done
-if [ ! -d "/lab/work/$LAB_PROJECT" ]; then
+if [ ! -d "/lab/work/$LAB_PROJECT" ] && [ "${LAB_SEED:-}" = 1 ]; then
+    # A tutorial answer (lab.sh up --start): the project as the reader has it at that point, built as they built it
+    cp -r "/lab/seed/$LAB_PROJECT" "/lab/work/$LAB_PROJECT" && chown -R "$LAB_UID:$LAB_GID" "/lab/work/$LAB_PROJECT"
+    (cd "/lab/work/$LAB_PROJECT" && as_user colcon build > /lab/state/seed_build.log 2>&1) \
+        || { log "the answer did not build:"; tail -30 /lab/state/seed_build.log; exit 1; }
+    log "the project /lab/work/$LAB_PROJECT is a tutorial answer, built"
+elif [ ! -d "/lab/work/$LAB_PROJECT" ]; then
     (cd /lab/work && as_user fw new "$LAB_PROJECT" > /dev/null)
     log "made the project /lab/work/$LAB_PROJECT with fw new"
 fi

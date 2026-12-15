@@ -1,7 +1,11 @@
 #!/bin/bash
 # The UI lab: fw's VS Code extensions in a real VS Code, in a container, for an agent to operate like a person
 # (see README.md).
-#   lab.sh up [--keep] [--no-build]   start it (a fresh profile and project unless --keep), wait until VS Code answers
+#   lab.sh up [--keep] [--no-build] [--start <project>@<step>]
+#                                     start it (a fresh profile and project unless --keep), wait until VS Code answers.
+#                                     --start: the project is a tutorial answer (fw/examples/tutorial.yaml), built,
+#                                     not fw new's: diffbot_fw@b1 is the project as B2 finds it
+#   lab.sh compare <project>@<step>   how the lab's project differs from that answer (answer.py compare)
 #   lab.sh down                       stop it
 #   lab.sh status                     is it up, and is CDP answering
 #   lab.sh logs                       the container's output
@@ -20,10 +24,21 @@ cdp_up() { curl -sf "http://127.0.0.1:$PORT/json/version" > /dev/null; }
 case "${1:-}" in
   up)
     shift
-    fresh=1 build=1
-    for a in "$@"; do
-      case "$a" in --keep) fresh=0 ;; --no-build) build=0 ;; *) echo "unknown option $a" >&2; exit 2 ;; esac
+    fresh=1 build=1 start=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --keep) fresh=0 ;; --no-build) build=0 ;;
+        --start) start="${2:?--start <project>@<step>}"; shift ;;
+        *) echo "unknown option $1" >&2; exit 2 ;;
+      esac
+      shift
     done
+    if [ -n "$start" ]; then
+      [ "$fresh" = 1 ] || { echo "--start makes a fresh project: not with --keep" >&2; exit 2; }
+      PROJECT="${start%@*}"
+      # The answer, for start.sh to copy in place of fw new (the container cannot reach the submodule's .git)
+      python3 "$HERE/answer.py" export "$start" "$DIR/seed/$PROJECT"
+    fi
     docker image inspect "$IMAGE" > /dev/null 2>&1 || {
       echo "no image $IMAGE: docker build -t fw-dev:humble fw/docker && docker build -t fw-dev-editor:humble -f fw/docker/Dockerfile.editor fw/docker" >&2
       exit 1; }
@@ -34,7 +49,7 @@ case "${1:-}" in
     docker run -d --name "$NAME" --network host --shm-size=1g \
       -v "$REPO/fw:/src:ro" -v "$HERE/inside:/lab-inside:ro" -v "$DIR:/lab" -v fw-ui-lab-cache:/cache \
       -e LAB_UID="$(id -u)" -e LAB_GID="$(id -g)" -e LAB_PROJECT="$PROJECT" -e LAB_CDP_PORT="$PORT" \
-      -e LAB_FRESH="$fresh" -e LAB_REBUILD="$build" -e LAB_PASSWD="${LAB_PASSWD:-1}" \
+      -e LAB_FRESH="$fresh" -e LAB_REBUILD="$build" -e LAB_PASSWD="${LAB_PASSWD:-1}" -e LAB_SEED="${start:+1}" \
       "$IMAGE" bash /lab-inside/start.sh > /dev/null
     echo "lab: starting $NAME (the first run builds fw and the extensions: several minutes)"
     for _ in $(seq 1800); do
@@ -45,6 +60,10 @@ case "${1:-}" in
       sleep 1
     done
     echo "lab: VS Code did not answer in 30 min" >&2; docker logs --tail 40 "$NAME" >&2; exit 1
+    ;;
+  compare)
+    target="${2:?lab.sh compare <project>@<step>}"
+    exec python3 "$HERE/answer.py" compare "$target" "$DIR/work/${target%@*}"
     ;;
   down)
     docker rm -f "$NAME" > /dev/null 2>&1 && echo "lab: stopped" || echo "lab: was not running"
@@ -64,7 +83,7 @@ case "${1:-}" in
     echo "lab: linked the agents and skills into $REPO/.claude"
     ;;
   *)
-    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

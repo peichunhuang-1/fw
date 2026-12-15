@@ -19,6 +19,9 @@ The argument is a mission: a file in `ui-lab/missions/` (by name or number), or 
    run builds fw and the extensions, several minutes). A mission that needs an existing state says so; otherwise
    every mission starts fresh: run `ui-lab/lab.sh up --no-build` before it if the lab was used by another mission.
    `--no-build` skips building fw and the extensions again; leave it out when fw's code changed since the last run.
+   A mission's **Lab.** line is the command to start it with, run as it is (`LAB_PROJECT=diffbot_fw ui-lab/lab.sh up`,
+   or `ui-lab/lab.sh up --start diffbot_fw@b1`: the project as the tutorial leaves it after B1, built, from
+   `fw/examples/tutorial.yaml`), with `--no-build` added when fw did not change.
 3. The findings file is `ui-lab/findings/<mission>.md` (the mission file's name, `03-tutorial-b1.md`; a goal in the
    user's words gets a short name of its own). One file per mission: a re-run rewrites it, git keeps the runs before.
    If it exists, it is the previous run: note `git log -1 --format=%h -- <file>`, keep its findings in mind for the
@@ -39,8 +42,9 @@ The argument is a mission: a file in `ui-lab/missions/` (by name or number), or 
 
 ## 1. The loop
 
-1. Start the tester (Agent, `subagent_type: fw-tester`) with: the mission's text (goal, start, done-when, limits).
-   Nothing else: no hints from the source, no names of internal things. The tester runs on a small model on purpose
+1. Start the tester (Agent, `subagent_type: fw-tester`) with: the mission's text (goal, start, done-when, limits;
+   not its **Lab.** and **Answer.** lines, which are yours). Nothing else: no hints from the source, no names of
+   internal things. The tester runs on a small model on purpose
    (`model: haiku` in its definition): a user is not expected to be clever, and what a small model cannot work out
    from the screen and the docs is worth knowing. Pass `model` only when the user asks for another tester.
 2. When it returns:
@@ -56,6 +60,9 @@ The argument is a mission: a file in `ui-lab/missions/` (by name or number), or 
 ## 2. The end
 
 1. Give the mentor the tester's last report (its FINDINGS) to record, even when the mission was done without asking.
+   A mission with an **Answer.** line (`diffbot_fw@b2`): run `ui-lab/lab.sh compare diffbot_fw@b2` and give the
+   mentor its output too: each file where the tester's project ended up other than the tutorial's answer, for the
+   mentor to find why (a step the chapter does not say, a screen that led elsewhere, an answer that is out of date).
    With a previous run, also ask for a `## Previous findings` section at the end: each finding of that run (`git show
    <commit>:ui-lab/findings/<mission>.md`), fixed, still there or not exercised.
 2. Read the findings file and the docs/skill changes the mentor made (`git diff --stat fw/docs fw/tools/templates`).
@@ -72,5 +79,6 @@ The argument is a mission: a file in `ui-lab/missions/` (by name or number), or 
 
 - Watching: there is no remote desktop. To see the screen yourself, call `mcp__fw-ui-lab__screenshot`; to see what
   it looked like at a trace line, read that line's `shot` in the run's `shots-<time>/`.
-- The lab's project is `~/fw-ui-lab/work/demo` on the host; what the tester changed stays there until the next
+- The lab's project is `~/fw-ui-lab/work/<project>` on the host (`demo` unless the mission's **Lab.** line names
+  another); what the tester changed stays there until the next
   `lab.sh up` (without `--keep`).

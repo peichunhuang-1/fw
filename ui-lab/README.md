@@ -14,7 +14,8 @@
 | 實驗室 | `lab.sh`、`inside/` | 在 `fw-dev-editor:humble` 容器裡：以發行版的方式裝 fw（`/opt/fw`，不含測試）、打包並安裝兩個擴充功能（`.vsix`）、`fw new demo`，在 Xvfb 上啟動 VS Code，開 CDP 於 `127.0.0.1:9222` |
 | 操作介面 | `mcp/server.mjs`（MCP server `fw-ui-lab`，登記在根目錄的 `.mcp.json`） | 經 CDP 以真實輸入操作 VS Code，見下 |
 | agent 與 skill | `claude/agents/fw-tester.md`、`fw-mentor.md`、`claude/skills/ui-explore/` | `lab.sh link` 連到 `.claude/`（`.claude/` 不進版控） |
-| 任務 | `missions/*.md` | 目標、起點、完成條件、上限；只寫使用者的目標，不寫怎麼操作 |
+| 任務 | `missions/*.md` | 目標、起點、完成條件、上限；只寫使用者的目標，不寫怎麼操作。`**Lab.**` 行是啟動實驗室的指令、`**Answer.**` 行是教學的答案（兩行只給主 session，不給 tester） |
+| 教學的答案 | `answer.py`、`fw/examples/tutorial.yaml` | 範例專案 `tutorial` 分支上每章結束時的 commit：`lab.sh up --start` 的起點，`lab.sh compare` 比對的對象 |
 | 結果 | `findings/<任務>.md` 與同名資料夾；`~/fw-ui-lab/out/trace-*.jsonl`、`shots-*/` | mentor 寫的發現與它引用的截圖（每個任務一份，重跑時覆寫，舊的留在 git 歷史）；每個動作的紀錄與截圖（只留最近幾趟） |
 
 ## MCP 工具
@@ -62,6 +63,8 @@ cd ui-lab/mcp && npm install && cd ..
 ./lab.sh up              # 全新的 profile 與專案；第一次要 build fw 與擴充功能（數分鐘），之後只重 build 改過的部分
 ./lab.sh up --no-build   # fw 與擴充功能沒改時：跳過 build，約 15 秒
 ./lab.sh up --keep       # 保留上次的專案與 VS Code 狀態
+./lab.sh up --start diffbot_fw@b1   # 專案是教學 B1 結束時的樣子（已 build），不是 fw new 的；B2 的任務從這裡開始
+./lab.sh compare diffbot_fw@b2      # 實驗室的專案與 B2 的答案差在哪些檔案（不算 build 產物；YAML 比內容，不比註解與順序）
 ./lab.sh status | logs | down
 ```
 
