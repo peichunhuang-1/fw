@@ -19,7 +19,7 @@ import { buildProject, waitFor } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
 import { periodProblem, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, setRobot, replaceRobot, setInstance, setSimKey, tapsOf, addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide, nodeOf, addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe, PROBE_NAME } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, recordersOf, setRobot, replaceRobot, setInstance, setSimKey, tapsOf, addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide, nodeOf, addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe, PROBE_NAME } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import { durationProblem } from "./tree_header";
 import type { EditResult, OnError } from "./graph_edits";
@@ -835,6 +835,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         failure: run.failure,
         agentFailure: this.editor.agent.failure,
         crashes: this.editor.crashesOf(this.doc.uri.fsPath),
+        recorders: recordersOf(this.doc.getText()),
       }),
     };
   }

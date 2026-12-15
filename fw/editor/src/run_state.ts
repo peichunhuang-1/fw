@@ -15,6 +15,8 @@ export function runView(input: {
   failure: string | null;
   agentFailure: string | null;
   crashes: CrashRecord[];
+  // The boxes of the text that write into the session: tap_record: true, or a block path with {session}. None given: all
+  recorders?: string[];
 }): RunView {
   const { childAlive, stopping, boxes } = input;
   const live = childAlive || boxes.length > 0;
@@ -31,6 +33,7 @@ export function runView(input: {
     agentFailure: input.agentFailure,
     crashes: input.crashes,
     recording: live ? boxes.find((b) => b.session)?.session ?? null : null,
+    records: live && boxes.some((b) => !input.recorders || input.recorders.includes(b.box)),
   };
 }
 

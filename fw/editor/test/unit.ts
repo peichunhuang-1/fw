@@ -7,7 +7,7 @@ import * as path from "node:path";
 import test from "node:test";
 import { forTarget, readCheckOutput, runCheck, runningPorts } from "../src/check";
 import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
-import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
+import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf, recordersOf } from "../src/graph_edits";
 import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets , dropOldSimKeys } from "../src/graph_edits";
 import { addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide } from "../src/graph_edits";
 import { addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe } from "../src/graph_edits";
@@ -301,6 +301,13 @@ test("Run and Stop: what the agent says and what we started", () => {
   assert.equal(view({ boxes: [box(5), { ...box(5), session: "/p/out/runs/20260101-000000_g" }] }).recording, "/p/out/runs/20260101-000000_g");
   assert.equal(view({ boxes: [box(5)] }).recording, null, "a box from before it said");
   assert.equal(view({}).recording, null);
+  // Red only when a running box writes into it (tap_record: true, or a {session} path); else gray
+  assert.equal(view({ boxes: [box(5)], recorders: [] }).records, false);
+  assert.equal(view({ boxes: [box(5)], recorders: ["b"] }).records, true);
+  assert.equal(view({ boxes: [box(5)] }).records, true, "not told: as before");
+  assert.equal(view({ recorders: ["b"] }).records, false, "nothing runs");
+  assert.deepEqual(recordersOf("version: 1\nboxes:\n  a: { tap_record: true, blocks: {} }\n  b: { blocks: { l: { algorithm: L, path: 'out/{session}/x' } } }\n  c: { tap_record: false }\n"), ["a", "b"]);
+  assert.deepEqual(recordersOf("not: [yaml"), []);
 });
 
 test("only a fw launch gets the signal", () => {

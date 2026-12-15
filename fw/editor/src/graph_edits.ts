@@ -539,6 +539,17 @@ export function tapsOf(text: string): { taps: FileTap[]; recording: string[] } {
   };
 }
 
+// The boxes that write into the launch's session folder: tap_record: true, or a block whose path names {session}
+export function recordersOf(text: string): string[] {
+  const p = parse(text);
+  const boxes = "error" in p ? undefined : pairOf(p.root, "boxes")?.value;
+  if (!isMap(boxes)) return [];
+  return boxes.items.filter((b) => {
+    const v = pairOf(b.value, "tap_record")?.value;
+    return (isScalar(v) && v.value === true) || JSON.stringify(isMap(b.value) ? b.value.toJSON() : null).includes("{session}");
+  }).map(keyOf);
+}
+
 // The block a tap is on, or the resource. Inside a sub-graph instance (<instance>/<block>.<port>, <instance>/<block>),
 // the instance: the parent graph declares it, in its box.
 const tapNode = (kind: FileTapKind, ref: string) =>

@@ -302,6 +302,7 @@ export interface RunView {
   agentFailure: string | null;
   crashes: CrashRecord[];  // of this graph, oldest first
   recording: string | null;  // the session folder the running boxes record to (plan 2026-12-07 §1.3 C)
+  records: boolean;  // a running box writes into it; else it is empty, and removed when the run ends
 }
 
 // What both pages are sent, a graph's and a tree file's (the extension's CanvasSession sends these)

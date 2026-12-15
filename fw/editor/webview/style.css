@@ -1695,3 +1695,4 @@ html, body, #root {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tool.run-recording-off { color: var(--ui-fg-muted); }

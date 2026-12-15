@@ -247,9 +247,11 @@ export function RunButtons({ run }: { run: RunView }) {
       <span id="run-state" className={`run-state run-${run.state}`}>{STATE_TEXT[run.state]}</span>
       {run.external && <span id="run-external" className="run-note" title="Started with ros2 launch, not fw launch: stop it the way it was started">not started here</span>}
       {run.recording && (
-        <button id="run-recording" className="tool run-recording" title={`Recording to ${run.recording}: reveal in file manager`}
+        <button id="run-recording" className={`tool run-recording${run.records ? "" : " run-recording-off"}`}
+                title={run.records ? `Recording to ${run.recording}: reveal in file manager`
+                  : `Nothing is recorded: no running box sets tap_record: true. Session folder ${run.recording}, removed at the end: reveal in file manager`}
                 onClick={() => host.postMessage({ type: "revealRecording" })}>
-          <span className="ui-dot ui-dot-error" />
+          <span className={`ui-dot${run.records ? " ui-dot-error" : ""}`} />
           <span>{run.recording.split(/[\\/]/).pop()}</span>
         </button>
       )}
