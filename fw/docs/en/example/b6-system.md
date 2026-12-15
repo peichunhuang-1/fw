@@ -76,8 +76,11 @@ fw check systems/diffbot_slam.graph.yaml --target sim
 ```
 
 ```text
+note: lockstep: box 'slam' reads latest inputs … outside a group with several workers, so within a step it may read the value before or after it is written, and two runs can differ; …
 systems/diffbot_slam.graph.yaml: ok (4 box(es), 22 block(s))
 ```
+
+The note is expected. The graph keeps B3's `sim: { mode: lockstep }`, and `slam` runs its blocks at once on 6 workers, so two lockstep runs of ORB-SLAM3 need not be the same to the bit; B3's `drive` kept `workers: 1` for that, which would make the SLAM too slow here. The wheel loop is a group, and stays repeatable.
 
 22 blocks: B5's 12, without `tf`, plus `cameras`, `imu`, `rig` and the 8 that `slam` expands into. This graph is for simulation only: with `--target real` there are no `cameras` and `imu`, and `fw check` reports that `slam__orb_extractor`'s `sync` inputs `left` and `right` are not connected.
 

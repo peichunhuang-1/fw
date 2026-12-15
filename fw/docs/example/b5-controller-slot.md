@@ -155,7 +155,7 @@ ports:
 - 子圖裡的 `config://` 在**放置它的專案**的 `config/` 中解析。子圖不寫 `boxes`、`robots`、`sim`、`taps`：它在實例所在的框內執行。
 - 載入時子圖展開成一般的圖：實例 `controller` 的內部 block `go` 成為 `control` 框裡的 `controller__go`。所有檢查、排程與執行都與手寫的同一張圖相同。tap 寫成 `controller.cmd`（實例的接腳），或 `controller/go.cmd`（內部的 block）。
 
-畫布上的實例節點列出三個接腳；雙擊它開啟子圖。子圖檔的完整規則見[圖檔](../reference/graph-file.md)的子圖一節。除了註解，完成後的圖與範例的 [`graphs/diffbot.graph.yaml`](../../examples/diffbot_fw/graphs/diffbot.graph.yaml) 相同。
+畫布上的實例節點列出三個接腳；雙擊它開啟子圖。子圖檔的完整規則見[圖檔](../reference/graph-file.md)的子圖一節。除了註解，完成後的圖與範例的 [`graphs/diffbot.graph.yaml`](../../examples/diffbot_fw/graphs/diffbot.graph.yaml) 相同，只有範例的 `io` 多了一個世界端 block `lidar`：留給之後的工作，本教學不使用。
 
 ## B5.4 執行
 

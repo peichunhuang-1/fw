@@ -76,8 +76,11 @@ fw check systems/diffbot_slam.graph.yaml --target sim
 ```
 
 ```text
+note: lockstep: box 'slam' reads latest inputs … outside a group with several workers, so within a step it may read the value before or after it is written, and two runs can differ; …
 systems/diffbot_slam.graph.yaml: ok (4 box(es), 22 block(s))
 ```
+
+這則 note 是預期中的。圖沿用 B3 的 `sim: { mode: lockstep }`，而 `slam` 在 6 個 worker 上同時執行它的 block，所以 ORB-SLAM3 兩次 lockstep 執行不一定逐位元相同；B3 的 `drive` 為此設了 `workers: 1`，在這裡會讓 SLAM 太慢。輪速迴圈是一個 group，仍然可重複。
 
 22 個 block：B5 的 12 個，刪掉 `tf`，加上 `cameras`、`imu`、`rig` 與 `slam` 展開後的 8 個。這張圖只用在模擬：`--target real` 時沒有 `cameras` 與 `imu`，`fw check` 會指出 `slam__orb_extractor` 的 `sync` 輸入 `left`、`right` 沒有連接。
 

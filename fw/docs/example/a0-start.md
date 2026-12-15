@@ -54,7 +54,7 @@ ls examples/        # orb_slam3_fw  diffbot_fw
 
 **A 章的工作方式。** 以 VS Code 開啟 `fw/examples/orb_slam3_fw`，選擇 **Reopen in Container**。這個專案的容器另外處理 GPU：`.devcontainer/detect_gpu.sh` 在建立容器前偵測主機的 GPU（Raspberry Pi 5、NXP i.MX95）。macOS 上沒有可用的 GPU，特徵擷取改用 CPU 的實作：結果相同，只是較慢。之後的 A 章都在這個容器裡。
 
-**B 章的工作方式。** B1 以 `fw: New project` 建立一個新的 `diffbot_fw`，完成後的專案與 `fw/examples/diffbot_fw` 相同，可以隨時對照。
+**B 章的工作方式。** B1 以 `fw: New project` 建立一個新的 `diffbot_fw`，完成後的專案與 `fw/examples/diffbot_fw` 相同（除了 `robots/diffbot/robot.yaml` 的一個 lidar，以及 `io` 中它的世界端 block `lidar`：留給之後的工作，本教學不使用），可以隨時對照。
 
 只使用終端機時，以下列指令進入一個專案的容器（`orb_slam3_fw` 的 GPU 設定只在 VS Code 的 Dev Containers 下生效）：
 

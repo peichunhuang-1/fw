@@ -54,7 +54,7 @@ ls examples/        # orb_slam3_fw  diffbot_fw
 
 **How track A works.** Open `fw/examples/orb_slam3_fw` in VS Code and choose **Reopen in Container**. This project's container also handles the GPU: before the container is created, `.devcontainer/detect_gpu.sh` detects the host's GPU (Raspberry Pi 5, NXP i.MX95). macOS has no usable GPU, and feature extraction uses its CPU implementation instead: the same result, only slower. Every A chapter after this one works in this container.
 
-**How track B works.** B1 creates a new `diffbot_fw` with `fw: New project`; the finished project is the same as `fw/examples/diffbot_fw`, and you can compare with it at any time.
+**How track B works.** B1 creates a new `diffbot_fw` with `fw: New project`; the finished project is the same as `fw/examples/diffbot_fw` (but for a lidar in `robots/diffbot/robot.yaml` and its world-only block `lidar` in `io`, kept for later work, which this tutorial does not use), and you can compare with it at any time.
 
 With a terminal only, enter a project's container with the command below (the GPU setup of `orb_slam3_fw` only takes effect under VS Code's Dev Containers):
 
