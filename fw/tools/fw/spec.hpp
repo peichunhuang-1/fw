@@ -263,6 +263,9 @@ std::string fmt(const char* format, ...) __attribute__((format(printf, 1, 2)));
 // out whether its package has it (a misspelled name, a package not built). This project's own message in msg/ is
 // not one: rosidl builds it (block editor plan 1.9)
 bool unlisted_message(const std::string& id, const std::set<std::string>& listed, const std::string& root);
+// A scaffold's warnings on stderr, as it writes: a spec's with the JSON pointer of what they are about; the flags'
+// without it (their ports have no pointer, and each message names its type or port)
+void print_warnings(const SpecResult& out, bool from_spec);
 std::string chrono_period(const std::string& v);
 int scaffold_block(BlockRequest& r, bool write, SpecResult& out);
 

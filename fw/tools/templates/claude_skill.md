@@ -33,7 +33,8 @@ pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (o
   files with `fw scaffold --spec -`. A spec says a class's handlers, port and block options and a type's options,
   which the flags cannot; fw writes the registration, the stubs, and the `CMakeLists.txt` and `package.xml` lines for
   the message packages. A warning means fw writes a `TODO_` there, which does not build: give that part. For a simple
-  block, `fw scaffold <Name> --kind ...` with flags (see `en/reference/tools.md`) writes the same files. To see what a
+  block, `fw scaffold <Name> --kind ...` with flags (see `en/reference/tools.md`) writes the same files and warns
+  the same way (`fw scaffold: warning: ...`): write the types it uses first. To see what a
   file registers, run `fw spec show <file> --json`.
 - A robot's hardware (a wheel's radius, the track, a motor's top speed) is the robot's: written once, in its robot.yaml
   `hardware:`. A block takes it as a `FW_HARDWARE` struct (`fw scaffold <Name> --kind hardware`) connected from

@@ -260,7 +260,7 @@ int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
     for (const auto& f : r.fields) text += f.type + " " + f.name + "\n";
     out.files.push_back({out.file, text});
     if (!write) return 0;
-    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+    print_warnings(out, r.from_spec);
     const fs::path file = fs::path(root) / rel;
     fs::create_directories(file.parent_path(), ec);
     if (!(std::ofstream(file, std::ios::binary) << text).flush()) {
@@ -356,10 +356,10 @@ int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail)
             ScaffoldTypes scratch = types;
             if (shaped && !f.cpp.empty() && field_cpp(shape, scratch) == f.cpp) f.cpp.clear();
             const std::string c = shaped ? field_cpp(shape, types) : types.spelled("", f.cpp);
-            if (r.from_spec && shaped && c.find("TODO_") != std::string::npos)
+            if (shaped && c.find("TODO_") != std::string::npos)
                 out.warnings.push_back({f.path + "/type", fmt("fw cannot name %s (fw types does not list it): it is written as TODO_, which does not build",
                                                               shape.base.c_str())});
-            else if (r.from_spec && shaped && unlisted_message(shape.base, listed, root))
+            else if (shaped && unlisted_message(shape.base, listed, root))
                 out.warnings.push_back({f.path + "/type", fmt("fw types does not list %s: it is written as its C++ name, with its #include; the build "
                                                               "finds it, or fails", shape.base.c_str())});
             decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
@@ -398,7 +398,7 @@ int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail)
     out.packages = types.ros_packages;
     out.files.push_back({out.file, text});
     if (!write) return 0;
-    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+    print_warnings(out, r.from_spec);
     fs::create_directories(file.parent_path(), ec);
     if (!(std::ofstream(file, std::ios::binary) << text).flush()) {
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
@@ -560,10 +560,10 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         ScaffoldTypes scratch = types;
         if (shaped && !f.cpp.empty() && field_cpp(shape, scratch) == f.cpp) f.cpp.clear();
         const std::string c = shaped ? field_cpp(shape, types) : types.spelled("", f.cpp);
-        if (r.from_spec && shaped && c.find("TODO_") != std::string::npos)
+        if (shaped && c.find("TODO_") != std::string::npos)
             out.warnings.push_back({f.path + "/type", fmt("fw cannot name %s (fw types does not list it): it is written as TODO_, which does not build",
                                                           shape.base.c_str())});
-        else if (r.from_spec && shaped && unlisted_message(shape.base, listed, root))  // 1.9
+        else if (shaped && unlisted_message(shape.base, listed, root))  // 1.9
             out.warnings.push_back({f.path + "/type", fmt("fw types does not list %s: it is written as its C++ name, with its #include; the build "
                                                           "finds it, or fails", shape.base.c_str())});
         decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
@@ -662,7 +662,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     out.files.push_back({out.file, text});
     if (source) out.files.push_back({source_rel.generic_string(), source_text});
     if (!write) return 0;
-    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+    print_warnings(out, r.from_spec);
     fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);
     f << text;

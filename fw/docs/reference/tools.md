@@ -48,7 +48,7 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MANUAL"]}' | fw scaffold --spec -
 ```
 
-旗標的 `fw scaffold` 也是先把旗標轉成 spec 再產生，兩者寫出的檔案相同。spec 留下沒給的部分（角色、存取方式、型別）時，fw 一樣寫上 `TODO_` 開頭的名稱，`fw spec check` 對每一處給 warning。
+旗標的 `fw scaffold` 也是先把旗標轉成 spec 再產生，兩者寫出的檔案相同。spec 留下沒給的部分（角色、存取方式、型別）時，fw 一樣寫上 `TODO_` 開頭的名稱，`fw spec check` 對每一處給 warning；`fw scaffold` 寫檔時也印出同樣的 warning（`fw scaffold: warning: ...`，用旗標或 `--spec` 都一樣）。
 
 ## fw editor
 

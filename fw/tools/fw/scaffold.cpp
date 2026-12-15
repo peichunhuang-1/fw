@@ -1016,6 +1016,12 @@ std::vector<std::pair<std::string, std::string>> todo_warnings(const BlockReques
 }
 }  // namespace
 
+void print_warnings(const SpecResult& out, bool from_spec) {
+    for (const auto& [path, message] : out.warnings)
+        if (from_spec && !path.empty()) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+        else std::fprintf(stderr, "fw scaffold: warning: %s\n", message.c_str());
+}
+
 bool unlisted_message(const std::string& id, const std::set<std::string>& listed, const std::string& root) {
     const auto first = id.find('/'), last = id.rfind('/');
     if (first == std::string::npos || last == first || id.substr(first + 1, last - first - 1) != "msg" || listed.count(id)) return false;
@@ -1376,10 +1382,9 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                        : device   ? device_scaffold_text(r, period, types, out)
                                   : scaffold_text(r, driver, period, types, out);
     out.packages = types.ros_packages;
-    if (r.from_spec) {
-        out.warnings = type_warnings(r, types, listed, root);
-        for (auto& w : todo_warnings(r, text, !out.warnings.empty())) out.warnings.push_back(std::move(w));
-    }
+    // What does not build is said with flags as with a spec: a TODO_ found only by reading the file is easy to miss
+    out.warnings = type_warnings(r, types, listed, root);
+    for (auto& w : todo_warnings(r, text, !out.warnings.empty())) out.warnings.push_back(std::move(w));
     // The packages its types come from: added to the build's two files (dry-run when !write so preview matches);
     // the file says what it needs only when they could not be
     out.ros_build = types.ros;
@@ -1400,7 +1405,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     out.files.push_back({out.file, text});
     if (!write) return 0;
     std::error_code ec;
-    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+    print_warnings(out, r.from_spec);
     fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);
     f << text;

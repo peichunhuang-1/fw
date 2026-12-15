@@ -48,7 +48,7 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MANUAL"]}' | fw scaffold --spec -
 ```
 
-The flags' `fw scaffold` turns its flags into a spec first, and both write the same files. Where a spec leaves a part out (a role, an access, a type), fw writes a name starting with `TODO_` as well, and `fw spec check` warns of each.
+The flags' `fw scaffold` turns its flags into a spec first, and both write the same files. Where a spec leaves a part out (a role, an access, a type), fw writes a name starting with `TODO_` as well, and `fw spec check` warns of each; `fw scaffold` prints the same warnings as it writes the file (`fw scaffold: warning: ...`, with flags as with `--spec`).
 
 ## fw editor
 
