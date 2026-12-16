@@ -262,7 +262,7 @@
 - `ctx.threads()` 也可供 OpenMP / TBB 設定，但文件說明：libgomp 為每條呼叫它的執行緒各保留一組執行緒，block 在不同 worker 上執行時 OpenMP 的執行緒可能累積到 worker 數 ×（n−1），`omp_set_num_threads` 限制不了；偵測會提示改用 `fw::parallel_for`
 - 預算檢查：目標機器核心數由圖描述檔的 `cores` 宣告（對應 `GraphSpec::cores`，未設時取本機核心數並於訊息註明）；**worker 數 + Σ(THREADS − 1)**（`THREADS` 已含執行它的 worker，不重複計算；driver、計時器、tap、DDS 執行緒多在等待，不計入）超過核心數時，編輯器與啟動時警示，逐框與全部框合計各檢查一次（目前假設所有框在同一台機器）
 - **configure 時偵測**（一律開啟；同一行程有多個框時停用，理由同下方的整體檢查）：建立 block 實例、`ON_CONFIGURE`、`ON_ACTIVATE` 本來就逐一循序執行，前後各讀一次行程的執行緒數，增加量超過 n−1 時警示並指出 block（如在建構子或 `ON_CONFIGURE` 建立自己的執行緒池）
-- **執行中的整體檢查**（一律開啟）：每個統計視窗讀一次整個行程的執行緒數（Linux `/proc/self/status`，macOS mach `task_threads`），以 activate 完成後的數量為基準，增量超過「宣告了但基準時還沒建立的執行緒數」時警示（`fw::parallel_for` 的池算進該 block 自己的 `THREADS`，否則用了池的 block 還能再自開 n−1 條而不被發現）「行程框超出執行緒預算」，不指出來源，訊息列出常見來源（OpenMP、OpenCV `cv::parallel_for_`、TBB 等多在第一次使用時建立）；只在剛超過時警示，回到預算內後再超過才再警示
+- **執行中的整體檢查**（一律開啟）：每個統計視窗讀一次整個行程的執行緒數（Linux `/proc/self/status`，macOS mach `task_threads`），以 activate 完成後的數量為基準，增量超過「宣告了但基準時還沒建立的執行緒數」時警示（`fw::parallel_for` 的池算進該 block 自己的 `THREADS`，否則用了池的 block 還能再自開 n−1 條而不被發現）「行程框超出執行緒預算」，不指出來源，訊息列出常見來源（OpenMP、OpenCV `cv::parallel_for_`、TBB 等多在第一次使用時建立）；只在剛超過時警示，回到預算內後再超過才再警示。2026-12-16 補定：連續兩次檢查都超過才算超過，一瞬間的多算（例如替身離開時先減計數、執行緒才結束）不警示；CI 的 2 核心 arm64 上 `threads` 因此偶發失敗
   - 一個行程內有多個行程框時（測試，或使用者自行建立多個 `Container`；正式部署為一框一行程）無法區分各框的執行緒，此檢查停用並記錄一次
   - DDS 可能在 activate 後建立執行緒而誤報：只警示、附上實際數字與預算，不設寬限值（那是替使用者猜）
 - 不做「第一次執行獨占行程框」的偵測：它會序列化排程，且第二次才建立、或在背景建立的執行緒都抓不到，整體檢查已涵蓋
