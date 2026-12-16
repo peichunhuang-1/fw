@@ -136,7 +136,7 @@ jobs:
       - name: accept.sh (the .deb in a plain ROS 2 Humble)
         run: |
           mkdir -p acc && cp ctx/fw-humble_*_${{ matrix.arch }}.deb fw/docker/accept.sh acc/
-          docker run --rm -v "$PWD/acc:/deb:ro" ros:humble-ros-base bash /deb/accept.sh
+          docker run --rm -v "$PWD/acc:/deb:ro" public.ecr.aws/docker/library/ros:humble-ros-base bash /deb/accept.sh
       - name: accept_base.sh (the image as a project's dev container)
         run: fw/docker/accept_base.sh "fw-humble:$IMAGE"
       - name: ABI against the minor version's first release

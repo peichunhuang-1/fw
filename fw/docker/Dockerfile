@@ -1,6 +1,8 @@
 # Linux verification image (Appendix D): ROS 2 Humble + the optional dependencies of fw's ROS targets.
 #   docker build -t fw-dev:humble fw/docker
-FROM ros:humble-ros-base
+# Docker Hub's official image, from its mirror on Amazon ECR Public (the same digest): Docker Hub refuses GitHub's
+# shared runners at times ("too many failed login attempts for username or IP address")
+FROM public.ecr.aws/docker/library/ros:humble-ros-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ninja-build \
         ccache \

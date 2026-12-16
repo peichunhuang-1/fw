@@ -14,7 +14,7 @@ HOST_GID=${ACCEPT_GID:-$(id -g)}
 # The image may be another architecture than this Docker's (amd64 on an arm64 Mac): build and run as its own, or
 # BuildKit looks for this machine's architecture of FROM fw-humble:<version> and goes to Docker Hub for it
 PLATFORM=linux/$(docker image inspect --format '{{.Architecture}}' "$IMAGE")
-trap 'docker run --rm -v "$WORK:/w" alpine rm -rf /w/demo >/dev/null 2>&1; rm -rf "$WORK"; docker rmi "$THIN" "$THIN-uid" >/dev/null 2>&1 || true' EXIT
+trap 'docker run --rm --user root -v "$WORK:/w" "$IMAGE" rm -rf /w/demo >/dev/null 2>&1; rm -rf "$WORK"; docker rmi "$THIN" "$THIN-uid" >/dev/null 2>&1 || true' EXIT
 step() { echo "== $*"; }
 
 step "fw new, from the image, as uid $HOST_UID"
