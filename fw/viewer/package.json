@@ -2,7 +2,7 @@
   "name": "fw-recording-viewer",
   "displayName": "fw Recording Viewer for ROS 2",
   "description": "Replay fw recordings (mcap): behavior trees and taps",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "fw",
   "private": true,
   "engines": {
