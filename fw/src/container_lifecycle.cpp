@@ -194,7 +194,6 @@ void Container::Core::thread_baseline_now() {
                                                         static_cast<std::int64_t>(bp->pool_size.load()));
     }
     thread_over = false;
-    thread_over_once = false;
 }
 
 // ---- drivers ----

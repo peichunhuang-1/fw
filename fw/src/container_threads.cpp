@@ -126,16 +126,14 @@ void Container::Core::check_threads() {
         }
         return;
     }
-    // Without the pool's stand-ins: they take the place of workers that wait for a resource, and go with the wait
-    const std::int64_t now = internal::process_threads() - pool.stand_ins();
+    // Without the pool's stand-ins: they take the place of workers that wait for a resource, and go with the wait.
+    // The threads first, then the stand-ins: one started or ended in between can only make the count lower.
+    const std::int64_t threads = internal::process_threads();
+    const std::int64_t now = threads - pool.stand_ins();
     if (now <= 0) return;
     thread_current = now;
     const std::int64_t added = now - thread_baseline;
-    // Over in two checks in a row: a stand-in leaving is uncounted a moment before its thread is gone, and a check
-    // in that moment sees one thread more than there is
-    const bool over_now = added > thread_allowed;
-    const bool over = over_now && thread_over_once;
-    thread_over_once = over_now;
+    const bool over = added > thread_allowed;
     if (over && !thread_over)
         emit(Severity::warning, "box '" + box_name + "' exceeds its thread budget: " + std::to_string(added) +
                                     " thread(s) more than after activate, " + std::to_string(thread_allowed) +
