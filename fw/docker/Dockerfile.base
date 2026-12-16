@@ -32,7 +32,7 @@ RUN --mount=type=bind,source=fw-humble.deps,target=/tmp/fw-humble.deps \
             [ -f /tmp/sources.list.orig ] && mv /tmp/sources.list.orig /etc/apt/sources.list || true; \
         }; \
         trap restore EXIT; \
-        apt-get update; \
+        for i in 1 2 3 4 5; do apt-get update && break; [ "$i" = 5 ] && exit 1; sleep 15; done; \
         apt-get install -y --no-install-recommends $MISSING; \
         rm -rf /var/log/apt/* /var/log/dpkg.log; \
     fi; \

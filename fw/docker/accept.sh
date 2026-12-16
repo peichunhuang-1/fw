@@ -7,7 +7,9 @@ step() { echo "== $*"; }
 test ! -e /src || { echo "fw sources are visible: not a clean test"; exit 1; }
 
 step "install"
-apt-get update > /dev/null && apt-get install -y /deb/fw-humble_*.deb > /tmp/apt.log 2>&1 || { tail -30 /tmp/apt.log; exit 1; }
+# again while Ubuntu's mirror is syncing ("Mirror sync in progress?")
+for i in 1 2 3 4 5; do apt-get update > /dev/null && break; [ "$i" = 5 ] && exit 1; sleep 15; done
+apt-get install -y /deb/fw-humble_*.deb > /tmp/apt.log 2>&1 || { tail -30 /tmp/apt.log; exit 1; }
 set +u
 source /opt/ros/humble/setup.bash
 source /opt/fw/setup.bash
