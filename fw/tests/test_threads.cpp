@@ -270,10 +270,17 @@ TEST_CASE(process_check_catches_later_threads) {
     c.push("l.x", fw::make_msg(1, fw::Time{1}));
     CHECK(c.wait_quiescent(1s));
     for (int k = 0; k < 100 && logs.count("exceeds its thread budget") == 0; ++k) std::this_thread::sleep_for(10ms);
-    CHECK(logs.count("box 'box' exceeds its thread budget: 3 thread(s) more than after activate, 1 declared") == 1);
+    // The block starts its threads one after the other: a check between two of them sees 2 more (already over)
+    CHECK(logs.count("box 'box' exceeds its thread budget: 3 thread(s) more than after activate, 1 declared") +
+              logs.count("box 'box' exceeds its thread budget: 2 thread(s) more than after activate, 1 declared") ==
+          1);
     std::this_thread::sleep_for(100ms);
     CHECK(logs.count("exceeds its thread budget") == 1);  // once, while it stays over
-    const auto s = c.stats();
+    auto s = c.stats();
+    for (int k = 0; k < 100 && s.process_threads.current - s.process_threads.baseline != 3; ++k) {
+        std::this_thread::sleep_for(10ms);
+        s = c.stats();
+    }
     CHECK(s.process_threads.checked && s.process_threads.allowed == 1 &&
           s.process_threads.current - s.process_threads.baseline == 3);
     c.shutdown();

@@ -131,7 +131,11 @@ void Container::Core::check_threads() {
     if (now <= 0) return;
     thread_current = now;
     const std::int64_t added = now - thread_baseline;
-    const bool over = added > thread_allowed;
+    // Over in two checks in a row: a stand-in leaving is uncounted a moment before its thread is gone, and a check
+    // in that moment sees one thread more than there is
+    const bool over_now = added > thread_allowed;
+    const bool over = over_now && thread_over_once;
+    thread_over_once = over_now;
     if (over && !thread_over)
         emit(Severity::warning, "box '" + box_name + "' exceeds its thread budget: " + std::to_string(added) +
                                     " thread(s) more than after activate, " + std::to_string(thread_allowed) +

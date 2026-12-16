@@ -1298,6 +1298,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::int64_t thread_allowed = 0;          // declared extra threads not yet present at the baseline
     std::int64_t thread_current = 0;
     bool thread_over = false;                 // the last check was over budget (warn on the way up only)
+    bool thread_over_once = false;            // the check before it was over too: a warning needs two in a row
     bool thread_check_off_logged = false;
 
     void parallel(BlockRt& b, std::size_t begin, std::size_t end, std::size_t grain,
