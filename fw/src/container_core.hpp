@@ -139,27 +139,25 @@ public:
         auto s = std::make_shared<StandIn>(*p);
         std::lock_guard<std::mutex> lk(p->mu_);
         if (!p->stand_ins_allowed_ || p->stop_) return nullptr;
-        for (auto it = p->stand_in_threads_.begin(); it != p->stand_in_threads_.end();)  // those that are over
-            if (it->second->load()) {
-                it->first.join();
-                it = p->stand_in_threads_.erase(it);
-            } else {
-                ++it;
-            }
+        p->reap_stand_ins();
         auto gone = std::make_shared<std::atomic<bool>>(false);
         ++p->stand_ins_;
         p->stand_in_threads_.emplace_back(std::thread([p, over = s->over, gone, init = p->init_, tn = p->name_ + "-si"] {
             internal::set_thread_name(tn);
             if (init) init();
             p->loop([&] { return over->load(); });
-            --p->stand_ins_;
-            *gone = true;
+            *gone = true;  // counted until joined (reap_stand_ins): the thread is not gone yet
         }), gone);
         return s;
     }
-    // Stand-in threads running now: the framework's own, not a block's (the thread budget check, §4.3). One that is
-    // leaving is no longer counted a moment before its thread is gone.
-    std::int64_t stand_ins() const { return stand_ins_.load(); }
+    // Stand-in threads alive now: the framework's own, not a block's (the thread budget check, §4.3). Those that are
+    // over are joined first, and one is counted from before its thread starts until after it is joined: never fewer
+    // than there are, so a check that reads the process's threads and then this one cannot see a thread too many.
+    std::int64_t stand_ins() {
+        std::lock_guard<std::mutex> lk(mu_);
+        reap_stand_ins();
+        return stand_ins_;
+    }
     void post(std::function<void()> task) {
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -175,17 +173,36 @@ public:
         cv_.notify_all();
         for (auto& t : threads_) t.join();
         threads_.clear();
-        for (auto& t : stand_in_threads_) t.first.join();
-        stand_in_threads_.clear();
+        decltype(stand_in_threads_) leaving;
+        {
+            std::lock_guard<std::mutex> lk(mu_);  // not held while joining: a stand-in still waiting needs it to leave
+            leaving.swap(stand_in_threads_);
+        }
+        for (auto& t : leaving) t.first.join();
+        std::lock_guard<std::mutex> lk(mu_);
+        stand_ins_ = 0;
     }
     void detach() {
         for (auto& t : threads_) t.detach();
         threads_.clear();
+        std::lock_guard<std::mutex> lk(mu_);
         for (auto& t : stand_in_threads_) t.first.detach();
         stand_in_threads_.clear();
+        stand_ins_ = 0;
     }
 
 private:
+    // Joins the stand-ins that are over, with mu_ held (a leaving stand-in no longer takes it)
+    void reap_stand_ins() {
+        for (auto it = stand_in_threads_.begin(); it != stand_in_threads_.end();)
+            if (it->second->load()) {
+                it->first.join();
+                it = stand_in_threads_.erase(it);
+                --stand_ins_;
+            } else {
+                ++it;
+            }
+    }
     static WorkerPool*& current() {
         thread_local WorkerPool* p = nullptr;
         return p;
@@ -215,7 +232,7 @@ private:
     std::vector<std::pair<std::thread, std::shared_ptr<std::atomic<bool>>>> stand_in_threads_;
     std::function<void()> init_;
     bool stand_ins_allowed_ = false;
-    std::atomic<std::int64_t> stand_ins_{0};
+    std::int64_t stand_ins_ = 0;  // stand-in threads not yet joined; with mu_
     bool stop_ = false;
 };
 
@@ -1298,7 +1315,6 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::int64_t thread_allowed = 0;          // declared extra threads not yet present at the baseline
     std::int64_t thread_current = 0;
     bool thread_over = false;                 // the last check was over budget (warn on the way up only)
-    bool thread_over_once = false;            // the check before it was over too: a warning needs two in a row
     bool thread_check_off_logged = false;
 
     void parallel(BlockRt& b, std::size_t begin, std::size_t end, std::size_t grain,

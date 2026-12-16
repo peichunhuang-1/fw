@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <mutex>
 #include <numeric>
 #include <set>
@@ -283,6 +284,10 @@ TEST_CASE(process_check_catches_later_threads) {
     }
     CHECK(s.process_threads.checked && s.process_threads.allowed == 1 &&
           s.process_threads.current - s.process_threads.baseline == 3);
+    if (s.process_threads.current - s.process_threads.baseline != 3)
+        std::fprintf(stderr, "  process threads: baseline %lld, current %lld, allowed %lld\n",
+                     static_cast<long long>(s.process_threads.baseline), static_cast<long long>(s.process_threads.current),
+                     static_cast<long long>(s.process_threads.allowed));
     c.shutdown();
 }
 

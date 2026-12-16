@@ -3,7 +3,12 @@
 #include <atomic>
 #include <fstream>
 #include <pthread.h>
+#include <sstream>
 #include <string>
+
+#if defined(__linux__)
+#include <dirent.h>
+#endif
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -17,11 +22,28 @@ std::atomic<int> alive{0};
 
 std::int64_t process_threads() {
 #if defined(__linux__)
-    std::ifstream f("/proc/self/status");
-    std::string line;
-    while (std::getline(f, line))
-        if (line.rfind("Threads:", 0) == 0) return std::stoll(line.substr(8));
-    return 0;
+    // Not /proc/self/status's "Threads:": a thread that has ended stays in it a moment after join() returns (the
+    // kernel releases it later), so a count taken then has one thread more. Ending, it is marked PF_EXITING first.
+    DIR* dir = opendir("/proc/self/task");
+    if (!dir) return 0;
+    std::int64_t n = 0;
+    while (const dirent* e = readdir(dir)) {
+        if (e->d_name[0] == '.') continue;
+        std::ifstream f(std::string("/proc/self/task/") + e->d_name + "/stat");
+        std::string stat;
+        if (!std::getline(f, stat)) continue;  // gone meanwhile
+        const auto name_end = stat.rfind(')');  // the name may hold spaces and parentheses
+        if (name_end == std::string::npos || name_end + 2 > stat.size()) continue;
+        std::istringstream fields(stat.substr(name_end + 2));
+        std::string state, skip;
+        unsigned long flags = 0;
+        fields >> state >> skip >> skip >> skip >> skip >> skip >> flags;  // state, ppid, pgrp, session, tty, tpgid, flags
+        constexpr unsigned long pf_exiting = 0x4;
+        if (state == "Z" || state == "X" || (flags & pf_exiting)) continue;
+        ++n;
+    }
+    closedir(dir);
+    return n;
 #elif defined(__APPLE__)
     thread_act_array_t list = nullptr;
     mach_msg_type_number_t n = 0;
