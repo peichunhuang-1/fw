@@ -176,7 +176,7 @@ fw pack: configuring orb_slam3_fw (Release, prefix=/opt/ros/humble)...
 fw pack: building orb_slam3_fw...
 fw pack: staging install to /opt/ros/humble...
 package: /…/out/ros-humble-orb-slam3-fw_0.0.1_arm64.deb
-Depends: fw-humble (= 0.1.0), libc6 (>= 2.35), …, ros-humble-mcap-vendor, …
+Depends: fw-humble (>= 0.2.0), fw-humble (<< 0.3~), libc6 (>= 2.35), …, ros-humble-mcap-vendor, …
 ```
 
 在 8 核心的容器裡約 10 分鐘：Release 從頭建置整個專案。
@@ -203,7 +203,7 @@ AMENT_PREFIX_PATH search order (2 prefixes, highest priority first):
   2. /opt/ros/humble
 
 Discovered fw packages (2):
-  fw                  v0.1.0     abi=ok         blocks=2   types=2   subgraphs=0  trees=0  docs=no  (/opt/fw)
+  fw                  v0.2.0     abi=ok         blocks=2   types=2   subgraphs=0  trees=0  docs=no  (/opt/fw)
   orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  trees=9  docs=yes  (/opt/ros/humble)
 ```
 
