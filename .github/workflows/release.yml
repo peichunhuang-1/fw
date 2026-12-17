@@ -129,6 +129,7 @@ jobs:
         run: |
           cp ctx/fw-humble_*_${{ matrix.arch }}.deb ctx/fw-humble.deb
           fw/docker/base_context.sh ctx
+          fw/docker/ros_image.sh > /dev/null  # its FROM, pulled again while the registry throttles
           docker build --build-arg "VERSION=$DEB" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.version=$IMAGE" \
@@ -136,7 +137,7 @@ jobs:
       - name: accept.sh (the .deb in a plain ROS 2 Humble)
         run: |
           mkdir -p acc && cp ctx/fw-humble_*_${{ matrix.arch }}.deb fw/docker/accept.sh acc/
-          docker run --rm -v "$PWD/acc:/deb:ro" public.ecr.aws/docker/library/ros:humble-ros-base bash /deb/accept.sh
+          docker run --rm -v "$PWD/acc:/deb:ro" "$(fw/docker/ros_image.sh)" bash /deb/accept.sh
       - name: accept_base.sh (the image as a project's dev container)
         run: fw/docker/accept_base.sh "fw-humble:$IMAGE"
       - name: ABI against the minor version's first release

@@ -1,7 +1,8 @@
 # Linux verification image (Appendix D): ROS 2 Humble + the optional dependencies of fw's ROS targets.
 #   docker build -t fw-dev:humble fw/docker
 # Docker Hub's official image, from its mirror on Amazon ECR Public (the same digest): Docker Hub refuses GitHub's
-# shared runners at times ("too many failed login attempts for username or IP address")
+# shared runners at times ("too many failed login attempts for username or IP address"). The same FROM as
+# Dockerfile.base: docker/ros_image.sh pulls it (again while the registry throttles) before CI builds this.
 FROM public.ecr.aws/docker/library/ros:humble-ros-base
 # apt-get update again while Ubuntu's mirror is syncing ("File has unexpected size ... Mirror sync in progress?")
 RUN for i in 1 2 3 4 5; do apt-get update && break; [ "$i" = 5 ] && exit 1; sleep 15; done \

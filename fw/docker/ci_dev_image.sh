@@ -13,6 +13,7 @@ if docker pull -q "$IMAGE" > /dev/null 2>&1; then
     echo "pulled $IMAGE" >&2
 else
     echo "building $IMAGE" >&2
+    "$FW/docker/ros_image.sh" > /dev/null  # its FROM (Dockerfile.base's too), pulled again while the registry throttles
     # The label links the package to the repository on GitHub (its access and visibility)
     docker build -q ${GITHUB_REPOSITORY:+--label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"} \
         -t "$IMAGE" "$FW/docker" > /dev/null
