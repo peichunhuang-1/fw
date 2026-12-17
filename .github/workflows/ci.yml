@@ -107,7 +107,7 @@ jobs:
       - name: accept.sh (installed in a plain ROS 2 Humble, fw new, colcon build, fw launch, removed)
         run: |
           cp fw/docker/accept.sh out/
-          docker run --rm -v "$PWD/out:/deb:ro" public.ecr.aws/docker/library/ros:humble-ros-base bash /deb/accept.sh
+          docker run --rm -v "$PWD/out:/deb:ro" "$(fw/docker/ros_image.sh)" bash /deb/accept.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fw-humble-deb-amd64

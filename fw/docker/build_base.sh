@@ -56,6 +56,7 @@ mv "$OUT"/fw-humble_*_"$ARCH".deb "$OUT/fw-humble.deb"
 echo "== image fw-humble:$VERSION ($ARCH)"
 BUILD_ARGS=(--build-arg "VERSION=$VERSION")
 [ -n "${APT_MIRROR:-}" ] && BUILD_ARGS+=(--build-arg "APT_MIRROR=$APT_MIRROR")
+"$FW/docker/ros_image.sh" --platform "linux/$ARCH" > /dev/null  # its FROM, pulled again while the registry throttles
 docker build --platform "linux/$ARCH" "${BUILD_ARGS[@]}" -t "fw-humble:$VERSION" -f "$OUT/Dockerfile.base" "$OUT" > "$OUT/image.log" 2>&1 \
     || { tail -30 "$OUT/image.log"; exit 1; }
 echo "built fw-humble:$VERSION, $OUT/fw-editor.vsix and $OUT/fw-viewer.vsix"
