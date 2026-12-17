@@ -161,7 +161,7 @@ jobs:
           for repo in diffbot_fw orb_slam3_fw; do
             # The newest published release of the project for fw X.Y: its notes say "Works with fw X.Y.x"
             gh api "repos/$OWNER/$repo/releases?per_page=50" > releases.json
-            tag=$(python3 -c 'import json, sys; w = "works with fw %s.x" % sys.argv[2]; print(next((r["tagName"] for r in json.load(open(sys.argv[1])) if not r["draft"] and w in (r["body"] or "").lower()), ""))' releases.json "$MM")
+            tag=$(python3 -c 'import json, sys; w = "works with fw %s.x" % sys.argv[2]; print(next((r["tag_name"] for r in json.load(open(sys.argv[1])) if not r["draft"] and w in (r["body"] or "").lower()), ""))' releases.json "$MM")
             if [ -z "$tag" ]; then echo "::notice::$repo has no release for fw $MM.x yet: nothing to check"; continue; fi
             echo "$repo $tag"
             gh release download "$tag" -R "$OWNER/$repo" -p "*_${{ matrix.arch }}.deb" -D compat
