@@ -177,6 +177,8 @@ private:
     // On a worker (or inline when the box is not active): deserialize, deliver, note it seen (EOS)
     void deliver(In& in, const rclcpp::SerializedMessage& m);
     void send_ros(std::size_t i, const AnyMsg& msg);
+    // At configure, or for a transient_local input at activate (its publishers' last messages come then)
+    void subscribe_ros(const std::shared_ptr<RosIn>& in);
     void receive_ros(const std::shared_ptr<RosIn>& in, std::shared_ptr<rclcpp::SerializedMessage> m);
     void deliver_ros(RosIn& in, const rclcpp::SerializedMessage& m, Time received);
 

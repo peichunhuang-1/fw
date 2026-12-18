@@ -128,6 +128,8 @@ sub: { ros: scan_in, topics: { scan: { topic: /scan, qos: { reliability: best_ef
 
 When an input's `header.stamp` is 0, the framework does not switch to the receive time on its own, because that would decide for the user to mix two clocks. For such a source, set `stamp: header_or_receive` explicitly.
 
+Data flows only between activate and deactivate, and a ROS input refuses what arrives outside that. An input whose `qos` has `durability: transient_local`, such as `tf_in`'s `/tf_static`, gets the messages a publisher keeps only once, when it first matches that publisher. Like a cross-box `latest` input, it therefore subscribes when the box activates and unsubscribes when it deactivates. Those messages then arrive on every activation, even when the box was configured some time before it was activated.
+
 ### Receiving threads
 
 Each box has two ROS threads: one handles the lifecycle and parameter services, the other receives cross-box inputs, ROS inputs and services. The receiving thread only takes out each message's bytes; deserialization and delivery take place on the box's workers. Messages of one input are processed in order of arrival, while different inputs can be processed at the same time on different workers, so one large image does not delay other topics. Deserialization therefore occupies `workers`; for a box with large or high-rate inputs, account for this load when setting `workers`. Messages waiting for a worker are kept up to the input's QoS depth; beyond it the oldest is discarded, counted as `dropped` in the statistics, and listed in the loss warning when the input ends. For `stamp: receive`, the receive time is the time the message arrived, excluding the time spent waiting for a worker.

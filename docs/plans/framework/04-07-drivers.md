@@ -31,6 +31,7 @@
   - **邊界 block**：ROS 輸入 / 輸出、`tf_in` / `tf_out`、`ros_service_in` / `out` 在圖上與一般 block 相同（有埠、屬於某個行程框），但沒有處理函式；核心只把它們的埠列為端點，由 ROS 層建立 subscription / publisher / service，核心仍不依賴 ROS
   - 埠型別須有 `.msg` 形式（含 TypeAdapter 型別），編譯期檢查；接收時 executor callback 只取出序列化的位元組，反序列化在框的 worker 上依序進行後送入（同跨框接收，§8「ROS 邊界的執行緒」），信封時間戳記依埠的 `stamp` 設定（§4.3「時間戳記」）
   - 逐埠設定：topic、`stamp`、QoS（預設 reliable / volatile / depth 10，即 rclcpp 預設，可覆寫 reliability、depth、durability）
+  - 訂閱的時機：volatile 的輸入在 configure 時訂閱；transient_local 的輸入（如 `tf_in` 的 `/tf_static`）在 activate 時訂閱、deactivate 時取消，比照跨框的 latest 輸入（§4.3）。2026-12-18 補定：原本全部在 configure 時訂閱。發布者保留的最後幾筆只在配對時送一次，在 activate 之前送達時以 not_active 拒收，之後不會再來。lifecycle manager 先 configure 全部再 activate 時一定會遇到，CI 上則是偶發（[報告](../issues/2026-12-18-ros-latched-input-refused.md)）
   - 與外部 publisher 的 QoS 不相容時（如對方是 best_effort 的感測器 driver），以 rclcpp 的 incompatible QoS 事件警示、計入統計並回報 degraded，否則「收不到資料」看不出原因
   - 統計：received、zero_stamp、malformed、not_active、qos_incompatible
 - **TF 輸入**：拆成兩個 block，重播時以 mcap driver 的 TFMessage 埠取代 `tf_in`（埠一致可互相替換）

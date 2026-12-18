@@ -723,19 +723,26 @@ void BoxNode::open_remote() {
         auto in = std::make_shared<RosIn>();
         in->ep = rins[i];
         in->index = i;
-        rclcpp::SubscriptionOptions so;
-        so.callback_group = data_group_;
-        so.event_callbacks.incompatible_qos_callback = [this, i, topic = in->ep.topic](rclcpp::QOSRequestedIncompatibleQoSInfo& e) {
-            const std::string p = policy_name(e.last_policy_kind);
-            RCLCPP_WARN(get_logger(), "ROS input %s: a publisher offers incompatible %s", topic.c_str(), p.c_str());
-            box_.note_ros_in(i, RosEvent::qos_incompatible, p);
-        };
         in->lane = box_.ingress_lane(in->ep.depth);
-        in->sub = create_generic_subscription(in->ep.topic, std::string(in->ep.wire), qos_of(in->ep),
-                                              [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive_ros(in, std::move(m)); },
-                                              so);
+        // A transient_local input subscribes at activate: subscribed now, the publishers' last messages would come
+        // while the box is inactive, be refused and not come again (/tf_static)
+        if (in->ep.durability != Durability::transient_local) subscribe_ros(in);
         ros_ins_.push_back(in);
     }
+}
+
+void BoxNode::subscribe_ros(const std::shared_ptr<RosIn>& in) {
+    rclcpp::SubscriptionOptions so;
+    so.callback_group = data_group_;
+    so.event_callbacks.incompatible_qos_callback = [this, i = in->index, topic = in->ep.topic](rclcpp::QOSRequestedIncompatibleQoSInfo& e) {
+        const std::string p = policy_name(e.last_policy_kind);
+        RCLCPP_WARN(get_logger(), "ROS input %s: a publisher offers incompatible %s", topic.c_str(), p.c_str());
+        box_.note_ros_in(i, RosEvent::qos_incompatible, p);
+    };
+    // The callback holds the RosIn, so a callback still running while the box is cleaned up stays valid
+    in->sub = create_generic_subscription(in->ep.topic, std::string(in->ep.wire), qos_of(in->ep),
+                                          [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive_ros(in, std::move(m)); },
+                                          so);
 }
 
 void BoxNode::send_tf(const RosOut& o, const AnyMsg& msg) {
@@ -1008,8 +1015,8 @@ BoxNode::CallbackReturn BoxNode::on_configure(const rclcpp_lifecycle::State&) {
     return CallbackReturn::SUCCESS;
 }
 
-// Cross-box latest inputs subscribe while active: a new transient_local subscription gets the source's last
-// message, so updates refused while inactive are not missed (§4.3)
+// Cross-box latest inputs and transient_local ROS inputs subscribe while active: a new transient_local subscription
+// gets the source's last message, so updates refused while inactive are not missed (§4.3)
 BoxNode::CallbackReturn BoxNode::on_activate(const rclcpp_lifecycle::State&) {
     {
         std::lock_guard<std::mutex> lk(flow_mu_);  // a new round (§4.3 EOS): nothing ended yet
@@ -1030,6 +1037,8 @@ BoxNode::CallbackReturn BoxNode::on_activate(const rclcpp_lifecycle::State&) {
     if (r == Result::ok) {
         for (auto& in : ins_)
             if (in->ep.latest) subscribe(in);
+        for (auto& in : ros_ins_)
+            if (in->ep.durability == Durability::transient_local) subscribe_ros(in);
         publish_flow();  // receivers that keep an earlier round's state see it reset
         std::vector<std::size_t> ended;
         {
@@ -1045,6 +1054,8 @@ BoxNode::CallbackReturn BoxNode::on_deactivate(const rclcpp_lifecycle::State&) {
     const bool job = box_.mode() == Mode::job;
     for (auto& in : ins_)
         if (in->ep.latest || job) unsubscribe(*in);
+    for (auto& in : ros_ins_)
+        if (in->ep.durability == Durability::transient_local) in->sub.reset();
     const auto r = box_.deactivate();
     if (job && r == Result::ok) wait_acknowledged();
     return result(r, "deactivate");

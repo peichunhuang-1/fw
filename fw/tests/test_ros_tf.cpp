@@ -177,11 +177,21 @@ TEST_CASE(tf_in_to_tf_buffer) {
     auto dyn = ext->create_publisher<TFMessage>("/tf", rclcpp::QoS(100));
     auto box = std::make_shared<fw::ros::BoxNode>(g, "", rclcpp::NodeOptions());
     Spinner spin({box}, {ext});
-    CHECK(up(box));
+    // Configured, and activated only later, as a lifecycle manager may do: the latched value is not refused in
+    // between (CI 2026-12-18: it arrived between configure and activate, was refused and never came again). Had
+    // /tf_static been subscribed now, it would have matched by the time /tf has; then it gets a second to arrive
+    CHECK(box->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    CHECK(wait_until([&] { return dyn->get_subscription_count() >= 1; }));
+    const auto refused = [&] {
+        const auto s = box->box().stats();
+        return s.ros_in.size() == 2 ? s.ros_in[1].not_active : 0;
+    };
+    wait_until([&] { return refused() > 0; }, 1000ms);
+    CHECK(refused() == 0);
+    CHECK(box->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
     const auto eps = box->box().ros_inputs();
     CHECK(eps.size() == 2 && eps[0].topic == "/tf" && eps[1].topic == "/tf_static" &&
           eps[1].durability == fw::Durability::transient_local && eps[0].depth == 100);
-    CHECK(wait_until([&] { return dyn->get_subscription_count() >= 1; }));
     CHECK(wait_until([&] {
         std::lock_guard<std::mutex> lk(probe_mu);
         return !probed.empty();
