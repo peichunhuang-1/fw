@@ -2,7 +2,8 @@
 
 How a version of fw, diffbot_fw or orb_slam3_fw is made and published. The rules behind it (which version number
 changes when, what a project's `.deb` works with) are in [fw/docs/en/concepts/versioning.md](fw/docs/en/concepts/versioning.md);
-the design is [docs/plans/2026-12-15-plan-release-ci.md](docs/plans/2026-12-15-plan-release-ci.md).
+the design is [docs/plans/2026-12-15-plan-release-ci.md](docs/plans/2026-12-15-plan-release-ci.md). What CI checks on
+a change before any of this is [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## What is where
 
@@ -12,7 +13,7 @@ the design is [docs/plans/2026-12-15-plan-release-ci.md](docs/plans/2026-12-15-p
 | Release tag | `vX.Y.Z`, pre-release `vX.Y.Z-rc.N`, on a commit of `main` | the same |
 | Published | GitHub Release: `fw-humble_<v>_{amd64,arm64}.deb`, `fw-editor-<v>.vsix`, `fw-viewer-<v>.vsix`, `SHA256SUMS`; image `ghcr.io/peichunhuang-1/fw-humble:<v>` (both architectures; `X.Y` and `latest` follow final releases; `<v>-<arch>` each) | GitHub Release: `ros-humble-<name>_<v>_{amd64,arm64}.deb`, `SHA256SUMS`; notes say "Works with fw X.Y.x" |
 | fw it uses | — | the `FROM` of `.devcontainer/Dockerfile`: its one pin of fw |
-| Workflows | `ci.yml` (pull requests, `main`), `release.yml` (tags) | `ci.yml`, `release.yml`, `bump-fw.yml` (by hand) |
+| Workflows | `ci.yml` (pull requests, `main`; what runs: [CONTRIBUTING.md](CONTRIBUTING.md)), `release.yml` (tags) | `ci.yml`, `release.yml`, `bump-fw.yml` (by hand) |
 
 Nothing is published by a commit or a pull request; only a release tag publishes. A published version is never
 published again: a fix is a new version.
@@ -44,8 +45,9 @@ Each machine that pulls the images while the repositories are private (computers
 1. **Version.** On a branch: `fw/docker/bump_version.sh X.Y.Z`, commit (`release: fw X.Y.Z`), pull request, merge
    into `main` once `ci` passes. The script refuses a patch release when `FW_ABI_VERSION` changed since `vX.Y.0`:
    then it is a new minor version. Update the tutorial's version mentions too (`grep -rn 'fw-humble:' fw/docs`).
-2. **Before the tag**, optional: Actions > release > *Run workflow* with the tag `vX.Y.Z` is a dry run of everything
-   but publishing. The pull request label `examples` runs the example projects on the branch's fw.
+2. **Before the tag**, wait for `ci` on `main` after the merge: there it also runs arm64 and the example projects,
+   which a pull request leaves out (Actions > ci > *Run workflow* runs them on the branch before the merge).
+   Optional: Actions > release > *Run workflow* with the tag `vX.Y.Z` is a dry run of everything but publishing.
 3. **Tag** the merge commit on `main`: a pre-release first is cheaper to get wrong.
    ```bash
    git switch main && git pull

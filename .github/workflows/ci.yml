@@ -1,18 +1,19 @@
-# fw's checks on every pull request and every push to main. Nothing is published here: releases are release.yml,
-# on tags (RELEASING.md). Runners: GitHub's, unless the repository variables RUNNER_AMD64 / RUNNER_ARM64 name others
-# (a label of self-hosted runners).
+# fw's checks on pull requests and on pushes to main. What runs depends on what the change touches
+# (.github/ci_changes.sh; CONTRIBUTING.md has the table): the docs run their tests, the editor its own, plans, notes
+# and the UI lab nothing. Pull requests: amd64 only; main: arm64 too, and the example projects. By hand (Actions > ci >
+# Run workflow, on any branch): everything. Nothing is published here: releases are release.yml, on tags
+# (RELEASING.md). Runners: GitHub's, unless the repository variables RUNNER_AMD64 / RUNNER_ARM64 name others (a label
+# of self-hosted runners).
 name: ci
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
   workflow_dispatch:
 
 concurrency:
-  # A label's run (only the examples) apart from the code's, so adding the label does not cancel the checks
-  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && 'label' || 'code' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -22,14 +23,45 @@ env:
   DEV_REPO: ghcr.io/${{ github.repository_owner }}/fw-dev
 
 jobs:
+  changes:
+    name: what the change needs
+    runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    outputs:
+      cpp: ${{ steps.c.outputs.cpp }}
+      ctest: ${{ steps.c.outputs.ctest }}
+      arches: ${{ steps.c.outputs.arches }}
+      deb: ${{ steps.c.outputs.deb }}
+      editor: ${{ steps.c.outputs.editor }}
+      examples: ${{ steps.c.outputs.examples }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: c
+        env:
+          EVENT: ${{ github.event_name }}
+          # A pull request: its own changes, from where it left its base; a push: what it added to main
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ "$EVENT" != workflow_dispatch ] && git diff --no-renames --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed"; then
+            .github/ci_changes.sh "$EVENT" < "$RUNNER_TEMP/changed" 2> "$RUNNER_TEMP/why" | tee -a "$GITHUB_OUTPUT"
+          else
+            [ "$EVENT" = workflow_dispatch ] || echo "::notice::$BASE...$HEAD cannot be compared: everything runs"
+            .github/ci_changes.sh all < /dev/null 2> "$RUNNER_TEMP/why" | tee -a "$GITHUB_OUTPUT"
+          fi
+          cat "$RUNNER_TEMP/why"
+          { echo "### What changed"; cat "$RUNNER_TEMP/why"; } >> "$GITHUB_STEP_SUMMARY"
+
   cpp:
     name: C++ build and tests (${{ matrix.arch }})
-    # A pull request: amd64 only (minutes); main: both architectures
-    if: github.event.action != 'labeled'
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64", "arm64"]') }}
+        arch: ${{ fromJSON(needs.changes.outputs.arches) }}
     runs-on: ${{ matrix.arch == 'arm64' && (vars.RUNNER_ARM64 || 'ubuntu-24.04-arm') || (vars.RUNNER_AMD64 || 'ubuntu-24.04') }}
     timeout-minutes: 150
     permissions:
@@ -50,18 +82,22 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ccache-${{ matrix.arch }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.arch }}-
-      - name: build (warnings fail it) and ctest
+      - name: build (warnings fail it) and ctest ${{ needs.changes.outputs.ctest }}
+        env:
+          CTEST_ARGS: ${{ needs.changes.outputs.ctest }}  # empty: every test; -L docs: the docs' tests
         run: |
           mkdir -p "$RUNNER_TEMP/ccache"
+          # shellcheck disable=SC2086  # CTEST_ARGS is words for ctest
           docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=2G \
-            -v "$RUNNER_TEMP/ccache:/ccache" -v "$PWD/fw:/src:ro" "${{ steps.dev.outputs.image }}" bash /src/docker/test.sh
+            -v "$RUNNER_TEMP/ccache:/ccache" -v "$PWD/fw:/src:ro" "${{ steps.dev.outputs.image }}" bash /src/docker/test.sh $CTEST_ARGS
       - name: give the ccache back to the runner's user
         if: always()
         run: docker run --rm -v "$RUNNER_TEMP/ccache:/ccache" "${{ steps.dev.outputs.image }}" chown -R "$(id -u):$(id -g)" /ccache || true
 
   editor-viewer:
     name: editor and viewer (typecheck, unit tests, .vsix)
-    if: github.event.action != 'labeled'
+    needs: changes
+    if: needs.changes.outputs.editor == 'true'
     runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
@@ -84,7 +120,8 @@ jobs:
 
   deb:
     name: .deb and its acceptance (amd64)
-    if: github.event.action != 'labeled'
+    needs: changes
+    if: needs.changes.outputs.deb == 'true'
     runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
     timeout-minutes: 120
     permissions:
@@ -100,10 +137,21 @@ jobs:
       - name: fw-dev image
         id: dev
         run: echo "image=$(fw/docker/ci_dev_image.sh "$DEV_REPO")" >> "$GITHUB_OUTPUT"
+      # Not the C++ job's: another build (no tests, no -Werror) whose objects that one has none of. A release
+      # builds clean, without it
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-deb-amd64-${{ github.sha }}
+          restore-keys: ccache-deb-amd64-
       - name: package.sh
         run: |
-          mkdir -p out
-          docker run --rm -v "$PWD/fw:/src:ro" -v "$PWD/out:/out" "${{ steps.dev.outputs.image }}" bash /src/docker/package.sh
+          mkdir -p out "$RUNNER_TEMP/ccache"
+          docker run --rm -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=1G -v "$RUNNER_TEMP/ccache:/ccache" \
+            -v "$PWD/fw:/src:ro" -v "$PWD/out:/out" "${{ steps.dev.outputs.image }}" bash /src/docker/package.sh
+      - name: give the ccache back to the runner's user
+        if: always()
+        run: docker run --rm -v "$RUNNER_TEMP/ccache:/ccache" "${{ steps.dev.outputs.image }}" chown -R "$(id -u):$(id -g)" /ccache || true
       - name: accept.sh (installed in a plain ROS 2 Humble, fw new, colcon build, fw launch, removed)
         run: |
           cp fw/docker/accept.sh out/
@@ -116,8 +164,8 @@ jobs:
 
   examples:
     name: diffbot_fw and orb_slam3_fw on this fw (amd64)
-    # Pushes to main, by hand, and pull requests with the label "examples"
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'examples')
+    needs: changes
+    if: needs.changes.outputs.examples == 'true'
     runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
     timeout-minutes: 180
     permissions:
