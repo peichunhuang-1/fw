@@ -23,6 +23,7 @@
 | 讀取其他 repo 的憑證 | fine-grained PAT（只讀兩個專案 repo 的 Contents），存為 fw 的 secret `EXAMPLES_TOKEN`；日後要自動開 bump PR 時改用 GitHub App |
 | ABI 檢查 | 修補版的 `abidiff` 檢查一開始就嚴格（不相容即失敗） |
 | CI 預算 | PR 只跑 amd64；`main` 與 tag 跑兩種架構；artifacts 保留 1–3 天（免費方案的 artifacts 與 Packages 共用 500 MB；Release 檔案與 GHCR 映像不計入） |
+| 依路徑選工作（2026-12-18 補定） | 只跑變更需要的工作：計畫、筆記、ui-lab 不跑；`fw/docs/` 只跑讀文件的測試（ctest 標籤 `docs`）；PR 不跑 arm64 與範例專案，合併後在 `main` 跑；不認得的路徑跑全部。規則在 `.github/ci_changes.sh`，對照表、成本與失敗時的作法在 [CONTRIBUTING.md](../../CONTRIBUTING.md) |
 
 ## 3. 規則
 
@@ -49,8 +50,10 @@
 | `fw/tools/project_ci.sh` | 安裝為 `/opt/fw/share/fw/project_ci.sh` |
 | `fw/tools/fw/pack.cpp` | 相依範圍（`fw_pin`）與 `--verify` |
 | `.github/workflows/ci.yml`、`release.yml` | fw 的 CI 與發行 |
+| `.github/ci_changes.sh` | 依變更的路徑決定 `ci.yml` 跑哪些工作 |
 | 專案的 `.github/workflows/ci.yml`、`release.yml`、`bump-fw.yml` | 專案的 CI、發行、移動 fw 釘選 |
 | `RELEASING.md` | 維護者步驟與一次性的 GitHub 設定 |
+| `CONTRIBUTING.md` | 變更怎麼進 `main`、CI 對哪些路徑跑什麼、檢查失敗時怎麼做、分鐘數 |
 
 ## 5. 階段與進度
 
@@ -61,7 +64,8 @@
 | 3 | fw `release.yml` | 完成；`v0.2.0-rc.2`、`v0.2.0` 發佈（rc.1 在發佈前失敗，未發佈） |
 | 4 | 兩個專案（`FW_IMAGE`、workflows、orb 的 `gpu` 標籤） | 完成；兩者釘選 fw `0.2.0`，`v0.1.0-rc.2`、`v0.1.0` 發佈 |
 | 5 | 文件（A0、b1、debugging）、`RELEASING.md`、本檔；之後寫回框架計畫 §5 | 完成（§5 與框架計畫 README 的「發佈」於 2026-12-18 更新） |
-| 6 | ui-lab `lab.sh up --deb <name>[@<版本>]` 由 Release 下載（任務 08） | 完成（PR #14）；下載已對真的 GitHub 驗證，裝進 ui-lab 容器的整段尚未跑過 |
+| 6 | ui-lab `lab.sh up --deb <name>[@<版本>]` 由 Release 下載（任務 08） | 完成（PR #14）；整段於 2026-12-18 驗證（§6） |
+| 7 | 整理：暫時的作法改為根本的修正、偶發失敗、CI 依路徑選工作、`CONTRIBUTING.md` | 完成（2026-12-18，§6）；未完成的在 §7 |
 
 ## 6. 驗證紀錄（2026-12-15，本機 amd64）
 
@@ -73,13 +77,23 @@
 - editor 單元測試 221 項通過；兩個 repo 的 workflows 通過 actionlint，腳本通過 shellcheck。
 - **已修正**（orb_slam3_fw 的 PR，`v0.1.0` 之前）：orb_slam3_fw 在 amd64 上曾有 3 項測試失敗，與本變更無關，屬專案本身：`types_so3_test`（`|RtR - I|` 為 1.11e-15，門檻 `< 1e-15`）、`orb_matcher_epipolar_test`（match() 在暖機後仍配置記憶體）、`orb_local_mapping_imu_init_test`（`viba2: gba points (relative): 0.307 > 0.01`）。修好之前，fw 的 `examples` 工作與 orb 的 amd64 CI 會失敗。
 
-## 7. 尚未做的（2026-12-18）
 
-- ui-lab：`lab.sh up --deb orb_slam3_fw` 把下載的 `.deb` 裝進 ui-lab 容器的整段尚未跑過（任務 08 時會用到）。
-- 兩個專案的 `bump-fw.yml` 從未執行過；過去移動釘選都是手動改。fw 升次版前先手動觸發一次。
-- `release.yml` 的防護（tag 與版本不符、tag 不在 `main`、修補版改了 ABI、版本已存在）沒有以測試用的 tag 實際驗證過；`bump_version.sh`、`abi_check.sh` 只在本機驗過。
-- 分支保護與 rulesets 在免費方案的私有 repo 無法使用（API 回 403），`RELEASING.md` 的第 6 步目前做不到；`main` 必須過 CI、只有維護者能推 `v*` tag 都只靠自律。
-- `fw/tools/project_ci.sh` 的 `rosdep update` 沒有重試（apt、`docker pull` 已有）。
-- `threads` 測試在 CI 偶發失敗（[06-reviews-and-todo.md](framework/06-reviews-and-todo.md)），macOS 的 `task_threads` 待查證。
-- fw 沒有 LICENSE；兩個專案是 GPL-3.0-only，orb 的 `.deb` 含 ORBvoc。公開前要決定。
+**2026-12-18 整理**（分支 `chore/ci-tidy`）：
+
+- **CI 依路徑選工作**：`ci.yml` 先跑 `changes`（`.github/ci_changes.sh` 讀 PR 自 `main` 分出後的變更，或 push 加進 `main` 的），其他工作依結果跑或略過。以過去的提交重放：PR #14（只動 ui-lab）在 PR 上跑了 19 分鐘、合併後 66 分鐘，`6cf73bb`（只動文件）64 分鐘，現在都只有 `changes`；PR #6 為 C++ 與 `.deb`；submodule 的提交在 PR 不跑、在 `main` 跑範例專案；`all` 與不認得的路徑跑全部；不認得的事件結束碼 2。原本的 `examples` 標籤（repo 裡從未建立，`RELEASING.md` 第 2 步因此做不到）拿掉，改為手動觸發 `ci` 跑全部。`ci.yml`、`release.yml` 通過 actionlint。
+- **`threads` 仍偶發失敗**（12-16 修正後 arm64、amd64 各一次，`a_stand_in_is_not_a_thread_over_the_budget`）：替身在讀執行緒數期間結束時多算；原因與修正見 [06-reviews-and-todo.md](framework/06-reviews-and-todo.md)。`--cpus 2` 單跑該項 1000 次：修正前 14 次失敗，修正後 0 次；新測試在修正前的程式上失敗。
+- **lockstep 第一次 done 遺失**（diffbot_fw `v0.1.0-rc.2` arm64 的 `wheel_loop`）與 **`fw_sim` 的命令遺失**（fw CI arm64，12-15）：[issues/2026-12-18-sim-first-done-lost.md](issues/2026-12-18-sim-first-done-lost.md)。
+- **重試**：`project_ci.sh` 的 `rosdep init`／`update` 5 次、間隔 15 秒（專案的檢查用的是釘選的 fw 安裝的那份，下一個 fw 版本起才生效）；`compat.sh` 的 apt 改為與其他地方相同的 5 次、15 秒。
+- **`.deb` 工作以 ccache 建置**（`package.sh` 在設了 `CCACHE_DIR` 時；發行不設）。Dependabot 改為每月一個 PR（所有 action 一組）。
+- **ui-lab `--deb`**：`release_deb.py` 下載 orb_slam3_fw `v0.1.0`（33 MB）；在另一個容器（自己的快取 volume，不動執行中的 `fw-ui-lab`）跑 `inside/start.sh` 到 `--deb` 段落結束：建出 fw 0.2.0，安裝 `.deb` 與 34 個相依，`fw packages` 為 ok，`fw check` 其安裝的圖通過。`lab.sh up` 本身（重建容器）沒有跑。
+- **`release.yml` 的防護**以相同指令在本機驗證：`version.sh --tag` 接受 `v0.2.0`、`v0.2.0-rc.3`，拒絕 `v0.2.1`（與來源不符）、`0.2.0`、`v0.2`、`v0.2.0-beta.1`；ABI 步驟對 `0.2.1` 取 `v0.2.0`、缺 tag 時失敗、`FW_ABI_VERSION` 不同時失敗；`gh release view v0.2.0` 判為已發佈。
+- **授權**（使用者決定 GPL v3）：GPL-3.0-only，與兩個專案相同。根目錄、`fw/editor`、`fw/viewer` 放 `LICENSE`；`fw_msgs`（與測試用的 `fw_test_msgs`）的 `package.xml` 由 `Proprietary` 改為 `GPL-3.0-only`；editor 與 viewer 的 `package.json` 加 `license`，`.vsix` 內含 `LICENSE.txt`（`package_vsix.sh` 檢查，`vsce` 不再 `--skip-license`）；`.deb` 加 `/usr/share/doc/fw-humble/copyright`（GPL-3 指向系統的 `/usr/share/common-licenses/GPL-3`，另列 `third_party/mcap` 的 MIT）。依 GPL，連結 fw 函式庫的專案也要以相容 GPL 的授權發佈。
+- **`bump-fw.yml` 的「pin and version」**在兩個專案的 clone 上以相同指令跑（fw `0.3.0-rc.1`、`minor`）：`FROM` 的釘選（含 orb 的 `AS fw`）與 `package.xml`（0.1.0 → 0.2.0）都改對。兩個專案都已允許 Actions 開 PR。
+
+## 7. 尚未做的（2026-12-18 整理後）
+
+- 兩個專案的 `bump-fw.yml`：開分支、PR、觸發 `ci` 的那段只能在 GitHub 上跑，下次 fw 升次版時第一次用（第一步已驗證，§6）。
+- `release.yml` 的「tag 在 `main` 上」只在真的 tag 上跑（dry run 略過它），沒有以測試用的 tag 驗證過。
+- 不處理（使用者 2026-12-18）：分支保護與 rulesets（免費方案的私有 repo 無法使用，API 回 403；`main` 必須過 CI、只有維護者能推 `v*` tag 都靠自律，`CONTRIBUTING.md` 寫明），以及 macOS 的 `task_threads` 是否含正在結束的執行緒（[06-reviews-and-todo.md](framework/06-reviews-and-todo.md)）。
+- 兩個專案的 CI 仍是每個 PR 全跑、Dependabot 每週且不分組；比照 fw 要在兩個 repo 各開 PR。
 - 以後：fw 發行後自動開專案的 bump PR（PAT 或 GitHub App）、簽章的 apt repo、orb 的開發映像、執行用映像、Marketplace／Open VSX、1.0 之後以主版號表示不相容。
