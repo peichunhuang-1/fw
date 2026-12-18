@@ -1,6 +1,6 @@
 # 二進位發行、版本與 CI/CD（fw、diffbot_fw、orb_slam3_fw）
 
-> 狀態：2026-12-15 定案（與使用者逐項確認）。實作期間本檔持有規則；完成後寫回框架計畫 §5「發布形式」（[05-cross-cutting.md](framework/05-cross-cutting.md)），本檔只留階段、證據與測試。維護者的操作步驟在 [RELEASING.md](../../RELEASING.md)。
+> 狀態：2026-12-15 定案（與使用者逐項確認），2026-12-18 完成：fw `v0.2.0`、diffbot_fw 與 orb_slam3_fw `v0.1.0` 已發佈，fw 的 submodule 指向兩者的 `v0.1.0`。規則以本檔 §3 為準，框架計畫 §5「發布形式」（[05-cross-cutting.md](framework/05-cross-cutting.md)）摘要並指向這裡。維護者的操作步驟在 [RELEASING.md](../../RELEASING.md)。這件事的目的是讓 ui-lab 能以發行版測試（`lab.sh up --deb`），CI 是附帶的成果。
 
 ## 1. 背景
 
@@ -57,11 +57,11 @@
 | 階段 | 內容 | 狀態 |
 |---|---|---|
 | 1 | 腳本重整、`fw pack` 相依範圍、映像名稱、`versioning.md`／`tools-agent.md`（中英） | 完成（2026-12-15） |
-| 2 | fw `ci.yml` | 已撰寫並通過 actionlint；待推上 GitHub 開 PR 實跑 |
-| 3 | fw `release.yml` | 已撰寫並通過 actionlint；待 `workflow_dispatch` 乾跑，再於合併到 `main` 後打 `v0.2.0-rc.1` |
-| 4 | 兩個專案（`FW_IMAGE`、workflows、orb 的 `gpu` 標籤） | 已在兩個 submodule 的 `feat/packaging-ci` 分支撰寫；釘選 `0.2.0-rc.1`，待 fw 的 rc 發佈 |
-| 5 | 文件（A0、b1、debugging）、`RELEASING.md`、本檔；之後寫回框架計畫 §5 | A0／b1／debugging 與 `RELEASING.md` 完成；§5 寫回待 `v0.2.0` 後 |
-| 後續 | ui-lab `lab.sh up --deb <name>@<版本>` 由 Release 下載（任務 05–08） | 未開始 |
+| 2 | fw `ci.yml` | 完成；PR 與 `main` 上實跑 |
+| 3 | fw `release.yml` | 完成；`v0.2.0-rc.2`、`v0.2.0` 發佈（rc.1 在發佈前失敗，未發佈） |
+| 4 | 兩個專案（`FW_IMAGE`、workflows、orb 的 `gpu` 標籤） | 完成；兩者釘選 fw `0.2.0`，`v0.1.0-rc.2`、`v0.1.0` 發佈 |
+| 5 | 文件（A0、b1、debugging）、`RELEASING.md`、本檔；之後寫回框架計畫 §5 | 完成（§5 與框架計畫 README 的「發佈」於 2026-12-18 更新） |
+| 6 | ui-lab `lab.sh up --deb <name>[@<版本>]` 由 Release 下載（任務 08） | 完成（PR #14）；下載已對真的 GitHub 驗證，裝進 ui-lab 容器的整段尚未跑過 |
 
 ## 6. 驗證紀錄（2026-12-15，本機 amd64）
 
@@ -71,4 +71,15 @@
 - `bump_version.sh`：ABI 改變後拒絕 `0.2.1`、接受 `0.3.0`。`abi_check.sh`：增加符號通過、移除符號失敗。
 - `ci_examples.sh`：diffbot_fw 通過；`project_ci.sh --pack` 打包 diffbot_fw，`compat.sh` 安裝後 `ok`、圖檢查通過。
 - editor 單元測試 221 項通過；兩個 repo 的 workflows 通過 actionlint，腳本通過 shellcheck。
-- **未解**：orb_slam3_fw 在 amd64 上有 3 項測試失敗，與本變更無關，屬專案本身：`types_so3_test`（`|RtR - I|` 為 1.11e-15，門檻 `< 1e-15`）、`orb_matcher_epipolar_test`（match() 在暖機後仍配置記憶體）、`orb_local_mapping_imu_init_test`（`viba2: gba points (relative): 0.307 > 0.01`）。修好之前，fw 的 `examples` 工作與 orb 的 amd64 CI 會失敗。
+- **已修正**（orb_slam3_fw 的 PR，`v0.1.0` 之前）：orb_slam3_fw 在 amd64 上曾有 3 項測試失敗，與本變更無關，屬專案本身：`types_so3_test`（`|RtR - I|` 為 1.11e-15，門檻 `< 1e-15`）、`orb_matcher_epipolar_test`（match() 在暖機後仍配置記憶體）、`orb_local_mapping_imu_init_test`（`viba2: gba points (relative): 0.307 > 0.01`）。修好之前，fw 的 `examples` 工作與 orb 的 amd64 CI 會失敗。
+
+## 7. 尚未做的（2026-12-18）
+
+- ui-lab：`lab.sh up --deb orb_slam3_fw` 把下載的 `.deb` 裝進 ui-lab 容器的整段尚未跑過（任務 08 時會用到）。
+- 兩個專案的 `bump-fw.yml` 從未執行過；過去移動釘選都是手動改。fw 升次版前先手動觸發一次。
+- `release.yml` 的防護（tag 與版本不符、tag 不在 `main`、修補版改了 ABI、版本已存在）沒有以測試用的 tag 實際驗證過；`bump_version.sh`、`abi_check.sh` 只在本機驗過。
+- 分支保護與 rulesets 在免費方案的私有 repo 無法使用（API 回 403），`RELEASING.md` 的第 6 步目前做不到；`main` 必須過 CI、只有維護者能推 `v*` tag 都只靠自律。
+- `fw/tools/project_ci.sh` 的 `rosdep update` 沒有重試（apt、`docker pull` 已有）。
+- `threads` 測試在 CI 偶發失敗（[06-reviews-and-todo.md](framework/06-reviews-and-todo.md)），macOS 的 `task_threads` 待查證。
+- fw 沒有 LICENSE；兩個專案是 GPL-3.0-only，orb 的 `.deb` 含 ORBvoc。公開前要決定。
+- 以後：fw 發行後自動開專案的 bump PR（PAT 或 GitHub App）、簽章的 apt repo、orb 的開發映像、執行用映像、Marketplace／Open VSX、1.0 之後以主版號表示不相容。

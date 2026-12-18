@@ -33,7 +33,8 @@ On GitHub, in each of the three repositories unless it says otherwise:
 5. Optional, **Settings > Secrets and variables > Actions > Variables**: `RUNNER_AMD64`, `RUNNER_ARM64`, a label of
    self-hosted runners to use instead of GitHub's (`ubuntu-24.04`, `ubuntu-24.04-arm`).
 6. Recommended, **Settings > Rules**: on `main`, require the `ci` checks to pass before merging; on tags `v*`, only
-   you may create them.
+   you may create them. Not available while the repositories are private on a free plan (GitHub Pro or a public
+   repository is needed): until then, merge only after `ci` passes and push tags only by hand.
 
 Each machine that pulls the images while the repositories are private (computers, robots):
 `docker login ghcr.io -u <GitHub user>` with a classic token that has `read:packages`.

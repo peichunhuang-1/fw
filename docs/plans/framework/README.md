@@ -115,7 +115,7 @@
 | editor、viewer 單元與 VS Code 測試 | `cd fw/editor && npm test`、`cd fw/viewer && npm test`；VS Code suite 執行前要 `unset ELECTRON_RUN_AS_NODE` |
 | editor、viewer 的 Linux 端對端 | `docker run --rm --shm-size=1g -v fw-editor-cache:/cache -v "$PWD":/src:ro fw-dev-editor:humble bash /src/docker/test_editor.sh --all`（在 `fw/` 下執行） |
 | 手動看畫面 | 依 `fw/editor/test/manual/README.md`；兩個擴充功能一起試時 `code --extensionDevelopmentPath="$PWD/fw/editor" --extensionDevelopmentPath="$PWD/fw/viewer" <專案>` |
-| 基底映像 `fw-humble:0.1.0` | `fw/docker/build_base.sh`（含 `.deb`、兩個 `.vsix`），`fw/docker/accept_base.sh` 驗收。改了框架或擴充功能後要重建，既有專案再 `Dev Containers: Rebuild Container` 並清掉 `build install log` |
+| 本機的基底映像 `fw-humble:<版本>` | `fw/docker/build_base.sh`（含 `.deb`、兩個 `.vsix`），`fw/docker/accept_base.sh` 驗收。發行版是 `ghcr.io/peichunhuang-1/fw-humble:<版本>`，專案預設用它；要讓專案改用本機建的，在主機設 `FW_IMAGE=fw-humble:<版本>` 再 `Dev Containers: Rebuild Container`，並清掉 `build install log` |
 | `.deb` 打包與驗收 | `fw/docker/package.sh`、`fw/docker/accept.sh`（在乾淨的 `ros:humble-ros-base` 內；執行時一律指定 `--platform`） |
 | 教學的範例 | 在各自的 devcontainer 內：`orb_slam3_fw` 照 A5 執行 job 評估（ATE 0.2013 m）、A6 以子圖執行一次；`diffbot_fw` 照 B6 對 `systems/diffbot_slam.graph.yaml` 執行 `fw check --target sim`。測試夾具 `ekf_nav` 的循環見 §6 |
 
@@ -129,33 +129,11 @@
 
 #### 發佈
 
-基底映像推到 Docker Hub，兩個擴充功能推到 VS Code Marketplace。兩邊都用同一次 `build_base.sh` 的產物，映像裡的 `.vsix` 與 Marketplace 上的才會是同一份。以下指令在 `fw/` 的上一層執行；`NS` 是 Docker Hub 的帳號或組織，`V` 是 `fw/CMakeLists.txt` 的版本。
+fw 與兩個範例專案都由 GitHub Actions 在推上發行 tag（`vX.Y.Z`、預發行 `vX.Y.Z-rc.N`）時發佈：`.deb`、`.vsix` 與 `SHA256SUMS` 放在各自 repo 的 GitHub Release，fw 的多架構基底映像放在 GHCR（`ghcr.io/peichunhuang-1/fw-humble:<版本>`）。步驟見 [RELEASING.md](../../../RELEASING.md)，規則與決定見 [2026-12-15-plan-release-ci.md](../2026-12-15-plan-release-ci.md)。以前在本機逐一架構建置、推到 Docker Hub、再 `docker tag` 回 `fw-humble:<版本>` 的做法已不使用：`fw new` 產生的 `FROM` 直接寫發行映像。
 
-```bash
-NS=<docker hub 帳號>; V=0.1.0
-docker login
+ui-lab 用的專案 `.deb` 也從 Release 下載：`ui-lab/lab.sh up --deb orb_slam3_fw[@<版本>]`（見 `ui-lab/README.md`）。
 
-# build_base.sh 用的建置映像（本機沒有才要建）；擴充功能的相依套件
-docker build --platform linux/arm64 -t fw-dev:humble-arm64 fw/docker
-docker build --platform linux/amd64 -t fw-dev:humble-amd64 fw/docker
-(cd fw/editor && npm ci) && (cd fw/viewer && npm ci)
-
-# 每個架構建置、驗收、加上架構後綴推上去。build_base.sh 兩次都標成 fw-humble:$V，第二次會蓋掉第一次，所以每次建完立刻改名推送
-fw/docker/build_base.sh arm64 && fw/docker/accept_base.sh \
-  && docker tag fw-humble:$V $NS/fw-humble:$V-arm64 && docker push $NS/fw-humble:$V-arm64
-fw/docker/build_base.sh amd64 && fw/docker/accept_base.sh \
-  && docker tag fw-humble:$V $NS/fw-humble:$V-amd64 && docker push $NS/fw-humble:$V-amd64
-
-# 合成一個多架構的標籤，docker pull 時依主機架構取用
-docker buildx imagetools create -t $NS/fw-humble:$V $NS/fw-humble:$V-arm64 $NS/fw-humble:$V-amd64
-docker buildx imagetools inspect $NS/fw-humble:$V        # 要列出 linux/arm64 與 linux/amd64
-
-# 本機的 fw-humble:$V 現在是 amd64，換回本機架構的那份
-docker pull $NS/fw-humble:$V && docker tag $NS/fw-humble:$V fw-humble:$V
-```
-
-- 兩個架構各自使用 `fw-dev:humble-arm64` 與 `fw-dev:humble-amd64`（若本機已有架構相符的 `fw-dev:humble`，`build_base.sh` 也會自動沿用）。跨架構建置與驗收仰賴 QEMU／binfmt 模擬（Linux 若未註冊可先執行 `docker run --privileged --rm tonistiigi/binfmt --install all`），速度會慢很多。
-- 使用者拉下來之後要 `docker tag $NS/fw-humble:$V fw-humble:$V`。原因是 `fw new` 產生的 `.devcontainer/Dockerfile` 固定寫 `FROM fw-humble:<版本>`（`fw/tools/templates/new/Dockerfile.in`，原為 `fw/tools/fw.cpp` 的 `kDevDockerfile`），而 `fw.baseImage` 設定只決定由哪個映像執行 `fw new`。
+發行流程不含 VS Code Marketplace（`.vsix` 放在 Release 與映像裡）。手動上架 Marketplace 的做法與注意事項留在下面：
 
 ```bash
 # Marketplace。.vsix 與 CPU 架構無關，用 arm64 那次的產物即可
