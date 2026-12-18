@@ -2,7 +2,7 @@
   "name": "fw-graph-editor",
   "displayName": "fw Graph Editor for ROS 2",
   "description": "Edit fw graph files on a canvas",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "fw",
   "license": "GPL-3.0-only",
   "private": true,
