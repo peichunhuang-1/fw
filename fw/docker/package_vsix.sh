@@ -27,4 +27,7 @@ for pkg in editor viewer; do
         grep -qx "extension/dist/$(basename "$f")" <<< "$PACKED" \
             || { echo "dist/$(basename "$f") is not in fw-$pkg.vsix: add it to $pkg/.vscodeignore" >&2; exit 1; }
     done
+    # And the license, GPL-3.0-only (vsce packs $pkg/LICENSE as LICENSE.txt)
+    grep -qx "extension/LICENSE.txt" <<< "$PACKED" \
+        || { echo "LICENSE is not in fw-$pkg.vsix: $pkg/LICENSE, and !LICENSE in $pkg/.vscodeignore" >&2; exit 1; }
 done

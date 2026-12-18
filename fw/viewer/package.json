@@ -4,6 +4,7 @@
   "description": "Replay fw recordings (mcap): behavior trees and taps",
   "version": "0.2.0",
   "publisher": "fw",
+  "license": "GPL-3.0-only",
   "private": true,
   "engines": {
     "vscode": "^1.90.0",
@@ -184,7 +185,7 @@
     "test:unit": "npm run build && node --test dist/test/unit.js",
     "test:vscode": "npm run build && node dist/test/run.js",
     "test": "npm run typecheck && npm run test:unit && node dist/test/run.js",
-    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/fw-viewer.vsix"
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository -o dist/fw-viewer.vsix"
   },
   "dependencies": {
     "@foxglove/rosmsg": "5.0.5",

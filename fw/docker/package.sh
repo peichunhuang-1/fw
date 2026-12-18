@@ -50,6 +50,16 @@ DEVDEPS=""
 if [ -f ".$PREFIX/lib/libfw_image.so" ]; then
     DEVDEPS="libopencv-core-dev"
 fi
+# The license (GPL-3.0-only, whose text every Debian and Ubuntu system has) and the notice of the code fw includes
+mkdir -p usr/share/doc/fw-humble
+{
+    printf 'Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\nUpstream-Name: fw\n\n'
+    printf 'Files: *\nCopyright: fw maintainers\nLicense: GPL-3\n'
+    printf ' On Debian and Ubuntu systems the full text of the GNU General Public License version 3 is in\n'
+    printf ' /usr/share/common-licenses/GPL-3.\n\n'
+    printf 'Files: third_party/mcap/*\nCopyright: Foxglove Technologies Inc\nLicense: MIT\n'
+    sed -e 's/^$/./' -e 's/^/ /' "$W/third_party/mcap/LICENSE"
+} > usr/share/doc/fw-humble/copyright
 mkdir -p DEBIAN
 cat > DEBIAN/control <<CONTROL
 Package: fw-humble

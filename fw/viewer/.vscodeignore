@@ -5,3 +5,4 @@
 !dist/wasm-zstd.wasm
 !dist/wasm-lz4.wasm
 !package.json
+!LICENSE
