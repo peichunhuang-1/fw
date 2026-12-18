@@ -237,7 +237,7 @@ realtime 時，世界也以 **reliable** 發布感測器與 truth topic：fw 的
 2. fw 的每個 active 的框在下列條件都成立後，發布 done：
    - 自己訂閱的每個 sim topic，`sent` 裡的資料都已到達。框從它在一個 epoch 裡看到的第一個 step 起算：epoch 中途才 activate 的框，收不到之前的資料，也不會等它們；
    - 接著把自己的時間推進到 `t`：時間 ≤ `t` 的 `PERIOD` 與 group 週期都已執行完，所有工作與 tap 佇列都已清空。reset 之後框在舊 epoch 的時間上重新 activate；在那之前看過的時間不算，`PERIOD` 從新 epoch 的第一個 step 起算；
-   - 第一次 done 之前，它送往其他框的連線都已與接收框配對（最多 `step_timeout`），第一則跨框訊息才不會在 DDS 配對前送出而遺失。
+   - 第一次 done 之前，世界對 `/fw_sim/done` 與它的命令 topic 的訂閱、以及它送往其他框的連線，都已配對（合計最多 `step_timeout`）。這些都是 volatile：DDS 配對前送出的訊息會遺失，第一則跨框訊息或命令遺失會讓這一步等到逾時，done 遺失則讓世界永遠停在這一步。框知道世界的發布者時，不一定已知道它的訂閱（DDS 分開宣告兩者）。
 
    ```json
    { "proto": 1, "op": "done", "launch": "7f3a9c", "box": "ctl", "epoch": 0, "k": 1500,

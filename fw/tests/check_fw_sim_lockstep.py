@@ -3,7 +3,8 @@ one crossing to the other, its actuator writing the world through a device bridg
 steps only once both boxes are done, so two runs give the same readings, message for message, also when one machine
 is slower and uneven, and when the world opened in realtime and took lockstep from the boxes' hello. A reset in lockstep starts the steps over, and nothing is lost on the way: the actuators' stop
 values arrive before the world starts over (rule 9), not in the next epoch. A message the world
-sent and that never arrives holds its step for step_timeout, is reported lost, and the run goes on.
+sent and that never arrives holds its step for step_timeout, is reported lost, and the run goes on. A world that
+subscribes to the boxes' done and commands only after their hello loses neither: a box's first done waits for them.
 
 usage: check_fw_sim_lockstep.py <fw> <fw_container> <build dir> <scratch dir> <source dir>
 """
@@ -49,7 +50,7 @@ project = os.path.join(scratch, "project")
 os.makedirs(os.path.join(project, "graphs"))
 open(os.path.join(project, "package.xml"), "w").write("<package/>")
 graph = os.path.join(project, "graphs", "rover.graph.yaml")
-open(graph, "w").write("""version: 1
+graph_text = """version: 1
 ros_distro: humble
 robots:
   rover: { kind: rover, path: %s }
@@ -70,10 +71,15 @@ edges:
   - act.out -> wheels.cmd
   - wheels.speeds -> seen.js
   - imu.imu -> imu_seen.imu
-""" % robot)
+""" % robot
+open(graph, "w").write(graph_text)
+# For the world that subscribes late: the boxes wait for it far longer than it takes
+graph_late = os.path.join(project, "graphs", "rover_late.graph.yaml")
+open(graph_late, "w").write(graph_text.replace("sim: { mode: lockstep }", "sim: { mode: lockstep, step_timeout: 10s }"))
 
-r = subprocess.run([fw, "check", graph], capture_output=True, text=True, env=env)
-check(r.returncode == 0, "fw check: %d %s" % (r.returncode, r.stderr))
+for g in (graph, graph_late):
+    r = subprocess.run([fw, "check", g], capture_output=True, text=True, env=env)
+    check(r.returncode == 0, "fw check %s: %d %s" % (g, r.returncode, r.stderr))
 
 rclpy.init()
 node = rclpy.create_node("fw_sim_lockstep_test")
@@ -98,19 +104,21 @@ def readings(msgs):
             for m in msgs[:N]]
 
 
-def run(tag, reset=False, jitter=False, drop=None, opens="lockstep"):
+def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0):
     """One run: the world (opening in `opens`; it runs in the mode of the launch that connects) and both boxes; the
-    first N readings (and, with reset, the first N after it)"""
+    first N readings (and, with reset, the first N after it). late: the world subscribes to done that many seconds
+    after both boxes' hello, and to the commands as long after that (fw_sim_mock.py --subscribe-late)"""
     for v in got.values():
         v.clear()
     logs = {n: os.path.join(scratch, "%s.%s.log" % (tag, n)) for n in ("world", "plan", "ctl")}
     world = subprocess.Popen([sys.executable, os.path.join(source, "tools", "fw_sim_mock.py"), "--mode", opens,
-                              "--robot", os.path.join(robot, "robot.yaml") + ":r1"] + (["--drop", drop] if drop else []),
+                              "--robot", os.path.join(robot, "robot.yaml") + ":r1"] + (["--drop", drop] if drop else [])
+                             + (["--subscribe-late", str(late)] if late else []),
                              env=env, stdin=subprocess.PIPE, stdout=open(logs["world"], "w"), stderr=subprocess.STDOUT, text=True)
     benv = dict(env, FW_SESSION="lockstep-" + tag)  # one launch: the world waits for both of its boxes
     if jitter:
         benv["FW_SIM_TEST_JITTER"] = "1"
-    boxes = [subprocess.Popen([fw_container, "--graph", graph, "--box", b, "--autostart", "--target", "sim"], env=benv,
+    boxes = [subprocess.Popen([fw_container, "--graph", graph_late if late else graph, "--box", b, "--autostart", "--target", "sim"], env=benv,
                               stdout=open(logs[b], "w"), stderr=subprocess.STDOUT, text=True) for b in ("plan", "ctl")]
     after = []
     try:
@@ -165,6 +173,11 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep"):
     check(all(b.returncode == 0 for b in boxes), "%s: orderly stop: %s" % (tag, [b.returncode for b in boxes]))
     if opens != "lockstep":  # the boxes' hello switched it
         check("mode: %s -> lockstep" % opens in text["world"], "%s: the world took the graph's mode:\n%s" % (tag, text["world"][-1500:]))
+    if late:  # the boxes waited for the world's subscriptions, not for step_timeout to run out
+        check("subscribed to the commands (--subscribe-late)" in text["world"],
+              "%s: the world subscribed late:\n%s" % (tag, text["world"][-1500:]))
+        check("does not subscribe" not in text["plan"] + text["ctl"],
+              "%s: the boxes saw the world's subscriptions:\n%s" % (tag, (text["plan"] + text["ctl"])[-1500:]))
     return first, after
 
 
@@ -177,6 +190,10 @@ check(len(a_after) == N and a_after == b_after, "the same readings after the res
     [x for x in zip(a_after, b_after) if x[0] != x[1]][:5]))
 check(a_after[:20] == a[:20], "after a reset the world runs as from its start: %s %s" % (a_after[:3], a[:3]))
 run("c", drop="/r1/joints:40")  # every 40th joint state is lost on the way
+# A world slow to subscribe to the boxes' done and commands (DDS announces a world's publishers and its subscriptions
+# apart): a first done sent before that is lost, and the world waits for it for good (CI arm64, 2026-12-16)
+d, _ = run("d", late=1.0)
+check(d == a, "the same readings when the world subscribes late:\n%s" % [x for x in zip(a, d) if x[0] != x[1]][:5])
 
 node.destroy_node()
 rclpy.shutdown()

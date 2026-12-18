@@ -256,8 +256,10 @@ try:
 
     check(spin_until(lambda: (send(1.5), any(c.velocity and c.velocity[0] == 1.5 for c in got["cmd"]))[1], 10),
           "a command reaches the world: %s" % [list(c.velocity) for c in got["cmd"]][-5:])
-    check(spin_until(lambda: any(s.velocity and abs(s.velocity[0] - 1.5) < 1e-6 for s in got["speeds"][-20:]), 10),
-          "the world's joints follow it: %s" % [list(s.velocity) for s in got["speeds"]][-3:])
+    # Sent on, as a controller does: this test seeing the box's command does not mean the world's subscription has
+    # matched the box's publisher yet, and a command sent before that is lost (CI's 2-core arm64 runner, 2026-12-15)
+    check(spin_until(lambda: (send(1.5), any(s.velocity and abs(s.velocity[0] - 1.5) < 1e-6 for s in got["speeds"][-20:]))[1], 10),
+          "the world's joints follow it: %s\n%s" % ([list(s.velocity) for s in got["speeds"]][-3:], open(world_log).read()[-1500:]))
 
     # The world starts over: the box stops (SAFE_STOP's zeros reach the world), says ready, and runs again at start
     n = len(got["cmd"])
