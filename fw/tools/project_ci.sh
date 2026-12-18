@@ -47,8 +47,14 @@ if [ -n "$PACK" ]; then
     step "fw pack"
     # fw pack asks rosdep for the Debian names of package.xml's dependencies
     if [ ! -d "$HOME/.ros/rosdep/sources.cache" ]; then
-        [ -e /etc/ros/rosdep/sources.list.d/20-default.list ] || sudo rosdep init > /dev/null
-        rosdep update --rosdistro "$ROS_DISTRO" > "$LOG/rosdep.log" 2>&1 || { tail -20 "$LOG/rosdep.log"; exit 1; }
+        # Both read GitHub's raw files, which fail now and then: again, up to 5 times, 15 s apart
+        for i in 1 2 3 4 5; do
+            { [ -e /etc/ros/rosdep/sources.list.d/20-default.list ] || sudo rosdep init; } > "$LOG/rosdep.log" 2>&1 \
+                && rosdep update --rosdistro "$ROS_DISTRO" >> "$LOG/rosdep.log" 2>&1 && break
+            [ "$i" = 5 ] && { tail -20 "$LOG/rosdep.log"; exit 1; }
+            echo "rosdep failed, again in 15 s" >&2
+            sleep 15
+        done
     fi
     mkdir -p "$PACK"
     fw pack -o "$PACK" --verify ${VERSION:+--version "$VERSION"}

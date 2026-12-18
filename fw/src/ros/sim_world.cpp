@@ -643,6 +643,21 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
                     std::this_thread::sleep_for(milliseconds(1));
             for (const auto& in : ins)
                 if (node->count_publishers(in.topic) == 0) log("lockstep: the world does not publish " + in.topic);
+            // The world hears this box: its done and its commands. They are volatile, so one published before DDS
+            // matched the world's subscription is lost, and a lost done holds the world at its step for good (a box
+            // knowing the world's publishers does not yet know its subscriptions: DDS announces them apart). Any
+            // subscription counts as the world's, as in fw sim world: the protocol does not name the world's nodes.
+            // done: matched by its publisher; a command: known to the ROS graph (its publisher is the box node's),
+            // and the first one goes out only after this done and the world's next step
+            const std::string done_topic = sim_protocol::done.name;
+            while (stepping && done_pub->get_subscription_count() == 0 && steady_clock::now() < end)
+                std::this_thread::sleep_for(milliseconds(1));
+            if (done_pub->get_subscription_count() == 0) log("lockstep: the world does not subscribe to " + done_topic);
+            for (const auto& o : outs)
+                while (stepping && node->count_subscribers(o.topic) == 0 && steady_clock::now() < end)
+                    std::this_thread::sleep_for(milliseconds(1));
+            for (const auto& o : outs)
+                if (node->count_subscribers(o.topic) == 0) log("lockstep: the world does not subscribe to " + o.topic);
             // And the other boxes take what this one sends them: a message sent before discovery matched them is
             // lost, and the step that waits for it with it (this run would not be deterministic)
             if (links_missing) {

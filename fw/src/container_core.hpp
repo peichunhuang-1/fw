@@ -141,22 +141,31 @@ public:
         if (!p->stand_ins_allowed_ || p->stop_) return nullptr;
         p->reap_stand_ins();
         auto gone = std::make_shared<std::atomic<bool>>(false);
-        ++p->stand_ins_;
+        ++p->stand_ins_started_;  // before its thread exists
         p->stand_in_threads_.emplace_back(std::thread([p, over = s->over, gone, init = p->init_, tn = p->name_ + "-si"] {
             internal::set_thread_name(tn);
             if (init) init();
             p->loop([&] { return over->load(); });
-            *gone = true;  // counted until joined (reap_stand_ins): the thread is not gone yet
+            *gone = true;  // joined later (reap_stand_ins): the thread is not gone yet
         }), gone);
         return s;
     }
-    // Stand-in threads alive now: the framework's own, not a block's (the thread budget check, §4.3). Those that are
-    // over are joined first, and one is counted from before its thread starts until after it is joined: never fewer
-    // than there are, so a check that reads the process's threads and then this one cannot see a thread too many.
-    std::int64_t stand_ins() {
+    // The process's threads as count() reads them, without the stand-ins: those are the framework's own, not a
+    // block's (the thread budget check, §4.3). A stand-in may start or end while count() reads, so every one alive
+    // at any moment of the reading is left out: those started by its end, less those joined before its start. One is
+    // started before its thread exists and joined after its thread ended (join() returns once the kernel marked it
+    // exiting, and process_threads() skips such a thread), so a stand-in count() saw is always left out; one it did
+    // not see may be left out too, which only counts fewer.
+    std::int64_t without_stand_ins(const std::function<std::int64_t()>& count) {
+        std::uint64_t joined = 0;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            reap_stand_ins();  // those over: joined, so not left out again
+            joined = stand_ins_joined_;
+        }
+        const std::int64_t threads = count();
         std::lock_guard<std::mutex> lk(mu_);
-        reap_stand_ins();
-        return stand_ins_;
+        return threads - static_cast<std::int64_t>(stand_ins_started_ - joined);
     }
     void post(std::function<void()> task) {
         {
@@ -180,7 +189,7 @@ public:
         }
         for (auto& t : leaving) t.first.join();
         std::lock_guard<std::mutex> lk(mu_);
-        stand_ins_ = 0;
+        stand_ins_joined_ += leaving.size();  // stopped: no new ones
     }
     void detach() {
         for (auto& t : threads_) t.detach();
@@ -188,7 +197,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         for (auto& t : stand_in_threads_) t.first.detach();
         stand_in_threads_.clear();
-        stand_ins_ = 0;
+        stand_ins_joined_ = stand_ins_started_;  // no longer this pool's to count
     }
 
 private:
@@ -198,7 +207,7 @@ private:
             if (it->second->load()) {
                 it->first.join();
                 it = stand_in_threads_.erase(it);
-                --stand_ins_;
+                ++stand_ins_joined_;
             } else {
                 ++it;
             }
@@ -232,7 +241,7 @@ private:
     std::vector<std::pair<std::thread, std::shared_ptr<std::atomic<bool>>>> stand_in_threads_;
     std::function<void()> init_;
     bool stand_ins_allowed_ = false;
-    std::int64_t stand_ins_ = 0;  // stand-in threads not yet joined; with mu_
+    std::uint64_t stand_ins_started_ = 0, stand_ins_joined_ = 0;  // stand-in threads so far; with mu_
     bool stop_ = false;
 };
 

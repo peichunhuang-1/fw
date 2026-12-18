@@ -11,8 +11,8 @@ DEBS=(/debs/*.deb)
 [ ${#DEBS[@]} -gt 0 ] || { echo "compat.sh: no .deb in /debs"; exit 1; }
 
 step "install ${DEBS[*]##*/} on fw $(dpkg-query -W -f='${Version}' fw-humble)"
-# A mirror in the middle of a sync fails the update now and then: three tries
-for i in 1 2 3; do apt-get update > /tmp/update.log 2>&1 && break; [ $i = 3 ] && { tail -5 /tmp/update.log; exit 1; }; sleep 20; done
+# again while Ubuntu's mirror is syncing ("Mirror sync in progress?"), as everywhere else
+for i in 1 2 3 4 5; do apt-get update > /tmp/update.log 2>&1 && break; [ "$i" = 5 ] && { tail -5 /tmp/update.log; exit 1; }; sleep 15; done
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${DEBS[@]}" > /tmp/apt.log 2>&1 \
     || { tail -30 /tmp/apt.log; echo "compat.sh: apt refused them: they do not declare this fw"; exit 1; }
 set +u

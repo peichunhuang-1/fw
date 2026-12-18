@@ -161,11 +161,14 @@ class Instance:
                 info = f"{topic}/camera_info"
                 self.pubs[n + "/camera_info"] = (info, node.create_publisher(msg_class("sensor_msgs/msg/CameraInfo"), info, 10), every, e)
         self.truth = {l: node.create_publisher(msg_class("nav_msgs/msg/Odometry"), f"/{ns}/truth/{l}", 10) for l in robot["truth"]}
-        self.subs = []
-        for n, e in robot["actuators"].items():
-            topic = f"/{ns}/{n}/cmd"
-            self.subs.append(node.create_subscription(msg_class(actuator_type(e)), topic, lambda m, n=n, e=e, t=topic: self.on_cmd(n, e, t, m), 10))
+        self.subs = []  # the commands': subscribe_commands(), which the world calls
         self.payload = {}
+
+    def subscribe_commands(self):
+        for n, e in self.robot["actuators"].items():
+            topic = f"/{self.ns}/{n}/cmd"
+            self.subs.append(self.world.node.create_subscription(
+                msg_class(actuator_type(e)), topic, lambda m, n=n, e=e, t=topic: self.on_cmd(n, e, t, m), 10))
 
     def reset_state(self):
         self.x = self.y = self.yaw = self.v = self.w = 0.0
@@ -384,7 +387,11 @@ class World:
         self.clock_pub = pub(msg_class("rosgraph_msgs/msg/Clock"), "/clock")
         sub(String, "/fw_sim/hello", self.on_hello)
         sub(String, "/fw_sim/status", self.on_status)
-        sub(String, "/fw_sim/done", self.on_done)
+        # What the boxes send the world, done and the commands: subscribed to now, or with --subscribe-late (a test)
+        # only once every box said hello, as a world slow to subscribe; a box's first done waits (sim-protocol.md)
+        self.subscribe_done = lambda: sub(String, "/fw_sim/done", self.on_done)
+        if not args.subscribe_late:
+            self.subscribe_done()
 
         self.epoch = 0
         self.k = 0
@@ -405,6 +412,10 @@ class World:
         self.held = []  # (wall time, hello) in the other mode whose node was not in the ROS graph yet (retry_held)
         self.waited_since = None
         self.instances = [Instance(self, r, ns) for r, ns in robots]
+        if not args.subscribe_late:
+            for i in self.instances:
+                i.subscribe_commands()
+        self.late = None  # --subscribe-late: [when to subscribe to done, when to the commands], monotonic
 
     # -- logging and bookkeeping -------------------------------------------------------------
     def log(self, text):
@@ -695,6 +706,24 @@ class World:
             self.log(f"unknown command {c!r} (reset, pause, resume, status, quit)")
         return True
 
+    def subscribe_late(self, now):
+        """--subscribe-late S: /fw_sim/done S seconds after every box of a launch said hello, the commands S seconds
+        after that"""
+        S = self.args.subscribe_late
+        if self.late is None:
+            if self.launches and all(not info["boxes"] - info["joined"] for info in self.launches.values()):
+                self.late = [now + S, now + 2 * S]
+            return
+        if self.late[0] is not None and now >= self.late[0]:
+            self.late[0] = None
+            self.subscribe_done()
+            self.log("subscribed to /fw_sim/done (--subscribe-late)")
+        if self.late[1] is not None and now >= self.late[1]:
+            self.late[1] = None
+            for i in self.instances:
+                i.subscribe_commands()
+            self.log("subscribed to the commands (--subscribe-late)")
+
     def run(self, commands):
         from rclpy.executors import SingleThreadedExecutor
 
@@ -712,6 +741,8 @@ class World:
         while self.rclpy.ok():
             ex.spin_once(timeout_sec=0.0005)
             now = time.monotonic()
+            if self.args.subscribe_late:
+                self.subscribe_late(now)
             while not commands.empty():
                 if not self.command(commands.get()):
                     return
@@ -764,6 +795,9 @@ def main(argv=None):
     p.add_argument("--step-timeout", type=float, default=2.0, metavar="S",
                    help="lockstep: how long a step waits on a short link or command topic before it steps on (default 2)")
     p.add_argument("--duration", type=float, metavar="S", help="exit after S wall seconds")
+    p.add_argument("--subscribe-late", type=float, default=0.0, metavar="S",
+                   help="a test: subscribe to /fw_sim/done S seconds after every box of a launch said hello, and to "
+                        "the commands S seconds after that (a box's first done waits for both: sim-protocol.md)")
     p.add_argument("--diff-drive", type=lambda v: tuple(float(x) for x in v.split(",")), metavar="RADIUS,TRACK",
                    help="the wheels' speeds move the base (fl, rl or left; fr, rr or right), instead of base_twist")
     def four_numbers(v):
@@ -777,6 +811,8 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.dt <= 0 or args.rtf <= 0:
         p.error("--dt and --rtf must be positive")
+    if args.subscribe_late < 0:
+        p.error("--subscribe-late must not be negative")
     if args.motor and (args.motor[0] <= 0 or min(args.motor[1:]) < 0):
         p.error("--motor: the inertia must be positive, damping, friction and the torque limit not negative")
     if args.encoder_cpr is not None and args.encoder_cpr <= 0:

@@ -625,6 +625,9 @@ if(BUILD_TESTING)
   add_test(NAME sim_protocol
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_protocol.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(sim_protocol PROPERTIES TIMEOUT 60)
+  # The tests that read docs/ and examples/tutorial.yaml (fw_new: the pages the skill names): all that CI runs for a
+  # change to those (.github/ci_changes.sh, ctest -L docs). A new test that reads them gets the label too
+  set_tests_properties(fw_new fw_docs commands_doc spec_doc tutorial sim_protocol PROPERTIES LABELS docs)
   # The mock world's motors and encoders (examples plan E2): no ROS
   add_test(NAME sim_mock_motor
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_motor.py ${CMAKE_CURRENT_SOURCE_DIR})

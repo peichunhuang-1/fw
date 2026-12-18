@@ -14,6 +14,8 @@
 
 #include "check.hpp"
 #include "fw/fw.hpp"
+#include "../src/container_core.hpp"  // WorkerPool, for the stand-in that leaves while the threads are read
+#include "../src/threads.hpp"
 
 using namespace std::chrono_literals;
 
@@ -310,6 +312,43 @@ TEST_CASE(a_stand_in_is_not_a_thread_over_the_budget) {
     CHECK(s.resources.size() == 1 && s.resources[0].writes == 2);
     CHECK(logs.count("exceeds its thread budget") == 0);
     c.shutdown();
+}
+
+// The check's two readings, the process's threads and the stand-ins, with a stand-in that ends between them: the
+// threads were read while it was alive, then the pool joined it. It is still left out, step by step here what a
+// check on a busy machine meets now and then (CI, 2026-12-16 and -17: 'exceeds its thread budget' in the test above,
+// where both writers' stand-ins leave at almost the same moment)
+TEST_CASE(a_stand_in_that_leaves_while_the_threads_are_read_is_left_out) {
+    using fw::internal::process_threads;
+    using fw::internal::rt::WorkerPool;
+    WorkerPool pool;
+    pool.start(1, {}, true, "t:pool");
+    const std::int64_t base = process_threads();  // with the pool's worker
+    std::atomic<bool> holding{false}, release{false};
+    pool.post([&] {
+        const auto s = WorkerPool::stand_in();  // this worker waits: a stand-in takes its place until the task ends
+        holding = s != nullptr;
+        while (!release) std::this_thread::sleep_for(1ms);
+    });
+    for (int k = 0; k < 2000 && !holding; ++k) std::this_thread::sleep_for(1ms);
+    CHECK(holding);
+    CHECK(process_threads() == base + 1);
+    CHECK(pool.without_stand_ins(process_threads) == base);
+    std::int64_t seen = 0, after = 0;
+    const std::int64_t now = pool.without_stand_ins([&] {
+        seen = process_threads();  // the stand-in among them
+        release = true;            // it leaves, and its thread ends before the stand-ins are counted
+        for (int k = 0; k < 2000 && (after = process_threads()) != base; ++k) std::this_thread::sleep_for(1ms);
+        return seen;
+    });
+    CHECK(seen == base + 1 && after == base);
+    CHECK(now == base);
+    if (now != base)
+        std::fprintf(stderr, "  threads: %lld before the stand-in, %lld with it, %lld after it, %lld counted\n",
+                     static_cast<long long>(base), static_cast<long long>(seen), static_cast<long long>(after),
+                     static_cast<long long>(now));
+    CHECK(pool.without_stand_ins(process_threads) == base);
+    pool.stop();
 }
 
 TEST_CASE(process_check_is_off_with_several_boxes) {

@@ -4,7 +4,8 @@
 #   docker run --rm -v <path>/fw:/src:ro -v <out>:/out fw-dev:humble bash /src/docker/package.sh
 # With a volume at /cache (-v <volume>:/cache) the CMake builds are kept there and only changed files rebuild.
 # FW_DEB_VERSION: the package's version when it is not fw's own X.Y.Z, a pre-release's X.Y.Z~rc.N (docker/version.sh --tag);
-# fw new then names that release's image, X.Y.Z-rc.N.
+# fw new then names that release's image, X.Y.Z-rc.N. CCACHE_DIR set: compiled through ccache (CI's checks; a release
+# builds without it).
 set -eo pipefail
 source /opt/ros/humble/setup.bash
 PREFIX=/opt/fw
@@ -22,14 +23,16 @@ tar -C /src --format=posix --exclude=./build --exclude=./build-tsan --exclude=./
     -cf - . | tar -C "$W" -xf -
 
 # fw_msgs (the cross-box envelope and EOS state), into the same prefix
-cmake -S "$W/fw_msgs" -B "$B_MSGS" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DBUILD_TESTING=OFF > "$W/msgs.log" 2>&1 \
+LAUNCHER=(${CCACHE_DIR:+-DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache})
+cmake -S "$W/fw_msgs" -B "$B_MSGS" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DBUILD_TESTING=OFF \
+    "${LAUNCHER[@]}" > "$W/msgs.log" 2>&1 \
     || { tail -30 "$W/msgs.log"; exit 1; }
 cmake --build "$B_MSGS" > "$W/msgs_build.log" 2>&1 || { tail -30 "$W/msgs_build.log"; exit 1; }
 DESTDIR=$STAGE cmake --install "$B_MSGS" > /dev/null
 
 # fw itself, without its tests
 cmake -S "$W" -B "$B_FW" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=$PREFIX \
-    -DFW_IMAGE_TAG="$IMAGE_TAG" > "$W/fw.log" 2>&1 \
+    -DFW_IMAGE_TAG="$IMAGE_TAG" "${LAUNCHER[@]}" > "$W/fw.log" 2>&1 \
     || { tail -30 "$W/fw.log"; exit 1; }
 cmake --build "$B_FW" > "$W/fw_build.log" 2>&1 || { grep -E "error|FAILED" "$W/fw_build.log" | head -30; exit 1; }
 DESTDIR=$STAGE cmake --install "$B_FW" > /dev/null
@@ -50,6 +53,16 @@ DEVDEPS=""
 if [ -f ".$PREFIX/lib/libfw_image.so" ]; then
     DEVDEPS="libopencv-core-dev"
 fi
+# The license (GPL-3.0-only, whose text every Debian and Ubuntu system has) and the notice of the code fw includes
+mkdir -p usr/share/doc/fw-humble
+{
+    printf 'Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\nUpstream-Name: fw\n\n'
+    printf 'Files: *\nCopyright: fw maintainers\nLicense: GPL-3\n'
+    printf ' On Debian and Ubuntu systems the full text of the GNU General Public License version 3 is in\n'
+    printf ' /usr/share/common-licenses/GPL-3.\n\n'
+    printf 'Files: third_party/mcap/*\nCopyright: Foxglove Technologies Inc\nLicense: MIT\n'
+    sed -e 's/^$/./' -e 's/^/ /' "$W/third_party/mcap/LICENSE"
+} > usr/share/doc/fw-humble/copyright
 mkdir -p DEBIAN
 cat > DEBIAN/control <<CONTROL
 Package: fw-humble
