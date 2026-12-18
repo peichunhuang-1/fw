@@ -43,7 +43,9 @@ if [ ${#debs[@]} -gt 0 ]; then
     deps=$(for d in "${debs[@]}"; do dpkg-deb -f "$d" Depends; done | tr ',' '\n' | sed -E 's/\(.*\)//; s/\|.*//; s/ //g' \
         | grep -v '^fw-humble$' | grep -v '^$' | sort -u)
     log "installing ${debs[*]##*/} and $(echo "$deps" | wc -l) dependencies"
-    (apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $deps) > /cache/debs.log 2>&1 \
+    # apt-get update again while Ubuntu's mirror is syncing ("Mirror sync in progress?")
+    (for i in 1 2 3 4 5; do apt-get update -qq && break; [ "$i" = 5 ] && exit 1; sleep 15; done \
+        && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $deps) > /cache/debs.log 2>&1 \
         || { log "the dependencies did not install:"; tail -20 /cache/debs.log; exit 1; }
     dpkg -i --ignore-depends=fw-humble "${debs[@]}" >> /cache/debs.log 2>&1 || { log "dpkg failed:"; tail -20 /cache/debs.log; exit 1; }
 fi

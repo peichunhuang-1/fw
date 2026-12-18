@@ -1,12 +1,14 @@
 #!/bin/bash
 # The UI lab: fw's VS Code extensions in a real VS Code, in a container, for an agent to operate like a person
 # (see README.md).
-#   lab.sh up [--keep] [--no-build] [--start <project>@<step>] [--deb <file>]...
+#   lab.sh up [--keep] [--no-build] [--start <project>@<step>] [--deb <file>|<project>[@<version>]]...
 #                                     start it (a fresh profile and project unless --keep), wait until VS Code answers.
 #                                     --start: the project is a tutorial answer (fw/examples/tutorial.yaml), built,
 #                                     not fw new's: diffbot_fw@b1 is the project as B2 finds it
 #                                     --deb: a package the project needs installed, such as orb_slam3_fw's .deb for
-#                                     B6 (its dependencies from apt; fw-humble is the lab's own /opt/fw)
+#                                     B6 (its dependencies from apt; fw-humble is the lab's own /opt/fw): a file, or an
+#                                     example project's release from GitHub (release_deb.py; without @<version>, the
+#                                     release fw's submodule records), downloaded once into $LAB_DIR/deb-cache
 #   lab.sh compare <project>@<step>   how the lab's project differs from that answer (answer.py compare)
 #   lab.sh down                       stop it
 #   lab.sh status                     is it up, and is CDP answering
@@ -33,7 +35,7 @@ case "${1:-}" in
       case "$1" in
         --keep) fresh=0 ;; --no-build) build=0 ;;
         --start) start="${2:?--start <project>@<step>}"; shift ;;
-        --deb) debs+=("${2:?--deb <file>}"); [ -f "$2" ] || { echo "no file $2" >&2; exit 2; }; shift ;;
+        --deb) debs+=("${2:?--deb <file>|<project>[@<version>]}"); shift ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
       esac
       shift
@@ -47,10 +49,20 @@ case "${1:-}" in
     docker image inspect "$IMAGE" > /dev/null 2>&1 || {
       echo "no image $IMAGE: docker build -t fw-dev:humble fw/docker && docker build -t fw-dev-editor:humble -f fw/docker/Dockerfile.editor fw/docker" >&2
       exit 1; }
+    # --deb: a file as it is; an example project's release, downloaded for the lab image's architecture
+    files=()
+    for d in "${debs[@]}"; do
+      if [ -f "$d" ]; then files+=("$d")
+      elif [[ "$d" =~ ^[A-Za-z0-9_-]+(@v?[0-9][0-9A-Za-z.-]*)?$ ]]; then
+        f=$(python3 "$HERE/release_deb.py" "$d" "$(docker image inspect -f '{{.Architecture}}' "$IMAGE")" \
+              "$DIR/deb-cache") || exit 1
+        files+=("$f")
+      else echo "--deb $d: no such file, nor <project>[@<version>]" >&2; exit 2; fi
+    done
     docker rm -f "$NAME" > /dev/null 2>&1 || true
     mkdir -p "$DIR/state"
     rm -rf "$DIR/debs" && mkdir -p "$DIR/debs"   # only what this start names
-    for d in "${debs[@]}"; do cp "$d" "$DIR/debs/"; done
+    for d in "${files[@]}"; do cp "$d" "$DIR/debs/"; done
     echo "$PROJECT" > "$DIR/state/project"   # the MCP server's project/, and status's
     # Host network: VS Code's CDP listens on 127.0.0.1 only, and the host's MCP server must reach it.
     # ROS stays on this machine (ROS_LOCALHOST_ONLY) in a domain of its own.
