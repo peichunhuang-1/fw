@@ -223,13 +223,16 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
     - 2 的競爭確實存在：整個程序恢復時，timer 執行緒與 group 執行緒同時醒來；group 先送出新的 `cmd` 時，timer 看到的間隔已經更新，就不觸發。Linux 主機有多核，兩者多半平行執行，所以幾乎都觸發；VM 的 vCPU 少、SCHED_FIFO 的 group 先跑的機會較大，符合 Mac 上那次（`rt_priority: 80`，82.6 ms 沒有觸發）。
   - 已修正（2026-11-26）：這是 bug，觸發與否取決於兩條執行緒誰先執行。命令到達時（`deliver`）也檢查間隔：超過 watchdog 的時間、且 timer 還沒觸發時，在這裡觸發（計入 `watchdog_trips`、健康狀態 degraded），`SAFE_STOP(watchdog)` 先於這筆命令執行，與 timer 先觸發的結果相同。重做上面的暫停實驗：一般 10 / 10、`rt_priority: 80` **10 / 10**。測試：`test_device` 的 `a_command_after_a_gap_the_timer_missed_trips_the_watchdog_first`（ROS 時鐘跳 600 ms，timer 依實際時間還沒醒）。
 
-## 已修正：行程執行緒數的檢查多算一條（2026-12-16）
+## 已修正：行程執行緒數的檢查多算一條（2026-12-16、2026-12-18）
 - 現象：`threads` 在 CI 的 2 核心 arm64 上偶發失敗，兩種：`a_stand_in_is_not_a_thread_over_the_budget` 誤報 `exceeds its thread budget: 1 thread(s) more …, 0 declared`（本機 `--cpus 1` 約每 100 次一次）；`process_check_catches_later_threads` 的基準多一條，之後 `current - baseline` 一直是 2 而不是 3。
 - 原因有二，都是執行緒結束的那一刻計數與實際不一致：
   1. Linux 的 `/proc/self/status` `Threads:` 在 `join()` 回傳後還會短暫算進剛結束的執行緒（kernel 稍後才釋放）。實測：建一條空執行緒、`join` 後立刻讀，2 萬次中 907–1571 次多一條（`--cpus 1`、`--cpus 2`）。activate 後的基準落在這時就永遠多一條。
   2. 替身在結束前自己先減計數，檢查落在其中時多算一條（§4.3 2026-11-16 補定已記下這段空檔）。
 - 修正：`internal::process_threads()` 在 Linux 逐一讀 `/proc/self/task/<tid>/stat`，略過 `PF_EXITING`（`do_exit` 一開始就設，早於 `join` 返回）或 Z/X 狀態的；同樣的實驗 0/20000。替身改為 join 之後才減計數（`WorkerPool::reap_stand_ins`，`stand_ins()` 先回收），`check_threads()` 先讀行程執行緒數、再讀替身數，期間的變化只會少算。暫時的「連續兩次檢查都超過才警示」（`a342c42`）已拿掉。
 - 驗證：`threads` `--repeat until-fail:200` 在 `--cpus 1`、`--cpus 0.5` 都通過（修正前 `--cpus 0.5` 約 60 次一次失敗）；完整 193 項通過。
+- **仍偶發（2026-12-17）**：之後 CI 上 `a_stand_in_is_not_a_thread_over_the_budget` 又失敗兩次（arm64 job 153397938239、amd64 job 154077796425；`logs.count("exceeds its thread budget") == 0` 不成立）。上面「期間的變化只會少算」不對：替身在兩次讀取之間結束時，先被算進行程執行緒數，讀替身數時又已被 `stand_ins()` 回收而不扣，多算一條；測試的兩個寫入者的替身幾乎同時結束，就多兩條，超過預算。
+- 修正（2026-12-18）：`WorkerPool` 記替身的開始數與 join 數（`stand_ins_started_` 在替身的執行緒建立前就加、`stand_ins_joined_`）。`check_threads()` 改用 `WorkerPool::without_stand_ins(process_threads)`：讀之前回收並記下 join 數，讀之後取開始數，扣掉兩者之差，即讀取期間任一時刻活著的替身都不算；期間開始或結束的只會少算。`stand_ins()` 拿掉。
+- 驗證：新測試 `a_stand_in_that_leaves_while_the_threads_are_read_is_left_out` 讓替身恰好在讀取期間結束，舊的順序失敗、新的通過；`--cpus 2` 單跑 `a_stand_in_is_not_a_thread_over_the_budget` 1000 次，舊 14 次失敗、新 0 次；完整 193 項通過。
 - [ ] macOS：`task_threads` 是否也含正在結束的執行緒尚未查證（在 Mac 上做，見上方）。
 
 ## TODO：編輯器的參數修改表單

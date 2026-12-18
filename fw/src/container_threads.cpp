@@ -127,9 +127,8 @@ void Container::Core::check_threads() {
         return;
     }
     // Without the pool's stand-ins: they take the place of workers that wait for a resource, and go with the wait.
-    // The threads first, then the stand-ins: one started or ended in between can only make the count lower.
-    const std::int64_t threads = internal::process_threads();
-    const std::int64_t now = threads - pool.stand_ins();
+    // One that starts or ends while the threads are read is left out too (WorkerPool::without_stand_ins).
+    const std::int64_t now = pool.without_stand_ins(internal::process_threads);
     if (now <= 0) return;
     thread_current = now;
     const std::int64_t added = now - thread_baseline;
