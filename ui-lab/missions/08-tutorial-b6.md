@@ -32,6 +32,6 @@ the screen did not agree.
 
 **Limits.** About 150 actions.
 
-**Lab.** `ui-lab/lab.sh up --start diffbot_fw@b5 --deb <orb_slam3_fw's .deb>`
+**Lab.** `ui-lab/lab.sh up --start diffbot_fw@b5 --deb orb_slam3_fw`
 
 **Answer.** `diffbot_fw@b6` (the `systems/` graph's layout file is the editor's own. The chapter ends at `fw check` (the test world's images cannot be tracked): `real target` errors of `slam__orb_extractor`'s sync inputs and the lockstep note are what B6.4 shows, not findings.)

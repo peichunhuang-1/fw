@@ -21,8 +21,9 @@ The argument is a mission: a file in `ui-lab/missions/` (by name or number), or 
    `--no-build` skips building fw and the extensions again; leave it out when fw's code changed since the last run.
    A mission's **Lab.** line is the command to start it with, run as it is (`LAB_PROJECT=diffbot_fw ui-lab/lab.sh up`,
    or `ui-lab/lab.sh up --start diffbot_fw@b1`: the project as the tutorial leaves it after B1, built, from
-   `fw/examples/tutorial.yaml`), with `--no-build` added when fw did not change. A `--deb <file>` in it installs a
-   package the project needs (orb_slam3_fw's .deb for B6): if the file is not on this machine, ask the user for it.
+   `fw/examples/tutorial.yaml`), with `--no-build` added when fw did not change. A `--deb` in it installs a
+   package the project needs (orb_slam3_fw's .deb for B6): `--deb orb_slam3_fw` downloads the release fw's submodule
+   records (lab.sh needs GH_TOKEN for it, ui-lab/README.md); if it says there is no token, ask the user to set one.
 3. The findings file is `ui-lab/findings/<mission>.md` (the mission file's name, `03-tutorial-b1.md`; a goal in the
    user's words gets a short name of its own). One file per mission: a re-run rewrites it, git keeps the runs before.
    If it exists, it is the previous run: note `git log -1 --format=%h -- <file>`, keep its findings in mind for the

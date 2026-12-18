@@ -64,10 +64,17 @@ cd ui-lab/mcp && npm install && cd ..
 ./lab.sh up --no-build   # fw 與擴充功能沒改時：跳過 build，約 15 秒
 ./lab.sh up --keep       # 保留上次的專案與 VS Code 狀態
 ./lab.sh up --start diffbot_fw@b1   # 專案是教學 B1 結束時的樣子（已 build），不是 fw new 的；B2 的任務從這裡開始
-./lab.sh up --start diffbot_fw@b6 --deb <orb_slam3_fw 的 .deb>   # 專案需要的套件：依賴由 apt 安裝，fw-humble 用實驗室自己的 /opt/fw
+./lab.sh up --start diffbot_fw@b5 --deb orb_slam3_fw   # 專案需要的套件：依賴由 apt 安裝，fw-humble 用實驗室自己的 /opt/fw
+./lab.sh up --start diffbot_fw@b5 --deb orb_slam3_fw@0.1.0-rc.2   # 指定版本；--deb 也可以是本機的 .deb 檔
 ./lab.sh compare diffbot_fw@b2      # 實驗室的專案與 B2 的答案差在哪些檔案（不算 build 產物；YAML 比內容，不比註解與順序）
 ./lab.sh status | logs | down
 ```
+
+`--deb <專案>[@<版本>]` 從範例專案的 GitHub Release 下載與實驗室映像同架構的 `.deb`（`release_deb.py`），以 Release 的
+`SHA256SUMS` 驗證，留在 `$LAB_DIR/deb-cache/`，下次不再下載。沒寫版本時，用 fw 的 submodule 記錄的那一版（一起發布的那組）。
+專案是私有的，下載要 GitHub token：在 GitHub 的 *Settings > Developer settings > Fine-grained tokens* 建一個，
+*Repository access* 選 `diffbot_fw` 與 `orb_slam3_fw`，*Permissions* 只給 *Contents: Read-only*，然後在執行 `lab.sh` 的
+shell 設 `export GH_TOKEN=<token>`（或安裝 `gh` 並 `gh auth login`）。token 不要寫進任何檔案。
 
 然後在 Claude Code 裡：`/ui-explore 01`（或 `missions/` 裡的任一個，或直接寫一個目標）。
 
