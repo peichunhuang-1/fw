@@ -6,7 +6,7 @@ Releases are [RELEASING.md](RELEASING.md).
 ## How a change reaches main
 
 - **By pull request**, merged once `ci` passes: everything CI checks (all but the first row of the table below).
-  Nothing enforces it (branch protection needs GitHub Pro while the repository is private), so never merge on red.
+  A rule on `main` (RELEASING.md, "Once, before the first release", item 6) requires the checks; never merge on red.
 - **Pushed straight to `main`**, or by pull request if you like: what CI runs nothing for. That covers plans and
   notes (`docs/`), the UI lab (`ui-lab/`), agents' settings (`.claude/`, `.mcp.json`) and the notes at the top
   (`*.md`).
@@ -88,20 +88,20 @@ Dependabot proposes the actions' updates in one pull request a month. It touches
 
 ## Minutes
 
-GitHub's runners are paid for in minutes: the account's free allowance (2,000 a month on GitHub Free) is shared by
-fw, diffbot_fw and orb_slam3_fw (Settings > Billing and plans shows what is used). With the table above:
+fw is public: GitHub's standard runners (amd64 and arm64) cost it nothing and have no monthly limit. diffbot_fw and
+orb_slam3_fw, while private, use the account's free allowance (2,000 minutes a month on GitHub Free; Settings >
+Billing and plans shows what is used). How long a run takes, with the table above:
 
 - A note or a plan: under a minute.
 - A change to the docs or the editor: a few minutes for each push to its pull request.
 - A change to the code: 20–30 minutes for each push to its pull request; about an hour when it is merged (both
   architectures and the examples).
 
-Before these rules, every pull request ran all but the examples (20–27 minutes) and every push to `main` ran
-everything (about an hour), a note as much as a change to `fw/src`. If the minutes run short: fewer pushes to a
-pull request's branch (each runs it again), or self-hosted runners (`RUNNER_AMD64`, `RUNNER_ARM64` in
-[RELEASING.md](RELEASING.md)).
+Not self-hosted runners for fw: on a public repository a pull request's code would run on that machine.
 
 ## License
 
 fw is licensed under the GNU General Public License version 3 only ([LICENSE](LICENSE)), as diffbot_fw and
-orb_slam3_fw are. A contribution is under the same license.
+orb_slam3_fw are. A contribution is under the same license. The editor adds one permission, to ship with elkjs
+(Eclipse Public License 2.0): [fw/editor/NOTICE](fw/editor/NOTICE). Each `.vsix` carries the licenses of the npm
+packages in it (`dist/THIRD_PARTY_NOTICES.txt`, written by the build: `fw/shared/notices.mjs`).

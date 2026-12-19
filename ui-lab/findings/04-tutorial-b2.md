@@ -1,6 +1,6 @@
 # UI exploration: Tutorial chapter B2 in this project
 Date: 2026-12-15. fw commit: 76b819e. Mission: ui-lab/missions/04-tutorial-b2.md.
-Trace: /home/peichun/fw-ui-lab/out/trace-2026-12-15T05-32-49-117Z.jsonl (the whole trace, lines 1-78: the lab was started anew with `lab.sh up --start diffbot_fw@b1`; the trace of missions 01-03, trace-2026-12-14T20-16-45-942Z.jsonl, ends at its line 104)
+Trace: ~/fw-ui-lab/out/trace-2026-12-15T05-32-49-117Z.jsonl (the whole trace, lines 1-78: the lab was started anew with `lab.sh up --start diffbot_fw@b1`; the trace of missions 01-03, trace-2026-12-14T20-16-45-942Z.jsonl, ends at its line 104)
 
 ## Findings
 

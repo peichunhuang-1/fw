@@ -31,14 +31,20 @@ On GitHub, in each of the three repositories unless it says otherwise:
 4. After fw's first release has published the image, on the package `fw-humble` (and `fw-dev`) of your account
    (github.com > your profile > Packages): **Package settings > Manage Actions access > Add repository**:
    diffbot_fw and orb_slam3_fw, role *Read*. Their workflows build on fw's image with it.
-5. Optional, **Settings > Secrets and variables > Actions > Variables**: `RUNNER_AMD64`, `RUNNER_ARM64`, a label of
-   self-hosted runners to use instead of GitHub's (`ubuntu-24.04`, `ubuntu-24.04-arm`).
+5. **Settings > Secrets and variables > Actions > Variables**: `RUNNER_AMD64`, `RUNNER_ARM64` name self-hosted runners
+   to use instead of GitHub's (`ubuntu-24.04`, `ubuntu-24.04-arm`). Not for fw, which is public: a pull request's
+   code would run on that machine, and GitHub's runners cost a public repository nothing. fw only, **Settings >
+   General > Pull requests: Collaborators only**, and **Settings > Actions > General**: require approval for fork
+   pull request workflows from all external contributors.
 6. Recommended, **Settings > Rules**: on `main`, require the `ci` checks to pass before merging; on tags `v*`, only
-   you may create them. Not available while the repositories are private on a free plan (GitHub Pro or a public
-   repository is needed): until then, merge only after `ci` passes and push tags only by hand.
+   you may create them. fw, public, has them; the projects, private on a free plan, do not (GitHub Pro or a public
+   repository is needed): there, merge only after `ci` passes and push tags only by hand.
+7. fw only, on the packages `fw-humble` and `fw-dev` (github.com > your profile > Packages): **Package settings >
+   Change visibility: Public**, so that anyone pulls them without logging in, a fork's pull request too.
 
-Each machine that pulls the images while the repositories are private (computers, robots):
-`docker login ghcr.io -u <GitHub user>` with a classic token that has `read:packages`.
+fw's images are public: pulling them needs no login. The projects' images, while those repositories are private:
+on each machine that pulls them (computers, robots), `docker login ghcr.io -u <GitHub user>` with a classic token that
+has `read:packages`.
 
 ## Releasing fw
 
