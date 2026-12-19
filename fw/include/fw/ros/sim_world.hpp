@@ -74,11 +74,14 @@ public:
     // world (whose ROS inputs carry the world's sensor topics, relative to the robot's namespace). links_missing:
     // the box's connections to other boxes whose receivers are not there yet ("" once all are); the first done
     // waits for them (at most step_timeout), so the first message between boxes is not lost to discovery.
-    // input_publishers: how many publishers the box's subscription of ROS input i has matched (DDS's match, not the
-    // ROS graph's); the first done waits until each world topic's has one, so the world's first data is not lost.
     void start_lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
-                        Duration step_timeout, std::function<std::string()> links_missing = {},
-                        std::function<std::size_t(std::size_t)> input_publishers = {});
+                        Duration step_timeout, std::function<std::string()> links_missing = {});
+    // And input_publishers: how many publishers the box's subscription of ROS input i has matched (DDS's match, not
+    // the ROS graph's); the first done waits until each world topic's has one, so the world's first data is not lost.
+    // An overload, not a parameter more: 0.2.x keeps the ABI of 0.2.0 (docs/concepts/versioning.md)
+    void start_lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
+                        Duration step_timeout, std::function<std::string()> links_missing,
+                        std::function<std::size_t(std::size_t)> input_publishers);
     void stop_lockstep();
     // Lockstep: whether a step came within timeout
     bool has_step(std::chrono::milliseconds timeout);
