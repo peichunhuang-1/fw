@@ -663,8 +663,10 @@ PushResult Container::push_remote(std::size_t remote_in, AnyMsg msg) {
     {
         std::lock_guard<std::mutex> gl(gate.mu);
         if (!gate.closed) {
-            count(&RemoteInRt::received);
+            // Counted once its work is posted, as push_ros counts: lockstep's done takes the count and quiescence
+            // after it to mean that work has run
             c.deliver_and_post(c.model.remote_in_targets[remote_in], msg);
+            count(&RemoteInRt::received);
             return PushResult::accepted;
         }
     }
@@ -823,13 +825,17 @@ PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload
         }
         rs.stale_gate = false;  // the new epoch's data has come
     }
-    rs.received.add();
+    // Counted once its work is posted (or the bridge holds it): lockstep's done takes a count and quiescence after it
+    // to mean that work has run; counted first, a look between the two saw it arrived and nothing in flight
+    // (docs/plans/issues/2026-12-19-sim-reset-readings-shifted.md)
     const auto& ref = c.model.ros_in_ref[ros_in];
     if (auto& sim = c.blocks[ref.block]->sim_state) {  // a sim device bridge: kept until it is read
         sim->store(ref.port, AnyMsg{ep.type, stamp, nullptr, std::move(payload)});
+        rs.received.add();
         return PushResult::accepted;
     }
     c.emit_source(*c.blocks[ref.block], ref.port, AnyMsg{ep.type, stamp, nullptr, std::move(payload)});
+    rs.received.add();
     return PushResult::accepted;
 }
 

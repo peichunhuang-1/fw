@@ -488,7 +488,8 @@ int main(int argc, char** argv) {
         }
     }
     if (lockstep)
-        world->start_lockstep(node->box(), step_clock, bridges, step_timeout, [n = node.get()] { return n->receivers_missing(); });
+        world->start_lockstep(node->box(), step_clock, bridges, step_timeout, [n = node.get()] { return n->receivers_missing(); },
+                              [n = node.get()](std::size_t i) { return n->ros_input_publishers(i); });
     {
         // The whole graph (appendix C): its errors stop the box here; its warnings are said once, by configure
         // (in the box's log, only this box's own when fw launch started it)

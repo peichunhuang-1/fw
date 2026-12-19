@@ -365,6 +365,7 @@ class World:
         self.dt_ns = round(args.dt * 1e9)
         self.mode = args.mode
         self.node = rclpy.create_node("fw_sim_mock")
+        self.match_since = None  # lockstep: since when step 1 waits for its publishers to match (unmatched)
         String = msg_class("std_msgs/msg/String")
         self.String = String
 
@@ -604,10 +605,30 @@ class World:
         ns = [d.get("next_ns") for d in self.dones.values() if d.get("next_ns") is not None]
         return min(ns) if ns else None
 
+    def unmatched(self):
+        """The world's data topics whose publisher has not yet DDS-matched every subscription it knows of
+        (sim-protocol.md, lockstep): the boxes' that their done of step 0 names (ins), and any the ROS graph shows.
+        What a publisher sends before it matched a subscription is lost to it."""
+        boxes = {}
+        for d in self.dones.values():
+            for topic in d.get("ins") or []:
+                boxes[topic] = boxes.get(topic, 0) + 1
+        pubs = [(t, p) for i in self.instances for (t, p, _, _) in i.pubs.values()]
+        pubs += [(f"/{i.ns}/truth/{link}", p) for i in self.instances for link, p in i.truth.items()]
+        out = []
+        for topic, pub in pubs:
+            want = max(boxes.get(topic, 0), self.node.count_subscribers(topic))
+            matched = pub.get_subscription_count()
+            if matched < want:
+                out.append(f"{topic}: {matched} of {want} subscription(s) matched")
+        return out
+
     def advance_lockstep(self):
         blockers = self.lockstep_blockers()
+        # A box that has said no hello, or no done, is waited for: one that is gone is dropped when its node leaves
+        # the graph. Only a short link or command count steps on after step_timeout (it was lost)
         if blockers and time.monotonic() - self.waited_since > self.args.step_timeout and not any(
-                b.startswith("no ") for b in blockers):
+                b.startswith(("no ", "launch ")) for b in blockers):
             # every box is done, but a link or a command topic is short: lost, step on anyway
             self.log(f"step {self.k}: lost: " + "; ".join(blockers) + "; stepping on (this run is not deterministic)")
             for key, n in self.short.items():  # counted as arrived from now on, so later steps do not wait for them
@@ -621,6 +642,17 @@ class World:
                 self.log("waiting: " + "; ".join(blockers[:5]) + (" …" if len(blockers) > 5 else ""))
                 self.waited_since = time.monotonic()
             return False
+        if self.k == 0:
+            # Step 1 carries an epoch's first data: not before the publishers matched the boxes' subscriptions, or
+            # it is lost and the step waits for it until a timeout (2026-12-19). At most step_timeout
+            late = self.unmatched()
+            if late:
+                if self.match_since is None:
+                    self.match_since = time.monotonic()
+                if time.monotonic() - self.match_since <= self.args.step_timeout:
+                    return False
+                self.log("not matched: " + "; ".join(late) + "; stepping on: they miss its data")
+            self.match_since = None
         deadline = self.next_deadline()
         self.physics()
         while not self.anything_due(self.k) and (deadline is None or self.t_ns + self.dt_ns <= deadline):

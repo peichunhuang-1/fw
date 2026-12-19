@@ -276,7 +276,8 @@ struct SimWorld::Impl {
     }
 
     void lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges, Duration timeout,
-                  const std::function<std::string()>& links_missing);
+                  const std::function<std::string()>& links_missing,
+                  const std::function<std::size_t(std::size_t)>& input_publishers);
     std::mutex mu;
     std::condition_variable cv;
     std::string world;
@@ -492,13 +493,14 @@ std::int64_t SimWorld::epoch() const {
 namespace fw::ros {
 
 void SimWorld::start_lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
-                              Duration step_timeout, std::function<std::string()> links_missing) {
+                              Duration step_timeout, std::function<std::string()> links_missing,
+                              std::function<std::size_t(std::size_t)> input_publishers) {
     auto& im = *impl_;
     stop_lockstep();
     im.stepping = true;
     im.stepper = std::thread([&im, &box, clock = std::move(clock), bridges = std::move(bridges), step_timeout,
-                              links_missing = std::move(links_missing)] {
-        im.lockstep(box, clock, bridges, step_timeout, links_missing);
+                              links_missing = std::move(links_missing), input_publishers = std::move(input_publishers)] {
+        im.lockstep(box, clock, bridges, step_timeout, links_missing, input_publishers);
     });
 }
 
@@ -524,7 +526,8 @@ bool SimWorld::has_step(std::chrono::milliseconds timeout) {
 }
 
 void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
-                              Duration timeout, const std::function<std::string()>& links_missing) {
+                              Duration timeout, const std::function<std::string()>& links_missing,
+                              const std::function<std::size_t(std::size_t)>& input_publishers) {
     using namespace std::chrono;
     auto log = [&](const std::string& m) { std::fprintf(stderr, "[fw:%s] %s\n", this->box.c_str(), m.c_str()); };
     auto abs = [&](const std::string& topic) { return topic.empty() || topic[0] == '/' ? topic : "/" + ns + "/" + topic; };
@@ -543,6 +546,7 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
     std::vector<Out> outs;
     std::vector<RemoteEndpoint> remote_in, remote_out;
     std::int64_t epoch_in = -1;  // the epoch the counts start in
+    std::int64_t ins_k = -1;     // the step they start at: its done names the world's topics the box takes (ins)
     bool matched = false;        // the world's publishers of its topics are known
     std::int64_t done_epoch = -1, done_k = -1, done_t_ns = 0;
     std::string last_done;
@@ -559,11 +563,17 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
         for (const auto& o : outs)
             if (o.index < f.ros_out.size()) add(cmds, json_string(o.topic) + ":" + std::to_string(f.ros_out[o.index] - o.sent0));
         for (const auto& [t, n] : lost) add(lo, json_string(t) + ":" + std::to_string(n));
+        // The first step's done names the world's topics the box subscribes to: the world sends the epoch's first
+        // data once its publishers matched that many subscriptions (sim-protocol.md, lockstep)
+        std::string in_topics;
+        if (st.k == ins_k)
+            for (const auto& in : ins) add(in_topics, json_string(in.topic));
         const auto next = box.next_due();
         return "{\"proto\":" + std::to_string(kProto) + ",\"op\":\"done\",\"launch\":" + json_string(launch) +
                ",\"box\":" + json_string(this->box) + ",\"epoch\":" + std::to_string(st.epoch) + ",\"k\":" +
                std::to_string(st.k) + ",\"links\":{" + links + "},\"cmds\":{" + cmds + "},\"next_ns\":" +
-               (next ? std::to_string(next->ns) : std::string("null")) + (lo.empty() ? "" : ",\"lost\":{" + lo + "}") + "}";
+               (next ? std::to_string(next->ns) : std::string("null")) + (lo.empty() ? "" : ",\"lost\":{" + lo + "}") +
+               (st.k == ins_k ? ",\"ins\":[" + in_topics + "]" : std::string()) + "}";
     };
     auto publish_done = [&](const std::string& text) {
         std_msgs::msg::String m;
@@ -617,6 +627,7 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
         }
         if (st->epoch != epoch_in) {  // the first step this box sees in this epoch: it counts from here
             epoch_in = st->epoch;
+            ins_k = st->k;
             const auto f = box.flow_counts();
             const auto ri = box.ros_inputs();
             const auto ro = box.ros_outputs();
@@ -638,11 +649,16 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
         }
         if (!matched) {  // the world's publishers are known before the first done, so no data of the next step is lost
             const auto end = steady_clock::now() + timeout;
+            // Matched by the box's own subscription, not only known to the ROS graph: the graph can show a publisher
+            // before DDS matched it with the subscription, and what it sends meanwhile is lost (the world's first
+            // data, CI 2026-12-19). The world, for its part, waits for its publishers to match (sim-protocol.md)
+            auto known = [&](const In& in) {
+                return node->count_publishers(in.topic) > 0 && (!input_publishers || input_publishers(in.index) > 0);
+            };
             for (const auto& in : ins)
-                while (stepping && node->count_publishers(in.topic) == 0 && steady_clock::now() < end)
-                    std::this_thread::sleep_for(milliseconds(1));
+                while (stepping && !known(in) && steady_clock::now() < end) std::this_thread::sleep_for(milliseconds(1));
             for (const auto& in : ins)
-                if (node->count_publishers(in.topic) == 0) log("lockstep: the world does not publish " + in.topic);
+                if (!known(in)) log("lockstep: the world does not publish " + in.topic + " (or it has not matched)");
             // The world hears this box: its done and its commands. They are volatile, so one published before DDS
             // matched the world's subscription is lost, and a lost done holds the world at its step for good (a box
             // knowing the world's publishers does not yet know its subscriptions: DDS announces them apart). Any

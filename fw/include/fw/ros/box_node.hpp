@@ -84,6 +84,11 @@ public:
     // receiver is there (mode: job before it starts; lockstep before its first done)
     std::string receivers_missing();
 
+    // How many publishers the subscription of ROS input `index` (of the box's ros_inputs()) has matched: DDS's own
+    // match, not the ROS graph, which can know a publisher before what it sends reaches this subscription (lockstep
+    // before its first done). 0 while the input is not subscribed
+    std::size_t ros_input_publishers(std::size_t index);
+
 private:
     struct Prepared {
         bool restart_process;  // a block of the box declares RESTART_PROCESS
@@ -186,6 +191,8 @@ private:
     std::vector<std::shared_ptr<In>> ins_;
     std::vector<std::unique_ptr<RosOut>> ros_outs_;
     std::vector<std::shared_ptr<RosIn>> ros_ins_;
+    // Guards each RosIn's sub: set and dropped on ROS threads, read by ros_input_publishers on the lockstep thread
+    std::mutex ros_ins_mu_;
     // tf_out ports (§4.12): one /tf and one /tf_static publisher per box; /tf_static resends the full set
     void send_tf(const RosOut& o, const AnyMsg& msg);
     rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_pub_, tf_static_pub_;

@@ -17,7 +17,7 @@ import sys
 import time
 
 import rclpy
-from rclpy.qos import QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import Imu, JointState
 
 fw, fw_container, build_dir, scratch, source = sys.argv[1:6]
@@ -104,17 +104,24 @@ def readings(msgs):
             for m in msgs[:N]]
 
 
-def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0):
+def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0, unmatched=False):
     """One run: the world (opening in `opens`; it runs in the mode of the launch that connects) and both boxes; the
     first N readings (and, with reset, the first N after it). late: the world subscribes to done that many seconds
-    after both boxes' hello, and to the commands as long after that (fw_sim_mock.py --subscribe-late)"""
+    after both boxes' hello, and to the commands as long after that (fw_sim_mock.py --subscribe-late). unmatched: a
+    subscription to /r1/joints that the ROS graph shows and DDS never matches (it asks transient_local of a volatile
+    publisher): the world waits step_timeout for it before its first data, says so, and goes on"""
     for v in got.values():
         v.clear()
+    blind = node.create_subscription(JointState, "/r1/joints", lambda m: None,
+                                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)) if unmatched else None
     logs = {n: os.path.join(scratch, "%s.%s.log" % (tag, n)) for n in ("world", "plan", "ctl")}
     world = subprocess.Popen([sys.executable, os.path.join(source, "tools", "fw_sim_mock.py"), "--mode", opens,
                               "--robot", os.path.join(robot, "robot.yaml") + ":r1"] + (["--drop", drop] if drop else [])
                              + (["--subscribe-late", str(late)] if late else []),
                              env=env, stdin=subprocess.PIPE, stdout=open(logs["world"], "w"), stderr=subprocess.STDOUT, text=True)
+    if unmatched:  # the world sees the subscription in the graph before the boxes come (as fast as they may be)
+        spin_until(lambda: node.count_publishers("/r1/joints") > 0, 10)
+        time.sleep(1.0)
     benv = dict(env, FW_SESSION="lockstep-" + tag)  # one launch: the world waits for both of its boxes
     if jitter:
         benv["FW_SIM_TEST_JITTER"] = "1"
@@ -156,6 +163,8 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0):
                 b.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 b.kill()
+        if blind:
+            node.destroy_subscription(blind)
         try:
             world.stdin.write("quit\n")
             world.stdin.flush()
@@ -173,6 +182,11 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0):
     check(all(b.returncode == 0 for b in boxes), "%s: orderly stop: %s" % (tag, [b.returncode for b in boxes]))
     if opens != "lockstep":  # the boxes' hello switched it
         check("mode: %s -> lockstep" % opens in text["world"], "%s: the world took the graph's mode:\n%s" % (tag, text["world"][-1500:]))
+    # Step 1 carries the epoch's first data: the world sends it once its publishers matched every subscription the
+    # graph shows (sim-protocol.md); one that never matches holds it step_timeout (CI 2026-12-19: the first joints,
+    # sent before DDS matched the box's subscription, were lost)
+    check(("not matched: /r1/joints" in text["world"]) == unmatched,
+          "%s: the world waits for its publishers to match before its first data:\n%s" % (tag, text["world"][-1500:]))
     if late:  # the boxes waited for the world's subscriptions, not for step_timeout to run out
         check("subscribed to the commands (--subscribe-late)" in text["world"],
               "%s: the world subscribed late:\n%s" % (tag, text["world"][-1500:]))
@@ -194,6 +208,9 @@ run("c", drop="/r1/joints:40")  # every 40th joint state is lost on the way
 # apart): a first done sent before that is lost, and the world waits for it for good (CI arm64, 2026-12-16)
 d, _ = run("d", late=1.0)
 check(d == a, "the same readings when the world subscribes late:\n%s" % [x for x in zip(a, d) if x[0] != x[1]][:5])
+
+e, _ = run("e", unmatched=True)
+check(e == a, "the same readings when a subscription never matches:\n%s" % [x for x in zip(a, e) if x[0] != x[1]][:5])
 
 node.destroy_node()
 rclpy.shutdown()

@@ -727,6 +727,7 @@ void BoxNode::open_remote() {
         // A transient_local input subscribes at activate: subscribed now, the publishers' last messages would come
         // while the box is inactive, be refused and not come again (/tf_static)
         if (in->ep.durability != Durability::transient_local) subscribe_ros(in);
+        std::lock_guard<std::mutex> lk(ros_ins_mu_);
         ros_ins_.push_back(in);
     }
 }
@@ -740,9 +741,20 @@ void BoxNode::subscribe_ros(const std::shared_ptr<RosIn>& in) {
         box_.note_ros_in(i, RosEvent::qos_incompatible, p);
     };
     // The callback holds the RosIn, so a callback still running while the box is cleaned up stays valid
-    in->sub = create_generic_subscription(in->ep.topic, std::string(in->ep.wire), qos_of(in->ep),
-                                          [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive_ros(in, std::move(m)); },
-                                          so);
+    auto sub = create_generic_subscription(in->ep.topic, std::string(in->ep.wire), qos_of(in->ep),
+                                           [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive_ros(in, std::move(m)); },
+                                           so);
+    std::lock_guard<std::mutex> lk(ros_ins_mu_);
+    in->sub = std::move(sub);
+}
+
+std::size_t BoxNode::ros_input_publishers(std::size_t index) {
+    std::shared_ptr<rclcpp::GenericSubscription> sub;
+    {
+        std::lock_guard<std::mutex> lk(ros_ins_mu_);
+        if (index < ros_ins_.size()) sub = ros_ins_[index]->sub;
+    }
+    return sub ? sub->get_publisher_count() : 0;
 }
 
 void BoxNode::send_tf(const RosOut& o, const AnyMsg& msg) {
@@ -889,10 +901,15 @@ void BoxNode::close_remote() {
     // A subscription's callback holds its In: drop the subscription first, or the two keep each other (and the node
     // base, and the Context) alive for ever, still taking messages. A callback that is running keeps both until it
     // returns: the executor holds the subscription meanwhile
-    for (auto& in : ros_ins_) in->sub.reset();
+    std::vector<std::shared_ptr<RosIn>> ros_ins;
+    {
+        std::lock_guard<std::mutex> lk(ros_ins_mu_);
+        ros_ins.swap(ros_ins_);
+    }
+    for (auto& in : ros_ins) in->sub.reset();
     for (auto& in : ins_) unsubscribe(*in);
     bell_.reset();
-    ros_ins_.clear();
+    ros_ins.clear();
     ros_outs_.clear();
     ins_.clear();
     outs_.clear();
@@ -1054,8 +1071,12 @@ BoxNode::CallbackReturn BoxNode::on_deactivate(const rclcpp_lifecycle::State&) {
     const bool job = box_.mode() == Mode::job;
     for (auto& in : ins_)
         if (in->ep.latest || job) unsubscribe(*in);
-    for (auto& in : ros_ins_)
-        if (in->ep.durability == Durability::transient_local) in->sub.reset();
+    {
+        std::vector<std::shared_ptr<rclcpp::GenericSubscription>> dropped;  // dropped outside the lock
+        std::lock_guard<std::mutex> lk(ros_ins_mu_);
+        for (auto& in : ros_ins_)
+            if (in->ep.durability == Durability::transient_local) dropped.push_back(std::move(in->sub));
+    }
     const auto r = box_.deactivate();
     if (job && r == Result::ok) wait_acknowledged();
     return result(r, "deactivate");

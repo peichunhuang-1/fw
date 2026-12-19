@@ -219,7 +219,7 @@ fw 的框在 activate 前檢查：
 
 世界每推進一步前，等 fw 處理完上一步。每一步的流程：
 
-世界開啟時，以及每次 reset 後新 epoch 開始時，先發布 `/clock` = 起始時間與第 0 步的 step，然後等待。**第 0 步不帶感測器資料**（`sent` 為空）：讓各框先 activate、訂閱好，資料才開始流動，因此一筆都不會丟。感測器資料從第 1 步開始。每個 launch 的 `boxes` 都送來 hello 之後，世界才會收齊 done。step 是 transient_local，較晚 activate 的框也能拿到目前這一步。
+世界開啟時，以及每次 reset 後新 epoch 開始時，先發布 `/clock` = 起始時間與第 0 步的 step，然後等待。**第 0 步不帶感測器資料**（`sent` 為空）：讓各框先 activate、訂閱好，資料才開始流動，因此一筆都不會丟。感測器資料從第 1 步開始。發布第 1 步之前，世界等到它每個資料 topic 的發布者，都已和它知道的每個訂閱完成 DDS 配對：第 0 步的 done 在 `ins` 列出這個 topic 的框數，以及 ROS graph 上看得到的訂閱數（發布者的 matched subscription 數不少於兩者中較大的；最多 `step_timeout`，之後照樣前進並說明）：graph 可能比 DDS 配對更早知道框的訂閱，配對前送出的資料會遺失。每個 launch 的 `boxes` 都送來 hello 之後，世界才會收齊 done。step 是 transient_local，較晚 activate 的框也能拿到目前這一步。
 
 lockstep 時，世界以 **reliable** 發布感測器 topic、訂閱命令 topic，保留的筆數不少於一個 topic 在一步內的筆數（建議深度 10）。否則一筆遺失就會讓那一步一直等到逾時。
 
@@ -237,7 +237,7 @@ realtime 時，世界也以 **reliable** 發布感測器與 truth topic：fw 的
 2. fw 的每個 active 的框在下列條件都成立後，發布 done：
    - 自己訂閱的每個 sim topic，`sent` 裡的資料都已到達。框從它在一個 epoch 裡看到的第一個 step 起算：epoch 中途才 activate 的框，收不到之前的資料，也不會等它們；
    - 接著把自己的時間推進到 `t`：時間 ≤ `t` 的 `PERIOD` 與 group 週期都已執行完，所有工作與 tap 佇列都已清空。reset 之後框在舊 epoch 的時間上重新 activate；在那之前看過的時間不算，`PERIOD` 從新 epoch 的第一個 step 起算；
-   - 第一次 done 之前，世界對 `/fw_sim/done` 與它的命令 topic 的訂閱、以及它送往其他框的連線，都已配對（合計最多 `step_timeout`）。這些都是 volatile：DDS 配對前送出的訊息會遺失，第一則跨框訊息或命令遺失會讓這一步等到逾時，done 遺失則讓世界永遠停在這一步。框知道世界的發布者時，不一定已知道它的訂閱（DDS 分開宣告兩者）。
+   - 第一次 done 之前，框對世界每個感測器 topic 的訂閱已和世界的發布者完成 DDS 配對（不只是在 ROS graph 上看得到），世界對 `/fw_sim/done` 與它的命令 topic 的訂閱、以及它送往其他框的連線，都已配對（合計最多 `step_timeout`）。這些都是 volatile：DDS 配對前送出的訊息會遺失，第一則跨框訊息或命令遺失會讓這一步等到逾時，done 遺失則讓世界永遠停在這一步。框知道世界的發布者時，不一定已知道它的訂閱（DDS 分開宣告兩者）。
 
    ```json
    { "proto": 1, "op": "done", "launch": "7f3a9c", "box": "ctl", "epoch": 0, "k": 1500,
@@ -249,6 +249,7 @@ realtime 時，世界也以 **reliable** 發布感測器與 truth topic：fw 的
    - `links`：這個框參與的每條跨框連線的 `[送出累計, 接收累計]`，名稱是 `<topic>><接收的框>`。送出端對每個接收的框各回報一筆送出累計，接收端回報接收累計，另一半為 `null`。
    - `cmds`：從這個 epoch 開始，這個框送往世界的每個命令 topic 的累計筆數。
    - `next_ns`：這個框下一個到期的時間（`PERIOD`、group 週期、watchdog、`input_timeout` 中最早者）；沒有時為 `null`。
+   - `ins`（只在框於一個 epoch 看到的第一步的 done 出現）：框訂閱的世界 topic，`["/r1/imu", "/r1/joints"]`；這些訂閱已和世界的發布者完成 DDS 配對。
    - `lost`（只在有遺失時出現）：`{ topic: n }`，過了框的 step 逾時（圖的 `sim: step_timeout`，預設 2 秒）仍未到達的 `sent` 筆數。框等了這麼久之後就不再等、發出警告，並從此把它們當成已到達。這次執行已不是決定性的，世界應該加以標示。
 
 3. 世界在下列條件都成立後才推進下一步：
