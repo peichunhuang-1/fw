@@ -1,6 +1,6 @@
 # UI exploration: Tutorial chapter B1 in this project
 Date: 2026-12-15. fw commit: affcd94 (with the uncommitted change that takes the § citations out of fw's messages). Mission: ui-lab/missions/03-tutorial-b1.md. Tester: fw-tester (haiku).
-Trace: /home/peichun/fw-ui-lab/out/trace-2026-12-14T20-16-45-942Z.jsonl (this mission's part starts at line 45, after missions 01 and 02)
+Trace: ~/fw-ui-lab/out/trace-2026-12-14T20-16-45-942Z.jsonl (this mission's part starts at line 45, after missions 01 and 02)
 Previous run: affcd94:ui-lab/findings/03-tutorial-b1.md
 
 ## Findings

@@ -1,6 +1,6 @@
 # UI exploration: Run the example
 Date: 2026-12-15. fw commit: affcd94. Mission: ui-lab/missions/01-run-example.md. Tester: fw-tester (haiku).
-Trace: /home/peichun/fw-ui-lab/out/trace-2026-12-14T20-16-45-942Z.jsonl
+Trace: ~/fw-ui-lab/out/trace-2026-12-14T20-16-45-942Z.jsonl
 Previous run: affcd94:ui-lab/findings/01-run-example.md
 
 ## Findings

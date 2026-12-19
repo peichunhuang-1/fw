@@ -1,6 +1,6 @@
 # UI exploration: Add a second counter to the example
 Date: 2026-12-15. fw commit: affcd94. Mission: ui-lab/missions/02-extend-example.md. Tester: fw-tester (haiku).
-Trace: /home/peichun/fw-ui-lab/out/trace-2026-12-14T20-16-45-942Z.jsonl (this mission's part starts at line 15, after mission 01's)
+Trace: ~/fw-ui-lab/out/trace-2026-12-14T20-16-45-942Z.jsonl (this mission's part starts at line 15, after mission 01's)
 Previous run: affcd94:ui-lab/findings/02-extend-example.md
 
 ## Findings

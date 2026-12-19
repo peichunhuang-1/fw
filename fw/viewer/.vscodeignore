@@ -6,3 +6,4 @@
 !dist/wasm-lz4.wasm
 !package.json
 !LICENSE
+!dist/THIRD_PARTY_NOTICES.txt
