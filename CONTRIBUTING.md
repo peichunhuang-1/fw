@@ -64,9 +64,25 @@ prints the jobs, and on stderr which files decided it.
   `release.yml` or to a script only it runs, and for a Dependabot pull request that updates an action only
   `release.yml` uses (`actions/download-artifact`).
 - **On this machine**: `fw/docker/test_all.sh [ctest args]` (the C++ build and ctest in `fw-dev`, then the editor's
-  and the viewer's tests), as before a commit.
+  and the viewer's tests), as before a commit; `fw/docker/stress.sh` before a pull request (next section).
 
 Dependabot proposes the actions' updates in one pull request a month. It touches `ci.yml`, so everything runs on it.
+
+## Before a pull request
+
+CI runs each test once, on runners with 2 CPUs (amd64, and arm64 on `main`). A race that fails one run in twenty
+there passes almost every time on a machine with many fast CPUs. It then turns up on CI a few merges later, or just
+before a release. So run the tests that can race on this machine first, the way the runners do, many times:
+
+- `fw/docker/stress.sh [repeats] [ctest args]` runs the tests with the label `timing`, each until it fails or has
+  passed `repeats` times (10 by default). It uses the first 2 CPUs only, as a runner has, and two tests at a time,
+  so each has about one CPU: slower than CI, so a race shows sooner. All of them take about half an hour.
+- For what a change is about, take fewer tests and more runs: `fw/docker/stress.sh 50 -R '^fw_sim'`.
+- Run it for a change to `fw/src/`, `fw/include/`, `fw/tools/`, or to a test that runs boxes. A test that fails
+  there is handled as one that failed on CI (next section): CI would have met it some day.
+- The label `timing` is on every test but the docs' and those `fw_untimed_tests` names in `fw/CMakeLists.txt`
+  (compile checks, `fw spec`, data only): the tests that run threads, clocks, processes or DDS. A new test has it
+  until it is named there; name it there only if it runs no box.
 
 ## When a check fails
 
@@ -79,7 +95,7 @@ Dependabot proposes the actions' updates in one pull request a month. It touches
 3. **A test that fails now and then** is a bug in fw or in the test until shown otherwise, never "CI being flaky".
    - Write it down first: the job's link, the architecture and the `[FAIL]` lines, in a note in `docs/plans/issues/`
      (the notes there show the form: what was seen, the cause, the fix, how it was checked).
-   - Reproduce it under load on this machine: `docker run --cpus 2 …`, `ctest -R <test> --repeat until-fail:200`,
+   - Reproduce it under load on this machine: `fw/docker/stress.sh 200 -R '^<test>$'` (2 CPUs, until it fails),
      `FW_TEST_ONLY=<case>` for one case of a C++ test.
    - Fix the cause. A test that waits for something gets a condition to wait for, not a longer sleep. A fix of a
      race comes with a test that fails without it.
