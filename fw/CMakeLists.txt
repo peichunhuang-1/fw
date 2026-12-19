@@ -985,11 +985,21 @@ endif()
 
 # Each test runs in its own DDS domain: ctest -j runs tests side by side, and topics such as /clock (an mcap replay
 # publishes it) would otherwise reach another test's boxes. Child processes (fw launch, the ros_boxes child) inherit it.
+# The label timing: the tests whose result can depend on timing (threads, clocks, processes, DDS), which
+# docker/stress.sh runs again and again on 2 CPUs (CONTRIBUTING.md, "Before a pull request"). Every test has it but
+# the docs' and these, which run no box: a new test has it until it is named here.
+set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
+manifest_ros|rules|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
+graph_file|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
   set(fw_domain 1)
   foreach(t IN LISTS fw_all_tests)
     set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "ROS_DOMAIN_ID=${fw_domain}")
     math(EXPR fw_domain "${fw_domain} % 101 + 1")  # 1..101: the range safe for DDS ports
+    get_test_property(${t} LABELS fw_labels)
+    if(NOT t MATCHES "${fw_untimed_tests}" AND NOT "docs" IN_LIST fw_labels)
+      set_property(TEST ${t} APPEND PROPERTY LABELS timing)
+    endif()
   endforeach()
 endif()

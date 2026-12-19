@@ -48,9 +48,11 @@ has `read:packages`.
 
 ## Releasing fw
 
-1. **Version.** On a branch: `fw/docker/bump_version.sh X.Y.Z`, commit (`release: fw X.Y.Z`), pull request, merge
-   into `main` once `ci` passes. The script refuses a patch release when `FW_ABI_VERSION` changed since `vX.Y.0`:
-   then it is a new minor version. Update the tutorial's version mentions too (`grep -rn 'fw-humble:' fw/docs`).
+1. **Version.** First `fw/docker/stress.sh` on `main` ([CONTRIBUTING.md](CONTRIBUTING.md), "Before a pull
+   request"): a race CI meets after the tag costs another pre-release. On a branch: `fw/docker/bump_version.sh
+   X.Y.Z`, commit (`release: fw X.Y.Z`), pull request, merge into `main` once `ci` passes. The script refuses a patch
+   release when `FW_ABI_VERSION` changed since `vX.Y.0`: then it is a new minor version. Update the tutorial's
+   version mentions too (`grep -rn 'fw-humble:' fw/docs`).
 2. **Before the tag**, wait for `ci` on `main` after the merge: there it also runs arm64 and the example projects,
    which a pull request leaves out (Actions > ci > *Run workflow* runs them on the branch before the merge).
    Optional: Actions > release > *Run workflow* with the tag `vX.Y.Z` is a dry run of everything but publishing.
