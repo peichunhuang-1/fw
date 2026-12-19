@@ -1,12 +1,13 @@
 // Devices and actuators (§4.7): registration; an actuator's SAFE_STOP at each of its points (deactivate, a handler that
 // threw, watchdog, emergency, EOS, a restart) and the stop values it sends its device; the watchdog and its graph
 // override, the emergency latch; a device's writes (at once, on the writer's thread), reads (at its period outside a
-// group), a write that throws, and that a device is not opened during a job or a replay unless actuate: true;
-// statistics and the load-time checks.
+// group; one that finds a write running waits for it), a write that throws, and that a device is not opened during a
+// job or a replay unless actuate: true; statistics and the load-time checks.
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -471,6 +472,33 @@ TEST_CASE(a_device_reads_at_its_period) {
     std::this_thread::sleep_for(300ms);
     CHECK(reads >= 3 && reads <= 9);
     c2.shutdown();
+}
+
+TEST_CASE(a_read_waits_for_a_write_that_ends) {
+    // The device is read on its own thread (an implicit group's) while this thread writes to it again and again: a
+    // read that finds a write running waits for it, also when the write ends just after the read was refused
+    // (docs/plans/issues/2026-12-19-group-read-lost-to-a-write.md). A read given up is merged into the next period's:
+    // a coalesced tick. The writes are this close together so that one often ends just then
+    reset();
+    fw::GraphSpec g;
+    g.add("m", "Motor");
+    g.block("m").period = fw::Duration(1ms);
+    fw::Container c(g, {nullptr, {}});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    const auto end = std::chrono::steady_clock::now() + 2s;
+    for (std::int64_t v = 1; std::chrono::steady_clock::now() < end; ++v) {
+        c.push("m.cmd", fw::make_msg(static_cast<int>(v % 1000), fw::Time{v}));
+        const auto t = std::chrono::steady_clock::now() + 2us;
+        while (std::chrono::steady_clock::now() < t) {
+        }
+    }
+    std::uint64_t coalesced = 0;
+    for (const auto& h : c.stats().handlers)
+        if (h.block == "m") coalesced += h.coalesced_ticks;
+    std::printf("  %d reads, %llu coalesced\n", reads.load(), static_cast<unsigned long long>(coalesced));
+    CHECK(reads >= 100);
+    CHECK(coalesced == 0);
+    c.shutdown();
 }
 
 TEST_CASE(a_device_is_not_opened_in_a_job) {
