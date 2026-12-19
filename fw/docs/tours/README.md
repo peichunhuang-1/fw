@@ -8,7 +8,7 @@
 
 ## 需要的東西
 
-- macOS 與 VS Code（`code` 在 PATH 上）、Docker、基底映像 `fw-humble:0.2.0`（`fw/docker/build_base.sh`）。
+- macOS 與 VS Code（`code` 在 PATH 上）、Docker、基底映像 `fw-humble:0.2.1`（`fw/docker/build_base.sh`）。
 - 兩個擴充功能的安裝檔：`build_base.sh` 會一併產生；只改了擴充功能時，在 `fw/editor` 或 `fw/viewer` 執行 `npm run package`。
 - Node.js 18 以上、Python 3。
 
