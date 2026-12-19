@@ -33,6 +33,11 @@ bool within(std::int64_t got, std::int64_t want, double rel) {
     return e <= rel;
 }
 
+// Whether the sample has a thread of that name, quietly (has_thread says what it saw instead)
+bool named(const std::vector<fb::ThreadSample>& ts, const std::string& name) {
+    return std::any_of(ts.begin(), ts.end(), [&](const fb::ThreadSample& t) { return t.name == name; });
+}
+
 bool has_thread(const std::vector<fb::ThreadSample>& ts, const std::string& name) {
     for (const auto& t : ts)
         if (t.name == name) return true;
@@ -114,8 +119,16 @@ TEST_CASE(fw_threads_carry_their_role_names) {
     CHECK(c.activate() == fw::Result::ok);
     c.push("s.x", fw::make_msg(1, fw::Time{1}));
     CHECK(c.wait_quiescent(5s));
-    const auto ts = fb::sample_threads();
 #if defined(__linux__) || defined(__APPLE__)
+    // Each of fw's threads names itself when it first runs. On a busy machine the timer, or the worker that did not
+    // take the message, may not have run yet when activate() and the message are done: wait for the names, at most 5 s
+    // (docs/plans/issues/2026-12-19-thread-names-checked-before-they-run.md)
+    auto ts = fb::sample_threads();
+    const auto end = std::chrono::steady_clock::now() + 5s;
+    while (!(named(ts, "fw:worker-0") && named(ts, "fw:timer")) && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(1ms);
+        ts = fb::sample_threads();
+    }
     CHECK(has_thread(ts, "fw:worker-0"));
     CHECK(has_thread(ts, "fw:timer"));
     CHECK(fb::thread_role("fw:worker-1") == "fw:worker");
