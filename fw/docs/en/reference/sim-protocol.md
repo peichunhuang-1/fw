@@ -219,7 +219,7 @@ While the world is paused `/clock` does not move, and neither does fw's timing (
 
 Before each step, the world waits for fw to finish the previous one. Each step goes like this:
 
-When it opens, and at the start of every epoch after a reset, the world publishes `/clock` = its start time and the step for step 0, then waits. **Step 0 carries no sensor data** (its `sent` is empty): it lets the boxes activate and subscribe before any data flows, so none of it is lost. Sensor data starts with step 1. The world has all the done messages only once hello has come from every box in each launch's `boxes`. step is transient_local, so a box that activates later still gets the current step.
+When it opens, and at the start of every epoch after a reset, the world publishes `/clock` = its start time and the step for step 0, then waits. **Step 0 carries no sensor data** (its `sent` is empty): it lets the boxes activate and subscribe before any data flows, so none of it is lost. Sensor data starts with step 1. Before it publishes step 1, the world waits until each of its data topics' publishers has DDS-matched every subscription it knows of: as many as the boxes' done of step 0 name the topic in `ins`, and as many as the ROS graph shows (its matched subscription count is at least the larger; at most `step_timeout`, then it steps on and says so): the graph can know a box's subscription before DDS matched it, and data sent before that is lost. The world has all the done messages only once hello has come from every box in each launch's `boxes`. step is transient_local, so a box that activates later still gets the current step.
 
 In lockstep, the world publishes its sensor topics and subscribes to its command topics **reliable**, keeping at least as many messages as a topic carries in one step (depth 10 suggested). A lost message would otherwise leave a step waiting until a timeout.
 
@@ -237,7 +237,7 @@ In realtime too, the world publishes its sensor and truth topics **reliable**: f
 2. Each fw box that is active publishes done once all of these hold:
    - for each sim topic it subscribes to, everything in `sent` has arrived. A box counts from the first step it sees in an epoch: one that activates in the middle of an epoch did not receive what came before, and it does not wait for it;
    - then, with its time at `t`: every `PERIOD` and group cycle due at or before `t` has run, and all its work and its tap queue are empty. After a reset the box activates again on the old epoch's time; what it saw before does not count, and `PERIOD` starts from the new epoch's first step;
-   - before its first done, the world's subscriptions to `/fw_sim/done` and to the box's command topics, and the box's connections to other boxes, have matched (at most `step_timeout` in all). All of them are volatile: a message sent before DDS matched its subscriber is lost. A lost first message between boxes, or a lost command, holds the step until a timeout; a lost done holds the world at its step for good. A box that knows the world's publishers does not necessarily know its subscriptions yet: DDS announces the two apart.
+   - before its first done, the box's subscription to each of the world's sensor topics has DDS-matched the world's publisher (not only seen it in the ROS graph), and the world's subscriptions to `/fw_sim/done` and to the box's command topics, and the box's connections to other boxes, have matched (at most `step_timeout` in all). All of them are volatile: a message sent before DDS matched its subscriber is lost. A lost first message between boxes, or a lost command, holds the step until a timeout; a lost done holds the world at its step for good. A box that knows the world's publishers does not necessarily know its subscriptions yet: DDS announces the two apart.
 
    ```json
    { "proto": 1, "op": "done", "launch": "7f3a9c", "box": "ctl", "epoch": 0, "k": 1500,
@@ -249,6 +249,7 @@ In realtime too, the world publishes its sensor and truth topics **reliable**: f
    - `links`: `[sent so far, received so far]` for each cross-box link this box is on, named `<topic>><receiving box>`. The sending end reports one per receiving box with the sent count, the receiving end the received count, each with `null` for the other half.
    - `cmds`: the number of messages this box has sent on each command topic to the world since this epoch began.
    - `next_ns`: when this box next has something due (the earliest of `PERIOD`, group cycles, watchdogs and `input_timeout`), or `null` when nothing is.
+   - `ins` (only in the done of the first step the box sees in an epoch): the world's topics the box subscribes to, `["/r1/imu", "/r1/joints"]`, its subscriptions already DDS-matched with the world's publishers.
    - `lost` (only when something was lost): `{ topic: n }`, the messages of `sent` that had not arrived after the box's step timeout (the graph's `sim: step_timeout`, default 2 s). The box waited that long, then went on without them, warned, and counts them as arrived from then on. The run is no longer deterministic; the world should say so.
 
 3. The world steps again only once all of these hold:
