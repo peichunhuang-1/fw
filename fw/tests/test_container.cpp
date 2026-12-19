@@ -933,13 +933,16 @@ TEST_CASE(health_written_while_read) {
             ++reads;
         }
     });
+    // On a busy machine a new thread may not run for a while: the writes could all be done, and the reader told to
+    // stop, before its first read (docs/plans/issues/2026-12-19-health-reader-never-ran.md)
+    while (reads == 0) std::this_thread::yield();
     for (int k = 0; k < 2000; ++k) c.push("f.x", fw::make_msg(k, fw::Time{k}));
     CHECK(c.wait_quiescent(10s));
     c.push("f.x", fw::make_msg(7, fw::Time{9999}));
     CHECK(c.wait_quiescent(5s));
     stop = true;
     reader.join();
-    CHECK(consistent && reads > 0);  // level and message always from the same report
+    CHECK(consistent);  // level and message always from the same report
     const auto s = c.stats();
     for (const auto& h : s.health)
         if (h.block == "f") CHECK(h.health == fw::Health::degraded && h.message == "odd 7");
