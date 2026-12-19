@@ -267,7 +267,11 @@ try:
     world.stdin.flush()
     check(spin_until(lambda: any(s.get("op") == "ready" and s.get("box") == "ctl" and s.get("epoch") == 1 for s in got["status"]), 10),
           "ready for the reset: %s" % got["status"])
-    check(any(c.velocity and c.velocity[0] == 0 for c in got["cmd"][n:]), "SAFE_STOP at the reset: %s" % [list(c.velocity) for c in got["cmd"][n:]])
+    # Waited for: the box sends its SAFE_STOP values, then ready, but on two topics, and this node takes one message of
+    # each topic in turn; the zero can still be queued behind the earlier commands when ready is taken (fw CI arm64,
+    # 2026-12-19)
+    check(spin_until(lambda: any(c.velocity and c.velocity[0] == 0 for c in got["cmd"][n:]), 5),
+          "SAFE_STOP at the reset: %s" % [list(c.velocity) for c in got["cmd"][n:]])
     check(spin_until(lambda: "started again (epoch 1)" in open(box_log).read(), 15), "the box started again:\n" + open(box_log).read())
     check("start" in open(world_log).read(), "the world started")
     n = len(got["cmd"])
