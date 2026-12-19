@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -293,6 +294,51 @@ TEST_CASE(remote_input_rejections_are_counted) {
         const auto& r = s.remote_in[0];
         CHECK(r.not_active == 2 && r.type_mismatch == 1 && r.lost == 3 && r.malformed == 1 && r.received == 0);
     }
+    b.shutdown();
+}
+
+TEST_CASE(a_remote_arrival_is_counted_once_its_work_is_seen) {
+    // Lockstep says done once what arrived is counted and the box is quiescent (SimWorld's lockstep). A cross-box
+    // message counted before its work was posted made both true at once while that work had not run: box ctl said
+    // done with plan's command received and its own to the world not yet sent, the world stepped, and the command
+    // acted a step late (docs/plans/issues/2026-12-19-sim-reset-readings-shifted.md). Whenever quiescence follows a
+    // count, the work of every message in it has run: here, each collected.
+    {
+        std::lock_guard<std::mutex> lk(got_mu);
+        got.clear();
+        got_stamps.clear();
+    }
+    fw::Container b(two_boxes(), {nullptr, {}, "b"});
+    CHECK(b.configure() == fw::Result::ok && b.activate() == fw::Result::ok);
+    auto collected = [] {
+        std::lock_guard<std::mutex> lk(got_mu);
+        return got.size();
+    };
+    std::atomic<bool> done{false};
+    std::atomic<int> early{0}, looks{0};
+    std::thread watch([&] {
+        while (!done) {
+            const auto before = b.flow_counts();
+            const bool quiet = b.wait_quiescent(0ms);
+            const auto after = collected();
+            ++looks;
+            if (quiet && before.remote_in.size() == 1 && after < before.remote_in[0]) ++early;
+        }
+    });
+    const auto end = std::chrono::steady_clock::now() + 2s;
+    int n = 0;
+    bool pushed = true;
+    while (std::chrono::steady_clock::now() < end && early == 0 && pushed && n < 200000) {
+        ++n;
+        pushed = b.push_remote(0, {"fw/int32", fw::Time{n}, nullptr, std::make_shared<int>(n)}) == fw::PushResult::accepted;
+        CHECK(b.wait_quiescent(1s));
+    }
+    done = true;
+    watch.join();
+    CHECK(pushed);
+    CHECK(early == 0);
+    CHECK(n > 1000 && looks > 1000);
+    std::printf("%d messages, %d looks, %d counted before their work was seen\n", n, looks.load(), early.load());
     b.shutdown();
 }
 

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <mutex>
@@ -518,6 +519,49 @@ TEST_CASE(ros_output_in_another_box) {
     CHECK(b.push_remote(0, {"fw/int32", fw::Time{7}, nullptr, payload(1)}) == fw::PushResult::accepted);
     CHECK(published == 1);
     b.shutdown();
+}
+
+TEST_CASE(a_ros_arrival_is_counted_once_its_work_is_seen) {
+    // Lockstep says done once what arrived is counted and the box is quiescent (SimWorld's lockstep). An arrival
+    // counted before its work was posted made both true at once while that work had not run: the box said done with
+    // the message received and what it makes of it not yet sent, and the world stepped without it
+    // (docs/plans/issues/2026-12-19-sim-reset-readings-shifted.md). Whenever quiescence follows a count, the work of
+    // every message in it has run: here, each published once.
+    fw::GraphSpec g;
+    g.add("cam", "ros_in").add("i", "inc").add("out", "ros_out");
+    g.block("cam").ros["s"] = {"/in/s", {}, {}};
+    g.block("cam").ros["u"] = {"/in/u", {}, {}};
+    g.block("out").ros["s"] = {"/out/s", {}, {}};
+    g.block("out").ros["u"] = {"/out/u", {}, {}};
+    g.connect("cam.s", "i.x").connect("i.y", "out.s");
+    fw::Container c(g, {nullptr, {}, {}, {}, [](std::size_t, const fw::AnyMsg&) {}});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    std::atomic<bool> done{false};
+    std::atomic<int> early{0}, looks{0};
+    std::thread watch([&] {
+        while (!done) {
+            const auto before = c.flow_counts();
+            const bool quiet = c.wait_quiescent(0ms);
+            const auto after = c.flow_counts();
+            ++looks;
+            if (quiet && !before.ros_in.empty() && !after.ros_out.empty() && after.ros_out[0] < before.ros_in[0]) ++early;
+        }
+    });
+    const auto end = std::chrono::steady_clock::now() + 2s;
+    int n = 0;
+    bool pushed = true;
+    while (std::chrono::steady_clock::now() < end && early == 0 && pushed) {
+        ++n;
+        pushed = c.push_ros(0, payload(n), fw::Time{n}) == fw::PushResult::accepted;
+        CHECK(c.wait_quiescent(1s));
+    }
+    done = true;
+    watch.join();
+    CHECK(pushed);
+    CHECK(early == 0);
+    CHECK(n > 1000 && looks > 1000);
+    std::printf("%d messages, %d looks, %d counted before their work was seen\n", n, looks.load(), early.load());
+    c.shutdown();
 }
 
 TEST_CASE(ros_qos_events_degrade_inputs) {
