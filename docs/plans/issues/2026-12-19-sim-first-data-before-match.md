@@ -30,8 +30,9 @@ FAIL: a: nothing lost:
 
 ## 修正
 
-- **框**（`fw/src/ros/sim_world.cpp`、`fw/include/fw/ros/sim_world.hpp`、`fw/tools/fw_container.cpp`）：`start_lockstep` 多一個選用的 `input_publishers`，回答框的某個 ROS 輸入的訂閱已配對到幾個發布者（`BoxNode::ros_input_publishers`，`GenericSubscription::get_publisher_count()`）。第一次 done 前等到每個世界 topic 在 graph 上有發布者、且訂閱已配對（合計最多 `step_timeout`）。
-- **`BoxNode`**（`fw/src/ros/box_node.cpp`）：每個 `RosIn` 的 `sub` 會在 configure、activate、deactivate、cleanup 時設定或釋放，現在由 lockstep 的執行緒讀取，所以加上 `ros_ins_mu_` 保護；釋放的訂閱在鎖外解構。
+- **框**（`fw/src/ros/sim_world.cpp`、`fw/include/fw/ros/sim_world.hpp`、`fw/tools/fw_container.cpp`）：`start_lockstep` 多一個 overload，帶 `input_publishers`，回答框的某個 ROS 輸入的訂閱已配對到幾個發布者（`BoxNode::ros_input_publishers`，`GenericSubscription::get_publisher_count()`）。第一次 done 前等到每個世界 topic 在 graph 上有發布者、且訂閱已配對（合計最多 `step_timeout`）。
+- **`BoxNode`**（`fw/src/ros/box_node.cpp`）：每個 `RosIn` 的 `sub` 會在 configure、activate、deactivate、cleanup 時設定或釋放，現在由 lockstep 的執行緒讀取，所以加上一把 mutex 保護（`box_node.cpp` 裡所有 `BoxNode` 共用的一把，不是成員）；釋放的訂閱在鎖外解構。
+- **ABI**：最初的版本在 `start_lockstep` 加參數、在 `BoxNode` 加成員，破壞了 0.2.0 的 ABI，到 `v0.2.1-rc.1` 的 release 才被 `abi_check.sh` 擋下（[2026-12-19-release-abi-check-never-ran](2026-12-19-release-abi-check-never-ran.md)）。改為 overload、`Impl` 的成員、檔案層級的 mutex。
 - **done 的 `ins`**：框在一個 epoch 看到的第一步的 done 多一個欄位 `ins`，列出它訂閱的世界 topic（訂閱已配對之後才送）。只看 graph 不夠：世界的 graph 也可能比 DDS 晚知道框的訂閱，第一版只看 graph 的修正在壓測第 1 次就漏了。
 - **世界**（`tools/fw_sim_mock.py`）：lockstep 下每個 epoch 的第 1 步之前，等每個資料 topic 的發布者 `get_subscription_count()` 不少於「第 0 步的 done 在 `ins` 列出它的框數」與「graph 上的訂閱數」兩者中較大的，最多 `step_timeout`，之後照樣前進並記一行 `not matched: …`。
 - **附帶修正 mock**：同一個 launch 的框若有一個還沒送 hello，世界原本在第 0 步發布 `step_timeout` 之後就當成遺失、照樣前進（少了那個框）。框在世界開啟很久之後才來時就會發生；測試 run `e` 讓框晚 1 秒來，因而碰到。改為缺 hello、缺 done 都一直等（框不見了由節點離開 graph 處理）；只有跨框連線或命令的計數不足才在逾時後前進。

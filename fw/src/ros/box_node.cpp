@@ -21,6 +21,13 @@
 #include "shm_ring.hpp"
 
 namespace fw::ros {
+
+namespace {
+// Guards every BoxNode's RosIn subs: set and dropped on ROS threads, read by ros_input_publishers on the lockstep
+// thread. One for all nodes (a node uses it at configure, activate, deactivate, cleanup, and before its first done),
+// not a member: 0.2.x keeps BoxNode's layout of 0.2.0 (docs/concepts/versioning.md)
+std::mutex ros_ins_mu;
+}  // namespace
 namespace {
 
 // A recording's open chunk is written when it is this old, full or not (TapRecorder::flush_older): what a box
@@ -727,7 +734,7 @@ void BoxNode::open_remote() {
         // A transient_local input subscribes at activate: subscribed now, the publishers' last messages would come
         // while the box is inactive, be refused and not come again (/tf_static)
         if (in->ep.durability != Durability::transient_local) subscribe_ros(in);
-        std::lock_guard<std::mutex> lk(ros_ins_mu_);
+        std::lock_guard<std::mutex> lk(ros_ins_mu);
         ros_ins_.push_back(in);
     }
 }
@@ -744,14 +751,14 @@ void BoxNode::subscribe_ros(const std::shared_ptr<RosIn>& in) {
     auto sub = create_generic_subscription(in->ep.topic, std::string(in->ep.wire), qos_of(in->ep),
                                            [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive_ros(in, std::move(m)); },
                                            so);
-    std::lock_guard<std::mutex> lk(ros_ins_mu_);
+    std::lock_guard<std::mutex> lk(ros_ins_mu);
     in->sub = std::move(sub);
 }
 
 std::size_t BoxNode::ros_input_publishers(std::size_t index) {
     std::shared_ptr<rclcpp::GenericSubscription> sub;
     {
-        std::lock_guard<std::mutex> lk(ros_ins_mu_);
+        std::lock_guard<std::mutex> lk(ros_ins_mu);
         if (index < ros_ins_.size()) sub = ros_ins_[index]->sub;
     }
     return sub ? sub->get_publisher_count() : 0;
@@ -903,7 +910,7 @@ void BoxNode::close_remote() {
     // returns: the executor holds the subscription meanwhile
     std::vector<std::shared_ptr<RosIn>> ros_ins;
     {
-        std::lock_guard<std::mutex> lk(ros_ins_mu_);
+        std::lock_guard<std::mutex> lk(ros_ins_mu);
         ros_ins.swap(ros_ins_);
     }
     for (auto& in : ros_ins) in->sub.reset();
@@ -1073,7 +1080,7 @@ BoxNode::CallbackReturn BoxNode::on_deactivate(const rclcpp_lifecycle::State&) {
         if (in->ep.latest || job) unsubscribe(*in);
     {
         std::vector<std::shared_ptr<rclcpp::GenericSubscription>> dropped;  // dropped outside the lock
-        std::lock_guard<std::mutex> lk(ros_ins_mu_);
+        std::lock_guard<std::mutex> lk(ros_ins_mu);
         for (auto& in : ros_ins_)
             if (in->ep.durability == Durability::transient_local) dropped.push_back(std::move(in->sub));
     }

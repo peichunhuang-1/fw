@@ -276,8 +276,10 @@ struct SimWorld::Impl {
     }
 
     void lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges, Duration timeout,
-                  const std::function<std::string()>& links_missing,
-                  const std::function<std::size_t(std::size_t)>& input_publishers);
+                  const std::function<std::string()>& links_missing);
+    // start_lockstep's input_publishers, for lockstep: set before the stepper starts (a member, not a parameter:
+    // lockstep keeps 0.2.0's signature, its symbol is exported)
+    std::function<std::size_t(std::size_t)> input_publishers;
     std::mutex mu;
     std::condition_variable cv;
     std::string world;
@@ -493,14 +495,20 @@ std::int64_t SimWorld::epoch() const {
 namespace fw::ros {
 
 void SimWorld::start_lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
+                              Duration step_timeout, std::function<std::string()> links_missing) {
+    start_lockstep(box, std::move(clock), std::move(bridges), step_timeout, std::move(links_missing), {});
+}
+
+void SimWorld::start_lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
                               Duration step_timeout, std::function<std::string()> links_missing,
                               std::function<std::size_t(std::size_t)> input_publishers) {
     auto& im = *impl_;
     stop_lockstep();
+    im.input_publishers = std::move(input_publishers);  // no stepper runs now
     im.stepping = true;
     im.stepper = std::thread([&im, &box, clock = std::move(clock), bridges = std::move(bridges), step_timeout,
-                              links_missing = std::move(links_missing), input_publishers = std::move(input_publishers)] {
-        im.lockstep(box, clock, bridges, step_timeout, links_missing, input_publishers);
+                              links_missing = std::move(links_missing)] {
+        im.lockstep(box, clock, bridges, step_timeout, links_missing);
     });
 }
 
@@ -526,8 +534,7 @@ bool SimWorld::has_step(std::chrono::milliseconds timeout) {
 }
 
 void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
-                              Duration timeout, const std::function<std::string()>& links_missing,
-                              const std::function<std::size_t(std::size_t)>& input_publishers) {
+                              Duration timeout, const std::function<std::string()>& links_missing) {
     using namespace std::chrono;
     auto log = [&](const std::string& m) { std::fprintf(stderr, "[fw:%s] %s\n", this->box.c_str(), m.c_str()); };
     auto abs = [&](const std::string& topic) { return topic.empty() || topic[0] == '/' ? topic : "/" + ns + "/" + topic; };

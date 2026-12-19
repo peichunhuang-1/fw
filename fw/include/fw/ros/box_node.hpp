@@ -190,9 +190,7 @@ private:
     std::vector<std::unique_ptr<Out>> outs_;
     std::vector<std::shared_ptr<In>> ins_;
     std::vector<std::unique_ptr<RosOut>> ros_outs_;
-    std::vector<std::shared_ptr<RosIn>> ros_ins_;
-    // Guards each RosIn's sub: set and dropped on ROS threads, read by ros_input_publishers on the lockstep thread
-    std::mutex ros_ins_mu_;
+    std::vector<std::shared_ptr<RosIn>> ros_ins_;  // their subs: guarded by a mutex in box_node.cpp (ros_input_publishers)
     // tf_out ports (§4.12): one /tf and one /tf_static publisher per box; /tf_static resends the full set
     void send_tf(const RosOut& o, const AnyMsg& msg);
     rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_pub_, tf_static_pub_;
