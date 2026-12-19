@@ -234,14 +234,20 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
     for (std::size_t k = 0; k < gr.order.size(); ++k) {
         BlockRt& b = *gr.order[k];
         for (;;) {
-            auto w = claim(b);
+            // Whether it waits is decided under the claim's own lock. Decided after it, a write from elsewhere that
+            // ended in between would leave the device's read pending: the cycle would go on without it, its time would
+            // count as seen (a lockstep step done without the reading) and the next cycle would coalesce it.
+            std::optional<Work> w;
+            bool waits = false;
+            {
+                std::lock_guard<std::mutex> lk(b.mu);
+                w = claim_inner(b);
+                // a resource held elsewhere, or a device busy with a write from elsewhere (a block outside the group,
+                // an emergency stop)
+                if (!w) waits = b.waiting_on != nullptr || (b.dev && b.running > 0 && b.h[0].tick_pending);
+            }
+            drain_wakes();  // as claim() does: resources whose waiters may go on now (§4.4)
             if (!w) {
-                bool waits;
-                {
-                    std::lock_guard<std::mutex> lk(b.mu);
-                    // a resource held elsewhere, or a device busy with a write from elsewhere (an emergency stop)
-                    waits = b.waiting_on != nullptr || (b.dev && b.running > 0 && b.h[0].tick_pending);
-                }
                 if (!waits) break;
                 // The group waits for it, which shows as this cycle's time (§4.3 groups)
                 std::unique_lock<std::mutex> gl(gr.mu);

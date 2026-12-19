@@ -626,7 +626,7 @@ void Container::Core::device_write(BlockRt& t, std::size_t port, const AnyMsg& m
         hr.calls.add();
         hr.exec_total_ns.add(static_cast<std::uint64_t>(ns(t1 - t0)));
         hr.exec_max_ns.update(ns(t1 - t0));
-        read_due = !t.group && !t.h.empty() && t.h[0].tick_pending;
+        read_due = t.group && !t.h.empty() && t.h[0].tick_pending;  // its group waits for it (run_cycle)
     }
     (ok ? dv.writes : dv.write_errors).add();
     if (read_due) wake_group_of(t);
