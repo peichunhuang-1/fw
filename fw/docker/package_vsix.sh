@@ -30,4 +30,12 @@ for pkg in editor viewer; do
     # And the license, GPL-3.0-only (vsce packs $pkg/LICENSE as LICENSE.txt)
     grep -qx "extension/LICENSE.txt" <<< "$PACKED" \
         || { echo "LICENSE is not in fw-$pkg.vsix: $pkg/LICENSE, and !LICENSE in $pkg/.vscodeignore" >&2; exit 1; }
+    # And the licenses of the npm packages its bundles hold (esbuild.mjs, ../shared/notices.mjs); the editor's NOTICE
+    # (its additional permission for elkjs)
+    grep -qx "extension/dist/THIRD_PARTY_NOTICES.txt" <<< "$PACKED" \
+        || { echo "dist/THIRD_PARTY_NOTICES.txt is not in fw-$pkg.vsix: add it to $pkg/.vscodeignore" >&2; exit 1; }
+    if [ -e "$FW/$pkg/NOTICE" ]; then
+        grep -qx "extension/NOTICE" <<< "$PACKED" || grep -qx "extension/NOTICE.txt" <<< "$PACKED" \
+            || { echo "NOTICE is not in fw-$pkg.vsix: !NOTICE in $pkg/.vscodeignore" >&2; exit 1; }
+    fi
 done
