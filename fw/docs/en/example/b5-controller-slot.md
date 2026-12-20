@@ -21,6 +21,8 @@ fw scaffold GoToGoal --kind algorithm --class --input pose=fw/PoseStamped:trigge
     --input goal=fw/PoseStamped:latest --input params=diffbot_fw::GoToGoalParams:latest --output cmd=fw/Twist
 ```
 
+Write `config/go_to_goal.yaml` yourself: `fw scaffold` writes no config file. The skeleton gives the trigger input `pose` a handler of its own, `on_pose` in an `ON(...)`. With one trigger input, the class can instead be called as a whole, `operator()`, with every input in `INPUTS` ([Algorithm: class form](../concepts/algorithm-class.md#a-single-handler)): replace the skeleton with the listing below.
+
 **`config/go_to_goal.yaml`**
 
 ```yaml
@@ -91,16 +93,16 @@ FW_REGISTER_ALGORITHM_CLASS(GoToGoal,
 - When the pose and the goal are in different frames, it does not guess how to convert: it stands still and sets its health to `degraded` with the reason, through `ctx.report`. The dot at the block's top right on the canvas and `/diagnostics` both show it ([Health and error handling](../concepts/health.md)).
 - `fw::Context&` may be the first parameter of any handler.
 
-Press **Build**.
+Open a graph (`graphs/drive.graph.yaml`) and press **Build** on the canvas toolbar (`fw: Build` in the command palette needs the graph in front too); `GoToGoal` then appears in the palette.
 
 ## B5.2 A new graph
 
 Copy `graphs/drive.graph.yaml` to `graphs/diffbot.graph.yaml` and open it on the canvas:
 
 1. Delete `cmd` (the `/cmd_vel` input): the controller gives the commands now.
-2. Press **New box** and name it `control`. Drag `GoToGoal` into it and name it `go`; drag `goal_in` in too, name it `goal`, and answer `/goal_pose` for the topic.
-3. Connect: `odom.pose` → `go.pose`, `goal.goal` → `go.goal`, `go.cmd` → `kinematics.cmd`; `config://go_to_goal.yaml` to `go.params`.
-4. In **Taps**, tick **record** for `go.cmd`; add `workers: 1` to the box `control` as text.
+2. Press **New box** and name it `control` (the new box is placed below the others: **Fit View** shows it). Drag `GoToGoal` into it and name it `go`. Drag `goal_in` in too: it asks the topic first (replace the `/goal` in the field with `/goal_pose`), and then you name the block `goal`.
+3. Connect: `odom.pose` → `go.pose`, `goal.goal` → `go.goal`, `go.cmd` → `kinematics.cmd`; `config://go_to_goal.yaml` to `go.params` (right-click the port → **Connect a URI...**, as in B2).
+4. Open the graph as text and add `workers: 1` to the box `control`.
 
 The timestamp of `/goal_pose`: the message RViz's **2D Goal Pose** sends has a `header.stamp`, but one sent by hand with `ros2 topic pub` has 0. In the graph file, write `goal`'s topic in the form below; `header_or_receive` takes the time of arrival when the stamp is 0:
 
@@ -110,11 +112,16 @@ The timestamp of `/goal_pose`: the message RViz's **2D Goal Pose** sends has a `
 
 ## B5.3 Extracting a sub-graph
 
-Select `go`, right-click → **Extract to Subgraph…**. Answer `controller` for the name and `go to a goal pose; pose and goal in, a velocity command out` for the description. The editor writes `graphs/subgraphs/controller.subgraph.yaml` and replaces `go` on the graph with an instance, `controller`:
+Select `go`, right-click → **Extract to Subgraph…**. Answer `controller` for the name (the field holds `go`) and `go to a goal pose; pose and goal in, a velocity command out` for the description (the grey text is an example). The editor writes `graphs/subgraphs/controller.subgraph.yaml` and replaces `go` on the graph with an instance, `controller`.
+
+![Right-click go: Extract to Subgraph…](../../img/b5-extract-subgraph.png)
+
+Now turn on the recording of the controller's command: click `controller`, and in its details, under **Startup taps (saved in graph file)**, tick **record** for `cmd`. This writes the tap `controller.cmd` and `tap_record: true` on the box `control`, which recording needs. Do it after extracting: Extract to Subgraph drops the taps of the blocks it moves, and a tap ticked on `go.cmd` before it is gone without a word. The graph now has:
 
 ```yaml
   control:
     workers: 1
+    tap_record: true
     blocks:
       goal: { ros: goal_in, topics: { goal: { topic: /goal_pose, stamp: header_or_receive } } }
       controller: { subgraph: subgraphs/controller.subgraph.yaml }
@@ -123,6 +130,9 @@ edges:
   - odom.pose -> controller.pose
   - goal.goal -> controller.goal
   - controller.cmd -> kinematics.cmd
+taps:
+  # ... the taps of drive.graph.yaml, as they were
+  - { output: controller.cmd, record: true }
 ```
 
 Every connection that crossed the edge of the selection becomes a port of the sub-graph, the parameter file included. But the parameters are this implementation's own business: another controller has entirely different ones, and they do not belong in the slot's interface. So move the parameter file's connection into the sub-graph: delete `config://go_to_goal.yaml -> controller.params` from the graph and change the sub-graph file to:
@@ -155,11 +165,11 @@ ports:
 - A `config://` in a sub-graph resolves in the `config/` of **the project that places it**. A sub-graph has no `boxes`, `robots`, `sim` or `taps`: it runs in the box of its instance.
 - When loaded, a sub-graph expands into an ordinary graph: the inner block `go` of the instance `controller` becomes `controller__go` in the box `control`. Every check, the scheduling and the run are the same as for the same graph written by hand. A tap is written `controller.cmd` (the instance's port) or `controller/go.cmd` (the inner block).
 
-The instance node on the canvas lists the three ports; double-click it to open the sub-graph. The full rules of sub-graph files are in the sub-graph section of [Graph file](../reference/graph-file.md). Apart from comments, the finished graph is the same as the example's [`graphs/diffbot.graph.yaml`](../../../examples/diffbot_fw/graphs/diffbot.graph.yaml), but for the world-only block `lidar` in `io`, kept there for later work: this tutorial does not use it.
+The instance node on the canvas lists the three ports, after a `config` pin that every instance has (for a file that overrides the sub-graph's parameters, not used here); double-click it to open the sub-graph. The full rules of sub-graph files are in the sub-graph section of [Graph file](../reference/graph-file.md). Apart from comments, the finished graph is the same as the example's [`graphs/diffbot.graph.yaml`](../../../examples/diffbot_fw/graphs/diffbot.graph.yaml), but for the world-only block `lidar` in `io`, kept there for later work: this tutorial does not use it.
 
 ## B5.4 Running
 
-With the test world up, **Run · sim**, then send a goal:
+Choose **Sim** on the canvas toolbar and, with the test world up ([B1.3](b1-robot-sim.md#b13-starting-the-test-world); without it, every box stops with `no simulated world within 10 s`), press **Run · sim**. Then send a goal:
 
 ```bash
 ros2 topic pub --once /goal_pose geometry_msgs/msg/PoseStamped \
@@ -167,7 +177,7 @@ ros2 topic pub --once /goal_pose geometry_msgs/msg/PoseStamped \
 ros2 topic echo /fw/tap/drive/truth/pose --field pose.pose.position
 ```
 
-The robot first turns toward the goal on the spot, then drives, and after about 4 seconds (simulated time) stops about 5 cm from the goal. Send it again with the goal's `frame_id` set to `map`: `controller__go` turns `degraded` with the message `goal in frame 'map', pose in 'odom': standing still`, and the robot does not move.
+The robot first turns toward the goal on the spot, then drives, and after about 4 seconds (simulated time) stops about 5 cm from the goal. Send it again with the goal's `frame_id` set to `map`: the dot at the top right of the `controller` node on the canvas turns `degraded` (point at it for the message, `goal in frame 'map', pose in 'odom': standing still`), and the robot does not move. `/diagnostics` names the inner block: `fw/control/controller__go`.
 
 **Replacing the implementation.** This is what the slot is for: write another `graphs/subgraphs/planner.subgraph.yaml`, say with three blocks for a costmap, global planning and path following; as long as its ports are again `pose` and `goal` in and `cmd` out, point the instance's `subgraph:` at it and nothing else in the graph changes.
 
