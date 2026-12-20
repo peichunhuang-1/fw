@@ -55,7 +55,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl
 - Seen / expected: every Run prints `group 'wheel_loop': cannot use realtime scheduling (SCHED_FIFO 80): Operation not permitted ... it runs with normal scheduling`, followed by `a cycle started 0.4 ms late, more than 10% of its period` about once a second on an idle machine. The project's .devcontainer/devcontainer.json (written by `fw new`) has `--cap-add=SYS_NICE` and `--ulimit=rtprio=99`, so the chapter's reader runs the group at SCHED_FIFO 80 and sees neither; the chapter is right for its environment.
 - Screens: ![258: the realtime warning in the run's terminal](05-tutorial-b3/0258-click.jpg)
 - Cause: ui-lab/lab.sh:69 `docker run` has no `--cap-add=SYS_NICE --ulimit rtprio=99` (the mission says the tester is "in the environment the chapter's dev container gives").
-- Done: proposal (user, 2026-12-20), not changed: give lab.sh's docker run the dev container's `--cap-add=SYS_NICE --ulimit rtprio=99`, with `--cpuset-cpus` so that a realtime thread in the lab cannot take every core of the host the lab's VS Code and agents run on.
+- Done: fixed (2026-12-20, the user's OK): lab.sh's docker run has `--cap-add=SYS_NICE --ulimit rtprio=99`, on cores 2..n-1 (`LAB_CPUS`) so that a realtime thread cannot starve the host. Checked: `chrt -f 80 true` succeeds in the lab container.
 - To test it again: `ui-lab/lab.sh up`, Run · real a graph with `rt_priority`: no "cannot use realtime scheduling" line.
 
 ### F7. `lab.sh compare` reports drive.graph.yaml as different when only the order of edges and taps and a fan-out list differ
@@ -64,7 +64,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl
 - Seen / expected: the tester's graph has the answer's blocks, groups and settings; its edges are the same 12 connections, written one per line in the order they were drawn (`robot://diffbot/hardware -> pid.hw` and `-> kinematics.hw` as separate lines where the answer writes `-> [motors.hw, pid.hw, kinematics.hw]`), and its record taps are in another order. Compared as sets (a fan-out list expanded), edges and taps are equal. The editor writes one edge per connection and appends; nothing in the chapter asks for an order.
 - Screens: none.
 - Cause: ui-lab/answer.py:58-74 (`data`) compares lists in order and edges as strings, so order and the `-> [a, b]` form differ.
-- Done: proposal (user, 2026-12-20), not changed: answer.py compares `edges` as a set of (from, to) pairs, a fan-out `x -> [a, b]` counted as two, and `taps` and a group's `blocks` as sets; lists whose order means something stay compared in order.
+- Done: fixed (2026-12-20, the user's OK): answer.py compares a graph's `edges` as a set of edges (a fan-out `x -> [a, b]` counted as its two), and its `taps` and a group's `blocks` as sets; other lists keep their order.
 - To test it again: `ui-lab/lab.sh compare diffbot_fw@b3` on this project must print only the two params files (which are not a finding: same fields and defaults, they differ in comments, DESC and RANGE as the mission says; checked).
 
 Not a problem:

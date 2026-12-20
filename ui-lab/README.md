@@ -85,6 +85,7 @@ cd ui-lab/mcp && npm install && cd ..
 | `LAB_PROJECT` | `demo` | `fw new` 的專案名稱 |
 | `LAB_CDP_PORT` | `9222` | VS Code 的 CDP 埠（容器用 host 網路） |
 | `LAB_IMAGE` | `fw-dev-editor:humble` | 容器映像 |
+| `LAB_CPUS` | 第 3 顆起的所有核心（`2-<n-1>`） | 容器可用的 CPU（`docker run --cpuset-cpus`）。容器有即時排程的權限（`--cap-add=SYS_NICE --ulimit rtprio=99`，與專案的開發容器相同），留下前兩顆給主機的 VS Code 與 agent |
 | `LAB_PASSWD` | `1` | `0`：使用者的 uid 不加進容器的 `/etc/passwd`，如同 `docker run -u <uid>`；測查詢使用者名稱會失敗的環境 |
 
 ## 已知的限制
