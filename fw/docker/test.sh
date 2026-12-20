@@ -5,6 +5,7 @@
 # BUILD_TYPE (default Release) selects the CMake build type. CCACHE_DIR set: built through ccache (CI). A compiler warning fails the build (FW_WARNINGS_AS_ERRORS).
 # With a volume at /cache (-v <volume>:/cache) the build is kept there and only what changed is built again (tar keeps
 # the files' times); docker/test_all.sh runs it so. One volume per checkout: two source trees in one build mix up.
+# With a directory at /logs (-v <dir>:/logs) a failed run leaves the tests' logs there (CI uploads them).
 set -eo pipefail
 source /opt/ros/humble/setup.bash
 if [ -d /cache ]; then W=/cache/w B=/cache/b WS=/cache/ws; else W=/w B=/w/b WS=/ws; fi
@@ -28,4 +29,12 @@ if ! cmake --build "$B" > "$B/build.log" 2>&1; then
 fi
 cd "$B"
 export PATH="$PWD:$PATH"  # fw_container starts fw_agent from the PATH (§4.11), as an installed fw does
-ctest --output-on-failure --timeout 180 "$@"
+status=0
+ctest --output-on-failure --timeout 180 "$@" || status=$?
+# A test failed and a directory is at /logs (-v <dir>:/logs; CI keeps it): ctest's log and the logs in the tests'
+# scratch directories (the processes a test started write theirs there)
+if [ "$status" != 0 ] && [ -d /logs ]; then
+    cp Testing/Temporary/LastTest.log /logs/ 2>/dev/null || true
+    find . -maxdepth 2 -path './*_scratch/*.log' -exec cp --parents {} /logs/ \;
+fi
+exit "$status"

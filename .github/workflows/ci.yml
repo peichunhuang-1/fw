@@ -86,10 +86,19 @@ jobs:
         env:
           CTEST_ARGS: ${{ needs.changes.outputs.ctest }}  # empty: every test; -L docs: the docs' tests
         run: |
-          mkdir -p "$RUNNER_TEMP/ccache"
+          mkdir -p "$RUNNER_TEMP/ccache" "$RUNNER_TEMP/ctest-logs"
           # shellcheck disable=SC2086  # CTEST_ARGS is words for ctest
           docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=2G \
-            -v "$RUNNER_TEMP/ccache:/ccache" -v "$PWD/fw:/src:ro" "${{ steps.dev.outputs.image }}" bash /src/docker/test.sh $CTEST_ARGS
+            -v "$RUNNER_TEMP/ccache:/ccache" -v "$RUNNER_TEMP/ctest-logs:/logs" -v "$PWD/fw:/src:ro" \
+            "${{ steps.dev.outputs.image }}" bash /src/docker/test.sh $CTEST_ARGS
+      # A failed test's logs (docker/test.sh): a failure that shows once in many runs is seen from them, not run again
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: ctest-logs-${{ matrix.arch }}
+          path: ${{ runner.temp }}/ctest-logs
+          if-no-files-found: ignore
+          retention-days: 14
       - name: give the ccache back to the runner's user
         if: always()
         run: docker run --rm -v "$RUNNER_TEMP/ccache:/ccache" "${{ steps.dev.outputs.image }}" chown -R "$(id -u):$(id -g)" /ccache || true
