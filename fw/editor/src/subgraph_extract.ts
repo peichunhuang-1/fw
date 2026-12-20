@@ -2,9 +2,11 @@
 // their stead. Every connection that crossed the selection's edge goes through a port of the sub-graph: data (and
 // config:// / robot://<r>/hardware URIs) into an input, out of an output, a resource of the box into a resources port,
 // a call out into a calls port and a call in into a serves port. Edges among the chosen blocks, and the groups made
-// only of them, move into the file. No VS Code imports, so unit tests run in Node.
+// only of them, move into the file. The graph's taps of the chosen blocks stay the graph's: they name the instance
+// (its port, or the block inside it), and the file gets none: what a graph records is its own, not the sub-graph's.
+// No VS Code imports, so unit tests run in Node.
 import { Document, parse as parseYaml } from "yaml";
-import { addBlock, addEdge, declaredNames, remove } from "./graph_edits";
+import { addBlock, addEdge, declaredNames, remove, retargetTaps } from "./graph_edits";
 import type { PortRole } from "../shared/protocol";
 
 // What a block's port is, as the canvas knows it from the manifest: null when it cannot be told (an input, then)
@@ -169,8 +171,20 @@ export function extractSubgraph(text: string, names: readonly string[], instance
   flowAt(["ports"], 1);
   const subgraph = doc.toString({ lineWidth: 0 });
 
-  // The graph: the blocks go (their edges, taps and groups with them), the instance comes, and its edges
-  let graph = remove(text, { nodes: [...names], edges: [] });
+  // The graph's taps of the chosen blocks name the instance now (ui-lab 07 F1: they were dropped without a word): an
+  // output that became a port of the sub-graph by that port, any other by the block inside it, <instance>/<block>...
+  const outputPort = new Map(Object.entries(ports.outputs).map(([port, end]) => [end, port]));
+  const retargeted = retargetTaps(text, (field, name) => {
+    // A block's output b.p; anything else starts with its block (or a nested instance): b, b/key, j/b.p, j/probe
+    const block = field === "output" && !name.includes("/") ? nodeOf(name) : name.split("/")[0];
+    if (!chosen.has(block)) return null;
+    const port = field === "output" ? outputPort.get(name) : undefined;
+    return port !== undefined ? `${instance}.${port}` : `${instance}/${name}`;
+  });
+  if ("error" in retargeted) return retargeted;
+
+  // The graph: the blocks go (their edges and groups with them), the instance comes, and its edges
+  let graph = remove(retargeted.text, { nodes: [...names], edges: [] });
   if ("error" in graph) return graph;
   if (declaredNames(graph.text).has(instance)) return { error: `'${instance}' is already in this graph` };
   graph = addBlock(graph.text, box, instance, "subgraph", ref);

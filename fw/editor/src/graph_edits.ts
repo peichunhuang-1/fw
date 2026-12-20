@@ -774,6 +774,28 @@ export function remove(text: string, what: Removal): EditResult {
   return { text: apply(text, splices) };
 }
 
+// The taps' names rewritten in place: what `to` gives for a tap's output, trace, key or probe (null: left as it is).
+// The rest of each tap (its switches, period, comments) stays as written.
+export function retargetTaps(text: string, to: (field: "output" | "trace" | "key" | "probe", name: string) => string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const taps = pairOf(p.root, "taps")?.value;
+  if (!isSeq(taps)) return { text };
+  const splices: Splice[] = [];
+  for (const t of taps.items) {
+    if (!isMap(t)) continue;
+    for (const field of ["output", "trace", "key", "probe"] as const) {
+      const v = pairOf(t, field)?.value;
+      if (!isScalar(v) || typeof v.value !== "string") continue;
+      const now = to(field, v.value);
+      if (now === null || now === v.value) continue;
+      const [start, end] = (v as unknown as Located).range;
+      splices.push([start, end, scalarText(now, t.flow === true || taps.flow === true)]);
+    }
+  }
+  return { text: apply(text, splices) };
+}
+
 // ---- Boxes ----
 
 export function boxNames(text: string): string[] {
@@ -1009,6 +1031,22 @@ export function setGroupKey(text: string, name: string, key: string, value: stri
   }
   if (at) return { error: `${name}.${key} is not a single value: change it in the text` };
   return placed(text, p.root!, ["groups", name], `${key}: ${value}`);
+}
+
+// A single value of a box (workers): in place if it is there, added if not; null takes it out
+export function setBoxKey(text: string, name: string, key: string, value: string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const b = pairOf(pairOf(p.root, "boxes")?.value, name);
+  if (!b || !isMap(b.value)) return { error: `there is no box '${name}' written as a map in this file` };
+  const at = pairOf(b.value, key);
+  if (value === null) return at ? { text: apply(text, dropItems(text, b.value, b.key, (i) => i === at)) } : { text };
+  if (at && at.value && isScalar(at.value)) {
+    const colon = colonAfter(text, at.key);
+    return { text: apply(text, [[colon + 1, contentEnd(at.value), " " + value]]) };
+  }
+  if (at) return { error: `${name}.${key} is not a single value: change it in the text` };
+  return placed(text, p.root!, ["boxes", name], `${key}: ${value}`);
 }
 
 // The smallest single change from one text to the other, so undo and the rest of the file stay as they were

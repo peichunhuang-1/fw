@@ -419,9 +419,22 @@ function placeNodes(graph: GraphView, layout: Positions) {
     n.x = layout[n.id].x;
     n.y = layout[n.id].y;
   }
-  // A band with nodes in place grows from them; one with none starts below everything so far
+  // A band with nodes in place grows from them; one with none starts below everything so far. A new node also goes
+  // below any node already in its column, of its own band or another's: bands with nodes in place can lie side by
+  // side, and it was put on a node of the other one (ui-lab 07 F5, controller over io's tf)
   const place = () => {
     let bottom: number | null = fixed.length > 0 ? Math.max(...fixed.map(bottomOf)) : null;
+    const taken: Placed[] = [...fixed];
+    const clearOf = (n: Placed) => {
+      for (let moved = true; moved; ) {
+        moved = false;
+        for (const m of taken)
+          if (Math.abs(m.x - n.x) < COLUMN && m.y < bottomOf(n) + ROW_GAP && n.y < bottomOf(m) + ROW_GAP) {
+            n.y = bottomOf(m) + ROW_GAP;
+            moved = true;
+          }
+      }
+    };
     for (const band of bands) {
       const here = band.filter((n) => layout[n.id]);
       const rest = band.filter((n) => !layout[n.id]);
@@ -436,6 +449,8 @@ function placeNodes(graph: GraphView, layout: Positions) {
         const c = column.get(n.id)!;
         n.x = c * COLUMN;
         n.y = used.get(c) ?? top;
+        clearOf(n);
+        taken.push(n);
         used.set(c, bottomOf(n) + ROW_GAP);
         bottom = Math.max(bottom ?? bottomOf(n), bottomOf(n));
       }

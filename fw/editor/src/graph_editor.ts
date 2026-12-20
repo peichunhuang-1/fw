@@ -1,5 +1,6 @@
 // A graph file on the canvas. The text document is the truth: undo, the unsaved mark, saving and outside changes are
 // VS Code's (§4.9).
+import { exampleHint } from "./input_hint";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -19,7 +20,7 @@ import { buildProject, waitFor } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
 import { periodProblem, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, recordersOf, setRobot, replaceRobot, setInstance, setSimKey, tapsOf, addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide, nodeOf, addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe, PROBE_NAME } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, setBoxKey, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, recordersOf, setRobot, replaceRobot, setInstance, setSimKey, tapsOf, addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide, nodeOf, addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe, PROBE_NAME } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import { durationProblem } from "./tree_header";
 import type { EditResult, OnError } from "./graph_edits";
@@ -154,7 +155,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private periods = new Map<string, number>();  // a resource tap's, by pid and name: the statistics do not say it
   // Tests answer in place of the input box
   ask = (prompt: string, placeHolder: string, problem?: (value: string) => string | null, value?: string) =>
-    vscode.window.showInputBox({ prompt, placeHolder, value, validateInput: problem ? (v) => problem(v) ?? undefined : undefined });
+    vscode.window.showInputBox({ prompt, placeHolder: exampleHint(placeHolder), value,
+                                 validateInput: problem ? (v) => problem(v) ?? undefined : undefined });
   // A choice shown at once with what is known now; what comes later (the running world, asked for seconds) is added
   // below it as it comes, the list busy till then. The rows shown do not move and the highlighted one stays highlighted:
   // put first, the late rows took the Enter or the click meant for the row the user was on (ui-lab 2026-12-15-03 F1).
@@ -265,6 +267,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return [...this.panels].some((p) => p.active);
   }
 
+  // A group's tab is in front. It is a panel with no document of its own, so VS Code's Save does nothing there: fw's
+  // Save, on Ctrl+S while the context key fw.groupTab is set, saves the graph the group is in (ui-lab 05 F4)
+  get groupTabActive(): boolean {
+    return [...this.groupPanels.values()].some((p) => p.active);
+  }
+
   // A group's own tab: its blocks, on a canvas of their own (§4.3 groups). It goes with the graph's tab, or with the group.
   openGroup(group: string) {
     const open = this.groupPanels.get(group);
@@ -274,6 +282,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.groupPanels.set(group, panel);
     this.editor.showPage(panel, group);
     this.attach(panel);
+    panel.onDidChangeViewState(() => this.editor.groupTabChanged());
+    panel.onDidDispose(() => this.editor.groupTabChanged());
+    this.editor.groupTabChanged();
   }
 
   attach(panel: vscode.WebviewPanel) {
@@ -350,6 +361,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
           break;
         case "renameBox":
           void this.edit((text) => renameBox(text, m.from, m.to));
+          break;
+        case "setBoxWorkers":
+          void this.setBoxWorkers(m.box);
           break;
         case "moveToBox":
           void this.moveBlocksToBox(m.nodes, m.box);
@@ -1076,7 +1090,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (!name || groupNameProblem(name, taken)) return;
     const period = (await this.ask(`How often ${name} runs a cycle`, "2ms", periodProblem))?.trim();
     if (!period || periodProblem(period)) return;
-    const jitter = (await this.ask("Warn when a cycle starts later than this part of the period (empty: 10%)", "10%",
+    const jitter = (await this.ask("Warn when a cycle starts later than this part of the period (empty: 10%)", "20%",
       (v) => (v.trim() === "" ? null : jitterProblem(v))))?.trim();
     if (jitter === undefined || (jitter !== "" && jitterProblem(jitter))) return;
     const rt = (await this.ask("Its thread's realtime priority, SCHED_FIFO 1 to 99 (empty: normal scheduling)", "80",
@@ -1163,13 +1177,27 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (!g) return;
     const ask = {
       period: { prompt: `How often ${group} runs a cycle`, hint: "2ms", now: g.period, problem: periodProblem, optional: false },
-      jitter_warn: { prompt: "Warn when a cycle starts later than this part of the period (empty: 10%)", hint: "10%", now: g.jitterWarn, problem: jitterProblem, optional: true },
+      jitter_warn: { prompt: "Warn when a cycle starts later than this part of the period (empty: 10%)", hint: "20%", now: g.jitterWarn, problem: jitterProblem, optional: true },
       rt_priority: { prompt: "Its thread's realtime priority, SCHED_FIFO 1 to 99 (empty: normal scheduling)", hint: "80", now: g.rtPriority === null ? null : String(g.rtPriority), problem: (v: string) => intProblem(v, 1, 99), optional: true },
       cpu: { prompt: "The CPU its thread is pinned to (empty: any)", hint: "3", now: g.cpu === null ? null : String(g.cpu), problem: (v: string) => intProblem(v, 0, null), optional: true },
     }[key];
     const v = (await this.ask(ask.prompt, ask.hint, (x) => (ask.optional && x.trim() === "" ? null : ask.problem(x)), ask.now ?? undefined))?.trim();
     if (v === undefined || (v === "" && !ask.optional) || (v !== "" && ask.problem(v))) return;
     await this.edit((text) => setGroupKey(text, group, key, v === "" ? null : v));
+  }
+
+  // A box's workers, from the thread count in its header (ui-lab 08 F3: the text was the only way)
+  async setBoxWorkers(box: string) {
+    let now: string | undefined;
+    try {
+      const root = parseYaml(this.viewText()) as { boxes?: Record<string, { workers?: unknown } | null> } | null;
+      const w = root?.boxes?.[box]?.workers;
+      if (typeof w === "number" || typeof w === "string") now = String(w);
+    } catch { /* the text does not parse: asked with no value */ }
+    const problem = (x: string) => (x.trim() === "" ? null : intProblem(x, 1, null));
+    const v = (await this.ask(`The threads that run ${box}'s handlers (workers; empty: 2)`, "4", problem, now))?.trim();
+    if (v === undefined || problem(v)) return;
+    await this.edit((text) => setBoxKey(text, box, "workers", v === "" ? null : v));
   }
 
   // In lockstep, how long a box waits for a step's data before it goes on without them (sim: step_timeout; empty: 2s)
@@ -2548,6 +2576,15 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     return [...this.sessions.values()];
   }
 
+  // The graph whose group's tab is in front, for Ctrl+S there (fw.groupTab)
+  groupTabSession(): GraphSession | undefined {
+    return [...this.sessions.values()].find((s) => s.groupTabActive);
+  }
+
+  groupTabChanged() {
+    void vscode.commands.executeCommand("setContext", "fw.groupTab", this.groupTabSession() !== undefined);
+  }
+
   // An open graph's check placed diagnostics in this tree file: its say, with the load-time checks, wins
   treeClaimed(uri: vscode.Uri): boolean {
     return [...this.sessions.values()].some((s) => s.placesDiagnosticsIn(uri));
@@ -2628,7 +2665,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
   }
 
   askGraphName = (problem: (value: string) => string | null) => vscode.window.showInputBox({
-    prompt: "The new graph's name: its file is graphs/<name>.graph.yaml", placeHolder: "nav", validateInput: (v) => problem(v) ?? undefined });
+    prompt: "The new graph's name: its file is graphs/<name>.graph.yaml", placeHolder: exampleHint("nav"), validateInput: (v) => problem(v) ?? undefined });
 
   async newGraph() {
     const folders = vscode.workspace.workspaceFolders ?? [];
@@ -2642,7 +2679,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     const setup = this.setupScript(defaultUri);
     const configured = setup ? await this.env.get(setup) : null;
     const distro = configured?.env?.ROS_DISTRO ?? process.env.ROS_DISTRO ??
-      await vscode.window.showInputBox({ prompt: "ROS distribution for this graph", placeHolder: "humble" });
+      await vscode.window.showInputBox({ prompt: "ROS distribution for this graph", placeHolder: exampleHint("humble") });
     if (!distro?.trim()) return;
     // Only its name is asked, as a new tree's is: a save dialog adds the two-part ending a second time
     const active = vscode.window.activeTextEditor?.document.uri;

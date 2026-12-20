@@ -48,9 +48,9 @@ function FileTapSwitches({ kind, refName, box }: { kind: Exclude<FileTapKind, "k
   const { taps, recording } = useContext(FileTapContext);
   const tap = taps.find((t) => t.kind === kind && t.ref === refName);
   const title = (which: TapSwitch) =>
-    which === "publish" ? `Written in taps:: every run publishes it on /fw/tap/...`
-      : box === null || recording.includes(box) ? "Written in taps:: every run records it"
-      : `Written in taps:, and sets tap_record: true on box ${box}, which recording needs`;
+    which === "publish" ? "Written in the graph's taps; every run publishes it on /fw/tap/..."
+      : box === null || recording.includes(box) ? "Written in the graph's taps; every run records it"
+      : `Written in the graph's taps, and sets tap_record: true on box ${box}, which recording needs`;
   const one = (which: TapSwitch) => (
     <label className="tap-switch" title={title(which)}>
       <input type="checkbox" data-file-tap={`${refName}/${which}`} checked={tap?.[which] ?? false}

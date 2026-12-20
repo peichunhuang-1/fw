@@ -105,6 +105,13 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     }),
     vscode.commands.registerCommand("fw.extractSubgraph", (context: { nodes: string[] }) => activeSession()?.extractSubgraph(context.nodes)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),
+    // Ctrl+S in a group's tab saves its graph (ui-lab 05 F4). The context key can lag a tab change: with no group's
+    // tab in front, it is VS Code's own Save, so a text file is never left unsaved by it
+    vscode.commands.registerCommand("fw.saveGraph", async () => {
+      const s = editor.groupTabSession();
+      if (s) return void (await s.doc.save());
+      await vscode.commands.executeCommand("workbench.action.files.save");
+    }),
     // The canvas toolbar's Build, from the command palette (04-tutorial-b2 F1): the project of the graph in front
     vscode.commands.registerCommand("fw.build", () => {
       const s = activeSession();

@@ -509,6 +509,11 @@ html, body, #root {
   white-space: nowrap;
 }
 
+.box-threads:hover {
+  color: var(--ui-fg);
+  text-decoration: underline;
+}
+
 .box-empty {
   padding: var(--sp-4) var(--sp-3);
   color: var(--ui-fg-muted);

@@ -1237,6 +1237,24 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.ok((await textOf(uri)).includes("  loop: { period: 2ms, blocks: [e, a] }\n"));
   });
 
+  // ui-lab 05 F4: a group's tab is a panel with no document, so VS Code's Save did nothing there; fw's, bound to Ctrl+S
+  // while a group's tab is in front (fw.groupTab), saves the graph
+  test("Save in a group's tab saves its graph", async () => {
+    const { uri, session } = await open(LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n");
+    await until("its node", () => count(session, loop), (n) => n === 1);
+    await openTab(session);
+    const doc = await vscode.workspace.openTextDocument(uri);
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(uri, new vscode.Position(0, 0), "# changed\n");
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    assert.ok(doc.isDirty);
+    const api = await editorApi();
+    await until("the group's tab in front", () => api.groupTabSession() === session);
+    await vscode.commands.executeCommand("fw.saveGraph");
+    await until("saved", () => !doc.isDirty);
+    assert.ok(fs.readFileSync(uri.fsPath, "utf8").startsWith("# changed\n"));
+  });
+
   test("a port wired to the outline's side in the group's tab is shown on its node; its line deleted, it is not", async () => {
     const text = LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n";
     const { uri, session } = await open(text);
@@ -1359,6 +1377,17 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.equal(await textOf(uri), TWO_BOXES);
     const saved = await until("the layout", () => fs.existsSync(layoutOf(uri)) && JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")));
     assert.ok(saved.nodes.a && saved.nodes.b);
+  });
+
+  // ui-lab 08 F3: a box's workers had no control on the canvas
+  test("double-clicking a box's thread count sets its workers", async () => {
+    const { uri, session } = await open(TWO_BOXES);
+    await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
+    const asked: (string | undefined)[] = [];
+    session.ask = async (_prompt, _hint, _problem, value) => { asked.push(value); return "6"; };
+    await session.probe({ action: "dblclick", selector: `${frame("p")} .box-threads` });
+    await editedTo(uri, (t) => /\n  p:\n(.*\n)*?    workers: 6\n/.test(t));
+    assert.deepEqual(asked, [undefined], "no workers written: none offered");
   });
 
   test("a new box, its new name, and deleting it with all that is in it", async () => {

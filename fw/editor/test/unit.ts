@@ -7,6 +7,7 @@ import * as path from "node:path";
 import test from "node:test";
 import { forTarget, readCheckOutput, runCheck, runningPorts } from "../src/check";
 import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
+import { setBoxKey } from "../src/graph_edits";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf, recordersOf } from "../src/graph_edits";
 import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets , dropOldSimKeys } from "../src/graph_edits";
 import { addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide } from "../src/graph_edits";
@@ -17,6 +18,7 @@ import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
 import { extractSubgraph } from "../src/subgraph_extract";
+import { exampleHint } from "../src/input_hint";
 import { graphToSubgraph, subgraphToGraph } from "../src/subgraph_view";
 import { parse as parseYaml } from "yaml";
 import type { PortRole } from "../shared/protocol";
@@ -193,6 +195,25 @@ edges:
   assert.deepEqual([at("y").y, at("z").y], [0, 200], "as the layout says, crossing or not");
   const free = parse(text);
   assert.equal(new Set(free.blocks.map((b) => `${b.x},${b.y}`)).size, 4, "every node gets a place of its own");
+});
+
+// ui-lab 07 F5: a new block of a band with nodes in place went on a node of another band beside it (controller over tf)
+test("a new node goes clear of the nodes of other bands in its column", () => {
+  const text = `boxes:
+  control:
+    blocks:
+      goal: { algorithm: x }
+      controller: { algorithm: x }
+  io:
+    blocks:
+      tf: { algorithm: x }
+edges:
+  - goal.o -> controller.i
+`;
+  const placed = parseGraph(text, null, { goal: { x: 0, y: 100 }, tf: { x: 300, y: 100 } }).graph!;
+  const at = (id: string) => placed.blocks.find((b) => b.id === id)!;
+  assert.equal(at("controller").x, 300);
+  assert.ok(at("controller").y > at("tf").y + 56, `controller at y ${at("controller").y}, tf at ${at("tf").y}`);
 });
 
 test("only the columns inside a band change: bands stay in file order", () => {
@@ -2410,7 +2431,7 @@ test("a group folds into one node with the ports chosen for it and those joined 
     source, sourcePort, target, targetPort, crossesBoxes: false });
   const graph = {
     boxes: ["b"], resources: [], uris: [],
-    blocks: [block("e", 100, 50, [], ["angle", "spare"]), block("a", 300, 40, ["joint", "stop"], []), block("x", 0, 0, ["in"], ["out"])],
+    blocks: [block("e", 100, 50, [], ["angle", "spare"]), block("a", 300, 40, ["joint", "stop"], []), block("x", -400, 0, ["in"], ["out"])],
     edges: [edge("e", "angle", "a", "joint"), edge("x", "out", "a", "stop"), edge("e", "angle", "x", "in")],
     groups: [{ id: "loop", period: "2ms", blocks: ["e", "a"], jitterWarn: null, rtPriority: null, cpu: null }],
     world: { id: WORLD_ID, robot: "", name: null, instance: null, mode: "realtime", stepTimeout: null, resources: null, robotName: null, inRobots: false,
@@ -2441,6 +2462,12 @@ test("a group folds into one node with the ports chosen for it and those joined 
   assert.deepEqual(unfoldIds(graph, ["loop:loop", "x"]), ["e", "a", "x"]);
   const plain = { ...graph, groups: [] };
   assert.equal(foldGroups(plain), plain, "no group: the graph as it is");
+  // ui-lab 07 F4: a block not in the group at the corner of the group's blocks (kinematics, under wheel_loop): the
+  // node goes where one of its own blocks is, clear of it
+  const k = block("k", 100, 40, ["cmd"], []);
+  const hidden = { ...graph, blocks: [block("e", 100, 300, [], ["angle", "spare"]), block("a", 400, 40, ["joint", "stop"], []), graph.blocks[2], k] };
+  const moved = foldGroups(hidden).blocks.find((b) => b.id === "loop:loop")!;
+  assert.deepEqual([moved.x, moved.y], [400, 40]);
 });
 
 test("a group's pins sit at their ports' heights, in their order, never closer than a step, the unmeasured last", () => {
@@ -3218,6 +3245,68 @@ test("Extract to Subgraph moves blocks of one box into a file and routes every c
   const c = extractSubgraph(clash, ["a", "b"], "pair", "pair.subgraph.yaml", roleOf);
   assert.ok(!("error" in c));
   assert.deepEqual(c.ports.inputs, { x: ["a.x"], b_x: ["b.x"] });
+});
+
+// ui-lab 07 F1: the graph's taps of the moved blocks were dropped without a word. They stay the graph's, naming the
+// instance; the sub-graph file gets none (a sub-graph cannot have taps, and what the graph records is its own)
+test("extractSubgraph keeps the graph's taps of the moved blocks, on the instance", () => {
+  const text = [
+    "boxes:",
+    "  main:",
+    "    tap_record: true",
+    "    blocks:",
+    "      go: { algorithm: GoToGoal }",
+    "      k: { algorithm: Kin }",
+    "      t: { tree: trees/t.tree.yaml }",
+    "      j: { subgraph: subgraphs/inner.subgraph.yaml }",
+    "edges:",
+    "  - go.cmd -> k.cmd",
+    "taps:",
+    "  - { output: go.cmd, record: true }  # the command",
+    "  - { output: go.debug, publish: true }",
+    "  - { output: k.out, record: true }",
+    "  - { trace: t, record: true }",
+    "  - { key: t/goal, publish: true }",
+    "  - { probe: j/tracking, record: true }",
+    "  - { output: j/b.p, record: true }",
+    "",
+  ].join("\n");
+  const roleOf = () => "output" as PortRole;
+  const r = extractSubgraph(text, ["go", "t", "j"], "ctl", "subgraphs/ctl.subgraph.yaml", roleOf);
+  assert.ok(!("error" in r), "error" in r ? r.error : "");
+  const g = parseYaml(r.graph) as { taps: Record<string, unknown>[] };
+  assert.deepEqual(g.taps, [
+    { output: "ctl.cmd", record: true },          // an output that became the sub-graph's port: by that port
+    { output: "ctl/go.debug", publish: true },    // one that did not: by the block inside
+    { output: "k.out", record: true },            // not moved: as it was
+    { trace: "ctl/t", record: true },
+    { key: "ctl/t/goal", publish: true },
+    { probe: "ctl/j/tracking", record: true },
+    { output: "ctl/j/b.p", record: true },
+  ]);
+  assert.match(r.graph, /- \{ output: ctl\.cmd, record: true \} {2}# the command$/m);
+  assert.equal((parseYaml(r.subgraph) as Record<string, unknown>).taps, undefined);
+});
+
+// ui-lab 08 F3: a box's workers from the canvas
+test("setBoxKey writes, changes and takes out a box's workers", () => {
+  const text = "boxes:\n  slam:\n    blocks:\n      a: { algorithm: x }\n  io:\n    workers: 1  # one\n    blocks: {}\n";
+  const added = setBoxKey(text, "slam", "workers", "6");
+  assert.ok(!("error" in added));
+  assert.equal((parseYaml(added.text) as { boxes: { slam: { workers: number } } }).boxes.slam.workers, 6);
+  const changed = setBoxKey(text, "io", "workers", "3");
+  assert.ok(!("error" in changed) && changed.text.includes("    workers: 3  # one\n"), "error" in changed ? changed.error : changed.text);
+  const gone = setBoxKey(text, "io", "workers", null);
+  assert.ok(!("error" in gone) && !gone.text.includes("workers"), "error" in gone ? gone.error : gone.text);
+  assert.match((setBoxKey(text, "nope", "workers", "2") as { error: string }).error, /no box 'nope'/);
+});
+
+// ui-lab 05 F2: grey text read as a value. An example says it is one
+test("exampleHint marks an example as one", () => {
+  assert.equal(exampleHint("2ms"), "e.g. 2ms");
+  assert.equal(exampleHint("e.g. 2ms"), "e.g. 2ms");
+  assert.equal(exampleHint("empty: not written"), "empty: not written");
+  assert.equal(exampleHint(""), "");
 });
 
 // A sub-graph on the canvas (UX plan §2.4): its blocks and resources go under one box and come back, text and all

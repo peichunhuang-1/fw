@@ -39,11 +39,35 @@ export function groupPins(graph: GraphView, group: string, exposed: Record<strin
   return { inputs: pins(false), outputs: pins(true) };
 }
 
+// About a node's size on the canvas, to tell whether two overlap
+const NODE_WIDTH = 240;
+const NODE_HEAD = 56;
+type Rect = { x: number; y: number; w: number; h: number };
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const blockRect = (b: { x: number; y: number; inputs?: unknown[]; outputs?: unknown[] }): Rect =>
+  ({ x: b.x, y: b.y, w: NODE_WIDTH, h: NODE_HEAD + PORT_ROW * Math.max(b.inputs?.length ?? 0, b.outputs?.length ?? 0, 1) });
+
+function foldedAt(members: GraphBlock[], inputs: number, outputs: number, others: Rect[]): { x: number; y: number } {
+  const h = NODE_HEAD + PORT_ROW * Math.max(inputs, outputs, 1);
+  const corner = { x: Math.min(...members.map((b) => b.x)), y: Math.min(...members.map((b) => b.y)) };
+  const free = (at: { x: number; y: number }) => !others.some((o) => overlaps({ ...at, w: NODE_WIDTH, h }, o));
+  if (free(corner)) return corner;
+  const places = [...members].sort((a, b) => a.y - b.y || a.x - b.x).map((b) => ({ x: b.x, y: b.y }));
+  return places.find(free) ?? corner;
+}
+
 // The graph with each group folded into one node, showing its pins; what only joins its blocks to each other is in its
-// own tab. It is where its blocks' corner is.
+// own tab. It is where its blocks' corner is, unless a node that is not one of them is there (the corner of the
+// members' box can be another block's place: ui-lab 07 F4, kinematics hidden under wheel_loop); then where one of its
+// blocks is, the first that leaves every other node clear.
 export function foldGroups(graph: GraphView, exposed: Record<string, string[]> = {}, target: Target = "real"): GraphView {
   const owner = foldedInto(graph);
   if (owner.size === 0) return graph;
+  const others: Rect[] = [
+    ...graph.blocks.filter((b) => !owner.has(b.id)).map(blockRect),
+    ...graph.resources.map((r) => blockRect(r)),
+    ...graph.uris.map((u) => blockRect(u)),
+  ];
   const folded: GraphBlock[] = [];
   for (const g of graph.groups) {
     const members = graph.blocks.filter((b) => owner.get(b.id) === LOOP_ID + g.id);
@@ -54,8 +78,9 @@ export function foldGroups(graph: GraphView, exposed: Record<string, string[]> =
       id: LOOP_ID + g.id, label: g.id, box: members[0].box, kind: "loop", type: g.period ?? "no period", source: null, missing: false,
       inputs: ports(false), outputs: ports(true), handlers: [], threads: null, reentrant: false, onError: null, restartBackoff: null,
       canRestart: false, actuator: false, watchdogs: [], actuate: null, sim: {}, targets: null, simPorts: null,
-      x: Math.min(...members.map((b) => b.x)), y: Math.min(...members.map((b) => b.y)),
+      ...foldedAt(members, pins.inputs.length, pins.outputs.length, others),
     });
+    others.push(blockRect(folded[folded.length - 1]));
   }
   const edges: GraphEdge[] = [];
   for (const e of graph.edges) {

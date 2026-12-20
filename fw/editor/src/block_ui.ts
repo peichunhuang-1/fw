@@ -1,5 +1,6 @@
 // What the graph's and the tree's New block share once the questions are answered (§6 M6 / M8 supplement A3, B2, B4):
 // the type picker, and the build that brings the new block into the palette.
+import { exampleHint } from "./input_hint";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -42,7 +43,7 @@ export async function pickTypeRow(title: string, types: TypeRow[]): Promise<stri
     pick.show();
   });
   if (label !== OTHER_TYPE) return label;
-  const typed = await vscode.window.showInputBox({ title, prompt: "The type ID", placeHolder: "my_pkg/Grid, or my_pkg::Params", value: filter.trim() === OTHER_TYPE ? "" : filter.trim(),
+  const typed = await vscode.window.showInputBox({ title, prompt: "The type ID", placeHolder: exampleHint("my_pkg/Grid, or my_pkg::Params"), value: filter.trim() === OTHER_TYPE ? "" : filter.trim(),
     validateInput: (v) => typeIdProblem(v.trim()) ?? undefined });
   return typed?.trim() || undefined;
 }
@@ -145,9 +146,12 @@ async function buildPackage(pkg: string, s: BuildSteps): Promise<boolean> {
     s.fail(`${pkg} did not build: ${why} (Output: fw build)`);
     return false;
   }
-  // A build that went well says so too, without a message to close
-  s.output.appendLine(`built in ${seconds()} s`);
-  vscode.window.setStatusBarMessage(`$(check) ${pkg} built in ${seconds()} s`, 5000);
+  // A build that went well says so until it is closed: a status-bar message of 5 s was gone before a user who looked
+  // away saw it, and the build seemed to end with nothing (ui-lab 06 F7). A notification with a button stays up.
+  const took = seconds();
+  s.output.appendLine(`built in ${took} s`);
+  void vscode.window.showInformationMessage(`${pkg} built in ${took} s`, "Show Output")
+    .then((chosen) => { if (chosen) s.output.show(true); });
   return true;
 }
 
