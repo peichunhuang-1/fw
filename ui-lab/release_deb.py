@@ -8,8 +8,8 @@ next to fw's origin (github.com/<owner>/<project>). <version> is a release, 0.1.
 it, the release of the commit fw's submodule records (the set released together). <arch> is the lab image's,
 amd64 or arm64. The file is checked against the release's SHA256SUMS, and kept: a second call downloads nothing.
 
-The repositories are private: a token that can read their contents, from GH_TOKEN, GITHUB_TOKEN or `gh auth token`
-(README.md). GITHUB_API_URL points elsewhere (the tests' fake GitHub).
+The repositories are public: no token is needed. One is used when there is one (GH_TOKEN, GITHUB_TOKEN or
+`gh auth token`), for GitHub's higher rate limit. GITHUB_API_URL points elsewhere (the tests' fake GitHub).
 """
 import hashlib
 import json
@@ -73,8 +73,7 @@ def token():
         r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
         if r.returncode == 0 and r.stdout.strip():
             return r.stdout.strip()
-    fail("no GitHub token: set GH_TOKEN to one that can read the projects' contents (ui-lab/README.md), "
-         "or log in with gh auth login")
+    return None  # the repositories are public
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -84,8 +83,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def get(url, tok, accept="application/vnd.github+json"):
     """GitHub's answer to url. An asset answers with a redirect to its storage: followed without the token"""
-    req = urllib.request.Request(url, headers={"Accept": accept, "Authorization": f"Bearer {tok}",
-                                               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "fw-ui-lab"})
+    headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "fw-ui-lab"}
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.build_opener(NoRedirect).open(req, timeout=60) as r:
             return r.read()
@@ -98,7 +99,8 @@ def get(url, tok, accept="application/vnd.github+json"):
         if e.code == 404:
             return None
         if e.code in (401, 403):
-            fail(f"GitHub refused the token ({e.code}): it needs read access to the project's contents")
+            fail(f"GitHub refused the request ({e.code}): " + ("the token in GH_TOKEN/GITHUB_TOKEN/gh may be expired; "
+                 "unset it and try again" if tok else "rate limit? set GH_TOKEN, or try again later"))
         fail(f"GitHub answered {e.code} for {url}")
     except urllib.error.URLError as e:
         fail(f"cannot reach {url}: {e.reason}")
@@ -131,7 +133,7 @@ def main():
     tok = token()
     body = get(f"{API}/repos/{repo}/releases/tags/{tag}", tok)
     if body is None:
-        fail(f"{repo} has no release {tag} (or the token cannot see the repository)")
+        fail(f"{repo} has no release {tag} (or the repository is not public)")
     release = json.loads(body)
     assets = {a["name"]: a for a in release.get("assets", [])}
     debs = [n for n in assets if ours(n)]

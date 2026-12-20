@@ -23,7 +23,7 @@ The argument is a mission: a file in `ui-lab/missions/` (by name or number), or 
    or `ui-lab/lab.sh up --start diffbot_fw@b1`: the project as the tutorial leaves it after B1, built, from
    `fw/examples/tutorial.yaml`), with `--no-build` added when fw did not change. A `--deb` in it installs a
    package the project needs (orb_slam3_fw's .deb for B6): `--deb orb_slam3_fw` downloads the release fw's submodule
-   records (lab.sh needs GH_TOKEN for it, ui-lab/README.md); if it says there is no token, ask the user to set one.
+   records (the projects are public: no token needed; a GH_TOKEN, if set, is used for the rate limit).
 3. The findings file is `ui-lab/findings/<mission>.md` (the mission file's name, `03-tutorial-b1.md`; a goal in the
    user's words gets a short name of its own). One file per mission: a re-run rewrites it, git keeps the runs before.
    If it exists, it is the previous run: note `git log -1 --format=%h -- <file>`, keep its findings in mind for the
