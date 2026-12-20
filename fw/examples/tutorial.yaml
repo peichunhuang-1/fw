@@ -32,3 +32,9 @@ diffbot_fw:
     - params/.gitkeep
     - systems/.gitkeep
     - types/.gitkeep
+    - .devcontainer/Dockerfile    # FROM: the fw release main is built on (RELEASING.md, bump-fw)
+    - .devcontainer/devcontainer.json
+    - .github/dependabot.yml      # the project's CI and releases, which the tutorial does not make
+    - .github/workflows/bump-fw.yml
+    - .github/workflows/ci.yml
+    - .github/workflows/release.yml
