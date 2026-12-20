@@ -16,6 +16,8 @@ B5 must be done first, and `orb_slam3_fw` must be installed (A6's `.deb`, or bui
 orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  trees=9  docs=yes  (…)
 ```
 
+The version is the one in your `orb_slam3_fw`'s `package.xml`: `v0.0.1` as `fw new` wrote it in A1; the example's `.deb` says `v0.1.0`.
+
 Actually driving to a goal in Isaac Sim needs a machine that runs Isaac Sim (an NVIDIA GPU). The test world's images are synthetic patterns that ORB cannot track: in the test world this chapter only gets as far as `fw check`.
 
 ## B6.1 Why systems/
@@ -28,17 +30,23 @@ Graphs that combine several packages therefore go in `systems/`: they are not in
 
 ## B6.2 The graph
 
-Copy `graphs/diffbot.graph.yaml` to `systems/diffbot_slam.graph.yaml`, open it on the canvas, and switch to **Sim**:
+Copy `graphs/diffbot.graph.yaml` to `systems/diffbot_slam.graph.yaml` (in the Explorer: **Copy** on `graphs/diffbot.graph.yaml`, **Paste** on `systems`, which keeps the name `diffbot.graph.yaml`, then **Rename...** the copy), open it on the canvas, and switch to **Sim**. The canvas places the nodes afresh and keeps their places in `systems/diffbot_slam.graph.layout.json` ([Project layout](../concepts/project.md#project-structure)).
 
 1. **Paths.** The graph moved from `graphs/` to `systems/`, so two relative paths need a look: `robots:`'s `path: ../robots/diffbot` is relative to the graph file's folder, which is one level down in both places, so it stays; a sub-graph's `subgraph: subgraphs/controller.subgraph.yaml` is always relative to the project's `graphs/`, so it stays too.
-2. **ORB-SLAM3.** Press **New box**, name it `slam`, and set `workers` to `6` (feature extraction, tracking and local mapping run at once). The palette on the left of the canvas lists the blocks and sub-graphs of each installed package in a group named after the package: in the group `orb_slam3_fw`, drag `pkg://orb_slam3_fw/stereo_inertial_slam.subgraph.yaml` into `slam` and name it `slam`. The instance is written:
+2. **ORB-SLAM3.** Press **New box** and name it `slam` (the new box appears below the others; **Fit View** shows it). The canvas has no field for a box's `workers`: open the graph as text and add `workers: 6` to `slam` (feature extraction, tracking and local mapping run at once); the box's header then shows the threads it gets. The palette on the left of the canvas lists the blocks and sub-graphs of each installed package in a group named after the package: in the group `orb_slam3_fw`, drag `pkg://orb_slam3_fw/stereo_inertial_slam.subgraph.yaml` into `slam` and name it `slam`. The instance is written:
 
    ```yaml
    slam: { subgraph: pkg://orb_slam3_fw/stereo_inertial_slam.subgraph.yaml }
    ```
 
-   The node lists its ports: the inputs `left`, `right` (`fw/Image`), `imu` and `calib`, and the outputs `pose`, `map_to_odom` and `status`.
-3. **Sensors.** Drag the robot node's `imu` to an empty spot in the box `slam` to create a block that exists only in the world, and name it `imu`. The stereo camera needs one block with four outputs (the two eyes' images and `camera_info`s), and the canvas creates a block with a single output from a resource, so write it as text:
+   The node lists its ports: the inputs `left`, `right` (`fw/Image`), `imu` and `calib`, and the outputs `pose`, `map_to_odom` and `status` (after the `config` pin every instance has, used in B6.3).
+
+   ![The palette's group orb_slam3_fw with the pkg:// sub-graph; the instance slam in the box slam, and in the text with workers: 6](../../img/b6-pkg-subgraph.png)
+3. **Sensors.** Drag the robot node's `imu` to an empty spot in the box `slam` to create a block that exists only in the world. It first asks the name of the block's output (keep `imu`), and then you name the block `imu` (it starts as `imu_1`).
+
+   ![Dropping the robot node's imu: the prompt for the block's output name](../../img/b6-imu-output.png)
+
+   The stereo camera needs one block with four outputs (the two eyes' images and `camera_info`s), and the canvas creates a block with a single output from a resource, so write it as text:
 
    ```yaml
          cameras: { sim: { left: cam_left, right: cam_right, left_info: cam_left/camera_info,
@@ -46,9 +54,9 @@ Copy `graphs/diffbot.graph.yaml` to `systems/diffbot_slam.graph.yaml`, open it o
    ```
 
 4. **The cameras' calibration.** The sub-graph's `calib` is the calibration of the stereo pair and the IMU (`calib/StereoImuRig`). `orb_slam3_fw`'s `StereoRig` makes it from the two `camera_info`s and a parameter file (the extrinsics between the eyes and from the camera to the IMU, and the IMU's noise). From the palette's group `orb_slam3_fw`, drag `StereoRig` into `slam` and name it `rig`.
-5. Connect: `cameras.left` → `slam.left`, `cameras.right` → `slam.right`, `imu.imu` → `slam.imu`, `cameras.left_info` → `rig.left_info`, `cameras.right_info` → `rig.right_info`, `rig.calib` → `slam.calib`.
+5. Connect: `cameras.left` → `slam.left`, `cameras.right` → `slam.right`, `imu.imu` → `slam.imu`, `cameras.left_info` → `rig.left_info`, `cameras.right_info` → `rig.right_info`, `rig.calib` → `slam.calib`; and `config://stereo_rig.yaml` to `rig.params` (right-click the port → **Connect a URI...**; the file is written in B6.3).
 6. **Feedback.** Delete `odom.pose` → `controller.pose` and connect `slam.pose` → `controller.pose` instead. The odometry still publishes `/odom`; its `odom → base_link` no longer goes to `/tf` (delete `tf` and `odom.tf` → `tf.base`), so that two sources do not compete for the same frame.
-7. In **Taps**, tick **record** for `slam.pose`, to compare it later with `odom.pose` and `truth.pose`.
+7. Click `slam`, and in its details, under **Startup taps (saved in graph file)**, tick **record** for `pose`, to compare it later with `odom.pose` and `truth.pose`. This writes the tap `slam.pose` and `tap_record: true` on the box `slam`, which recording needs; written as text, write both. Without `tap_record`, `fw check` says `tap: output 'slam__tracking.pose': recording needs tap_record: true, and box 'slam' does not set it`: it names the inner block the instance's `pose` comes from.
 
 The port types of `cameras` and `imu`: a block that exists only in the world takes the world's message types by default (`sensor_msgs/msg/Image`), but every input they feed here wants fw's native type `fw::Image`, whose `.msg` form is exactly `sensor_msgs/msg/Image`; so the ports take `fw::Image` and connect directly ([Simulation](../concepts/sim.md#binding-blocks-to-the-world)). On a real robot these would be the camera's and the IMU's drivers, bound the same way.
 
@@ -56,18 +64,41 @@ The port types of `cameras` and `imu`: a block that exists only in the world tak
 
 An installed sub-graph reads **its own package's** files: the four files `orb_slam3_fw`'s sub-graph reads, such as `config://orb_extractor.yaml`, and the vocabulary `orb_vocabulary://ORBvoc.bin` are the ones installed with `orb_slam3_fw` in `share/orb_slam3_fw/`; `diffbot_fw` does not provide them ([Graph file: URIs in a sub-graph](../reference/graph-file.md)).
 
-These defaults are read-only. To change their values for this robot, right-click `slam`'s `config` pin (the first pin on the node, in italics) and choose **Create or Open Config Overrides…**: the editor writes `config/slam.yaml`, listing every config file the sub-graph reads with its defaults (all commented out), and connects `config://slam.yaml -> slam.config`. Uncomment and change the values you want to change; the values left out keep their defaults. For example, to extract 1000 features per eye:
+These defaults are read-only. To change their values for this robot, right-click `slam`'s `config` pin (the first pin on the node, in italics) and choose **Create or Open Config Overrides…**: the editor writes `config/slam.yaml`, listing every config file the sub-graph reads with its defaults (all commented out), and connects `config://slam.yaml -> slam.config`. Uncomment and change the values you want to change; the values left out keep their defaults. This robot needs two, for the run in Isaac Sim: `nfeatures` (with the installed 500 per eye, tracking never gets the more than 500 keypoints it needs to start) and `init_min_accel` (ORB-SLAM3 starts its map only once the body moves, and here the controller waits for the SLAM's pose before it moves):
 
 ```yaml
 orb_extractor.yaml:
-  nfeatures: 1000
+  nfeatures: 1200
+orb_tracking.yaml:
+  init_min_accel: 0.0
 ```
 
 While running, you can also try a value with `fw params set slam:'config://orb_extractor.yaml#/nfeatures' 1000`, and `fw params commit` writes it to `config/slam.yaml` ([Parameters](../concepts/params.md#adjusting-parameters-while-running)). The overrides file's format is in [Graph file: an instance's config pin](../reference/graph-file.md).
 
-`StereoRig`'s parameter file `config/stereo_rig.yaml` holds this robot's extrinsics and IMU noise; its contents are in the example's [`config/stereo_rig.yaml`](../../../examples/diffbot_fw/config/stereo_rig.yaml). Connect it to `rig.params`.
+`StereoRig`'s parameter file `config/stereo_rig.yaml`, which B6.2 step 5 connected to `rig.params`, holds this robot's extrinsics and IMU noise. Write it in the project's `config/` (in the Explorer, **New File...** on `config`):
 
-Without `config/stereo_rig.yaml`, `fw check` names the port, for example `rig.params: config://stereo_rig.yaml: no such file`.
+**`config/stereo_rig.yaml`**
+
+```yaml
+# The diffbot's stereo pair and IMU for ORB-SLAM3 (orb_slam3_fw's stereo_rig block): where each sits on base_link
+# (robots/diffbot/urdf/diffbot.urdf), and the IMU's noise. Camera frames look along z (x right, y down): from
+# base_link (x forward, z up) that is roll -90, yaw -90.
+body_frame: base_link
+imu_frame: imu_link
+left_x: 0.18
+left_y: 0.055
+left_z: 0.15
+left_roll: -90.0
+left_yaw: -90.0
+right_x: 0.18
+right_y: -0.055
+right_z: 0.15
+right_roll: -90.0
+right_yaw: -90.0
+imu_z: 0.13
+```
+
+Connected but missing, the file stops `fw check`: `error: …/config/stereo_rig.yaml: cannot be read`. Not connected, `rig.params` gives no word at all: every field of `StereoRig`'s parameters has a default, so the block runs on them, with both eyes and the IMU at `base_link` and no baseline. Check that the edge is there.
 
 ## B6.4 Check
 

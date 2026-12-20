@@ -49,7 +49,10 @@ pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (o
   `graphs/subgraphs/<name>.subgraph.yaml` with `blocks`, `edges` and `ports`, placed as
   `<instance>: { subgraph: subgraphs/<name>.subgraph.yaml }` in a box (or `pkg://<pkg>/<name>.subgraph.yaml` from an
   installed package); connect `<instance>.<port>`, never the inner `<instance>__<block>` names (see
-  `en/reference/graph-file.md`).
+  `en/reference/graph-file.md`). fw's messages may name them (`slam__tracking.pose`): fix it on `<instance>.<port>`.
+- A parameter port whose struct gives every field a DEFAULT may stay unconnected without a word from `fw check`: when
+  the block needs this project's values (extrinsics, gains), connect its `config://` file. A `record: true` tap needs
+  `tap_record: true` on the box of its block.
 - Unknown keys in graph and parameter files are errors, never ignored. `fw check --json` gives each diagnostic a
   `code`; `fw explain <code>` says why and how to fix it. Look an error message up in
   `en/reference/errors.md`. A `§` number in a message refers to the framework's design plan, not to these pages.
