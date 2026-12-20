@@ -18,7 +18,7 @@ if [ "${LAB_REBUILD:-1}" = 1 ] || [ ! -x /cache/opt-fw/bin/fw ]; then
     mkdir -p "$W"
     # tar keeps the files' times, so ninja builds again only what changed
     tar -C /src --format=posix --exclude=./build --exclude=./build-tsan --exclude=./build-base --exclude=./build-release \
-        --exclude=./editor --exclude=./viewer --exclude=./docs/tours --exclude=./tests/fixtures/ekf_nav \
+        --exclude=./editor --exclude=./viewer --exclude=./tests/fixtures/ekf_nav \
         --exclude=./examples/orb_slam3_fw --exclude=./examples/diffbot_fw -cf - . | tar -C "$W" -xf -
     cmake -S "$W/fw_msgs" -B /cache/b_msgs -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/cache/opt-fw \
         -DBUILD_TESTING=OFF > /cache/msgs.log 2>&1 || { tail -30 /cache/msgs.log; exit 1; }

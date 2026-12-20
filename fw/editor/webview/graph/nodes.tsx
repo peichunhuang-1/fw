@@ -332,7 +332,10 @@ export function Box({ data }: NodeProps<BoxNode>) {
           rename={(from, to) => host.postMessage({ type: "renameBox", from, to })}
         />
         {state && <span className={`box-state box-state-${state}`} title="Its lifecycle state">{state}</span>}
-        <span className="box-threads" title="workers + THREADS - 1 of its blocks">{threads}</span>
+        <span className="box-threads" title="Its threads: workers + THREADS - 1 of its blocks. Double-click to set workers"
+          onDoubleClick={(e) => { e.stopPropagation(); host.postMessage({ type: "setBoxWorkers", box: data.box }); }}>
+          {threads || "workers"}
+        </span>
         <Badge marks={marks} />
       </div>
       {data.empty && <div className="box-empty">Empty: drop blocks here</div>}

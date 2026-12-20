@@ -251,6 +251,19 @@ code, doc = run("--stdin", text=placed.replace("left.out -> a.a", "left.nope -> 
 port = [d for d in doc["diagnostics"] if d["code"] == "subgraph_port"]
 check(code == 1 and port and port[0]["line"] == 11 and "has no output 'nope'" in port[0]["message"],
       "a connection to a port the instance does not have: %s" % doc["diagnostics"])
+# A tap of an instance's output: its message names it as written (left.out, left/p.out), not by the name it runs under
+# (left__q.out), which is nowhere in the file (ui-lab 08 F2); the editor still finds it by ports, in run names
+tapped = placed + "taps:\n  - { output: left.out, record: true }\n  - { output: left/p.out, record: true }\n"
+code, doc = run("--stdin", text=tapped)
+taps = [d for d in doc["diagnostics"] if d["message"].startswith("tap")]
+check(code == 1 and any("'left.out'" in d["message"] for d in taps) and any("'left/p.out'" in d["message"] for d in taps) and
+      not any("__" in d["message"] for d in taps) and any("left__q.out" in d["ports"] for d in taps),
+      "a tap of an instance names it as written: %s" % taps)
+open(graph, "w").write(tapped)
+plain = subprocess.run([fw, "check", graph], capture_output=True, text=True, timeout=60)
+tap_lines = [l for l in plain.stderr.splitlines() if l.startswith("error: tap")]
+check(any("'left.out'" in l for l in tap_lines) and not any("__" in l for l in tap_lines),
+      "fw check names it as written too: %s" % plain.stderr)
 open(os.path.join(project, "graphs", "subgraphs", "pair.subgraph.yaml"), "a").write("boxes: {}\n")
 code, doc = run("--stdin", text=placed)
 bad = [d for d in doc["diagnostics"] if "a sub-graph runs in the box of its instance" in d["message"]]

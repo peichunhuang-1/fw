@@ -9,10 +9,12 @@
 
 compare leaves out what a build or a run writes (build/ install/ log/ out/ .fw/, *.layout.json, launch files) and
 compares YAML files (graphs, robot.yaml, config/) as data: comments, quotes, the order of keys, a key whose value is
-empty (the editor's edges: []) and the spaces around an edge's arrow do not count; the order of a list does. XML
+empty (the editor's edges: []) and the spaces around an edge's arrow do not count; the order of a list does, but
+for a graph's edges (a fan-out x -> [a, b] counted as its two edges), taps and a group's blocks. XML
 files (package.xml) are compared as elements, in any order. Exit 0 when they are the same, 1 when not.
 """
 import fnmatch
+import json
 import re
 import xml.etree.ElementTree as ET
 import io
@@ -74,7 +76,40 @@ def data(text, path):
         if key == "edges" and isinstance(v, str):
             return re.sub(r"\s*->\s*", " -> ", v.strip())
         return v
-    return strip(yaml.safe_load(text))
+
+    # Lists whose order means nothing to fw, compared as sets (05-tutorial-b3 F7): the edges, one per target (a fan-out
+    # `x -> [a, b]` is the two edges x -> a and x -> b), the taps, and a group's blocks (a cycle's order comes from its
+    # connections). Any other list keeps its order.
+    def key_of(x):
+        return json.dumps(x, sort_keys=True, default=str)
+
+    def edge_set(edges):
+        out = []
+        for e in edges:
+            if isinstance(e, str) and " -> " in e:
+                src, dst = e.split(" -> ", 1)
+                dst = dst.strip()
+                targets = [t.strip() for t in dst[1:-1].split(",")] if dst.startswith("[") and dst.endswith("]") else [dst]
+                out += [f"{src.strip()} -> {t}" for t in targets if t]
+            elif isinstance(e, dict) and isinstance(e.get("to"), list):
+                out += [{**e, "to": t} for t in e["to"]]
+            else:
+                out.append(e)
+        return sorted(out, key=key_of)
+
+    def unordered(doc):
+        if not isinstance(doc, dict):
+            return doc
+        if isinstance(doc.get("edges"), list):
+            doc["edges"] = edge_set(doc["edges"])
+        if isinstance(doc.get("taps"), list):
+            doc["taps"] = sorted(doc["taps"], key=key_of)
+        for g in (doc.get("groups") or {}).values() if isinstance(doc.get("groups"), dict) else []:
+            if isinstance(g, dict) and isinstance(g.get("blocks"), list):
+                g["blocks"] = sorted(g["blocks"], key=key_of)
+        return doc
+    loaded = strip(yaml.safe_load(text))
+    return unordered(loaded) if path.endswith((".graph.yaml", ".subgraph.yaml")) else loaded
 
 
 def skipped(path):

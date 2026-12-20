@@ -354,6 +354,7 @@ export type FromWebview =
   // at: the middle of the canvas when it was pressed, where the block goes once built (M6 / M8 supplement B3)
   | { type: "newBlock"; at?: { x: number; y: number; box: string | null } | null }
   | { type: "renameBox"; from: string; to: string }
+  | { type: "setBoxWorkers"; box: string }  // ask for the box's workers (ui-lab 08 F3: no control for it)
   | { type: "moveToBox"; nodes: string[]; box: string }
   // Control-loop groups (§4.3 groups): a new one of these blocks; blocks dragged into a group (null: out of theirs);
   // one of its settings (null: taken out)

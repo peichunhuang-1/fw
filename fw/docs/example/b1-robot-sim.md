@@ -20,7 +20,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/peic
 code diffbot_fw
 ```
 
-`fw new` 產生的資料夾見[專案的結構](../concepts/project.md#專案的結構)。兩張範例圖之後不用，先刪除：
+`fw new` 產生的資料夾見[專案的結構](../concepts/project.md#專案的結構)。本教學之後的指令都在專案資料夾 `diffbot_fw/` 裡、開發容器的終端機中執行（Reopen in Container 之後，VS Code 的終端機就開在這裡；在本機的終端機先 `cd diffbot_fw`）。兩張範例圖之後不用，先刪除：
 
 ```bash
 rm -r graphs/example*.graph.yaml

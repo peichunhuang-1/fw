@@ -66,7 +66,12 @@ case "${1:-}" in
     echo "$PROJECT" > "$DIR/state/project"   # the MCP server's project/, and status's
     # Host network: VS Code's CDP listens on 127.0.0.1 only, and the host's MCP server must reach it.
     # ROS stays on this machine (ROS_LOCALHOST_ONLY) in a domain of its own.
+    # Realtime as the project's dev container allows it (.devcontainer/devcontainer.json: SYS_NICE, rtprio 99), so that a
+    # group with rt_priority runs as in the tutorial (05-tutorial-b3 F6); on all cores but the first two, so that a
+    # realtime thread that spins cannot starve the host's VS Code window and agents
+    cpus=$(nproc); cpuset=$([ "$cpus" -gt 2 ] && echo "2-$((cpus - 1))" || echo "0-$((cpus - 1))")
     docker run -d --name "$NAME" --network host --shm-size=1g \
+      --cap-add=SYS_NICE --ulimit rtprio=99 --cpuset-cpus="${LAB_CPUS:-$cpuset}" \
       -v "$REPO/fw:/src:ro" -v "$HERE/inside:/lab-inside:ro" -v "$DIR:/lab" -v fw-ui-lab-cache:/cache \
       -e LAB_UID="$(id -u)" -e LAB_GID="$(id -g)" -e LAB_PROJECT="$PROJECT" -e LAB_CDP_PORT="$PORT" \
       -e LAB_FRESH="$fresh" -e LAB_REBUILD="$build" -e LAB_PASSWD="${LAB_PASSWD:-1}" -e LAB_SEED="${start:+1}" \

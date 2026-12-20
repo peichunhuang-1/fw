@@ -267,9 +267,14 @@ FW_REGISTER_ROS_INPUT(estop_in, OUTPUTS(("stop", fw::Bool)));           // /esto
 1. 把 `SpeedEstimator`、`WheelPid`、`kinematics` 拖進 `drive`，分別命名為 `estimator`、`pid`、`kinematics`。把 `cmd_in` 與 `estop_in` 也拖進 `drive`，命名為 `cmd`、`estop`；放下時介面詢問 topic，分別回答 `/cmd_vel`、`/estop`。
 2. 拉線：`motors.encoders` → `estimator.angles`、`estimator.speeds` → `pid.speeds`、`pid.torque` → `motors.torque`、`cmd.cmd` → `kinematics.cmd`、`kinematics.setpoint` → `pid.setpoint`、`estop.stop` → `pid.estop`。
 3. 參數：`estimator.params` 接 `config://estimator.yaml`，`pid.gains` 接 `config://wheel_pid.yaml`；從 robot 節點的 **hardware** 再拉到 `pid.hw` 與 `kinematics.hw`。
-4. 選取 `motors`、`estimator`、`pid`（按住 Shift 拖曳框選），按工具列的 **New group**：名稱 `wheel_loop`，週期 `2ms`，`rt_priority` `80`。三個 block 收合成一個洋紅色虛線的節點。
+4. 選取 `motors`、`estimator`、`pid`（按住 Shift 拖曳框選，或按住 Ctrl 逐一點選），按工具列的 **New group**。它依序問五件事，欄位裡的灰字只是範例，每一項都要自己輸入：名稱 `wheel_loop`；週期 `2ms`；週期開始晚多少才警告：留空（10%）；即時優先權 `80`（即 `rt_priority`）；綁定的 CPU：留空。三個 block 收合成一個虛線外框的節點 `wheel_loop`。做完第 5 步之前外框是紅的，帶一個錯誤：`block 'motors' runs in group 'wheel_loop', at its period; its own period does not apply`。
+
+   ![剛按完 New group 的 wheel_loop：拿掉 motors 自己的 period 之前是紅的](../img/b3-new-group.png)
+
 5. 以文字開啟圖檔，拿掉 `motors` 的 `period: 2ms`：在 group 裡，device 何時讀由 group 決定。
-6. 在 **Taps** 勾選 `estimator.speeds`、`kinematics.setpoint`、`pid.torque` 的 **record**，並把 `motors.encoders` 的 publish 取消。
+6. 在各 block 詳情的 **Startup taps (saved in graph file)** 下開啟 tap：勾選 `estimator.speeds`、`kinematics.setpoint`、`pid.torque` 的 **record**，並取消 `motors.encoders` 的 **publish**。`motors`、`estimator`、`pid` 這時在 group 裡：雙擊 `wheel_loop` 節點開啟 group 自己的分頁，在那裡點選它們。在圖的分頁 `drive.graph.yaml` 存檔。
+
+   ![group 的分頁：estimator 的詳情，speeds 勾了 record](../img/b3-startup-taps.png)
 
 每個週期，`motors` 先讀編碼器，`estimator` 接著估測，`pid` 最後送出力矩，力矩當場寫進 `motors`，全部在 `wheel_loop` 自己的執行緒上依序完成，不經過框的 worker。`kinematics.setpoint` 來自 group 外，所以 `pid.setpoint` 必須是 `latest`：group 的成員只能由 group 內的資料觸發，group 外的資料以 `latest` 讀最新的一筆。`pid.estop` 是緊急停止的輸入，例外：它可以來自 group 外，而且一到就處理。
 
@@ -333,6 +338,9 @@ ros2 topic pub -t 20 -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.4}}"
 ```
 
 - 點 `wheel_loop` 節點：詳情面板列出週期數（每秒約 500）、錯過的週期、起始延遲、執行時間，以及兩次週期開始之間的最長間隔。機器很忙時（同時建置、在 VM 裡執行），起始延遲超過週期的 10% 會出現 `group 'wheel_loop': a cycle started … late` 的警告。
+
+  ![執行中 wheel_loop 的詳情：週期數、錯過的週期、起始延遲、執行時間、最長間隔](../img/b3-group-details.png)
+
 - 命令停止 0.3 s 後（`setpoint_timeout`），`pid` 把目標視為 0，輪子煞停。
 - 停止後，`out/runs/` 下最新的資料夾有 `drive-*.mcap`：以 fw viewer 開啟，把 `estimator.speeds` 與 `kinematics.setpoint` 畫在同一張圖上，可以看到轉速跟上目標的過程（[錄製、回放與重播](../concepts/recording.md)）。
 
@@ -343,6 +351,8 @@ ros2 topic pub --once /estop std_msgs/msg/Bool "{data: true}"
 ```
 
 `pid` 轉為 error，訊息為 `emergency stop on 'estop': commands are not handled until the box is activated again`；詳情面板的 `safe stops` 多了 `emergency 1`，之後的 `speeds` 計入 `not handled`，力矩維持 0。按 **Stop** 再按 **Run**，鎖住解除。
+
+![/estop 之後 pid 的詳情：error、latched、safe stops: emergency 1、not handled 持續增加](../img/b3-estop.png)
 
 **在世界裡。** 測試世界開著時切到 **Sim**，按 **Run · sim**，送同樣的命令。這次輪子推動車身：
 

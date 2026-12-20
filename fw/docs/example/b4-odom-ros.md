@@ -27,7 +27,7 @@ fw scaffold WheelOdom --kind algorithm --class --input angles=diffbot_fw/WheelAn
 rate: 50.0   # Hz
 ```
 
-骨架只有 `angles` 的處理函式。重設的服務以 `SERVES` 宣告：block 有多個處理函式時，每一個都要寫明它用到的輸入（`USES`）與可能送出的輸出（`EMITS`），所以 `angles` 從 `INPUTS` 移到 `ON(...)`：
+`config/odom.yaml` 要自己寫：`fw scaffold` 不寫設定檔。加了 `--class`，骨架裡觸發輸入 `angles` 已經有自己的處理函式 `ON(...)`。重設的服務以 `SERVES` 加上：block 有多個處理函式時，每一個都要寫明它用到的輸入（`USES`）與可能送出的輸出（`EMITS`）：
 
 **`algorithms/WheelOdom/WheelOdom.cpp`**
 
@@ -122,7 +122,7 @@ FW_REGISTER_ALGORITHM_CLASS(WheelOdom,
 - 三個輸出都是 `fw::Optional`：每次都積分，但最多每秒送出 `rate` 次。沒有寫 `fw::Msg` 的輸出沿用觸發輸入的時間戳記。
 - `on_reset` 與 `on_angles` 不會同時執行，可以直接修改成員。回覆以 `fw::Responder` 送出，也可以先保存、稍後再回覆。服務的規則見[呼叫連線](../concepts/calls.md)。
 
-這個檔案用到 `std_srvs`，手寫的部分不會自動補上相依套件：在 `CMakeLists.txt` 加上 `find_package(std_srvs REQUIRED)`，把 `${std_srvs_TARGETS}` 加進 `fw_add_blocks(LIBRARIES ...)`；在 `package.xml` 加上 `<depend>std_srvs</depend>`。
+埠的型別所需的 ROS 套件，`fw scaffold` 已經加進 `CMakeLists.txt` 與 `package.xml`（`fw/Odometry` 的 `nav_msgs`）。這個檔案另外用到 `std_srvs`，手寫的部分不會自動補上相依套件：在 `CMakeLists.txt` 加上 `find_package(std_srvs REQUIRED)`，把 `${std_srvs_TARGETS}` 加進 `fw_add_blocks(LIBRARIES ...)`；在 `package.xml` 加上 `<depend>std_srvs</depend>`。
 
 ## B4.2 ROS 邊界：輸出、TF 與 service
 
@@ -165,15 +165,19 @@ FW_REGISTER_ROS_SERVICE_IN(odom_reset_in, std_srvs::srv::Trigger, &reset_failed)
 | `odom_reset_in` | 接收外部對一個 `std_srvs/srv/Trigger` service 的請求，轉交給圖內提供這項服務的 block。請求在圖內失敗或逾時時，`reset_failed` 決定回覆的內容 |
 | `goal_in` | B5 的目標，一併先加上 |
 
-按 **Build**。
+開啟 `graphs/drive.graph.yaml`，按畫布工具列的 **Build**（命令選擇區的 `fw: Build` 也要圖在前面）。建置成功時會有訊息說明（通知，或較舊的版本在狀態列顯示幾秒），新的 block 出現在 palette；輸出在 **Output** › **fw build**（`-- GLOB mismatch!` 之類的行是 CMake 發現了新檔案，不是錯誤）。
 
 ## B4.3 放上圖
 
-1. 把 `WheelOdom` 拖進 `drive`，命名為 `odom`。拉線 `motors.encoders` → `odom.angles`；`odom.params` 接 `config://odom.yaml`；robot 節點的 **hardware** 拉到 `odom.hw`。
-2. 把 `odom_reset_in` 拖進 `drive`，命名為 `reset`；service 名稱回答 `/reset_odom`，timeout 回答 `1s`（外部的 ROS client 沒有可以依循的預設，所以這一題沒有預設值）。拉線 `reset.call` → `odom.reset`。
-3. 把 `odom_out` 拖到框外，選 **New box…**，輸入 `io`，命名為 `ros`，topic 回答 `/odom`；再把 `odom_tf` 拖進 `io`，命名為 `tf`。拉線 `odom.odom` → `ros.odom`、`odom.tf` → `tf.base`。
-4. 在 **Taps** 勾選 `odom.pose` 的 **record**。
-5. 以文字開啟圖檔，在 `io` 加上 `workers: 1` 與 `priority: { nice: 10 }`。
+1. 把 `WheelOdom` 拖進 `drive`，命名為 `odom`。`odom.params` 接 `config://odom.yaml`（與 B2 相同，在埠上按右鍵 → **Connect a URI...**）；robot 節點的 **hardware** 拉到 `odom.hw`。
+2. 拉線 `motors.encoders` → `odom.angles`。`motors` 在 group `wheel_loop` 裡，group 節點只顯示已經接到 group 外的埠，所以上面還沒有 `motors.encoders`：雙擊 `wheel_loop` 開啟 group 的分頁，在那裡把 `motors.encoders` 拉到 group 外框右側的 `+`。回到圖的分頁，`wheel_loop` 節點多了 `motors.encoders`，把它拉到 `odom.angles`（[控制迴圈：在編輯器裡建立](../concepts/control-loop.md#在編輯器裡建立)）。
+
+   ![左：圖的分頁，wheel_loop 顯示 motors.encoders，接到 odom.angles。右：group 的分頁，motors.encoders 接到外框右側](../img/b4-group-port.png)
+
+3. 把 `odom_reset_in` 拖進 `drive`。它先問 service 名稱（回答 `/reset_odom`），再問 timeout（`1s`：灰字 `2s` 只是範例；外部的 ROS client 沒有可以依循的預設，所以這一題沒有預設值），最後在畫布上為 block 命名：`reset`。拉線 `reset.call` → `odom.reset`。
+4. 把 `odom_out` 拖到框外，選 **New box…**。它先問框的名稱（`io`；灰字只是範例），再問 topic（`/odom`，欄位裡已經填好），最後為 block 命名 `ros`。再把 `odom_tf` 拖進 `io`，命名為 `tf`。拉線 `odom.odom` → `ros.odom`、`odom.tf` → `tf.base`。
+5. 點選 `odom`，在它詳情的 **Startup taps (saved in graph file)** 下勾選 `pose` 的 **record**。
+6. 以文字開啟圖檔，在 `io` 加上 `workers: 1` 與 `priority: { nice: 10 }`。
 
 圖檔新增的部分：
 
@@ -209,11 +213,13 @@ taps:
 
 ## B4.4 執行
 
-**Run · sim**（或 **Run · real**），開兩個終端機：
+按 **Run · real**，或在測試世界開著時按 **Run · sim**（[B1.3](b1-robot-sim.md#b13-啟動測試世界)；沒有世界時，兩個框都以 `no simulated world within 10 s` 停下）。開兩個終端機：
 
 ```bash
 ros2 run teleop_twist_keyboard teleop_twist_keyboard     # 以鍵盤開動機器人
 ```
+
+開發容器的映像檔沒有 `teleop_twist_keyboard`：以 `sudo apt-get update && sudo apt-get install -y ros-humble-teleop-twist-keyboard` 安裝（要保留就把這個套件加進 `.devcontainer/Dockerfile`），或像 B3 那樣送固定的命令：`ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.2}, angular: {z: 0.5}}"`。
 
 ```bash
 ros2 topic echo /odom --field pose.pose.position
@@ -221,13 +227,13 @@ ros2 run tf2_ros tf2_echo odom base_link
 ros2 service call /reset_odom std_srvs/srv/Trigger
 ```
 
-開一段距離後呼叫 `/reset_odom`，回覆為 `success=True, message='odometry reset'`，`/odom` 的位置回到原點附近。在 sim target 下比較 `/odom` 與 `/fw/tap/drive/truth/pose`：直線行駛時兩者幾乎相同；原地轉圈多次後，里程計的方向逐漸偏離真值。輪速里程計會漂移，B6 以 ORB-SLAM3 的位姿取代它作為回饋。
+開一段距離後呼叫 `/reset_odom`，回覆為 `success=True, message='odometry reset'`，`/odom` 的位置回到原點附近。在 sim target 下比較 `/odom` 與真實位姿 `ros2 topic echo /fw/tap/drive/truth/pose --field pose.pose.position`：直線行駛時兩者幾乎相同；原地轉圈多次後，里程計的方向逐漸偏離真值。輪速里程計會漂移，B6 以 ORB-SLAM3 的位姿取代它作為回饋。
 
 ## 確認
 
 - `fw check graphs/drive.graph.yaml` 與 `--target sim` 都印出 `ok (2 box(es), 11 block(s))`。
 - `ros2 service call /reset_odom std_srvs/srv/Trigger` 的回覆為 `success=True`。
-- `ros2 run tf2_ros tf2_echo odom base_link` 印出與 `/odom` 相同的位置。
+- 機器人停著時，`ros2 run tf2_ros tf2_echo odom base_link` 印出與 `/odom` 相同的位置。
 
 ## 延伸閱讀
 

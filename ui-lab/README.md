@@ -72,9 +72,8 @@ cd ui-lab/mcp && npm install && cd ..
 
 `--deb <專案>[@<版本>]` 從範例專案的 GitHub Release 下載與實驗室映像同架構的 `.deb`（`release_deb.py`），以 Release 的
 `SHA256SUMS` 驗證，留在 `$LAB_DIR/deb-cache/`，下次不再下載。沒寫版本時，用 fw 的 submodule 記錄的那一版（一起發布的那組）。
-專案是私有的，下載要 GitHub token：在 GitHub 的 *Settings > Developer settings > Fine-grained tokens* 建一個，
-*Repository access* 選 `diffbot_fw` 與 `orb_slam3_fw`，*Permissions* 只給 *Contents: Read-only*，然後在執行 `lab.sh` 的
-shell 設 `export GH_TOKEN=<token>`（或安裝 `gh` 並 `gh auth login`）。token 不要寫進任何檔案。
+專案是公開的，下載不需要 token；shell 有 `GH_TOKEN`（或 `gh auth login` 過）時會帶上，只為了 GitHub 較高的
+請求上限。token 不要寫進任何檔案。
 
 然後在 Claude Code 裡：`/ui-explore 01`（或 `missions/` 裡的任一個，或直接寫一個目標）。
 
@@ -86,6 +85,7 @@ shell 設 `export GH_TOKEN=<token>`（或安裝 `gh` 並 `gh auth login`）。to
 | `LAB_PROJECT` | `demo` | `fw new` 的專案名稱 |
 | `LAB_CDP_PORT` | `9222` | VS Code 的 CDP 埠（容器用 host 網路） |
 | `LAB_IMAGE` | `fw-dev-editor:humble` | 容器映像 |
+| `LAB_CPUS` | 第 3 顆起的所有核心（`2-<n-1>`） | 容器可用的 CPU（`docker run --cpuset-cpus`）。容器有即時排程的權限（`--cap-add=SYS_NICE --ulimit rtprio=99`，與專案的開發容器相同），留下前兩顆給主機的 VS Code 與 agent |
 | `LAB_PASSWD` | `1` | `0`：使用者的 uid 不加進容器的 `/etc/passwd`，如同 `docker run -u <uid>`；測查詢使用者名稱會失敗的環境 |
 
 ## 已知的限制

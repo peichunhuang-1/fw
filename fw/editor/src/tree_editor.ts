@@ -1,5 +1,6 @@
 // A tree file (graphs/trees/*.tree.yaml) on a canvas of its own (§4.13, K1). As with graph files the text document is
 // the truth: undo, the unsaved mark and saving are VS Code's, so the control and data views share one history.
+import { exampleHint } from "./input_hint";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -84,7 +85,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   pickLeafKind = async () => (await vscode.window.showQuickPick(LEAF_KINDS, { title: "What kind of BT algorithm" }))?.scaffold;
   // New block's questions (B4), as the graph editor asks them
   askChecked = (prompt: string, placeHolder: string, problem: (value: string) => string | null) =>
-    vscode.window.showInputBox({ prompt, placeHolder, validateInput: (v) => problem(v) ?? undefined });
+    vscode.window.showInputBox({ prompt, placeHolder: exampleHint(placeHolder), validateInput: (v) => problem(v) ?? undefined });
   openFile = async (file: string) => void await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)),
     { viewColumn: this.besideColumn() });
   // The instance whose numbers it shows (K2, S6d L1), and its box's last two samples (L2)

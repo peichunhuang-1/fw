@@ -267,9 +267,14 @@ Open `graphs/drive.graph.yaml`:
 1. Drag `SpeedEstimator`, `WheelPid` and `kinematics` into `drive`, named `estimator`, `pid` and `kinematics`. Drag `cmd_in` and `estop_in` into `drive` too, named `cmd` and `estop`; when they are dropped, the UI asks for the topic: answer `/cmd_vel` and `/estop`.
 2. Connect: `motors.encoders` → `estimator.angles`, `estimator.speeds` → `pid.speeds`, `pid.torque` → `motors.torque`, `cmd.cmd` → `kinematics.cmd`, `kinematics.setpoint` → `pid.setpoint`, `estop.stop` → `pid.estop`.
 3. Parameters: `config://estimator.yaml` to `estimator.params`, `config://wheel_pid.yaml` to `pid.gains`; from the robot node's **hardware**, drag to `pid.hw` and `kinematics.hw` too.
-4. Select `motors`, `estimator` and `pid` (drag a box with Shift held) and press **New group** on the toolbar: name `wheel_loop`, period `2ms`, `rt_priority` `80`. The three blocks fold into one node with a magenta dashed outline.
+4. Select `motors`, `estimator` and `pid` (drag a box around them with Shift held, or Ctrl-click each) and press **New group** on the toolbar. It asks five things in turn, and the grey text in each field is only an example: type each value. Name `wheel_loop`; period `2ms`; how late a cycle may start before a warning: leave it empty (10%); realtime priority `80` (this is `rt_priority`); the CPU to pin it to: leave it empty. The three blocks fold into one node, `wheel_loop`, with a dashed outline. Until step 5 it is red, with one error: `block 'motors' runs in group 'wheel_loop', at its period; its own period does not apply`.
+
+   ![The group wheel_loop just after New group: red until motors' own period is removed](../../img/b3-new-group.png)
+
 5. Open the graph as text and remove `period: 2ms` from `motors`: in a group, the group decides when a device is read.
-6. In **Taps**, tick **record** for `estimator.speeds`, `kinematics.setpoint` and `pid.torque`, and untick publish for `motors.encoders`.
+6. Turn on the taps in each block's details, under **Startup taps (saved in graph file)**: tick **record** for `estimator.speeds`, `kinematics.setpoint` and `pid.torque`, and untick **publish** for `motors.encoders`. `motors`, `estimator` and `pid` are inside the group now: double-click the `wheel_loop` node to open the group's own tab and click them there. Save in the graph's tab, `drive.graph.yaml`.
+
+   ![The group's tab: estimator's details, its speeds ticked for record](../../img/b3-startup-taps.png)
 
 Every period, `motors` reads the encoders first, `estimator` estimates next, and `pid` sends the torque last; the torque is written into `motors` at once. All of it runs in order on `wheel_loop`'s own thread, not on the box's workers. `kinematics.setpoint` comes from outside the group, so `pid.setpoint` must be `latest`: a group's members may only be triggered by data from inside the group, and data from outside is read as the latest value. `pid.estop` is an emergency input and the exception: it may come from outside the group, and it is handled as soon as it arrives.
 
@@ -333,6 +338,9 @@ ros2 topic pub -t 20 -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.4}}"
 ```
 
 - Click the `wheel_loop` node: the details panel shows the cycle count (about 500 per second), missed cycles, start latency, run time, and the longest gap between two cycle starts. On a busy machine (a build at the same time, running in a VM), a start latency over 10% of the period produces the warning `group 'wheel_loop': a cycle started … late`.
+
+  ![wheel_loop's details while it runs: cycles, periods missed, late start, cycle time, longest gap](../../img/b3-group-details.png)
+
 - 0.3 s after the commands stop (`setpoint_timeout`), `pid` takes the target as 0 and the wheels brake.
 - After stopping, the newest folder under `out/runs/` has `drive-*.mcap`: open it in fw viewer and plot `estimator.speeds` and `kinematics.setpoint` together to see the speed follow the target ([Recording, playback and replay](../concepts/recording.md)).
 
@@ -343,6 +351,8 @@ ros2 topic pub --once /estop std_msgs/msg/Bool "{data: true}"
 ```
 
 `pid` goes to error with the message `emergency stop on 'estop': commands are not handled until the box is activated again`; the details panel's `safe stops` gains `emergency 1`, later `speeds` count as `not handled`, and the torque stays 0. Press **Stop**, then **Run**, to release the latch.
+
+![pid's details after /estop: the error, latched, safe stops: emergency 1, not handled climbing](../../img/b3-estop.png)
 
 **In the world.** With the test world up, switch to **Sim**, press **Run · sim**, and send the same command. This time the wheels drive the body:
 

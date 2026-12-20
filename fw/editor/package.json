@@ -19,6 +19,14 @@
   ],
   "activationEvents": [],
   "contributes": {
+    "keybindings": [
+      {
+        "command": "fw.saveGraph",
+        "key": "ctrl+s",
+        "mac": "cmd+s",
+        "when": "fw.groupTab"
+      }
+    ],
     "views": {
       "explorer": [
         {
@@ -165,6 +173,11 @@
       {
         "command": "fw.build",
         "title": "Build",
+        "category": "fw"
+      },
+      {
+        "command": "fw.saveGraph",
+        "title": "Save the Graph of This Group's Tab",
         "category": "fw"
       },
       {
@@ -329,6 +342,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "fw.saveGraph",
+          "when": "fw.groupTab"
+        },
         {
           "command": "fw.targetSim",
           "when": "activeCustomEditorId == fw.graph && fw.graphTarget != sim"

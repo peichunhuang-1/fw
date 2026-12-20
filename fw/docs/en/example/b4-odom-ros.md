@@ -27,7 +27,7 @@ fw scaffold WheelOdom --kind algorithm --class --input angles=diffbot_fw/WheelAn
 rate: 50.0   # Hz
 ```
 
-The skeleton has only the handler of `angles`. The reset service is declared with `SERVES`: when a block has several handlers, each must state the inputs it uses (`USES`) and the outputs it may send (`EMITS`), so `angles` moves from `INPUTS` into an `ON(...)`:
+Write `config/odom.yaml` yourself: `fw scaffold` writes no config file. With `--class`, the trigger input `angles` already has a handler of its own, `ON(...)`, in the skeleton. Add the reset service with `SERVES`: when a block has several handlers, each must state the inputs it uses (`USES`) and the outputs it may send (`EMITS`):
 
 **`algorithms/WheelOdom/WheelOdom.cpp`**
 
@@ -122,7 +122,7 @@ FW_REGISTER_ALGORITHM_CLASS(WheelOdom,
 - All three outputs are `fw::Optional`: it integrates every time, but sends at most `rate` times a second. Outputs not written as `fw::Msg` take the timestamp of the triggering input.
 - `on_reset` and `on_angles` never run at the same time, so the members can be changed directly. The reply is sent through an `fw::Responder`, which can also be kept and answered later. The rules for services are in [Calls](../concepts/calls.md).
 
-This file uses `std_srvs`, and a hand-written dependency is not added for you: add `find_package(std_srvs REQUIRED)` to `CMakeLists.txt` and `${std_srvs_TARGETS}` to `fw_add_blocks(LIBRARIES ...)`, and `<depend>std_srvs</depend>` to `package.xml`.
+`fw scaffold` already added the ROS packages of the ports' types to `CMakeLists.txt` and `package.xml` (`nav_msgs`, for `fw/Odometry`). This file also uses `std_srvs`, and a hand-written dependency is not added for you: add `find_package(std_srvs REQUIRED)` to `CMakeLists.txt` and `${std_srvs_TARGETS}` to `fw_add_blocks(LIBRARIES ...)`, and `<depend>std_srvs</depend>` to `package.xml`.
 
 ## B4.2 The ROS boundary: outputs, TF and a service
 
@@ -165,15 +165,19 @@ FW_REGISTER_ROS_SERVICE_IN(odom_reset_in, std_srvs::srv::Trigger, &reset_failed)
 | `odom_reset_in` | Takes requests to a `std_srvs/srv/Trigger` service from outside and hands them to the block in the graph that serves it. When a request fails or times out in the graph, `reset_failed` decides the reply |
 | `goal_in` | B5's goal, added now as well |
 
-Press **Build**.
+Open `graphs/drive.graph.yaml` and press **Build** on the canvas toolbar (`fw: Build` in the command palette needs the graph in front too). A build that went well says so (in a notification, or in older versions for a few seconds in the status bar), and the new blocks appear in the palette; its output is in **Output** › **fw build** (lines such as `-- GLOB mismatch!` are CMake noticing the new files, not an error).
 
 ## B4.3 On the graph
 
-1. Drag `WheelOdom` into `drive` and name it `odom`. Connect `motors.encoders` → `odom.angles`; `config://odom.yaml` to `odom.params`; drag the robot node's **hardware** to `odom.hw`.
-2. Drag `odom_reset_in` into `drive` and name it `reset`; answer `/reset_odom` for the service name and `1s` for the timeout (an outside ROS client gives no default to go by, so this question has none). Connect `reset.call` → `odom.reset`.
-3. Drag `odom_out` outside the box, choose **New box…**, enter `io`, name it `ros`, and answer `/odom` for the topic; then drag `odom_tf` into `io` and name it `tf`. Connect `odom.odom` → `ros.odom` and `odom.tf` → `tf.base`.
-4. In **Taps**, tick **record** for `odom.pose`.
-5. Open the graph as text and add `workers: 1` and `priority: { nice: 10 }` to `io`.
+1. Drag `WheelOdom` into `drive` and name it `odom`. Connect `config://odom.yaml` to `odom.params` (right-click the port → **Connect a URI...**, as in B2); drag the robot node's **hardware** to `odom.hw`.
+2. Connect `motors.encoders` → `odom.angles`. `motors` is inside the group `wheel_loop`, and its node shows only the ports already used outside the group, so `motors.encoders` is not on it yet: double-click `wheel_loop` to open the group's tab, and there drag `motors.encoders` to the `+` on the right side of the group's outline. Back in the graph's tab, the `wheel_loop` node now has `motors.encoders`: drag it to `odom.angles` ([Control loops: in the editor](../concepts/control-loop.md#in-the-editor)).
+
+   ![Left, the graph's tab: wheel_loop shows motors.encoders, wired to odom.angles. Right, the group's tab: motors.encoders wired to the outline's right side](../../img/b4-group-port.png)
+
+3. Drag `odom_reset_in` into `drive`. It asks the service name (answer `/reset_odom`), then the timeout (`1s`: the grey `2s` is only an example; an outside ROS client gives no default to go by, so this question has none), and then you name the block on the canvas: `reset`. Connect `reset.call` → `odom.reset`.
+4. Drag `odom_out` outside the box and choose **New box…**. It asks the box's name (`io`; the grey text is an example), then the topic (`/odom`, already in the field), and then you name the block `ros`. Drag `odom_tf` into `io` and name it `tf`. Connect `odom.odom` → `ros.odom` and `odom.tf` → `tf.base`.
+5. Click `odom`; in its details, under **Startup taps (saved in graph file)**, tick **record** for `pose`.
+6. Open the graph as text and add `workers: 1` and `priority: { nice: 10 }` to `io`.
 
 What the graph file gains:
 
@@ -209,11 +213,13 @@ Apart from comments, the finished graph file is the same as the example's [`grap
 
 ## B4.4 Running
 
-**Run · sim** (or **Run · real**), and open two terminals:
+Press **Run · real**, or **Run · sim** with the test world up ([B1.3](b1-robot-sim.md#b13-starting-the-test-world); without it, both boxes stop with `no simulated world within 10 s`). Open two terminals:
 
 ```bash
 ros2 run teleop_twist_keyboard teleop_twist_keyboard     # drive the robot from the keyboard
 ```
+
+`teleop_twist_keyboard` is not in the dev container's image: install it with `sudo apt-get update && sudo apt-get install -y ros-humble-teleop-twist-keyboard` (or add the package to `.devcontainer/Dockerfile` to keep it), or send fixed commands as in B3: `ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.2}, angular: {z: 0.5}}"`.
 
 ```bash
 ros2 topic echo /odom --field pose.pose.position
@@ -221,13 +227,13 @@ ros2 run tf2_ros tf2_echo odom base_link
 ros2 service call /reset_odom std_srvs/srv/Trigger
 ```
 
-Drive a while, then call `/reset_odom`: the reply is `success=True, message='odometry reset'`, and the position on `/odom` returns to near the origin. Under the sim target, compare `/odom` with `/fw/tap/drive/truth/pose`: driving straight they are nearly the same; after turning on the spot many times, the odometry's heading drifts away from the truth. Wheel odometry drifts; B6 replaces it with ORB-SLAM3's pose as the feedback.
+Drive a while, then call `/reset_odom`: the reply is `success=True, message='odometry reset'`, and the position on `/odom` returns to near the origin. Under the sim target, compare `/odom` with the true pose, `ros2 topic echo /fw/tap/drive/truth/pose --field pose.pose.position`: driving straight they are nearly the same; after turning on the spot many times, the odometry's heading drifts away from the truth. Wheel odometry drifts; B6 replaces it with ORB-SLAM3's pose as the feedback.
 
 ## Check
 
 - `fw check graphs/drive.graph.yaml` and `--target sim` both print `ok (2 box(es), 11 block(s))`.
 - `ros2 service call /reset_odom std_srvs/srv/Trigger` replies `success=True`.
-- `ros2 run tf2_ros tf2_echo odom base_link` prints the same position as `/odom`.
+- With the robot standing still, `ros2 run tf2_ros tf2_echo odom base_link` prints the same position as `/odom`.
 
 ## Further reading
 

@@ -17,6 +17,31 @@ namespace {
 // asked for, else real and, when the graph names a world (sim:), sim too (sim-protocol.md). What only the sim target
 // finds is marked so: in the message for the command line, else (fw check --json, plan 2026-12-07 §3) in only_in, one
 // entry per diagnostic of the report: "real", "sim", or "" when both found it.
+// A tap's message names the output by the name it runs under, slam__tracking.pose, which is nowhere in the user's file
+// (ui-lab 08 F2): said as the graph can write it, by the instance's output port (slam.pose) when it is one, else by the
+// block inside the instance (slam/tracking.pose). Only tap messages: they are the ones about a name the user wrote.
+std::string tap_as_written(const fw::GraphFile& gf, std::string m) {
+    if (gf.subgraphs.empty() || m.rfind("tap", 0) != 0) return m;
+    auto replace_all = [&](const std::string& from, const std::string& to) {
+        for (auto at = m.find(from); at != std::string::npos; at = m.find(from, at + to.size())) m.replace(at, from.size(), to);
+    };
+    for (const auto& inst : gf.subgraphs)
+        if (inst.instance_path.size() == 1)
+            for (const auto& [port, inner] : inst.outputs) replace_all("'" + inner + "'", "'" + inst.name + "." + port + "'");
+    const std::string sep = fw::kSubgraphSeparator;
+    for (auto open = m.find('\''); open != std::string::npos;) {
+        const auto close = m.find('\'', open + 1);
+        if (close == std::string::npos) break;
+        std::string name = m.substr(open + 1, close - open - 1);
+        if (name.find(sep) != std::string::npos && name.find(' ') == std::string::npos) {
+            for (auto at = name.find(sep); at != std::string::npos; at = name.find(sep, at + 1)) name.replace(at, sep.size(), "/");
+            m.replace(open + 1, close - open - 1, name);
+        }
+        open = m.find('\'', open + 1 + name.size() + 1);
+    }
+    return m;
+}
+
 fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target> only,
                                std::vector<std::string>* only_in = nullptr) {
     auto run = [&](fw::Target t) {
@@ -25,7 +50,11 @@ fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target
         fw::Container::Options opts;
         opts.box = spec.boxes.begin()->first;
         opts.log = [](fw::Severity, const std::string&) {};
-        return fw::Container(std::move(spec), opts).validate();
+        auto r = fw::Container(std::move(spec), opts).validate();
+        for (auto* list : {&r.errors, &r.warnings, &r.notes})
+            for (auto& m : *list) m = tap_as_written(gf, m);
+        for (auto& d : r.diagnostics) d.message = tap_as_written(gf, d.message);
+        return r;
     };
     if (only) return run(*only);
     auto real = run(fw::Target::real);
