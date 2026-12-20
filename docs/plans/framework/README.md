@@ -37,9 +37,9 @@
 | 文件 | 內容 | 讀者 |
 |---|---|---|
 | `docs/plans/framework/`（本資料夾） | 設計規則、里程碑紀錄、待決事項、介面改進計畫 | 開發與維護框架的人 |
-| `docs/plans/issues/` | 使用者回報的問題（重現步驟、縮小範圍的結果），處理結果記在 §8「問題報告」 | 開發框架的人 |
+| `docs/plans/issues/` | 一次失敗或問題一個檔：多數是 CI 或壓測的偶發失敗，也有使用者回報的問題；每個檔在 [07-08-risks-open-items.md](07-08-risks-open-items.md) 有一列（[docs/plans/README.md](../README.md)） | 開發框架的人 |
 | `docs/plans/<日期>-gitnexus-plan-*.md` | 單一變更的實作計畫（GitNexus plan），定案的規則仍要寫回本計畫 | 開發框架的人 |
-| `fw/docs/README.md`、`fw/docs/en/README.md` | 使用教學的入口（中文、英文，逐頁對應）：`example/`（A 線從空資料夾做出 `orb_slam3_fw`，B 線做出 `diffbot_fw`）、`concepts/`、`reference/`；範例教學以介面操作為主線，圖片在 `fw/docs/img/`，重做截圖的腳本在 `fw/docs/tours/` | 使用框架的人 |
+| `fw/docs/README.md`、`fw/docs/en/README.md` | 使用教學的入口（中文、英文，逐頁對應）：`example/`（A 線從空資料夾做出 `orb_slam3_fw`，B 線做出 `diffbot_fw`）、`concepts/`、`reference/`；範例教學以介面操作為主線，圖片在 `fw/docs/img/`（`<章>-*.png`，取自 ui-lab 的執行，[ui-lab/README.md](../../../ui-lab/README.md)） | 使用框架的人 |
 | `fw/examples/orb_slam3_fw/`、`fw/examples/diffbot_fw/` | 範例教學的兩個專案（git submodule） | 兩者 |
 | `fw/tests/fixtures/ekf_nav/` | 原本的教學範例，現為測試夾具；長測（§6「審視與長測」、2026-12-06 長測）所用的專案 | 開發框架的人 |
 | `fw/editor/test/manual/README.md` | 編輯器與 viewer 中自動測試碰不到、需手動確認的項目 | 開發框架的人 |

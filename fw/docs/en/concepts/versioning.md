@@ -1,6 +1,6 @@
 # Versions and the ABI
 
-fw has two version numbers: the **fw version** and the **ABI tag**. The first says which release of fw this is; the second says whether block libraries built with it can be loaded by another fw. This page gives the rules for both, where they are checked, and what to do after upgrading fw.
+fw has two version numbers: the **fw version** and the **ABI tag**. The first says which release of fw this is; the second says whether block libraries built with it can be loaded by another fw. This page gives the rules for both and where they are checked; the steps of an upgrade are in [Upgrading fw](../guides/upgrade-fw.md).
 
 ## The two version numbers
 
@@ -39,7 +39,7 @@ The editor's fw Library marks each package under Installed Packages with the sam
 - what the registration macros expand to changes, so that a block hands fw different functions or data;
 - the memory layout of a type inline in the headers (messages, resources, `Msg<T>` and so on) changes.
 
-The comment in `descriptor.hpp` records the reason for each raise (12 now).
+The comment in `descriptor.hpp` records the reason for each raise.
 
 Changes to the CLI, the editor, the documentation, the rules of `fw check`, or fw's internals (not inline in headers) leave the ABI as it is.
 
@@ -78,19 +78,4 @@ The machine that installs the `.deb` must be able to get these packages from its
 
 ## After upgrading fw
 
-In the project folder, rebuild with the new environment:
-
-```bash
-source /opt/ros/humble/setup.bash
-source /opt/fw/setup.bash
-rm -rf build install log
-colcon build
-source install/setup.bash
-fw packages          # every package should be ok
-fw check graphs/<graph>.graph.yaml
-fw skill --update    # renews .claude/skills/fw/SKILL.md to point at the new version's documentation
-```
-
-`build/`, `install/` and `log/` are removed so that no `.so` is left built with the old headers. A package still `mismatch` in `fw packages` is one installed under another prefix (`/opt/ros/humble`, say): it has to be rebuilt and packed again with the new fw.
-
-The development container's base image (`.devcontainer/`) is fw's release of a version, `ghcr.io/peichunhuang-1/fw-humble:<version>`, named in `FROM` in `.devcontainer/Dockerfile`: when upgrading, change the version there too and rebuild the container. While fw's repository is private, run `docker login ghcr.io` once on each machine, with a token that can read packages (`read:packages`). To try an fw built on this machine (`fw-humble:<version>`, from `fw/docker/build_base.sh`) without changing the file, set `FW_IMAGE=fw-humble:<version>` on the host and rebuild the container: `devcontainer.json` passes it to the Dockerfile.
+The steps are in [Upgrading fw](../guides/upgrade-fw.md).

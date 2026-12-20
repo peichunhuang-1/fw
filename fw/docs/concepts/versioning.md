@@ -1,6 +1,6 @@
 # 版本與 ABI
 
-fw 有兩個版本號：**fw 版本**與 **ABI 標記**。前者說明這是哪一版 fw，後者說明用它建置的 block 函式庫能不能被另一版 fw 載入。本篇說明兩者的規則、檢查的位置，以及升級 fw 之後要做什麼。
+fw 有兩個版本號：**fw 版本**與 **ABI 標記**。前者說明這是哪一版 fw，後者說明用它建置的 block 函式庫能不能被另一版 fw 載入。本篇說明兩者的規則與檢查的位置；升級的步驟見[升級 fw](../guides/upgrade-fw.md)。
 
 ## 兩個版本號
 
@@ -39,7 +39,7 @@ ABI 標記是三者一起比較的：`FW_ABI_VERSION`、架構（`arm64`、`x86_
 - 註冊巨集展開的內容改變，使 block 交給 fw 的函式或資料不同；
 - 標頭中 inline 的型別（訊息、資源、`Msg<T>` 等）的記憶體配置改變。
 
-`descriptor.hpp` 的註解逐一記錄了每次提升的原因（目前為 12）。
+`descriptor.hpp` 的註解逐一記錄了每次提升的原因。
 
 只改 CLI、編輯器、文件、`fw check` 的規則，或 fw 內部（不在標頭中 inline）的實作時，ABI 不變。
 
@@ -78,19 +78,4 @@ ABI 標記是三者一起比較的：`FW_ABI_VERSION`、架構（`arm64`、`x86_
 
 ## 升級 fw 之後
 
-在專案資料夾中，以新的環境重新建置：
-
-```bash
-source /opt/ros/humble/setup.bash
-source /opt/fw/setup.bash
-rm -rf build install log
-colcon build
-source install/setup.bash
-fw packages          # 每個套件都應是 ok
-fw check graphs/<graph>.graph.yaml
-fw skill --update    # 更新 .claude/skills/fw/SKILL.md，使它指向新版的文件
-```
-
-刪除 `build/`、`install/`、`log/` 是為了確保沒有任何 `.so` 仍以舊的標頭建置。`fw packages` 中仍為 `mismatch` 的套件是安裝在其他 prefix（例如 `/opt/ros/humble`）的套件，需要以新版 fw 重新建置並重新打包。
-
-開發容器（`.devcontainer/`）的基底映像是 fw 該版本的發行映像 `ghcr.io/peichunhuang-1/fw-humble:<版本>`，寫在 `.devcontainer/Dockerfile` 的 `FROM`；升級時一併修改那裡的版本並重建容器。fw 的 repository 仍為私有期間，每台機器要先以可讀取套件（`read:packages`）的 token 執行一次 `docker login ghcr.io`。要試用本機建置的 fw（`fw/docker/build_base.sh` 產生的 `fw-humble:<版本>`）而不改檔案，在主機設定 `FW_IMAGE=fw-humble:<版本>` 再重建容器：`devcontainer.json` 會把它傳給 Dockerfile。
+步驟見[升級 fw](../guides/upgrade-fw.md)。

@@ -21,11 +21,12 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 
 ## 怎麼讀
 
-教學分為三個部分，各自獨立成檔，以連結相互參照：
+教學分為四個部分，各自獨立成檔，以連結相互參照：
 
 | 部分 | 讀法 | 內容 |
 |---|---|---|
 | [範例教學](example/README.md) | **依序**閱讀 | 兩個專案：在完成的 ORB-SLAM3 中逐章組圖，從空資料夾做出雙輪機器人；每一章都能建置、執行並確認結果 |
+| [操作指南](#操作指南) | 要做一件事時 | 一件事的步驟：在測試世界裡執行、升級 fw、除錯 |
 | [概念](#概念) | 依需要查閱 | 每個機制的完整規則與理由；可以先讀[基本概念](concepts/basics.md)取得全貌 |
 | [參考](#參考) | 查表 | 圖檔的鍵、註冊巨集、指令、錯誤訊息 |
 
@@ -50,6 +51,14 @@ A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪
 - [B6. 系統組合](example/b6-system.md)
 
 兩個專案在 [`fw/examples/orb_slam3_fw/`](../examples/orb_slam3_fw/) 與 [`fw/examples/diffbot_fw/`](../examples/diffbot_fw/)。
+
+## 操作指南
+
+| 指南 | 內容 |
+|---|---|
+| [在測試世界裡執行圖](guides/sim-world.md) | 開世界、在圖裡綁定、檢查與執行 |
+| [升級 fw](guides/upgrade-fw.md) | 重建專案、確認套件與圖、更新開發容器 |
+| [除錯](guides/debugging.md) | 從哪裡著手、紀錄檔、gdb、回報問題 |
 
 ## 概念
 
@@ -78,7 +87,7 @@ A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪
 | [內建 block](concepts/builtin-blocks.md) | `fw/Merge` 等內建的 block |  |
 | [健康狀態與錯誤處置](concepts/health.md) | ok / degraded / error 的來源、`input_timeout`、`/diagnostics`、`on_error`、停止的順序 | [狀態的來源](concepts/health.md#狀態的來源)、[input_timeout](concepts/health.md#input_timeout)、[對外發布：/diagnostics](concepts/health.md#對外發布diagnostics)、[on_error](concepts/health.md#on_error進入-error-之後)、[停止](concepts/health.md#停止) |
 | [編輯器、統計與 fw_agent](concepts/tools-agent.md) | 工具依據的 manifest、畫布與執行中的圖、統計的內容、`fw_agent` 的角色、擴充功能的設定 | [manifest](concepts/tools-agent.md#manifest工具看到的-block)、[圖檔與畫布](concepts/tools-agent.md#圖檔與畫布)、[執行時的統計](concepts/tools-agent.md#執行時的統計)、[fw_agent](concepts/tools-agent.md#fw_agent)、[擴充功能的設定](concepts/tools-agent.md#擴充功能的設定) |
-| [版本與 ABI](concepts/versioning.md) | fw 版本與 ABI 標記、載入時的檢查、`fw packages` 的狀態、`.deb` 的版本綁定、升級 fw 之後的重建 | [載入時的檢查](concepts/versioning.md#載入時的檢查)、[什麼變更會提升 ABI](concepts/versioning.md#什麼變更會提升-abi)、[.deb 套件的相依](concepts/versioning.md#deb-套件的相依)、[升級 fw 之後](concepts/versioning.md#升級-fw-之後) |
+| [版本與 ABI](concepts/versioning.md) | fw 版本與 ABI 標記、載入時的檢查、`fw packages` 的狀態、`.deb` 的版本綁定、升級的步驟另見[升級 fw](guides/upgrade-fw.md) | [載入時的檢查](concepts/versioning.md#載入時的檢查)、[什麼變更會提升 ABI](concepts/versioning.md#什麼變更會提升-abi)、[.deb 套件的相依](concepts/versioning.md#deb-套件的相依) |
 
 ## 參考
 
@@ -91,7 +100,6 @@ A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪
 | [錯誤訊息](reference/errors.md) | 常見的錯誤訊息與處理方式 |
 | [開發工具](reference/tools.md) | `fw scaffold` 與 fw editor 的操作對照表 |
 | [spec](reference/spec.md) | 以 JSON 描述 block 與型別：`fw spec`、`fw scaffold --spec` |
-| [除錯](reference/debugging.md) | 從哪裡著手、紀錄檔、gdb |
 | [基準測試](reference/benchmarks.md) | 執行基準測試、比較兩次結果、判讀即時性／記憶體／CPU 與 Burst 報告 |
 | [已知限制](reference/limits.md) | 目前做不到的事 |
 | [模擬器協定](reference/sim-protocol.md) | 與模擬器之間的機器人描述、控制訊息與時間 |
@@ -107,9 +115,9 @@ A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪
 | 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[A3.4](example/a3-tracking-mapping.md#a34-兩棵樹共用地圖versioned) |
 | 存放地圖或其他分塊的大型資料 | [分塊地圖：fw::TiledMap](concepts/tiled-map.md)、[A3.4](example/a3-tracking-mapping.md#a34-兩棵樹共用地圖versioned) |
 | 驅動馬達、手臂等實體 | [B2](example/b2-motors.md)、[B3](example/b3-wheel-loop.md)、[Device 與致動者](concepts/device.md) |
-| 在模擬器裡跑同一張圖 | [B1](example/b1-robot-sim.md)、[模擬](concepts/sim.md)、[模擬器協定](reference/sim-protocol.md) |
+| 在模擬器裡跑同一張圖 | [在測試世界裡執行圖](guides/sim-world.md)、[B1](example/b1-robot-sim.md)、[模擬](concepts/sim.md)、[模擬器協定](reference/sim-protocol.md) |
 | 固定頻率、依序執行的控制迴圈 | [B3](example/b3-wheel-loop.md#b34-group-與圖)、[控制迴圈：group](concepts/control-loop.md) |
-| 升級 fw 之後重新建置專案 | [版本與 ABI](concepts/versioning.md#升級-fw-之後) |
+| 升級 fw 之後重新建置專案 | [升級 fw](guides/upgrade-fw.md) |
 | 執行耗時的運算而不阻塞其他 block | [長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算) |
 | 與既有的 ROS 節點通訊 | [B4](example/b4-odom-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
 | 把 block 分到不同的行程 | [分框](concepts/boxes-ros.md#分框) |
@@ -120,6 +128,6 @@ A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪
 | block 出錯時自動重啟或停止 | [on_error](concepts/health.md#on_error進入-error-之後)、[優先權與崩潰處理](concepts/boxes-ros.md#優先權與崩潰處理) |
 | 解讀詳情面板的統計 | [執行時的統計](concepts/tools-agent.md#執行時的統計) |
 | 量測框架的延遲、記憶體與 CPU 成本 | [基準測試](reference/benchmarks.md) |
-| 處理函式未執行、建置或檢查失敗 | [除錯](reference/debugging.md)、[錯誤訊息](reference/errors.md) |
+| 處理函式未執行、建置或檢查失敗 | [除錯](guides/debugging.md)、[錯誤訊息](reference/errors.md) |
 | 讓 Claude Code 讀取本文件 | `fw docs --path`、[指令](reference/commands.md) |
 | 查圖檔某個鍵的意思 | [圖檔](reference/graph-file.md) |

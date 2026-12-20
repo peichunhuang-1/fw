@@ -8,10 +8,9 @@
 
 ## A0.1 映像
 
-fw 的每個發行版都是 GitHub 容器 registry 上的基底映像 `ghcr.io/peichunhuang-1/fw-humble:<版本>`（同一個名稱涵蓋 amd64 與 arm64），以及 GitHub Release 上的檔案。映像包含 ROS 2 Humble、安裝在 `/opt/fw` 的框架，以及兩個 VS Code 擴充功能的安裝檔。fw 的 repository 仍為私有期間，每台機器先以可讀取套件（`read:packages`）的 GitHub token（classic）登入一次：
+fw 的每個發行版都是 GitHub 容器 registry 上的基底映像 `ghcr.io/peichunhuang-1/fw-humble:<版本>`（同一個名稱涵蓋 amd64 與 arm64），以及 GitHub Release 上的檔案。映像包含 ROS 2 Humble、安裝在 `/opt/fw` 的框架，以及兩個 VS Code 擴充功能的安裝檔。映像是公開的，不需要登入。教學寫的是 0.2.0，也就是兩個範例專案所用的發行版（它們開發容器的 `FROM`）；之後的 0.2 修補版用法相同。
 
 ```bash
-echo <token> | docker login ghcr.io -u <GitHub 帳號> --password-stdin
 docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
 ```
 
@@ -25,7 +24,7 @@ docker build -t fw-dev:humble fw/docker
 fw/docker/build_base.sh
 ```
 
-最後一行建出只存在於本機的 `fw-humble:<版本>`，以及兩個 `.vsix`（`fw/editor/dist/fw-editor.vsix`、`fw/viewer/dist/fw-viewer.vsix`）；`fw/docker/accept_base.sh` 會檢查它，最後印出 `ACCEPTED` 即通過。在主機設定 `FW_IMAGE=fw-humble:<版本>` 再執行 **Dev Containers: Rebuild Container**，專案的容器就改以它為基底，而不是發行版（[版本與 ABI](../concepts/versioning.md#升級-fw-之後)）。
+最後一行建出只存在於本機的 `fw-humble:<版本>`，以及兩個 `.vsix`（`fw/editor/dist/fw-editor.vsix`、`fw/viewer/dist/fw-viewer.vsix`）；`fw/docker/accept_base.sh` 會檢查它，最後印出 `ACCEPTED` 即通過。在主機設定 `FW_IMAGE=fw-humble:<版本>` 再執行 **Dev Containers: Rebuild Container**，專案的容器就改以它為基底，而不是發行版（[升級 fw](../guides/upgrade-fw.md#開發容器)）。
 
 ## A0.2 擴充功能
 

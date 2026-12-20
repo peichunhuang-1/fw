@@ -30,9 +30,9 @@ says the same. A change that touches several rows runs what each needs.
 
 | Job | What it checks | Minutes (December 2026) |
 |---|---|---|
-| what the change needs | the table above | under 1, on every run |
+| what the change needs | the table above, and that every shell script is executable | under 1, on every run |
 | C++ (amd64; arm64 on `main`) | the build in `fw-dev` (a compiler warning fails it), then ctest: every test, or the 6 with the label `docs` | 11–15 each, most of it the tests |
-| `.deb` | the package, installed and run in a plain ROS 2 Humble (`accept.sh`) | 4–12 |
+| `.deb` | the package, installed and run in a plain ROS 2 Humble (`accept.sh`); its ABI against the first release of the minor version the source is on (`abi_check.sh`) | 4–12 |
 | editor | the editor's and the viewer's typecheck, unit tests and `.vsix` | 1 |
 | examples | diffbot_fw and orb_slam3_fw built and tested on this fw | 22–32 |
 
@@ -63,6 +63,15 @@ prints the jobs, and on stderr which files decided it.
   source's version and is not published yet (`v0.2.0-rc.3` while the source is `0.2.0`). Do this for a change to
   `release.yml` or to a script only it runs, and for a Dependabot pull request that updates an action only
   `release.yml` uses (`actions/download-artifact`).
+- **Against Isaac Sim**, with a world up, from `fw/`: `docker run --rm --network host -e ROS_DOMAIN_ID=<the world's>
+  -v fw-sim-cache:/cache -v $PWD:/src:ro fw-dev:humble bash /src/docker/isaac_smoke.sh s1`. Stages `s1` (connection
+  and clock) to `s7` (lockstep); `--mock` uses the test world instead of Isaac. The stages and the world's control
+  channel are described at the top of `fw/tests/check_fw_isaac.py`.
+- **The ABI check on this machine**: build the `.deb` (`fw/docker/package.sh`, as the `.deb` job does), download the
+  first release of the minor version (`gh release download v0.2.0 -p 'fw-humble_*_amd64.deb'`), and run
+  `fw/docker/abi_check.sh <old .deb> <new .deb>` where `abigail-tools` is installed (an `ubuntu:24.04` container).
+  It compares the libraries' symbols: a change that keeps them but breaks code that compiles against the headers
+  (a default argument, an inline function) it cannot see.
 - **On this machine**: `fw/docker/test_all.sh [ctest args]` (the C++ build and ctest in `fw-dev`, then the editor's
   and the viewer's tests), as before a commit; `fw/docker/stress.sh` before a pull request (next section).
 
@@ -94,7 +103,10 @@ before a release. So run the tests that can race on this machine first, the way 
    fails is an outage: *Re-run failed jobs* later.
 3. **A test that fails now and then** is a bug in fw or in the test until shown otherwise, never "CI being flaky".
    - Write it down first: the job's link, the architecture and the `[FAIL]` lines, in a note in `docs/plans/issues/`
-     (the notes there show the form: what was seen, the cause, the fix, how it was checked).
+     (the notes there show the form: what was seen, the cause, the fix, how it was checked), and a row for it in
+     `docs/plans/framework/07-08-risks-open-items.md`.
+   - On `main` it is the next thing to fix: no release while it fails (RELEASING.md), and a pull request that
+     meets it again re-runs once it is written down.
    - Reproduce it under load on this machine: `fw/docker/stress.sh 200 -R '^<test>$'` (2 CPUs, until it fails),
      `FW_TEST_ONLY=<case>` for one case of a C++ test.
    - Fix the cause. A test that waits for something gets a condition to wait for, not a longer sleep. A fix of a
@@ -102,18 +114,33 @@ before a release. So run the tests that can race on this machine first, the way 
    - Re-running the job to get a merge through is fine once the failure is written down.
 4. **A failure the change caused**: fix it on the branch. A new push to a pull request cancels its run in progress.
 
+## Problems that came back
+
+The notes in [docs/plans/issues/](docs/plans/issues/) are the failures met so far. Most of them are one of a few
+kinds; check a change against these before its pull request.
+
+| Kind | Seen as | The rule | Notes |
+|---|---|---|---|
+| Sent before DDS matched | A box's first `done`, a world's first data, a latched topic: lost once, and lockstep waits for good or a step is short | Before the first message that must arrive, wait until the other side's subscription has matched (`get_subscription_count`, `get_publisher_count`); the ROS graph showing it is not enough | [first done](docs/plans/issues/2026-12-18-sim-first-done-lost.md), [first data](docs/plans/issues/2026-12-19-sim-first-data-before-match.md), [latched input](docs/plans/issues/2026-12-18-ros-latched-input-refused.md) |
+| Counted before its work | A count says a message arrived while the work it starts is not yet seen; whoever waits on the count moves on too soon | Post the work first, then count it; read the count after the work it stands for | [readings shifted](docs/plans/issues/2026-12-19-sim-reset-readings-shifted.md), [group read](docs/plans/issues/2026-12-19-group-read-lost-to-a-write.md) |
+| A test that waits a fixed time | Passes on a fast machine, fails on a runner with 2 CPUs | Wait for a condition (with a long limit), never a longer sleep; a thread a test starts may not have run yet | [thread names](docs/plans/issues/2026-12-19-thread-names-checked-before-they-run.md), [health reader](docs/plans/issues/2026-12-19-health-reader-never-ran.md), [SAFE_STOP at reset](docs/plans/issues/2026-12-19-sim-reset-stop-check-races-ready.md) |
+| The ABI on a patch version | The `.deb` job fails (until December 2026, only the release found it) | Add an overload instead of changing a signature; keep a public class's members and their layout (a new member goes in the `Impl`, or at file scope) | [0.2.1](docs/plans/issues/2026-12-19-release-abi-check-never-ran.md); RELEASING.md, "When to release" |
+| What only a release runs | A script without its executable bit (CI checks that now), a step of `release.yml` | A change to `release.yml` or a script only it runs gets a dry run of the release (above) | [0.2.1](docs/plans/issues/2026-12-19-release-abi-check-never-ran.md) |
+| Tests sharing a DDS domain | Two tests (or two containers on Docker's default network) see each other's topics | Runs side by side get their own domain or their own network | `fw/docker/stress.sh` |
+
+A failure that fits none of these gets its note like the others, and a row here when it comes back.
+
 ## Minutes
 
-fw is public: GitHub's standard runners (amd64 and arm64) cost it nothing and have no monthly limit. diffbot_fw and
-orb_slam3_fw, while private, use the account's free allowance (2,000 minutes a month on GitHub Free; Settings >
-Billing and plans shows what is used). How long a run takes, with the table above:
+fw, diffbot_fw and orb_slam3_fw are public: GitHub's standard runners (amd64 and arm64) cost them nothing and have no
+monthly limit. How long a run takes, with the table above:
 
 - A note or a plan: under a minute.
 - A change to the docs or the editor: a few minutes for each push to its pull request.
 - A change to the code: 20–30 minutes for each push to its pull request; about an hour when it is merged (both
   architectures and the examples).
 
-Not self-hosted runners for fw: on a public repository a pull request's code would run on that machine.
+No self-hosted runners: on a public repository a pull request's code would run on that machine.
 
 ## License
 
