@@ -49,7 +49,7 @@ pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (o
   `graphs/subgraphs/<name>.subgraph.yaml` with `blocks`, `edges` and `ports`, placed as
   `<instance>: { subgraph: subgraphs/<name>.subgraph.yaml }` in a box (or `pkg://<pkg>/<name>.subgraph.yaml` from an
   installed package); connect `<instance>.<port>`, never the inner `<instance>__<block>` names (see
-  `en/reference/graph-file.md`). fw's messages may name them (`slam__tracking.pose`): fix it on `<instance>.<port>`.
+  `en/reference/graph-file.md`). Some of fw's messages still name them (`slam__p.a`): fix it on `<instance>.<port>`.
 - A parameter port whose struct gives every field a DEFAULT may stay unconnected without a word from `fw check`: when
   the block needs this project's values (extrinsics, gains), connect its `config://` file. A `record: true` tap needs
   `tap_record: true` on the box of its block.

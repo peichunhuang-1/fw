@@ -272,7 +272,7 @@ FW_REGISTER_ROS_INPUT(estop_in, OUTPUTS(("stop", fw::Bool)));           // /esto
    ![剛按完 New group 的 wheel_loop：拿掉 motors 自己的 period 之前是紅的](../img/b3-new-group.png)
 
 5. 以文字開啟圖檔，拿掉 `motors` 的 `period: 2ms`：在 group 裡，device 何時讀由 group 決定。
-6. 在各 block 詳情的 **Startup taps (saved in graph file)** 下開啟 tap：勾選 `estimator.speeds`、`kinematics.setpoint`、`pid.torque` 的 **record**，並取消 `motors.encoders` 的 **publish**。`motors`、`estimator`、`pid` 這時在 group 裡：雙擊 `wheel_loop` 節點開啟 group 自己的分頁，在那裡點選它們。存檔要回到圖的分頁 `drive.graph.yaml`：在 group 的分頁按 Ctrl+S 不會存檔。
+6. 在各 block 詳情的 **Startup taps (saved in graph file)** 下開啟 tap：勾選 `estimator.speeds`、`kinematics.setpoint`、`pid.torque` 的 **record**，並取消 `motors.encoders` 的 **publish**。`motors`、`estimator`、`pid` 這時在 group 裡：雙擊 `wheel_loop` 節點開啟 group 自己的分頁，在那裡點選它們。在圖的分頁 `drive.graph.yaml` 存檔。
 
    ![group 的分頁：estimator 的詳情，speeds 勾了 record](../img/b3-startup-taps.png)
 

@@ -33,7 +33,7 @@ orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  
 把 `graphs/diffbot.graph.yaml` 複製成 `systems/diffbot_slam.graph.yaml`（在 Explorer 中：在 `graphs/diffbot.graph.yaml` 上 **Copy**，在 `systems` 上 **Paste**，這時檔名仍是 `diffbot.graph.yaml`，再把它 **Rename...**），以畫布開啟，切到 **Sim**。畫布重新擺放節點，位置存在 `systems/diffbot_slam.graph.layout.json`（[專案的結構](../concepts/project.md#專案的結構)）。
 
 1. **路徑。** 圖從 `graphs/` 搬到 `systems/`，兩個相對路徑要看一下：`robots:` 的 `path: ../robots/diffbot` 相對於圖檔所在的資料夾，兩處都是上一層，不用改；子圖的 `subgraph: subgraphs/controller.subgraph.yaml` 一律相對於專案的 `graphs/`，也不用改。
-2. **ORB-SLAM3。** 按 **New box**，名稱 `slam`（新的框放在其他框的下方：按 **Fit View** 就看得到）。畫布沒有框的 `workers` 這一項：以文字開啟圖檔，在 `slam` 框加上 `workers: 6`（特徵擷取、tracking 與 local mapping 同時執行）；框的標題接著顯示它分到的執行緒數。畫布左側的面板以 package 的名稱為一組，列出已安裝 package 的 block 與子圖：在 `orb_slam3_fw` 一組中，把 `pkg://orb_slam3_fw/stereo_inertial_slam.subgraph.yaml` 拖進 `slam`，命名為 `slam`。實例寫成：
+2. **ORB-SLAM3。** 按 **New box**，名稱 `slam`（新的框放在其他框的下方：按 **Fit View** 就看得到）。以文字開啟圖檔，在 `slam` 框加上 `workers: 6`（特徵擷取、tracking 與 local mapping 同時執行）；框的標題接著顯示它分到的執行緒數。畫布左側的面板以 package 的名稱為一組，列出已安裝 package 的 block 與子圖：在 `orb_slam3_fw` 一組中，把 `pkg://orb_slam3_fw/stereo_inertial_slam.subgraph.yaml` 拖進 `slam`，命名為 `slam`。實例寫成：
 
    ```yaml
    slam: { subgraph: pkg://orb_slam3_fw/stereo_inertial_slam.subgraph.yaml }
@@ -56,7 +56,7 @@ orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  
 4. **相機的校正。** 子圖的 `calib` 是雙目與 IMU 的校正（`calib/StereoImuRig`）。`orb_slam3_fw` 的 `StereoRig` 由兩個 `camera_info` 與參數檔（雙目之間、相機到 IMU 的外參，以及 IMU 的雜訊）產生它。從面板的 `orb_slam3_fw` 一組把 `StereoRig` 拖進 `slam`，命名為 `rig`。
 5. 拉線：`cameras.left` → `slam.left`、`cameras.right` → `slam.right`、`imu.imu` → `slam.imu`、`cameras.left_info` → `rig.left_info`、`cameras.right_info` → `rig.right_info`、`rig.calib` → `slam.calib`；`rig.params` 接 `config://stereo_rig.yaml`（在埠上按右鍵 → **Connect a URI...**；檔案在 B6.3 寫）。
 6. **回饋。** 刪除 `odom.pose` → `controller.pose`，改拉 `slam.pose` → `controller.pose`。里程計仍然發布 `/odom`；它的 `odom → base_link` 不再送到 `/tf`（刪除 `tf` 與 `odom.tf` → `tf.base`），以免兩個來源爭同一個座標系。
-7. 點選 `slam`，在它詳情的 **Startup taps (saved in graph file)** 下勾選 `pose` 的 **record**，之後可以和 `odom.pose`、`truth.pose` 比較。這會寫入 tap `slam.pose`，並在 `slam` 框寫上錄製所需的 `tap_record: true`；以文字寫的話，兩者都要寫。少了 `tap_record`，`fw check` 會說 `tap: output 'slam__tracking.pose': recording needs tap_record: true, and box 'slam' does not set it`：它寫的是實例的 `pose` 所來自的內部 block。
+7. 點選 `slam`，在它詳情的 **Startup taps (saved in graph file)** 下勾選 `pose` 的 **record**，之後可以和 `odom.pose`、`truth.pose` 比較。這會寫入 tap `slam.pose`，並在 `slam` 框寫上錄製所需的 `tap_record: true`；以文字寫的話，兩者都要寫。少了 `tap_record`，`fw check` 會說 `tap: output 'slam.pose': recording needs tap_record: true, and box 'slam' does not set it`。
 
 `cameras` 與 `imu` 的埠型別：只存在於世界的 block 預設取世界的訊息型別（`sensor_msgs/msg/Image`），但這裡它們接到的輸入都要 fw 的原生型別 `fw::Image`，而 `fw::Image` 的 `.msg` 形式正是 `sensor_msgs/msg/Image`，所以埠取 `fw::Image`，可以直接相接（[模擬](../concepts/sim.md#把-block-綁到世界)）。真的機器人上，這裡會是相機與 IMU 的 driver，綁定寫法相同。
 

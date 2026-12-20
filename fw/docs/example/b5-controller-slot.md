@@ -116,7 +116,7 @@ FW_REGISTER_ALGORITHM_CLASS(GoToGoal,
 
 ![在 go 上按右鍵：Extract to Subgraph…](../img/b5-extract-subgraph.png)
 
-接著開啟控制器命令的錄製：點選 `controller`，在它詳情的 **Startup taps (saved in graph file)** 下勾選 `cmd` 的 **record**。這會寫入 tap `controller.cmd`，並在 `control` 框寫上錄製所需的 `tap_record: true`。要在抽成子圖之後做：Extract to Subgraph 會丟掉被搬走的 block 的 tap，之前在 `go.cmd` 勾的 tap 會無聲無息地消失。圖現在是：
+接著開啟控制器命令的錄製：點選 `controller`，在它詳情的 **Startup taps (saved in graph file)** 下勾選 `cmd` 的 **record**。這會寫入 tap `controller.cmd`，並在 `control` 框寫上錄製所需的 `tap_record: true`。在抽成子圖之後做：tap 寫的是實例的接腳。圖現在是：
 
 ```yaml
   control:

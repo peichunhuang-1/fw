@@ -10,7 +10,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl, from line 401 (the 
 - Seen / expected: the graph had `- { output: go.cmd, record: true }` (494). After **Extract to Subgraph…** of `go` the taps list no longer had it, and nothing said so (no message, no warning). The rewrite exists: a tap on a moved block's output that became a port is `controller.cmd`, any other one `controller/go.cmd` (graph-file.md, sub-graphs: taps may name an instance's port or an inner block). Expected: the tap rewritten to one of those, or at least a message naming the taps dropped. This is why the tester's graph lacks the answer's `{ output: controller.cmd, record: true }` (see the comparison below).
 - Screens: ![494: before: taps has go.cmd (with F2's error on it)](07-tutorial-b5/0494-press.jpg) ![516: after Extract: the instance controller; the saved file has no tap of it (mark 519)](07-tutorial-b5/0516-press.jpg)
 - Cause: fw/editor/src/subgraph_extract.ts:172-173: the graph's side is `remove(text, { nodes: [...names] })`, whose taps pass (fw/editor/src/graph_edits.ts:759-772) drops every tap whose output/trace/key/probe names a removed node; extractSubgraph then only adds the instance and its edges, never the taps. The comment at :172 says "(their edges, taps and groups with them)": the dropping is deliberate, but the user is not told and the taps are not carried over.
-- Done: docs worked around, bug open. Both chapters, B5.3: the tap is now ticked after extracting, on `controller`'s `cmd`, with "Extract to Subgraph drops the taps of the blocks it moves" said; B5.2 step 4 no longer ticks `go.cmd`.
+- Done: fixed (2026-12-20): the graph's taps of the moved blocks stay the graph's and name the instance: an output that became a port by that port (controller.cmd), any other by the block inside (controller/go.debug); trace, key and probe the same. The sub-graph file gets no taps (what a graph records is its own). graph_edits.ts retargetTaps; unit test: extractSubgraph keeps the graph's taps.
 - To test it again: lines 493-519. Unit test for extractSubgraph: a graph with `taps: [{ output: go.cmd, record: true }]` and an edge `go.cmd -> k.cmd`; after extracting `go` as `controller`, expect `{ output: controller.cmd, record: true }` (or `controller/go.cmd`) in the result, not nothing.
 
 ### F2. B5.2 step 4 "In **Taps**, tick record for `go.cmd`": no such control, and the tap written by hand needs `tap_record: true`, which the chapter never mentions
@@ -37,7 +37,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl, from line 401 (the 
 - Seen / expected: `diffbot.graph.yaml` is a fresh copy, so no `.layout.json` and every node is placed by the editor. `kinematics` is at (300,454) and `wheel_loop`'s members (motors 300,594; estimator 600,454; pid 900,454) fold into one node at their corner (300,454): exactly over `kinematics`, which is not visible at all (427, 443). The drag to `kinematics.cmd` was released on `pid.setpoint` (trace 446: "covered: span.port ... pid.setpoint"). Expected: no node drawn over another; `kinematics` visible and reachable. (The press of the same drag landed on `go`'s port label rather than its handle and moved `go` (a lab artefact of dragging by an element's centre); Ctrl+Z did not move it back: positions live in the .layout.json, outside the text's undo, as the editor's header comment says.)
 - Screens: ![443: the drive box: kinematics nowhere, wheel_loop where it should be](07-tutorial-b5/0443-drag.jpg) ![446: the release on pid.setpoint; go moved into the drive box](07-tutorial-b5/0446-drag.jpg)
 - Cause: fw/editor/webview/group_view.ts:57 (foldGroups: the group node at `min(x), min(y)` of its members) together with fw/editor/src/graph_model.ts:422-441 (place: default columns per block, not knowing that the group will be folded); the corner of the members' box can be a non-member's place. **Auto layout** may tidy it (not tried).
-- Done: open
+- Done: fixed (2026-12-20): the folded node goes where one of its blocks is when the corner would cover another node (group_view.ts foldedAt); unit test in the group fold test.
 - To test it again: copy drive.graph.yaml of diffbot_fw@b4 without its layout, open it: `kinematics` must be visible. e2e: for each folded group node, assert no non-member node's rectangle intersects it.
 
 ### F5. The new instance `controller` is placed over `io`'s `tf`
@@ -46,7 +46,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl, from line 401 (the 
 - Seen / expected: after Extract, `controller` sits on `tf` of the box `io` (516; the same in the live screen at the end). Expected: a free place.
 - Screens: ![516: controller drawn over io's tf](07-tutorial-b5/0516-press.jpg)
 - Cause: fw/editor/src/graph_model.ts:422-441: an unplaced node of a band that has placed nodes goes to its column at that band's top (`goal`'s y), looking only at its own band's nodes; `io`'s `tf` is at the same column and nearly the same y.
-- Done: open
+- Done: fixed (2026-12-20): a new node also goes below the nodes of other bands in its column (graph_model.ts place, clearOf); unit test: a new node goes clear of the nodes of other bands.
 - To test it again: line 516; the same e2e check as F4 (no two nodes intersect after a structural edit).
 
 ### F6. B5.2 step 2 gives `goal_in`'s prompts in the wrong order (as 06 F3)

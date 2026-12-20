@@ -19,7 +19,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl, from line 567 (the 
 - Seen / expected: the user wrote `slam.pose`; the message says `output 'slam__tracking.pose'`, a name that is nowhere in their file (and the skill tells Claude never to write `<instance>__<block>` names). Expected: the name written (`slam.pose`), maybe with the inner one after it. Same for B5's instance: with `tap_record: false`, `output 'controller__go.cmd'` (checked in the lab container on a copy of the tester's project).
 - Screens: ![708: the error with the inner name](08-tutorial-b6/0708-type.jpg)
 - Cause: fw/src/graph_file.cpp:1072-1075: the taps of an instance's port are rewritten to the inner `block.port` when the sub-graphs are flattened (`t.output = r.front()`), and the written name is not kept; fw/src/validate.cpp:1539-1541 and tap_problem (:942-953) then build the message from the rewritten `t.output`. Fix: keep the written ref on TapSpec and use it in the tap messages (and the editor's marks).
-- Done: open (the chapter now quotes the message and says what the inner name is; the skill says such names are fixed on `<instance>.<port>`).
+- Done: fixed (2026-12-20): fw check's tap messages name the output as the graph can write it: the instance's port (slam.pose), else the block inside (slam/tracking.pose) (tools/fw/check.cpp tap_as_written; no ABI change). check_fw_check_json.py tests it. Other messages may still name inner blocks.
 - To test it again: a graph with an instance tapped `- { output: <instance>.<port>, record: true }` in a box without `tap_record`; `fw check` should name `<instance>.<port>`. A unit test next to fw/tests/test_taps.cpp.
 
 ### F3. A box's `workers` has no control on the canvas; the chapter says "set `workers` to `6`" without saying where
@@ -28,7 +28,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl, from line 567 (the 
 - Seen / expected: the box's header shows `N thread(s)` with the tooltip "workers + THREADS - 1 of its blocks"; clicking, right-clicking or double-clicking the box offers nothing for it. The tester set it in the text. B4 and B5 say "Open the graph as text and add `workers: ...`"; B6 did not.
 - Screens: ![630: the new box slam, empty; its header the only box control](08-tutorial-b6/0630-click.jpg)
 - Cause: fw/editor/webview/graph/nodes.tsx:320-339 (Box: name, state, a thread count label, badge; no workers or priority control); no box details panel exists.
-- Done: both chapters, B6.2 step 2: "The canvas has no field for a box's `workers`: open the graph as text and add `workers: 6` to `slam` ...; the box's header then shows the threads it gets", plus where the new box appears (Fit View, as B5). The missing control: open.
+- Done: fixed (2026-12-20): double-click the thread count in a box's header to set its workers (setBoxKey). Suite test: double-clicking a box's thread count sets its workers.
 - To test it again: lines 621-636; a box details panel (workers, priority, tap_record) would make the step canvas-only.
 
 ### F4. `config://stereo_rig.yaml -> rig.params` was only in B6.3's prose, and `fw check` passes without it; B6.3 quoted a wrong error
@@ -47,7 +47,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl, from line 567 (the 
 - Seen / expected: without `config://stereo_rig.yaml`, the rig puts both eyes and the IMU at `base_link`: a stereo pair with no baseline, which cannot work, and nothing says so. The extrinsics are per robot; a block whose values must come from the robot should not have defaults, so that `fw check` asks for a source (`parameter port 'rig.params' is not connected, and StereoRigParams has fields without DEFAULT ...; connect a source (config://...)`).
 - Screens: none beyond F4's.
 - Cause: fw/examples/orb_slam3_fw/params/stereo_rig_params.hpp:10-26: `left_x`..`imu_yaw` are `DEFAULT(0.0)`. (The frames and the IMU noise can keep theirs.) An example-package change, not fw's.
-- Done: open.
+- Done: decision (user, 2026-12-20): not fw's to change. Leaving the calibration out is the project's mistake; a warning, if any, belongs to orb_slam3_fw (its StereoRig), not to fw.
 - To test it again: drop the `config://stereo_rig.yaml -> rig.params` edge and run `fw check systems/diffbot_slam.graph.yaml --target sim`: it should be an error.
 
 ### F6. `config/stereo_rig.yaml` was only a link to the example's file, which the installed docs do not have

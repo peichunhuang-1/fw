@@ -165,7 +165,7 @@ FW_REGISTER_ROS_SERVICE_IN(odom_reset_in, std_srvs::srv::Trigger, &reset_failed)
 | `odom_reset_in` | 接收外部對一個 `std_srvs/srv/Trigger` service 的請求，轉交給圖內提供這項服務的 block。請求在圖內失敗或逾時時，`reset_failed` 決定回覆的內容 |
 | `goal_in` | B5 的目標，一併先加上 |
 
-開啟 `graphs/drive.graph.yaml`，按畫布工具列的 **Build**（命令選擇區的 `fw: Build` 也要圖在前面）。建置成功時狀態列會顯示幾秒，新的 block 出現在 palette；輸出在 **Output** › **fw build**（`-- GLOB mismatch!` 之類的行是 CMake 發現了新檔案，不是錯誤）。
+開啟 `graphs/drive.graph.yaml`，按畫布工具列的 **Build**（命令選擇區的 `fw: Build` 也要圖在前面）。建置成功時會有訊息說明（通知，或較舊的版本在狀態列顯示幾秒），新的 block 出現在 palette；輸出在 **Output** › **fw build**（`-- GLOB mismatch!` 之類的行是 CMake 發現了新檔案，不是錯誤）。
 
 ## B4.3 放上圖
 

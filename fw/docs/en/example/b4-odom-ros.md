@@ -165,7 +165,7 @@ FW_REGISTER_ROS_SERVICE_IN(odom_reset_in, std_srvs::srv::Trigger, &reset_failed)
 | `odom_reset_in` | Takes requests to a `std_srvs/srv/Trigger` service from outside and hands them to the block in the graph that serves it. When a request fails or times out in the graph, `reset_failed` decides the reply |
 | `goal_in` | B5's goal, added now as well |
 
-Open `graphs/drive.graph.yaml` and press **Build** on the canvas toolbar (`fw: Build` in the command palette needs the graph in front too). A build that went well says so for a few seconds in the status bar, and the new blocks appear in the palette; its output is in **Output** › **fw build** (lines such as `-- GLOB mismatch!` are CMake noticing the new files, not an error).
+Open `graphs/drive.graph.yaml` and press **Build** on the canvas toolbar (`fw: Build` in the command palette needs the graph in front too). A build that went well says so (in a notification, or in older versions for a few seconds in the status bar), and the new blocks appear in the palette; its output is in **Output** › **fw build** (lines such as `-- GLOB mismatch!` are CMake noticing the new files, not an error).
 
 ## B4.3 On the graph
 

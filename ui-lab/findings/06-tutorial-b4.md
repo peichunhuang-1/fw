@@ -64,7 +64,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl, lines 261-400 (B3's
 - Seen / expected: the "Building diffbot_fw" notification (280) closed when the build ended and nothing else was seen: the tester waited 60 s and 90 s (281-282), then read Output › fw build to learn it had finished, where `-- GLOB mismatch!` (CMake's CONFIGURE_DEPENDS check seeing the new .cpp files) looked like a problem. The only signs of success were the status-bar message (gone by 281) and WheelOdom/odom_out appearing in the palette (281). Expected: a success that stays until looked at (e.g. on the canvas toolbar next to Build, "built 40 s ago"), or the notification ending on "built".
 - Screens: ![280: Building diffbot_fw](06-tutorial-b4/0280-click.jpg) ![281: built; no message left, only the palette's new blocks show it](06-tutorial-b4/0281-wait.jpg)
 - Cause: fw/editor/src/block_ui.ts:156-159 (`setStatusBarMessage(..., 5000)`, "without a message to close"); GLOB lines from fw/cmake/FwBlocks.cmake:63-75 (file(GLOB_RECURSE ... CONFIGURE_DEPENDS)).
-- Done: open (the chapter now says where success shows, F6).
+- Done: fixed (2026-12-20): a good build shows a notification with Show Output that stays until closed (block_ui.ts).
 - To test it again: press Build, wait 10 s, look for any sign the build ended.
 
 ### F8. B4.4 Run · sim needs the test world, which the chapter does not mention; without it both boxes stop after 10 s

@@ -116,7 +116,7 @@ Select `go`, right-click → **Extract to Subgraph…**. Answer `controller` for
 
 ![Right-click go: Extract to Subgraph…](../../img/b5-extract-subgraph.png)
 
-Now turn on the recording of the controller's command: click `controller`, and in its details, under **Startup taps (saved in graph file)**, tick **record** for `cmd`. This writes the tap `controller.cmd` and `tap_record: true` on the box `control`, which recording needs. Do it after extracting: Extract to Subgraph drops the taps of the blocks it moves, and a tap ticked on `go.cmd` before it is gone without a word. The graph now has:
+Now turn on the recording of the controller's command: click `controller`, and in its details, under **Startup taps (saved in graph file)**, tick **record** for `cmd`. This writes the tap `controller.cmd` and `tap_record: true` on the box `control`, which recording needs. Do it after extracting: the tap names the instance's port. The graph now has:
 
 ```yaml
   control:

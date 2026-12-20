@@ -19,7 +19,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl
 - Seen / expected: see F1. The same grey text means two things: in the jitter prompt `10%` is what an empty answer gives (the prompt says `empty: 10%`), in the priority and CPU prompts `80` and `3` are examples while empty means none, and in the period prompt `2ms` cannot be taken at all. Other prompts of the same editor (a ROS block's topic, lines 53/60) put a selected value in the field that Enter accepts. Expected: one convention, for example the period's `2ms` as a selected value, and the optional prompts' examples in the prompt text ("e.g. 80") with an empty field.
 - Screens: ![99: period refused](05-tutorial-b3/0099-press.jpg) ![103: "10%" grey: here it is the default](05-tutorial-b3/0103-press.jpg) ![53: the ROS topic prompt: a selected value Enter accepts](05-tutorial-b3/0053-screenshot.jpg)
 - Cause: fw/editor/src/graph_editor.ts:1077 (period), :1079, :1082, :1085 pass `"2ms"`, `"10%"`, `"80"`, `"3"` as placeHolder; askRosBinding :2118/:2127 passes `/${port}` as value. The group's Change… prompts (:1164-1168, `hint`) use the same placeholders.
-- Done: open (docs now say to type every value, F1).
+- Done: fixed (2026-12-20, ui-lab/tutorial-b3-b6): every input box's example is shown as `e.g. <example>` (fw/editor/src/input_hint.ts), what an empty answer means stays in the prompt, and the jitter example is 20% (not the empty answer's 10%). Unit test: exampleHint.
 - To test it again: an e2e test that runs New group, presses Enter at each prompt, and asserts either that the period is written as 2ms or that the prompt's text says the field is empty.
 
 ### F3. B3.4 step 6 says "In **Taps**": there is no Taps control; the switches are in each block's details, and the group's members are reached through its own tab
@@ -37,7 +37,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl
 - Seen / expected: the tester unticked `motors.encoders` publish in the group's tab (line 170) and pressed Ctrl+S there (172): nothing was saved, the graph's tab `drive.graph.yaml` kept its unsaved dot (174). Clicking the graph's tab and Ctrl+S saved (175-176). The group's tab shows no unsaved mark of its own. Expected: Ctrl+S in a group's tab saves its graph (the tester's report said "the canvas focused"; Ctrl+S on the graph's own canvas does save, line 88).
 - Screens: ![170: the change made in the group's tab](05-tutorial-b3/0170-click.jpg) ![174: after Ctrl+S there: drive.graph.yaml still unsaved](05-tutorial-b3/0174-screenshot.jpg)
 - Cause: fw/editor/src/graph_editor.ts:273 opens the group's tab with `vscode.window.createWebviewPanel`, a panel with no document; VS Code's Save acts on the active editor's document, so it does nothing there. Fix: a keybinding on Ctrl+S/Cmd+S `when` a group tab is active (activeWebviewPanelId) that saves `this.doc`, or forward the key from the webview; run impact on openGroup/attach first.
-- Done: open; the chapter's step 6 says to save from the graph's tab.
+- Done: fixed (2026-12-20): Ctrl+S / Cmd+S while a group's tab is in front runs fw.saveGraph (context key fw.groupTab), which saves the graph; with no group's tab in front it is VS Code's own Save. Suite test: Save in a group's tab saves its graph.
 - To test it again: lines 170-176; an e2e test that ticks a tap in a group's tab, presses Ctrl+S there, and asserts the document is not dirty.
 
 ### F5. The tap switches' tooltip reads "Written in taps:: every run records it"
@@ -46,7 +46,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl
 - Seen / expected: the YAML key `taps:` followed by the sentence's colon reads as a typo. Expected, e.g., "Written in the graph's taps: every run records it" (as the behavior tree's switch says, webview/tree.tsx:634).
 - Screens: none (a tooltip; no shot of it).
 - Cause: fw/editor/webview/graph/details.tsx:51-53.
-- Done: open.
+- Done: fixed (2026-12-20): "Written in the graph's taps; every run records it".
 - To test it again: hover a block's Startup taps record switch.
 
 ### F6. The lab's container has no realtime permissions, unlike the chapter's dev container: a SCHED_FIFO warning at every Run, and "late" warnings at idle
@@ -55,7 +55,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl
 - Seen / expected: every Run prints `group 'wheel_loop': cannot use realtime scheduling (SCHED_FIFO 80): Operation not permitted ... it runs with normal scheduling`, followed by `a cycle started 0.4 ms late, more than 10% of its period` about once a second on an idle machine. The project's .devcontainer/devcontainer.json (written by `fw new`) has `--cap-add=SYS_NICE` and `--ulimit=rtprio=99`, so the chapter's reader runs the group at SCHED_FIFO 80 and sees neither; the chapter is right for its environment.
 - Screens: ![258: the realtime warning in the run's terminal](05-tutorial-b3/0258-click.jpg)
 - Cause: ui-lab/lab.sh:69 `docker run` has no `--cap-add=SYS_NICE --ulimit rtprio=99` (the mission says the tester is "in the environment the chapter's dev container gives").
-- Done: open. Add the two options to lab.sh's docker run.
+- Done: proposal (user, 2026-12-20), not changed: give lab.sh's docker run the dev container's `--cap-add=SYS_NICE --ulimit rtprio=99`, with `--cpuset-cpus` so that a realtime thread in the lab cannot take every core of the host the lab's VS Code and agents run on.
 - To test it again: `ui-lab/lab.sh up`, Run · real a graph with `rt_priority`: no "cannot use realtime scheduling" line.
 
 ### F7. `lab.sh compare` reports drive.graph.yaml as different when only the order of edges and taps and a fan-out list differ
@@ -64,7 +64,7 @@ Trace: ~/fw-ui-lab/out/trace-2026-12-20T05-30-10-739Z.jsonl
 - Seen / expected: the tester's graph has the answer's blocks, groups and settings; its edges are the same 12 connections, written one per line in the order they were drawn (`robot://diffbot/hardware -> pid.hw` and `-> kinematics.hw` as separate lines where the answer writes `-> [motors.hw, pid.hw, kinematics.hw]`), and its record taps are in another order. Compared as sets (a fan-out list expanded), edges and taps are equal. The editor writes one edge per connection and appends; nothing in the chapter asks for an order.
 - Screens: none.
 - Cause: ui-lab/answer.py:58-74 (`data`) compares lists in order and edges as strings, so order and the `-> [a, b]` form differ.
-- Done: open. In `data()`, for `edges` expand `x -> [a, b]` into one pair per target and compare the set; compare `taps` as a set.
+- Done: proposal (user, 2026-12-20), not changed: answer.py compares `edges` as a set of (from, to) pairs, a fan-out `x -> [a, b]` counted as two, and `taps` and a group's `blocks` as sets; lists whose order means something stay compared in order.
 - To test it again: `ui-lab/lab.sh compare diffbot_fw@b3` on this project must print only the two params files (which are not a finding: same fields and defaults, they differ in comments, DESC and RANGE as the mission says; checked).
 
 Not a problem:
