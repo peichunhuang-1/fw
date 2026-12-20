@@ -104,6 +104,25 @@ def readings(msgs):
             for m in msgs[:N]]
 
 
+def differ(x, y, tag):
+    """Why the readings of run a and of run `tag` differ, for a failure CI met once and this machine did not
+    (docs/plans/issues/2026-12-20-sim-lockstep-readings-late.md): where they part, the stamps of both runs (one that
+    goes back: readings of an earlier run read in this one), and the end of the logs of both runs' world and ctl box.
+    CI keeps the whole logs (the artifact ctest-logs-<arch>)."""
+    def back(r):
+        return [i for i in range(1, len(r)) if r[i][0] < r[i - 1][0]]
+    first = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
+    out = ["they part at reading %d of %d/%d: %s" % (first, len(x), len(y), list(zip(x, y))[first:first + 5]),
+           "stamps (ms) a: %s" % [r[0] // 1000000 for r in x],
+           "stamps (ms) %s: %s" % (tag, [r[0] // 1000000 for r in y]),
+           "stamps going back: a %s, %s %s" % (back(x), tag, back(y))]
+    for t in ("a", tag):
+        for n in ("world", "ctl"):
+            path = os.path.join(scratch, "%s.%s.log" % (t, n))
+            out.append("-- %s (end):\n%s" % (os.path.basename(path), open(path).read()[-1500:] if os.path.exists(path) else "(none)"))
+    return "\n".join(out)
+
+
 def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0, unmatched=False):
     """One run: the world (opening in `opens`; it runs in the mode of the launch that connects) and both boxes; the
     first N readings (and, with reset, the first N after it). late: the world subscribes to done that many seconds
@@ -198,8 +217,7 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0, unm
 a, a_after = run("a", reset=True)
 b, b_after = run("b", reset=True, jitter=True, opens="realtime")  # a slower, uneven machine, a world that opened
 # in realtime and took the graph's lockstep from its hello: the same results
-check(len(a) == N and a == b, "the same readings in both runs:\n%s\n%s" % (
-    [x for x in zip(a, b) if x[0] != x[1]][:5], (len(a), len(b))))
+check(len(a) == N and a == b, "the same readings in both runs:\n%s" % differ(a, b, "b"))
 check(len(a_after) == N and a_after == b_after, "the same readings after the reset in both runs: %s" % (
     [x for x in zip(a_after, b_after) if x[0] != x[1]][:5]))
 check(a_after[:20] == a[:20], "after a reset the world runs as from its start: %s %s" % (a_after[:3], a[:3]))
@@ -207,10 +225,10 @@ run("c", drop="/r1/joints:40")  # every 40th joint state is lost on the way
 # A world slow to subscribe to the boxes' done and commands (DDS announces a world's publishers and its subscriptions
 # apart): a first done sent before that is lost, and the world waits for it for good (CI arm64, 2026-12-16)
 d, _ = run("d", late=1.0)
-check(d == a, "the same readings when the world subscribes late:\n%s" % [x for x in zip(a, d) if x[0] != x[1]][:5])
+check(d == a, "the same readings when the world subscribes late:\n%s" % differ(a, d, "d"))
 
 e, _ = run("e", unmatched=True)
-check(e == a, "the same readings when a subscription never matches:\n%s" % [x for x in zip(a, e) if x[0] != x[1]][:5])
+check(e == a, "the same readings when a subscription never matches:\n%s" % differ(a, e, "e"))
 
 node.destroy_node()
 rclpy.shutdown()
