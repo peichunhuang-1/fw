@@ -42,3 +42,26 @@ This project is indexed by GitNexus as **fw** (15852 symbols, 43131 relationship
 | Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
+
+# This repository
+
+What fw is and where things are: [README.md](README.md). Read these before changing anything:
+
+| Doing | Read |
+|---|---|
+| Any change: what CI runs, the stress pass before a pull request, what to do when a check fails, the problems that came back | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| A release, a version number, the example projects | [RELEASING.md](RELEASING.md) |
+| The framework's design rules | [docs/plans/framework/README.md](docs/plans/framework/README.md) |
+| What is current and what is history under `docs/` | [docs/README.md](docs/README.md) |
+| The user documentation | [fw/docs/README.md](fw/docs/README.md) (Chinese), [fw/docs/en/README.md](fw/docs/en/README.md) (English) |
+
+Rules that are easy to miss:
+
+- A change users can see changes `fw/docs/` too, in both languages, page for page.
+- A test that fails now and then is a bug: write a note in `docs/plans/issues/` and a row in
+  `docs/plans/framework/07-08-risks-open-items.md` before fixing it, and reproduce it under load
+  (`fw/docker/stress.sh`). A fix of a race comes with a test that fails without it.
+- A patch version keeps the ABI: add an overload rather than change a signature, keep a public class's layout.
+- Commit, push and open pull requests only when asked; gather related work into one branch and one pull request.
+  Release tags are pushed by the maintainer, by hand.
+- UI lab runs (`ui-lab/`) and the doc fixes they make go on a branch of their own, apart from other work.
