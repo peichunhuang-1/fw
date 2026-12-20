@@ -53,6 +53,12 @@ jobs:
           fi
           cat "$RUNNER_TEMP/why"
           { echo "### What changed"; cat "$RUNNER_TEMP/why"; } >> "$GITHUB_STEP_SUMMARY"
+      # A script without its executable bit fails only where it is run as a program: in release.yml, at a tag
+      # (docs/plans/issues/2026-12-19-release-abi-check-never-ran.md). Every shell script is executable
+      - name: every shell script is executable
+        run: |
+          bad=$(git ls-files -s '*.sh' | awk '$1 != "100755" {print $4}')
+          [ -z "$bad" ] || { echo "::error::not executable (git update-index --chmod=+x): $bad"; exit 1; }
 
   cpp:
     name: C++ build and tests (${{ matrix.arch }})
@@ -165,6 +171,22 @@ jobs:
         run: |
           cp fw/docker/accept.sh out/
           docker run --rm -v "$PWD/out:/deb:ro" "$(fw/docker/ros_image.sh)" bash /deb/accept.sh
+      # The ABI of the minor version the source is on, against its first release once there is one (RELEASING.md,
+      # "When to release"): a patch release keeps it, and a release found it too late once (0.2.1). A change that
+      # has to break it raises the version to the next minor in the same pull request (docker/bump_version.sh)
+      - name: ABI against the minor version's first release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=$(sed -n 's/^project(fw VERSION \([0-9.]*\).*/\1/p' fw/CMakeLists.txt)
+          first="v${v%.*}.0"
+          if ! gh release view "$first" > /dev/null 2>&1; then echo "no release $first yet: nothing to compare with"; exit 0; fi
+          for i in 1 2 3 4 5; do sudo apt-get update -qq && break; [ "$i" = 5 ] && exit 1; sleep 15; done
+          sudo apt-get install -y -qq abigail-tools > /dev/null
+          mkdir -p old
+          gh release download "$first" -p "fw-humble_*_amd64.deb" -D old
+          fw/docker/abi_check.sh old/*.deb out/fw-humble_*_amd64.deb || {
+            echo "::error::this change breaks the ABI of fw ${v%.*} ($first): keep it, or raise the version to the next minor"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fw-humble-deb-amd64

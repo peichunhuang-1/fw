@@ -30,9 +30,9 @@ says the same. A change that touches several rows runs what each needs.
 
 | Job | What it checks | Minutes (December 2026) |
 |---|---|---|
-| what the change needs | the table above | under 1, on every run |
+| what the change needs | the table above, and that every shell script is executable | under 1, on every run |
 | C++ (amd64; arm64 on `main`) | the build in `fw-dev` (a compiler warning fails it), then ctest: every test, or the 6 with the label `docs` | 11–15 each, most of it the tests |
-| `.deb` | the package, installed and run in a plain ROS 2 Humble (`accept.sh`) | 4–12 |
+| `.deb` | the package, installed and run in a plain ROS 2 Humble (`accept.sh`); its ABI against the first release of the minor version the source is on (`abi_check.sh`) | 4–12 |
 | editor | the editor's and the viewer's typecheck, unit tests and `.vsix` | 1 |
 | examples | diffbot_fw and orb_slam3_fw built and tested on this fw | 22–32 |
 
@@ -116,8 +116,8 @@ kinds; check a change against these before its pull request.
 | Sent before DDS matched | A box's first `done`, a world's first data, a latched topic: lost once, and lockstep waits for good or a step is short | Before the first message that must arrive, wait until the other side's subscription has matched (`get_subscription_count`, `get_publisher_count`); the ROS graph showing it is not enough | [first done](docs/plans/issues/2026-12-18-sim-first-done-lost.md), [first data](docs/plans/issues/2026-12-19-sim-first-data-before-match.md), [latched input](docs/plans/issues/2026-12-18-ros-latched-input-refused.md) |
 | Counted before its work | A count says a message arrived while the work it starts is not yet seen; whoever waits on the count moves on too soon | Post the work first, then count it; read the count after the work it stands for | [readings shifted](docs/plans/issues/2026-12-19-sim-reset-readings-shifted.md), [group read](docs/plans/issues/2026-12-19-group-read-lost-to-a-write.md) |
 | A test that waits a fixed time | Passes on a fast machine, fails on a runner with 2 CPUs | Wait for a condition (with a long limit), never a longer sleep; a thread a test starts may not have run yet | [thread names](docs/plans/issues/2026-12-19-thread-names-checked-before-they-run.md), [health reader](docs/plans/issues/2026-12-19-health-reader-never-ran.md), [SAFE_STOP at reset](docs/plans/issues/2026-12-19-sim-reset-stop-check-races-ready.md) |
-| The ABI on a patch branch | The release refuses the version | Add an overload instead of changing a signature; keep a public class's members and their layout (a new member goes in the `Impl`, or at file scope) | [0.2.1](docs/plans/issues/2026-12-19-release-abi-check-never-ran.md); RELEASING.md, "When to release" |
-| What only a release runs | A script without its executable bit, a step of `release.yml` | A change to `release.yml` or a script only it runs gets a dry run of the release (above) | [0.2.1](docs/plans/issues/2026-12-19-release-abi-check-never-ran.md) |
+| The ABI on a patch branch | The `.deb` job fails (the release, before December 2026) | Add an overload instead of changing a signature; keep a public class's members and their layout (a new member goes in the `Impl`, or at file scope) | [0.2.1](docs/plans/issues/2026-12-19-release-abi-check-never-ran.md); RELEASING.md, "When to release" |
+| What only a release runs | A script without its executable bit (CI checks that now), a step of `release.yml` | A change to `release.yml` or a script only it runs gets a dry run of the release (above) | [0.2.1](docs/plans/issues/2026-12-19-release-abi-check-never-ran.md) |
 | Tests sharing a DDS domain | Two tests (or two containers on Docker's default network) see each other's topics | Runs side by side get their own domain or their own network | `fw/docker/stress.sh` |
 
 A failure that fits none of these gets its note like the others, and a row here when it comes back.
