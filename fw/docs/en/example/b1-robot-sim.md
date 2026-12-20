@@ -20,7 +20,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/peic
 code diffbot_fw
 ```
 
-The folder `fw new` creates is described in [Project layout](../concepts/project.md#project-structure). The two example graphs are not used later; delete them now:
+The folder `fw new` creates is described in [Project layout](../concepts/project.md#project-structure). From here on, every command of this tutorial runs in the project folder `diffbot_fw/`, in the dev container's terminal (after Reopen in Container, VS Code's terminal opens there; in a terminal on your machine, `cd diffbot_fw` first). The two example graphs are not used later; delete them now:
 
 ```bash
 rm -r graphs/example*.graph.yaml

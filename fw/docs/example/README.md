@@ -54,7 +54,7 @@ fw 的開發分成兩種工作。**架構與資料流**（有哪些 block、各�
 
 ## 關於本教學的驗證
 
-B 章的每個指令、建置、`fw check` 與在測試世界中的執行，都從空資料夾依本文的文字在 fw 的開發容器中做過一遍；完成後的專案與 [`fw/examples/diffbot_fw/`](../../examples/diffbot_fw/) 相同（除了 `robots/diffbot/robot.yaml` 的一個 lidar，以及 `io` 中它的世界端 block `lidar`：留給之後的工作，本教學不使用），可以隨時對照。A 章的圖都在 `orb_slam3_fw` 上建置並執行過，A5 的 ATE 是實際的結果。兩條線都沒有經過 VS Code 的自動操作（tours）：畫布上的操作依[編輯器的操作對照表](../reference/tools.md#fw-editor)寫成，截圖待補。B6 只做到 `fw check`：在 Isaac Sim 中以 ORB-SLAM3 的回饋走到目標，需要能執行 Isaac Sim 的機器，尚未驗證。
+B 章的每個指令、建置、`fw check` 與在測試世界中的執行，都從空資料夾依本文的文字在 fw 的開發容器中做過一遍；完成後的專案與 [`fw/examples/diffbot_fw/`](../../examples/diffbot_fw/) 相同（除了 `robots/diffbot/robot.yaml` 的一個 lidar，以及 `io` 中它的世界端 block `lidar`：留給之後的工作，本教學不使用），可以隨時對照。A 章的圖都在 `orb_slam3_fw` 上建置並執行過，A5 的 ATE 是實際的結果。B1–B6 畫布上的操作，另外由 ui-lab（[`ui-lab/`](../../../ui-lab/README.md)：一個只看得到畫面與文件的 agent 操作真正的 VS Code）依本文從頭走過一遍（fw v0.2.1-rc.2），卡住或誤導的地方已修正，B3–B6 附上當時的截圖。A 線的畫布操作依[編輯器的操作對照表](../reference/tools.md#fw-editor)寫成，沒有經過 ui-lab。B6 只做到 `fw check`：在 Isaac Sim 中以 ORB-SLAM3 的回饋走到目標，需要能執行 Isaac Sim 的機器，尚未驗證。
 
 ---
 
