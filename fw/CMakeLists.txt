@@ -350,9 +350,8 @@ if(TARGET fw_tf)  # the built-in blocks: their manifest, found through the ament
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json DESTINATION share/fw)
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/fw_index/fw DESTINATION share/ament_index/resource_index/fw_blocks)
 endif()
-# The user documentation, matching this build (fw docs --path; the skill fw new writes reads it). tours/ is the
-# maintainers' UI scripts, not documentation.
-install(DIRECTORY docs/ DESTINATION share/fw/docs PATTERN tours EXCLUDE)
+# The user documentation, matching this build (fw docs --path; the skill fw new writes reads it)
+install(DIRECTORY docs/ DESTINATION share/fw/docs)
 install(DIRECTORY ${FW_GENERATED_API_DOCS_DIR}/ DESTINATION share/fw/docs/api)
 # The test world (a simulator protocol world without a simulator): projects' tests run their robots in it
 install(PROGRAMS tools/fw_sim_mock.py DESTINATION bin RENAME fw_sim_mock)

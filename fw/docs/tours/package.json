@@ -1,8 +1,0 @@
-{
-  "name": "fw-doc-tours",
-  "private": true,
-  "description": "Scripts that operate the fw editor and viewer for the tutorial's screenshots",
-  "dependencies": {
-    "@devmotion/cli": "^1.9.4"
-  }
-}
