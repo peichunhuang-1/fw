@@ -1,4 +1,4 @@
-[fw documentation](../README.md) › Reference
+[fw documentation](../README.md) › Guides
 
 # Debugging
 

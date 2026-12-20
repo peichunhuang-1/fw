@@ -19,7 +19,7 @@
 
 畫布與文字是同一份 `*.graph.yaml` 的兩種檢視，存檔後兩邊在半秒內同步。block 在畫布上的位置另存於 `<圖>.layout.json`，不影響執行，建議納入版本控制。**Auto layout** 以 ELK 的分層佈局重新排列所有節點，連線一律以直角轉折繞過節點，排出的線路一併存入版面檔；手動移動節點後，相連的線改由畫布即時以直角繞行，自身迴圈與折返的線會繞到節點外側。行為樹編輯器的資料視圖亦提供相同的 **Auto layout** 與直角連線。縮小檢視全圖而文字過小時，按住 Alt（macOS 為 Option）即在游標處顯示放大鏡，鏡內以原尺寸的九成重新繪製節點，文字清晰可讀；按住 Alt 並轉動滾輪可調整鏡內倍率，點選左下角縮放按鈕旁的放大鏡圖示則可使其常駐。放大鏡不攔截滑鼠操作，且在文字已可閱讀的縮放比例下不會出現；圖編輯器、行為樹及其資料視圖皆適用。Problems 面板與 `fw check` 使用同一套載入時檢查，所以畫布上沒有問題的圖，`fw check` 也會通過。
 
-按 **Run** 等同於 `fw launch`：先做同一套檢查，再產生 launch 檔並啟動。輸出同時寫到 `.fw/launch/<圖>-<hash>.log`（[除錯](../reference/debugging.md#紀錄檔)）。
+按 **Run** 等同於 `fw launch`：先做同一套檢查，再產生 launch 檔並啟動。輸出同時寫到 `.fw/launch/<圖>-<hash>.log`（[除錯](../guides/debugging.md#紀錄檔)）。
 
 圖在執行中不能修改：增減 block、改連線都要重新啟動該框。各框回報執行中的圖檔 hash；與編輯器目前的內容不同時，畫布提示「What is running is not this text」，重新 Run 才會套用。參數則不同，可以熱更新（[參數](params.md)）。
 
@@ -63,6 +63,6 @@
 | 設定 | 預設 | 意義 |
 |---|---|---|
 | `fw.setupScript` | `install/setup.bash` | 提供 fw 執行環境的腳本；相對路徑從工作區根目錄起算 |
-| `fw.baseImage` | 空（即 fw 該版本的發行映像 `ghcr.io/peichunhuang-1/fw-humble:<擴充功能的版本>`；repository 私有期間要先 `docker login ghcr.io`） | 本機沒有安裝 fw 時，`fw: New project` 以這個映像建立專案。它只決定由哪個映像執行 `fw new`；產生的 `.devcontainer/Dockerfile` 一律以發行映像為基底，要改用本機建置的 `fw-humble:<版本>`，在主機設定 `FW_IMAGE` 再重建容器（[版本與 ABI](versioning.md#升級-fw-之後)） |
+| `fw.baseImage` | 空（即 fw 該版本的發行映像 `ghcr.io/peichunhuang-1/fw-humble:<擴充功能的版本>`） | 本機沒有安裝 fw 時，`fw: New project` 以這個映像建立專案。它只決定由哪個映像執行 `fw new`；產生的 `.devcontainer/Dockerfile` 一律以發行映像為基底，要改用本機建置的 `fw-humble:<版本>`，在主機設定 `FW_IMAGE` 再重建容器（[升級 fw](../guides/upgrade-fw.md#開發容器)） |
 | `fw.viewer.live.channelBudgetMB` | 16 | 即時檢視中每個 channel 最多保留的資料量，超過時先丟最舊的 |
 | `fw.viewer.live.totalBudgetMB` | 256 | 即時檢視合計最多保留的資料量 |

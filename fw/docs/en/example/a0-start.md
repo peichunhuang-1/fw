@@ -8,10 +8,9 @@ You need Docker, Node.js, git, VS Code and the Dev Containers extension. fw is b
 
 ## A0.1 The image
 
-Each fw release is a base image on GitHub's container registry, `ghcr.io/peichunhuang-1/fw-humble:<version>` (amd64 and arm64 in one name), and the files of a GitHub Release. The image holds ROS 2 Humble, the framework installed in `/opt/fw`, and the installers of the two VS Code extensions. While fw's repository is private, sign in once on each machine, with a GitHub token (classic) that may read packages (`read:packages`):
+Each fw release is a base image on GitHub's container registry, `ghcr.io/peichunhuang-1/fw-humble:<version>` (amd64 and arm64 in one name), and the files of a GitHub Release. The image holds ROS 2 Humble, the framework installed in `/opt/fw`, and the installers of the two VS Code extensions. The image is public: pulling it needs no login.
 
 ```bash
-echo <token> | docker login ghcr.io -u <GitHub user> --password-stdin
 docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
 ```
 
@@ -25,7 +24,7 @@ docker build -t fw-dev:humble fw/docker
 fw/docker/build_base.sh
 ```
 
-The last line builds `fw-humble:<version>`, a name on this machine only, and the two `.vsix` (`fw/editor/dist/fw-editor.vsix`, `fw/viewer/dist/fw-viewer.vsix`); `fw/docker/accept_base.sh` checks it and prints `ACCEPTED` at the end. A project's container builds on it instead of the release when `FW_IMAGE=fw-humble:<version>` is set on the host before **Dev Containers: Rebuild Container** ([Versions and the ABI](../concepts/versioning.md#after-upgrading-fw)).
+The last line builds `fw-humble:<version>`, a name on this machine only, and the two `.vsix` (`fw/editor/dist/fw-editor.vsix`, `fw/viewer/dist/fw-viewer.vsix`); `fw/docker/accept_base.sh` checks it and prints `ACCEPTED` at the end. A project's container builds on it instead of the release when `FW_IMAGE=fw-humble:<version>` is set on the host before **Dev Containers: Rebuild Container** ([Upgrading fw](../guides/upgrade-fw.md#the-dev-container)).
 
 ## A0.2 The extensions
 

@@ -1,4 +1,4 @@
-[fw 教學](../README.md) › 參考
+[fw 教學](../README.md) › 操作指南
 
 # 除錯
 

@@ -21,11 +21,12 @@ This documentation is installed with the framework in `share/fw/docs` (`fw docs 
 
 ## How to read
 
-The documentation has three parts, each in its own files, cross-referenced by links:
+The documentation has four parts, each in its own files, cross-referenced by links:
 
 | Part | How to read | Content |
 |---|---|---|
 | [Example tutorial](example/README.md) | **In order** | Two projects: a graph built chapter by chapter in the finished ORB-SLAM3, and a two-wheeled robot from an empty folder; every chapter builds, runs, and verifies its result |
+| [Guides](#guides) | When doing one thing | The steps of one task: running in a test world, upgrading fw, debugging |
 | [Concepts](#concepts) | As needed | The complete rules and rationale of each mechanism; start with [Basic concepts](concepts/basics.md) for an overview |
 | [Reference](#reference) | Lookup | Graph-file keys, registration macros, commands, error messages |
 
@@ -50,6 +51,14 @@ Track A (ORB-SLAM3: a graph of your own, chapter by chapter, in the finished pro
 - [B6. Putting the system together](example/b6-system.md)
 
 The two projects are in [`fw/examples/orb_slam3_fw/`](../../examples/orb_slam3_fw/) and [`fw/examples/diffbot_fw/`](../../examples/diffbot_fw/).
+
+## Guides
+
+| Guide | Content |
+|---|---|
+| [Running a graph in a test world](guides/sim-world.md) | Start the world, bind the graph, check and run |
+| [Upgrading fw](guides/upgrade-fw.md) | Rebuild the project, check its packages and graphs, update the dev container |
+| [Debugging](guides/debugging.md) | Where to start, log files, gdb, reporting a problem |
 
 ## Concepts
 
@@ -78,7 +87,7 @@ Most code snippets in the concept pages come from [`fw/tests/fixtures/ekf_nav/`]
 | [Built-in blocks](concepts/builtin-blocks.md) | `fw/Merge` and the other built-in blocks |  |
 | [Health and error handling](concepts/health.md) | The sources of ok / degraded / error, `input_timeout`, `/diagnostics`, `on_error`, the order of stopping | [Sources of status](concepts/health.md#sources-of-status), [input_timeout](concepts/health.md#input_timeout), [Publishing: /diagnostics](concepts/health.md#publishing-diagnostics), [on_error](concepts/health.md#on_error-after-entering-error), [Stopping](concepts/health.md#stopping) |
 | [The editor, statistics and fw_agent](concepts/tools-agent.md) | The manifest the tools rely on, the canvas and running graphs, what the statistics contain, the role of `fw_agent`, extension settings | [The manifest](concepts/tools-agent.md#the-manifest-the-blocks-the-tools-see), [Graph files and the canvas](concepts/tools-agent.md#graph-files-and-the-canvas), [Runtime statistics](concepts/tools-agent.md#runtime-statistics), [fw_agent](concepts/tools-agent.md#fw_agent), [Extension settings](concepts/tools-agent.md#extension-settings) |
-| [Versions and the ABI](concepts/versioning.md) | The fw version and the ABI tag, the check at load time, `fw packages` statuses, a `.deb`'s version binding, rebuilding after upgrading fw | [The check at load time](concepts/versioning.md#the-check-at-load-time), [What raises the ABI](concepts/versioning.md#what-raises-the-abi), [A .deb's dependencies](concepts/versioning.md#a-debs-dependencies), [After upgrading fw](concepts/versioning.md#after-upgrading-fw) |
+| [Versions and the ABI](concepts/versioning.md) | The fw version and the ABI tag, the check at load time, `fw packages` statuses, a `.deb`'s version binding; the steps of an upgrade are in [Upgrading fw](guides/upgrade-fw.md) | [The check at load time](concepts/versioning.md#the-check-at-load-time), [What raises the ABI](concepts/versioning.md#what-raises-the-abi), [A .deb's dependencies](concepts/versioning.md#a-debs-dependencies) |
 
 ## Reference
 
@@ -91,7 +100,6 @@ Most code snippets in the concept pages come from [`fw/tests/fixtures/ekf_nav/`]
 | [Error messages](reference/errors.md) | Common error messages and their remedies |
 | [Development tools](reference/tools.md) | Quick reference for `fw scaffold` and fw editor |
 | [spec](reference/spec.md) | Blocks and types as JSON: `fw spec`, `fw scaffold --spec` |
-| [Debugging](reference/debugging.md) | Where to start, log files, gdb |
 | [Benchmarks](reference/benchmarks.md) | Running the benchmarks, comparing two runs, reading the real-time, memory, CPU and burst reports |
 | [Known limitations](reference/limits.md) | What is not possible yet |
 | [Simulator protocol](reference/sim-protocol.md) | The robot description, control messages and time shared with a simulator |
@@ -107,9 +115,9 @@ Most code snippets in the concept pages come from [`fw/tests/fixtures/ekf_nav/`]
 | Share state among several blocks | [Shared resources](concepts/resources.md), [A3.4](example/a3-tracking-mapping.md#a34-two-trees-sharing-a-map-versioned) |
 | Store maps or other large tiled data | [Tiled maps: fw::TiledMap](concepts/tiled-map.md), [A3.4](example/a3-tracking-mapping.md#a34-two-trees-sharing-a-map-versioned) |
 | Drive motors, arms and other hardware | [B2](example/b2-motors.md), [B3](example/b3-wheel-loop.md), [Devices and actuators](concepts/device.md) |
-| Run the same graph in a simulator | [B1](example/b1-robot-sim.md), [Simulation](concepts/sim.md), [Simulator protocol](reference/sim-protocol.md) |
+| Run the same graph in a simulator | [Running a graph in a test world](guides/sim-world.md), [B1](example/b1-robot-sim.md), [Simulation](concepts/sim.md), [Simulator protocol](reference/sim-protocol.md) |
 | A control loop that runs in order at a fixed rate | [B3](example/b3-wheel-loop.md#b34-the-group-and-the-graph), [Control loops: groups](concepts/control-loop.md) |
-| Rebuild a project after upgrading fw | [Versions and the ABI](concepts/versioning.md#after-upgrading-fw) |
+| Rebuild a project after upgrading fw | [Upgrading fw](guides/upgrade-fw.md) |
 | Run a long computation without blocking other blocks | [Long computations: computing outside the lock](concepts/resources.md#long-computations-computing-outside-the-lock), [Context and parallel computation](concepts/algorithm-function.md#context-and-parallel-computation) |
 | Communicate with existing ROS nodes | [B4](example/b4-odom-ros.md), [Boxes and the ROS boundary](concepts/boxes-ros.md) |
 | Put blocks in different processes | [Splitting into boxes](concepts/boxes-ros.md#splitting-into-boxes) |
@@ -120,6 +128,6 @@ Most code snippets in the concept pages come from [`fw/tests/fixtures/ekf_nav/`]
 | Restart or stop a block automatically on error | [on_error](concepts/health.md#on_error-after-entering-error), [Priority and crash handling](concepts/boxes-ros.md#priority-and-crash-handling) |
 | Understand the statistics in the details panel | [Runtime statistics](concepts/tools-agent.md#runtime-statistics) |
 | Measure the framework's latency, memory and CPU cost | [Benchmarks](reference/benchmarks.md) |
-| A handler never runs; the build or check fails | [Debugging](reference/debugging.md), [Error messages](reference/errors.md) |
+| A handler never runs; the build or check fails | [Debugging](guides/debugging.md), [Error messages](reference/errors.md) |
 | Look up a key of the graph file | [Graph file](reference/graph-file.md) |
 | Let Claude Code read this documentation | `fw docs --path`, [Commands](reference/commands.md) |
