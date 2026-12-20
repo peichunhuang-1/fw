@@ -8,7 +8,7 @@
 
 ## A0.1 映像
 
-fw 的每個發行版都是 GitHub 容器 registry 上的基底映像 `ghcr.io/peichunhuang-1/fw-humble:<版本>`（同一個名稱涵蓋 amd64 與 arm64），以及 GitHub Release 上的檔案。映像包含 ROS 2 Humble、安裝在 `/opt/fw` 的框架，以及兩個 VS Code 擴充功能的安裝檔。映像是公開的，不需要登入：
+fw 的每個發行版都是 GitHub 容器 registry 上的基底映像 `ghcr.io/peichunhuang-1/fw-humble:<版本>`（同一個名稱涵蓋 amd64 與 arm64），以及 GitHub Release 上的檔案。映像包含 ROS 2 Humble、安裝在 `/opt/fw` 的框架，以及兩個 VS Code 擴充功能的安裝檔。映像是公開的，不需要登入。教學寫的是 0.2.0，也就是兩個範例專案所用的發行版（它們開發容器的 `FROM`）；之後的 0.2 修補版用法相同。
 
 ```bash
 docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0

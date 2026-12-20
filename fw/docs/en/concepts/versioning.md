@@ -39,7 +39,7 @@ The editor's fw Library marks each package under Installed Packages with the sam
 - what the registration macros expand to changes, so that a block hands fw different functions or data;
 - the memory layout of a type inline in the headers (messages, resources, `Msg<T>` and so on) changes.
 
-The comment in `descriptor.hpp` records the reason for each raise (12 now).
+The comment in `descriptor.hpp` records the reason for each raise.
 
 Changes to the CLI, the editor, the documentation, the rules of `fw check`, or fw's internals (not inline in headers) leave the ABI as it is.
 

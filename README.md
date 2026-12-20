@@ -35,8 +35,25 @@ Each release is on [GitHub Releases](https://github.com/peichunhuang-1/fw/releas
   A project made by `fw new` builds its dev container on it.
 - **A Debian package** for Ubuntu 22.04 with ROS 2 Humble: `fw-humble_<version>_{amd64,arm64}.deb`, installed
   in `/opt/fw`.
-- **The two VS Code extensions**: `fw-editor-<version>.vsix` and `fw-viewer-<version>.vsix`. The image already holds
-  them.
+- **The two VS Code extensions**: `fw-editor-<version>.vsix` and `fw-viewer-<version>.vsix`. A project's dev
+  container installs them from the image; `fw: New project` runs in VS Code on your machine, so install them there
+  too.
+
+## Getting started
+
+You need Docker, VS Code and its Dev Containers extension. fw runs in a project's dev container, on Linux or macOS.
+
+```bash
+docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
+gh release download v0.2.0 -R peichunhuang-1/fw -p '*.vsix'      # or from the release's page
+code --install-extension fw-editor-0.2.0.vsix
+code --install-extension fw-viewer-0.2.0.vsix
+```
+
+Then, in VS Code, run **fw: New project** from the command palette, give it a name, and press **Reopen in Container**.
+The tutorial does the same in [A0](fw/docs/en/example/a0-start.md) and [B1](fw/docs/en/example/b1-robot-sim.md).
+It names 0.2.0, the release the example projects are built on; a later 0.2 patch works the same (the
+[newest release](https://github.com/peichunhuang-1/fw/releases)).
 
 How versions and the ABI work, and what a project needs after an upgrade: [Versions and the
 ABI](fw/docs/en/concepts/versioning.md), [Upgrading fw](fw/docs/en/guides/upgrade-fw.md).

@@ -9,11 +9,10 @@
 世界是另一個程式，例如 Isaac Sim；沒有模擬器時用 fw 附帶的 `fw_sim_mock`。在專案的終端機另開一個分頁：
 
 ```bash
-fw_sim_mock --robot robots/diffbot/robot.yaml:r1 --mode lockstep \
-    --motor 0.01,0.02,0.05,1.5 --encoder-cpr 4096 --diff-drive 0.05,0.3
+fw_sim_mock --robot robots/rover/robot.yaml:r1
 ```
 
-`--robot` 放入一台機器人（實例 `r1`）；其他選項見[模擬](../concepts/sim.md)。`fw sim world` 確認世界已經開啟。沒有世界時，`--target sim` 的執行會在 10 秒後以 `no simulated world within 10 s` 結束。
+`--robot` 放入專案 `robots/` 下的一台機器人（實例 `r1`）；馬達、編碼器與差速底盤的選項見[模擬](../concepts/sim.md)。測試世界採用連上它的那張圖的模式（`sim: { mode: … }`，沒寫時是 realtime），除非已有另一個 launch 在裡面執行。`fw sim world` 確認世界已經開啟。沒有世界時，`--target sim` 的執行會在 10 秒後以 `no simulated world within 10 s` 結束。
 
 ## 在圖裡寫什麼
 
@@ -35,7 +34,7 @@ boxes:
 
 | 做什麼 | 指令 |
 |---|---|
-| 設定 robot 根目錄（Rebuild Container 後生效） | `fw robots root <主機資料夾>` |
+| 使用專案以外資料夾裡的機器人，在開發容器裡是 `/robots`（Rebuild Container 後生效）；專案 `robots/` 下的不需要 | `fw robots root <主機資料夾>` |
 | 檢查 real 與 sim 兩個 target | `fw check <graph>` |
 | 只檢查 sim target | `fw check --target sim <graph>` |
 | 看執行中的世界，以及這張圖能不能在裡面跑 | `fw sim world [<graph>]` |

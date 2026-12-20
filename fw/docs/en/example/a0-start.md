@@ -8,7 +8,7 @@ You need Docker, Node.js, git, VS Code and the Dev Containers extension. fw is b
 
 ## A0.1 The image
 
-Each fw release is a base image on GitHub's container registry, `ghcr.io/peichunhuang-1/fw-humble:<version>` (amd64 and arm64 in one name), and the files of a GitHub Release. The image holds ROS 2 Humble, the framework installed in `/opt/fw`, and the installers of the two VS Code extensions. The image is public: pulling it needs no login.
+Each fw release is a base image on GitHub's container registry, `ghcr.io/peichunhuang-1/fw-humble:<version>` (amd64 and arm64 in one name), and the files of a GitHub Release. The image holds ROS 2 Humble, the framework installed in `/opt/fw`, and the installers of the two VS Code extensions. The image is public: pulling it needs no login. The tutorial names 0.2.0, the release the two example projects are built on (their dev container's `FROM`); a later 0.2 patch release works the same.
 
 ```bash
 docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0

@@ -67,6 +67,11 @@ prints the jobs, and on stderr which files decided it.
   -v fw-sim-cache:/cache -v $PWD:/src:ro fw-dev:humble bash /src/docker/isaac_smoke.sh s1`. Stages `s1` (connection
   and clock) to `s7` (lockstep); `--mock` uses the test world instead of Isaac. The stages and the world's control
   channel are described at the top of `fw/tests/check_fw_isaac.py`.
+- **The ABI check on this machine**: build the `.deb` (`fw/docker/package.sh`, as the `.deb` job does), download the
+  first release of the minor version (`gh release download v0.2.0 -p 'fw-humble_*_amd64.deb'`), and run
+  `fw/docker/abi_check.sh <old .deb> <new .deb>` where `abigail-tools` is installed (an `ubuntu:24.04` container).
+  It compares the libraries' symbols: a change that keeps them but breaks code that compiles against the headers
+  (a default argument, an inline function) it cannot see.
 - **On this machine**: `fw/docker/test_all.sh [ctest args]` (the C++ build and ctest in `fw-dev`, then the editor's
   and the viewer's tests), as before a commit; `fw/docker/stress.sh` before a pull request (next section).
 
@@ -98,7 +103,10 @@ before a release. So run the tests that can race on this machine first, the way 
    fails is an outage: *Re-run failed jobs* later.
 3. **A test that fails now and then** is a bug in fw or in the test until shown otherwise, never "CI being flaky".
    - Write it down first: the job's link, the architecture and the `[FAIL]` lines, in a note in `docs/plans/issues/`
-     (the notes there show the form: what was seen, the cause, the fix, how it was checked).
+     (the notes there show the form: what was seen, the cause, the fix, how it was checked), and a row for it in
+     `docs/plans/framework/07-08-risks-open-items.md`.
+   - On `main` it is the next thing to fix: no release while it fails (RELEASING.md), and a pull request that
+     meets it again re-runs once it is written down.
    - Reproduce it under load on this machine: `fw/docker/stress.sh 200 -R '^<test>$'` (2 CPUs, until it fails),
      `FW_TEST_ONLY=<case>` for one case of a C++ test.
    - Fix the cause. A test that waits for something gets a condition to wait for, not a longer sleep. A fix of a
@@ -116,7 +124,7 @@ kinds; check a change against these before its pull request.
 | Sent before DDS matched | A box's first `done`, a world's first data, a latched topic: lost once, and lockstep waits for good or a step is short | Before the first message that must arrive, wait until the other side's subscription has matched (`get_subscription_count`, `get_publisher_count`); the ROS graph showing it is not enough | [first done](docs/plans/issues/2026-12-18-sim-first-done-lost.md), [first data](docs/plans/issues/2026-12-19-sim-first-data-before-match.md), [latched input](docs/plans/issues/2026-12-18-ros-latched-input-refused.md) |
 | Counted before its work | A count says a message arrived while the work it starts is not yet seen; whoever waits on the count moves on too soon | Post the work first, then count it; read the count after the work it stands for | [readings shifted](docs/plans/issues/2026-12-19-sim-reset-readings-shifted.md), [group read](docs/plans/issues/2026-12-19-group-read-lost-to-a-write.md) |
 | A test that waits a fixed time | Passes on a fast machine, fails on a runner with 2 CPUs | Wait for a condition (with a long limit), never a longer sleep; a thread a test starts may not have run yet | [thread names](docs/plans/issues/2026-12-19-thread-names-checked-before-they-run.md), [health reader](docs/plans/issues/2026-12-19-health-reader-never-ran.md), [SAFE_STOP at reset](docs/plans/issues/2026-12-19-sim-reset-stop-check-races-ready.md) |
-| The ABI on a patch branch | The `.deb` job fails (the release, before December 2026) | Add an overload instead of changing a signature; keep a public class's members and their layout (a new member goes in the `Impl`, or at file scope) | [0.2.1](docs/plans/issues/2026-12-19-release-abi-check-never-ran.md); RELEASING.md, "When to release" |
+| The ABI on a patch version | The `.deb` job fails (until December 2026, only the release found it) | Add an overload instead of changing a signature; keep a public class's members and their layout (a new member goes in the `Impl`, or at file scope) | [0.2.1](docs/plans/issues/2026-12-19-release-abi-check-never-ran.md); RELEASING.md, "When to release" |
 | What only a release runs | A script without its executable bit (CI checks that now), a step of `release.yml` | A change to `release.yml` or a script only it runs gets a dry run of the release (above) | [0.2.1](docs/plans/issues/2026-12-19-release-abi-check-never-ran.md) |
 | Tests sharing a DDS domain | Two tests (or two containers on Docker's default network) see each other's topics | Runs side by side get their own domain or their own network | `fw/docker/stress.sh` |
 

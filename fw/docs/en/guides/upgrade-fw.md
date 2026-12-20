@@ -4,6 +4,13 @@
 
 Moving a project to a new fw: rebuild it, check its packages and graphs, and update its dev container. Which upgrades need a rebuild, and which fw versions a `.deb` installs on, are in [Versions and the ABI](../concepts/versioning.md).
 
+Which steps an upgrade needs depends on the version:
+
+| Upgrade | The project | Its `.deb` |
+|---|---|---|
+| A patch (`0.2.0` → `0.2.1`) | Builds and runs as it is; rebuilding is still the simplest way to be sure | Still installs |
+| A minor version (`0.2` → `0.3`) | Rebuild (below), then follow what `fw check` reports | Pack again with the new fw |
+
 ## Rebuild the project
 
 In the project folder, rebuild with the new environment:

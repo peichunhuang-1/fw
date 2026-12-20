@@ -1,6 +1,6 @@
 # 二進位發行、版本與 CI/CD（fw、diffbot_fw、orb_slam3_fw）
 
-> 狀態：2026-12-15 定案（與使用者逐項確認），2026-12-18 完成：fw `v0.2.0`、diffbot_fw 與 orb_slam3_fw `v0.1.0` 已發佈，fw 的 submodule 指向兩者的 `v0.1.0`。規則以本檔 §3 為準，框架計畫 §5「發布形式」（[05-cross-cutting.md](framework/05-cross-cutting.md)）摘要並指向這裡。維護者的操作步驟在 [RELEASING.md](../../RELEASING.md)。這件事的目的是讓 ui-lab 能以發行版測試（`lab.sh up --deb`），CI 是附帶的成果。
+> 狀態：2026-12-15 定案（與使用者逐項確認），2026-12-18 完成：fw `v0.2.0`、diffbot_fw 與 orb_slam3_fw `v0.1.0` 已發佈，fw 的 submodule 指向兩者的 `v0.1.0`。規則當時以本檔 §3 為準；2026-12-20 起現行的規則寫在 [RELEASING.md](../../RELEASING.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md)，本檔是歷史，框架計畫 §5「發布形式」（[05-cross-cutting.md](framework/05-cross-cutting.md)）摘要並指向這裡。維護者的操作步驟在 [RELEASING.md](../../RELEASING.md)。這件事的目的是讓 ui-lab 能以發行版測試（`lab.sh up --deb`），CI 是附帶的成果。
 
 ## 1. 背景
 
@@ -94,6 +94,6 @@
 
 - 兩個專案的 `bump-fw.yml`：開分支、PR、觸發 `ci` 的那段只能在 GitHub 上跑，下次 fw 升次版時第一次用（第一步已驗證，§6）。
 - `release.yml` 的「tag 在 `main` 上」只在真的 tag 上跑（dry run 略過它），沒有以測試用的 tag 驗證過。
-- 不處理（使用者 2026-12-18）：分支保護與 rulesets（免費方案的私有 repo 無法使用，API 回 403；`main` 必須過 CI、只有維護者能推 `v*` tag 都靠自律，`CONTRIBUTING.md` 寫明），以及 macOS 的 `task_threads` 是否含正在結束的執行緒（[06-reviews-and-todo.md](framework/06-reviews-and-todo.md)）。
+- （2026-12-20：三個 repo 都已公開，rulesets 已在三者設定，見 RELEASING.md「Once, before the first release」第 6 項；下面這一項是當時的情形。）不處理（使用者 2026-12-18）：分支保護與 rulesets（免費方案的私有 repo 無法使用，API 回 403；`main` 必須過 CI、只有維護者能推 `v*` tag 都靠自律，`CONTRIBUTING.md` 寫明），以及 macOS 的 `task_threads` 是否含正在結束的執行緒（[06-reviews-and-todo.md](framework/06-reviews-and-todo.md)）。
 - 兩個專案的 CI 仍是每個 PR 全跑、Dependabot 每週且不分組；比照 fw 要在兩個 repo 各開 PR。
 - 以後：fw 發行後自動開專案的 bump PR（PAT 或 GitHub App）、簽章的 apt repo、orb 的開發映像、執行用映像、Marketplace／Open VSX、1.0 之後以主版號表示不相容。

@@ -39,7 +39,7 @@ ABI 標記是三者一起比較的：`FW_ABI_VERSION`、架構（`arm64`、`x86_
 - 註冊巨集展開的內容改變，使 block 交給 fw 的函式或資料不同；
 - 標頭中 inline 的型別（訊息、資源、`Msg<T>` 等）的記憶體配置改變。
 
-`descriptor.hpp` 的註解逐一記錄了每次提升的原因（目前為 12）。
+`descriptor.hpp` 的註解逐一記錄了每次提升的原因。
 
 只改 CLI、編輯器、文件、`fw check` 的規則，或 fw 內部（不在標頭中 inline）的實作時，ABI 不變。
 
