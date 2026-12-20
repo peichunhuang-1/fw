@@ -29,6 +29,7 @@
 | [2026-12-07 子圖後續](2026-12-07-plan-subgraph-followup.md) | 第 1 至 4 階段已完成 |
 | [2026-12-13 Bug hunt](2026-12-13-bug-hunt.md) | 21 個確認的 bug 都已修正 |
 | [2026-12-15 發行、版本與 CI](2026-12-15-plan-release-ci.md) | 已完成；規則在 [RELEASING.md](../../RELEASING.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md)，未做的在該檔 §7 |
+| [2026-12-20 0.2.1 之後的中長期計畫](2026-12-20-plan-roadmap.md) | 第 1 組（測試與 CI）已完成；第 2 組（機器人與世界的根目錄）、第 3 組（手把）、第 4 組（學習類 block）未開始 |
 
 ## 整理的慣例
 
