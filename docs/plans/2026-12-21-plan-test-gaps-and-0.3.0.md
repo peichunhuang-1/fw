@@ -16,9 +16,12 @@ fw_sim 的 lint 與型別檢查漂掉（ruff 21 個錯、format 從沒乾淨過�
 |---|---|---|
 | checks | `scripts/check.sh`：TS typecheck、eslint、prettier、單元測試（含 mock e2e），Python 單元測試、ruff、pyright | `CI` 有設時，少了 ruff 或 pyright 是錯，不是略過 |
 | python 3.9 | `requires-python >= 3.9`：在 3.9 安裝、import 每個模組、跑單元測試 | 這次的 `Union` 錯就在這裡被抓到 |
-| contract | `tests/check_contract.py` 對 fw 的 `sim-protocol.md`（中英）；新增 `tests/check_fw_constants.py`：`shared/constants.ts` 的 robots 根目錄等常數對 fw 的原始碼 | fw 的 ref 可選，預設 `main`；fw 的 PR 合併前對它的分支跑 |
+| contract | `tests/check_contract.py` 對 fw 的 `sim-protocol.md`（中英），也比對 `shared/constants.ts` 的 robots 根目錄與主機資產資料夾 | fw 的 ref 是 workflow 的 `FW_REF`；fw 的 PR 合併前是它的分支，合併後改回 `main` |
+| peers | `tests/check_peers.sh`（見 3 的 #7） | |
 | mujoco e2e | `npm run test:mujoco-e2e`，`MUJOCO_GL=osmesa`，CPU | |
 | vscode | `tests/test_vscode.sh`（真的 VS Code） | 需要 fw-dev-editor 映像；先手動觸發（workflow_dispatch），看時間再決定要不要每個 PR 跑 |
+
+1 的程式在 fw_sim 分支 `ci/github-actions`（2026-12-21）：本機照 CI 的方式跑過 checks（TS 102、Python 186、ruff、pyright 0 錯）、3.9（186 項，46 項略過）、乾淨容器裡的 MuJoCo e2e（osmesa）、contract、peers。
 
 不在 CI：Isaac（要 GPU，本機 `tests/check_fw_sim.sh` 與 fw 的 `isaac_smoke.sh`）、Genesis（映像 18 GB，超過 runner 的磁碟；把這次手動的 smoke 收成 `tests/check_genesis.sh`，本機跑）、macOS/Metal（沒有 Mac）。這些寫進 fw_sim 的貢獻文件：哪些 CI 跑、哪些本機跑、什麼時候該跑。
 
@@ -43,13 +46,13 @@ GitHub 上要使用者做的：fw_sim 的 `main` 加 ruleset，要求 `ci` 通�
 | 3 | 範例專案在 0.3 的 base 上 | 分支 CI 的 examples job；bump-fw 的 PR | 2.2 |
 | 4 | arm64 + Cyclone | 分支 CI 的 arm64 job、release 的 arm64 | 2.2 |
 | 5 | release.yml 帶 fw-host | dry run，然後 rc.1 | 2.2 |
-| 6 | fw_sim 的常數對 fw | `check_fw_constants.py`（1） | 1 |
-| 7 | `sim-protocol.md` 的 Cyclone peers 設定（沒有 multicast 的網路） | 兩個容器在關掉 multicast 的 bridge 網路上，照文件設 peers，世界對框跑 s2；寫成 fw_sim 的測試腳本 | — |
-| 8 | 兩邊一起：fw_sim 加機器人，fw 容器在 `/robots` 看到 | 腳本：`fw-sim` 匯入機器人到固定的根目錄，fw 的 dev 容器（照 `fw new` 的 devcontainer 掛載）`fw robots list` 看到它 | — |
-| 9 | quickstart 的指令沒有測試跑；它的 check_world 範例用的是 Fast DDS | 修文件（Cyclone 的映像）；測試照文件跑一遍 | — |
-| 10 | Python 3.9 | CI（1） | 1 |
-| 11 | Genesis 沒有 repo 內的 e2e | `tests/check_genesis.sh`（1），本機 | — |
-| 12 | bench_world 的 RTF 最低 0.152 | 查原因：是 bench 自己的暖機還是世界的停頓；結論寫進 fw_sim 的筆記 | — |
+| 6 | fw_sim 的常數對 fw | **已做**：`check_contract.py` 也讀 `shared/constants.ts` 的 `ROBOTS_ROOT`、`HOST_ASSETS_REL` 對文件（fw 的測試把文件對 `sim_protocol.hpp`） | 1 |
+| 7 | `sim-protocol.md` 的 Cyclone peers 設定（沒有 multicast 的網路） | **已做（2026-12-21）**：fw_sim `tests/check_peers.sh`，mock 世界與 `check_world.py` 在兩個容器、Cyclone 關掉 multicast：有 multicast 找得到（對照）、沒有 peers 找不到、兩邊設 peers 找得到；進 CI | — |
+| 8 | 兩邊一起：fw_sim 加機器人，fw 容器在 `/robots` 看到 | 腳本：`fw-sim` 匯入機器人到固定的根目錄，fw 的 dev 容器（照 `fw new` 的 devcontainer 掛載）`fw robots list` 看到它。路徑兩邊對文件已由測試比對（fw 的 `check_sim_protocol.py`、fw_sim 的 `check_contract.py`） | rc.1（0.2.1 的映像沒有 `fw robots`） |
+| 9 | quickstart 的指令沒有測試跑；它的 check_world 範例用的是 Fast DDS | **已做（2026-12-21）**：改用 `ros_client_image.sh`（Cyclone），照文件對 Isaac 測試世界跑：OK；pip 安裝由 CI 的 3.9 job 照文件跑 | — |
+| 10 | Python 3.9 | **已做**：CI（1），`check_imports.py` 在修正前的 3.9 上失敗 | 1 |
+| 11 | Genesis 沒有 repo 內的 e2e | **已做**：`tests/check_genesis.sh`（與 MuJoCo 同一個測試），本機 GPU 通過（41 s） | — |
+| 12 | bench_world 的 RTF 最低 0.152 | **查過（2026-12-21）**：重跑兩次（共 65 秒，含當時的順序：ROS 客戶端連上又離開），最低 0.982，是開始後的第一秒。沒重現，可能是當時同機的負載；`bench_world.py` 改為印出最慢那一秒在什麼時候 | — |
 
 不測：macOS/Metal（沒有 Mac）；Fast DDS 對 Cyclone 的確定性 ctest（已決定不做）。
 
