@@ -352,7 +352,21 @@ int robots_migrate_cmd(const std::string& root_arg) {
         } else if (legacy_comment != kNone) {
             // The commented-out line fw new wrote before: it becomes the mount
             auto& l = lines[legacy_comment];
-            l = l.substr(0, l.find_first_not_of(" \t")) + "\"mounts\": [" + quoted_mount + "],";
+            const std::string indent = l.substr(0, l.find_first_not_of(" \t"));
+            l = indent + "\"mounts\": [" + quoted_mount + "],";
+            // and the comment fw new wrote above it, which said to set the root with fw robots root <host folder>
+            std::size_t above = legacy_comment;
+            while (above > 0 && is_comment_line(lines[above - 1])) --above;
+            bool stale = false;
+            for (std::size_t k = above; k < legacy_comment; ++k)
+                stale = stale || lines[k].find("fw robots root <host folder>") != kNone;
+            if (stale) {
+                lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(above),
+                            lines.begin() + static_cast<std::ptrdiff_t>(legacy_comment));
+                lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(above),
+                             indent + "// Shared robot repositories (plan 2026-12-20): read-only at " + target +
+                                 " in fw; managed by fw_sim on the host.");
+            }
         } else {
             lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(open_brace + 1), "  \"mounts\": [" + quoted_mount + "],");
         }

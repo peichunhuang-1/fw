@@ -114,11 +114,16 @@ assert custom.returncode == 1 and "fw robots migrate" in custom.stderr, custom
 # Already up to date -> migrate is a no-op
 assert robots("migrate").returncode == 0 and "already up to date" in robots("migrate").stdout
 # Older commented-out mount -> migrate upgrades it to the fixed mount + initializeCommand
-dc.write_text('{\n  "name": "demo",\n  "remoteUser": "fw",\n  // "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"],\n  "runArgs": []\n}\n')
+# (with the comment fw new 0.2 wrote above it, which said to set the root by hand: replaced)
+dc.write_text('{\n  "name": "demo",\n  "remoteUser": "fw",\n  // keep me\n  "x": 1,\n'
+              '  // The robots root (plan isaac-sim D10): every robot repository, each in a folder named as its robot.yaml name, read\n'
+              '  // at /robots. Set it with fw robots root <host folder> (then Rebuild Container).\n'
+              '  // "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"],\n  "runArgs": []\n}\n')
 assert json.loads(robots("root", "--json").stdout)["devcontainer"] == "legacy"
 mig = robots("migrate")
 assert mig.returncode == 0 and "updated" in mig.stdout, mig
 t = dc.read_text()
+assert "fw robots root <host folder>" not in t and "// keep me" in t and "managed by fw_sim on the host" in t, t
 migrated_cfg = json.loads(re.sub(r"^\s*//.*$", "", t, flags=re.M))
 assert migrated_cfg["mounts"] == ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"], migrated_cfg
 assert ".local/share/fw/assets/robots" in migrated_cfg["initializeCommand"], migrated_cfg
