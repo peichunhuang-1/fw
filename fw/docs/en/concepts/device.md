@@ -137,6 +137,7 @@ The `SAFE_STOP` function is `void fn([fw::Context&,] fw::StopReason why, <the pa
 | `eos` | Every input ended (in place of `ON_EOS`) | The block ends |
 
 - It may come before the first data, so the latest inputs it `USES` are `fw::Optional`
+- Its stop values are stamped with the current ROS time, but never before the last command it handled since activate: in a simulation the ROS clock can be a step behind the data, and what the actuator sends does not go back in time
 - It never runs at the same time as a command handler, so no lock is needed
 - A pending `SAFE_STOP` goes before all other work of the block, and emergency data goes before commands. A handler already running is not interrupted
 - A `SAFE_STOP` that throws, or whose stop values cannot be written to the device, puts health in error, saying the hardware may not have stopped

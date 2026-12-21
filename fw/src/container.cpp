@@ -375,6 +375,7 @@ Result Container::activate() {
                 bp->actuator->stopped = false;
                 bp->actuator->latched = false;
                 bp->actuator->pending.reset();
+                bp->actuator->last_ns = std::numeric_limits<std::int64_t>::min();  // a new epoch's time may start over
             }
             if (bp->sim_state) {  // a sim device bridge reads nothing from before (a world that started over)
                 std::lock_guard<std::mutex> sl(bp->sim_state->mu);

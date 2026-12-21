@@ -537,6 +537,10 @@ struct ActuatorRt {
     bool stopped = false;              // SAFE_STOP is due or done since the last command it handled
     bool latched = false;              // an emergency stop: commands are not handled until the next activate
     std::optional<StopReason> pending; // SAFE_STOP to run; claimed before anything else
+    // The latest stamp of a command it handled since activate: its stop values are never stamped before it, so what
+    // it sends does not go back in time (in lockstep the ROS clock can be a step behind the data, issue
+    // 2026-12-21-isaac-s7-last-command-unread)
+    std::int64_t last_ns = std::numeric_limits<std::int64_t>::min();
     std::array<internal::Counter, kStopReasons> safe_stops;
     internal::Counter latched_commands, watchdog_trips;
 };
@@ -987,6 +991,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     static bool want_safe_stop(BlockRt& b, StopReason why);
     void post_safe_stop(BlockRt& b, StopReason why);
     void safe_stop_now(BlockRt& b, StopReason why);
+    static Time stop_stamp(const BlockRt& b, Time now);  // b.mu held
     void device_write(BlockRt& t, std::size_t port, const AnyMsg& msg);
     void wake_group_of(BlockRt& t);
     void safe_stop_done(BlockRt& b, StopReason why, bool ok, const std::string& error);
