@@ -10,7 +10,7 @@ set -eo pipefail
 source /opt/ros/humble/setup.bash
 if [ -d /cache ]; then W=/cache/w B=/cache/b WS=/cache/ws; else W=/w B=/w/b WS=/ws; fi
 rm -rf "$W" && mkdir -p "$W"
-tar -C /src --exclude=./editor --exclude=./viewer/node_modules --exclude=./viewer/dist --exclude=./viewer/.vscode-test \
+tar -C /src --exclude=./editor --exclude=./host --exclude=./viewer/node_modules --exclude=./viewer/dist --exclude=./viewer/.vscode-test \
     --exclude=./build --exclude=./build-tsan --exclude=./build-base -cf - . | tar -C "$W" -xf -
 rm -rf "$WS/src" && mkdir -p "$WS/src"
 cp -a "$W/fw_msgs" "$W/tests/fw_test_msgs" "$WS/src/"

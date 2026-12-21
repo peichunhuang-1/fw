@@ -5,7 +5,7 @@
 # /cache keeps VS Code (about 1 GB) and the npm packages between runs. --all also runs the suite with stand-ins.
 set -eo pipefail
 source /opt/ros/humble/setup.bash
-mkdir /w && tar -C /src --exclude=./editor/node_modules --exclude=./editor/dist --exclude=./editor/.vscode-test --exclude=./viewer/node_modules --exclude=./viewer/dist --exclude=./viewer/.vscode-test --exclude=./build --exclude=./build-tsan --exclude=./build-base -cf - . | tar -C /w -xf -
+mkdir /w && tar -C /src --exclude=./editor/node_modules --exclude=./editor/dist --exclude=./editor/.vscode-test --exclude=./viewer/node_modules --exclude=./viewer/dist --exclude=./viewer/.vscode-test --exclude=./host --exclude=./build --exclude=./build-tsan --exclude=./build-base -cf - . | tar -C /w -xf -
 mkdir -p /ws/src
 cp -r /w/fw_msgs /w/tests/fw_test_msgs /ws/src/
 (cd /ws && colcon build --packages-select fw_msgs fw_test_msgs > /ws/colcon.log 2>&1) || { cat /ws/colcon.log; exit 1; }

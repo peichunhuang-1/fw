@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds the base image fw-humble:<version>, fw-editor.vsix and fw-viewer.vsix for one architecture (§4.9), locally:
+# Builds the base image fw-humble:<version>, fw-editor.vsix and fw-viewer.vsix (in the image), and fw-host.vsix (for the
+# host), for one architecture (§4.9), locally:
 #   docker/build_base.sh [arm64|amd64]        default: this Docker's own architecture
 # Needs fw-dev:humble-<arch> (or fw-dev:humble if its architecture matches <arch>) and Node. Writes to <fw>/build-base/<arch>/.
 # Optional environment variables:
@@ -59,4 +60,4 @@ BUILD_ARGS=(--build-arg "VERSION=$VERSION")
 "$FW/docker/ros_image.sh" --platform "linux/$ARCH" > /dev/null  # its FROM, pulled again while the registry throttles
 docker build --platform "linux/$ARCH" "${BUILD_ARGS[@]}" -t "fw-humble:$VERSION" -f "$OUT/Dockerfile.base" "$OUT" > "$OUT/image.log" 2>&1 \
     || { tail -30 "$OUT/image.log"; exit 1; }
-echo "built fw-humble:$VERSION, $OUT/fw-editor.vsix and $OUT/fw-viewer.vsix"
+echo "built fw-humble:$VERSION, $OUT/fw-editor.vsix and $OUT/fw-viewer.vsix (in the image), $OUT/fw-host.vsix (for the host)"

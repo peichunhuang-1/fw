@@ -15,6 +15,14 @@ source install/setup.bash
 step "a shell finds fw by itself"
 [ "$(bash -ic 'command -v fw' 2>/dev/null)" = /opt/fw/bin/fw ]
 
+step "the shared robots folder: /robots read-only, fw robots root and fw doctor see it"
+[ -d /robots ] && [ -r /robots ] || { echo "/robots is not a readable folder"; exit 1; }
+touch /robots/.w 2>/dev/null && { echo "/robots is writable"; exit 1; }
+ROOT=$(fw robots root --json)
+grep -q '"status":"mounted_ro"' <<< "$ROOT" && grep -q '"devcontainer":"fixed"' <<< "$ROOT" || { echo "fw robots root: $ROOT"; exit 1; }
+fw doctor > /tmp/doctor.log 2>&1 || { cat /tmp/doctor.log; exit 1; }
+grep -q "/robots is not mounted" /tmp/doctor.log && { cat /tmp/doctor.log; exit 1; }
+
 step "fw check"
 fw check graphs/example.graph.yaml
 fw check graphs/example_job.graph.yaml
