@@ -200,6 +200,8 @@ pkg = re.search(r"<name>([^<]+)</name>", open(os.path.join(project, "package.xml
 pkg = pkg.group(1) if pkg else os.path.basename(project)
 shutil.copytree(os.path.join(runs, sid), os.path.join(xdg, "fw", pkg, "out", "runs", "20260101-000001_inst"))
 shutil.copytree(os.path.join(runs, sid), os.path.join(xdg, "fw", "other_pkg", "out", "runs", "20260101-000002_other"))
+# fw/assets is the shared robots' and worlds' folder (plan 2026-12-20), not a package: --all leaves it out
+shutil.copytree(os.path.join(runs, sid), os.path.join(xdg, "fw", "assets", "out", "runs", "20260101-000003_assets"))
 env_places = dict(env, FW_RUNTIME_DIR=elsewhere, XDG_DATA_HOME=xdg)
 
 
@@ -214,7 +216,7 @@ check(set(got) == {sid, "20260101-000000_env", "20260101-000001_inst"} and
       got["20260101-000001_inst"]["location_kind"] == "installed" and got[sid]["location_kind"] == "project",
       "fw rec list finds every place's: %s" % got)
 check(set(rec_json("--all")) == {sid, "20260101-000000_env", "20260101-000001_inst", "20260101-000002_other"},
-      "--all: every package's too")
+      "--all: every package's too, not the assets folder's")
 check(set(rec_json("--runtime-dir", elsewhere)) == {"20260101-000000_env"}, "--runtime-dir: only that folder's")
 r = subprocess.run([fw, "rec", "show", "20260101-000001"], capture_output=True, text=True, env=env_places, timeout=60, cwd=project)
 check(r.returncode == 0 and os.path.join(xdg, "fw", pkg, "out", "runs", "20260101-000001_inst") in r.stdout,

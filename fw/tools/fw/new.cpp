@@ -92,6 +92,12 @@ int new_project(int argc, char** argv) {
                              "letter)\n", name.c_str());
         return 1;
     }
+    // An installed package's runs go to ~/.local/share/fw/<package>: assets is the shared robots' and worlds'
+    if (name == std::filesystem::path(fw::sim_protocol::host_assets_rel).filename().string()) {
+        std::fprintf(stderr, "fw new: '%s' is taken: ~/%s holds the shared robots and worlds; pick another name\n",
+                     name.c_str(), fw::sim_protocol::host_assets_rel);
+        return 1;
+    }
     namespace fs = std::filesystem;
     const fs::path root = fs::path(path.empty() ? "." : path) / name;
     std::error_code ec;

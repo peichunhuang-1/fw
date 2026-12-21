@@ -30,6 +30,7 @@
 #include "fw/bt_msgs.hpp"
 #include "fw/descriptor.hpp"
 #include "fw/runtime_dir.hpp"
+#include "fw/sim_protocol.hpp"
 #include "sha256.hpp"
 #include "text.hpp"
 
@@ -1192,8 +1193,10 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
             const fs::path home = fs::path(fw::default_runtime_dir_for("x")).parent_path();
             std::vector<std::string> dirs;
             std::error_code ec;
+            // ~/.local/share/fw/assets holds the shared robots and worlds (sim_protocol.hpp), not a package's runs
+            const std::string assets = fs::path(fw::sim_protocol::host_assets_rel).filename().string();
             for (fs::directory_iterator it(home, ec), e; !ec && it != e; it.increment(ec))
-                if (it->is_directory(ec)) dirs.push_back(it->path().string());
+                if (it->is_directory(ec) && it->path().filename() != assets) dirs.push_back(it->path().string());
             std::sort(dirs.begin(), dirs.end());
             for (const auto& d : dirs) add(d, "installed");
         }

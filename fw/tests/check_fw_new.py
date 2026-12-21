@@ -19,6 +19,9 @@ def new(*args):
     return subprocess.run([fw, "new", *args], cwd=scratch, capture_output=True, text=True, timeout=30)
 
 
+taken = new("assets")  # ~/.local/share/fw/assets is the shared robots' and worlds', not a package's runtime folder
+assert taken.returncode == 1 and "shared robots and worlds" in taken.stderr and not (scratch / "assets").exists(), taken
+
 made = new("demo")
 assert made.returncode == 0, made.stderr
 root = scratch / "demo"
