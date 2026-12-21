@@ -53,7 +53,9 @@ def ros_includes():
     for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(":"):
         d = os.path.join(prefix, "include")
         if prefix and os.path.isdir(d):
-            out += [os.path.join(d, x) for x in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, x))]
+            # only ament's include/<pkg>/<pkg> layout: a plain CMake package's folder (Cyclone DDS's include/dds,
+            # with its own features.h) would shadow the system's headers
+            out += [os.path.join(d, x) for x in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, x, x))]
     return out
 
 
