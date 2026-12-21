@@ -202,7 +202,9 @@ graph = os.path.join(project, "graphs", "isaac.graph.yaml")
 blocks = "".join(GRAPHS[s] for s in stages)  # each stage keeps the ones before it
 edges = [e for s in stages for e in EDGES[s]]
 instance = (", instance: %s" % args.instance) if args.instance else ""
-mode = "sim: { mode: lockstep }\n" if args.stage == "s7" else ""
+# The graph runs in the world: s1 binds nothing to it, so sim: says so, as the editor leaves it (sim.md); without it
+# the graph has no sim target (85fe765) and fw check --target sim refused s1
+mode = "sim: { mode: lockstep }\n" if args.stage == "s7" else "sim: {}\n" if args.stage == "s1" else ""
 # The robot (plan isaac-sim D10) is "rover" in the graph, as the edges name it (robot://rover/hardware); its kind is
 # its robot.yaml's name
 robot_yaml = os.path.abspath(args.robot)
