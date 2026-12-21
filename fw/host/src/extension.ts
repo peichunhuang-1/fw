@@ -7,9 +7,14 @@ import * as vscode from "vscode";
 import { fetchText, lastLine, runDocker } from "./docker";
 import {
   DEFAULT_IMAGE_REPO,
+  dockerMigrateArgs,
   dockerNewArgs,
+  EDITOR_ID,
+  isDowngrade,
   isNewerSelfUpdate,
+  isOldLocalEditor,
   mergeVersionChoices,
+  needsRobotsMigrate,
   packageNameProblem,
   parseGitHubReleases,
   parseLocalImages,
@@ -248,6 +253,15 @@ async function upgradeProjectCommand(): Promise<void> {
 
   const target = await pickVersion(`Upgrade ${path.basename(projectDir)} (currently ${current})`, settings);
   if (!target || target === current) return;
+  if (isDowngrade(current, target)) {
+    const go = await vscode.window.showWarningMessage(
+      `${target} is older than ${current}: the project may use what ${current} added, and its build/ install/ ` +
+        "were built by the newer fw. Go back anyway?",
+      { modal: true },
+      "Downgrade",
+    );
+    if (go !== "Downgrade") return;
+  }
 
   const updated = upgradeDockerfileFwImage(text, target);
   if (!updated) {
@@ -255,8 +269,33 @@ async function upgradeProjectCommand(): Promise<void> {
     return;
   }
   fs.writeFileSync(dockerfile, updated, "utf8");
+  let migrated = "";
+  const dcFile = path.join(projectDir, ".devcontainer", "devcontainer.json");
+  const dcText = fs.existsSync(dcFile) ? fs.readFileSync(dcFile, "utf8") : null;
+  if (needsRobotsMigrate(dcText, target)) {
+    const run = "Update devcontainer.json";
+    const pick = await vscode.window.showInformationMessage(
+      `${target} mounts the shared robots folder (~/.local/share/fw/assets/robots) at /robots: ` +
+        `${path.basename(projectDir)}'s devcontainer.json does not yet. Update it now with fw robots migrate ` +
+        "(your other settings stay)?",
+      run,
+      "Later",
+    );
+    if (pick === run) {
+      const ids = process.getuid && process.getgid ? { uid: process.getuid(), gid: process.getgid() } : null;
+      const res = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: `fw robots migrate with ${target}…` },
+        () => runDocker(dockerMigrateArgs(projectDir, target, ids), { timeoutMs: PULL_TIMEOUT_MS }),
+      );
+      migrated = res.ok
+        ? " devcontainer.json now mounts the shared robots folder."
+        : ` fw robots migrate failed (${lastLine(res.stderr) || `exit ${res.code}`}): run it in the container.`;
+    } else {
+      migrated = " Run 'fw robots migrate' in the container for the shared robots folder (then Rebuild again).";
+    }
+  }
   void vscode.window.showInformationMessage(
-    `Updated ${path.basename(projectDir)} to ${target}. Next: Rebuild Container, remove build/ install/ log/, rebuild with colcon build, and run 'fw skill --update'.`,
+    `Updated ${path.basename(projectDir)} to ${target}.${migrated} Next: Rebuild Container, remove build/ install/ log/, rebuild with colcon build, and run 'fw skill --update'.`,
   );
 }
 
@@ -294,7 +333,29 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("fwHost.manageVersions", () => manageVersionsCommand()),
     vscode.commands.registerCommand("fwHost.upgradeProject", () => upgradeProjectCommand()),
   );
+  // the graph editor's own New project hides while fw-host's is here (its package.json's commandPalette)
+  void vscode.commands.executeCommand("setContext", "fwHost.active", true);
   void maybeCheckSelfUpdate(context);
+  void offerOldEditorRemoval(context);
+}
+
+/** An fw editor from before 0.3 installed on this computer: offered for removal, once per its version. */
+async function offerOldEditorRemoval(context: vscode.ExtensionContext): Promise<void> {
+  if (vscode.env.remoteName) return; // a dev container's window: the editor there is the container's
+  const editor = vscode.extensions.getExtension(EDITOR_ID);
+  const version = String((editor?.packageJSON as { version?: string } | undefined)?.version ?? "");
+  if (!editor || !isOldLocalEditor(version)) return;
+  const key = `fwHost.oldEditorAsked.${version}`;
+  if (context.globalState.get<boolean>(key)) return;
+  await context.globalState.update(key, true);
+  const remove = "Uninstall it";
+  const pick = await vscode.window.showInformationMessage(
+    `fw editor ${version} is installed on this computer. From fw 0.3 the editor comes with each project's dev ` +
+      "container, and fw: New project… here is fw-host's (so it shows twice). Uninstall the local editor?",
+    remove,
+    "Keep it",
+  );
+  if (pick === remove) await vscode.commands.executeCommand("workbench.extensions.uninstallExtension", EDITOR_ID);
 }
 
 export function deactivate(): void {}

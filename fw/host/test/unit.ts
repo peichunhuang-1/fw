@@ -3,8 +3,13 @@ import { test } from "node:test";
 import {
   compareSemver,
   DEFAULT_IMAGE_REPO,
+  dockerMigrateArgs,
   dockerNewArgs,
+  imageTag,
+  isDowngrade,
   isNewerSelfUpdate,
+  isOldLocalEditor,
+  needsRobotsMigrate,
   mergeVersionChoices,
   packageNameProblem,
   parseGitHubReleases,
@@ -12,6 +17,7 @@ import {
   readDockerfileFwImage,
   upgradeDockerfileFwImage,
 } from "../src/versions";
+import { redirectTarget } from "../src/docker";
 
 test("compareSemver orders finals after rcs and sorts numerically", () => {
   assert.ok(compareSemver("0.10.0", "0.2.1") > 0);
@@ -124,4 +130,43 @@ test("readDockerfileFwImage and upgradeDockerfileFwImage keep user layers intact
   assert.ok(next);
   assert.equal(readDockerfileFwImage(next), "ghcr.io/peichunhuang-1/fw-humble:0.3.0");
   assert.ok(next.includes("RUN apt-get update"));
+});
+
+test("Upgrade: a downgrade is told; fw robots migrate is offered to a project without the fixed robots root", () => {
+  const r = "ghcr.io/o/fw-humble";
+  assert.equal(imageTag(`${r}:0.3.0`), "0.3.0");
+  assert.equal(imageTag("localhost:5000/fw-humble"), "");
+  assert.equal(isDowngrade(`${r}:0.3.0`, `${r}:0.2.1`), true);
+  assert.equal(isDowngrade(`${r}:0.2.1`, `${r}:0.3.0`), false);
+  assert.equal(isDowngrade(`${r}:0.3.0`, "fw-humble:local"), false, "a local build is not a version");
+  const old = '{\n  // "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"],\n}\n';
+  const fixed = '{ "mounts": ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"] }';
+  assert.equal(needsRobotsMigrate(old, `${r}:0.3.0`), true);
+  assert.equal(needsRobotsMigrate(old, `${r}:0.2.1`), false, "0.2 has no fixed root");
+  assert.equal(needsRobotsMigrate(old, "fw-humble:local"), true);
+  assert.equal(needsRobotsMigrate(fixed, `${r}:0.3.0`), false);
+  assert.equal(needsRobotsMigrate(null, `${r}:0.3.0`), false);
+  assert.deepEqual(dockerMigrateArgs("/p/demo", `${r}:0.3.0`, { uid: 1000, gid: 1000 }), [
+    "run", "--rm", "--user", "1000:1000", "--volume", "/p/demo:/w", `${r}:0.3.0`, "fw", "robots", "migrate", "--root", "/w",
+  ]);
+});
+
+test("a redirect: relative or absolute, https only, at most 5 hops", () => {
+  const api = "https://api.github.com/repos/o/fw/releases";
+  assert.equal(redirectTarget(api, "/repositories/1/releases", 5), "https://api.github.com/repositories/1/releases");
+  assert.equal(redirectTarget(api, "https://example.org/x", 1), "https://example.org/x");
+  assert.equal(redirectTarget(api, "http://example.org/x", 5), null, "not down to http");
+  assert.equal(redirectTarget(api, "https://example.org/x", 0), null, "no hop left");
+});
+
+test("packageNameProblem: assets is taken (the shared robots' and worlds' folder)", () => {
+  assert.match(packageNameProblem("assets") ?? "", /taken/);
+  assert.equal(packageNameProblem("assets_bot"), null);
+});
+
+test("an fw editor from before 0.3 on this computer is offered for removal; 0.3 and its rcs are not", () => {
+  assert.equal(isOldLocalEditor("0.2.1"), true);
+  assert.equal(isOldLocalEditor("0.3.0-rc.1"), false);
+  assert.equal(isOldLocalEditor("0.3.0"), false);
+  assert.equal(isOldLocalEditor("dev"), false);
 });

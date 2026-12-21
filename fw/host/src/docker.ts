@@ -36,7 +36,18 @@ export function runDocker(args: string[], opts: { cwd?: string; timeoutMs?: numb
   });
 }
 
-export function fetchText(url: string, timeoutMs = 8_000): Promise<string | null> {
+/** Where a redirect goes: its Location against the URL it came from, https only, while `left` hops remain. */
+export function redirectTarget(from: string, location: string, left: number): string | null {
+  if (left <= 0) return null;
+  try {
+    const to = new URL(location, from);
+    return to.protocol === "https:" ? to.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function fetchText(url: string, timeoutMs = 8_000, redirects = 5): Promise<string | null> {
   return new Promise((resolve) => {
     if (!url.startsWith("https://")) {
       resolve(null);
@@ -54,7 +65,9 @@ export function fetchText(url: string, timeoutMs = 8_000): Promise<string | null
       (res) => {
         if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume();
-          void fetchText(res.headers.location, timeoutMs).then(resolve);
+          const next = redirectTarget(url, res.headers.location, redirects);
+          if (next) void fetchText(next, timeoutMs, redirects - 1).then(resolve);
+          else resolve(null);
           return;
         }
         if (res.statusCode !== 200) {

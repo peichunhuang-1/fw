@@ -38,7 +38,9 @@ export interface VersionChoice {
 }
 
 export function packageNameProblem(name: string): string | null {
-  return /^[a-z][a-z0-9_]*$/.test(name) ? null : "Lowercase letters, digits and _, starting with a letter";
+  if (!/^[a-z][a-z0-9_]*$/.test(name)) return "Lowercase letters, digits and _, starting with a letter";
+  // fw new refuses it too: an installed package's runs go to ~/.local/share/fw/<package>, and assets is taken
+  return name === "assets" ? "assets is taken: ~/.local/share/fw/assets holds the shared robots and worlds" : null;
 }
 
 export function dockerNewArgs(
@@ -60,6 +62,55 @@ export function dockerNewArgs(
     "new",
     name,
   ];
+}
+
+/** `docker run` of `fw robots migrate` on a project with the image it upgrades to (the fixed robots root, fw 0.3). */
+export function dockerMigrateArgs(
+  projectDir: string,
+  image: string,
+  ids: { uid: number; gid: number } | null,
+): string[] {
+  return [
+    "run",
+    "--rm",
+    ...(ids ? ["--user", `${ids.uid}:${ids.gid}`] : []),
+    "--volume",
+    `${projectDir}:/w`,
+    image,
+    "fw",
+    "robots",
+    "migrate",
+    "--root",
+    "/w",
+  ];
+}
+
+/** The tag of an image reference (fw-humble:0.3.0 -> 0.3.0), "" when it has none. */
+export function imageTag(image: string): string {
+  const colon = image.lastIndexOf(":");
+  return colon > image.lastIndexOf("/") ? image.slice(colon + 1) : "";
+}
+
+/** Going from `current` to `target` is to an older fw (both tags versions; a local build is neither). */
+export function isDowngrade(current: string, target: string): boolean {
+  const a = imageTag(current);
+  const b = imageTag(target);
+  return parseSemver(a) !== null && parseSemver(b) !== null && compareSemver(b, a) < 0;
+}
+
+/** The project's devcontainer.json does not mount the fixed robots root yet (fw robots migrate does it); null: none. */
+export function needsRobotsMigrate(devcontainerText: string | null, target: string): boolean {
+  if (devcontainerText === null || devcontainerText.includes(".local/share/fw/assets/robots")) return false;
+  const tag = parseSemver(imageTag(target));
+  return tag === null || tag.major > 0 || tag.minor >= 3; // fw 0.3 has the fixed root; a local build: likely
+}
+
+/** The fw graph editor's id: before fw 0.3 it was installed on the host too; now it runs in the dev container. */
+export const EDITOR_ID = "fw.fw-graph-editor";
+
+/** An fw editor this old, installed on this computer, only doubles fw: New project… (fw-host's here). */
+export function isOldLocalEditor(version: string): boolean {
+  return parseSemver(version) !== null && compareSemver(version, "0.3.0-rc.0") < 0;
 }
 
 interface ParsedSemver {

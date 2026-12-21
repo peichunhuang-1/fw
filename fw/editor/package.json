@@ -338,6 +338,10 @@
       ],
       "commandPalette": [
         {
+          "command": "fw.newProject",
+          "when": "!fwHost.active"
+        },
+        {
           "command": "fw.saveGraph",
           "when": "fw.groupTab"
         },
