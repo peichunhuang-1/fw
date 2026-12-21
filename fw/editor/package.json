@@ -91,12 +91,7 @@
       },
       {
         "command": "fw.addRobot",
-        "title": "Add robot… / Change robot…: the robot this graph runs on (the running world, the robots root, or a robot.yaml)",
-        "category": "fw"
-      },
-      {
-        "command": "fw.setRobotsRoot",
-        "title": "Set robots root…: the host folder of the robot repositories, mounted at /robots (a Rebuild Container to change it)",
+        "title": "Add robot… / Change robot…: the robot this graph runs on (from /robots, the running world, or a robot.yaml)",
         "category": "fw"
       },
       {
@@ -357,10 +352,6 @@
         {
           "command": "fw.addRobot",
           "when": "activeCustomEditorId == fw.graph && !fw.subgraphTab"
-        },
-        {
-          "command": "fw.setRobotsRoot",
-          "when": "activeCustomEditorId == fw.graph"
         },
         {
           "command": "fw.openAsText",

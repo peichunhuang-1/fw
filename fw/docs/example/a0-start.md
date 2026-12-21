@@ -30,15 +30,16 @@ fw/docker/build_base.sh
 
 | 擴充功能 | ID | 用途 | 需要的環境 |
 |---|---|---|---|
-| fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | 在畫布上編輯圖與行為樹、執行與停止、修改參數（[操作對照表](../reference/tools.md#fw-editor)） | 專案與 `fw`；要執行圖必須在容器內 |
-| fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | 回放 `.mcap`、即時檢視（[錄製、回放與重播](../concepts/recording.md)） | 只回放時不需要 Docker、ROS 或 editor；即時檢視要在執行圖的容器內 |
+| fw Host Launcher | `fw.fw-host` | 在本機管理多版本 fw 映像、執行 `fw: New project…` 與升級專案版本（極輕量、不綁定特定 fw 版本，裝一次即可） | 本機 VS Code + Docker |
+| fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | 在畫布上編輯圖與行為樹、執行與停止、修改參數（[操作對照表](../reference/tools.md#fw-editor)） | 隨專案容器自動安裝，本機不需要手動裝 |
+| fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | 回放 `.mcap`、即時檢視（[錄製、回放與重播](../concepts/recording.md)） | 隨專案容器自動安裝；只在本機回放 `.mcap` 時才需另外裝 |
 
-專案的容器裡不需要另外安裝：映像的 `/usr/local/share/fw/` 帶有兩個 `.vsix`，專案的 `devcontainer.json` 會在容器建立時把它們裝上。在容器之外使用時（在本機執行 `fw: New project`，或只回放錄製檔），以 `code` 指令安裝：
+專案的容器裡不需要另外安裝：映像的 `/usr/local/share/fw/` 帶有 `fw-editor.vsix` 與 `fw-viewer.vsix`，專案的 `devcontainer.json` 會在容器建立時把它們裝上。在本機 VS Code 上，只需安裝輕量、跨版本通用的 `fw-host.vsix`（以及若想在容器外回放錄製檔，可選裝 `fw-viewer.vsix`）：
 
 ```bash
-code --install-extension fw-editor-0.2.0.vsix     # 發行版；由原始碼建置的是 fw/editor/dist/fw-editor.vsix
-code --install-extension fw-viewer-0.2.0.vsix     # 由原始碼建置的是 fw/viewer/dist/fw-viewer.vsix
-code --list-extensions --show-versions | grep '^fw\.'     # fw.fw-graph-editor@0.2.0、fw.fw-recording-viewer@0.2.0
+code --install-extension fw-host-0.1.0.vsix       # 發行版；由原始碼建置的是 fw/host/dist/fw-host.vsix
+code --install-extension fw-viewer-0.2.0.vsix     # 選用：容器外直接回放 .mcap（原始碼：fw/viewer/dist/fw-viewer.vsix）
+code --list-extensions --show-versions | grep '^fw\.'
 ```
 
 更新到新建置的版本時加上 `--force`，再執行 **Developer: Reload Window**。容器內的擴充功能以重建映像後的 **Dev Containers: Rebuild Container** 更新。

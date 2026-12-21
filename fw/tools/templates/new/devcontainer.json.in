@@ -3,6 +3,8 @@
   // FW_IMAGE: the base image instead of fw's release that Dockerfile names (a fw built on this machine); unset, the release
   "build": { "dockerfile": "Dockerfile", "args": { "FW_IMAGE": "${localEnv:FW_IMAGE}" } },
   "remoteUser": "fw",
+  // Ensure the shared robots and worlds folders exist on the host (readable by simulator containers) before Docker mounts @ROBOTS@.
+  "initializeCommand": "mkdir -p \"${localEnv:HOME}/@HOST_ASSETS@/robots\" \"${localEnv:HOME}/@HOST_ASSETS@/worlds\" && chmod o+rx \"${localEnv:HOME}/@HOST_ASSETS@/robots\" \"${localEnv:HOME}/@HOST_ASSETS@/worlds\"",
   "runArgs": [
     // Add this robot's devices here, for example "--device=/dev/ttyUSB0"
     "--network=host",
@@ -10,8 +12,9 @@
     "--cap-add=SYS_NICE",
     "--ulimit=rtprio=99"
   ],
-  // The robots root (plan isaac-sim D10): every robot repository, each in a folder named as its robot.yaml name, read
-  // at @ROBOTS@. Set it with fw robots root <host folder> (then Rebuild Container).
-  // "mounts": ["source=<host folder>,target=@ROBOTS@,type=bind,readonly"],
+  // Shared robot repositories (plan 2026-12-20): read-only at @ROBOTS@ in fw; managed by fw_sim on the host.
+  "mounts": [
+    "source=${localEnv:HOME}/@HOST_ASSETS@/robots,target=@ROBOTS@,type=bind,readonly"
+  ],
   "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix", "anthropic.claude-code"] } }
 }

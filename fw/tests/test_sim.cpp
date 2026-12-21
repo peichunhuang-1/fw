@@ -990,10 +990,29 @@ TEST_CASE(hardware_in_a_graph_and_its_hard_rules) {
     CHECK(has(errors("robots:\n  rover: { kind: rover, path: ../../rover }\n  second: { kind: rover }\n" + block),
               "robot 'second': multi-robot is not supported yet; a graph has one robot (robots: rover)"));
     // A robot under /robots where the robots root is not mounted: what to do (only where /robots is not there)
-    if (!std::filesystem::exists("/robots"))
+    if (!std::filesystem::exists("/robots") && (std::filesystem::exists("/.dockerenv") || std::filesystem::exists("/run/.containerenv")))
         CHECK(has(errors("robots:\n  rover: { kind: rover, path: /robots/rover }\n" + block),
                   "robot 'rover': /robots is not mounted in this container, so /robots/rover/robot.yaml cannot be read; "
-                  "set the robots root with fw robots root <host folder>"));
+                  "update .devcontainer/devcontainer.json with fw robots migrate"));
+    // FW_ASSETS_DIR resolves /robots/<name> transparently (tests, CI, and host-native fallback)
+    {
+        const auto assets_dir = p.root / "assets_override";
+        fs::create_directories(assets_dir / "robots" / "rover");
+        {
+            std::ofstream f(assets_dir / "robots" / "rover" / "robot.yaml");
+            f << "fw_robot: 1\nname: rover\nhardware:\n" << kHardware;
+        }
+        const char* prev = std::getenv("FW_ASSETS_DIR");
+        const std::string prev_s = prev ? prev : "";
+        ::setenv("FW_ASSETS_DIR", assets_dir.string().c_str(), 1);
+        const auto r = p.graph("robots:\n  rover: { kind: rover, path: /robots/rover }\n" + block +
+                               "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n");
+        if (prev) ::setenv("FW_ASSETS_DIR", prev_s.c_str(), 1);
+        else ::unsetenv("FW_ASSETS_DIR");
+        CHECK(r.errors.empty());
+        CHECK(r.graph && r.graph->spec.robots.size() == 1 && r.graph->spec.robots[0].described &&
+              r.graph->spec.robots[0].hardware.count("wheel_radius") == 1);
+    }
     CHECK(has(errors("robots:\n  rover: { kind: crawler, path: ../../rover }\n" + block), "kind is crawler, and "));
     // Named only: the real target has no file to read it from
     CHECK(has(errors("robots:\n  rover: { kind: rover }\n" + block + "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n"),

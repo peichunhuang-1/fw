@@ -117,7 +117,7 @@ The note is expected. The graph keeps B3's `sim: { mode: lockstep }`, and `slam`
 
 The `subgraphs` of `fw check --json` lists two instances: `controller` (this project's sub-graph) and `slam` (`pkg://orb_slam3_fw/...`). The finished graph is the same as the example's [`systems/diffbot_slam.graph.yaml`](../../../examples/diffbot_fw/systems/diffbot_slam.graph.yaml).
 
-In Isaac Sim: place `diffbot` (the robots root is set up as in [Simulation](../concepts/sim.md#the-robot-and-the-world)), **Run · sim**, and send a goal:
+In Isaac Sim: place `diffbot` (shared robots root `~/.local/share/fw/assets/robots`, see [Simulation](../concepts/sim.md#the-robot-and-the-world)), **Run · sim**, and send a goal:
 
 ```bash
 ros2 topic pub --once /goal_pose geometry_msgs/msg/PoseStamped \

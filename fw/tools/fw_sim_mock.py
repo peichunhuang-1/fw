@@ -44,6 +44,7 @@ TOPICS = {
     "/clock": (False, 1),
 }
 ROBOTS_ROOT = "/robots"  # the robots root (plan isaac-sim D10): <ROBOTS_ROOT>/<name> is a robot on both sides
+HOST_ASSETS_REL = ".local/share/fw/assets"  # host path relative to $HOME (plan 2026-12-20): robots/ and worlds/
 ROS_DISTRO = "humble"
 NAME = re.compile(r"^[a-z0-9_]+$")
 

@@ -15,7 +15,8 @@ fw doctor [--root <project>] [--json]           檢查 ROS 2、AMENT_PREFIX_PATH
 fw completion bash|zsh                          輸出 shell 自動補全腳本
 fw help [<command>]                             顯示指令說明（任何指令支援 --help / -h；版本用 --version）
 fw skill [--update]                             這個 fw 版本的 Claude Code skill；--update 寫入專案
-fw robots root [<host folder> | --json]         robot 根目錄，在 dev container 裡掛在 /robots；不給資料夾時顯示目前的設定
+fw robots root|list|migrate [--json] [--root <project>]
+                                                查看固定 robot 根目錄（~/.local/share/fw/assets/robots → /robots）、列出可用機器人或升級舊 devcontainer.json
 fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition
             [--input p=T[:trigger|latest|sync]] [--output p=T[:device]] [--inout p=T]
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
@@ -79,7 +80,7 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` 不啟動任何東西，看看執行中的模擬世界：它的名字、模式、機器人與 `/clock`（每秒幾次、與實際時間的比值）。給了圖時，還會跑框啟動前的同一套檢查，說明圖能不能在這個世界裡執行、會驅動哪一台機器人，以及圖綁定的每個 topic 世界有沒有在發布（感測器）或訂閱（致動器）。找不到世界時，會說明它是用哪個 `ROS_DOMAIN_ID` 與 RMW 找的。都沒問題時結束碼為 0。`--json` 給編輯器的 world 節點用。
 
-`fw robots root <主機資料夾>` 設定 robot 根目錄，也就是所有 robot repo 所在的主機資料夾：它把這個資料夾的唯讀掛載寫進專案的 `.devcontainer/devcontainer.json`，在 dev container 裡是 `/robots`，Rebuild Container 後生效。不給資料夾時，印出目前設定的那個；`--json` 給編輯器的 robot 節點用（[模擬](../concepts/sim.md#機器人與世界)）。
+`fw robots root [--json]` 顯示固定 robot 根目錄的路徑與掛載狀態（主機 `~/.local/share/fw/assets/robots`，在 dev container 裡唯讀掛載於 `/robots`，由 `fw_sim` 管理）。`fw robots list [--json]` 列出目前 `/robots` 下可用的機器人與其驗證／git 狀態。`fw robots migrate` 將舊專案的 `.devcontainer/devcontainer.json` 更新為固定根目錄掛載，Rebuild Container 後生效（[模擬](../concepts/sim.md#機器人與世界)）。
 
 `fw spec` 與 `fw scaffold --spec` 讀寫 spec：以 JSON 描述 `fw scaffold` 要產生的東西（fw_spec 1.3）。旗標能說的它都能說，旗標說不了的 handler 與選項它也能說；編輯器與 Claude Code 都用它，完整的寫法見 [spec](spec.md)。讀的時候很嚴格：不認得的鍵、用在別的 kind 的鍵都是錯誤，不會默默略過。`fw spec schema` 列出每種 kind 的鍵；`--json` 輸出 JSON Schema。`fw spec check` 從 stdin 讀一份 spec（加 `--stdin-files` 時讀 `{"spec": {...}, "files": {<路徑>: <內容>}}`），說明 `fw scaffold --spec` 會不會寫它：會的話列出 fw 讀到的 spec 與它推導出的東西（形式、是不是致動者、要寫的檔與其完整預覽 `files`、需要的 ROS 套件、每個函式的簽名、class 每個 handler 對每個埠可以勾的格，以及 block 建置後在 manifest 裡的那一筆）；不會的話指出第一個問題在 spec 的哪裡（JSON pointer）與原因。會寫出 `TODO_` 的地方（沒給的角色、存取方式或型別、沒有東西啟動的 function、fw 叫不出名字的型別），以及找不到標頭的型別寫法、`fw types` 沒列出的 `.msg`，只給 warning，`fw scaffold --spec` 仍會寫檔。它不寫任何檔，有錯誤時結束碼為 1。`fw scaffold --spec` 加 `--json` 時改輸出 `{"wrote": [...], "added": [...], "left": [...]}`。
 
@@ -98,4 +99,4 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 - `fw_container --graph-sha256` 由 `fw launch` 寫進 launch 檔：圖檔和產生 launch 檔時不同時，框不啟動，以免之後才加進圖的框默默沒有執行。
 - `fw_container --exit-with-parent` 也由 `fw launch` 寫進 launch 檔：啟動框的行程沒有停下框就結束時（`ros2 launch` 被強制結束，或 SIGTERM 直接送給它而不是 `fw launch`），框會像收到 SIGTERM 一樣依序停下，不會自己繼續執行。手動啟動而沒有這個選項時，框會比啟動它的行程活得久。
 
-`fw scaffold`、`fw types`、`fw skill --update`、`fw robots root`、`fw params`、`fw data` 與 `fw rec` 都接受 `--root <project>`，指定專案的根目錄；未指定時取目前資料夾往上第一個含有 `package.xml` 的資料夾。`fw params diff | commit | discard` 的 URI 可以加上 `#/<路徑>` 只處理檔案的一部分。不帶參數執行 `fw` 或 `fw rec` 會列出完整的用法。
+`fw scaffold`、`fw types`、`fw skill --update`、`fw robots`、`fw params`、`fw data` 與 `fw rec` 都接受 `--root <project>`，指定專案的根目錄；未指定時取目前資料夾往上第一個含有 `package.xml` 的資料夾。`fw params diff | commit | discard` 的 URI 可以加上 `#/<路徑>` 只處理檔案的一部分。不帶參數執行 `fw` 或 `fw rec` 會列出完整的用法。

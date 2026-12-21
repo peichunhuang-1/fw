@@ -1,0 +1,260 @@
+// Pure multi-version fw discovery, Dockerfile upgrade, and Docker command builders (zero vscode dependencies).
+
+export const DEFAULT_IMAGE_REPO = "ghcr.io/peichunhuang-1/fw-humble";
+export const LOCAL_IMAGE_REPO = "fw-humble";
+
+export interface LocalImage {
+  image: string;  // full repo:tag
+  repo: string;
+  tag: string;
+  size: string;
+  created: string;
+  localBuild: boolean;  // true for local `fw-humble:<tag>`, false for registry `<imageRepo>:<tag>`
+}
+
+export interface RemoteRelease {
+  tag: string;         // git tag, e.g. "v0.3.0"
+  version: string;     // image tag, e.g. "0.3.0" or "0.3.0-rc.1"
+  image: string;       // `<imageRepo>:<version>`
+  prerelease: boolean;
+  publishedAt: string;
+  url: string;
+}
+
+export interface SelfUpdateInfo {
+  version: string;
+  downloadUrl: string;
+  releaseUrl: string;
+}
+
+export interface VersionChoice {
+  version: string;
+  image: string;
+  installed: boolean;
+  localBuild: boolean;
+  prerelease: boolean;
+  latest: boolean;
+  size?: string;
+}
+
+export function packageNameProblem(name: string): string | null {
+  return /^[a-z][a-z0-9_]*$/.test(name) ? null : "Lowercase letters, digits and _, starting with a letter";
+}
+
+export function dockerNewArgs(
+  name: string,
+  parent: string,
+  image: string,
+  ids: { uid: number; gid: number } | null,
+): string[] {
+  return [
+    "run",
+    "--rm",
+    ...(ids ? ["--user", `${ids.uid}:${ids.gid}`] : []),
+    "--volume",
+    `${parent}:/w`,
+    "--workdir",
+    "/w",
+    image,
+    "fw",
+    "new",
+    name,
+  ];
+}
+
+interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  rc: number | null;  // null means final release (sorts AFTER any -rc.N)
+}
+
+export function parseSemver(raw: string): ParsedSemver | null {
+  const m = raw.trim().replace(/^v/, "").match(/^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/);
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    rc: m[4] === undefined ? null : Number(m[4]),
+  };
+}
+
+/** Descending-friendly SemVer comparator: returns > 0 when a > b, < 0 when a < b, 0 when equal. */
+export function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (pa && pb) {
+    if (pa.major !== pb.major) return pa.major - pb.major;
+    if (pa.minor !== pb.minor) return pa.minor - pb.minor;
+    if (pa.patch !== pb.patch) return pa.patch - pb.patch;
+    if (pa.rc === null && pb.rc === null) return 0;
+    if (pa.rc === null) return 1;
+    if (pb.rc === null) return -1;
+    return pa.rc - pb.rc;
+  }
+  if (pa) return 1;
+  if (pb) return -1;
+  return a.localeCompare(b);
+}
+
+/** Parses `docker images --format "{{.Repository}}\t{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}"` output. */
+export function parseLocalImages(stdout: string, imageRepo = DEFAULT_IMAGE_REPO): LocalImage[] {
+  const repo = imageRepo.trim() || DEFAULT_IMAGE_REPO;
+  const out: LocalImage[] = [];
+  const seen = new Set<string>();
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const [r = "", tag = "", size = "", created = ""] = line.split("\t");
+    if (!tag || tag === "<none>") continue;
+    const localBuild = r === LOCAL_IMAGE_REPO;
+    if (!localBuild && r !== repo) continue;
+    const image = `${r}:${tag}`;
+    if (seen.has(image)) continue;
+    seen.add(image);
+    out.push({ image, repo: r, tag, size: size.trim(), created: created.trim(), localBuild });
+  }
+  out.sort((a, b) => {
+    if (a.localBuild !== b.localBuild) return a.localBuild ? 1 : -1;
+    return compareSemver(b.tag, a.tag);
+  });
+  return out;
+}
+
+/** Parses GitHub Releases JSON into fw versions and optional newer fw-host .vsix metadata. */
+export function parseGitHubReleases(
+  jsonText: string,
+  imageRepo = DEFAULT_IMAGE_REPO,
+  includePrereleases = false,
+): { releases: RemoteRelease[]; latestHost: SelfUpdateInfo | null } {
+  const repo = imageRepo.trim() || DEFAULT_IMAGE_REPO;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { releases: [], latestHost: null };
+  }
+  if (!Array.isArray(parsed)) return { releases: [], latestHost: null };
+
+  const releases: RemoteRelease[] = [];
+  let latestHost: SelfUpdateInfo | null = null;
+
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    if (rec.draft === true) continue;
+    const tag = typeof rec.tag_name === "string" ? rec.tag_name.trim() : "";
+    const prerelease = rec.prerelease === true || /-rc\./.test(tag);
+    const url = typeof rec.html_url === "string" ? rec.html_url : "";
+    const publishedAt = typeof rec.published_at === "string" ? rec.published_at : "";
+
+    // Check bundled fw-host-<ver>.vsix in non-prerelease releases for optional self-update hints
+    if (!prerelease && Array.isArray(rec.assets)) {
+      for (const a of rec.assets) {
+        if (!a || typeof a !== "object") continue;
+        const asset = a as Record<string, unknown>;
+        const name = typeof asset.name === "string" ? asset.name : "";
+        const dl = typeof asset.browser_download_url === "string" ? asset.browser_download_url : "";
+        const m = name.match(/^fw-host-(\d+\.\d+\.\d+)\.vsix$/);
+        if (m && dl && (!latestHost || compareSemver(m[1], latestHost.version) > 0)) {
+          latestHost = { version: m[1], downloadUrl: dl, releaseUrl: url };
+        }
+      }
+    }
+
+    const version = tag.replace(/^v/, "");
+    if (!parseSemver(version)) continue;
+    if (prerelease && !includePrereleases) continue;
+    releases.push({ tag, version, image: `${repo}:${version}`, prerelease, publishedAt, url });
+  }
+
+  releases.sort((a, b) => compareSemver(b.version, a.version));
+  return { releases, latestHost };
+}
+
+/** Merges remote releases and local Docker images into a deduplicated, sorted choice list. */
+export function mergeVersionChoices(
+  local: LocalImage[],
+  remote: RemoteRelease[],
+  imageRepo = DEFAULT_IMAGE_REPO,
+): VersionChoice[] {
+  const repo = imageRepo.trim() || DEFAULT_IMAGE_REPO;
+  const byImage = new Map<string, VersionChoice>();
+  const latestStable = remote.find((r) => !r.prerelease)?.version ?? null;
+
+  for (const r of remote) {
+    byImage.set(r.image, {
+      version: r.version,
+      image: r.image,
+      installed: false,
+      localBuild: false,
+      prerelease: r.prerelease,
+      latest: r.version === latestStable,
+    });
+  }
+
+  for (const img of local) {
+    // Skip redundant moving alias tags when the exact version is already present
+    if (!img.localBuild && (img.tag === "latest" || /^\d+\.\d+$/.test(img.tag)) && byImage.size > 0) continue;
+    const hit = byImage.get(img.image);
+    if (hit) {
+      hit.installed = true;
+      hit.size = img.size;
+    } else {
+      byImage.set(img.image, {
+        version: img.tag,
+        image: img.image,
+        installed: true,
+        localBuild: img.localBuild,
+        prerelease: /-rc\./.test(img.tag),
+        latest: false,
+        size: img.size,
+      });
+    }
+  }
+
+  const out = [...byImage.values()];
+  out.sort((a, b) => {
+    if (a.latest !== b.latest) return a.latest ? -1 : 1;
+    if (a.localBuild !== b.localBuild) return a.localBuild ? 1 : -1;
+    return compareSemver(b.version, a.version);
+  });
+
+  // Offline & no local images yet: always offer `latest` as a usable fallback
+  if (out.length === 0) {
+    out.push({
+      version: "latest",
+      image: `${repo}:latest`,
+      installed: false,
+      localBuild: false,
+      prerelease: false,
+      latest: true,
+    });
+  }
+  return out;
+}
+
+const DOCKERFILE_FROM_RE = /^(FROM\s+\$\{FW_IMAGE:-)([^}\s]+)(\}.*)$/m;
+const DOCKERFILE_PLAIN_FROM_RE = /^(FROM\s+)(\S*fw-humble:\S+)(.*)$/m;
+
+/** Reads the base fw image pinned by `.devcontainer/Dockerfile`, or null if not recognized. */
+export function readDockerfileFwImage(text: string): string | null {
+  const m = text.match(DOCKERFILE_FROM_RE) ?? text.match(DOCKERFILE_PLAIN_FROM_RE);
+  return m ? m[2] : null;
+}
+
+/** Replaces the base fw image pinned in `.devcontainer/Dockerfile`, keeping comments and user layers intact. */
+export function upgradeDockerfileFwImage(text: string, targetImage: string): string | null {
+  if (DOCKERFILE_FROM_RE.test(text)) {
+    return text.replace(DOCKERFILE_FROM_RE, `$1${targetImage}$3`);
+  }
+  if (DOCKERFILE_PLAIN_FROM_RE.test(text)) {
+    return text.replace(DOCKERFILE_PLAIN_FROM_RE, `$1${targetImage}$3`);
+  }
+  return null;
+}
+
+export function isNewerSelfUpdate(currentVersion: string, candidate: SelfUpdateInfo | null): boolean {
+  if (!candidate) return false;
+  return compareSemver(candidate.version, currentVersion) > 0;
+}

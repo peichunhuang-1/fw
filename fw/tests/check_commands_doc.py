@@ -35,7 +35,7 @@ UNITS = {
     "completion": ["completion"],
     "help": ["main", "print_command_help"],
     "skill": ["skill"],
-    "robots root": ["robots"],
+    "robots": ["robots"],
     "scaffold": ["scaffold", "scaffold_struct", "scaffold_adapter", "scaffold_spec"],
     "spec": ["spec"],
     "types": ["types"],

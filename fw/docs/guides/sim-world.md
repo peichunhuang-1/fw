@@ -34,7 +34,7 @@ boxes:
 
 | 做什麼 | 指令 |
 |---|---|
-| 使用專案以外資料夾裡的機器人，在開發容器裡是 `/robots`（Rebuild Container 後生效）；專案 `robots/` 下的不需要 | `fw robots root <主機資料夾>` |
+| 查看共用的 `/robots`（主機 `~/.local/share/fw/assets/robots`，由 `fw_sim` 管理）與可用的機器人；舊專案升級 devcontainer | `fw robots list`、`fw robots migrate` |
 | 檢查 real 與 sim 兩個 target | `fw check <graph>` |
 | 只檢查 sim target | `fw check --target sim <graph>` |
 | 看執行中的世界，以及這張圖能不能在裡面跑 | `fw sim world [<graph>]` |

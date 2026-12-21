@@ -26,8 +26,12 @@ inline constexpr Topic step{"/fw_sim/step", true, 1};         // world -> fw: st
 inline constexpr Topic done{"/fw_sim/done", false, 100};      // fw -> world: done (lockstep)
 inline constexpr Topic clock{"/clock", false, 1};             // world -> fw: rosgraph_msgs/msg/Clock
 
-// The robots root (plan isaac-sim D10): the folder of every robot repository, mounted read-only here on both sides,
-// each robot at <robots_root>/<its robot.yaml's name>
+// The robots root (plan isaac-sim D10, plan 2026-12-20): the folder of every robot repository, mounted read-only here
+// on both sides, each robot at <robots_root>/<its robot.yaml's name>. On the host, shared robots and worlds live under
+// $HOME/<host_assets_rel>/{robots,worlds}, managed by fw_sim.
 inline constexpr const char* robots_root = "/robots";
+inline constexpr const char* host_assets_rel = ".local/share/fw/assets";
+inline constexpr const char* host_robots_rel = ".local/share/fw/assets/robots";
+inline constexpr const char* host_worlds_rel = ".local/share/fw/assets/worlds";
 
 }  // namespace fw::sim_protocol

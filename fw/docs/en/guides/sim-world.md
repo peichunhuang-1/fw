@@ -36,7 +36,7 @@ boxes:
 
 | What | Command |
 |---|---|
-| Use robots from a folder outside the project, at `/robots` in the dev container (after Rebuild Container); robots under the project's `robots/` need none | `fw robots root <host folder>` |
+| Inspect shared `/robots` (`~/.local/share/fw/assets/robots` on the host, managed by `fw_sim`) or update an older devcontainer | `fw robots list`, `fw robots migrate` |
 | Check both targets, real and sim | `fw check <graph>` |
 | Check the sim target only | `fw check --target sim <graph>` |
 | See the running world, and whether this graph can run in it | `fw sim world [<graph>]` |

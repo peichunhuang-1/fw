@@ -20,28 +20,24 @@ export function World({ id, data: { world } }: NodeProps<WorldNode>) {
   return <WorldSim id={id} world={world} />;
 }
 
-// The robots root is not mounted in this container: said on the robot node, with what to do (plan isaac-sim D10)
+// Older dev container without the fixed /robots mount: say how to update it (plan 2026-12-20)
 function Unmounted({ world }: { world: GraphWorld }) {
   if (!world.unmounted) return null;
   return (
     <div id="robots-unmounted" className="world-unmounted tool-error"
-         title="Each robot is a folder of the robots root, mounted read-only in the dev container; no folder is mounted by default">
+         title="Shared robot repositories live at ~/.local/share/fw/assets/robots on the host (managed by fw sim) and are mounted read-only at /robots">
       not mounted: {world.unmounted} is not in this container, so the robot's robot.yaml cannot be read{" "}
-      <button id="set-robots-root" className="tool world-robot" onClick={() => host.postMessage({ type: "setRobotsRoot" })}>Set robots root…</button>
+      <button id="migrate-robots-root" className="tool world-robot" onClick={() => host.postMessage({ type: "migrateRobotsRoot" })}>Update .devcontainer…</button>
     </div>
   );
 }
 
-// The robot of the graph and where robots come from (plan isaac-sim D10): Add robot… (Change robot… once there is one),
-// and the robots root, the host folder mounted at /robots, which a Rebuild Container changes
+// The robot of the graph (plan isaac-sim D10, plan 2026-12-20): Add robot… (Change robot… once there is one)
 function RobotTools({ world }: { world: GraphWorld }) {
   return (
     <div className="world-tools">
-      <button id="add-robot" className="tool world-robot" title="The robot this graph runs on: of the running world, the robots root, or a robot.yaml"
+      <button id="add-robot" className="tool world-robot" title="The robot this graph runs on: from /robots (managed by fw sim), the running world, or a robot.yaml"
               onClick={() => host.postMessage({ type: "addRobot" })}>{world.none ? "Add robot…" : "Change robot…"}</button>
-      <button id="robots-root" className="tool world-robot" data-root={world.rootHost ?? ""}
-              title="The host folder of the robot repositories, mounted read-only at /robots in the dev container: click to change it (then Rebuild Container)"
-              onClick={() => host.postMessage({ type: "setRobotsRoot" })}>robots root: {world.rootHost ?? "not set"}</button>
     </div>
   );
 }

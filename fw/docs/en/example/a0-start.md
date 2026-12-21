@@ -30,15 +30,16 @@ The last line builds `fw-humble:<version>`, a name on this machine only, and the
 
 | Extension | ID | What it is for | What it needs |
 |---|---|---|---|
-| fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | Editing graphs and behavior trees on a canvas, running and stopping them, changing parameters ([editor reference](../reference/tools.md#fw-editor)) | A project and `fw`; running a graph needs the container |
-| fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | Playing back `.mcap` files, live view ([Recording, playback and replay](../concepts/recording.md)) | Playback alone needs no Docker, ROS or editor; live view runs in the container that runs the graph |
+| fw Host Launcher | `fw.fw-host` | Manages multiple fw versions on your host, runs `fw: New project…`, and upgrades projects' base images (lightweight, version-independent: install once) | Host VS Code + Docker |
+| fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | Editing graphs and behavior trees on a canvas, running and stopping them, changing parameters ([editor reference](../reference/tools.md#fw-editor)) | Installed automatically inside the dev container; not needed on the host |
+| fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | Playing back `.mcap` files, live view ([Recording, playback and replay](../concepts/recording.md)) | Installed automatically inside the container; install on the host only if you play back `.mcap` files outside a container |
 
-Nothing needs installing in a project's container: the image's `/usr/local/share/fw/` holds the two `.vsix` files, and the project's `devcontainer.json` installs them when the container is created. To use them outside a container (running `fw: New project` on your machine, or only playing back recordings), install them with the `code` command:
+Nothing needs installing in a project's container: the image's `/usr/local/share/fw/` holds `fw-editor.vsix` and `fw-viewer.vsix`, and the project's `devcontainer.json` installs them when the container is created. On your host VS Code, install the version-independent `fw-host.vsix` (and optionally `fw-viewer.vsix` for host-side `.mcap` playback):
 
 ```bash
-code --install-extension fw-editor-0.2.0.vsix     # from the release; built from source: fw/editor/dist/fw-editor.vsix
-code --install-extension fw-viewer-0.2.0.vsix     # built from source: fw/viewer/dist/fw-viewer.vsix
-code --list-extensions --show-versions | grep '^fw\.'     # fw.fw-graph-editor@0.2.0, fw.fw-recording-viewer@0.2.0
+code --install-extension fw-host-0.1.0.vsix       # from the release; built from source: fw/host/dist/fw-host.vsix
+code --install-extension fw-viewer-0.2.0.vsix     # optional: host-side .mcap playback (source: fw/viewer/dist/fw-viewer.vsix)
+code --list-extensions --show-versions | grep '^fw\.'
 ```
 
 To update to a newly built version, add `--force`, then run **Developer: Reload Window**. The extensions in a container are updated by **Dev Containers: Rebuild Container** after the image is rebuilt.

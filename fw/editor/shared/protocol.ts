@@ -176,7 +176,6 @@ export interface GraphWorld {
   robotName: string | null;  // its name in the graph (robots: <name>; robot://<name>/hardware); null: sim: only, before fw check
   inRobots: boolean;  // written in robots: (else in sim: alone)
   none: boolean;  // no robot chosen yet: neither robots: nor sim: robot:
-  rootHost?: string | null;  // the host folder mounted at /robots (fw robots root), null: none set
   hardware: HardwareEntryView[] | null;  // null: not known (named only, or fw check has not read it)
   unmounted?: string | null;  // the robots root, when the robot is under it and it is not mounted in this container
   x: number;
@@ -379,7 +378,7 @@ export type FromWebview =
   | { type: "mapHardware"; node: string; field: string; entry: string | null }
   | { type: "setTargets"; node: string; targets: Target[] | null }  // null: both
   | { type: "addRobot" }  // Add robot… / Change robot…
-  | { type: "setRobotsRoot" }
+  | { type: "migrateRobotsRoot" }
   | { type: "newHardware" }  // New struct… on the robot node: a FW_HARDWARE struct from its entries (plan sim-usability A1)
   | { type: "probeWorld" }  // look at the running world again
   | { type: "setInstance"; instance: string | null }  // null: the world's only robot of the graph's kind

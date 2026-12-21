@@ -13,7 +13,7 @@ NODE_OK=$(node -p 'const [a, b] = process.versions.node.split(".").map(Number); 
 [ "$NODE_OK" = true ] || { echo "Node $(node -v) is too old (needs 22.12 or later)" >&2; exit 1; }
 "$FW/docker/version.sh" > /dev/null   # fw, the editor and the viewer are one version
 
-for pkg in editor viewer; do
+for pkg in editor viewer host; do
     echo "== fw-$pkg.vsix"
     (cd "$FW/$pkg" && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run --silent package) > "$OUT/vsix-$pkg.log" 2>&1 \
         || { tail -30 "$OUT/vsix-$pkg.log"; exit 1; }

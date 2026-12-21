@@ -28,7 +28,7 @@ kind() {
         fw/tests/*|fw/bench/*|fw/examples/*.cpp|fw/examples/*.hpp) echo tests ;;
         # What the docs' tests read (ctest label docs in fw/CMakeLists.txt)
         fw/docs/*|fw/examples/tutorial.yaml) echo docs ;;
-        fw/editor/*|fw/viewer/*|fw/shared/*) echo editor ;;
+        fw/editor/*|fw/viewer/*|fw/host/*|fw/shared/*) echo editor ;;
         # The example projects' commits (submodules): in no other job's checkout
         fw/examples/diffbot_fw|fw/examples/orb_slam3_fw|.gitmodules) echo examples ;;
         # Nothing builds or tests them: plans and notes, the UI lab (run by hand), agents' settings, CI's bots; and

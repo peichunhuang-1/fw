@@ -1,0 +1,85 @@
+{
+  "name": "fw-host",
+  "displayName": "fw Host Launcher",
+  "description": "Create and manage multi-version fw robotics projects in Dev Containers from your host machine",
+  "version": "0.1.0",
+  "publisher": "fw",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0",
+    "node": ">=22.12"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "fwHost.newProject",
+        "title": "New project…",
+        "category": "fw"
+      },
+      {
+        "command": "fwHost.manageVersions",
+        "title": "Manage fw Versions / Images…",
+        "category": "fw"
+      },
+      {
+        "command": "fwHost.upgradeProject",
+        "title": "Upgrade Project's fw Version…",
+        "category": "fw"
+      }
+    ],
+    "configuration": {
+      "title": "fw Host",
+      "properties": {
+        "fwHost.imageRepo": {
+          "type": "string",
+          "scope": "application",
+          "default": "ghcr.io/peichunhuang-1/fw-humble",
+          "description": "OCI image repository for fw base images (tags are fw versions such as 0.3.0 or latest)."
+        },
+        "fwHost.releasesApi": {
+          "type": "string",
+          "scope": "application",
+          "default": "https://api.github.com/repos/peichunhuang-1/fw/releases?per_page=30",
+          "description": "GitHub Releases API endpoint used to discover published fw versions. Set empty to stay offline (local Docker images only)."
+        },
+        "fwHost.includePrereleases": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "description": "Include pre-release tags (-rc.N) in version pickers."
+        },
+        "fwHost.checkSelfUpdates": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Occasionally notify when a newer fw-host .vsix is published in GitHub Releases."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository -o dist/fw-host.vsix",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "npm run build && node --test dist/test/unit.js",
+    "test": "npm run typecheck && npm run test:unit"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "4.1.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

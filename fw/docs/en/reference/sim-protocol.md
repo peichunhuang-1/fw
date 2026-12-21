@@ -96,7 +96,7 @@ hardware:
 
 ### The robots root
 
-Every robot repository sits in one folder of the host, in a folder named as its `robot.yaml`'s `name:` (`<root>/rover/robot.yaml` has `name: rover`). The world and fw's dev container both mount that folder read-only at `/robots`, so `/robots/<name>` is the same robot on both sides. fw sets the mount with `fw robots root <host folder>`.
+Robots and worlds shared by fw and `fw_sim` live under the fixed host directory `~/.local/share/fw/assets/` (robots in `~/.local/share/fw/assets/robots/<name>`, worlds in `~/.local/share/fw/assets/worlds/<name>`), managed by `fw_sim`. Each robot's folder is named as its `robot.yaml`'s `name:` (`~/.local/share/fw/assets/robots/rover/robot.yaml` has `name: rover`). Both the simulated world and fw's dev container mount the robots folder read-only at `/robots`, so `/robots/<name>` is the same robot on both sides. `fw new` writes this mount automatically; older projects update with `fw robots migrate`.
 
 ### Message conventions
 

@@ -21,7 +21,7 @@ says the same. A change that touches several rows runs what each needs.
 |---|---|---|
 | `docs/`, `ui-lab/`, `.claude/`, `*.md` at the top, `.gitignore`, `.mcp.json`, `fw/.editorconfig`, `.github/dependabot.yml`, `.github/workflows/release.yml` | nothing | nothing |
 | `fw/docs/`, `fw/examples/tutorial.yaml` | C++, the docs' tests only | the same |
-| `fw/editor/`, `fw/viewer/`, `fw/shared/` | editor | the same |
+| `fw/editor/`, `fw/viewer/`, `fw/host/`, `fw/shared/` | editor | the same |
 | `fw/viewer/test/fixtures/` | C++, editor | the same |
 | `fw/tests/`, `fw/bench/`, `fw/examples/*.cpp`, `fw/examples/*.hpp` | C++ | C++ on both architectures |
 | `fw/src/`, `fw/include/`, `fw/tools/`, `fw/fw_msgs/`, `fw/cmake/`, `fw/CMakeLists.txt`, `fw/third_party/` | C++, `.deb` | C++ on both architectures, `.deb`, examples |
