@@ -34,6 +34,10 @@ fw skill --update    # 更新 .claude/skills/fw/SKILL.md，使它指向新版的
 
 主機上裝了 fw-host（[開始](../example/a0-start.md)）的話，主機上的 **fw: Upgrade project…** 會幫你改那行 `FROM`；要換到較舊的版本時會先問你。
 
+## 從 0.2 升到 0.3：Cyclone DDS
+
+fw 0.3 改用 Cyclone DDS，而不是 ROS 2 Humble 預設的 Fast DDS（[RMW](../concepts/boxes-ros.md#rmw)）。專案的開發容器以 0.3 的映像重建後就會使用它，專案本身不用改。與 fw 交換資料的外部 ROS 節點也要一起換（`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`），fw sim 的 `fwSim.rmw` 也是：搭配 fw 0.3 的 fw sim 版本起，它預設就是 Cyclone DDS。要繼續用 Fast DDS，在 `devcontainer.json` 的 `containerEnv` 設定 `RMW_IMPLEMENTATION=rmw_fastrtps_cpp`。
+
 ## 從 0.2 升到 0.3：共用的 robots 資料夾
 
 fw 0.3 固定把一個資料夾掛到 `/robots`：主機上的 `~/.local/share/fw/assets/robots`，由 fw sim 管理（它的 **Shared robots & worlds** 區塊）。不用設定，`fw robots root <資料夾>` 也拿掉了。fw 0.2 建的專案，掛載那行是註解掉的（或掛著你自己的資料夾），要把 `.devcontainer/devcontainer.json` 更新一次：

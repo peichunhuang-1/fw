@@ -40,6 +40,6 @@ boxes:
 | 看執行中的世界，以及這張圖能不能在裡面跑 | `fw sim world [<graph>]` |
 | 在世界裡執行 | `fw launch <graph> --target sim`；世界裡有好幾台同種機器人時加 `--instance r1`。編輯器裡先選 **Sim**，再按 **Run · sim** |
 
-- 兩邊的 `ROS_DOMAIN_ID` 與 RMW 必須相同。`fw sim world` 找不到世界時，會說它用哪一個找的。
+- 兩邊的 `ROS_DOMAIN_ID` 與 RMW 必須相同（fw 與 fw sim 預設都是 Cyclone DDS，[RMW](../concepts/boxes-ros.md#rmw)）。`fw sim world` 找不到世界時，會說它用哪一個找的。
 - 世界 reset 時，框會自己停下再重新開始，不用重啟。
 - 每個指令的完整選項見[指令](../reference/commands.md)。

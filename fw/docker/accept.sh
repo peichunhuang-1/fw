@@ -12,8 +12,15 @@ for i in 1 2 3 4 5; do apt-get update > /dev/null && break; [ "$i" = 5 ] && exit
 apt-get install -y /deb/fw-humble_*.deb > /tmp/apt.log 2>&1 || { tail -30 /tmp/apt.log; exit 1; }
 set +u
 source /opt/ros/humble/setup.bash
+[ -z "${RMW_IMPLEMENTATION:-}" ] || { echo "the plain image sets RMW_IMPLEMENTATION ($RMW_IMPLEMENTATION): not a test of fw's default"; exit 1; }
+[ "$(RMW_IMPLEMENTATION=rmw_fastrtps_cpp bash -c 'source /opt/fw/setup.bash && echo $RMW_IMPLEMENTATION')" = rmw_fastrtps_cpp ] \
+    || { echo "setup.bash does not keep an RMW the shell chose"; exit 1; }
 source /opt/fw/setup.bash
 command -v fw
+
+step "fw's RMW: Cyclone DDS, installed with the .deb"
+[ "$RMW_IMPLEMENTATION" = rmw_cyclonedds_cpp ] || { echo "RMW_IMPLEMENTATION is '$RMW_IMPLEMENTATION' after setup.bash"; exit 1; }
+test -e /opt/ros/humble/lib/librmw_cyclonedds_cpp.so || { echo "the .deb did not bring rmw_cyclonedds_cpp"; exit 1; }
 
 step "fw new"
 mkdir -p /ws/src && cd /ws/src && fw new demo

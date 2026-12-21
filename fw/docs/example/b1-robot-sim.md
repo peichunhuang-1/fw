@@ -95,7 +95,7 @@ fw sim world
 ```
 
 ```text
-world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set), RMW the default)
+world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set), RMW rmw_cyclonedds_cpp)
   r1 (diffbot): encoders, imu, cam_left, cam_right, motors, truth/base_link
 /clock: … per second, … x real time
 ```

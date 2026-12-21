@@ -7,6 +7,7 @@
 //       the project; with --no-run, or outside a project, it is <name>.launch.py next to the graph. Exits with the worst exit code of the boxes (0 when all
 //       are 0).
 #include "cli.hpp"
+#include "ros_env.hpp"
 #include "fw/runtime_dir.hpp"
 
 extern char** environ;
@@ -147,6 +148,8 @@ int launch(int argc, char** argv) {
         else return usage();
     }
     if (graph.empty()) return usage();
+    if (run)  // a domain above 101 starts most times, and fails now and then: say it before it does
+        if (const auto d = fw::cli::domain_id_problem(); !d.empty()) std::fprintf(stderr, "fw launch: warning: %s\n", d.c_str());
     if (!target.instance.empty() && target.target != fw::Target::sim) {
         std::fprintf(stderr, "fw launch: --instance names a robot in the simulated world; it goes with --target sim\n");
         return 2;

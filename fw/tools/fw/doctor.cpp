@@ -1,5 +1,6 @@
 // fw doctor, fw completion, and structured subcommand --help (Phase 0).
 #include "cli.hpp"
+#include "ros_env.hpp"
 
 #include "../../src/doc_engine.hpp"
 #include "../../src/robots_root.hpp"
@@ -235,7 +236,10 @@ int doctor(int argc, char** argv) {
     if (rroot.in_container && rroot.status == "unmounted")
         warnings.push_back(std::string("robots root ") + fw::sim_protocol::robots_root +
                            " is not mounted in this container (run 'fw robots migrate' and Rebuild Container)");
+    for (const auto& w : fw::cli::ros_env_warnings()) warnings.push_back(w);
     for (const auto& e : idx.errors) errors.push_back("package index: " + e);
+    const std::string rmw = fw::cli::env_or_empty("RMW_IMPLEMENTATION");
+    const std::string domain = fw::cli::env_or_empty("ROS_DOMAIN_ID");
 
     std::error_code ec;
     const std::string proj_pkg = root.empty() ? std::string() : package_name(root);
@@ -256,6 +260,8 @@ int doctor(int argc, char** argv) {
             << ",\"version\":" << (dox_ver ? fw::json_string(*dox_ver) : "null") << "}"
             << ",\"user_docs_dir\":" << opt(udocs)
             << ",\"api_docs_dir\":" << opt(adocs)
+            << ",\"rmw\":" << (rmw.empty() ? "null" : fw::json_string(rmw))
+            << ",\"ros_domain_id\":" << (domain.empty() ? "null" : fw::json_string(domain))
             << ",\"robots_root\":{\"target\":" << fw::json_string(fw::sim_protocol::robots_root)
             << ",\"host_rel\":" << fw::json_string(std::string(fw::sim_protocol::host_assets_rel) + "/robots")
             << ",\"dir\":" << fw::json_string(rroot.dir.string())
@@ -283,6 +289,8 @@ int doctor(int argc, char** argv) {
     std::printf("fw doctor (fw %s)\n", FW_VERSION);
     std::printf("  fw binary:         %s\n", exe.empty() ? "(unknown)" : exe.c_str());
     std::printf("  ROS_DISTRO:        %s\n", ros_distro.empty() ? "(unset)" : ros_distro.c_str());
+    std::printf("  RMW:               %s\n", rmw.empty() ? "(unset: ROS's default, Fast DDS)" : rmw.c_str());
+    std::printf("  ROS_DOMAIN_ID:     %s\n", domain.empty() ? "(unset: 0)" : domain.c_str());
     std::printf("  doxygen:           %s\n", dox_ver ? ("ok (" + *dox_ver + ")").c_str() : "MISSING");
     std::printf("  user docs:         %s\n", udocs ? udocs->string().c_str() : "(not found)");
     std::printf("  built-in API docs: %s\n", adocs ? adocs->string().c_str() : "(not found)");

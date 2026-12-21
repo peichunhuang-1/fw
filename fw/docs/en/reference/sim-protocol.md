@@ -267,5 +267,5 @@ lockstep guarantees that every step's data is handled before time moves on, so t
 
 - The two sides need not be on one machine, only in one DDS domain: the same `ROS_DOMAIN_ID` and RMW.
 - When both run in containers on one machine, run the containers with `--network host` and `--ipc=host`.
-- Across subnets, where multicast does not pass, use Fast DDS's Discovery Server, with the same `ROS_DISCOVERY_SERVER` on both sides.
+- Across subnets, where multicast does not pass, give each side the other's address as a unicast peer of Cyclone DDS (`CYCLONEDDS_URI`, under `Discovery/Peers`; see Cyclone DDS's documentation). With Fast DDS, use its Discovery Server, with the same `ROS_DISCOVERY_SERVER` on both sides.
 - Images and point clouds go over DDS, at the same bandwidth cost as for any ROS node.

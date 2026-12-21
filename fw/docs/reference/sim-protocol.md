@@ -267,5 +267,5 @@ lockstep 保證每一步的資料都處理完才前進，結果與計算速度�
 
 - 兩端不必在同一台機器，只需在同一個 DDS 網域：相同的 `ROS_DOMAIN_ID` 與 RMW。
 - 兩端都在容器內、同一台機器時，容器以 `--network host` 與 `--ipc=host` 執行。
-- 跨網段、multicast 無法通過時，改用 Fast DDS 的 Discovery Server，兩端設定同一個 `ROS_DISCOVERY_SERVER`。
+- 跨網段、multicast 無法通過時，在兩端把對方的位址設為 Cyclone DDS 的 unicast peer（`CYCLONEDDS_URI` 的 `Discovery/Peers`，見 Cyclone DDS 的文件）。使用 Fast DDS 時，改用它的 Discovery Server，兩端設定同一個 `ROS_DISCOVERY_SERVER`。
 - 影像、點雲經 DDS 傳輸，頻寬成本與一般 ROS 節點相同。

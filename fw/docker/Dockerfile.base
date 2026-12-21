@@ -48,6 +48,9 @@ RUN --mount=type=bind,source=fw-humble.deb,target=/tmp/fw-humble.deb \
     && test "$(dpkg-query -W -f='${Version}' fw-humble)" = "$VERSION" \
     && rm -rf /var/log/dpkg.log
 COPY fw-editor.vsix fw-viewer.vsix /usr/local/share/fw/
+# fw's default RMW for every process of the container, also those no shell started (/opt/fw/setup.bash sets the same
+# when it is unset); a project changes it in devcontainer.json's containerEnv
+ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 COPY base_entrypoint.sh /fw_entrypoint.sh
 ENTRYPOINT ["/fw_entrypoint.sh"]
 CMD ["bash"]

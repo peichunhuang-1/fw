@@ -1,6 +1,6 @@
 # 測試 `fw_job` / `fw_job_shm` 偶發失敗：box `front` 在全部 block EOS 之後 segfault
 
-> 狀態：**原因已找到；上游不修 2.6.x，決定把 fw 的預設 RMW 改為 Cyclone DDS（2026-12-21，未實作）**。這是 Fast DDS 2.6 的已知 bug（[eProsima/Fast-DDS#3303](https://github.com/eProsima/Fast-DDS/issues/3303)），2.14 與 3.x 已修，eProsima 拒絕 backport 到 Humble 用的 2.6.x（見「上游」一節）。box 正常結束時，`fw_container` 的 `node.reset()` 在刪除 DDS reader；同一時間另一個 box 也在結束，Fast DDS（2.6，Humble）的探索執行緒正在處理它的 writer 離開（`EDP::unpairWriterProxy`），存取到正在刪除的 reader 而 segfault。這是 DDS 拆除時的競態，與 assets-root 的改動無關：`tools/fw_container.cpp` 不在那次改動之內。本機全套 ctest 約 1/10；在 gdb 下、加 CPU 負載跑 `check_fw_job.py` 約 1/170。
+> 狀態：**原因已找到；上游不修 2.6.x，fw 的預設 RMW 改為 Cyclone DDS（2026-12-21，分支 `feat/default-cyclonedds`，fw_sim 同名分支）**。這是 Fast DDS 2.6 的已知 bug（[eProsima/Fast-DDS#3303](https://github.com/eProsima/Fast-DDS/issues/3303)），2.14 與 3.x 已修，eProsima 拒絕 backport 到 Humble 用的 2.6.x（見「上游」一節）。box 正常結束時，`fw_container` 的 `node.reset()` 在刪除 DDS reader；同一時間另一個 box 也在結束，Fast DDS（2.6，Humble）的探索執行緒正在處理它的 writer 離開（`EDP::unpairWriterProxy`），存取到正在刪除的 reader 而 segfault。這是 DDS 拆除時的競態，與 assets-root 的改動無關：`tools/fw_container.cpp` 不在那次改動之內。本機全套 ctest 約 1/10；在 gdb 下、加 CPU 負載跑 `check_fw_job.py` 約 1/170。
 
 ## 現象
 
@@ -77,7 +77,7 @@
 - Vulcanexus Humble（Fast DDS 2.14.7）：可行，但使用者與 fw_sim 的容器都要改用另一套 ROS 發行，暫不採用。
 - **採用（2026-12-21）：fw 的預設 RMW 改為 Cyclone DDS**（`rmw_cyclonedds_cpp`）。同樣的重現在 Cyclone 下 150 輪 × 16 行程拆除時 0 次崩潰（[2026-12-21-other-rmw](2026-12-21-other-rmw.md)），全套 ctest 在 Cyclone 下通過（四個編譯檢查的 include 路徑已修）。使用者明確設定 `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` 時照舊尊重。
 
-## 下一步（改預設 RMW，另開分支）
+## 改預設 RMW（2026-12-21，分支 `feat/default-cyclonedds`）
 
 - `.deb` 的 Depends、`fw-dev:humble` 與基底映像加裝 `ros-humble-rmw-cyclonedds-cpp`；fw 的環境在使用者沒設定時預設 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`。
 - fw_sim：world 的容器與擴充功能的預設 RMW 一起改（Isaac Sim 6.1 已內建 Cyclone 0.10.5），以 Isaac、MuJoCo 的 e2e 確認互通。
@@ -85,3 +85,17 @@
 - 不論 RMW，`BoxNode::close_remote()` 先關錄製檔再拆 DDS 的 subscription，收尾的問題不會波及 `.mcap`。
 - 驗證：全套 ctest 與 `docker/stress.sh`（`fw_job`、`fw_job_shm`、`fw_sim_lockstep`）在 Cyclone 下；附一個 Fast DDS 下會失敗、Cyclone 下通過的測試，或說明為何無法確定性地做。
 - 這是使用者看得到的改變，屬下一個 minor 版本，雙語文件一起改。
+
+## 驗證（2026-12-21，Cyclone DDS）
+
+| 檢查 | 結果 |
+|---|---|
+| 全套 ctest（`cc-fw-dev-cyclone`，即新的 `fw-dev` Dockerfile） | 193 項全部通過（`fw_docs` 新加的 RMW 測試修正後） |
+| `docker/stress.sh 10`（2 核，所有 timing 測試） | 497 次通過；`fw_job`、`fw_job_shm` 全部通過。唯一的失敗是 `fw_sim`，原因是測試用世界的另一個 race（[2026-12-21-sim-mock-start-logged-late](2026-12-21-sim-mock-start-logged-late.md)），已修正 |
+| `.deb` 的驗收（原版 ROS Humble 映像） | 通過：Cyclone 隨 `.deb` 一起安裝，`setup.bash` 預設它，使用者設定的 Fast DDS 被保留 |
+| 基底映像的驗收 | 通過：容器內預設 Cyclone，`fw doctor` 沒有 RMW 的警告 |
+| 編輯器 e2e | editor 19、viewer 2 項通過 |
+| fw_sim：單元、VS Code、Isaac e2e、MuJoCo e2e | 101、18、35 項、1 項，全部通過 |
+| fw_sim `check_fw_sim.sh`（fw 的 Isaac smoke 對 Isaac 世界） | 通過：`ROS_DOMAIN_ID 78, RMW rmw_cyclonedds_cpp`，rover 走到 0.979 m（目標 1.0 m） |
+
+**為什麼沒有「Fast DDS 下必定失敗、Cyclone 下通過」的 ctest。** 這個崩潰是 Fast DDS 內部兩個執行緒的時序，fw 這邊無法確定性地觸發：本機全套 ctest 約 1/10，單跑 `fw_job` 的 stress 190 次都沒出現。能區分兩者的是上面兩個重現程式：只用 Fast DDS 的版本（150 輪 × 16 行程，2.6.x 崩 12–44 次，加上 #6371 後 0 次），以及只用 rclcpp 的版本（同樣條件，Fast DDS 7 次，Cyclone 0 次，見 [2026-12-21-other-rmw](2026-12-21-other-rmw.md)）。它們要幾分鐘、需要兩種 DDS 對照，結果也是機率，不適合放進 fw 的測試集。fw 這邊的保護是：`fw doctor` 在使用者選 Fast DDS 時警告，`.deb` 與映像的驗收確認預設是 Cyclone。

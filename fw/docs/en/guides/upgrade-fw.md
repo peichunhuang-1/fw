@@ -34,6 +34,10 @@ The development container's base image (`.devcontainer/`) is fw's release of a v
 
 With fw-host installed ([Getting started](../example/a0-start.md)), **fw: Upgrade project…** on the host changes that `FROM` line for you. It asks before going to an older version.
 
+## From 0.2 to 0.3: Cyclone DDS
+
+fw 0.3 uses Cyclone DDS instead of Fast DDS, ROS 2 Humble's default ([The RMW](../concepts/boxes-ros.md#the-rmw)). A project gets it when its dev container is rebuilt on the 0.3 image: nothing in the project changes. ROS nodes outside fw that exchange data with it should switch too (`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`), and so does fw sim's `fwSim.rmw`, whose default is Cyclone DDS from the version that goes with fw 0.3. To keep Fast DDS, set `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` in `devcontainer.json`'s `containerEnv`.
+
 ## From 0.2 to 0.3: the shared robots folder
 
 fw 0.3 mounts one fixed folder at `/robots`: `~/.local/share/fw/assets/robots` on the host, which fw sim manages (its **Shared robots & worlds** section). Nothing needs setting, and `fw robots root <folder>` is gone. A project made by fw 0.2 has the mount commented out (or mounts a folder of your own), so update its `.devcontainer/devcontainer.json` once:

@@ -37,7 +37,8 @@ cmake -S "$W" -B "$B_FW" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build "$B_FW" > "$W/fw_build.log" 2>&1 || { grep -E "error|FAILED" "$W/fw_build.log" | head -30; exit 1; }
 DESTDIR=$STAGE cmake --install "$B_FW" > /dev/null
 
-# Dependencies: ROS 2 Humble itself (rmw and ros2 launch are loaded, not linked), dev headers exposed by fw's
+# Dependencies: ROS 2 Humble itself (rmw and ros2 launch are loaded, not linked), Cyclone DDS (fw's default RMW,
+# setup.bash; loaded, not linked), dev headers exposed by fw's
 # public headers / CMake config (libopencv-core-dev for fw::Image), and the shared libraries' packages
 cd "$STAGE"
 mkdir -p debian && echo "Source: fw" > debian/control
@@ -69,7 +70,7 @@ Package: fw-humble
 Version: $DEB_VERSION
 Architecture: $ARCH
 Maintainer: fw maintainers <noreply@example.com>
-Depends: ros-humble-ros-base, doxygen, ${DEVDEPS:+${DEVDEPS}, }${ROSDEPS:+${ROSDEPS}, }${SHLIBS}
+Depends: ros-humble-ros-base, ros-humble-rmw-cyclonedds-cpp, doxygen, ${DEVDEPS:+${DEVDEPS}, }${ROSDEPS:+${ROSDEPS}, }${SHLIBS}
 Section: devel
 Priority: optional
 Description: fw robot framework for ROS 2 Humble
