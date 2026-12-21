@@ -18,6 +18,11 @@
 - 可以從遠端拉下來，也可以從本機資料夾搬進來。本機資料夾沒有版控的話，強制 `git init`。
 - 介面要提供版控、fetch 與刪除：使用者不會知道根目錄在哪裡。
 
+## 2.5 預設 RMW 改為 Cyclone DDS（2026-12-21 加入，未開始）
+
+- 起因：Humble 的 Fast DDS 2.6 在多個行程同時拆除時崩潰（`fw_job` 偶發失敗；官方 demo node 的 `ros2 launch` 按 Ctrl-C 也會），上游已在 2.14、3.x 修正但拒絕 backport 到 2.6.x。細節與要做的事：[2026-12-21-job-box-crashes-after-eos](issues/2026-12-21-job-box-crashes-after-eos.md)「下一步」。
+- 範圍：fw（`.deb`、映像、預設環境、`fw doctor`、文件）與 fw_sim（world 容器、擴充功能的預設）一起改；屬下一個 minor 版本。和第 3 組的先後由使用者排。
+
 ## 3. 手把（gamepad）的 driver block
 
 - 放在基本套件裡，支援 PS5 與其他常見的手把。
