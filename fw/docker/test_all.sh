@@ -20,7 +20,7 @@ echo "== C++ build and ctest (fw-dev:humble, volume $VOLUME)"
 docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v "$VOLUME:/cache" -v "$FW:/src:ro" fw-dev:humble \
     bash /src/docker/test.sh "${ARGS[@]}"
 
-for pkg in editor viewer; do
+for pkg in editor viewer host; do
     echo "== $pkg: typecheck and unit tests"
     cd "$FW/$pkg"
     [ -d node_modules ] || npm ci --no-audit --no-fund > /dev/null

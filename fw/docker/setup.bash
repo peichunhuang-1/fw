@@ -15,6 +15,9 @@ _fw_prepend() {  # var, path: once, at the front
     esac
 }
 _fw_prepend PATH "$_fw_prefix/bin"
+# fw's ROS middleware is Cyclone DDS, unless this shell already chose one: Humble's Fast DDS (ROS's own default) can
+# crash when several processes stop at once, and eProsima does not fix it in 2.6 (fw: concepts/boxes-ros.md, "RMW")
+export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"
 _fw_prepend LD_LIBRARY_PATH "$_fw_prefix/lib"
 _fw_prepend AMENT_PREFIX_PATH "$_fw_prefix"
 _fw_prepend CMAKE_PREFIX_PATH "$_fw_prefix"

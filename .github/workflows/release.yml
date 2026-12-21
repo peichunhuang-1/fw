@@ -218,6 +218,8 @@ jobs:
           for f in dl/deb-*/*.deb; do b=$(basename "$f"); cp "$f" "assets/${b//\~/-}"; done
           cp dl/vsix/fw-editor.vsix "assets/fw-editor-$IMAGE.vsix"
           cp dl/vsix/fw-viewer.vsix "assets/fw-viewer-$IMAGE.vsix"
+          HOST_VER=$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' fw/host/package.json | head -1)
+          cp dl/vsix/fw-host.vsix "assets/fw-host-$HOST_VER.vsix"
           (cd assets && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
       - name: GitHub Release (a draft first, published when its files are all there)
         run: |
@@ -227,7 +229,7 @@ jobs:
             echo "fw $VERSION for ROS 2 Humble, amd64 and arm64 (FW_ABI_VERSION $ABI)."
             echo
             echo "- Base image: \`$IMAGE_REPO:$IMAGE\` (\`$DIGEST\`)"
-            echo "- Packages: \`apt-get install ./fw-humble_<version>_<arch>.deb\`; the editor and the viewer: the two \`.vsix\`"
+            echo "- Packages: \`apt-get install ./fw-humble_<version>_<arch>.deb\`; the editor and viewer \`.vsix\`, plus the version-independent host launcher \`fw-host-<version>.vsix\`"
             echo "- A project's .deb built with this fw works with fw ${VERSION%.*}.x from $VERSION on (docs/concepts/versioning.md)"
           } > notes.md
           FLAGS=(--draft --title "fw $IMAGE" --notes-file notes.md --generate-notes --verify-tag)

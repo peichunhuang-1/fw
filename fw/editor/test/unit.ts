@@ -32,7 +32,7 @@ import { manifestStamp } from "../src/manifest";
 import { AgentClient } from "../src/agent_client";
 import { agentSocketPath } from "../../shared/agent_socket";
 import { buildProgress } from "../src/fw_process";
-import { readRobotsRoot, ROBOTS_ROOT } from "../src/robots_root";
+import { HOST_ASSETS_REL, readRobotsRoot, resolveRobotsRootDir, ROBOTS_ROOT } from "../src/robots_root";
 import type { BoxInfo } from "../src/agent_client";
 import type { CrashRecord, GraphView, SimPort } from "../shared/protocol";
 import { edgesInFocus, focusOf } from "../webview/edge_focus";
@@ -362,15 +362,22 @@ test("the agent's socket: the default uid is the process's, with no user lookup"
   }
 });
 
-test("the robots root: fw robots root --json, and the same root as fw's sim_protocol.hpp", () => {
-  const json = (host: string | null) => JSON.stringify({ fw_robots_root: 1, host, target: "/robots", file: "/p/.devcontainer/devcontainer.json" });
-  assert.equal(readRobotsRoot(json("/home/me/robots")), "/home/me/robots");
-  assert.equal(readRobotsRoot(json("${localEnv:HOME}/robots")), "~/robots");
-  assert.equal(readRobotsRoot(json(null)), null);
-  assert.equal(readRobotsRoot(JSON.stringify({ fw_robots_root: 2, host: "/x" })), null);  // a format this editor does not read
-  assert.equal(readRobotsRoot("no robots root is set in /p/.devcontainer/devcontainer.json"), null);
+test("the fixed robots root: fw robots root --json, and the same constants as fw's sim_protocol.hpp", () => {
+  const json = (status: string, devcontainer = "fixed") =>
+    JSON.stringify({ fw_robots_root: 1, fixed: true, host: "~/.local/share/fw/assets/robots", target: "/robots", dir: "/robots", status, available: status !== "unmounted", in_container: true, devcontainer });
+  const parsed = readRobotsRoot(json("mounted_ro"));
+  assert.ok(parsed);
+  assert.equal(parsed.host, "~/.local/share/fw/assets/robots");
+  assert.equal(parsed.target, "/robots");
+  assert.equal(parsed.status, "mounted_ro");
+  assert.equal(parsed.available, true);
+  assert.equal(parsed.devcontainer, "fixed");
+  assert.equal(readRobotsRoot(JSON.stringify({ fw_robots_root: 2, host: "/x", target: "/robots" })), null);  // unknown version
+  assert.equal(readRobotsRoot("robots root: /robots"), null);
+  assert.equal(resolveRobotsRootDir({ FW_ASSETS_DIR: "/tmp/custom_assets" }), path.join("/tmp/custom_assets", "robots"));
   const header = fs.readFileSync(path.join(path.resolve(__dirname, "../.."), "../include/fw/sim_protocol.hpp"), "utf8");
   assert.equal(header.match(/robots_root = "([^"]+)";/)?.[1], ROBOTS_ROOT);
+  assert.equal(header.match(/host_assets_rel = "([^"]+)";/)?.[1], HOST_ASSETS_REL);
 });
 
 // The editor's folders: src/ runs in the extension host, webview/ in the pages, shared/ in both. Neither side imports
@@ -1428,7 +1435,7 @@ test("live: edgeNote and pinEdgeNote explain sim-retired bridge inputs, target-e
       { id: "config://slam.yaml -> slam.config", from: "config://slam.yaml", to: "slam.config", source: "config://slam.yaml", sourcePort: null, target: "slam", targetPort: "config", crossesBoxes: false },
     ],
     groups: [{ id: "wheel_loop", period: "2ms", blocks: ["motors", "estimator"], jitterWarn: null, rtPriority: 80, cpu: null }],
-    world: { id: "@world", robot: "", name: null, robotName: "diffbot", inRobots: true, mode: "lockstep", stepTimeout: null, instance: null, resources: null, hardware: null, unmounted: null, rootHost: null, none: false, x: 0, y: 0 },
+    world: { id: "@world", robot: "", name: null, robotName: "diffbot", inRobots: true, mode: "lockstep", stepTimeout: null, instance: null, resources: null, hardware: null, unmounted: null, none: false, x: 0, y: 0 },
   };
   const byId = (id: string) => g.edges.find((e) => e.id === id)!;
 

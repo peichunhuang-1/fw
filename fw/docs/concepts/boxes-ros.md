@@ -134,6 +134,15 @@ sub: { ros: scan_in, topics: { scan: { topic: /scan, qos: { reliability: best_ef
 
 每個框有兩條 ROS 的執行緒：一條處理生命週期與參數服務，另一條接收跨框輸入、ROS 輸入與 service。接收的執行緒只取出訊息的位元組，反序列化與投遞在框的 worker 上進行：同一個輸入的訊息依到達順序處理，不同輸入可以同時在不同的 worker 上處理，所以一張大影像不會延誤其他 topic。反序列化因此占用 `workers`；接有大型或高頻輸入的框，設定 `workers` 時須計入此負載。等待 worker 的訊息最多保留該輸入的 QoS 深度，超過時捨棄最舊的一筆，計入統計的 `dropped`，輸入結束時也列在遺失的警示中。`stamp: receive` 的接收時間是訊息到達時的時間，不含等待 worker 的時間。
 
+### RMW
+
+fw 使用 Cyclone DDS（`rmw_cyclonedds_cpp`），而不是 ROS 2 Humble 自己預設的 Fast DDS。Humble 的 Fast DDS（2.6）在多個行程同一刻結束時（例如 job 結束時的各個 box）可能讓行程崩潰；這個 bug 在新版的 Fast DDS 已經修正，2.6 不會修（[eProsima/Fast-DDS#3303](https://github.com/eProsima/Fast-DDS/issues/3303)）。`.deb` 會一起安裝 Cyclone DDS；shell 還沒選定 RMW 時，`/opt/fw/setup.bash` 會設定 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`；fw 的基底映像則對容器裡的每個行程都設定它。
+
+- 與 fw 交換資料的外部 ROS 節點要用同一個 RMW：`apt install ros-humble-rmw-cyclonedds-cpp`，並 `export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`。不同 RMW 的節點多半也找得到彼此，但 ROS 不保證。
+- 要繼續用 Fast DDS，在 `setup.bash` 之前設定 `RMW_IMPLEMENTATION=rmw_fastrtps_cpp`（開發容器裡寫在 `devcontainer.json` 的 `containerEnv`）。fw 會保留它，`fw doctor` 會提醒這個崩潰。
+- `ROS_DOMAIN_ID` 請用 0 到 101。超過 101 時，該網域的 port 落在 Linux 的暫用 port 範圍，可能先被別的 socket 拿走，節點偶爾會啟動失敗（`failed to create domain`）。`fw doctor` 與 `fw launch` 會警告。
+- fw sim 的世界用同一個 RMW：它的設定 `fwSim.rmw` 預設是 `rmw_cyclonedds_cpp`。
+
 ## ROS service 與 TF
 
 | 巨集 | 方向 | 圖上的連線 |

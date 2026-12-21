@@ -8,7 +8,7 @@
 |---|---|---|
 | 自有排程器需自行維護 | 開發與除錯成本增加 | M1 即以實測驗證；執行統計協助定位問題 |
 | 框內連線不可被 ROS 工具觀察 | 除錯不便 | tap 機制可選擇發佈至 ROS 2 或錄製 mcap |
-| 跨行程仍需序列化 | 大資料跨行程延遲高 | 行程切分原則；後期評估支援共享記憶體的 RMW（rmw_zenoh、iceoryx 系列） |
+| 跨行程仍需序列化 | 大資料跨行程延遲高 | 行程切分原則；後期評估支援共享記憶體的 RMW（rmw_zenoh、iceoryx 系列）。2026-12-21 試過 Cyclone 與 zenoh 下的全套測試：zenoh 沒有 QoS 不相容、要 router，暫不支援（[2026-12-21-other-rmw](../issues/2026-12-21-other-rmw.md)） |
 | `fw::Shared<T>` 鎖爭用 | 長時間演算法拖慢其他存取者 | 屬使用者責任，框架不阻擋；區域鎖介面；`versioned` 或非阻塞讀取保護即時讀取端；優先使用快照 |
 | 排程不保證確定性 | 重播結果可能不完全一致 | 非目標：實際運行本身就不是確定性的，重播用於重現輸入資料，不保證逐訊息一致 |
 | rclcpp 額外開銷 | 跨框的高頻連線不適合 | 高頻路徑放同一行程框，必要時用編譯期融合 |
@@ -22,7 +22,7 @@
 ## 8. 待決事項
 
 - [ ] arm64 具體板子（Jetson / RK3588）與對應的壓力測試計畫
-- [ ] RMW 選擇（發行版已定為 Humble）
+- [x] RMW 選擇：預設改為 Cyclone DDS（2026-12-21，分支 `feat/default-cyclonedds`）。Humble 的 Fast DDS 2.6 有拆除時的崩潰，上游不修（[2026-12-21-job-box-crashes-after-eos](../issues/2026-12-21-job-box-crashes-after-eos.md)）
 - [x] 圖描述檔格式與版本管理：YAML，頂層必填 `version: 1`（M3 定案，附錄 B）
 - [x] 編輯器技術選型：VS Code extension + React Flow（M6 定案，§4.9）
 - [ ] 基底映像的 registry 與 extension 上架方式（預計供內部團隊使用，是否對外未定）
@@ -91,4 +91,9 @@
 | [2026-12-19-sim-first-data-before-match](../issues/2026-12-19-sim-first-data-before-match.md) | 測試 `fw_sim_lockstep` 偶發失敗（本機 2 核壓測，第 7 次）：第 1 步的 `/r1/joints` 沒到，框等滿 2 s 回報遺失 | 已修正（2026-12-19）：框只看 ROS graph 上有世界的發布者，DDS 未必已配對。框改為等自己的訂閱配對；第 0 步的 done 以 `ins` 列出它訂閱的世界 topic，世界（mock）在第 1 步前等發布者配對到這些與 graph 上的訂閱；協定文件同步。附帶修正 mock 在缺 hello 時 2 s 後照樣前進。新測試：`fw_sim_lockstep` 的 run `e` |
 | [2026-12-19-release-abi-check-never-ran](../issues/2026-12-19-release-abi-check-never-ran.md) | `v0.2.1-rc.1` 的 release 失敗：`abi_check.sh` 沒有執行權限（第一次 patch release）；補上後 0.2.1 對 0.2.0 不相容（lockstep 修正改了 `start_lockstep` 的參數、`BoxNode` 的成員；另有 rclcpp 的 inline 符號） | 已修正（2026-12-19）：加上權限；改為 overload、`Impl` 成員、檔案層級的 mutex；檢查只算 fw 自己的符號。CI 不跑 ABI 檢查，合併前看不到（待討論） |
 | [2026-12-20-sim-lockstep-readings-late](../issues/2026-12-20-sim-lockstep-readings-late.md) | 測試 `fw_sim_lockstep` 偶發失敗（fw CI amd64，PR #22 合併後的 `main`）：run `e` 收到的讀值從 1392 ms 開始，整段晚了 138 筆；世界與框沒有回報遺失 | 未查明（2026-12-20）：本機 140 次（含忽有忽無的 CPU 負載）未重現；加上診斷（讀值不同時印出時間戳記與 log，CI 失敗時上傳 log），下次出現時判斷 |
+| [2026-12-21-job-box-crashes-after-eos](../issues/2026-12-21-job-box-crashes-after-eos.md) | 測試 `fw_job` / `fw_job_shm` 偶發失敗：box `front` 印出全部 block EOS 之後被 SIGSEGV 殺掉，job 以非 0 結束 | 原因已找到（2026-12-21）：box 結束時 `node.reset()` 刪除 DDS reader，同時對方 box 離開，Fast DDS 2.6 的 `EDP::unpairWriterProxy` 存取正在刪除的 reader（gdb backtrace 見報告）；本機全套 ctest 約 1/10。先 `rclcpp::shutdown()` 再 `node.reset()` 無效、`_Exit` 會漏 `/dev/shm`（只用 rclcpp 的重現，見報告）。Fast DDS 的已知 bug（#3303），2.14、3.x 已修，上游拒絕 backport 到 2.6.x；官方 demo node 的 `ros2 launch` 按 Ctrl-C 也會崩。預設 RMW 改為 Cyclone DDS（2026-12-21，分支 `feat/default-cyclonedds`） |
+| [2026-12-21-other-rmw](../issues/2026-12-21-other-rmw.md) | 換 RMW 的實驗：裝了 Cyclone DDS 時 `fw_scaffold`、`fw_spec_show`／`diff`／`apply` 編譯失敗（測試把 `include/dds/` 加進 `-I`，它的 `features.h` 蓋過系統的）；zenoh 下 QoS 不相容的兩項失敗；Cyclone 很多行程同時啟動時偶爾建立 domain 失敗（實驗用了 domain 102：port 落在暫用範圍） | 測試的 include 路徑已修正（2026-12-21）；zenoh 暫不支援；Cyclone 啟動失敗是實驗自己的 domain 超出 0–101，fw 的測試不受影響 |
+| [2026-12-21-sim-mock-start-logged-late](../issues/2026-12-21-sim-mock-start-logged-late.md) | 測試 `fw_sim` 偶發失敗（本機 2 核壓測，Cyclone DDS，第 8 次）：`FAIL: the world started`。mock 世界先送出 `op start` 才寫 `start` 到 log，框已經重新開始、測試讀 log 時還沒有那行 | 已修正（2026-12-21）：先寫 log 再宣告；在兩步之間插入 0.3 s 延遲時，修正前必定失敗、修正後通過 |
+| （對 Isaac 實測發現，2026-12-21） | `check_fw_isaac.py` 的 s1 從 85fe765（2026-11-28）起必定失敗：它的圖不綁定任何東西，沒有 sim target，`fw check --target sim` 拒絕。這些階段只在手動對 fw_sim 的 Isaac 世界跑（`docker/isaac_smoke.sh`），ctest 沒有它們，三週沒人發現 | 已修正（2026-12-21，分支 `test/isaac-stages-in-ctest`）：s1 的圖寫 `sim: {}`（[sim.md](../../../fw/docs/concepts/sim.md)，編輯器也這樣留）；s1–s7 對 mock 世界加進 ctest（`fw_isaac_mock.<stage>`，各自的 DDS domain 63–68）。修正前 s1 在 mock 與 Isaac 上都失敗，修正後都通過 |
+| [2026-12-21-isaac-s7-last-command-unread](../issues/2026-12-21-isaac-s7-last-command-unread.md) | 測試 `fw_isaac_mock.s7` 偶發失敗（本機 2 核壓測 20 次，Cyclone DDS，第 12 次）：`epoch 1: one command per truth step (... 1 without one, [12.0])`。測試到 12 s 就停止讀取，lockstep 下已送出的最後一個命令還排在 truth 後面 | 已修正（2026-12-21）：s7 停止讀取前先讀到最後一個 epoch 的命令都到了（最後一步除外，最多 5 s）；命令每則扣留 3 次 `spin_once` 時，修正前必定失敗、修正後通過。之後壓測又找到第二個原因：reset 的停止值以框的時鐘蓋時間戳，lockstep 下可能早一步，測試誤切 epoch；改為倒退超過 1 s 才算新 epoch，停止值的時間戳減一步時修正前必定失敗、修正後通過。修正後 `stress.sh 40 -R '^fw_isaac_mock'` 全部通過。框架這一側也已修正（2026-12-21）：停止值的時間戳不早於致動者 activate 以來處理過的最後一筆命令，測試 `the_stop_value_is_not_stamped_before_the_last_command` |
 | （長測發現，2026-12-06） | `lossless` 重播時 `PERIOD` 取樣的輸出兩次不同：`ekf_nav` 的 `nav_eval` 四次評估的 `ekf.pose` 逐筆皆不同（最後的統計相同）。driver 把時鐘推到下一筆的時間後立即送出該筆，計時器的 tick 與該筆誰先執行是競速 | 已修正（2026-12-06）：`lossless` 的 driver 在時鐘走到 t 後，先等計時器與 group 看過 t、到期的工作做完，才送出 t 的資料（與 lockstep 的 step 同一個判斷 `seen_time`）。測試 `ros_mcap` 的 `lossless_runs_what_is_due_before_the_data`（未修時失敗） |

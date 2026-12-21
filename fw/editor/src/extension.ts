@@ -121,9 +121,8 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     // The Real | Sim switch in the graph tab's title bar (plan isaac-sim D9)
     vscode.commands.registerCommand("fw.targetSim", () => activeSession()?.chooseTarget("sim")),
     vscode.commands.registerCommand("fw.targetReal", () => activeSession()?.chooseTarget("real")),
-    // The robot's repository (plan isaac-sim D10): from the robots root, and that root itself
+    // The robot's repository (plan isaac-sim D10, plan 2026-12-20): from /robots (managed by fw sim) or a robot.yaml
     vscode.commands.registerCommand("fw.addRobot", () => activeSession()?.addRobot()),
-    vscode.commands.registerCommand("fw.setRobotsRoot", () => activeSession()?.setRobotsRoot()),
     vscode.commands.registerCommand("fw.importBtXml", () => editor.btXml?.importXml()),
     vscode.commands.registerCommand("fw.exportBtXml", (uri?: vscode.Uri) => editor.btXml?.exportXml(uri instanceof vscode.Uri ? uri : undefined)),
     vscode.commands.registerCommand("fw.newGraph", () => editor.newGraph()),

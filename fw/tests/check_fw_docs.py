@@ -330,6 +330,38 @@ check(r.returncode == 0, f"fw doctor --json failed: {r.stderr}")
 doc_j = json.loads(r.stdout)
 check(doc_j["fw_doctor"] == 1 and doc_j["ok"] and doc_j["doxygen"]["ok"] and doc_j["api_docs_dir"] and doc_j["user_docs_dir"], f"doctor json: {doc_j}")
 
+# The RMW and the DDS domain (2026-12-21-job-box-crashes-after-eos): fw's default is Cyclone DDS; Fast DDS, an unset
+# RMW and a domain above 101 are warned about
+def doctor_with(**over):
+    e = os.environ.copy()
+    for k, v in over.items():
+        if v is None: e.pop(k, None)
+        else: e[k] = v
+    r = run([fw_bin, "doctor", "--json"], env=e)
+    check(r.returncode == 0, f"fw doctor --json with {over} failed: {r.stderr}")
+    return json.loads(r.stdout)
+d = doctor_with(RMW_IMPLEMENTATION="rmw_cyclonedds_cpp", ROS_DOMAIN_ID="7")
+rmw_warnings = [w for w in d["warnings"] if "RMW" in w or "ROS_DOMAIN_ID" in w]
+check(d["rmw"] == "rmw_cyclonedds_cpp" and d["ros_domain_id"] == "7", f"doctor rmw/domain: {d}")
+check(rmw_warnings == [], f"doctor with Cyclone and domain 7 warns: {rmw_warnings}")
+d = doctor_with(RMW_IMPLEMENTATION="rmw_fastrtps_cpp")
+check(any("rmw_fastrtps_cpp" in w and "crash" in w for w in d["warnings"]), f"doctor with Fast DDS: {d['warnings']}")
+d = doctor_with(RMW_IMPLEMENTATION=None)
+check(d["rmw"] is None and any("RMW_IMPLEMENTATION is not set" in w for w in d["warnings"]), f"doctor with no RMW: {d}")
+for dom, says in (("150", "above 101"), ("x", "not a domain ID"), ("233", "not a domain ID")):
+    d = doctor_with(ROS_DOMAIN_ID=dom)
+    check(any(says in w for w in d["warnings"]), f"doctor with ROS_DOMAIN_ID={dom}: {d['warnings']}")
+for dom in ("0", "101"):
+    d = doctor_with(ROS_DOMAIN_ID=dom)
+    check(not any("ROS_DOMAIN_ID" in w for w in d["warnings"]), f"doctor with ROS_DOMAIN_ID={dom}: {d['warnings']}")
+# fw launch says it before it reads the graph (here one that is not there): it needs no DDS to test
+e = os.environ.copy(); e["ROS_DOMAIN_ID"] = "150"
+r = run([fw_bin, "launch", os.path.join(scratch, "no_such.graph.yaml")], env=e)
+check(r.returncode != 0 and "fw launch: warning: ROS_DOMAIN_ID 150 is above 101" in r.stderr, f"fw launch with domain 150: {r.returncode} {r.stderr}")
+e["ROS_DOMAIN_ID"] = "100"
+r = run([fw_bin, "launch", os.path.join(scratch, "no_such.graph.yaml")], env=e)
+check("ROS_DOMAIN_ID" not in r.stderr, f"fw launch with domain 100 warned: {r.stderr}")
+
 r = run([fw_bin, "completion", "bash"])
 check(r.returncode == 0 and "_fw_complete" in r.stdout, f"completion bash failed: {r.stderr}")
 r = run([fw_bin, "completion", "zsh"])

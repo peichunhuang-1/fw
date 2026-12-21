@@ -34,12 +34,12 @@ boxes:
 
 | 做什麼 | 指令 |
 |---|---|
-| 使用專案以外資料夾裡的機器人，在開發容器裡是 `/robots`（Rebuild Container 後生效）；專案 `robots/` 下的不需要 | `fw robots root <主機資料夾>` |
+| 查看共用的 `/robots`（主機 `~/.local/share/fw/assets/robots`，由 `fw_sim` 管理）與可用的機器人；舊專案升級 devcontainer | `fw robots list`、`fw robots migrate` |
 | 檢查 real 與 sim 兩個 target | `fw check <graph>` |
 | 只檢查 sim target | `fw check --target sim <graph>` |
 | 看執行中的世界，以及這張圖能不能在裡面跑 | `fw sim world [<graph>]` |
 | 在世界裡執行 | `fw launch <graph> --target sim`；世界裡有好幾台同種機器人時加 `--instance r1`。編輯器裡先選 **Sim**，再按 **Run · sim** |
 
-- 兩邊的 `ROS_DOMAIN_ID` 與 RMW 必須相同。`fw sim world` 找不到世界時，會說它用哪一個找的。
+- 兩邊的 `ROS_DOMAIN_ID` 與 RMW 必須相同（fw 與 fw sim 預設都是 Cyclone DDS，[RMW](../concepts/boxes-ros.md#rmw)）。`fw sim world` 找不到世界時，會說它用哪一個找的。
 - 世界 reset 時，框會自己停下再重新開始，不用重啟。
 - 每個指令的完整選項見[指令](../reference/commands.md)。

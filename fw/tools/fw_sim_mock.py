@@ -44,6 +44,7 @@ TOPICS = {
     "/clock": (False, 1),
 }
 ROBOTS_ROOT = "/robots"  # the robots root (plan isaac-sim D10): <ROBOTS_ROOT>/<name> is a robot on both sides
+HOST_ASSETS_REL = ".local/share/fw/assets"  # host path relative to $HOME (plan 2026-12-20): robots/ and worlds/
 ROS_DISTRO = "humble"
 NAME = re.compile(r"^[a-z0-9_]+$")
 
@@ -700,9 +701,11 @@ class World:
         self.dones.clear()
         self.resetting = None
         self.publish_world()
+        # Said before it is announced: a box acts on op start at once, and a test that saw the box start again then
+        # reads this log (2026-12-21-sim-mock-start-logged-late)
+        self.log("start")
         if announce:
             self.send(self.control_pub, op="start", epoch=self.epoch)
-        self.log("start")
         self.publish_step()
 
     def switch_mode(self, mode, launch):

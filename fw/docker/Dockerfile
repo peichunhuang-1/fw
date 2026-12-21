@@ -17,5 +17,8 @@ RUN for i in 1 2 3 4 5; do apt-get update && break; [ "$i" = 5 ] && exit 1; slee
         ros-humble-rosbag2-cpp \
         ros-humble-rosbag2-storage-mcap \
         ros-humble-behaviortree-cpp \
+        ros-humble-rmw-cyclonedds-cpp \
     && rm -rf /var/lib/apt/lists/*
+# fw's default RMW (setup.bash, which the tests do not source): the tests run on what a project gets
+ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 # ros-humble-behaviortree-cpp (4.x): only for the test bt_cpp_interop (§4.13 Z2), BT.CPP reading fw bt export's XML

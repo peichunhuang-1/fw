@@ -18,6 +18,7 @@
 #include "fw/package_index.hpp"
 #include "fw/robot_file.hpp"
 #include "fw/sim_protocol.hpp"
+#include "robots_root.hpp"
 #include "fw/tree_file.hpp"
 #include "sha256.hpp"
 #include "yaml_reader.hpp"
@@ -1190,28 +1191,35 @@ private:
                 if (rp.is_relative()) rp = fs::absolute(fs::path(path_)).parent_path() / rp;
                 rp = rp.lexically_normal();
                 if (rp.filename() == "robot.yaml") rp = rp.parent_path();
-                auto rf = parse_robot_file((rp / "robot.yaml").string());
-                std::error_code ec;
                 const std::string root = sim_protocol::robots_root;
-                if (!rf.robot && rp.parent_path() == root && !fs::is_directory(root, ec)) {
-                    // The robots root is not mounted here: what to do, not only that the file is not there
+                const bool under_robots = rp.parent_path() == root;
+                fs::path actual_rp = rp;
+                std::optional<internal::RobotsRootInfo> root_info;
+                if (under_robots) {
+                    root_info = internal::resolve_robots_root();
+                    if (root_info->dir != root) actual_rp = root_info->dir / rp.filename();
+                }
+                auto rf = parse_robot_file((actual_rp / "robot.yaml").string());
+                if (!rf.robot && under_robots && root_info && !root_info->available && root_info->in_container &&
+                    root_info->status == "unmounted") {
+                    // Older dev container without the fixed /robots mount: say how to update it
                     error(x, what + ": " + root + " is not mounted in this container, so " + (rp / "robot.yaml").string() +
-                                 " cannot be read; set the robots root with fw robots root <host folder> (or the editor's "
-                                 "Set robots root…), then Rebuild Container");
+                                 " cannot be read; update .devcontainer/devcontainer.json with fw robots migrate (or the "
+                                 "editor's Update .devcontainer…), then Rebuild Container");
                 } else if (!rf.robot) {
-                    error(x, what + ": " + (rp / "robot.yaml").string() + " has errors; they are reported in that file");
+                    error(x, what + ": " + (actual_rp / "robot.yaml").string() + " has errors; they are reported in that file");
                     errors_.insert(errors_.end(), rf.errors.begin(), rf.errors.end());
                     diagnostics_.insert(diagnostics_.end(), rf.diagnostics.begin(), rf.diagnostics.end());
                 } else {
                     if (!r.kind.empty() && rf.robot->name != r.kind)
-                        error(x, what + ": kind is " + r.kind + ", and " + (rp / "robot.yaml").string() + " is the robot " +
+                        error(x, what + ": kind is " + r.kind + ", and " + (actual_rp / "robot.yaml").string() + " is the robot " +
                                      rf.robot->name);
                     // Under the robots root a robot's folder is its name: <robots root>/<name> on every side
-                    if (rp.parent_path() == root && rp.filename().string() != rf.robot->name)
+                    if (under_robots && rp.filename().string() != rf.robot->name)
                         error(x, what + ": the folder " + rp.string() + " holds the robot " + rf.robot->name + "; under " + root +
                                      " a robot's folder is named as its robot.yaml name: rename the folder or the name");
                     const std::string kind = r.kind;
-                    take_description(r, (rp / "robot.yaml").string(), std::move(*rf.robot));
+                    take_description(r, (actual_rp / "robot.yaml").string(), std::move(*rf.robot));
                     if (!kind.empty()) r.kind = kind;  // as the graph writes it (a mismatch is reported above)
                 }
             }

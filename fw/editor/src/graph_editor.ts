@@ -45,7 +45,7 @@ import type { NewProject } from "./new_project";
 import { configTarget, paramsFileText } from "./params_template";
 import type { ParamsUse } from "./params_template";
 import { ProjectEnv } from "./project_env";
-import { readRobotsRoot, ROBOTS_ROOT } from "./robots_root";
+import { HOST_ASSETS_REL, resolveRobotsRootDir, ROBOTS_ROOT } from "./robots_root";
 import type { Elsewhere, FileTap, FileTapKind, FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../shared/protocol";
 import { HARDWARE_HANDLE } from "../shared/protocol";
 import { readWorldProbe } from "./sim_world";
@@ -144,7 +144,6 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private subgraphWatcher: vscode.FileSystemWatcher;  // the project's sub-graph files: the palette, and placed ones' ports
   private shown: ToWebview = { type: "graph", graph: null, parseError: null, routes: {}, exposed: {} };
   private lastGraph: GraphView | null = null;
-  private rootWatcher: vscode.FileSystemWatcher;  // the project's devcontainer.json: its robots root mount
   private stopFollowing: vscode.Disposable;
   private live = new Map<number, LiveSample>();
   // A sub-graph's file opened from an instance of it (UX plan §2.4): the graph that places it, the instance and its box.
@@ -244,15 +243,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.subgraphWatcher.onDidCreate(subgraphsChanged);
     this.subgraphWatcher.onDidChange(subgraphsChanged);
     this.subgraphWatcher.onDidDelete(subgraphsChanged);
-    this.rootWatcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(vscode.Uri.file(path.join(projectRoot(doc.uri.fsPath), ".devcontainer")), "devcontainer.json"));
-    const reread = () => void this.refreshRobotsRoot();
-    this.rootWatcher.onDidCreate(reread);
-    this.rootWatcher.onDidChange(reread);
-    this.rootWatcher.onDidDelete(reread);
     this.reparse();
     void this.loadProject();
-    void this.refreshRobotsRoot();
     this.stopFollowing = editor.runChanged((run) => {
       if (run === this.run) this.publishRun();
     });
@@ -397,8 +389,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
         case "addRobot":
           void this.addRobot();
           break;
-        case "setRobotsRoot":
-          void this.setRobotsRoot();
+        case "migrateRobotsRoot":
+          void this.migrateRobotsRoot();
           break;
         case "newHardware":
           void this.newStruct("hardware");
@@ -781,7 +773,6 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.watcher?.dispose();
     this.treeWatcher.dispose();
     this.subgraphWatcher.dispose();
-    this.rootWatcher.dispose();
     this.stopFollowing.dispose();
     this.editor.diagnostics.delete(this.doc.uri);
     for (const u of this.treeUris) this.editor.diagnostics.delete(vscode.Uri.parse(u));
@@ -824,7 +815,6 @@ export class GraphSession extends CanvasSession<ToWebview> {
         if (b.subgraph && probes && Object.keys(probes).length > 0) b.subgraph.probes = probes;
       }
       this.markUnmounted(parsed.graph);
-      parsed.graph.world.rootHost = this.rootHost;
       this.lastGraph = parsed.graph;
     }
     this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes, exposed: this.exposed };
@@ -1453,35 +1443,38 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
   }
 
-  // ---- The robot's repository (plan isaac-sim D10) ----
-  robotsRoot = ROBOTS_ROOT;  // where the dev container has the robot repositories (fw robots root); tests point it elsewhere
+  // ---- The robot's repository (plan isaac-sim D10, plan 2026-12-20) ----
+  // Shared robot repositories live on the host at ~/<HOST_ASSETS_REL>/robots (managed by fw_sim) and are mounted
+  // read-only at ROBOTS_ROOT (/robots) in fw's dev container; tests may override this property.
+  robotsRoot = resolveRobotsRootDir();
 
-  // The robots of the robots root: a folder with a robot.yaml whose name: is the folder's
-  robotsUnderRoot(): { name: string; dir: string }[] {
+  // The robots under the fixed robots root: each folder with a robot.yaml whose name: is the folder's
+  robotsUnderRoot(): { name: string; dir: string; graphDir: string }[] {
     let names: string[] = [];
     try {
       names = fs.readdirSync(this.robotsRoot).sort();
     } catch {
       return [];
     }
+    const graphBase = this.robotsRoot === resolveRobotsRootDir() ? ROBOTS_ROOT : this.robotsRoot;
     return names.flatMap((n) => {
+      if (n.startsWith(".")) return [];
       const dir = path.join(this.robotsRoot, n);
-      return robotYamlName(dir) === n ? [{ name: n, dir }] : [];
+      return robotYamlName(dir) === n ? [{ name: n, dir, graphDir: path.posix.join(graphBase, n) }] : [];
     });
   }
 
-  // The robot is under the robots root, or has hardware lines with no folder of its own, and the root is not mounted
-  // here (no fixed host folder, no default: the user mounts the one of their choice): the robot node says so, and a
-  // warning with Set robots root… once a tab, so that it is not only a fw check error
+  // Older dev container without the fixed /robots mount: the robot node says so, with a one-time warning to update
+  // .devcontainer/devcontainer.json and Rebuild Container
   unmountedWarned = false;  // public for the tests
   private markUnmounted(graph: GraphView) {
     const w = graph.world!;
-    const root = path.resolve(this.robotsRoot);
+    const root = path.resolve(ROBOTS_ROOT);
     const under = w.robot !== "" && path.isAbsolute(w.robot) && (path.resolve(w.robot) + path.sep).startsWith(root + path.sep);
     const named = w.robot === "" && graph.edges.some((e) => e.sourcePort === HARDWARE_HANDLE);
     let mounted = true;
     try {
-      mounted = fs.statSync(root).isDirectory();
+      mounted = fs.statSync(path.resolve(this.robotsRoot)).isDirectory();
     } catch {
       mounted = false;
     }
@@ -1492,17 +1485,15 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
     if (this.unmountedWarned) return;
     this.unmountedWarned = true;
-    const set = "Set robots root…";
+    const update = "Update .devcontainer…";
     void this.warn(`${root} is not mounted in this container, so the robot '${w.robotName ?? w.name ?? "?"}' has no hardware and no ` +
-                   "resources here. Mount the host folder of your robot repositories (the same one the world mounts), then Rebuild Container.",
-                   [set]).then((a) => (a === set ? this.setRobotsRoot() : undefined));
+                   `resources here. Update .devcontainer/devcontainer.json to mount ~/${HOST_ASSETS_REL}/robots read-only at ${root}, then Rebuild Container.`,
+                   [update]).then((a) => (a === update ? this.migrateRobotsRoot() : undefined));
   }
 
   // Add robot… (Change robot… once the graph has one): the one robot the graph runs on, written into robots: (plan
-  // isaac-sim D10). Offered: the running world's robots, the robots root's, a robot.yaml from anywhere, and the robots
-  // root itself. Resolves whether the graph has the robot chosen.
-  // One robot question at a time: a second press while one is open (the first took a while to show) would put a second
-  // list over the first, or over its robots root input box, which then took no Enter
+  // isaac-sim D10, plan 2026-12-20). Offered: the fixed robots root's robots (managed by fw sim), the running world's,
+  // and a robot.yaml from anywhere.
   private choosingRobot = false;
   async addRobot(): Promise<boolean> {
     if (this.subgraphMode) {
@@ -1530,17 +1521,16 @@ export class GraphSession extends CanvasSession<ToWebview> {
         description: `in the running world: ${i.resources.filter((r) => r.kind !== "camera_info").length} resources`, value: `world:${i.ns}` }));
     });
     const under = this.robotsUnderRoot();
-    const FILE = "\0file", ROOT = "\0root";
+    const FILE = "\0file";
     const chosen = await this.pickSoon(has ? "The robot this graph runs on, in place of its own" : "The robot this graph runs on", [
-      ...under.map((r) => ({ label: r.name, description: r.dir, value: `root:${r.name}` })),
-      { label: "A robot.yaml…", description: "a robot of a folder outside the robots root", value: FILE },
-      { label: "Set robots root…", description: `the host folder mounted at ${this.robotsRoot}${under.length === 0 ? ": no robot under it here" : ""}`, value: ROOT },
+      ...under.map((r) => ({ label: r.name, description: r.graphDir, value: `root:${r.name}` })),
+      { label: "A robot.yaml…",
+        description: under.length === 0
+          ? `pick a local robot.yaml (shared robots under ${ROBOTS_ROOT} are managed in fw sim)`
+          : `a robot in a folder outside ${ROBOTS_ROOT}`,
+        value: FILE },
     ], asking);
     if (chosen === undefined) return false;
-    if (chosen === ROOT) {
-      await this.setRobotsRoot();
-      return false;
-    }
     let robot: { kind: string; dir: string | null; instance: string | null; mode: string | null } | null = null;
     if (chosen === FILE) {
       // From the project's robots/, where a project keeps its own (B1.2), else the graph's folder
@@ -1554,14 +1544,17 @@ export class GraphSession extends CanvasSession<ToWebview> {
         return false;
       }
       const rel = path.relative(dir, folder).split(path.sep).join("/");
-      robot = { kind, dir: path.isAbsolute(folder) && folder.startsWith(this.robotsRoot + path.sep) ? folder : rel || ".", instance: null, mode: null };
+      const inRoot = path.isAbsolute(folder) && folder.startsWith(this.robotsRoot + path.sep);
+      const graphPath = inRoot ? path.posix.join(this.robotsRoot === resolveRobotsRootDir() ? ROBOTS_ROOT : this.robotsRoot, path.basename(folder)) : (rel || ".");
+      robot = { kind, dir: graphPath, instance: null, mode: null };
     } else if (chosen.startsWith("root:")) {
       const r = under.find((x) => `root:${x.name}` === chosen)!;
-      robot = { kind: r.name, dir: r.dir, instance: null, mode: null };
+      robot = { kind: r.name, dir: r.graphDir, instance: null, mode: null };
     } else {
       const world = live as WorldLive | null;  // a world entry is only offered once it answered
       const inst = world!.instances.find((i) => `world:${i.ns}` === chosen)!;
-      const dirHere = inst.robotDir && fs.existsSync(path.join(inst.robotDir, "robot.yaml")) ? inst.robotDir : null;
+      const underDir = inst.robotDir ? path.join(this.robotsRoot, path.basename(inst.robotDir)) : "";
+      const dirHere = inst.robotDir && (fs.existsSync(path.join(inst.robotDir, "robot.yaml")) || fs.existsSync(path.join(underDir, "robot.yaml"))) ? inst.robotDir : null;
       const several = world!.instances.filter((i) => i.robot === inst.robot).length > 1;
       robot = { kind: inst.robot, dir: dirHere, instance: several || inst.ns !== inst.robot ? inst.ns : null, mode: world!.mode || "realtime" };
     }
@@ -1581,46 +1574,26 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return live && typeof live !== "string" && live.found ? live : null;
   }
 
-  // The host folder the dev container mounts at the robots root, as fw robots root --json reads devcontainer.json;
-  // null: none set, or fw could not say. Read when the graph opens, when devcontainer.json changes, and after Set
-  // robots root…
-  private rootHost: string | null = null;
-  private async refreshRobotsRoot() {
-    const env = await this.fwEnv();
-    const run = typeof env === "string" ? null
-      : await runFw(["robots", "root", "--json"], { cwd: path.dirname(this.doc.uri.fsPath), env, signal: new AbortController().signal });
-    const host = run?.kind === "ended" && run.code === 0 ? readRobotsRoot(run.stdout) : null;
-    if (host === this.rootHost) return;
-    this.rootHost = host;
-    this.reparse();
-  }
-
-  // Set robots root…: fw robots root <host folder>, then a Rebuild Container for the mount to be there
-  private settingRoot = false;  // one at a time, as with the robot
-  async setRobotsRoot() {
-    if (this.settingRoot) return;
-    this.settingRoot = true;
+  // Update .devcontainer…: fw robots migrate, then propose Rebuild Container so /robots is mounted
+  private migratingRoot = false;
+  async migrateRobotsRoot() {
+    if (this.migratingRoot) return;
+    this.migratingRoot = true;
     try {
-      await this.askRobotsRoot();
-    } finally {
-      this.settingRoot = false;
-    }
-  }
-
-  private async askRobotsRoot() {
-    const host = await this.ask(`The host folder of the robot repositories (each robot a folder in it); it is mounted read-only at ${ROBOTS_ROOT}`,
-                                `a folder on the host: the same one the world mounts at ${ROBOTS_ROOT}`, (v) => (v.trim() === "" ? "a folder" : /[,"]/.test(v) ? "no ',' or '\"' in it" : null));
-    if (host === undefined) return;
-    const out = await this.runFwHere(["robots", "root", host.trim().replace(/^~(?=\/|$)/, "${localEnv:HOME}")], "The robots root was not set");
-    if (out === null) return;
-    void this.refreshRobotsRoot();
-    const rebuild = "Rebuild Container";
-    if ((await this.confirmBuild(`${lastLine(out)}.`, [rebuild])) === rebuild) {
-      try {
-        await this.runCommand("remote-containers.rebuildContainer");
-      } catch (e) {
-        this.tell(`Rebuild the container yourself (Dev Containers: Rebuild Container): ${(e as Error).message}`);
+      const out = await this.runFwHere(["robots", "migrate"], "The devcontainer was not updated");
+      if (out === null) return;
+      const rebuild = "Rebuild Container";
+      // Every line: after "updated …" migrate may add notes (a host folder no longer mounted, a kept initializeCommand)
+      const said = out.trim().split(/\r?\n/).map((l) => l.replace(/^fw robots migrate: /, "")).join(" ");
+      if ((await this.confirmBuild(`fw robots migrate: ${said}`, [rebuild])) === rebuild) {
+        try {
+          await this.runCommand("remote-containers.rebuildContainer");
+        } catch (e) {
+          this.tell(`Rebuild the container yourself (Dev Containers: Rebuild Container): ${(e as Error).message}`);
+        }
       }
+    } finally {
+      this.migratingRoot = false;
     }
   }
 

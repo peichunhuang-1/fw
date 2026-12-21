@@ -2,7 +2,7 @@
 
 # A0. 環境與資料
 
-這一章只做準備：取得 fw 的基底映像、安裝兩個 VS Code 擴充功能、取得兩個範例專案，並把 EuRoC 資料集轉成 `orb_slam3_fw` 讀取的 `.mcap`。完成後，A 章與 B 章都可以開始。
+這一章只做準備：取得 fw 的基底映像、在本機安裝 fw-host 擴充功能、取得兩個範例專案，並把 EuRoC 資料集轉成 `orb_slam3_fw` 讀取的 `.mcap`。完成後，A 章與 B 章都可以開始。
 
 需要 Docker、Node.js、git、VS Code 與 Dev Containers 擴充功能。fw 在容器內建置與執行；macOS 上沒有 ROS，因此 `fw launch` 一律在容器裡進行。
 
@@ -14,31 +14,32 @@ fw 的每個發行版都是 GitHub 容器 registry 上的基底映像 `ghcr.io/p
 docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
 ```
 
-兩個範例專案的開發容器以這個映像為基底（`.devcontainer/Dockerfile` 的 `FROM`）；現在先拉下來，只是省去第一次啟動時的等待。同一版在 GitHub 的 Release 頁面也有檔案形式的 fw：給沒有 Docker 的機器用的 `fw-humble_0.2.0_amd64.deb`／`_arm64.deb`，以及兩個 `.vsix`。`gh release download v0.2.0 -R peichunhuang-1/fw` 可一次下載全部。
+兩個範例專案的開發容器以這個映像為基底（`.devcontainer/Dockerfile` 的 `FROM`）；現在先拉下來，只是省去第一次啟動時的等待。同一版在 GitHub 的 Release 頁面也有檔案形式的 fw：給沒有 Docker 的機器用的 `fw-humble_0.2.0_amd64.deb`／`_arm64.deb`，以及 `.vsix`（容器裡的 `fw-editor`、`fw-viewer`，與本機的 `fw-host`；`fw-host` 有自己的版本號）。`gh release download v0.2.0 -R peichunhuang-1/fw` 可一次下載全部。
 
 要試用 fw 本身的修改時，改從 fw 原始碼建出映像，在 fw 原始碼的上一層資料夾執行：
 
 ```bash
 docker build -t fw-dev:humble fw/docker
-(cd fw/editor && npm ci) && (cd fw/viewer && npm ci)
+(cd fw/editor && npm ci) && (cd fw/viewer && npm ci) && (cd fw/host && npm ci)
 fw/docker/build_base.sh
 ```
 
-最後一行建出只存在於本機的 `fw-humble:<版本>`，以及兩個 `.vsix`（`fw/editor/dist/fw-editor.vsix`、`fw/viewer/dist/fw-viewer.vsix`）；`fw/docker/accept_base.sh` 會檢查它，最後印出 `ACCEPTED` 即通過。在主機設定 `FW_IMAGE=fw-humble:<版本>` 再執行 **Dev Containers: Rebuild Container**，專案的容器就改以它為基底，而不是發行版（[升級 fw](../guides/upgrade-fw.md#開發容器)）。
+最後一行建出只存在於本機的 `fw-humble:<版本>`，以及三個 `.vsix`（放進映像的 `fw/editor/dist/fw-editor.vsix`、`fw/viewer/dist/fw-viewer.vsix`，與裝在本機的 `fw/host/dist/fw-host.vsix`）；`fw/docker/accept_base.sh` 會檢查它，最後印出 `ACCEPTED` 即通過。在主機設定 `FW_IMAGE=fw-humble:<版本>` 再執行 **Dev Containers: Rebuild Container**，專案的容器就改以它為基底，而不是發行版（[升級 fw](../guides/upgrade-fw.md#開發容器)）。
 
 ## A0.2 擴充功能
 
 | 擴充功能 | ID | 用途 | 需要的環境 |
 |---|---|---|---|
-| fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | 在畫布上編輯圖與行為樹、執行與停止、修改參數（[操作對照表](../reference/tools.md#fw-editor)） | 專案與 `fw`；要執行圖必須在容器內 |
-| fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | 回放 `.mcap`、即時檢視（[錄製、回放與重播](../concepts/recording.md)） | 只回放時不需要 Docker、ROS 或 editor；即時檢視要在執行圖的容器內 |
+| fw Host Launcher | `fw.fw-host` | 在本機管理多版本 fw 映像、執行 `fw: New project…` 與升級專案版本（極輕量、不綁定特定 fw 版本，裝一次即可） | 本機 VS Code + Docker |
+| fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | 在畫布上編輯圖與行為樹、執行與停止、修改參數（[操作對照表](../reference/tools.md#fw-editor)） | 隨專案容器自動安裝，本機不需要手動裝 |
+| fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | 回放 `.mcap`、即時檢視（[錄製、回放與重播](../concepts/recording.md)） | 隨專案容器自動安裝；只在本機回放 `.mcap` 時才需另外裝 |
 
-專案的容器裡不需要另外安裝：映像的 `/usr/local/share/fw/` 帶有兩個 `.vsix`，專案的 `devcontainer.json` 會在容器建立時把它們裝上。在容器之外使用時（在本機執行 `fw: New project`，或只回放錄製檔），以 `code` 指令安裝：
+專案的容器裡不需要另外安裝：映像的 `/usr/local/share/fw/` 帶有 `fw-editor.vsix` 與 `fw-viewer.vsix`，專案的 `devcontainer.json` 會在容器建立時把它們裝上。在本機 VS Code 上，只需安裝輕量、跨版本通用的 `fw-host.vsix`（以及若想在容器外回放錄製檔，可選裝 `fw-viewer.vsix`）：
 
 ```bash
-code --install-extension fw-editor-0.2.0.vsix     # 發行版；由原始碼建置的是 fw/editor/dist/fw-editor.vsix
-code --install-extension fw-viewer-0.2.0.vsix     # 由原始碼建置的是 fw/viewer/dist/fw-viewer.vsix
-code --list-extensions --show-versions | grep '^fw\.'     # fw.fw-graph-editor@0.2.0、fw.fw-recording-viewer@0.2.0
+code --install-extension fw-host-0.1.0.vsix       # 發行版；由原始碼建置的是 fw/host/dist/fw-host.vsix
+code --install-extension fw-viewer-0.2.0.vsix     # 選用：容器外直接回放 .mcap（原始碼：fw/viewer/dist/fw-viewer.vsix）
+code --list-extensions --show-versions | grep '^fw\.'
 ```
 
 更新到新建置的版本時加上 `--force`，再執行 **Developer: Reload Window**。容器內的擴充功能以重建映像後的 **Dev Containers: Rebuild Container** 更新。

@@ -31,6 +31,7 @@ std::vector<std::string> events;
 std::atomic<bool> stop_throws{false};
 std::atomic<int> write_throws_on{-100};  // the device throws when it is sent this value
 std::atomic<int> reads{0};
+std::atomic<std::int64_t> write_stamp{-1};  // the stamp of the device's last write
 
 void note(std::string e) {
     std::lock_guard<std::mutex> lk(mu);
@@ -50,6 +51,7 @@ void reset() {
     stop_throws = false;
     write_throws_on = -100;
     reads = 0;
+    write_stamp = -1;
 }
 
 // An actuator: cmd -1 throws, -2 reports error; estop true stops; it sends the command to its device, 0 to stop
@@ -73,8 +75,10 @@ struct Wheels {
 struct Sink {
     void open() { note("open"); }
     void close() { note("close"); }
-    void write(const int& v) {
+    void write(const fw::Msg<int>& m) {
+        const int v = *m;
         if (v == write_throws_on) throw std::runtime_error("bus timeout");
+        write_stamp = m.stamp().ns;
         note("write:" + std::to_string(v));
     }
 };
@@ -311,6 +315,31 @@ TEST_CASE(a_command_after_a_gap_the_timer_missed_trips_the_watchdog_first) {
     CHECK(wait_until([] { return count("write:3") == 1; }));
     CHECK(count("stop:watchdog") == 1 && act(c.stats(), "w")->watchdog_trips == 1);
     CHECK(c.deactivate() == fw::Result::ok);
+    c.shutdown();
+}
+
+// The stop value is stamped with the ROS time, but not before the last command the actuator handled since activate:
+// in lockstep the clock can be a step behind the data, and what the actuator sends would go back in time
+// (2026-12-21-isaac-s7-last-command-unread). A new activate starts over (a world's reset sets its time back).
+TEST_CASE(the_stop_value_is_not_stamped_before_the_last_command) {
+    reset();
+    auto clock = std::make_shared<StepClock>();
+    auto g = wheels_graph();
+    g.block("w").watchdog["cmd"] = fw::Duration::zero();
+    fw::Container c(g, fw::Container::Options{clock, {}});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    const std::int64_t ahead = clock->t.load() + 2'000'000;  // the data is a step ahead of the clock
+    c.push("w.cmd", fw::make_msg(5, fw::Time{ahead}));
+    CHECK(wait_until([] { return count("write:5") == 1; }));
+    CHECK(write_stamp.load() == ahead);
+    CHECK(c.deactivate() == fw::Result::ok);
+    CHECK(count("stop:deactivate") == 1 && count("write:0") == 1);
+    CHECK(write_stamp.load() == ahead);  // not the clock's, which is behind it
+    clock->t = 500'000'000;  // the world started over
+    CHECK(c.activate() == fw::Result::ok);
+    CHECK(c.deactivate() == fw::Result::ok);
+    CHECK(count("stop:deactivate") == 2 && count("write:0") == 2);
+    CHECK(write_stamp.load() == 500'000'000);  // the old epoch's command does not count
     c.shutdown();
 }
 

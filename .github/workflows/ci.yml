@@ -124,9 +124,10 @@ jobs:
           cache-dependency-path: |
             fw/editor/package-lock.json
             fw/viewer/package-lock.json
+            fw/host/package-lock.json
       - name: typecheck and unit tests
         run: |
-          for pkg in editor viewer; do
+          for pkg in editor viewer host; do
             echo "== $pkg"
             (cd "fw/$pkg" && npm ci --no-audit --no-fund && npm run --silent typecheck && npm run --silent test:unit)
           done

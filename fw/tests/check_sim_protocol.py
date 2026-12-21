@@ -26,6 +26,8 @@ def header(text):
                      re.findall(r'inline constexpr Topic \w+\{"([^"]+)", (true|false), (\d+)\};', text)}
     m = re.search(r'robots_root = "([^"]+)";', text)
     out["robots_root"] = m.group(1) if m else None
+    m = re.search(r'host_assets_rel = "([^"]+)";', text)
+    out["host_assets_rel"] = m.group(1) if m else None
     return out
 
 
@@ -41,7 +43,8 @@ def mock(text):
     topics = values.get("TOPICS")
     return {"proto": values.get("PROTO"), "fw_robot": values.get("FW_ROBOT"),
             "topics": {k: tuple(v) for k, v in topics.items()} if isinstance(topics, dict) else {},
-            "robots_root": values.get("ROBOTS_ROOT")}
+            "robots_root": values.get("ROBOTS_ROOT"),
+            "host_assets_rel": values.get("HOST_ASSETS_REL")}
 
 
 def doc_topics(text):
@@ -55,7 +58,7 @@ def doc_topics(text):
 
 
 def compare(label, got, want):
-    for key in ("proto", "fw_robot", "robots_root"):
+    for key in ("proto", "fw_robot", "robots_root", "host_assets_rel"):
         if got[key] != want[key]:
             problems.append(f"{label}: {key} is {got[key]!r}, and sim_protocol.hpp has {want[key]!r}")
     for name in sorted(set(got["topics"]) | set(want["topics"])):
@@ -70,7 +73,7 @@ def main():
         return 2
     source = Path(sys.argv[1])
     want = header((source / "include/fw/sim_protocol.hpp").read_text())
-    if not want["topics"] or None in (want["proto"], want["fw_robot"], want["robots_root"]):
+    if not want["topics"] or None in (want["proto"], want["fw_robot"], want["robots_root"], want["host_assets_rel"]):
         problems.append(f"sim_protocol.hpp: not read as this test expects it: {want}")
     compare("tools/fw_sim_mock.py", mock((source / "tools/fw_sim_mock.py").read_text()), want)
     for doc in ("docs/reference/sim-protocol.md", "docs/en/reference/sim-protocol.md"):
@@ -84,6 +87,8 @@ def main():
             problems.append(f'{doc}: does not say "proto": {want["proto"]}')
         if f'`{want["robots_root"]}`' not in text:
             problems.append(f"{doc}: does not name the robots root `{want['robots_root']}`")
+        if f'`~/{want["host_assets_rel"]}' not in text:
+            problems.append(f"{doc}: does not name the fixed host assets root `~/{want['host_assets_rel']}`")
     # fw's own code takes them from the header, not written again (tests may write them: they are what is expected)
     code = [*source.glob("src/**/*.[ch]pp"), *source.glob("include/**/*.hpp"), *source.glob("tools/*.cpp")]
     for f in sorted(code):

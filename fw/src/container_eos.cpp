@@ -210,6 +210,7 @@ void Container::Core::begin_finish(BlockRt& b, EosNotes& n) {
                 x.stop = stop;
                 // §4.3: the current ROS time; in a lossless replay the last replayed data's
                 x.stamp = replay_lossless ? Time{replay_last_ns.load()} : clock->now();
+                if (stop) x.stamp = stop_stamp(b, x.stamp);  // SAFE_STOP: not before its last command
                 x.latest.resize(b.in.size());
                 for (const auto& u : b.h[he].d->uses)
                     if (b.in[u.input].latest) x.latest[u.input] = b.in[u.input].latest;

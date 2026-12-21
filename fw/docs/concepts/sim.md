@@ -55,7 +55,7 @@ sim: { mode: lockstep }
 
 機器人的名字只能用 `a-z`、`0-9` 與 `_`：`robots:` 的鍵、`kind`、`instance`，以及 `robot.yaml` 的 `name:` 都是。
 
-robot 的根目錄：所有 robot repo 都是主機上同一個資料夾裡的資料夾，在 dev container（以及 fw_sim 的世界）裡唯讀掛在 `/robots`。`fw robots root <主機資料夾>` 把這個掛載寫進專案的 `.devcontainer/devcontainer.json`，Rebuild Container 後生效。
+robot 的根目錄：共用的機器人與世界放在主機固定的根目錄 `~/.local/share/fw/assets/` 下（`robots/` 與 `worlds/`），由 `fw_sim` 負責管理。`fw new` 產生的 `.devcontainer/devcontainer.json` 會自動在啟動前建立目錄，並把 `~/.local/share/fw/assets/robots` 唯讀掛在 dev container 的 `/robots`；舊專案可用 `fw robots migrate` 更新掛載，Rebuild Container 後生效。
 
 ## 機器人的硬體參數
 
@@ -232,11 +232,8 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 - 只存在於另一個 target 的 block 顯示為淡色。
 - 機器人的硬體參數：有 `robots:` 時，robot 節點在兩個 target 下都在畫布上（Real 下只有硬體參數）。它的 **hardware** 埠就是機器人全部的硬體參數：拖到 block 的 `FW_HARDWARE` 輸入，就寫入 `robot://<robot>/hardware -> block.port`；block 在 group 裡時，這個輸入一律露在 group 的節點上，拖到那裡。機器人命名不同的欄位，在 block 的 `hardware:` 裡對應：選取 block，詳情面板的 **Hardware** 每個欄位一個選單，只列單位相容的項目並附上換算後的值；機器人沒有同名項目時，問題列表裡那一則有 **Map <欄位> to <項目>**，一鍵寫入名字最接近的那個。從它拉到其他輸入，或從別處拉進 `FW_HARDWARE` 輸入，都會被拒絕並說明原因。
 - robot 節點的 **New struct…** 寫出一個 `FW_HARDWARE` 結構：逐一點選機器人的項目，每個欄位用它的名字與單位（名字相同，block 就不必寫 `hardware:`），也可以自己加欄位；值是 list 的項目要在檔案裡自己寫。**New block…** 的種類 **hardware** 問的是同樣的問題。產生的是 `fw scaffold --kind hardware` 的檔案（[工具](../reference/tools.md#fw-scaffold)）。
-- 每張圖的畫布上都有 robot 節點。還沒選機器人時，它寫 `No robot configured (required for Sim)`。節點上有兩個按鈕：
-  - **Add robot…**（已有機器人時是 **Change robot…**）：列出執行中世界的機器人、robot 根目錄裡的機器人（`/robots/<kind>`，裡面有同名的 `robot.yaml`）、任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。清單立刻出現；執行中世界的機器人等世界回應（幾秒，清單在忙）才加在最下面，原本反白的那一項不會跳開。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；`sim:` 舊的 `robot` 與 `instance` 會拿掉（寫在那裡的 instance 留給這台機器人）。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
-  - **robots root: <主機資料夾>**：目前掛在 `/robots` 的主機資料夾，按下去可以改（同 **fw: Set robots root…**）：寫入掛載（`fw robots root`），並提議 Rebuild Container。
-  命令面板的 **fw: Add robot… / Change robot…** 與 **fw: Set robots root…** 做同樣的事。
-- robot 根目錄沒有預設的主機資料夾，由使用者自己選（與世界掛的同一個）。圖的機器人在 `/robots` 之下（或有 `robot://` 線而沒有資料夾），而這個 container 沒有掛 `/robots` 時，robot 節點顯示 **not mounted** 與 **Set robots root…** 按鈕，hardware 埠寫 not mounted，編輯器也跳出一次警告，按下去就寫入掛載並提議 Rebuild Container；`fw check` 則是錯誤。
+- 每張圖的畫布上都有 robot 節點。還沒選機器人時，它寫 `No robot configured (required for Sim)`。節點上有 **Add robot…**（已有機器人時是 **Change robot…**；同命令面板的 **fw: Add robot… / Change robot…**）：列出共用的 `/robots/<kind>` 機器人（由 `fw_sim` 管理）、執行中世界的機器人、以及任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。清單立刻出現；執行中世界的機器人等世界回應（幾秒，清單在忙）才加在最下面，原本反白的那一項不會跳開。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；`sim:` 舊的 `robot` 與 `instance` 會拿掉（寫在那裡的 instance 留給這台機器人）。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
+- 新專案會自動把主機固定的 `~/.local/share/fw/assets/robots` 唯讀掛在 `/robots`。若開啟舊專案而這個 container 還沒掛載 `/robots`，且圖的機器人在 `/robots` 之下（或有 `robot://` 線而沒有資料夾）時，robot 節點顯示 **not mounted** 與 **Update .devcontainer…** 按鈕，hardware 埠寫 not mounted，編輯器也跳出一次警告，按下去就執行 `fw robots migrate` 寫入固定掛載並提議 Rebuild Container；`fw check` 則是錯誤。
 - 有 `sim:` 的圖裡，每個 block 的型別列上有一個小切換鈕，顯示它存在於哪裡：**real+sim**、**real** 或 **sim**。點一下換到下一個，並寫入它的 `targets:`（兩者都有時拿掉 `targets:`）。不在目前 target 的 block 以虛線框、淡色顯示，但切換鈕維持清楚，可以直接點回來。只存在於世界的 block 顯示固定的 **sim**，不能點：它沒有種類可以在機器人上執行。在畫布上，它的接腳可以連到型別由該訊息解碼而來的輸入（例如 `sensor_msgs/msg/Image` 連到 `fw::Image`），規則與 `fw check` 相同。它的綁定就是它的接腳，因此刪除最後一條綁定線時，block 會一起刪除，連同它的連線與 tap（可以復原）。要建立這種 block，從機器人節點把一個 sensor 拖到畫布的空白處，或用 New block 的 from the world (sim only)：兩者都一次建立 block 並綁定該 sensor。圖檔有錯誤而 `fw check` 無法讀取時，機器人節點保留上一次讀取到的資源與綁定線。工具列的 Run 寫出會執行哪個 target（**Run · real** 或 **Run · sim**）。
 
 world 節點的位置和其他節點一樣存在 layout 檔。

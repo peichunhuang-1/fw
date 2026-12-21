@@ -642,7 +642,7 @@ boxes:
     second.session.ask = async (_prompt, _hint, _problem, value) => value;  // the output's name: the resource's
     await clickWhenThere(second.session, "#new-block");
     await until("robots: in the file", doc2, (t) => t.includes(`rover: { kind: rover, path: ${path.join(robots, "rover")} }`));
-    assert.deepEqual(offered[0], ["root:rover", "\0file", "\0root"]);
+    assert.deepEqual(offered[0], ["root:rover", "\0file"]);
     await until("the sim block", doc2, (t) => /\{ sim: \{ \w+: [\w/]+ \}, targets: \[sim\] \}/.test(t));
     assert.ok(offered[1].includes("imu") && !offered[1].includes("wheels"), `the robot's sensors, not its actuators: ${offered[1]}`);
     await until("the robot node", () => count(second.session, ".world-real #add-robot"), (n) => n === 1);
@@ -989,18 +989,18 @@ edges:
     const api = (await ext.activate()) as GraphEditor;
     const session = (await until("the session", () => api.session(uri)))!;
 
-    // As it is, where /robots is not mounted: the robot node says so, with Set robots root…, and a warning once
+    // As it is, where /robots is not mounted: the robot node says so, with Update .devcontainer…, and a warning once
     if (!fs.existsSync("/robots")) {
       await until("not mounted on the robot node", () => count(session, "#robots-unmounted"), (n) => n === 1);
       assert.match(String(await session.probe({ action: "text", selector: '[data-hardware="rover"]' })), /not mounted/);
       assert.equal(session.unmountedWarned, true);
-      let asked = "";
-      session.ask = async (prompt: string) => {
-        asked = prompt;
+      let migrated = "";
+      session.confirmBuild = async (message: string) => {
+        migrated = message;
         return undefined;
       };
-      await clickWhenThere(session, "#set-robots-root");
-      await until("Set robots root… asks for the host folder", () => asked, (a) => /host folder/.test(a));
+      await clickWhenThere(session, "#migrate-robots-root");
+      await until("Update .devcontainer… runs fw robots migrate", () => migrated, (m) => /fw robots migrate/.test(m));
     }
     // Mounted: here, a robots root of the test's own
     const edit = new vscode.WorkspaceEdit();

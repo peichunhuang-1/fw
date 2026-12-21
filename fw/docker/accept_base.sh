@@ -1,6 +1,7 @@
 #!/bin/bash
 # Acceptance of the base image (§4.9), from the host: docker run <image> fw new as this user, the project's own thin
-# Dockerfile, and in it, with the runArgs of its devcontainer.json as the user it names: colcon build, fw check, both example graphs.
+# Dockerfile, and in it, with the runArgs and mounts of its devcontainer.json as the user it names (its initializeCommand
+# first, with a home of its own): colcon build, fw check, both example graphs, the read-only /robots.
 #   docker/accept_base.sh [image]        default: fw-humble:<version>
 # ACCEPT_UID / ACCEPT_GID: the host user to act as (default: this one), e.g. 1001 to try what CI's runner does here.
 set -eo pipefail
@@ -43,9 +44,23 @@ for v in $VSIX; do case "$v" in /*) ;; *) continue ;; esac
     docker run --rm --platform "$PLATFORM" "$RUN" test -s "$v" || { echo "$v is not in the image"; exit 1; }; done
 case "$VSIX" in *fw-viewer.vsix*) ;; *) echo "devcontainer.json does not install the viewer"; exit 1 ;; esac
 
-step "inside, with the project's runArgs"
+step "the shared robots folder: devcontainer.json makes it on the host and mounts it read-only at /robots"
+# As Dev Containers does, with a home of this run's own: initializeCommand on the host, then the mounts
+DC_KEY() { python3 -c "import json,re,sys; v=json.loads(re.sub(r'^\s*//.*$', '', open(sys.argv[1]).read(), flags=re.M)).get(sys.argv[2]); print(v if isinstance(v, str) else '\n'.join(v or []))" "$WORK/demo/.devcontainer/devcontainer.json" "$1"; }
+FAKE_HOME=$WORK/home
+INIT=$(DC_KEY initializeCommand)
+MOUNTS=$(DC_KEY mounts)
+grep -qx 'source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly' <<< "$MOUNTS" \
+    || { echo "devcontainer.json does not mount ~/.local/share/fw/assets/robots read-only at /robots: $MOUNTS"; exit 1; }
+mkdir -p "$FAKE_HOME"
+bash -c "${INIT//\$\{localEnv:HOME\}/$FAKE_HOME}" || { echo "initializeCommand failed: $INIT"; exit 1; }
+for d in robots worlds; do [ -d "$FAKE_HOME/.local/share/fw/assets/$d" ] || { echo "initializeCommand did not make ~/.local/share/fw/assets/$d"; exit 1; }; done
+MOUNT_ARGS=()
+while IFS= read -r m; do [ -n "$m" ] && MOUNT_ARGS+=(--mount "${m//\$\{localEnv:HOME\}/$FAKE_HOME}"); done <<< "$MOUNTS"
+
+step "inside, with the project's runArgs and mounts"
 ARGS=$(python3 -c "import json,re,sys; print(' '.join(json.loads(re.sub(r'^\s*//.*$', '', open(sys.argv[1]).read(), flags=re.M))['runArgs']))" "$WORK/demo/.devcontainer/devcontainer.json")
 # shellcheck disable=SC2086
-docker run --rm --platform "$PLATFORM" $ARGS --user fw --volume "$WORK/demo:/workspaces/demo" --workdir /workspaces/demo \
+docker run --rm --platform "$PLATFORM" $ARGS "${MOUNT_ARGS[@]}" --user fw --volume "$WORK/demo:/workspaces/demo" --workdir /workspaces/demo \
     -v "$FW/docker/accept_inside.sh:/accept_inside.sh:ro" "$RUN" bash /accept_inside.sh
 echo ACCEPTED

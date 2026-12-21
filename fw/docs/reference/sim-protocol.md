@@ -96,7 +96,7 @@ hardware:
 
 ### robot 的根目錄
 
-所有 robot repo 都放在主機的同一個資料夾裡，各自的資料夾名稱等於 `robot.yaml` 的 `name:`（`<根目錄>/rover/robot.yaml` 的 `name: rover`）。世界與 fw 的 dev container 都把這個資料夾唯讀掛在 `/robots`，所以兩邊的 `/robots/<name>` 是同一台機器人。fw 用 `fw robots root <主機資料夾>` 設定這個掛載。
+fw 與 `fw_sim` 共用的機器人與世界放在主機固定的根目錄 `~/.local/share/fw/assets/` 下（機器人在 `~/.local/share/fw/assets/robots/<name>`，世界在 `~/.local/share/fw/assets/worlds/<name>`），由 `fw_sim` 負責取得、版控與管理。機器人的資料夾名稱等於 `robot.yaml` 的 `name:`（`~/.local/share/fw/assets/robots/rover/robot.yaml` 的 `name: rover`）。世界與 fw 的 dev container 都把機器人目錄唯讀掛在 `/robots`，所以兩邊的 `/robots/<name>` 是同一台機器人；新專案由 `fw new` 自動寫入這個掛載，舊專案可用 `fw robots migrate` 更新。
 
 ### 訊息的約定
 
@@ -267,5 +267,5 @@ lockstep 保證每一步的資料都處理完才前進，結果與計算速度�
 
 - 兩端不必在同一台機器，只需在同一個 DDS 網域：相同的 `ROS_DOMAIN_ID` 與 RMW。
 - 兩端都在容器內、同一台機器時，容器以 `--network host` 與 `--ipc=host` 執行。
-- 跨網段、multicast 無法通過時，改用 Fast DDS 的 Discovery Server，兩端設定同一個 `ROS_DISCOVERY_SERVER`。
+- 跨網段、multicast 無法通過時，在兩端把對方的位址設為 Cyclone DDS 的 unicast peer（`CYCLONEDDS_URI` 的 `Discovery/Peers`，見 Cyclone DDS 的文件）。使用 Fast DDS 時，改用它的 Discovery Server，兩端設定同一個 `ROS_DISCOVERY_SERVER`。
 - 影像、點雲經 DDS 傳輸，頻寬成本與一般 ROS 節點相同。

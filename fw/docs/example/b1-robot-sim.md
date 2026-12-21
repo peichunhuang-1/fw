@@ -13,7 +13,7 @@ B 章從空資料夾做出 `diffbot_fw`：一台雙輪差速機器人的控制�
 
 ## B1.1 建立專案
 
-在本機的 VS Code 執行命令面板的 `fw: New project`，名稱輸入 `diffbot_fw`，再按 **Reopen in Container**（[A0](a0-start.md#a03-兩個範例專案)）。不使用介面時：
+在本機的 VS Code 執行命令面板的 `fw: New project…`（fw-host，[A0.2](a0-start.md#a02-擴充功能)），選 fw 版本與資料夾，名稱輸入 `diffbot_fw`，再按 **Open in Container**。不使用介面時：
 
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/peichunhuang-1/fw-humble:0.2.0 fw new diffbot_fw
@@ -95,7 +95,7 @@ fw sim world
 ```
 
 ```text
-world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set), RMW the default)
+world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set), RMW rmw_cyclonedds_cpp)
   r1 (diffbot): encoders, imu, cam_left, cam_right, motors, truth/base_link
 /clock: … per second, … x real time
 ```
@@ -108,7 +108,7 @@ world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set),
 
 在命令面板執行 `fw: New empty graph`，名稱 `drive`：它寫出 `graphs/drive.graph.yaml`，內含一個空的 box `main`，並以畫布開啟。先按畫布工具列的 **Build** 建置一次（等同於命令面板的 `fw: Build`，或在終端機執行 `colcon build`）：畫布以專案的 `install/setup.bash` 執行 fw，第一次建置之前 robot 節點列不出機器人的資源（建置結束之前，畫布上方的提示列寫著 `fw check did not run: … install/setup.bash does not exist`，並附一個 **Build** 按鈕；在那之前 palette 是空的，並寫明原因）。畫布上方的 robot 節點寫著 `No robot configured (required for Sim)`：
 
-1. 按 **Add robot…**，選 **A robot.yaml…**，在檔案對話框裡選 `diffbot/robot.yaml`（對話框從專案的 `robots/` 開始）。節點上的 **robots root: not set** 是給放在自己 repository 裡的機器人用的（[模擬](../concepts/sim.md#機器人與世界)），B1 用不到。B1.3 的世界開著時，清單還會列出 `r1 (diffbot)`（*in the running world*），世界一回應（幾秒內，清單頂端的忙碌條還在跑）就加在最下面：不要選它，選了它機器人會叫 `r1` 而不是 `diffbot`。圖檔多了 `robots:`，路徑相對於圖檔所在的資料夾：
+1. 按 **Add robot…**，選 **A robot.yaml…**，在檔案對話框裡選 `diffbot/robot.yaml`（對話框從專案的 `robots/` 開始；共用的機器人則由 `fw_sim` 管理並自動唯讀掛載在 `/robots`，見[模擬](../concepts/sim.md#機器人與世界)）。B1.3 的世界開著時，清單還會列出 `r1 (diffbot)`（*in the running world*），世界一回應（幾秒內，清單頂端的忙碌條還在跑）就加在最下面：不要選它，選了它機器人會叫 `r1` 而不是 `diffbot`。圖檔多了 `robots:`，路徑相對於圖檔所在的資料夾：
 
    ```yaml
    robots:

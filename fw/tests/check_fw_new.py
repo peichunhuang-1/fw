@@ -19,6 +19,9 @@ def new(*args):
     return subprocess.run([fw, "new", *args], cwd=scratch, capture_output=True, text=True, timeout=30)
 
 
+taken = new("assets")  # ~/.local/share/fw/assets is the shared robots' and worlds', not a package's runtime folder
+assert taken.returncode == 1 and "shared robots and worlds" in taken.stderr and not (scratch / "assets").exists(), taken
+
 made = new("demo")
 assert made.returncode == 0, made.stderr
 root = scratch / "demo"
@@ -46,7 +49,7 @@ dockerfile = (root / ".devcontainer/Dockerfile").read_text()
 assert re.search(rf"^ARG FW_IMAGE\nFROM \$\{{FW_IMAGE:-[^}}\s]+/fw-humble:{re.escape(version)}\}}$", dockerfile, re.M), dockerfile
 for file in root.rglob("*"):
     if file.is_file():
-        assert all(t not in file.read_text() for t in ("@NAME@", "@VERSION@", "@IMAGE@")), file
+        assert all(t not in file.read_text() for t in ("@NAME@", "@VERSION@", "@IMAGE@", "@ROBOTS@", "@HOST_ASSETS@")), file
 
 # JSON with comments, as devcontainer.json allows
 text = (root / ".devcontainer/devcontainer.json").read_text()
@@ -55,6 +58,8 @@ assert config["name"] == "demo"
 assert config["build"] == {"dockerfile": "Dockerfile", "args": {"FW_IMAGE": "${localEnv:FW_IMAGE}"}}, config["build"]
 assert config["remoteUser"] == "fw"
 assert config["runArgs"] == ["--network=host", "--ipc=host", "--cap-add=SYS_NICE", "--ulimit=rtprio=99"], config["runArgs"]
+assert ".local/share/fw/assets/robots" in config["initializeCommand"] and "chmod o+rx" in config["initializeCommand"], config["initializeCommand"]
+assert config["mounts"] == ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"], config["mounts"]
 assert config["customizations"]["vscode"]["extensions"] == ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix", "anthropic.claude-code"]
 
 # The Claude Code skill: names this version and points to its documentation, which fw docs finds
@@ -96,25 +101,124 @@ assert outside.returncode == 1 and "no package.xml" in outside.stderr, outside
 for bad in (["--bad"], ["--root", str(root)]):  # --root only with --update
     assert fw_skill(*bad).returncode == 2, bad
 
-# The robots root (plan isaac-sim D10): one read-only mount at /robots, set with fw robots root
-def robots(*args, cwd=root):
-    return subprocess.run([fw, "robots", "root", *args], cwd=cwd, capture_output=True, text=True, timeout=30)
+# The fixed robots root (plan 2026-12-20): read-only mount at /robots, managed on the host by fw_sim
+def robots(*args, cwd=root, env=None):
+    return subprocess.run([fw, "robots", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
+
+
 dc = root / ".devcontainer/devcontainer.json"
-assert '// "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"]' in dc.read_text()
-shown = robots()
-assert shown.returncode == 0 and "no robots root is set" in shown.stdout, shown
-set_ = robots("/home/me/robots")
-assert set_.returncode == 0 and "mounted at /robots after Rebuild Container" in set_.stdout, set_
+shown = robots("root")
+assert shown.returncode == 0 and "~/.local/share/fw/assets/robots" in shown.stdout, shown
+j = json.loads(robots("root", "--json").stdout)
+assert j["fw_robots_root"] == 1 and j["fixed"] is True and j["target"] == "/robots" and j["devcontainer"] == "fixed", j
+# Custom host paths are refused; fw robots migrate upgrades older devcontainer.json files
+custom = robots("root", "/home/me/robots")
+assert custom.returncode == 1 and "fw robots migrate" in custom.stderr, custom
+# Already up to date -> migrate is a no-op
+assert robots("migrate").returncode == 0 and "already up to date" in robots("migrate").stdout
+# Older commented-out mount -> migrate upgrades it to the fixed mount + initializeCommand
+# (with the comment fw new 0.2 wrote above it, which said to set the root by hand: replaced)
+dc.write_text('{\n  "name": "demo",\n  "remoteUser": "fw",\n  // keep me\n  "x": 1,\n'
+              '  // The robots root (plan isaac-sim D10): every robot repository, each in a folder named as its robot.yaml name, read\n'
+              '  // at /robots. Set it with fw robots root <host folder> (then Rebuild Container).\n'
+              '  // "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"],\n  "runArgs": []\n}\n')
+assert json.loads(robots("root", "--json").stdout)["devcontainer"] == "legacy"
+mig = robots("migrate")
+assert mig.returncode == 0 and "updated" in mig.stdout, mig
 t = dc.read_text()
-assert '  "mounts": ["source=/home/me/robots,target=/robots,type=bind,readonly"],\n' in t, t
-json.loads(re.sub(r"^\s*//.*$", "", t, flags=re.M))  # still JSON (with comments)
-assert robots().stdout.strip() == "/home/me/robots"
-assert robots("/srv/robots").returncode == 0 and "source=/srv/robots,target=/robots" in dc.read_text()
-assert dc.read_text().count("target=/robots") == 1
-assert robots("/a,b").returncode == 1
+assert "fw robots root <host folder>" not in t and "// keep me" in t and "managed by fw_sim on the host" in t, t
+migrated_cfg = json.loads(re.sub(r"^\s*//.*$", "", t, flags=re.M))
+assert migrated_cfg["mounts"] == ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"], migrated_cfg
+assert ".local/share/fw/assets/robots" in migrated_cfg["initializeCommand"], migrated_cfg
+assert json.loads(robots("root", "--json").stdout)["devcontainer"] == "fixed"
+# Minimal devcontainer without a mounts line -> migrate adds both mounts and initializeCommand
 dc.write_text('{\n  "name": "x"\n}\n')
-missing = robots("/srv/robots")
-assert missing.returncode == 1 and "has no mount at /robots to set" in missing.stderr, missing
+mig2 = robots("migrate")
+assert mig2.returncode == 0, mig2
+migrated_min = json.loads(re.sub(r"^\s*//.*$", "", dc.read_text(), flags=re.M))
+assert migrated_min["mounts"] == ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"], migrated_min
+assert "initializeCommand" in migrated_min, migrated_min
+
+
+# migrate edits the file in place: a user's other mounts, comments and line endings stay, and the result is JSONC
+# that Dev Containers reads (trailing commas allowed, comments; a key twice would drop the first one's mounts)
+def jsonc(text):
+    def strip(t):  # comments outside strings, then trailing commas
+        out, i, s = [], 0, False
+        while i < len(t):
+            c = t[i]
+            if s:
+                out.append(c)
+                if c == "\\":
+                    out.append(t[i + 1]); i += 1
+                elif c == '"':
+                    s = False
+            elif c == '"':
+                s = True; out.append(c)
+            elif t.startswith("//", i):
+                while i < len(t) and t[i] != "\n":
+                    i += 1
+                continue
+            else:
+                out.append(c)
+            i += 1
+        return re.sub(r",(\s*[\]}])", r"\1", "".join(out))
+
+    def no_twice(pairs):
+        keys = [k for k, _ in pairs]
+        assert len(keys) == len(set(keys)), f"a key twice: {keys}"
+        return dict(pairs)
+    return json.loads(strip(text), object_pairs_hook=no_twice)
+
+
+FIXED = "source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"
+cases = {
+    # another mount, no /robots: the entry joins the array (not a second "mounts" key)
+    "other mounts": ('{\n  "name": "p",\n  "mounts": [\n    "source=/data,target=/data,type=bind"\n  ],\n  "runArgs": []\n}\n',
+                     [FIXED, "source=/data,target=/data,type=bind"]),
+    # /robots inline with another mount: only that entry changes
+    "inline mixed": ('{\n  "name": "p",\n  "mounts": ["source=/data,target=/data,type=bind", "source=/h,target=/robots,type=bind,readonly"]\n}\n',
+                     ["source=/data,target=/data,type=bind", FIXED]),
+    "empty mounts": ('{\n  "name": "p",\n  "mounts": []\n}\n', [FIXED]),
+    "multi-line empty": ('{\n  "name": "p",\n  "mounts": [\n  ]\n}\n', [FIXED]),
+    # the last property has a comment after it: nothing is appended to that line
+    "trailing comment": ('{\n  "name": "p",\n  "image": "x"  // a comment\n}\n', [FIXED]),
+}
+for what, (before, mounts) in cases.items():
+    dc.write_text(before)
+    mig = robots("migrate")
+    assert mig.returncode == 0, (what, mig)
+    after = jsonc(dc.read_text())
+    assert after["mounts"] == mounts and ".local/share/fw/assets/robots" in after["initializeCommand"], (what, dc.read_text())
+    assert "already up to date" in robots("migrate").stdout, (what, dc.read_text())
+# A host folder of the user's own: replaced, and said so (its robots are no longer mounted)
+dc.write_text('{\n  "name": "p",\n  "mounts": ["source=/home/me/robots,target=/robots,type=bind,readonly"]\n}\n')
+mig = robots("migrate")
+assert mig.returncode == 0 and "/home/me/robots is no longer mounted" in mig.stdout, mig
+assert jsonc(dc.read_text())["mounts"] == [FIXED]
+# CRLF stays CRLF
+dc.write_bytes(b'{\r\n  "name": "p",\r\n  "remoteUser": "fw"\r\n}\r\n')
+assert robots("migrate").returncode == 0
+assert b"\n" not in dc.read_bytes().replace(b"\r\n", b""), dc.read_bytes()
+assert jsonc(dc.read_text())["mounts"] == [FIXED]
+# fw robots list with FW_ASSETS_DIR
+assets_tmp = scratch / "assets_env"
+(assets_tmp / "robots" / "rover").mkdir(parents=True)
+(assets_tmp / "robots" / "rover" / "robot.yaml").write_text(
+    "fw_robot: 1\nname: rover\nsensors:\n  imu: { kind: imu, rate: 100 }\nactuators:\n  wheels: { kind: base_twist }\n"
+    "hardware:\n  wheel_radius: { value: 60, unit: mm }\n"
+)
+(assets_tmp / "robots" / "bad_name").mkdir(parents=True)
+(assets_tmp / "robots" / "bad_name" / "robot.yaml").write_text("fw_robot: 1\nname: other\n")
+listed = robots("list", "--json", env={**os.environ, "FW_ASSETS_DIR": str(assets_tmp)})
+assert listed.returncode == 0, listed.stderr
+ldata = json.loads(listed.stdout)
+assert ldata["fw_robots_list"] == 1 and ldata["status"] == "env" and len(ldata["robots"]) == 2, ldata
+by_name = {r["name"]: r for r in ldata["robots"]}
+assert by_name["rover"]["valid"] is True and by_name["rover"]["sensors"] == 1 and by_name["rover"]["hardware"] == 1
+assert by_name["bad_name"]["valid"] is False and by_name["bad_name"]["errors"]
+# Restore the clean fw new devcontainer for any further checks
+dc.write_text(text)
 
 # A folder with something in it stays as it is
 again = new("demo")

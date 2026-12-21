@@ -1,6 +1,7 @@
 #!/bin/bash
-# Packs the editor's and the viewer's .vsix (§6 M9 S6-5) into <out>/fw-editor.vsix and <out>/fw-viewer.vsix, on this
-# machine's Node; used by docker/build_base.sh and by CI. Logs in <out>/vsix-<pkg>.log.
+# Packs the editor's, the viewer's and fw-host's .vsix (§6 M9 S6-5) into <out>/fw-editor.vsix, <out>/fw-viewer.vsix and
+# <out>/fw-host.vsix, on this machine's Node; used by docker/build_base.sh and by CI. Logs in <out>/vsix-<pkg>.log.
+# fw-host goes on the host, not in the image, and has a version of its own (RELEASING.md).
 #   docker/package_vsix.sh <out>
 # (esbuild.mjs uses fs.globSync, and @vscode/vsce needs util.styleText and require() of an ES module: Node 22.12)
 set -eo pipefail
@@ -11,9 +12,9 @@ OUT=$(cd "$OUT" && pwd)
 NODE_OK=$(node -p 'const [a, b] = process.versions.node.split(".").map(Number); a > 22 || (a === 22 && b >= 12)' 2>/dev/null) \
     || { echo "Node is not installed (needs 22.12 or later)" >&2; exit 1; }
 [ "$NODE_OK" = true ] || { echo "Node $(node -v) is too old (needs 22.12 or later)" >&2; exit 1; }
-"$FW/docker/version.sh" > /dev/null   # fw, the editor and the viewer are one version
+"$FW/docker/version.sh" > /dev/null   # fw, the editor and the viewer are one version (fw-host: its own)
 
-for pkg in editor viewer; do
+for pkg in editor viewer host; do
     echo "== fw-$pkg.vsix"
     (cd "$FW/$pkg" && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run --silent package) > "$OUT/vsix-$pkg.log" 2>&1 \
         || { tail -30 "$OUT/vsix-$pkg.log"; exit 1; }

@@ -1,7 +1,9 @@
 // fw doctor, fw completion, and structured subcommand --help (Phase 0).
 #include "cli.hpp"
+#include "ros_env.hpp"
 
 #include "../../src/doc_engine.hpp"
+#include "../../src/robots_root.hpp"
 
 namespace fw_cli {
 
@@ -54,7 +56,7 @@ int print_command_help(const std::string& cmd) {
             "  data backups|restore               Manage data:// backups\n"
             "  bt import|export|trace             Import/export BT.CPP XML or inspect BT MCAP traces\n"
             "  rec list|show|note|recover|rm|prune  Manage MCAP recordings\n"
-            "  robots root [...]                  Configure robot repository root\n"
+            "  robots root|list|migrate [...]     Inspect fixed robots root or migrate old devcontainer\n"
             "  sim world [...]                    Inspect simulated world state\n"
             "\n"
             "Run `fw <command> --help` or `fw help <command>` for detailed options.\n",
@@ -180,7 +182,13 @@ int print_command_help(const std::string& cmd) {
         return 0;
     }
     if (cmd == "robots") {
-        std::printf("usage: fw robots root [<host folder> | --json] [--root <project>]\n");
+        std::printf(
+            "usage: fw robots root [--json] [--root <project>]\n"
+            "       fw robots list [--json]\n"
+            "       fw robots migrate [--root <project>]\n\n"
+            "Shared robot repositories live on the host at ~/%s/robots (managed by fw_sim)\n"
+            "and are mounted read-only at %s in fw's dev container.\n",
+            fw::sim_protocol::host_assets_rel, fw::sim_protocol::robots_root);
         return 0;
     }
     if (cmd == "skill") {
@@ -217,6 +225,7 @@ int doctor(int argc, char** argv) {
     const auto udocs = user_docs_dir();
     const auto adocs = builtin_api_docs_dir();
     const auto idx = fw::read_package_index();
+    const auto rroot = fw::internal::resolve_robots_root();
     const std::string exe = executable_path();
 
     std::vector<std::string> errors, warnings;
@@ -224,7 +233,13 @@ int doctor(int argc, char** argv) {
     if (!udocs) warnings.push_back("user documentation folder not found (set FW_DOCS_DIR or install share/fw/docs)");
     if (!adocs) warnings.push_back("built-in API docs_index.json not found");
     if (ros_distro.empty()) warnings.push_back("ROS_DISTRO is not set (source /opt/ros/<distro>/setup.bash)");
+    if (rroot.in_container && rroot.status == "unmounted")
+        warnings.push_back(std::string("robots root ") + fw::sim_protocol::robots_root +
+                           " is not mounted in this container (run 'fw robots migrate' and Rebuild Container)");
+    for (const auto& w : fw::cli::ros_env_warnings()) warnings.push_back(w);
     for (const auto& e : idx.errors) errors.push_back("package index: " + e);
+    const std::string rmw = fw::cli::env_or_empty("RMW_IMPLEMENTATION");
+    const std::string domain = fw::cli::env_or_empty("ROS_DOMAIN_ID");
 
     std::error_code ec;
     const std::string proj_pkg = root.empty() ? std::string() : package_name(root);
@@ -245,6 +260,13 @@ int doctor(int argc, char** argv) {
             << ",\"version\":" << (dox_ver ? fw::json_string(*dox_ver) : "null") << "}"
             << ",\"user_docs_dir\":" << opt(udocs)
             << ",\"api_docs_dir\":" << opt(adocs)
+            << ",\"rmw\":" << (rmw.empty() ? "null" : fw::json_string(rmw))
+            << ",\"ros_domain_id\":" << (domain.empty() ? "null" : fw::json_string(domain))
+            << ",\"robots_root\":{\"target\":" << fw::json_string(fw::sim_protocol::robots_root)
+            << ",\"host_rel\":" << fw::json_string(std::string(fw::sim_protocol::host_assets_rel) + "/robots")
+            << ",\"dir\":" << fw::json_string(rroot.dir.string())
+            << ",\"status\":" << fw::json_string(rroot.status)
+            << ",\"available\":" << (rroot.available ? "true" : "false") << "}"
             << ",\"packages\":[";
         for (std::size_t i = 0; i < idx.packages.size(); ++i) {
             if (i) out << ",";
@@ -267,9 +289,13 @@ int doctor(int argc, char** argv) {
     std::printf("fw doctor (fw %s)\n", FW_VERSION);
     std::printf("  fw binary:         %s\n", exe.empty() ? "(unknown)" : exe.c_str());
     std::printf("  ROS_DISTRO:        %s\n", ros_distro.empty() ? "(unset)" : ros_distro.c_str());
+    std::printf("  RMW:               %s\n", rmw.empty() ? "(unset: ROS's default, Fast DDS)" : rmw.c_str());
+    std::printf("  ROS_DOMAIN_ID:     %s\n", domain.empty() ? "(unset: 0)" : domain.c_str());
     std::printf("  doxygen:           %s\n", dox_ver ? ("ok (" + *dox_ver + ")").c_str() : "MISSING");
     std::printf("  user docs:         %s\n", udocs ? udocs->string().c_str() : "(not found)");
     std::printf("  built-in API docs: %s\n", adocs ? adocs->string().c_str() : "(not found)");
+    std::printf("  robots root:       %s (%s%s)\n", rroot.dir.string().c_str(), rroot.status.c_str(),
+                rroot.available ? "" : ", not found");
     std::printf("  AMENT_PREFIX_PATH: %zu entries\n", prefixes.size());
     for (const auto& p : prefixes) std::printf("    - %s\n", p.c_str());
     std::printf("  fw packages:       %zu found\n", idx.packages.size());
@@ -314,6 +340,13 @@ int completion(int argc, char** argv) {
             "    doctor)\n"
             "      COMPREPLY=( $(compgen -W \"--root --json --help\" -- \"$cur\") )\n"
             "      ;;\n"
+            "    robots)\n"
+            "      if [[ $COMP_CWORD -eq 2 ]]; then\n"
+            "        COMPREPLY=( $(compgen -W \"root list migrate --help\" -- \"$cur\") )\n"
+            "      else\n"
+            "        COMPREPLY=( $(compgen -W \"--root --json --help\" -- \"$cur\") )\n"
+            "      fi\n"
+            "      ;;\n"
             "    explain)\n"
             "      local codes\n"
             "      codes=$(fw explain --list 2>/dev/null | awk '{print $1}')\n"
@@ -357,7 +390,7 @@ int completion(int argc, char** argv) {
             "    'data:Manage data:// backups'\n"
             "    'bt:Behavior tree XML import/export/trace'\n"
             "    'rec:Manage MCAP recordings'\n"
-            "    'robots:Configure robot repositories'\n"
+            "    'robots:Inspect fixed robots root or migrate old devcontainer'\n"
             "    'sim:Inspect simulated world'\n"
             "    'help:Show command help'\n"
             "  )\n"
@@ -369,6 +402,7 @@ int completion(int argc, char** argv) {
             "    docs) _values 'subcommand' generate list show --path --help ;;\n"
             "    completion) _values 'shell' bash zsh ;;\n"
             "    doctor) _arguments '--root[Project root]:dir:_files -/' '--json[JSON output]' '--help[Show help]' ;;\n"
+            "    robots) _values 'subcommand' root list migrate --help ;;\n"
             "  esac\n"
             "}\n"
             "compdef _fw fw\n");

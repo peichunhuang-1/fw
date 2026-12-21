@@ -2,7 +2,7 @@
 
 # A0. Environment and data
 
-This chapter only prepares: it gets fw's base image, installs the two VS Code extensions, fetches the two example projects, and converts the EuRoC dataset into the `.mcap` that `orb_slam3_fw` reads. After it, both track A and track B can start.
+This chapter only prepares: it gets fw's base image, installs the fw-host extension on your machine, fetches the two example projects, and converts the EuRoC dataset into the `.mcap` that `orb_slam3_fw` reads. After it, both track A and track B can start.
 
 You need Docker, Node.js, git, VS Code and the Dev Containers extension. fw is built and run in a container; macOS has no ROS, so `fw launch` always runs in the container.
 
@@ -14,31 +14,32 @@ Each fw release is a base image on GitHub's container registry, `ghcr.io/peichun
 docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
 ```
 
-The two example projects' dev containers start from this image (the `FROM` of their `.devcontainer/Dockerfile`); pulling it now only saves the wait at their first start. The release's page on GitHub has the same fw as files: `fw-humble_0.2.0_amd64.deb` / `_arm64.deb` for a machine without Docker, and the two `.vsix`. `gh release download v0.2.0 -R peichunhuang-1/fw` fetches them all.
+The two example projects' dev containers start from this image (the `FROM` of their `.devcontainer/Dockerfile`); pulling it now only saves the wait at their first start. The release's page on GitHub has the same fw as files: `fw-humble_0.2.0_amd64.deb` / `_arm64.deb` for a machine without Docker, and the `.vsix` (`fw-editor` and `fw-viewer` for the container, `fw-host` for your machine; `fw-host` has a version of its own). `gh release download v0.2.0 -R peichunhuang-1/fw` fetches them all.
 
 To try a change of fw itself, build the image from fw's source instead, in the folder above it:
 
 ```bash
 docker build -t fw-dev:humble fw/docker
-(cd fw/editor && npm ci) && (cd fw/viewer && npm ci)
+(cd fw/editor && npm ci) && (cd fw/viewer && npm ci) && (cd fw/host && npm ci)
 fw/docker/build_base.sh
 ```
 
-The last line builds `fw-humble:<version>`, a name on this machine only, and the two `.vsix` (`fw/editor/dist/fw-editor.vsix`, `fw/viewer/dist/fw-viewer.vsix`); `fw/docker/accept_base.sh` checks it and prints `ACCEPTED` at the end. A project's container builds on it instead of the release when `FW_IMAGE=fw-humble:<version>` is set on the host before **Dev Containers: Rebuild Container** ([Upgrading fw](../guides/upgrade-fw.md#the-dev-container)).
+The last line builds `fw-humble:<version>`, a name on this machine only, and the three `.vsix` (`fw/editor/dist/fw-editor.vsix` and `fw/viewer/dist/fw-viewer.vsix`, which go in the image, and `fw/host/dist/fw-host.vsix`, for your machine); `fw/docker/accept_base.sh` checks it and prints `ACCEPTED` at the end. A project's container builds on it instead of the release when `FW_IMAGE=fw-humble:<version>` is set on the host before **Dev Containers: Rebuild Container** ([Upgrading fw](../guides/upgrade-fw.md#the-dev-container)).
 
 ## A0.2 The extensions
 
 | Extension | ID | What it is for | What it needs |
 |---|---|---|---|
-| fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | Editing graphs and behavior trees on a canvas, running and stopping them, changing parameters ([editor reference](../reference/tools.md#fw-editor)) | A project and `fw`; running a graph needs the container |
-| fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | Playing back `.mcap` files, live view ([Recording, playback and replay](../concepts/recording.md)) | Playback alone needs no Docker, ROS or editor; live view runs in the container that runs the graph |
+| fw Host Launcher | `fw.fw-host` | Manages multiple fw versions on your host, runs `fw: New project…`, and upgrades projects' base images (lightweight, version-independent: install once) | Host VS Code + Docker |
+| fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | Editing graphs and behavior trees on a canvas, running and stopping them, changing parameters ([editor reference](../reference/tools.md#fw-editor)) | Installed automatically inside the dev container; not needed on the host |
+| fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | Playing back `.mcap` files, live view ([Recording, playback and replay](../concepts/recording.md)) | Installed automatically inside the container; install on the host only if you play back `.mcap` files outside a container |
 
-Nothing needs installing in a project's container: the image's `/usr/local/share/fw/` holds the two `.vsix` files, and the project's `devcontainer.json` installs them when the container is created. To use them outside a container (running `fw: New project` on your machine, or only playing back recordings), install them with the `code` command:
+Nothing needs installing in a project's container: the image's `/usr/local/share/fw/` holds `fw-editor.vsix` and `fw-viewer.vsix`, and the project's `devcontainer.json` installs them when the container is created. On your host VS Code, install the version-independent `fw-host.vsix` (and optionally `fw-viewer.vsix` for host-side `.mcap` playback):
 
 ```bash
-code --install-extension fw-editor-0.2.0.vsix     # from the release; built from source: fw/editor/dist/fw-editor.vsix
-code --install-extension fw-viewer-0.2.0.vsix     # built from source: fw/viewer/dist/fw-viewer.vsix
-code --list-extensions --show-versions | grep '^fw\.'     # fw.fw-graph-editor@0.2.0, fw.fw-recording-viewer@0.2.0
+code --install-extension fw-host-0.1.0.vsix       # from the release; built from source: fw/host/dist/fw-host.vsix
+code --install-extension fw-viewer-0.2.0.vsix     # optional: host-side .mcap playback (source: fw/viewer/dist/fw-viewer.vsix)
+code --list-extensions --show-versions | grep '^fw\.'
 ```
 
 To update to a newly built version, add `--force`, then run **Developer: Reload Window**. The extensions in a container are updated by **Dev Containers: Rebuild Container** after the image is rebuilt.

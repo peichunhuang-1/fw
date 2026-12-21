@@ -31,7 +31,7 @@ int usage() {
                  "       fw doctor [--root <project>] [--json]    (check ROS 2, doxygen, docs, and fw packages)\n"
                  "       fw completion bash|zsh                   (shell completion script)\n"
                  "       fw help [<command>]                      (or --help / -h on any command; fw --version)\n"
-                 "       fw robots root [<host folder> | --json] [--root <project>]   (the robot repositories, at %s in the dev container)\n"
+                 "       fw robots root|list|migrate [--json] [--root <project>]   (shared robots at ~/%s/robots, read-only at %s)\n"
                  "       fw skill [--update [--root <project>]]   (the Claude Code skill; --update writes it to the project)\n"
                  "       fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition\n"
                  "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>][:device]]...\n"
@@ -57,7 +57,7 @@ int usage() {
                  "       fw data backups data://<file>\n"
                  "       fw data restore data://<file> --backup <n>   (n from fw data backups; the boxes using it are stopped)\n"
                  "         (options: --root <project>; default: the package.xml above this folder)\n",
-                 fw::sim_protocol::robots_root);
+                 fw::sim_protocol::host_assets_rel, fw::sim_protocol::robots_root);
     return 2;
 }
 }  // namespace fw_cli

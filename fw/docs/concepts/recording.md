@@ -68,7 +68,7 @@ fw rec rm 20261114-0843 --yes             # 不加 --yes 時只列出將刪除�
 fw rec prune --keep 20 --yes              # 或 --older-than 7d
 ```
 
-錄製寫在執行期資料夾的 `out/runs/`：`fw launch` 與編輯器的 Run 是專案本身；以 `ros2 launch` 執行已安裝的套件時是 `~/.local/share/fw/<套件>`；設定了 `FW_RUNTIME_DIR` 時是它（[檔案與 URI](files.md)）。`fw rec` 依序在專案、`FW_RUNTIME_DIR` 與 `~/.local/share/fw/<專案的套件名稱>` 中尋找，因此結束時提示的 `fw rec show <session>` 在專案資料夾中都找得到；不在專案中的 session 在 `fw rec list` 多一欄 `IN` 標示位置。`--all` 另外列出 `~/.local/share/fw/` 下所有套件的錄製，`--runtime-dir <dir>` 只看指定的資料夾。`fw rec mv` 改名前，把原名稱所表示的圖與開始時間寫進 session 的 `session.yaml`，改名後 `--graph` 篩選與時間仍然正確。仍在錄製中的 session 不能改名或刪除。
+錄製寫在執行期資料夾的 `out/runs/`：`fw launch` 與編輯器的 Run 是專案本身；以 `ros2 launch` 執行已安裝的套件時是 `~/.local/share/fw/<套件>`；設定了 `FW_RUNTIME_DIR` 時是它（[檔案與 URI](files.md)）。`fw rec` 依序在專案、`FW_RUNTIME_DIR` 與 `~/.local/share/fw/<專案的套件名稱>` 中尋找，因此結束時提示的 `fw rec show <session>` 在專案資料夾中都找得到；不在專案中的 session 在 `fw rec list` 多一欄 `IN` 標示位置。`--all` 另外列出 `~/.local/share/fw/` 下所有套件的錄製（`assets/` 除外，那是共用的機器人與世界，所以套件不能取名 `assets`），`--runtime-dir <dir>` 只看指定的資料夾。`fw rec mv` 改名前，把原名稱所表示的圖與開始時間寫進 session 的 `session.yaml`，改名後 `--graph` 篩選與時間仍然正確。仍在錄製中的 session 不能改名或刪除。
 
 session 的狀態為 `done`、`recording`（仍在寫入）或 `interrupted`（行程未正常結束）。執行 `nav_live.graph.yaml` 約 50 秒之後，`fw rec show` 的輸出如下（節錄）：
 

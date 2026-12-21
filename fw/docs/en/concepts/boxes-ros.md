@@ -134,6 +134,15 @@ Data flows only between activate and deactivate, and a ROS input refuses what ar
 
 Each box has two ROS threads: one handles the lifecycle and parameter services, the other receives cross-box inputs, ROS inputs and services. The receiving thread only takes out each message's bytes; deserialization and delivery take place on the box's workers. Messages of one input are processed in order of arrival, while different inputs can be processed at the same time on different workers, so one large image does not delay other topics. Deserialization therefore occupies `workers`; for a box with large or high-rate inputs, account for this load when setting `workers`. Messages waiting for a worker are kept up to the input's QoS depth; beyond it the oldest is discarded, counted as `dropped` in the statistics, and listed in the loss warning when the input ends. For `stamp: receive`, the receive time is the time the message arrived, excluding the time spent waiting for a worker.
 
+### The RMW
+
+fw runs on Cyclone DDS (`rmw_cyclonedds_cpp`), not on Fast DDS, ROS 2 Humble's own default. Humble's Fast DDS (2.6) can crash a process when several processes stop at the same moment, as boxes do when a job ends; the bug is fixed in newer Fast DDS but not in 2.6 ([eProsima/Fast-DDS#3303](https://github.com/eProsima/Fast-DDS/issues/3303)). The `.deb` installs Cyclone DDS, `/opt/fw/setup.bash` sets `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` when the shell has not chosen one, and fw's base image sets it for every process in the container.
+
+- ROS nodes outside fw that exchange data with it should use the same RMW: `apt install ros-humble-rmw-cyclonedds-cpp` and `export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`. Nodes on different RMWs often find each other, but ROS does not promise it.
+- To stay on Fast DDS, set `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` before `setup.bash` (in a dev container, under `containerEnv` in `devcontainer.json`). fw keeps it, and `fw doctor` warns about the crash.
+- Use a `ROS_DOMAIN_ID` from 0 to 101. Above 101 a domain's ports fall in Linux's ephemeral port range, where another socket can take them first, and a node then fails to start now and then (`failed to create domain`). `fw doctor` and `fw launch` warn about it.
+- fw sim's world uses the same RMW: its `fwSim.rmw` setting is `rmw_cyclonedds_cpp` by default.
+
 ## ROS services and TF
 
 | Macro | Direction | Connection in the graph |

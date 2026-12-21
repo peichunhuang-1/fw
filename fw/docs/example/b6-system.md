@@ -117,7 +117,7 @@ systems/diffbot_slam.graph.yaml: ok (4 box(es), 22 block(s))
 
 `fw check --json` 的 `subgraphs` 列出兩個實例：`controller`（本專案的子圖）與 `slam`（`pkg://orb_slam3_fw/...`）。完成後的圖與範例的 [`systems/diffbot_slam.graph.yaml`](../../examples/diffbot_fw/systems/diffbot_slam.graph.yaml) 相同。
 
-在 Isaac Sim 中：放入 `diffbot`（robot 根目錄的設定見[模擬](../concepts/sim.md#機器人與世界)），**Run · sim**，送出目標：
+在 Isaac Sim 中：放入 `diffbot`（共用 robot 根目錄 `~/.local/share/fw/assets/robots` 見[模擬](../concepts/sim.md#機器人與世界)），**Run · sim**，送出目標：
 
 ```bash
 ros2 topic pub --once /goal_pose geometry_msgs/msg/PoseStamped \

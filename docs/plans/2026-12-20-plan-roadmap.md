@@ -10,13 +10,18 @@
 2. 分支清理：列出不用或過時的分支，使用者確認後刪除（遠端只留 `main`）。
 3. CI 的整理：push 前常見的問題（ABI、偶發失敗）寫在 [CONTRIBUTING.md](../../CONTRIBUTING.md)「Problems that came back」；何時發行、升哪一位版本，以及範例專案如何對應 fw 的版本，寫在 [RELEASING.md](../../RELEASING.md)。PR 的 CI 會把 `.deb` 的 ABI 與同一個 minor 版本的第一個發行比對。
 
-## 2. 機器人與世界的固定根目錄
+## 2. 機器人與世界的固定根目錄（已實作，待合併與發行 0.3.0：[2026-12-20-plan-assets-root.md](2026-12-20-plan-assets-root.md)）
 
 問題：開發容器看不到容器外的資料夾，robots root 只能打完整路徑才找得到。
 
 - fw 與 fw_sim 用到的機器人與世界，都放在一個固定的根目錄下。路徑待提案。
 - 可以從遠端拉下來，也可以從本機資料夾搬進來。本機資料夾沒有版控的話，強制 `git init`。
 - 介面要提供版控、fetch 與刪除：使用者不會知道根目錄在哪裡。
+
+## 2.5 預設 RMW 改為 Cyclone DDS（已實作，2026-12-21，分支 `feat/default-cyclonedds`；待合併與發行 0.3.0）
+
+- 起因：Humble 的 Fast DDS 2.6 在多個行程同時拆除時崩潰（`fw_job` 偶發失敗；官方 demo node 的 `ros2 launch` 按 Ctrl-C 也會），上游已在 2.14、3.x 修正但拒絕 backport 到 2.6.x。細節與要做的事：[2026-12-21-job-box-crashes-after-eos](issues/2026-12-21-job-box-crashes-after-eos.md)「下一步」。
+- 範圍：fw（`.deb`、映像、預設環境、`fw doctor`、文件）與 fw_sim（world 容器、擴充功能的預設）一起改；屬下一個 minor 版本。和第 3 組的先後由使用者排。
 
 ## 3. 手把（gamepad）的 driver block
 

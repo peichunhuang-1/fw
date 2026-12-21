@@ -7,7 +7,7 @@
 set -eo pipefail
 source /opt/ros/humble/setup.bash
 mkdir -p /cache/w /cache/ws/src
-tar -C /src --exclude=./editor --exclude=./viewer --exclude=./build --exclude=./build-tsan --exclude=./build-base -cf - . | tar -C /cache/w -xf -
+tar -C /src --exclude=./editor --exclude=./viewer --exclude=./host --exclude=./build --exclude=./build-tsan --exclude=./build-base -cf - . | tar -C /cache/w -xf -
 if [ ! -f /cache/ws/install/setup.bash ]; then
     cp -r /cache/w/fw_msgs /cache/w/tests/fw_test_msgs /cache/ws/src/
     (cd /cache/ws && colcon build --packages-select fw_msgs fw_test_msgs > /cache/ws/colcon.log 2>&1) || { cat /cache/ws/colcon.log; exit 1; }

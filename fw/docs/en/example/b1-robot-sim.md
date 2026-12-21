@@ -13,7 +13,7 @@ This chapter uses these things for the first time:
 
 ## B1.1 Creating the project
 
-In VS Code on your machine, run `fw: New project` from the command palette, enter the name `diffbot_fw`, then press **Reopen in Container** ([A0](a0-start.md#a03-the-two-example-projects)). Without the UI:
+In VS Code on your machine, run `fw: New project…` (fw-host, [A0.2](a0-start.md#a02-the-extensions)) from the command palette, pick the fw version and a folder, enter the name `diffbot_fw`, then press **Open in Container**. Without the UI:
 
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/peichunhuang-1/fw-humble:0.2.0 fw new diffbot_fw
@@ -95,7 +95,7 @@ fw sim world
 ```
 
 ```text
-world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set), RMW the default)
+world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set), RMW rmw_cyclonedds_cpp)
   r1 (diffbot): encoders, imu, cam_left, cam_right, motors, truth/base_link
 /clock: … per second, … x real time
 ```
@@ -108,7 +108,7 @@ The test world also sends the two cameras' images (flat grey), which slows it do
 
 Run `fw: New empty graph` from the command palette and name it `drive`: it writes `graphs/drive.graph.yaml`, with one empty box `main`, and opens it on the canvas. Press **Build** on the canvas toolbar once (the same as `fw: Build` in the command palette, or `colcon build` in a terminal): the canvas runs fw from the project's `install/setup.bash`, and until the first build the robot node cannot list the robot's resources (the bar above the canvas says `fw check did not run: … install/setup.bash does not exist`, with a **Build** button of its own, until the build ends; the palette is empty until then and says so). The robot node at the top of the canvas says `No robot configured (required for Sim)`:
 
-1. Press **Add robot…**, choose **A robot.yaml…**, and pick `diffbot/robot.yaml` in the file dialog, which starts in the project's `robots/`. The node's **robots root: not set** is for robots kept in repositories of their own ([Simulation](../concepts/sim.md#the-robot-and-the-world)); B1 does not need it. With the world of B1.3 up, the list also offers `r1 (diffbot)`, *in the running world*, added at the bottom once the world answers (a few seconds, while the list shows its busy bar): not that one, it names the robot `r1`, not `diffbot`. The graph file gets `robots:`, with the path relative to the graph file's folder:
+1. Press **Add robot…**, choose **A robot.yaml…**, and pick `diffbot/robot.yaml` in the file dialog, which starts in the project's `robots/` (shared robot repositories are managed by `fw_sim` and automatically mounted read-only at `/robots`; [Simulation](../concepts/sim.md#the-robot-and-the-world)). With the world of B1.3 up, the list also offers `r1 (diffbot)`, *in the running world*, added at the bottom once the world answers (a few seconds, while the list shows its busy bar): not that one, it names the robot `r1`, not `diffbot`. The graph file gets `robots:`, with the path relative to the graph file's folder:
 
    ```yaml
    robots:

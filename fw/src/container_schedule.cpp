@@ -484,7 +484,7 @@ std::optional<Work> Container::Core::claim_safe_stop(BlockRt& b) {
     w.h = k;
     w.stop = *b.actuator->pending;
     b.actuator->pending.reset();
-    w.stamp = clock->now();
+    w.stamp = stop_stamp(b, clock->now());
     w.latest.resize(b.in.size());
     for (const auto& u : b.h[k].d->uses)
         if (b.in[u.input].latest) w.latest[u.input] = b.in[u.input].latest;
@@ -511,6 +511,12 @@ bool Container::Core::want_safe_stop(BlockRt& b, StopReason why) {
     return true;
 }
 
+// b.mu held: the stamp of an actuator's SAFE_STOP (§4.3 timestamps): the ROS time, but not before the last command
+// it handled since activate
+Time Container::Core::stop_stamp(const BlockRt& b, Time now) {
+    return Time{std::max(now.ns, b.actuator->last_ns)};
+}
+
 // b.mu not held, b not claimed by the caller: its SAFE_STOP runs as soon as the block is free (§4.7)
 void Container::Core::post_safe_stop(BlockRt& b, StopReason why) {
     {
@@ -525,18 +531,20 @@ void Container::Core::post_safe_stop(BlockRt& b, StopReason why) {
 // are written to its devices before this returns.
 void Container::Core::safe_stop_now(BlockRt& b, StopReason why) {
     std::optional<StopReason> r;
+    Time stamp;
     {
         std::lock_guard<std::mutex> lk(b.mu);
         auto& e = *b.actuator;
         if (!e.stopped || e.pending) r = e.pending ? *e.pending : why;
         e.stopped = true;
         e.pending.reset();
+        stamp = stop_stamp(b, clock->now());
     }
     if (!r || !b.inst) return;
     const std::size_t k = b.actuator->safe_stop;
     Invocation inv;
     inv.block = b.desc;
-    inv.stamp = clock->now();
+    inv.stamp = stamp;
     inv.stop_reason = *r;
     inv.inputs.assign(b.desc->inputs.size(), nullptr);
     inv.outputs.resize(b.desc->outputs.size());
@@ -756,6 +764,7 @@ std::vector<std::optional<AnyMsg>> Container::Core::execute(Work& w) {
                 b.actuator->stopped = false;  // a command after a stop: it drives again
                 resumed = true;
             }
+            if (!skip) b.actuator->last_ns = std::max(b.actuator->last_ns, w.stamp.ns);
         }
         if (skip) return {};  // not handed to the handler: nothing to send either way
         if (resumed) {

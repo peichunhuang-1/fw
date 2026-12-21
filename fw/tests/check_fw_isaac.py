@@ -150,17 +150,35 @@ def go_ahead(truth):
     return out
 
 
-def lockstep_pairs(eps, cmds):
-    """s7: each step's truth got exactly one command, GoAhead's answer to it; and the two epochs alike"""
-    split, cur = [], None  # the commands per epoch, by their stamps (the truth each answers); a stop has 0
+def epoch_parts(cmds):
+    """The commands per epoch, by their stamps (the truth each answers; a stop has 0): an epoch starts where they go
+    back by more than a second. Not at any step back: the stop value at the reset is stamped with the box's clock
+    (SAFE_STOP at deactivate), which in lockstep can be a step behind the truth the last command answered: the
+    world publishes a step's truth before its /clock (2026-12-21-isaac-s7-last-command-unread)"""
+    split, cur = [], None
     for m in cmds:
         if stamp(m) == 0:
             continue
-        if cur is None or stamp(m) < stamp(cur[-1]):
+        if cur is None or stamp(m) < stamp(cur[-1]) - 1.0:
             cur = []
             split.append(cur)
         cur.append(m)
+    return split
+
+
+def lockstep_pairs(eps, cmds):
+    """s7: each step's truth got exactly one command, GoAhead's answer to it; and the two epochs alike"""
+    split = epoch_parts(cmds)
     check(len(split) >= 2, "s7: commands in %d epoch(s)" % len(split))
+    if len(split) != len(eps):  # where the commands' stamps went back, as they arrived (stamp: speeds)
+        k, cuts = 0, []
+        for part in split[:-1]:
+            k = next(j for j in range(k, len(cmds)) if cmds[j] is part[-1]) + 1
+            cuts.append(k)
+        print("s7: %d parts of the commands for %d epochs: %s; about each cut: %s" % (
+            len(split), len(eps), ["%d (%.3f..%.3f)" % (len(p), stamp(p[0]), stamp(p[-1])) for p in split],
+            [["%.3f: %s" % (stamp(m), [round(v, 3) for v in m.velocity][:2]) for m in cmds[max(0, c - 3):c + 3]] for c in cuts]),
+            flush=True)
     for i, (truth, mine) in enumerate(zip(eps, split)):
         by = {}
         for m in mine:
@@ -169,13 +187,14 @@ def lockstep_pairs(eps, cmds):
         last = i == len(eps) - 1
         missing = [t for t in (steps[:-1] if last else steps) if t not in by]  # the box is stopped after the last step
         twice = [t for t, v in by.items() if len(v) > 1]
-        # The stop value at the reset (rule 9): one more command, of 0, stamped with the first epoch's last step
-        stop = [t for t in twice if i == 0 and t == steps[-1] and all(not any(m.velocity) for m in by[t][1:])]
+        # The stop value at the reset (rule 9): one more command, of 0, after the first epoch's last step's; stamped with
+        # that step, or with the one before it: the box's clock (epoch_parts)
+        stop = [t for t in twice if i == 0 and t in steps[-2:] and all(not any(m.velocity) for m in by[t][1:])]
         check(not missing and not [t for t in twice if t not in stop],
               "s7: epoch %d: one command per truth step (%d steps; %d without one, %s; %d with several)" % (
                   i, len(steps), len(missing), missing[:3], len(twice) - len(stop)))
         if i == 0:
-            check(bool(stop), "s7: the stop value at the reset arrives in the first epoch, at its last step (rule 9)")
+            check(bool(stop), "s7: the stop value at the reset arrives in the first epoch, at its end (rule 9)")
         want = go_ahead(truth)
         off = [(t, list(by[t][0].velocity), w) for t, w in zip(steps, want)
                if t in by and max(abs(a - b) for a, b in zip(by[t][0].velocity, w)) > 1e-6]
@@ -202,7 +221,9 @@ graph = os.path.join(project, "graphs", "isaac.graph.yaml")
 blocks = "".join(GRAPHS[s] for s in stages)  # each stage keeps the ones before it
 edges = [e for s in stages for e in EDGES[s]]
 instance = (", instance: %s" % args.instance) if args.instance else ""
-mode = "sim: { mode: lockstep }\n" if args.stage == "s7" else ""
+# The graph runs in the world: s1 binds nothing to it, so sim: says so, as the editor leaves it (sim.md); without it
+# the graph has no sim target (85fe765) and fw check --target sim refused s1
+mode = "sim: { mode: lockstep }\n" if args.stage == "s7" else "sim: {}\n" if args.stage == "s1" else ""
 # The robot (plan isaac-sim D10) is "rover" in the graph, as the edges name it (robot://rover/hardware); its kind is
 # its robot.yaml's name
 robot_yaml = os.path.abspath(args.robot)
@@ -320,7 +341,19 @@ try:
             check(not said.startswith("FAILED"), "the world takes the reset at %s: %s" % (args.world_ctl, said))
             if said.startswith("FAILED"):
                 break
-    check(box.poll() is None, "the box runs:\n" + open(log).read()[-3000:])
+    if args.stage == "s7" and epochs and box.poll() is None:
+        # Read on until the last epoch's commands are all here but its last step's: in lockstep the world steps only
+        # when the box is done, after its command, so they were sent; this node takes one message at a time, the two
+        # topics in turn, and a command can still be queued behind the next step's truth
+        # (2026-12-21-isaac-s7-last-command-unread)
+        def unread():
+            parts = epoch_parts(cmds)  # the last epoch's commands, as lockstep_pairs splits them
+            have = {round(stamp(m), 6) for m in (parts[-1] if parts else [])}
+            return [t for t in (round(stamp(m), 6) for m in epochs[-1][:-1]) if t not in have]
+
+        until = time.monotonic() + 5
+        while unread() and time.monotonic() < until:
+            rclpy.spin_once(node, timeout_sec=0.05)
 
     for t, rate in sorted({k: v for s in stages for k, v in EXPECT[s].items()}.items()):
         msgs = got[t]

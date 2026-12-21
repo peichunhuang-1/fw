@@ -10,6 +10,7 @@
 #   FW_STRESS_CPUS=<n>       the CPUs the tests get (default 2, as GitHub's runners for a private repository)
 #   FW_STRESS_JOBS=<n>       tests side by side (default 2: each gets about one CPU, slower than CI: races show sooner)
 #   FW_TEST_VOLUME=<name>    the volume of the C++ build (default docker/test_all.sh's for this checkout)
+#   FW_DEV_IMAGE=<image>     the image to build and test in (default fw-dev:humble)
 set -eo pipefail
 FW=$(cd "$(dirname "$0")/.." && pwd)
 REPEATS=10
@@ -17,14 +18,15 @@ if [[ ${1:-} =~ ^[0-9]+$ ]]; then REPEATS=$1; shift; fi
 VOLUME=${FW_TEST_VOLUME:-fw-test-$(printf %s "$FW" | sha1sum | cut -c1-8)}
 CPUS=${FW_STRESS_CPUS:-2}
 JOBS=${FW_STRESS_JOBS:-2}
+DEV=${FW_DEV_IMAGE:-fw-dev:humble}
 RUN=(docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v "$VOLUME:/cache" -v "$FW:/src:ro")
 
-echo "== build (fw-dev:humble, volume $VOLUME, every CPU), and the tests it will run"
-"${RUN[@]}" fw-dev:humble bash /src/docker/test.sh -N -L timing "$@"
+echo "== build ($DEV, volume $VOLUME, every CPU), and the tests it will run"
+"${RUN[@]}" "$DEV" bash /src/docker/test.sh -N -L timing "$@"
 echo "== each of them until it fails or has passed $REPEATS times, on $CPUS CPUs, $JOBS side by side"
 start=$(date +%s)
 status=0
-"${RUN[@]}" --cpuset-cpus "0-$((CPUS - 1))" fw-dev:humble \
+"${RUN[@]}" --cpuset-cpus "0-$((CPUS - 1))" "$DEV" \
     bash /src/docker/test.sh -L timing --repeat until-fail:"$REPEATS" -j "$JOBS" "$@" || status=$?
 mins=$(( ($(date +%s) - start) / 60 ))
 if [ "$status" = 0 ]; then

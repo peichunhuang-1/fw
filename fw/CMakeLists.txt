@@ -893,6 +893,18 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_sim_lockstep_scratch
                 ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(fw_sim_lockstep PROPERTIES TIMEOUT 400)
+      # The stages fw runs against fw_sim's Isaac world (docker/isaac_smoke.sh), against the mock world: each in a
+      # DDS domain of its own, 63 to 68 (fw_sim 61, fw_sim_lockstep 62)
+      set(fw_isaac_domain 63)
+      foreach(stage s1 s2 s3 s5 s6 s7)
+        add_test(NAME fw_isaac_mock.${stage}
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_isaac_mock.py $<TARGET_FILE:fw>
+                  $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR}
+                  ${CMAKE_CURRENT_BINARY_DIR}/fw_isaac_mock_${stage}_scratch ${CMAKE_CURRENT_SOURCE_DIR} ${stage}
+                  ${fw_isaac_domain})
+        set_tests_properties(fw_isaac_mock.${stage} PROPERTIES TIMEOUT 300)
+        math(EXPR fw_isaac_domain "${fw_isaac_domain} + 1")
+      endforeach()
       # The editor's group and binding rules decide as fw check does (refactor plan phase 4): the cases of
       # tests/fixtures/rules, on the blocks of tests/rules_pkg; the editor's unit test runs the same cases
       add_subdirectory(tests/rules_pkg)

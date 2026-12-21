@@ -888,6 +888,11 @@ void BoxNode::unsubscribe(In& in) {
 
 void BoxNode::close_remote() {
     stop_shm();
+    // The recording first, before any DDS endpoint goes: its file is the box's own work, and a teardown that goes
+    // wrong in the RMW (2026-12-21-job-box-crashes-after-eos) must not leave it a .mcap.partial. The tap thread, its
+    // only other user, has stopped (cleanup)
+    if (recorder_) recorder_->close();
+    recorder_.reset();
     {
         std::lock_guard<std::mutex> lk(flow_mu_);
         flow_subs_.clear();
@@ -895,8 +900,6 @@ void BoxNode::close_remote() {
         flow_pub_.reset();
     }
     tap_pubs_.clear();
-    if (recorder_) recorder_->close();  // the box's tap thread has stopped (cleanup)
-    recorder_.reset();
     srv_ins_.clear();
     srv_outs_.clear();
     tf_pub_.reset();
