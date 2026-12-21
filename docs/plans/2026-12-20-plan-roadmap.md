@@ -10,7 +10,7 @@
 2. 分支清理：列出不用或過時的分支，使用者確認後刪除（遠端只留 `main`）。
 3. CI 的整理：push 前常見的問題（ABI、偶發失敗）寫在 [CONTRIBUTING.md](../../CONTRIBUTING.md)「Problems that came back」；何時發行、升哪一位版本，以及範例專案如何對應 fw 的版本，寫在 [RELEASING.md](../../RELEASING.md)。PR 的 CI 會把 `.deb` 的 ABI 與同一個 minor 版本的第一個發行比對。
 
-## 2. 機器人與世界的固定根目錄（已定案，待實作：[2026-12-20-plan-assets-root.md](2026-12-20-plan-assets-root.md)）
+## 2. 機器人與世界的固定根目錄（已實作，待合併與發行 0.3.0：[2026-12-20-plan-assets-root.md](2026-12-20-plan-assets-root.md)）
 
 問題：開發容器看不到容器外的資料夾，robots root 只能打完整路徑才找得到。
 

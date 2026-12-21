@@ -2,7 +2,7 @@
 
 # A0. Environment and data
 
-This chapter only prepares: it gets fw's base image, installs the two VS Code extensions, fetches the two example projects, and converts the EuRoC dataset into the `.mcap` that `orb_slam3_fw` reads. After it, both track A and track B can start.
+This chapter only prepares: it gets fw's base image, installs the fw-host extension on your machine, fetches the two example projects, and converts the EuRoC dataset into the `.mcap` that `orb_slam3_fw` reads. After it, both track A and track B can start.
 
 You need Docker, Node.js, git, VS Code and the Dev Containers extension. fw is built and run in a container; macOS has no ROS, so `fw launch` always runs in the container.
 
@@ -14,17 +14,17 @@ Each fw release is a base image on GitHub's container registry, `ghcr.io/peichun
 docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
 ```
 
-The two example projects' dev containers start from this image (the `FROM` of their `.devcontainer/Dockerfile`); pulling it now only saves the wait at their first start. The release's page on GitHub has the same fw as files: `fw-humble_0.2.0_amd64.deb` / `_arm64.deb` for a machine without Docker, and the two `.vsix`. `gh release download v0.2.0 -R peichunhuang-1/fw` fetches them all.
+The two example projects' dev containers start from this image (the `FROM` of their `.devcontainer/Dockerfile`); pulling it now only saves the wait at their first start. The release's page on GitHub has the same fw as files: `fw-humble_0.2.0_amd64.deb` / `_arm64.deb` for a machine without Docker, and the `.vsix` (`fw-editor` and `fw-viewer` for the container, `fw-host` for your machine; `fw-host` has a version of its own). `gh release download v0.2.0 -R peichunhuang-1/fw` fetches them all.
 
 To try a change of fw itself, build the image from fw's source instead, in the folder above it:
 
 ```bash
 docker build -t fw-dev:humble fw/docker
-(cd fw/editor && npm ci) && (cd fw/viewer && npm ci)
+(cd fw/editor && npm ci) && (cd fw/viewer && npm ci) && (cd fw/host && npm ci)
 fw/docker/build_base.sh
 ```
 
-The last line builds `fw-humble:<version>`, a name on this machine only, and the two `.vsix` (`fw/editor/dist/fw-editor.vsix`, `fw/viewer/dist/fw-viewer.vsix`); `fw/docker/accept_base.sh` checks it and prints `ACCEPTED` at the end. A project's container builds on it instead of the release when `FW_IMAGE=fw-humble:<version>` is set on the host before **Dev Containers: Rebuild Container** ([Upgrading fw](../guides/upgrade-fw.md#the-dev-container)).
+The last line builds `fw-humble:<version>`, a name on this machine only, and the three `.vsix` (`fw/editor/dist/fw-editor.vsix` and `fw/viewer/dist/fw-viewer.vsix`, which go in the image, and `fw/host/dist/fw-host.vsix`, for your machine); `fw/docker/accept_base.sh` checks it and prints `ACCEPTED` at the end. A project's container builds on it instead of the release when `FW_IMAGE=fw-humble:<version>` is set on the host before **Dev Containers: Rebuild Container** ([Upgrading fw](../guides/upgrade-fw.md#the-dev-container)).
 
 ## A0.2 The extensions
 

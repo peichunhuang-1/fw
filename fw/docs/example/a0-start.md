@@ -2,7 +2,7 @@
 
 # A0. 環境與資料
 
-這一章只做準備：取得 fw 的基底映像、安裝兩個 VS Code 擴充功能、取得兩個範例專案，並把 EuRoC 資料集轉成 `orb_slam3_fw` 讀取的 `.mcap`。完成後，A 章與 B 章都可以開始。
+這一章只做準備：取得 fw 的基底映像、在本機安裝 fw-host 擴充功能、取得兩個範例專案，並把 EuRoC 資料集轉成 `orb_slam3_fw` 讀取的 `.mcap`。完成後，A 章與 B 章都可以開始。
 
 需要 Docker、Node.js、git、VS Code 與 Dev Containers 擴充功能。fw 在容器內建置與執行；macOS 上沒有 ROS，因此 `fw launch` 一律在容器裡進行。
 
@@ -14,17 +14,17 @@ fw 的每個發行版都是 GitHub 容器 registry 上的基底映像 `ghcr.io/p
 docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
 ```
 
-兩個範例專案的開發容器以這個映像為基底（`.devcontainer/Dockerfile` 的 `FROM`）；現在先拉下來，只是省去第一次啟動時的等待。同一版在 GitHub 的 Release 頁面也有檔案形式的 fw：給沒有 Docker 的機器用的 `fw-humble_0.2.0_amd64.deb`／`_arm64.deb`，以及兩個 `.vsix`。`gh release download v0.2.0 -R peichunhuang-1/fw` 可一次下載全部。
+兩個範例專案的開發容器以這個映像為基底（`.devcontainer/Dockerfile` 的 `FROM`）；現在先拉下來，只是省去第一次啟動時的等待。同一版在 GitHub 的 Release 頁面也有檔案形式的 fw：給沒有 Docker 的機器用的 `fw-humble_0.2.0_amd64.deb`／`_arm64.deb`，以及 `.vsix`（容器裡的 `fw-editor`、`fw-viewer`，與本機的 `fw-host`；`fw-host` 有自己的版本號）。`gh release download v0.2.0 -R peichunhuang-1/fw` 可一次下載全部。
 
 要試用 fw 本身的修改時，改從 fw 原始碼建出映像，在 fw 原始碼的上一層資料夾執行：
 
 ```bash
 docker build -t fw-dev:humble fw/docker
-(cd fw/editor && npm ci) && (cd fw/viewer && npm ci)
+(cd fw/editor && npm ci) && (cd fw/viewer && npm ci) && (cd fw/host && npm ci)
 fw/docker/build_base.sh
 ```
 
-最後一行建出只存在於本機的 `fw-humble:<版本>`，以及兩個 `.vsix`（`fw/editor/dist/fw-editor.vsix`、`fw/viewer/dist/fw-viewer.vsix`）；`fw/docker/accept_base.sh` 會檢查它，最後印出 `ACCEPTED` 即通過。在主機設定 `FW_IMAGE=fw-humble:<版本>` 再執行 **Dev Containers: Rebuild Container**，專案的容器就改以它為基底，而不是發行版（[升級 fw](../guides/upgrade-fw.md#開發容器)）。
+最後一行建出只存在於本機的 `fw-humble:<版本>`，以及三個 `.vsix`（放進映像的 `fw/editor/dist/fw-editor.vsix`、`fw/viewer/dist/fw-viewer.vsix`，與裝在本機的 `fw/host/dist/fw-host.vsix`）；`fw/docker/accept_base.sh` 會檢查它，最後印出 `ACCEPTED` 即通過。在主機設定 `FW_IMAGE=fw-humble:<版本>` 再執行 **Dev Containers: Rebuild Container**，專案的容器就改以它為基底，而不是發行版（[升級 fw](../guides/upgrade-fw.md#開發容器)）。
 
 ## A0.2 擴充功能
 

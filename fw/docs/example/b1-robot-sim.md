@@ -13,7 +13,7 @@ B 章從空資料夾做出 `diffbot_fw`：一台雙輪差速機器人的控制�
 
 ## B1.1 建立專案
 
-在本機的 VS Code 執行命令面板的 `fw: New project`，名稱輸入 `diffbot_fw`，再按 **Reopen in Container**（[A0](a0-start.md#a03-兩個範例專案)）。不使用介面時：
+在本機的 VS Code 執行命令面板的 `fw: New project…`（fw-host，[A0.2](a0-start.md#a02-擴充功能)），選 fw 版本與資料夾，名稱輸入 `diffbot_fw`，再按 **Open in Container**。不使用介面時：
 
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/peichunhuang-1/fw-humble:0.2.0 fw new diffbot_fw

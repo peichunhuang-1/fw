@@ -9,9 +9,9 @@ a change before any of this is [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | | fw | diffbot_fw, orb_slam3_fw |
 |---|---|---|
-| Version | `project(fw VERSION …)` in `fw/CMakeLists.txt` (editor and viewer `package.json` equal to it) | `<version>` in `package.xml` |
+| Version | `project(fw VERSION …)` in `fw/CMakeLists.txt` (editor and viewer `package.json` equal to it). fw-host (`fw/host/package.json`) has a version of its own, which `bump_version.sh` leaves alone: raise it by hand in the pull request that changes `fw/host/` | `<version>` in `package.xml` |
 | Release tag | `vX.Y.Z`, pre-release `vX.Y.Z-rc.N`, on a commit of `main` | the same |
-| Published | GitHub Release: `fw-humble_<v>_{amd64,arm64}.deb`, `fw-editor-<v>.vsix`, `fw-viewer-<v>.vsix`, `SHA256SUMS`; image `ghcr.io/peichunhuang-1/fw-humble:<v>` (both architectures; `X.Y` and `latest` follow final releases; `<v>-<arch>` each) | GitHub Release: `ros-humble-<name>_<v>_{amd64,arm64}.deb`, `SHA256SUMS`; notes say "Works with fw X.Y.x" |
+| Published | GitHub Release: `fw-humble_<v>_{amd64,arm64}.deb`, `fw-editor-<v>.vsix`, `fw-viewer-<v>.vsix`, `fw-host-<h>.vsix` (`<h>`: fw-host's own version; every release carries the current one), `SHA256SUMS`; image `ghcr.io/peichunhuang-1/fw-humble:<v>` (both architectures; `X.Y` and `latest` follow final releases; `<v>-<arch>` each) | GitHub Release: `ros-humble-<name>_<v>_{amd64,arm64}.deb`, `SHA256SUMS`; notes say "Works with fw X.Y.x" |
 | fw it uses | — | the `FROM` of `.devcontainer/Dockerfile`: its one pin of fw |
 | Workflows | `ci.yml` (pull requests, `main`; what runs: [CONTRIBUTING.md](CONTRIBUTING.md)), `release.yml` (tags) | `ci.yml`, `release.yml`, `bump-fw.yml` (by hand) |
 

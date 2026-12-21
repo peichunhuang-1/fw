@@ -1,6 +1,6 @@
 # 設計與分期計畫：機器人與世界的固定根目錄
 
-> 狀態：2026-12-21 **定案**（尚未開始實作；對應 [2026-12-20 中長期計畫](2026-12-20-plan-roadmap.md) 第 2 組）。已完成 `fw` 與 `../fw_sim` 雙邊程式碼探查，所有設計決策皆已由使用者逐點確認。依 [RELEASING.md](../../RELEASING.md)，`fw` 端變更歸屬下一個 minor 版本（`0.3.0`）。
+> 狀態：2026-12-21 **定案**；**已實作，待合併與發行**（2026-12-21）：`fw` 端 F0–F3 在分支 `feat/assets-root`，`fw_sim` 端 S0–S2 在 `fw_sim` 的分支 `feat/fixed-assets-root`，兩個範例專案的 `chore/fixed-assets-root` 跟著改；`fw` 升到 `0.3.0` 並發行後，範例專案再更新 `FROM` 與 submodule（[RELEASING.md](../../RELEASING.md)）。對應 [2026-12-20 中長期計畫](2026-12-20-plan-roadmap.md) 第 2 組。已完成 `fw` 與 `../fw_sim` 雙邊程式碼探查，所有設計決策皆已由使用者逐點確認。依 [RELEASING.md](../../RELEASING.md)，`fw` 端變更歸屬下一個 minor 版本（`0.3.0`）。
 
 ## 1. 定案摘要與核心分工
 
