@@ -77,6 +77,20 @@ prints the jobs, and on stderr which files decided it.
 
 Dependabot proposes the actions' updates in one pull request a month. It touches `ci.yml`, so everything runs on it.
 
+## Comments
+
+A comment says what the code cannot: the contract of a function or a field (units, ranges, what an empty value means),
+an invariant another place relies on (which mutex guards it, what must have happened first), or why it is done this
+way when a simpler way looks possible.
+
+- It describes the code as it is. What it was before, what changed and when is in git.
+- It does not cite the plans: no section numbers, milestones, dates or findings of a review. Which design rules a part
+  of the code follows is in the table of [docs/plans/framework/README.md](docs/plans/framework/README.md) §0.3. One
+  exception: a test or a fix that is there because of a failure names its note in `docs/plans/issues/`.
+- It does not repeat the line beside it.
+- The same goes for what fw prints and what it writes into a user's files: an error says what is wrong and what to write
+  instead, never where the plans say so.
+
 ## Before a pull request
 
 CI runs each test once, on runners with 2 CPUs (amd64, and arm64 on `main`). A race that fails one run in twenty
