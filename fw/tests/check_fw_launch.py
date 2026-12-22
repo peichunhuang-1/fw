@@ -88,9 +88,14 @@ text = pathlib.Path(launch).read_text() if os.path.isfile(launch) else ""
 check("_box('back', '10.0', session)" in text and "_box('front', '20.0', session)" in text, "stop seconds:\n" + text)
 check(scratch not in text and "'e2e.graph.yaml'" in text, "no absolute path:\n" + text)
 
-# A run: fw launch hands over to ros2 launch
+# A run: fw launch hands over to ros2 launch. What it writes goes to a folder of its own, as an installed package's does
+state = os.path.join(scratch, "state")
 proc = subprocess.Popen(
-    [fw, "launch"] + PROFILE + [graph], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    [fw, "launch"] + PROFILE + ["--runtime-dir", state, graph],
+    env=env,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT,
+    text=True,
 )
 rclpy.init()
 node = rclpy.create_node("fw_launch_test")
@@ -162,6 +167,10 @@ while True:
 check(sorted(b["box"] for b in mine) == ["back", "front"], f"the boxes of this graph: {listed}")
 check(all(b["launch_pid"] == proc.pid for b in mine), f"launch_pid is fw launch's: {proc.pid} {mine}")
 check(all(b["sha256"] == hashlib.sha256(graph_text.encode()).hexdigest() for b in mine), f"sha256: {mine}")
+check(
+    all(re.fullmatch(re.escape(os.path.join(state, "out", "runs")) + r"/[^/]+_e2e", b["session"]) for b in mine),
+    f"where the run records: {mine}",
+)
 front = next((b["pid"] for b in mine if b["box"] == "front"), 0)
 m = next_stats(front, lambda m: m["state"] == "active")
 check(m and m["stats"]["box_health"] == "ok" and any(h["handler"] for h in m["stats"]["handlers"]), f"stats: {m}")
@@ -205,7 +214,7 @@ node.destroy_node()
 rclpy.shutdown()
 
 # A run's launch file is under .fw/launch/, not among the graphs; the one beside the graph is --no-run's above
-ran = os.path.join(project, ".fw", "launch")
+ran = os.path.join(state, ".fw", "launch")
 # Under it the graph's folder in the project, so that graphs of one name in two folders do not share a file
 check(
     os.path.isfile(os.path.join(ran, "graphs", "e2e.launch.py"))
@@ -215,7 +224,7 @@ check(
 check(not os.path.exists(os.path.join(project, "graphs", "__pycache__")), "nothing of the run is left among the graphs")
 
 # Sessions: the launch made out/runs/<session> and, as nothing was recorded, removed it at exit
-runs = os.path.join(project, "out", "runs")
+runs = os.path.join(state, "out", "runs")
 check(
     os.path.isdir(runs) and os.listdir(runs) == [],
     f"an empty session folder is removed: {os.listdir(runs) if os.path.isdir(runs) else 'no out/runs'}",
