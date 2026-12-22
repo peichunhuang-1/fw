@@ -44,12 +44,12 @@ void check_manifest_abi(const YAML::Node& m, std::string& status, std::string& d
 
 PackageIndex read_package_index(const std::string* prefixes) {
     PackageIndex idx;
-    std::string list;
-    if (prefixes) list = *prefixes;
-    else if (const char* env = std::getenv("AMENT_PREFIX_PATH")) list = env;
-    std::stringstream ss(list);
-    for (std::string p; std::getline(ss, p, ':');)
-        if (!p.empty()) idx.prefixes.push_back(p);
+    if (!prefixes) {
+        idx.prefixes = internal::ament_prefixes();
+    } else {
+        for (auto& p : internal::split(*prefixes, ':'))
+            if (!p.empty()) idx.prefixes.push_back(std::move(p));
+    }
 
     std::map<std::string, std::size_t> pkg_index;     // package -> index in idx.packages
     std::map<std::string, std::string> block_owner;   // block -> package

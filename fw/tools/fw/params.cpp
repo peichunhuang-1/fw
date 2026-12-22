@@ -3,6 +3,28 @@
 #include "fw/runtime_dir.hpp"
 
 namespace fw_cli {
+namespace {
+// fw_agent's answer to a set, said; its exit code. committed_to: where fw params commit writes the value
+int print_set(const YAML::Node& r, const std::string& error, const std::string& uri, const std::string& value,
+              const char* committed_to) {
+    if (!r) {
+        std::fprintf(stderr, "fw params set: %s\n", error.c_str());
+        return 1;
+    }
+    if (!r["ok"].as<bool>()) {
+        if (r["error"]) std::fprintf(stderr, "fw params set: %s\n", r["error"].as<std::string>().c_str());
+        for (const auto& e : r["errors"]) std::fprintf(stderr, "fw params set: %s\n", e.as<std::string>().c_str());
+        return 1;
+    }
+    const std::string group = r["group"].as<std::string>();
+    std::printf("%s = %s: applied, pending (group '%s'); ", uri.c_str(), value.c_str(),
+                group.empty() ? "(default)" : group.c_str());
+    if (r["persist"].as<bool>()) std::printf("fw params commit writes it to %s\n", committed_to);
+    else std::printf("PERSIST(never): never written to the file\n");
+    return 0;
+}
+}  // namespace
+
 int params(int argc, char** argv) {
     if (argc < 1) return usage();
     const std::string sub = argv[0];
@@ -60,22 +82,7 @@ int params(int argc, char** argv) {
                     ",\"file\":" + fw::json_string("config://" + file) + ",\"key\":" + fw::json_string(scope) +
                     ",\"value\":" + fw::json_string(rest[1]) + "}",
                 error);
-            if (!r) {
-                std::fprintf(stderr, "fw params set: %s\n", error.c_str());
-                return 1;
-            }
-            if (!r["ok"].as<bool>()) {
-                if (r["error"]) std::fprintf(stderr, "fw params set: %s\n", r["error"].as<std::string>().c_str());
-                for (const auto& e : r["errors"])
-                    std::fprintf(stderr, "fw params set: %s\n", e.as<std::string>().c_str());
-                return 1;
-            }
-            const std::string g = r["group"].as<std::string>();
-            std::printf("%s = %s: applied, pending (group '%s')%s\n", rest[0].c_str(), rest[1].c_str(),
-                        g.empty() ? "(default)" : g.c_str(),
-                        r["persist"].as<bool>() ? "; fw params commit writes it to the instance's overrides file"
-                                                : "; PERSIST(never): never written to the file");
-            return 0;
+            return print_set(r, error, rest[0], rest[1], "the instance's overrides file");
         }
         if (rw_root != root) {
             std::string rt_err;
@@ -89,21 +96,7 @@ int params(int argc, char** argv) {
         const auto r = agent_request("{\"op\":\"set\"," + base + ",\"path\":" + fw::json_string(path) + ",\"key\":" +
                                          fw::json_string(scope) + ",\"value\":" + fw::json_string(rest[1]) + "}",
                                      error);
-        if (!r) {
-            std::fprintf(stderr, "fw params set: %s\n", error.c_str());
-            return 1;
-        }
-        if (!r["ok"].as<bool>()) {
-            if (r["error"]) std::fprintf(stderr, "fw params set: %s\n", r["error"].as<std::string>().c_str());
-            for (const auto& e : r["errors"]) std::fprintf(stderr, "fw params set: %s\n", e.as<std::string>().c_str());
-            return 1;
-        }
-        const std::string g = r["group"].as<std::string>();
-        std::printf("%s = %s: applied, pending (group '%s')%s\n", rest[0].c_str(), rest[1].c_str(),
-                    g.empty() ? "(default)" : g.c_str(),
-                    r["persist"].as<bool>() ? "; fw params commit writes it to the file"
-                                            : "; PERSIST(never): never written to the file");
-        return 0;
+        return print_set(r, error, rest[0], rest[1], "the file");
     }
     if (sub != "diff" && sub != "commit" && sub != "discard") return usage();
     if (rest.size() > 1 || (rest.size() == 1 && !parse_uri(rest[0]))) return usage();

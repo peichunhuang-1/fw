@@ -119,12 +119,6 @@ ProcOut run_cmd(const std::vector<std::string>& args, const fs::path& cwd = {},
     return res;
 }
 
-std::string trim_ws(std::string_view s) {
-    const auto b = s.find_first_not_of(" \t\r\n");
-    if (b == std::string_view::npos) return {};
-    return std::string(s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1));
-}
-
 std::string to_lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
@@ -147,72 +141,8 @@ struct PackageMeta {
     std::string maintainer;
     std::string maintainer_email;
     std::string license;
-    std::vector<std::string> deps;  // <depend>, <exec_depend>, <build_export_depend>
+    std::vector<std::string> deps;  // <depend>, <exec_depend>, <run_depend>, <build_export_depend>
 };
-
-std::string strip_xml_comments(const std::string& xml) {
-    std::string out;
-    std::size_t pos = 0;
-    while (pos < xml.size()) {
-        const auto c = xml.find("<!--", pos);
-        if (c == std::string::npos) {
-            out += xml.substr(pos);
-            break;
-        }
-        out += xml.substr(pos, c - pos);
-        const auto end = xml.find("-->", c + 4);
-        if (end == std::string::npos) break;
-        pos = end + 3;
-    }
-    return out;
-}
-
-std::string first_tag_text(const std::string& xml, const std::string& tag, std::string* attr_email = nullptr) {
-    const std::string open = "<" + tag;
-    std::size_t pos = 0;
-    while ((pos = xml.find(open, pos)) != std::string::npos) {
-        const std::size_t after = pos + open.size();
-        if (after >= xml.size() || !(xml[after] == '>' || std::isspace(static_cast<unsigned char>(xml[after])))) {
-            pos = after;
-            continue;
-        }
-        const auto gt = xml.find('>', after);
-        if (gt == std::string::npos) return {};
-        const auto close = xml.find("</" + tag + ">", gt + 1);
-        if (close == std::string::npos) return {};
-        if (attr_email) {
-            const std::string attrs = xml.substr(after, gt - after);
-            const auto em = attrs.find("email=\"");
-            if (em != std::string::npos) {
-                const auto q2 = attrs.find('"', em + 7);
-                if (q2 != std::string::npos) *attr_email = attrs.substr(em + 7, q2 - em - 7);
-            }
-        }
-        return trim_ws(xml.substr(gt + 1, close - gt - 1));
-    }
-    return {};
-}
-
-std::vector<std::string> all_tag_texts(const std::string& xml, const std::string& tag) {
-    std::vector<std::string> out;
-    const std::string open = "<" + tag;
-    std::size_t pos = 0;
-    while ((pos = xml.find(open, pos)) != std::string::npos) {
-        const std::size_t after = pos + open.size();
-        if (after >= xml.size() || !(xml[after] == '>' || std::isspace(static_cast<unsigned char>(xml[after])))) {
-            pos = after;
-            continue;
-        }
-        const auto gt = xml.find('>', after);
-        if (gt == std::string::npos) break;
-        const auto close = xml.find("</" + tag + ">", gt + 1);
-        if (close == std::string::npos) break;
-        const std::string v = trim_ws(xml.substr(gt + 1, close - gt - 1));
-        if (!v.empty()) out.push_back(v);
-        pos = close + tag.size() + 3;
-    }
-    return out;
-}
 
 bool parse_package_xml(const fs::path& xml_path, PackageMeta& out, std::string& error) {
     std::string raw;
@@ -220,17 +150,23 @@ bool parse_package_xml(const fs::path& xml_path, PackageMeta& out, std::string& 
         error = "cannot read " + xml_path.string();
         return false;
     }
-    const std::string xml = strip_xml_comments(raw);
-    out.name = first_tag_text(xml, "name");
-    out.version = first_tag_text(xml, "version");
-    out.description = first_tag_text(xml, "description");
-    out.maintainer = first_tag_text(xml, "maintainer", &out.maintainer_email);
-    out.license = first_tag_text(xml, "license");
+    const std::string xml = fw::internal::without_xml_comments(raw);
+    const auto first = [&](const char* tag) {
+        const auto found = fw::internal::xml_elements(xml, tag);
+        return found.empty() ? fw::internal::XmlElement{} : found.front();
+    };
+    out.name = first("name").text;
+    out.version = first("version").text;
+    out.description = first("description").text;
+    out.license = first("license").text;
+    const auto maintainer = first("maintainer");
+    out.maintainer = maintainer.text;
+    if (const auto at = maintainer.attributes.find("email=\""); at != std::string::npos)
+        out.maintainer_email = maintainer.attributes.substr(at + 7, maintainer.attributes.find('"', at + 7) - at - 7);
     std::set<std::string> seen;
-    for (const char* tag : {"depend", "exec_depend", "build_export_depend"}) {
-        for (const auto& d : all_tag_texts(xml, tag))
-            if (seen.insert(d).second) out.deps.push_back(d);
-    }
+    for (const char* tag : {"depend", "exec_depend", "run_depend", "build_export_depend"})
+        for (const auto& d : fw::internal::xml_elements(xml, tag))
+            if (!d.text.empty() && seen.insert(d.text).second) out.deps.push_back(d.text);
     if (out.name.empty()) {
         error = xml_path.string() + ": missing <name>";
         return false;
@@ -271,14 +207,14 @@ std::string resolve_rosdep_apt(const std::string& dep, const std::string& distro
     const auto r = run_cmd({"rosdep", "resolve", dep, "--rosdistro", distro});
     if (r.code != 0) {
         std::istringstream lines(r.err + "\n" + r.out);
-        for (std::string line; std::getline(lines, line) && why.empty();) why = trim_ws(line);
+        for (std::string line; std::getline(lines, line) && why.empty();) why = trim(line);
         if (why.empty()) why = r.code < 0 ? "rosdep could not be run" : "rosdep resolve failed";
         return {};
     }
     std::istringstream in(r.out);
     bool after_apt = false;
     for (std::string line; std::getline(in, line);) {
-        const std::string t = trim_ws(line);
+        const std::string t = trim(line);
         if (t == "#apt") {
             after_apt = true;
             continue;
@@ -299,11 +235,7 @@ std::string resolve_rosdep_apt(const std::string& dep, const std::string& distro
 // would be a guessed name that makes the .deb uninstallable (eigen is libeigen3-dev, not ros-humble-eigen).
 bool installed_ros_package(const std::string& dep, const std::string& distro) {
     std::vector<fs::path> prefixes = {fs::path("/opt/ros") / distro};
-    if (const char* a = std::getenv("AMENT_PREFIX_PATH"); a && *a) {
-        std::istringstream in(a);
-        for (std::string p; std::getline(in, p, ':');)
-            if (!p.empty()) prefixes.emplace_back(p);
-    }
+    for (const auto& p : ament_prefixes()) prefixes.emplace_back(p);
     std::error_code ec;
     for (const auto& p : prefixes)
         if (fs::exists(p / "share" / dep / "package.xml", ec)) return true;
@@ -369,7 +301,7 @@ struct FwPin {
 FwPin fw_pin(const std::string& distro) {
     std::string v = FW_VERSION;
     const auto q = run_cmd({"dpkg-query", "-W", "-f=${Version}", "fw-" + distro});
-    if (q.code == 0 && !trim_ws(q.out).empty()) v = trim_ws(q.out);
+    if (q.code == 0 && !trim(q.out).empty()) v = trim(q.out);
     // X.Y from the version: digits, a dot, digits
     std::size_t i = 0;
     auto digits = [&] {
@@ -502,12 +434,12 @@ private:
         }
 
         const auto arch_r = run_cmd({"dpkg", "--print-architecture"});
-        if (arch_r.code != 0 || trim_ws(arch_r.out).empty()) {
+        if (arch_r.code != 0 || trim(arch_r.out).empty()) {
             std::fprintf(stderr, "fw pack: cannot determine dpkg architecture (is dpkg installed?): %s\n",
                          arch_r.err.c_str());
             return false;
         }
-        arch = trim_ws(arch_r.out);
+        arch = trim(arch_r.out);
         deb_pkg = "ros-" + distro + "-" + to_kebab(meta.name);
         const fs::path dir = fs::absolute(out_dir.empty() ? root : out_dir).lexically_normal();
         std::error_code ec;
@@ -645,8 +577,8 @@ private:
 
     // ---- Depends: the ABI pin, package.xml's, dpkg-shlibdeps', and those ldd finds ----
     void add_dep(const std::string& item) {
-        const std::string d = trim_ws(item);
-        const std::string bare = trim_ws(d.substr(0, d.find_first_of(" (|")));
+        const std::string d = trim(item);
+        const std::string bare = trim(d.substr(0, d.find_first_of(" (|")));
         if (!bare.empty() && bare != deb_pkg && dep_names.insert(bare).second) deps.insert(d);
     }
 
@@ -701,7 +633,7 @@ private:
             for (std::string line; std::getline(in, line);) {
                 const auto arrow = line.find("=> ");
                 if (arrow == std::string::npos) continue;
-                std::string rest = trim_ws(line.substr(arrow + 3));
+                std::string rest = trim(line.substr(arrow + 3));
                 const auto sp = rest.find(' ');
                 if (sp != std::string::npos) rest.resize(sp);
                 if (rest.rfind(ros_pfx, 0) == 0) ros_sos.insert(rest);
@@ -715,7 +647,7 @@ private:
                 const auto q = run_cmd({"dpkg-query", "-W", "-f=${Depends}", "fw-" + distro});
                 std::istringstream ss(q.out);
                 for (std::string item; std::getline(ss, item, ',');) {
-                    std::string name = trim_ws(item);
+                    std::string name = trim(item);
                     const auto cut = name.find_first_of(" (:");
                     if (cut != std::string::npos) name.resize(cut);
                     if (!name.empty()) fw_deps.insert(name);
@@ -728,7 +660,7 @@ private:
             for (std::string line; std::getline(in, line);) {
                 const auto colon = line.find(':');
                 if (colon == std::string::npos) continue;
-                const std::string pkg = trim_ws(line.substr(0, colon));
+                const std::string pkg = trim(line.substr(0, colon));
                 if (pkg.empty() || pkg == "ros-" + distro + "-ros-base" || pkg == "fw-" + distro || pkg == deb_pkg)
                     continue;
                 if (!dep_names.count(pkg) && !fw_deps.count(pkg)) {

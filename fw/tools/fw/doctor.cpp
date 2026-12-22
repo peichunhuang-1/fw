@@ -9,16 +9,6 @@ namespace fw_cli {
 
 namespace {
 
-std::vector<std::string> split_colon_env(const char* name) {
-    std::vector<std::string> out;
-    const char* env = std::getenv(name);
-    if (!env || !*env) return out;
-    std::stringstream ss(env);
-    for (std::string item; std::getline(ss, item, ':');)
-        if (!item.empty()) out.push_back(std::move(item));
-    return out;
-}
-
 std::string executable_path() {
     std::error_code ec;
     const fs::path exe = fs::read_symlink("/proc/self/exe", ec);
@@ -220,7 +210,7 @@ int doctor(int argc, char** argv) {
 
     const char* ros_env = std::getenv("ROS_DISTRO");
     const std::string ros_distro = (ros_env && *ros_env) ? std::string(ros_env) : std::string();
-    const auto prefixes = split_colon_env("AMENT_PREFIX_PATH");
+    const auto prefixes = ament_prefixes();
     const auto dox_ver = fw::doc::probe_doxygen();
     const auto udocs = user_docs_dir();
     const auto adocs = builtin_api_docs_dir();

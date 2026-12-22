@@ -29,20 +29,12 @@ std::optional<AdapterMsg> adapter_msg(std::string s) {
 
 // A .msg's file under the prefixes of AMENT_PREFIX_PATH (the first has it), or empty
 fs::path msg_file(const AdapterMsg& m) {
-    const char* env = std::getenv("AMENT_PREFIX_PATH");
-    std::stringstream prefixes(env ? env : "");
-    for (std::string prefix; std::getline(prefixes, prefix, ':');) {
+    for (const auto& prefix : ament_prefixes()) {
         std::error_code ec;
         const fs::path f = fs::path(prefix) / "share" / m.pkg / "msg" / (m.name + ".msg");
-        if (!prefix.empty() && fs::is_regular_file(f, ec)) return f;
+        if (fs::is_regular_file(f, ec)) return f;
     }
     return {};
-}
-
-std::string trimmed_text(std::string v) {
-    v.erase(0, v.find_first_not_of(" \t\r"));
-    v.erase(v.find_last_not_of(" \t\r") + 1);
-    return v;
 }
 
 // A .msg's fields as its file writes them (type and name; comments and constants left out)
@@ -50,7 +42,7 @@ std::vector<std::string> msg_fields(const fs::path& file) {
     std::vector<std::string> out;
     std::ifstream in(file);
     for (std::string line; std::getline(in, line);) {
-        line = trimmed_text(line.substr(0, line.find('#')));
+        line = trim(line.substr(0, line.find('#')));
         if (line.empty() || line.find('=') != std::string::npos) continue;
         std::stringstream words(line);
         std::string type, name;
@@ -67,12 +59,12 @@ std::vector<std::string> struct_members(const fs::path& header, const std::strin
     int depth = 0;
     bool inside = false;
     for (std::string line; std::getline(in, line);) {
-        const std::string t = trimmed_text(line);
+        const std::string t = trim(line);
         if (!inside) {
             const std::string head = "struct " + name;
             const auto at = t.find(head);
             if (at == std::string::npos) continue;
-            const std::string rest = trimmed_text(t.substr(at + head.size()));
+            const std::string rest = trim(t.substr(at + head.size()));
             if (rest.empty() || rest[0] != '{') continue;  // a declaration, or another name that starts with it
             inside = true;
             depth = 0;
@@ -80,7 +72,7 @@ std::vector<std::string> struct_members(const fs::path& header, const std::strin
         const int before = depth;
         for (const char c : t) depth += c == '{' ? 1 : c == '}' ? -1 : 0;
         if (before == 1 && depth == 1 && !t.empty() && t.rfind("//", 0) != 0) {
-            const std::string code = trimmed_text(t.substr(0, t.find("//")));
+            const std::string code = trim(t.substr(0, t.find("//")));
             if (!code.empty() && code.back() == ';' && code.find('(') == std::string::npos) out.push_back(t);
         }
         if (inside && depth <= 0 && t.find('}') != std::string::npos) break;
@@ -180,7 +172,7 @@ bool register_adapter(const fs::path& header, const std::string& cpp, const std:
         text = ss.str();
     }
     auto bare = [](std::string v) {
-        v = trimmed_text(v);
+        v = trim(v);
         if (v.rfind("::", 0) == 0) v.erase(0, 2);
         return v;
     };
@@ -193,17 +185,16 @@ bool register_adapter(const fs::path& header, const std::string& cpp, const std:
         std::string line = text.substr(start, end - start);
         const bool cr = !line.empty() && line.back() == '\r';
         if (cr) line.pop_back();
-        if (trimmed_text(line) == include) included = true;
+        if (trim(line) == include) included = true;
         const auto comma = line.rfind(head, 0) == 0 ? line.find(',', head.size()) : std::string::npos;
         const auto q1 = comma == std::string::npos ? comma : line.find('"', comma);
         const auto q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
         const auto shut = q2 == std::string::npos ? q2 : line.find_first_not_of(" \t", q2 + 1);
-        if (shut != std::string::npos && line[shut] == ')' &&
-            trimmed_text(line.substr(comma + 1, q1 - comma - 1)).empty() &&
+        if (shut != std::string::npos && line[shut] == ')' && trim(line.substr(comma + 1, q1 - comma - 1)).empty() &&
             bare(line.substr(head.size(), comma - head.size())) == bare(cpp) &&
             line.substr(q1 + 1, q2 - q1 - 1) == id) {
-            std::string rest = trimmed_text(line.substr(shut + 1));
-            if (!rest.empty() && rest[0] == ';') rest = trimmed_text(rest.substr(1));
+            std::string rest = trim(line.substr(shut + 1));
+            if (!rest.empty() && rest[0] == ';') rest = trim(rest.substr(1));
             if (rest.empty() || rest.rfind("//", 0) == 0) {
                 ++found;
                 line_at = start;

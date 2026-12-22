@@ -950,7 +950,7 @@ private:
         BuildNeeds needs;
         if (!types.ros_packages.empty() || !types.fw_packages.empty() || types.ros) {
             if (write) {
-                needs = add_build_needs(root, types, true);
+                needs = add_build_needs(root, types);
             } else {
                 std::vector<BuildFileChange> ignored;
                 needs = plan_build_needs(root, types, r.unsaved_files, ignored);

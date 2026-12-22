@@ -46,14 +46,17 @@
 #include "fw/sim_protocol.hpp"
 #include "fw/tree_file.hpp"
 #include "../../src/bt_xml.hpp"
+#include "../../src/package_xml.hpp"
 #include "../../src/rec.hpp"
 #include "../../src/text.hpp"
 
 namespace fw_cli {
+using fw::internal::ament_prefixes;
 using fw::internal::ends_with;
 using fw::internal::joined;
 using fw::internal::json_string;
 using fw::internal::read_text;
+using fw::internal::split;
 using fw::internal::starts_with;
 using fw::internal::strings_json;
 using fw::internal::trim;
@@ -234,6 +237,20 @@ struct ScaffoldTypes {
     }
 };
 
+// registrations.cpp
+// A FW_REGISTER_TYPE, FW_ENUM, FW_PARAMS or FW_HARDWARE that starts a line of a header, as it is written there. One
+// made by a macro of the project's own is not seen.
+struct Registration {
+    std::string cpp;   // the C++ type
+    std::string id;    // its name in graphs; FW_PARAMS, FW_HARDWARE: the C++ name
+    std::string wire;  // the .msg type it crosses boxes as; empty: it cannot
+    std::string view;  // the .msg type a tap has it as (VIEW); empty: none
+    bool is_enum = false;
+    std::vector<std::string> names;  // FW_ENUM's
+};
+std::vector<Registration> registrations(const std::string& header);
+bool is_header(const fs::path& file);
+
 // types.cpp
 struct TypeRow {
     std::string id, source, group, wire, cpp, header;  // empty wire: in-process (cannot cross boxes)
@@ -254,7 +271,7 @@ struct ServiceRow {
 std::string package_name(const std::string& root);
 std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::string>& errors,
                                    const std::map<std::string, std::string>& unsaved = {});
-std::vector<ServiceRow> collect_services(const std::string& root, std::vector<std::string>& errors,
+std::vector<ServiceRow> collect_services(const std::string& root,
                                          const std::map<std::string, std::string>& unsaved = {});
 int types(int argc, char** argv);
 
@@ -272,7 +289,7 @@ struct BuildFileChange {
     std::string before;  // original content
     std::string after;   // updated content
 };
-BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types, bool write = true);
+BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types);
 BuildNeeds plan_build_needs(const std::string& root, const ScaffoldTypes& types,
                             const std::map<std::string, std::string>& unsaved, std::vector<BuildFileChange>& changes);
 // The project's own message, msg/<Name>.msg, in CMakeLists.txt and package.xml, with the packages its fields use

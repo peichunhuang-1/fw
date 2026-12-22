@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -37,16 +38,6 @@ inline std::string trim(std::string_view s) {
     return std::string(s.substr(first, s.find_last_not_of(" \t\r\n") - first + 1));
 }
 
-// What package.xml of the folder says between <tag> and </tag>: its name, its version. Empty when it does not say.
-inline std::string package_xml(const std::filesystem::path& folder, const std::string& tag) {
-    std::string xml;
-    if (!read_text(folder / "package.xml", xml)) return {};
-    const auto open = xml.find("<" + tag + ">"), close = xml.find("</" + tag + ">");
-    if (open == std::string::npos || close == std::string::npos || close < open) return {};
-    const auto from = open + tag.size() + 2;
-    return trim(std::string_view(xml).substr(from, close - from));
-}
-
 // A name in a graph or a tree (a block's, a port's), and a segment of a ROS name: a letter, then letters, digits and _
 inline bool plain_name(std::string_view s) {
     if (s.empty() || !std::isalpha(static_cast<unsigned char>(s[0]))) return false;
@@ -61,8 +52,28 @@ inline std::string joined(const std::vector<std::string>& parts, const std::stri
     return out;
 }
 
+// The parts of s between the separators, empty ones too: "a,,b" has three, "" has one
+inline std::vector<std::string> split(std::string_view s, char separator) {
+    std::vector<std::string> out;
+    for (std::size_t from = 0;;) {
+        const auto to = s.find(separator, from);
+        out.emplace_back(s.substr(from, to == std::string_view::npos ? to : to - from));
+        if (to == std::string_view::npos) return out;
+        from = to + 1;
+    }
+}
+
+// The folders of AMENT_PREFIX_PATH, in its order
+inline std::vector<std::string> ament_prefixes() {
+    const char* env = std::getenv("AMENT_PREFIX_PATH");
+    std::vector<std::string> out;
+    for (auto& p : split(env ? env : "", ':'))
+        if (!p.empty()) out.push_back(std::move(p));
+    return out;
+}
+
 // A JSON string literal, quotes included
-inline std::string json_string(const std::string& s) {
+inline std::string json_string(std::string_view s) {
     std::string q = "\"";
     for (const unsigned char c : s) {
         switch (c) {

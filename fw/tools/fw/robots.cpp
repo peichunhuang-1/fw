@@ -44,16 +44,6 @@ bool is_robots_entry(const std::string& s, const std::string& target) {
     return s.find(t + ",") != std::string::npos || ends_with(s, t);
 }
 
-std::string json_escape(const std::string& s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s) {
-        if (c == '"' || c == '\\') out += '\\', out += c;
-        else out += c;
-    }
-    return out;
-}
-
 std::string devcontainer_status(const std::string& root, fs::path& file_out) {
     if (root.empty()) return "none";
     file_out = fs::path(root) / ".devcontainer" / "devcontainer.json";
@@ -261,7 +251,7 @@ int robots_migrate_cmd(const std::string& root_arg) {
     // entry is replaced where it is, else the entry goes into the mounts array there is, else a mounts key (and the
     // initializeCommand) goes in after the opening brace, where a trailing comma is always valid
     const std::string fixed_mount = fw::internal::fixed_devcontainer_mount();
-    const std::string init_json_val = json_escape(fw::internal::fixed_devcontainer_init_command());
+    const std::string init_command = json_string(fw::internal::fixed_devcontainer_init_command());
     constexpr std::size_t kNone = std::string::npos;
     bool is_compose = false, has_fixed_mount = false, has_init = false;
     std::size_t open_brace = kNone, mounts_key = kNone, legacy_comment = kNone;
@@ -373,7 +363,7 @@ int robots_migrate_cmd(const std::string& root_arg) {
     }
     if (!has_init)
         lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(open_brace + 1),
-                     "  \"initializeCommand\": \"" + init_json_val + "\",");
+                     "  \"initializeCommand\": " + init_command + ",");
 
     std::string out;
     for (const auto& l : lines) out += l + (crlf ? "\r\n" : "\n");

@@ -320,44 +320,7 @@ std::string package_xml_with_message(const std::string& before, const std::vecto
 }  // namespace
 
 // Both files, for what the scaffolded file uses. This package's own messages are generated in it, which is more than a
-// line to add: they are left to be said. write: false only computes needs (for fw spec check).
-BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types, bool write) {
-    BuildNeeds needs;
-    const std::string own = package_name(root);
-    std::vector<std::string> packages;
-    for (const auto& p : types.ros_packages)
-        if (p != own) packages.push_back(p);
-    std::vector<std::pair<std::string, std::string>> fw_pkgs;
-    for (const auto& kv : types.fw_packages)
-        if (kv.first != own) fw_pkgs.push_back(kv);
-    std::vector<std::string> xml_pkgs = packages;
-    for (const auto& [p, _] : fw_pkgs)
-        if (std::find(xml_pkgs.begin(), xml_pkgs.end(), p) == xml_pkgs.end()) xml_pkgs.push_back(p);
-    const fs::path cmake = fs::path(root) / "CMakeLists.txt", xml = fs::path(root) / "package.xml";
-    std::string cmake_text, xml_text;
-    if (!read_text(cmake, cmake_text)) {
-        needs.left.push_back("CMakeLists.txt was not changed: it cannot be read");
-    } else {
-        if (packages.size() != types.ros_packages.size() &&
-            cmake_calls(cmake_text, "rosidl_generate_interfaces").empty())
-            needs.left.push_back("CMakeLists.txt was not changed for " + own +
-                                 "'s own messages: it has no rosidl_generate_interfaces()");
-        const std::string now = packages.empty() && fw_pkgs.empty() && !types.ros
-                                    ? cmake_text
-                                    : cmake_with(cmake_text, packages, fw_pkgs, types.ros, types.image, needs);
-        if (write && now != cmake_text && !(std::ofstream(cmake, std::ios::binary | std::ios::trunc) << now).flush())
-            needs.left.push_back("CMakeLists.txt was not changed: it cannot be written");
-    }
-    if (xml_pkgs.empty()) return needs;
-    if (!read_text(xml, xml_text)) {
-        needs.left.push_back("package.xml was not changed: it cannot be read");
-    } else {
-        const std::string now = package_xml_with(xml_text, xml_pkgs, needs);
-        if (write && now != xml_text && !(std::ofstream(xml, std::ios::binary | std::ios::trunc) << now).flush())
-            needs.left.push_back("package.xml was not changed: it cannot be written");
-    }
-    return needs;
-}
+// line to add: they are left to be said.
 BuildNeeds plan_build_needs(const std::string& root, const ScaffoldTypes& types,
                             const std::map<std::string, std::string>& unsaved, std::vector<BuildFileChange>& changes) {
     BuildNeeds needs;
@@ -401,23 +364,8 @@ BuildNeeds plan_build_needs(const std::string& root, const ScaffoldTypes& types,
     }
     return needs;
 }
+
 // The project's own message in both files
-BuildNeeds add_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps) {
-    BuildNeeds needs;
-    for (const bool cmake : {true, false}) {
-        const fs::path file = fs::path(root) / (cmake ? "CMakeLists.txt" : "package.xml");
-        std::string text;
-        if (!read_text(file, text)) {
-            needs.left.push_back(file.filename().string() + " was not changed: it cannot be read");
-            continue;
-        }
-        const std::string now = cmake ? cmake_with_message(text, msg, deps, needs)
-                                      : package_xml_with_message(text, deps, needs);
-        if (now != text && !(std::ofstream(file, std::ios::binary | std::ios::trunc) << now).flush())
-            needs.left.push_back(file.filename().string() + " was not changed: it cannot be written");
-    }
-    return needs;
-}
 BuildNeeds plan_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps,
                               const std::map<std::string, std::string>& unsaved,
                               std::vector<BuildFileChange>& changes) {
@@ -435,6 +383,28 @@ BuildNeeds plan_message_build(const std::string& root, const std::string& msg, c
                                       : package_xml_with_message(text, deps, needs);
         if (now != text) changes.push_back({rel, text, now});
     }
+    return needs;
+}
+
+namespace {
+void write_changes(const std::string& root, const std::vector<BuildFileChange>& changes, BuildNeeds& needs) {
+    for (const auto& c : changes)
+        if (!(std::ofstream(fs::path(root) / c.rel, std::ios::binary | std::ios::trunc) << c.after).flush())
+            needs.left.push_back(c.rel + " was not changed: it cannot be written");
+}
+}  // namespace
+
+BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types) {
+    std::vector<BuildFileChange> changes;
+    BuildNeeds needs = plan_build_needs(root, types, {}, changes);
+    write_changes(root, changes, needs);
+    return needs;
+}
+
+BuildNeeds add_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps) {
+    std::vector<BuildFileChange> changes;
+    BuildNeeds needs = plan_message_build(root, msg, deps, {}, changes);
+    write_changes(root, changes, needs);
     return needs;
 }
 }  // namespace fw_cli

@@ -12,87 +12,34 @@
 namespace fw_cli {
 namespace {
 
-bool is_hdr_ext(const fs::path& p) {
-    const std::string ext = p.extension().string();
-    return ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx";
-}
-
-// Fast header scan for declared types under types/ and params/ (including types not yet used by any block)
+// The types that the headers under types/ and params/ register, those no block uses yet too
 void scan_declared_package_types(const fs::path& source_dir, const std::string& pkg,
                                  std::vector<fw::ManifestDeclaredType>& out) {
     std::error_code ec;
-    auto trimmed = [](std::string v) {
-        const auto a = v.find_first_not_of(" \t\r");
-        if (a == std::string::npos) return std::string();
-        return v.substr(a, v.find_last_not_of(" \t\r") - a + 1);
-    };
     for (const char* dir : {"types", "params"}) {
         const fs::path d = source_dir / dir;
         if (!fs::is_directory(d, ec)) continue;
         std::vector<fs::path> files;
         for (const auto& e : fs::recursive_directory_iterator(d, ec))
-            if (e.is_regular_file(ec) && is_hdr_ext(e.path())) files.push_back(e.path());
+            if (e.is_regular_file(ec) && is_header(e.path())) files.push_back(e.path());
         std::sort(files.begin(), files.end());
         for (const auto& f : files) {
-            std::string disk;
-            if (!read_text(f, disk)) continue;
+            std::string text;
+            if (!read_text(f, text)) continue;
             const std::string rel = fs::relative(f, source_dir, ec).generic_string();
-            const std::string pub_hdr = pkg.empty() ? std::string() : (pkg + "/" + rel);
-            std::istringstream in(disk);
-            for (std::string line; std::getline(in, line);) {
-                const bool params = line.rfind("FW_PARAMS(", 0) == 0 || line.rfind("FW_HARDWARE(", 0) == 0;
-                const bool is_enum = line.rfind("FW_ENUM(", 0) == 0;
-                if (!params && !is_enum && line.rfind("FW_REGISTER_TYPE(", 0) != 0) continue;
-                const auto open = line.find('('), end = line.find_first_of(",)", open);
-                if (end == std::string::npos) continue;
-                const std::string cpp = trimmed(line.substr(open + 1, end - open - 1));
-                if (cpp.empty()) continue;
+            for (auto& r : registrations(text)) {
                 // Service Request / Response types stay on call / serve ports, not in manifest.types[]
-                if (ends_with(cpp, "::Request") || ends_with(cpp, "::Response")) continue;
+                if (ends_with(r.cpp, "::Request") || ends_with(r.cpp, "::Response")) continue;
                 fw::ManifestDeclaredType dt;
-                dt.cpp = cpp;
-                dt.name = cpp;
+                dt.cpp = std::move(r.cpp);
+                dt.name = std::move(r.id);
                 dt.file = rel;
-                dt.public_header = pub_hdr;
-                dt.is_enum = is_enum;
-                if (!params) {
-                    const auto q1 = line.find('"', end), q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
-                    if (line[end] != ',' || q2 == std::string::npos) continue;
-                    dt.name = line.substr(q1 + 1, q2 - q1 - 1);
-                    std::string rest = line.substr(q2 + 1), third;
-                    for (int depth = 1;;) {
-                        std::size_t i = 0;
-                        for (; i < rest.size() && depth > 0; ++i) depth += rest[i] == '(' ? 1 : rest[i] == ')' ? -1 : 0;
-                        third += rest.substr(0, depth > 0 ? i : i - 1);
-                        if (depth == 0 || !std::getline(in, rest)) break;
-                    }
-                    third = trimmed(third);
-                    if (!third.empty() && third[0] == ',') third = trimmed(third.substr(1));
-                    if (is_enum) {
-                        for (std::size_t at = 0; at <= third.size();) {
-                            const auto comma = third.find(',', at);
-                            const std::string n = trimmed(
-                                third.substr(at, comma == std::string::npos ? comma : comma - at));
-                            if (!n.empty()) dt.enum_names.push_back(n);
-                            if (comma == std::string::npos) break;
-                            at = comma + 1;
-                        }
-                    } else if (third.rfind("VIEW", 0) == 0) {
-                        const auto vo = third.find('('), vc = third.find_first_of(",)", vo);
-                        if (vo != std::string::npos && vc != std::string::npos) {
-                            std::string v = trimmed(third.substr(vo + 1, vc - vo - 1));
-                            if (v.rfind("::", 0) == 0) v.erase(0, 2);
-                            const auto a = v.find("::msg::");
-                            dt.view = (a != std::string::npos) ? (v.substr(0, a) + "/msg/" + v.substr(a + 7)) : v;
-                        }
-                    } else if (!third.empty()) {
-                        if (third.rfind("::", 0) == 0) third.erase(0, 2);
-                        const auto a = third.find("::msg::");
-                        dt.wire = (a != std::string::npos) ? (third.substr(0, a) + "/msg/" + third.substr(a + 7))
-                                                           : third;
-                    }
-                }
-                if (!dt.name.empty() && dt.name.find_first_of(" \t") == std::string::npos) out.push_back(std::move(dt));
+                dt.public_header = pkg.empty() ? std::string() : pkg + "/" + rel;
+                dt.is_enum = r.is_enum;
+                dt.enum_names = std::move(r.names);
+                dt.view = std::move(r.view);
+                dt.wire = std::move(r.wire);
+                out.push_back(std::move(dt));
             }
         }
     }

@@ -184,6 +184,7 @@ add_executable(fw
   tools/fw/cpp_scan.cpp
   tools/fw/spec_rename.cpp
   tools/fw/source_text.cpp
+  tools/fw/registrations.cpp
   tools/fw/types.cpp
   tools/fw/bt.cpp
   tools/fw/data.cpp

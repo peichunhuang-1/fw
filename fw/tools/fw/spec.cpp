@@ -66,10 +66,6 @@ bool json_number(const std::string& v) {
 namespace {
 const std::vector<std::string> kNumberTypes = {"int8",   "int16",  "int32",  "int64",   "uint8",
                                                "uint16", "uint32", "uint64", "float32", "float64"};
-std::string strip(const std::string& s) {
-    const auto a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
-    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
-}
 bool digits_only(const std::string& s) {
     return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); });
 }
@@ -98,11 +94,11 @@ std::vector<std::string> top_level(const std::string& s, bool angles) {
         if (c == '(' || c == '{' || c == '[' || (angles && c == '<')) ++depth;
         else if (c == ')' || c == '}' || c == ']' || (angles && c == '>')) --depth;
         else if (c == ',' && depth == 0) {
-            out.push_back(strip(s.substr(from, i - from)));
+            out.push_back(trim(s.substr(from, i - from)));
             from = i + 1;
         }
     }
-    out.push_back(strip(s.substr(from)));
+    out.push_back(trim(s.substr(from)));
     return out;
 }
 }  // namespace
@@ -159,18 +155,18 @@ std::string field_cpp(const FieldShape& f, ScaffoldTypes& types) {
 
 std::string member_declaration(const std::string& cpp, const std::string& name) {
     const auto at = array_dims_at(cpp);
-    return at == std::string::npos ? cpp + " " + name : strip(cpp.substr(0, at)) + " " + name + cpp.substr(at);
+    return at == std::string::npos ? cpp + " " + name : trim(cpp.substr(0, at)) + " " + name + cpp.substr(at);
 }
 
 std::string field_type_of(const std::string& spelling, const std::function<std::string(const std::string&)>& id_of) {
-    std::string c = strip(spelling);
+    std::string c = trim(spelling);
     if (c.rfind("::", 0) == 0) c = c.substr(2);
     // A C array, T[A][B]: A of (B of T), so the FieldType is T[B][A]
     if (const auto at = array_dims_at(c); at != std::string::npos) {
         std::string t = field_type_of(c.substr(0, at), id_of), dims;
         for (std::size_t i = at; i < c.size();) {
             const auto close = c.find(']', i);
-            const std::string n = close == std::string::npos ? "" : strip(c.substr(i + 1, close - i - 1));
+            const std::string n = close == std::string::npos ? "" : trim(c.substr(i + 1, close - i - 1));
             if (c[i] != '[' || close == std::string::npos || n.size() > 9 || n[0] == '0' || !digits_only(n)) return {};
             dims = "[" + n + "]" + dims;
             i = close + 1;
@@ -395,16 +391,6 @@ const Key* find_key(const std::string& object, const std::string& name) {
     for (const auto& k : kKeys)
         if (object == k.object && name == k.name) return &k;
     return nullptr;
-}
-std::vector<std::string> split(const std::string& s, char sep) {
-    std::vector<std::string> out;
-    std::size_t at = 0;
-    for (;;) {
-        const auto next = s.find(sep, at);
-        out.push_back(s.substr(at, next == std::string::npos ? next : next - at));
-        if (next == std::string::npos) return out;
-        at = next + 1;
-    }
 }
 std::vector<std::string> kinds_of(const Key& k) { return std::string(k.kinds) == "*" ? kKinds : split(k.kinds, ','); }
 bool applies(const Key& k, const std::string& kind) {
@@ -1593,10 +1579,10 @@ bool json_literal(const std::string& v) {
 std::string value_json(const std::string& v) { return json_literal(v) ? v : "{\"cpp\":" + json_string(v) + "}"; }
 // A list's value, {1, 0, 0}, as a JSON array when each of its values is a literal; false otherwise
 bool list_json(const std::string& v, std::size_t dims, std::string& out) {
-    const std::string t = strip(v);
+    const std::string t = trim(v);
     if (t.size() < 2 || t.front() != '{' || t.back() != '}') return false;
     std::vector<std::string> items;
-    if (!strip(t.substr(1, t.size() - 2)).empty())
+    if (!trim(t.substr(1, t.size() - 2)).empty())
         for (const auto& x : top_level(t.substr(1, t.size() - 2), false)) {
             std::string item = x;
             if (dims > 1 ? !list_json(x, dims - 1, item) : !json_literal(x)) return false;

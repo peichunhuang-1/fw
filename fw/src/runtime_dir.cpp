@@ -1,4 +1,5 @@
 #include "fw/runtime_dir.hpp"
+#include "package_xml.hpp"
 #include "text.hpp"
 
 #include <unistd.h>

@@ -23,6 +23,7 @@
 #include "fw/robot_file.hpp"
 #include "fw/robot_hardware.hpp"
 #include "fw/sim_protocol.hpp"
+#include "../text.hpp"
 
 #ifndef FW_VERSION
 #define FW_VERSION "0.0.0"
@@ -34,6 +35,8 @@
 namespace fw::ros {
 
 namespace {
+
+using internal::json_string;
 
 constexpr int kProto = sim_protocol::proto;
 
@@ -62,19 +65,6 @@ WorldSubscriptions subscribe_world(rclcpp::Node& node, std::function<void(const 
             f(static_cast<std::int64_t>(c.clock.sec) * 1000000000 + c.clock.nanosec);
         });
     return s;
-}
-
-std::string json_string(const std::string& v) {
-    std::string o = "\"";
-    for (const char c : v) {
-        if (c == '"' || c == '\\') o += '\\', o += c;
-        else if (static_cast<unsigned char>(c) < 0x20) {
-            char b[8];
-            std::snprintf(b, sizeof b, "\\u%04x", c);
-            o += b;
-        } else o += c;
-    }
-    return o + "\"";
 }
 
 std::string str(const YAML::Node& n) { return n && n.IsScalar() ? n.Scalar() : std::string(); }

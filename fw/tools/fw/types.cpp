@@ -17,65 +17,47 @@ std::string package_name(const std::string& root) {
     return root.empty() ? "" : fw::internal::package_xml(root, "name");
 }
 namespace {
-bool is_header_file(const std::string& file) {
-    const auto ext = fs::path(file).extension().string();
-    return ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx";
-}
-
-// .msg types of the ROS environment: share/<pkg>/msg/*.msg under each AMENT_PREFIX_PATH prefix; the first wins
-void ros_message_types(std::vector<TypeRow>& rows, std::set<std::string>& seen) {
-    const char* env = std::getenv("AMENT_PREFIX_PATH");
-    std::stringstream prefixes(env ? env : "");
-    std::vector<TypeRow> found;
-    for (std::string prefix; std::getline(prefixes, prefix, ':');) {
+// The interfaces of the ROS environment, sorted by ID: share/<pkg>/<kind>/*.<kind> (kind: msg or srv) under each prefix
+// of AMENT_PREFIX_PATH; the first prefix that has one wins, and one in `seen` is left out
+struct RosInterface {
+    std::string id, pkg, name;
+};
+std::vector<RosInterface> ros_interfaces(const std::string& kind, std::set<std::string>& seen) {
+    std::vector<RosInterface> found;
+    for (const auto& prefix : ament_prefixes()) {
         std::error_code ec;
         const fs::path share = fs::path(prefix) / "share";
-        if (prefix.empty() || !fs::is_directory(share, ec)) continue;
+        if (!fs::is_directory(share, ec)) continue;
         for (const auto& pkg : fs::directory_iterator(share, ec)) {
-            const fs::path msg = pkg.path() / "msg";
-            if (!fs::is_directory(msg, ec)) continue;
+            const fs::path folder = pkg.path() / kind;
             const std::string p = pkg.path().filename().string();
-            for (const auto& f : fs::directory_iterator(msg, ec)) {
-                if (f.path().extension() != ".msg") continue;
+            if (!is_identifier(p) || !fs::is_directory(folder, ec)) continue;
+            for (const auto& f : fs::directory_iterator(folder, ec)) {
                 const std::string name = f.path().stem().string();
-                if (!is_identifier(p) || !is_identifier(name)) continue;
-                const std::string id = p + "/msg/" + name;
-                if (!seen.insert(id).second) continue;
-                found.push_back(
-                    {id, "ros", p, id, p + "::msg::" + name, p + "/msg/" + message_header(name) + ".hpp", {}, false});
+                if (f.path().extension() != "." + kind || !is_identifier(name)) continue;
+                std::string id = p + "/" + kind + "/" + name;
+                if (seen.insert(id).second) found.push_back({std::move(id), p, name});
             }
         }
     }
-    std::sort(found.begin(), found.end(), [](const TypeRow& a, const TypeRow& b) { return a.id < b.id; });
-    rows.insert(rows.end(), found.begin(), found.end());
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    return found;
 }
 
-// .srv types of the ROS environment: share/<pkg>/srv/*.srv under each AMENT_PREFIX_PATH prefix; the first wins
-void ros_service_types(std::vector<ServiceRow>& rows, std::set<std::string>& seen) {
-    const char* env = std::getenv("AMENT_PREFIX_PATH");
-    std::stringstream prefixes(env ? env : "");
-    std::vector<ServiceRow> found;
-    for (std::string prefix; std::getline(prefixes, prefix, ':');) {
-        std::error_code ec;
-        const fs::path share = fs::path(prefix) / "share";
-        if (prefix.empty() || !fs::is_directory(share, ec)) continue;
-        for (const auto& pkg : fs::directory_iterator(share, ec)) {
-            const fs::path srv = pkg.path() / "srv";
-            if (!fs::is_directory(srv, ec)) continue;
-            const std::string p = pkg.path().filename().string();
-            for (const auto& f : fs::directory_iterator(srv, ec)) {
-                if (f.path().extension() != ".srv") continue;
-                const std::string name = f.path().stem().string();
-                if (!is_identifier(p) || !is_identifier(name)) continue;
-                const std::string id = p + "/srv/" + name;
-                if (!seen.insert(id).second) continue;
-                found.push_back({id, "ros", p, p + "::srv::" + name, p + "/srv/" + message_header(name) + ".hpp",
-                                 id + "_Request", id + "_Response"});
-            }
-        }
-    }
-    std::sort(found.begin(), found.end(), [](const ServiceRow& a, const ServiceRow& b) { return a.id < b.id; });
-    rows.insert(rows.end(), found.begin(), found.end());
+TypeRow message_row(const std::string& pkg, const std::string& name, const std::string& group) {
+    const std::string id = pkg + "/msg/" + name;
+    return {id, "ros", group, id, pkg + "::msg::" + name, pkg + "/msg/" + message_header(name) + ".hpp", {}, false};
+}
+
+ServiceRow service_row(const std::string& pkg, const std::string& name) {
+    const std::string id = pkg + "/srv/" + name;
+    return {id,
+            "ros",
+            pkg,
+            pkg + "::srv::" + name,
+            pkg + "/srv/" + message_header(name) + ".hpp",
+            id + "_Request",
+            id + "_Response"};
 }
 
 std::string types_json(const std::vector<TypeRow>& rows, const std::vector<ServiceRow>& services,
@@ -103,10 +85,8 @@ std::string types_json(const std::vector<TypeRow>& rows, const std::vector<Servi
     return out + "\n],\"errors\":" + strings_json(errors) + "}\n";
 }
 
-// What the headers under params/ and types/ declare and no built block uses yet (so no manifest has it): the first
-// argument of a FW_PARAMS, FW_HARDWARE, FW_REGISTER_TYPE or FW_ENUM (with its names) that starts
-// a line, as it is written. Read from the text (unsaved text overrides disk, and adds unsaved headers):
-// one declared elsewhere, or through a macro of the project's own, is not seen and is typed by hand as before.
+// What the headers under params/ and types/ register and no built block uses yet (so no manifest has it). Read from
+// the text (unsaved text overrides disk, and adds unsaved headers): one declared elsewhere is typed by hand
 template <typename Add>
 void declared_types(const std::string& root, const std::string& own, const std::map<std::string, std::string>& unsaved,
                     Add&& add) {
@@ -116,66 +96,17 @@ void declared_types(const std::string& root, const std::string& own, const std::
         const std::string prefix = std::string(dir) + "/";
         std::map<std::string, std::optional<std::string>> sources;
         for (const auto& f : fs::directory_iterator(fs::path(root) / dir, ec))
-            if (f.is_regular_file(ec) && is_header_file(f.path().string()))
+            if (f.is_regular_file(ec) && is_header(f.path()))
                 sources.emplace(prefix + f.path().filename().string(), std::nullopt);
         for (const auto& [rel, text] : unsaved)
-            if (rel.rfind(prefix, 0) == 0 && rel.find('/', prefix.size()) == std::string::npos && is_header_file(rel))
+            if (starts_with(rel, prefix) && rel.find('/', prefix.size()) == std::string::npos && is_header(rel))
                 sources[rel] = text;
         for (const auto& [rel, override_text] : sources) {
             std::string disk;
             if (!override_text && !read_text(fs::path(root) / rel, disk)) continue;
-            std::istringstream in(override_text ? *override_text : disk);
-            for (std::string line; std::getline(in, line);) {
-                // A robot's hardware (FW_HARDWARE) is named as parameters are: by its C++ name
-                const bool params = line.rfind("FW_PARAMS(", 0) == 0 || line.rfind("FW_HARDWARE(", 0) == 0;
-                const bool is_enum = line.rfind("FW_ENUM(", 0) == 0;
-                if (!params && !is_enum && line.rfind("FW_REGISTER_TYPE(", 0) != 0) continue;
-                const auto open = line.find('('), end = line.find_first_of(",)", open);
-                if (end == std::string::npos) continue;
-                auto trimmed = [](std::string v) {
-                    const auto a = v.find_first_not_of(" \t\r");
-                    if (a == std::string::npos) return std::string();
-                    const auto b = v.find_last_not_of(" \t\r");
-                    return v.substr(a, b - a + 1);
-                };
-                const std::string cpp = trimmed(line.substr(open + 1, end - open - 1));
-                std::string id = cpp, wire;      // FW_PARAMS, FW_HARDWARE: the C++ name is the ID
-                std::vector<std::string> names;  // FW_ENUM's
-                if (!params) {
-                    const auto q1 = line.find('"', end), q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
-                    if (line[end] != ',' || q2 == std::string::npos) continue;
-                    id = line.substr(q1 + 1, q2 - q1 - 1);
-                    // The third argument, which may be on the lines after: a .msg type is what it crosses boxes as,
-                    // a VIEW is only for a tap. One that is not written as <pkg>::msg::<Name> is given as written.
-                    std::string rest = line.substr(q2 + 1), third;
-                    for (int depth = 1;;) {
-                        std::size_t i = 0;
-                        for (; i < rest.size() && depth > 0; ++i) depth += rest[i] == '(' ? 1 : rest[i] == ')' ? -1 : 0;
-                        third += rest.substr(0, depth > 0 ? i : i - 1);
-                        if (depth == 0 || !std::getline(in, rest)) break;
-                    }
-                    third = trimmed(third);
-                    if (!third.empty() && third[0] == ',') third = trimmed(third.substr(1));
-                    if (is_enum) {  // the rest are its names
-                        for (std::size_t at = 0; at <= third.size();) {
-                            const auto comma = third.find(',', at);
-                            const std::string n = trimmed(
-                                third.substr(at, comma == std::string::npos ? comma : comma - at));
-                            if (!n.empty()) names.push_back(n);
-                            if (comma == std::string::npos) break;
-                            at = comma + 1;
-                        }
-                    } else if (third.rfind("VIEW", 0) != 0) {
-                        if (third.rfind("::", 0) == 0) third.erase(0, 2);
-                        const auto a = third.find("::msg::");
-                        const bool msg = a != std::string::npos && is_identifier(third.substr(0, a)) &&
-                                         is_identifier(third.substr(a + 7));
-                        wire = msg ? third.substr(0, a) + "/msg/" + third.substr(a + 7) : third;
-                    }
-                }
-                if (cpp.empty() || id.empty() || id.find_first_of(" \t") != std::string::npos) continue;
-                add(TypeRow{id, "package", own + " (not built)", wire, cpp, rel, names, is_enum});
-            }
+            for (auto& r : registrations(override_text ? *override_text : disk))
+                add(TypeRow{std::move(r.id), "package", own + " (not built)", std::move(r.wire), std::move(r.cpp), rel,
+                            std::move(r.names), r.is_enum});
         }
     }
 }
@@ -199,15 +130,7 @@ void declared_messages(const std::string& root, const std::string& own,
     }
     for (const auto& name : names) {
         if (!is_identifier(name)) continue;
-        const std::string id = own + "/msg/" + name;
-        add(TypeRow{id,
-                    "ros",
-                    own + " (not built)",
-                    id,
-                    own + "::msg::" + name,
-                    own + "/msg/" + message_header(name) + ".hpp",
-                    {},
-                    false});
+        add(message_row(own, name, own + " (not built)"));
     }
 }
 }  // namespace
@@ -264,9 +187,9 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
             TypeRow r{id, "package", p.package, str("wire"), str("cpp"), "", {}, false, "", ""};
             const std::string file = str("file");
             const std::string pub_hdr = str("public_header");
-            if (p.package == own && !file.empty() && !fs::path(file).is_absolute() && is_header_file(file)) {
+            if (p.package == own && !file.empty() && !fs::path(file).is_absolute() && is_header(file)) {
                 r.header = file;
-            } else if (p.package != own && !pub_hdr.empty() && is_header_file(pub_hdr)) {
+            } else if (p.package != own && !pub_hdr.empty() && is_header(pub_hdr)) {
                 r.header = pub_hdr;
                 r.cmake_package = p.cmake_package.empty() ? p.package : p.cmake_package;
                 r.cmake_target = p.cmake_types_target.empty() ? (r.cmake_package + "::types") : p.cmake_types_target;
@@ -292,12 +215,10 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
             add(std::move(r));
         }
     });
-    ros_message_types(rows, seen);
+    for (const auto& i : ros_interfaces("msg", seen)) rows.push_back(message_row(i.pkg, i.name, i.pkg));
     for (const auto& [pkg, t] : later) {  // a .msg type no prefix has (the environment changed since the build)
-        const std::string id = t["name"].as<std::string>();
-        const auto first = id.find('/'), last = id.rfind('/');
-        const std::string p = id.substr(0, first), name = id.substr(last + 1);
-        add({id, "ros", p, id, p + "::msg::" + name, p + "/msg/" + message_header(name) + ".hpp", {}, false});
+        const std::string id = t["name"].as<std::string>(), p = id.substr(0, id.find('/'));
+        add(message_row(p, id.substr(id.rfind('/') + 1), p));
     }
     declared_messages(root, own, unsaved, add);
     return rows;
@@ -305,8 +226,7 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
 
 // Every service for CALLS, SERVES and ROS service boundaries: the project's own service
 // structs (paired Request/Response in types/*.hpp), then ROS share/<pkg>/srv/*.srv under AMENT_PREFIX_PATH.
-std::vector<ServiceRow> collect_services(const std::string& root, std::vector<std::string>& errors,
-                                         const std::map<std::string, std::string>& unsaved) {
+std::vector<ServiceRow> collect_services(const std::string& root, const std::map<std::string, std::string>& unsaved) {
     const std::string own = package_name(root);
     std::vector<ServiceRow> rows;
     std::set<std::string> seen_srv;
@@ -353,17 +273,15 @@ std::vector<ServiceRow> collect_services(const std::string& root, std::vector<st
         rows.push_back({"", "package", group, outer, rq.second, rq.first, it->second.first});
     }
 
-    ros_service_types(rows, seen_srv);
+    for (const auto& i : ros_interfaces("srv", seen_srv)) rows.push_back(service_row(i.pkg, i.name));
     for (const auto& id : later_srv) {
         if (!seen_srv.insert(id).second) continue;
         const auto first = id.find('/'), last = id.rfind('/');
         if (first == std::string::npos || last == first) continue;
         const std::string p = id.substr(0, first), name = id.substr(last + 1);
         if (!is_identifier(p) || !is_identifier(name)) continue;
-        rows.push_back({id, "ros", p, p + "::srv::" + name, p + "/srv/" + message_header(name) + ".hpp",
-                        id + "_Request", id + "_Response"});
+        rows.push_back(service_row(p, name));
     }
-    (void)errors;
     return rows;
 }
 
@@ -397,7 +315,7 @@ int types(int argc, char** argv) {
     std::vector<std::string> errors;
     const auto rows = collect_types(root, errors, unsaved);
     if (json) {
-        const auto services = collect_services(root, errors, unsaved);
+        const auto services = collect_services(root, unsaved);
         std::fputs(types_json(rows, services, errors).c_str(), stdout);
         return 0;
     }

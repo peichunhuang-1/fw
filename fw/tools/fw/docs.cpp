@@ -130,27 +130,23 @@ fw::doc::DocIndex collect_all_docs(const std::string& root, std::vector<std::str
     }
 
     // Scan AMENT_PREFIX_PATH for installed packages' share/<pkg>/docs/docs_index.json
-    if (const char* env = std::getenv("AMENT_PREFIX_PATH"); env && *env) {
-        std::stringstream prefixes(env);
-        for (std::string prefix; std::getline(prefixes, prefix, ':');) {
-            if (prefix.empty()) continue;
-            std::error_code ec;
-            const fs::path share = fs::path(prefix) / "share";
-            if (!fs::is_directory(share, ec)) continue;
-            for (const auto& entry : fs::directory_iterator(share, ec)) {
-                if (!entry.is_directory(ec)) continue;
-                const std::string pkg = entry.path().filename().string();
-                if (pkg == "fw" || seen_pkgs.count(pkg)) continue;
-                const fs::path idx_file = entry.path() / "docs" / "docs_index.json";
-                if (!fs::is_regular_file(idx_file, ec)) continue;
-                fw::doc::DocIndex pkg_idx;
-                std::string err;
-                if (fw::doc::load_index_file(idx_file, pkg_idx, err)) {
-                    seen_pkgs.insert(pkg);
-                    sources.push_back(std::move(pkg_idx));
-                } else {
-                    warnings.push_back(idx_file.string() + ": " + err);
-                }
+    for (const auto& prefix : ament_prefixes()) {
+        std::error_code ec;
+        const fs::path share = fs::path(prefix) / "share";
+        if (!fs::is_directory(share, ec)) continue;
+        for (const auto& entry : fs::directory_iterator(share, ec)) {
+            if (!entry.is_directory(ec)) continue;
+            const std::string pkg = entry.path().filename().string();
+            if (pkg == "fw" || seen_pkgs.count(pkg)) continue;
+            const fs::path idx_file = entry.path() / "docs" / "docs_index.json";
+            if (!fs::is_regular_file(idx_file, ec)) continue;
+            fw::doc::DocIndex pkg_idx;
+            std::string err;
+            if (fw::doc::load_index_file(idx_file, pkg_idx, err)) {
+                seen_pkgs.insert(pkg);
+                sources.push_back(std::move(pkg_idx));
+            } else {
+                warnings.push_back(idx_file.string() + ": " + err);
             }
         }
     }
