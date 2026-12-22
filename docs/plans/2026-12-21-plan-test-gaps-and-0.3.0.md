@@ -19,7 +19,8 @@ fw_sim 的 lint 與型別檢查漂掉（ruff 21 個錯、format 從沒乾淨過�
 | contract | `tests/check_contract.py` 對 fw 的 `sim-protocol.md`（中英），也比對 `shared/constants.ts` 的 robots 根目錄與主機資產資料夾 | fw 的 ref 是 workflow 的 `FW_REF`；fw 的 PR 合併前是它的分支，合併後改回 `main` |
 | peers | `tests/check_peers.sh`（見 3 的 #7） | |
 | mujoco e2e | `npm run test:mujoco-e2e`，`MUJOCO_GL=osmesa`，CPU | |
-| vscode | `tests/test_vscode.sh`（真的 VS Code） | 需要 fw-dev-editor 映像；先手動觸發（workflow_dispatch），看時間再決定要不要每個 PR 跑 |
+| ~~vscode~~ | `tests/test_vscode.sh`（真的 VS Code） | **不在 CI**：它要一個 Isaac 世界；在 runner 上 18 項過 7 項、11 項 `no-image`。本機跑（fw_sim 的 CONTRIBUTING.md） |
+| fw-robots | `tests/check_fw_robots.sh`（見 3 的 #8） | 2026-12-22 加 |
 
 1 的程式在 fw_sim 分支 `ci/github-actions`（2026-12-21）：本機照 CI 的方式跑過 checks（TS 102、Python 186、ruff、pyright 0 錯）、3.9（186 項，46 項略過）、乾淨容器裡的 MuJoCo e2e（osmesa）、contract、peers。
 
@@ -35,20 +36,22 @@ GitHub 上要使用者做的：fw_sim 的 `main` 加 ruleset，要求 `ci` 通�
 4. **tag `v0.3.0-rc.1`**：使用者推（tag 只有使用者能建，RELEASING）。之後看 Actions > release。
 5. **範例專案**：先合併它們的 `chore/fixed-assets-root`，再各自 bump-fw 到 `0.3.0-rc.1`，出 `-rc`。fw 的 submodule 等兩邊的正式版。
 
-合併、推 tag 由使用者做；PR、分支、CI 的觸發與監看由 Claude 做。
+合併由使用者做，tag 由使用者推或明說要 Claude 推；PR、分支、CI 的觸發與監看由 Claude 做。
+
+進度（2026-12-22）：1–4 完成。fw_sim #1、fw #26、#27 已合併，`main` 的 CI 全綠（arm64、範例在內），`v0.3.0-rc.1` 在 `e4b88e7`，已發布。5：diffbot_fw #6、orb_slam3_fw #8 等合併（從 GitHub 的 `main` 開新分支；兩個本機的 `chore/fixed-assets-root` 不再用）。
 
 ## 3. 補測
 
 | # | 沒測的 | 怎麼測 | 依賴 |
 |---|---|---|---|
 | 1 | fw-host 的完整流程（New project → docker pull → `fw new`） | ui-lab 任務，對 `0.3.0-rc.1` 的發布檔，自己的分支 | rc.1 |
-| 2 | 0.2 → 0.3 的升級（`fw robots migrate` 在真的舊專案上） | 用 0.2.1 的映像建專案、放機器人，fw-host 升級到 rc.1，migrate，`fw check`、跑起來；收成一支腳本 | rc.1 |
-| 3 | 範例專案在 0.3 的 base 上 | 分支 CI 的 examples job；bump-fw 的 PR | 2.2 |
-| 4 | arm64 + Cyclone | 分支 CI 的 arm64 job、release 的 arm64 | 2.2 |
-| 5 | release.yml 帶 fw-host | dry run，然後 rc.1 | 2.2 |
+| 2 | 0.2 → 0.3 的升級（`fw robots migrate` 在真的舊專案上） | **已做（2026-12-22）**：`ACCEPT_FROM=<0.2.1 映像> fw/docker/accept_base.sh <rc.1 映像>`：舊映像建專案並 build，改 `FROM`、migrate（另一個專案有自己的 `/robots` 與別的 mount）、舊 build 直接跑、重建後整套驗收。通過；release.yml 也跑（從最新的前一個正式版）。`FW_ABI_VERSION` 兩版都是 13，abidiff 相容，所以舊 build 是 `ok` | rc.1 |
+| 3 | 範例專案在 0.3 的 base 上 | **已做**：分支 CI 的 examples job；升到 rc.1 的 PR：diffbot_fw #6（migrate 改的 devcontainer）、orb_slam3_fw #8 | 2.2 |
+| 4 | arm64 + Cyclone | **已做**：`main` 的 arm64 job、rc.1 的 arm64 建置與驗收 | 2.2 |
+| 5 | release.yml 帶 fw-host | **已做**：dry run 與 rc.1；Release 有 `fw-host-0.1.0.vsix` | 2.2 |
 | 6 | fw_sim 的常數對 fw | **已做**：`check_contract.py` 也讀 `shared/constants.ts` 的 `ROBOTS_ROOT`、`HOST_ASSETS_REL` 對文件（fw 的測試把文件對 `sim_protocol.hpp`） | 1 |
 | 7 | `sim-protocol.md` 的 Cyclone peers 設定（沒有 multicast 的網路） | **已做（2026-12-21）**：fw_sim `tests/check_peers.sh`，mock 世界與 `check_world.py` 在兩個容器、Cyclone 關掉 multicast：有 multicast 找得到（對照）、沒有 peers 找不到、兩邊設 peers 找得到；進 CI | — |
-| 8 | 兩邊一起：fw_sim 加機器人，fw 容器在 `/robots` 看到 | 腳本：`fw-sim` 匯入機器人到固定的根目錄，fw 的 dev 容器（照 `fw new` 的 devcontainer 掛載）`fw robots list` 看到它。路徑兩邊對文件已由測試比對（fw 的 `check_sim_protocol.py`、fw_sim 的 `check_contract.py`） | rc.1（0.2.1 的映像沒有 `fw robots`） |
+| 8 | 兩邊一起：fw_sim 加機器人，fw 容器在 `/robots` 看到 | **已做（2026-12-22）**：fw_sim `tests/check_fw_robots.sh`：擴充功能自己的 `importAsset` 匯入 rover，`fw new` 的 devcontainer 掛載，`fw robots list` 看到它（valid、commit 相同）、唯讀、圖以 `/robots/rover` 引用它通過 `fw check`；進 fw_sim 的 CI | rc.1（0.2.1 的映像沒有 `fw robots`） |
 | 9 | quickstart 的指令沒有測試跑；它的 check_world 範例用的是 Fast DDS | **已做（2026-12-21）**：改用 `ros_client_image.sh`（Cyclone），照文件對 Isaac 測試世界跑：OK；pip 安裝由 CI 的 3.9 job 照文件跑 | — |
 | 10 | Python 3.9 | **已做**：CI（1），`check_imports.py` 在修正前的 3.9 上失敗 | 1 |
 | 11 | Genesis 沒有 repo 內的 e2e | **已做**：`tests/check_genesis.sh`（與 MuJoCo 同一個測試），本機 GPU 通過（41 s） | — |

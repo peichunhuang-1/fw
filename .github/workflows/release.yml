@@ -140,6 +140,16 @@ jobs:
           docker run --rm -v "$PWD/acc:/deb:ro" "$(fw/docker/ros_image.sh)" bash /deb/accept.sh
       - name: accept_base.sh (the image as a project's dev container)
         run: fw/docker/accept_base.sh "fw-humble:$IMAGE"
+      - name: accept_base.sh from the newest earlier final release (the upgrade of a project made by it)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          OLD=$({ gh release list --exclude-drafts --exclude-pre-releases -L 50 --json tagName --jq '.[].tagName | ltrimstr("v")'; echo "$VERSION"; } \
+            | sort -Vu | awk -v v="$VERSION" '$0 == v { print last } { last = $0 }')
+          [ -n "$OLD" ] || { echo "::notice::no final release before $VERSION: nothing to upgrade from"; exit 0; }
+          docker pull -q "$IMAGE_REPO:$OLD"
+          ACCEPT_FROM="$IMAGE_REPO:$OLD" fw/docker/accept_base.sh "fw-humble:$IMAGE"
       - name: ABI against the minor version's first release
         if: needs.check.outputs.first_of_minor != ''
         env:
