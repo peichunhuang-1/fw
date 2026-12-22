@@ -9,6 +9,10 @@
 #                                     B6 (its dependencies from apt; fw-humble is the lab's own /opt/fw): a file, or an
 #                                     example project's release from GitHub (release_deb.py; without @<version>, the
 #                                     release fw's submodule records), downloaded once into $LAB_DIR/deb-cache
+#   lab.sh up --host <fw version>|<fw-host.vsix> [--keep]
+#                                     someone's computer instead of a dev container: VS Code with only fw-host, from
+#                                     the release fw v<version> on GitHub or a file built here, and this machine's Docker (its images and
+#                                     containers are the real ones); projects go to $LAB_DIR/host/projects
 #   lab.sh compare <project>@<step>   how the lab's project differs from that answer (answer.py compare)
 #   lab.sh down                       stop it
 #   lab.sh status                     is it up, and is CDP answering
@@ -30,16 +34,43 @@ cdp_up() { curl -sf "http://127.0.0.1:$PORT/json/version" > /dev/null; }
 case "${1:-}" in
   up)
     shift
-    fresh=1 build=1 start="" debs=()
+    fresh=1 build=1 start="" host="" debs=()
     while [ $# -gt 0 ]; do
       case "$1" in
         --keep) fresh=0 ;; --no-build) build=0 ;;
+        --host) host="${2:?--host <fw version>}"; shift ;;
         --start) start="${2:?--start <project>@<step>}"; shift ;;
         --deb) debs+=("${2:?--deb <file>|<project>[@<version>]}"); shift ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
       esac
       shift
     done
+    if [ -n "$host" ]; then
+      [ -z "$start" ] && [ ${#debs[@]} = 0 ] || { echo "--host has no project: not with --start or --deb" >&2; exit 2; }
+      H="$DIR/host"; mkdir -p "$H"
+      if [ -f "$host" ]; then vsix=("$(realpath "$host")"); else
+      [[ "$host" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$ ]] || { echo "--host $host: not X.Y.Z or X.Y.Z-rc.N" >&2; exit 2; }
+      tag="v${BASH_REMATCH[1]}" V="$DIR/host-vsix/v${BASH_REMATCH[1]}"
+      mkdir -p "$V"
+      gh release download "$tag" -R "$(cd "$REPO" && gh repo view --json nameWithOwner --jq .nameWithOwner)" \
+        -p 'fw-host-*.vsix' -p SHA256SUMS -D "$V" --clobber
+      (cd "$V" && sha256sum --check --ignore-missing --quiet SHA256SUMS)
+      vsix=("$V"/fw-host-*.vsix)
+      fi
+      docker rm -f "$NAME" > /dev/null 2>&1 || true
+      docker run -d --name "$NAME" --network host --shm-size=1g \
+        -v "$HERE/inside:/lab-inside:ro" -v fw-ui-lab-cache:/cache -v "$H:$H" -v "${vsix[0]}:/lab-host.vsix:ro" \
+        -v /var/run/docker.sock:/var/run/docker.sock -v "$(command -v docker):/usr/local/bin/docker:ro" \
+        -e LAB_UID="$(id -u)" -e LAB_GID="$(id -g)" -e LAB_DOCKER_GID="$(stat -c %g /var/run/docker.sock)" \
+        -e LAB_HOST_DIR="$H" -e LAB_CDP_PORT="$PORT" -e LAB_FRESH="$fresh" \
+        "$IMAGE" bash /lab-inside/start_host.sh > /dev/null
+      for _ in $(seq 120); do
+        if cdp_up; then echo "lab: up, a computer with $(basename "${vsix[0]}"). CDP 127.0.0.1:$PORT, projects in $H/projects"; exit 0; fi
+        [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ] || break
+        sleep 1
+      done
+      echo "lab: VS Code did not start:" >&2; docker logs --tail 40 "$NAME" >&2; exit 1
+    fi
     if [ -n "$start" ]; then
       [ "$fresh" = 1 ] || { echo "--start makes a fresh project: not with --keep" >&2; exit 2; }
       PROJECT="${start%@*}"
@@ -108,7 +139,7 @@ case "${1:-}" in
     echo "lab: linked the agents and skills into $REPO/.claude"
     ;;
   *)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
