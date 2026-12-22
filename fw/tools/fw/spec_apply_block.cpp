@@ -141,7 +141,7 @@ bool options_same(const SpecOptions& a, const SpecOptions& b) {
            duration_same(a.max_wait, b.max_wait);
 }
 
-// ---- Formatting helpers for block clauses and handler stubs (matches scaffold.cpp) ----
+// ---- Formatting helpers for block clauses and handler stubs (matches block_text.cpp) ----
 std::string format_port_options(const ViewPort& p) {
     std::string s;
     if (!p.queue_depth.empty()) s += ", QUEUE(" + p.queue_depth + ", " + p.queue_policy + ")";

@@ -13,6 +13,8 @@
 //       What an algorithm needs of the robot's hardware, in its own names and units:
 //       params/<name>.hpp with its FW_HARDWARE. Its values are the robot's (robot://<robot>/hardware), so a field has
 //       no default; a number names its unit (fw/units.hpp). DESC and fields of other types are added by hand.
+#include <tuple>
+
 #include "fw/units.hpp"
 #include "spec.hpp"
 
@@ -184,237 +186,94 @@ int scaffold_struct(int argc, char** argv) {
     return scaffold_struct_request(r, true, out);
 }
 
-// A struct's checks and its file, from fw scaffold's flags or from a spec, as
-// scaffold_block does for a block: the same checks in the same order, each said to the flags as it always was and
-// to a spec with where in it. write false only checks (fw spec check).
 namespace {
-// A file validator: std::string fn(const std::filesystem::path&), empty when the file is
-// fine, else why not, and FW_REGISTER_FILE_VALIDATOR("name", &fn), in types/<name>_validator.cpp. Its name is what the
-// graph's validate: says.
-template <class Fail>
-int scaffold_validator(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
-    const std::string& name = r.name;
-    const auto named = [](char c) {
-        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.';
-    };
-    if (name.empty() || !std::all_of(name.begin(), name.end(), named))
-        return fail(
-            "/name", "",
-            fmt("'%s' cannot be a validator's name: letters, digits, _, - and . (the graph's validate: names it)",
-                name.c_str()));
-    std::string stem;  // the file's: lowercase, - and . as _
-    for (const char c : name)
-        stem += c == '-' || c == '.' ? '_' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (r.function.empty()) {
-        r.function = stem + "_ok";
-        if (!is_identifier(r.function))
-            return fail("/function", "",
-                        fmt("give the function's name (function): %s is not a C++ name", r.function.c_str()));
-    }
-    if (!is_identifier(r.function))
-        return fail("/function", "",
-                    fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit",
-                        r.function.c_str()));
-    const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
-    if (root.empty())
-        return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
-    const fs::path rel = r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file)
-                                                             : fs::path("types") / (stem + "_validator.cpp");
-    const fs::path file = fs::path(root) / rel;
-    out.file = rel.generic_string();
-    std::error_code ec;
-    if (!r.edit_mode) {
-        if (!r.file.empty() && r.file != out.file)
-            return fail("/file", "",
-                        fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
-        if (fs::exists(file, ec)) return fail("/name", "", fmt("%s exists", out.file.c_str()));
-    }
-    const std::string signature = "std::string " + r.function + "(const std::filesystem::path& file)";
-    out.signatures.push_back({r.function, signature});
-    const std::string text =
-        "// " + name +
-        ": written by fw scaffold.\n#include <filesystem>\n#include <string>\n\n#include \"fw/fw.hpp\"\n\nnamespace {\n"
-        "// Checks a file's content for the data:// plugin (validate: " +
-        name +
-        " in the graph): empty when the file is fine,\n"
-        "// else why not. restore_last_clean picks the backup it restores with it.\n" +
-        signature +
-        " {\n    // TODO: open the file and check it\n    (void)file;\n    return {};\n}\n}  // namespace\n\n"
-        "FW_REGISTER_FILE_VALIDATOR(\"" +
-        name + "\", &" + r.function + ")\n";
-    out.files.push_back({out.file, text});
-    if (!write) return 0;
-    fs::create_directories(file.parent_path(), ec);
-    std::ofstream f(file, std::ios::binary);
-    f << text;
-    if (!f.flush()) {
-        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
-        return 1;
-    }
-    out.wrote.push_back(out.file);
-    if (!r.json_out) std::printf("fw scaffold: wrote %s\n", file.string().c_str());
-    return 0;
-}
-// A message of the project's own: msg/<Name>.msg, its constants then its fields, and rosidl
-// in the build as ekf_nav has it. A field's message of this package is written <Name>; one of another,
-// <package>/<Name>, is a DEPENDENCY.
-template <class Fail>
-int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
-    if (!msg_name(r.name))
-        return fail(
-            "/name", "",
-            fmt("'%s' cannot be a message's name: a capital letter, then letters and digits (rosidl)", r.name.c_str()));
-    const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
-    if (root.empty())
-        return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
-    const std::string pkg = package_name(root);
-    const fs::path rel = r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file)
-                                                             : fs::path("msg") / (r.name + ".msg");
-    out.file = rel.generic_string();
-    std::error_code ec;
-    if (!r.edit_mode) {
-        if (!r.file.empty() && r.file != out.file)
-            return fail("/file", "",
-                        fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
-        if (fs::exists(fs::path(root) / rel, ec)) return fail("/name", "", fmt("%s exists", out.file.c_str()));
-    }
-    std::vector<std::string> unread, deps;
-    std::set<std::string> listed;  // the .msg types fw types knows (their packages are found)
-    for (const auto& t : collect_types(root, unread, r.unsaved_files)) listed.insert(t.id);
-    for (auto& f : r.fields) {
-        std::string package, why;
-        msg_field_type(f.type, pkg, package, why);
-        if (f.type.rfind(pkg + "/", 0) == 0) f.type = f.type.substr(pkg.size() + 1);  // this package's: <Name>
-        std::string base = f.type.substr(0, f.type.find('['));
-        if (base.find('<') != std::string::npos) base = base.substr(0, base.find('<'));
-        const bool message = !base.empty() && base[0] >= 'A' && base[0] <= 'Z',
-                   own = message && base.find('/') == std::string::npos;
-        if (own && base == r.name) return fail(f.path + "/type", "", "a message does not hold itself");
-        const std::string own_msg = "msg/" + base + ".msg";
-        if (own && !r.unsaved_files.count(own_msg) && !fs::exists(fs::path(root) / own_msg, ec))
-            return fail(f.path + "/type", "",
-                        fmt("msg/%s.msg is not in this project: write that message first", base.c_str()));
-        if (!package.empty()) {
-            const std::string name = base.substr(base.find('/') + 1);
-            if (!listed.count(package + "/msg/" + name))
-                out.warnings.push_back(
-                    {f.path + "/type",
-                     fmt("fw types does not list %s/msg/%s: rosidl finds it in the build, or the build fails",
-                         package.c_str(), name.c_str())});
-            if (std::find(deps.begin(), deps.end(), package) == deps.end()) deps.push_back(package);
-        }
-    }
-    out.packages = {"rosidl_default_generators"};
-    out.packages.insert(out.packages.end(), deps.begin(), deps.end());
-    std::string text = "# " + r.name + ": written by fw scaffold. Its type is " + pkg + "/msg/" + r.name + ".\n";
-    for (const auto& c : r.constants) text += c.type + " " + c.name + "=" + c.value + "\n";
-    if (!r.constants.empty() && !r.fields.empty()) text += "\n";
-    for (const auto& f : r.fields) text += f.type + " " + f.name + "\n";
-    out.files.push_back({out.file, text});
-    if (!write) return 0;
-    print_warnings(out, r.from_spec);
-    const fs::path file = fs::path(root) / rel;
-    fs::create_directories(file.parent_path(), ec);
-    if (!(std::ofstream(file, std::ios::binary) << text).flush()) {
-        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
-        return 1;
-    }
-    const BuildNeeds needs = add_message_build(root, out.file, deps);
-    out.wrote.push_back(out.file);
-    out.added = needs.added;
-    out.left = needs.left;
-    if (!r.json_out) {
-        std::printf("fw scaffold: wrote %s\n", file.string().c_str());
-        std::printf("fw scaffold: its type is %s/msg/%s\n", pkg.c_str(), r.name.c_str());
-        for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
-        for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
-    }
-    return 0;
-}
+// A struct's checks and its files, from fw scaffold's flags or from a spec, as BlockScaffold is for a block: the same
+// checks in the same order, each said to the flags as it always was and to a spec with where in it. write false only
+// checks (fw spec check). Each kind is one method; what the kinds share comes first.
+class StructScaffold {
+public:
+    StructScaffold(StructRequest& request, bool write_it, SpecResult& result)
+        : r(request), write(write_it), out(result) {}
 
-// An enum: enum class Name { A, B }; in the package's namespace, and its FW_ENUM, which
-// gives it its ID and the names a tree file writes, in types/<name>.hpp
-int scaffold_enum(const StructRequest& r, bool write, const std::string& pkg, const fs::path& file, SpecResult& out) {
-    const std::string id = pkg + "/" + r.name;
-    const std::string text = "#pragma once\n// " + r.name +
-                             ": written by fw scaffold. A tree file writes its values by name (FW_ENUM); its type is " +
-                             id + ".\n\n#include \"fw/fw.hpp\"\n\nnamespace " + pkg + " {\n\nenum class " + r.name +
-                             " { " + joined(r.values, ", ") + " };\n\n}  // namespace " + pkg + "\n\nFW_ENUM(" + pkg +
-                             "::" + r.name + ", \"" + id + "\", " + joined(r.values, ", ") + ")\n";
-    out.files.push_back({out.file, text});
-    if (!write) return 0;
-    std::error_code ec;
-    fs::create_directories(file.parent_path(), ec);
-    std::ofstream f(file, std::ios::binary);
-    f << text;
-    if (!f.flush()) {
-        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
-        return 1;
+    int run() {
+        const bool ok = r.kind == "file_validator" ? validator()
+                        : r.kind == "msg"          ? message()
+                        : r.kind == "service"      ? service()
+                                                   : structure();
+        return ok ? 0 : 1;
     }
-    out.wrote.push_back(out.file);
-    if (!r.json_out) {
-        std::printf("fw scaffold: wrote %s\n", file.string().c_str());
-        std::printf("fw scaffold: its type is %s\n", id.c_str());
-    }
-    return 0;
-}
 
-// A service struct of the project's own: struct <Name> with nested
-// Request and Response structs and paired FW_REGISTER_TYPE registrations in types/<snake>.hpp.
-template <class Fail>
-int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
-    const std::string& name = r.name;
-    if (!is_identifier(name))
+private:
+    // ---- What the kinds share ----
+    bool fail(const std::string& path, const std::string& flag, const std::string& message) {
+        return refuse(r.from_spec, write, out, path, flag, message);
+    }
+
+    bool find_project() {
+        root = project_root_from(r.root.empty() ? fs::current_path() : fs::path(r.root));
+        if (root.empty())
+            return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
+        pkg = package_name(root);
+        return true;
+    }
+
+    bool struct_name() {
+        if (is_identifier(name)) return true;
         return fail(
             "/name",
             fmt("'%s' cannot be a struct's name: it is a C++ name (letters, digits and _, not starting with a digit)",
                 name.c_str()),
             "");
-    const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
-    if (root.empty())
-        return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
-    const std::string pkg = package_name(root);
-    if (!is_identifier(pkg))
-        return fail("", fmt("the package's name '%s' (package.xml) cannot be the struct's namespace", pkg.c_str()), "");
-    if (!r.edit_mode && !r.ns.empty() && r.ns != pkg)
-        return fail(
-            "/namespace", "",
-            fmt("fw scaffold writes a struct in the package's namespace, %s; another is not written by this fw yet",
-                pkg.c_str()));
-    const std::string cpp = pkg + "::" + name;
-    const std::string req_cpp = cpp + "::Request", res_cpp = cpp + "::Response";
-    const std::string req_id = pkg + "/" + name + "_Request", res_id = pkg + "/" + name + "_Response";
-    const std::string outer_id = pkg + "/" + name;
-    std::vector<std::string> unread;
-    ScaffoldTypes types;
-    std::set<std::string> listed;
-    for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
-        listed.insert(t.id);
-        if (!r.edit_mode && (t.id == req_id || t.id == res_id || t.id == outer_id || t.cpp == req_cpp ||
-                             t.cpp == res_cpp || t.cpp == cpp))
-            return fail(
-                "/name",
-                fmt("there is a %s already%s; nothing was written", t.id.c_str(),
-                    t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
-                fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
-        types.know(t);
     }
-    const fs::path rel = r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file)
-                                                             : fs::path("types") / (message_header(name) + ".hpp");
-    const fs::path file = fs::path(root) / rel;
-    out.file = rel.generic_string();
-    std::error_code ec;
-    if (!r.edit_mode) {
+
+    // A struct is in the package's namespace
+    bool struct_namespace() {
+        if (!is_identifier(pkg))
+            return fail("", fmt("the package's name '%s' (package.xml) cannot be the struct's namespace", pkg.c_str()),
+                        "");
+        if (!r.edit_mode && !r.ns.empty() && r.ns != pkg)
+            return fail(
+                "/namespace", "",
+                fmt("fw scaffold writes a struct in the package's namespace, %s; another is not written by this fw yet",
+                    pkg.c_str()));
+        return true;
+    }
+
+    // Where the file goes: a new one, or the one that is edited
+    bool place(const fs::path& rel) {
+        out.file = (r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file) : rel).generic_string();
+        if (r.edit_mode) return true;
         if (!r.file.empty() && r.file != out.file)
             return fail("/file", "",
                         fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
+        const fs::path file = fs::path(root) / out.file;
+        std::error_code ec;
         if (fs::exists(file, ec))
             return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()),
                         fmt("%s exists", out.file.c_str()));
+        return true;
     }
-    auto resolve_decls = [&](std::vector<StructField>& list) {
+
+    // The project's types, which the fields name. own: the IDs and C++ names it is to have, which must be free
+    bool know_types(const std::set<std::string>& own) {
+        std::vector<std::string> unread;
+        for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
+            listed.insert(t.id);
+            if (!r.edit_mode && (own.count(t.id) || own.count(t.cpp))) {
+                const std::string there = "there is a " + t.id + " already" +
+                                          (t.header.empty() ? "" : " (" + t.header + ")");
+                return fail("/name", there + "; nothing was written", there);
+            }
+            types.know(t);
+        }
+        return true;
+    }
+
+    // Each member's C++: fw's for its FieldType, or the spec's spelling of it, as fw spec show gives it: a FieldType
+    // wherever there is one, the spelling only where it is not fw's
+    std::vector<std::string> members(std::vector<StructField>& fields) {
         std::vector<std::string> decls;
-        for (auto& f : list) {
+        for (auto& f : fields) {
             if (!f.cpp.empty() && f.type.empty())
                 f.type = field_type_of(f.cpp, [&](const std::string& c) { return types.id_of(c); });
             FieldShape shape;
@@ -437,130 +296,244 @@ int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail)
             decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
         }
         return decls;
-    };
-    const auto req_decls = resolve_decls(r.request);
-    const auto res_decls = resolve_decls(r.response);
-    std::set<std::string> std_headers;
-    for (const auto& [word, header] : std::vector<std::pair<const char*, const char*>>{{"std::array<", "array"},
-                                                                                       {"std::int", "cstdint"},
-                                                                                       {"std::uint", "cstdint"},
-                                                                                       {"std::string", "string"},
-                                                                                       {"std::vector<", "vector"}}) {
-        auto uses_word = [&](const std::vector<std::string>& ds) {
-            return std::any_of(ds.begin(), ds.end(),
-                               [&](const std::string& d) { return d.find(word) != std::string::npos; });
-        };
-        if (uses_word(req_decls) || uses_word(res_decls)) std_headers.insert(header);
     }
-    std::string std_includes;
-    for (const auto& h : std_headers) std_includes += "#include <" + h + ">\n";
-    auto write_inner = [&](const char* inner, const std::vector<StructField>& list,
-                           const std::vector<std::string>& decls) {
-        std::string s = "    struct " + std::string(inner) + " {\n";
-        for (std::size_t k = 0; k < list.size(); ++k) {
-            const auto& f = list[k];
-            const std::string zero = zero_value(f);
-            s += "        " + decls[k] +
-                 (!f.value.empty() ? " = " + f.value
-                  : zero.empty()   ? ""
-                                   : " = " + zero) +
-                 ";\n";
-        }
-        if (list.empty()) s += "        // its fields\n";
-        return s + "    };\n";
-    };
-    std::string text = "#pragma once\n// " + name +
-                       ": written by fw scaffold. It is a service's request and response (CALLS, SERVES: " + cpp +
-                       ").\n\n" + (std_includes.empty() ? "" : std_includes + "\n") + "#include \"fw/fw.hpp\"\n";
-    for (const auto& i : types.includes) text += i + "\n";
-    text += "\nnamespace " + pkg + " {\n\nstruct " + name + " {\n" + write_inner("Request", r.request, req_decls) +
-            write_inner("Response", r.response, res_decls) + "};\n\n}  // namespace " + pkg + "\n\n" +
-            "FW_REGISTER_TYPE(" + req_cpp + ", \"" + req_id + "\")\n" + "FW_REGISTER_TYPE(" + res_cpp + ", \"" +
-            res_id + "\")\n";
-    out.packages = types.ros_packages;
-    out.files.push_back({out.file, text});
-    if (!write) return 0;
-    print_warnings(out, r.from_spec);
-    fs::create_directories(file.parent_path(), ec);
-    if (!(std::ofstream(file, std::ios::binary) << text).flush()) {
-        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
-        return 1;
-    }
-    out.wrote.push_back(out.file);
-    if (!r.json_out) {
-        std::printf("fw scaffold: wrote %s\n", file.string().c_str());
-        std::printf("fw scaffold: its service is %s\n", cpp.c_str());
-    }
-    if (!types.ros_packages.empty() || !types.fw_packages.empty()) {
-        const BuildNeeds needs = add_build_needs(root, types);
-        out.added = needs.added;
-        out.left = needs.left;
-        if (!r.json_out) {
-            for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
-            for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
-        }
-    }
-    return 0;
-}
-}  // namespace
 
-int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
-    auto fail = [&](const std::string& path, const std::string& flag, const std::string& message) {
-        if (!r.from_spec) {
-            std::fprintf(stderr, "fw scaffold: %s\n", flag.c_str());
-            return 1;
-        }
-        out.path = path;
-        out.problem = message.empty() ? flag : message;
-        if (write)
-            std::fprintf(stderr, "fw scaffold: %s: %s\n", path.empty() ? "/" : path.c_str(), out.problem.c_str());
-        return 1;
-    };
-    const std::string& name = r.name;
-    const std::string& kind = r.kind;
-    if (kind == "file_validator") return scaffold_validator(r, write, out, fail);
-    if (kind == "msg") return scaffold_msg(r, write, out, fail);
-    if (kind == "service") return scaffold_service(r, write, out, fail);
-    std::vector<StructField>& fields = r.fields;
-    const bool params = kind == "params", hardware = kind == "hardware";
-    if (params && !r.to.empty())
-        return fail(r.to_path, "--to is a type's (--kind type): parameters do not cross as a message", "");
-    if (hardware && !r.to.empty())
-        return fail(r.to_path, "--to is a type's (--kind type): the robot's hardware does not cross as a message", "");
-    std::vector<std::string> msg_fields_of;
-    std::optional<AdapterMsg> msg;
-    if (!r.to.empty()) {
-        std::string why;
-        if (!(msg = adapter_target(r.to, msg_fields_of, r.from_spec ? &why : nullptr)))
-            return r.from_spec ? fail(r.to_path, why, why) : 1;
+    // Its declaration with its first value: a number's zero when it has none
+    static std::string member_line(const StructField& f, const std::string& decl) {
+        const std::string first = !f.value.empty() ? f.value : zero_value(f);
+        return decl + (first.empty() ? "" : " = " + first) + ";";
     }
-    if (!is_identifier(name))
-        return fail(
-            "/name",
-            fmt("'%s' cannot be a struct's name: it is a C++ name (letters, digits and _, not starting with a digit)",
-                name.c_str()),
-            "");
-    const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
-    if (root.empty())
-        return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
-    const std::string pkg = package_name(root);
-    if (!is_identifier(pkg))
-        return fail("", fmt("the package's name '%s' (package.xml) cannot be the struct's namespace", pkg.c_str()), "");
-    const std::string cpp = pkg + "::" + name,
-                      id = params || hardware ? cpp : pkg + "/" + name;  // FW_PARAMS, FW_HARDWARE: its C++ name
-    if (!r.edit_mode) {
-        if (!r.ns.empty() && r.ns != pkg)
+
+    // The #include lines of the standard headers the declarations use, and of the more given
+    static std::string standard_includes(const std::vector<std::string>& decls, std::set<std::string> headers = {}) {
+        static const std::vector<std::pair<const char*, const char*>> header_of = {{"std::array<", "array"},
+                                                                                   {"std::int", "cstdint"},
+                                                                                   {"std::uint", "cstdint"},
+                                                                                   {"std::string", "string"},
+                                                                                   {"std::vector<", "vector"}};
+        for (const auto& [word, header] : header_of)
+            for (const auto& d : decls)
+                if (d.find(word) != std::string::npos) headers.insert(header);
+        std::string lines;
+        for (const auto& h : headers) lines += "#include <" + h + ">\n";
+        return lines.empty() ? "" : lines + "\n";
+    }
+
+    // The files so far (out.files), with what the reader should know first
+    bool write_files() {
+        print_warnings(out, r.from_spec);
+        for (const auto& [rel, text] : out.files)
+            if (!write_new_file(root, rel, text, r.json_out)) return false;
+            else out.wrote.push_back(rel);
+        return true;
+    }
+
+    void say_type(const std::string& type) const {
+        if (!r.json_out) std::printf("fw scaffold: its type is %s\n", type.c_str());
+    }
+
+    void add_needs(const BuildNeeds& needs) {
+        out.added.insert(out.added.end(), needs.added.begin(), needs.added.end());
+        out.left.insert(out.left.end(), needs.left.begin(), needs.left.end());
+    }
+
+    // The packages its fields' types come from, in the build's two files
+    void needs_of_types() {
+        if (types.ros_packages.empty() && types.fw_packages.empty()) return;
+        const BuildNeeds needs = add_build_needs(root, types);
+        add_needs(needs);
+        if (!r.json_out) print_needs(needs);
+    }
+
+    // ---- A file validator ----
+    // std::string fn(const std::filesystem::path&), empty when the file is fine, else why not, and
+    // FW_REGISTER_FILE_VALIDATOR("name", &fn), in types/<name>_validator.cpp. Its name is what the graph's validate:
+    // says.
+    bool validator() {
+        const auto named = [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.';
+        };
+        if (name.empty() || !std::all_of(name.begin(), name.end(), named))
             return fail(
-                "/namespace", "",
-                fmt("fw scaffold writes a struct in the package's namespace, %s; another is not written by this fw yet",
-                    pkg.c_str()));
-        if (!r.id.empty() && r.id != id)
+                "/name", "",
+                fmt("'%s' cannot be a validator's name: letters, digits, _, - and . (the graph's validate: names it)",
+                    name.c_str()));
+        std::string stem;  // the file's: lowercase, - and . as _
+        for (const char c : name)
+            stem += c == '-' || c == '.' ? '_' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (r.function.empty()) {
+            r.function = stem + "_ok";
+            if (!is_identifier(r.function))
+                return fail("/function", "",
+                            fmt("give the function's name (function): %s is not a C++ name", r.function.c_str()));
+        }
+        if (!is_identifier(r.function))
+            return fail("/function", "",
+                        fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit",
+                            r.function.c_str()));
+        if (!find_project() || !place(fs::path("types") / (stem + "_validator.cpp"))) return false;
+        const std::string signature = "std::string " + r.function + "(const std::filesystem::path& file)";
+        out.signatures.push_back({r.function, signature});
+        out.files.push_back(
+            {out.file,
+             "// " + name +
+                 ": written by fw scaffold.\n#include <filesystem>\n#include <string>\n\n#include \"fw/fw.hpp\"\n\n"
+                 "namespace {\n// Checks a file's content for the data:// plugin (validate: " +
+                 name +
+                 " in the graph): empty when the file is fine,\n"
+                 "// else why not. restore_last_clean picks the backup it restores with it.\n" +
+                 signature +
+                 " {\n    // TODO: open the file and check it\n    (void)file;\n    return {};\n}\n}  // namespace\n\n"
+                 "FW_REGISTER_FILE_VALIDATOR(\"" +
+                 name + "\", &" + r.function + ")\n"});
+        return !write || write_files();
+    }
+
+    // ---- A message of the project's own ----
+    // msg/<Name>.msg, its constants then its fields, and rosidl in the build as ekf_nav has it. A field's message of
+    // this package is written <Name>; one of another, <package>/<Name>, is a DEPENDENCY.
+    bool message() {
+        if (!msg_name(name))
+            return fail("/name", "",
+                        fmt("'%s' cannot be a message's name: a capital letter, then letters and digits (rosidl)",
+                            name.c_str()));
+        if (!find_project() || !place(fs::path("msg") / (name + ".msg")) || !know_types({})) return false;
+        std::vector<std::string> deps;
+        for (auto& f : r.fields)
+            if (!message_field(f, deps)) return false;
+        out.packages = {"rosidl_default_generators"};
+        out.packages.insert(out.packages.end(), deps.begin(), deps.end());
+        const std::string id = pkg + "/msg/" + name;
+        std::string text = "# " + name + ": written by fw scaffold. Its type is " + id + ".\n";
+        for (const auto& c : r.constants) text += c.type + " " + c.name + "=" + c.value + "\n";
+        if (!r.constants.empty() && !r.fields.empty()) text += "\n";
+        for (const auto& f : r.fields) text += f.type + " " + f.name + "\n";
+        out.files.push_back({out.file, text});
+        if (!write) return true;
+        if (!write_files()) return false;
+        say_type(id);
+        const BuildNeeds needs = add_message_build(root, out.file, deps);
+        add_needs(needs);
+        if (!r.json_out) print_needs(needs);
+        return true;
+    }
+
+    // A field's type as the .msg writes it; deps: the packages of the messages it names
+    bool message_field(StructField& f, std::vector<std::string>& deps) {
+        std::string package, why;
+        msg_field_type(f.type, pkg, package, why);
+        if (f.type.rfind(pkg + "/", 0) == 0) f.type = f.type.substr(pkg.size() + 1);  // this package's: <Name>
+        std::string base = f.type.substr(0, f.type.find('['));
+        if (base.find('<') != std::string::npos) base = base.substr(0, base.find('<'));
+        const bool named = !base.empty() && base[0] >= 'A' && base[0] <= 'Z',
+                   own = named && base.find('/') == std::string::npos;
+        if (own && base == name) return fail(f.path + "/type", "", "a message does not hold itself");
+        const std::string own_msg = "msg/" + base + ".msg";
+        std::error_code ec;
+        if (own && !r.unsaved_files.count(own_msg) && !fs::exists(fs::path(root) / own_msg, ec))
+            return fail(f.path + "/type", "",
+                        fmt("msg/%s.msg is not in this project: write that message first", base.c_str()));
+        if (package.empty()) return true;
+        const std::string there = package + "/msg/" + base.substr(base.find('/') + 1);
+        if (!listed.count(there))
+            out.warnings.push_back(
+                {f.path + "/type",
+                 fmt("fw types does not list %s: rosidl finds it in the build, or the build fails", there.c_str())});
+        if (std::find(deps.begin(), deps.end(), package) == deps.end()) deps.push_back(package);
+        return true;
+    }
+
+    // ---- A service struct of the project's own ----
+    // struct <Name> with nested Request and Response structs and paired FW_REGISTER_TYPE registrations in
+    // types/<snake>.hpp
+    bool service() {
+        if (!struct_name() || !find_project() || !struct_namespace()) return false;
+        const std::string cpp = pkg + "::" + name, id = pkg + "/" + name;
+        if (!know_types({id, id + "_Request", id + "_Response", cpp, cpp + "::Request", cpp + "::Response"}) ||
+            !place(fs::path("types") / (message_header(name) + ".hpp")))
+            return false;
+        std::vector<std::string> request = members(r.request), response = members(r.response);
+        std::string text = "\nnamespace " + pkg + " {\n\nstruct " + name + " {\n";
+        for (const auto& [inner, list, decls] :
+             {std::tuple("Request", &r.request, &request), std::tuple("Response", &r.response, &response)}) {
+            text += "    struct " + std::string(inner) + " {\n";
+            for (std::size_t k = 0; k < list->size(); ++k)
+                text += "        " + member_line((*list)[k], (*decls)[k]) + "\n";
+            text += std::string(list->empty() ? "        // its fields\n" : "") + "    };\n";
+        }
+        text += "};\n\n}  // namespace " + pkg + "\n\n";
+        for (const char* inner : {"Request", "Response"})
+            text += "FW_REGISTER_TYPE(" + cpp + "::" + inner + ", \"" + id + "_" + inner + "\")\n";
+        std::string head = "#pragma once\n// " + name +
+                           ": written by fw scaffold. It is a service's request and response (CALLS, SERVES: " + cpp +
+                           ").\n\n";
+        request.insert(request.end(), response.begin(), response.end());
+        head += standard_includes(request) + "#include \"fw/fw.hpp\"\n";
+        for (const auto& i : types.includes) head += i + "\n";
+        out.packages = types.ros_packages;
+        out.files.push_back({out.file, head + text});
+        if (!write) return true;
+        if (!write_files()) return false;
+        if (!r.json_out) std::printf("fw scaffold: its service is %s\n", cpp.c_str());
+        needs_of_types();
+        return true;
+    }
+
+    // ---- A type, an enum, parameters, what is needed of the robot's hardware ----
+    bool structure() {
+        if (!wire() || !struct_name() || !find_project() || !struct_namespace()) return false;
+        cpp_name = pkg + "::" + name;
+        id = params || hardware ? cpp_name : pkg + "/" + name;  // FW_PARAMS, FW_HARDWARE: its C++ name
+        if (!r.edit_mode && !r.id.empty() && r.id != id)
             return fail("/id", "",
                         fmt("a type of this package has the ID %s; another is not written by this fw yet", id.c_str()));
+        if (!view() || !cow_and_tile() || !know_types({id, cpp_name}) ||
+            !place(fs::path(params || hardware ? "params" : "types") / (message_header(name) + ".hpp")) ||
+            !source_place())
+            return false;
+        if (r.kind == "enum") {
+            out.files.push_back({out.file, enum_text()});
+            if (!write) return true;
+            if (!write_files()) return false;
+            say_type(id);
+            return true;
+        }
+        if (params) group_fields();
+        const auto decls = members(r.fields);
+        const std::string view_msg = r.view_msg.empty() ? "" : types.cpp(r.view_msg);  // its header, its package
+        std::string bodies;
+        const std::string text = struct_text(decls, view_msg, bodies);
+        out.packages = types.ros_packages;
+        if (msg && std::find(out.packages.begin(), out.packages.end(), msg->pkg) == out.packages.end())
+            out.packages.push_back(msg->pkg);
+        out.files.push_back({out.file, text});
+        if (source())
+            out.files.push_back({source_rel(), type_source(name, pkg, out.file, !r.view_fn.empty(), r.store, bodies)});
+        if (!write) return true;
+        if (!write_files()) return false;
+        say_type(id + (msg        ? ", crossing as " + msg->id()
+                       : hardware ? "; an input of it takes robot://<robot>/hardware only"
+                                  : ""));
+        if (msg) add_needs(adapter_build_needs(root, *msg, r.json_out));
+        needs_of_types();
+        return true;
     }
-    // A type's VIEW, FW_COW_TYPE, FW_TILE_* (type_id.hpp, tiled_map.hpp)
-    std::string view_msg_cpp;
-    if (!r.view_msg.empty()) {
+
+    // The .msg a type crosses as (--to, a spec's wire)
+    bool wire() {
+        if (r.to.empty()) return true;
+        if (params) return fail(r.to_path, "--to is a type's (--kind type): parameters do not cross as a message", "");
+        if (hardware)
+            return fail(r.to_path, "--to is a type's (--kind type): the robot's hardware does not cross as a message",
+                        "");
+        std::string why;
+        msg = adapter_target(r.to, msg_fields, r.from_spec ? &why : nullptr);  // says why itself to the flags
+        return msg || (r.from_spec && fail(r.to_path, why, why));
+    }
+
+    // A type's VIEW (type_id.hpp)
+    bool view() {
+        if (r.view_msg.empty()) return true;
         if (!r.to.empty())
             return fail("/view", "",
                         "VIEW and a wire are both FW_REGISTER_TYPE's third argument: a type has one or the other");
@@ -568,28 +541,28 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         if (a == std::string::npos || b == a || r.view_msg.substr(a + 1, b - a - 1) != "msg")
             return fail(r.view_path + "/msg/id", "",
                         fmt("%s is not a .msg type, <package>/msg/<Name>: VIEW records a .msg", r.view_msg.c_str()));
-        if (!r.edit_mode) {
-            std::string fn = r.view_fn;
-            if (fn.rfind(pkg + "::", 0) == 0) fn = fn.substr(pkg.size() + 2);
-            if (!is_identifier(fn))
-                return fail(
-                    r.view_path + "/fn", "",
-                    fn.find("::") != std::string::npos
-                        ? fmt("fw writes the view's function in the type's namespace, %s: give fn or %s::fn",
-                              pkg.c_str(), pkg.c_str())
-                        : fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit",
-                              fn.c_str()));
-            r.view_fn = pkg + "::" + fn;
-        } else if (r.view_fn.empty()) {
-            return fail(r.view_path + "/fn", "", "view function name is empty");
-        }
+        if (r.edit_mode) return !r.view_fn.empty() || fail(r.view_path + "/fn", "", "view function name is empty");
+        std::string fn = r.view_fn;
+        if (fn.rfind(pkg + "::", 0) == 0) fn = fn.substr(pkg.size() + 2);
+        if (!is_identifier(fn))
+            return fail(r.view_path + "/fn", "",
+                        fn.find("::") != std::string::npos
+                            ? fmt("fw writes the view's function in the type's namespace, %s: give fn or %s::fn",
+                                  pkg.c_str(), pkg.c_str())
+                            : fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit",
+                                  fn.c_str()));
+        r.view_fn = pkg + "::" + fn;
+        return true;
     }
-    if (r.cow) {
-        if (fields.empty()) return fail("/cow", "", "FW_COW_TYPE lists every member, in order: give its fields");
-        for (const auto& f : fields) {
+
+    // FW_COW_TYPE, FW_TILE_* (tiled_map.hpp)
+    bool cow_and_tile() {
+        if (r.cow && r.fields.empty())
+            return fail("/cow", "", "FW_COW_TYPE lists every member, in order: give its fields");
+        for (const auto& f : r.fields) {
             FieldShape sh;
             std::string why;
-            if (!f.type.empty() && field_shape(f.type, sh, why) &&
+            if (r.cow && !f.type.empty() && field_shape(f.type, sh, why) &&
                 (sh.base == "string" || std::find(sh.dims.begin(), sh.dims.end(), "") != sh.dims.end()))
                 return fail(
                     f.path + "/type", "",
@@ -597,234 +570,164 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
                         "%s would be copied whole on every versioned write",
                         f.type.c_str()));
         }
+        if (r.tile == "checked" && r.fields.empty())
+            return fail("/tile", "", "FW_TILE_TYPE lists every member, in order: give its fields");
+        return true;
     }
-    if (r.tile == "checked" && fields.empty())
-        return fail("/tile", "", "FW_TILE_TYPE lists every member, in order: give its fields");
-    std::vector<std::string> unread;
-    ScaffoldTypes types;           // the fields' types: this project's are included by their header
-    std::set<std::string> listed;  // every ID fw types lists
-    for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
-        listed.insert(t.id);
-        if (!r.edit_mode && (t.id == id || t.cpp == cpp))
-            return fail(
-                "/name",
-                fmt("there is a %s already%s; nothing was written", t.id.c_str(),
-                    t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
-                fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
-        types.know(t);
-    }
-    const fs::path rel = r.edit_mode && !r.edit_file.empty()
-                             ? fs::path(r.edit_file)
-                             : fs::path(params || hardware ? "params" : "types") / (message_header(name) + ".hpp");
-    const fs::path file = fs::path(root) / rel;
-    out.file = rel.generic_string();
-    std::error_code ec;
-    if (!r.edit_mode) {
-        if (!r.file.empty() && r.file != out.file)
-            return fail("/file", "",
-                        fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
-        if (fs::exists(file, ec))
-            return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()),
-                        fmt("%s exists", out.file.c_str()));
-    }
+
     // A view's function and the store's are written in a .cpp of its own
-    const bool source = !r.view_msg.empty() || r.store;
-    const fs::path source_rel = fs::path("types") / (message_header(name) + ".cpp");
-    if (source) {
-        out.more_files.push_back(source_rel.generic_string());
-        if (!r.edit_mode && fs::exists(fs::path(root) / source_rel, ec))
-            return fail("/name", "", fmt("%s exists", source_rel.generic_string().c_str()));
+    bool source() const { return !r.view_msg.empty() || r.store; }
+    std::string source_rel() const { return "types/" + message_header(name) + ".cpp"; }
+    bool source_place() {
+        if (!source()) return true;
+        out.more_files.push_back(source_rel());
+        std::error_code ec;
+        if (!r.edit_mode && fs::exists(fs::path(root) / source_rel(), ec))
+            return fail("/name", "", fmt("%s exists", source_rel().c_str()));
+        return true;
     }
-    if (kind == "enum") return scaffold_enum(r, write, pkg, file, out);
-    // A group's fields together, where its first is: the order of FW_PARAMS, and of the
-    // members; each group listed, with the defaults when the spec gives none
-    if (params) {
+
+    // enum class Name { A, B }; in the package's namespace, and its FW_ENUM, which gives it its ID and the names a
+    // tree file writes
+    std::string enum_text() const {
+        const std::string values = joined(r.values, ", ");
+        return "#pragma once\n// " + name +
+               ": written by fw scaffold. A tree file writes its values by name (FW_ENUM); its type is " + id +
+               ".\n\n#include \"fw/fw.hpp\"\n\nnamespace " + pkg + " {\n\nenum class " + name + " { " + values +
+               " };\n\n}  // namespace " + pkg + "\n\nFW_ENUM(" + cpp_name + ", \"" + id + "\", " + values + ")\n";
+    }
+
+    // A group's fields together, where its first is: the order of FW_PARAMS, and of the members; each group listed,
+    // with the defaults when the spec gives none
+    void group_fields() {
         std::vector<StructField> ordered;
         std::vector<ViewGroup> groups;
-        for (const auto& f : fields) {
+        for (const auto& f : r.fields) {
             if (f.group.empty()) {
                 ordered.push_back(f);
                 continue;
             }
-            if (std::any_of(groups.begin(), groups.end(), [&](const ViewGroup& g) { return g.name == f.group; }))
-                continue;
-            const auto given = std::find_if(r.groups.begin(), r.groups.end(),
-                                            [&](const ViewGroup& g) { return g.name == f.group; });
+            const auto is_it = [&](const ViewGroup& g) { return g.name == f.group; };
+            if (std::any_of(groups.begin(), groups.end(), is_it)) continue;
+            const auto given = std::find_if(r.groups.begin(), r.groups.end(), is_it);
             ViewGroup g;
             g.name = f.group;
-            if (given != r.groups.end()) g = *given;
-            groups.push_back(g);
-            for (const auto& o : fields)
+            groups.push_back(given != r.groups.end() ? *given : g);
+            for (const auto& o : r.fields)
                 if (o.group == f.group) ordered.push_back(o);
         }
-        fields = std::move(ordered);
+        r.fields = std::move(ordered);
         r.groups = std::move(groups);
     }
-    // Each member's C++: fw's for its FieldType, or the spec's spelling of it, as fw spec show gives it: a FieldType
-    // wherever there is one, the spelling only where it is not fw's
-    std::vector<std::string> decls;
-    for (auto& f : fields) {
-        if (!f.cpp.empty() && f.type.empty())
-            f.type = field_type_of(f.cpp, [&](const std::string& c) { return types.id_of(c); });
-        FieldShape shape;
-        std::string why;
-        const bool shaped = !f.type.empty() && field_shape(f.type, shape, why);
-        ScaffoldTypes scratch = types;
-        if (shaped && !f.cpp.empty() && field_cpp(shape, scratch) == f.cpp) f.cpp.clear();
-        const std::string c = shaped ? field_cpp(shape, types) : types.spelled("", f.cpp);
-        if (shaped && c.find("TODO_") != std::string::npos)
-            out.warnings.push_back(
-                {f.path + "/type",
-                 fmt("fw cannot name %s (fw types does not list it): it is written as TODO_, which does not build",
-                     shape.base.c_str())});
-        else if (shaped && unlisted_message(shape.base, listed, root))  // 1.9
-            out.warnings.push_back(
-                {f.path + "/type",
-                 fmt("fw types does not list %s: it is written as its C++ name, with its #include; the build "
-                     "finds it, or fails",
-                     shape.base.c_str())});
-        decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
-    }
-    // The standard headers its members use; <filesystem> for fw_save and fw_load
-    std::set<std::string> std_headers;
-    for (const auto& [word, header] : std::vector<std::pair<const char*, const char*>>{{"std::array<", "array"},
-                                                                                       {"std::int", "cstdint"},
-                                                                                       {"std::uint", "cstdint"},
-                                                                                       {"std::string", "string"},
-                                                                                       {"std::vector<", "vector"}})
-        if (std::any_of(decls.begin(), decls.end(),
-                        [&](const std::string& d) { return d.find(word) != std::string::npos; }))
-            std_headers.insert(header);
-    if (r.store) std_headers.insert("filesystem");
-    std::string std_includes;
-    for (const auto& h : std_headers) std_includes += "#include <" + h + ">\n";
-    const std::string view_msg = r.view_msg.empty() ? "" : types.cpp(r.view_msg);  // its header, its package
-    // What is added by hand is said when none of it is given
-    const bool options = std::any_of(fields.begin(), fields.end(), [](const StructField& f) {
-        return !f.min.empty() || !f.desc.empty() || !f.key.empty() || !f.group.empty();
-    });
-    std::string text =
-        "#pragma once\n// " + name + ": written by fw scaffold." +
-        (hardware
-             ? "\n// What it needs of the robot's hardware, in its own names and units. Its values are the robot's\n"
-               "// (robot.yaml hardware:, robot://<robot>/hardware), never this project's, so FW_HARDWARE has no DEFAULT.\n" +
-                   std::string(options ? "" : "// DESC(\"text\") is added to its fields by hand (fw/params.hpp).\n")
-         : params
-             ? (options
-                    ? " Its FW_PARAMS is the form of its YAML (fw/params.hpp).\n"
-                    : " RANGE(lo, hi), DESC(\"text\") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).\n")
-             : " It is a port's or a resource's type as " + id + ".\n") +
-        "\n" + (std_includes.empty() ? "" : std_includes + "\n") + (msg ? adapter_includes(*msg) + "\n" : "") +
-        "#include \"fw/fw.hpp\"\n";
-    for (const auto& i : types.includes) text += i + "\n";
-    text += "\nnamespace " + pkg + " {\n\nstruct " + name + " {\n";
-    std::vector<std::string> members;
-    std::string declared;
-    auto quoted = [](const std::string& v) {
+
+    static std::string quoted(const std::string& v) {
         std::string why;
         return field_literal("string", v, why);
-    };
-    for (std::size_t k = 0; k < fields.size(); ++k) {
-        const auto& f = fields[k];
-        const std::string zero = zero_value(f);
-        text += "    " + decls[k] +
-                (!f.value.empty() ? " = " + f.value
-                 : zero.empty()   ? ""
-                                  : " = " + zero) +
-                ";" + (params && f.value.empty() ? "  // no DEFAULT: the file must give it" : "") +
-                (f.unit.empty() ? "" : "  // " + f.unit) + "\n";
-        members.push_back(decls[k] + ";");
-        // FIELD(m, DEFAULT(v), RANGE(lo, hi), UNIT("u"), DESC("text"), KEY("k")); a group's inside its GROUP(...)
-        const std::string item = "FIELD(" + f.name + (f.value.empty() ? "" : ", DEFAULT(" + f.value + ")") +
-                                 (f.min.empty() ? "" : ", RANGE(" + f.min + ", " + f.max + ")") +
-                                 (f.unit.empty() ? "" : ", UNIT(" + quoted(f.unit) + ")") +
-                                 (f.desc.empty() ? "" : ", DESC(" + quoted(f.desc) + ")") +
-                                 (f.key.empty() ? "" : ", KEY(" + quoted(f.key) + ")") + ")";
-        if (f.group.empty()) {
-            declared += ",\n          " + item;
-            continue;
+    }
+
+    // The clauses of FW_PARAMS or FW_HARDWARE: FIELD(m, DEFAULT(v), RANGE(lo, hi), UNIT("u"), DESC("text"), KEY("k"));
+    // a group's inside its GROUP(...)
+    std::string field_clauses() const {
+        std::string clauses;
+        for (std::size_t k = 0; k < r.fields.size(); ++k) {
+            const auto& f = r.fields[k];
+            const std::string item = "FIELD(" + f.name + (f.value.empty() ? "" : ", DEFAULT(" + f.value + ")") +
+                                     (f.min.empty() ? "" : ", RANGE(" + f.min + ", " + f.max + ")") +
+                                     (f.unit.empty() ? "" : ", UNIT(" + quoted(f.unit) + ")") +
+                                     (f.desc.empty() ? "" : ", DESC(" + quoted(f.desc) + ")") +
+                                     (f.key.empty() ? "" : ", KEY(" + quoted(f.key) + ")") + ")";
+            if (f.group.empty()) {
+                clauses += ",\n          " + item;
+                continue;
+            }
+            const bool first = k == 0 || r.fields[k - 1].group != f.group,
+                       last = k + 1 == r.fields.size() || r.fields[k + 1].group != f.group;
+            if (first) {
+                const auto g = std::find_if(r.groups.begin(), r.groups.end(),
+                                            [&](const ViewGroup& x) { return x.name == f.group; });
+                clauses += ",\n          GROUP(" + quoted(f.group) + (g->persist == "never" ? ", PERSIST(never)" : "") +
+                           (g->apply_immediate ? ", APPLY(immediate)" : "");
+            }
+            clauses += ",\n                " + item + (last ? ")" : "");
         }
-        const bool first = k == 0 || fields[k - 1].group != f.group,
-                   last = k + 1 == fields.size() || fields[k + 1].group != f.group;
-        if (first) {
-            const auto g = std::find_if(r.groups.begin(), r.groups.end(),
-                                        [&](const ViewGroup& x) { return x.name == f.group; });
-            declared += ",\n          GROUP(" + quoted(f.group) + (g->persist == "never" ? ", PERSIST(never)" : "") +
-                        (g->apply_immediate ? ", APPLY(immediate)" : "");
+        return clauses;
+    }
+
+    // What the struct is, after "written by fw scaffold."; what is added by hand is said when none of it is given
+    std::string struct_heading() const {
+        const bool options = std::any_of(r.fields.begin(), r.fields.end(), [](const StructField& f) {
+            return !f.min.empty() || !f.desc.empty() || !f.key.empty() || !f.group.empty();
+        });
+        if (hardware)
+            return std::string(
+                       "\n// What it needs of the robot's hardware, in its own names and units. Its values are the "
+                       "robot's\n// (robot.yaml hardware:, robot://<robot>/hardware), never this project's, so "
+                       "FW_HARDWARE has no DEFAULT.\n") +
+                   (options ? "" : "// DESC(\"text\") is added to its fields by hand (fw/params.hpp).\n");
+        if (params && options) return " Its FW_PARAMS is the form of its YAML (fw/params.hpp).\n";
+        if (params)
+            return " RANGE(lo, hi), DESC(\"text\") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).\n";
+        return " It is a port's or a resource's type as " + id + ".\n";
+    }
+
+    // The header. bodies: those of its view's function and the store's, for types/<name>.cpp
+    std::string struct_text(const std::vector<std::string>& decls, const std::string& view_msg, std::string& bodies) {
+        std::string text = "#pragma once\n// " + name + ": written by fw scaffold." + struct_heading() + "\n" +
+                           standard_includes(decls, r.store ? std::set<std::string>{"filesystem"}  // fw_save, fw_load
+                                                            : std::set<std::string>{}) +
+                           (msg ? adapter_includes(*msg) + "\n" : "") + "#include \"fw/fw.hpp\"\n";
+        for (const auto& i : types.includes) text += i + "\n";
+        text += "\nnamespace " + pkg + " {\n\nstruct " + name + " {\n";
+        std::vector<std::string> names, lines;
+        for (std::size_t k = 0; k < r.fields.size(); ++k) {
+            const auto& f = r.fields[k];
+            text += "    " + member_line(f, decls[k]) +
+                    (params && f.value.empty() ? "  // no DEFAULT: the file must give it" : "") +
+                    (f.unit.empty() ? "" : "  // " + f.unit) + "\n";
+            lines.push_back(decls[k] + ";");
+            names.push_back(f.name);
         }
-        declared += ",\n                " + item + (last ? ")" : "");
+        if (r.fields.empty()) text += "    // its fields\n";
+        text += "};\n";
+        // Its view's function and the store's, declared here; FW_TILE_* in its namespace
+        const auto add = [&](const TypeStubs& s) {
+            text += s.declared;
+            bodies += s.bodies;
+            for (const auto& signature : s.signatures) out.signatures.push_back(signature);
+        };
+        const auto colons = r.view_fn.rfind("::");
+        if (!r.view_fn.empty())
+            add(view_stubs(name, r.view_fn.substr(colons == std::string::npos ? 0 : colons + 2), view_msg));
+        if (r.store) add(store_stubs(name));
+        const std::string listed_names = joined(names, ", ");
+        if (r.tile == "checked") text += "\nFW_TILE_TYPE(" + name + ", " + listed_names + ");\n";
+        if (r.tile == "unchecked") text += "\nFW_TILE_UNCHECKED(" + name + ");\n";
+        text += "\n}  // namespace " + pkg + "\n\n";
+        if (msg) text += adapter_specialization(cpp_name, id, *msg, lines, "", msg_fields) + "\n";
+        if (r.cow) text += "FW_COW_TYPE(" + cpp_name + ", " + listed_names + ");\n";
+        if (params || hardware)
+            return text + (hardware ? "FW_HARDWARE(" : "FW_PARAMS(") + cpp_name + field_clauses() + ")\n";
+        return text + "FW_REGISTER_TYPE(" + cpp_name + ", \"" + id + "\"" + (msg ? ", " + msg->cpp() : "") +
+               (r.view_fn.empty() ? "" : ", VIEW(" + view_msg + ", &" + r.view_fn + ")") + ")\n";
     }
-    if (fields.empty()) text += "    // its fields\n";
-    text += "};\n";
-    // Its view's function and the store's, declared here and written in types/<name>.cpp; FW_TILE_* in its namespace
-    std::vector<std::string> names;
-    for (const auto& f : fields) names.push_back(f.name);
-    const std::string view_fn = r.view_fn.substr(
-        r.view_fn.rfind("::") == std::string::npos ? 0 : r.view_fn.rfind("::") + 2);
-    std::string bodies;
-    const auto add = [&](const TypeStubs& s) {
-        text += s.declared;
-        bodies += s.bodies;
-        for (const auto& [function, signature] : s.signatures) out.signatures.push_back({function, signature});
-    };
-    if (!view_fn.empty()) add(view_stubs(name, view_fn, view_msg));
-    if (r.store) add(store_stubs(name));
-    if (r.tile == "checked") text += "\nFW_TILE_TYPE(" + name + ", " + joined(names, ", ") + ");\n";
-    if (r.tile == "unchecked") text += "\nFW_TILE_UNCHECKED(" + name + ");\n";
-    text += "\n}  // namespace " + pkg + "\n\n";
-    if (msg) text += adapter_specialization(cpp, id, *msg, members, "", msg_fields_of) + "\n";
-    if (r.cow) text += "FW_COW_TYPE(" + cpp + ", " + joined(names, ", ") + ");\n";
-    text += hardware ? "FW_HARDWARE(" + cpp + declared + ")\n"
-            : params ? "FW_PARAMS(" + cpp + declared + ")\n"
-                     : "FW_REGISTER_TYPE(" + cpp + ", \"" + id + "\"" + (msg ? ", " + msg->cpp() : std::string()) +
-                           (view_fn.empty() ? "" : ", VIEW(" + view_msg + ", &" + r.view_fn + ")") + ")\n";
-    const std::string source_text = type_source(name, pkg, rel.generic_string(), !view_fn.empty(), r.store, bodies);
-    out.packages = types.ros_packages;
-    if (msg && std::find(out.packages.begin(), out.packages.end(), msg->pkg) == out.packages.end())
-        out.packages.push_back(msg->pkg);
-    out.files.push_back({out.file, text});
-    if (source) out.files.push_back({source_rel.generic_string(), source_text});
-    if (!write) return 0;
-    print_warnings(out, r.from_spec);
-    fs::create_directories(file.parent_path(), ec);
-    std::ofstream f(file, std::ios::binary);
-    f << text;
-    if (!f.flush()) {
-        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
-        return 1;
-    }
-    out.wrote.push_back(out.file);
-    if (!r.json_out) std::printf("fw scaffold: wrote %s\n", file.string().c_str());
-    if (source) {
-        const fs::path at = fs::path(root) / source_rel;
-        if (!(std::ofstream(at, std::ios::binary) << source_text).flush()) {
-            std::fprintf(stderr, "fw scaffold: cannot write %s\n", at.string().c_str());
-            return 1;
-        }
-        out.wrote.push_back(source_rel.generic_string());
-        if (!r.json_out) std::printf("fw scaffold: wrote %s\n", at.string().c_str());
-    }
-    if (!r.json_out)
-        std::printf("fw scaffold: its type is %s%s\n", id.c_str(),
-                    msg        ? (", crossing as " + msg->id()).c_str()
-                    : hardware ? "; an input of it takes robot://<robot>/hardware only"
-                               : "");
-    if (msg) {
-        const BuildNeeds needs = adapter_build_needs(root, *msg, r.json_out);
-        out.added.insert(out.added.end(), needs.added.begin(), needs.added.end());
-        out.left.insert(out.left.end(), needs.left.begin(), needs.left.end());
-    }
-    // The packages its fields' types come from (a .msg's), as a block's
-    if (!types.ros_packages.empty() || !types.fw_packages.empty()) {
-        const BuildNeeds needs = add_build_needs(root, types);
-        out.added.insert(out.added.end(), needs.added.begin(), needs.added.end());
-        out.left.insert(out.left.end(), needs.left.begin(), needs.left.end());
-        if (!r.json_out) {
-            for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
-            for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
-        }
-    }
-    return 0;
+
+    StructRequest& r;
+    const bool write;
+    SpecResult& out;
+    const std::string& name = r.name;
+    const bool params = r.kind == "params", hardware = r.kind == "hardware";
+
+    std::string root, pkg;
+    ScaffoldTypes types;                  // the fields' types: this project's are included by their header
+    std::set<std::string> listed;         // every ID fw types lists
+    std::string cpp_name, id;             // of a type, an enum, parameters or hardware
+    std::optional<AdapterMsg> msg;        // what a type crosses as
+    std::vector<std::string> msg_fields;  // and its fields
+};
+}  // namespace
+
+int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
+    return StructScaffold(r, write, out).run();
 }
 
 TypeStubs view_stubs(const std::string& name, const std::string& function, const std::string& msg) {

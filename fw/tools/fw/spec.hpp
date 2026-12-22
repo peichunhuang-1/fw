@@ -264,7 +264,7 @@ std::string zero_value(const StructField& f);
 // printf into a string
 std::string fmt(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
-// scaffold.cpp: a block's checks and file. write: false only checks, for fw spec check.
+// scaffold_block.cpp: a block's checks and file. write: false only checks, for fw spec check.
 // A .msg type ID fw types does not list: fw writes its C++ name and #include all the same, and only the build finds
 // out whether its package has it (a misspelled name, a package not built). This project's own message in msg/ is
 // not one: rosidl builds it
@@ -272,6 +272,10 @@ bool unlisted_message(const std::string& id, const std::set<std::string>& listed
 // A scaffold's warnings on stderr, as it writes: a spec's with the JSON pointer of what they are about; the flags'
 // without it (their ports have no pointer, and each message names its type or port)
 void print_warnings(const SpecResult& out, bool from_spec);
+// Why a request cannot be written: said to the flags in their words, or to a spec at its place in it and in its own
+// (message empty: the flags'). Returns false
+bool refuse(bool from_spec, bool write, SpecResult& out, const std::string& path, const std::string& flag,
+            const std::string& message);
 std::string chrono_period(const std::string& v);
 int scaffold_block(BlockRequest& r, bool write, SpecResult& out);
 

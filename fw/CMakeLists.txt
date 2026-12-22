@@ -171,6 +171,8 @@ add_executable(fw
   tools/fw/manifest.cpp
   tools/fw/new.cpp
   tools/fw/scaffold.cpp
+  tools/fw/scaffold_block.cpp
+  tools/fw/block_text.cpp
   tools/fw/scaffold_build.cpp
   tools/fw/scaffold_struct.cpp
   tools/fw/scaffold_adapter.cpp

@@ -104,6 +104,9 @@ struct FwMessages {
     std::vector<std::string> names;
 };
 const std::vector<FwMessages>& fw_messages();
+// Writes a new file of the project (rel to its root) and says so unless quiet; false, with why on stderr, when it
+// cannot
+bool write_new_file(const std::string& root, const std::string& rel, const std::string& text, bool quiet);
 struct TypeRow;
 struct ScaffoldTypes {
     std::vector<std::string> includes, ros_packages;
@@ -263,6 +266,7 @@ struct BuildNeeds {
     std::vector<std::string> added;  // "CMakeLists.txt: added find_package(sensor_msgs REQUIRED)"
     std::vector<std::string> left;   // what was not added, and why
 };
+void print_needs(const BuildNeeds& needs);
 struct BuildFileChange {
     std::string rel;     // "CMakeLists.txt" or "package.xml"
     std::string before;  // original content

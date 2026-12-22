@@ -160,10 +160,7 @@ BuildNeeds adapter_build_needs(const std::string& root, const AdapterMsg& m, boo
     ScaffoldTypes t;
     t.ros_packages.push_back(m.pkg);
     const BuildNeeds needs = add_build_needs(root, t);
-    if (!quiet) {
-        for (const auto& x : needs.added) std::printf("fw scaffold: %s\n", x.c_str());
-        for (const auto& x : needs.left) std::printf("fw scaffold: %s\n", x.c_str());
-    }
+    if (!quiet) print_needs(needs);
     return needs;
 }
 namespace {
@@ -336,13 +333,7 @@ int scaffold_adapter(int argc, char** argv) {
     }
     const auto members = struct_members(fs::path(root) / row->header, name);
     const std::string text = adapter_file(row->cpp, row->id, row->header, *m, members, fields);
-    std::ofstream f(file, std::ios::binary);
-    f << text;
-    if (!f.flush()) {
-        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
-        return 1;
-    }
-    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    if (!write_new_file(root, rel, text, false)) return 1;
     const std::string include = "#include \"" + rel + "\"";
     const std::string registration = "FW_REGISTER_TYPE(" + row->cpp + ", \"" + row->id + "\", " + m->cpp() + ")";
     if (register_adapter(fs::path(root) / row->header, row->cpp, row->id, include, m->cpp()))
