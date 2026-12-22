@@ -584,6 +584,8 @@ if(BUILD_TESTING)
   add_subdirectory(tests/sample_pkg)
   add_library(test_bad_abi_blocks MODULE tests/bad_abi_blocks.cpp)
   target_link_libraries(test_bad_abi_blocks PRIVATE fw_core)
+  # Scratch folder of about half of the Python tests: a project may well be in a path like this one
+  set(fw_odd_scratch "${CMAKE_CURRENT_BINARY_DIR}/my robots é 專案")
   add_test(NAME fw_check_json
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_check_json.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_check_json_scratch)
@@ -593,16 +595,16 @@ if(BUILD_TESTING)
   set_tests_properties(fw_explain PROPERTIES TIMEOUT 60)
   add_test(NAME fw_new
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_new.py $<TARGET_FILE:fw>
-            ${CMAKE_CURRENT_BINARY_DIR}/fw_new_scratch ${PROJECT_VERSION})
+            "${fw_odd_scratch}/fw_new" ${PROJECT_VERSION})
   set_tests_properties(fw_new PROPERTIES TIMEOUT 60)
   add_test(NAME fw_docs
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_docs.py $<TARGET_FILE:fw>
-            $<TARGET_FILE:fw_docgen> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_docs_scratch
+            $<TARGET_FILE:fw_docgen> ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/fw_docs"
             ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(fw_docs PROPERTIES TIMEOUT 120)
   add_test(NAME fw_scaffold
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_scaffold.py $<TARGET_FILE:fw>
-            ${CMAKE_CURRENT_BINARY_DIR}/fw_scaffold_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+            "${fw_odd_scratch}/fw_scaffold" ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
   set_tests_properties(fw_scaffold PROPERTIES TIMEOUT 300)
   # fw spec and fw scaffold --spec: strict reading, the flags' rules at their paths, the same files
   add_test(NAME fw_spec
@@ -946,7 +948,7 @@ if(BUILD_TESTING)
 
       add_test(NAME fw_spec_apply
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_apply.py $<TARGET_FILE:fw>
-                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_apply_scratch ${CMAKE_CURRENT_SOURCE_DIR}
+                "${fw_odd_scratch}/fw_spec_apply" ${CMAKE_CURRENT_SOURCE_DIR}
                 ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
       set_tests_properties(fw_spec_apply PROPERTIES TIMEOUT 300)
       add_test(NAME fw_spec_rename
@@ -962,7 +964,7 @@ if(BUILD_TESTING)
       set_tests_properties(fw_spec_stubs PROPERTIES TIMEOUT 600)
       add_test(NAME rules
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
-                ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rules_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+                ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/rules" ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(rules PROPERTIES TIMEOUT 180)
       add_test(NAME fw_launch
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_launch.py $<TARGET_FILE:fw>
@@ -970,7 +972,7 @@ if(BUILD_TESTING)
       set_tests_properties(fw_launch PROPERTIES TIMEOUT 180)
       add_test(NAME fw_pack
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_pack.py $<TARGET_FILE:fw>
-                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_pack_scratch)
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/fw_pack")
       set_tests_properties(fw_pack PROPERTIES TIMEOUT 300)
       add_test(NAME fw_job
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_job.py $<TARGET_FILE:fw>
@@ -980,7 +982,7 @@ if(BUILD_TESTING)
       foreach(t fw_container fw_supervise fw_launch fw_job)
         add_test(NAME ${t}_shm
           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_${t}.py $<TARGET_FILE:fw>
-                  $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/${t}_shm_scratch)
+                  $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/${t}_shm")
         get_test_property(${t} TIMEOUT fw_t_timeout)
         set_tests_properties(${t}_shm PROPERTIES TIMEOUT ${fw_t_timeout} ENVIRONMENT "FW_TEST_PROFILE=prod")
       endforeach()
