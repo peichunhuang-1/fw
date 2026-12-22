@@ -34,6 +34,7 @@ jobs:
       deb: ${{ steps.c.outputs.deb }}
       editor: ${{ steps.c.outputs.editor }}
       examples: ${{ steps.c.outputs.examples }}
+      lint: ${{ steps.c.outputs.lint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +60,21 @@ jobs:
         run: |
           bad=$(git ls-files -s '*.sh' | awk '$1 != "100755" {print $4}')
           [ -z "$bad" ] || { echo "::error::not executable (git update-index --chmod=+x): $bad"; exit 1; }
+
+  lint:
+    name: style (lint/lint.sh)
+    needs: changes
+    if: needs.changes.outputs.lint == 'true'
+    runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: lint/package-lock.json
+      - run: lint/lint.sh
 
   cpp:
     name: C++ build and tests (${{ matrix.arch }})

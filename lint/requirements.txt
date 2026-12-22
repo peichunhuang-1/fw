@@ -1,0 +1,5 @@
+# The tools lint.sh runs on C++, Python and shell
+clang-format==19.1.7
+ruff==0.17.8
+shellcheck-py==0.12.0.1
+shfmt-py==3.12.0.2

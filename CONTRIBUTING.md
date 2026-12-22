@@ -19,7 +19,8 @@ says the same. A change that touches several rows runs what each needs.
 
 | The change touches | Pull request | Push to `main` |
 |---|---|---|
-| `docs/`, `ui-lab/`, `.claude/`, `*.md` at the top, `.gitignore`, `.mcp.json`, `fw/.editorconfig`, `.github/dependabot.yml`, `.github/workflows/release.yml` | nothing | nothing |
+| `docs/`, `ui-lab/`, `.claude/`, `*.md` at the top, `.gitignore`, `.mcp.json`, `.editorconfig`, `.github/dependabot.yml`, `.github/workflows/release.yml` | nothing | nothing |
+| Code of any kind, wherever it is (`*.cpp`, `*.hpp`, `*.ts`, `*.tsx`, `*.mjs`, `*.css`, `*.py`, `*.sh`), and the style's rules (`lint/`, `fw/.clang-format`, `.prettierrc.json`, `ruff.toml`, `.shellcheckrc`) | style, besides what its row says | the same |
 | `fw/docs/`, `fw/examples/tutorial.yaml` | C++, the docs' tests only | the same |
 | `fw/editor/`, `fw/viewer/`, `fw/host/`, `fw/shared/` | editor | the same |
 | `fw/viewer/test/fixtures/` | C++, editor | the same |
@@ -31,6 +32,7 @@ says the same. A change that touches several rows runs what each needs.
 | Job | What it checks | Minutes (December 2026) |
 |---|---|---|
 | what the change needs | the table above, and that every shell script is executable | under 1, on every run |
+| style | `lint/lint.sh`: the layout and the simple rules of C++, TypeScript, Python and shell (["Style"](#style)) | under 1 |
 | C++ (amd64; arm64 on `main`) | the build in `fw-dev` (a compiler warning fails it), then ctest: every test, or the 6 with the label `docs` | 11–15 each, most of it the tests |
 | `.deb` | the package, installed and run in a plain ROS 2 Humble (`accept.sh`); its ABI against the first release of the minor version the source is on (`abi_check.sh`) | 4–12 |
 | editor | the editor's and the viewer's typecheck, unit tests and `.vsix` | 1 |
@@ -76,6 +78,26 @@ prints the jobs, and on stderr which files decided it.
   and the viewer's tests), as before a commit; `fw/docker/stress.sh` before a pull request (next section).
 
 Dependabot proposes the actions' updates in one pull request a month. It touches `ci.yml`, so everything runs on it.
+
+## Style
+
+`lint/lint.sh` checks it, `lint/lint.sh --fix` writes what the tools can. It takes `cpp`, `ts`, `py` or `sh` for one kind
+only. The first run installs the tools, at the versions pinned in `lint/`, into `lint/.venv` and `lint/node_modules`
+(it needs `python3` with venv, and `npm`).
+
+| Code | Layout | Rules |
+|---|---|---|
+| C++ | clang-format (`fw/.clang-format`) | the compiler's warnings, which fail the build |
+| TypeScript, JavaScript, CSS | prettier (`.prettierrc.json`) | eslint (`lint/eslint.config.mjs`), and `tsc` in each extension's `npm run typecheck` |
+| Python | ruff format (`ruff.toml`) | ruff |
+| Shell | shfmt | shellcheck (`.shellcheckrc`) |
+
+- 120 columns everywhere; 4 spaces in C++, Python and shell, 2 in the rest.
+- `fw/third_party/` and `fw/tests/fixtures/` stay as they are: other projects' code, and projects as users write them,
+  which `fw spec` and `fw rename` must be able to edit whatever their style.
+- A rule turned off for one line says why beside it.
+- The commits that only changed the layout are in `.git-blame-ignore-revs`: `git config blame.ignoreRevsFile
+  .git-blame-ignore-revs` makes `git blame` look past them (GitHub does by itself).
 
 ## Comments
 
