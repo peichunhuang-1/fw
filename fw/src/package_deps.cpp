@@ -60,13 +60,15 @@ private:
         if (!e.IsMap()) return node(e, block, false);
         for (const auto& kv : e) {
             const std::string key = kv.first.IsScalar() ? kv.first.Scalar() : std::string();
-            if ((key == "algorithm" || key == "driver" || key == "device") && kv.second.IsScalar()) type(kv.second.Scalar(), block);
+            if ((key == "algorithm" || key == "driver" || key == "device") && kv.second.IsScalar())
+                type(kv.second.Scalar(), block);
             else node(kv.second, block, false);
         }
     }
 
     void type(const std::string& t, const std::string& block) {
-        if (auto it = owners_.types.find(t); it != owners_.types.end()) add(it->second, block, "block type '" + t + "'");
+        if (auto it = owners_.types.find(t); it != owners_.types.end())
+            add(it->second, block, "block type '" + t + "'");
     }
 
     void scalar(const std::string& s, const std::string& block) {
@@ -82,7 +84,8 @@ private:
                                 s[from - 1] == '-' || s[from - 1] == '+' || s[from - 1] == '.'))
                 --from;
             const std::string prefix = s.substr(from, at - from);
-            if (auto it = owners_.plugins.find(prefix); it != owners_.plugins.end()) add(it->second, block, prefix + "://");
+            if (auto it = owners_.plugins.find(prefix); it != owners_.plugins.end())
+                add(it->second, block, prefix + "://");
         }
     }
 
@@ -124,7 +127,8 @@ std::vector<std::string> tag_texts(const std::string& xml, const std::string& ta
     const std::string open = "<" + tag;
     for (std::size_t pos = xml.find(open); pos != std::string::npos; pos = xml.find(open, pos + 1)) {
         const std::size_t after = pos + open.size();
-        if (after >= xml.size() || !(xml[after] == '>' || std::isspace(static_cast<unsigned char>(xml[after])))) continue;
+        if (after >= xml.size() || !(xml[after] == '>' || std::isspace(static_cast<unsigned char>(xml[after]))))
+            continue;
         const auto gt = xml.find('>', after);
         if (gt == std::string::npos) break;
         const auto close = xml.find("</" + tag + ">", gt + 1);
@@ -183,19 +187,21 @@ std::vector<Diagnostic> package_depend_warnings(const std::vector<PackageUse>& u
         Where where;
         std::vector<std::string> whats;
         for (const auto* u : by_package[pkg]) {
-            if (!u->block.empty() && std::find(where.blocks.begin(), where.blocks.end(), u->block) == where.blocks.end())
+            if (!u->block.empty() &&
+                std::find(where.blocks.begin(), where.blocks.end(), u->block) == where.blocks.end())
                 where.blocks.push_back(u->block);
             const std::string w = u->what + (u->block.empty() ? "" : " (" + u->block + ")");
             if (std::find(whats.begin(), whats.end(), w) == whats.end()) whats.push_back(w);
         }
         std::string used;
         for (const auto& w : whats) used += (used.empty() ? "" : ", ") + w;
-        out.push_back({Severity::warning,
-                       "package.xml does not name " + pkg + ", which this graph uses: " + used +
-                           "; the .deb fw pack makes would install without it: add <exec_depend>" + pkg +
-                           "</exec_depend> (<depend> when the project also builds against it), or move the graph to systems/, "
-                           "which is not installed",
-                       std::move(where.code("package_depend"))});
+        out.push_back(
+            {Severity::warning,
+             "package.xml does not name " + pkg + ", which this graph uses: " + used +
+                 "; the .deb fw pack makes would install without it: add <exec_depend>" + pkg +
+                 "</exec_depend> (<depend> when the project also builds against it), or move the graph to systems/, "
+                 "which is not installed",
+             std::move(where.code("package_depend"))});
     }
     return out;
 }

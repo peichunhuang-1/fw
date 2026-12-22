@@ -24,8 +24,7 @@ class MaxNs {
 public:
     void update(std::int64_t x) {
         std::int64_t cur = v_.load(std::memory_order_relaxed);
-        while (x > cur && !v_.compare_exchange_weak(cur, x, std::memory_order_relaxed)) {
-        }
+        while (x > cur && !v_.compare_exchange_weak(cur, x, std::memory_order_relaxed)) {}
     }
     std::int64_t get() const { return v_.load(std::memory_order_relaxed); }
 

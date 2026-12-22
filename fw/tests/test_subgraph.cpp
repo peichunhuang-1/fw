@@ -148,7 +148,8 @@ namespace {
 void sg_gained(const int&, const SgGain&) {}
 }  // namespace
 FW_REGISTER_ALGORITHM(sg_gained, INPUTS(("x", int, trigger), ("gain", SgGain, latest)));
-FW_REGISTER_FS_PLUGIN(SgOut, PREFIX("out"), ON(("x", int, trigger, QUEUE(8, drop_newest)), &SgOut::on_x), ON_CONFIGURE(&SgOut::on_configure));
+FW_REGISTER_FS_PLUGIN(SgOut, PREFIX("out"), ON(("x", int, trigger, QUEUE(8, drop_newest)), &SgOut::on_x),
+                      ON_CONFIGURE(&SgOut::on_configure));
 FW_REGISTER_FS_PLUGIN(SgData, PREFIX("data"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&SgData::on_configure));
 FW_REGISTER_FS_PLUGIN(SgVoc, PREFIX("voc"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&SgVoc::on_configure));
 
@@ -167,9 +168,9 @@ TEST_CASE(two_instances_of_one_file_in_one_box) {
     }
     CHECK(!block(g, "left") && !block(g, "right"));  // an instance is not a block
     CHECK(block(g, "left__b")->type == "dbl");
-    const std::set<std::string> want = {
-        "left__a.y -> left__b.x",  "right__a.y -> right__b.x", "feed.y -> left__a.x", "feed.y -> left__c.x",
-        "feed.y -> right__a.x",    "feed.y -> right__c.x",     "left__b.y -> ls.x",   "right__b.y -> rs.x"};
+    const std::set<std::string> want = {"left__a.y -> left__b.x", "right__a.y -> right__b.x", "feed.y -> left__a.x",
+                                        "feed.y -> left__c.x",    "feed.y -> right__a.x",     "feed.y -> right__c.x",
+                                        "left__b.y -> ls.x",      "right__b.y -> rs.x"};
     CHECK(edge_set(g) == want);
     // Instances and origins
     CHECK(gf.subgraphs.size() == 2);
@@ -301,7 +302,8 @@ taps:
     CHECK(es.count("feed.y -> nav__one__a.x") && es.count("feed.y -> nav__one__c.x"));
     CHECK(es.count("nav__one__b.y -> nav__two__a.x") && es.count("nav__one__b.y -> nav__two__c.x"));
     CHECK(es.count("nav__two__b.y -> nav__tail.x") && es.count("nav__tail.y -> ls.x"));
-    CHECK(g.groups.size() == 1 && g.groups[0].name == "nav__loop" && g.groups[0].blocks == std::vector<std::string>{"nav__tail"});
+    CHECK(g.groups.size() == 1 && g.groups[0].name == "nav__loop" &&
+          g.groups[0].blocks == std::vector<std::string>{"nav__tail"});
     CHECK(g.boxes.at("b1").resources.count("nav__pad") == 1);
     CHECK(g.taps.size() == 1 && g.taps[0].output == "nav__tail.y");
     CHECK(r.graph->origins.at("nav__two__a").instance_path == (std::vector<std::string>{"nav", "two"}));
@@ -313,8 +315,9 @@ TEST_CASE(cycles_and_parent_only_keys_are_errors_in_the_sub_graph_file) {
     Project p;
     p.write("subgraphs/a.subgraph.yaml", "version: 1\nblocks:\n  x: { subgraph: b.subgraph.yaml }\n");
     p.write("subgraphs/b.subgraph.yaml", "version: 1\nblocks:\n  y: { subgraph: a.subgraph.yaml }\n");
-    auto r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      s: { subgraph: subgraphs/a.subgraph.yaml }\n",
-                                  p.graph());
+    auto r = fw::parse_graph_text(
+        "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      s: { subgraph: subgraphs/a.subgraph.yaml }\n",
+        p.graph());
     CHECK(!r.graph);
     CHECK(has(r.errors, "the sub-graph places itself"));
     p.write("subgraphs/bad.subgraph.yaml", R"(version: 1
@@ -328,8 +331,9 @@ ports:
   inputs:
     in: { to: nope.x }
 )");
-    r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      s: { subgraph: subgraphs/bad.subgraph.yaml }\n",
-                             p.graph());
+    r = fw::parse_graph_text(
+        "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      s: { subgraph: subgraphs/bad.subgraph.yaml }\n",
+        p.graph());
     CHECK(!r.graph);
     CHECK(has(r.errors, "graphs/subgraphs/bad.subgraph.yaml:2:8: a sub-graph runs in the box of its instance"));
     CHECK(has(r.errors, "bad.subgraph.yaml:3:9: robots belongs to the parent graph"));
@@ -341,9 +345,10 @@ ports:
     for (const auto& d : r.diagnostics) in_file = in_file || d.file == "subgraphs/bad.subgraph.yaml";
     CHECK(in_file);
     // A missing file, a wrong name
-    r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      s: { subgraph: nope.subgraph.yaml }\n"
-                             "      t: { subgraph: ../x.subgraph.yaml }\n      u: { subgraph: x.graph.yaml }\n",
-                             p.graph());
+    r = fw::parse_graph_text(
+        "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      s: { subgraph: nope.subgraph.yaml }\n"
+        "      t: { subgraph: ../x.subgraph.yaml }\n      u: { subgraph: x.graph.yaml }\n",
+        p.graph());
     CHECK(has(r.errors, "no sub-graph file 'nope.subgraph.yaml'"));
     CHECK(has(r.errors, "without .. or a leading /"));
     CHECK(has(r.errors, "ends with .subgraph.yaml"));
@@ -369,8 +374,11 @@ edges:
 )",
                                         p.graph());
     CHECK(!r.graph);
-    CHECK(has(r.errors, "g.graph.yaml:12:5: edge 'feed.y -> left.nope': the sub-graph instance 'left' (subgraphs/chain.subgraph.yaml) has no input 'nope' (its inputs: in)"));
-    CHECK(has(r.errors, "'left.in' is an input of the sub-graph instance 'left'; connect from one of its outputs (out)"));
+    CHECK(has(
+        r.errors,
+        "g.graph.yaml:12:5: edge 'feed.y -> left.nope': the sub-graph instance 'left' (subgraphs/chain.subgraph.yaml) has no input 'nope' (its inputs: in)"));
+    CHECK(
+        has(r.errors, "'left.in' is an input of the sub-graph instance 'left'; connect from one of its outputs (out)"));
     CHECK(has(r.errors, "'left.out' is an output of the sub-graph instance 'left'"));
     CHECK(has(r.errors, "group 'g' names the sub-graph instance 'left'"));
 }
@@ -402,7 +410,8 @@ edges:
     for (const auto& e : r.errors) std::printf("  %s\n", e.c_str());
     if (r.graph) {
         CHECK(block(r.graph->spec, "left__b") != nullptr);
-        CHECK(r.graph->subgraphs.at(0).subgraph_file == (prefix / "share/provider/subgraphs/chain.subgraph.yaml").lexically_normal().string());
+        CHECK(r.graph->subgraphs.at(0).subgraph_file ==
+              (prefix / "share/provider/subgraphs/chain.subgraph.yaml").lexically_normal().string());
     }
     // The editor's unsaved text of a project sub-graph is read instead of the file
     p.write("subgraphs/chain.subgraph.yaml", kChain);
@@ -474,16 +483,18 @@ edges:
 
 TEST_CASE(a_graph_without_sub_graphs_is_unchanged) {
     Project p;
-    const std::string text = "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      a: { algorithm: inc }\n      b: { algorithm: dbl }\n"
-                             "edges:\n  - a.y -> b.x\n";
+    const std::string text =
+        "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      a: { algorithm: inc }\n      b: { algorithm: dbl }\n"
+        "edges:\n  - a.y -> b.x\n";
     const auto r = fw::parse_graph_text(text, p.graph());
     CHECK(r.graph && r.graph->sha256 == fw::internal::sha256_hex(text));
     CHECK(r.graph && r.graph->subgraphs.empty() && r.graph->origins.empty());
     // A name with __ is still allowed in a graph, and an instance's flattened name cannot be taken twice
     p.write("subgraphs/chain.subgraph.yaml", kChain);
-    const auto c = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      x__a: { algorithm: inc }\n"
-                                        "      x: { subgraph: subgraphs/chain.subgraph.yaml }\n",
-                                        p.graph());
+    const auto c = fw::parse_graph_text(
+        "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      x__a: { algorithm: inc }\n"
+        "      x: { subgraph: subgraphs/chain.subgraph.yaml }\n",
+        p.graph());
     CHECK(has(c.errors, "block 'a' is named x__a in the graph, which declares that name already"));
 }
 
@@ -515,7 +526,8 @@ boxes:
     CHECK(has(r.errors, "edge 'robot://r1/hardware -> a.hw': robot:// belongs to the parent graph"));
     bool coded = true;
     for (const auto& d : r.diagnostics)
-        if (d.message.find("belongs to the parent graph") != std::string::npos) coded = coded && d.where.rule == "subgraph_parent_key";
+        if (d.message.find("belongs to the parent graph") != std::string::npos)
+            coded = coded && d.where.rule == "subgraph_parent_key";
     CHECK(coded);
     // Through ports, the same blocks are fine: the ROS block and robot:// are the parent's
     p.write("subgraphs/clean.subgraph.yaml", R"(version: 1
@@ -545,7 +557,7 @@ edges:
 
 TEST_CASE(hardware_sim_calls_serves_and_inner_taps) {
     Project p;
-    // A drive loop with a device bound to the world, two blocks taking the robot's hardware, a call out and a service in
+    // A drive loop with a device bound to the world, two blocks taking the robot's hardware, a call and a service
     p.write("subgraphs/drive.subgraph.yaml", R"(version: 1
 blocks:
   wheels: { device: Wheels }
@@ -615,8 +627,10 @@ taps:
     CHECK(block(g, "left__wheels")->hardware.empty() && block(g, "left__loc")->hardware.empty());
     CHECK(block(g, "nav__d__speed")->hardware.at("max_speed") == "right_max_wheel");
     // sim: through ports: sim:, nested too; the graph has a sim target since a block is bound
-    CHECK(block(g, "left__wheels")->sim == (std::map<std::string, std::string>{{"speeds", "left_joints"}, {"cmd", "left_wheels"}}));
-    CHECK(block(g, "nav__d__wheels")->sim == (std::map<std::string, std::string>{{"speeds", "right_joints"}, {"cmd", "right_wheels"}}));
+    CHECK(block(g, "left__wheels")->sim ==
+          (std::map<std::string, std::string>{{"speeds", "left_joints"}, {"cmd", "left_wheels"}}));
+    CHECK(block(g, "nav__d__wheels")->sim ==
+          (std::map<std::string, std::string>{{"speeds", "right_joints"}, {"cmd", "right_wheels"}}));
     CHECK(g.sim.has_value());
     // calls out, service in
     const auto es = edge_set(g);
@@ -626,15 +640,17 @@ taps:
     CHECK(g.taps.size() == 3 && g.taps[0].output == "left__speed.cmd" && g.taps[1].trace == "nav__d__loc" &&
           g.taps[2].key == "nav__d__loc/pose");
     const auto& inst = r.graph->subgraphs;
-    const auto left = std::find_if(inst.begin(), inst.end(), [](const fw::SubgraphInstance& i) { return i.name == "left"; });
-    CHECK(left != inst.end() && left->calls.at("plan") == "left__speed.plan" && left->serves.at("pose") == "left__loc.pose" &&
-          left->sim_bindings.at("wheel_cmd") == "left_wheels");
+    const auto left = std::find_if(inst.begin(), inst.end(),
+                                   [](const fw::SubgraphInstance& i) { return i.name == "left"; });
+    CHECK(left != inst.end() && left->calls.at("plan") == "left__speed.plan" &&
+          left->serves.at("pose") == "left__loc.pose" && left->sim_bindings.at("wheel_cmd") == "left_wheels");
 }
 
 TEST_CASE(hardware_and_sim_mistakes) {
     Project p;
     p.write("subgraphs/chain.subgraph.yaml", kChain);
-    p.write("subgraphs/nested.subgraph.yaml", "version: 1\nblocks:\n  x: { subgraph: chain.subgraph.yaml, sim: { a: b } }\n");
+    p.write("subgraphs/nested.subgraph.yaml",
+            "version: 1\nblocks:\n  x: { subgraph: chain.subgraph.yaml, sim: { a: b } }\n");
     const auto r = fw::parse_graph_text(R"(version: 1
 ros_distro: humble
 boxes:
@@ -654,7 +670,9 @@ taps:
 )",
                                         p.graph());
     CHECK(!r.graph);
-    CHECK(has(r.errors, "sub-graph instance 'left' sim 'nope': subgraphs/chain.subgraph.yaml has no ports: sim: 'nope' (it has none)"));
+    CHECK(has(
+        r.errors,
+        "sub-graph instance 'left' sim 'nope': subgraphs/chain.subgraph.yaml has no ports: sim: 'nope' (it has none)"));
     CHECK(has(r.errors, "has hardware:, and no robot://<robot>/hardware connection reaches its blocks"));
     CHECK(has(r.errors, "nested.subgraph.yaml:3:"));
     CHECK(has(r.errors, "sub-graph instance 'x': sim belongs to the parent graph"));
@@ -715,9 +733,11 @@ edges:
 )",
                                           p.graph());
     CHECK(!bad.graph);
-    CHECK(has(bad.errors, "tap probe 'left/nope': subgraphs/probed.subgraph.yaml has no probe 'nope' (its probes: chain, last)"));
+    CHECK(has(bad.errors,
+              "tap probe 'left/nope': subgraphs/probed.subgraph.yaml has no probe 'nope' (its probes: chain, last)"));
     CHECK(has(bad.errors, "tap probe 'chain': a probe is named <instance>/<probe>"));
-    p.write("subgraphs/probed.subgraph.yaml", "version: 1\nblocks:\n  a: { algorithm: inc }\nprobes:\n  x: [zz.y]\n  y: a.y\n");
+    p.write("subgraphs/probed.subgraph.yaml",
+            "version: 1\nblocks:\n  a: { algorithm: inc }\nprobes:\n  x: [zz.y]\n  y: a.y\n");
     const auto inner = fw::parse_graph_text(head, p.graph());
     CHECK(has(inner.errors, "probes 'x': 'zz' is not a block of this sub-graph"));
     CHECK(has(inner.errors, "probes 'y' is a list of outputs"));
@@ -741,7 +761,8 @@ TEST_CASE(uri_paths_in_a_sub_graph_scope) {
     // A project's sub-graph, dev workspace (runtime = root)
     CHECK(fw::resolve_uri_path(root, root, "out", "traj.txt", true, own) == root + "/out/left/traj.txt");
     CHECK(fw::resolve_uri_path(root, root, "state", "s.yaml", false, nested) == root + "/state/nav/left/s.yaml");
-    CHECK(fw::resolve_uri_path(root, root, "data", "seed.txt", false, own) == root + "/data/left/seed.txt");  // none yet
+    CHECK(fw::resolve_uri_path(root, root, "data", "seed.txt", false, own) ==
+          root + "/data/left/seed.txt");  // none yet
     fs::create_directories(root + "/data");
     std::ofstream(root + "/data/seed.txt") << "shared";
     CHECK(fw::resolve_uri_path(root, root, "data", "seed.txt", false, own) == root + "/data/seed.txt");
@@ -836,7 +857,8 @@ edges:
     CHECK(path_of("left:data://seed.txt") == root + "/data/left/seed.txt");
     // voc:// is shared by the project's instances and the graph; the installed package's is its own
     CHECK(path_of("voc://v.bin") == root + "/voc/v.bin");
-    CHECK(path_of("provider:voc://v.bin") == root + "/voc/v.bin");  // not in its share either: where it would be written
+    CHECK(path_of("provider:voc://v.bin") ==
+          root + "/voc/v.bin");  // not in its share either: where it would be written
     CHECK(block(g, "left:voc://v.bin") == nullptr);
     CHECK(edge_set(g).count("left__a.y -> left:out://traj.txt.x") == 1);
     CHECK(edge_set(g).count("provider:voc://v.bin.v -> slam__w.x") == 1);
@@ -909,8 +931,9 @@ edges:
         std::ofstream(p.root / "config" / "over.yaml") << over;
         return fw::parse_graph_text(graph, p.graph()).errors;
     };
-    CHECK(has(errors_of(kGraph, "left:\n  gg.yaml: { k: 5 }\n"),
-              "over.yaml:2:3: 'gg.yaml' is not a config file that subgraphs/outer.subgraph.yaml reads (it reads d/g.yaml, g.yaml)"));
+    CHECK(has(
+        errors_of(kGraph, "left:\n  gg.yaml: { k: 5 }\n"),
+        "over.yaml:2:3: 'gg.yaml' is not a config file that subgraphs/outer.subgraph.yaml reads (it reads d/g.yaml, g.yaml)"));
     std::string other = kGraph;
     const std::string pin = "config://over.yaml#/left -> left.config";
     other.replace(other.find(pin), pin.size(), "feed.y -> left.config");
@@ -919,10 +942,14 @@ edges:
     twice += "  - config://over.yaml#/left -> right__s.gain\n";
     CHECK(has(errors_of(twice, "left: {}\n"), "a config overrides file feeds only config pins"));
     CHECK(has(errors_of(kGraph, "left: [1]\n"), "the overrides are a mapping of the config files"));
-    p.write("subgraphs/pinned.subgraph.yaml", "version: 1\nblocks:\n  s: { algorithm: sg_gained }\nports:\n  inputs:\n    config: { to: s.x }\n");
-    CHECK(has(fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      a: { subgraph: subgraphs/pinned.subgraph.yaml }\n",
-                                   p.graph()).errors,
-              "'config' is every instance's own input"));
+    p.write("subgraphs/pinned.subgraph.yaml",
+            "version: 1\nblocks:\n  s: { algorithm: sg_gained }\nports:\n  inputs:\n    config: { to: s.x }\n");
+    CHECK(has(
+        fw::parse_graph_text(
+            "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      a: { subgraph: subgraphs/pinned.subgraph.yaml }\n",
+            p.graph())
+            .errors,
+        "'config' is every instance's own input"));
 }
 
 // What a project's files use of installed packages (package.xml must name them, fw pack's .deb depends on them): a
@@ -951,7 +978,8 @@ edges:
   - config://a.yaml -> a.params
 )",
                                        false, idx);
-    auto has_use = [&](const std::vector<fw::PackageUse>& us, const std::string& pkg, const std::string& block, const std::string& what) {
+    auto has_use = [&](const std::vector<fw::PackageUse>& us, const std::string& pkg, const std::string& block,
+                       const std::string& what) {
         for (const auto& u : us)
             if (u.package == pkg && u.block == block && u.what == what) return true;
         return false;
@@ -961,9 +989,10 @@ edges:
     CHECK(has_use(uses, "me", "m", "block type 'MyAlgo'"));
     CHECK(has_use(uses, "other", "s", "pkg://other/deep.subgraph.yaml"));
     CHECK(has_use(uses, "provider", "", "provmap://"));
-    const auto in_tree = fw::package_uses("version: 1\ninputs:\n  ProvAlgo: { type: fw/int }\nroot:\n  Sequence:\n    children:\n"
-                                          "      - ProvLeaf: { x: \"{x}\" }\n      - SubTree: { tree: pkg://other/t.tree.yaml }\n",
-                                          true, idx);
+    const auto in_tree = fw::package_uses(
+        "version: 1\ninputs:\n  ProvAlgo: { type: fw/int }\nroot:\n  Sequence:\n    children:\n"
+        "      - ProvLeaf: { x: \"{x}\" }\n      - SubTree: { tree: pkg://other/t.tree.yaml }\n",
+        true, idx);
     CHECK(in_tree.size() == 2 && has_use(in_tree, "provider", "", "block type 'ProvLeaf'") &&
           has_use(in_tree, "other", "", "pkg://other/t.tree.yaml"));
 

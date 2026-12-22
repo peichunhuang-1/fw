@@ -252,20 +252,17 @@ int doctor(int argc, char** argv) {
         };
         std::ostringstream out;
         out << "{\"fw_doctor\":1,\"ok\":" << (ok ? "true" : "false")
-            << ",\"fw_version\":" << fw::json_string(FW_VERSION)
-            << ",\"fw_bin\":" << fw::json_string(exe)
+            << ",\"fw_version\":" << fw::json_string(FW_VERSION) << ",\"fw_bin\":" << fw::json_string(exe)
             << ",\"ros_distro\":" << (ros_distro.empty() ? "null" : fw::json_string(ros_distro))
             << ",\"ament_prefix_path\":" << strings_json(prefixes)
             << ",\"doxygen\":{\"ok\":" << (dox_ver ? "true" : "false")
             << ",\"version\":" << (dox_ver ? fw::json_string(*dox_ver) : "null") << "}"
-            << ",\"user_docs_dir\":" << opt(udocs)
-            << ",\"api_docs_dir\":" << opt(adocs)
+            << ",\"user_docs_dir\":" << opt(udocs) << ",\"api_docs_dir\":" << opt(adocs)
             << ",\"rmw\":" << (rmw.empty() ? "null" : fw::json_string(rmw))
             << ",\"ros_domain_id\":" << (domain.empty() ? "null" : fw::json_string(domain))
             << ",\"robots_root\":{\"target\":" << fw::json_string(fw::sim_protocol::robots_root)
             << ",\"host_rel\":" << fw::json_string(std::string(fw::sim_protocol::host_assets_rel) + "/robots")
-            << ",\"dir\":" << fw::json_string(rroot.dir.string())
-            << ",\"status\":" << fw::json_string(rroot.status)
+            << ",\"dir\":" << fw::json_string(rroot.dir.string()) << ",\"status\":" << fw::json_string(rroot.status)
             << ",\"available\":" << (rroot.available ? "true" : "false") << "}"
             << ",\"packages\":[";
         for (std::size_t i = 0; i < idx.packages.size(); ++i) {

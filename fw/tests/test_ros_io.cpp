@@ -226,7 +226,7 @@ struct Logs {
     int count(const std::string& part) {
         std::lock_guard<std::mutex> lk(mu);
         return static_cast<int>(std::count_if(lines.begin(), lines.end(),
-                                               [&](const std::string& l) { return l.find(part) != std::string::npos; }));
+                                              [&](const std::string& l) { return l.find(part) != std::string::npos; }));
     }
 };
 
@@ -342,28 +342,37 @@ TEST_CASE(ingress_lanes_keep_order_and_run_in_parallel) {
     std::atomic<bool> release{false}, a_done{false};
     std::atomic<int> in_b{0}, b_overlap{0};
     // b's first item holds its worker until a's items all ran: that needs the other worker
-    CHECK(c.post_ingress(*b, [&] {
-        if (in_b.fetch_add(1) != 0) b_overlap.fetch_add(1);
-        wait_for([&] { return release.load(); }, 5000ms);
-        in_b.fetch_sub(1);
-    }, [] {}));
-    for (int i = 0; i < 200; ++i)
-        CHECK(c.post_ingress(*a, [&, i] {
-            std::lock_guard<std::mutex> lk(mu);
-            ran.push_back(i);
-            if (i == 199) a_done = true;
-        }, [] {}));
-    for (int i = 0; i < 50; ++i)  // behind the held one, in order, never two at a time
-        CHECK(c.post_ingress(*b, [&, i] {
+    CHECK(c.post_ingress(
+        *b,
+        [&] {
             if (in_b.fetch_add(1) != 0) b_overlap.fetch_add(1);
-            {
-                std::lock_guard<std::mutex> lk(mu);
-                ran.push_back(1000 + i);
-            }
+            wait_for([&] { return release.load(); }, 5000ms);
             in_b.fetch_sub(1);
-        }, [] {}));
+        },
+        [] {}));
+    for (int i = 0; i < 200; ++i)
+        CHECK(c.post_ingress(
+            *a,
+            [&, i] {
+                std::lock_guard<std::mutex> lk(mu);
+                ran.push_back(i);
+                if (i == 199) a_done = true;
+            },
+            [] {}));
+    for (int i = 0; i < 50; ++i)  // behind the held one, in order, never two at a time
+        CHECK(c.post_ingress(
+            *b,
+            [&, i] {
+                if (in_b.fetch_add(1) != 0) b_overlap.fetch_add(1);
+                {
+                    std::lock_guard<std::mutex> lk(mu);
+                    ran.push_back(1000 + i);
+                }
+                in_b.fetch_sub(1);
+            },
+            [] {}));
     CHECK(wait_for([&] { return a_done.load(); }));  // ran while b's worker was held
-    CHECK(!c.wait_quiescent(50ms));                    // b's items are unfinished work
+    CHECK(!c.wait_quiescent(50ms));                  // b's items are unfinished work
     release = true;
     CHECK(c.wait_quiescent(2s));
     {
@@ -389,19 +398,25 @@ TEST_CASE(ingress_lane_drops_the_oldest_over_its_depth) {
     std::mutex mu;
     std::vector<int> ran, dropped;
     std::atomic<bool> started{false}, release{false};
-    CHECK(c.post_ingress(*l, [&] {
-        started = true;
-        wait_for([&] { return release.load(); }, 5000ms);
-    }, [] {}));
+    CHECK(c.post_ingress(
+        *l,
+        [&] {
+            started = true;
+            wait_for([&] { return release.load(); }, 5000ms);
+        },
+        [] {}));
     CHECK(wait_for([&] { return started.load(); }));
     for (int i = 1; i <= 4; ++i)
-        CHECK(c.post_ingress(*l, [&, i] {
-            std::lock_guard<std::mutex> lk(mu);
-            ran.push_back(i);
-        }, [&, i] {
-            std::lock_guard<std::mutex> lk(mu);
-            dropped.push_back(i);
-        }));
+        CHECK(c.post_ingress(
+            *l,
+            [&, i] {
+                std::lock_guard<std::mutex> lk(mu);
+                ran.push_back(i);
+            },
+            [&, i] {
+                std::lock_guard<std::mutex> lk(mu);
+                dropped.push_back(i);
+            }));
     release = true;
     CHECK(c.wait_quiescent(2s));
     {
@@ -466,12 +481,14 @@ TEST_CASE(ros_outputs_publish_where_delivered) {
         }
     }
     const auto s = c.stats();
-    CHECK(s.ros_out.size() == 2 && s.ros_out[0].sent == 1 && s.ros_out[0].serialize.count == 1 && s.ros_out[1].sent == 1);
+    CHECK(s.ros_out.size() == 2 && s.ros_out[0].sent == 1 && s.ros_out[0].serialize.count == 1 &&
+          s.ros_out[1].sent == 1);
     c.note_ros_out(1, fw::RosEvent::qos_incompatible, "reliability");
     const auto s2 = c.stats();
     CHECK(s2.ros_out.size() == 2 && s2.ros_out[1].qos_incompatible == 1);
     for (const auto& h : s2.health)
-        if (h.block == "out") CHECK(h.health == fw::Health::degraded && h.message.find("(reliability)") != std::string::npos);
+        if (h.block == "out")
+            CHECK(h.health == fw::Health::degraded && h.message.find("(reliability)") != std::string::npos);
     CHECK(logs.count("ROS output 'out.u' (/out/u): a subscriber's QoS is incompatible") == 1);
     c.shutdown();
 }
@@ -544,7 +561,8 @@ TEST_CASE(a_ros_arrival_is_counted_once_its_work_is_seen) {
             const bool quiet = c.wait_quiescent(0ms);
             const auto after = c.flow_counts();
             ++looks;
-            if (quiet && !before.ros_in.empty() && !after.ros_out.empty() && after.ros_out[0] < before.ros_in[0]) ++early;
+            if (quiet && !before.ros_in.empty() && !after.ros_out.empty() && after.ros_out[0] < before.ros_in[0])
+                ++early;
         }
     });
     const auto end = std::chrono::steady_clock::now() + 2s;
@@ -608,9 +626,11 @@ TEST_CASE(ros_boundary_load_checks) {
         g.block("out").ros["s"].stamp = fw::RosStamp::receive;
         g.block("out").ros["s"].qos.depth = 0;
         const auto e = report(g).errors;
-        CHECK(has(e, "ROS input port 'cam.u': test_msgs/msg/Int has no top-level header, so stamp 'header' is impossible"));
+        CHECK(has(
+            e, "ROS input port 'cam.u': test_msgs/msg/Int has no top-level header, so stamp 'header' is impossible"));
         CHECK(has(e, "ROS input port 'cam.s': stamp 'envelope' is for ROS outputs"));
-        CHECK(has(e, "ROS output port 'out.u': test_msgs/msg/Int has no top-level header to write the envelope stamp to"));
+        CHECK(has(e,
+                  "ROS output port 'out.u': test_msgs/msg/Int has no top-level header to write the envelope stamp to"));
         CHECK(has(e, "ROS output port 'out.s': stamp 'receive' is for ROS inputs"));
         CHECK(has(e, "ROS output port 'out.s': QoS depth must be at least 1"));
     }
@@ -664,7 +684,9 @@ TEST_CASE(tf_output_ports_and_builtin_defaults) {
         CHECK(has(e, "TF output 'tfo.a': tf_out ports publish on /tf, or /tf_static with static_; they take no topic"));
         CHECK(has(e, "TF output 'tfo.b': the QoS of /tf and /tf_static is fixed"));
         CHECK(has(e, "port 'd.u': static_ applies to tf_out ports only"));
-        CHECK(has(e, "TF output type 'tf_fake': port 'bad' has type fw/int32; tf_out ports take geometry_msgs/msg/TransformStamped"));
+        CHECK(has(
+            e,
+            "TF output type 'tf_fake': port 'bad' has type fw/int32; tf_out ports take geometry_msgs/msg/TransformStamped"));
     }
     // Without the bad port's type error the endpoints resolve: /tf, /tf_static (latched), and the defaults
     auto ok_graph = g;
@@ -743,12 +765,13 @@ TEST_CASE(ros_service_in_calls_for_external_clients) {
         return held.size() == 1;
     }));
     CHECK(c.call_ros(0, req(3), o.done()) == fw::PushResult::accepted);  // busy
-    CHECK(wait_for([&] { return o.size() == 5; }));  // ... and the held one times out after 100 ms
+    CHECK(wait_for([&] { return o.size() == 5; }));                      // ... and the held one times out after 100 ms
     {
         std::lock_guard<std::mutex> lk(o.mu);
         CHECK(o.got.size() == 5);
         if (o.got.size() == 5) {
-            CHECK(std::get<0>(o.got[0]) == fw::CallStatus::unavailable && has({std::get<2>(o.got[0])}, "is not active"));
+            CHECK(std::get<0>(o.got[0]) == fw::CallStatus::unavailable &&
+                  has({std::get<2>(o.got[0])}, "is not active"));
             CHECK(std::get<0>(o.got[1]) == fw::CallStatus::ok && std::get<1>(o.got[1]) == 20);
             CHECK(std::get<0>(o.got[2]) == fw::CallStatus::failed && std::get<2>(o.got[2]) == "negative");
             CHECK(std::get<0>(o.got[3]) == fw::CallStatus::busy);
@@ -810,7 +833,8 @@ TEST_CASE(ros_service_out_forwards_calls) {
     CHECK(c.push("c.go", fw::make_msg(1, fw::Time{5})) == fw::PushResult::accepted);  // not available
     CHECK(wait_for([&] { return reply_count() == 1; }));
     for (const auto& h : c.stats().health)
-        if (h.block == "out") CHECK(h.health == fw::Health::degraded && has({h.message}, "/global_loc is not available"));
+        if (h.block == "out")
+            CHECK(h.health == fw::Health::degraded && has({h.message}, "/global_loc is not available"));
     available = true;
     CHECK(c.push("c.go", fw::make_msg(2, fw::Time{6})) == fw::PushResult::accepted);
     CHECK(wait_for([&] {
@@ -820,7 +844,9 @@ TEST_CASE(ros_service_out_forwards_calls) {
     CHECK(!c.wait_quiescent(30ms));  // the external service holds the call
     {
         std::lock_guard<std::mutex> lk(mu);
-        pending[0](fw::CallStatus::ok, {"test/IoSvc_Response", fw::Time{6}, nullptr, std::make_shared<Svc::Response>(Svc::Response{77})}, {});
+        pending[0](fw::CallStatus::ok,
+                   {"test/IoSvc_Response", fw::Time{6}, nullptr, std::make_shared<Svc::Response>(Svc::Response{77})},
+                   {});
     }
     CHECK(c.wait_quiescent(1s));
     CHECK(c.push("c.go", fw::make_msg(3, fw::Time{7})) == fw::PushResult::accepted);  // never answered: times out
@@ -828,7 +854,9 @@ TEST_CASE(ros_service_out_forwards_calls) {
     CHECK(cancelled == 1);  // the pending ROS request is forgotten
     {
         std::lock_guard<std::mutex> lk(mu);
-        pending[1](fw::CallStatus::ok, {"test/IoSvc_Response", fw::Time{7}, nullptr, std::make_shared<Svc::Response>(Svc::Response{1})}, {});
+        pending[1](fw::CallStatus::ok,
+                   {"test/IoSvc_Response", fw::Time{7}, nullptr, std::make_shared<Svc::Response>(Svc::Response{1})},
+                   {});
     }
     {
         std::lock_guard<std::mutex> lk(replies_mu);
@@ -876,7 +904,9 @@ TEST_CASE(on_eos_never_called_warning) {
         return r.warnings;
     };
     auto count = [](const std::vector<std::string>& v) {
-        return std::count_if(v.begin(), v.end(), [](const std::string& s) { return s.find("ON_EOS is never called") != std::string::npos; });
+        return std::count_if(v.begin(), v.end(), [](const std::string& s) {
+            return s.find("ON_EOS is never called") != std::string::npos;
+        });
     };
     {  // a provider called by ros_service_in, in any mode
         for (auto mode : {fw::Mode::service, fw::Mode::job}) {
@@ -884,8 +914,9 @@ TEST_CASE(on_eos_never_called_warning) {
             g.blocks[1].type = "Finisher";
             g.mode = mode;
             const auto w = warnings(g);
-            CHECK(has(w, "'p' (Finisher): ON_EOS is never called: p (ends) waits for p.serve waits for init.call (calls), "
-                         "which never ends"));
+            CHECK(has(w,
+                      "'p' (Finisher): ON_EOS is never called: p (ends) waits for p.serve waits for init.call (calls), "
+                      "which never ends"));
             CHECK(count(w) == 1);
         }
     }
@@ -895,8 +926,9 @@ TEST_CASE(on_eos_never_called_warning) {
         g.block("r").ros["s"].topic = "/s";
         g.block("r").ros["u"].topic = "/u";
         const auto w = warnings(g);
-        CHECK(has(w, "'k' (EosCount): ON_EOS is never called: k (ends) waits for k.on_x waits for i.y waits for i.inc "
-                     "waits for r.u, which never ends"));
+        CHECK(has(w,
+                  "'k' (EosCount): ON_EOS is never called: k (ends) waits for k.on_x waits for i.y waits for i.inc "
+                  "waits for r.u, which never ends"));
         CHECK(count(w) == 1);  // inc has no ON_EOS
     }
     {  // a driver may end: no warning
@@ -922,8 +954,9 @@ TEST_CASE(on_eos_never_called_warning) {
         fw::GraphSpec g;
         g.add("t", "PeriodEos");
         const auto w = warnings(g);
-        CHECK(has(w, "'t' (PeriodEos): ON_EOS is never called: t (ends) waits for box 'box' (it has no trigger source), "
-                     "which never ends"));
+        CHECK(has(w,
+                  "'t' (PeriodEos): ON_EOS is never called: t (ends) waits for box 'box' (it has no trigger source), "
+                  "which never ends"));
     }
     {  // ... a source in another box does not count; a trigger input from another box does
         fw::GraphSpec g;
@@ -936,7 +969,8 @@ TEST_CASE(on_eos_never_called_warning) {
         g.add("o", "ros_out", "b").connect("r.s", "o.s");  // r triggers box b now
         g.block("o").ros["s"].topic = "/os";
         g.block("o").ros["u"].topic = "/ou";
-        CHECK(has(warnings(g, "b"), "'t' (PeriodEos): ON_EOS is never called: t (ends) waits for r.s, which never ends"));
+        CHECK(
+            has(warnings(g, "b"), "'t' (PeriodEos): ON_EOS is never called: t (ends) waits for r.s, which never ends"));
     }
 }
 
@@ -945,7 +979,9 @@ TEST_CASE(ros_service_load_checks) {
     {
         auto g = service_in_graph("srv_in");
         CHECK(report(g).ok());
-        CHECK(has(report(g).warnings, "ros_service_in 'init' (/init) has no on_error: when a call fails, the external client gets no response"));
+        CHECK(has(
+            report(g).warnings,
+            "ros_service_in 'init' (/init) has no on_error: when a call fails, the external client gets no response"));
         CHECK(report(service_in_graph("srv_in_err")).warnings.empty());
     }
     {
@@ -970,7 +1006,9 @@ TEST_CASE(ros_service_load_checks) {
         g.block("init").service = {"/init", 50ms, std::nullopt};
         g.connect("init.call", "m.svc").connect("m.down", "p.svc");
         const auto r = report(g);
-        CHECK(r.ok() && has(r.warnings, "call timeout chain: 'init.call' (50 ms) is not longer than the nested call 'm.down' (100 ms)"));
+        CHECK(r.ok() &&
+              has(r.warnings,
+                  "call timeout chain: 'init.call' (50 ms) is not longer than the nested call 'm.down' (100 ms)"));
     }
 }
 

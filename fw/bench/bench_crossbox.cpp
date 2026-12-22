@@ -27,12 +27,12 @@
 // window and received (the loss ratio), and throughput (MB/s received). Memory (Suite 2A): each process's PSS
 // at the end of the window, and /dev/shm/fw.* (files and kB) sampled every 100 ms through the window. memory_kb is
 // sum(PSS): PSS already holds each process's share of the /dev/shm segments it maps, so the shared memory ring is in
-// it once (shm_kb_highest says how much of it is the ring). memory_amplification_<transport> compares each case of one sender and one receiver
-// with size_64b_1000hz of the same transport: (memory_kb - its memory_kb) / the message size, the copies of a message
-// the transport keeps alive. shm_files_highest against shm_files_at_end of a varying size shows whether the ring's
-// old segments are released when it grows. CPU (Suite 3B): each process's CPU time over the window, per second
-// and per message it sent or received (sender_cpu_us_per_msg, receiver_cpu_us_per_msg). quick runs a subset (one size of each order,
-// no restart_sender) for 3 s each; standard every case for 15 s each.
+// it once (shm_kb_highest says how much of it is the ring). memory_amplification_<transport> compares each case of one
+// sender and one receiver with size_64b_1000hz of the same transport: (memory_kb - its memory_kb) / the message size,
+// the copies of a message the transport keeps alive. shm_files_highest against shm_files_at_end of a varying size shows
+// whether the ring's old segments are released when it grows. CPU (Suite 3B): each process's CPU time over the window,
+// per second and per message it sent or received (sender_cpu_us_per_msg, receiver_cpu_us_per_msg). quick runs a subset
+// (one size of each order, no restart_sender) for 3 s each; standard every case for 15 s each.
 //
 //   bench_crossbox [--profile quick|standard] [--seconds S] [--cases name,...] [--transports shm,ros,rclcpp]
 //
@@ -197,7 +197,8 @@ void xb_sink(const RosImage& x) { S.arrive(x); }
 }  // namespace
 
 FW_REGISTER_DRIVER(xb_src, OUTPUTS(("out", RosImage)));
-FW_REGISTER_ALGORITHM(xb_fwd, INPUTS(("x", RosImage, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("y", RosImage, STREAM(8))));
+FW_REGISTER_ALGORITHM(xb_fwd, INPUTS(("x", RosImage, trigger, QUEUE(8, drop_oldest))),
+                      OUTPUTS(("y", RosImage, STREAM(8))));
 FW_REGISTER_ALGORITHM(xb_sink, INPUTS(("x", RosImage, trigger, QUEUE(8, drop_oldest))));
 
 namespace {
@@ -224,7 +225,7 @@ fw::GraphSpec case_graph() {
     return g;
 }
 
-std::int64_t pss_at_end = -1;  // this process's PSS when the parent said stop, before the box shut down
+std::int64_t pss_at_end = -1;                 // this process's PSS when the parent said stop, before the box shut down
 std::atomic<std::int64_t> cpu_window_ns{-1};  // this process's CPU time over the window
 
 // Samples the process's CPU at the window's start and end
@@ -338,16 +339,30 @@ struct Case {
 
 pid_t spawn(const char* self, const Case& c, const std::string& transport, const std::string& dir,
             const std::string& prefix, const std::string& role, const std::string& name, int index) {
-    std::vector<std::string> a = {self,          "--role",     role,
-                                  "--name",      name,         "--transport",
-                                  transport,     "--dir",      dir,
-                                  "--prefix",    prefix,       "--receivers",
-                                  std::to_string(c.receivers), "--index",
-                                  std::to_string(index),       "--size",
-                                  std::to_string(c.size),      "--size2",
-                                  std::to_string(c.size2),     "--rate",
-                                  std::to_string(c.rate),      "--chain",
-                                  c.chain ? "1" : "0",         "--spawned",
+    std::vector<std::string> a = {self,
+                                  "--role",
+                                  role,
+                                  "--name",
+                                  name,
+                                  "--transport",
+                                  transport,
+                                  "--dir",
+                                  dir,
+                                  "--prefix",
+                                  prefix,
+                                  "--receivers",
+                                  std::to_string(c.receivers),
+                                  "--index",
+                                  std::to_string(index),
+                                  "--size",
+                                  std::to_string(c.size),
+                                  "--size2",
+                                  std::to_string(c.size2),
+                                  "--rate",
+                                  std::to_string(c.rate),
+                                  "--chain",
+                                  c.chain ? "1" : "0",
+                                  "--spawned",
                                   std::to_string(fb::mono_ns())};
     std::vector<char*> argv;
     for (auto& s : a) argv.push_back(s.data());
@@ -395,8 +410,8 @@ std::string latency_line;  // the last case's first receiver's latency (JSON)
 std::string run_case(const char* self, const Case& c, const std::string& transport, double seconds, int serial,
                      std::string& error) {
     latency_line.clear();
-    const std::string dir = (fs::temp_directory_path() / ("fw_bench_xb_" + std::to_string(getpid()) + "_" +
-                                                         std::to_string(serial)))
+    const std::string dir = (fs::temp_directory_path() /
+                             ("fw_bench_xb_" + std::to_string(getpid()) + "_" + std::to_string(serial)))
                                 .string();
     fs::remove_all(dir);
     fs::create_directories(dir);
@@ -581,8 +596,9 @@ int parent(const char* self, int argc, char** argv) {
     add("restart_sender", 64, 0, 1000, 1, false, "sender", fw_only, false);
     struct statvfs shm{};
     if (statvfs("/dev/shm", &shm) == 0 && double(shm.f_blocks) * double(shm.f_frsize) < 512.0 * MB)
-        rep.note("/dev/shm is smaller than 512 MB: the shm link cannot hold rings for multi-MB messages (Docker: "
-                 "--shm-size=1g)");
+        rep.note(
+            "/dev/shm is smaller than 512 MB: the shm link cannot hold rings for multi-MB messages (Docker: "
+            "--shm-size=1g)");
     int failed = 0, serial = 0;
     std::map<std::string, double> memory;  // case_transport -> memory_kb
     for (const auto& c : cases) {
@@ -592,7 +608,8 @@ int parent(const char* self, int argc, char** argv) {
             if (std::find(transports.begin(), transports.end(), t) == transports.end()) continue;
             const std::string name = c.name + "_" + t;
             std::string error;
-            const std::string m = run_case(self, c, t, c.restart.empty() ? seconds : std::max(seconds, 9.0), ++serial, error);
+            const std::string m = run_case(self, c, t, c.restart.empty() ? seconds : std::max(seconds, 9.0), ++serial,
+                                           error);
             if (m.empty()) {
                 ++failed;
                 std::printf("%-34s FAILED: %s\n", name.c_str(), error.c_str());

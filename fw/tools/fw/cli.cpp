@@ -35,7 +35,8 @@ bool is_under_root(const std::string& root, const std::string& rel) {
     return t.size() > b.size() && t.compare(0, b.size(), b) == 0;
 }
 
-bool read_files_map(const YAML::Node& node, const std::string& root, std::map<std::string, std::string>& files, std::string& why) {
+bool read_files_map(const YAML::Node& node, const std::string& root, std::map<std::string, std::string>& files,
+                    std::string& why) {
     if (!node || !node.IsMap()) {
         why = "files must be an object mapping relative paths to text";
         return false;

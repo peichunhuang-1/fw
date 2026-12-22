@@ -335,7 +335,8 @@ fw::GraphSpec loop_graph() {
 struct Scenario {
     std::string name, title;
     std::function<void(fw::GraphSpec&, const fs::path&)> build;
-    std::function<void(fw::Container&, double t, const fs::path&)> during;  // called every 50 ms with seconds since start
+    std::function<void(fw::Container&, double t, const fs::path&)>
+        during;  // called every 50 ms with seconds since start
     bool tap = false;
 };
 
@@ -367,15 +368,16 @@ std::vector<Scenario> scenarios() {
                      g.tap("cam.out", false, true);
                  },
                  nullptr, true});
-    s.push_back({"B4", "COW release storm",
-                 [](fw::GraphSpec& g, const fs::path&) {
-                     auto& box = g.box("box");
-                     box.resources["map"].type = "bench/BurstMap";
-                     box.resources["map"].versioned = true;
-                     g.add("w100", "map100").add("bw", "big_writer").add("e2", "every2s").add("sr", "slow_reader");
-                     g.connect("w100.out", "bw.t").connect("map", "bw.m").connect("e2.out", "sr.t").connect("map", "sr.m");
-                 },
-                 nullptr});
+    s.push_back(
+        {"B4", "COW release storm",
+         [](fw::GraphSpec& g, const fs::path&) {
+             auto& box = g.box("box");
+             box.resources["map"].type = "bench/BurstMap";
+             box.resources["map"].versioned = true;
+             g.add("w100", "map100").add("bw", "big_writer").add("e2", "every2s").add("sr", "slow_reader");
+             g.connect("w100.out", "bw.t").connect("map", "bw.m").connect("e2.out", "sr.t").connect("map", "sr.m");
+         },
+         nullptr});
     s.push_back({"B5", "pools and stand-ins",
                  [](fw::GraphSpec& g, const fs::path&) {
                      g.box("box").resources["b"].type = "bench/BurstBus";
@@ -435,8 +437,19 @@ std::vector<Scenario> scenarios() {
 
 std::string run_perf(pid_t self, double seconds, const fs::path& dir, const std::string& name, pid_t& child) {
     const std::string file = (dir / (name + ".perf.data")).string();
-    std::vector<std::string> a = {"perf", "record", "-F", "997", "-g", "-q", "-p", std::to_string(self), "-o", file,
-                                  "--", "sleep", std::to_string(int(seconds + 0.5))};
+    std::vector<std::string> a = {"perf",
+                                  "record",
+                                  "-F",
+                                  "997",
+                                  "-g",
+                                  "-q",
+                                  "-p",
+                                  std::to_string(self),
+                                  "-o",
+                                  file,
+                                  "--",
+                                  "sleep",
+                                  std::to_string(int(seconds + 0.5))};
     std::vector<char*> argv;
     for (auto& x : a) argv.push_back(x.data());
     argv.push_back(nullptr);
@@ -445,13 +458,15 @@ std::string run_perf(pid_t self, double seconds, const fs::path& dir, const std:
 }
 std::vector<std::string> perf_top(const std::string& file) {
     std::vector<std::string> out;
-    const std::string cmd = "perf report -i '" + file + "' --stdio --no-children --sort comm,symbol --percent-limit 2 2>/dev/null";
+    const std::string cmd = "perf report -i '" + file +
+                            "' --stdio --no-children --sort comm,symbol --percent-limit 2 2>/dev/null";
     if (FILE* p = popen(cmd.c_str(), "r")) {
         char line[1024];
         while (fgets(line, sizeof line, p) && out.size() < 30) {
             std::string l(line);
             while (!l.empty() && (l.back() == '\n' || l.back() == ' ')) l.pop_back();
-            if (l.empty() || l[0] == '#' || l.find('%') == std::string::npos || l.find("--") != std::string::npos) continue;
+            if (l.empty() || l[0] == '#' || l.find('%') == std::string::npos || l.find("--") != std::string::npos)
+                continue;
             out.push_back(fb::Json::quote(l));
         }
         pclose(p);
@@ -478,7 +493,8 @@ std::string run_scenario(const Scenario& sc, double seconds, fb::BurstMonitor& m
         o.tap_tick = [&] { return rec->flush_older(std::chrono::seconds(1)); };
     }
 #else
-    if (sc.tap) o.tap_sink = [](std::size_t, const fw::TapEndpoint&, const fw::AnyMsg&, const std::uint8_t*, std::size_t) {};
+    if (sc.tap)
+        o.tap_sink = [](std::size_t, const fw::TapEndpoint&, const fw::AnyMsg&, const std::uint8_t*, std::size_t) {};
 #endif
     fw::Container c(g, o);
     if (const auto v = c.validate(); !v.ok()) {
@@ -546,7 +562,8 @@ std::string run_scenario(const Scenario& sc, double seconds, fb::BurstMonitor& m
         r.second = std::max(r.second, e.cpu_ns);
         burst_cpu += e.cpu_ns;
     }
-    std::sort(ev.begin(), ev.end(), [](const fb::BurstEvent& a, const fb::BurstEvent& b) { return a.cpu_ns > b.cpu_ns; });
+    std::sort(ev.begin(), ev.end(),
+              [](const fb::BurstEvent& a, const fb::BurstEvent& b) { return a.cpu_ns > b.cpu_ns; });
     std::vector<std::string> largest;
     for (std::size_t i = 0; i < ev.size() && i < 5; ++i) largest.push_back(ev[i].json());
     fb::Json::Object roles;
@@ -571,11 +588,12 @@ std::string run_scenario(const Scenario& sc, double seconds, fb::BurstMonitor& m
         .add("minflt", ru.minflt)
         .add("majflt", ru.majflt);
     if (perf) m.raw("perf_top", fb::Json::array(top));
-    std::printf("%-3s %-20s bursts %3zu  rt gap p99.9 %7.1fus max %8.1fus late %3llu skipped %4llu  chain max %8.1fus  cpu %.0f ms/s (sys %.0f)\n",
-                sc.name.c_str(), sc.title.c_str(), ev.size(), double(loop.gap.percentile(0.999)) / 1e3,
-                double(loop.gap.max()) / 1e3, (unsigned long long)loop.late,
-                (unsigned long long)(g1.first - g0.first), double(loop.chain.max()) / 1e3,
-                double(ru.user_ns + ru.system_ns) / 1e6 / secs, double(ru.system_ns) / 1e6 / secs);
+    std::printf(
+        "%-3s %-20s bursts %3zu  rt gap p99.9 %7.1fus max %8.1fus late %3llu skipped %4llu  chain max %8.1fus  cpu %.0f ms/s (sys %.0f)\n",
+        sc.name.c_str(), sc.title.c_str(), ev.size(), double(loop.gap.percentile(0.999)) / 1e3,
+        double(loop.gap.max()) / 1e3, (unsigned long long)loop.late, (unsigned long long)(g1.first - g0.first),
+        double(loop.chain.max()) / 1e3, double(ru.user_ns + ru.system_ns) / 1e6 / secs,
+        double(ru.system_ns) / 1e6 / secs);
     std::fflush(stdout);
     return m.str();
 }
@@ -652,10 +670,7 @@ int main(int argc, char** argv) {
     }
     mon.stop();
     rep.add_case("monitor",
-                 fb::Json::Object()
-                     .add("windows", mon.windows())
-                     .raw("lateness", mon.lateness().json())
-                     .str(),
+                 fb::Json::Object().add("windows", mon.windows()).raw("lateness", mon.lateness().json()).str(),
                  "cpu_burst");
     std::error_code ec;
     fs::remove_all(dir, ec);

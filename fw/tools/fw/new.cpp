@@ -86,10 +86,14 @@ int new_project(int argc, char** argv) {
     if (name.empty()) return usage();
     // A ROS package name: lowercase letters, digits and _, starting with a letter
     bool valid = std::islower(static_cast<unsigned char>(name[0])) != 0;
-    for (char c : name) valid = valid && (std::islower(static_cast<unsigned char>(c)) || std::isdigit(static_cast<unsigned char>(c)) || c == '_');
+    for (char c : name)
+        valid = valid && (std::islower(static_cast<unsigned char>(c)) || std::isdigit(static_cast<unsigned char>(c)) ||
+                          c == '_');
     if (!valid) {
-        std::fprintf(stderr, "fw new: '%s' is not a valid package name (lowercase letters, digits and _, starting with a "
-                             "letter)\n", name.c_str());
+        std::fprintf(stderr,
+                     "fw new: '%s' is not a valid package name (lowercase letters, digits and _, starting with a "
+                     "letter)\n",
+                     name.c_str());
         return 1;
     }
     // An installed package's runs go to ~/.local/share/fw/<package>: assets is the shared robots' and worlds'
@@ -109,8 +113,10 @@ int new_project(int argc, char** argv) {
         for (std::size_t p; (p = t.find("@NAME@")) != std::string::npos;) t.replace(p, 6, name);
         for (std::size_t p; (p = t.find("@VERSION@")) != std::string::npos;) t.replace(p, 9, FW_VERSION);
         for (std::size_t p; (p = t.find("@IMAGE@")) != std::string::npos;) t.replace(p, 7, FW_BASE_IMAGE);
-        for (std::size_t p; (p = t.find("@ROBOTS@")) != std::string::npos;) t.replace(p, 8, fw::sim_protocol::robots_root);
-        for (std::size_t p; (p = t.find("@HOST_ASSETS@")) != std::string::npos;) t.replace(p, 13, fw::sim_protocol::host_assets_rel);
+        for (std::size_t p; (p = t.find("@ROBOTS@")) != std::string::npos;)
+            t.replace(p, 8, fw::sim_protocol::robots_root);
+        for (std::size_t p; (p = t.find("@HOST_ASSETS@")) != std::string::npos;)
+            t.replace(p, 13, fw::sim_protocol::host_assets_rel);
         return t;
     };
     const std::vector<std::pair<std::string, std::string>> files = {
@@ -127,8 +133,11 @@ int new_project(int argc, char** argv) {
         {"graphs/example.graph.yaml", kExampleGraph},
         {"graphs/example_job.graph.yaml", kExampleJobGraph},
     };
-    for (const char* d : {"drivers", "algorithms", "types", "params", "config", "bags", "data", "graphs", "graphs/trees", "systems"}) fs::create_directories(root / d, ec);
-    for (const char* d : {"types", "params", "config", "bags", "graphs/trees", "systems"}) std::ofstream(root / d / ".gitkeep");  // systems: graphs run from source only
+    for (const char* d :
+         {"drivers", "algorithms", "types", "params", "config", "bags", "data", "graphs", "graphs/trees", "systems"})
+        fs::create_directories(root / d, ec);
+    for (const char* d : {"types", "params", "config", "bags", "graphs/trees", "systems"})
+        std::ofstream(root / d / ".gitkeep");  // systems: graphs run from source only
     for (const auto& [rel, text] : files) {
         fs::create_directories((root / rel).parent_path(), ec);
         std::ofstream f(root / rel, std::ios::binary);
@@ -138,11 +147,12 @@ int new_project(int argc, char** argv) {
             return 1;
         }
     }
-    std::printf("fw new: created %s\n"
-                "  build:  cd %s && colcon build && source install/setup.bash\n"
-                "  run:    fw launch graphs/example.graph.yaml\n"
-                "  docs:   fw docs --path   (Claude Code: .claude/skills/fw/SKILL.md)\n",
-                root.string().c_str(), root.string().c_str());
+    std::printf(
+        "fw new: created %s\n"
+        "  build:  cd %s && colcon build && source install/setup.bash\n"
+        "  run:    fw launch graphs/example.graph.yaml\n"
+        "  docs:   fw docs --path   (Claude Code: .claude/skills/fw/SKILL.md)\n",
+        root.string().c_str(), root.string().c_str());
     return 0;
 }
 
@@ -163,7 +173,8 @@ int skill(int argc, char** argv) {
     }
     root = project_root_from(root.empty() ? fs::current_path() : fs::path(root));
     if (root.empty()) {
-        std::fprintf(stderr, "fw skill: no package.xml in this folder or above; run it in the project or give --root\n");
+        std::fprintf(stderr,
+                     "fw skill: no package.xml in this folder or above; run it in the project or give --root\n");
         return 1;
     }
     const fs::path file = fs::path(root) / kClaudeSkillPath;

@@ -74,8 +74,7 @@ struct Slow : Inst {
         // Busy for 100 us. Not a sleep: where a sleep takes a millisecond (a container), a chain of these behind a
         // 1 ms PERIOD never catches up, the box is never quiescent, and blocks that end by the sources rule never do
         const auto until = std::chrono::steady_clock::now() + 100us;
-        while (std::chrono::steady_clock::now() < until) {
-        }
+        while (std::chrono::steady_clock::now() < until) {}
         y = x;
     }
     void on_eos() { end(); }
@@ -236,8 +235,7 @@ struct FzRec : Inst {  // x and z are counted, l and m are behind something whos
         use();
         if (const int us = write_us.load()) {  // busy, not a sleep: see Slow
             const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
-            while (std::chrono::steady_clock::now() < until) {
-            }
+            while (std::chrono::steady_clock::now() < until) {}
         }
         if (counted) ++sink_got;
     }
@@ -261,30 +259,39 @@ FW_REGISTER_DRIVER(drv0, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(drv1, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(drv2, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(drv3, OUTPUTS(("out", int)));
-FW_REGISTER_ALGORITHM_CLASS(Pass, ON(("x", int, trigger, FUZZ_Q), &Pass::on_x, EMITS("y")), ON_EOS(&Pass::on_eos), OUTPUTS(("y", int)));
-FW_REGISTER_ALGORITHM_CLASS(Slow, ON(("x", int, trigger, FUZZ_Q), &Slow::on_x, EMITS("y")), ON_EOS(&Slow::on_eos), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM_CLASS(Pass, ON(("x", int, trigger, FUZZ_Q), &Pass::on_x, EMITS("y")), ON_EOS(&Pass::on_eos),
+                            OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM_CLASS(Slow, ON(("x", int, trigger, FUZZ_Q), &Slow::on_x, EMITS("y")), ON_EOS(&Slow::on_eos),
+                            OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM_CLASS(Fuse, ON(("a", int, trigger, FUZZ_Q), &Fuse::on_a, EMITS("y")),
-                            ON(("b", int, trigger, FUZZ_Q), &Fuse::on_b, EMITS("y")), ON_EOS(&Fuse::on_eos), OUTPUTS(("y", int)));
+                            ON(("b", int, trigger, FUZZ_Q), &Fuse::on_b, EMITS("y")), ON_EOS(&Fuse::on_eos),
+                            OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM_CLASS(WithLatest, INPUTS(("l", int, latest)),
-                            ON(("x", int, trigger, FUZZ_Q), &WithLatest::on_x, USES("l"), EMITS("y")), ON_EOS(&WithLatest::on_eos),
-                            OUTPUTS(("y", int)));
+                            ON(("x", int, trigger, FUZZ_Q), &WithLatest::on_x, USES("l"), EMITS("y")),
+                            ON_EOS(&WithLatest::on_eos), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM_CLASS(Ask, ON(("x", int, trigger, FUZZ_Q), &Ask::on_x, USES("svc")),
-                            CALLS(("svc", Svc, MAX_INFLIGHT(8192), TIMEOUT(30s)), &Ask::on_reply, EMITS("y")), ON_EOS(&Ask::on_eos),
-                            OUTPUTS(("y", int)));
+                            CALLS(("svc", Svc, MAX_INFLIGHT(8192), TIMEOUT(30s)), &Ask::on_reply, EMITS("y")),
+                            ON_EOS(&Ask::on_eos), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM_CLASS(Ans, SERVES(("svc", Svc), &Ans::serve), ON_EOS(&Ans::on_eos));
-FW_REGISTER_ALGORITHM_CLASS(Wr, RESOURCES(("m", Map, write)), ON(("x", int, trigger, FUZZ_Q), &Wr::on_x, USES("m"), EMITS("y")),
-                            ON_EOS(&Wr::on_eos), OUTPUTS(("y", int)));
-FW_REGISTER_ALGORITHM_CLASS(Rd, RESOURCES(("m", Map, read)), ON(("x", int, trigger, FUZZ_Q), &Rd::on_x, USES("m"), EMITS("y")),
-                            ON_EOS(&Rd::on_eos), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM_CLASS(Wr, RESOURCES(("m", Map, write)),
+                            ON(("x", int, trigger, FUZZ_Q), &Wr::on_x, USES("m"), EMITS("y")), ON_EOS(&Wr::on_eos),
+                            OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM_CLASS(Rd, RESOURCES(("m", Map, read)),
+                            ON(("x", int, trigger, FUZZ_Q), &Rd::on_x, USES("m"), EMITS("y")), ON_EOS(&Rd::on_eos),
+                            OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM_CLASS(Sink, ON(("x", int, trigger, FUZZ_Q), &Sink::on_x), ON_EOS(&Sink::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(Loose, ON(("x", int, trigger, FUZZ_Q), &Loose::on_x), ON_EOS(&Loose::on_eos));
-FW_REGISTER_ALGORITHM_CLASS(Pair, OUTPUTS(("out", int)), ON_SYNC((("a", int, FUZZ_Q), ("b", int, FUZZ_Q)), &Pair::on_pair, EMITS("out")),
+FW_REGISTER_ALGORITHM_CLASS(Pair, OUTPUTS(("out", int)),
+                            ON_SYNC((("a", int, FUZZ_Q), ("b", int, FUZZ_Q)), &Pair::on_pair, EMITS("out")),
                             ON_EOS(&Pair::on_eos), OPTIONS(SYNC_EXACT));
-FW_REGISTER_ALGORITHM_CLASS(PairAny, OUTPUTS(("out", int)), ON_SYNC((("a", int, FUZZ_Q), ("b", int, FUZZ_Q)), &PairAny::on_pair, EMITS("out")),
+FW_REGISTER_ALGORITHM_CLASS(PairAny, OUTPUTS(("out", int)),
+                            ON_SYNC((("a", int, FUZZ_Q), ("b", int, FUZZ_Q)), &PairAny::on_pair, EMITS("out")),
                             ON_EOS(&PairAny::on_eos));
-FW_REGISTER_ALGORITHM_CLASS(Tick, ON(("x", int, trigger, FUZZ_Q), &Tick::on_x, EMITS("y")), ON_PERIOD(1ms, &Tick::on_tick, EMITS("t")),
-                            ON_EOS(&Tick::on_eos), OUTPUTS(("y", int), ("t", int)));
-FW_REGISTER_ALGORITHM_CLASS(Ticker, ON_PERIOD(1ms, &Ticker::on_tick, EMITS("out")), ON_EOS(&Ticker::on_eos), OUTPUTS(("out", int)));
+FW_REGISTER_ALGORITHM_CLASS(Tick, ON(("x", int, trigger, FUZZ_Q), &Tick::on_x, EMITS("y")),
+                            ON_PERIOD(1ms, &Tick::on_tick, EMITS("t")), ON_EOS(&Tick::on_eos),
+                            OUTPUTS(("y", int), ("t", int)));
+FW_REGISTER_ALGORITHM_CLASS(Ticker, ON_PERIOD(1ms, &Ticker::on_tick, EMITS("out")), ON_EOS(&Ticker::on_eos),
+                            OUTPUTS(("out", int)));
 FW_REGISTER_ALGORITHM_CLASS(Flaky, ON(("x", int, trigger, FUZZ_Q), &Flaky::on_x, EMITS("y")), ON_EOS(&Flaky::on_eos),
                             OUTPUTS(("y", int)));
 FW_REGISTER_BT_ACTION(ft_fwd, INPUTS(("x", int, latest)), OUTPUTS(("y", int)));
@@ -310,19 +317,20 @@ struct Project {  // the plugins' root
 
 // A behavior block's tree: a trigger input a (and what `head` adds), outputs y and cmd
 std::shared_ptr<const fw::TreeSpec> tree(const std::string& head, const std::string& root) {
-    const std::string text = "version: 1\ninputs:\n  a: { type: fw/int32, mode: trigger, queue: { depth: 8192, policy: drop_oldest } }\n" +
-                             head + "root:\n  " + root + "\n";
+    const std::string text =
+        "version: 1\ninputs:\n  a: { type: fw/int32, mode: trigger, queue: { depth: 8192, policy: drop_oldest } }\n" +
+        head + "root:\n  " + root + "\n";
     auto r = fw::parse_tree_text(text, "/nonexistent", "trees/t.tree.yaml");
     for (const auto& e : r.errors) std::printf("    tree: %s\n", e.c_str());
     return r.tree;
 }
 
 struct Out {
-    std::string port;  // "block.port"
-    int count;         // items it sends in all, when exact
-    bool exact;        // the count is known
-    bool mono;         // its stamps increase (what a sync port needs)
-    bool idle = false; // it ends only once the box is quiescent: behind a block that ends by the sources rule
+    std::string port;   // "block.port"
+    int count;          // items it sends in all, when exact
+    bool exact;         // the count is known
+    bool mono;          // its stamps increase (what a sync port needs)
+    bool idle = false;  // it ends only once the box is quiescent: behind a block that ends by the sources rule
 };
 
 // One random graph; false when something was wrong (printed with the seed)
@@ -337,7 +345,8 @@ bool one(std::uint32_t seed, bool verbose) {
     int on_eos_blocks = 0, expected = 0, expected_halts = 0;
     bool resource = false, halts_exact = true;
     const std::string y_out = "outputs:\n  y: { type: fw/int32 }\n";
-    const auto add_tree = [&](const std::string& name, const std::string& what, const std::string& head, const std::string& root) {
+    const auto add_tree = [&](const std::string& name, const std::string& what, const std::string& head,
+                              const std::string& root) {
         g.add_tree(name, tree(head, root));
         text += "  " + name + ": tree (" + what + ")\n";
     };
@@ -349,7 +358,9 @@ bool one(std::uint32_t seed, bool verbose) {
         g.connect(from, to);
         text += "  " + from + " -> " + to + "\n";
     };
-    const auto pick = [&]() -> const Out& { return outs[static_cast<std::size_t>(rnd(static_cast<int>(outs.size())))]; };
+    const auto pick = [&]() -> const Out& {
+        return outs[static_cast<std::size_t>(rnd(static_cast<int>(outs.size())))];
+    };
 
     g.box("box").workers = static_cast<std::size_t>(1 + rnd(4));
     const int drivers = 1 + rnd(max_drivers);
@@ -359,8 +370,8 @@ bool one(std::uint32_t seed, bool verbose) {
         drv_gap_us[k] = rnd(2) == 0 ? 0 : rnd(300);
         const std::string name = "d" + std::to_string(k);
         add(name, "drv" + std::to_string(k));
-        text += "    count " + std::to_string(drv_count[k]) + ", after " + std::to_string(drv_delay_us[k]) + " us, every " +
-                std::to_string(drv_gap_us[k]) + " us\n";
+        text += "    count " + std::to_string(drv_count[k]) + ", after " + std::to_string(drv_delay_us[k]) +
+                " us, every " + std::to_string(drv_gap_us[k]) + " us\n";
         outs.push_back({name + ".out", drv_count[k], true, true});
     }
     const int blocks = 2 + rnd(9);
@@ -462,8 +473,9 @@ bool one(std::uint32_t seed, bool verbose) {
                 has_eos = false;
                 break;
             case 14: {  // the first tick stays in FtHold; the later ones resume it, the block's end halts it
-                add_tree(name, "hold", "outputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
-                         "Sequence: { children: [ { ft_fwd: { x: \"{a}\", y: \"{y}\" } }, { FtHold: { cmd: \"{cmd}\" } } ] }");
+                add_tree(
+                    name, "hold", "outputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+                    "Sequence: { children: [ { ft_fwd: { x: \"{a}\", y: \"{y}\" } }, { FtHold: { cmd: \"{cmd}\" } } ] }");
                 connect(a.port, name + ".a");
                 const int once = a.count > 0 ? 1 : 0;
                 y.count = once;
@@ -475,7 +487,8 @@ bool one(std::uint32_t seed, bool verbose) {
                 break;
             }
             case 15:  // asks for framework ticks for ever: the block's end stops it
-                add_tree(name, "repeat", y_out, "Repeat: { num_cycles: -1, child: { ft_fwd: { x: \"{a}\", y: \"{y}\" } } }");
+                add_tree(name, "repeat", y_out,
+                         "Repeat: { num_cycles: -1, child: { ft_fwd: { x: \"{a}\", y: \"{y}\" } } }");
                 connect(a.port, name + ".a");
                 y = {name + ".y", 0, false, false};
                 has_eos = false;
@@ -490,15 +503,17 @@ bool one(std::uint32_t seed, bool verbose) {
                 break;
             case 17: {  // a latest input beside the trigger: it never ticks the tree
                 const Out l = pick();
-                add_tree(name, "latest", "  c: { type: fw/int32 }\n" + y_out, "ft_see: { x: \"{a}\", c: \"{c}\", y: \"{y}\" }");
+                add_tree(name, "latest", "  c: { type: fw/int32 }\n" + y_out,
+                         "ft_see: { x: \"{a}\", c: \"{c}\", y: \"{y}\" }");
                 connect(a.port, name + ".a");
                 connect(l.port, name + ".c");
                 has_eos = false;
                 break;
             }
             case 18:  // gives the flow back between its children: a framework tick ends each round
-                add_tree(name, "async", y_out,
-                         "AsyncSequence: { children: [ { ft_fwd: { x: \"{a}\", y: \"{y}\" } }, { ft_fwd: { name: again, x: \"{a}\", y: \"{y}\" } } ] }");
+                add_tree(
+                    name, "async", y_out,
+                    "AsyncSequence: { children: [ { ft_fwd: { x: \"{a}\", y: \"{y}\" } }, { ft_fwd: { name: again, x: \"{a}\", y: \"{y}\" } } ] }");
                 connect(a.port, name + ".a");
                 y = {name + ".y", 0, false, false};
                 has_eos = false;
@@ -562,7 +577,8 @@ bool one(std::uint32_t seed, bool verbose) {
     {
         fw::Container c(g, o);
         const auto report = c.validate();
-        if (!report.ok()) why = "the graph is not valid: " + (report.errors.empty() ? std::string("?") : report.errors.front());
+        if (!report.ok())
+            why = "the graph is not valid: " + (report.errors.empty() ? std::string("?") : report.errors.front());
         else if (c.configure() != fw::Result::ok) why = "it does not configure";
         for (int r = 1; r <= rounds && why.empty(); ++r) {
             ++fuzz_round;
@@ -576,14 +592,17 @@ bool one(std::uint32_t seed, bool verbose) {
             while (!c.eos_done() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(1ms);
             expect(c.eos_done(), "the box did not end" + in);
             expect(c.wait_idle(5s), "the box ended but is not idle" + in);
-            expect(eos_calls == on_eos_blocks,
-                   "ON_EOS ran " + std::to_string(eos_calls) + " times for " + std::to_string(on_eos_blocks) + " blocks" + in);
+            expect(eos_calls == on_eos_blocks, "ON_EOS ran " + std::to_string(eos_calls) + " times for " +
+                                                   std::to_string(on_eos_blocks) + " blocks" + in);
             expect(double_eos == 0, "an ON_EOS ran twice" + in);
-            expect(after_eos == 0, "a handler ran after its block's ON_EOS (" + std::to_string(after_eos) + " times)" + in);
+            expect(after_eos == 0,
+                   "a handler ran after its block's ON_EOS (" + std::to_string(after_eos) + " times)" + in);
             expect(bad_reply == 0, "a call did not succeed" + in);
-            expect(sink_got == expected, "the sinks got " + std::to_string(sink_got) + " items, expected " + std::to_string(expected) + in);
+            expect(sink_got == expected,
+                   "the sinks got " + std::to_string(sink_got) + " items, expected " + std::to_string(expected) + in);
             if (halts_exact)
-                expect(halts == expected_halts, "the trees were halted " + std::to_string(halts) + " times, expected " + std::to_string(expected_halts) + in);
+                expect(halts == expected_halts, "the trees were halted " + std::to_string(halts) + " times, expected " +
+                                                    std::to_string(expected_halts) + in);
             if (r < rounds) expect(c.deactivate() == fw::Result::ok, "it does not deactivate" + in);
         }
         c.shutdown();
@@ -648,10 +667,17 @@ TEST_CASE(waiting_for_a_resource_at_the_end_leaves_the_worker_to_its_holder) {
     for (int i = 0; i < 20; ++i) {
         fw::GraphSpec g;
         g.add("d", "drv0").add("w1", "Wr").add("w2", "Wr").add("s1", "Sink").add("s2", "Sink").add("s3", "Sink");
-        g.add_tree("t", tree("resources:\n  map: { type: test/FuzzMap }\noutputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
-                             "Sequence: { children: [ { ft_wr: {} }, { ft_fwd: { x: \"{a}\", y: \"{y}\" } }, { FtHold: { cmd: \"{cmd}\" } } ] }"));
+        g.add_tree(
+            "t",
+            tree(
+                "resources:\n  map: { type: test/FuzzMap }\noutputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+                "Sequence: { children: [ { ft_wr: {} }, { ft_fwd: { x: \"{a}\", y: \"{y}\" } }, { FtHold: { cmd: \"{cmd}\" } } ] }"));
         g.connect("d.out", "t.a").connect("m", "t.map").connect("t.y", "s1.x");
-        g.connect("d.out", "w1.x").connect("m", "w1.m").connect("w1.y", "w2.x").connect("m", "w2.m").connect("w2.y", "s2.x");
+        g.connect("d.out", "w1.x")
+            .connect("m", "w1.m")
+            .connect("w1.y", "w2.x")
+            .connect("m", "w2.m")
+            .connect("w2.y", "s2.x");
         g.connect("t.cmd", "s3.x");
         int got = 0;
         const bool done = ends(g, 40, &got);
@@ -667,7 +693,8 @@ TEST_CASE(a_block_that_always_has_more_to_run_leaves_the_worker_to_the_others) {
     for (int i = 0; i < 20; ++i) {
         fw::GraphSpec g;
         g.add("d", "drv0").add("p1", "Pass").add("p2", "Pass").add("l", "Loose").add("s", "Sink");
-        g.add_tree("t", tree("outputs:\n  y: { type: fw/int32 }\n", "Repeat: { num_cycles: -1, child: { ft_fwd: { x: \"{a}\", y: \"{y}\" } } }"));
+        g.add_tree("t", tree("outputs:\n  y: { type: fw/int32 }\n",
+                             "Repeat: { num_cycles: -1, child: { ft_fwd: { x: \"{a}\", y: \"{y}\" } } }"));
         g.connect("d.out", "p1.x").connect("p1.y", "t.a").connect("t.y", "l.x");
         g.connect("d.out", "p2.x").connect("p2.y", "s.x");
         int got = 0;
@@ -682,7 +709,8 @@ TEST_CASE(a_loop_without_a_limit_behind_a_period_block) {
     // k has only a PERIOD: it ends once the driver ended and the box is quiescent. A loop that asks for its next
     // tick for ever keeps the box busy, so k never ends and never stops the loop. Loops that stop by
     // themselves or wait in between end; which one a loop is cannot be told from the tree, hence a warning
-    const std::string fwd = "{ ft_fwd: { x: \"{a}\", y: \"{y}\" } }", until = "{ ft_until: { x: \"{a}\", y: \"{y}\" } }";
+    const std::string fwd = "{ ft_fwd: { x: \"{a}\", y: \"{y}\" } }",
+                      until = "{ ft_until: { x: \"{a}\", y: \"{y}\" } }";
     struct Case {
         std::string root;
         bool warned, run;
@@ -694,8 +722,11 @@ TEST_CASE(a_loop_without_a_limit_behind_a_period_block) {
         {"RetryUntilSuccessful: { num_attempts: -1, child: { Inverter: { child: " + until + " } } }", true, true},
         {"KeepRunningUntilFailure: { child: " + until + " }", true, true},
         {"Repeat: { num_cycles: 3, child: " + fwd + " }", false, true},
-        {"Repeat: { num_cycles: -1, child: { Sequence: { children: [ " + fwd + ", { Sleep: { duration: 5ms } } ] } } }", false, true},
-        {"Repeat: { num_cycles: -1, child: { Sequence: { children: [ " + fwd + ", { FtHold: { cmd: \"{cmd}\" } } ] } } }", false, true},
+        {"Repeat: { num_cycles: -1, child: { Sequence: { children: [ " + fwd + ", { Sleep: { duration: 5ms } } ] } } }",
+         false, true},
+        {"Repeat: { num_cycles: -1, child: { Sequence: { children: [ " + fwd +
+             ", { FtHold: { cmd: \"{cmd}\" } } ] } } }",
+         false, true},
     };
     for (const bool behind : {true, false})  // behind the period block, or behind the driver (its end stops the loop)
         for (const auto& k : cases) {
@@ -708,11 +739,18 @@ TEST_CASE(a_loop_without_a_limit_behind_a_period_block) {
             std::vector<std::string> w;
             const bool run = k.run || !behind;
             const bool done = ends(g, run ? 40 : 0, &got, 500, &w);
-            const auto n = std::count_if(w.begin(), w.end(), [](const std::string& s) { return s.find("repeats without a limit") != std::string::npos; });
-            if (!done || n != (behind && k.warned ? 1 : 0)) std::printf("    %s %s: done %d, warnings %d\n", behind ? "behind k" : "behind d", k.root.c_str(), done, static_cast<int>(n));
+            const auto n = std::count_if(w.begin(), w.end(), [](const std::string& s) {
+                return s.find("repeats without a limit") != std::string::npos;
+            });
+            if (!done || n != (behind && k.warned ? 1 : 0))
+                std::printf("    %s %s: done %d, warnings %d\n", behind ? "behind k" : "behind d", k.root.c_str(), done,
+                            static_cast<int>(n));
             CHECK(done);
             CHECK(n == (behind && k.warned ? 1 : 0));
-            if (n) CHECK(std::any_of(w.begin(), w.end(), [](const std::string& s) { return s.find("it ends after 'k' (Ticker)") != std::string::npos; }));
+            if (n)
+                CHECK(std::any_of(w.begin(), w.end(), [](const std::string& s) {
+                    return s.find("it ends after 'k' (Ticker)") != std::string::npos;
+                }));
         }
 }
 

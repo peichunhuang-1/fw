@@ -26,8 +26,8 @@ namespace fw {
 struct WriteFileData {
     std::shared_ptr<const void> payload;  // the value
     TypeId type;
-    TypeId wire;                          // its .msg form ("pkg/msg/Type"); empty for an in-process type
-    const WireCodec* codec = nullptr;     // its .msg serialization; null for an in-process type or without ROS 2
+    TypeId wire;                       // its .msg form ("pkg/msg/Type"); empty for an in-process type
+    const WireCodec* codec = nullptr;  // its .msg serialization; null for an in-process type or without ROS 2
 };
 
 template <class T>

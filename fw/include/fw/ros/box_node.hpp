@@ -9,8 +9,8 @@
 // per output that feeds other boxes, one subscription per (source output, this box); latest inputs get their own
 // transient_local one while active. A connection over the shared memory link carries the same envelopes in the
 // output's ring instead; the receiving box attaches to the ring its sender names in its flow state, and one thread of
-// the box takes from its rings. ROS boundary blocks get a subscription per ROS input port and a publisher per ROS output
-// port, of the port's .msg type; tf_out ports share /tf and /tf_static. ROS service blocks get a service server
+// the box takes from its rings. ROS boundary blocks get a subscription per ROS input port and a publisher per ROS
+// output port, of the port's .msg type; tf_out ports share /tf and /tf_static. ROS service blocks get a service server
 // (ros_service_in) or client (ros_service_out). All are created at configure and released at cleanup.
 
 #include <atomic>
@@ -187,7 +187,8 @@ private:
     std::vector<std::unique_ptr<Out>> outs_;
     std::vector<std::shared_ptr<In>> ins_;
     std::vector<std::unique_ptr<RosOut>> ros_outs_;
-    std::vector<std::shared_ptr<RosIn>> ros_ins_;  // their subs: guarded by a mutex in box_node.cpp (ros_input_publishers)
+    std::vector<std::shared_ptr<RosIn>>
+        ros_ins_;  // their subs: guarded by a mutex in box_node.cpp (ros_input_publishers)
     // tf_out ports: one /tf and one /tf_static publisher per box; /tf_static resends the full set
     void send_tf(const RosOut& o, const AnyMsg& msg);
     rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_pub_, tf_static_pub_;
@@ -216,7 +217,7 @@ private:
     void on_flow(const std::string& source, const rclcpp::SerializedMessage& m);
     // mode: job: subscribes, then waits for the boxes that receive from this one; false: do not start
     bool before_start();
-    void wait_acknowledged();         // what was sent is received, before the publishers close
+    void wait_acknowledged();  // what was sent is received, before the publishers close
     std::function<bool()> stop_check_;
     // flow_mu_ held; the inputs that ended are reported after it is released (that may end our outputs)
     void apply_flow(const std::string& source, std::vector<std::size_t>& ended);

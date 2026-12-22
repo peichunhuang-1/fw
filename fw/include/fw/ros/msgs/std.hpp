@@ -43,35 +43,108 @@
 namespace fw {
 
 struct Empty {};
-struct Header { Time stamp; std::string frame_id; };  // stamp is payload here: see msgs/detail.hpp
-struct Bool { bool data = false; };
-struct Byte { std::uint8_t data = 0; };
-struct Char { std::uint8_t data = 0; };
-struct Int8 { std::int8_t data = 0; };
-struct Int16 { std::int16_t data = 0; };
-struct Int32 { std::int32_t data = 0; };
-struct Int64 { std::int64_t data = 0; };
-struct UInt8 { std::uint8_t data = 0; };
-struct UInt16 { std::uint16_t data = 0; };
-struct UInt32 { std::uint32_t data = 0; };
-struct UInt64 { std::uint64_t data = 0; };
-struct Float32 { float data = 0; };
-struct Float64 { double data = 0; };
-struct String { std::string data; };
-struct ColorRGBA { float r = 0, g = 0, b = 0, a = 0; };
-struct MultiArrayDimension { std::string label; std::uint32_t size = 0, stride = 0; };
-struct MultiArrayLayout { std::vector<MultiArrayDimension> dim; std::uint32_t data_offset = 0; };
-struct ByteMultiArray { MultiArrayLayout layout; std::vector<std::uint8_t> data; };
-struct Int8MultiArray { MultiArrayLayout layout; std::vector<std::int8_t> data; };
-struct Int16MultiArray { MultiArrayLayout layout; std::vector<std::int16_t> data; };
-struct Int32MultiArray { MultiArrayLayout layout; std::vector<std::int32_t> data; };
-struct Int64MultiArray { MultiArrayLayout layout; std::vector<std::int64_t> data; };
-struct UInt8MultiArray { MultiArrayLayout layout; std::vector<std::uint8_t> data; };
-struct UInt16MultiArray { MultiArrayLayout layout; std::vector<std::uint16_t> data; };
-struct UInt32MultiArray { MultiArrayLayout layout; std::vector<std::uint32_t> data; };
-struct UInt64MultiArray { MultiArrayLayout layout; std::vector<std::uint64_t> data; };
-struct Float32MultiArray { MultiArrayLayout layout; std::vector<float> data; };
-struct Float64MultiArray { MultiArrayLayout layout; std::vector<double> data; };
+// stamp is payload here: see msgs/detail.hpp
+struct Header {
+    Time stamp;
+    std::string frame_id;
+};
+struct Bool {
+    bool data = false;
+};
+struct Byte {
+    std::uint8_t data = 0;
+};
+struct Char {
+    std::uint8_t data = 0;
+};
+struct Int8 {
+    std::int8_t data = 0;
+};
+struct Int16 {
+    std::int16_t data = 0;
+};
+struct Int32 {
+    std::int32_t data = 0;
+};
+struct Int64 {
+    std::int64_t data = 0;
+};
+struct UInt8 {
+    std::uint8_t data = 0;
+};
+struct UInt16 {
+    std::uint16_t data = 0;
+};
+struct UInt32 {
+    std::uint32_t data = 0;
+};
+struct UInt64 {
+    std::uint64_t data = 0;
+};
+struct Float32 {
+    float data = 0;
+};
+struct Float64 {
+    double data = 0;
+};
+struct String {
+    std::string data;
+};
+struct ColorRGBA {
+    float r = 0, g = 0, b = 0, a = 0;
+};
+struct MultiArrayDimension {
+    std::string label;
+    std::uint32_t size = 0, stride = 0;
+};
+struct MultiArrayLayout {
+    std::vector<MultiArrayDimension> dim;
+    std::uint32_t data_offset = 0;
+};
+struct ByteMultiArray {
+    MultiArrayLayout layout;
+    std::vector<std::uint8_t> data;
+};
+struct Int8MultiArray {
+    MultiArrayLayout layout;
+    std::vector<std::int8_t> data;
+};
+struct Int16MultiArray {
+    MultiArrayLayout layout;
+    std::vector<std::int16_t> data;
+};
+struct Int32MultiArray {
+    MultiArrayLayout layout;
+    std::vector<std::int32_t> data;
+};
+struct Int64MultiArray {
+    MultiArrayLayout layout;
+    std::vector<std::int64_t> data;
+};
+struct UInt8MultiArray {
+    MultiArrayLayout layout;
+    std::vector<std::uint8_t> data;
+};
+struct UInt16MultiArray {
+    MultiArrayLayout layout;
+    std::vector<std::uint16_t> data;
+};
+struct UInt32MultiArray {
+    MultiArrayLayout layout;
+    std::vector<std::uint32_t> data;
+};
+struct UInt64MultiArray {
+    MultiArrayLayout layout;
+    std::vector<std::uint64_t> data;
+};
+struct Float32MultiArray {
+    MultiArrayLayout layout;
+    std::vector<float> data;
+};
+struct Float64MultiArray {
+    MultiArrayLayout layout;
+    std::vector<double> data;
+};
 
 }  // namespace fw
 

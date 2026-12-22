@@ -24,8 +24,8 @@ std::string abi_mismatch(const AbiTag& tag) {
     if (tag.version == kAbiTag.version && std::strcmp(tag.arch, kAbiTag.arch) == 0 &&
         std::strcmp(tag.compiler, kAbiTag.compiler) == 0)
         return {};
-    return "descriptor ABI " + std::to_string(tag.version) + "/" + tag.arch + "/" + tag.compiler +
-           ", framework ABI " + std::to_string(kAbiTag.version) + "/" + kAbiTag.arch + "/" + kAbiTag.compiler +
+    return "descriptor ABI " + std::to_string(tag.version) + "/" + tag.arch + "/" + tag.compiler + ", framework ABI " +
+           std::to_string(kAbiTag.version) + "/" + kAbiTag.arch + "/" + kAbiTag.compiler +
            "; rebuild with the same framework version and toolchain";
 }
 
@@ -40,8 +40,10 @@ bool Registry::add(BlockDescriptor desc) {
             errors_.push_back("duplicate block name: '" + desc.name + "'");
             return false;
         }
-        if (desc.kind == BlockKind::fs_plugin && b.kind == BlockKind::fs_plugin && b.prefix == desc.prefix && !b.per_port_type) {
-            errors_.push_back("filesystem plugins '" + b.name + "' and '" + desc.name + "' both declare " + desc.prefix + "://");
+        if (desc.kind == BlockKind::fs_plugin && b.kind == BlockKind::fs_plugin && b.prefix == desc.prefix &&
+            !b.per_port_type) {
+            errors_.push_back("filesystem plugins '" + b.name + "' and '" + desc.name + "' both declare " +
+                              desc.prefix + "://");
             return false;
         }
     }
@@ -225,7 +227,9 @@ namespace detail {
 std::string check_plugin_prefix(const std::string& prefix) {
     bool ok = !prefix.empty() && prefix[0] >= 'a' && prefix[0] <= 'z';
     for (char c : prefix) ok = ok && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_');
-    if (!ok) return "PREFIX(\"" + prefix + "\") is not a folder name (lowercase letters, digits and _, starting with a letter)";
+    if (!ok)
+        return "PREFIX(\"" + prefix +
+               "\") is not a folder name (lowercase letters, digits and _, starting with a letter)";
     if (prefix == "bags") return "bags:// is built in (mcap files)";
     return {};
 }

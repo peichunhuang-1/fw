@@ -42,35 +42,115 @@ namespace fw {
 
 using Covariance6 = std::array<double, 36>;
 
-struct Vector3 { double x = 0, y = 0, z = 0; };
-struct Vector3Stamped { std::string frame_id; Vector3 vector; };
-struct Point { double x = 0, y = 0, z = 0; };
-struct Point32 { float x = 0, y = 0, z = 0; };
-struct PointStamped { std::string frame_id; Point point; };
-struct Quaternion { double x = 0, y = 0, z = 0, w = 1; };
-struct QuaternionStamped { std::string frame_id; Quaternion quaternion; };
-struct Polygon { std::vector<Point32> points; };
-struct PolygonStamped { std::string frame_id; Polygon polygon; };
-struct Pose { Point position; Quaternion orientation; };
-struct Pose2D { double x = 0, y = 0, theta = 0; };
-struct PoseArray { std::string frame_id; std::vector<Pose> poses; };
-struct PoseStamped { std::string frame_id; Pose pose; };
-struct PoseWithCovariance { Pose pose; Covariance6 covariance{}; };
-struct PoseWithCovarianceStamped { std::string frame_id; PoseWithCovariance pose; };
-struct Transform { Vector3 translation; Quaternion rotation; };
-struct TransformStamped { std::string frame_id; std::string child_frame_id; Transform transform; };
-struct Twist { Vector3 linear, angular; };
-struct TwistStamped { std::string frame_id; Twist twist; };
-struct TwistWithCovariance { Twist twist; Covariance6 covariance{}; };
-struct TwistWithCovarianceStamped { std::string frame_id; TwistWithCovariance twist; };
-struct Accel { Vector3 linear, angular; };
-struct AccelStamped { std::string frame_id; Accel accel; };
-struct AccelWithCovariance { Accel accel; Covariance6 covariance{}; };
-struct AccelWithCovarianceStamped { std::string frame_id; AccelWithCovariance accel; };
-struct Wrench { Vector3 force, torque; };
-struct WrenchStamped { std::string frame_id; Wrench wrench; };
-struct Inertia { double m = 0; Vector3 com; double ixx = 0, ixy = 0, ixz = 0, iyy = 0, iyz = 0, izz = 0; };
-struct InertiaStamped { std::string frame_id; Inertia inertia; };
+struct Vector3 {
+    double x = 0, y = 0, z = 0;
+};
+struct Vector3Stamped {
+    std::string frame_id;
+    Vector3 vector;
+};
+struct Point {
+    double x = 0, y = 0, z = 0;
+};
+struct Point32 {
+    float x = 0, y = 0, z = 0;
+};
+struct PointStamped {
+    std::string frame_id;
+    Point point;
+};
+struct Quaternion {
+    double x = 0, y = 0, z = 0, w = 1;
+};
+struct QuaternionStamped {
+    std::string frame_id;
+    Quaternion quaternion;
+};
+struct Polygon {
+    std::vector<Point32> points;
+};
+struct PolygonStamped {
+    std::string frame_id;
+    Polygon polygon;
+};
+struct Pose {
+    Point position;
+    Quaternion orientation;
+};
+struct Pose2D {
+    double x = 0, y = 0, theta = 0;
+};
+struct PoseArray {
+    std::string frame_id;
+    std::vector<Pose> poses;
+};
+struct PoseStamped {
+    std::string frame_id;
+    Pose pose;
+};
+struct PoseWithCovariance {
+    Pose pose;
+    Covariance6 covariance{};
+};
+struct PoseWithCovarianceStamped {
+    std::string frame_id;
+    PoseWithCovariance pose;
+};
+struct Transform {
+    Vector3 translation;
+    Quaternion rotation;
+};
+struct TransformStamped {
+    std::string frame_id;
+    std::string child_frame_id;
+    Transform transform;
+};
+struct Twist {
+    Vector3 linear, angular;
+};
+struct TwistStamped {
+    std::string frame_id;
+    Twist twist;
+};
+struct TwistWithCovariance {
+    Twist twist;
+    Covariance6 covariance{};
+};
+struct TwistWithCovarianceStamped {
+    std::string frame_id;
+    TwistWithCovariance twist;
+};
+struct Accel {
+    Vector3 linear, angular;
+};
+struct AccelStamped {
+    std::string frame_id;
+    Accel accel;
+};
+struct AccelWithCovariance {
+    Accel accel;
+    Covariance6 covariance{};
+};
+struct AccelWithCovarianceStamped {
+    std::string frame_id;
+    AccelWithCovariance accel;
+};
+struct Wrench {
+    Vector3 force, torque;
+};
+struct WrenchStamped {
+    std::string frame_id;
+    Wrench wrench;
+};
+struct Inertia {
+    double m = 0;
+    Vector3 com;
+    double ixx = 0, ixy = 0, ixz = 0, iyy = 0, iyz = 0, izz = 0;
+};
+struct InertiaStamped {
+    std::string frame_id;
+    Inertia inertia;
+};
 
 }  // namespace fw
 

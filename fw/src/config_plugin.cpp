@@ -32,7 +32,7 @@ struct Stamp {
     bool operator==(const Stamp& o) const { return size == o.size && mtime_ns == o.mtime_ns && inode == o.inode; }
 };
 Stamp stamp_of(const std::string& path) {
-    struct stat st {};
+    struct stat st{};
     Stamp s;
     if (::stat(path.c_str(), &st) != 0) return s;
     s.size = static_cast<long long>(st.st_size);
@@ -63,16 +63,15 @@ Parsed parse_file(const std::string& path) {
         p.readable = internal::read_text(path, p.text);
         if (!(stamp_of(path) == before) && attempt < 5) continue;  // changed while read: read it again
         std::lock_guard<std::mutex> lk(cache_mu);
-        if (auto it = cache.find(path); it != cache.end() && it->second.readable == p.readable && it->second.text == p.text)
+        if (auto it = cache.find(path);
+            it != cache.end() && it->second.readable == p.readable && it->second.text == p.text)
             return it->second;
         if (!p.readable) {
             p.error = path + ": cannot be read";
         } else {
             try {
                 p.root = std::make_shared<const ParamNode>(parse_param_yaml(p.text, path));
-            } catch (const std::exception& e) {
-                p.error = e.what();
-            }
+            } catch (const std::exception& e) { p.error = e.what(); }
         }
         cache[path] = p;
         return p;
@@ -242,14 +241,12 @@ private:
         if (file.rfind(config, 0) != 0) return;
         try {
             std::size_t n = 0;
-            for (const auto& e : read_pending(ctx.root(), file.substr(config.size())))
-                n += under(e.key, scope) ? 1 : 0;
+            for (const auto& e : read_pending(ctx.root(), file.substr(config.size()))) n += under(e.key, scope) ? 1 : 0;
             if (n)
-                ctx.warn(std::to_string(n) + " pending change(s) of this file are not applied (a start reads the YAML "
+                ctx.warn(std::to_string(n) +
+                         " pending change(s) of this file are not applied (a start reads the YAML "
                          "file only); review them with fw params diff");
-        } catch (const std::exception& e) {
-            ctx.warn(std::string("cannot read its pending changes: ") + e.what());
-        }
+        } catch (const std::exception& e) { ctx.warn(std::string("cannot read its pending changes: ") + e.what()); }
     }
 
     std::string sent_;  // canonical text of the fragment last sent
@@ -264,7 +261,8 @@ public:
         std::string text;
         try {
             text = schema.text(inv.inputs[0]->data.get());
-            entries = proposal(schema, ctx.path(), ctx.fragment(), parse_param_yaml(text, "the proposal"), ctx.overrides());
+            entries = proposal(schema, ctx.path(), ctx.fragment(), parse_param_yaml(text, "the proposal"),
+                               ctx.overrides());
         } catch (const std::exception& e) {
             ctx.report(Health::degraded, std::string("a proposal could not be read: ") + e.what());
             return;
@@ -276,7 +274,8 @@ public:
             p = proposer;
         }
         const std::string& file = ctx.overrides() ? ctx.overrides()->path : ctx.path();  // proposed into the overrides
-        const std::string why = p ? p(ctx.root(), file, entries) : "there is no fw_agent (run the box with fw_container)";
+        const std::string why = p ? p(ctx.root(), file, entries)
+                                  : "there is no fw_agent (run the box with fw_container)";
         if (!why.empty()) {
             std::string all;
             for (const auto& e : entries) all += (all.empty() ? "" : ", ") + e.key + ": " + e.value;
@@ -340,8 +339,8 @@ std::vector<std::string> check(const BlockDescriptor& d, const std::string& path
     return errors;
 }
 
-std::vector<std::string> check_overridden(const BlockDescriptor& d, const std::string& path, const std::string& fragment,
-                                          const ConfigOverrides& ov) {
+std::vector<std::string> check_overridden(const BlockDescriptor& d, const std::string& path,
+                                          const std::string& fragment, const ConfigOverrides& ov) {
     std::vector<std::string> errors;
     read(*d.outputs[0].params, path, fragment, errors, nullptr, &ov);
     return errors;
@@ -402,7 +401,10 @@ ConfigSetCheck config_check_set(const std::string& path, const std::string& key,
         r.held = true;
         r.scope = scope;
         const std::string rel = key.substr(scope.size());  // "/kp" or "/lens/k1"
-        const std::string field = rel.size() > 1 ? rel.substr(1, rel.find('/', 1) == std::string::npos ? std::string::npos : rel.find('/', 1) - 1) : "";
+        const std::string field = rel.size() > 1
+                                      ? rel.substr(1, rel.find('/', 1) == std::string::npos ? std::string::npos
+                                                                                            : rel.find('/', 1) - 1)
+                                      : "";
         if (field.empty()) {
             r.errors.push_back(key + " is the whole structure; set its keys one by one");
             continue;
@@ -437,7 +439,8 @@ ConfigSetCheck config_check_set(const std::string& path, const std::string& key,
             const Parsed q = parse_file(h->overrides->path);
             if (q.root) {
                 std::string why;
-                if (const ParamNode* part = param_pointer(*effective(h->overrides->path, q), h->overrides->pointer, why)) {
+                if (const ParamNode* part = param_pointer(*effective(h->overrides->path, q), h->overrides->pointer,
+                                                          why)) {
                     ParamNode over = *part;
                     mark_second(over);
                     auto merged = std::make_shared<ParamNode>(trial);
@@ -459,7 +462,8 @@ std::map<std::string, std::vector<std::pair<std::string, std::string>>> overlay_
 
 void config_set_overlay(const std::string& path, const std::vector<std::pair<std::string, std::string>>& entries) {
     std::vector<std::pair<std::string, ParamNode>> nodes;
-    for (const auto& [key, text] : entries) nodes.emplace_back(key, parse_param_yaml(text, "the pending value of " + key));
+    for (const auto& [key, text] : entries)
+        nodes.emplace_back(key, parse_param_yaml(text, "the pending value of " + key));
     std::lock_guard<std::mutex> lk(held_mu);
     if (nodes.empty()) {
         overlay.erase(path);
@@ -493,8 +497,9 @@ std::vector<ConfigOverrides> config_held_overrides() {
     std::lock_guard<std::mutex> lk(held_mu);
     std::vector<ConfigOverrides> out;
     for (const Held* h : held)
-        if (h->overrides &&
-            std::none_of(out.begin(), out.end(), [&](const ConfigOverrides& o) { return o.instance == h->overrides->instance && o.file == h->overrides->file; }))
+        if (h->overrides && std::none_of(out.begin(), out.end(), [&](const ConfigOverrides& o) {
+                return o.instance == h->overrides->instance && o.file == h->overrides->file;
+            }))
             out.push_back(*h->overrides);
     return out;
 }

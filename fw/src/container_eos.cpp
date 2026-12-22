@@ -71,11 +71,12 @@ void Container::Core::eos_dispatch(EosNotes& n) {
     }
     for (auto& [b, why] : n.errors) set_health(*b, HealthSource::lifecycle, Health::error, why);
     for (auto& [b, count] : n.discarded)
-        emit(Severity::warning, "EOS: block '" + b->name + "' discarded " + std::to_string(count) +
-                                    " blocked item(s): sync items that never paired, or latest inputs that will never arrive");
+        emit(Severity::warning,
+             "EOS: block '" + b->name + "' discarded " + std::to_string(count) +
+                 " blocked item(s): sync items that never paired, or latest inputs that will never arrive");
     for (auto& [b, count] : n.unrun)
-        emit(Severity::warning, "EOS: block '" + b->name + "' has no instance (its restart failed): " + std::to_string(count) +
-                                    " queued item(s) discarded");
+        emit(Severity::warning, "EOS: block '" + b->name + "' has no instance (its restart failed): " +
+                                    std::to_string(count) + " queued item(s) discarded");
     for (auto& r : n.abandon)
         finish_call(r, CallStatus::abandoned, {}, "the request was still blocked when the provider ended (EOS)");
     for (auto& w : n.posts) post(std::move(w));
@@ -129,7 +130,8 @@ bool Container::Core::blocked_resolvable(const BlockRt& b, bool global) const {
             int h = in.handler;
             if (in.kind == InputRt::Kind::reply)
                 for (std::size_t k = 0; k < b.h.size(); ++k)
-                    if (b.h[k].d->kind == HandlerKind::reply && b.h[k].d->call_port == i - b.n_in) h = static_cast<int>(k);
+                    if (b.h[k].d->kind == HandlerKind::reply && b.h[k].d->call_port == i - b.n_in)
+                        h = static_cast<int>(k);
             if (in.kind == InputRt::Kind::request)
                 for (std::size_t k = 0; k < b.h.size(); ++k)
                     if (b.h[k].d->kind == HandlerKind::serve && b.h[k].d->serve_port == i - b.n_in - b.calls.size())
@@ -197,7 +199,8 @@ void Container::Core::begin_finish(BlockRt& b, EosNotes& n) {
         }
         if (he < b.h.size()) {  // a behavior block has none: it halted before (eval_block)
             if (!b.has_handlers()) {
-                why = std::string(b.actuator ? "SAFE_STOP" : "ON_EOS") + " not called: the block has no instance (its restart failed)";
+                why = std::string(b.actuator ? "SAFE_STOP" : "ON_EOS") +
+                      " not called: the block has no instance (its restart failed)";
             } else if (!ready(b, he)) {
                 for (const auto& u : b.h[he].d->uses)
                     if (!u.optional && !b.in[u.input].latest)
@@ -374,7 +377,8 @@ bool Container::Core::eval_block(BlockRt& b, bool global, EosNotes& n) {
             const auto& hd = *b.h[h].d;
             const bool own_reply = hd.kind == HandlerKind::reply && hd.call_port == k;
             if (own_reply && b.h_running[h] > 0) done = false;
-            if (!own_reply && is_unit(hd) && !b.h_done[h] && std::find(hd.calls.begin(), hd.calls.end(), k) != hd.calls.end())
+            if (!own_reply && is_unit(hd) && !b.h_done[h] &&
+                std::find(hd.calls.begin(), hd.calls.end(), k) != hd.calls.end())
                 done = false;
         }
         if (done) {
@@ -411,7 +415,7 @@ bool Container::Core::eval_block(BlockRt& b, bool global, EosNotes& n) {
     if (b.bt) {
         if (b.bt->period) return changed;  // tick: period: it never ends
         if (b.bt->eos == BehaviorRt::Eos::active) b.bt->eos = BehaviorRt::Eos::draining;
-        b.bt->ending = true;               // no tick is claimed any more: the running one finishes
+        b.bt->ending = true;  // no tick is claimed any more: the running one finishes
     }
     if (!b.eos_waits && !global) {  // the sources rule: once every source ended and the box is quiescent
         if (trigger_sources_ended()) eos_quiescence = true;
@@ -640,8 +644,7 @@ void Container::Core::build_eos() {
         // Trigger sources: drivers and ROS inputs feeding trigger / sync inputs (in this box or another),
         // and ros_service_in. A source feeding only latest inputs does not count
         bool source = d.kind == BlockKind::ros_service_in;
-        if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver || d.device_reads() ||
-            d.source_plugin()) {
+        if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver || d.device_reads() || d.source_plugin()) {
             for (const auto& tl : b.targets)
                 for (const auto& t : tl)
                     if (blocks[t.block]->desc->inputs[t.port].trigger != Trigger::latest) source = true;
@@ -661,8 +664,8 @@ void Container::Core::build_eos() {
         for (const auto& h : d.handlers) has_data = has_data || h.kind == HandlerKind::data;
         bool has_res = false;
         for (const auto* r : b.res) has_res = has_res || r;
-        b.eos_always = !runs_handlers(d.kind) || !has_data || !d.calls.empty() || !d.serves.empty() ||
-                       has_res || b.sync || b.bt;
+        b.eos_always = !runs_handlers(d.kind) || !has_data || !d.calls.empty() || !d.serves.empty() || has_res ||
+                       b.sync || b.bt;
     }
 }
 

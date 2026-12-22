@@ -18,13 +18,13 @@ struct Topic {
     bool latched;
     std::size_t depth;
 };
-inline constexpr Topic world{"/fw_sim/world", true, 1};       // world -> fw: what the world is (op world)
-inline constexpr Topic hello{"/fw_sim/hello", true, 100};     // fw -> world: hello, bye
-inline constexpr Topic control{"/fw_sim/control", false, 10}; // world -> fw: reset, start
-inline constexpr Topic status{"/fw_sim/status", false, 100};  // fw -> world: ready
-inline constexpr Topic step{"/fw_sim/step", true, 1};         // world -> fw: step (lockstep)
-inline constexpr Topic done{"/fw_sim/done", false, 100};      // fw -> world: done (lockstep)
-inline constexpr Topic clock{"/clock", false, 1};             // world -> fw: rosgraph_msgs/msg/Clock
+inline constexpr Topic world{"/fw_sim/world", true, 1};        // world -> fw: what the world is (op world)
+inline constexpr Topic hello{"/fw_sim/hello", true, 100};      // fw -> world: hello, bye
+inline constexpr Topic control{"/fw_sim/control", false, 10};  // world -> fw: reset, start
+inline constexpr Topic status{"/fw_sim/status", false, 100};   // fw -> world: ready
+inline constexpr Topic step{"/fw_sim/step", true, 1};          // world -> fw: step (lockstep)
+inline constexpr Topic done{"/fw_sim/done", false, 100};       // fw -> world: done (lockstep)
+inline constexpr Topic clock{"/clock", false, 1};              // world -> fw: rosgraph_msgs/msg/Clock
 
 // The robots root: the folder of every robot repository, mounted read-only here
 // on both sides, each robot at <robots_root>/<its robot.yaml's name>. On the host, shared robots and worlds live under

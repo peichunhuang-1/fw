@@ -33,8 +33,7 @@ void SimDeviceInstance::invoke(std::size_t handler, Invocation& inv) {
 // A source bridge's loop: it sends nothing itself (each world message is sent as its subscription receives it), so it
 // waits until the box deactivates, as a driver that never ends
 void run_source(DriverContext& ctx) {
-    while (ctx.sleep_for(std::chrono::seconds(1))) {
-    }
+    while (ctx.sleep_for(std::chrono::seconds(1))) {}
 }
 
 namespace {
@@ -48,10 +47,10 @@ bool in_target(const GraphSpec::Block& b, Target t) {
     return b.targets.empty() || std::find(b.targets.begin(), b.targets.end(), t) != b.targets.end();
 }
 
-
 // scaffold: the type has no .msg form yet, so fw scaffold --kind adapter can write its TypeAdapter (one with another
 // .msg form is changed by hand: a type has one)
-std::string adapter_hint(const std::string& cpp, const std::string& type, const std::string& world, bool scaffold = false) {
+std::string adapter_hint(const std::string& cpp, const std::string& type, const std::string& world,
+                         bool scaffold = false) {
     if (cpp.empty() || type.rfind("fw/", 0) == 0) return "";  // fw's own types are not registered again
     return "; to bind it, register " + cpp + " with that message (FW_REGISTER_TYPE(" + cpp + ", \"" + type + "\", " +
            [&] {
@@ -73,8 +72,9 @@ public:
         if (!g_.sim) {
             for (const auto& b : g_.blocks)
                 if (!b.sim.empty()) return;  // the graph file reported it
-            report_.error({}, "the graph has no sim target: sim:, or a block bound to the world, with its robot in "
-                              "robots: <name>: { kind, path } (the editor's Add robot…)");
+            report_.error({},
+                          "the graph has no sim target: sim:, or a block bound to the world, with its robot in "
+                          "robots: <name>: { kind, path } (the editor's Add robot…)");
             return;
         }
         if (!g_.sim_robot()) {  // a graph file says so when it is read; a graph made in code may not have one
@@ -93,13 +93,17 @@ public:
             if (b.sim.empty()) {
                 const auto* d = descriptor_of(b);
                 if (d && d->kind == BlockKind::device)
-                    report_.error(at_block(b.name), "device '" + b.name + "' would open its hardware under the sim target; "
-                                                    "bind its ports to the world (sim: { <port>: <resource> }), or give it "
-                                                    "targets: [real]");
+                    report_.error(at_block(b.name),
+                                  "device '" + b.name +
+                                      "' would open its hardware under the sim target; "
+                                      "bind its ports to the world (sim: { <port>: <resource> }), or give it "
+                                      "targets: [real]");
                 else if (d && d->kind == BlockKind::driver && !d->mcap_player)
-                    report_.warning(at_block(b.name), "driver '" + b.name + "' runs as it is under the sim target; if it "
-                                                      "reads hardware, bind its outputs to the world (sim:) or give it "
-                                                      "targets: [real]");
+                    report_.warning(at_block(b.name),
+                                    "driver '" + b.name +
+                                        "' runs as it is under the sim target; if it "
+                                        "reads hardware, bind its outputs to the world (sim:) or give it "
+                                        "targets: [real]");
                 continue;
             }
             bridge(b);
@@ -131,16 +135,19 @@ private:
                                       }),
                        g_.edges.end());
         for (auto& gr : g_.groups)
-            gr.blocks.erase(std::remove_if(gr.blocks.begin(), gr.blocks.end(), [&](const std::string& n) { return gone.count(n) > 0; }),
+            gr.blocks.erase(std::remove_if(gr.blocks.begin(), gr.blocks.end(),
+                                           [&](const std::string& n) { return gone.count(n) > 0; }),
                             gr.blocks.end());
-        g_.taps.erase(std::remove_if(g_.taps.begin(), g_.taps.end(),
-                                     [&](const TapSpec& t) { return !t.output.empty() && gone.count(block_of(t.output)) > 0; }),
-                      g_.taps.end());
+        g_.taps.erase(
+            std::remove_if(g_.taps.begin(), g_.taps.end(),
+                           [&](const TapSpec& t) { return !t.output.empty() && gone.count(block_of(t.output)) > 0; }),
+            g_.taps.end());
     }
 
     void drop_edges(const std::set<std::string>& to) {
         if (to.empty()) return;
-        g_.edges.erase(std::remove_if(g_.edges.begin(), g_.edges.end(), [&](const GraphSpec::Edge& e) { return to.count(e.to) > 0; }),
+        g_.edges.erase(std::remove_if(g_.edges.begin(), g_.edges.end(),
+                                      [&](const GraphSpec::Edge& e) { return to.count(e.to) > 0; }),
                        g_.edges.end());
     }
 
@@ -152,11 +159,12 @@ private:
         auto it = robot().resources.find(name);
         if (it == robot().resources.end()) return nullptr;  // the graph file reported it
         if (it->second.actuator != actuator) {
-            report_.error(at_block(b.name), "block '" + b.name + "' sim '" + port + "': '" + name + "' is " +
-                                                (it->second.actuator ? "an actuator, which the world is written"
-                                                                     : "a sensor, which the world sends") +
-                                                "; " + (actuator ? "an input written to the world binds an actuator"
-                                                                 : "an output binds a sensor"));
+            report_.error(
+                at_block(b.name),
+                "block '" + b.name + "' sim '" + port + "': '" + name + "' is " +
+                    (it->second.actuator ? "an actuator, which the world is written"
+                                         : "a sensor, which the world sends") +
+                    "; " + (actuator ? "an input written to the world binds an actuator" : "an output binds a sensor"));
             return nullptr;
         }
         return &it->second;
@@ -167,22 +175,27 @@ private:
     bool same_type(const GraphSpec::Block& b, const P& p, const RobotDescription::Resource& r) {
         const std::string ref = "'" + b.name + "." + p.name + "'";
         if (p.wire.empty()) {
-            report_.error(at_block(b.name), ref + " has the in-process type '" + std::string(p.type) + "' (no .msg form), so it "
-                                            "cannot be bound to the world's '" + b.sim.at(p.name) + "' (" + r.type + ")" +
-                                            adapter_hint(std::string(p.type_cpp), std::string(p.type), r.type, true));
+            report_.error(at_block(b.name),
+                          ref + " has the in-process type '" + std::string(p.type) +
+                              "' (no .msg form), so it "
+                              "cannot be bound to the world's '" +
+                              b.sim.at(p.name) + "' (" + r.type + ")" +
+                              adapter_hint(std::string(p.type_cpp), std::string(p.type), r.type, true));
             return false;
         }
         if (std::string(p.wire) != r.type) {
-            report_.error(at_block(b.name), ref + " has the type '" + std::string(p.type) + "' (.msg form " + std::string(p.wire) +
-                                            ") and the world's '" + b.sim.at(p.name) + "' is " + r.type +
-                                            (std::string(p.type) == std::string(p.wire)
-                                                 ? std::string()
-                                                 : adapter_hint(std::string(p.type_cpp), std::string(p.type), r.type)));
+            report_.error(at_block(b.name),
+                          ref + " has the type '" + std::string(p.type) + "' (.msg form " + std::string(p.wire) +
+                              ") and the world's '" + b.sim.at(p.name) + "' is " + r.type +
+                              (std::string(p.type) == std::string(p.wire)
+                                   ? std::string()
+                                   : adapter_hint(std::string(p.type_cpp), std::string(p.type), r.type)));
             return false;
         }
         if (!p.codec) {
-            report_.error(at_block(b.name), ref + ": block type '" + b.type + "' was built without ROS 2, so its port cannot be "
-                                            "serialized");
+            report_.error(at_block(b.name), ref + ": block type '" + b.type +
+                                                "' was built without ROS 2, so its port cannot be "
+                                                "serialized");
             return false;
         }
         return true;
@@ -194,8 +207,9 @@ private:
         if (!orig) return sim_only(b);
         if (orig->kind == BlockKind::device) return device(b, *orig);
         if (orig->kind == BlockKind::driver) return source(b, *orig);
-        report_.error(at_block(b.name), "block '" + b.name + "' has sim:, which replaces a block that touches hardware (a "
-                                        "device or a driver); an algorithm runs as it is in both targets");
+        report_.error(at_block(b.name), "block '" + b.name +
+                                            "' has sim:, which replaces a block that touches hardware (a "
+                                            "device or a driver); an algorithm runs as it is in both targets");
     }
 
     // Every port of the swapped block the world serves is bound, and every binding names such a port
@@ -210,7 +224,8 @@ private:
             if (!ports.count(port)) {
                 ok = false;
                 report_.error(at_block(b.name), "block '" + b.name + "' sim '" + port + "': '" + b.type + "' has no " +
-                                                (writes ? "output or written input" : "output") + " '" + port + "'");
+                                                    (writes ? "output or written input" : "output") + " '" + port +
+                                                    "'");
             }
         std::string missing;
         for (const auto& p : ports)
@@ -218,9 +233,10 @@ private:
         if (!missing.empty()) {
             ok = false;
             report_.error(at_block(b.name), "block '" + b.name + "': under the sim target every port it " +
-                                            (writes ? "reads or writes" : "sends") + " is bound to the world; " + missing +
-                                            (missing.find(',') == std::string::npos ? " is" : " are") + " not (sim: { " +
-                                            missing.substr(0, missing.find(',')) + ": <resource> })");
+                                                (writes ? "reads or writes" : "sends") + " is bound to the world; " +
+                                                missing + (missing.find(',') == std::string::npos ? " is" : " are") +
+                                                " not (sim: { " + missing.substr(0, missing.find(',')) +
+                                                ": <resource> })");
         }
         return ok;
     }
@@ -324,10 +340,11 @@ private:
             if (!t) {
                 ok = false;
                 report_.error(at_block(b.name), "block '" + b.name + "' sim '" + port + "': this fw has no " + r->type +
-                                                " for a block only in the world (" +
-                                                (fw::world_type("nav_msgs/msg/Odometry")
-                                                     ? "a custom type needs a driver of its own with sim:"
-                                                     : "it was built without ROS 2") + ")");
+                                                    " for a block only in the world (" +
+                                                    (fw::world_type("nav_msgs/msg/Odometry")
+                                                         ? "a custom type needs a driver of its own with sim:"
+                                                         : "it was built without ROS 2") +
+                                                    ")");
                 continue;
             }
             OutputPortDesc o = *t;

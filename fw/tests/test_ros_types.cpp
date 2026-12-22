@@ -63,7 +63,8 @@ void fields_match() {
     for (std::uint32_t i = 0; i < members->member_count_; ++i) ros.insert(members->members_[i].name_);
     const auto names = fw::detail::RosConversion<Custom, Ros>::fields();
     const std::set<std::string> table(names.begin(), names.end());
-    if (table != ros) std::fprintf(stderr, "conversion table of %s differs from its ROS message\n", members->message_name_);
+    if (table != ros)
+        std::fprintf(stderr, "conversion table of %s differs from its ROS message\n", members->message_name_);
     CHECK(table == ros);
 }
 
@@ -81,9 +82,8 @@ FW_REGISTER_ALGORITHM(to_count, INPUTS(("img", sensor_msgs::msg::Image, trigger)
                       OUTPUTS(("n", std_msgs::msg::Int32), ("atlas", Atlas)));
 FW_REGISTER_ALGORITHM(on_event, INPUTS(("event", fw::Empty, trigger)));
 FW_REGISTER_ALGORITHM(on_imu, INPUTS(("imu", fw::Imu, trigger)));
-FW_REGISTER_ALGORITHM_CLASS(Toggler,
-    ON(("go", std_msgs::msg::Int32, trigger), &Toggler::on_go, USES("set")),
-    CALLS(("set", std_srvs::srv::SetBool), &Toggler::on_reply));
+FW_REGISTER_ALGORITHM_CLASS(Toggler, ON(("go", std_msgs::msg::Int32, trigger), &Toggler::on_go, USES("set")),
+                            CALLS(("set", std_srvs::srv::SetBool), &Toggler::on_reply));
 
 TEST_CASE(msg_ids_are_full_ros_names) {
     CHECK(fw::type_id<sensor_msgs::msg::Image>() == "sensor_msgs/msg/Image");
@@ -404,9 +404,7 @@ TEST_CASE(image_encoding_must_match) {
         threw = false;
         try {
             A::convert_to_ros_message(fw::Image{cv::Mat(1, 1, CV_8UC1), bad, ""}, m);
-        } catch (const std::invalid_argument&) {
-            threw = true;
-        }
+        } catch (const std::invalid_argument&) { threw = true; }
         CHECK(threw);
     }
     // Truncated data and undersized step are rejected
@@ -420,18 +418,14 @@ TEST_CASE(image_encoding_must_match) {
     threw = false;
     try {
         A::convert_to_custom(bad_msg, out);
-    } catch (const std::invalid_argument&) {
-        threw = true;
-    }
+    } catch (const std::invalid_argument&) { threw = true; }
     CHECK(threw);
     bad_msg.step = 6;
     bad_msg.data.resize(11);
     threw = false;
     try {
         A::convert_to_custom(bad_msg, out);
-    } catch (const std::invalid_argument&) {
-        threw = true;
-    }
+    } catch (const std::invalid_argument&) { threw = true; }
     CHECK(threw);
 }
 #endif

@@ -49,12 +49,13 @@ std::string read_text(const fs::path& p) {
 template <class T>
 std::vector<std::uint8_t> cdr(const fw::WireCodec* codec, const T& v) {
     std::vector<std::uint8_t> out;
-    codec->to_cdr(&v, nullptr,
-                  [](void* ctx, const std::uint8_t* d, std::size_t n) {
-                      auto* o = static_cast<std::vector<std::uint8_t>*>(ctx);
-                      o->insert(o->end(), d, d + n);
-                  },
-                  &out);
+    codec->to_cdr(
+        &v, nullptr,
+        [](void* ctx, const std::uint8_t* d, std::size_t n) {
+            auto* o = static_cast<std::vector<std::uint8_t>*>(ctx);
+            o->insert(o->end(), d, d + n);
+        },
+        &out);
     return out;
 }
 
@@ -144,15 +145,16 @@ struct Writer {
             auto s = schemas.find(type);
             if (s == schemas.end()) {
                 const std::string name = type.substr(type.rfind('/') + 1);
-                const std::string def = type.rfind("fw_msgs/", 0) == 0     ? read_text(fs::path(msg_dir) / (name + ".msg"))
+                const std::string def = type.rfind("fw_msgs/", 0) == 0 ? read_text(fs::path(msg_dir) / (name + ".msg"))
                                         : type == "std_msgs/msg/Int32" ? "int32 data\n"
                                                                        : "float64 data\nstring note\n";
                 mcap::Schema sc(type, "ros2msg", def);
                 w.addSchema(sc);
                 s = schemas.emplace(type, sc.id).first;
             }
-            mcap::Channel ch(topic, "cdr", s->second,
-                             {{"fw_tap", "1"}, {"fw_box", box}, {"fw_block", block}, {"fw_port", port}, {"fw_type", type}});
+            mcap::Channel ch(
+                topic, "cdr", s->second,
+                {{"fw_tap", "1"}, {"fw_box", box}, {"fw_block", block}, {"fw_port", port}, {"fw_type", type}});
             w.addChannel(ch);
             c = chans.emplace(topic, ch.id).first;
         }
@@ -281,11 +283,18 @@ root:
 
 void write_replay(const std::string& path, const std::string& msgs) {
     const std::string root = kReplayRoot, sub = kReplaySub;
-    const std::string graph = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      nav: { tree: trees/replay_root.tree.yaml }\n";
+    const std::string graph =
+        "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      nav: { tree: trees/replay_root.tree.yaml }\n";
     Writer f(path, msgs, "main",
-             {{"run_id", "ffeeddccbbaa99887766554433221100"}, {"session", "20251111-130000_replay"}, {"box", "main"},
-              {"fw_version", "0.1.0"}, {"abi", "9/arm64"}, {"sim_time", "false"}},
-             {{"graph/replay.graph.yaml", graph}, {"trees/trees/replay_root.tree.yaml", root}, {"trees/trees/replay_sub.tree.yaml", sub}});  // as container.cpp names them
+             {{"run_id", "ffeeddccbbaa99887766554433221100"},
+              {"session", "20251111-130000_replay"},
+              {"box", "main"},
+              {"fw_version", "0.1.0"},
+              {"abi", "9/arm64"},
+              {"sim_time", "false"}},
+             {{"graph/replay.graph.yaml", graph},
+              {"trees/trees/replay_root.tree.yaml", root},
+              {"trees/trees/replay_sub.tree.yaml", sub}});  // as container.cpp names them
     f.tree = "trees/replay_root.tree.yaml";
     f.tree_sha = fw::internal::sha256_hex(root);
     f.paths = {"main", "ok", "s", "s/inner", "s/no"};
@@ -298,7 +307,8 @@ void write_replay(const std::string& path, const std::string& msgs) {
     f.trace("nav", 1, at(100), {{1, OK}, {0, RUN}}, {0, 1});  // ok done, main waits a tick (a decorator's wake, say)
     f.trace("nav", 2, at(200), {{2, RUN}, {3, RUN}}, {0, 2, 3});
     f.put("nav", "_key/goal", "std_msgs/msg/Int32", at(250), int32_cdr(7));
-    f.trace("nav", 3, at(300), {{4, NO}, {3, NO}, {2, NO}, {0, NO}, {0, I}, {1, I}, {2, I}, {3, I}, {4, I}}, {0, 2, 3, 4});
+    f.trace("nav", 3, at(300), {{4, NO}, {3, NO}, {2, NO}, {0, NO}, {0, I}, {1, I}, {2, I}, {3, I}, {4, I}},
+            {0, 2, 3, 4});
     // Tick 4 is lost; tick 6's periodic checkpoint resumes
     f.trace("nav", 5, at(500), {{1, OK}, {0, RUN}}, {0, 1});
     f.trace("nav", 6, at(600), {}, {0, 1});
@@ -309,29 +319,35 @@ void write_replay(const std::string& path, const std::string& msgs) {
 
 // sensors.mcap: what the viewer's panels draw, each schema's text in the file as rosbag2 writes it
 constexpr const char* kSep = "================================================================================\n";
-const std::string kHeaderDeps = std::string(kSep) + "MSG: std_msgs/Header\nbuiltin_interfaces/Time stamp\nstring frame_id\n" +
-                                kSep + "MSG: builtin_interfaces/Time\nint32 sec\nuint32 nanosec\n";
-const std::string kImageDef = "std_msgs/Header header\nuint32 height\nuint32 width\nstring encoding\nuint8 is_bigendian\n"
-                              "uint32 step\nuint8[] data\n" + kHeaderDeps;
+const std::string kHeaderDeps = std::string(kSep) +
+                                "MSG: std_msgs/Header\nbuiltin_interfaces/Time stamp\nstring frame_id\n" + kSep +
+                                "MSG: builtin_interfaces/Time\nint32 sec\nuint32 nanosec\n";
+const std::string kImageDef =
+    "std_msgs/Header header\nuint32 height\nuint32 width\nstring encoding\nuint8 is_bigendian\n"
+    "uint32 step\nuint8[] data\n" +
+    kHeaderDeps;
 const std::string kCompressedDef = "std_msgs/Header header\nstring format\nuint8[] data\n" + kHeaderDeps;
-const std::string kCloudDef = "std_msgs/Header header\nuint32 height\nuint32 width\nsensor_msgs/PointField[] fields\n"
-                              "bool is_bigendian\nuint32 point_step\nuint32 row_step\nuint8[] data\nbool is_dense\n" + kHeaderDeps +
-                              kSep + "MSG: sensor_msgs/PointField\nuint8 INT8=1\nuint8 UINT8=2\nuint8 INT16=3\nuint8 UINT16=4\n"
-                              "uint8 INT32=5\nuint8 UINT32=6\nuint8 FLOAT32=7\nuint8 FLOAT64=8\nstring name\nuint32 offset\n"
-                              "uint8 datatype\nuint32 count\n";
-const std::string kPoseDef = "std_msgs/Header header\ngeometry_msgs/PoseWithCovariance pose\n" + kHeaderDeps + kSep +
-                             "MSG: geometry_msgs/PoseWithCovariance\ngeometry_msgs/Pose pose\nfloat64[36] covariance\n" + kSep +
-                             "MSG: geometry_msgs/Pose\ngeometry_msgs/Point position\ngeometry_msgs/Quaternion orientation\n" + kSep +
-                             "MSG: geometry_msgs/Point\nfloat64 x\nfloat64 y\nfloat64 z\n" + kSep +
-                             "MSG: geometry_msgs/Quaternion\nfloat64 x\nfloat64 y\nfloat64 z\nfloat64 w\n";
+const std::string kCloudDef =
+    "std_msgs/Header header\nuint32 height\nuint32 width\nsensor_msgs/PointField[] fields\n"
+    "bool is_bigendian\nuint32 point_step\nuint32 row_step\nuint8[] data\nbool is_dense\n" +
+    kHeaderDeps + kSep +
+    "MSG: sensor_msgs/PointField\nuint8 INT8=1\nuint8 UINT8=2\nuint8 INT16=3\nuint8 UINT16=4\n"
+    "uint8 INT32=5\nuint8 UINT32=6\nuint8 FLOAT32=7\nuint8 FLOAT64=8\nstring name\nuint32 offset\n"
+    "uint8 datatype\nuint32 count\n";
+const std::string kPoseDef =
+    "std_msgs/Header header\ngeometry_msgs/PoseWithCovariance pose\n" + kHeaderDeps + kSep +
+    "MSG: geometry_msgs/PoseWithCovariance\ngeometry_msgs/Pose pose\nfloat64[36] covariance\n" + kSep +
+    "MSG: geometry_msgs/Pose\ngeometry_msgs/Point position\ngeometry_msgs/Quaternion orientation\n" + kSep +
+    "MSG: geometry_msgs/Point\nfloat64 x\nfloat64 y\nfloat64 z\n" + kSep +
+    "MSG: geometry_msgs/Quaternion\nfloat64 x\nfloat64 y\nfloat64 z\nfloat64 w\n";
 
 // A 4x2 RGB png: red 0, 60, 120, 180 across, green 0 then 120 down, blue 200
-const std::uint8_t kPng[] = {
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x04,
-    0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xf0, 0xca, 0xea, 0x34, 0x00, 0x00, 0x00, 0x1f, 0x49, 0x44, 0x41,
-    0x54, 0x78, 0x9c, 0x05, 0xc1, 0x01, 0x01, 0x00, 0x00, 0x08, 0x83, 0x30, 0x82, 0x19, 0x8c, 0x60, 0x0f, 0x41, 0x2c, 0x37,
-    0xa0, 0x23, 0x69, 0x04, 0x76, 0xa6, 0xcd, 0x1e, 0x77, 0xa2, 0x0a, 0xf1, 0x50, 0x6e, 0x51, 0xb2, 0x00, 0x00, 0x00, 0x00,
-    0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+const std::uint8_t kPng[] = {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+                             0x52, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xf0,
+                             0xca, 0xea, 0x34, 0x00, 0x00, 0x00, 0x1f, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x05, 0xc1,
+                             0x01, 0x01, 0x00, 0x00, 0x08, 0x83, 0x30, 0x82, 0x19, 0x8c, 0x60, 0x0f, 0x41, 0x2c, 0x37,
+                             0xa0, 0x23, 0x69, 0x04, 0x76, 0xa6, 0xcd, 0x1e, 0x77, 0xa2, 0x0a, 0xf1, 0x50, 0x6e, 0x51,
+                             0xb2, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
 
 // Little-endian CDR, aligned from the body's start (after the 4-byte encapsulation header)
 struct Cdr {
@@ -385,8 +401,8 @@ void write_sensors(const std::string& path) {
     (void)w.write(att);
     std::map<std::string, mcap::ChannelId> chans;
     std::uint32_t seq = 0;
-    auto channel = [&](const std::string& topic, const std::string& type, const std::string& enc, const std::string& schema_enc,
-                       const std::string& def) {
+    auto channel = [&](const std::string& topic, const std::string& type, const std::string& enc,
+                       const std::string& schema_enc, const std::string& def) {
         mcap::Schema sc(type, schema_enc, def);
         w.addSchema(sc);
         mcap::Channel ch(topic, enc, sc.id);
@@ -416,14 +432,31 @@ void write_sensors(const std::string& path) {
         // rgb8 4x3: red rises across, green down, blue is the frame's number
         std::vector<std::uint8_t> rgb;
         for (int y = 0; y < 3; y++)
-            for (int x = 0; x < 4; x++) rgb.insert(rgb.end(), {std::uint8_t(x * 80), std::uint8_t(y * 100), std::uint8_t(k * 255)});
-        put("/cam/rgb", t, Cdr().header(t, "cam").num<std::uint32_t>(3).num<std::uint32_t>(4).str("rgb8").num<std::uint8_t>(0)
-                               .num<std::uint32_t>(12).bytes(rgb).o);
+            for (int x = 0; x < 4; x++)
+                rgb.insert(rgb.end(), {std::uint8_t(x * 80), std::uint8_t(y * 100), std::uint8_t(k * 255)});
+        put("/cam/rgb", t,
+            Cdr()
+                .header(t, "cam")
+                .num<std::uint32_t>(3)
+                .num<std::uint32_t>(4)
+                .str("rgb8")
+                .num<std::uint8_t>(0)
+                .num<std::uint32_t>(12)
+                .bytes(rgb)
+                .o);
         // mono16 4x3: 1000 .. 1000 + 11 * 100 (k = 1: doubled)
         std::vector<std::uint8_t> depth;
         for (int i = 0; i < 12; i++) put_le<std::uint16_t>(depth, std::uint16_t((1000 + i * 100) * (k + 1)));
-        put("/cam/depth", t, Cdr().header(t, "cam").num<std::uint32_t>(3).num<std::uint32_t>(4).str("mono16").num<std::uint8_t>(0)
-                                 .num<std::uint32_t>(8).bytes(depth).o);
+        put("/cam/depth", t,
+            Cdr()
+                .header(t, "cam")
+                .num<std::uint32_t>(3)
+                .num<std::uint32_t>(4)
+                .str("mono16")
+                .num<std::uint8_t>(0)
+                .num<std::uint32_t>(8)
+                .bytes(depth)
+                .o);
         put("/cam/png", t, Cdr().header(t, "cam").str("png").bytes({std::begin(kPng), std::end(kPng)}).o);
         // Clouds of 10 * (k + 1) points on a line, intensity = the point's number
         for (int wide : {4, 8}) {
@@ -447,7 +480,8 @@ void write_sensors(const std::string& path) {
             }
             c.str("intensity").num<std::uint32_t>(off).num<std::uint8_t>(7).num<std::uint32_t>(1);
             const std::uint32_t step = off + 4;
-            c.num<std::uint8_t>(0).num<std::uint32_t>(step).num<std::uint32_t>(step * n).bytes(data).num<std::uint8_t>(1);
+            c.num<std::uint8_t>(0).num<std::uint32_t>(step).num<std::uint32_t>(step * n).bytes(data).num<std::uint8_t>(
+                1);
             put(wide == 4 ? "/lidar/points" : "/lidar/points64", t, c.o);
         }
     }
@@ -460,8 +494,8 @@ void write_sensors(const std::string& path) {
         put("/pose", t, c.o);
     }
     for (int i = 0; i <= 10; i++) {
-        const std::string j = "{\"box\":\"main\",\"cpu\":" + std::to_string(i * 5) + ",\"blocks\":{\"nav\":{\"ticks\":" +
-                              std::to_string(i * 10) + "}}}";
+        const std::string j = "{\"box\":\"main\",\"cpu\":" + std::to_string(i * 5) +
+                              ",\"blocks\":{\"nav\":{\"ticks\":" + std::to_string(i * 10) + "}}}";
         put("/stats", at(100 * i), {j.begin(), j.end()});
     }
     put("/odd", at(0), {0, 1, 0, 0, 1, 0, 0, 0});
@@ -496,8 +530,8 @@ std::string bt_trace_json(const std::string& file, std::optional<double> at) {
 }
 
 std::string expected(const fs::path& dir) {
-    const std::vector<std::optional<double>> times{std::nullopt, 0,   0.05, 0.1, 0.25, 0.3, 0.35, 0.65,
-                                                   0.75,         0.8, 0.85, 1.4, 1.5,  1.55, 1.6, 1.65, 5};
+    const std::vector<std::optional<double>> times{std::nullopt, 0,    0.05, 0.1, 0.25, 0.3, 0.35, 0.65, 0.75,
+                                                   0.8,          0.85, 1.4,  1.5, 1.55, 1.6, 1.65, 5};
     std::string o = "[\n";
     bool first = true;
     for (const char* name : {"front.mcap", "front.mcap.partial", "replay.mcap"})
@@ -533,8 +567,12 @@ std::string contents(const fs::path& file) {
     mcap::FileStreamReader src(in);
     mcap::TypedRecordReader r(src, sizeof(mcap::Magic));
     std::ostringstream o;
-    auto bytes = [&](const void* p, std::size_t n) { o.write(static_cast<const char*>(p), static_cast<std::streamsize>(n)); };
-    r.onHeader = [&](const mcap::Header& h, mcap::ByteOffset) { o << "header " << h.profile << "|" << h.library << "\n"; };
+    auto bytes = [&](const void* p, std::size_t n) {
+        o.write(static_cast<const char*>(p), static_cast<std::streamsize>(n));
+    };
+    r.onHeader = [&](const mcap::Header& h, mcap::ByteOffset) {
+        o << "header " << h.profile << "|" << h.library << "\n";
+    };
     r.onSchema = [&](const mcap::SchemaPtr sc, mcap::ByteOffset, std::optional<mcap::ByteOffset>) {
         o << "schema " << sc->id << " " << sc->name << " " << sc->encoding << " " << sc->data.size() << "\n";
         bytes(sc->data.data(), sc->data.size());
@@ -545,11 +583,13 @@ std::string contents(const fs::path& file) {
         o << "\n";
     };
     r.onMessage = [&](const mcap::Message& m, mcap::ByteOffset, std::optional<mcap::ByteOffset>) {
-        o << "message " << m.channelId << " " << m.sequence << " " << m.logTime << " " << m.publishTime << " " << m.dataSize << "\n";
+        o << "message " << m.channelId << " " << m.sequence << " " << m.logTime << " " << m.publishTime << " "
+          << m.dataSize << "\n";
         bytes(m.data, m.dataSize);
     };
     r.onAttachment = [&](const mcap::Attachment& a, mcap::ByteOffset) {
-        o << "attachment " << a.name << " " << a.mediaType << " " << a.logTime << " " << a.createTime << " " << a.dataSize << "\n";
+        o << "attachment " << a.name << " " << a.mediaType << " " << a.logTime << " " << a.createTime << " "
+          << a.dataSize << "\n";
         bytes(a.data, a.dataSize);
     };
     r.onMetadata = [&](const mcap::Metadata& m, mcap::ByteOffset) {
@@ -558,11 +598,11 @@ std::string contents(const fs::path& file) {
         o << "\n";
     };
     r.onStatistics = [&](const mcap::Statistics& st, mcap::ByteOffset) {
-        o << "statistics " << st.messageCount << " " << st.schemaCount << " " << st.channelCount << " " << st.attachmentCount
-          << " " << st.metadataCount << " " << st.messageStartTime << " " << st.messageEndTime << "\n";
+        o << "statistics " << st.messageCount << " " << st.schemaCount << " " << st.channelCount << " "
+          << st.attachmentCount << " " << st.metadataCount << " " << st.messageStartTime << " " << st.messageEndTime
+          << "\n";
     };
-    while (r.next()) {
-    }
+    while (r.next()) {}
     if (!r.status().ok()) throw std::runtime_error("cannot read " + file.string() + ": " + r.status().message);
     return o.str();
 }
@@ -580,8 +620,9 @@ bool same(const fs::path& committed_dir, const fs::path& fresh_dir, const std::s
     return read_text(a) == read_text(fresh_dir / f);
 }
 
-const char* const kFixtureFiles[] = {"front.mcap", "front.mcap.partial", "replay.mcap", "sensors.mcap",
-                                     "replay_root.tree.yaml", "replay_sub.tree.yaml", "expected.json"};
+const char* const kFixtureFiles[] = {"front.mcap",   "front.mcap.partial",    "replay.mcap",
+                                     "sensors.mcap", "replay_root.tree.yaml", "replay_sub.tree.yaml",
+                                     "expected.json"};
 
 }  // namespace
 
@@ -598,8 +639,9 @@ int main(int argc, char** argv) {
             // The committed recording, read by today's fw bt trace
             const std::string want = read_text(dir / "expected.json"), got = expected(dir);
             if (want != got) {
-                std::fprintf(stderr, "fw/viewer/test/fixtures/expected.json is not what fw bt trace says of the fixture "
-                                     "now; regenerate it with gen_viewer_fixture and check the difference:\n%s\n",
+                std::fprintf(stderr,
+                             "fw/viewer/test/fixtures/expected.json is not what fw bt trace says of the fixture "
+                             "now; regenerate it with gen_viewer_fixture and check the difference:\n%s\n",
                              got.c_str());
                 return 1;
             }
@@ -614,17 +656,20 @@ int main(int argc, char** argv) {
             if (!stale.empty()) {
                 std::string list;
                 for (const auto& f : stale) list += " " + f;
-                std::fprintf(stderr, "fw/viewer/test/fixtures is not what gen_viewer_fixture writes now:%s; regenerate it "
-                                     "(gen_viewer_fixture <fw_msgs/msg dir> fw/viewer/test/fixtures) and check the "
-                                     "difference\n", list.c_str());
+                std::fprintf(stderr,
+                             "fw/viewer/test/fixtures is not what gen_viewer_fixture writes now:%s; regenerate it "
+                             "(gen_viewer_fixture <fw_msgs/msg dir> fw/viewer/test/fixtures) and check the "
+                             "difference\n",
+                             list.c_str());
                 return 1;
             }
             std::printf("fixture: up to date, and expected.json agrees with fw bt trace\n");
             return 0;
         }
         generate(dir, msgs);
-        std::printf("wrote %s: front.mcap, front.mcap.partial, replay.mcap, sensors.mcap, the tree files, expected.json\n",
-                    dir.c_str());
+        std::printf(
+            "wrote %s: front.mcap, front.mcap.partial, replay.mcap, sensors.mcap, the tree files, expected.json\n",
+            dir.c_str());
     } catch (const std::exception& e) {
         std::fprintf(stderr, "gen_viewer_fixture: %s\n", e.what());
         return 1;

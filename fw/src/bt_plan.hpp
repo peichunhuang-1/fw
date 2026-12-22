@@ -19,13 +19,37 @@ namespace fw::internal {
 
 enum class BtNode : std::uint8_t {
     // Control
-    sequence, async_sequence, sequence_with_memory, reactive_sequence, fallback, async_fallback, reactive_fallback,
-    parallel, parallel_all, if_then_else, while_do_else, switch_n,
+    sequence,
+    async_sequence,
+    sequence_with_memory,
+    reactive_sequence,
+    fallback,
+    async_fallback,
+    reactive_fallback,
+    parallel,
+    parallel_all,
+    if_then_else,
+    while_do_else,
+    switch_n,
     // Decorator
-    inverter, force_success, force_failure, repeat, retry, keep_running, timeout, delay, run_once, skip_unless_updated,
-    wait_value_update, subtree,
+    inverter,
+    force_success,
+    force_failure,
+    repeat,
+    retry,
+    keep_running,
+    timeout,
+    delay,
+    run_once,
+    skip_unless_updated,
+    wait_value_update,
+    subtree,
     // Leaf
-    always_success, always_failure, sleep, set_blackboard, leaf,
+    always_success,
+    always_failure,
+    sleep,
+    set_blackboard,
+    leaf,
 };
 
 inline constexpr std::size_t kNoSlot = static_cast<std::size_t>(-1);
@@ -36,12 +60,12 @@ struct BtPlanNode {
     std::string path;  // instance path: name, with the SubTrees' instance names before it (approach/MoveTo)
     std::vector<std::size_t> children;
     // Built-in nodes' parameters
-    std::int64_t count = 0;                        // Repeat num_cycles, RetryUntilSuccessful num_attempts
-    Duration duration{0};                          // Timeout / Sleep duration, Delay delay
+    std::int64_t count = 0;  // Repeat num_cycles, RetryUntilSuccessful num_attempts
+    Duration duration{0};    // Timeout / Sleep duration, Delay delay
     std::int64_t success_count = -1, failure_count = 1, max_failures = 1;
     bool then_skip = true;
-    std::size_t key = kNoSlot;    // Switch variable, SkipUnlessUpdated / WaitValueUpdate entry, SetBlackboard output_key
-    TypeId key_type;              // Switch: the variable's type
+    std::size_t key = kNoSlot;  // Switch variable, SkipUnlessUpdated / WaitValueUpdate entry, SetBlackboard output_key
+    TypeId key_type;            // Switch: the variable's type
     std::size_t value_slot = kNoSlot;  // SetBlackboard: the key it copies, or
     AnyMsg value;                      // the value it writes
     std::vector<AnyMsg> cases;         // Switch: case_1 .. case_N, of the variable's type

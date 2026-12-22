@@ -19,12 +19,13 @@ namespace fw {
 namespace {
 
 namespace fs = std::filesystem;
-using internal::find_builtin;
 using internal::Builtin;
+using internal::find_builtin;
 
 bool identifier(const std::string& s) {
     if (s.empty() || !std::isalpha(static_cast<unsigned char>(s[0]))) return false;
-    return std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
+    return std::all_of(s.begin(), s.end(),
+                       [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
 }
 
 // A tree file's path: relative to graphs/ or pkg://<pkg>/<rel>.tree.yaml, ends with .tree.yaml, no ..
@@ -74,7 +75,8 @@ struct Shared {
         if (fs::is_regular_file(primary, ec)) return primary.string();
         // Installed package layout: graphs/trees/foo.tree.yaml is installed at share/<pkg>/trees/foo.tree.yaml
         if (rel.rfind("trees/", 0) == 0) {
-            const fs::path installed = (fs::path(graphs_dir).parent_path() / "trees" / rel.substr(6)).lexically_normal();
+            const fs::path installed =
+                (fs::path(graphs_dir).parent_path() / "trees" / rel.substr(6)).lexically_normal();
             if (fs::is_regular_file(installed, ec)) return installed.string();
         }
         return primary.string();
@@ -107,17 +109,20 @@ public:
             return finish(nullptr);
         }
         if (!root.IsMap()) {
-            error(root, "a tree file is a YAML mapping (version, inputs, outputs, resources, blackboard, tick, sync, root)");
+            error(root,
+                  "a tree file is a YAML mapping (version, inputs, outputs, resources, blackboard, tick, sync, root)");
             return finish(nullptr);
         }
         bool has_version = false, has_root = false;
         std::optional<YAML::Node> sync_at;
-        for (const auto& [k, v] : entries(root, "the tree file",
-                                          {"version", "inputs", "outputs", "resources", "blackboard", "tick", "sync", "root"})) {
+        for (const auto& [k, v] :
+             entries(root, "the tree file",
+                     {"version", "inputs", "outputs", "resources", "blackboard", "tick", "sync", "root"})) {
             if (k == "version") {
                 has_version = true;
                 if (auto n = integer(v, "version"))
-                    if (*n != 1) error(v, "version " + std::to_string(*n) + " is not supported; this fw reads version 1");
+                    if (*n != 1)
+                        error(v, "version " + std::to_string(*n) + " is not supported; this fw reads version 1");
             } else if (k == "inputs") {
                 inputs(v, *t);
             } else if (k == "outputs") {
@@ -151,11 +156,14 @@ public:
         if (syncs == 1)
             for (const auto& p : t->inputs)
                 if (p.mode == TreeInputMode::sync)
-                    error_line(p.line, p.column, "input '" + p.name + "' is the only sync input; a sync group has at least 2 "
-                                                 "inputs (use trigger for one)");
+                    error_line(p.line, p.column,
+                               "input '" + p.name +
+                                   "' is the only sync input; a sync group has at least 2 "
+                                   "inputs (use trigger for one)");
         if (syncs > 0 && !sync_at)
-            error(root, "the tree has sync inputs, so it needs sync: { slop: <duration> } or sync: { exact: true } "
-                        "(how close their stamps must be)");
+            error(root,
+                  "the tree has sync inputs, so it needs sync: { slop: <duration> } or sync: { exact: true } "
+                  "(how close their stamps must be)");
         if (syncs == 0 && sync_at) error(*sync_at, "sync: applies to a tree with sync inputs, and this one has none");
         return finish(errors_.empty() ? std::shared_ptr<const TreeSpec>(t) : nullptr);
     }
@@ -184,7 +192,9 @@ private:
         return {m.line + 1, m.column + 1};
     }
 
-    void root_only(TreeSpec& t, const std::string& what, const YAML::Node& at) { t.root_only.emplace_back(what, pos(at)); }
+    void root_only(TreeSpec& t, const std::string& what, const YAML::Node& at) {
+        t.root_only.emplace_back(what, pos(at));
+    }
 
     // A key, an output, a resource or an input name: an identifier, not the built-in output's
     bool key_name(const YAML::Node& at, const std::string& name, const std::string& what) {
@@ -193,8 +203,9 @@ private:
             return false;
         }
         if (name == "status") {
-            error(at, what + " 'status': status is the behavior block's built-in output (the root's result); "
-                         "choose another name");
+            error(at, what +
+                          " 'status': status is the behavior block's built-in output (the root's result); "
+                          "choose another name");
             return false;
         }
         return true;
@@ -218,8 +229,10 @@ private:
                 } else if (k == "mode") {
                     root_only(t, "mode", x);
                     if (auto s = choice(x, what + " mode", {"latest", "trigger", "sync", "wake"}))
-                        p.mode = *s == "latest" ? TreeInputMode::latest : *s == "trigger" ? TreeInputMode::trigger
-                                 : *s == "sync" ? TreeInputMode::sync : TreeInputMode::wake;
+                        p.mode = *s == "latest"    ? TreeInputMode::latest
+                                 : *s == "trigger" ? TreeInputMode::trigger
+                                 : *s == "sync"    ? TreeInputMode::sync
+                                                   : TreeInputMode::wake;
                 } else if (k == "queue") {
                     root_only(t, "queue", x);
                     queue_at = x;
@@ -233,15 +246,18 @@ private:
             if (!has_type && v.IsMap()) error(v, what + " needs a type (a type ID, as fw manifest lists it)");
             const bool queued = p.mode == TreeInputMode::trigger || p.mode == TreeInputMode::wake;
             if (queued && !queue_at)
-                error(v, what + " is " + (p.mode == TreeInputMode::trigger ? "trigger" : "wake") +
-                             ", so it needs a queue (queue: { depth: 4, policy: drop_oldest }): each item ticks the tree, "
-                             "and the framework does not choose how many may wait");
+                error(v,
+                      what + " is " + (p.mode == TreeInputMode::trigger ? "trigger" : "wake") +
+                          ", so it needs a queue (queue: { depth: 4, policy: drop_oldest }): each item ticks the tree, "
+                          "and the framework does not choose how many may wait");
             if (!queued && queue_at)
-                error(*queue_at, what + ": queue applies to trigger and wake inputs (a latest input keeps its last value; "
-                                         "a sync group pairs its items)");
+                error(*queue_at, what +
+                                     ": queue applies to trigger and wake inputs (a latest input keeps its last value; "
+                                     "a sync group pairs its items)");
             if (init_at && p.mode != TreeInputMode::latest)
-                error(*init_at, what + ": init applies to latest inputs (a trigger, sync or wake input's value is what "
-                                        "arrived; init would make one up)");
+                error(*init_at, what +
+                                    ": init applies to latest inputs (a trigger, sync or wake input's value is what "
+                                    "arrived; init would make one up)");
             t.inputs.push_back(std::move(p));
         }
     }
@@ -284,7 +300,9 @@ private:
                 }
             } else if (auto b = boolean(x, "sync exact")) {
                 t.sync_exact = *b;
-                if (!*b) error(x, "sync exact: false says nothing; write sync: { slop: <duration> } for an approximate group");
+                if (!*b)
+                    error(x,
+                          "sync exact: false says nothing; write sync: { slop: <duration> } for an approximate group");
             }
         }
         if (n.IsMap() && n["slop"] && n["exact"]) error(n, "sync sets both slop and exact; choose one");
@@ -302,8 +320,9 @@ private:
                 v.is_key = true;
                 v.key = s.substr(1, s.size() - 2);
                 if (!identifier(v.key))
-                    error(x, what + ": '" + s + "' names a blackboard key, and key names are letters, digits and _, "
-                                    "starting with a letter");
+                    error(x, what + ": '" + s +
+                                 "' names a blackboard key, and key names are letters, digits and _, "
+                                 "starting with a letter");
                 else if (v.key == "status")
                     error(x, what + ": 'status' is the behavior block's built-in output, not a key");
                 return v;
@@ -351,7 +370,8 @@ private:
     void node(const YAML::Node& n, TreeNode& t) {
         std::tie(t.line, t.column) = pos(n);
         if (!n.IsMap() || n.size() != 1) {
-            error(n, "a node is written { <kind>: { ... } }, one kind per node (e.g. { Sequence: { children: [...] } })");
+            error(n,
+                  "a node is written { <kind>: { ... } }, one kind per node (e.g. { Sequence: { children: [...] } })");
             return;
         }
         const auto kv = *n.begin();
@@ -379,16 +399,17 @@ private:
         std::optional<YAML::Node> children, child;
         std::set<std::string> written;
         if (body.IsMap()) {
-            const auto items = b && t.cls != TreeNodeClass::subtree ? entries(body, what, known) : entries(body, what, all_keys(body));
+            const auto items = b && t.cls != TreeNodeClass::subtree ? entries(body, what, known)
+                                                                    : entries(body, what, all_keys(body));
             for (const auto& [k, x] : items) {
                 written.insert(k);
                 if (k == "name") {
                     if (auto s = scalar(x, what + " name")) {
                         if (!identifier(*s))
-                            error(x, what + ": instance name '" + *s + "' is letters, digits and _, starting with a "
-                                            "letter (it names the node's statistics and taps)");
-                        else
-                            t.name = *s;
+                            error(x, what + ": instance name '" + *s +
+                                         "' is letters, digits and _, starting with a "
+                                         "letter (it names the node's statistics and taps)");
+                        else t.name = *s;
                     }
                 } else if (k == "children") {
                     children = x;
@@ -399,7 +420,8 @@ private:
                 } else if (t.cls == TreeNodeClass::subtree) {
                     if (k == "tree") {
                         if (auto s = scalar(x, what + " tree")) {
-                            if (auto why = path_problem(*s); !why.empty()) error(x, what + " tree '" + *s + "': " + why);
+                            if (auto why = path_problem(*s); !why.empty())
+                                error(x, what + " tree '" + *s + "': " + why);
                             else t.tree_path = in_package(*s);
                         }
                     } else {
@@ -418,25 +440,28 @@ private:
                     std::string hint;
                     std::vector<std::string> names = builtin_tree_nodes();
                     if (auto c = detail::closest_name(t.kind, names); !c.empty()) hint = " (did you mean '" + c + "'?)";
-                    error(kv2.first, "'" + t.kind + "' is not a built-in node, so it is a leaf (a BT algorithm), and a "
-                                     "leaf has no " + k + hint);
+                    error(kv2.first, "'" + t.kind +
+                                         "' is not a built-in node, so it is a leaf (a BT algorithm), and a "
+                                         "leaf has no " +
+                                         k + hint);
                 }
             return;
         }
         for (const auto& p : b->params) {
-            if (internal::param_info(p).required && !written.count(p))
-                error(n, what + " needs " + p);
+            if (internal::param_info(p).required && !written.count(p)) error(n, what + " needs " + p);
         }
         if (t.cls == TreeNodeClass::subtree) {
             for (const auto* c : {&children, &child})
                 if (*c) error(**c, "a SubTree has no child or children: its children are in the tree file it names");
-            if (!written.count("tree")) error(n, what + " needs tree: <file> (relative to graphs/, e.g. trees/approach.tree.yaml)");
+            if (!written.count("tree"))
+                error(n, what + " needs tree: <file> (relative to graphs/, e.g. trees/approach.tree.yaml)");
             else if (!t.tree_path.empty()) subtree(t, body["tree"]);
             return;
         }
         if (t.cls == TreeNodeClass::decorator) {
             if (!child) error(n, what + " is a decorator and needs one child (child: { <kind>: { ... } })");
-            else if (child->IsSequence()) error(*child, what + ": child is one node; a list of children belongs to a control node");
+            else if (child->IsSequence())
+                error(*child, what + ": child is one node; a list of children belongs to a control node");
             else {
                 t.children.emplace_back();
                 node(*child, t.children.back());
@@ -460,16 +485,21 @@ private:
             const auto lim = internal::child_limits(*b);
             const bool fits = static_cast<int>(nc) >= lim.min && (lim.max < 0 || static_cast<int>(nc) <= lim.max);
             if (!fits && (t.kind == "IfThenElse" || t.kind == "WhileDoElse"))
-                error(*children, what + " has 2 or 3 children (condition, then, optional else), not " + std::to_string(nc));
+                error(*children,
+                      what + " has 2 or 3 children (condition, then, optional else), not " + std::to_string(nc));
             else if (!fits && t.kind.rfind("Switch", 0) == 0)
-                error(*children, what + " has " + std::to_string(lim.min) + " children (one per case, then the "
-                                 "default), not " + std::to_string(nc));
+                error(*children, what + " has " + std::to_string(lim.min) +
+                                     " children (one per case, then the "
+                                     "default), not " +
+                                     std::to_string(nc));
             if (t.kind == "Parallel") {
                 auto eff = [&](std::int64_t v) { return v < 0 ? static_cast<std::int64_t>(nc) + v + 1 : v; };
-                for (const auto& [p, v] : {std::make_pair("success_count", t.success_count), std::make_pair("failure_count", t.failure_count)})
+                for (const auto& [p, v] : {std::make_pair("success_count", t.success_count),
+                                           std::make_pair("failure_count", t.failure_count)})
                     if (eff(v) < 1 || eff(v) > static_cast<std::int64_t>(nc))
-                        error(body[p] ? body[p] : n, what + " " + p + " " + std::to_string(v) + " cannot be met by its " +
-                                                         std::to_string(nc) + " children (-1: all of them, -2: all but one)");
+                        error(body[p] ? body[p] : n, what + " " + p + " " + std::to_string(v) +
+                                                         " cannot be met by its " + std::to_string(nc) +
+                                                         " children (-1: all of them, -2: all but one)");
             }
             if (t.kind == "ParallelAll") {
                 const auto v = t.max_failures < 0 ? static_cast<std::int64_t>(nc) + t.max_failures + 1 : t.max_failures;
@@ -558,8 +588,10 @@ private:
         std::set<std::string> taken;
         std::function<void(TreeNode&)> written = [&](TreeNode& n) {
             if (!n.name.empty() && !taken.insert(n.name).second)
-                error_line(n.line, n.column, "node instance name '" + n.name + "' is used twice in this tree file; "
-                                             "instance names are unique in a tree");
+                error_line(n.line, n.column,
+                           "node instance name '" + n.name +
+                               "' is used twice in this tree file; "
+                               "instance names are unique in a tree");
             for (auto& c : n.children) written(c);
         };
         std::function<void(TreeNode&)> number = [&](TreeNode& n) {
@@ -576,7 +608,8 @@ private:
     }
 
 public:
-    static std::shared_ptr<const TreeSpec> parse(Shared& sh, const std::string& rel, const std::string* text = nullptr) {
+    static std::shared_ptr<const TreeSpec> parse(Shared& sh, const std::string& rel,
+                                                 const std::string* text = nullptr) {
         std::string body;
         if (!text) text = sh.text_of(rel);
         if (text) {
@@ -598,7 +631,6 @@ public:
         else sh.failed.insert(rel);
         return t;
     }
-
 };
 
 TreeFileResult run(const std::string& graphs_dir, const std::string& path, const std::string* text,

@@ -75,7 +75,8 @@ std::optional<std::string> value_for(const ParamFieldInfo& f, const HardwareEntr
         for (std::size_t i = 0; i < out.size(); ++i) text += (i ? ", " : "") + number_text(out[i]);
         return text + "]";
     }
-    if (!want_number && f.type == "bool" && e.kind == HardwareEntry::Kind::boolean) return std::string(e.boolean ? "true" : "false");
+    if (!want_number && f.type == "bool" && e.kind == HardwareEntry::Kind::boolean)
+        return std::string(e.boolean ? "true" : "false");
     if (!want_number && f.type == "string" && e.kind == HardwareEntry::Kind::string) {
         std::string q = "\"";
         for (char c : e.string) q += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
@@ -108,11 +109,13 @@ std::string port_of(const std::string& fragment) {
 
 // The robot's hardware: the world's (sim, once connected) or the robot.yaml's. path "": a robot named only, under
 // the real target; world_hardware_path(<robot>): named only, under the sim target
-bool hardware_of(const std::string& path, Hardware& out, std::string& robot, std::vector<std::string>& errors, bool offline) {
+bool hardware_of(const std::string& path, Hardware& out, std::string& robot, std::vector<std::string>& errors,
+                 bool offline) {
     if (path.empty()) {
-        errors.push_back(std::string("the robot is named only (no robots: path): under the real target its hardware is read "
-                                     "from its robot.yaml; give the robot its path (robots: <name>: { kind, path: ") +
-                         sim_protocol::robots_root + "/<kind> })");
+        errors.push_back(
+            std::string("the robot is named only (no robots: path): under the real target its hardware is read "
+                        "from its robot.yaml; give the robot its path (robots: <name>: { kind, path: ") +
+            sim_protocol::robots_root + "/<kind> })");
         return false;
     }
     if (const auto world = world_hardware_robot(path); !world.empty()) {
@@ -145,15 +148,16 @@ public:
         std::vector<std::string> errors;
         std::string robot = robot_name(ctx.uri());
         Hardware hw;
-        if (!hardware_of(ctx.path(), hw, robot, errors, false)) throw std::runtime_error(internal::joined(errors, "; "));
+        if (!hardware_of(ctx.path(), hw, robot, errors, false))
+            throw std::runtime_error(internal::joined(errors, "; "));
         // The sim target: the world's, compared with the robot's own file when the graph names it
         {
             std::lock_guard<std::mutex> lk(world_mu);
             if (auto it = world_hw.find(robot); it != world_hw.end() && world_hardware_robot(ctx.path()).empty()) {
                 const auto diff = hardware_differences(hw, it->second);
                 if (!diff.empty())
-                    throw std::runtime_error("robot '" + robot + "': the world's hardware is not " + ctx.path() + "'s: " +
-                                             internal::joined(diff, "; "));
+                    throw std::runtime_error("robot '" + robot + "': the world's hardware is not " + ctx.path() +
+                                             "'s: " + internal::joined(diff, "; "));
             }
         }
         auto v = hardware_value(schema, hw, map_of(ctx.fragment()), port_of(ctx.fragment()), robot, errors);
@@ -180,8 +184,8 @@ std::vector<std::string> check(const BlockDescriptor& d, const std::string& path
 
 BlockDescriptor make(const InputPortDesc& target, std::string& error) {
     if (!target.params || !target.params->hardware) {
-        error = "robot:// feeds hardware ports (a FW_HARDWARE structure); '" + target.name + "' takes " + std::string(target.type) +
-                (target.params ? ", parameters: connect config:// to it" : "");
+        error = "robot:// feeds hardware ports (a FW_HARDWARE structure); '" + target.name + "' takes " +
+                std::string(target.type) + (target.params ? ", parameters: connect config:// to it" : "");
         return {};
     }
     BlockDescriptor d;
@@ -209,13 +213,15 @@ void clear_world_hardware() {
     world_hw.clear();
 }
 
-std::shared_ptr<void> hardware_value(const ParamsSchema& schema, const Hardware& hw, const std::map<std::string, std::string>& map,
-                                     const std::string& what, const std::string& robot, std::vector<std::string>& errors) {
+std::shared_ptr<void> hardware_value(const ParamsSchema& schema, const Hardware& hw,
+                                     const std::map<std::string, std::string>& map, const std::string& what,
+                                     const std::string& robot, std::vector<std::string>& errors) {
     std::vector<std::string> names;
     for (const auto& [n, e] : hw) names.push_back(n);
     const std::size_t before = errors.size();
     for (const auto& [field, entry] : map) {
-        if (std::none_of(schema.fields.begin(), schema.fields.end(), [&](const ParamFieldInfo& f) { return f.key == field; })) {
+        if (std::none_of(schema.fields.begin(), schema.fields.end(),
+                         [&](const ParamFieldInfo& f) { return f.key == field; })) {
             std::vector<std::string> fields;
             for (const auto& f : schema.fields) fields.push_back(f.key);
             const auto hint = detail::closest_name(field, fields);
@@ -235,7 +241,8 @@ std::shared_ptr<void> hardware_value(const ParamsSchema& schema, const Hardware&
                 errors.push_back(what + ": hardware: " + f.key + ": robot '" + robot + "' has no '" + name + "'" +
                                  (hint.empty() ? "" : " (closest: " + hint + ")"));
             else
-                errors.push_back(field + ": robot '" + robot + "' has no '" + name + "'" + (hint.empty() ? "" : " (closest: " + hint + ")") +
+                errors.push_back(field + ": robot '" + robot + "' has no '" + name + "'" +
+                                 (hint.empty() ? "" : " (closest: " + hint + ")") +
                                  "; map it: <block>: { hardware: { " + f.key + ": <entry> } }");
             continue;
         }
@@ -244,13 +251,13 @@ std::shared_ptr<void> hardware_value(const ParamsSchema& schema, const Hardware&
         std::string why;
         const auto text = value_for(f, e, kind_ok, why);
         if (!text && kind_ok) {
-            errors.push_back(field + ": robot '" + robot + "' has '" + name + "' in " + e.unit + "; the field is in " + f.unit +
-                             " (" + why + ")");
+            errors.push_back(field + ": robot '" + robot + "' has '" + name + "' in " + e.unit + "; the field is in " +
+                             f.unit + " (" + why + ")");
             continue;
         }
         if (!text) {
-            errors.push_back(field + " is " + f.type + (f.unit.empty() ? "" : " in " + f.unit) + ", and robot '" + robot + "' has '" +
-                             name + "' = " + entry_text(e));
+            errors.push_back(field + " is " + f.type + (f.unit.empty() ? "" : " in " + f.unit) + ", and robot '" +
+                             robot + "' has '" + name + "' = " + entry_text(e));
             continue;
         }
         yaml += (yaml.size() > 1 ? ", " : "") + f.key + ": " + *text;
@@ -289,8 +296,12 @@ std::vector<HardwareFieldView> hardware_fields(const ParamsSchema& schema, const
             bool kind_ok = true;
             std::string why;
             if (auto text = value_for(f, it->second, kind_ok, why)) v.value = *text;
-            else if (kind_ok) v.problem = "'" + v.entry + "' is in " + it->second.unit + ", the field in " + f.unit + " (" + why + ")";
-            else v.problem = "'" + v.entry + "' is " + entry_text(it->second) + ", the field " + f.type + (f.unit.empty() ? "" : " in " + f.unit);
+            else if (kind_ok)
+                v.problem = "'" + v.entry + "' is in " + it->second.unit + ", the field in " + f.unit + " (" + why +
+                            ")";
+            else
+                v.problem = "'" + v.entry + "' is " + entry_text(it->second) + ", the field " + f.type +
+                            (f.unit.empty() ? "" : " in " + f.unit);
         }
         out.push_back(std::move(v));
     }
@@ -301,8 +312,11 @@ std::vector<std::string> hardware_differences(const Hardware& file, const Hardwa
     std::vector<std::string> out;
     for (const auto& [n, e] : file) {
         auto it = world.find(n);
-        if (it == world.end()) out.push_back("'" + n + "' is " + entry_text(e) + " in the file, and the world has none");
-        else if (it->second != e) out.push_back("'" + n + "' is " + entry_text(e) + " in the file, " + entry_text(it->second) + " in the world");
+        if (it == world.end())
+            out.push_back("'" + n + "' is " + entry_text(e) + " in the file, and the world has none");
+        else if (it->second != e)
+            out.push_back("'" + n + "' is " + entry_text(e) + " in the file, " + entry_text(it->second) +
+                          " in the world");
     }
     for (const auto& [n, e] : world)
         if (!file.count(n)) out.push_back("'" + n + "' is " + entry_text(e) + " in the world, and the file has none");

@@ -51,9 +51,9 @@ PackageIndex read_package_index(const std::string* prefixes) {
     for (std::string p; std::getline(ss, p, ':');)
         if (!p.empty()) idx.prefixes.push_back(p);
 
-    std::map<std::string, std::size_t> pkg_index;    // package -> index in idx.packages
-    std::map<std::string, std::string> block_owner;  // block -> package
-    std::map<std::string, std::string> prefix_owner; // filesystem plugin prefix -> package
+    std::map<std::string, std::size_t> pkg_index;     // package -> index in idx.packages
+    std::map<std::string, std::string> block_owner;   // block -> package
+    std::map<std::string, std::string> prefix_owner;  // filesystem plugin prefix -> package
     for (const auto& prefix : idx.prefixes) {
         const fs::path dir = fs::path(prefix) / "share" / "ament_index" / "resource_index" / "fw_blocks";
         std::error_code ec;
@@ -79,8 +79,7 @@ PackageIndex read_package_index(const std::string* prefixes) {
                             std::string detail;
                             check_manifest_abi(sm, sh.abi_status, detail);
                         }
-                    } catch (const std::exception&) {
-                    }
+                    } catch (const std::exception&) {}
                 }
                 idx.packages[seen_it->second].shadowed.push_back(std::move(sh));
                 continue;
@@ -132,14 +131,18 @@ PackageIndex read_package_index(const std::string* prefixes) {
                 }
                 if (m["blocks"] && m["blocks"].IsSequence())
                     for (const auto& b : m["blocks"]) {
-                        if (!b["kind"] || b["kind"].as<std::string>() != "fs_plugin" || !b["prefix"] || !b["prefix"].IsScalar())
+                        if (!b["kind"] || b["kind"].as<std::string>() != "fs_plugin" || !b["prefix"] ||
+                            !b["prefix"].IsScalar())
                             continue;
-                        const std::string plug_prefix = b["prefix"].as<std::string>(), name = b["name"].as<std::string>();
-                        if (auto lib = pm.blocks.find(name); lib != pm.blocks.end()) pm.plugins[plug_prefix] = lib->second;
+                        const std::string plug_prefix = b["prefix"].as<std::string>(),
+                                          name = b["name"].as<std::string>();
+                        if (auto lib = pm.blocks.find(name); lib != pm.blocks.end())
+                            pm.plugins[plug_prefix] = lib->second;
                         auto [it, fresh] = prefix_owner.emplace(plug_prefix, pkg);
                         if (!fresh && it->second != pkg)
-                            idx.errors.push_back("filesystem plugin prefix " + plug_prefix + ":// is declared by two packages, '" +
-                                                 it->second + "' and '" + pkg + "'");
+                            idx.errors.push_back("filesystem plugin prefix " + plug_prefix +
+                                                 ":// is declared by two packages, '" + it->second + "' and '" + pkg +
+                                                 "'");
                     }
             } catch (const std::exception& e) {
                 idx.errors.push_back("package '" + pkg + "': cannot read its manifest " + pm.manifest_path + " (" +
@@ -235,7 +238,8 @@ std::string merged_manifest(const PackageIndex& index) {
 
 std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, const GraphSpec& graph) {
     std::vector<Diagnostic> errors;
-    std::function<bool(const TreeNode&, const std::string&)> has_leaf = [&](const TreeNode& n, const std::string& type) {
+    std::function<bool(const TreeNode&, const std::string&)> has_leaf = [&](const TreeNode& n,
+                                                                            const std::string& type) {
         if (!n.builtin && n.kind == type) return true;
         if (n.subtree && has_leaf(n.subtree->root, type)) return true;
         for (const auto& c : n.children)
@@ -281,7 +285,8 @@ std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, 
             std::string searched;
             for (const auto& p : index.packages) searched += (searched.empty() ? "" : ", ") + p.package;
             error("block type '" + type + "' is in no package's manifest (searched: " +
-                      (searched.empty() ? "no fw packages; source install/setup.bash" : searched) + ")", type);
+                      (searched.empty() ? "no fw packages; source install/setup.bash" : searched) + ")",
+                  type);
             continue;
         }
         by_library[lib].push_back(type);
@@ -292,8 +297,10 @@ std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, 
         if (!r.ok) continue;
         for (const auto& type : needed)
             if (!Registry::instance().find(type))
-                error("'" + lib + "' does not register block '" + type +
-                          "' although its package's manifest lists it; the manifest is out of date, rebuild the package", type);
+                error(
+                    "'" + lib + "' does not register block '" + type +
+                        "' although its package's manifest lists it; the manifest is out of date, rebuild the package",
+                    type);
     }
     return errors;
 }

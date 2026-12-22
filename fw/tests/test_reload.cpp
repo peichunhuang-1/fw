@@ -184,14 +184,16 @@ TEST_CASE(broken_or_removed_file_keeps_the_last_value) {
     CHECK(sees(c, 1));
     settle();
     p.write("config/g.yaml", "k: fast\n");  // decodes wrong: every error, with its position
-    CHECK(wait_until([&] { return health().second.find("g.yaml:1:4: /k: expected float64, got 'fast'") != std::string::npos; }));
+    CHECK(wait_until(
+        [&] { return health().second.find("g.yaml:1:4: /k: expected float64, got 'fast'") != std::string::npos; }));
     settle();
     p.write("config/g.yaml", "k: 4\n");  // fixed
     CHECK(sees(c, 4));
     CHECK(wait_until([&] { return health().first == fw::Health::ok; }));
     settle();
     fs::remove(p.file("config/g.yaml"));
-    CHECK(wait_until([&] { return health().second.find("cannot be read; keeping the last value") != std::string::npos; }));
+    CHECK(wait_until(
+        [&] { return health().second.find("cannot be read; keeping the last value") != std::string::npos; }));
     CHECK(sees(c, 4));
     settle();
     p.save("config/g.yaml", "k: 6\n");  // back again
@@ -302,11 +304,14 @@ TEST_CASE(pending_overlay_and_the_set_check) {
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     const std::string path = p.file("config/g.yaml");
     auto ok = fw::config_check_set(path, "/k", "2.5");
-    CHECK(ok.held && ok.errors.empty() && ok.scope.empty() && ok.group.empty() && ok.persist && ok.has_base && ok.base == "1");
+    CHECK(ok.held && ok.errors.empty() && ok.scope.empty() && ok.group.empty() && ok.persist && ok.has_base &&
+          ok.base == "1");
     auto bad = fw::config_check_set(path, "/k", "fast");
-    CHECK(bad.held && bad.errors.size() == 1 && bad.errors[0].find("/k: expected float64, got 'fast'") != std::string::npos);
+    CHECK(bad.held && bad.errors.size() == 1 &&
+          bad.errors[0].find("/k: expected float64, got 'fast'") != std::string::npos);
     auto unknown = fw::config_check_set(path, "/kk", "1");
-    CHECK(unknown.held && !unknown.errors.empty() && unknown.errors[0].find("unknown key 'kk' in Gain (did you mean 'k'?)") != std::string::npos);
+    CHECK(unknown.held && !unknown.errors.empty() &&
+          unknown.errors[0].find("unknown key 'kk' in Gain (did you mean 'k'?)") != std::string::npos);
     CHECK(!fw::config_check_set(p.file("config/other.yaml"), "/k", "1").held);
     // the overlay: applied by reloading, removed the same way
     fw::config_set_overlay(path, {{"/k", "2.5"}});
@@ -338,8 +343,9 @@ TEST_CASE(a_start_says_pending_changes_wait) {
     {
         std::lock_guard<std::mutex> lk(lm);
         for (const auto& m : log)
-            told = told || m == "plugin 'config://g.yaml': 1 pending change(s) of this file are not applied (a start reads "
-                                "the YAML file only); review them with fw params diff";
+            told = told ||
+                   m == "plugin 'config://g.yaml': 1 pending change(s) of this file are not applied (a start reads "
+                        "the YAML file only); review them with fw params diff";
     }
     CHECK(told);
     c.shutdown();
@@ -428,7 +434,8 @@ TEST_CASE(a_sub_graph_instance_s_config_overrides) {
         CHECK(r.held && !r.errors.empty() && r.errors[0].find("over.yaml") != std::string::npos);
         bool listed = false;
         for (const auto& o : fw::config_held_overrides())
-            listed = listed || (o.instance == "left" && o.file == "config://g.yaml" && o.path == over && o.pointer == "/left/g.yaml");
+            listed = listed || (o.instance == "left" && o.file == "config://g.yaml" && o.path == over &&
+                                o.pointer == "/left/g.yaml");
         CHECK(listed);
         c.deactivate();
         c.cleanup();

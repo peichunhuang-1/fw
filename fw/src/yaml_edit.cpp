@@ -128,13 +128,13 @@ std::size_t block_region_end(const std::string& s, std::size_t key_ls, std::size
 }
 
 struct Found {
-    YAML::Node node;         // the node at the pointer (when found)
-    YAML::Node parent;       // its parent, or the deepest existing map (when not found)
+    YAML::Node node;    // the node at the pointer (when found)
+    YAML::Node parent;  // its parent, or the deepest existing map (when not found)
     bool found = false;
     bool parent_flow = false;
     bool parent_is_map = false;
-    YAML::Mark key;          // the key's mark (parent is a map)
-    std::size_t missing = 0; // tokens not found (from the end)
+    YAML::Mark key;           // the key's mark (parent is a map)
+    std::size_t missing = 0;  // tokens not found (from the end)
 };
 
 Found locate(const YAML::Node& root, const std::vector<std::string>& toks) {
@@ -199,20 +199,24 @@ std::string apply_one(const std::string& s, const YamlEdit& e, std::vector<std::
     if (f.found) {
         const YAML::Node& n = f.node;
         const std::size_t start = static_cast<std::size_t>(n.Mark().pos);
-        const bool implicit_null = n.IsNull() && (start >= s.size() || (s[start] != '~' && s[start] != 'n' && s[start] != 'N'));
+        const bool implicit_null = n.IsNull() &&
+                                   (start >= s.size() || (s[start] != '~' && s[start] != 'n' && s[start] != 'N'));
         if (n.IsMap() && n.Style() != YAML::EmitterStyle::Flow)
             throw std::runtime_error(e.pointer + " is a map: set its keys one by one");
         if ((n.IsSequence() && n.Style() != YAML::EmitterStyle::Flow) || implicit_null) {
             // A block list (or an empty value) under a key: the value goes on the key's line
             if (!f.parent_is_map || f.parent_flow)
-                throw std::runtime_error(e.pointer + ": a nested block list cannot be rewritten; edit the file by hand");
+                throw std::runtime_error(e.pointer +
+                                         ": a nested block list cannot be rewritten; edit the file by hand");
             const std::size_t kpos = static_cast<std::size_t>(f.key.pos);
             const std::size_t kls = line_start(s, kpos);
             const std::size_t colon = after_colon(s, kpos);
             std::string comments;
-            const std::size_t end = implicit_null ? scalar_end(s, colon, false) : block_region_end(s, kls, f.key.column, &comments);
+            const std::size_t end = implicit_null ? scalar_end(s, colon, false)
+                                                  : block_region_end(s, kls, f.key.column, &comments);
             if (!comments.empty() && notes)
-                notes->push_back(e.pointer + ": the list is now written on one line; its comments are gone: " + comments);
+                notes->push_back(e.pointer +
+                                 ": the list is now written on one line; its comments are gone: " + comments);
             // keep a comment that followed the key on its own line
             std::string key_comment;
             const std::size_t kle = line_end(s, kpos);
@@ -225,13 +229,15 @@ std::string apply_one(const std::string& s, const YamlEdit& e, std::vector<std::
             }
             return s.substr(0, colon) + " " + e.value + key_comment + s.substr(end);
         }
-        const std::size_t end = (n.IsSequence() || n.IsMap()) ? flow_end(s, start) : scalar_end(s, start, f.parent_flow);
+        const std::size_t end = (n.IsSequence() || n.IsMap()) ? flow_end(s, start)
+                                                              : scalar_end(s, start, f.parent_flow);
         return s.substr(0, start) + e.value + s.substr(end);
     }
     // Not there: add it to the deepest existing map
     const std::vector<std::string> keys(toks.end() - static_cast<long>(f.missing), toks.end());
     for (const auto& k : keys)
-        if (k.empty() || k.find_first_of(":#{}[],&*!|>'\"%@`") != std::string::npos || k.front() == ' ' || k.back() == ' ')
+        if (k.empty() || k.find_first_of(":#{}[],&*!|>'\"%@`") != std::string::npos || k.front() == ' ' ||
+            k.back() == ' ')
             throw std::runtime_error("the key '" + k + "' would need quoting; add it by hand");
     const YAML::Node& p = f.parent;
     if (p.IsNull() && f.missing == toks.size()) {  // an empty document
@@ -255,7 +261,8 @@ std::string apply_one(const std::string& s, const YamlEdit& e, std::vector<std::
         indent = static_cast<std::size_t>(it->first.Mark().column);
         break;
     }
-    if (first_key == std::string::npos) throw std::runtime_error(e.pointer + ": an empty map cannot be extended in place");
+    if (first_key == std::string::npos)
+        throw std::runtime_error(e.pointer + ": an empty map cannot be extended in place");
     std::size_t end;
     if (indent == 0) {  // the document's top level: after its last content line
         end = 0;
@@ -299,7 +306,9 @@ void set_at(ParamNode& root, const std::vector<std::string>& toks, std::size_t k
 
 }  // namespace
 
-void param_set(ParamNode& root, const std::string& pointer, ParamNode value) { set_at(root, tokens_of(pointer), 0, value); }
+void param_set(ParamNode& root, const std::string& pointer, ParamNode value) {
+    set_at(root, tokens_of(pointer), 0, value);
+}
 
 std::string edit_yaml(const std::string& text, const std::vector<YamlEdit>& edits, const std::string& file,
                       std::vector<std::string>* notes) {
@@ -316,9 +325,7 @@ std::string edit_yaml(const std::string& text, const std::vector<YamlEdit>& edit
             out = apply_one(out, e, notes);
         } catch (const YAML::Exception& x) {
             throw std::runtime_error(file + ": " + e.pointer + ": " + x.msg);
-        } catch (const std::exception& x) {
-            throw std::runtime_error(file + ": " + e.pointer + ": " + x.what());
-        }
+        } catch (const std::exception& x) { throw std::runtime_error(file + ": " + e.pointer + ": " + x.what()); }
         set_at(expected, tokens_of(e.pointer), 0, v);
     }
     // The safety net: the written text must read back as exactly the old document with these values set
@@ -329,7 +336,8 @@ std::string edit_yaml(const std::string& text, const std::vector<YamlEdit>& edit
         throw std::runtime_error(file + ": the edited file would not parse (" + x.what() + "); nothing was written");
     }
     if (param_canonical(got) != param_canonical(expected))
-        throw std::runtime_error(file + ": the edited file would not read back as intended; nothing was written (edit "
+        throw std::runtime_error(file +
+                                 ": the edited file would not read back as intended; nothing was written (edit "
                                  "it by hand)");
     return out;
 }

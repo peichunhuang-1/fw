@@ -142,9 +142,11 @@ FW_REGISTER_ALGORITHM(collect, INPUTS(("x", Int32, trigger, QUEUE(256, drop_olde
 FW_REGISTER_ALGORITHM(collect2, INPUTS(("x", Int32, trigger, QUEUE(256, drop_oldest))));
 FW_REGISTER_ALGORITHM(pose_fwd, INPUTS(("p", PoseStamped, trigger)), OUTPUTS(("out", PoseStamped, STREAM(4))));
 FW_REGISTER_ALGORITHM(pose_sink, INPUTS(("p", PoseStamped, trigger, QUEUE(4, drop_oldest))));
-FW_REGISTER_ALGORITHM(big_fwd, INPUTS(("img", RosImage, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", RosImage, STREAM(8))));
+FW_REGISTER_ALGORITHM(big_fwd, INPUTS(("img", RosImage, trigger, QUEUE(8, drop_oldest))),
+                      OUTPUTS(("out", RosImage, STREAM(8))));
 FW_REGISTER_ALGORITHM(big_sink, INPUTS(("img", RosImage, trigger, QUEUE(8, drop_oldest))));
-FW_REGISTER_ALGORITHM(ping, INPUTS(("tick", Int32, trigger, QUEUE(16, drop_oldest)), ("fb", Int32, latest, INIT(Int32()))),
+FW_REGISTER_ALGORITHM(ping,
+                      INPUTS(("tick", Int32, trigger, QUEUE(16, drop_oldest)), ("fb", Int32, latest, INIT(Int32()))),
                       OUTPUTS(("out", Int32, STREAM(16))));
 FW_REGISTER_ALGORITHM(pong, INPUTS(("x", Int32, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", Int32)));
 FW_REGISTER_ALGORITHM(ping_sink, INPUTS(("x", Int32, trigger, QUEUE(64, drop_oldest))));
@@ -176,7 +178,9 @@ std::shared_ptr<fw::ros::BoxNode> dds_box(fw::GraphSpec g, const std::string& bo
 }
 
 template <class T>
-fw::Msg<T> msg(T v, std::int64_t stamp = 0) { return fw::make_msg(std::move(v), fw::Time{stamp}); }
+fw::Msg<T> msg(T v, std::int64_t stamp = 0) {
+    return fw::make_msg(std::move(v), fw::Time{stamp});
+}
 
 Int32 i32(int v) {
     Int32 m;
@@ -275,7 +279,8 @@ TEST_CASE(envelope_layout_matches_rosidl) {
 }
 
 TEST_CASE(flow_layout_matches_rosidl) {
-    std::vector<fw::ros::FlowOutputState> outs = {{"/fw/a/b/c", true, 5, 9, true, ""}, {"/fw/a/bb/cc", false, 0, 9, true, ""}, {"/x", true, 77, 1, true, ""}};
+    std::vector<fw::ros::FlowOutputState> outs = {
+        {"/fw/a/b/c", true, 5, 9, true, ""}, {"/fw/a/bb/cc", false, 0, 9, true, ""}, {"/x", true, 77, 1, true, ""}};
     rclcpp::SerializedMessage m;
     fw::ros::encode_flow(m, "box1", outs);
     fw_msgs::msg::Flow f;
@@ -297,8 +302,12 @@ namespace {
 template <class Fw, class Ros>
 bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
     std::vector<std::uint8_t> ours;
-    codec->to_cdr(&value, nullptr, [](void* c, const std::uint8_t* d, std::size_t n) {
-        static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); }, &ours);
+    codec->to_cdr(
+        &value, nullptr,
+        [](void* c, const std::uint8_t* d, std::size_t n) {
+            static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
+        },
+        &ours);
     rclcpp::SerializedMessage m(ours.size());
     std::memcpy(m.get_rcl_serialized_message().buffer, ours.data(), ours.size());
     m.get_rcl_serialized_message().buffer_length = ours.size();
@@ -310,14 +319,19 @@ bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
     std::vector<std::uint8_t> again;
     if (b.buffer_length == ours.size()) {
         auto v = codec->from_cdr(b.buffer, b.buffer_length, nullptr);
-        codec->to_cdr(v.get(), nullptr, [](void* c, const std::uint8_t* d, std::size_t n) {
-            static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); }, &again);
+        codec->to_cdr(
+            v.get(), nullptr,
+            [](void* c, const std::uint8_t* d, std::size_t n) {
+                static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
+            },
+            &again);
     }
     const bool same = again == ours;
     if (!same) {
         std::printf("    %zu bytes from fw, %zu from rmw\n", ours.size(), b.buffer_length);
         for (std::size_t i = 0; i < ours.size() && i < b.buffer_length; ++i)
-            if (i < again.size() && ours[i] != again[i]) std::printf("    byte %zu: fw %u, read back %u\n", i, unsigned{ours[i]}, unsigned{again[i]});
+            if (i < again.size() && ours[i] != again[i])
+                std::printf("    byte %zu: fw %u, read back %u\n", i, unsigned{ours[i]}, unsigned{again[i]});
     }
     return same;
 }
@@ -365,8 +379,8 @@ TEST_CASE(behavior_messages_match_rosidl) {
     i.parent = {-1, 0, 0};
     fw_msgs::msg::BtTreeInfo ri;
     CHECK(same_bytes(i, fw::detail::bt_tree_info_codec(), ri));
-    CHECK(ri.block == "nav" && ri.path.size() == 3 && ri.path[1] == "approach/MoveTo" && ri.kind[2] == "AlwaysSuccess" &&
-          (ri.parent == std::vector<std::int32_t>{-1, 0, 0}));
+    CHECK(ri.block == "nav" && ri.path.size() == 3 && ri.path[1] == "approach/MoveTo" &&
+          ri.kind[2] == "AlwaysSuccess" && (ri.parent == std::vector<std::int32_t>{-1, 0, 0}));
 }
 
 namespace {
@@ -541,7 +555,8 @@ TEST_CASE(three_boxes_in_one_process) {
     const auto s = got_of("collect"), s2 = got_of("collect2");
     bool ordered = s.size() == 50 && s2.size() == 50;
     for (std::size_t i = 0; ordered && i < 50; ++i)
-        ordered = s[i].value == int(i) + 2 && s[i].stamp == 1000 + int(i) && s2[i].value == int(i) + 1 && s2[i].stamp == 1000 + int(i);
+        ordered = s[i].value == int(i) + 2 && s[i].stamp == 1000 + int(i) && s2[i].value == int(i) + 1 &&
+                  s2[i].stamp == 1000 + int(i);
     CHECK(ordered);  // STREAM: reliable, every item, in order, the envelope stamp preserved over two boxes
     const auto cs = c->box().stats();
     CHECK(rin(cs, "/fw/b/r2/y") && rin(cs, "/fw/b/r2/y")->received == 50 && rin(cs, "/fw/b/r2/y")->lost == 0);
@@ -846,8 +861,8 @@ TEST_CASE(sequence_gaps_types_and_garbage) {
     };
     send(1, "std_msgs/msg/Int32");
     send(2, "std_msgs/msg/Int32");
-    send(5, "std_msgs/msg/Int32");  // 3 and 4 lost
-    send(1, "std_msgs/msg/Int32");  // the sender restarted: no loss
+    send(5, "std_msgs/msg/Int32");    // 3 and 4 lost
+    send(1, "std_msgs/msg/Int32");    // the sender restarted: no loss
     send(2, "std_msgs/msg/Float64");  // a different block version
     rclcpp::SerializedMessage garbage(8);
     garbage.get_rcl_serialized_message().buffer_length = 3;
@@ -937,7 +952,8 @@ TEST_CASE(boxes_of_different_profiles_are_an_error) {
         CHECK(up(nodes));
         CHECK(wait_until([&] {
             for (const auto& h : b->box().stats().health)
-                if (h.block == "s" && h.health == fw::Health::error && h.message.find("different profiles") != std::string::npos)
+                if (h.block == "s" && h.health == fw::Health::error &&
+                    h.message.find("different profiles") != std::string::npos)
                     return true;
             return false;
         }));
@@ -958,11 +974,13 @@ TEST_CASE(two_processes) {
     CHECK(matched(nodes));  // includes the child's publisher and subscription
     // The child's topics exist from its configure, but it accepts data only once active: warm up until one message
     // made it through all three boxes
-    CHECK(wait_until([&] {
-        a->box().push("x1.x", msg(i32(-100), 1));
-        std::this_thread::sleep_for(20ms);
-        return !got_of("collect").empty();
-    }, 10000ms));
+    CHECK(wait_until(
+        [&] {
+            a->box().push("x1.x", msg(i32(-100), 1));
+            std::this_thread::sleep_for(20ms);
+            return !got_of("collect").empty();
+        },
+        10000ms));
     std::this_thread::sleep_for(100ms);
     clear_got();
     for (int i = 0; i < 10; ++i) a->box().push("x1.x", msg(i32(i), 500 + i));

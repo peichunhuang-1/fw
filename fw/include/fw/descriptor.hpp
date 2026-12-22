@@ -107,14 +107,14 @@ struct InputPortDesc {
     TypeId type_file;  // for fw scaffold (fw manifest `types`); empty for .msg types
     Trigger trigger = Trigger::trigger;
     std::optional<QueueSpec> queue;  // unset: resolved at load time (default 1 / sync 10 / upstream STREAM(n))
-    bool coalesce = false;  // COALESCE: an item replaced in the queue is superseded, not lost
+    bool coalesce = false;           // COALESCE: an item replaced in the queue is superseded, not lost
     std::optional<MaxWait> max_wait;
-    std::optional<AnyMsg> init;      // INIT(v)
+    std::optional<AnyMsg> init;            // INIT(v)
     const ParamsSchema* params = nullptr;  // a FW_PARAMS type: the port takes parameters
-    bool generic = false;     // the type is the block instance's variable T
-    bool graph_init = false;  // the graph may set INIT: init: { when: true } (built-in `when` ports)
-    bool inout = false;       // BT algorithms: a read-modify-write port (fw::InOut<T>); trigger is latest
-    std::optional<Duration> watchdog;  // actuators: WATCHDOG(port, d), SAFE_STOP when no command came for d
+    bool generic = false;                  // the type is the block instance's variable T
+    bool graph_init = false;               // the graph may set INIT: init: { when: true } (built-in `when` ports)
+    bool inout = false;                    // BT algorithms: a read-modify-write port (fw::InOut<T>); trigger is latest
+    std::optional<Duration> watchdog;      // actuators: WATCHDOG(port, d), SAFE_STOP when no command came for d
 };
 
 struct OutputPortDesc {
@@ -123,14 +123,14 @@ struct OutputPortDesc {
     TypeId wire;           // ID of the .msg form; empty for an in-process type
     bool stamped = false;  // the .msg form has a top-level std_msgs/Header
     const WireCodec* codec = nullptr;
-    TypeId type_cpp;   // as on InputPortDesc
+    TypeId type_cpp;  // as on InputPortDesc
     TypeId type_file;
-    TypeId view;                         // ID of its view (VIEW): what a tap records for an in-process type
+    TypeId view;                            // ID of its view (VIEW): what a tap records for an in-process type
     const WireCodec* view_codec = nullptr;  // serializes the view (to_cdr only); null without a view or ROS 2
-    std::optional<std::size_t> stream;  // STREAM(n)
-    bool guaranteed = false;  // filesystem plugins: GUARANTEED, a value is there once configure is done
-    const ParamsSchema* params = nullptr;  // a FW_PARAMS type: its structure (config://, proposals)
-    bool generic = false;  // the type is the block instance's variable T
+    std::optional<std::size_t> stream;      // STREAM(n)
+    bool guaranteed = false;                // filesystem plugins: GUARANTEED, a value is there once configure is done
+    const ParamsSchema* params = nullptr;   // a FW_PARAMS type: its structure (config://, proposals)
+    bool generic = false;                   // the type is the block instance's variable T
 };
 
 // Call connections
@@ -138,9 +138,9 @@ struct CallPortDesc {
     std::string name;
     TypeId request;
     TypeId response;
-    std::size_t max_inflight = 1;  // MAX_INFLIGHT(n)
+    std::size_t max_inflight = 1;                // MAX_INFLIGHT(n)
     Duration timeout = std::chrono::seconds(1);  // TIMEOUT(t), real time
-    std::optional<MaxWait> max_wait;  // for its reply handler
+    std::optional<MaxWait> max_wait;             // for its reply handler
 };
 
 // A resource port: the block reads or writes a resource of the box, connected in the graph
@@ -150,9 +150,9 @@ struct TileAccount;
 
 // What the box does with a value of a COW type (fw::TiledMap, FW_COW_TYPE), type-erased
 struct CowOps {
-    std::shared_ptr<void> (*copy)(const void*);   // a writer's copy (versioned); it keeps counting tiles where they were
-    void (*freeze)(void*);                        // every TileRef into it becomes invalid (the handler returned)
-    void (*bind)(void*, detail::TileAccount*);    // its maps count their tiles in this account, tiles made elsewhere too
+    std::shared_ptr<void> (*copy)(const void*);  // a writer's copy (versioned); it keeps counting tiles where they were
+    void (*freeze)(void*);                       // every TileRef into it becomes invalid (the handler returned)
+    void (*bind)(void*, detail::TileAccount*);   // its maps count their tiles in this account, tiles made elsewhere too
     void (*count)(const void*, std::int64_t& tiles, std::int64_t& bytes);  // its tiles now (bytes: sizeof(Tile) each)
 };
 
@@ -160,10 +160,10 @@ struct ResourcePortDesc {
     std::string name;
     TypeId type;
     bool write = false;
-    bool nonblocking = false;                 // read only: the handler does not wait for a writer
+    bool nonblocking = false;                     // read only: the handler does not wait for a writer
     std::shared_ptr<void> (*create)() = nullptr;  // a new value of the type (the box makes its resources)
-    const CowOps* cow = nullptr;              // a COW type: it can be policy: versioned
-    bool file = false;                        // fw::File: no lock; write means read_write
+    const CowOps* cow = nullptr;                  // a COW type: it can be policy: versioned
+    bool file = false;                            // fw::File: no lock; write means read_write
     // store:: the type's fw_save / fw_load, found by ADL; null when it has none
     void (*save)(const void*, const std::string& path) = nullptr;
     void (*load)(void*, const std::string& path) = nullptr;
@@ -172,7 +172,7 @@ struct ResourcePortDesc {
     const WireCodec* codec = nullptr;
     TypeId view;
     const WireCodec* view_codec = nullptr;
-    TypeId type_cpp;   // as on InputPortDesc
+    TypeId type_cpp;  // as on InputPortDesc
     TypeId type_file;
 };
 
@@ -214,7 +214,7 @@ struct RosPort {
     std::string topic;              // tf_out ports: empty (they publish on /tf or /tf_static)
     std::optional<RosStamp> stamp;  // unset: the default for the port's type
     RosQos qos;
-    bool static_ = false;           // tf_out ports: publish on /tf_static
+    bool static_ = false;  // tf_out ports: publish on /tf_static
 };
 
 // ---- Handlers ----
@@ -224,15 +224,15 @@ struct PeriodSpec {
 };
 
 enum class HandlerKind {
-    data,        // ON / the single-handler shorthand: triggered by trigger ports (or a sync group)
-    period,      // ON_PERIOD / PERIOD
-    eos,         // ON_EOS
-    configure,   // ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP
+    data,       // ON / the single-handler shorthand: triggered by trigger ports (or a sync group)
+    period,     // ON_PERIOD / PERIOD
+    eos,        // ON_EOS
+    configure,  // ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP
     activate,
     deactivate,
     cleanup,
-    reply,       // CALLS: handles the reply of a call port
-    serve,       // SERVES: handles requests on a serve port
+    reply,  // CALLS: handles the reply of a call port
+    serve,  // SERVES: handles requests on a serve port
     // BT algorithms: called by the tree, never by the scheduler. They set Invocation::status (halted: none).
     bt_tick,     // ON_TICK / the function of FW_REGISTER_BT_ACTION / FW_REGISTER_BT_CONDITION
     bt_start,    // ON_START: a stateful action ticked from IDLE
@@ -271,13 +271,13 @@ struct HandlerDesc {
     std::vector<std::size_t> trigger_ports;  // indices into inputs (kind == data)
     std::optional<PeriodSpec> period;        // kind == period
     std::vector<UseDesc> uses;
-    std::vector<std::size_t> emits;          // indices into outputs
-    std::vector<std::size_t> calls;          // call ports this handler may call (USES), indices into calls
-    std::optional<std::size_t> call_port;    // kind == reply: its call port
-    std::optional<std::size_t> serve_port;   // kind == serve: its serve port
-    std::optional<Duration> sync_timeout;    // SYNC_TIMEOUT (kind == data, the same ports as ON_SYNC)
-    std::vector<std::size_t> resources;      // resource ports it USES (the shorthand: all), indices into resources
-    bool emergency = false;                  // actuators: ON_EMERGENCY (kind data); its function returns bool
+    std::vector<std::size_t> emits;         // indices into outputs
+    std::vector<std::size_t> calls;         // call ports this handler may call (USES), indices into calls
+    std::optional<std::size_t> call_port;   // kind == reply: its call port
+    std::optional<std::size_t> serve_port;  // kind == serve: its serve port
+    std::optional<Duration> sync_timeout;   // SYNC_TIMEOUT (kind == data, the same ports as ON_SYNC)
+    std::vector<std::size_t> resources;     // resource ports it USES (the shorthand: all), indices into resources
+    bool emergency = false;                 // actuators: ON_EMERGENCY (kind data); its function returns bool
 };
 
 struct BlockOptions {
@@ -299,12 +299,12 @@ class PluginContext;
 struct Invocation {
     const BlockDescriptor* block = nullptr;
     Context* ctx = nullptr;
-    PluginContext* plugin_ctx = nullptr;  // a filesystem plugin's write handlers
-    AnyMsg* trigger = nullptr;  // reply / serve handlers: the reply or request item
-    Time stamp;                              // stamp of the triggering input (PERIOD: time of the tick)
-    std::vector<AnyMsg*> inputs;             // one per input port; nullptr = no value (Optional parameters only)
-    std::vector<void*> resources;            // one per resource port, locked as declared; nullptr = not taken
-                                             // (NONBLOCKING, a writer held it)
+    PluginContext* plugin_ctx = nullptr;         // a filesystem plugin's write handlers
+    AnyMsg* trigger = nullptr;                   // reply / serve handlers: the reply or request item
+    Time stamp;                                  // stamp of the triggering input (PERIOD: time of the tick)
+    std::vector<AnyMsg*> inputs;                 // one per input port; nullptr = no value (Optional parameters only)
+    std::vector<void*> resources;                // one per resource port, locked as declared; nullptr = not taken
+                                                 // (NONBLOCKING, a writer held it)
     std::vector<std::optional<AnyMsg>> outputs;  // one per output port; empty = no message
     // BT algorithms: what the handler returned (bt_tick / bt_start / bt_running), and its fw::InOut ports
     // that write back to their keys, in parameter order. Both are set only when the handler returns.
@@ -336,9 +336,19 @@ public:
 // device: a hardware connection: the only block that calls the hardware. Its inputs are what it writes (each a
 // trigger port with its own ON handler, run where the value is sent, at once); its outputs are what it reads, by its
 // ON_READ (handler 0, kind period): once a cycle in its group, outside one on a thread of its own at its
-// period. It is not opened (no lifecycle, no reads, no writes) while the graph replays or is a job, unless actuate: true.
-enum class BlockKind { algorithm, driver, ros_input, ros_output, ros_service_in, ros_service_out, fs_plugin, resource, behavior,
-                       device };
+// period. It is not opened (no lifecycle, no reads, no writes) in a replay or a job, unless actuate: true.
+enum class BlockKind {
+    algorithm,
+    driver,
+    ros_input,
+    ros_output,
+    ros_service_in,
+    ros_service_out,
+    fs_plugin,
+    resource,
+    behavior,
+    device
+};
 
 // Blocks whose handlers the box runs on its workers (or a group's thread): algorithms and devices
 inline bool runs_handlers(BlockKind k) { return k == BlockKind::algorithm || k == BlockKind::device; }
@@ -388,7 +398,7 @@ struct BlockDescriptor {
     std::string name;
     BlockKind kind = BlockKind::algorithm;
     BtKind bt_kind = BtKind::none;  // a BT algorithm (kind algorithm): tree files only
-    bool builtin = false;  // compiled into libfw_core: `fw manifest` lists it apart from the packages
+    bool builtin = false;           // compiled into libfw_core: `fw manifest` lists it apart from the packages
     // Built-in blocks that read the data: called at load on the instance's own descriptor, its T resolved, with
     // the graph's op:. Sets `create`; returns what is wrong, empty when it is usable.
     std::string (*specialize)(BlockDescriptor& own, const std::string& op) = nullptr;
@@ -410,9 +420,9 @@ struct BlockDescriptor {
     // to the core), and whether ros_service_in has an on_error that answers failed calls
     const void* ros_service = nullptr;
     bool service_error_reply = false;
-    std::function<std::unique_ptr<BlockInstance>()> create;   // algorithms
+    std::function<std::unique_ptr<BlockInstance>()> create;  // algorithms
     std::shared_ptr<const void> thunks;  // the handlers' calls (a std::vector<detail::Thunk>), for filesystem plugins
-    std::function<void(DriverContext&)> run;                  // drivers
+    std::function<void(DriverContext&)> run;  // drivers
     // mcap drivers (FW_REGISTER_MCAP_DRIVER): checks the binding at configure (files, topics, types, play
     // settings); empty when it can play
     bool mcap_player = false;
@@ -424,11 +434,12 @@ struct BlockDescriptor {
     bool watches_file = false;   // ON_FILE_CHANGED: the box watches its file (hot reload)
     bool one_instance = false;   // ONE_INSTANCE: one instance per file in the whole graph
     std::function<std::unique_ptr<PluginInstance>()> create_plugin;
-    std::vector<std::string> (*check_source)(const BlockDescriptor&, const std::string& path, const std::string& fragment) =
-        nullptr;
+    std::vector<std::string> (*check_source)(const BlockDescriptor&, const std::string& path,
+                                             const std::string& fragment) = nullptr;
     // The same for a file read with a sub-graph instance's config overrides merged on top (config://);
     // null: the plugin takes none
-    std::vector<std::string> (*check_overridden)(const BlockDescriptor&, const std::string& path, const std::string& fragment,
+    std::vector<std::string> (*check_overridden)(const BlockDescriptor&, const std::string& path,
+                                                 const std::string& fragment,
                                                  const ConfigOverrides& overrides) = nullptr;
 
     // A filesystem plugin that only provides values (no write port): a source that never ends. One with write
@@ -447,8 +458,10 @@ struct BlockDescriptor {
     }
 
     bool has_generic_ports() const {
-        for (const auto& p : inputs) if (p.generic) return true;
-        for (const auto& p : outputs) if (p.generic) return true;
+        for (const auto& p : inputs)
+            if (p.generic) return true;
+        for (const auto& p : outputs)
+            if (p.generic) return true;
         return false;
     }
 
@@ -463,7 +476,8 @@ struct BlockDescriptor {
         return n;
     }
     const HandlerDesc* lifecycle(HandlerKind k) const {
-        for (const auto& h : handlers) if (h.kind == k) return &h;
+        for (const auto& h : handlers)
+            if (h.kind == k) return &h;
         return nullptr;
     }
 };

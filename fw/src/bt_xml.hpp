@@ -35,7 +35,7 @@ struct Note {
 
 struct Report {
     std::vector<Note> errors, warnings;
-    std::vector<Note> dropped;  // what was not carried over
+    std::vector<Note> dropped;          // what was not carried over
     std::vector<std::string> scaffold;  // fw scaffold commands for leaves that no manifest lists
     // Root trees: keys a node reads and no node writes, candidates for inputs: (BT.CPP trees have no interface)
     std::vector<std::pair<std::string, std::vector<std::string>>> candidates;

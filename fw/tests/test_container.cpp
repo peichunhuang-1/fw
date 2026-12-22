@@ -63,14 +63,15 @@ struct Logs {
 fw::Container::Options opts(Logs& logs) { return {nullptr, logs.sink()}; }
 
 template <class T>
-fw::Msg<T> msg(T v, std::int64_t stamp = 0) { return fw::make_msg(std::move(v), fw::Time{stamp}); }
+fw::Msg<T> msg(T v, std::int64_t stamp = 0) {
+    return fw::make_msg(std::move(v), fw::Time{stamp});
+}
 
 // ---- blocks ----
 std::atomic<int> drv_count{0};
 void counter_drv(fw::DriverContext& ctx) {
     for (int i = 1; i <= drv_count && ctx.ok(); ++i) ctx.emit("out", i, fw::Time{i * 1000});
-    while (ctx.sleep_for(5ms)) {
-    }
+    while (ctx.sleep_for(5ms)) {}
 }
 
 std::atomic<bool> release_stuck{false};
@@ -94,8 +95,7 @@ std::atomic<int> active_now{0}, active_max{0};
 void track_slow(int ms) {
     int n = ++active_now;
     int m = active_max;
-    while (n > m && !active_max.compare_exchange_weak(m, n)) {
-    }
+    while (n > m && !active_max.compare_exchange_weak(m, n)) {}
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     --active_now;
 }
@@ -141,7 +141,10 @@ struct TimedFusion {
 
 struct Life {
     int calls = 0;
-    void operator()(const int& x, int& y) { y = x + (++calls) * 0; rec.event("run " + std::to_string(calls)); }
+    void operator()(const int& x, int& y) {
+        y = x + (++calls) * 0;
+        rec.event("run " + std::to_string(calls));
+    }
     void on_configure() { rec.event("configure"); }
     void on_activate() { rec.event("activate"); }
     void on_deactivate() { rec.event("deactivate"); }
@@ -194,7 +197,8 @@ FW_REGISTER_DRIVER(counter_drv, OUTPUTS(("out", int, STREAM(64))));
 FW_REGISTER_DRIVER(stuck_drv, OUTPUTS(("out", int)));
 FW_REGISTER_ALGORITHM(double_it, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(sink, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
-FW_REGISTER_ALGORITHM(gated, INPUTS(("x", int, trigger, QUEUE(4, drop_oldest)), ("gate", int, latest)), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM(gated, INPUTS(("x", int, trigger, QUEUE(4, drop_oldest)), ("gate", int, latest)),
+                      OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(opt_gated, INPUTS(("x", int, trigger), ("gate", int, latest)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(even_only, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(thrower, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", int)));
@@ -202,49 +206,38 @@ FW_REGISTER_ALGORITHM(slow_serial, INPUTS(("x", int, trigger, QUEUE(16, drop_old
 FW_REGISTER_ALGORITHM(slow_reentrant, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", int)),
                       OPTIONS(FW_REENTRANT));
 FW_REGISTER_ALGORITHM(slow_sink, INPUTS(("x", int, trigger, QUEUE(2, drop_newest))));
-FW_REGISTER_ALGORITHM(stream_src, INPUTS(("x", int, trigger, QUEUE(128, drop_oldest))), OUTPUTS(("y", int, STREAM(100))));
-FW_REGISTER_ALGORITHM_CLASS(TwoHandlers,
-    INPUTS(("map", int, latest)),
-    OUTPUTS(("ra", int), ("rb", int)),
-    ON(("a", int, trigger), &TwoHandlers::on_a, USES("map"), EMITS("ra")),
-    ON(("b", int, trigger), &TwoHandlers::on_b, EMITS("rb")));
-FW_REGISTER_ALGORITHM_CLASS(Order,
-    ON(("p", int, trigger, QUEUE(4, drop_oldest)), &Order::on_p),
-    ON(("q", int, trigger, QUEUE(4, drop_oldest)), &Order::on_q));
+FW_REGISTER_ALGORITHM(stream_src, INPUTS(("x", int, trigger, QUEUE(128, drop_oldest))),
+                      OUTPUTS(("y", int, STREAM(100))));
+FW_REGISTER_ALGORITHM_CLASS(TwoHandlers, INPUTS(("map", int, latest)), OUTPUTS(("ra", int), ("rb", int)),
+                            ON(("a", int, trigger), &TwoHandlers::on_a, USES("map"), EMITS("ra")),
+                            ON(("b", int, trigger), &TwoHandlers::on_b, EMITS("rb")));
+FW_REGISTER_ALGORITHM_CLASS(Order, ON(("p", int, trigger, QUEUE(4, drop_oldest)), &Order::on_p),
+                            ON(("q", int, trigger, QUEUE(4, drop_oldest)), &Order::on_q));
 FW_REGISTER_ALGORITHM_CLASS(Ticker, OUTPUTS(("out", int)), PERIOD(10ms));
-FW_REGISTER_ALGORITHM_CLASS(TimedFusion,
-    OUTPUTS(("out", int)),
-    ON(("meas", int, trigger, QUEUE(16, drop_oldest)), &TimedFusion::on_meas),
-    ON_PERIOD(10ms, &TimedFusion::on_timer, EMITS("out")));
-FW_REGISTER_ALGORITHM_CLASS(Life,
-    INPUTS(("x", int, trigger)),
-    OUTPUTS(("y", int)),
-    ON_CONFIGURE(&Life::on_configure), ON_ACTIVATE(&Life::on_activate),
-    ON_DEACTIVATE(&Life::on_deactivate), ON_CLEANUP(&Life::on_cleanup));
-FW_REGISTER_ALGORITHM_CLASS(Blocker,
-    ON(("fast", int, trigger, QUEUE(64, drop_oldest)), &Blocker::on_fast),
-    ON(("slow", int, trigger), &Blocker::on_slow));
+FW_REGISTER_ALGORITHM_CLASS(TimedFusion, OUTPUTS(("out", int)),
+                            ON(("meas", int, trigger, QUEUE(16, drop_oldest)), &TimedFusion::on_meas),
+                            ON_PERIOD(10ms, &TimedFusion::on_timer, EMITS("out")));
+FW_REGISTER_ALGORITHM_CLASS(Life, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)), ON_CONFIGURE(&Life::on_configure),
+                            ON_ACTIVATE(&Life::on_activate), ON_DEACTIVATE(&Life::on_deactivate),
+                            ON_CLEANUP(&Life::on_cleanup));
+FW_REGISTER_ALGORITHM_CLASS(Blocker, ON(("fast", int, trigger, QUEUE(64, drop_oldest)), &Blocker::on_fast),
+                            ON(("slow", int, trigger), &Blocker::on_slow));
 FW_REGISTER_ALGORITHM(fwd, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(fwd_latest, INPUTS(("x", int, trigger), ("fb", int, latest)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(fwd_latest_init, INPUTS(("x", int, trigger), ("fb", int, latest, INIT(0))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(fwd_latest_opt, INPUTS(("x", int, trigger), ("fb", int, latest)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(sync_pair, INPUTS(("a", int, sync), ("b", int, sync)), OUTPUTS(("y", int)));
-FW_REGISTER_ALGORITHM_CLASS(Split,
-    OUTPUTS(("out", int)),
-    ON(("in", int, trigger), &Split::on_in, EMITS("out")),
-    ON(("fb", int, trigger), &Split::on_fb));
+FW_REGISTER_ALGORITHM_CLASS(Split, OUTPUTS(("out", int)), ON(("in", int, trigger), &Split::on_in, EMITS("out")),
+                            ON(("fb", int, trigger), &Split::on_fb));
 FW_REGISTER_ALGORITHM(count_sink, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
-FW_REGISTER_ALGORITHM_CLASS(UnboundedPair,
-    ON(("a", int, trigger, MAX_WAIT(fw::unbounded)), &UnboundedPair::on_a),
-    ON(("b", int, trigger), &UnboundedPair::on_b));
+FW_REGISTER_ALGORITHM_CLASS(UnboundedPair, ON(("a", int, trigger, MAX_WAIT(fw::unbounded)), &UnboundedPair::on_a),
+                            ON(("b", int, trigger), &UnboundedPair::on_b));
 FW_REGISTER_ALGORITHM_CLASS(ThrowsOnStop, INPUTS(("x", int, trigger)), ON_DEACTIVATE(&ThrowsOnStop::on_deactivate));
 FW_REGISTER_ALGORITHM_CLASS(StrictBlocker,
-    ON(("fast", int, trigger, QUEUE(64, drop_oldest), MAX_WAIT(5ms)), &StrictBlocker::on_fast),
-    ON(("slow", int, trigger), &StrictBlocker::on_slow));
-FW_REGISTER_ALGORITHM_CLASS(NeedsParam,
-    INPUTS(("x", int, trigger), ("p", int, latest)),
-    OUTPUTS(("y", int)),
-    ON_CONFIGURE(&NeedsParam::on_configure, USES("p")));
+                            ON(("fast", int, trigger, QUEUE(64, drop_oldest), MAX_WAIT(5ms)), &StrictBlocker::on_fast),
+                            ON(("slow", int, trigger), &StrictBlocker::on_slow));
+FW_REGISTER_ALGORITHM_CLASS(NeedsParam, INPUTS(("x", int, trigger), ("p", int, latest)), OUTPUTS(("y", int)),
+                            ON_CONFIGURE(&NeedsParam::on_configure, USES("p")));
 
 namespace {
 
@@ -283,7 +276,8 @@ TEST_CASE(check_r1_trigger_cycle) {
 }
 
 // What a rule marks on the graph
-static bool marks_edge(const fw::LoadReport& r, const std::string& rule, const std::string& from, const std::string& to) {
+static bool marks_edge(const fw::LoadReport& r, const std::string& rule, const std::string& from,
+                       const std::string& to) {
     for (const auto& d : r.diagnostics)
         if (d.where.rule == rule)
             for (const auto& e : d.where.edges)
@@ -293,7 +287,8 @@ static bool marks_edge(const fw::LoadReport& r, const std::string& rule, const s
 }
 static bool marks_port(const fw::LoadReport& r, const std::string& rule, const std::string& port) {
     for (const auto& d : r.diagnostics)
-        if (d.where.rule == rule && std::find(d.where.ports.begin(), d.where.ports.end(), port) != d.where.ports.end()) return true;
+        if (d.where.rule == rule && std::find(d.where.ports.begin(), d.where.ports.end(), port) != d.where.ports.end())
+            return true;
     std::printf("  %s does not mark %s\n", rule.c_str(), port.c_str());
     return false;
 }
@@ -325,9 +320,9 @@ TEST_CASE(check_cycles_per_handler) {
 TEST_CASE(check_edges) {
     fw::GraphSpec g;
     g.add("a", "fwd").add("b", "fwd").add("c", "fwd").add("d", "TwoHandlers");
-    g.connect("a.y", "c.x").connect("b.y", "c.x");          // fan-in
-    g.connect("a.nope", "b.x");                               // unknown port
-    g.connect("a.y", "zz.x");                                 // unknown block
+    g.connect("a.y", "c.x").connect("b.y", "c.x");  // fan-in
+    g.connect("a.nope", "b.x");                     // unknown port
+    g.connect("a.y", "zz.x");                       // unknown block
     auto r = fw::Container(g).validate();
     CHECK(has(r.errors, "fan-in is not supported"));
     CHECK(has(r.errors, "has no output 'nope'"));
@@ -395,7 +390,13 @@ TEST_CASE(latest_gating_per_handler) {
     rec.clear();
     Logs logs;
     fw::GraphSpec g;
-    g.add("g", "gated").add("o", "opt_gated").add("t", "TwoHandlers").add("s1", "sink").add("s2", "sink").add("s3", "sink").add("s4", "sink");
+    g.add("g", "gated")
+        .add("o", "opt_gated")
+        .add("t", "TwoHandlers")
+        .add("s1", "sink")
+        .add("s2", "sink")
+        .add("s3", "sink")
+        .add("s4", "sink");
     g.connect("g.y", "s1.x").connect("o.y", "s2.x").connect("t.ra", "s3.x").connect("t.rb", "s4.x");
     fw::Container c(g, opts(logs));
     CHECK(c.configure() == fw::Result::ok);
@@ -407,7 +408,8 @@ TEST_CASE(latest_gating_per_handler) {
     CHECK(c.wait_quiescent(1s));
     auto v = rec.get();
     std::sort(v.begin(), v.end());
-    CHECK((v == std::vector<int>{-5, 9}));  // gated waits; opt_gated runs with an empty value; on_b is not blocked by on_a
+    CHECK((v ==
+           std::vector<int>{-5, 9}));  // gated waits; opt_gated runs with an empty value; on_b is not blocked by on_a
     c.push("g.gate", msg(10));
     c.push("t.map", msg(100));
     CHECK(c.wait_quiescent(1s));
@@ -561,8 +563,8 @@ TEST_CASE(period_handlers) {
     std::this_thread::sleep_for(120ms);
     c.deactivate();
     auto v = rec.get();
-    CHECK(std::count(v.begin(), v.end(), 5) >= 3);   // ON_PERIOD output of TimedFusion
-    CHECK(std::count(v.begin(), v.end(), 1) == 1);   // the Ticker counts up
+    CHECK(std::count(v.begin(), v.end(), 5) >= 3);  // ON_PERIOD output of TimedFusion
+    CHECK(std::count(v.begin(), v.end(), 1) == 1);  // the Ticker counts up
     CHECK(v.size() >= 8);
 }
 
@@ -639,9 +641,9 @@ TEST_CASE(lifecycle_order_and_clean_restart) {
     CHECK(c.shutdown() == fw::Result::ok);
     CHECK(c.state() == fw::LifecycleState::finalized);
     std::lock_guard<std::mutex> lk(rec.mu);
-    const std::vector<std::string> expected = {"configure", "activate", "run 1", "run 2", "deactivate", "activate",
-                                               "run 3", "deactivate", "cleanup", "configure", "activate", "run 1",
-                                               "deactivate", "cleanup"};
+    const std::vector<std::string> expected = {"configure", "activate", "run 1",      "run 2",   "deactivate",
+                                               "activate",  "run 3",    "deactivate", "cleanup", "configure",
+                                               "activate",  "run 1",    "deactivate", "cleanup"};
     CHECK(rec.events == expected);
 }
 
@@ -790,8 +792,8 @@ TEST_CASE(output_data_age) {
     c.configure();
     c.activate();
     const auto now = fw::SystemClock().now().ns;
-    c.push("f.x", msg(1, now - 50000000));     // sampled 50 ms ago
-    c.push("f.x", msg(2, now + 1000000000));   // stamp from a clock 1 s ahead
+    c.push("f.x", msg(1, now - 50000000));    // sampled 50 ms ago
+    c.push("f.x", msg(2, now + 1000000000));  // stamp from a clock 1 s ahead
     CHECK(c.wait_quiescent(1s));
     const fw::OutputStats* out = nullptr;
     const auto st = c.stats();
@@ -848,7 +850,7 @@ TEST_CASE(default_wait_needs_min_samples) {
         std::this_thread::sleep_for(60ms);
         c.deactivate();
         const bool warned = logs.contains("occupied by on_slow");
-        if (min_samples == 20) CHECK(!warned);  // too few samples to judge the default allowed wait
+        if (min_samples == 20) CHECK(!warned);        // too few samples to judge the default allowed wait
         else CHECK(warned && logs.contains("over"));  // accumulated across windows, then judged
     }
 }
@@ -884,7 +886,8 @@ TEST_CASE(many_pushers_do_not_delay_deactivate) {
         pushers.emplace_back([&] {
             int i = 0;
             while (!stop)
-                if (c.push("f.x", msg(i++)) == fw::PushResult::accepted) ++accepted;  // no pause: as busy as a multi-threaded executor gets
+                if (c.push("f.x", msg(i++)) == fw::PushResult::accepted)
+                    ++accepted;  // no pause: as busy as a multi-threaded executor gets
         });
     CHECK(c.configure() == fw::Result::ok);
     std::uint64_t dropped = 0;

@@ -47,14 +47,15 @@ bool register_enum(std::vector<std::pair<std::string, std::int64_t>> values) {
 
 }  // namespace fw::detail
 
-#define FW_DETAIL_ENUM_ENTRY(n) std::pair<std::string, std::int64_t>{#n, static_cast<std::int64_t>(fw_enum_type::n)}
+#define FW_DETAIL_ENUM_ENTRY(n) \
+    std::pair<std::string, std::int64_t> { #n, static_cast<std::int64_t>(fw_enum_type::n) }
 
-#define FW_ENUM(T, name, ...)                                                                          \
-    static_assert(::fw::detail::is_scoped_enum<T>, "fw: FW_ENUM takes an enum class");        \
-    FW_REGISTER_TYPE(T, name)                                                                          \
-    namespace {                                                                                        \
-    const bool FW_PP_CAT(fw_registered_enum_, __LINE__) = [] {                                         \
-        using fw_enum_type = T;                                                                        \
+#define FW_ENUM(T, name, ...)                                                                              \
+    static_assert(::fw::detail::is_scoped_enum<T>, "fw: FW_ENUM takes an enum class");                     \
+    FW_REGISTER_TYPE(T, name)                                                                              \
+    namespace {                                                                                            \
+    const bool FW_PP_CAT(fw_registered_enum_, __LINE__) = [] {                                             \
+        using fw_enum_type = T;                                                                            \
         return ::fw::detail::register_enum<fw_enum_type>({FW_PP1_MAP(FW_DETAIL_ENUM_ENTRY, __VA_ARGS__)}); \
-    }();                                                                                               \
+    }();                                                                                                   \
     }

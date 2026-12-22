@@ -7,7 +7,8 @@ namespace fw {
 // ---- sync groups ----
 
 // Each of these holds b.mu.
-void Container::Core::push_group(BlockRt& b, std::deque<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs, Time stamp, SteadyTime now) {
+void Container::Core::push_group(BlockRt& b, std::deque<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs,
+                                 Time stamp, SteadyTime now) {
     auto& s = *b.sync;
     if (q.size() >= s.depth) {
         q.pop_front();
@@ -89,7 +90,8 @@ void Container::Core::take_anchor_group(BlockRt& b, SteadyTime now) {
     auto& s = *b.sync;
     const Item* anchor = nullptr;
     for (auto p : s.ports)
-        if (!b.in[p].items.empty() && (!anchor || b.in[p].items.front().seq < anchor->seq)) anchor = &b.in[p].items.front();
+        if (!b.in[p].items.empty() && (!anchor || b.in[p].items.front().seq < anchor->seq))
+            anchor = &b.in[p].items.front();
     const std::int64_t at = anchor->msg.stamp.ns;
     auto count = [&](std::size_t p) { return b.in[s.ports[p]].items.size(); };
     auto stamp = [&](std::size_t p, std::size_t i) { return b.in[s.ports[p]].items[i].msg.stamp.ns; };
@@ -173,7 +175,8 @@ void Container::Core::sync_reset(BlockRt& b) {
     }
 }
 
-BlockRt* Container::Core::deliver_sync(BlockRt& t, std::size_t port, const AnyMsg& msg, SteadyTime now, std::unique_lock<std::mutex>& lk) {
+BlockRt* Container::Core::deliver_sync(BlockRt& t, std::size_t port, const AnyMsg& msg, SteadyTime now,
+                                       std::unique_lock<std::mutex>& lk) {
     auto& in = t.in[port];
     auto& s = *t.sync;
     const std::int64_t stamp = msg.stamp.ns;
@@ -194,7 +197,8 @@ BlockRt* Container::Core::deliver_sync(BlockRt& t, std::size_t port, const AnyMs
     const auto finish = [&]() -> BlockRt* {
         if (s.timeout_ns || s.formed || !s.lost_unformed || s.no_group_warned) return &t;
         s.no_group_warned = true;
-        const std::string why = "sync block '" + t.name + "': items are being dropped and no group has formed yet; "
+        const std::string why = "sync block '" + t.name +
+                                "': items are being dropped and no group has formed yet; "
                                 "check that the stamps of its ports line up (warned once)";
         lk.unlock();
         emit(Severity::warning, why);
@@ -238,7 +242,8 @@ std::optional<SteadyTime> Container::Core::check_sync_timeouts() {
                 if (!anchor) break;
                 const std::int64_t left = anchor->arrived_ros + *b.sync->timeout_ns - now_ros;
                 if (left > 0) {  // the ROS clock may run at another rate: look again then, at least 1 ms later
-                    const SteadyTime t = now + std::max(std::chrono::nanoseconds(left), std::chrono::nanoseconds(1000000));
+                    const SteadyTime t = now +
+                                         std::max(std::chrono::nanoseconds(left), std::chrono::nanoseconds(1000000));
                     if (!next || t < *next) next = t;
                     break;
                 }

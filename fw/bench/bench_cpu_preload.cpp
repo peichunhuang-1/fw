@@ -106,7 +106,8 @@ void make_project(const fs::path& root, int blocks) {
     sub += "ports:\n  inputs:\n    in: { to: b0.x }\n  outputs:\n    out: { from: b9.y }\n";
     write(root / "graphs" / "subgraphs" / "chain10.subgraph.yaml", sub);
     std::string p = "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      src: { driver: pre_src }\n";
-    for (int i = 0; i < 20; ++i) p += "      s" + std::to_string(i) + ": { subgraph: subgraphs/chain10.subgraph.yaml }\n";
+    for (int i = 0; i < 20; ++i)
+        p += "      s" + std::to_string(i) + ": { subgraph: subgraphs/chain10.subgraph.yaml }\n";
     p += "      sink: { algorithm: pre_sink }\nedges:\n  - src.out -> s0.in\n";
     for (int i = 1; i < 20; ++i) p += "  - s" + std::to_string(i - 1) + ".out -> s" + std::to_string(i) + ".in\n";
     p += "  - s19.out -> sink.x\n";
@@ -278,16 +279,17 @@ int main(int argc, char** argv) {
         fb::Json::Object m;
         m.add("library_blocks", n).add("graph_blocks", blocks).add("starts", repeat);
         std::printf("%-14s", cname.c_str());
-        for (const char* st : {"load", "parse_flat", "parse_sub", "validate", "configure", "ttff", "par_first", "par_second"}) {
+        for (const char* st :
+             {"load", "parse_flat", "parse_sub", "validate", "configure", "ttff", "par_first", "par_second"}) {
             auto v = stages[st];
             if (v.empty()) continue;
-            auto med = [&](std::int64_t Stage::*f) {
+            auto med = [&](std::int64_t Stage::* f) {
                 std::vector<std::int64_t> x;
                 for (const auto& s : v) x.push_back(s.*f);
                 std::sort(x.begin(), x.end());
                 return x[x.size() / 2];
             };
-            auto hi = [&](std::int64_t Stage::*f) {
+            auto hi = [&](std::int64_t Stage::* f) {
                 std::int64_t h = 0;
                 for (const auto& s : v) h = std::max(h, s.*f);
                 return h;

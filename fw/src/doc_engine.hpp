@@ -149,8 +149,8 @@ std::optional<std::string> probe_doxygen(const std::string& doxygen_bin = {});
 bool build_doc_index(const BuildOptions& opts, DocIndex& out, std::string& error);
 
 // Convenience: build the official built-in fw DocIndex from <include_dir>/fw/**.
-bool build_builtin_doc_index(const std::filesystem::path& include_dir, const std::string& fw_version,
-                             DocIndex& out, std::string& error, const std::string& doxygen_bin = {});
+bool build_builtin_doc_index(const std::filesystem::path& include_dir, const std::string& fw_version, DocIndex& out,
+                             std::string& error, const std::string& doxygen_bin = {});
 
 // Convenience: build a user project's DocIndex from <project_root>/{types,params}/**/*.hpp + optional manifest.
 bool build_project_doc_index(const std::filesystem::path& project_root, const std::string& package_name,

@@ -9,5 +9,5 @@ public:
 };
 }  // namespace
 
-FW_REGISTER_DEVICE(Encoder, OUTPUTS(("angle", double)), ON_READ(&Encoder::read), ON(("cmd", double, trigger), &Encoder::write),
-                   PERIOD(5ms));
+FW_REGISTER_DEVICE(Encoder, OUTPUTS(("angle", double)), ON_READ(&Encoder::read),
+                   ON(("cmd", double, trigger), &Encoder::write), PERIOD(5ms));

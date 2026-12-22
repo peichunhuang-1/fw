@@ -191,9 +191,7 @@ TEST_CASE(an_unknown_reader_is_refused) {
     threw = false;
     try {
         shm::Reader r(w.name() + ".gone", "rx#stream", bell, false);
-    } catch (const std::runtime_error&) {
-        threw = true;
-    }
+    } catch (const std::runtime_error&) { threw = true; }
     CHECK(threw);
 }
 

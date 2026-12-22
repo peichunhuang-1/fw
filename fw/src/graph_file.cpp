@@ -28,7 +28,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-
 class Parser : public internal::YamlReader {
 public:
     Parser(std::string path, const TreeTexts& unsaved) : YamlReader(std::move(path)), unsaved_(unsaved) {}
@@ -56,8 +55,9 @@ public:
         gf.spec.file_text = text;
         gf.spec.file_sha256 = gf.sha256;
         if (gf.project_root.empty()) {
-            errors_.push_back(path_ + ": no package.xml in this folder or above; a graph file lives in a "
-                                     "project's graphs/ folder");
+            errors_.push_back(path_ +
+                              ": no package.xml in this folder or above; a graph file lives in a "
+                              "project's graphs/ folder");
             diagnostics_.push_back({Severity::error, errors_.back(), {}});
         }
 
@@ -69,7 +69,8 @@ public:
                 has_version = true;
                 if (auto n = integer(v, "version")) {
                     gf.version = static_cast<int>(*n);
-                    if (*n != 1) error(v, "version " + std::to_string(*n) + " is not supported; this fw reads version 1");
+                    if (*n != 1)
+                        error(v, "version " + std::to_string(*n) + " is not supported; this fw reads version 1");
                 }
             } else if (k == "ros_distro") {
                 has_distro = true;
@@ -121,24 +122,24 @@ public:
 private:
     GraphFileResult result_;
     std::set<std::string> block_names_;
-    std::string root_;  // the project root, for data URIs
+    std::string root_;                             // the project root, for data URIs
     std::map<std::string, TreeFileResult> trees_;  // tree files read, by path (relative to graphs/)
     const TreeTexts& unsaved_;
-    std::map<std::string, YAML::Node> sim_at_;  // where each block's sim: is written
+    std::map<std::string, YAML::Node> sim_at_;    // where each block's sim: is written
     std::map<std::string, YAML::Node> robot_at_;  // where each block's robot: is written
 
     // ---- sub-graphs ----
     // The sub-graph file being expanded: its names, and where its instance is written in the graph file
     struct SubCtx {
-        std::string prefix;                   // "left__", "nav__left__"
-        std::vector<std::string> path;        // instance path, outermost first
-        std::string ref, file, dir;           // as written, the file read, its folder
-        std::string package;                  // the installed package it came from (pkg://, or nested in one)
-        UriScope scope;                       // where its URIs resolve: the instance, an installed package's share
-        YAML::Node anchor;                    // the outermost instance's entry in the graph file
-        std::set<std::string> blocks;         // as written in the file
-        std::set<std::string> instances;      // nested sub-graph instances, as written
-        std::set<std::string> resources;      // private resources, as written
+        std::string prefix;               // "left__", "nav__left__"
+        std::vector<std::string> path;    // instance path, outermost first
+        std::string ref, file, dir;       // as written, the file read, its folder
+        std::string package;              // the installed package it came from (pkg://, or nested in one)
+        UriScope scope;                   // where its URIs resolve: the instance, an installed package's share
+        YAML::Node anchor;                // the outermost instance's entry in the graph file
+        std::set<std::string> blocks;     // as written in the file
+        std::set<std::string> instances;  // nested sub-graph instances, as written
+        std::set<std::string> resources;  // private resources, as written
     };
     // Where an edge was written: errors about it are told in that file
     struct EdgeSrc {
@@ -146,9 +147,9 @@ private:
         YAML::Node at;
     };
     SubCtx* sub_ = nullptr;
-    std::vector<std::string> sub_stack_;                    // files being expanded (cycles)
+    std::vector<std::string> sub_stack_;                          // files being expanded (cycles)
     std::vector<std::pair<std::string, std::string>> sub_files_;  // every file read and its sha256, in order
-    std::map<std::string, SubgraphInstance> instances_;     // by flattened name
+    std::map<std::string, SubgraphInstance> instances_;           // by flattened name
     struct ProbeTap {
         std::string ref;  // <instance>/<probe>
         bool record = false, publish = false;
@@ -156,8 +157,8 @@ private:
     };
     std::vector<ProbeTap> probe_taps_;  // taps: { probe: ... }, expanded once the instances are read
     std::map<std::string, SubgraphOrigin> origins_;
-    std::vector<EdgeSrc> edge_src_;                         // one per gf.spec.edges entry
-    std::map<std::string, EdgeSrc> pin_src_;                // a config pin's connection, by instance
+    std::vector<EdgeSrc> edge_src_;           // one per gf.spec.edges entry
+    std::map<std::string, EdgeSrc> pin_src_;  // a config pin's connection, by instance
     std::optional<PackageIndex> pkg_index_;
 
     // Positions are of the graph file: inside a sub-graph, its blocks are placed at their outermost instance
@@ -182,8 +183,8 @@ private:
     // A tree named relative to graphs/ inside an installed package's sub-graph is that package's: its graphs/trees/
     // are installed at share/<pkg>/trees/, pkg://<pkg>/<rel> (graphs/x.tree.yaml at pkg://<pkg>/x.tree.yaml)
     std::string package_tree(const std::string& path) const {
-        if (!sub_ || sub_->package.empty() || path.rfind("pkg://", 0) == 0 || path.empty() ||
-            path.front() == '/' || path.find("..") != std::string::npos)  // a bad name is reported as written
+        if (!sub_ || sub_->package.empty() || path.rfind("pkg://", 0) == 0 || path.empty() || path.front() == '/' ||
+            path.find("..") != std::string::npos)  // a bad name is reported as written
             return path;
         const std::string trees = "trees/";
         return "pkg://" + sub_->package + "/" + (path.rfind(trees, 0) == 0 ? path.substr(trees.size()) : path);
@@ -203,7 +204,8 @@ private:
                 diagnostics_.push_back(std::move(d));
             }
         }
-        if (!it->second.tree) note(at, "block '" + block + "': " + path + " has errors; they are reported in that file");
+        if (!it->second.tree)
+            note(at, "block '" + block + "': " + path + " has errors; they are reported in that file");
         return it->second.tree;
     }
 
@@ -228,7 +230,6 @@ private:
         return {};
     }
 
-
     // ---- boxes ----
     void boxes(const YAML::Node& n, GraphSpec& g) {
         if (!n.IsMap() || n.size() == 0) {
@@ -239,40 +240,53 @@ private:
             written_at("box:" + name, v);
             BoxSpec& box = g.box(name);
             const std::string what = "box '" + name + "'";
-            for (const auto& [k, x] : entries(v, what,
-                                              {"blocks", "workers", "priority", "stop_timeout", "eos_timeout", "connect_timeout", "stats_window",
-                                               "detection_min_samples", "tap_record", "tap_queue", "on_crash",
-                                               "restart_backoff", "max_restarts", "restart_window", "resources"})) {
+            for (const auto& [k, x] :
+                 entries(v, what,
+                         {"blocks", "workers", "priority", "stop_timeout", "eos_timeout", "connect_timeout",
+                          "stats_window", "detection_min_samples", "tap_record", "tap_queue", "on_crash",
+                          "restart_backoff", "max_restarts", "restart_window", "resources"})) {
                 const std::string kw = what + " " + k;
                 if (k == "blocks") blocks(x, name, g);
-                else if (k == "workers") { if (auto i = integer(x, kw, 1)) box.workers = static_cast<std::size_t>(*i); }
-                else if (k == "priority") priority(x, what, box.priority);
-                else if (k == "stop_timeout") { if (auto d = duration(x, kw)) box.stop_timeout = *d; }
-                else if (k == "eos_timeout") { if (auto d = duration(x, kw)) box.eos_timeout = *d; }
-                else if (k == "connect_timeout") { if (auto d = duration(x, kw)) box.connect_timeout = *d; }
-                else if (k == "stats_window") { if (auto d = duration(x, kw)) box.stats_window = *d; }
-                else if (k == "detection_min_samples") { if (auto i = integer(x, kw, 1)) box.detection_min_samples = static_cast<std::size_t>(*i); }
-                else if (k == "tap_record") { if (auto b = boolean(x, kw)) box.tap_record = *b; }
-                else if (k == "tap_queue") { if (auto i = integer(x, kw, 1)) box.tap_queue = static_cast<std::size_t>(*i); }
-                else if (k == "on_crash") {
+                else if (k == "workers") {
+                    if (auto i = integer(x, kw, 1)) box.workers = static_cast<std::size_t>(*i);
+                } else if (k == "priority") priority(x, what, box.priority);
+                else if (k == "stop_timeout") {
+                    if (auto d = duration(x, kw)) box.stop_timeout = *d;
+                } else if (k == "eos_timeout") {
+                    if (auto d = duration(x, kw)) box.eos_timeout = *d;
+                } else if (k == "connect_timeout") {
+                    if (auto d = duration(x, kw)) box.connect_timeout = *d;
+                } else if (k == "stats_window") {
+                    if (auto d = duration(x, kw)) box.stats_window = *d;
+                } else if (k == "detection_min_samples") {
+                    if (auto i = integer(x, kw, 1)) box.detection_min_samples = static_cast<std::size_t>(*i);
+                } else if (k == "tap_record") {
+                    if (auto b = boolean(x, kw)) box.tap_record = *b;
+                } else if (k == "tap_queue") {
+                    if (auto i = integer(x, kw, 1)) box.tap_queue = static_cast<std::size_t>(*i);
+                } else if (k == "on_crash") {
                     if (auto s = choice(x, kw, {"report", "restart"})) box.restart_on_crash = *s == "restart";
-                }
-                else if (k == "restart_backoff") { if (auto d = duration(x, kw)) box.restart_backoff = *d; }
-                else if (k == "restart_window") { if (auto d = duration(x, kw)) box.restart_window = *d; }
-                else if (k == "max_restarts") { if (auto i = integer(x, kw, 0)) box.max_restarts = static_cast<std::size_t>(*i); }
-                else if (k == "resources") resources(x, what, box);
+                } else if (k == "restart_backoff") {
+                    if (auto d = duration(x, kw)) box.restart_backoff = *d;
+                } else if (k == "restart_window") {
+                    if (auto d = duration(x, kw)) box.restart_window = *d;
+                } else if (k == "max_restarts") {
+                    if (auto i = integer(x, kw, 0)) box.max_restarts = static_cast<std::size_t>(*i);
+                } else if (k == "resources") resources(x, what, box);
             }
         }
     }
 
-
     void priority(const YAML::Node& n, const std::string& what, BoxPriority& p) {
         const std::string pw = what + " priority";
         for (const auto& [k, x] : entries(n, pw, {"nice", "realtime", "cpus", "lock_memory"})) {
-            if (k == "nice") { if (auto i = integer(x, pw + " nice", -20, 19)) p.nice = static_cast<int>(*i); }
-            else if (k == "realtime") { if (auto i = integer(x, pw + " realtime", 1, 99)) p.realtime = static_cast<int>(*i); }
-            else if (k == "lock_memory") { if (auto b = boolean(x, pw + " lock_memory")) p.lock_memory = *b; }
-            else if (k == "cpus") {
+            if (k == "nice") {
+                if (auto i = integer(x, pw + " nice", -20, 19)) p.nice = static_cast<int>(*i);
+            } else if (k == "realtime") {
+                if (auto i = integer(x, pw + " realtime", 1, 99)) p.realtime = static_cast<int>(*i);
+            } else if (k == "lock_memory") {
+                if (auto b = boolean(x, pw + " lock_memory")) p.lock_memory = *b;
+            } else if (k == "cpus") {
                 if (!x.IsSequence()) {
                     error(x, pw + " cpus is a list of CPU numbers, e.g. [2, 3]");
                     continue;
@@ -286,7 +300,8 @@ private:
 
     // ---- blocks ----
     void blocks(const YAML::Node& n, const std::string& box, GraphSpec& g) {
-        for (const auto& [name, v] : entries(n, sub_ ? std::string("the sub-graph's blocks") : "box '" + box + "' blocks", all_keys(n))) {
+        for (const auto& [name, v] :
+             entries(n, sub_ ? std::string("the sub-graph's blocks") : "box '" + box + "' blocks", all_keys(n))) {
             const std::string what = "block '" + name + "'";
             const std::string full = sub_ ? sub_->prefix + name : name;
             if (!block_names_.insert(full).second) {
@@ -305,28 +320,54 @@ private:
             if (sub_)
                 for (const char* k : {"hardware", "sim", "robot"})
                     if (v.IsMap() && v[k])
-                        error(v[k], what + ": " + k + " belongs to the parent graph: it writes hardware: and sim: on the "
-                                    "instance, through the sub-graph's ports (ports: sim:, an input fed by robot://<robot>/hardware)"),
+                        error(
+                            v[k],
+                            what + ": " + k +
+                                " belongs to the parent graph: it writes hardware: and sim: on the "
+                                "instance, through the sub-graph's ports (ports: sim:, an input fed by robot://<robot>/hardware)"),
                             code("subgraph_parent_key");
             if (sub_) origins_[full] = {sub_->path, sub_->ref, sub_->file, name};
             GraphSpec::Block b;
             b.name = full;
             written_at("block:" + full, v);
             b.box = box;
-            const auto items = entries(v, what, {"algorithm", "driver", "device", "ros", "tree", "transport", "threads",
-                                                 "queue", "max_wait", "topics", "service", "file", "on_error",
-                                                 "restart_backoff", "max_restarts", "restart_window", "input_timeout", "init", "op",
-                                                 "watchdog", "actuate", "period", "sim", "targets", "hardware", "robot"});
+            const auto items = entries(v, what, {"algorithm",
+                                                 "driver",
+                                                 "device",
+                                                 "ros",
+                                                 "tree",
+                                                 "transport",
+                                                 "threads",
+                                                 "queue",
+                                                 "max_wait",
+                                                 "topics",
+                                                 "service",
+                                                 "file",
+                                                 "on_error",
+                                                 "restart_backoff",
+                                                 "max_restarts",
+                                                 "restart_window",
+                                                 "input_timeout",
+                                                 "init",
+                                                 "op",
+                                                 "watchdog",
+                                                 "actuate",
+                                                 "period",
+                                                 "sim",
+                                                 "targets",
+                                                 "hardware",
+                                                 "robot"});
             int kinds = 0;
             for (const auto& [k, x] : items) {
                 if (k == "algorithm" || k == "driver" || k == "device" || k == "ros" || k == "tree" ||
                     k == "transport") {
                     ++kinds;
                     if (sub_ && k == "ros") {  // its topic and service names are the graph's
-                        error(x, what + ": a ROS boundary belongs to the parent graph: its topic and service names are "
-                                        "the graph's, and every instance would use the same ones; expose the port "
-                                        "(ports: inputs: / outputs:) and place the ros block in the graph that places "
-                                        "the sub-graph"),
+                        error(x, what +
+                                     ": a ROS boundary belongs to the parent graph: its topic and service names are "
+                                     "the graph's, and every instance would use the same ones; expose the port "
+                                     "(ports: inputs: / outputs:) and place the ros block in the graph that places "
+                                     "the sub-graph"),
                             code("subgraph_parent_key");
                         continue;
                     }
@@ -362,7 +403,9 @@ private:
                     continue;  // an mcap driver's binding: below, once the kind is known
                 } else if (k == "on_error") {
                     if (auto o = choice(x, what + " on_error", {"report", "restart", "stop_box"}))
-                        b.on_error = *o == "report" ? OnError::report : *o == "restart" ? OnError::restart : OnError::stop_box;
+                        b.on_error = *o == "report"    ? OnError::report
+                                     : *o == "restart" ? OnError::restart
+                                                       : OnError::stop_box;
                 } else if (k == "restart_backoff") {
                     if (auto d = duration(x, what + " restart_backoff")) b.restart_backoff = *d;
                 } else if (k == "restart_window") {
@@ -407,7 +450,8 @@ private:
                     for (const auto& t : x)
                         if (auto s = choice(t, what + " targets", {"real", "sim"})) {
                             const Target tg = *s == "sim" ? Target::sim : Target::real;
-                            if (std::find(b.targets.begin(), b.targets.end(), tg) == b.targets.end()) b.targets.push_back(tg);
+                            if (std::find(b.targets.begin(), b.targets.end(), tg) == b.targets.end())
+                                b.targets.push_back(tg);
                         }
                     if (b.targets.empty()) error(x, what + " targets names at least one target (real, sim)");
                 }
@@ -418,13 +462,17 @@ private:
                 continue;
             }
             if (kinds != 1) {
-                error(v, what + " names its kind once: algorithm: <type>, driver: <type>, device: <type>, ros: <type> or "
-                                "tree: <file>" + std::string(kinds == 0 ? " (a block only in the simulated world has "
-                                                                          "targets: [sim] and its sim: bindings instead)" : ""));
+                error(v, what +
+                             " names its kind once: algorithm: <type>, driver: <type>, device: <type>, ros: <type> or "
+                             "tree: <file>" +
+                             std::string(kinds == 0 ? " (a block only in the simulated world has "
+                                                      "targets: [sim] and its sim: bindings instead)"
+                                                    : ""));
                 continue;
             }
             if (b.kind == "tree" && v["queue"])
-                error(v["queue"], what + ": a behavior block's input queues are set in its tree file (inputs: <name>: queue:)");
+                error(v["queue"],
+                      what + ": a behavior block's input queues are set in its tree file (inputs: <name>: queue:)");
             for (const auto& [k, x] : items) {
                 if (k == "file") {  // an mcap driver's data
                     if (b.kind != "driver") {
@@ -433,7 +481,8 @@ private:
                     }
                     if (x.IsSequence()) {
                         for (const auto& f : x)
-                            if (auto u = scalar(f, what + " file")) b.files.push_back(uri_path(f, *u, "bags://", "bags"));
+                            if (auto u = scalar(f, what + " file"))
+                                b.files.push_back(uri_path(f, *u, "bags://", "bags"));
                     } else if (auto u = scalar(x, what + " file")) {
                         b.files.push_back(uri_path(x, *u, "bags://", "bags"));
                     }
@@ -470,12 +519,14 @@ private:
             if (k == "subgraph") {
                 if (auto s = scalar(x, what + " subgraph")) ref = *s;
             } else if (sub_) {  // a world's resource or a robot's entry is the parent graph's to name
-                error(x, what + ": " + k + " belongs to the parent graph; the sub-graph passes it on through its ports "
-                                "(ports: sim:, or an input fed by robot://<robot>/hardware)");
+                error(x, what + ": " + k +
+                             " belongs to the parent graph; the sub-graph passes it on through its ports "
+                             "(ports: sim:, or an input fed by robot://<robot>/hardware)");
                 code("subgraph_parent_key");
             } else {
                 for (const auto& [name, e] : entries(x, what + " " + k, all_keys(x)))
-                    if (auto t = scalar(e, what + " " + k + " '" + name + "'")) (k == "sim" ? sim : hardware)[name] = *t;
+                    if (auto t = scalar(e, what + " " + k + " '" + name + "'"))
+                        (k == "sim" ? sim : hardware)[name] = *t;
                 if (k == "sim") sim_at = x;
             }
         }
@@ -581,8 +632,9 @@ private:
             if (!blk) {
                 std::string list;
                 for (const auto& [n, b] : inst.sim) list += (list.empty() ? "" : ", ") + n;
-                error(sim_at[port] ? sim_at[port] : sim_at, what + " sim '" + port + "': " + ref + " has no ports: sim: '" + port +
-                                                                "' (it has " + (list.empty() ? std::string("none") : list) + ")");
+                error(sim_at[port] ? sim_at[port] : sim_at, what + " sim '" + port + "': " + ref +
+                                                                " has no ports: sim: '" + port + "' (it has " +
+                                                                (list.empty() ? std::string("none") : list) + ")");
                 code("subgraph_port");
                 continue;
             }
@@ -603,19 +655,22 @@ private:
             return;
         }
         if (!root.IsMap()) {
-            error(root, "a sub-graph file is a YAML mapping (version, description, blocks, resources, groups, edges, ports)");
+            error(root,
+                  "a sub-graph file is a YAML mapping (version, description, blocks, resources, groups, edges, ports)");
             return;
         }
-        static const std::vector<std::string> parents = {"boxes", "robots", "sim", "mode", "cores", "use_sim_time",
-                                                         "ros_distro", "taps"};
-        std::vector<std::string> known = {"version", "description", "blocks", "resources", "groups", "edges", "ports", "probes"};
+        static const std::vector<std::string> parents = {"boxes", "robots",       "sim",        "mode",
+                                                         "cores", "use_sim_time", "ros_distro", "taps"};
+        std::vector<std::string> known = {"version", "description", "blocks", "resources",
+                                          "groups",  "edges",       "ports",  "probes"};
         known.insert(known.end(), parents.begin(), parents.end());
         std::map<std::string, YAML::Node> at;
         for (const auto& [k, x] : entries(root, "the sub-graph", known)) {
             if (std::find(parents.begin(), parents.end(), k) != parents.end()) {
                 error(x, k == "boxes" ? "a sub-graph runs in the box of its instance: it has blocks:, not boxes:"
-                     : k == "robots" || k == "sim" ? k + " belongs to the parent graph: a sub-graph drives no robot of its own"
-                                                   : k + " belongs to the parent graph, not to a sub-graph");
+                         : k == "robots" || k == "sim"
+                             ? k + " belongs to the parent graph: a sub-graph drives no robot of its own"
+                             : k + " belongs to the parent graph, not to a sub-graph");
                 code("subgraph_parent_key");
                 continue;
             }
@@ -624,12 +679,14 @@ private:
         if (!at.count("version")) {
             error(root, "version is required (version: 1)");
         } else if (auto n = integer(at["version"], "version"); n && *n != 1) {
-            error(at["version"], "version " + std::to_string(*n) + " is not supported; this fw reads sub-graph version 1");
+            error(at["version"],
+                  "version " + std::to_string(*n) + " is not supported; this fw reads sub-graph version 1");
         }
         if (at.count("description"))
             if (auto d = scalar(at["description"], "description")) inst.description = *d;
         if (!at.count("blocks") || !at["blocks"].IsMap() || at["blocks"].size() == 0) {
-            error(at.count("blocks") ? at["blocks"] : root, "a sub-graph declares its blocks (blocks: <name>: { algorithm: <type> })");
+            error(at.count("blocks") ? at["blocks"] : root,
+                  "a sub-graph declares its blocks (blocks: <name>: { algorithm: <type> })");
             return;
         }
         for (const auto& kv : at["blocks"]) {
@@ -662,8 +719,9 @@ private:
                 const YAML::Node gat = at["groups"][gr.name];
                 for (auto& b : gr.blocks) {
                     if (sub_->instances.count(b))
-                        error(gat, "group '" + gr.name + "' names the sub-graph instance '" + b + "': its blocks are in "
-                                   "that sub-graph's own groups"),
+                        error(gat, "group '" + gr.name + "' names the sub-graph instance '" + b +
+                                       "': its blocks are in "
+                                       "that sub-graph's own groups"),
                             code("subgraph_group");
                     else if (!sub_->blocks.count(b))
                         error(gat, "group '" + gr.name + "' names '" + b + "', which is not a block of this sub-graph");
@@ -684,16 +742,19 @@ private:
                 auto e = tmp.edges[i];
                 const EdgeSrc& src = srcs[i];
                 if (e.from.rfind("robot://", 0) == 0 || e.to.rfind("robot://", 0) == 0) {
-                    error(src.at, "edge '" + e.from + " -> " + e.to + "': robot:// belongs to the parent graph: a "
-                                  "sub-graph drives no robot of its own; take the hardware in through an input (ports: "
-                                  "inputs: hw: { to: <block>.<port> }) and connect robot://<robot>/hardware -> "
-                                  "<instance>.hw in the parent"),
+                    error(src.at,
+                          "edge '" + e.from + " -> " + e.to +
+                              "': robot:// belongs to the parent graph: a "
+                              "sub-graph drives no robot of its own; take the hardware in through an input (ports: "
+                              "inputs: hw: { to: <block>.<port> }) and connect robot://<robot>/hardware -> "
+                              "<instance>.hw in the parent"),
                         code("subgraph_parent_key");
                     continue;
                 }
                 const auto from = inner_ref(e.from, true), to = inner_ref(e.to, false);
                 if (!from.second.empty() || !to.second.empty()) {
-                    error(src.at, "edge '" + e.from + " -> " + e.to + "': " + (from.second.empty() ? to.second : from.second));
+                    error(src.at,
+                          "edge '" + e.from + " -> " + e.to + "': " + (from.second.empty() ? to.second : from.second));
                     continue;
                 }
                 e.from = from.first;
@@ -712,8 +773,9 @@ private:
         const auto dot = ref.find('.');
         if (dot == std::string::npos) {
             if (source && sub_->resources.count(ref)) return {sub_->prefix + ref, {}};
-            return {ref, "'" + ref + "' is not a resource of this sub-graph (one of the parent's box comes in through "
-                         "ports: resources:)"};
+            return {ref, "'" + ref +
+                             "' is not a resource of this sub-graph (one of the parent's box comes in through "
+                             "ports: resources:)"};
         }
         const std::string b = ref.substr(0, dot);
         if (sub_->blocks.count(b) || sub_->instances.count(b)) return {sub_->prefix + ref, {}};
@@ -721,8 +783,8 @@ private:
     }
 
     // ports: inputs / outputs / resources: name -> { to: block.port | [..] } or { from: block.port }
-    // probes: { <name>: [block.port, block, ...] }: sets of taps a parent turns on by name ({ probe: <instance>/<name> });
-    // an entry with a dot is an output, one without a behavior block's trace. Each names a block of this sub-graph.
+    // probes: { <name>: [block.port, block, ...] }: sets of taps a parent turns on by name ({ probe: <instance>/<name>
+    // }); an entry with a dot is an output, one without a behavior block's trace. Each names a block of this sub-graph.
     void probes(const YAML::Node& n, SubgraphInstance& inst) {
         for (const auto& [name, list] : entries(n, "probes", all_keys(n))) {
             const std::string pw = "probes '" + name + "'";
@@ -756,7 +818,8 @@ private:
             auto s = scalar(x, what);
             if (!s) return std::nullopt;
             const auto dot = s->find('.');
-            if (dot == std::string::npos || dot == 0 || dot + 1 == s->size() || s->find('.', dot + 1) != std::string::npos) {
+            if (dot == std::string::npos || dot == 0 || dot + 1 == s->size() ||
+                s->find('.', dot + 1) != std::string::npos) {
                 error(x, what + ": '" + *s + "' is not block.port");
                 return std::nullopt;
             }
@@ -773,7 +836,8 @@ private:
             for (const auto& [port, p] : entries(x, "ports " + k, all_keys(x))) {
                 const std::string pw = "ports " + k + " '" + port + "'";
                 if (!names.insert(port).second) {
-                    error(p, pw + ": a port name is used once across inputs, outputs, resources, calls, serves and sim");
+                    error(p,
+                          pw + ": a port name is used once across inputs, outputs, resources, calls, serves and sim");
                     continue;
                 }
                 if (port.find('.') != std::string::npos || port.find(kSubgraphSeparator) != std::string::npos) {
@@ -782,17 +846,20 @@ private:
                 }
                 if (port == kSubgraphConfigPin) {
                     error(p, pw + ": 'config' is every instance's own input for its config overrides file (connect "
-                                 "config://<file> -> <instance>.config); name this port otherwise");
+                                  "config://<file> -> <instance>.config); name this port otherwise");
                     code("subgraph_port");
                     continue;
                 }
-                // One inner port: outputs and calls (from), serves (to), sim (bind); inputs and resources: one or more (to)
+                // One inner port: outputs, calls (from), serves (to), sim (bind); inputs, resources: one or more (to)
                 const std::string key = k == "outputs" || k == "calls" ? "from" : k == "sim" ? "bind" : "to";
                 const bool single = k != "inputs" && k != "resources";
                 for (const auto& [pk, px] : entries(p, pw, {key})) {
                     if (single) {
                         if (auto r = inner(px, pw + " " + key))
-                            (k == "outputs" ? inst.outputs : k == "calls" ? inst.calls : k == "serves" ? inst.serves : inst.sim)[port] = *r;
+                            (k == "outputs"  ? inst.outputs
+                             : k == "calls"  ? inst.calls
+                             : k == "serves" ? inst.serves
+                                             : inst.sim)[port] = *r;
                         continue;
                     }
                     auto& list = k == "inputs" ? inst.inputs[port] : inst.resources[port];
@@ -816,8 +883,10 @@ private:
         const std::string what = "sub-graph instance '" + inst.name + "' config overrides " + inst.config;
         for (const auto& e : g.edges)
             if (e.scope.instance.empty() && (e.from == inst.config || e.from.rfind(inst.config + ":", 0) == 0)) {
-                error_in(src, what + ": a config overrides file feeds only config pins; it is no parameter structure "
-                                     "(it also feeds " + e.to + ")");
+                error_in(src, what +
+                                  ": a config overrides file feeds only config pins; it is no parameter structure "
+                                  "(it also feeds " +
+                                  e.to + ")");
                 code("subgraph_config");
                 return;
             }
@@ -844,16 +913,19 @@ private:
         std::string known;
         for (const auto& f : inst.config_files) known += (known.empty() ? "" : ", ") + f.key;
         if (part->kind != ParamNode::Kind::map) {
-            error_in(src, what + ": " + path + ":" + std::to_string(part->line) + ": the overrides are a mapping of the config "
-                                 "files the instance reads (" + (known.empty() ? "it reads none" : known) + ")");
+            error_in(src, what + ": " + path + ":" + std::to_string(part->line) +
+                              ": the overrides are a mapping of the config "
+                              "files the instance reads (" +
+                              (known.empty() ? "it reads none" : known) + ")");
             code("subgraph_config");
             return;
         }
         for (const auto& k : part->keys)
-            if (std::none_of(inst.config_files.begin(), inst.config_files.end(), [&](const auto& f) { return f.key == k.name; })) {
-                error_in(src, what + ": " + path + ":" + std::to_string(k.line) + ":" + std::to_string(k.column) + ": '" + k.name +
-                                     "' is not a config file that " + inst.subgraph + " reads (" +
-                                     (known.empty() ? "it reads none" : "it reads " + known) + ")");
+            if (std::none_of(inst.config_files.begin(), inst.config_files.end(),
+                             [&](const auto& f) { return f.key == k.name; })) {
+                error_in(src, what + ": " + path + ":" + std::to_string(k.line) + ":" + std::to_string(k.column) +
+                                  ": '" + k.name + "' is not a config file that " + inst.subgraph + " reads (" +
+                                  (known.empty() ? "it reads none" : "it reads " + known) + ")");
                 code("subgraph_config");
             }
     }
@@ -864,17 +936,21 @@ private:
         const std::string what = "edge '" + e.from + " -> " + e.to + "'";
         auto& inst = instances_.at(e.to.substr(0, e.to.find('.')));
         if (inst.instance_path.size() != 1) {
-            error_in(src, what + ": the config pin is connected where the outermost instance is placed; a nested instance's "
-                              "config files are keys of that instance's overrides file (<instance>/<file>.yaml:)");
+            error_in(src,
+                     what +
+                         ": the config pin is connected where the outermost instance is placed; a nested instance's "
+                         "config files are keys of that instance's overrides file (<instance>/<file>.yaml:)");
             code("subgraph_port");
         } else if (e.from.rfind("config://", 0) != 0) {
-            error_in(src, what + ": an instance's config pin takes a config overrides file: config://<file>.yaml[#/part]");
+            error_in(src,
+                     what + ": an instance's config pin takes a config overrides file: config://<file>.yaml[#/part]");
             code("subgraph_port");
         } else if (e.from.find(':', 9) != std::string::npos) {
             error_in(src, what + ": a config overrides file has no port (config://<file>.yaml[#/part])");
             code("subgraph_port");
         } else if (!inst.config.empty()) {
-            error_in(src, what + ": '" + inst.name + ".config' is connected already (to " + inst.config + "); an instance takes one "
+            error_in(src, what + ": '" + inst.name + ".config' is connected already (to " + inst.config +
+                              "); an instance takes one "
                               "overrides file");
             code("subgraph_port");
         } else {
@@ -899,12 +975,16 @@ private:
             return s.empty() ? std::string("none") : s;
         };
         if (source) {
-            if (auto o = inst.outputs.find(port); o != inst.outputs.end()) return instance_port(o->second, true, err, depth + 1);
-            if (auto c = inst.calls.find(port); c != inst.calls.end()) return instance_port(c->second, true, err, depth + 1);
+            if (auto o = inst.outputs.find(port); o != inst.outputs.end())
+                return instance_port(o->second, true, err, depth + 1);
+            if (auto c = inst.calls.find(port); c != inst.calls.end())
+                return instance_port(c->second, true, err, depth + 1);
             err = inst.inputs.count(port) || inst.resources.count(port) || inst.serves.count(port)
-                      ? "'" + ref + "' is an input of the sub-graph instance '" + inst.name + "'; connect from one of its outputs (" + list(inst.outputs) + ")"
-                      : "the sub-graph instance '" + inst.name + "' (" + inst.subgraph + ") has no output '" + port + "' (its outputs: " +
-                            list(inst.outputs) + (inst.calls.empty() ? "" : "; calls: " + list(inst.calls)) + ")";
+                      ? "'" + ref + "' is an input of the sub-graph instance '" + inst.name +
+                            "'; connect from one of its outputs (" + list(inst.outputs) + ")"
+                      : "the sub-graph instance '" + inst.name + "' (" + inst.subgraph + ") has no output '" + port +
+                            "' (its outputs: " + list(inst.outputs) +
+                            (inst.calls.empty() ? "" : "; calls: " + list(inst.calls)) + ")";
             return {};
         }
         const std::vector<std::string>* to = nullptr;
@@ -914,9 +994,11 @@ private:
         if (auto v = inst.serves.find(port); v != inst.serves.end()) to = &(served = {v->second});
         if (!to) {
             err = inst.outputs.count(port) || inst.calls.count(port)
-                      ? "'" + ref + "' is an output of the sub-graph instance '" + inst.name + "'; connect into one of its inputs (" + list(inst.inputs) + ")"
-                      : "the sub-graph instance '" + inst.name + "' (" + inst.subgraph + ") has no input '" + port + "' (its inputs: " +
-                            list(inst.inputs) + (inst.resources.empty() ? "" : "; resources: " + list(inst.resources)) +
+                      ? "'" + ref + "' is an output of the sub-graph instance '" + inst.name +
+                            "'; connect into one of its inputs (" + list(inst.inputs) + ")"
+                      : "the sub-graph instance '" + inst.name + "' (" + inst.subgraph + ") has no input '" + port +
+                            "' (its inputs: " + list(inst.inputs) +
+                            (inst.resources.empty() ? "" : "; resources: " + list(inst.resources)) +
                             (inst.serves.empty() ? "" : "; serves: " + list(inst.serves)) + ")";
             return {};
         }
@@ -959,8 +1041,10 @@ private:
                 return it != instances_.end() && it->second.resources.count(e.to.substr(dot + 1)) > 0;
             }();
             if (resource_port && e.from.find('.') != std::string::npos) {
-                error_in(src, "edge '" + e.from + " -> " + e.to + "': '" + e.to + "' takes a resource of the box: connect a "
-                              "resource's name (map -> " + e.to + ")");
+                error_in(src, "edge '" + e.from + " -> " + e.to + "': '" + e.to +
+                                  "' takes a resource of the box: connect a "
+                                  "resource's name (map -> " +
+                                  e.to + ")");
                 code("subgraph_port");
                 continue;
             }
@@ -981,7 +1065,8 @@ private:
             std::string path;
             for (const auto& p : inst.instance_path) path += (path.empty() ? "" : "/") + p;
             for (auto& e : g.edges)
-                if (e.scope.instance == path || e.scope.instance.rfind(path + "/", 0) == 0) e.scope.overrides = inst.config;
+                if (e.scope.instance == path || e.scope.instance.rfind(path + "/", 0) == 0)
+                    e.scope.overrides = inst.config;
         }
         // The config files each top-level instance reads: the keys its overrides file may have
         for (auto& [n, inst] : instances_) {
@@ -993,7 +1078,9 @@ private:
                     if (e.scope.instance != n && e.scope.instance.rfind(n + "/", 0) != 0) continue;
                     std::string file = end->substr(9);
                     file = file.substr(0, file.find_first_of("#:"));
-                    const std::string nested = e.scope.instance.size() > n.size() ? e.scope.instance.substr(n.size() + 1) + "/" : "";
+                    const std::string nested = e.scope.instance.size() > n.size()
+                                                   ? e.scope.instance.substr(n.size() + 1) + "/"
+                                                   : "";
                     files[nested + file] = {nested + file, file, e.scope.package_root};
                 }
             inst.config_files.clear();
@@ -1018,8 +1105,9 @@ private:
             for (const auto& e : g.edges)
                 if (e.from.rfind("robot://", 0) == 0 && e.to.rfind(n + kSubgraphSeparator, 0) == 0) used = true;
             if (!used) {
-                error(root, "sub-graph instance '" + n + "' has hardware:, and no robot://<robot>/hardware connection reaches "
-                            "its blocks (connect it to the input of its ports that takes the hardware)");
+                error(root, "sub-graph instance '" + n +
+                                "' has hardware:, and no robot://<robot>/hardware connection reaches "
+                                "its blocks (connect it to the input of its ports that takes the hardware)");
                 code("subgraph_port");
             }
         }
@@ -1036,7 +1124,9 @@ private:
         // A key of an inner behavior block: <instance>/<block>/<key> -> <instance>__<block>/<key>
         auto inner_key = [&](std::string& ref) {
             const auto first = ref.find('/');
-            if (first == std::string::npos || !instances_.count(ref.substr(0, first)) || origins_.count(ref.substr(0, first))) return true;
+            if (first == std::string::npos || !instances_.count(ref.substr(0, first)) ||
+                origins_.count(ref.substr(0, first)))
+                return true;
             std::string b = ref.substr(0, first);
             for (std::size_t at = first; at != std::string::npos;) {
                 const auto next = ref.find('/', at + 1);
@@ -1053,13 +1143,15 @@ private:
         for (auto& t : g.taps) {
             if (!t.key.empty() && !inner_key(t.key)) {
                 error(root["taps"] ? root["taps"] : root,
-                      "tap key '" + t.key + "': no such behavior block inside a sub-graph instance (<instance>/<block>/<key>)");
+                      "tap key '" + t.key +
+                          "': no such behavior block inside a sub-graph instance (<instance>/<block>/<key>)");
                 code("subgraph_port");
                 continue;
             }
             if ((!t.output.empty() && !inner_block(t.output)) || (!t.trace.empty() && !inner_block(t.trace))) {
-                error(root["taps"] ? root["taps"] : root, "tap '" + (t.output.empty() ? t.trace : t.output) +
-                                                             "': no such block inside a sub-graph instance (<instance>/<block>.<port>)");
+                error(root["taps"] ? root["taps"] : root,
+                      "tap '" + (t.output.empty() ? t.trace : t.output) +
+                          "': no such block inside a sub-graph instance (<instance>/<block>.<port>)");
                 code("subgraph_port");
                 continue;
             }
@@ -1074,11 +1166,13 @@ private:
         for (const auto& p : probe_taps_) {
             const auto slash = p.ref.rfind('/');
             std::string inst_name = slash == std::string::npos ? std::string() : p.ref.substr(0, slash);
-            for (std::size_t i; (i = inst_name.find('/')) != std::string::npos;) inst_name.replace(i, 1, kSubgraphSeparator);
+            for (std::size_t i; (i = inst_name.find('/')) != std::string::npos;)
+                inst_name.replace(i, 1, kSubgraphSeparator);
             const auto it = instances_.find(inst_name);
             if (slash == std::string::npos || it == instances_.end()) {
                 error(p.at, "tap probe '" + p.ref + "': a probe is named <instance>/<probe>, and '" +
-                                (slash == std::string::npos ? p.ref : p.ref.substr(0, slash)) + "' is no sub-graph instance");
+                                (slash == std::string::npos ? p.ref : p.ref.substr(0, slash)) +
+                                "' is no sub-graph instance");
                 code("subgraph_probe");
                 continue;
             }
@@ -1086,14 +1180,15 @@ private:
             if (probe == it->second.probes.end()) {
                 std::string names;
                 for (const auto& [k, v] : it->second.probes) names += (names.empty() ? "" : ", ") + k;
-                error(p.at, "tap probe '" + p.ref + "': " + it->second.subgraph + " has no probe '" + p.ref.substr(slash + 1) +
-                                "' (its probes: " + (names.empty() ? "none" : names) + ")");
+                error(p.at, "tap probe '" + p.ref + "': " + it->second.subgraph + " has no probe '" +
+                                p.ref.substr(slash + 1) + "' (its probes: " + (names.empty() ? "none" : names) + ")");
                 code("subgraph_probe");
                 continue;
             }
             for (const auto& e : probe->second) {
                 const bool output = e.find('.') != std::string::npos;
-                auto same = std::find_if(g.taps.begin(), g.taps.end(), [&](const TapSpec& t) { return output ? t.output == e : t.trace == e; });
+                auto same = std::find_if(g.taps.begin(), g.taps.end(),
+                                         [&](const TapSpec& t) { return output ? t.output == e : t.trace == e; });
                 if (same == g.taps.end()) {
                     TapSpec ts;
                     (output ? ts.output : ts.trace) = e;
@@ -1107,8 +1202,9 @@ private:
         for (const auto& gr : g.groups)
             for (const auto& b : gr.blocks)
                 if (instances_.count(b) && !origins_.count(gr.name))
-                    error(root["groups"] ? root["groups"] : root, "group '" + gr.name + "' names the sub-graph instance '" + b +
-                                                                     "': its blocks are in that sub-graph's own groups"),
+                    error(root["groups"] ? root["groups"] : root,
+                          "group '" + gr.name + "' names the sub-graph instance '" + b +
+                              "': its blocks are in that sub-graph's own groups"),
                         code("subgraph_group");
     }
 
@@ -1147,7 +1243,8 @@ private:
                 continue;
             }
             if (!g.robots.empty()) {
-                error(x, what + ": multi-robot is not supported yet; a graph has one robot (robots: " + g.robots[0].name + ")");
+                error(x, what + ": multi-robot is not supported yet; a graph has one robot (robots: " +
+                             g.robots[0].name + ")");
                 continue;
             }
             GraphSpec::Robot r;
@@ -1163,7 +1260,8 @@ private:
                     if (auto t = scalar(v, what + " path")) path = *t;
                 } else if (auto t = scalar(v, what + " instance")) {
                     r.instance = *t;
-                    if (!is_robot_name(*t)) error(v, what + " instance is the world's name for the robot, of a-z, 0-9 and _");
+                    if (!is_robot_name(*t))
+                        error(v, what + " instance is the world's name for the robot, of a-z, 0-9 and _");
                 }
             }
             if (r.kind.empty()) error(x, what + " names its kind: robot.yaml's name (kind: rover)");
@@ -1184,21 +1282,25 @@ private:
                 if (!rf.robot && under_robots && root_info && !root_info->available && root_info->in_container &&
                     root_info->status == "unmounted") {
                     // Older dev container without the fixed /robots mount: say how to update it
-                    error(x, what + ": " + root + " is not mounted in this container, so " + (rp / "robot.yaml").string() +
-                                 " cannot be read; update .devcontainer/devcontainer.json with fw robots migrate (or the "
-                                 "editor's Update .devcontainer…), then Rebuild Container");
+                    error(x,
+                          what + ": " + root + " is not mounted in this container, so " + (rp / "robot.yaml").string() +
+                              " cannot be read; update .devcontainer/devcontainer.json with fw robots migrate (or the "
+                              "editor's Update .devcontainer…), then Rebuild Container");
                 } else if (!rf.robot) {
-                    error(x, what + ": " + (actual_rp / "robot.yaml").string() + " has errors; they are reported in that file");
+                    error(x, what + ": " + (actual_rp / "robot.yaml").string() +
+                                 " has errors; they are reported in that file");
                     errors_.insert(errors_.end(), rf.errors.begin(), rf.errors.end());
                     diagnostics_.insert(diagnostics_.end(), rf.diagnostics.begin(), rf.diagnostics.end());
                 } else {
                     if (!r.kind.empty() && rf.robot->name != r.kind)
-                        error(x, what + ": kind is " + r.kind + ", and " + (actual_rp / "robot.yaml").string() + " is the robot " +
-                                     rf.robot->name);
+                        error(x, what + ": kind is " + r.kind + ", and " + (actual_rp / "robot.yaml").string() +
+                                     " is the robot " + rf.robot->name);
                     // Under the robots root a robot's folder is its name: <robots root>/<name> on every side
                     if (under_robots && rp.filename().string() != rf.robot->name)
-                        error(x, what + ": the folder " + rp.string() + " holds the robot " + rf.robot->name + "; under " + root +
-                                     " a robot's folder is named as its robot.yaml name: rename the folder or the name");
+                        error(x,
+                              what + ": the folder " + rp.string() + " holds the robot " + rf.robot->name + "; under " +
+                                  root +
+                                  " a robot's folder is named as its robot.yaml name: rename the folder or the name");
                     const std::string kind = r.kind;
                     take_description(r, (actual_rp / "robot.yaml").string(), std::move(*rf.robot));
                     if (!kind.empty()) r.kind = kind;  // as the graph writes it (a mismatch is reported above)
@@ -1212,14 +1314,16 @@ private:
     // both targets. A graph has a sim target where it says so: sim:, or a block bound to the world.
     void reconcile_robots(const YAML::Node& root, GraphSpec& g) {
         if (g.sim && g.robots.empty())
-            error(root["sim"], "sim needs the robot it drives: the graph names it in robots: (robots: <name>: { kind, path }, "
-                               "the editor's Add robot…)");
-        const bool bound = std::any_of(g.blocks.begin(), g.blocks.end(), [](const GraphSpec::Block& b) { return !b.sim.empty(); });
+            error(root["sim"],
+                  "sim needs the robot it drives: the graph names it in robots: (robots: <name>: { kind, path }, "
+                  "the editor's Add robot…)");
+        const bool bound = std::any_of(g.blocks.begin(), g.blocks.end(),
+                                       [](const GraphSpec::Block& b) { return !b.sim.empty(); });
         if (!g.sim && bound && !g.robots.empty()) g.sim = SimSpec{};
         // A block's robot:: the robot its sim: and hardware: belong to, by its name in robots:
         for (const auto& b : g.blocks) {
-            if (b.robot.empty() ||
-                std::any_of(g.robots.begin(), g.robots.end(), [&](const GraphSpec::Robot& r) { return r.name == b.robot; }))
+            if (b.robot.empty() || std::any_of(g.robots.begin(), g.robots.end(),
+                                               [&](const GraphSpec::Robot& r) { return r.name == b.robot; }))
                 continue;
             std::string names;
             for (const auto& r : g.robots) names += (names.empty() ? "" : ", ") + r.name;
@@ -1232,13 +1336,15 @@ private:
     // Bindings against the robot (sim-protocol.md): every name is one of its resources, in the right direction
     // for the kind of port it binds is checked once the ports are known (when the container is created)
     void sim_blocks(const YAML::Node& root, const GraphSpec& g) {
-        std::map<std::string, std::vector<std::string>> writers;  // an actuator -> a block.port of each block bound to it
+        std::map<std::string, std::vector<std::string>>
+            writers;  // an actuator -> a block.port of each block bound to it
         for (const auto& b : g.blocks) {
             if (b.sim.empty()) continue;
             const YAML::Node& at = sim_at_.count(b.name) ? sim_at_[b.name] : root;
             if (!g.sim) {
-                error(at, "block '" + b.name + "': sim binds ports to a simulated world's robot; the graph names it at the "
-                          "top (robots: <name>: { kind, path })");
+                error(at, "block '" + b.name +
+                              "': sim binds ports to a simulated world's robot; the graph names it at the "
+                              "top (robots: <name>: { kind, path })");
                 continue;
             }
             const GraphSpec::Robot* robot = g.sim_robot();
@@ -1250,7 +1356,8 @@ private:
                 // per block: one block binding it twice is told by the bridge (an output cannot bind an actuator)
                 auto& w = writers[res];
                 if (found != robot->resources.end() && found->second.actuator &&
-                    std::none_of(w.begin(), w.end(), [&](const std::string& e) { return e.rfind(b.name + ".", 0) == 0; }))
+                    std::none_of(w.begin(), w.end(),
+                                 [&](const std::string& e) { return e.rfind(b.name + ".", 0) == 0; }))
                     w.push_back(b.name + "." + port);
                 if (found != robot->resources.end()) continue;
                 std::string list;
@@ -1267,8 +1374,9 @@ private:
             for (const auto& e : ends) list += (list.empty() ? "" : ", ") + e;
             const std::string second = ends[1].substr(0, ends[1].find('.'));
             error(sim_at_.count(second) ? sim_at_[second] : root,
-                  "the robot's actuator '" + res + "' is bound by " + list + ": an actuator takes one writer; bind it "
-                  "to one block, and send the others' commands to that block");
+                  "the robot's actuator '" + res + "' is bound by " + list +
+                      ": an actuator takes one writer; bind it "
+                      "to one block, and send the others' commands to that block");
         }
     }
 
@@ -1300,9 +1408,9 @@ private:
                     char* end = nullptr;
                     const double pct = t.empty() ? -1 : std::strtod(t.c_str(), &end);
                     if (t.empty() || *end != '\0' || pct <= 0 || pct > 100)
-                        error(x, what + " jitter_warn is a part of the period, more than 0% and at most 100%, e.g. 10%");
-                    else
-                        gr.jitter_warn = pct / 100.0;
+                        error(x,
+                              what + " jitter_warn is a part of the period, more than 0% and at most 100%, e.g. 10%");
+                    else gr.jitter_warn = pct / 100.0;
                 } else if (k == "rt_priority") {
                     if (auto i = integer(x, what + " rt_priority", 1, 99)) gr.rt_priority = static_cast<int>(*i);
                 } else if (k == "cpu") {
@@ -1320,7 +1428,6 @@ private:
             if (auto o = queue_value(q, what + " queue '" + port + "'")) b.queue[port] = *o;
     }
 
-
     void topics(const YAML::Node& n, const std::string& what, GraphSpec::Block& b) {
         for (const auto& [port, t] : entries(n, what + " topics", all_keys(n))) {
             const std::string tw = what + " topics '" + port + "'";
@@ -1335,8 +1442,10 @@ private:
                         if (auto s = boolean(x, tw + " static")) rp.static_ = *s;
                     } else if (k == "stamp") {
                         static const std::vector<std::pair<std::string, RosStamp>> stamps = {
-                            {"header", RosStamp::header},     {"header_or_receive", RosStamp::header_or_receive},
-                            {"receive", RosStamp::receive},   {"envelope", RosStamp::envelope},
+                            {"header", RosStamp::header},
+                            {"header_or_receive", RosStamp::header_or_receive},
+                            {"receive", RosStamp::receive},
+                            {"envelope", RosStamp::envelope},
                             {"message", RosStamp::message}};
                         std::vector<std::string> names;
                         for (const auto& s : stamps) names.push_back(s.first);
@@ -1347,11 +1456,14 @@ private:
                         for (const auto& [qk, qx] : entries(x, tw + " qos", {"reliability", "depth", "durability"})) {
                             if (qk == "reliability") {
                                 if (auto s = choice(qx, tw + " qos reliability", {"reliable", "best_effort"}))
-                                    rp.qos.reliability = *s == "reliable" ? Reliability::reliable : Reliability::best_effort;
+                                    rp.qos.reliability = *s == "reliable" ? Reliability::reliable
+                                                                          : Reliability::best_effort;
                             } else if (qk == "depth") {
-                                if (auto d = integer(qx, tw + " qos depth", 1)) rp.qos.depth = static_cast<std::size_t>(*d);
+                                if (auto d = integer(qx, tw + " qos depth", 1))
+                                    rp.qos.depth = static_cast<std::size_t>(*d);
                             } else if (auto s = choice(qx, tw + " qos durability", {"volatile", "transient_local"})) {
-                                rp.qos.durability = *s == "volatile" ? Durability::volatile_ : Durability::transient_local;
+                                rp.qos.durability = *s == "volatile" ? Durability::volatile_
+                                                                     : Durability::transient_local;
                             }
                         }
                     }
@@ -1380,7 +1492,8 @@ private:
     }
 
     // A data URI as a path under the project root: prefix:// -> <root>/<folder>/
-    std::string uri_path(const YAML::Node& at, const std::string& uri, const std::string& prefix, const std::string& folder) {
+    std::string uri_path(const YAML::Node& at, const std::string& uri, const std::string& prefix,
+                         const std::string& folder) {
         if (uri.rfind(prefix, 0) != 0) {
             error(at, "'" + uri + "' is not a " + prefix + " URI");
             return {};
@@ -1403,8 +1516,10 @@ private:
             ResourceSpec spec;
             bool has_type = false;
             std::optional<YAML::Node> max_retained;
-            for (const auto& [k, x] : entries(r, rw, {"type", "policy", "max_retained_tiles", "store", "plugin", "create_if_missing",
-                                                      "backup_on_open", "keep", "after_crash", "copy_on_open", "validate"})) {
+            for (const auto& [k, x] :
+                 entries(r, rw,
+                         {"type", "policy", "max_retained_tiles", "store", "plugin", "create_if_missing",
+                          "backup_on_open", "keep", "after_crash", "copy_on_open", "validate"})) {
                 if (k == "plugin") {
                     if (auto s = scalar(x, rw + " plugin")) spec.plugin = *s;
                 } else if (k == "store") {
@@ -1419,7 +1534,8 @@ private:
                     if (auto i = integer(x, rw + " keep", 1)) spec.keep = static_cast<std::size_t>(*i);
                 } else if (k == "after_crash") {
                     if (auto s = choice(x, rw + " after_crash", {"use_as_is", "restore_last_clean"}))
-                        spec.after_crash = *s == "use_as_is" ? ResourceSpec::AfterCrash::use_as_is : ResourceSpec::AfterCrash::restore_last_clean;
+                        spec.after_crash = *s == "use_as_is" ? ResourceSpec::AfterCrash::use_as_is
+                                                             : ResourceSpec::AfterCrash::restore_last_clean;
                 } else if (k == "validate") {
                     if (auto s = scalar(x, rw + " validate")) spec.validate = *s;
                 } else if (k == "type") {
@@ -1428,10 +1544,12 @@ private:
                         has_type = true;
                     }
                 } else if (k == "policy") {
-                    if (auto s = choice(x, rw + " policy", {"writer_pref", "versioned"})) spec.versioned = *s == "versioned";
+                    if (auto s = choice(x, rw + " policy", {"writer_pref", "versioned"}))
+                        spec.versioned = *s == "versioned";
                 } else if (k == "max_retained_tiles") {
                     max_retained = x;
-                    if (auto i = integer(x, rw + " max_retained_tiles", 1)) spec.max_retained_tiles = static_cast<std::uint64_t>(*i);
+                    if (auto i = integer(x, rw + " max_retained_tiles", 1))
+                        spec.max_retained_tiles = static_cast<std::uint64_t>(*i);
                 }
             }
             if (!spec.plugin.empty()) {
@@ -1454,7 +1572,8 @@ private:
         if (ref.find("://") != std::string::npos) return true;
         if (source && !ref.empty() && ref.find('.') == std::string::npos) return true;  // a resource
         const auto dot = ref.find('.');
-        if (dot == std::string::npos || dot == 0 || dot + 1 == ref.size() || ref.find('.', dot + 1) != std::string::npos) {
+        if (dot == std::string::npos || dot == 0 || dot + 1 == ref.size() ||
+            ref.find('.', dot + 1) != std::string::npos) {
             error(at, what + ": '" + ref + "' is not block.port");
             return false;
         }
@@ -1543,23 +1662,24 @@ private:
                 if (srcs) srcs->push_back({path_, file_, e});
                 written_at("edge:" + from + " -> " + t, e);
                 if (queue && t.find("://") == std::string::npos)
-                    error(e, "edge '" + from + " -> " + t + "': queue applies to a connection into a URI (a plugin's "
-                             "write port); set a block's input queue in the block's queue:");
-                else
-                    g.edges.back().queue = queue;
+                    error(e, "edge '" + from + " -> " + t +
+                                 "': queue applies to a connection into a URI (a plugin's "
+                                 "write port); set a block's input queue in the block's queue:");
+                else g.edges.back().queue = queue;
                 if (link && (from.find("://") != std::string::npos || t.find("://") != std::string::npos))
-                    error(e, "edge '" + from + " -> " + t + "': link applies to connections between boxes, not to a "
-                             "URI");
-                else
-                    g.edges.back().link = link;
+                    error(e, "edge '" + from + " -> " + t +
+                                 "': link applies to connections between boxes, not to a "
+                                 "URI");
+                else g.edges.back().link = link;
             }
         }
     }
 
     void taps(const YAML::Node& n, GraphSpec& g) {
         if (!n.IsSequence()) {
-            error(n, "taps is a list of { output, record, publish }, { resource, period, record, publish }, "
-                     "{ trace, record, publish } or { key, record, publish }");
+            error(n,
+                  "taps is a list of { output, record, publish }, { resource, period, record, publish }, "
+                  "{ trace, record, publish } or { key, record, publish }");
             return;
         }
         for (const auto& t : n) {
@@ -1567,7 +1687,9 @@ private:
             bool has_output = false;
             int named = 0;  // output, resource, trace, key, probe: exactly one
             std::string probe;
-            for (const auto& [k, x] : entries(t, "a tap", {"output", "resource", "trace", "key", "probe", "period", "checkpoint", "record", "publish"})) {
+            for (const auto& [k, x] : entries(
+                     t, "a tap",
+                     {"output", "resource", "trace", "key", "probe", "period", "checkpoint", "record", "publish"})) {
                 if (k == "output" || k == "resource" || k == "trace" || k == "key" || k == "probe") ++named;
                 if (k == "probe") {  // a sub-graph instance's probe: <instance>/<name>, expanded once the graph is read
                     if (auto s = scalar(x, "tap probe")) {
@@ -1605,7 +1727,9 @@ private:
                 }
             }
             if (!has_output) {
-                if (t.IsMap()) error(t, "a tap needs an output (block.port), a resource, a trace (behavior block), a key or a probe");
+                if (t.IsMap())
+                    error(t,
+                          "a tap needs an output (block.port), a resource, a trace (behavior block), a key or a probe");
                 continue;
             }
             if (named > 1) {
@@ -1632,9 +1756,7 @@ std::optional<Duration> parse_duration(const std::string& text) {
         std::size_t used = 0;
         v = std::stod(text.substr(0, i), &used);
         if (used != i) return std::nullopt;
-    } catch (const std::exception&) {
-        return std::nullopt;
-    }
+    } catch (const std::exception&) { return std::nullopt; }
     const std::string unit = text.substr(i);
     double scale = 0;
     if (unit == "ns") scale = 1;

@@ -48,9 +48,9 @@ struct PendingLine {
 std::vector<PendingLine> diff_pending(const std::string& root, const PendingFilter& filter = {});
 
 struct CommitResult {
-    std::vector<PendingLine> written;   // committed into their files
-    std::vector<std::string> refused;   // groups not committed, and why (conflicts, edits that cannot be made)
-    std::vector<std::string> notes;     // e.g. a block list rewritten on one line
+    std::vector<PendingLine> written;  // committed into their files
+    std::vector<std::string> refused;  // groups not committed, and why (conflicts, edits that cannot be made)
+    std::vector<std::string> notes;    // e.g. a block list rewritten on one line
 };
 // Writes the selected groups (whole groups; PERSIST(never) ones are skipped) into their YAML files: backup in
 // <root>/.fw/history/, atomic replace, then the committed entries leave the pending layer

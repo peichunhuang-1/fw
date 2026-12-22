@@ -79,9 +79,10 @@ public:
     Msg<T> params() const {
         const auto& in = descriptor().inputs;
         if (in.empty() || in[0].type != type_id<T>())
-            throw std::invalid_argument("fw: driver '" + descriptor().name + "' declares " +
-                                        (in.empty() ? std::string("no PARAMS") : "PARAMS(" + std::string(in[0].type) + ")") +
-                                        ", not PARAMS(" + std::string(type_id<T>()) + ")");
+            throw std::invalid_argument(
+                "fw: driver '" + descriptor().name + "' declares " +
+                (in.empty() ? std::string("no PARAMS") : "PARAMS(" + std::string(in[0].type) + ")") + ", not PARAMS(" +
+                std::string(type_id<T>()) + ")");
         return Msg<T>::from_any(params_any());
     }
 
@@ -102,7 +103,8 @@ private:
                 return i;
             }
         }
-        throw std::invalid_argument("fw: driver '" + descriptor().name + "' has no output port '" + std::string(port) + "'");
+        throw std::invalid_argument("fw: driver '" + descriptor().name + "' has no output port '" + std::string(port) +
+                                    "'");
     }
 };
 

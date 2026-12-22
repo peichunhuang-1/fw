@@ -28,8 +28,10 @@ void print_report(const fw::btxml::Report& r) {
     print_notes("warning: ", r.warnings);
     print_notes("not carried over: ", r.dropped);
     for (const auto& [tree, keys] : r.candidates)
-        std::fprintf(stderr, "note: %s has no inputs: (BT.CPP trees have no interface); keys read and never written, which "
-                             "may be its inputs (with mode and queue): %s\n", tree.c_str(), joined(keys, ", ").c_str());
+        std::fprintf(stderr,
+                     "note: %s has no inputs: (BT.CPP trees have no interface); keys read and never written, which "
+                     "may be its inputs (with mode and queue): %s\n",
+                     tree.c_str(), joined(keys, ", ").c_str());
     if (!r.scaffold.empty()) {
         std::fprintf(stderr, "note: BT algorithms to write, e.g. with:\n");
         for (const auto& c : r.scaffold) std::fprintf(stderr, "  %s\n", c.c_str());
@@ -43,7 +45,8 @@ std::string under_graphs(const fs::path& p, std::string& graphs, const char* wha
     const fs::path abs = fs::absolute(p, ec).lexically_normal();
     const std::string root = project_root_from(abs);
     if (root.empty()) {
-        std::fprintf(stderr, "%s: no package.xml above %s; %s is in a project's graphs/ folder\n", tool, abs.string().c_str(), what);
+        std::fprintf(stderr, "%s: no package.xml above %s; %s is in a project's graphs/ folder\n", tool,
+                     abs.string().c_str(), what);
         return {};
     }
     graphs = (fs::path(root) / "graphs").string();
@@ -58,8 +61,8 @@ std::string under_graphs(const fs::path& p, std::string& graphs, const char* wha
                 return trel;
             }
         }
-        std::fprintf(stderr, "%s: %s is not under %s; %s is in the project's graphs/ folder\n", tool, abs.string().c_str(),
-                     graphs.c_str(), what);
+        std::fprintf(stderr, "%s: %s is not under %s; %s is in the project's graphs/ folder\n", tool,
+                     abs.string().c_str(), graphs.c_str(), what);
         return {};
     }
     return rel;
@@ -95,7 +98,8 @@ int bt(int argc, char** argv) {
         if (json) std::printf("%s\n", fw::btxml::report_json(r.report, written, nullptr).c_str());
         else {
             print_report(r.report);
-            for (const auto& w : written) std::printf("fw bt import: wrote %s\n", (fs::path(graphs) / w).string().c_str());
+            for (const auto& w : written)
+                std::printf("fw bt import: wrote %s\n", (fs::path(graphs) / w).string().c_str());
         }
         return r.report.errors.empty() ? 0 : 1;
     }

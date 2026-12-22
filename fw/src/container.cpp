@@ -76,9 +76,11 @@ bool Container::Core::about_this_box(const Where& w) const {
     auto here = [&](const std::string& ref) {
         if (block_here(ref) || box.resources.count(ref)) return true;
         const auto dot = ref.rfind('.');
-        if (dot != std::string::npos && (block_here(ref.substr(0, dot)) || box.resources.count(ref.substr(0, dot)))) return true;
+        if (dot != std::string::npos && (block_here(ref.substr(0, dot)) || box.resources.count(ref.substr(0, dot))))
+            return true;
         const auto colon = ref.rfind(':');  // a plugin's port: map://site.bin:snapshot
-        if (colon != std::string::npos && colon > 0 && ref[colon - 1] != ':' && block_here(ref.substr(0, colon))) return true;
+        if (colon != std::string::npos && colon > 0 && ref[colon - 1] != ':' && block_here(ref.substr(0, colon)))
+            return true;
         if (ref.find("://") == std::string::npos) return false;
         bool elsewhere = false;  // a URI: here unless it is only another box's plugin instance
         for (const auto& b : g.blocks) {
@@ -171,9 +173,9 @@ Container::Container(GraphSpec graph, Options options) : core_(std::make_shared<
     core_->stop_request = std::move(options.stop_request);
     if (!core_->stop_request) core_->self_stop = [this] { deactivate(); };  // stop_box without a ROS boundary
     auto& c = *core_;
-    internal::expand_target(c.g, c.box_report);   // the run's target: sim bridges (sim-protocol.md)
-    internal::expand_trees(c.g, c.box_report);    // tree files -> behavior block descriptors
-    internal::expand_sources(c.g, c.box_report);  // URI connections -> plugin instances
+    internal::expand_target(c.g, c.box_report);     // the run's target: sim bridges (sim-protocol.md)
+    internal::expand_trees(c.g, c.box_report);      // tree files -> behavior block descriptors
+    internal::expand_sources(c.g, c.box_report);    // URI connections -> plugin instances
     internal::expand_resources(c.g, c.box_report);  // box resources -> resource nodes and bindings
     c.box_name = internal::choose_box(c.g, options.box, c.box_report);
     if (c.box_name.empty()) c.box_name = options.box.empty() ? std::string(kDefaultBox) : options.box;  // for messages
@@ -245,7 +247,8 @@ Result Container::configure() {
     // box: this box repeats only those about itself. Started alone, it says them all. Errors are always all said.
     const bool launched = std::getenv("FW_LAUNCH_PID") != nullptr;
     for (const auto& d : r.diagnostics)
-        if (d.severity == Severity::warning && (!launched || c.about_this_box(d.where))) c.emit(Severity::warning, d.message);
+        if (d.severity == Severity::warning && (!launched || c.about_this_box(d.where)))
+            c.emit(Severity::warning, d.message);
     for (const auto& e : r.errors) c.emit(Severity::error, e);
     if (!r.ok()) return Result::error;
     // Box priority: checked before anything is built (platform, permission); a priority that cannot be applied
@@ -276,14 +279,17 @@ Result Container::configure() {
         c.build();
     }
     if (!c.model.remote_out.empty() && !c.egress)
-        c.emit(Severity::warning, "box '" + c.box_name + "' has cross-box outputs but no egress; they are not sent "
-                                  "(run the box through the ROS boundary)");
+        c.emit(Severity::warning, "box '" + c.box_name +
+                                      "' has cross-box outputs but no egress; they are not sent "
+                                      "(run the box through the ROS boundary)");
     if (!c.model.ros_out.empty() && !c.ros_egress)
-        c.emit(Severity::warning, "box '" + c.box_name + "' has ROS outputs but no ROS egress; they are not published "
-                                  "(run the box through the ROS boundary)");
+        c.emit(Severity::warning, "box '" + c.box_name +
+                                      "' has ROS outputs but no ROS egress; they are not published "
+                                      "(run the box through the ROS boundary)");
     if (!c.taps.empty() && !c.tap_sink)
-        c.emit(Severity::warning, "box '" + c.box_name + "' has taps but no tap sink; tapped messages are serialized "
-                                  "and discarded (run the box through the ROS boundary)");
+        c.emit(Severity::warning, "box '" + c.box_name +
+                                      "' has taps but no tap sink; tapped messages are serialized "
+                                      "and discarded (run the box through the ROS boundary)");
     c.pool.start(c.box.workers, [core = &c] { core->apply_box_priority("worker"); }, true);  // the pool lives in core
     for (auto& bp : c.blocks)  // plugins' writer threads: joined when the blocks go (cleanup)
         if (bp->writer) bp->writer->start(1, [core = &c] { core->apply_box_priority("plugin writer"); });
@@ -301,7 +307,8 @@ Result Container::configure() {
         auto need_session = [&] {
             if (!session.empty()) return true;
             // in the runtime folder, as the recordings (an installed package's share/ is not where the launch made it)
-            const std::string why = internal::session(c.g.runtime_root.empty() ? c.g.root : c.g.runtime_root, c.g.file, session);
+            const std::string why = internal::session(c.g.runtime_root.empty() ? c.g.root : c.g.runtime_root, c.g.file,
+                                                      session);
             if (!why.empty()) c.emit(Severity::error, "box '" + c.box_name + "': no session: " + why);
             return why.empty();
         };
@@ -313,12 +320,14 @@ Result Container::configure() {
             }
         std::shared_ptr<const TapRecording> rec;
         if (c.box.tap_record && !c.g.root.empty() && need_session()) rec = c.make_recording(session);
-        else if (c.box.tap_record) c.emit(Severity::error, "box '" + c.box_name + "': taps are not recorded this run (see above); they are still published");
+        else if (c.box.tap_record)
+            c.emit(Severity::error,
+                   "box '" + c.box_name + "': taps are not recorded this run (see above); they are still published");
         std::lock_guard<std::mutex> tl(c.tap_record_mu);
         c.recording = rec;
         c.recording_on = static_cast<bool>(rec);
     }
-    c.start_watching();  // hot reload, until cleanup: before the plugins read their files
+    c.start_watching();                                // hot reload, until cleanup: before the plugins read their files
     const bool files_ok = c.open_files(c.start_text);  // fw::File and store:, before the blocks
     if (!files_ok || !c.run_plugins(HandlerKind::configure) || !c.run_lifecycle(HandlerKind::configure)) {
         c.close_files(false);  // not clean: a user may have failed halfway
@@ -359,7 +368,7 @@ Result Container::activate() {
     }
     // Filesystem sources sent their values at configure; drivers and timers start below
     {
-        const std::int64_t now_ros = c.clock->now().ns;  // input_timeout counts from activate
+        const std::int64_t now_ros = c.clock->now().ns;              // input_timeout counts from activate
         c.ticks_seen_ns = std::numeric_limits<std::int64_t>::min();  // lockstep: the timer has not looked yet
         c.ticks_next_ns = 0;
         for (auto& bp : c.blocks) {
@@ -424,7 +433,7 @@ Result Container::activate() {
     if (start) {
         c.start_timer();
         c.start_drivers();
-        c.start_groups();  // after every member activated
+        c.start_groups();          // after every member activated
         for (auto& bp : c.blocks)  // a device that is not opened (a replay or job) has nothing to read: it ends
             if (bp->dev && !bp->dev->drive && bp->desc->device_reads()) c.driver_ended(*bp);
     }
@@ -451,11 +460,13 @@ Result Container::deactivate() {
 
     // 1. stop the sources: external input, drivers, timers
     c.sources_on = false;  // new pushes return false without taking the lock
-    if (c.g.target == Target::sim) c.stopped_at_ns = c.clock->now().ns;  // a reset: what is stamped later is from before it
+    if (c.g.target == Target::sim)
+        c.stopped_at_ns = c.clock->now().ns;  // a reset: what is stamped later is from before it
     {
         std::unique_lock<std::shared_timed_mutex> ingress(c.ingress_mu, deadline);  // pushes already in flight
         if (!ingress.owns_lock()) {
-            c.emit(Severity::error, "deactivate: external input did not stop within stop_timeout; the process must be restarted");
+            c.emit(Severity::error,
+                   "deactivate: external input did not stop within stop_timeout; the process must be restarted");
             c.stop_timer();  // the timer is ours and never blocks; only user threads are left behind
             c.state = LifecycleState::needs_restart;
             return Result::restart_required;
@@ -484,9 +495,9 @@ Result Container::deactivate() {
     }
 
     // 2. drain: process everything already in the box until it is quiescent. Once quiescent, endings
-    // that can still produce data come first, each followed by another drain: (a) sync groups: complete ones, then SYNC_TIMEOUT,
-    // (b) blocked requests answered abandoned, whose reply handlers may emit what other blocked data waits for.
-    // (c) Only when none is left, the remaining blocked data is discarded; that produces nothing, so it ends.
+    // that can still produce data come first, each followed by another drain: (a) sync groups: complete ones, then
+    // SYNC_TIMEOUT, (b) blocked requests answered abandoned, whose reply handlers may emit what other blocked data
+    // waits for. (c) Only when none is left, the rest of the blocked data is discarded, which produces nothing.
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> abandon_rounds;  // caller (block, call port) -> rounds
     for (;;) {
         if (!c.wait_quiescent_until(deadline)) {
@@ -501,8 +512,8 @@ Result Container::deactivate() {
                 why += (why.empty() ? "; " : ", ") + name + " kept calling again after abandoned replies (" +
                        std::to_string(rounds) + " rounds)";
             if (!why.empty()) why += ". A reply handler should not retry on abandoned";
-            c.emit(Severity::error, "deactivate: the box did not drain within stop_timeout" + why +
-                                        "; the process must be restarted");
+            c.emit(Severity::error,
+                   "deactivate: the box did not drain within stop_timeout" + why + "; the process must be restarted");
             c.stop_timer();  // the timer is ours and never blocks; only user threads are left behind
             c.state = LifecycleState::needs_restart;
             return Result::restart_required;
@@ -531,8 +542,8 @@ Result Container::deactivate() {
         }
         if (!abandoned.empty()) {
             c.discarded_blocked += abandoned.size();
-            c.emit(Severity::warning, "deactivate: answered " + std::to_string(abandoned.size()) +
-                                          " blocked request(s) abandoned");
+            c.emit(Severity::warning,
+                   "deactivate: answered " + std::to_string(abandoned.size()) + " blocked request(s) abandoned");
             std::set<std::pair<std::size_t, std::size_t>> callers;
             for (const auto& r : abandoned) callers.insert({r->caller_block, r->call_port});
             for (const auto& k : callers) ++abandon_rounds[k];
@@ -550,8 +561,9 @@ Result Container::deactivate() {
         }
         if (discarded) {
             c.discarded_blocked += discarded;
-            c.emit(Severity::warning, "deactivate: discarded " + std::to_string(discarded) +
-                                          " blocked item(s): sync items that never paired, or latest inputs that never arrived");
+            c.emit(Severity::warning,
+                   "deactivate: discarded " + std::to_string(discarded) +
+                       " blocked item(s): sync items that never paired, or latest inputs that never arrived");
         }
         break;
     }
@@ -581,7 +593,7 @@ Result Container::cleanup() {
     c.run_plugins(HandlerKind::cleanup);
     c.close_files(users_clean);  // after all users: the clean mark, store: saved
     c.pool.stop();
-    c.stop_taps();  // the queue is empty or was dropped by deactivate
+    c.stop_taps();   // the queue is empty or was dropped by deactivate
     ++c.generation;  // replies to calls of this run are ignored from now on
     std::unique_lock<std::shared_timed_mutex> ingress(c.ingress_mu);
     std::unique_lock<std::shared_timed_mutex> blocks(c.blocks_mu);
@@ -627,8 +639,9 @@ Result Container::shutdown() {
 
 PushResult Container::push_any(const std::string& port, AnyMsg msg) {
     auto& c = *core_;
-    if (!c.sources_on) return PushResult::not_active;  // only while active; checked before the lock so
-                                                        // that a stopped box is never contended by pushes
+    if (!c.sources_on)
+        return PushResult::not_active;  // only while active; checked before the lock so
+                                        // that a stopped box is never contended by pushes
     std::shared_lock<std::shared_timed_mutex> ingress(c.ingress_mu);
     if (!c.sources_on) return PushResult::not_active;  // deactivate started between the check and the lock
     auto it = c.inputs_by_name.find(port);
@@ -641,7 +654,7 @@ PushResult Container::push_any(const std::string& port, AnyMsg msg) {
 PushResult Container::push_remote(std::size_t remote_in, AnyMsg msg) {
     auto& c = *core_;
     ChangedOnReturn changed{c};
-    auto count = [&c, remote_in](internal::Counter RemoteInRt::*field) {
+    auto count = [&c, remote_in](internal::Counter RemoteInRt::* field) {
         auto rin = std::atomic_load(&c.rin);
         if (remote_in < rin->size()) ((*rin)[remote_in].*field).add();
     };
@@ -673,9 +686,12 @@ PushResult Container::push_remote(std::size_t remote_in, AnyMsg msg) {
     }
     count(&RemoteInRt::after_end);
     if (!gate.said.exchange(true))
-        c.emit(Severity::warning, "input " + c.model.remote_in[remote_in].topic + ": a message came after its end (its sender's "
-                                  "last message did not arrive within eos_timeout); box '" + c.box_name +
-                                  "' turns away what comes on it until the next activate (see after_end in its input statistics)");
+        c.emit(Severity::warning,
+               "input " + c.model.remote_in[remote_in].topic +
+                   ": a message came after its end (its sender's "
+                   "last message did not arrive within eos_timeout); box '" +
+                   c.box_name +
+                   "' turns away what comes on it until the next activate (see after_end in its input statistics)");
     return PushResult::ended;
 }
 
@@ -684,7 +700,8 @@ PushResult Container::push_remote(std::size_t remote_in, AnyMsg msg) {
 // kIngressRun in a row before the lane goes to the back of the pool (as a block that keeps finding work)
 class IngressLane : public std::enable_shared_from_this<IngressLane> {
 public:
-    IngressLane(std::shared_ptr<Container::Core> core, std::size_t depth) : core_(std::move(core)), depth_(std::max<std::size_t>(depth, 1)) {}
+    IngressLane(std::shared_ptr<Container::Core> core, std::size_t depth)
+        : core_(std::move(core)), depth_(std::max<std::size_t>(depth, 1)) {}
 
     bool post(std::function<void()> work, std::function<void()> dropped) {
         auto& c = *core_;
@@ -774,7 +791,8 @@ void Container::remote_link_state(std::size_t remote_in, bool ok, const std::str
     if (remote_in >= c.model.remote_in_targets.size()) return;
     for (const auto& t : c.model.remote_in_targets[remote_in])
         if (t.block < c.blocks.size())
-            c.set_health(*c.blocks[t.block], HealthSource::ros, ok ? Health::ok : Health::error, ok ? std::string() : message);
+            c.set_health(*c.blocks[t.block], HealthSource::ros, ok ? Health::ok : Health::error,
+                         ok ? std::string() : message);
 }
 
 PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload, std::optional<Time> header_stamp,
@@ -782,7 +800,7 @@ PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload
     auto& c = *core_;
     ChangedOnReturn changed{c};
     auto stats = std::atomic_load(&c.rosin);
-    auto count = [&](internal::Counter RosInRt::*field) {
+    auto count = [&](internal::Counter RosInRt::* field) {
         if (ros_in < stats->size()) ((*stats)[ros_in].*field).add();
     };
     if (!c.sources_on) {
@@ -995,7 +1013,8 @@ void Container::remote_input_ended(std::size_t remote_in) {
         c.eos_any = true;
         for (const auto& t : c.model.remote_in_targets[remote_in]) {
             auto& tb = *c.blocks[t.block];
-            if (t.port < tb.in_ended.size() && tb.desc->inputs[t.port].trigger != Trigger::latest) tb.in_ended[t.port] = 1;
+            if (t.port < tb.in_ended.size() && tb.desc->inputs[t.port].trigger != Trigger::latest)
+                tb.in_ended[t.port] = 1;
             tb.eos_touched = true;
             if (t.port < tb.in.size()) c.mark_upstream_ended(tb.in[t.port]);
         }
@@ -1047,8 +1066,8 @@ Container::FlowCounts Container::flow_counts() const {
     FlowCounts f;
     if (auto ri = std::atomic_load(&c.rosin))
         for (const auto& r : *ri)
-            f.ros_in.push_back(r.received.get() + r.zero_stamp.get() + r.not_active.get() + r.malformed.get() + r.dropped.get() +
-                               r.old_epoch.get());
+            f.ros_in.push_back(r.received.get() + r.zero_stamp.get() + r.not_active.get() + r.malformed.get() +
+                               r.dropped.get() + r.old_epoch.get());
     if (auto ro = std::atomic_load(&c.rosout))
         for (const auto& r : *ro) f.ros_out.push_back(r.sent.get() + r.failed.get());
     if (auto ri = std::atomic_load(&c.rin))
@@ -1096,9 +1115,7 @@ bool Container::Core::seen_time(std::int64_t t) {
     return true;
 }
 
-bool Container::wait_quiescent(Duration timeout) {
-    return core_->wait_quiescent_until(Steady::now() + timeout);
-}
+bool Container::wait_quiescent(Duration timeout) { return core_->wait_quiescent_until(Steady::now() + timeout); }
 
 bool Container::wait_idle(Duration timeout) {
     // The tap thread produces no work for the box, so quiescent then taps done is idle
@@ -1137,7 +1154,8 @@ std::string Container::set_resource_tap(const std::string& resource, bool record
         if (!bp->resource || bp->name != resource) continue;
         const bool on = record || publish;
         if (on)
-            if (auto why = internal::resource_tap_problem(*bp->desc, resource, record, period, c.box_name, c.box.tap_record);
+            if (auto why = internal::resource_tap_problem(*bp->desc, resource, record, period, c.box_name,
+                                                          c.box.tap_record);
                 !why.empty())
                 return why;
         std::lock_guard<std::mutex> tl(c.tap_mu);
@@ -1159,7 +1177,8 @@ std::string Container::set_trace_tap(const std::string& block, bool record, bool
     std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
     if (c.blocks.empty()) return "box '" + c.box_name + "' is not configured";
     if (record && !c.box.tap_record)
-        return "trace tap on '" + block + "': recording needs tap_record: true, and box '" + c.box_name + "' does not set it";
+        return "trace tap on '" + block + "': recording needs tap_record: true, and box '" + c.box_name +
+               "' does not set it";
     for (auto& bp : c.blocks) {
         if (bp->name != block) continue;
         if (!bp->bt) return "trace tap on '" + block + "': it is not a behavior block";
@@ -1184,7 +1203,8 @@ std::string Container::set_key_tap(const std::string& key, bool record, bool pub
     std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
     if (c.blocks.empty()) return "box '" + c.box_name + "' is not configured";
     if (record && !c.box.tap_record)
-        return "tap on key '" + key + "': recording needs tap_record: true, and box '" + c.box_name + "' does not set it";
+        return "tap on key '" + key + "': recording needs tap_record: true, and box '" + c.box_name +
+               "' does not set it";
     for (auto& bp : c.blocks) {
         if (!bp->bt || key.compare(0, bp->name.size() + 1, bp->name + "/") != 0) continue;
         const auto slot = Core::key_slot(*bp, key);
@@ -1216,10 +1236,12 @@ std::string Container::set_stream(StreamKind kind, const std::string& name, bool
     switch (kind) {
         case StreamKind::output: {
             std::string blk, port;
-            if (!internal::split_port_ref(name, blk, port)) return "stream '" + name + "': outputs are written block.port";
+            if (!internal::split_port_ref(name, blk, port))
+                return "stream '" + name + "': outputs are written block.port";
             for (auto& bp : c.blocks) {
                 if (bp->name != blk) continue;
-                if (auto why = internal::tap_problem(*bp->desc, blk, port, false, c.box_name, c.box.tap_record); !why.empty())
+                if (auto why = internal::tap_problem(*bp->desc, blk, port, false, c.box_name, c.box.tap_record);
+                    !why.empty())
                     return why;
                 for (std::size_t j = 0; j < bp->desc->outputs.size(); ++j)
                     if (bp->desc->outputs[j].name == port) {
@@ -1259,7 +1281,8 @@ std::string Container::set_stream(StreamKind kind, const std::string& name, bool
                     std::lock_guard<std::mutex> tl(c.tap_mu);
                     TapRt* t = c.key_tap_of(*bp, *slot);
                     if (!t)
-                        return "stream of key '" + name + "': its type " + std::string(bp->bt->plan->slots[*slot].type) +
+                        return "stream of key '" + name + "': its type " +
+                               std::string(bp->bt->plan->slots[*slot].type) +
                                " is an in-process type without a view; it cannot be tapped";
                     was = t->stream;
                     t->stream = on;
@@ -1271,16 +1294,22 @@ std::string Container::set_stream(StreamKind kind, const std::string& name, bool
                 }
                 return {};
             }
-            return "stream of key '" + name + "': write it block/key, with a behavior block of box '" + c.box_name + "'";
+            return "stream of key '" + name + "': write it block/key, with a behavior block of box '" + c.box_name +
+                   "'";
         case StreamKind::resource:
             for (auto& bp : c.blocks) {
                 if (!bp->resource || bp->name != name) continue;
-                if (bp->resource->file) return "stream of resource '" + name + "': it is a fw::File; a file is not tapped";
-                if (auto why = internal::resource_tap_problem(*bp->desc, name, false, Duration{1}, c.box_name, c.box.tap_record); !why.empty()) return why;
+                if (bp->resource->file)
+                    return "stream of resource '" + name + "': it is a fw::File; a file is not tapped";
+                if (auto why = internal::resource_tap_problem(*bp->desc, name, false, Duration{1}, c.box_name,
+                                                              c.box.tap_record);
+                    !why.empty())
+                    return why;
                 std::lock_guard<std::mutex> tl(c.tap_mu);
                 TapRt& t = c.resource_tap_of(*bp);
                 if (on && t.period_ns.load() <= 0)
-                    return "stream of resource '" + name + "': a resource tap needs a period, and none was given; turn its "
+                    return "stream of resource '" + name +
+                           "': a resource tap needs a period, and none was given; turn its "
                            "tap on with a period first (taps: in the graph, or the editor), then stream it";
                 const bool was = t.on();
                 t.stream = on;
@@ -1340,7 +1369,10 @@ std::vector<Container::Tappable> Container::tappables() const {
     const std::string pre = "/fw/tap/" + c.box_name + "/";
     for (auto& bp : c.blocks) {
         if (bp->resource) {
-            if (bp->resource->file || !internal::resource_tap_problem(*bp->desc, bp->name, false, Duration{1}, c.box_name, c.box.tap_record).empty()) continue;
+            if (bp->resource->file ||
+                !internal::resource_tap_problem(*bp->desc, bp->name, false, Duration{1}, c.box_name, c.box.tap_record)
+                     .empty())
+                continue;
             const auto& p = *bp->resource->port;
             const TapRt* t = bp->resource->tap.load();
             r.push_back({StreamKind::resource, bp->name, pre + bp->name, std::string(p.wire.empty() ? p.view : p.wire),
@@ -1352,7 +1384,8 @@ std::vector<Container::Tappable> Container::tappables() const {
                 r.push_back({StreamKind::output, bp->name + "." + p.name, pre + bp->name + "/" + p.name,
                              std::string(p.wire.empty() ? p.view : p.wire), false});
         if (!bp->bt) continue;
-        r.push_back({StreamKind::trace, bp->name, pre + bp->name + "/_trace", std::string(type_info<BtTrace>().wire), false});
+        r.push_back(
+            {StreamKind::trace, bp->name, pre + bp->name + "/_trace", std::string(type_info<BtTrace>().wire), false});
         const auto& slots = bp->bt->plan->slots;
         for (std::size_t k = 0; k < slots.size(); ++k) {
             const auto& sp = bp->bt->slot_port[k];
@@ -1389,7 +1422,8 @@ BoxStats Container::stats() const {
     for (auto& bp : c.blocks) {
         for (std::size_t j = 0; j < bp->out.size(); ++j) {
             const auto& o = bp->out[j];
-            s.outputs.push_back({bp->name, bp->desc->outputs[j].name, o.sent.get(), o.age.snapshot(), o.stamp_in_future.get()});
+            s.outputs.push_back(
+                {bp->name, bp->desc->outputs[j].name, o.sent.get(), o.age.snapshot(), o.stamp_in_future.get()});
         }
         for (std::size_t j = 0; j < bp->remote.size(); ++j) {
             if (!bp->remote[j]) continue;
@@ -1406,7 +1440,8 @@ BoxStats Container::stats() const {
             bh.health = hs.level[w];
             bh.message = hs.level[w] == Health::ok ? std::string() : hs.message[w];
             for (std::size_t i = 0; i < kHealthSources; ++i)
-                if (hs.level[i] != Health::ok) bh.sources.push_back({static_cast<HealthSource>(i), hs.level[i], hs.message[i]});
+                if (hs.level[i] != Health::ok)
+                    bh.sources.push_back({static_cast<HealthSource>(i), hs.level[i], hs.message[i]});
             bh.restarts = bp->restarts.get();
             bh.restart_time = Duration(static_cast<std::int64_t>(bp->restart_ns.get()));
             if (bh.health > box_worst) {
@@ -1440,18 +1475,20 @@ BoxStats Container::stats() const {
         }
         for (std::size_t i = 0; i < bp->in.size(); ++i) {
             const auto& in = bp->in[i];
-            s.ports.push_back({bp->name, in.name, in.received.get(), in.dropped.get(), in.coalesced.get(), in.discarded.get(),
-                               in.expired.get(), in.track, in.records.load(std::memory_order_relaxed), in.wait.snapshot(),
-                               in.blocked.snapshot(), in.sync_unmatched.get(), in.sync_out_of_order.get()});
+            s.ports.push_back({bp->name, in.name, in.received.get(), in.dropped.get(), in.coalesced.get(),
+                               in.discarded.get(), in.expired.get(), in.track,
+                               in.records.load(std::memory_order_relaxed), in.wait.snapshot(), in.blocked.snapshot(),
+                               in.sync_unmatched.get(), in.sync_out_of_order.get()});
         }
         if (bp->is_driver()) continue;
         if (bp->sync)
-            s.syncs.push_back({bp->name, bp->sync->groups.get(), bp->sync->timeouts.get(), bp->sync->ready_dropped.get(),
-                               bp->sync->span.snapshot()});
+            s.syncs.push_back({bp->name, bp->sync->groups.get(), bp->sync->timeouts.get(),
+                               bp->sync->ready_dropped.get(), bp->sync->span.snapshot()});
         for (std::size_t k = 0; k < bp->calls.size(); ++k) {
             const auto& cr = bp->calls[k];
-            s.calls.push_back({bp->name, bp->desc->calls[k].name, cr.sent.get(), cr.ok.get(), cr.failed.get(), cr.timeouts.get(),
-                               cr.unavailable.get(), cr.busy.get(), cr.abandoned.get(), cr.late.get(), cr.orphaned.get()});
+            s.calls.push_back({bp->name, bp->desc->calls[k].name, cr.sent.get(), cr.ok.get(), cr.failed.get(),
+                               cr.timeouts.get(), cr.unavailable.get(), cr.busy.get(), cr.abandoned.get(),
+                               cr.late.get(), cr.orphaned.get()});
         }
         if (bp->writer) {  // a plugin's writes
             PluginWriteStats pw;
@@ -1473,7 +1510,8 @@ BoxStats Container::stats() const {
             std::uint64_t warnings = 0;
             for (std::size_t p : hr.d->trigger_ports) warnings += bp->in[p].blocking_warnings.get();
             s.handlers.push_back({bp->name, hr.d->name, hr.calls.get(), hr.exceptions.get(), hr.coalesced.get(),
-                                  hr.discarded_ticks.get(), warnings, Duration(static_cast<std::int64_t>(hr.exec_total_ns.get())),
+                                  hr.discarded_ticks.get(), warnings,
+                                  Duration(static_cast<std::int64_t>(hr.exec_total_ns.get())),
                                   Duration(hr.exec_max_ns.get())});
         }
     }
@@ -1481,8 +1519,9 @@ BoxStats Container::stats() const {
         auto rin = std::atomic_load(&c.rin);
         for (std::size_t i = 0; i < rin->size() && i < c.model.remote_in.size(); ++i) {
             const auto& r = (*rin)[i];
-            s.remote_in.push_back({c.model.remote_in[i].topic, c.model.remote_in[i].latest, r.received.get(), r.lost.get(), r.not_active.get(),
-                                   r.type_mismatch.get(), r.malformed.get(), r.dropped.get(), r.after_end.get()});
+            s.remote_in.push_back({c.model.remote_in[i].topic, c.model.remote_in[i].latest, r.received.get(),
+                                   r.lost.get(), r.not_active.get(), r.type_mismatch.get(), r.malformed.get(),
+                                   r.dropped.get(), r.after_end.get()});
         }
     }
     {
@@ -1507,17 +1546,17 @@ BoxStats Container::stats() const {
     }
     for (std::size_t k = 0; k < c.model.srv_out.size() && c.model.srv_out_block[k] < c.blocks.size(); ++k) {
         const auto& b = *c.blocks[c.model.srv_out_block[k]];
-        s.ros_services.push_back({b.name, c.model.srv_out[k].service, b.srv_requests.get(), 0, b.srv_unavailable.get()});
+        s.ros_services.push_back(
+            {b.name, c.model.srv_out[k].service, b.srv_requests.get(), 0, b.srv_unavailable.get()});
     }
     {
         std::lock_guard<std::mutex> tl(c.tap_mu);
         for (const auto& t : c.taps)
-            s.taps.push_back({t->ep.block, t->ep.port, t->ep.topic, t->record, t->publish, t->stream, t->queued.get(), t->written.get(),
-                              t->dropped.get(), t->failed.get(), t->stamp_invalid.get(), t->bytes.get(), t->sampled.get(),
-                              t->unchanged.get()});
+            s.taps.push_back({t->ep.block, t->ep.port, t->ep.topic, t->record, t->publish, t->stream, t->queued.get(),
+                              t->written.get(), t->dropped.get(), t->failed.get(), t->stamp_invalid.get(),
+                              t->bytes.get(), t->sampled.get(), t->unchanged.get()});
     }
-    for (auto& bp : c.blocks)
-        s.threads.push_back({bp->name, bp->threads, bp->pool_size.load(), bp->configure_created});
+    for (auto& bp : c.blocks) s.threads.push_back({bp->name, bp->threads, bp->pool_size.load(), bp->configure_created});
     for (auto& bp : c.blocks) {  // behavior blocks: the snapshot of the last tick asked for
         if (!bp->bt) continue;
         auto& bt = *bp->bt;
@@ -1534,7 +1573,8 @@ BoxStats Container::stats() const {
         t.files.clear();
         if (bt.plan)
             for (const auto& f : bt.plan->files) t.files.push_back({f.path, f.sha256});
-        if (snap && snap->since) t.root_running = Duration(std::max<std::int64_t>(c.clock->now().ns - snap->since->ns, 0));
+        if (snap && snap->since)
+            t.root_running = Duration(std::max<std::int64_t>(c.clock->now().ns - snap->since->ns, 0));
         s.trees.push_back(std::move(t));
     }
     for (auto& bp : c.blocks) {
@@ -1545,7 +1585,8 @@ BoxStats Container::stats() const {
             std::lock_guard<std::mutex> rl(r.mu);
             version = r.version;
         }
-        ResourceStats rs{r.name, std::string(r.type), r.reads.get(), r.writes.get(), version, r.wait.snapshot(), r.hold.snapshot()};
+        ResourceStats rs{r.name,  std::string(r.type), r.reads.get(),    r.writes.get(),
+                         version, r.wait.snapshot(),   r.hold.snapshot()};
         if (r.versioned) {
             const auto t = c.tiles_of(r);
             rs.versioned = true;
@@ -1563,14 +1604,14 @@ BoxStats Container::stats() const {
     }
     {
         std::lock_guard<std::mutex> tl(c.thread_mu);
-        s.process_threads = {c.thread_baseline >= 0 && internal::active_boxes() <= 1, c.thread_current, c.thread_baseline,
-                             c.fw_threads.load() - c.fw_threads_at_baseline, c.thread_allowed};
+        s.process_threads = {c.thread_baseline >= 0 && internal::active_boxes() <= 1, c.thread_current,
+                             c.thread_baseline, c.fw_threads.load() - c.fw_threads_at_baseline, c.thread_allowed};
     }
     for (const auto& gp : c.groups)
         if (!gp->implicit)
-            s.groups.push_back({gp->name, Duration(gp->period_ns), gp->cycles.get(), gp->late_starts.get(), gp->overruns.get(),
-                            gp->skipped.get(), gp->aborted.get(), gp->start_delay.snapshot(), gp->cycle_time.snapshot(),
-                            Duration(gp->longest_gap.get())});
+            s.groups.push_back({gp->name, Duration(gp->period_ns), gp->cycles.get(), gp->late_starts.get(),
+                                gp->overruns.get(), gp->skipped.get(), gp->aborted.get(), gp->start_delay.snapshot(),
+                                gp->cycle_time.snapshot(), Duration(gp->longest_gap.get())});
     s.discarded_blocked = c.discarded_blocked;
     {
         std::lock_guard<std::mutex> bl(c.box_health_mu);

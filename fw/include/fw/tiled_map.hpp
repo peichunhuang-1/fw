@@ -156,7 +156,10 @@ public:
     TiledMap() : token_(detail::new_cow_token()) {}
     TiledMap(const TiledMap& o) : root_(o.root_), size_(o.size_), token_(detail::new_cow_token()) { o.shared_out(); }
     TiledMap(TiledMap&& o) noexcept
-        : root_(std::move(o.root_)), size_(o.size_), token_(o.token_.load(std::memory_order_relaxed)), account_(o.account_) {
+        : root_(std::move(o.root_)),
+          size_(o.size_),
+          token_(o.token_.load(std::memory_order_relaxed)),
+          account_(o.account_) {
         o.size_ = 0;
         o.account_ = nullptr;
         o.token_.store(detail::new_cow_token(), std::memory_order_relaxed);
@@ -389,27 +392,21 @@ private:
     template <class F>
     static void walk(const Node& n, F& fn) {
         for (const auto& s : n.slots) {
-            if (s.leaf)
-                fn(static_cast<const Key&>(s.leaf->key), static_cast<const Tile&>(s.leaf->tile));
-            else
-                walk(*s.child, fn);
+            if (s.leaf) fn(static_cast<const Key&>(s.leaf->key), static_cast<const Tile&>(s.leaf->tile));
+            else walk(*s.child, fn);
         }
     }
     static void leaves(const Node* n, std::vector<const Leaf*>& out) {
         if (!n) return;
         for (const auto& s : n->slots) {
-            if (s.leaf)
-                out.push_back(s.leaf.get());
-            else
-                leaves(s.child.get(), out);
+            if (s.leaf) out.push_back(s.leaf.get());
+            else leaves(s.child.get(), out);
         }
     }
     static void leaves(const Slot* s, std::vector<const Leaf*>& out) {
         if (!s) return;
-        if (s->leaf)
-            out.push_back(s->leaf.get());
-        else
-            leaves(s->child.get(), out);
+        if (s->leaf) out.push_back(s->leaf.get());
+        else leaves(s->child.get(), out);
     }
     template <class F>
     static void report(const std::vector<const Leaf*>& now, const std::vector<const Leaf*>& old, F& fn) {
@@ -502,14 +499,14 @@ struct is_tiled_map<TiledMap<K, Tile, H>> : std::true_type {};
 template <class T, class = void>
 struct tile_declared : std::false_type {};
 template <class T>
-struct tile_declared<T, std::void_t<decltype(fw_tile_type_declared(static_cast<const T*>(nullptr)))>> : std::true_type {};
+struct tile_declared<T, std::void_t<decltype(fw_tile_type_declared(static_cast<const T*>(nullptr)))>> : std::true_type {
+};
 
 template <class T, class>
-struct TileOk
-    : std::bool_constant<std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_null_pointer_v<T> ||
-                         std::is_member_pointer_v<T> ||
-                         (std::is_pointer_v<T> && std::is_function_v<std::remove_pointer_t<T>>) ||
-                         is_tiled_map<T>::value || CowTraits<T>::value || tile_declared<T>::value> {};
+struct TileOk : std::bool_constant<std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_null_pointer_v<T> ||
+                                   std::is_member_pointer_v<T> ||
+                                   (std::is_pointer_v<T> && std::is_function_v<std::remove_pointer_t<T>>) ||
+                                   is_tiled_map<T>::value || CowTraits<T>::value || tile_declared<T>::value> {};
 
 template <class... Ts>
 struct TilesOk : std::bool_constant<(TileOk<std::remove_cv_t<Ts>>::value && ...)> {};
@@ -571,14 +568,14 @@ struct TileOk<std::complex<E>> : std::true_type {};
 
 template <class M>
 constexpr bool cow_member_ok() {
-    return is_tiled_map<M>::value || CowTraits<M>::value ||
-           (std::is_trivially_copyable_v<M> && TileOk<M>::value);
+    return is_tiled_map<M>::value || CowTraits<M>::value || (std::is_trivially_copyable_v<M> && TileOk<M>::value);
 }
 
 // The members listed, laid out in order with their natural alignment, give exactly T's offsets and size: a member
 // left out would leave a hole (only one smaller than the next member's alignment could hide in padding)
 template <class T, std::size_t N>
-constexpr bool cow_layout_ok(const std::size_t (&size)[N], const std::size_t (&align)[N], const std::size_t (&offset)[N]) {
+constexpr bool cow_layout_ok(const std::size_t (&size)[N], const std::size_t (&align)[N],
+                             const std::size_t (&offset)[N]) {
     std::size_t at = 0, max_align = 1;
     for (std::size_t i = 0; i < N; ++i) {
         at = (at + align[i] - 1) / align[i] * align[i];
@@ -604,10 +601,8 @@ struct CowMapVisit {
 template <class T, class F>
 void cow_maps(T& t, F& fn) {
     using U = std::remove_const_t<T>;
-    if constexpr (is_tiled_map<U>::value)
-        fn(t);
-    else if constexpr (CowTraits<U>::value)
-        CowTraits<U>::members(t, CowMapVisit<F>{fn});
+    if constexpr (is_tiled_map<U>::value) fn(t);
+    else if constexpr (CowTraits<U>::value) CowTraits<U>::members(t, CowMapVisit<F>{fn});
 }
 // The same over two values of one type, member by member
 template <class T, class F>
@@ -622,33 +617,43 @@ struct CowPairVisit {
 };
 template <class T, class F>
 void cow_map_pairs(T& a, const T& b, F& fn) {
-    if constexpr (is_tiled_map<T>::value)
-        fn(a, b);
-    else if constexpr (CowTraits<T>::value)
-        CowTraits<T>::member_pairs(a, b, CowPairVisit<F>{fn});
+    if constexpr (is_tiled_map<T>::value) fn(a, b);
+    else if constexpr (CowTraits<T>::value) CowTraits<T>::member_pairs(a, b, CowPairVisit<F>{fn});
 }
 
 struct CowAccess {
     template <class M>
-    static void bind(M& m, TileAccount* a) { m.bind(a); }
+    static void bind(M& m, TileAccount* a) {
+        m.bind(a);
+    }
     template <class M>
-    static void adopt(M& m, const M& from) { m.adopt_account(from); }
+    static void adopt(M& m, const M& from) {
+        m.adopt_account(from);
+    }
     template <class M>
-    static void freeze(M& m) { m.invalidate(); }
+    static void freeze(M& m) {
+        m.invalidate();
+    }
 };
 
 struct BindFn {
     TileAccount* a;
     template <class M>
-    void operator()(M& m) const { CowAccess::bind(m, a); }
+    void operator()(M& m) const {
+        CowAccess::bind(m, a);
+    }
 };
 struct FreezeFn {
     template <class M>
-    void operator()(M& m) const { CowAccess::freeze(m); }
+    void operator()(M& m) const {
+        CowAccess::freeze(m);
+    }
 };
 struct AdoptFn {
     template <class M>
-    void operator()(M& m, const M& from) const { CowAccess::adopt(m, from); }
+    void operator()(M& m, const M& from) const {
+        CowAccess::adopt(m, from);
+    }
 };
 struct CountFn {
     std::int64_t tiles = 0, bytes = 0;
@@ -674,69 +679,70 @@ inline constexpr bool is_tile_v = detail::TileOk<std::remove_cv_t<T>>::value;
 #define FW_DETAIL_COW_SIZE(m) sizeof(decltype(fw_cow_self::m))
 #define FW_DETAIL_COW_ALIGN(m) alignof(decltype(fw_cow_self::m))
 #define FW_DETAIL_COW_OFFSET(m) offsetof(fw_cow_self, m)
-#define FW_COW_TYPE(T, ...)                                                                                            \
-    template <>                                                                                                        \
-    struct fw::CowTraits<T> {                                                                                          \
-        using fw_cow_self = T;                                                                                         \
-        static constexpr bool value = true;                                                                            \
-        template <class Self, class V>                                                                                 \
-        static void members(Self& t, V v) {                                                                            \
-            (FW_PP1_MAP(FW_DETAIL_COW_VISIT, __VA_ARGS__));                                                            \
-        }                                                                                                              \
-        template <class V>                                                                                             \
-        static void member_pairs(T& a, const T& b, V v) {                                                              \
-            (FW_PP1_MAP(FW_DETAIL_COW_VISIT2, __VA_ARGS__));                                                           \
-        }                                                                                                              \
-        static constexpr bool members_ok() {                                                                           \
-            const bool ok[] = {FW_PP1_MAP(FW_DETAIL_COW_OK, __VA_ARGS__)};                                             \
-            for (bool b : ok)                                                                                          \
-                if (!b) return false;                                                                                  \
-            return true;                                                                                               \
-        }                                                                                                              \
-        static constexpr bool layout_ok() {                                                                            \
-            _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Winvalid-offsetof\"")                    \
-            const std::size_t size[] = {FW_PP1_MAP(FW_DETAIL_COW_SIZE, __VA_ARGS__)};                                  \
-            const std::size_t align[] = {FW_PP1_MAP(FW_DETAIL_COW_ALIGN, __VA_ARGS__)};                                \
-            const std::size_t offset[] = {FW_PP1_MAP(FW_DETAIL_COW_OFFSET, __VA_ARGS__)};                              \
-            _Pragma("GCC diagnostic pop")                                                                              \
-            return ::fw::detail::cow_layout_ok<T>(size, align, offset);                                                \
-        }                                                                                                              \
-    };                                                                                                                 \
-    static_assert(fw::CowTraits<T>::members_ok(),                                                                      \
-                  "fw: FW_COW_TYPE members may only be fw::TiledMap, COW types or trivially copyable types without "  \
-                  "pointers: anything else is copied whole on every versioned write, or shared behind the "     \
+#define FW_COW_TYPE(T, ...)                                                                                          \
+    template <>                                                                                                      \
+    struct fw::CowTraits<T> {                                                                                        \
+        using fw_cow_self = T;                                                                                       \
+        static constexpr bool value = true;                                                                          \
+        template <class Self, class V>                                                                               \
+        static void members(Self& t, V v) {                                                                          \
+            (FW_PP1_MAP(FW_DETAIL_COW_VISIT, __VA_ARGS__));                                                          \
+        }                                                                                                            \
+        template <class V>                                                                                           \
+        static void member_pairs(T& a, const T& b, V v) {                                                            \
+            (FW_PP1_MAP(FW_DETAIL_COW_VISIT2, __VA_ARGS__));                                                         \
+        }                                                                                                            \
+        static constexpr bool members_ok() {                                                                         \
+            const bool ok[] = {FW_PP1_MAP(FW_DETAIL_COW_OK, __VA_ARGS__)};                                           \
+            for (bool b : ok)                                                                                        \
+                if (!b) return false;                                                                                \
+            return true;                                                                                             \
+        }                                                                                                            \
+        static constexpr bool layout_ok() {                                                                          \
+            _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Winvalid-offsetof\"")                  \
+                const std::size_t size[] = {FW_PP1_MAP(FW_DETAIL_COW_SIZE, __VA_ARGS__)};                            \
+            const std::size_t align[] = {FW_PP1_MAP(FW_DETAIL_COW_ALIGN, __VA_ARGS__)};                              \
+            const std::size_t offset[] = {FW_PP1_MAP(FW_DETAIL_COW_OFFSET, __VA_ARGS__)};                            \
+            _Pragma("GCC diagnostic pop") return ::fw::detail::cow_layout_ok<T>(size, align, offset);                \
+        }                                                                                                            \
+    };                                                                                                               \
+    static_assert(fw::CowTraits<T>::members_ok(),                                                                    \
+                  "fw: FW_COW_TYPE members may only be fw::TiledMap, COW types or trivially copyable types without " \
+                  "pointers: anything else is copied whole on every versioned write, or shared behind the "          \
                   "framework's back. A struct member is declared with FW_TILE_TYPE");                                \
-    static_assert(fw::CowTraits<T>::layout_ok(),                                                                       \
+    static_assert(fw::CowTraits<T>::layout_ok(),                                                                     \
                   "fw: FW_COW_TYPE must list every member of the type, in declaration order")
 
 // FW_TILE_TYPE(T, members...) in T's own namespace: T can be a tile, or a member of one. Lists every member
 // of T, in declaration order, and checks each is a tile type: the error names the one that is not
-#define FW_DETAIL_TILE_MEMBER(m)                                                                                      \
-    (void)[] {                                                                                                         \
-        static_assert(::fw::is_tile_v<decltype(fw_tile_self::m)>,                                                    \
-                      "fw: FW_TILE_TYPE: member `" #m "` is not a tile type: a T*, a reference or a "         \
-                      "std::shared_ptr<T> to mutable data still points at what older versions see after the tile "   \
-                      "is copied (use std::shared_ptr<const T>, replaced whole), and a struct needs FW_TILE_TYPE");  \
+#define FW_DETAIL_TILE_MEMBER(m)                                                                                    \
+    (void)[] {                                                                                                      \
+        static_assert(::fw::is_tile_v<decltype(fw_tile_self::m)>,                                                   \
+                      "fw: FW_TILE_TYPE: member `" #m                                                               \
+                      "` is not a tile type: a T*, a reference or a "                                               \
+                      "std::shared_ptr<T> to mutable data still points at what older versions see after the tile "  \
+                      "is copied (use std::shared_ptr<const T>, replaced whole), and a struct needs FW_TILE_TYPE"); \
     }
 #define FW_DETAIL_TILE_SIZE(m) sizeof(decltype(fw_tile_self::m))
 #define FW_DETAIL_TILE_ALIGN(m) alignof(decltype(fw_tile_self::m))
 #define FW_DETAIL_TILE_OFFSET(m) offsetof(fw_tile_self, m)
-#define FW_TILE_TYPE(T, ...)                                                                                           \
-    [[maybe_unused]] inline void fw_tile_type_declared(const T*) {                                                     \
-        using fw_tile_self = T;                                                                                        \
-        (FW_PP1_MAP(FW_DETAIL_TILE_MEMBER, __VA_ARGS__));                                                              \
-        _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Winvalid-offsetof\"")                        \
-        constexpr std::size_t size[] = {FW_PP1_MAP(FW_DETAIL_TILE_SIZE, __VA_ARGS__)};                                 \
-        constexpr std::size_t align[] = {FW_PP1_MAP(FW_DETAIL_TILE_ALIGN, __VA_ARGS__)};                               \
-        constexpr std::size_t offset[] = {FW_PP1_MAP(FW_DETAIL_TILE_OFFSET, __VA_ARGS__)};                             \
-        _Pragma("GCC diagnostic pop")                                                                                  \
-        static_assert(::fw::detail::cow_layout_ok<T>(size, align, offset),                                             \
-                      "fw: FW_TILE_TYPE must list every member of the type, in declaration order");            \
-    }                                                                                                                  \
+#define FW_TILE_TYPE(T, ...)                                                                          \
+    [[maybe_unused]] inline void fw_tile_type_declared(const T*) {                                    \
+        using fw_tile_self = T;                                                                       \
+        (FW_PP1_MAP(FW_DETAIL_TILE_MEMBER, __VA_ARGS__));                                             \
+        _Pragma("GCC diagnostic push")                                                                \
+            _Pragma("GCC diagnostic ignored \"-Winvalid-offsetof\"") constexpr std::size_t size[] = { \
+                FW_PP1_MAP(FW_DETAIL_TILE_SIZE, __VA_ARGS__)};                                        \
+        constexpr std::size_t align[] = {FW_PP1_MAP(FW_DETAIL_TILE_ALIGN, __VA_ARGS__)};              \
+        constexpr std::size_t offset[] = {FW_PP1_MAP(FW_DETAIL_TILE_OFFSET, __VA_ARGS__)};            \
+        _Pragma("GCC diagnostic pop") static_assert(                                                  \
+            ::fw::detail::cow_layout_ok<T>(size, align, offset),                                      \
+            "fw: FW_TILE_TYPE must list every member of the type, in declaration order");             \
+    }                                                                                                 \
     static_assert(true)
 
 // FW_TILE_UNCHECKED(T) in T's own namespace: T can be a tile, on its author's word (e.g. cv::Mat, only ever
 // replaced whole; a class with private members)
-#define FW_TILE_UNCHECKED(T)                                                                                           \
-    [[maybe_unused]] inline void fw_tile_type_declared(const T*) {}                                                   \
+#define FW_TILE_UNCHECKED(T)                                        \
+    [[maybe_unused]] inline void fw_tile_type_declared(const T*) {} \
     static_assert(true)

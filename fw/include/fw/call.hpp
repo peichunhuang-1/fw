@@ -55,7 +55,7 @@ struct CallRecord {
     std::atomic<State> state{State::queued};
     std::size_t caller_block = 0;
     std::size_t call_port = 0;
-    std::uint64_t caller_gen = 0;  // the calling block's instance: a later instance does not get the reply
+    std::uint64_t caller_gen = 0;    // the calling block's instance: a later instance does not get the reply
     std::size_t provider_block = 0;  // the provider (block, serve port): requests it holds delay its EOS
     std::size_t serve_port = 0;
     std::uint64_t generation = 0;
@@ -147,7 +147,9 @@ private:
         return std::move(r_);
     }
     void abandon() {
-        if (r_) detail::complete(std::move(r_), CallStatus::abandoned, {}, "the provider dropped the request without replying");
+        if (r_)
+            detail::complete(std::move(r_), CallStatus::abandoned, {},
+                             "the provider dropped the request without replying");
     }
 
     std::shared_ptr<detail::CallRecord> r_;

@@ -45,10 +45,14 @@ struct CallPort {
 };
 // A block's OPTIONS(...): each as written, empty or false when not given
 struct SpecOptions {
-    std::string threads, sync_slop, max_wait;  // THREADS(n), SYNC_SLOP(t), MAX_WAIT(t): a number, C++ (std::chrono, fw::unbounded)
+    std::string threads, sync_slop,
+        max_wait;  // THREADS(n), SYNC_SLOP(t), MAX_WAIT(t): a number, C++ (std::chrono, fw::unbounded)
     bool reentrant = false, restart_process = false, sync_exact = false;
     bool given = false;
-    bool any() const { return !threads.empty() || !sync_slop.empty() || !max_wait.empty() || reentrant || restart_process || sync_exact; }
+    bool any() const {
+        return !threads.empty() || !sync_slop.empty() || !max_wait.empty() || reentrant || restart_process ||
+               sync_exact;
+    }
 };
 
 // A spec as fw reads it or derives it, in the parts this fw reads: fw spec check's spec and
@@ -78,10 +82,10 @@ struct ViewHandler {
     std::string kind, method;
     std::vector<std::string> triggers, emits;
     std::vector<ViewUse> uses;
-    std::string period;    // a period handler's: a std::chrono expression, or C++ as written
-    bool catchup = false;  // a period handler's catchup: a missed period is run, not skipped
-    std::string timeout;   // a sync_timeout handler's SYNC_TIMEOUT(t, ...)
-    std::string max_wait;  // a data, sync, reply or serve handler's MAX_WAIT(t): std::chrono, fw::unbounded or C++
+    std::string period;       // a period handler's: a std::chrono expression, or C++ as written
+    bool catchup = false;     // a period handler's catchup: a missed period is run, not skipped
+    std::string timeout;      // a sync_timeout handler's SYNC_TIMEOUT(t, ...)
+    std::string max_wait;     // a data, sync, reply or serve handler's MAX_WAIT(t): std::chrono, fw::unbounded or C++
     std::string call, serve;  // a reply handler's call port, a serve handler's serve port
     // A spec's handler: what it leaves out is none, but a method it does not name is fw's,
     // and a sync handler's triggers are the sync group
@@ -105,7 +109,7 @@ struct MsgConstant {
 // A FW_PARAMS GROUP's name and options
 struct ViewGroup {
     std::string name;
-    std::string persist = "ask";  // PERSIST(ask | never)
+    std::string persist = "ask";   // PERSIST(ask | never)
     bool apply_immediate = false;  // APPLY(immediate)
     std::string path;
 };
@@ -130,7 +134,7 @@ struct SpecView {
     ViewType params, wire;
     std::vector<ViewField> fields;
     std::vector<ViewField> request, response;  // a service's nested Request and Response structs
-    std::vector<ViewGroup> groups;  // a params struct's
+    std::vector<ViewGroup> groups;             // a params struct's
     // A type's VIEW(msg, &fn), FW_COW_TYPE, FW_TILE_TYPE (checked) or FW_TILE_UNCHECKED, fw_save / fw_load; an enum's
     // values
     ViewType view_msg;
@@ -144,8 +148,8 @@ struct SpecView {
 struct BlockRequest {
     bool from_spec = false;
     std::string name, kind, root;
-    std::string period_arg;   // --period as given (100ms); empty: none
-    std::string period_cpp;   // a spec's period (or a driver's hints.loop_period) as a std::chrono expression
+    std::string period_arg;  // --period as given (100ms); empty: none
+    std::string period_cpp;  // a spec's period (or a driver's hints.loop_period) as a std::chrono expression
     std::string period_path;
     bool period_catchup = false;  // a spec's PERIOD(t, catchup), or its period handler's
     std::vector<ScaffoldPort> inputs, outputs, resources, inouts, emergencies;
@@ -158,17 +162,18 @@ struct BlockRequest {
     std::string options_path;
     std::vector<std::array<std::string, 3>> watchdogs;  // port; flags: the duration as given, a spec: its std::chrono
                                                         // expression; path
-    bool as_class = false;    // --class, or a spec's form: class
-    std::string form;         // a spec's form as written; empty when it was not given
-    std::string file;         // a spec's file as written: it must be where fw writes it
+    bool as_class = false;                              // --class, or a spec's form: class
+    std::string form;                                   // a spec's form as written; empty when it was not given
+    std::string file;                                   // a spec's file as written: it must be where fw writes it
     // A spec's handlers as given; scaffold_block puts in their place the ones fw writes: these, and fw's own for each
     // start source none of them takes
     std::vector<ViewHandler> handlers;
     bool handlers_given = false;
     bool call_operator = false;  // a class whose one handler is operator(): set by scaffold_block
-    bool json_out = false;       // fw scaffold --spec --json: silence stdout prose and fill SpecResult::wrote/added/left
-    bool edit_mode = false;      // fw spec check --edit / fw spec apply: allow existing target file and files with several registrations
-    std::string edit_file;       // target relative file path when edit_mode is true
+    bool json_out = false;  // fw scaffold --spec --json: silence stdout prose and fill SpecResult::wrote/added/left
+    bool edit_mode =
+        false;  // fw spec check --edit / fw spec apply: allow existing target file and files with several registrations
+    std::string edit_file;                             // target relative file path when edit_mode is true
     std::map<std::string, std::string> unsaved_files;  // fw spec check --stdin-files
 };
 
@@ -189,8 +194,8 @@ struct StructRequest {
     std::string to, to_path;  // a type's .msg: --to, or a spec's wire
     std::vector<StructField> fields;
     std::vector<StructField> request, response;  // a service's Request and Response structs
-    std::string ns, id, file;  // a spec's namespace, ID and file as written: each must be what fw writes
-    std::string function;      // a file validator's
+    std::string ns, id, file;       // a spec's namespace, ID and file as written: each must be what fw writes
+    std::string function;           // a file validator's
     std::vector<ViewGroup> groups;  // a params struct's GROUPs as given; scaffold_struct_request lists each
     // A type's view (its .msg's ID, and its function: as given, then ns::fn), cow, tile, store; an enum's values
     std::string view_msg, view_fn, view_path, tile;
@@ -207,11 +212,11 @@ struct StructRequest {
 // a problem: where in the spec, and why.
 struct SpecResult {
     std::string path, problem;
-    std::string file;                   // the file it writes, relative to the project
+    std::string file;                     // the file it writes, relative to the project
     std::vector<std::string> more_files;  // and the others: a type's .cpp for its view and store
-    std::vector<std::string> packages;  // the ROS packages it needs
-    bool actuator = false;              // it writes a device
-    std::string forced_by;              // why it is a class, when a rule makes it one
+    std::vector<std::string> packages;    // the ROS packages it needs
+    bool actuator = false;                // it writes a device
+    std::string forced_by;                // why it is a class, when a rule makes it one
     // Each function or member function fw writes: its name and its signature as written
     std::vector<std::pair<std::string, std::string>> signatures;
     // What may not build: a type fw cannot name or find the header of. Where, and why.
@@ -307,10 +312,10 @@ struct Shown {
     SpecView view;     // structured view, when readable
     std::string why;
     std::vector<std::pair<std::string, std::pair<int, int>>> where;  // a path in the spec, and its line and column
-    SourceSpan reg_span;                                             // whole registration macro (or .msg file) byte span
-    SourceSpan second_reg_span;                                      // second macro span for service (Response)
-    std::vector<ClauseSpan> clauses;                                 // top-level registration clauses in file order
-    std::map<std::string, SourceSpan> spans;                         // JSON pointer -> exact byte span in source
+    SourceSpan reg_span;                      // whole registration macro (or .msg file) byte span
+    SourceSpan second_reg_span;               // second macro span for service (Response)
+    std::vector<ClauseSpan> clauses;          // top-level registration clauses in file order
+    std::map<std::string, SourceSpan> spans;  // JSON pointer -> exact byte span in source
 };
 std::vector<Shown> show_file(const std::string& root, const std::string& rel, const std::string& text,
                              const std::map<std::string, std::string>& unsaved = {});
@@ -358,8 +363,9 @@ struct EditPlan {
     std::vector<ApplyProblem> problems;
 };
 // Resolve <file>[#<name>] against project root + unsaved files and load its single Shown registration.
-bool load_edit_target(const std::string& root, const std::string& target, const std::map<std::string, std::string>& unsaved,
-                      Shown& out, std::string& rel_file, std::string& file_text, std::string& why);
+bool load_edit_target(const std::string& root, const std::string& target,
+                      const std::map<std::string, std::string>& unsaved, Shown& out, std::string& rel_file,
+                      std::string& file_text, std::string& why);
 // Classify an edit (old_shown -> new_view): auto, listed or refused; is_noop: both say the same.
 void classify_edit(const Shown& old_shown, const std::string& file_text, const SpecView& new_view,
                    const std::vector<RenamePair>& renames, EditPlan& plan, bool& is_noop);
@@ -376,7 +382,8 @@ TextEdit diff_to_text_edit(const std::string& rel, const std::string& before, co
 std::string apply_plan_json(const EditPlan& plan);
 std::string todos_json(const std::vector<ApplyTodo>& todos);
 // Shared spec parser helper (spec.cpp -> spec_apply.cpp)
-bool parse_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out);
+bool parse_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
+                     SpecResult& out);
 int spec_apply(const std::string& target, bool json, bool stdin_files, bool edits_only,
                const std::vector<RenamePair>& cli_renames, const std::string& root);
 }  // namespace fw_cli

@@ -28,7 +28,7 @@ namespace fw::internal {
 class TreeHost {
 public:
     virtual ~TreeHost() = default;
-    virtual Time now() = 0;                                     // the ROS clock
+    virtual Time now() = 0;                                      // the ROS clock
     virtual void emit(std::size_t output, const AnyMsg& m) = 0;  // a root output was written (sent at once)
     // The root completed (SUCCESS / FAILURE): the `status` output
     virtual void status(bt::Status result, std::uint64_t tick_seq, std::uint64_t root_ticks) = 0;
@@ -53,12 +53,12 @@ struct BtNodeStats {
     std::atomic<std::uint8_t> status{0};       // bt::Status now
     std::atomic<std::uint8_t> last_result{0};  // the last status it returned
     std::atomic<std::uint64_t> last_tick{0};   // the tick that last ticked it (1, 2, ...; 0: never)
-    Counter exec_total_ns;  // leaves: time in their handlers (ticks and halts)
+    Counter exec_total_ns;                     // leaves: time in their handlers (ticks and halts)
     MaxNs exec_max_ns;
 };
 
 struct BtKey {
-    AnyMsg value;  // empty: no value
+    AnyMsg value;           // empty: no value
     std::uint64_t seq = 0;  // write count since activate (a write of the same value counts)
 };
 
@@ -83,7 +83,7 @@ public:
 
     // Timers (Delay, Sleep, Timeout): the earliest deadline; the host ticks the tree once it passed
     std::optional<Time> next_deadline() const;
-    void clock_reset(Time now);  // the clock jumped back: running timers start over from now
+    void clock_reset(Time now);                // the clock jumped back: running timers start over from now
     bool wants_tick() const { return wake_; }  // a node asked for a framework tick during the last tick
 
     // Inspection
@@ -103,14 +103,14 @@ private:
         bt::Status status = bt::Status::IDLE;
         std::size_t idx = 0, skipped = 0;
         int running_child = -1;
-        std::int64_t count = 0;                // Repeat / Retry
-        std::vector<bool> completed;           // Parallel / ParallelAll
+        std::int64_t count = 0;       // Repeat / Retry
+        std::vector<bool> completed;  // Parallel / ParallelAll
         std::size_t successes = 0, failures = 0;
         bool started = false, complete = false;  // Delay / Timeout
         std::optional<Time> deadline;
-        bool still = false;                    // SkipUnlessUpdated / WaitValueUpdate: its child is running
-        std::uint64_t seen = 0;                // ... the entry's last write seen
-        bool done = false;                     // RunOnce
+        bool still = false;      // SkipUnlessUpdated / WaitValueUpdate: its child is running
+        std::uint64_t seen = 0;  // ... the entry's last write seen
+        bool done = false;       // RunOnce
         bt::Status returned = bt::Status::IDLE;
     };
 

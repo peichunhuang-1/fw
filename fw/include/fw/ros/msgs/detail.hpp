@@ -76,33 +76,33 @@ void convert_field(const S& s, D& d) {
 #define FW_ROS_FIELD_NAME(f) #f,
 
 // to_first, from_first, name_first: extra statements and a name, for the stamped form
-#define FW_ROS_CONVERSION_IMPL(T, Ros, to_first, from_first, name_first, ...)                                   \
-    template <>                                                                                                  \
-    struct fw::detail::RosConversion<T, Ros> {                                                                   \
-        static void convert_to_ros_message([[maybe_unused]] const T& s, [[maybe_unused]] Ros& d) {              \
-            to_first FW_ROS_EACH(FW_ROS_FIELD_TO, __VA_ARGS__)                                                   \
-        }                                                                                                        \
-        static void convert_to_custom([[maybe_unused]] const Ros& s, [[maybe_unused]] T& d) {                   \
-            from_first FW_ROS_EACH(FW_ROS_FIELD_FROM, __VA_ARGS__)                                               \
-        }                                                                                                        \
+#define FW_ROS_CONVERSION_IMPL(T, Ros, to_first, from_first, name_first, ...)                                         \
+    template <>                                                                                                       \
+    struct fw::detail::RosConversion<T, Ros> {                                                                        \
+        static void convert_to_ros_message([[maybe_unused]] const T& s, [[maybe_unused]] Ros& d) {                    \
+            to_first FW_ROS_EACH(FW_ROS_FIELD_TO, __VA_ARGS__)                                                        \
+        }                                                                                                             \
+        static void convert_to_custom([[maybe_unused]] const Ros& s, [[maybe_unused]] T& d) {                         \
+            from_first FW_ROS_EACH(FW_ROS_FIELD_FROM, __VA_ARGS__)                                                    \
+        }                                                                                                             \
         static std::vector<std::string> fields() { return {name_first FW_ROS_EACH(FW_ROS_FIELD_NAME, __VA_ARGS__)}; } \
     };
 
 // A nested type: converted, but not a port type
 #define FW_ROS_CONVERSION(T, Ros, ...) FW_ROS_CONVERSION_IMPL(T, Ros, , , , __VA_ARGS__)
 
-#define FW_ROS_ADAPT(Name, Ros)                                                                          \
-    template <>                                                                                          \
-    struct rclcpp::TypeAdapter<fw::Name, Ros> : fw::detail::TypeAdapter<fw::Name, Ros> {};               \
+#define FW_ROS_ADAPT(Name, Ros)                                                            \
+    template <>                                                                            \
+    struct rclcpp::TypeAdapter<fw::Name, Ros> : fw::detail::TypeAdapter<fw::Name, Ros> {}; \
     FW_REGISTER_TYPE(fw::Name, "fw/" #Name, Ros)
 
 // fw::Name <-> Ros, field for field, usable as a port type
-#define FW_ROS_MESSAGE(Name, Ros, ...)                 \
-    FW_ROS_CONVERSION(fw::Name, Ros, __VA_ARGS__)      \
+#define FW_ROS_MESSAGE(Name, Ros, ...)            \
+    FW_ROS_CONVERSION(fw::Name, Ros, __VA_ARGS__) \
     FW_ROS_ADAPT(Name, Ros)
 
 // As FW_ROS_MESSAGE, for a Ros with a top-level header: frame_id <-> header.frame_id, the stamp stays in the envelope
-#define FW_ROS_STAMPED_MESSAGE(Name, Ros, ...)                                                                 \
-    FW_ROS_CONVERSION_IMPL(fw::Name, Ros, d.header.frame_id = s.frame_id;, d.frame_id = s.header.frame_id;,    \
-                           FW_ROS_FIELD_NAME(header), __VA_ARGS__)                                                            \
+#define FW_ROS_STAMPED_MESSAGE(Name, Ros, ...)                                                             \
+    FW_ROS_CONVERSION_IMPL(fw::Name, Ros, d.header.frame_id = s.frame_id;, d.frame_id = s.header.frame_id; \
+                           , FW_ROS_FIELD_NAME(header), __VA_ARGS__)                                       \
     FW_ROS_ADAPT(Name, Ros)

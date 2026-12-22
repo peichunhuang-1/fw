@@ -17,7 +17,7 @@ namespace {
 void fake_imu(fw::DriverContext& ctx) {
     fw::SystemClock clock;
     while (ctx.sleep_period(std::chrono::milliseconds(5))) {  // 200 Hz until deactivate
-        ctx.emit("imu", ImuSample{1.0}, clock.now());     // constant 1 m/s^2
+        ctx.emit("imu", ImuSample{1.0}, clock.now());         // constant 1 m/s^2
     }
 }
 
@@ -47,11 +47,10 @@ void printer(Msg<Velocity> v) {
 }  // namespace
 
 FW_REGISTER_DRIVER(fake_imu, OUTPUTS(("imu", ImuSample, STREAM(400))));
-FW_REGISTER_ALGORITHM_CLASS(Integrator,
-    OUTPUTS(("velocity", Velocity)),
-    ON(("imu", ImuSample, trigger), &Integrator::on_imu),
-    ON_PERIOD(100ms, &Integrator::on_publish, EMITS("velocity")),
-    ON_ACTIVATE(&Integrator::on_activate));
+FW_REGISTER_ALGORITHM_CLASS(Integrator, OUTPUTS(("velocity", Velocity)),
+                            ON(("imu", ImuSample, trigger), &Integrator::on_imu),
+                            ON_PERIOD(100ms, &Integrator::on_publish, EMITS("velocity")),
+                            ON_ACTIVATE(&Integrator::on_activate));
 FW_REGISTER_ALGORITHM(printer, INPUTS(("velocity", Velocity, trigger)));
 
 fw::GraphSpec imu_graph() {

@@ -34,8 +34,13 @@ const char* kind_name(HandlerKind k) {
 }  // namespace
 
 TreeExec::TreeExec(std::shared_ptr<const TreePlan> plan, TreeHost& host)
-    : plan_(std::move(plan)), host_(host), bb_(plan_->slots.size()), st_(plan_->nodes.size()),
-      stats_(new BtNodeStats[plan_->nodes.size()]), inst_(plan_->nodes.size()), h_(plan_->nodes.size()) {
+    : plan_(std::move(plan)),
+      host_(host),
+      bb_(plan_->slots.size()),
+      st_(plan_->nodes.size()),
+      stats_(new BtNodeStats[plan_->nodes.size()]),
+      inst_(plan_->nodes.size()),
+      h_(plan_->nodes.size()) {
     for (std::size_t n = 0; n < plan_->nodes.size(); ++n) {
         const auto* d = plan_->nodes[n].desc;
         if (!d) continue;
@@ -110,12 +115,13 @@ void TreeExec::lifecycle(HandlerKind kind, bool stop_on_throw) {
             } catch (const std::exception& e) {
                 if (stop_on_throw) {
                     host_.leaf_done(n, false);
-                    throw std::runtime_error("node '" + p.path + "' (" + p.type + "): " + kind_name(kind) + " threw: " +
-                                             e.what());
+                    throw std::runtime_error("node '" + p.path + "' (" + p.type + "): " + kind_name(kind) +
+                                             " threw: " + e.what());
                 }
                 stats_[n].exceptions.add();
                 host_.leaf_done(n, false);
-                host_.leaf_error(n, TreeHost::LeafError::lifecycle, std::string(kind_name(kind)) + " threw: " + e.what());
+                host_.leaf_error(n, TreeHost::LeafError::lifecycle,
+                                 std::string(kind_name(kind)) + " threw: " + e.what());
                 continue;
             } catch (...) {
                 if (stop_on_throw) {
@@ -212,7 +218,8 @@ Status TreeExec::exec(std::size_t n) {
     auto& s = stats_[n];
     s.ticks.add();
     // Once per tick, in the order first ticked (a Repeat or Retry may tick it again within the tick)
-    if (tracing_ && s.last_tick.load(std::memory_order_relaxed) != tick_seq_) ticked_.push_back(static_cast<std::uint32_t>(n));
+    if (tracing_ && s.last_tick.load(std::memory_order_relaxed) != tick_seq_)
+        ticked_.push_back(static_cast<std::uint32_t>(n));
     s.last_tick.store(tick_seq_, std::memory_order_relaxed);
     const Status r = tick_node(n);
     switch (r) {
@@ -253,45 +260,54 @@ void TreeExec::halt_node(std::size_t n) {
     const auto& p = plan_->nodes[n];
     auto& s = st_[n];
     switch (p.kind) {
-        case BtNode::sequence: case BtNode::async_sequence: case BtNode::fallback: case BtNode::async_fallback:
+        case BtNode::sequence:
+        case BtNode::async_sequence:
+        case BtNode::fallback:
+        case BtNode::async_fallback:
         case BtNode::if_then_else:
             s.idx = 0;
             s.skipped = 0;
             reset_children(n);
             break;
         case BtNode::sequence_with_memory:  // keeps its index
-        case BtNode::while_do_else:
-            reset_children(n);
-            break;
-        case BtNode::reactive_sequence: case BtNode::reactive_fallback: case BtNode::switch_n:
+        case BtNode::while_do_else: reset_children(n); break;
+        case BtNode::reactive_sequence:
+        case BtNode::reactive_fallback:
+        case BtNode::switch_n:
             s.running_child = -1;
             reset_children(n);
             break;
-        case BtNode::parallel: case BtNode::parallel_all:
+        case BtNode::parallel:
+        case BtNode::parallel_all:
             s.completed.clear();
             s.successes = s.failures = 0;
             reset_children(n);
             break;
-        case BtNode::repeat: case BtNode::retry:
+        case BtNode::repeat:
+        case BtNode::retry:
             s.count = 0;
             halt_child(p.children[0]);
             break;
-        case BtNode::delay: case BtNode::timeout:
+        case BtNode::delay:
+        case BtNode::timeout:
             s.started = s.complete = false;
             s.deadline.reset();
             halt_child(p.children[0]);
             break;
-        case BtNode::skip_unless_updated: case BtNode::wait_value_update:
+        case BtNode::skip_unless_updated:
+        case BtNode::wait_value_update:
             s.still = false;
             halt_child(p.children[0]);
             break;
-        case BtNode::inverter: case BtNode::force_success: case BtNode::force_failure: case BtNode::keep_running:
-        case BtNode::run_once: case BtNode::subtree:  // RunOnce keeps what it remembers
+        case BtNode::inverter:
+        case BtNode::force_success:
+        case BtNode::force_failure:
+        case BtNode::keep_running:
+        case BtNode::run_once:
+        case BtNode::subtree:  // RunOnce keeps what it remembers
             halt_child(p.children[0]);
             break;
-        case BtNode::sleep:
-            s.deadline.reset();
-            break;
+        case BtNode::sleep: s.deadline.reset(); break;
         case BtNode::leaf:
             if (p.desc->bt_kind == BtKind::stateful && s.status == Status::RUNNING && h_[n].halted != kNoSlot) {
                 Invocation inv;
@@ -315,7 +331,9 @@ Status TreeExec::control(std::size_t n) {
     const std::size_t count = ch.size();
     auto& s = st_[n];
     switch (p.kind) {
-        case BtNode::sequence: case BtNode::async_sequence: case BtNode::sequence_with_memory: {
+        case BtNode::sequence:
+        case BtNode::async_sequence:
+        case BtNode::sequence_with_memory: {
             const bool memory = p.kind == BtNode::sequence_with_memory;
             const bool async = p.kind == BtNode::async_sequence || memory;
             if (s.status == Status::IDLE) s.skipped = 0;
@@ -355,7 +373,8 @@ Status TreeExec::control(std::size_t n) {
             }
             return all_skipped ? Status::SKIPPED : Status::SUCCESS;
         }
-        case BtNode::fallback: case BtNode::async_fallback: {
+        case BtNode::fallback:
+        case BtNode::async_fallback: {
             const bool async = p.kind == BtNode::async_fallback;
             if (s.status == Status::IDLE) s.skipped = 0;
             set(n, Status::RUNNING);
@@ -390,7 +409,8 @@ Status TreeExec::control(std::size_t n) {
             }
             return all_skipped ? Status::SKIPPED : Status::FAILURE;
         }
-        case BtNode::reactive_sequence: case BtNode::reactive_fallback: {
+        case BtNode::reactive_sequence:
+        case BtNode::reactive_fallback: {
             const bool seq = p.kind == BtNode::reactive_sequence;
             bool all_skipped = true;
             if (s.status == Status::IDLE) s.running_child = -1;
@@ -425,7 +445,8 @@ Status TreeExec::control(std::size_t n) {
         }
         case BtNode::parallel: {
             const auto threshold = [&](std::int64_t t) {
-                return t < 0 ? static_cast<std::size_t>(std::max<std::int64_t>(static_cast<std::int64_t>(count) + t + 1, 0))
+                return t < 0 ? static_cast<std::size_t>(
+                                   std::max<std::int64_t>(static_cast<std::int64_t>(count) + t + 1, 0))
                              : static_cast<std::size_t>(t);
             };
             const std::size_t need_success = threshold(p.success_count), need_failure = threshold(p.failure_count);
@@ -440,8 +461,14 @@ Status TreeExec::control(std::size_t n) {
                 if (!s.completed[i]) {
                     switch (exec(ch[i])) {
                         case Status::SKIPPED: ++skipped; break;
-                        case Status::SUCCESS: s.completed[i] = true; ++s.successes; break;
-                        case Status::FAILURE: s.completed[i] = true; ++s.failures; break;
+                        case Status::SUCCESS:
+                            s.completed[i] = true;
+                            ++s.successes;
+                            break;
+                        case Status::FAILURE:
+                            s.completed[i] = true;
+                            ++s.failures;
+                            break;
                         default: break;
                     }
                 }
@@ -459,10 +486,10 @@ Status TreeExec::control(std::size_t n) {
             return skipped == count ? Status::SKIPPED : Status::RUNNING;
         }
         case BtNode::parallel_all: {
-            const std::size_t max_failures =
-                p.max_failures < 0
-                    ? static_cast<std::size_t>(std::max<std::int64_t>(static_cast<std::int64_t>(count) + p.max_failures + 1, 0))
-                    : static_cast<std::size_t>(p.max_failures);
+            const std::size_t max_failures = p.max_failures < 0
+                                                 ? static_cast<std::size_t>(std::max<std::int64_t>(
+                                                       static_cast<std::int64_t>(count) + p.max_failures + 1, 0))
+                                                 : static_cast<std::size_t>(p.max_failures);
             std::size_t skipped = 0;
             set(n, Status::RUNNING);
             if (s.completed.size() != count) s.completed.assign(count, false);
@@ -470,7 +497,10 @@ Status TreeExec::control(std::size_t n) {
                 if (s.completed[i]) continue;
                 switch (exec(ch[i])) {
                     case Status::SUCCESS: s.completed[i] = true; break;
-                    case Status::FAILURE: s.completed[i] = true; ++s.failures; break;
+                    case Status::FAILURE:
+                        s.completed[i] = true;
+                        ++s.failures;
+                        break;
                     case Status::SKIPPED: ++skipped; break;
                     default: break;
                 }
@@ -529,11 +559,13 @@ Status TreeExec::control(std::size_t n) {
             int match = static_cast<int>(p.cases.size());  // default
             if (p.key != kNoSlot && bb_[p.key].value)
                 for (std::size_t i = 0; i < p.cases.size(); ++i)
-                    if (p.cases[i].data && literal_equal(p.key_type, bb_[p.key].value.data.get(), p.cases[i].data.get())) {
+                    if (p.cases[i].data &&
+                        literal_equal(p.key_type, bb_[p.key].value.data.get(), p.cases[i].data.get())) {
                         match = static_cast<int>(i);
                         break;
                     }
-            if (s.running_child != -1 && s.running_child != match) halt_child(ch[static_cast<std::size_t>(s.running_child)]);
+            if (s.running_child != -1 && s.running_child != match)
+                halt_child(ch[static_cast<std::size_t>(s.running_child)]);
             const Status r = exec(ch[static_cast<std::size_t>(match)]);
             if (r == Status::SKIPPED) {
                 s.running_child = -1;
@@ -566,14 +598,16 @@ Status TreeExec::decorator(std::size_t n) {
             halt_child(c);
             return r == Status::SUCCESS ? Status::FAILURE : Status::SUCCESS;
         }
-        case BtNode::force_success: case BtNode::force_failure: {
+        case BtNode::force_success:
+        case BtNode::force_failure: {
             set(n, Status::RUNNING);
             const Status r = exec(c);
             if (!completed(r)) return r;
             halt_child(c);
             return p.kind == BtNode::force_success ? Status::SUCCESS : Status::FAILURE;
         }
-        case BtNode::repeat: case BtNode::retry: {
+        case BtNode::repeat:
+        case BtNode::retry: {
             const bool repeat = p.kind == BtNode::repeat;
             // Repeat loops on SUCCESS, Retry on FAILURE; the other one ends it
             const Status loop_on = repeat ? Status::SUCCESS : Status::FAILURE;
@@ -669,7 +703,8 @@ Status TreeExec::decorator(std::size_t n) {
             }
             return r;
         }
-        case BtNode::skip_unless_updated: case BtNode::wait_value_update: {
+        case BtNode::skip_unless_updated:
+        case BtNode::wait_value_update: {
             const Status not_updated = p.kind == BtNode::skip_unless_updated ? Status::SKIPPED : Status::RUNNING;
             if (s.still) {  // a running child: no check
                 const Status r = exec(c);
@@ -755,11 +790,12 @@ Status TreeExec::leaf(std::size_t n) {
                     (r == Status::RUNNING && d->bt_kind == BtKind::stateful);
     if (!ok) {
         stats_[n].bad_status.add();
-        host_.leaf_error(n, TreeHost::LeafError::bad_status, std::string("returned ") + bt::to_string(r) + ", which a " +
-                                (d->bt_kind == BtKind::condition ? "condition" : d->bt_kind == BtKind::stateful
-                                                                                    ? "stateful action"
-                                                                                    : "action") +
-                                " cannot return; counted as FAILURE");
+        host_.leaf_error(n, TreeHost::LeafError::bad_status,
+                         std::string("returned ") + bt::to_string(r) + ", which a " +
+                             (d->bt_kind == BtKind::condition  ? "condition"
+                              : d->bt_kind == BtKind::stateful ? "stateful action"
+                                                               : "action") +
+                             " cannot return; counted as FAILURE");
         return Status::FAILURE;
     }
     return r;
@@ -811,7 +847,8 @@ void TreeExec::prepare(std::size_t n, Invocation& inv, std::vector<AnyMsg>& loca
 bool TreeExec::call(std::size_t n, std::size_t handler, Invocation& inv) {
     const auto t0 = std::chrono::steady_clock::now();
     auto timed = [&] {
-        const auto d = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        const auto d =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
         stats_[n].exec_total_ns.add(static_cast<std::uint64_t>(d));
         stats_[n].exec_max_ns.update(d);
     };
@@ -820,9 +857,7 @@ bool TreeExec::call(std::size_t n, std::size_t handler, Invocation& inv) {
         inst_[n]->invoke(handler, inv);
         timed();
         return true;
-    } catch (const std::exception& e) {
-        what = std::string("threw: ") + e.what();
-    } catch (...) {
+    } catch (const std::exception& e) { what = std::string("threw: ") + e.what(); } catch (...) {
         what = "threw a non-standard exception";
     }
     timed();

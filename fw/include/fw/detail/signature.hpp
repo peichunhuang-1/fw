@@ -235,8 +235,7 @@ struct Arg<P, ParamKind::inout> {
         auto& p = InOutAccess::ptr(v);
         if (a->data.use_count() == 1)  // created non-const by the framework (make_shared<T>)
             p = std::const_pointer_cast<T>(std::static_pointer_cast<const T>(a->data));
-        else
-            p = std::make_shared<T>(*static_cast<const T*>(a->data.get()));
+        else p = std::make_shared<T>(*static_cast<const T*>(a->data.get()));
         InOutAccess::had(v) = true;
     }
     P get() { return v; }

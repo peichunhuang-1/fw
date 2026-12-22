@@ -85,8 +85,10 @@ FW_REGISTER_ALGORITHM(slow_sink, INPUTS(("x", SlowInt, trigger)));
 FW_REGISTER_ALGORITHM(fast_sink, INPUTS(("x", Int32, trigger, QUEUE(16, drop_oldest))));
 
 FW_REGISTER_ROS_INPUT(pose_in, OUTPUTS(("pose", PoseStamped), ("plain", Int32)));
-FW_REGISTER_ROS_OUTPUT(pose_out, INPUTS(("env", PoseStamped, trigger), ("msg", PoseStamped, trigger), ("plain", Int32, trigger)));
-FW_REGISTER_ALGORITHM(pose_zero, INPUTS(("p", PoseStamped, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", PoseStamped)));
+FW_REGISTER_ROS_OUTPUT(pose_out,
+                       INPUTS(("env", PoseStamped, trigger), ("msg", PoseStamped, trigger), ("plain", Int32, trigger)));
+FW_REGISTER_ALGORITHM(pose_zero, INPUTS(("p", PoseStamped, trigger, QUEUE(8, drop_oldest))),
+                      OUTPUTS(("out", PoseStamped)));
 
 namespace {
 
@@ -103,7 +105,10 @@ template <class W>
 std::vector<std::uint8_t> to_bytes(const W& v, const fw::Time* stamp) {
     std::vector<std::uint8_t> b;
     fw::detail::codec_for<W>()->to_cdr(
-        &v, stamp, [](void* c, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); },
+        &v, stamp,
+        [](void* c, const std::uint8_t* d, std::size_t n) {
+            static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
+        },
         &b);
     return b;
 }
@@ -258,9 +263,7 @@ TEST_CASE(envelope_stamp_on_the_serialized_form) {
     try {
         const fw::Time neg{-1};
         to_bytes(pose(1, 2, 3), &neg);
-    } catch (const std::runtime_error& e) {
-        threw = std::string(e.what()).find("negative stamp") != std::string::npos;
-    }
+    } catch (const std::runtime_error& e) { threw = std::string(e.what()).find("negative stamp") != std::string::npos; }
     CHECK(threw);
 #ifdef FW_TEST_IMAGE
     {  // TypeAdapter types: written on the converted message
@@ -279,7 +282,10 @@ TEST_CASE(external_topics_end_to_end) {
     bind(g, "out", "env", "/e2e/env");
     bind(g, "out", "msg", "/e2e/msg", fw::RosStamp::message);
     bind(g, "out", "plain", "/e2e/plain_out");
-    g.connect("in.pose", "z.p").connect("z.out", "out.env").connect("z.out", "out.msg").connect("in.plain", "out.plain");
+    g.connect("in.pose", "z.p")
+        .connect("z.out", "out.env")
+        .connect("z.out", "out.msg")
+        .connect("in.plain", "out.plain");
     auto box = std::make_shared<fw::ros::BoxNode>(g, "", rclcpp::NodeOptions());
     External ext("e2e_ext");
     ext.listen_pose("/e2e/env");
@@ -305,7 +311,8 @@ TEST_CASE(external_topics_end_to_end) {
         return ext.ints.size() == 1;
     }));
     const auto env = ext.poses_on("/e2e/env"), msg = ext.poses_on("/e2e/msg");
-    CHECK(env.size() == 1 && stamp_is(env[0], 7, 500) && env[0].pose.position.x == 2.0 && env[0].header.frame_id == "map");
+    CHECK(env.size() == 1 && stamp_is(env[0], 7, 500) && env[0].pose.position.x == 2.0 &&
+          env[0].header.frame_id == "map");
     CHECK(msg.size() == 1 && stamp_is(msg[0], 0, 0) && msg[0].pose.position.x == 2.0);  // as the handler wrote it
     {
         std::lock_guard<std::mutex> lk(ext.mu);
@@ -458,8 +465,10 @@ TEST_CASE(health_on_diagnostics_and_stop_box) {
         CHECK(has_source);
     }
     box->box().push("r.x", fw::make_msg(2, fw::Time{2}));
-    CHECK(wait_until([&] { return box->get_current_state().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE; }));
-    CHECK(saw("fw/hb", diagnostic_msgs::msg::DiagnosticStatus::ERROR, "stopped: block 'r' entered error (on_error: stop_box)"));
+    CHECK(wait_until(
+        [&] { return box->get_current_state().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE; }));
+    CHECK(saw("fw/hb", diagnostic_msgs::msg::DiagnosticStatus::ERROR,
+              "stopped: block 'r' entered error (on_error: stop_box)"));
     box->shutdown();
 }
 

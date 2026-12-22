@@ -41,7 +41,8 @@ fw::PendingEntry entry(std::string key, std::string value, std::optional<std::st
 
 TEST_CASE(entries_round_trip_and_files_are_listed) {
     Project p;
-    const std::vector<fw::PendingEntry> es = {entry("/kp", "2.5", "1.0", "gains"), entry("/name", "\"a \\\"b\\\"\"", std::nullopt, "")};
+    const std::vector<fw::PendingEntry> es = {entry("/kp", "2.5", "1.0", "gains"),
+                                              entry("/name", "\"a \\\"b\\\"\"", std::nullopt, "")};
     fw::write_pending(p.r(), "sub/cam.yaml", es);
     const auto back = fw::read_pending(p.r(), "sub/cam.yaml");
     CHECK(back.size() == 2 && back[0].key == "/kp" && back[0].value == "2.5" && back[0].base == std::string("1.0") &&
@@ -54,20 +55,22 @@ TEST_CASE(entries_round_trip_and_files_are_listed) {
 TEST_CASE(diff_shows_the_yaml_value_and_conflicts) {
     Project p;
     p.write("config/g.yaml", "kp: 1.0   # gain\nki: 0.2\n");
-    fw::write_pending(p.r(), "g.yaml", {entry("/kp", "2.5", "1.0", "gains"), entry("/ki", "0.3", "0.1", "gains"),
-                                        entry("/kd", "0.05", std::nullopt, "gains")});
+    fw::write_pending(p.r(), "g.yaml",
+                      {entry("/kp", "2.5", "1.0", "gains"), entry("/ki", "0.3", "0.1", "gains"),
+                       entry("/kd", "0.05", std::nullopt, "gains")});
     const auto d = fw::diff_pending(p.r());
     CHECK(d.size() == 3);
-    CHECK(d[0].now == std::string("1.0") && !d[0].conflict);   // same as when it was made
-    CHECK(d[1].now == std::string("0.2") && d[1].conflict);    // the file says 0.2, the change was made against 0.1
-    CHECK(!d[2].now && !d[2].conflict);                        // not in the file then, not now
+    CHECK(d[0].now == std::string("1.0") && !d[0].conflict);  // same as when it was made
+    CHECK(d[1].now == std::string("0.2") && d[1].conflict);   // the file says 0.2, the change was made against 0.1
+    CHECK(!d[2].now && !d[2].conflict);                       // not in the file then, not now
 }
 
 TEST_CASE(commit_writes_whole_groups_keeping_comments) {
     Project p;
     p.write("config/g.yaml", "# tuning\nkp: 1.0   # gain\nki: 0.2\ndebug: false\n");
-    fw::write_pending(p.r(), "g.yaml", {entry("/kp", "2.5", "1.0", "gains"), entry("/kd", "0.05", std::nullopt, "gains"),
-                                        entry("/debug", "true", "false", "debug", "", false)});
+    fw::write_pending(p.r(), "g.yaml",
+                      {entry("/kp", "2.5", "1.0", "gains"), entry("/kd", "0.05", std::nullopt, "gains"),
+                       entry("/debug", "true", "false", "debug", "", false)});
     const auto r = fw::commit_pending(p.r(), {"", "", "gains", std::nullopt});
     CHECK(r.refused.empty() && r.written.size() == 2);
     CHECK(p.read("config/g.yaml") == "# tuning\nkp: 2.5   # gain\nki: 0.2\ndebug: false\nkd: 0.05\n");
@@ -84,13 +87,15 @@ TEST_CASE(commit_writes_whole_groups_keeping_comments) {
 TEST_CASE(a_conflict_refuses_its_whole_group) {
     Project p;
     p.write("config/g.yaml", "kp: 1.0\nki: 0.9\nrate: 10\n");
-    fw::write_pending(p.r(), "g.yaml", {entry("/kp", "2.5", "1.0", "gains"), entry("/ki", "0.3", "0.2", "gains"),
-                                        entry("/rate", "20", "10", "")});
+    fw::write_pending(
+        p.r(), "g.yaml",
+        {entry("/kp", "2.5", "1.0", "gains"), entry("/ki", "0.3", "0.2", "gains"), entry("/rate", "20", "10", "")});
     const auto r = fw::commit_pending(p.r());
     CHECK(r.written.size() == 1 && r.written[0].entry.key == "/rate");  // the default group went in
     CHECK(r.refused.size() == 1 &&
-          r.refused[0] == "g.yaml group 'gains': the file was edited meanwhile (/ki is 0.9 in the file, the change was "
-                          "made against 0.2); discard or set it again");
+          r.refused[0] ==
+              "g.yaml group 'gains': the file was edited meanwhile (/ki is 0.9 in the file, the change was "
+              "made against 0.2); discard or set it again");
     CHECK(p.read("config/g.yaml") == "kp: 1.0\nki: 0.9\nrate: 20\n");  // kp not written: its group was refused
     CHECK(fw::read_pending(p.r(), "g.yaml").size() == 2);
 }
@@ -98,7 +103,8 @@ TEST_CASE(a_conflict_refuses_its_whole_group) {
 TEST_CASE(scopes_and_discard) {
     Project p;
     p.write("config/all.yaml", "left: {kp: 1}\nright: {kp: 1}\n");
-    fw::write_pending(p.r(), "all.yaml", {entry("/left/kp", "2", "1", "gains", "/left"), entry("/right/kp", "3", "1", "gains", "/right")});
+    fw::write_pending(p.r(), "all.yaml",
+                      {entry("/left/kp", "2", "1", "gains", "/left"), entry("/right/kp", "3", "1", "gains", "/right")});
     const auto r = fw::commit_pending(p.r(), {"all.yaml", "/left", "", std::nullopt});
     CHECK(r.written.size() == 1 && p.read("config/all.yaml") == "left: {kp: 2}\nright: {kp: 1}\n");
     const auto gone = fw::discard_pending(p.r(), {"all.yaml", "", "gains", std::nullopt});

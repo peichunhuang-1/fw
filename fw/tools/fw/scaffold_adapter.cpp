@@ -106,33 +106,45 @@ std::string adapter_specialization(const std::string& cpp, const std::string& id
     }
     if (fields.empty()) msg += "        //     (its fields: share/" + m.pkg + "/msg/" + m.name + ".msg)\n";
     std::string text =
-        "// " + id + " <-> " + m.id() + " (REP 2007):\n// " + id + " crosses boxes and the sim bridges as this message.\n"
+        "// " + id + " <-> " + m.id() + " (REP 2007):\n// " + id +
+        " crosses boxes and the sim bridges as this message.\n"
         "// Fill in the two conversions. A value the other side cannot hold: throw std::invalid_argument.\n";
     if (header)
-        text += "// header.stamp is not set here: fw writes the envelope's stamp into it when sent and reads it back\n"
-                "// when received.\n";
-    text += "template <>\n"
-            "struct rclcpp::TypeAdapter<" + cpp + ", " + m.cpp() + "> {\n"
-            "    using is_specialized = std::true_type;\n"
-            "    using custom_type = " + cpp + ";\n"
-            "    using ros_message_type = " + m.cpp() + ";\n"
-            "    static void convert_to_ros_message(const custom_type& src, ros_message_type& dst) {\n"
-            "        // TODO: dst from src\n" + own + msg +
-            "        (void)src;\n"
-            "        (void)dst;\n"
-            "    }\n"
-            "    static void convert_to_custom(const ros_message_type& src, custom_type& dst) {\n"
-            "        // TODO: dst from src\n" + msg + own +
-            "        (void)src;\n"
-            "        (void)dst;\n"
-            "    }\n"
-            "};\n";
+        text +=
+            "// header.stamp is not set here: fw writes the envelope's stamp into it when sent and reads it back\n"
+            "// when received.\n";
+    text +=
+        "template <>\n"
+        "struct rclcpp::TypeAdapter<" +
+        cpp + ", " + m.cpp() +
+        "> {\n"
+        "    using is_specialized = std::true_type;\n"
+        "    using custom_type = " +
+        cpp +
+        ";\n"
+        "    using ros_message_type = " +
+        m.cpp() +
+        ";\n"
+        "    static void convert_to_ros_message(const custom_type& src, ros_message_type& dst) {\n"
+        "        // TODO: dst from src\n" +
+        own + msg +
+        "        (void)src;\n"
+        "        (void)dst;\n"
+        "    }\n"
+        "    static void convert_to_custom(const ros_message_type& src, custom_type& dst) {\n"
+        "        // TODO: dst from src\n" +
+        msg + own +
+        "        (void)src;\n"
+        "        (void)dst;\n"
+        "    }\n"
+        "};\n";
     return text;
 }
 
 // The includes the specialization needs
 std::string adapter_includes(const AdapterMsg& m) {
-    return "#include <stdexcept>\n#include <type_traits>\n\n#include <" + m.include() + ">\n#include <rclcpp/type_adapter.hpp>\n";
+    return "#include <stdexcept>\n#include <type_traits>\n\n#include <" + m.include() +
+           ">\n#include <rclcpp/type_adapter.hpp>\n";
 }
 
 // The package finds and links the message's package (CMakeLists.txt, package.xml), as a block's scaffold does
@@ -181,8 +193,10 @@ bool register_adapter(const fs::path& header, const std::string& cpp, const std:
         const auto q1 = comma == std::string::npos ? comma : line.find('"', comma);
         const auto q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
         const auto shut = q2 == std::string::npos ? q2 : line.find_first_not_of(" \t", q2 + 1);
-        if (shut != std::string::npos && line[shut] == ')' && trimmed_text(line.substr(comma + 1, q1 - comma - 1)).empty() &&
-            bare(line.substr(head.size(), comma - head.size())) == bare(cpp) && line.substr(q1 + 1, q2 - q1 - 1) == id) {
+        if (shut != std::string::npos && line[shut] == ')' &&
+            trimmed_text(line.substr(comma + 1, q1 - comma - 1)).empty() &&
+            bare(line.substr(head.size(), comma - head.size())) == bare(cpp) &&
+            line.substr(q1 + 1, q2 - q1 - 1) == id) {
             std::string rest = trimmed_text(line.substr(shut + 1));
             if (!rest.empty() && rest[0] == ';') rest = trimmed_text(rest.substr(1));
             if (rest.empty() || rest.rfind("//", 0) == 0) {
@@ -221,14 +235,20 @@ bool register_adapter(const fs::path& header, const std::string& cpp, const std:
 std::optional<AdapterMsg> adapter_target(const std::string& to, std::vector<std::string>& fields, std::string* why) {
     const auto m = adapter_msg(to);
     if (!m) {
-        if (why) *why = "'" + to + "' is not a .msg type: it is written as <package>/msg/<Name>, e.g. sensor_msgs/msg/JointState";
-        else std::fprintf(stderr, "fw scaffold: --to %s: a .msg type is written as <package>/msg/<Name>, e.g. sensor_msgs/msg/JointState\n", to.c_str());
+        if (why)
+            *why = "'" + to +
+                   "' is not a .msg type: it is written as <package>/msg/<Name>, e.g. sensor_msgs/msg/JointState";
+        else
+            std::fprintf(
+                stderr,
+                "fw scaffold: --to %s: a .msg type is written as <package>/msg/<Name>, e.g. sensor_msgs/msg/JointState\n",
+                to.c_str());
         return std::nullopt;
     }
     const fs::path f = msg_file(*m);
     if (f.empty()) {
-        const std::string text = "no prefix of AMENT_PREFIX_PATH has " + m->id() + " (share/" + m->pkg + "/msg/" + m->name +
-                                 ".msg): source the ROS 2 environment that builds it";
+        const std::string text = "no prefix of AMENT_PREFIX_PATH has " + m->id() + " (share/" + m->pkg + "/msg/" +
+                                 m->name + ".msg): source the ROS 2 environment that builds it";
         if (why) *why = text;
         else std::fprintf(stderr, "fw scaffold: %s\n", text.c_str());
         return std::nullopt;
@@ -248,12 +268,15 @@ int scaffold_adapter(int argc, char** argv) {
         else return usage();
     }
     if (type.empty() || to.empty()) {
-        std::fprintf(stderr, "fw scaffold: --kind adapter takes the type and the message: fw scaffold <pkg>/<Type> --kind adapter --to <pkg>/msg/<Name>\n");
+        std::fprintf(
+            stderr,
+            "fw scaffold: --kind adapter takes the type and the message: fw scaffold <pkg>/<Type> --kind adapter --to <pkg>/msg/<Name>\n");
         return 1;
     }
     root = root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
     if (root.empty()) {
-        std::fprintf(stderr, "fw scaffold: no package.xml in this folder or above; run it in the project or give --root\n");
+        std::fprintf(stderr,
+                     "fw scaffold: no package.xml in this folder or above; run it in the project or give --root\n");
         return 1;
     }
     const std::string pkg = package_name(root);
@@ -261,29 +284,38 @@ int scaffold_adapter(int argc, char** argv) {
     const auto m = adapter_target(to, fields);
     if (!m) return 1;
     // The type: its ID (<pkg>/<Name>), its bare name in this package, or its C++ name
-    const std::string id = type.find('/') == std::string::npos && type.find("::") == std::string::npos ? pkg + "/" + type : type;
+    const std::string id = type.find('/') == std::string::npos && type.find("::") == std::string::npos
+                               ? pkg + "/" + type
+                               : type;
     std::vector<std::string> unread;
     std::optional<TypeRow> row;
     for (const auto& r : collect_types(root, unread))
         if (r.id == id || r.cpp == type || r.cpp == "::" + type) row = r;
     if (!row) {
-        std::fprintf(stderr, "fw scaffold: the project has no type %s; a new one with its adapter: fw scaffold <Name> --kind type --to %s\n",
-                     id.c_str(), m->id().c_str());
+        std::fprintf(
+            stderr,
+            "fw scaffold: the project has no type %s; a new one with its adapter: fw scaffold <Name> --kind type --to %s\n",
+            id.c_str(), m->id().c_str());
         return 1;
     }
     const bool own = row->source == "package" && (row->group == pkg || row->group == pkg + " (not built)");
     if (!own || row->cpp.empty() || row->header.empty()) {
-        std::fprintf(stderr, "fw scaffold: %s is not a type of this project's types/ (%s): its adapter is written where it is declared\n",
-                     row->id.c_str(), row->group.c_str());
+        std::fprintf(
+            stderr,
+            "fw scaffold: %s is not a type of this project's types/ (%s): its adapter is written where it is declared\n",
+            row->id.c_str(), row->group.c_str());
         return 1;
     }
     if (row->wire == m->id()) {
-        std::fprintf(stderr, "fw scaffold: %s crosses as %s already; nothing was written\n", row->id.c_str(), m->id().c_str());
+        std::fprintf(stderr, "fw scaffold: %s crosses as %s already; nothing was written\n", row->id.c_str(),
+                     m->id().c_str());
         return 1;
     }
     if (!row->wire.empty()) {
-        std::fprintf(stderr, "fw scaffold: %s crosses as %s (its FW_REGISTER_TYPE's third argument); a type has one .msg form; nothing was written\n",
-                     row->id.c_str(), row->wire.c_str());
+        std::fprintf(
+            stderr,
+            "fw scaffold: %s crosses as %s (its FW_REGISTER_TYPE's third argument); a type has one .msg form; nothing was written\n",
+            row->id.c_str(), row->wire.c_str());
         return 1;
     }
     const std::string name = row->cpp.substr(row->cpp.rfind(':') == std::string::npos ? 0 : row->cpp.rfind(':') + 1);
@@ -295,10 +327,15 @@ int scaffold_adapter(int argc, char** argv) {
         return 1;
     }
     const auto members = struct_members(fs::path(root) / row->header, name);
-    std::string text = "#pragma once\n// The TypeAdapter of " + row->id + ": written by fw scaffold --kind adapter.\n"
-                       "// " + row->header + " includes it after the struct, before its FW_REGISTER_TYPE (which names " + m->cpp() + "):\n"
-                       "// it needs " + row->cpp + " declared, and does not include its header.\n\n" +
-                       adapter_includes(*m) + "\n" + adapter_specialization(row->cpp, row->id, *m, members, row->header, fields);
+    std::string text = "#pragma once\n// The TypeAdapter of " + row->id +
+                       ": written by fw scaffold --kind adapter.\n"
+                       "// " +
+                       row->header + " includes it after the struct, before its FW_REGISTER_TYPE (which names " +
+                       m->cpp() +
+                       "):\n"
+                       "// it needs " +
+                       row->cpp + " declared, and does not include its header.\n\n" + adapter_includes(*m) + "\n" +
+                       adapter_specialization(row->cpp, row->id, *m, members, row->header, fields);
     std::ofstream f(file, std::ios::binary);
     f << text;
     if (!f.flush()) {
@@ -309,12 +346,14 @@ int scaffold_adapter(int argc, char** argv) {
     const std::string include = "#include \"" + rel + "\"";
     const std::string registration = "FW_REGISTER_TYPE(" + row->cpp + ", \"" + row->id + "\", " + m->cpp() + ")";
     if (register_adapter(fs::path(root) / row->header, row->cpp, row->id, include, m->cpp()))
-        std::printf("fw scaffold: %s includes it now, before its FW_REGISTER_TYPE, which names the message:\n    %s\n    %s\n",
-                    row->header.c_str(), include.c_str(), registration.c_str());
+        std::printf(
+            "fw scaffold: %s includes it now, before its FW_REGISTER_TYPE, which names the message:\n    %s\n    %s\n",
+            row->header.c_str(), include.c_str(), registration.c_str());
     else
-        std::printf("fw scaffold: by hand, in %s: include it before the type's FW_REGISTER_TYPE, at the file's top level "
-                    "(after its namespace closes), and give that the message:\n    %s\n    %s\n",
-                    row->header.c_str(), include.c_str(), registration.c_str());
+        std::printf(
+            "fw scaffold: by hand, in %s: include it before the type's FW_REGISTER_TYPE, at the file's top level "
+            "(after its namespace closes), and give that the message:\n    %s\n    %s\n",
+            row->header.c_str(), include.c_str(), registration.c_str());
     adapter_build_needs(root, *m);
     return 0;
 }

@@ -35,8 +35,8 @@ void Container::Core::build_tree(BlockRt& b, const GraphSpec::Block& spec) {
         }
     auto& fw = bt->extra.emplace_back(proto);
     fw.name = "tick(framework)";
-    // It emits what a halt can send (halted's EMITS and InOut ports, tree_eos.hpp): the same summary the EOS cycle check (R6) reads.
-    // The tree's outputs end at its EOS (eval_block), those after its halt.
+    // It emits what a halt can send (halted's EMITS and InOut ports, tree_eos.hpp): the same summary the EOS cycle
+    // check (R6) reads. The tree's outputs end at its EOS (eval_block), those after its halt.
     bt->halt_out = internal::tree_halt_outputs(*spec.plan, d.outputs.size());
     for (std::size_t o = 0; o < d.outputs.size(); ++o)
         if (bt->halt_out[o]) fw.emits.push_back(o);
@@ -268,7 +268,8 @@ void Container::Core::build() {
             b->resource->file = b->desc->resources[0].file;
             b->resource->port = &b->desc->resources[0];
             if (auto it = box.resources.find(b->name); it != box.resources.end()) b->resource->spec = it->second;
-            if (auto it = box.resources.find(b->name); it != box.resources.end() && it->second.versioned && b->resource->cow) {
+            if (auto it = box.resources.find(b->name);
+                it != box.resources.end() && it->second.versioned && b->resource->cow) {
                 b->resource->versioned = true;
                 b->resource->max_retained = it->second.max_retained_tiles;
                 b->resource->account = detail::new_tile_account();
@@ -296,7 +297,8 @@ void Container::Core::build() {
             ParamNode empty;
             empty.kind = ParamNode::Kind::map;
             ParamDecoder dec(b->name + "." + in.name + " (DEFAULTs)");
-            if (auto v = in.params->decode(empty, dec)) b->in[i].latest = AnyMsg{in.type, Time{0}, nullptr, std::move(v)};
+            if (auto v = in.params->decode(empty, dec))
+                b->in[i].latest = AnyMsg{in.type, Time{0}, nullptr, std::move(v)};
         }
         blocks.push_back(std::move(b));
     }

@@ -97,11 +97,10 @@ void sink(const int&) {}
 
 }  // namespace
 
-FW_REGISTER_FS_PLUGIN(Recorder, PREFIX("rec"),
-    ON(("x", int, trigger, QUEUE(64, drop_newest)), &Recorder::on_x),
-    ON(("s", std::string, trigger, QUEUE(64, drop_newest)), &Recorder::on_s),
-    ON(("c", int, trigger, QUEUE(1, drop_oldest), COALESCE), &Recorder::on_c),
-    ON_EOS(&Recorder::on_eos), ON_CONFIGURE(&Recorder::on_configure));
+FW_REGISTER_FS_PLUGIN(Recorder, PREFIX("rec"), ON(("x", int, trigger, QUEUE(64, drop_newest)), &Recorder::on_x),
+                      ON(("s", std::string, trigger, QUEUE(64, drop_newest)), &Recorder::on_s),
+                      ON(("c", int, trigger, QUEUE(1, drop_oldest), COALESCE), &Recorder::on_c),
+                      ON_EOS(&Recorder::on_eos), ON_CONFIGURE(&Recorder::on_configure));
 FW_REGISTER_FS_PLUGIN(Source, PREFIX("src"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&Source::on_configure));
 FW_REGISTER_ALGORITHM(relay, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(text, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("s", std::string)));
@@ -172,7 +171,8 @@ TEST_CASE(writes_run_on_the_plugin_writer_thread_in_order) {
     CHECK(!overlap);
     const auto st = c.stats();
     const auto* w = writes_of(st, "rec://log.txt");
-    CHECK(w && w->writes == 11 && w->bytes == 10 * 4 + 1 && w->dropped == 0 && w->max_queued >= 1 && w->write.count == 11);
+    CHECK(w && w->writes == 11 && w->bytes == 10 * 4 + 1 && w->dropped == 0 && w->max_queued >= 1 &&
+          w->write.count == 11);
     c.shutdown();
 }
 
@@ -251,7 +251,8 @@ TEST_CASE(load_errors) {
         fw::GraphSpec g;
         g.add("r", "relay").add("s", "sink").connect("r.y", "s.x");
         g.edges.back().queue = fw::QueueOverride{4, std::nullopt};
-        CHECK(has(errors(g), "connection 'r.y -> s.x': queue applies to a connection into a URI (a plugin's write port)"));
+        CHECK(has(errors(g),
+                  "connection 'r.y -> s.x': queue applies to a connection into a URI (a plugin's write port)"));
     }
     {
         fw::GraphSpec g;

@@ -41,7 +41,8 @@ std::vector<std::pair<std::size_t, std::size_t>> quoted_strings(const std::strin
 // A mount entry (its string's contents) whose target is the robots root
 bool is_robots_entry(const std::string& s, const std::string& target) {
     const std::string t = "target=" + target;
-    return s.find(t + ",") != std::string::npos || (s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0);
+    return s.find(t + ",") != std::string::npos ||
+           (s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0);
 }
 
 std::string json_escape(const std::string& s) {
@@ -97,13 +98,13 @@ int robots_root_cmd(const std::string& root_arg, bool json) {
     const std::string dc_status = devcontainer_status(project, dc_file);
 
     if (json) {
-        std::printf("{\"fw_robots_root\":1,\"fixed\":true,\"host\":%s,\"host_rel\":%s,\"target\":%s,\"dir\":%s,"
-                    "\"status\":%s,\"available\":%s,\"in_container\":%s,\"devcontainer\":%s,\"file\":%s}\n",
-                    fw::json_string(host_display).c_str(), fw::json_string(host_rel).c_str(),
-                    fw::json_string(target).c_str(), fw::json_string(info.dir.string()).c_str(),
-                    fw::json_string(info.status).c_str(), info.available ? "true" : "false",
-                    info.in_container ? "true" : "false", fw::json_string(dc_status).c_str(),
-                    dc_file.empty() ? "null" : fw::json_string(dc_file.string()).c_str());
+        std::printf(
+            "{\"fw_robots_root\":1,\"fixed\":true,\"host\":%s,\"host_rel\":%s,\"target\":%s,\"dir\":%s,"
+            "\"status\":%s,\"available\":%s,\"in_container\":%s,\"devcontainer\":%s,\"file\":%s}\n",
+            fw::json_string(host_display).c_str(), fw::json_string(host_rel).c_str(), fw::json_string(target).c_str(),
+            fw::json_string(info.dir.string()).c_str(), fw::json_string(info.status).c_str(),
+            info.available ? "true" : "false", info.in_container ? "true" : "false", fw::json_string(dc_status).c_str(),
+            dc_file.empty() ? "null" : fw::json_string(dc_file.string()).c_str());
         return 0;
     }
 
@@ -116,8 +117,7 @@ int robots_root_cmd(const std::string& root_arg, bool json) {
     else if (dc_status == "compose")
         std::printf("  project:   %s uses compose; run 'fw robots migrate' to see the volume to add\n",
                     dc_file.string().c_str());
-    else if (dc_status == "fixed")
-        std::printf("  project:   %s (up to date)\n", dc_file.string().c_str());
+    else if (dc_status == "fixed") std::printf("  project:   %s (up to date)\n", dc_file.string().c_str());
     return 0;
 }
 
@@ -183,20 +183,14 @@ int robots_list_cmd(bool json) {
     if (json) {
         std::ostringstream out;
         out << "{\"fw_robots_list\":1,\"target\":" << fw::json_string(target)
-            << ",\"dir\":" << fw::json_string(info.dir.string())
-            << ",\"status\":" << fw::json_string(info.status)
-            << ",\"available\":" << (info.available ? "true" : "false")
-            << ",\"robots\":[";
+            << ",\"dir\":" << fw::json_string(info.dir.string()) << ",\"status\":" << fw::json_string(info.status)
+            << ",\"available\":" << (info.available ? "true" : "false") << ",\"robots\":[";
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& e = entries[i];
             if (i) out << ",";
-            out << "{\"name\":" << fw::json_string(e.name)
-                << ",\"path\":" << fw::json_string(e.path)
-                << ",\"valid\":" << (e.valid ? "true" : "false")
-                << ",\"errors\":" << strings_json(e.errors)
-                << ",\"sensors\":" << e.sensors
-                << ",\"actuators\":" << e.actuators
-                << ",\"truth\":" << e.truth
+            out << "{\"name\":" << fw::json_string(e.name) << ",\"path\":" << fw::json_string(e.path)
+                << ",\"valid\":" << (e.valid ? "true" : "false") << ",\"errors\":" << strings_json(e.errors)
+                << ",\"sensors\":" << e.sensors << ",\"actuators\":" << e.actuators << ",\"truth\":" << e.truth
                 << ",\"hardware\":" << e.hardware
                 << ",\"git_commit\":" << (e.git_commit.empty() ? "null" : fw::json_string(e.git_commit))
                 << ",\"git_dirty\":" << (e.git_dirty ? "true" : "false") << "}";
@@ -222,8 +216,8 @@ int robots_list_cmd(bool json) {
     for (const auto& e : entries) {
         const std::string sha = e.git_commit.empty() ? "-" : e.git_commit.substr(0, 7) + (e.git_dirty ? "*" : "");
         if (e.valid) {
-            std::printf("%-20s  %-10s  %zu sensor(s), %zu actuator(s), %zu hardware\n",
-                        e.name.c_str(), sha.c_str(), e.sensors, e.actuators, e.hardware);
+            std::printf("%-20s  %-10s  %zu sensor(s), %zu actuator(s), %zu hardware\n", e.name.c_str(), sha.c_str(),
+                        e.sensors, e.actuators, e.hardware);
         } else {
             std::printf("%-20s  %-10s  INVALID: %s\n", e.name.c_str(), sha.c_str(),
                         e.errors.empty() ? "invalid robot.yaml" : e.errors[0].c_str());
@@ -236,7 +230,9 @@ int robots_migrate_cmd(const std::string& root_arg) {
     const std::string target = fw::sim_protocol::robots_root;
     const std::string root = root_arg.empty() ? project_root_from(fs::current_path()) : project_root_from(root_arg);
     if (root.empty()) {
-        std::fprintf(stderr, "fw robots migrate: no package.xml in this folder or above; run it in the project or give --root\n");
+        std::fprintf(
+            stderr,
+            "fw robots migrate: no package.xml in this folder or above; run it in the project or give --root\n");
         return 1;
     }
     const fs::path file = fs::path(root) / ".devcontainer" / "devcontainer.json";
@@ -298,14 +294,14 @@ int robots_migrate_cmd(const std::string& root_arg) {
             std::printf("fw robots migrate: %s (compose) already mounts %s\n", file.string().c_str(), target.c_str());
             return 0;
         }
-        std::fprintf(stderr,
-                     "fw robots migrate: %s uses dockerComposeFile; add this to .devcontainer/compose.yaml under volumes:\n"
-                     "      - ${HOME}/%s/robots:%s:ro\n"
-                     "  and ensure the host folders exist in your initializeCommand:\n"
-                     "      mkdir -p \"$HOME/%s/robots\" \"$HOME/%s/worlds\" && chmod o+rx \"$HOME/%s/robots\" \"$HOME/%s/worlds\"\n",
-                     file.string().c_str(), fw::sim_protocol::host_assets_rel, target.c_str(),
-                     fw::sim_protocol::host_assets_rel, fw::sim_protocol::host_assets_rel,
-                     fw::sim_protocol::host_assets_rel, fw::sim_protocol::host_assets_rel);
+        std::fprintf(
+            stderr,
+            "fw robots migrate: %s uses dockerComposeFile; add this to .devcontainer/compose.yaml under volumes:\n"
+            "      - ${HOME}/%s/robots:%s:ro\n"
+            "  and ensure the host folders exist in your initializeCommand:\n"
+            "      mkdir -p \"$HOME/%s/robots\" \"$HOME/%s/worlds\" && chmod o+rx \"$HOME/%s/robots\" \"$HOME/%s/worlds\"\n",
+            file.string().c_str(), fw::sim_protocol::host_assets_rel, target.c_str(), fw::sim_protocol::host_assets_rel,
+            fw::sim_protocol::host_assets_rel, fw::sim_protocol::host_assets_rel, fw::sim_protocol::host_assets_rel);
         return 1;
     }
 
@@ -325,14 +321,17 @@ int robots_migrate_cmd(const std::string& root_arg) {
         if (entry_line != kNone) {
             auto& l = lines[entry_line];
             const std::string old = l.substr(entry_begin, entry_end - entry_begin);
-            if (const auto s = old.find("source="); s != kNone) old_source = old.substr(s + 7, old.find(',', s) - s - 7);
+            if (const auto s = old.find("source="); s != kNone)
+                old_source = old.substr(s + 7, old.find(',', s) - s - 7);
             l.replace(entry_begin, entry_end - entry_begin, fixed_mount);
         } else if (mounts_key != kNone) {
             auto& l = lines[mounts_key];
             const auto bracket = l.find('[', l.find("\"mounts\""));
             if (bracket == kNone) {
-                std::fprintf(stderr, "fw robots migrate: %s: the mounts array does not open on its key's line; add %s to "
-                                     "it by hand\n", file.string().c_str(), quoted_mount.c_str());
+                std::fprintf(stderr,
+                             "fw robots migrate: %s: the mounts array does not open on its key's line; add %s to "
+                             "it by hand\n",
+                             file.string().c_str(), quoted_mount.c_str());
                 return 1;
             }
             const auto next = l.find_first_not_of(" \t", bracket + 1);
@@ -343,7 +342,8 @@ int robots_migrate_cmd(const std::string& root_arg) {
             } else {
                 // One entry a line: a line of its own after the key's, with a comma unless the array is empty
                 std::size_t j = mounts_key + 1;
-                while (j < lines.size() && (lines[j].find_first_not_of(" \t") == kNone || is_comment_line(lines[j]))) ++j;
+                while (j < lines.size() && (lines[j].find_first_not_of(" \t") == kNone || is_comment_line(lines[j])))
+                    ++j;
                 const bool empty = j < lines.size() && lines[j][lines[j].find_first_not_of(" \t")] == ']';
                 const std::string indent = l.substr(0, l.find_first_not_of(" \t")) + "  ";
                 lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(mounts_key + 1),
@@ -368,7 +368,8 @@ int robots_migrate_cmd(const std::string& root_arg) {
                                  " in fw; managed by fw_sim on the host.");
             }
         } else {
-            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(open_brace + 1), "  \"mounts\": [" + quoted_mount + "],");
+            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(open_brace + 1),
+                         "  \"mounts\": [" + quoted_mount + "],");
         }
     }
     if (!has_init)
@@ -385,12 +386,15 @@ int robots_migrate_cmd(const std::string& root_arg) {
     std::printf("fw robots migrate: updated %s (%s -> %s, read-only); run Dev Containers: Rebuild Container\n",
                 file.string().c_str(), fw::internal::fixed_host_robots_display().c_str(), target.c_str());
     if (has_init)
-        std::printf("fw robots migrate: note: kept your existing initializeCommand; make sure it creates ~/%s/{robots,worlds}\n",
-                    fw::sim_protocol::host_assets_rel);
+        std::printf(
+            "fw robots migrate: note: kept your existing initializeCommand; make sure it creates ~/%s/{robots,worlds}\n",
+            fw::sim_protocol::host_assets_rel);
     if (!old_source.empty() && old_source != fw::internal::fixed_host_robots_display() &&
         old_source.find('<') == kNone && old_source.find("${localEnv:HOME}/") != 0)
-        std::printf("fw robots migrate: note: %s is no longer mounted; bring its robots into %s with fw sim's Import "
-                    "(or copy each robot's folder there)\n", old_source.c_str(), fw::internal::fixed_host_robots_display().c_str());
+        std::printf(
+            "fw robots migrate: note: %s is no longer mounted; bring its robots into %s with fw sim's Import "
+            "(or copy each robot's folder there)\n",
+            old_source.c_str(), fw::internal::fixed_host_robots_display().c_str());
     return 0;
 }
 

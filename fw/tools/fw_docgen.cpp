@@ -14,11 +14,12 @@ namespace fs = std::filesystem;
 
 namespace {
 int usage() {
-    std::fprintf(stderr,
-                 "usage: fw_docgen --builtin --include-dir <dir> --out-inc <file> --out-docs <dir> [--fw-version <ver>]\n"
-                 "       fw_docgen --project --root <dir> --package <pkg> --out <dir> [--version <ver>] [--fw-version <ver>]\n"
-                 "                 [--manifest <file>] [--format md|html|json|all]\n"
-                 "       fw_docgen --fixture --out-json <file> [--predefined <M>...] [--include-unregistered] <header>...\n");
+    std::fprintf(
+        stderr,
+        "usage: fw_docgen --builtin --include-dir <dir> --out-inc <file> --out-docs <dir> [--fw-version <ver>]\n"
+        "       fw_docgen --project --root <dir> --package <pkg> --out <dir> [--version <ver>] [--fw-version <ver>]\n"
+        "                 [--manifest <file>] [--format md|html|json|all]\n"
+        "       fw_docgen --fixture --out-json <file> [--predefined <M>...] [--include-unregistered] <header>...\n");
     return 2;
 }
 }  // namespace

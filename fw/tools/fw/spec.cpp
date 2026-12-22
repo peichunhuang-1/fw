@@ -1,18 +1,17 @@
 // fw spec, and fw scaffold --spec: fw_spec 1.3, docs/plans/2026-11-30-plan-block-editor-spec.md.
 //
 //   fw spec schema [--json]
-//       What a spec may say: each kind's keys, what each is in the registration, and whether this fw writes it yet.
-//       --json: a JSON Schema (draft 2020-12) with fw's notes (x-fw-*), which the editor's property panel is drawn from.
+//       What a spec may say: each kind's keys and what each is in the registration.
+//       --json: a JSON Schema (draft 2020-12) with fw's notes (x-fw-*); the editor's property panel is drawn from it.
 //   fw spec check [--json] [--stdin-files] [--root <project>]
-//       Reads a spec on stdin (or {"spec": {...}, "files": {...}} with --stdin-files) and says whether fw scaffold --spec
-//       would write it: the first problem (where in the spec, as a JSON pointer, and why), or the spec as fw reads it
-//       and what fw derives from it (the form, whether it writes a device, the files and their previews, the ROS
-//       packages). Writes nothing; exit 1 with a problem.
+//       Reads a spec on stdin (or {"spec": {...}, "files": {...}} with --stdin-files) and says whether fw scaffold
+//       --spec would write it: the first problem (where in the spec, as a JSON pointer, and why), or the spec as fw
+//       reads it and what fw derives from it (the form, whether it writes a device, the files and their previews, the
+//       ROS packages). Writes nothing; exit 1 with a problem.
 //   fw scaffold --spec <file | -> [--json] [--root <project>]
 //       Writes what the spec says, through the code that writes fw scaffold's flags.
 //
-// Every key of fw_spec 1.0 is in kKeys. A spec is read strictly: a key not there is an error, and so is one
-// this fw does not write yet: what a spec says is never dropped.
+// Every key is in kKeys. A spec is read strictly: a key not there is an error, so what a spec says is never dropped.
 #include "spec.hpp"
 
 #include <cstdarg>
@@ -49,7 +48,8 @@ bool json_number(const std::string& v) {
     auto digit = [&](std::size_t at) { return at < v.size() && std::isdigit(static_cast<unsigned char>(v[at])); };
     if (!digit(i)) return false;
     if (v[i] == '0') ++i;
-    else while (digit(i)) ++i;
+    else
+        while (digit(i)) ++i;
     if (i < v.size() && v[i] == '.') {
         if (!digit(++i)) return false;
         while (digit(i)) ++i;
@@ -64,7 +64,8 @@ bool json_number(const std::string& v) {
 
 // ---- Fields ----
 namespace {
-const std::vector<std::string> kNumberTypes = {"int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64"};
+const std::vector<std::string> kNumberTypes = {"int8",   "int16",  "int32",  "int64",   "uint8",
+                                               "uint16", "uint32", "uint64", "float32", "float64"};
 std::string strip(const std::string& s) {
     const auto a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);
@@ -106,7 +107,9 @@ std::vector<std::string> top_level(const std::string& s, bool angles) {
 }
 }  // namespace
 
-bool FieldShape::number() const { return std::find(kNumberTypes.begin(), kNumberTypes.end(), base) != kNumberTypes.end(); }
+bool FieldShape::number() const {
+    return std::find(kNumberTypes.begin(), kNumberTypes.end(), base) != kNumberTypes.end();
+}
 bool FieldShape::scalar() const { return number() || base == "bool" || base == "string"; }
 
 bool field_shape(const std::string& type, FieldShape& out, std::string& why) {
@@ -116,7 +119,8 @@ bool field_shape(const std::string& type, FieldShape& out, std::string& why) {
     for (std::size_t i = open; i != std::string::npos && i < type.size();) {
         const auto close = type.find(']', i);
         const std::string n = close == std::string::npos ? "" : type.substr(i + 1, close - i - 1);
-        if (type[i] != '[' || close == std::string::npos || (!n.empty() && (n.size() > 9 || n[0] == '0' || !digits_only(n)))) {
+        if (type[i] != '[' || close == std::string::npos ||
+            (!n.empty() && (n.size() > 9 || n[0] == '0' || !digits_only(n)))) {
             why = fmt("'%s' is not a FieldType: its sizes are [] or [N], N a whole number above 0", type.c_str());
             return false;
         }
@@ -134,9 +138,11 @@ bool field_shape(const std::string& type, FieldShape& out, std::string& why) {
             at = next + sep.size();
         }
     };
-    if (out.base.find('/') != std::string::npos ? parts("/") : out.base.find("::") != std::string::npos && parts("::")) return true;
-    why = fmt("'%s' is not a FieldType: bool, string, int8..int64, uint8..uint64, float32, float64 or a type ID, then [] or [N]",
-              type.c_str());
+    if (out.base.find('/') != std::string::npos ? parts("/") : out.base.find("::") != std::string::npos && parts("::"))
+        return true;
+    why = fmt(
+        "'%s' is not a FieldType: bool, string, int8..int64, uint8..uint64, float32, float64 or a type ID, then [] or [N]",
+        type.c_str());
     return false;
 }
 
@@ -182,7 +188,9 @@ std::string field_type_of(const std::string& spelling, const std::function<std::
         const std::string t = field_type_of(args[0], id_of);
         if (t.empty()) return {};
         if (list[5] == 'v') return args.size() == 1 ? t + "[]" : "";
-        return args.size() == 2 && args[1].size() <= 9 && digits_only(args[1]) && args[1][0] != '0' ? t + "[" + args[1] + "]" : "";
+        return args.size() == 2 && args[1].size() <= 9 && digits_only(args[1]) && args[1][0] != '0'
+                   ? t + "[" + args[1] + "]"
+                   : "";
     }
     const std::string id = id_of(c);
     FieldShape s;
@@ -201,11 +209,13 @@ std::string zero_value(const StructField& f) {
 namespace {
 using fw::internal::json_string;
 constexpr const char* kVersion = "1.3";
-const std::vector<std::string> kKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver",
-                                         "fs_plugin", "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
-                                         "params", "hardware", "type", "enum", "msg", "service", "file_validator"};
+const std::vector<std::string> kKinds = {
+    "algorithm", "bt_action", "bt_stateful", "bt_condition", "device",         "driver",          "mcap_driver",
+    "fs_plugin", "ros_input", "ros_output",  "tf_output",    "ros_service_in", "ros_service_out", "params",
+    "hardware",  "type",      "enum",        "msg",          "service",        "file_validator"};
 bool is_block_kind(const std::string& k) {
-    return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "service" && k != "file_validator";
+    return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "service" &&
+           k != "file_validator";
 }
 
 // One key of fw_spec. value: string, integer, number, boolean, strings, any, type, cpp, duration, value,
@@ -222,31 +232,46 @@ struct Key {
 };
 const Key kKeys[] = {
     {"spec", "fw_spec", "string", "*", "", "the version the spec is written in, major.minor", true},
-    {"spec", "kind", "enum:algorithm|bt_action|bt_stateful|bt_condition|device|driver|mcap_driver|fs_plugin|ros_input|ros_output|tf_output|ros_service_in|ros_service_out|params|hardware|type|enum|msg|service|file_validator",
+    {"spec", "kind",
+     "enum:algorithm|bt_action|bt_stateful|bt_condition|device|driver|mcap_driver|fs_plugin|ros_input|ros_output|tf_output|ros_service_in|ros_service_out|params|hardware|type|enum|msg|service|file_validator",
      "*", "FW_REGISTER_*, FW_PARAMS, FW_HARDWARE, FW_ENUM", "what it registers", true},
-    {"spec", "name", "string", "*", "the registration's first argument", "a block: its function or class; a struct: its C++ name", true},
+    {"spec", "name", "string", "*", "the registration's first argument",
+     "a block: its function or class; a struct: its C++ name", true},
     {"spec", "file", "string", "*", "", "where it is; a new one goes where fw puts its kind", false},
     {"spec", "namespace", "string", "params,hardware,type,enum,service", "", "the struct's namespace", false},
-    {"spec", "form", "enum:function|class", "algorithm,bt_action,bt_condition", "FW_REGISTER_*(_CLASS)", "a function, or a class whose members keep state", false},
-    {"spec", "inputs", "array:input", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin,ros_output,tf_output", "INPUTS, ON, ON_SYNC, ON_EMERGENCY", "what it reads", false},
-    {"spec", "outputs", "array:output", "algorithm,bt_action,bt_stateful,device,driver,mcap_driver,fs_plugin,ros_input", "OUTPUTS", "what it sends", false},
-    {"spec", "resources", "array:resource", "algorithm,bt_action,bt_stateful,bt_condition", "RESOURCES", "the shared state it uses", false},
+    {"spec", "form", "enum:function|class", "algorithm,bt_action,bt_condition", "FW_REGISTER_*(_CLASS)",
+     "a function, or a class whose members keep state", false},
+    {"spec", "inputs", "array:input",
+     "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin,ros_output,tf_output",
+     "INPUTS, ON, ON_SYNC, ON_EMERGENCY", "what it reads", false},
+    {"spec", "outputs", "array:output", "algorithm,bt_action,bt_stateful,device,driver,mcap_driver,fs_plugin,ros_input",
+     "OUTPUTS", "what it sends", false},
+    {"spec", "resources", "array:resource", "algorithm,bt_action,bt_stateful,bt_condition", "RESOURCES",
+     "the shared state it uses", false},
     {"spec", "calls", "array:call", "algorithm", "CALLS", "the services it calls", false},
     {"spec", "serves", "array:serve", "algorithm,fs_plugin", "SERVES", "the services it provides", false},
-    {"spec", "handlers", "array:handler", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin", "ON, ON_PERIOD, ON_EOS, ON_CONFIGURE, ...", "a class's handlers", false},
-    {"spec", "period", "object:period", "algorithm,device", "PERIOD(t, catchup)", "a timer: what starts a function with no trigger input; how often a device reads outside a group", false},
-    {"spec", "options", "object:options", "algorithm,bt_action,bt_stateful", "OPTIONS(...)", "the block's options", false},
+    {"spec", "handlers", "array:handler", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin",
+     "ON, ON_PERIOD, ON_EOS, ON_CONFIGURE, ...", "a class's handlers", false},
+    {"spec", "period", "object:period", "algorithm,device", "PERIOD(t, catchup)",
+     "a timer: what starts a function with no trigger input; how often a device reads outside a group", false},
+    {"spec", "options", "object:options", "algorithm,bt_action,bt_stateful", "OPTIONS(...)", "the block's options",
+     false},
     {"spec", "params", "type", "driver,fs_plugin", "PARAMS(T)", "its parameters' structure", false},
     {"spec", "prefix", "string", "fs_plugin", "PREFIX(\"x\")", "the URI prefix and folder", false},
-    {"spec", "one_instance", "boolean", "fs_plugin", "ONE_INSTANCE", "one instance of a file in the whole graph", false},
-    {"spec", "srv", "type", "ros_service_in,ros_service_out", "the registration's second argument", "the service type", false},
-    {"spec", "on_error", "string", "ros_service_in", "the registration's third argument", "the function that answers when the call fails", false},
+    {"spec", "one_instance", "boolean", "fs_plugin", "ONE_INSTANCE", "one instance of a file in the whole graph",
+     false},
+    {"spec", "srv", "type", "ros_service_in,ros_service_out", "the registration's second argument", "the service type",
+     false},
+    {"spec", "on_error", "string", "ros_service_in", "the registration's third argument",
+     "the function that answers when the call fails", false},
     {"spec", "hints", "object:hints", "driver", "", "what only a new file's body uses; not read back", false},
     {"spec", "id", "string", "type,enum", "FW_REGISTER_TYPE, FW_ENUM", "its type ID, <package>/<Name>", false},
-    {"spec", "fields", "array:field", "params,hardware,type,msg", "FIELD(...), the struct's members", "its fields", false},
+    {"spec", "fields", "array:field", "params,hardware,type,msg", "FIELD(...), the struct's members", "its fields",
+     false},
     {"spec", "groups", "array:group", "params", "GROUP(...)", "its groups", false},
     {"spec", "wire", "type", "type", "FW_REGISTER_TYPE's third argument", "the .msg it crosses boxes as", false},
-    {"spec", "adapter", "boolean", "type", "rclcpp::TypeAdapter", "its TypeAdapter to the wire .msg: in its header when it is new", false},
+    {"spec", "adapter", "boolean", "type", "rclcpp::TypeAdapter",
+     "its TypeAdapter to the wire .msg: in its header when it is new", false},
     {"spec", "view", "object:view", "type", "VIEW(msg, &fn)", "what a tap records of it", false},
     {"spec", "cow", "boolean", "type", "FW_COW_TYPE", "copy on write: every member, in order", false},
     {"spec", "tile", "enum:checked|unchecked", "type", "FW_TILE_TYPE, FW_TILE_UNCHECKED", "a tile type", false},
@@ -255,32 +280,41 @@ const Key kKeys[] = {
     {"spec", "constants", "array:constant", "msg", "the .msg's constants", "its constants", false},
     {"spec", "request", "array:field", "service", "struct Request's members", "the service's request fields", false},
     {"spec", "response", "array:field", "service", "struct Response's members", "the service's response fields", false},
-    {"spec", "function", "string", "file_validator", "FW_REGISTER_FILE_VALIDATOR's function", "the function that checks a file", false},
+    {"spec", "function", "string", "file_validator", "FW_REGISTER_FILE_VALIDATOR's function",
+     "the function that checks a file", false},
     {"spec", "derived", "any", "*", "", "what fw spec check derives; ignored when read", false},
 
     {"type", "id", "string", "", "", "the type ID: fw types lists them", false},
-    {"type", "cpp", "string", "", "", "the C++ spelling, as a file has it; written as it is, so it may not build", false},
+    {"type", "cpp", "string", "", "", "the C++ spelling, as a file has it; written as it is, so it may not build",
+     false},
     {"cpp", "cpp", "string", "", "", "C++ as written; only the build checks it", true},
 
     {"input", "name", "string", "", "the port's name", "the port's name", true},
     {"input", "type", "type", "", "the port's type", "the type it reads", false},
-    {"input", "role", "enum:trigger|latest|sync|inout", "algorithm,bt_action,bt_stateful,bt_condition,device", "trigger, latest, sync, inout", "trigger: runs it; latest: the newest value; sync: paired by time; inout: a BT leaf's", false},
+    {"input", "role", "enum:trigger|latest|sync|inout", "algorithm,bt_action,bt_stateful,bt_condition,device",
+     "trigger, latest, sync, inout",
+     "trigger: runs it; latest: the newest value; sync: paired by time; inout: a BT leaf's", false},
     {"input", "queue", "object:queue", "algorithm,fs_plugin", "QUEUE(n, policy)", "its queue", false},
     {"input", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", false},
-    {"input", "init", "value", "algorithm,bt_action,bt_stateful,bt_condition,device", "INIT(v)", "its value before any comes", false},
+    {"input", "init", "value", "algorithm,bt_action,bt_stateful,bt_condition,device", "INIT(v)",
+     "its value before any comes", false},
     {"input", "coalesce", "boolean", "fs_plugin", "COALESCE", "only the latest matters", false},
-    {"input", "optional", "boolean", "algorithm,bt_action,bt_condition", "fw::Optional<const T&>", "a latest input the one handler of a function or operator() may run without (1.1)", false},
-    {"input", "watchdog", "duration", "algorithm", "WATCHDOG(\"port\", t)", "a command's watchdog: SAFE_STOP when none comes for this long", false},
+    {"input", "optional", "boolean", "algorithm,bt_action,bt_condition", "fw::Optional<const T&>",
+     "a latest input the one handler of a function or operator() may run without (1.1)", false},
+    {"input", "watchdog", "duration", "algorithm", "WATCHDOG(\"port\", t)",
+     "a command's watchdog: SAFE_STOP when none comes for this long", false},
 
     {"output", "name", "string", "", "the port's name", "the port's name", true},
     {"output", "type", "type", "", "the port's type", "the type it sends", false},
     {"output", "stream", "integer", "", "STREAM(n)", "a stream: the depth of the queues it feeds", false},
     {"output", "guaranteed", "boolean", "fs_plugin", "GUARANTEED", "it has a value once configure is done", false},
-    {"output", "device", "boolean", "algorithm", "SAFE_STOP's EMITS", "what a device is written: SAFE_STOP sends its stop value", false},
+    {"output", "device", "boolean", "algorithm", "SAFE_STOP's EMITS",
+     "what a device is written: SAFE_STOP sends its stop value", false},
 
     {"resource", "name", "string", "", "the port's name", "the port's name", true},
     {"resource", "type", "type", "", "the resource's type", "the resource's type", false},
-    {"resource", "access", "enum:read|write|read_write", "", "read, write, read_write", "read with others, write alone; read_write is a fw::File's", false},
+    {"resource", "access", "enum:read|write|read_write", "", "read, write, read_write",
+     "read with others, write alone; read_write is a fw::File's", false},
     {"resource", "nonblocking", "boolean", "", "NONBLOCKING", "read without waiting for a writer", false},
 
     {"call", "name", "string", "", "the call port's name", "the call port's name", true},
@@ -291,8 +325,10 @@ const Key kKeys[] = {
     {"serve", "name", "string", "", "the serve port's name", "the serve port's name", true},
     {"serve", "srv", "type", "", "the service type", "the service type", true},
 
-    {"handler", "kind", "enum:data|sync|sync_timeout|period|eos|configure|activate|deactivate|cleanup|reply|serve|emergency|safe_stop|read|tick|start|running|halted|file_changed",
-     "", "ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, ON_EMERGENCY, SAFE_STOP, ON_READ, ON_TICK, ON_START, ON_RUNNING, ON_HALTED, ON_FILE_CHANGED",
+    {"handler", "kind",
+     "enum:data|sync|sync_timeout|period|eos|configure|activate|deactivate|cleanup|reply|serve|emergency|safe_stop|read|tick|start|running|halted|file_changed",
+     "",
+     "ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, ON_EMERGENCY, SAFE_STOP, ON_READ, ON_TICK, ON_START, ON_RUNNING, ON_HALTED, ON_FILE_CHANGED",
      "what runs it", true},
     {"handler", "method", "string", "", "&Cls::method", "the member function", false},
     {"handler", "triggers", "strings", "", "the ports that run it", "the trigger port, or the sync group", false},
@@ -301,7 +337,8 @@ const Key kKeys[] = {
     {"handler", "timeout", "duration", "algorithm", "SYNC_TIMEOUT(t, ...)", "how long a sync group waits", false},
     {"handler", "uses", "array:use", "", "USES(...)", "the latest inputs, resources and call ports it uses", false},
     {"handler", "emits", "strings", "", "EMITS(...)", "the outputs it may send", false},
-    {"handler", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", false},
+    {"handler", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning",
+     false},
     {"handler", "call", "string", "algorithm", "CALLS", "the call port whose replies it handles", false},
     {"handler", "serve", "string", "algorithm,fs_plugin", "SERVES", "the serve port whose requests it handles", false},
 
@@ -313,20 +350,27 @@ const Key kKeys[] = {
 
     {"options", "threads", "integer", "", "THREADS(n)", "its thread budget", false},
     {"options", "reentrant", "boolean", "algorithm", "FW_REENTRANT", "it may run more than once at a time", false},
-    {"options", "restart_process", "boolean", "algorithm", "RESTART_PROCESS", "a restart restarts the whole process", false},
+    {"options", "restart_process", "boolean", "algorithm", "RESTART_PROCESS", "a restart restarts the whole process",
+     false},
     {"options", "sync_exact", "boolean", "algorithm", "SYNC_EXACT", "a sync group pairs equal times only", false},
     {"options", "sync_slop", "duration", "algorithm", "SYNC_SLOP(t)", "the widest span a sync group pairs", false},
-    {"options", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", false},
+    {"options", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning",
+     false},
 
     {"queue", "depth", "integer", "", "QUEUE(n, ...)", "how many it holds", true},
     {"queue", "policy", "enum:drop_oldest|drop_newest", "", "QUEUE(..., policy)", "what goes when it is full", true},
 
-    {"hints", "loop_period", "duration", "", "ctx.sleep_period(...) in the driver's body", "how often its loop runs", false},
+    {"hints", "loop_period", "duration", "", "ctx.sleep_period(...) in the driver's body", "how often its loop runs",
+     false},
 
     {"field", "name", "string", "", "FIELD(name, ...), the member", "the member's name", true},
-    {"field", "type", "field_type", "", "the member's type", "bool, string, float32, float64, int8..int64, uint8..uint64, a type ID; T[], T[N]; or {id, cpp} with the file's spelling (1.2)", true},
-    {"field", "default", "field_value", "params", "DEFAULT(v) and the member's first value", "a parameter's default", false},
-    {"field", "init", "field_value", "type,service", "the member's first value", "a type's member's first value", false},
+    {"field", "type", "field_type", "", "the member's type",
+     "bool, string, float32, float64, int8..int64, uint8..uint64, a type ID; T[], T[N]; or {id, cpp} with the file's spelling (1.2)",
+     true},
+    {"field", "default", "field_value", "params", "DEFAULT(v) and the member's first value", "a parameter's default",
+     false},
+    {"field", "init", "field_value", "type,service", "the member's first value", "a type's member's first value",
+     false},
     {"field", "min", "number", "params", "RANGE(min, ...)", "its smallest value", false},
     {"field", "max", "number", "params", "RANGE(..., max)", "its largest value", false},
     {"field", "desc", "string", "params,hardware", "DESC(\"...\")", "what it is", false},
@@ -391,10 +435,11 @@ std::string schema_json() {
     std::vector<std::string> objects;
     for (const auto& k : kKeys)
         if (std::find(objects.begin(), objects.end(), k.object) == objects.end()) objects.push_back(k.object);
-    std::string s = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"fw_spec-1.0\",\"title\":\"fw_spec 1.0\","
-                    "\"description\":\"What fw scaffold makes, as fw spec reads it\","
-                    "\"x-fw-version\":\"" + std::string(kVersion) + "\",\"x-fw-kinds\":" + strings_json(kKinds) +
-                    ",\"$ref\":\"#/$defs/spec\",\"$defs\":{";
+    std::string s =
+        "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"fw_spec-1.0\",\"title\":\"fw_spec 1.0\","
+        "\"description\":\"What fw scaffold makes, as fw spec reads it\","
+        "\"x-fw-version\":\"" +
+        std::string(kVersion) + "\",\"x-fw-kinds\":" + strings_json(kKinds) + ",\"$ref\":\"#/$defs/spec\",\"$defs\":{";
     for (const auto& o : objects) {
         std::string props, required;
         for (const auto& k : kKeys) {
@@ -402,21 +447,24 @@ std::string schema_json() {
             props += std::string(props.empty() ? "" : ",") + json_string(k.name) + ":" + schema_property(k);
             if (k.required) required += std::string(required.empty() ? "" : ",") + json_string(k.name);
         }
-        s += json_string(o) + ":{\"type\":\"object\",\"additionalProperties\":false," + (o == "type" ? "\"minProperties\":1," : "") +
-             "\"properties\":{" + props + "}" + (required.empty() ? "" : ",\"required\":[" + required + "]") + "},";
+        s += json_string(o) + ":{\"type\":\"object\",\"additionalProperties\":false," +
+             (o == "type" ? "\"minProperties\":1," : "") + "\"properties\":{" + props + "}" +
+             (required.empty() ? "" : ",\"required\":[" + required + "]") + "},";
     }
-    s += "\"duration\":{\"description\":\"ns; MAX_WAIT also unbounded\",\"oneOf\":[{\"type\":\"integer\",\"minimum\":1},"
-         "{\"$ref\":\"#/$defs/cpp\"},{\"const\":\"unbounded\"}]},"
-         "\"value\":{\"oneOf\":[{\"type\":[\"number\",\"boolean\",\"string\"]},{\"$ref\":\"#/$defs/cpp\"}]},"
-         "\"field_type\":{\"description\":\"bool, string, float32, float64, int8..int64, uint8..uint64, or a type ID; then [] or [N]; "
-         "or {id, cpp}: the file's spelling of it\",\"oneOf\":[{\"type\":\"string\"},{\"$ref\":\"#/$defs/type\"}]},"
-         "\"field_value\":{\"description\":\"a literal of the field's type, a list's as a JSON array, or C++\","
-         "\"oneOf\":[{\"type\":[\"number\",\"boolean\",\"string\"]},{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/field_value\"}},"
-         "{\"$ref\":\"#/$defs/cpp\"}]}}}";
+    s +=
+        "\"duration\":{\"description\":\"ns; MAX_WAIT also unbounded\",\"oneOf\":[{\"type\":\"integer\",\"minimum\":1},"
+        "{\"$ref\":\"#/$defs/cpp\"},{\"const\":\"unbounded\"}]},"
+        "\"value\":{\"oneOf\":[{\"type\":[\"number\",\"boolean\",\"string\"]},{\"$ref\":\"#/$defs/cpp\"}]},"
+        "\"field_type\":{\"description\":\"bool, string, float32, float64, int8..int64, uint8..uint64, or a type ID; then [] or [N]; "
+        "or {id, cpp}: the file's spelling of it\",\"oneOf\":[{\"type\":\"string\"},{\"$ref\":\"#/$defs/type\"}]},"
+        "\"field_value\":{\"description\":\"a literal of the field's type, a list's as a JSON array, or C++\","
+        "\"oneOf\":[{\"type\":[\"number\",\"boolean\",\"string\"]},{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/field_value\"}},"
+        "{\"$ref\":\"#/$defs/cpp\"}]}}}";
     return s;
 }
 std::string schema_text() {
-    std::string s = std::string("fw_spec ") + kVersion + ": the keys of each kind (fw spec schema --json: the JSON Schema)\n";
+    std::string s = std::string("fw_spec ") + kVersion +
+                    ": the keys of each kind (fw spec schema --json: the JSON Schema)\n";
     for (const auto& kind : kKinds) {
         s += "  " + kind + ":";
         for (const auto& k : kKeys)
@@ -426,7 +474,8 @@ std::string schema_text() {
     }
     std::vector<std::string> objects;
     for (const auto& k : kKeys)
-        if (std::string(k.object) != "spec" && std::find(objects.begin(), objects.end(), k.object) == objects.end()) objects.push_back(k.object);
+        if (std::string(k.object) != "spec" && std::find(objects.begin(), objects.end(), k.object) == objects.end())
+            objects.push_back(k.object);
     for (const auto& o : objects) {
         s += "  " + o + ":";
         for (const auto& k : kKeys)
@@ -468,7 +517,8 @@ struct Reader {
     bool integer(const YAML::Node& n, const std::string& path, long long& v) {
         const std::string s = plain(n) ? n.Scalar() : "";
         const std::size_t sign = !s.empty() && s[0] == '-' ? 1 : 0;
-        if (s.size() <= sign || s.size() > sign + 18 || !std::all_of(s.begin() + static_cast<long>(sign), s.end(), [](unsigned char c) { return std::isdigit(c); }))
+        if (s.size() <= sign || s.size() > sign + 18 ||
+            !std::all_of(s.begin() + static_cast<long>(sign), s.end(), [](unsigned char c) { return std::isdigit(c); }))
             return fail(path, "expected a whole number");
         v = std::stoll(s);
         return true;
@@ -482,7 +532,8 @@ struct Reader {
             const std::string at = path + "/" + pointer(key);
             const Key* k = find_key(object, key);
             if (!k) return fail(at, fmt("unknown key '%s'", key.c_str()));
-            if (top && !applies(*k, kind)) return fail(at, fmt("'%s' does not apply to a %s", key.c_str(), kind.c_str()));
+            if (top && !applies(*k, kind))
+                return fail(at, fmt("'%s' does not apply to a %s", key.c_str(), kind.c_str()));
         }
         for (const auto& k : kKeys)
             if (object == k.object && k.required && (!top || applies(k, kind)) && !n[k.name])
@@ -490,9 +541,11 @@ struct Reader {
         return true;
     }
     // A type: its ID, and its spelling (cpp) where a key takes one: written as it is
-    bool type(const YAML::Node& n, const std::string& path, std::string& id, std::string* cpp = nullptr, const char* why_id = nullptr) {
+    bool type(const YAML::Node& n, const std::string& path, std::string& id, std::string* cpp = nullptr,
+              const char* why_id = nullptr) {
         if (!keys(n, "type", path)) return false;
-        if (n["cpp"] && !cpp) return fail(path + "/cpp", fmt("fw writes %s's C++ itself: give its ID only", why_id ? why_id : "it"));
+        if (n["cpp"] && !cpp)
+            return fail(path + "/cpp", fmt("fw writes %s's C++ itself: give its ID only", why_id ? why_id : "it"));
         if (n["cpp"] && !spelling(n["cpp"], path + "/cpp", *cpp)) return false;
         if (!n["id"] && !(cpp && n["cpp"])) return fail(path, "a type is given by its ID ('id')");
         if (n["id"] && !string(n["id"], path + "/id", id)) return false;
@@ -502,7 +555,8 @@ struct Reader {
     // A C++ spelling of a type: one line, no ; or braces, which would end the declaration it goes in
     bool spelling(const YAML::Node& n, const std::string& path, std::string& cpp) {
         if (!string(n, path, cpp)) return false;
-        if (cpp.empty() || cpp.find_first_of("\n\r;{}") != std::string::npos) return fail(path, "a type's C++ is one line, without ; { or }");
+        if (cpp.empty() || cpp.find_first_of("\n\r;{}") != std::string::npos)
+            return fail(path, "a type's C++ is one line, without ; { or }");
         return true;
     }
     // ns above 0, as a std::chrono expression; or C++ as written ({"cpp": ...}), which only the build checks
@@ -520,13 +574,15 @@ struct Reader {
     // A value (INIT, a default): a JSON literal as its C++ literal, or C++ as written ({"cpp": ...})
     bool value(const YAML::Node& n, const std::string& path, std::string& cpp) {
         if (n.IsMap()) return keys(n, "cpp", path) && string(n["cpp"], path + "/cpp", cpp);
-        if (!n.IsScalar()) return fail(path, "expected a value: a number, true or false, a string, or {\"cpp\": \"...\"}");
+        if (!n.IsScalar())
+            return fail(path, "expected a value: a number, true or false, a string, or {\"cpp\": \"...\"}");
         if (plain(n)) {
             cpp = n.Scalar();
             return true;
         }
         cpp = json_string(n.Scalar());  // a JSON string's escapes are C++'s (\" \\ \n \t \uXXXX aside)
-        if (cpp.find("\\u") != std::string::npos) return fail(path, "a string with \\u escapes is not written by this fw yet; give {\"cpp\": ...}");
+        if (cpp.find("\\u") != std::string::npos)
+            return fail(path, "a string with \\u escapes is not written by this fw yet; give {\"cpp\": ...}");
         return true;
     }
     template <class F>
@@ -554,9 +610,12 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
     auto port = [&](const YAML::Node& p, const std::string& at, const char* object, ScaffoldPort& out) {
         if (!rd.keys(p, object, at) || !rd.string(p["name"], at + "/name", out.name)) return false;
         if (!is_identifier(out.name))
-            return rd.fail(at + "/name", fmt("'%s' cannot be a port's name: letters, digits and _, not starting with a digit", out.name.c_str()));
+            return rd.fail(at + "/name",
+                           fmt("'%s' cannot be a port's name: letters, digits and _, not starting with a digit",
+                               out.name.c_str()));
         if (std::find(names.begin(), names.end(), out.name) != names.end())
-            return rd.fail(at + "/name", fmt("port '%s' is given twice: a block's ports have names of their own", out.name.c_str()));
+            return rd.fail(at + "/name",
+                           fmt("port '%s' is given twice: a block's ports have names of their own", out.name.c_str()));
         names.push_back(out.name);
         out.path = at;
         return !p["type"] || rd.type(p["type"], at + "/type", out.type, &out.cpp);
@@ -576,18 +635,21 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             }
             if (p["queue"]) {
                 long long depth = 0;
-                if (!rd.keys(p["queue"], "queue", at + "/queue") || !rd.integer(p["queue"]["depth"], at + "/queue/depth", depth) ||
+                if (!rd.keys(p["queue"], "queue", at + "/queue") ||
+                    !rd.integer(p["queue"]["depth"], at + "/queue/depth", depth) ||
                     !rd.string(p["queue"]["policy"], at + "/queue/policy", in.queue_policy))
                     return false;
                 if (depth < 1) return rd.fail(at + "/queue/depth", "a queue holds one or more");
-                if (in.queue_policy != "drop_oldest" && in.queue_policy != "drop_newest") return rd.fail(at + "/queue/policy", "drop_oldest or drop_newest");
+                if (in.queue_policy != "drop_oldest" && in.queue_policy != "drop_newest")
+                    return rd.fail(at + "/queue/policy", "drop_oldest or drop_newest");
                 in.queue_depth = std::to_string(depth);
             }
             if (p["max_wait"] && !rd.duration(p["max_wait"], at + "/max_wait", in.max_wait, true)) return false;
             if (p["init"] && !rd.value(p["init"], at + "/init", in.init)) return false;
             if (p["optional"] && !rd.boolean(p["optional"], at + "/optional", in.optional)) return false;
             if (p["coalesce"] && !rd.boolean(p["coalesce"], at + "/coalesce", in.coalesce)) return false;
-            if (in.optional && in.role == "inout") return rd.fail(at + "/optional", "optional is a latest input's; an inout port is fw::InOut<T>&");
+            if (in.optional && in.role == "inout")
+                return rd.fail(at + "/optional", "optional is a latest input's; an inout port is fw::InOut<T>&");
             if (in.role == "inout") {
                 in.role.clear();
                 r.inouts.push_back(std::move(in));
@@ -618,9 +680,12 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
     auto service = [&](const YAML::Node& p, const std::string& at, const char* object, CallPort& c) {
         if (!rd.keys(p, object, at) || !rd.string(p["name"], at + "/name", c.name)) return false;
         if (!is_identifier(c.name))
-            return rd.fail(at + "/name", fmt("'%s' cannot be a port's name: letters, digits and _, not starting with a digit", c.name.c_str()));
+            return rd.fail(
+                at + "/name",
+                fmt("'%s' cannot be a port's name: letters, digits and _, not starting with a digit", c.name.c_str()));
         if (std::find(names.begin(), names.end(), c.name) != names.end())
-            return rd.fail(at + "/name", fmt("port '%s' is given twice: a block's ports have names of their own", c.name.c_str()));
+            return rd.fail(at + "/name",
+                           fmt("port '%s' is given twice: a block's ports have names of their own", c.name.c_str()));
         names.push_back(c.name);
         c.path = at;
         return rd.type(p["srv"], at + "/srv", c.srv, &c.srv_cpp);
@@ -658,7 +723,8 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             x.threads = std::to_string(n);
         }
         if (o["reentrant"] && !rd.boolean(o["reentrant"], "/options/reentrant", x.reentrant)) return false;
-        if (o["restart_process"] && !rd.boolean(o["restart_process"], "/options/restart_process", x.restart_process)) return false;
+        if (o["restart_process"] && !rd.boolean(o["restart_process"], "/options/restart_process", x.restart_process))
+            return false;
         if (o["sync_exact"] && !rd.boolean(o["sync_exact"], "/options/sync_exact", x.sync_exact)) return false;
         if (o["sync_slop"] && !rd.duration(o["sync_slop"], "/options/sync_slop", x.sync_slop)) return false;
         if (o["max_wait"] && !rd.duration(o["max_wait"], "/options/max_wait", x.max_wait, true)) return false;
@@ -668,7 +734,8 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             if (!port(p, at, "resource", res)) return false;
             if (p["access"]) {
                 if (!rd.string(p["access"], at + "/access", res.role)) return false;
-                if (res.role != "read" && res.role != "write" && res.role != "read_write") return rd.fail(at + "/access", "a resource is read, write or read_write");
+                if (res.role != "read" && res.role != "write" && res.role != "read_write")
+                    return rd.fail(at + "/access", "a resource is read, write or read_write");
             }
             if (p["nonblocking"] && !rd.boolean(p["nonblocking"], at + "/nonblocking", res.nonblocking)) return false;
             r.resources.push_back(std::move(res));
@@ -679,9 +746,10 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
     // is fw's, and a sync handler's triggers are the sync group. fw writes its own for each start source none of them
     // takes (scaffold_block). An emergency handler also says which input is the emergency's, and a period handler a
     // class's timer.
-    static const std::vector<std::string> handler_kinds = {"data", "sync", "sync_timeout", "period", "eos", "configure", "activate", "deactivate",
-                                                           "cleanup", "reply", "serve", "emergency", "safe_stop", "read", "tick", "start",
-                                                           "running", "halted", "file_changed"};
+    static const std::vector<std::string> handler_kinds = {
+        "data",       "sync",    "sync_timeout", "period", "eos",         "configure", "activate",
+        "deactivate", "cleanup", "reply",        "serve",  "emergency",   "safe_stop", "read",
+        "tick",       "start",   "running",      "halted", "file_changed"};
     std::string period_handler;
     r.handlers_given = static_cast<bool>(doc["handlers"]);
     if (!rd.each(doc["handlers"], "/handlers", [&](const YAML::Node& h, const std::string& at) {
@@ -689,11 +757,15 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             v.path = at;
             if (!rd.keys(h, "handler", at) || !rd.string(h["kind"], at + "/kind", v.kind)) return false;
             if (std::find(handler_kinds.begin(), handler_kinds.end(), v.kind) == handler_kinds.end())
-                return rd.fail(at + "/kind", fmt("unknown handler kind '%s': %s", v.kind.c_str(), joined(handler_kinds, ", ").c_str()));
+                return rd.fail(at + "/kind", fmt("unknown handler kind '%s': %s", v.kind.c_str(),
+                                                 joined(handler_kinds, ", ").c_str()));
             if (h["method"]) {
                 if (!(v.has_method = rd.string(h["method"], at + "/method", v.method))) return false;
                 if (!is_identifier(v.method))
-                    return rd.fail(at + "/method", fmt("'%s' cannot be a method's name: letters, digits and _, not starting with a digit", v.method.c_str()));
+                    return rd.fail(
+                        at + "/method",
+                        fmt("'%s' cannot be a method's name: letters, digits and _, not starting with a digit",
+                            v.method.c_str()));
             }
             auto names = [&](const char* key, std::vector<std::string>& out) {
                 return rd.each(h[key], at + "/" + key, [&](const YAML::Node& s, const std::string& s_at) {
@@ -709,7 +781,9 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
                     ViewUse use;
                     use.path = u_at;
                     if (!rd.keys(u, "use", u_at) || !rd.string(u["port"], u_at + "/port", use.port)) return false;
-                    if (u["optional"] && !(use.has_optional = rd.boolean(u["optional"], u_at + "/optional", use.optional))) return false;
+                    if (u["optional"] &&
+                        !(use.has_optional = rd.boolean(u["optional"], u_at + "/optional", use.optional)))
+                        return false;
                     v.uses.push_back(std::move(use));
                     return true;
                 }))
@@ -732,32 +806,39 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
                 r.period_catchup = v.catchup;
             }
             if (h["timeout"]) {
-                if (v.kind != "sync_timeout") return rd.fail(at + "/timeout", "only a sync_timeout handler has a timeout");
+                if (v.kind != "sync_timeout")
+                    return rd.fail(at + "/timeout", "only a sync_timeout handler has a timeout");
                 if (!rd.duration(h["timeout"], at + "/timeout", v.timeout)) return false;
             } else if (v.kind == "sync_timeout") {
                 return rd.fail(at, "a sync_timeout handler gives its timeout");
             }
             if (h["max_wait"]) {
                 if (v.kind != "data" && v.kind != "sync" && v.kind != "reply" && v.kind != "serve")
-                    return rd.fail(at + "/max_wait", "MAX_WAIT is a data, sync, reply or serve handler's (ON, ON_SYNC, CALLS, SERVES)");
+                    return rd.fail(at + "/max_wait",
+                                   "MAX_WAIT is a data, sync, reply or serve handler's (ON, ON_SYNC, CALLS, SERVES)");
                 if (!rd.duration(h["max_wait"], at + "/max_wait", v.max_wait, true)) return false;
             }
             // A reply handler's call port, a serve handler's serve port
-            for (const auto& [key, kind, port] : {std::tuple<const char*, const char*, std::string*>{"call", "reply", &v.call},
-                                                  std::tuple<const char*, const char*, std::string*>{"serve", "serve", &v.serve}}) {
+            for (const auto& [key, kind, port] :
+                 {std::tuple<const char*, const char*, std::string*>{"call", "reply", &v.call},
+                  std::tuple<const char*, const char*, std::string*>{"serve", "serve", &v.serve}}) {
                 if (h[key]) {
-                    if (v.kind != kind) return rd.fail(at + "/" + key, fmt("only a %s handler has a %s port", kind, key));
+                    if (v.kind != kind)
+                        return rd.fail(at + "/" + key, fmt("only a %s handler has a %s port", kind, key));
                     if (!rd.string(h[key], at + "/" + key, *port)) return false;
                 } else if (v.kind == kind) {
                     return rd.fail(at, fmt("a %s handler names its %s port (%s)", kind, key, key));
                 }
             }
             if (v.kind == "emergency") {
-                if (v.triggers.size() != 1) return rd.fail(at + "/triggers", "an emergency handler has one trigger input");
+                if (v.triggers.size() != 1)
+                    return rd.fail(at + "/triggers", "an emergency handler has one trigger input");
                 const std::string& name = v.triggers[0];
-                const auto in = std::find_if(r.inputs.begin(), r.inputs.end(), [&](const ScaffoldPort& p) { return p.name == name; });
+                const auto in = std::find_if(r.inputs.begin(), r.inputs.end(),
+                                             [&](const ScaffoldPort& p) { return p.name == name; });
                 if (in == r.inputs.end()) return rd.fail(at + "/triggers/0", fmt("'%s' is not an input", name.c_str()));
-                if (!in->role.empty() && in->role != "trigger") return rd.fail(in->path + "/role", "an emergency input is a trigger");
+                if (!in->role.empty() && in->role != "trigger")
+                    return rd.fail(in->path + "/role", "an emergency input is a trigger");
                 ScaffoldPort e = *in;
                 e.role.clear();
                 e.path = at;
@@ -769,10 +850,14 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
         }))
         return false;
     if (doc["period"]) {
-        if (!period_handler.empty()) return rd.fail("/period", "the period is given twice: here and in a period handler");
-        if (!rd.keys(doc["period"], "period", "/period") || !rd.duration(doc["period"]["period"], "/period/period", r.period_cpp)) return false;
+        if (!period_handler.empty())
+            return rd.fail("/period", "the period is given twice: here and in a period handler");
+        if (!rd.keys(doc["period"], "period", "/period") ||
+            !rd.duration(doc["period"]["period"], "/period/period", r.period_cpp))
+            return false;
         r.period_path = "/period/period";
-        if (doc["period"]["catchup"] && !rd.boolean(doc["period"]["catchup"], "/period/catchup", r.period_catchup)) return false;
+        if (doc["period"]["catchup"] && !rd.boolean(doc["period"]["catchup"], "/period/catchup", r.period_catchup))
+            return false;
     }
     // A ROS service's .srv, and ROS_SERVICE_IN's function that answers a call that does not end ok
     if (doc["srv"]) {
@@ -782,7 +867,9 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
     if (doc["on_error"]) {
         if (!rd.string(doc["on_error"], "/on_error", r.on_error)) return false;
         if (!is_identifier(r.on_error))
-            return rd.fail("/on_error", fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit", r.on_error.c_str()));
+            return rd.fail("/on_error",
+                           fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit",
+                               r.on_error.c_str()));
     }
     if (doc["params"] && r.kind == "fs_plugin") {  // a filesystem plugin's PARAMS(T), beside its write ports
         if (!rd.type(doc["params"], "/params", r.plugin_params, &r.plugin_params_cpp)) return false;
@@ -821,17 +908,17 @@ std::string integer_literal(const std::string& base, const std::string& v, std::
     if (ok) {
         try {
             n = std::stoull(d);
-        } catch (const std::exception&) {
-            ok = false;
-        }
+        } catch (const std::exception&) { ok = false; }
     }
     if (ok && n <= (neg && bits < 64 ? hi + 1 : hi)) return v + (n > 9223372036854775807ULL ? "u" : "");
-    why = fmt("a %s is a whole number from %s to %llu", base.c_str(), sign ? ("-" + std::to_string(bits == 64 ? hi : hi + 1)).c_str() : "0", hi);
+    why = fmt("a %s is a whole number from %s to %llu", base.c_str(),
+              sign ? ("-" + std::to_string(bits == 64 ? hi : hi + 1)).c_str() : "0", hi);
     return {};
 }
 
 // A field's value: a literal of its type, a list's as a JSON array, or C++ as written
-bool field_value(Reader& rd, const YAML::Node& v, const std::string& at, const FieldShape* shape, std::size_t dims, std::string& out) {
+bool field_value(Reader& rd, const YAML::Node& v, const std::string& at, const FieldShape* shape, std::size_t dims,
+                 std::string& out) {
     if (v.IsMap()) {
         if (!rd.keys(v, "cpp", at) || !rd.string(v["cpp"], at + "/cpp", out)) return false;
         return !out.empty() || rd.fail(at + "/cpp", "C++ as written is not empty");
@@ -840,7 +927,8 @@ bool field_value(Reader& rd, const YAML::Node& v, const std::string& at, const F
     if (dims > 0) {
         if (!v.IsSequence()) return rd.fail(at, "a list's value is a JSON array, or C++ ({\"cpp\": ...})");
         const std::string& n = shape->dims[dims - 1];
-        if (!n.empty() && v.size() > std::stoul(n)) return rd.fail(at, fmt("%zu values for %s of them", v.size(), n.c_str()));
+        if (!n.empty() && v.size() > std::stoul(n))
+            return rd.fail(at, fmt("%zu values for %s of them", v.size(), n.c_str()));
         std::vector<std::string> items(v.size());
         for (std::size_t i = 0; i < v.size(); ++i)
             if (!field_value(rd, v[i], at + "/" + std::to_string(i), shape, dims - 1, items[i])) return false;
@@ -851,17 +939,25 @@ bool field_value(Reader& rd, const YAML::Node& v, const std::string& at, const F
     if (v.IsSequence()) return rd.fail(at, fmt("a %s is one value, not a list", b.c_str()));
     if (!shape->scalar()) return rd.fail(at, fmt("a value of %s is written in C++ ({\"cpp\": ...})", b.c_str()));
     if (b == "string" ? !Reader::quoted(v) : !Reader::plain(v))
-        return rd.fail(at, fmt("a %s's value is %s", b.c_str(), b == "string" ? "a string" : b == "bool" ? "true or false" : "a number"));
+        return rd.fail(at, fmt("a %s's value is %s", b.c_str(),
+                               b == "string" ? "a string"
+                               : b == "bool" ? "true or false"
+                                             : "a number"));
     // bool, int32, float32, float64 and string as fw scaffold's flags write them
     std::string why;
     const bool flag = b == "bool" || b == "string" || b == "int32" || b == "float32" || b == "float64";
-    out = flag ? field_literal(b == "int32" ? "int" : b[0] == 'f' ? "double" : b, v.Scalar(), why) : integer_literal(b, v.Scalar(), why);
+    out = flag ? field_literal(b == "int32"  ? "int"
+                               : b[0] == 'f' ? "double"
+                                             : b,
+                               v.Scalar(), why)
+               : integer_literal(b, v.Scalar(), why);
     return !out.empty() || rd.fail(at, why);
 }
 
 // A text that goes into a C++ string: one line
 bool one_line(Reader& rd, const std::string& v, const std::string& at, const char* what) {
-    return std::none_of(v.begin(), v.end(), [](unsigned char c) { return c < 0x20; }) || rd.fail(at, fmt("%s is one line of text", what));
+    return std::none_of(v.begin(), v.end(), [](unsigned char c) { return c < 0x20; }) ||
+           rd.fail(at, fmt("%s is one line of text", what));
 }
 // A default's numbers within RANGE (fw checks it when the YAML is read, so a default outside never loads)
 bool in_range(Reader& rd, const YAML::Node& v, const std::string& at, double lo, double hi, const std::string& range) {
@@ -882,16 +978,24 @@ bool read_msg(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             f.path = at;
             if (!rd.keys(p, "field", at) || !rd.string(p["name"], at + "/name", f.name)) return false;
             if (!msg_field_name(f.name))
-                return rd.fail(at + "/name", fmt("'%s' cannot be a .msg field's name: lowercase letters, digits and _, starting with a letter, "
-                                                 "with no __ and no _ at the end (rosidl)", f.name.c_str()));
+                return rd.fail(
+                    at + "/name",
+                    fmt("'%s' cannot be a .msg field's name: lowercase letters, digits and _, starting with a letter, "
+                        "with no __ and no _ at the end (rosidl)",
+                        f.name.c_str()));
             if (std::any_of(r.fields.begin(), r.fields.end(), [&](const StructField& o) { return o.name == f.name; }))
                 return rd.fail(at + "/name", fmt("field '%s' is given twice", f.name.c_str()));
-            if (p["type"].IsMap()) return rd.fail(at + "/type", "a .msg field's type is written as .msg writes it: float64, geometry_msgs/Pose, float64[3]");
+            if (p["type"].IsMap())
+                return rd.fail(
+                    at + "/type",
+                    "a .msg field's type is written as .msg writes it: float64, geometry_msgs/Pose, float64[3]");
             if (!rd.string(p["type"], at + "/type", f.type)) return false;
             std::string package, why;
             if (!msg_field_type(f.type, "", package, why)) return rd.fail(at + "/type", why);
             for (const char* k : {"default", "init"})
-                if (p[k]) return rd.fail(at + "/" + k, "a .msg field's default value (float64 x 1.0) is not written by this fw");
+                if (p[k])
+                    return rd.fail(at + "/" + k,
+                                   "a .msg field's default value (float64 x 1.0) is not written by this fw");
             for (const char* k : {"min", "max", "desc", "key", "group", "unit"})
                 if (p[k]) return rd.fail(at + "/" + k, fmt("%s is a parameter's or a FW_HARDWARE field's", k));
             r.fields.push_back(std::move(f));
@@ -901,17 +1005,24 @@ bool read_msg(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     return rd.each(doc["constants"], "/constants", [&](const YAML::Node& c, const std::string& at) {
         MsgConstant x;
         x.path = at;
-        if (!rd.keys(c, "constant", at) || !rd.string(c["name"], at + "/name", x.name) || !rd.string(c["type"], at + "/type", x.type)) return false;
+        if (!rd.keys(c, "constant", at) || !rd.string(c["name"], at + "/name", x.name) ||
+            !rd.string(c["type"], at + "/type", x.type))
+            return false;
         if (!msg_constant_name(x.name))
-            return rd.fail(at + "/name", fmt("'%s' cannot be a .msg constant's name: capital letters, digits and _, starting with a letter, "
-                                             "with no __ and no _ at the end (rosidl)", x.name.c_str()));
+            return rd.fail(
+                at + "/name",
+                fmt("'%s' cannot be a .msg constant's name: capital letters, digits and _, starting with a letter, "
+                    "with no __ and no _ at the end (rosidl)",
+                    x.name.c_str()));
         if (std::any_of(r.constants.begin(), r.constants.end(), [&](const MsgConstant& o) { return o.name == x.name; }))
             return rd.fail(at + "/name", fmt("constant '%s' is given twice", x.name.c_str()));
         const YAML::Node v = c["value"];
         if (!v.IsScalar()) return rd.fail(at + "/value", "a constant's value is a number, true or false, or a string");
         std::string why;
         x.value = msg_constant_value(x.type, v.Scalar(), Reader::quoted(v), why);
-        if (x.value.empty()) return rd.fail(why.rfind("type:", 0) == 0 ? at + "/type" : at + "/value", why.substr(why.rfind("type:", 0) == 0 ? 6 : 0));
+        if (x.value.empty())
+            return rd.fail(why.rfind("type:", 0) == 0 ? at + "/type" : at + "/value",
+                           why.substr(why.rfind("type:", 0) == 0 ? 6 : 0));
         r.constants.push_back(std::move(x));
         return true;
     });
@@ -933,7 +1044,9 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             f.path = at;
             if (!rd.keys(p, "field", at) || !rd.string(p["name"], at + "/name", f.name)) return false;
             if (!is_identifier(f.name))
-                return rd.fail(at + "/name", fmt("'%s' cannot be a field's name: letters, digits and _, not starting with a digit", f.name.c_str()));
+                return rd.fail(at + "/name",
+                               fmt("'%s' cannot be a field's name: letters, digits and _, not starting with a digit",
+                                   f.name.c_str()));
             if (std::any_of(dst.begin(), dst.end(), [&](const StructField& o) { return o.name == f.name; }))
                 return rd.fail(at + "/name", fmt("field '%s' is given twice", f.name.c_str()));
             // Its type: a FieldType, or {id, cpp} with the file's spelling, written as it is
@@ -949,78 +1062,116 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             const bool shaped = !f.type.empty();
             if (shaped && !field_shape(f.type, shape, why)) return rd.fail(type_at, why);
             if (params || hardware) {  // read from YAML by its type
-                if (!shaped) return rd.fail(at + "/type", fmt("a %s field is read from YAML by its type: give its FieldType (id)", params ? "FW_PARAMS" : "FW_HARDWARE"));
+                if (!shaped)
+                    return rd.fail(at + "/type",
+                                   fmt("a %s field is read from YAML by its type: give its FieldType (id)",
+                                       params ? "FW_PARAMS" : "FW_HARDWARE"));
                 // Another FW_PARAMS struct: its ID is its C++ name, so it has no '/'
                 if (params && !shape.scalar() && shape.base.find('/') != std::string::npos)
-                    return rd.fail(type_at, fmt("a FW_PARAMS field is a number, bool, string, a list of them or another FW_PARAMS struct: %s is none",
-                                                shape.base.c_str()));
-                if (hardware && (!shape.scalar() || shape.dims.size() > 1 || (shape.dims.size() == 1 && !shape.number())))
+                    return rd.fail(
+                        type_at,
+                        fmt("a FW_PARAMS field is a number, bool, string, a list of them or another FW_PARAMS struct: %s is none",
+                            shape.base.c_str()));
+                if (hardware &&
+                    (!shape.scalar() || shape.dims.size() > 1 || (shape.dims.size() == 1 && !shape.number())))
                     return rd.fail(type_at, "a FW_HARDWARE field is a number, bool, string or a list of numbers");
             }
             const bool number = shaped && shape.number();
             const YAML::Node def = p["default"], init = p["init"], unit = p["unit"];
             if (def && !params)
-                return rd.fail(at + "/default", hardware ? "a FW_HARDWARE field has no default: its value comes from the robot (robot.yaml hardware:)"
-                                                         : "a type's member has no default; its first value is init");
-            if (init && r.kind != "type" && !service) return rd.fail(at + "/init", fmt("init is a type's member's first value; a %s's field %s", r.kind.c_str(),
-                                                                                       params ? "has a default" : "has none: its value comes from the robot"));
+                return rd.fail(
+                    at + "/default",
+                    hardware
+                        ? "a FW_HARDWARE field has no default: its value comes from the robot (robot.yaml hardware:)"
+                        : "a type's member has no default; its first value is init");
+            if (init && r.kind != "type" && !service)
+                return rd.fail(at + "/init",
+                               fmt("init is a type's member's first value; a %s's field %s", r.kind.c_str(),
+                                   params ? "has a default" : "has none: its value comes from the robot"));
             if (const YAML::Node v = def ? def : init)
-                if (!field_value(rd, v, at + (def ? "/default" : "/init"), shaped ? &shape : nullptr, shape.dims.size(), f.value)) return false;
+                if (!field_value(rd, v, at + (def ? "/default" : "/init"), shaped ? &shape : nullptr, shape.dims.size(),
+                                 f.value))
+                    return false;
             if (unit) {
-                if (!params && !hardware) return rd.fail(at + "/unit", "a unit is a parameter's or a FW_HARDWARE field's (UNIT)");
-                if (!rd.string(unit, at + "/unit", f.unit) || !one_line(rd, f.unit, at + "/unit", "a unit")) return false;
+                if (!params && !hardware)
+                    return rd.fail(at + "/unit", "a unit is a parameter's or a FW_HARDWARE field's (UNIT)");
+                if (!rd.string(unit, at + "/unit", f.unit) || !one_line(rd, f.unit, at + "/unit", "a unit"))
+                    return false;
             }
             // A parameter's options: RANGE, DESC, KEY, its GROUP
             if (!params && !hardware)
                 for (const char* k : {"min", "max", "desc", "key", "group"})
                     if (p[k]) return rd.fail(at + "/" + k, fmt("%s is a parameter's or a FW_HARDWARE field's", k));
             if (hardware && (p["min"] || p["max"]))
-                return rd.fail(at + (p["min"] ? "/min" : "/max"), "a FW_HARDWARE field has no RANGE: the robot's value is what it is");
-            if (hardware && p["group"]) return rd.fail(at + "/group", "FW_HARDWARE takes FIELDs only: no GROUP (it is never persisted or set)");
+                return rd.fail(at + (p["min"] ? "/min" : "/max"),
+                               "a FW_HARDWARE field has no RANGE: the robot's value is what it is");
+            if (hardware && p["group"])
+                return rd.fail(at + "/group", "FW_HARDWARE takes FIELDs only: no GROUP (it is never persisted or set)");
             if (p["min"] || p["max"]) {
                 if (!p["min"] || !p["max"]) return rd.fail(at, "RANGE takes both min and max");
                 if (!rd.number(p["min"], at + "/min", f.min) || !rd.number(p["max"], at + "/max", f.max)) return false;
-                if (!shaped || !shape.number()) return rd.fail(at + "/min", "RANGE applies to numbers (and lists of numbers)");
-                if (std::stod(f.min) > std::stod(f.max)) return rd.fail(at + "/min", fmt("min (%s) is above max (%s)", f.min.c_str(), f.max.c_str()));
-                if (def && !in_range(rd, def, at + "/default", std::stod(f.min), std::stod(f.max), f.min + ", " + f.max)) return false;
+                if (!shaped || !shape.number())
+                    return rd.fail(at + "/min", "RANGE applies to numbers (and lists of numbers)");
+                if (std::stod(f.min) > std::stod(f.max))
+                    return rd.fail(at + "/min", fmt("min (%s) is above max (%s)", f.min.c_str(), f.max.c_str()));
+                if (def &&
+                    !in_range(rd, def, at + "/default", std::stod(f.min), std::stod(f.max), f.min + ", " + f.max))
+                    return false;
             }
-            if (p["desc"] && (!rd.string(p["desc"], at + "/desc", f.desc) || !one_line(rd, f.desc, at + "/desc", "DESC"))) return false;
+            if (p["desc"] &&
+                (!rd.string(p["desc"], at + "/desc", f.desc) || !one_line(rd, f.desc, at + "/desc", "DESC")))
+                return false;
             if (p["key"]) {
-                if (!rd.string(p["key"], at + "/key", f.key) || !one_line(rd, f.key, at + "/key", "a YAML key")) return false;
+                if (!rd.string(p["key"], at + "/key", f.key) || !one_line(rd, f.key, at + "/key", "a YAML key"))
+                    return false;
                 if (f.key.empty()) return rd.fail(at + "/key", "a YAML key is not empty");
             }
             const std::string yaml_key = f.key.empty() ? f.name : f.key;
             for (const auto& o : dst)
                 if ((o.key.empty() ? o.name : o.key) == yaml_key)
-                    return rd.fail(at + (f.key.empty() ? "/name" : "/key"), fmt("the YAML key '%s' is given twice (field %s's)", yaml_key.c_str(), o.name.c_str()));
+                    return rd.fail(
+                        at + (f.key.empty() ? "/name" : "/key"),
+                        fmt("the YAML key '%s' is given twice (field %s's)", yaml_key.c_str(), o.name.c_str()));
             if (p["group"]) {
-                if (!rd.string(p["group"], at + "/group", f.group) || !one_line(rd, f.group, at + "/group", "a group's name")) return false;
-                if (f.group.empty()) return rd.fail(at + "/group", "a group has a name; a field outside one has no group");
+                if (!rd.string(p["group"], at + "/group", f.group) ||
+                    !one_line(rd, f.group, at + "/group", "a group's name"))
+                    return false;
+                if (f.group.empty())
+                    return rd.fail(at + "/group", "a group has a name; a field outside one has no group");
             }
             if (hardware && number && f.unit.empty())
-                return rd.fail(at, fmt("a number of FW_HARDWARE names its unit (the units: %s)", fw::unit_names().c_str()));
+                return rd.fail(at,
+                               fmt("a number of FW_HARDWARE names its unit (the units: %s)", fw::unit_names().c_str()));
             if (hardware && number && !fw::find_unit(f.unit))
-                return rd.fail(at + "/unit", fmt("there is no unit '%s'; the units are %s", f.unit.c_str(), fw::unit_names().c_str()));
-            if (hardware && !number && !f.unit.empty()) return rd.fail(at + "/unit", "UNIT applies to numbers, not to a bool or a string");
+                return rd.fail(at + "/unit", fmt("there is no unit '%s'; the units are %s", f.unit.c_str(),
+                                                 fw::unit_names().c_str()));
+            if (hardware && !number && !f.unit.empty())
+                return rd.fail(at + "/unit", "UNIT applies to numbers, not to a bool or a string");
             dst.push_back(std::move(f));
             return true;
         });
     };
-    if (service) return read_fields(doc["request"], "/request", r.request) && read_fields(doc["response"], "/response", r.response);
+    if (service)
+        return read_fields(doc["request"], "/request", r.request) &&
+               read_fields(doc["response"], "/response", r.response);
     if (!read_fields(doc["fields"], "/fields", r.fields)) return false;
     // FW_PARAMS's GROUPs: each named by a field; one a field names and the list does not has the defaults
     if (!rd.each(doc["groups"], "/groups", [&](const YAML::Node& g, const std::string& at) {
             ViewGroup x;
             x.path = at;
-            if (!rd.keys(g, "group", at) || !rd.string(g["name"], at + "/name", x.name) || !one_line(rd, x.name, at + "/name", "a group's name")) return false;
+            if (!rd.keys(g, "group", at) || !rd.string(g["name"], at + "/name", x.name) ||
+                !one_line(rd, x.name, at + "/name", "a group's name"))
+                return false;
             if (x.name.empty()) return rd.fail(at + "/name", "a group has a name");
             if (std::any_of(r.groups.begin(), r.groups.end(), [&](const ViewGroup& o) { return o.name == x.name; }))
                 return rd.fail(at + "/name", fmt("group '%s' is given twice", x.name.c_str()));
             if (g["persist"]) {
                 if (!rd.string(g["persist"], at + "/persist", x.persist)) return false;
-                if (x.persist != "ask" && x.persist != "never") return rd.fail(at + "/persist", "PERSIST is ask or never");
+                if (x.persist != "ask" && x.persist != "never")
+                    return rd.fail(at + "/persist", "PERSIST is ask or never");
             }
-            if (g["apply_immediate"] && !rd.boolean(g["apply_immediate"], at + "/apply_immediate", x.apply_immediate)) return false;
+            if (g["apply_immediate"] && !rd.boolean(g["apply_immediate"], at + "/apply_immediate", x.apply_immediate))
+                return false;
             if (std::none_of(r.fields.begin(), r.fields.end(), [&](const StructField& f) { return f.group == x.name; }))
                 return rd.fail(at, fmt("group '%s' has no field: a GROUP lists its fields", x.name.c_str()));
             r.groups.push_back(std::move(x));
@@ -1037,7 +1188,8 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     if (doc["cow"] && !rd.boolean(doc["cow"], "/cow", r.cow)) return false;
     if (doc["tile"]) {
         if (!rd.string(doc["tile"], "/tile", r.tile)) return false;
-        if (r.tile != "checked" && r.tile != "unchecked") return rd.fail("/tile", "a tile is checked (FW_TILE_TYPE) or unchecked (FW_TILE_UNCHECKED)");
+        if (r.tile != "checked" && r.tile != "unchecked")
+            return rd.fail("/tile", "a tile is checked (FW_TILE_TYPE) or unchecked (FW_TILE_UNCHECKED)");
     }
     if (doc["store"] && !rd.boolean(doc["store"], "/store", r.store)) return false;
     if (r.kind == "enum") {
@@ -1045,8 +1197,12 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
         if (!rd.each(doc["values"], "/values", [&](const YAML::Node& n, const std::string& at) {
                 std::string x;
                 if (!rd.string(n, at, x)) return false;
-                if (!is_identifier(x)) return rd.fail(at, fmt("'%s' cannot be a value's name: letters, digits and _, not starting with a digit", x.c_str()));
-                if (std::find(r.values.begin(), r.values.end(), x) != r.values.end()) return rd.fail(at, fmt("'%s' is given twice", x.c_str()));
+                if (!is_identifier(x))
+                    return rd.fail(
+                        at, fmt("'%s' cannot be a value's name: letters, digits and _, not starting with a digit",
+                                x.c_str()));
+                if (std::find(r.values.begin(), r.values.end(), x) != r.values.end())
+                    return rd.fail(at, fmt("'%s' is given twice", x.c_str()));
                 r.values.push_back(x);
                 return true;
             }))
@@ -1060,39 +1216,44 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     if (doc["adapter"]) {
         bool adapter = true;
         if (!rd.boolean(doc["adapter"], "/adapter", adapter)) return false;
-        if (!adapter) return rd.fail("/adapter", "a type with a wire and no TypeAdapter is not written by this fw yet: its adapter is written with it");
+        if (!adapter)
+            return rd.fail(
+                "/adapter",
+                "a type with a wire and no TypeAdapter is not written by this fw yet: its adapter is written with it");
         if (r.to.empty()) return rd.fail("/adapter", "an adapter converts to the .msg the type crosses as: give wire");
     }
     return true;
 }
 
 // A parsed JSON node as a request; false and the first problem when it cannot be
-bool read_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out) {
+bool read_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
+                    SpecResult& out) {
     Reader rd{out, ""};
     if (!doc || !doc.IsMap()) return rd.fail("", "a spec is a JSON object");
     std::string version;
-    if (!doc["fw_spec"]) return rd.fail("/fw_spec", "'fw_spec' is missing: the version the spec is written in, as \"1.0\"");
+    if (!doc["fw_spec"])
+        return rd.fail("/fw_spec", "'fw_spec' is missing: the version the spec is written in, as \"1.0\"");
     if (!rd.string(doc["fw_spec"], "/fw_spec", version)) return false;
     if (version.rfind("1.", 0) != 0 || version.size() == 2 ||
         !std::all_of(version.begin() + 2, version.end(), [](unsigned char c) { return std::isdigit(c); }))
         return rd.fail("/fw_spec", fmt("this fw reads fw_spec 1 (%s), not %s", kVersion, version.c_str()));
     if (!doc["kind"]) return rd.fail("/kind", "'kind' is missing");
     if (!rd.string(doc["kind"], "/kind", rd.kind)) return false;
-    if (std::find(kKinds.begin(), kKinds.end(), rd.kind) == kKinds.end()) return rd.fail("/kind", fmt("unknown kind '%s'", rd.kind.c_str()));
+    if (std::find(kKinds.begin(), kKinds.end(), rd.kind) == kKinds.end())
+        return rd.fail("/kind", fmt("unknown kind '%s'", rd.kind.c_str()));
     if (!rd.keys(doc, "spec", "")) return false;
     is_block = is_block_kind(rd.kind);
     return is_block ? read_block(rd, doc, block) : read_struct(rd, doc, structure);
 }
 
 // The spec's text as a request; false and the first problem when it cannot be
-bool read_spec(const std::string& text, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out) {
+bool read_spec(const std::string& text, BlockRequest& block, StructRequest& structure, bool& is_block,
+               SpecResult& out) {
     Reader rd{out, ""};
     YAML::Node doc;
     try {
         doc = YAML::Load(text);
-    } catch (const YAML::Exception& e) {
-        return rd.fail("", fmt("the spec is not JSON: %s", e.what()));
-    }
+    } catch (const YAML::Exception& e) { return rd.fail("", fmt("the spec is not JSON: %s", e.what())); }
     return read_spec_node(doc, block, structure, is_block, out);
 }
 
@@ -1100,22 +1261,32 @@ bool read_spec(const std::string& text, BlockRequest& block, StructRequest& stru
 // for each handler, each port: trigger (its own), uses (a latest input, which may be optional; an inout port, not in
 // the lifecycle; a resource), emits (an output, from a handler that sends)
 std::string matrix_json(const BlockRequest& r) {
-    const bool bt = r.kind == "bt_action" || r.kind == "bt_stateful" || r.kind == "bt_condition", device = r.kind == "device";
+    const bool bt = r.kind == "bt_action" || r.kind == "bt_stateful" || r.kind == "bt_condition",
+               device = r.kind == "device";
     std::vector<std::string> rows;
     for (const auto& h : r.handlers) {
-        const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" || h.kind == "cleanup";
-        const bool sends = !lifecycle && h.kind != "emergency" && h.kind != "safe_stop" && h.kind != "read" && !(device && h.kind == "data") &&
+        const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" ||
+                               h.kind == "cleanup";
+        const bool sends = !lifecycle && h.kind != "emergency" && h.kind != "safe_stop" && h.kind != "read" &&
+                           !(device && h.kind == "data") &&
                            r.kind != "fs_plugin";  // a plugin's handlers send with ctx.emit
         std::vector<std::string> cells;
-        auto cell = [&](const std::string& port, std::vector<std::string> can) { cells.push_back(json_string(port) + ":" + strings_json(can)); };
-        auto mine = [&](const std::string& port) { return std::find(h.triggers.begin(), h.triggers.end(), port) != h.triggers.end(); };
+        auto cell = [&](const std::string& port, std::vector<std::string> can) {
+            cells.push_back(json_string(port) + ":" + strings_json(can));
+        };
+        auto mine = [&](const std::string& port) {
+            return std::find(h.triggers.begin(), h.triggers.end(), port) != h.triggers.end();
+        };
         for (const auto& i : r.inputs) {
             const std::string role = !i.role.empty() ? i.role : bt ? "latest" : "trigger";
-            cell(i.name, mine(i.name) ? std::vector<std::string>{"trigger"} : role == "latest" ? std::vector<std::string>{"uses", "optional"}
-                                                                                                : std::vector<std::string>{});
+            cell(i.name, mine(i.name)       ? std::vector<std::string>{"trigger"}
+                         : role == "latest" ? std::vector<std::string>{"uses", "optional"}
+                                            : std::vector<std::string>{});
         }
-        for (const auto& e : r.emergencies) cell(e.name, mine(e.name) ? std::vector<std::string>{"trigger"} : std::vector<std::string>{});
-        for (const auto& i : r.inouts) cell(i.name, lifecycle ? std::vector<std::string>{} : std::vector<std::string>{"uses"});
+        for (const auto& e : r.emergencies)
+            cell(e.name, mine(e.name) ? std::vector<std::string>{"trigger"} : std::vector<std::string>{});
+        for (const auto& i : r.inouts)
+            cell(i.name, lifecycle ? std::vector<std::string>{} : std::vector<std::string>{"uses"});
         for (const auto& x : r.resources) cell(x.name, {"uses"});
         // A call port: the reply handler's trigger; used by what calls it, not by the end of the data, the lifecycle or
         // SAFE_STOP. A serve port: its serve handler's trigger only.
@@ -1126,8 +1297,11 @@ std::string matrix_json(const BlockRequest& r) {
             if (calls) can.push_back("uses");
             cell(c.name, can);
         }
-        for (const auto& x : r.serves) cell(x.name, h.kind == "serve" && h.serve == x.name ? std::vector<std::string>{"trigger"} : std::vector<std::string>{});
-        for (const auto& o : r.outputs) cell(o.name, sends ? std::vector<std::string>{"emits"} : std::vector<std::string>{});
+        for (const auto& x : r.serves)
+            cell(x.name, h.kind == "serve" && h.serve == x.name ? std::vector<std::string>{"trigger"}
+                                                                : std::vector<std::string>{});
+        for (const auto& o : r.outputs)
+            cell(o.name, sends ? std::vector<std::string>{"emits"} : std::vector<std::string>{});
         rows.push_back(json_string(h.method) + ":{" + joined(cells, ",") + "}");
     }
     return "{" + joined(rows, ",") + "}";
@@ -1140,7 +1314,8 @@ std::string matrix_json(const BlockRequest& r) {
 // a FW_PARAMS structure), a resource's cow and store, the source line, a ROS port's defaults. A value given as C++
 // is {"cpp": ...}, which is not compared.
 std::string count_json(const std::string& n) {
-    const bool digits = !n.empty() && n.size() <= 18 && std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isdigit(c); });
+    const bool digits = !n.empty() && n.size() <= 18 &&
+                        std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isdigit(c); });
     return digits ? n : "{\"cpp\":" + json_string(n) + "}";
 }
 std::string wait_json(const std::string& chrono) {
@@ -1149,7 +1324,8 @@ std::string wait_json(const std::string& chrono) {
 std::string manifest_view(const SpecView& v, bool call_operator) {
     const std::string& k = v.kind;
     const bool bt = k == "bt_action" || k == "bt_stateful" || k == "bt_condition";
-    const bool boundary = k == "ros_input" || k == "ros_output" || k == "tf_output" || k == "ros_service_in" || k == "ros_service_out";
+    const bool boundary = k == "ros_input" || k == "ros_output" || k == "tf_output" || k == "ros_service_in" ||
+                          k == "ros_service_out";
     auto b = [](bool x) { return std::string(x ? "true" : "false"); };
     auto type = [](const ViewType& t) { return t.id.empty() ? std::string() : "\"type\":" + json_string(t.id) + ","; };
     auto find = [](const std::vector<ViewPort>& ports, const std::string& n) -> const ViewPort* {
@@ -1179,13 +1355,18 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
     // An input; params: its FW_PARAMS structure, whose ID is its C++ name (a type ID has a '/'); "?" when its type is
     // C++ only
     std::vector<std::string> inputs;
-    auto input = [&](const std::string& name, const ViewType& t, const std::string& trigger, bool inout, const ViewPort* p) {
+    auto input = [&](const std::string& name, const ViewType& t, const std::string& trigger, bool inout,
+                     const ViewPort* p) {
         const std::string params = t.id.empty() ? "?" : t.id.find('/') == std::string::npos ? t.id : "";
-        std::string s = "{\"name\":" + json_string(name) + "," + type(t) + (trigger.empty() ? "" : "\"trigger\":\"" + trigger + "\",") + "\"inout\":" + b(inout);
-        s += ",\"queue\":" + (p && !p->queue_depth.empty() ? "{\"depth\":" + count_json(p->queue_depth) + ",\"policy\":" + json_string(p->queue_policy) + "}"
+        std::string s = "{\"name\":" + json_string(name) + "," + type(t) +
+                        (trigger.empty() ? "" : "\"trigger\":\"" + trigger + "\",") + "\"inout\":" + b(inout);
+        s += ",\"queue\":" + (p && !p->queue_depth.empty() ? "{\"depth\":" + count_json(p->queue_depth) +
+                                                                 ",\"policy\":" + json_string(p->queue_policy) + "}"
                                                            : std::string("null"));
         s += ",\"coalesce\":" + b(p && p->coalesce);
-        s += ",\"max_wait_ns\":" + wait_json(p && !p->max_wait.empty() ? p->max_wait : waits.count(name) ? waits[name] : "");
+        s += ",\"max_wait_ns\":" + wait_json(p && !p->max_wait.empty() ? p->max_wait
+                                             : waits.count(name)       ? waits[name]
+                                                                       : "");
         s += ",\"init\":" + b(p && !p->init.empty());
         if (params != "?") s += ",\"params\":" + (params.empty() ? std::string("null") : json_string(params));
         s += ",\"generic\":false,\"watchdog_ns\":" + wait_json(p ? p->watchdog : "") + "}";
@@ -1197,41 +1378,56 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
     else if (!v.params.id.empty() || !v.params.cpp.empty()) input("params", v.params, "latest", false, nullptr);
     std::vector<std::string> outs, calls, serves, resources;
     for (const auto& o : v.outputs)
-        outs.push_back("{\"name\":" + json_string(o.name) + "," + type(o.type) + "\"stream\":" + (o.stream.empty() ? "null" : count_json(o.stream)) +
+        outs.push_back("{\"name\":" + json_string(o.name) + "," + type(o.type) +
+                       "\"stream\":" + (o.stream.empty() ? "null" : count_json(o.stream)) +
                        ",\"guaranteed\":" + b(o.guaranteed) + ",\"generic\":false}");
-    // A service's request and response are <id>_Request and <id>_Response; a call's MAX_INFLIGHT is 1 and its TIMEOUT 1 s
+    // A service's request and response are <id>_Request and <id>_Response; a call's MAX_INFLIGHT is 1, its TIMEOUT 1 s
     // when not given
     auto srv = [](const ViewType& t) {
-        return t.id.empty() ? std::string() : "\"request\":" + json_string(t.id + "_Request") + ",\"response\":" + json_string(t.id + "_Response") + ",";
+        return t.id.empty() ? std::string()
+                            : "\"request\":" + json_string(t.id + "_Request") +
+                                  ",\"response\":" + json_string(t.id + "_Response") + ",";
     };
     for (const auto& c : v.calls)
-        calls.push_back("{\"name\":" + json_string(c.name) + "," + srv(c.srv) + "\"max_inflight\":" + (c.max_inflight.empty() ? "1" : count_json(c.max_inflight)) +
-                        ",\"timeout_ns\":" + (c.timeout.empty() ? "1000000000" : wait_json(c.timeout)) + ",\"max_wait_ns\":" + wait_json(waits["call " + c.name]) + "}");
-    if (k == "ros_service_in") calls.push_back("{\"name\":\"call\"," + srv(v.srv) + "\"max_inflight\":1,\"timeout_ns\":1000000000,\"max_wait_ns\":null}");
+        calls.push_back("{\"name\":" + json_string(c.name) + "," + srv(c.srv) +
+                        "\"max_inflight\":" + (c.max_inflight.empty() ? "1" : count_json(c.max_inflight)) +
+                        ",\"timeout_ns\":" + (c.timeout.empty() ? "1000000000" : wait_json(c.timeout)) +
+                        ",\"max_wait_ns\":" + wait_json(waits["call " + c.name]) + "}");
+    if (k == "ros_service_in")
+        calls.push_back("{\"name\":\"call\"," + srv(v.srv) +
+                        "\"max_inflight\":1,\"timeout_ns\":1000000000,\"max_wait_ns\":null}");
     for (const auto& s : v.serves)
-        serves.push_back("{\"name\":" + json_string(s.name) + "," + srv(s.srv) + "\"max_wait_ns\":" + wait_json(waits["serve " + s.name]) + "}");
+        serves.push_back("{\"name\":" + json_string(s.name) + "," + srv(s.srv) +
+                         "\"max_wait_ns\":" + wait_json(waits["serve " + s.name]) + "}");
     if (k == "ros_service_out") serves.push_back("{\"name\":\"serve\"," + srv(v.srv) + "\"max_wait_ns\":null}");
     for (const auto& x : v.resources)
-        resources.push_back("{\"name\":" + json_string(x.name) + "," + type(x.type) + "\"write\":" + b(x.role == "write" || x.role == "read_write") +
-                            ",\"nonblocking\":" + b(x.nonblocking) + (x.type.id.empty() ? "" : ",\"file\":" + b(x.type.id == "fw/File")) + "}");
+        resources.push_back("{\"name\":" + json_string(x.name) + "," + type(x.type) + "\"write\":" +
+                            b(x.role == "write" || x.role == "read_write") + ",\"nonblocking\":" + b(x.nonblocking) +
+                            (x.type.id.empty() ? "" : ",\"file\":" + b(x.type.id == "fw/File")) + "}");
     // The handlers: what each uses, split as the manifest has it (inputs, resources, call ports); an inout port is
     // optional there
     std::vector<std::string> handlers;
-    auto handler = [&](const std::string& name, const std::string& kind, const std::vector<std::string>& triggers, const std::vector<ViewUse>& uses,
-                       const std::vector<std::string>& emits, const std::string& period, bool catchup, const std::string& timeout, bool emergency,
+    auto handler = [&](const std::string& name, const std::string& kind, const std::vector<std::string>& triggers,
+                       const std::vector<ViewUse>& uses, const std::vector<std::string>& emits,
+                       const std::string& period, bool catchup, const std::string& timeout, bool emergency,
                        const std::string& call, const std::string& serve) {
         std::vector<std::string> in, res, called;
         for (const auto& u : uses) {
-            if (const ViewPort* p = find(v.inputs, u.port)) in.push_back("{\"port\":" + json_string(u.port) + ",\"optional\":" + b(p->role == "inout" || u.optional) + "}");
+            if (const ViewPort* p = find(v.inputs, u.port))
+                in.push_back("{\"port\":" + json_string(u.port) +
+                             ",\"optional\":" + b(p->role == "inout" || u.optional) + "}");
             else if (find(v.resources, u.port)) res.push_back(u.port);
             else called.push_back(u.port);
         }
-        handlers.push_back("{\"name\":" + json_string(name) + ",\"kind\":\"" + kind + "\",\"triggers\":" + strings_json(triggers) +
-                           ",\"sync_timeout_ns\":" + wait_json(timeout) + ",\"period\":" +
-                           (period.empty() ? std::string("null") : "{\"period_ns\":" + wait_json(period) + ",\"catchup\":" + b(catchup) + "}") + ",\"uses\":[" +
-                           joined(in, ",") + "],\"emits\":" + strings_json(emits) + ",\"calls\":" + strings_json(called) + ",\"resources\":" + strings_json(res) +
-                           ",\"call_port\":" + (call.empty() ? "null" : json_string(call)) + ",\"serve_port\":" + (serve.empty() ? "null" : json_string(serve)) +
-                           ",\"emergency\":" + b(emergency) + "}");
+        handlers.push_back(
+            "{\"name\":" + json_string(name) + ",\"kind\":\"" + kind + "\",\"triggers\":" + strings_json(triggers) +
+            ",\"sync_timeout_ns\":" + wait_json(timeout) + ",\"period\":" +
+            (period.empty() ? std::string("null")
+                            : "{\"period_ns\":" + wait_json(period) + ",\"catchup\":" + b(catchup) + "}") +
+            ",\"uses\":[" + joined(in, ",") + "],\"emits\":" + strings_json(emits) +
+            ",\"calls\":" + strings_json(called) + ",\"resources\":" + strings_json(res) +
+            ",\"call_port\":" + (call.empty() ? "null" : json_string(call)) + ",\"serve_port\":" +
+            (serve.empty() ? "null" : json_string(serve)) + ",\"emergency\":" + b(emergency) + "}");
     };
     // A function's or operator()'s one handler: named after the block or operator(); it USES every latest input and
     // resource, EMITS every output; a BT leaf's ticks, an algorithm's runs on its trigger inputs, its sync group or its
@@ -1246,49 +1442,87 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
         for (const auto& x : v.resources) uses.push_back({x.name, false, false, ""});
         const std::string name = call_operator ? "operator()" : v.name;
         if (bt) handler(name, "bt_tick", {}, uses, outputs, "", false, "", false, "", "");
-        else if (!triggers.empty() || !syncs.empty()) handler(name, "data", triggers.empty() ? syncs : triggers, uses, outputs, "", false, "", false, "", "");
+        else if (!triggers.empty() || !syncs.empty())
+            handler(name, "data", triggers.empty() ? syncs : triggers, uses, outputs, "", false, "", false, "", "");
         else handler(name, "period", {}, uses, outputs, v.period, v.period_catchup, "", false, "", "");
     }
-    static const std::map<std::string, std::string> kinds = {
-        {"data", "data"},       {"sync", "data"},         {"sync_timeout", "data"}, {"emergency", "data"}, {"period", "period"},   {"read", "period"},
-        {"eos", "eos"},         {"configure", "configure"}, {"activate", "activate"}, {"deactivate", "deactivate"}, {"cleanup", "cleanup"},
-        {"reply", "reply"},     {"serve", "serve"},       {"safe_stop", "safe_stop"}, {"tick", "bt_tick"},   {"start", "bt_start"},
-        {"running", "bt_running"}, {"halted", "bt_halted"}};
+    static const std::map<std::string, std::string> kinds = {{"data", "data"},
+                                                             {"sync", "data"},
+                                                             {"sync_timeout", "data"},
+                                                             {"emergency", "data"},
+                                                             {"period", "period"},
+                                                             {"read", "period"},
+                                                             {"eos", "eos"},
+                                                             {"configure", "configure"},
+                                                             {"activate", "activate"},
+                                                             {"deactivate", "deactivate"},
+                                                             {"cleanup", "cleanup"},
+                                                             {"reply", "reply"},
+                                                             {"serve", "serve"},
+                                                             {"safe_stop", "safe_stop"},
+                                                             {"tick", "bt_tick"},
+                                                             {"start", "bt_start"},
+                                                             {"running", "bt_running"},
+                                                             {"halted", "bt_halted"}};
     bool watches = false;
     for (const auto& h : v.handlers) {
         if (h.kind == "file_changed") {
             watches = true;  // the block's watches_file
             continue;
         }
-        const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" || h.kind == "cleanup";
+        const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" ||
+                               h.kind == "cleanup";
         if (k == "fs_plugin" && lifecycle) continue;  // in the plugin's own thunk table, not the handlers
         const auto kind = kinds.find(h.kind);
         if (kind == kinds.end()) continue;
         // SAFE_STOP sends what writes a device; a device's read sends every output (no EMITS)
         const auto& emits = h.kind == "safe_stop" ? devices : h.kind == "read" ? outputs : h.emits;
         const auto& triggers = h.kind == "sync" && h.triggers.empty() ? syncs : h.triggers;
-        handler(h.method, kind->second, triggers, h.uses, emits, h.kind == "period" ? h.period : h.kind == "read" ? v.period : "",
-                h.kind == "period" ? h.catchup : h.kind == "read" && v.period_catchup, h.kind == "sync_timeout" ? h.timeout : "", h.kind == "emergency",
-                h.kind == "reply" ? h.call : "", h.kind == "serve" ? h.serve : "");
+        handler(h.method, kind->second, triggers, h.uses, emits,
+                h.kind == "period" ? h.period
+                : h.kind == "read" ? v.period
+                                   : "",
+                h.kind == "period" ? h.catchup : h.kind == "read" && v.period_catchup,
+                h.kind == "sync_timeout" ? h.timeout : "", h.kind == "emergency", h.kind == "reply" ? h.call : "",
+                h.kind == "serve" ? h.serve : "");
     }
     const auto& o = v.options;
-    return "{\"name\":" + json_string(v.name) + ",\"kind\":\"" + (bt ? "algorithm" : k == "mcap_driver" ? "driver" : k == "tf_output" ? "ros_output" : k) +
-           "\",\"bt_kind\":\"" + (k == "bt_action" ? "action" : k == "bt_stateful" ? "stateful" : k == "bt_condition" ? "condition" : "none") +
-           "\",\"inputs\":[" + joined(inputs, ",") + "],\"outputs\":[" + joined(outs, ",") + "],\"calls\":[" + joined(calls, ",") + "],\"resources\":[" +
-           joined(resources, ",") + "],\"serves\":[" + joined(serves, ",") + "],\"handlers\":[" + joined(handlers, ",") + "],\"options\":{\"reentrant\":" +
-           b(o.reentrant) + ",\"threads\":" + (o.threads.empty() ? "1" : count_json(o.threads)) + ",\"restart_process\":" + b(o.restart_process) +
-           ",\"sync_exact\":" + b(o.sync_exact) + ",\"sync_slop_ns\":" + wait_json(o.sync_slop) + ",\"max_wait_ns\":" + wait_json(o.max_wait) +
-           "},\"prefix\":" + (k == "fs_plugin" ? json_string(v.prefix) : "null") + ",\"one_instance\":" + b(v.one_instance) + ",\"watches_file\":" + b(watches) +
-           ",\"ros\":" + (boundary ? "{\"tf_output\":" + b(k == "tf_output") + ",\"service_error_reply\":" + b(!v.on_error.empty()) + "}" : std::string("null")) + "}";
+    return "{\"name\":" + json_string(v.name) + ",\"kind\":\"" +
+           (bt                   ? "algorithm"
+            : k == "mcap_driver" ? "driver"
+            : k == "tf_output"   ? "ros_output"
+                                 : k) +
+           "\",\"bt_kind\":\"" +
+           (k == "bt_action"      ? "action"
+            : k == "bt_stateful"  ? "stateful"
+            : k == "bt_condition" ? "condition"
+                                  : "none") +
+           "\",\"inputs\":[" + joined(inputs, ",") + "],\"outputs\":[" + joined(outs, ",") + "],\"calls\":[" +
+           joined(calls, ",") + "],\"resources\":[" + joined(resources, ",") + "],\"serves\":[" + joined(serves, ",") +
+           "],\"handlers\":[" + joined(handlers, ",") + "],\"options\":{\"reentrant\":" + b(o.reentrant) +
+           ",\"threads\":" + (o.threads.empty() ? "1" : count_json(o.threads)) +
+           ",\"restart_process\":" + b(o.restart_process) + ",\"sync_exact\":" + b(o.sync_exact) +
+           ",\"sync_slop_ns\":" + wait_json(o.sync_slop) + ",\"max_wait_ns\":" + wait_json(o.max_wait) +
+           "},\"prefix\":" + (k == "fs_plugin" ? json_string(v.prefix) : "null") +
+           ",\"one_instance\":" + b(v.one_instance) + ",\"watches_file\":" + b(watches) + ",\"ros\":" +
+           (boundary
+                ? "{\"tf_output\":" + b(k == "tf_output") + ",\"service_error_reply\":" + b(!v.on_error.empty()) + "}"
+                : std::string("null")) +
+           "}";
 }
 
 std::string derived_json(const BlockRequest& block, bool is_block, const SpecResult& out) {
     std::string s = "{\"actuator\":" + std::string(out.actuator ? "true" : "false");
     // The ROS boundary and mcap drivers have no code of their own, so no form
-    static const std::vector<std::string> formless = {"mcap_driver", "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out"};
+    static const std::vector<std::string> formless = {"mcap_driver", "ros_input",      "ros_output",
+                                                      "tf_output",   "ros_service_in", "ros_service_out"};
     if (is_block && std::find(formless.begin(), formless.end(), block.kind) == formless.end()) {
-        const bool cls = block.as_class || out.actuator || block.kind == "device" || block.kind == "bt_stateful" || block.kind == "fs_plugin";
-        s += ",\"form\":{\"value\":\"" + std::string(block.kind == "driver" ? "function" : cls ? "class" : "function") +
+        const bool cls = block.as_class || out.actuator || block.kind == "device" || block.kind == "bt_stateful" ||
+                         block.kind == "fs_plugin";
+        s += ",\"form\":{\"value\":\"" +
+             std::string(block.kind == "driver" ? "function"
+                         : cls                  ? "class"
+                                                : "function") +
              "\",\"forced_by\":" + (out.forced_by.empty() ? "null" : json_string(out.forced_by)) + "}";
     }
     if (is_block || !out.signatures.empty()) {  // a file validator's function too
@@ -1296,13 +1530,16 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
         for (const auto& [fn, sig] : out.signatures) sigs.push_back(json_string(fn) + ":" + json_string(sig));
         s += ",\"signatures\":{" + joined(sigs, ",") + "}";
     }
-    if (is_block) s += ",\"matrix\":" + matrix_json(block) + ",\"manifest\":" + manifest_view(block_view(block, out), block.call_operator);
+    if (is_block)
+        s += ",\"matrix\":" + matrix_json(block) +
+             ",\"manifest\":" + manifest_view(block_view(block, out), block.call_operator);
     std::vector<std::string> writes;
     if (!out.file.empty()) writes.push_back(out.file);
     writes.insert(writes.end(), out.more_files.begin(), out.more_files.end());  // a type's .cpp
     std::vector<std::string> files_kv;
     for (const auto& [rel, content] : out.files) files_kv.push_back(json_string(rel) + ":" + json_string(content));
-    return s + ",\"writes\":" + strings_json(writes) + ",\"files\":{" + joined(files_kv, ",") + "},\"build\":" + strings_json(out.packages) + "}";
+    return s + ",\"writes\":" + strings_json(writes) + ",\"files\":{" + joined(files_kv, ",") +
+           "},\"build\":" + strings_json(out.packages) + "}";
 }
 }  // namespace
 
@@ -1310,10 +1547,12 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
 // A duration fw wrote or a file has: std::chrono::<unit>(n) or a literal (20ms), in ns; otherwise C++ as written
 std::string duration_json(const std::string& chrono) {
     auto digits = [](const std::string& n) {
-        return !n.empty() && n.size() <= 12 && std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isdigit(c); });
+        return !n.empty() && n.size() <= 12 &&
+               std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isdigit(c); });
     };
-    static const std::pair<const char*, long long> units[] = {{"hours", 3600000000000LL}, {"minutes", 60000000000LL}, {"seconds", 1000000000LL},
-                                                              {"milliseconds", 1000000LL}, {"microseconds", 1000LL}, {"nanoseconds", 1LL}};
+    static const std::pair<const char*, long long> units[] = {{"hours", 3600000000000LL}, {"minutes", 60000000000LL},
+                                                              {"seconds", 1000000000LL},  {"milliseconds", 1000000LL},
+                                                              {"microseconds", 1000LL},   {"nanoseconds", 1LL}};
     for (const auto& [unit, ns] : units) {
         const std::string head = "std::chrono::" + std::string(unit) + "(";
         if (chrono.rfind(head, 0) != 0 || chrono.back() != ')') continue;
@@ -1321,7 +1560,8 @@ std::string duration_json(const std::string& chrono) {
         if (digits(n)) return std::to_string(std::stoll(n) * ns);
     }
     // std::chrono_literals, the longest suffix first (20ms is not 20m s)
-    static const std::pair<const char*, long long> literals[] = {{"ns", 1LL}, {"us", 1000LL}, {"ms", 1000000LL}, {"min", 60000000000LL},
+    static const std::pair<const char*, long long> literals[] = {{"ns", 1LL},         {"us", 1000LL},
+                                                                 {"ms", 1000000LL},   {"min", 60000000000LL},
                                                                  {"s", 1000000000LL}, {"h", 3600000000000LL}};
     for (const auto& [suffix, ns] : literals) {
         const std::string s = suffix;
@@ -1387,7 +1627,8 @@ std::vector<std::string> cat(std::vector<std::string> a, const std::vector<std::
     return a;
 }
 // Ports a handler uses; latest: the latest inputs among them, taken as fw::Optional when optional
-std::vector<ViewUse> use_list(const std::vector<std::string>& ports, const std::vector<std::string>& latest = {}, bool optional = false) {
+std::vector<ViewUse> use_list(const std::vector<std::string>& ports, const std::vector<std::string>& latest = {},
+                              bool optional = false) {
     std::vector<ViewUse> out;
     for (const auto& p : ports) {
         ViewUse u;
@@ -1397,8 +1638,8 @@ std::vector<ViewUse> use_list(const std::vector<std::string>& ports, const std::
     }
     return out;
 }
-ViewHandler handler(const char* kind, const std::string& method, std::vector<std::string> triggers, std::vector<ViewUse> uses,
-                    std::vector<std::string> emits, const std::string& period = "") {
+ViewHandler handler(const char* kind, const std::string& method, std::vector<std::string> triggers,
+                    std::vector<ViewUse> uses, std::vector<std::string> emits, const std::string& period = "") {
     ViewHandler h;
     h.kind = kind;
     h.method = method;
@@ -1412,7 +1653,8 @@ ViewHandler handler(const char* kind, const std::string& method, std::vector<std
 
 namespace {
 // A reply handler for each call port, a serve handler for each serve port
-void services(const BlockRequest& r, const std::vector<std::string>& uses, const std::vector<std::string>& outputs, std::vector<ViewHandler>& out) {
+void services(const BlockRequest& r, const std::vector<std::string>& uses, const std::vector<std::string>& outputs,
+              std::vector<ViewHandler>& out) {
     for (const auto& c : r.calls) {
         out.push_back(handler("reply", "on_" + c.name + "_reply", {}, use_list(uses), outputs));
         out.back().call = c.name;
@@ -1442,7 +1684,8 @@ std::string handler_method(const std::string& block_kind, const ViewHandler& h) 
 // order of its clauses
 std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, const std::string& period) {
     std::vector<ViewHandler> out;
-    const auto outputs = port_names(r.outputs), resources = port_names(r.resources), latest = port_names(r.inputs, "latest");
+    const auto outputs = port_names(r.outputs), resources = port_names(r.resources),
+               latest = port_names(r.inputs, "latest");
     if (r.kind == "bt_action" || r.kind == "bt_condition" || r.kind == "bt_stateful") {
         if (r.kind != "bt_stateful" && !r.as_class) return out;  // a function
         const auto ins = cat(port_names(r.inputs), port_names(r.inouts));
@@ -1456,7 +1699,8 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
         }
         return out;
     }
-    if (r.kind == "fs_plugin") {  // a write per write port, a serve per serve port; what reads its file sends at configure
+    if (r.kind ==
+        "fs_plugin") {  // a write per write port, a serve per serve port; what reads its file sends at configure
         for (const auto& i : r.inputs) out.push_back(handler("data", "on_" + i.name, {i.name}, {}, {}));
         services(r, {}, {}, out);
         if (!r.outputs.empty()) out.push_back(handler("configure", "on_configure", {}, {}, {}));
@@ -1475,18 +1719,22 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
     if (actuator) {
         if (!r.call_operator)  // operator() takes its one command
             for (const auto& i : r.inputs)
-                if (i.role != "latest") out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(uses), outputs));
+                if (i.role != "latest")
+                    out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(uses), outputs));
         services(r, uses, outputs, out);
         if (!r.emergencies.empty())
-            out.push_back(handler("emergency", "on_" + r.emergencies[0].name, {r.emergencies[0].name}, use_list(uses), {}));
+            out.push_back(
+                handler("emergency", "on_" + r.emergencies[0].name, {r.emergencies[0].name}, use_list(uses), {}));
         // It may come before any command: its latest inputs are Optional; what it EMITS is the outputs' device
         out.push_back(handler("safe_stop", "safe_stop", {}, use_list(uses, latest, true), {}));
         return out;
     }
     if (!r.as_class || r.call_operator) return out;  // a function, or operator()
     for (const auto& i : r.inputs)
-        if (i.role.empty() || i.role == "trigger") out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(uses), outputs));
-    if (const auto syncs = port_names(r.inputs, "sync"); !syncs.empty()) out.push_back(handler("sync", "on_synced", syncs, use_list(uses), outputs));
+        if (i.role.empty() || i.role == "trigger")
+            out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(uses), outputs));
+    if (const auto syncs = port_names(r.inputs, "sync"); !syncs.empty())
+        out.push_back(handler("sync", "on_synced", syncs, use_list(uses), outputs));
     if (!period.empty()) {
         out.push_back(handler("period", "on_period", {}, use_list(uses), outputs, period));
         out.back().catchup = r.period_catchup;
@@ -1523,7 +1771,9 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
     const bool bt = r.kind == "bt_action" || r.kind == "bt_stateful" || r.kind == "bt_condition";
     const bool cls = r.as_class || out.actuator;
     if (r.kind == "algorithm" || r.kind == "bt_action" || r.kind == "bt_condition") v.form = cls ? "class" : "function";
-    const std::string period = !r.period_cpp.empty() ? r.period_cpp : r.period_arg.empty() ? "" : chrono_period(r.period_arg);
+    const std::string period = !r.period_cpp.empty()  ? r.period_cpp
+                               : r.period_arg.empty() ? ""
+                                                      : chrono_period(r.period_arg);
     if (r.kind == "driver") {
         if (!r.inputs.empty()) v.params = {r.inputs[0].type, r.inputs[0].cpp};
         v.loop_period = period;
@@ -1531,7 +1781,10 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
         for (const auto& i : r.inputs) {
             // The role fw writes: one not given is the only input's trigger, a class's trigger, a BT leaf's latest;
             // otherwise it is left to the file (TODO_)
-            ViewPort p = view_port(i, !i.role.empty() ? i.role : bt ? "latest" : (r.as_class || r.inputs.size() == 1) ? "trigger" : "");
+            ViewPort p = view_port(i, !i.role.empty()                        ? i.role
+                                      : bt                                   ? "latest"
+                                      : (r.as_class || r.inputs.size() == 1) ? "trigger"
+                                                                             : "");
             for (const auto& w : r.watchdogs)
                 if (w[0] == i.name) p.watchdog = w[1];
             v.inputs.push_back(p);
@@ -1601,7 +1854,8 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
         auto conv = [](const std::vector<StructField>& src) {
             std::vector<ViewField> dst;
             for (const auto& f : src)
-                dst.push_back({f.name, {f.type, f.cpp}, !f.value.empty() ? f.value : zero_value(f), "", "", "", "", "", ""});
+                dst.push_back(
+                    {f.name, {f.type, f.cpp}, !f.value.empty() ? f.value : zero_value(f), "", "", "", "", "", ""});
             return dst;
         };
         v.request = conv(r.request);
@@ -1611,8 +1865,8 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
 }
 
 std::string spec_json(const SpecView& v) {
-    std::string s = "{\"fw_spec\":\"" + std::string(kVersion) + "\",\"kind\":" + json_string(v.kind) + ",\"name\":" + json_string(v.name) +
-                    ",\"file\":" + json_string(v.file);
+    std::string s = "{\"fw_spec\":\"" + std::string(kVersion) + "\",\"kind\":" + json_string(v.kind) +
+                    ",\"name\":" + json_string(v.name) + ",\"file\":" + json_string(v.file);
     if (!v.form.empty()) s += ",\"form\":" + json_string(v.form);
     if (!v.ns.empty()) s += ",\"namespace\":" + json_string(v.ns);
     if (!v.id.empty()) s += ",\"id\":" + json_string(v.id);
@@ -1620,14 +1874,22 @@ std::string spec_json(const SpecView& v) {
         if (list.empty()) return;
         std::vector<std::string> items;
         for (const auto& p : list)
-            items.push_back("{\"name\":" + json_string(p.name) + (p.type.id.empty() && p.type.cpp.empty() ? "" : ",\"type\":" + type_json(p.type)) +
-                            (p.role.empty() ? "" : ",\"" + std::string(role) + "\":" + json_string(p.role)) + (p.device ? ",\"device\":true" : "") +
-                            (p.watchdog.empty() ? "" : ",\"watchdog\":" + duration_json(p.watchdog)) +
-                            (p.queue_depth.empty() ? "" : ",\"queue\":{\"depth\":" + p.queue_depth + ",\"policy\":" + json_string(p.queue_policy) + "}") +
-                            (p.max_wait.empty() ? "" : ",\"max_wait\":" + (p.max_wait == "fw::unbounded" ? std::string("\"unbounded\"") : duration_json(p.max_wait))) +
-                            (p.init.empty() ? "" : ",\"init\":" + value_json(p.init)) + (p.stream.empty() ? "" : ",\"stream\":" + p.stream) +
-                            (p.nonblocking ? ",\"nonblocking\":true" : "") + (p.optional ? ",\"optional\":true" : "") +
-                            (p.coalesce ? ",\"coalesce\":true" : "") + (p.guaranteed ? ",\"guaranteed\":true" : "") + "}");
+            items.push_back(
+                "{\"name\":" + json_string(p.name) +
+                (p.type.id.empty() && p.type.cpp.empty() ? "" : ",\"type\":" + type_json(p.type)) +
+                (p.role.empty() ? "" : ",\"" + std::string(role) + "\":" + json_string(p.role)) +
+                (p.device ? ",\"device\":true" : "") +
+                (p.watchdog.empty() ? "" : ",\"watchdog\":" + duration_json(p.watchdog)) +
+                (p.queue_depth.empty()
+                     ? ""
+                     : ",\"queue\":{\"depth\":" + p.queue_depth + ",\"policy\":" + json_string(p.queue_policy) + "}") +
+                (p.max_wait.empty() ? ""
+                                    : ",\"max_wait\":" + (p.max_wait == "fw::unbounded" ? std::string("\"unbounded\"")
+                                                                                        : duration_json(p.max_wait))) +
+                (p.init.empty() ? "" : ",\"init\":" + value_json(p.init)) +
+                (p.stream.empty() ? "" : ",\"stream\":" + p.stream) + (p.nonblocking ? ",\"nonblocking\":true" : "") +
+                (p.optional ? ",\"optional\":true" : "") + (p.coalesce ? ",\"coalesce\":true" : "") +
+                (p.guaranteed ? ",\"guaranteed\":true" : "") + "}");
         s += ",\"" + std::string(key) + "\":[" + joined(items, ",") + "]";
     };
     ports("inputs", v.inputs, "role");
@@ -1648,20 +1910,26 @@ std::string spec_json(const SpecView& v) {
         std::vector<std::string> items;
         for (const auto& h : v.handlers) {
             std::vector<std::string> uses;
-            for (const auto& u : h.uses) uses.push_back("{\"port\":" + json_string(u.port) + (u.optional ? ",\"optional\":true" : "") + "}");
+            for (const auto& u : h.uses)
+                uses.push_back("{\"port\":" + json_string(u.port) + (u.optional ? ",\"optional\":true" : "") + "}");
             items.push_back("{\"kind\":" + json_string(h.kind) + ",\"method\":" + json_string(h.method) +
                             (h.triggers.empty() ? "" : ",\"triggers\":" + strings_json(h.triggers)) +
                             (uses.empty() ? "" : ",\"uses\":[" + joined(uses, ",") + "]") +
                             (h.emits.empty() ? "" : ",\"emits\":" + strings_json(h.emits)) +
-                            (h.period.empty() ? "" : ",\"period\":" + duration_json(h.period)) + (h.catchup ? ",\"catchup\":true" : "") +
+                            (h.period.empty() ? "" : ",\"period\":" + duration_json(h.period)) +
+                            (h.catchup ? ",\"catchup\":true" : "") +
                             (h.timeout.empty() ? "" : ",\"timeout\":" + duration_json(h.timeout)) +
-                            (h.max_wait.empty() ? "" : ",\"max_wait\":" + (h.max_wait == "fw::unbounded" ? std::string("\"unbounded\"") : duration_json(h.max_wait))) +
-                            (h.call.empty() ? "" : ",\"call\":" + json_string(h.call)) + (h.serve.empty() ? "" : ",\"serve\":" + json_string(h.serve)) +
-                            "}");
+                            (h.max_wait.empty()
+                                 ? ""
+                                 : ",\"max_wait\":" + (h.max_wait == "fw::unbounded" ? std::string("\"unbounded\"")
+                                                                                     : duration_json(h.max_wait))) +
+                            (h.call.empty() ? "" : ",\"call\":" + json_string(h.call)) +
+                            (h.serve.empty() ? "" : ",\"serve\":" + json_string(h.serve)) + "}");
         }
         s += ",\"handlers\":[" + joined(items, ",") + "]";
     }
-    if (!v.period.empty()) s += ",\"period\":{\"period\":" + duration_json(v.period) + (v.period_catchup ? ",\"catchup\":true" : "") + "}";
+    if (!v.period.empty())
+        s += ",\"period\":{\"period\":" + duration_json(v.period) + (v.period_catchup ? ",\"catchup\":true" : "") + "}";
     if (v.options.any()) {
         const SpecOptions& o = v.options;
         std::vector<std::string> items;
@@ -1670,7 +1938,9 @@ std::string spec_json(const SpecView& v) {
         if (o.restart_process) items.push_back("\"restart_process\":true");
         if (o.sync_exact) items.push_back("\"sync_exact\":true");
         if (!o.sync_slop.empty()) items.push_back("\"sync_slop\":" + duration_json(o.sync_slop));
-        if (!o.max_wait.empty()) items.push_back("\"max_wait\":" + (o.max_wait == "fw::unbounded" ? std::string("\"unbounded\"") : duration_json(o.max_wait)));
+        if (!o.max_wait.empty())
+            items.push_back("\"max_wait\":" +
+                            (o.max_wait == "fw::unbounded" ? std::string("\"unbounded\"") : duration_json(o.max_wait)));
         s += ",\"options\":{" + joined(items, ",") + "}";
     }
     if (!v.params.id.empty() || !v.params.cpp.empty()) s += ",\"params\":" + type_json(v.params);
@@ -1684,11 +1954,16 @@ std::string spec_json(const SpecView& v) {
         if (list.empty()) return;
         std::vector<std::string> items;
         for (const auto& f : list)
-            items.push_back("{\"name\":" + json_string(f.name) + ",\"type\":" + (f.type.cpp.empty() ? json_string(f.type.id) : type_json(f.type)) +
-                            (f.value.empty() ? "" : std::string(",\"") + (v.kind == "params" ? "default" : "init") + "\":" + field_value_json(f.value, f.type.id)) +
+            items.push_back("{\"name\":" + json_string(f.name) +
+                            ",\"type\":" + (f.type.cpp.empty() ? json_string(f.type.id) : type_json(f.type)) +
+                            (f.value.empty() ? ""
+                                             : std::string(",\"") + (v.kind == "params" ? "default" : "init") +
+                                                   "\":" + field_value_json(f.value, f.type.id)) +
                             (f.min.empty() ? "" : ",\"min\":" + f.min + ",\"max\":" + f.max) +
-                            (f.unit.empty() ? "" : ",\"unit\":" + json_string(f.unit)) + (f.desc.empty() ? "" : ",\"desc\":" + json_string(f.desc)) +
-                            (f.key.empty() ? "" : ",\"key\":" + json_string(f.key)) + (f.group.empty() ? "" : ",\"group\":" + json_string(f.group)) + "}");
+                            (f.unit.empty() ? "" : ",\"unit\":" + json_string(f.unit)) +
+                            (f.desc.empty() ? "" : ",\"desc\":" + json_string(f.desc)) +
+                            (f.key.empty() ? "" : ",\"key\":" + json_string(f.key)) +
+                            (f.group.empty() ? "" : ",\"group\":" + json_string(f.group)) + "}");
         s += ",\"" + std::string(key) + "\":[" + joined(items, ",") + "]";
     };
     fields_json("fields", v.fields);
@@ -1702,7 +1977,8 @@ std::string spec_json(const SpecView& v) {
         s += ",\"groups\":[" + joined(items, ",") + "]";
     }
     if (!v.wire.id.empty() || !v.wire.cpp.empty()) s += ",\"wire\":" + type_json(v.wire) + ",\"adapter\":true";
-    if (!v.view_msg.id.empty() || !v.view_msg.cpp.empty()) s += ",\"view\":{\"msg\":" + type_json(v.view_msg) + ",\"fn\":" + json_string(v.view_fn) + "}";
+    if (!v.view_msg.id.empty() || !v.view_msg.cpp.empty())
+        s += ",\"view\":{\"msg\":" + type_json(v.view_msg) + ",\"fn\":" + json_string(v.view_fn) + "}";
     if (v.cow) s += ",\"cow\":true";
     if (!v.tile.empty()) s += ",\"tile\":" + json_string(v.tile);
     if (v.store) s += ",\"store\":true";
@@ -1710,16 +1986,17 @@ std::string spec_json(const SpecView& v) {
     if (!v.constants.empty()) {
         std::vector<std::string> items;
         for (const auto& c : v.constants)
-            items.push_back("{\"name\":" + json_string(c.name) + ",\"type\":" + json_string(c.type) + ",\"value\":" + c.value + "}");
+            items.push_back("{\"name\":" + json_string(c.name) + ",\"type\":" + json_string(c.type) +
+                            ",\"value\":" + c.value + "}");
         s += ",\"constants\":[" + joined(items, ",") + "]";
     }
     return s + "}";
 }
 
-namespace {
-}  // namespace
+namespace {}  // namespace
 
-bool parse_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out) {
+bool parse_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
+                     SpecResult& out) {
     return read_spec_node(doc, block, structure, is_block, out);
 }
 
@@ -1763,9 +2040,7 @@ int scaffold_spec(int argc, char** argv) {
                 block.unsaved_files = structure.unsaved_files = unsaved;
                 parsed = read_spec_node(env["spec"], block, structure, is_block, out);
             }
-        } catch (const YAML::Exception& e) {
-            out.problem = fmt("--stdin-files: not JSON: %s", e.what());
-        }
+        } catch (const YAML::Exception& e) { out.problem = fmt("--stdin-files: not JSON: %s", e.what()); }
     } else {
         parsed = read_spec(text, block, structure, is_block, out);
     }
@@ -1776,7 +2051,8 @@ int scaffold_spec(int argc, char** argv) {
             plan.problems.push_back({"error", out.path, out.problem});
             std::printf("%s\n", apply_plan_json(plan).c_str());
         } else {
-            std::fprintf(stderr, "fw scaffold: %s: %s\n", out.path.empty() ? "/" : out.path.c_str(), out.problem.c_str());
+            std::fprintf(stderr, "fw scaffold: %s: %s\n", out.path.empty() ? "/" : out.path.c_str(),
+                         out.problem.c_str());
         }
         return 1;
     }
@@ -1791,9 +2067,7 @@ int scaffold_spec(int argc, char** argv) {
             std::printf("%s\n", apply_plan_json(plan).c_str());
             return 1;
         }
-        for (const auto& [rel, content] : out.files) {
-            plan.creates.push_back({rel, content});
-        }
+        for (const auto& [rel, content] : out.files) { plan.creates.push_back({rel, content}); }
         std::vector<BuildFileChange> build_changes;
         BuildNeeds needs;
         if (!is_block && structure.kind == "msg") {
@@ -1816,8 +2090,8 @@ int scaffold_spec(int argc, char** argv) {
     }
     const int rc = is_block ? scaffold_block(block, true, out) : scaffold_struct_request(structure, true, out);
     if (rc == 0 && json)
-        std::printf("{\"wrote\":%s,\"added\":%s,\"left\":%s}\n", strings_json(out.wrote).c_str(), strings_json(out.added).c_str(),
-                    strings_json(out.left).c_str());
+        std::printf("{\"wrote\":%s,\"added\":%s,\"left\":%s}\n", strings_json(out.wrote).c_str(),
+                    strings_json(out.added).c_str(), strings_json(out.left).c_str());
     return rc;
 }
 
@@ -1830,7 +2104,8 @@ int spec(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--json") json = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else if (a == "--stdin-files" && (sub == "show" || sub == "list" || sub == "check" || sub == "apply")) stdin_files = true;
+        else if (a == "--stdin-files" && (sub == "show" || sub == "list" || sub == "check" || sub == "apply"))
+            stdin_files = true;
         else if (a == "--edit" && sub == "check" && i + 1 < argc) edit_target = argv[++i];
         else if (a == "--edits" && sub == "apply") edits_only = true;
         else if (a == "--rename" && (sub == "apply" || sub == "check") && i + 1 < argc) {
@@ -1919,27 +2194,36 @@ int spec(int argc, char** argv) {
         // The first error, or what may not build (warnings)
         std::vector<std::string> problems;
         if (!ok && !out.problem.empty())
-            problems.push_back("{\"severity\":\"error\",\"path\":" + json_string(out.path) + ",\"message\":" + json_string(out.problem) + "}");
+            problems.push_back("{\"severity\":\"error\",\"path\":" + json_string(out.path) +
+                               ",\"message\":" + json_string(out.problem) + "}");
         for (const auto& p : edit_plan.problems)
-            problems.push_back("{\"severity\":" + json_string(p.severity) + ",\"path\":" + json_string(p.path) + ",\"message\":" + json_string(p.message) + "}");
-        for (const auto& [path, message] : (ok || edit_plan.level == "refused") ? out.warnings : decltype(out.warnings){})
-            problems.push_back("{\"severity\":\"warning\",\"path\":" + json_string(path) + ",\"message\":" + json_string(message) + "}");
+            problems.push_back("{\"severity\":" + json_string(p.severity) + ",\"path\":" + json_string(p.path) +
+                               ",\"message\":" + json_string(p.message) + "}");
+        for (const auto& [path, message] :
+             (ok || edit_plan.level == "refused") ? out.warnings : decltype(out.warnings){})
+            problems.push_back("{\"severity\":\"warning\",\"path\":" + json_string(path) +
+                               ",\"message\":" + json_string(message) + "}");
         const bool partial_matrix = !ok && is_block && !block.handlers.empty();
-        const bool emit_spec = ok || partial_matrix || (has_edit && edit_plan.level == "refused" && out.problem.empty());
+        const bool emit_spec = ok || partial_matrix ||
+                               (has_edit && edit_plan.level == "refused" && out.problem.empty());
         std::string extra;
         if (has_edit) {
             extra = ",\"level\":" + json_string(edit_plan.level) + ",\"todo\":" + todos_json(edit_plan.todo);
         }
-        std::printf("{\"fw_spec_check\":1,\"problems\":[%s],\"spec\":%s,\"derived\":%s%s}\n", joined(problems, ",").c_str(),
-                    !emit_spec ? "null" : spec_json(is_block ? block_view(block, out) : struct_view(structure, out, pkg)).c_str(),
-                    !emit_spec ? "null" : derived_json(block, is_block, out).c_str(), extra.c_str());
+        std::printf(
+            "{\"fw_spec_check\":1,\"problems\":[%s],\"spec\":%s,\"derived\":%s%s}\n", joined(problems, ",").c_str(),
+            !emit_spec ? "null"
+                       : spec_json(is_block ? block_view(block, out) : struct_view(structure, out, pkg)).c_str(),
+            !emit_spec ? "null" : derived_json(block, is_block, out).c_str(), extra.c_str());
     } else if (ok) {
-        for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw spec check: %s: warning: %s\n", path.c_str(), message.c_str());
+        for (const auto& [path, message] : out.warnings)
+            std::fprintf(stderr, "fw spec check: %s: warning: %s\n", path.c_str(), message.c_str());
         if (has_edit) std::printf("fw spec check: %s (%s)\n", out.file.c_str(), edit_plan.level.c_str());
         else std::printf("fw spec check: it writes %s\n", out.file.c_str());
     } else {
         if (!out.problem.empty())
-            std::fprintf(stderr, "fw spec check: %s: %s\n", out.path.empty() ? "/" : out.path.c_str(), out.problem.c_str());
+            std::fprintf(stderr, "fw spec check: %s: %s\n", out.path.empty() ? "/" : out.path.c_str(),
+                         out.problem.c_str());
         for (const auto& p : edit_plan.problems)
             std::fprintf(stderr, "fw spec check: %s: %s\n", p.path.empty() ? "/" : p.path.c_str(), p.message.c_str());
     }
@@ -1948,26 +2232,34 @@ int spec(int argc, char** argv) {
 
 // ---- A .msg's grammar: rosidl's ----
 namespace {
-const std::vector<std::string> kMsgPrimitives = {"bool",  "byte",   "char",  "float32", "float64", "int8",   "uint8", "int16",
-                                                 "uint16", "int32", "uint32", "int64",  "uint64", "string", "wstring"};
+const std::vector<std::string> kMsgPrimitives = {"bool",   "byte",  "char",   "float32", "float64",
+                                                 "int8",   "uint8", "int16",  "uint16",  "int32",
+                                                 "uint32", "int64", "uint64", "string",  "wstring"};
 bool lower_word(const std::string& s) {
-    return !s.empty() && s[0] >= 'a' && s[0] <= 'z' &&
-           std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+    return !s.empty() && s[0] >= 'a' && s[0] <= 'z' && std::all_of(s.begin(), s.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+    });
 }
 }  // namespace
 
 bool msg_name(const std::string& n) {
-    return !n.empty() && n[0] >= 'A' && n[0] <= 'Z' && std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isalnum(c); });
+    return !n.empty() && n[0] >= 'A' && n[0] <= 'Z' &&
+           std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isalnum(c); });
 }
-bool msg_field_name(const std::string& n) { return lower_word(n) && n.find("__") == std::string::npos && n.back() != '_'; }
+bool msg_field_name(const std::string& n) {
+    return lower_word(n) && n.find("__") == std::string::npos && n.back() != '_';
+}
 bool msg_constant_name(const std::string& n) {
     return !n.empty() && n[0] >= 'A' && n[0] <= 'Z' && n.find("__") == std::string::npos && n.back() != '_' &&
-           std::all_of(n.begin(), n.end(), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; });
+           std::all_of(n.begin(), n.end(),
+                       [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; });
 }
 bool msg_field_type(const std::string& type, const std::string& own, std::string& package, std::string& why) {
     package.clear();
-    why = fmt("'%s' is not a .msg field's type: bool .. uint64, string, string<=N, <Name> of this package or <package>/<Name>, "
-              "then [], [N] or [<=N]", type.c_str());
+    why = fmt(
+        "'%s' is not a .msg field's type: bool .. uint64, string, string<=N, <Name> of this package or <package>/<Name>, "
+        "then [], [N] or [<=N]",
+        type.c_str());
     std::string base = type;
     if (!base.empty() && base.back() == ']') {  // a list: [], [N], [<=N]
         const auto open = base.rfind('[');
@@ -1986,14 +2278,16 @@ bool msg_field_type(const std::string& type, const std::string& own, std::string
         }
     if (std::find(kMsgPrimitives.begin(), kMsgPrimitives.end(), base) != kMsgPrimitives.end()) return true;
     const auto slash = base.find('/');
-    const std::string pkg = slash == std::string::npos ? "" : base.substr(0, slash), name = slash == std::string::npos ? base : base.substr(slash + 1);
+    const std::string pkg = slash == std::string::npos ? "" : base.substr(0, slash),
+                      name = slash == std::string::npos ? base : base.substr(slash + 1);
     if ((slash != std::string::npos && !lower_word(pkg)) || !msg_name(name)) return false;
     if (pkg != own) package = pkg;
     return true;
 }
 std::string msg_constant_value(const std::string& type, const std::string& v, bool quoted, std::string& why) {
     if (type == "string" || type == "wstring") {
-        if (!quoted || std::any_of(v.begin(), v.end(), [](unsigned char c) { return c < 0x20 || c == '"' || c == '\\'; })) {
+        if (!quoted ||
+            std::any_of(v.begin(), v.end(), [](unsigned char c) { return c < 0x20 || c == '"' || c == '\\'; })) {
             why = "a string constant's value is a string, one line without \" or \\";
             return {};
         }
@@ -2009,8 +2303,9 @@ std::string msg_constant_value(const std::string& type, const std::string& v, bo
         why = fmt("a %s constant's value is a number", type.c_str());
         return {};
     }
-    const bool integer = type == "byte" || type == "char" || (type.find("int") != std::string::npos &&
-                                                               std::find(kMsgPrimitives.begin(), kMsgPrimitives.end(), type) != kMsgPrimitives.end());
+    const bool integer = type == "byte" || type == "char" ||
+                         (type.find("int") != std::string::npos &&
+                          std::find(kMsgPrimitives.begin(), kMsgPrimitives.end(), type) != kMsgPrimitives.end());
     if (!integer) {
         why = fmt("type: a constant's type is bool, byte, char, a number or string, and %s is none", type.c_str());
         return {};

@@ -40,8 +40,8 @@ struct BoxPriority {
 // Per-box settings
 // A shared resource of a box: its type (a registered type name); blocks connect to it by edges
 struct ResourceSpec {
-    std::string type;  // "fw/File" for a file resource (plugin:)
-    bool versioned = false;  // policy: versioned (a COW type); otherwise writer_pref
+    std::string type;                                 // "fw/File" for a file resource (plugin:)
+    bool versioned = false;                           // policy: versioned (a COW type); otherwise writer_pref
     std::optional<std::uint64_t> max_retained_tiles;  // versioned: warn when old versions keep more tiles alive
     // Files: plugin: a fw::File's data:// URI (a trailing '/' names a folder); store: a typed
     // resource's file, loaded at configure and saved at cleanup. The options below apply to either.
@@ -52,9 +52,9 @@ struct ResourceSpec {
     std::optional<std::size_t> keep;  // backups kept (required with backup_on_open); the newest clean one is extra
     enum class AfterCrash { unset, use_as_is, restore_last_clean };
     AfterCrash after_crash = AfterCrash::unset;  // unset: use_as_is
-    bool copy_on_open = false;  // the users get a copy; the file itself is only read
-    std::string validate;       // a validator registered with FW_REGISTER_FILE_VALIDATOR
-    UriScope scope;             // a sub-graph's private resource: its data:// is the instance's own
+    bool copy_on_open = false;                   // the users get a copy; the file itself is only read
+    std::string validate;                        // a validator registered with FW_REGISTER_FILE_VALIDATOR
+    UriScope scope;                              // a sub-graph's private resource: its data:// is the instance's own
 };
 
 struct BoxSpec {
@@ -134,10 +134,10 @@ using Hardware = std::map<std::string, HardwareEntry>;
 struct RobotDescription {
     // A sensor, actuator or ground truth of the robot, by the name a block's sim: binds a port to
     struct Resource {
-        std::string kind;        // the robot.yaml kind (imu, camera, ..., joint_velocity, custom); "truth"
-        std::string type;        // its message type, e.g. sensor_msgs/msg/Imu
-        std::string topic;       // relative to the instance's namespace: imu, wheels/cmd, truth/base_link
-        bool actuator = false;   // written by fw (a command), else read
+        std::string kind;       // the robot.yaml kind (imu, camera, ..., joint_velocity, custom); "truth"
+        std::string type;       // its message type, e.g. sensor_msgs/msg/Imu
+        std::string topic;      // relative to the instance's namespace: imu, wheels/cmd, truth/base_link
+        bool actuator = false;  // written by fw (a command), else read
     };
     std::string name;  // robot.yaml's name: the robot's kind (is_robot_name)
     // Sensors (<name>; cameras and depth also <name>/camera_info), actuators (<name>) and truth/<link>
@@ -158,9 +158,9 @@ inline constexpr const char* kDefaultBox = "box";
 
 // The external ROS service of a ros_service_in / ros_service_out block
 struct RosService {
-    std::string name;                           // e.g. /localization/initialize
-    std::optional<Duration> timeout;            // ros_service_in: required, the call's TIMEOUT
-    std::optional<std::size_t> max_inflight;    // ros_service_in: the call's MAX_INFLIGHT (default 1)
+    std::string name;                         // e.g. /localization/initialize
+    std::optional<Duration> timeout;          // ros_service_in: required, the call's TIMEOUT
+    std::optional<std::size_t> max_inflight;  // ros_service_in: the call's MAX_INFLIGHT (default 1)
 };
 
 // What a block does when it enters error; degraded never triggers it
@@ -176,10 +176,10 @@ struct TapSpec {
     std::string output;  // "block.port"
     bool record = false;
     bool publish = false;
-    std::string resource;            // a resource tap: the resource (output stays empty)
-    std::optional<Duration> period;  // a resource tap's sampling period (required there)
-    std::string trace;               // a behavior block's trace: BtTrace per tick, BtTreeInfo per activate
-    std::string key;                 // a behavior block's key: "block/key", "block/subtree/key"; every write
+    std::string resource;                // a resource tap: the resource (output stays empty)
+    std::optional<Duration> period;      // a resource tap's sampling period (required there)
+    std::string trace;                   // a behavior block's trace: BtTrace per tick, BtTreeInfo per activate
+    std::string key;                     // a behavior block's key: "block/key", "block/subtree/key"; every write
     std::optional<Duration> checkpoint;  // a trace tap's checkpoint period, ROS clock (unset: 3s)
 };
 
@@ -187,7 +187,7 @@ struct TapSpec {
 // on their own (R1..R6, type_mismatch, ...); empty for the rest, where the message says it all.
 struct Where {
     std::vector<std::string> blocks;
-    std::vector<std::string> ports;  // block.port
+    std::vector<std::string> ports;                          // block.port
     std::vector<std::pair<std::string, std::string>> edges;  // from, to, as the graph writes them
     std::vector<std::string> boxes;
     std::vector<std::string> resources;
@@ -209,9 +209,9 @@ struct TreePlan;  // src/bt_plan.hpp
 
 struct GraphSpec {
     struct Block {
-        std::string name;                         // instance name
-        std::string type;                         // registered block name
-        std::string box;                          // its process box; empty: the default box "box"
+        std::string name;  // instance name
+        std::string type;  // registered block name
+        std::string box;   // its process box; empty: the default box "box"
         // Per-port queue override; an unset policy keeps the port's declared one (drop_oldest when undeclared)
         std::map<std::string, QueueOverride> queue;
         std::map<std::string, MaxWait> max_wait;  // per-port MAX_WAIT override
@@ -266,9 +266,9 @@ struct GraphSpec {
     };
     // A robot the graph runs on (the graph file's robots:), the same under both targets
     struct Robot {
-        std::string name;      // the graph's name for it: robot://<name>/hardware
-        std::string kind;      // robot.yaml's name:
-        std::string file;      // its robot.yaml, absolute; empty when the graph names it only (robots: r: { kind: rover })
+        std::string name;  // the graph's name for it: robot://<name>/hardware
+        std::string kind;  // robot.yaml's name:
+        std::string file;  // its robot.yaml, absolute; empty when the graph names it only (robots: r: { kind: rover })
         std::string instance;  // the world's instance (and namespace) under the sim target; empty: the only one
         // What it offers. described: known before the world is, from its robot.yaml (read with the graph). Named
         // only (or a robot.yaml with errors), they come from the world's description of the instance when a box
@@ -282,11 +282,11 @@ struct GraphSpec {
         // "block.output", a URI ("config://cam.yaml", "map://site.db:snapshot"), or a resource of the box
         // ("atlas", to a resource port: atlas -> tracking.atlas)
         std::string from;
-        std::string to;    // "block.input", or a URI: a filesystem plugin's write port
-        std::optional<QosOverride> qos;  // cross-box connections only
+        std::string to;                      // "block.input", or a URI: a filesystem plugin's write port
+        std::optional<QosOverride> qos;      // cross-box connections only
         std::optional<QueueOverride> queue;  // into a URI only: the write port's queue (a block's is in its queue:)
         std::optional<Link> link;            // cross-box connections only; unset: the run's profile decides
-        UriScope scope;  // written in a sub-graph: where its URIs resolve
+        UriScope scope;                      // written in a sub-graph: where its URIs resolve
     };
 
     // Declared boxes. Undeclared, the default box "box" has default settings; once any box is declared,
@@ -416,7 +416,7 @@ struct ThreadBudget {
         std::size_t workers = 0;
         std::size_t threads = 0;  // workers + THREADS - 1 of its blocks
     };
-    std::size_t cores = 0;  // 0: not known
+    std::size_t cores = 0;        // 0: not known
     bool cores_declared = false;  // false: this machine's
     std::size_t total = 0;
     std::vector<Box> boxes;
@@ -426,7 +426,7 @@ struct LoadReport {
     std::vector<std::string> errors;
     std::vector<std::string> warnings;
     std::vector<Diagnostic> diagnostics;  // the same, in the order found
-    std::optional<ThreadBudget> budget;  // once the graph resolved
+    std::optional<ThreadBudget> budget;   // once the graph resolved
     // Behavior blocks' tree files (relative to graphs/): each key's type ID as the checks settled it, empty when not
     // known (fw check --json gives them to the editor)
     std::map<std::string, std::map<std::string, std::string>> tree_keys;
@@ -441,7 +441,10 @@ struct LoadReport {
     }
     // Reports a diagnostic placed in a file of its own (a tree file); info goes to notes
     void add(Diagnostic d) {
-        (d.severity == Severity::error ? errors : d.severity == Severity::warning ? warnings : notes).push_back(d.message);
+        (d.severity == Severity::error     ? errors
+         : d.severity == Severity::warning ? warnings
+                                           : notes)
+            .push_back(d.message);
         diagnostics.push_back(std::move(d));
     }
     std::vector<std::string> notes;  // Severity::info: what fw check prints as note:
@@ -461,14 +464,14 @@ struct PortStats {
     std::string block;
     std::string port;
     std::uint64_t received = 0;
-    std::uint64_t dropped = 0;    // queue overflow
-    std::uint64_t coalesced = 0;  // COALESCE ports: items replaced by a newer one (not counted as dropped)
-    std::uint64_t discarded = 0;  // blocked items discarded when draining
-    std::uint64_t expired = 0;    // SERVES ports: requests whose call ended (timeout) before the provider took them
-    bool blocking_detection = false;   // cross-handler blocking detection applies to this port
-    std::size_t detection_records = 0; // records held for that detection (bounded by one stats window)
-    LatencyStats wait;     // runnable -> start of the handler (real time): the delay the scheduler adds
-    LatencyStats blocked;  // arrival -> runnable, for items that waited for a latest input (real time)
+    std::uint64_t dropped = 0;        // queue overflow
+    std::uint64_t coalesced = 0;      // COALESCE ports: items replaced by a newer one (not counted as dropped)
+    std::uint64_t discarded = 0;      // blocked items discarded when draining
+    std::uint64_t expired = 0;        // SERVES ports: requests whose call ended (timeout) before the provider took them
+    bool blocking_detection = false;  // cross-handler blocking detection applies to this port
+    std::size_t detection_records = 0;    // records held for that detection (bounded by one stats window)
+    LatencyStats wait;                    // runnable -> start of the handler (real time): the delay the scheduler adds
+    LatencyStats blocked;                 // arrival -> runnable, for items that waited for a latest input (real time)
     std::uint64_t sync_unmatched = 0;     // sync ports: items no group took
     std::uint64_t sync_out_of_order = 0;  // sync ports: items whose stamp did not increase
 };
@@ -498,9 +501,9 @@ struct HandlerStats {
     std::string handler;
     std::uint64_t calls = 0;
     std::uint64_t exceptions = 0;
-    std::uint64_t coalesced_ticks = 0;     // PERIOD ticks merged because the previous one had not run yet
-    std::uint64_t discarded_ticks = 0;     // blocked PERIOD ticks discarded when draining
-    std::uint64_t blocking_warnings = 0;   // cross-handler blocking warnings on its trigger port
+    std::uint64_t coalesced_ticks = 0;    // PERIOD ticks merged because the previous one had not run yet
+    std::uint64_t discarded_ticks = 0;    // blocked PERIOD ticks discarded when draining
+    std::uint64_t blocking_warnings = 0;  // cross-handler blocking warnings on its trigger port
     Duration exec_total{};
     Duration exec_max{};
 };
@@ -526,7 +529,7 @@ struct DeviceStats {
 
 // Control-loop groups, since configure. start_delay: how late each cycle started on the ROS clock;
 // cycle_time: how long it ran (real time); longest_gap: the longest time from one cycle's start to the next, which
-// also holds a pause that skipped periods (compare it with an actuator's WATCHDOG). None is measured on a simulated clock.
+// also holds a pause that skipped periods (compare it with an actuator's WATCHDOG). None is measured in simulated time.
 struct GroupStats {
     std::string name;
     Duration period{};
@@ -574,11 +577,11 @@ struct HealthEntry {
 
 struct BlockHealth {
     std::string block;
-    Health health = Health::ok;          // the worst of its sources
-    std::string message;                 // the worst source's message
-    std::vector<HealthEntry> sources;    // the sources that are not ok
-    std::uint64_t restarts = 0;          // on_error: restart
-    Duration restart_time{};             // total time spent restarting (instance rebuilt, or driver restarted)
+    Health health = Health::ok;        // the worst of its sources
+    std::string message;               // the worst source's message
+    std::vector<HealthEntry> sources;  // the sources that are not ok
+    std::uint64_t restarts = 0;        // on_error: restart
+    Duration restart_time{};           // total time spent restarting (instance rebuilt, or driver restarted)
 };
 
 // Cross-box connections
@@ -587,22 +590,22 @@ struct RemoteOutStats {
     std::string port;
     std::string topic;
     std::uint64_t sent = 0;
-    std::uint64_t failed = 0;  // serialization or publish failures
-    LatencyStats serialize;    // time to serialize and publish, on the worker that ran the handler
+    std::uint64_t failed = 0;     // serialization or publish failures
+    LatencyStats serialize;       // time to serialize and publish, on the worker that ran the handler
     std::uint64_t bytes = 0;      // serialized size, total (mean: bytes / sent)
     std::uint64_t max_bytes = 0;  // the largest message: large state is better kept in one box
 };
 
 struct RemoteInStats {
-    std::string topic;  // one subscription per (source output, this box, latest or not)
+    std::string topic;    // one subscription per (source output, this box, latest or not)
     bool latest = false;  // the subscription for latest inputs (transient_local, from activate to deactivate)
     std::uint64_t received = 0;
-    std::uint64_t lost = 0;          // sequence gaps: dropped on the way (best_effort)
-    std::uint64_t not_active = 0;    // arrived while the box was not active (deactivate)
-    std::uint64_t type_mismatch = 0; // the content type differs from the expected one (block versions differ)
-    std::uint64_t malformed = 0;     // envelope or content could not be deserialized
-    std::uint64_t dropped = 0;       // given up while waiting for a worker: the ingress lane was full
-    std::uint64_t after_end = 0;     // came after the input ended (past eos_timeout): turned away
+    std::uint64_t lost = 0;           // sequence gaps: dropped on the way (best_effort)
+    std::uint64_t not_active = 0;     // arrived while the box was not active (deactivate)
+    std::uint64_t type_mismatch = 0;  // the content type differs from the expected one (block versions differ)
+    std::uint64_t malformed = 0;      // envelope or content could not be deserialized
+    std::uint64_t dropped = 0;        // given up while waiting for a worker: the ingress lane was full
+    std::uint64_t after_end = 0;      // came after the input ended (past eos_timeout): turned away
 };
 
 // ROS boundary topics
@@ -655,13 +658,13 @@ struct ResourceStats {
 // Filesystem plugins with write ports. Writes and their time per handler are in HandlerStats, received and
 // dropped per port in PortStats; these are the totals.
 struct PluginWriteStats {
-    std::string block;               // the plugin instance (its URI)
-    std::uint64_t writes = 0;        // write handler calls (write ports and SERVES)
-    std::uint64_t bytes = 0;         // as the plugin reported them (PluginContext::wrote)
-    std::uint64_t dropped = 0;       // dropped at its write ports
-    std::size_t max_queued = 0;      // the most items waiting at once
-    LatencyStats write;              // time of each write handler call
-    std::string last_error;          // its health message while degraded or in error
+    std::string block;           // the plugin instance (its URI)
+    std::uint64_t writes = 0;    // write handler calls (write ports and SERVES)
+    std::uint64_t bytes = 0;     // as the plugin reported them (PluginContext::wrote)
+    std::uint64_t dropped = 0;   // dropped at its write ports
+    std::size_t max_queued = 0;  // the most items waiting at once
+    LatencyStats write;          // time of each write handler call
+    std::string last_error;      // its health message while degraded or in error
 };
 
 struct TapStats {
@@ -684,8 +687,8 @@ struct TapStats {
 
 struct BlockThreadStats {
     std::string block;
-    std::size_t threads = 1;         // THREADS, after the graph's override
-    std::size_t pool = 0;            // threads of its fw::parallel_for pool (0 until first used)
+    std::size_t threads = 1;             // THREADS, after the graph's override
+    std::size_t pool = 0;                // threads of its fw::parallel_for pool (0 until first used)
     std::int64_t configure_created = 0;  // process threads added by its constructor, ON_CONFIGURE and ON_ACTIVATE
 };
 
@@ -703,14 +706,14 @@ struct TreeNodeStats {
     std::string kind;  // as the tree file writes it (Sequence, MoveTo)
     bt::Status status = bt::Status::IDLE;
     bt::Status last_result = bt::Status::IDLE;  // the last status it returned
-    std::uint64_t last_tick = 0;  // the tick that last ticked it (0: never)
+    std::uint64_t last_tick = 0;                // the tick that last ticked it (0: never)
     std::uint64_t ticks = 0, success = 0, failure = 0, running = 0, skipped = 0;
     std::uint64_t missing_input = 0, bad_status = 0, exceptions = 0;
     Duration exec_total{}, exec_max{};  // leaves: time in their handlers
 };
 
 struct TreeKeyStats {
-    std::string name;  // SubTree keys prefixed (approach/target)
+    std::string name;                  // SubTree keys prefixed (approach/target)
     std::vector<std::string> aliases;  // a SubTree's interface keys remapped to this one (approach/target for "{goal}")
     std::string type;
     std::uint64_t writes = 0;  // since activate (an init counts as one)
@@ -726,13 +729,13 @@ struct TreeFileStats {
 
 struct TreeStats {
     std::string block;
-    std::string tree;    // relative to graphs/
+    std::string tree;  // relative to graphs/
     std::string sha256;
     std::vector<TreeFileStats> files;  // the tree file, then each SubTree file once (what runs, for the editor)
-    std::uint64_t tick_seq = 0;  // ticks since activate
+    std::uint64_t tick_seq = 0;        // ticks since activate
     bt::Status root = bt::Status::IDLE;
-    Duration root_running{};     // how long the root has been RUNNING (0 otherwise)
-    std::uint64_t snapshot_tick = 0;  // the tick the nodes and keys below are from
+    Duration root_running{};           // how long the root has been RUNNING (0 otherwise)
+    std::uint64_t snapshot_tick = 0;   // the tick the nodes and keys below are from
     std::vector<TreeNodeStats> nodes;  // by node index (BtTrace)
     std::vector<TreeKeyStats> keys;
 };
@@ -784,9 +787,9 @@ const char* to_string(PushResult r);
 // A cross-box connection seen from this box. The ROS boundary creates one publisher per RemoteOut
 // and one subscription per RemoteIn; indices are stable from configure to cleanup.
 struct RemoteEndpoint {
-    std::string topic;          // /fw/<source box>/<block>/<port>
-    TypeId wire;                // content type (.msg form)
-    TypeId type;                // port type (differs from wire for TypeAdapter types)
+    std::string topic;  // /fw/<source box>/<block>/<port>
+    TypeId wire;        // content type (.msg form)
+    TypeId type;        // port type (differs from wire for TypeAdapter types)
     const WireCodec* codec = nullptr;
     Reliability reliability = Reliability::best_effort;
     std::size_t depth = 1;
@@ -862,8 +865,8 @@ std::uint64_t process_run_id();
 
 // A box's tap recording for one configure: its file, and what makes it self-describing
 struct TapRecording {
-    std::string path;     // <root>/out/runs/<session>/<box>-<run>.mcap
-    std::string session;  // the session id
+    std::string path;                        // <root>/out/runs/<session>/<box>-<run>.mcap
+    std::string session;                     // the session id
     std::map<std::string, std::string> run;  // the fw_run metadata
     struct Attachment {
         std::string name, media_type, data;
@@ -894,7 +897,8 @@ public:
         std::function<std::function<void()>(std::size_t, const AnyMsg&, RosCallDone)> ros_call{};
         // Records / publishes one tapped message (index into taps(); the endpoint as it was when the message was
         // queued), serialized, on the box's tap thread. It may throw; the failure is counted and logged once.
-        std::function<void(std::size_t, const TapEndpoint&, const AnyMsg&, const std::uint8_t*, std::size_t)> tap_sink{};
+        std::function<void(std::size_t, const TapEndpoint&, const AnyMsg&, const std::uint8_t*, std::size_t)>
+            tap_sink{};
         // On the box's tap thread, between messages, about every 100 ms from a tapped message on for as long as it
         // returns true: the recorder brings what it holds to the file, so a process that ends abnormally
         // loses little, and says whether it still holds something. False: not called again until the next tapped
@@ -1062,11 +1066,11 @@ public:
     // One streamed message, serialized, on the box's tap thread; the sink must only queue it. log_time: the box's
     // clock when written (what a recording's log time is). Unset (nullptr): streams go nowhere.
     struct StreamItem {
-        std::size_t tap;          // index into taps()
-        const TapEndpoint* ep;    // as it is
-        StreamKind kind;          // what turned it on, and its name
+        std::size_t tap;        // index into taps()
+        const TapEndpoint* ep;  // as it is
+        StreamKind kind;        // what turned it on, and its name
         const std::string* name;
-        bool trace;               // one of a behavior block's trace taps (_trace, _tree_info, _checkpoint)
+        bool trace;  // one of a behavior block's trace taps (_trace, _tree_info, _checkpoint)
         std::int64_t log_time;
         const std::uint8_t* data;
         std::size_t size;
@@ -1075,10 +1079,10 @@ public:
     // Everything this box can tap or stream, from configure to cleanup
     struct Tappable {
         StreamKind kind;
-        std::string name;    // as set_stream takes it
-        std::string topic;   // a trace: its _trace topic
-        std::string schema;  // the .msg type, or the view's
-        bool period = false; // a resource: whether it has a period, so it can stream
+        std::string name;     // as set_stream takes it
+        std::string topic;    // a trace: its _trace topic
+        std::string schema;   // the .msg type, or the view's
+        bool period = false;  // a resource: whether it has a period, so it can stream
     };
     std::vector<Tappable> tappables() const;
 

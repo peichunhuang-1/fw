@@ -33,7 +33,7 @@ void Container::Core::request_stop(const std::string& why) {
         stop_request(why);
     } else if (self_stop) {
         std::lock_guard<std::mutex> lk(stopper_mu);
-        if (closing) return;  // shutdown deactivates: a stopper started now would outlive its join
+        if (closing) return;                       // shutdown deactivates: a stopper started now would outlive its join
         if (stopper.joinable()) stopper.detach();  // a previous stop has long finished
         stopper = std::thread(self_stop);
     }
@@ -42,7 +42,8 @@ void Container::Core::request_stop(const std::string& why) {
 // Restarts allowed within restart_window; b.mu held
 bool Container::Core::restart_allowed(BlockRt& b, SteadyTime now) {
     if (b.restart_window)
-        while (!b.restart_times.empty() && b.restart_times.front() < now - *b.restart_window) b.restart_times.pop_front();
+        while (!b.restart_times.empty() && b.restart_times.front() < now - *b.restart_window)
+            b.restart_times.pop_front();
     return !b.max_restarts || b.restart_times.size() < *b.max_restarts;
 }
 
@@ -107,8 +108,9 @@ void Container::Core::process_restarts(SteadyTime now) {
         if (start) post_restart(b);
         if (start_driver) restart_driver(b);
         if (gave_up) {
-            emit(Severity::error, "block '" + b.name + "': restart given up: a handler did not return within "
-                                  "stop_timeout; only restarting the process recovers it");
+            emit(Severity::error, "block '" + b.name +
+                                      "': restart given up: a handler did not return within "
+                                      "stop_timeout; only restarting the process recovers it");
             finished_one();
         }
     }
@@ -213,9 +215,7 @@ void Container::Core::restart_instance(BlockRt& b) {
         drop_orphaned_replies(b);
         try {
             b.inst = b.desc->create();
-        } catch (const std::exception& e) {
-            why = std::string("the constructor threw: ") + e.what();
-        } catch (...) {
+        } catch (const std::exception& e) { why = std::string("the constructor threw: ") + e.what(); } catch (...) {
             why = "the constructor threw a non-standard exception";
         }
         if (why.empty() && !lifecycle_one(b, HandlerKind::configure, &why)) b.inst.reset();
@@ -243,7 +243,7 @@ void Container::Core::restart_instance(BlockRt& b) {
         if (gave_up) {
             if (eos_any) eos_eval();  // no handler may run after it: its EOS may be due now
             flux.end();
-            finished_one();           // no instance: its data stays queued (discarded at its EOS, or when draining)
+            finished_one();  // no instance: its data stays queued (discarded at its EOS, or when draining)
         } else {
             kick_timer();
         }
@@ -377,7 +377,8 @@ std::optional<SteadyTime> Container::Core::check_inputs() {
                     late += (late.empty() ? "" : "; ") + std::string("no data on '") + in.name + "' for more than " +
                             ms_text(static_cast<double>(*in.timeout_ns));
                 } else {  // the ROS clock may run at another rate: look again then, at least 1 ms later
-                    const SteadyTime t = now + std::max(std::chrono::nanoseconds(left + 1), std::chrono::nanoseconds(1000000));
+                    const SteadyTime t = now + std::max(std::chrono::nanoseconds(left + 1),
+                                                        std::chrono::nanoseconds(1000000));
                     if (!next || t < *next) next = t;
                 }
             }
@@ -410,7 +411,8 @@ std::optional<SteadyTime> Container::Core::check_watchdogs() {
                            ms_text(static_cast<double>(*in.watchdog_ns)) + ": SAFE_STOP (watchdog)";
                     break;
                 }
-                const SteadyTime t = now + std::max(std::chrono::nanoseconds(left + 1), std::chrono::nanoseconds(1000000));
+                const SteadyTime t = now +
+                                     std::max(std::chrono::nanoseconds(left + 1), std::chrono::nanoseconds(1000000));
                 if (!next || t < *next) next = t;
             }
         }

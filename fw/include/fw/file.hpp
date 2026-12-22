@@ -45,6 +45,6 @@ FW_REGISTER_TYPE(fw::File, "fw/File")
 #define FW_DETAIL_VALIDATOR_CAT2(a, b) a##b
 #define FW_DETAIL_VALIDATOR_CAT(a, b) FW_DETAIL_VALIDATOR_CAT2(a, b)
 // At namespace scope in a block library: FW_REGISTER_FILE_VALIDATOR("sqlite", &sqlite_ok);
-#define FW_REGISTER_FILE_VALIDATOR(name, fn)                                                   \
-    static const bool FW_DETAIL_VALIDATOR_CAT(fw_file_validator_, __COUNTER__) [[maybe_unused]] = \
-        (::fw::register_file_validator(name, fn), true);
+#define FW_REGISTER_FILE_VALIDATOR(name, fn)                                   \
+    static const bool FW_DETAIL_VALIDATOR_CAT(fw_file_validator_, __COUNTER__) \
+        [[maybe_unused]] = (::fw::register_file_validator(name, fn), true);

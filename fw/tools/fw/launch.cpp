@@ -4,8 +4,8 @@
 //       --profile (default dev) is the launch file's default for its launch argument profile.
 //       Checks the graph as fw check does, writes its ROS 2 launch file and runs it with ros2 launch (--no-run: only
 //       writes it). Without -o a run's file is .fw/launch/<the graph's folder in the project>/<name>.launch.py of
-//       the project; with --no-run, or outside a project, it is <name>.launch.py next to the graph. Exits with the worst exit code of the boxes (0 when all
-//       are 0).
+//       the project; with --no-run, or outside a project, it is <name>.launch.py next to the graph. Exits with the
+//       worst exit code of the boxes.
 #include "cli.hpp"
 #include "ros_env.hpp"
 #include "fw/runtime_dir.hpp"
@@ -66,13 +66,11 @@ int run_launch(const std::string& file) {
             close(report[1]);
             int err = 0;
             ssize_t n;
-            while ((n = read(report[0], &err, sizeof err)) < 0 && errno == EINTR) {
-            }
+            while ((n = read(report[0], &err, sizeof err)) < 0 && errno == EINTR) {}
             close(report[0]);
             if (n == static_cast<ssize_t>(sizeof err)) {
                 e = err;
-                while (waitpid(launch_child, nullptr, 0) < 0 && errno == EINTR) {
-                }
+                while (waitpid(launch_child, nullptr, 0) < 0 && errno == EINTR) {}
                 launch_child = 0;
             }
         }
@@ -94,8 +92,10 @@ int run_launch(const std::string& file) {
 #endif
     if (e != 0) {
         std::remove(status_path);
-        std::fprintf(stderr, "fw launch: cannot run ros2 launch (%s); source the ROS 2 setup, or run the file with "
-                             "ros2 launch yourself\n", std::strerror(e));
+        std::fprintf(stderr,
+                     "fw launch: cannot run ros2 launch (%s); source the ROS 2 setup, or run the file with "
+                     "ros2 launch yourself\n",
+                     std::strerror(e));
         return 1;
     }
     std::signal(SIGINT, forward_signal);
@@ -103,8 +103,7 @@ int run_launch(const std::string& file) {
     // Started with SIGHUP ignored (nohup): it stays ignored, the graph is meant to outlive the terminal
     if (std::signal(SIGHUP, forward_signal) == SIG_IGN) std::signal(SIGHUP, SIG_IGN);
     int st = 0;
-    while (waitpid(launch_child, &st, 0) < 0 && errno == EINTR) {
-    }
+    while (waitpid(launch_child, &st, 0) < 0 && errno == EINTR) {}
     int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
     std::ifstream f(status_path);
     std::string box;
@@ -114,7 +113,7 @@ int run_launch(const std::string& file) {
         // "fw_container_<box>-<n>" (launch numbers its processes) -> "<box>"
         if (box.rfind("fw_container_", 0) == 0) box = box.substr(13);
         if (auto dash = box.rfind('-'); dash != std::string::npos && dash + 1 < box.size() &&
-                                       box.find_first_not_of("0123456789", dash + 1) == std::string::npos)
+                                        box.find_first_not_of("0123456789", dash + 1) == std::string::npos)
             box.resize(dash);
         if (rc != 0) std::fprintf(stderr, "fw launch: box '%s' exited with %d\n", box.c_str(), rc);
         code = std::max(code, rc);
@@ -149,7 +148,8 @@ int launch(int argc, char** argv) {
     }
     if (graph.empty()) return usage();
     if (run)  // a domain above 101 starts most times, and fails now and then: say it before it does
-        if (const auto d = fw::cli::domain_id_problem(); !d.empty()) std::fprintf(stderr, "fw launch: warning: %s\n", d.c_str());
+        if (const auto d = fw::cli::domain_id_problem(); !d.empty())
+            std::fprintf(stderr, "fw launch: warning: %s\n", d.c_str());
     if (!target.instance.empty() && target.target != fw::Target::sim) {
         std::fprintf(stderr, "fw launch: --instance names a robot in the simulated world; it goes with --target sim\n");
         return 2;
@@ -168,7 +168,8 @@ int launch(int argc, char** argv) {
     if (out.empty()) {
         std::string stem = std::filesystem::path(graph).filename().string();
         for (const char* ext : {".graph.yaml", ".yaml"})
-            if (stem.size() > std::strlen(ext) && stem.compare(stem.size() - std::strlen(ext), std::string::npos, ext) == 0) {
+            if (stem.size() > std::strlen(ext) &&
+                stem.compare(stem.size() - std::strlen(ext), std::string::npos, ext) == 0) {
                 stem.resize(stem.size() - std::strlen(ext));
                 break;
             }

@@ -34,8 +34,8 @@ FW_PARAMS(test::Camera,
                 FIELD(lens)),
           GROUP("debug", PERSIST(never), APPLY(immediate), FIELD(draw, DEFAULT(false))),
           FIELD(width, KEY("image_width")), FIELD(binning, DEFAULT(2)), FIELD(gain, DEFAULT(1.5)),
-          FIELD(t, DEFAULT({0, 0, 0.25}), RANGE(-10, 10)), FIELD(topics, DEFAULT({"a", "b"})), FIELD(frame, DEFAULT("cam")),
-          FIELD(extra, DEFAULT({})))
+          FIELD(t, DEFAULT({0, 0, 0.25}), RANGE(-10, 10)), FIELD(topics, DEFAULT({"a", "b"})),
+          FIELD(frame, DEFAULT("cam")), FIELD(extra, DEFAULT({})))
 
 namespace {
 
@@ -74,7 +74,7 @@ TEST_CASE(decodes_with_defaults) {
     CHECK(v);
     if (!v) return;
     CHECK(v->fx == 612.5 && v->fy == 610 && v->width == 1280);
-    CHECK(v->lens.k1 == -0.1 && v->lens.k2 == 0.0);  // nested, its DEFAULT
+    CHECK(v->lens.k1 == -0.1 && v->lens.k2 == 0.0);                              // nested, its DEFAULT
     CHECK(v->binning == 2 && v->gain == 1.5f && !v->draw && v->frame == "cam");  // DEFAULTs
     CHECK((v->t == std::array<double, 3>{0.1, -0.2, 0.3}));
     CHECK((v->topics == std::vector<std::string>{"/cam/left"}));
@@ -94,7 +94,8 @@ t: [1, 2]
 topics: /a
 draw: yes
 fx: 1
-)", &e));
+)",
+                  &e));
     CHECK(has(e, "cam.yaml:2:5: /fx: 6000 is outside RANGE(0, 5000)"));
     CHECK(has(e, "cam.yaml:3:5: /fy: expected float64, got the string \"610\" (remove the quotes)"));
     CHECK(has(e, "cam.yaml:4:13: /lens/k1: expected float64, got 'x'"));
@@ -125,9 +126,7 @@ TEST_CASE(empty_and_wrong_documents) {
     bool threw = false;
     try {
         fw::parse_param_yaml("fx: [1, 2", "bad.yaml");
-    } catch (const std::runtime_error& x) {
-        threw = std::string(x.what()).rfind("bad.yaml:", 0) == 0;
-    }
+    } catch (const std::runtime_error& x) { threw = std::string(x.what()).rfind("bad.yaml:", 0) == 0; }
     CHECK(threw);
 }
 
@@ -153,8 +152,10 @@ TEST_CASE(schema_for_the_manifest) {
     CHECK(field("topics") && field("topics")->default_text == std::string("[\"a\", \"b\"]"));
     CHECK(field("frame") && field("frame")->default_text == std::string("\"cam\""));
     CHECK(field("draw") && field("draw")->group == "debug" && field("draw")->default_text == std::string("false"));
-    CHECK(field("lens") && field("lens")->nested == &fw::params_schema<test::Lens>() && field("lens")->type == "test::Lens");
-    CHECK(field("extra") && field("extra")->type == "test::Lens[]" && field("extra")->default_text == std::string("[]"));
+    CHECK(field("lens") && field("lens")->nested == &fw::params_schema<test::Lens>() &&
+          field("lens")->type == "test::Lens");
+    CHECK(field("extra") && field("extra")->type == "test::Lens[]" &&
+          field("extra")->default_text == std::string("[]"));
     CHECK(fw::detail::to_param_text(test::Lens{1.5, -2}) == "{k1: 1.5, k2: -2}");
 }
 

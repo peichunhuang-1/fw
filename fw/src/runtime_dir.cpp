@@ -110,8 +110,8 @@ bool copy_default(const fs::path& src, const fs::path& dst, std::string& error) 
 
 }  // namespace
 
-bool seed_runtime_file(const std::string& package_root, const std::string& runtime_root,
-                       const std::string& subdir, const std::string& rel_path, std::string& error) {
+bool seed_runtime_file(const std::string& package_root, const std::string& runtime_root, const std::string& subdir,
+                       const std::string& rel_path, std::string& error) {
     if (package_root.empty() || runtime_root.empty() || package_root == runtime_root || rel_path.empty()) return true;
     std::error_code ec;
     const fs::path src = fs::path(package_root) / subdir / rel_path;
@@ -157,7 +157,8 @@ std::string seed_instance_data(const std::string& project_root, const std::strin
     const fs::path own = rw / scope.instance / own_rel;
     std::error_code ec;
     if (scope.instance.empty() || fs::exists(own, ec)) return (rw / scope.instance / rel).string();
-    for (const fs::path& base : {rw, fs::path(scope.package_root.empty() ? project_root : scope.package_root) / "data"}) {
+    for (const fs::path& base :
+         {rw, fs::path(scope.package_root.empty() ? project_root : scope.package_root) / "data"}) {
         const fs::path src = base / own_rel;
         if (!fs::exists(src, ec)) continue;
         if (!copy_default(src, own, error)) return {};
@@ -167,7 +168,8 @@ std::string seed_instance_data(const std::string& project_root, const std::strin
 }
 
 std::string resolve_uri_path(const std::string& package_root, const std::string& runtime_root,
-                             const std::string& prefix, const std::string& rel_path, bool for_write, const UriScope& scope) {
+                             const std::string& prefix, const std::string& rel_path, bool for_write,
+                             const UriScope& scope) {
     if ((!scope.instance.empty() && uri_prefix_per_instance(prefix)) || !scope.package_root.empty())
         return resolve_scoped(package_root, runtime_root, prefix, rel_path, for_write, scope);
     if (runtime_root.empty() || runtime_root == package_root) return package_root + "/" + prefix + "/" + rel_path;

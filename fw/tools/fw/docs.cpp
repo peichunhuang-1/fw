@@ -120,8 +120,8 @@ fw::doc::DocIndex collect_all_docs(const std::string& root, std::vector<std::str
         if (project_has_type_headers(root)) {
             fw::doc::DocIndex proj;
             std::string err;
-            if (fw::doc::build_project_doc_index(root, pkg.empty() ? fs::path(root).filename().string() : pkg, ver, FW_VERSION,
-                                                 find_project_manifest(root, pkg), proj, err)) {
+            if (fw::doc::build_project_doc_index(root, pkg.empty() ? fs::path(root).filename().string() : pkg, ver,
+                                                 FW_VERSION, find_project_manifest(root, pkg), proj, err)) {
                 if (!pkg.empty()) seen_pkgs.insert(pkg);
                 sources.push_back(std::move(proj));
             } else {
@@ -195,7 +195,8 @@ int docs_generate(int argc, char** argv) {
     }
     if (root.empty()) root = project_root_from(fs::current_path());
     if (root.empty()) {
-        std::fprintf(stderr, "fw docs generate: not inside an fw project (no package.xml above here; pass --root <project>)\n");
+        std::fprintf(stderr,
+                     "fw docs generate: not inside an fw project (no package.xml above here; pass --root <project>)\n");
         return 1;
     }
     if (out_dir.empty()) out_dir = (fs::path(root) / ".fw" / "docs").string();
@@ -209,8 +210,8 @@ int docs_generate(int argc, char** argv) {
     const std::string ver = package_version_of(root);
     fw::doc::DocIndex idx;
     std::string err;
-    if (!fw::doc::build_project_doc_index(root, pkg.empty() ? fs::path(root).filename().string() : pkg, ver, FW_VERSION, manifest,
-                                          idx, err)) {
+    if (!fw::doc::build_project_doc_index(root, pkg.empty() ? fs::path(root).filename().string() : pkg, ver, FW_VERSION,
+                                          manifest, idx, err)) {
         std::fprintf(stderr, "fw docs generate: %s\n", err.c_str());
         return 1;
     }
@@ -247,16 +248,17 @@ int docs_list(int argc, char** argv) {
 
     if (!pkg_filter.empty()) {
         auto keep_type = [&](const fw::doc::DocType& t) { return t.package == pkg_filter; };
-        merged.types.erase(std::remove_if(merged.types.begin(), merged.types.end(),
-                                          [&](const auto& t) { return !keep_type(t); }),
-                           merged.types.end());
+        merged.types.erase(
+            std::remove_if(merged.types.begin(), merged.types.end(), [&](const auto& t) { return !keep_type(t); }),
+            merged.types.end());
         merged.blocks.erase(std::remove_if(merged.blocks.begin(), merged.blocks.end(),
                                            [&](const auto& b) { return b.package != pkg_filter; }),
                             merged.blocks.end());
         const std::string prefix = "pkg://" + pkg_filter + "/";
         for (auto* names : {&merged.subgraphs, &merged.trees})
-            names->erase(std::remove_if(names->begin(), names->end(), [&](const auto& n) { return n.rfind(prefix, 0) != 0; }),
-                         names->end());
+            names->erase(
+                std::remove_if(names->begin(), names->end(), [&](const auto& n) { return n.rfind(prefix, 0) != 0; }),
+                names->end());
     }
     if (!f_types) merged.types.clear();
     if (!f_blocks) merged.blocks.clear();
@@ -349,8 +351,9 @@ int docs(int argc, char** argv) {
     }
     const auto dir = user_docs_dir();
     if (!dir) {
-        std::fprintf(stderr, "fw docs: the documentation is not installed with this fw (looked for share/fw/docs beside "
-                             "the fw executable; FW_DOCS_DIR sets the folder)\n");
+        std::fprintf(stderr,
+                     "fw docs: the documentation is not installed with this fw (looked for share/fw/docs beside "
+                     "the fw executable; FW_DOCS_DIR sets the folder)\n");
         return 1;
     }
     std::printf("%s\n", dir->string().c_str());

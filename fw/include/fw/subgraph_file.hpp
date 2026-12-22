@@ -75,8 +75,8 @@ struct SubgraphInstance {
     std::map<std::string, std::string> outputs;                 // port -> inner block.port (flattened)
     std::map<std::string, std::vector<std::string>> resources;  // port -> inner block.port (flattened)
     std::map<std::string, std::string> calls;                   // port -> inner block.call port (flattened): a caller
-    std::map<std::string, std::string> serves;                  // port -> inner block.serve port (flattened): a provider
-    std::map<std::string, std::string> sim;                     // port -> inner device / driver block.port (flattened)
+    std::map<std::string, std::string> serves;  // port -> inner block.serve port (flattened): a provider
+    std::map<std::string, std::string> sim;     // port -> inner device / driver block.port (flattened)
     // Its probes: sets of taps its author offers (probes: in the sub-graph file), each an inner output block.port or a
     // behavior block's trace (block), flattened; a parent's taps: names one as { probe: <instance>/<name> }
     std::map<std::string, std::vector<std::string>> probes;
@@ -89,9 +89,10 @@ struct SubgraphInstance {
     // file ("orb_tracking.yaml", "d/drive.yaml" for a nested instance's)
     std::string config;
     struct ConfigFile {
-        std::string key;           // in the overrides file: orb_tracking.yaml, d/drive.yaml
-        std::string file;          // under config/: orb_tracking.yaml, drive.yaml
-        std::string package_root;  // an installed sub-graph's share/<package>, where its default is; empty: the project's
+        std::string key;   // in the overrides file: orb_tracking.yaml, d/drive.yaml
+        std::string file;  // under config/: orb_tracking.yaml, drive.yaml
+        std::string
+            package_root;  // an installed sub-graph's share/<package>, where its default is; empty: the project's
     };
     std::vector<ConfigFile> config_files;
 };

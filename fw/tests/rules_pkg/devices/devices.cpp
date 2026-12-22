@@ -14,7 +14,8 @@ struct ReadingDevice {  // reads every cycle (ON_READ at its PERIOD); its cmd is
     void write(const int&) {}
 };
 
-struct JointDevice {  // the world serves its joints and its cmd; params is a latest input, which the world does not serve
+// The world serves its joints and its cmd, but not params, a latest input
+struct JointDevice {
     void read(fw::ReadContext& ctx, fw::Optional<const int&>) { ctx.emit("joints", JointState{}, ctx.now()); }
     void write(const JointState&) {}
 };
@@ -26,6 +27,7 @@ struct SpeedDevice {  // a type of the project, with no .msg form
 
 FW_REGISTER_DEVICE(ReadingDevice, OUTPUTS(("joints", int)), ON_READ(&ReadingDevice::read),
                    ON(("cmd", int, trigger), &ReadingDevice::write), PERIOD(20ms));
-FW_REGISTER_DEVICE(JointDevice, INPUTS(("params", int, latest)), OUTPUTS(("joints", JointState)), ON_READ(&JointDevice::read, USES("params")),
-                   ON(("cmd", JointState, trigger), &JointDevice::write), PERIOD(20ms));
+FW_REGISTER_DEVICE(JointDevice, INPUTS(("params", int, latest)), OUTPUTS(("joints", JointState)),
+                   ON_READ(&JointDevice::read, USES("params")), ON(("cmd", JointState, trigger), &JointDevice::write),
+                   PERIOD(20ms));
 FW_REGISTER_DEVICE(SpeedDevice, OUTPUTS(("speed", rules::Speed)), ON_READ(&SpeedDevice::read), PERIOD(20ms));

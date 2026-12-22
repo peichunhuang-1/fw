@@ -71,8 +71,7 @@ Loop run_loop(std::int64_t period_ns, std::int64_t cycles, Work work) {
 
 void spin_wall(std::int64_t ns) {
     const std::int64_t end = fb::mono_ns() + ns;
-    while (fb::mono_ns() < end) {
-    }
+    while (fb::mono_ns() < end) {}
 }
 
 }  // namespace

@@ -138,9 +138,7 @@ std::string to_kebab(std::string s) {
     return s;
 }
 
-bool contains_todo(const std::string& s) {
-    return to_lower(s).find("todo") != std::string::npos;
-}
+bool contains_todo(const std::string& s) { return to_lower(s).find("todo") != std::string::npos; }
 
 struct PackageMeta {
     std::string name;
@@ -344,8 +342,8 @@ std::string undeclared_in_project(const std::string& root) {
     const auto index = fw::read_package_index();
     std::map<std::string, std::vector<std::string>> by_package;  // package -> "file: what (block)"
     std::error_code ec;
-    for (auto it = fs::recursive_directory_iterator(fs::path(root) / "graphs", ec); !ec && it != fs::recursive_directory_iterator();
-         it.increment(ec)) {
+    for (auto it = fs::recursive_directory_iterator(fs::path(root) / "graphs", ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         const std::string name = it->path().filename().string();
         if (it->is_directory(ec)) continue;
         const auto ends = [&](const std::string& suffix) {
@@ -370,9 +368,9 @@ std::string undeclared_in_project(const std::string& root) {
 
 }  // namespace
 
-// The fw a .deb works with (docs/concepts/versioning.md): from the fw it is built with to the next minor version, which is
-// the one allowed to break the ABI. The lower bound is the installed fw-<distro> package's own version (0.2.0~rc.1 for
-// a pre-release), or this fw's when it is not installed as a package (a source build). "<< 0.3~" leaves out 0.3.0's
+// The fw a .deb works with (docs/concepts/versioning.md): from the fw it is built with to the next minor version, which
+// is the one allowed to break the ABI. The lower bound is the installed fw-<distro> package's own version (0.2.0~rc.1
+// for a pre-release), or this fw's when it is not installed as a package (a source build). "<< 0.3~" leaves out 0.3.0's
 // pre-releases too: ~ sorts before everything.
 struct FwPin {
     std::string lower, upper;
@@ -443,7 +441,9 @@ int pack(int argc, char** argv) {
             todos.push_back("<license> still contains placeholder/TODO");
         if (!todos.empty()) {
             for (const auto& t : todos) std::fprintf(stderr, "fw pack: package.xml: %s\n", t.c_str());
-            std::fprintf(stderr, "fw pack: fill in package.xml metadata before packaging (or pass --allow-todo for local testing)\n");
+            std::fprintf(
+                stderr,
+                "fw pack: fill in package.xml metadata before packaging (or pass --allow-todo for local testing)\n");
             return 1;
         }
     }
@@ -451,9 +451,10 @@ int pack(int argc, char** argv) {
     // The installed fw packages the graph, sub-graph and tree files under graphs/ use must be package.xml dependencies:
     // a pkg:// sub-graph or a block type written only in YAML is linked by nothing, so the build would not tell
     if (const auto undeclared = undeclared_in_project(root); !undeclared.empty()) {
-        std::fprintf(stderr, "fw pack: package.xml does not name these installed packages, which the project uses; the .deb "
-                             "would install without them:\n%s(add <exec_depend>..</exec_depend> for each, <depend> when the "
-                             "project also builds against it; fw explain package_depend)\n",
+        std::fprintf(stderr,
+                     "fw pack: package.xml does not name these installed packages, which the project uses; the .deb "
+                     "would install without them:\n%s(add <exec_depend>..</exec_depend> for each, <depend> when the "
+                     "project also builds against it; fw explain package_depend)\n",
                      undeclared.c_str());
         return 1;
     }
@@ -472,7 +473,8 @@ int pack(int argc, char** argv) {
 
     const auto arch_r = run_cmd({"dpkg", "--print-architecture"});
     if (arch_r.code != 0 || trim_ws(arch_r.out).empty()) {
-        std::fprintf(stderr, "fw pack: cannot determine dpkg architecture (is dpkg installed?): %s\n", arch_r.err.c_str());
+        std::fprintf(stderr, "fw pack: cannot determine dpkg architecture (is dpkg installed?): %s\n",
+                     arch_r.err.c_str());
         return 1;
     }
     const std::string arch = trim_ws(arch_r.out);
@@ -485,8 +487,8 @@ int pack(int argc, char** argv) {
 
     // package.xml dependencies as Debian packages, before the build: one that cannot be named stops here, not after
     // ten minutes of building, and never as a guessed name the .deb could not be installed with
-    static const std::set<std::string> kSkipXmlDeps = {
-        "fw", "ament_cmake", "rosidl_default_generators", "ament_lint_auto", "ament_lint_common"};
+    static const std::set<std::string> kSkipXmlDeps = {"fw", "ament_cmake", "rosidl_default_generators",
+                                                       "ament_lint_auto", "ament_lint_common"};
     std::vector<std::string> xml_debs;
     {
         std::string unresolved;
@@ -570,14 +572,16 @@ int pack(int argc, char** argv) {
     // Ensure package.xml is present in share/<pkg>/ (ament_cmake installs it, plain CMake may not)
     if (!fs::is_regular_file(staged_share / "package.xml", ec)) {
         fs::create_directories(staged_share, ec);
-        fs::copy_file(fs::path(root) / "package.xml", staged_share / "package.xml", fs::copy_options::overwrite_existing, ec);
+        fs::copy_file(fs::path(root) / "package.xml", staged_share / "package.xml",
+                      fs::copy_options::overwrite_existing, ec);
     }
 
     const fs::path staged_manifest = staged_share / "fw_manifest.json";
     const fs::path staged_marker = staged_prefix / "share" / "ament_index" / "resource_index" / "fw_blocks" / meta.name;
     if (!fs::is_regular_file(staged_manifest, ec) || !fs::is_regular_file(staged_marker, ec)) {
-        std::fprintf(stderr, "fw pack: staged install is missing fw_manifest.json or fw_blocks ament marker "
-                             "(does CMakeLists.txt call fw_add_blocks()?)\n");
+        std::fprintf(stderr,
+                     "fw pack: staged install is missing fw_manifest.json or fw_blocks ament marker "
+                     "(does CMakeLists.txt call fw_add_blocks()?)\n");
         return 1;
     }
 
@@ -585,10 +589,12 @@ int pack(int argc, char** argv) {
     const std::string fw_exe = self_exe();
     const char* cur_ament = std::getenv("AMENT_PREFIX_PATH");
     const char* cur_ld = std::getenv("LD_LIBRARY_PATH");
-    const std::string check_ament = staged_prefix.string() + (cur_ament && *cur_ament ? (std::string(":") + cur_ament) : "");
+    const std::string check_ament = staged_prefix.string() +
+                                    (cur_ament && *cur_ament ? (std::string(":") + cur_ament) : "");
     const std::string check_ld = (staged_prefix / "lib").string() + ":" + (staged_prefix / "lib" / meta.name).string() +
                                  (cur_ld && *cur_ld ? (std::string(":") + cur_ld) : "");
-    const std::map<std::string, std::string> check_env = {{"AMENT_PREFIX_PATH", check_ament}, {"LD_LIBRARY_PATH", check_ld}};
+    const std::map<std::string, std::string> check_env = {{"AMENT_PREFIX_PATH", check_ament},
+                                                          {"LD_LIBRARY_PATH", check_ld}};
 
     if (fs::is_directory(staged_share / "trees", ec)) {
         for (const auto& e : fs::recursive_directory_iterator(staged_share / "trees", ec)) {
@@ -597,8 +603,8 @@ int pack(int argc, char** argv) {
             if (fn.size() > 10 && fn.compare(fn.size() - 10, 10, ".tree.yaml") == 0) {
                 const auto chk = run_cmd({fw_exe, "check", "--json", "--tree", e.path().string()}, {}, check_env);
                 if (chk.code != 0) {
-                    std::fprintf(stderr, "fw pack: pre-pack check failed for tree %s:\n%s\n%s\n",
-                                 e.path().c_str(), chk.out.c_str(), chk.err.c_str());
+                    std::fprintf(stderr, "fw pack: pre-pack check failed for tree %s:\n%s\n%s\n", e.path().c_str(),
+                                 chk.out.c_str(), chk.err.c_str());
                     return 1;
                 }
             }
@@ -611,8 +617,8 @@ int pack(int argc, char** argv) {
             if (fn.size() > 11 && fn.compare(fn.size() - 11, 11, ".graph.yaml") == 0) {
                 const auto chk = run_cmd({fw_exe, "check", e.path().string()}, {}, check_env);
                 if (chk.code != 0) {
-                    std::fprintf(stderr, "fw pack: pre-pack check failed for graph %s:\n%s\n%s\n",
-                                 e.path().c_str(), chk.out.c_str(), chk.err.c_str());
+                    std::fprintf(stderr, "fw pack: pre-pack check failed for graph %s:\n%s\n%s\n", e.path().c_str(),
+                                 chk.out.c_str(), chk.err.c_str());
                     return 1;
                 }
             }
@@ -706,10 +712,13 @@ int pack(int argc, char** argv) {
                 const auto colon = line.find(':');
                 if (colon == std::string::npos) continue;
                 const std::string pkg = trim_ws(line.substr(0, colon));
-                if (pkg.empty() || pkg == "ros-" + distro + "-ros-base" || pkg == "fw-" + distro || pkg == deb_pkg) continue;
+                if (pkg.empty() || pkg == "ros-" + distro + "-ros-base" || pkg == "fw-" + distro || pkg == deb_pkg)
+                    continue;
                 if (!xml_deb_names.count(pkg) && !dep_names_bare.count(pkg) && !fw_deps.count(pkg)) {
-                    std::fprintf(stderr, "fw pack: warning: implicit runtime dependency '%s' found via ldd (not listed in package.xml)\n",
-                                 pkg.c_str());
+                    std::fprintf(
+                        stderr,
+                        "fw pack: warning: implicit runtime dependency '%s' found via ldd (not listed in package.xml)\n",
+                        pkg.c_str());
                 }
                 add_dep(pkg);
             }
@@ -725,8 +734,9 @@ int pack(int argc, char** argv) {
         std::ofstream ctl(stage / "DEBIAN" / "control", std::ios::binary | std::ios::trunc);
         const std::string maint = meta.maintainer.empty()
                                       ? "fw user <noreply@example.com>"
-                                      : (meta.maintainer_email.empty() ? meta.maintainer
-                                                                       : (meta.maintainer + " <" + meta.maintainer_email + ">"));
+                                      : (meta.maintainer_email.empty()
+                                             ? meta.maintainer
+                                             : (meta.maintainer + " <" + meta.maintainer_email + ">"));
         const std::string desc = meta.description.empty() ? ("fw robotics package " + meta.name) : meta.description;
         ctl << "Package: " << deb_pkg << "\n"
             << "Version: " << meta.version << "\n"
@@ -761,15 +771,17 @@ int pack(int argc, char** argv) {
         const std::string want_mf = "share/" + meta.name + "/fw_manifest.json";
         const std::string want_mk = "share/ament_index/resource_index/fw_blocks/" + meta.name;
         if (contents.out.find(want_mf) == std::string::npos || contents.out.find(want_mk) == std::string::npos) {
-            std::fprintf(stderr, "fw pack: --verify failed: missing %s or %s in %s\n",
-                         want_mf.c_str(), want_mk.c_str(), deb_path.c_str());
+            std::fprintf(stderr, "fw pack: --verify failed: missing %s or %s in %s\n", want_mf.c_str(), want_mk.c_str(),
+                         deb_path.c_str());
             return 1;
         }
         const FwPin pin = fw_pin(distro);
         const std::string lower = "fw-" + distro + " (>= " + pin.lower + ")";
         const std::string upper = "fw-" + distro + " (<< " + pin.upper + ")";
-        if (info.out.find(lower) == std::string::npos || (!pin.upper.empty() && info.out.find(upper) == std::string::npos)) {
-            std::fprintf(stderr, "fw pack: --verify failed: the control file does not pin fw to %s\n", pin_text(distro, pin).c_str());
+        if (info.out.find(lower) == std::string::npos ||
+            (!pin.upper.empty() && info.out.find(upper) == std::string::npos)) {
+            std::fprintf(stderr, "fw pack: --verify failed: the control file does not pin fw to %s\n",
+                         pin_text(distro, pin).c_str());
             return 1;
         }
         std::printf("fw pack: verified %s\n", deb_path.c_str());

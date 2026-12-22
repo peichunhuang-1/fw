@@ -1,0 +1,3 @@
+# Projects as their users write them, in a style of their own: fw spec and fw rename must edit such code too
+DisableFormat: true
+SortIncludes: Never

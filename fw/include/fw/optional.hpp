@@ -21,8 +21,8 @@ public:
     // out = value; (inheriting std::optional's operator= is ambiguous with the implicit
     // converting constructor, so it is defined explicitly)
     template <class U, class = std::enable_if_t<!std::is_base_of_v<std::optional<T>, std::decay_t<U>> &&
-                                                 !std::is_same_v<std::decay_t<U>, std::nullopt_t> &&
-                                                 std::is_constructible_v<T, U&&>>>
+                                                !std::is_same_v<std::decay_t<U>, std::nullopt_t> &&
+                                                std::is_constructible_v<T, U&&>>>
     Optional& operator=(U&& v) {
         this->emplace(std::forward<U>(v));
         return *this;

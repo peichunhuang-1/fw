@@ -30,7 +30,8 @@ using tinyxml2::XMLElement;
 
 bool identifier(const std::string& s) {
     if (s.empty() || !std::isalpha(static_cast<unsigned char>(s[0]))) return false;
-    return std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
+    return std::all_of(s.begin(), s.end(),
+                       [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
 }
 
 bool starts_with(const std::string& s, const std::string& p) { return s.rfind(p, 0) == 0; }
@@ -85,8 +86,8 @@ const std::vector<XmlParam>& xml_params() {
 
 // Pre / post conditions (scripts): dropping one changes what the tree does
 const std::set<std::string>& script_attributes() {
-    static const std::set<std::string> s = {"_skipIf", "_failureIf", "_successIf", "_while",
-                                            "_onSuccess", "_onFailure", "_onHalted", "_post"};
+    static const std::set<std::string> s = {"_skipIf",    "_failureIf", "_successIf", "_while",
+                                            "_onSuccess", "_onFailure", "_onHalted",  "_post"};
     return s;
 }
 // Attributes that only describe the node
@@ -138,10 +139,11 @@ struct INode {
     const internal::Builtin* builtin = nullptr;
     bool subtree = false;
     bool autoremap = false;
-    std::vector<std::pair<std::string, Value>> ports;     // leaves and SubTrees
+    std::vector<std::pair<std::string, Value>> ports;         // leaves and SubTrees
     std::vector<std::pair<std::string, std::string>> params;  // built-in nodes: fw parameter, its YAML text
-    std::vector<std::pair<std::string, std::string>> keys_read;  // built-in nodes: keys they read (entry, variable, value)
-    std::string key_written;                                     // SetBlackboard output_key
+    std::vector<std::pair<std::string, std::string>>
+        keys_read;            // built-in nodes: keys they read (entry, variable, value)
+    std::string key_written;  // SetBlackboard output_key
     std::vector<INode> children;
     int line = 0;
 };
@@ -160,13 +162,13 @@ struct ITree {
     std::string id, file, path;
     int line = 0;
     INode root;
-    std::string fw_text;   // the fw: comment's YAML, as written
+    std::string fw_text;  // the fw: comment's YAML, as written
     YAML::Node fw_yaml;
     bool has_fw = false;
-    bool used = false;     // a SubTree of another tree here
+    bool used = false;  // a SubTree of another tree here
     std::vector<IfacePort> iface;
     bool iface_known = false;
-    int iface_state = 0;   // 0 not done, 1 being computed, 2 done
+    int iface_state = 0;  // 0 not done, 1 being computed, 2 done
 };
 
 struct Use {
@@ -178,7 +180,8 @@ struct Use {
 const std::string kIdSep = "__";
 
 std::string replaced(std::string s, const std::string& from, const std::string& to) {
-    for (auto at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size())) s.replace(at, from.size(), to);
+    for (auto at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size()))
+        s.replace(at, from.size(), to);
     return s;
 }
 
@@ -187,7 +190,8 @@ std::string bt_id_problem(const std::string& id) {
     for (char c : id) {
         const auto u = static_cast<unsigned char>(c);
         if (std::isspace(u) || u < 0x20 || std::string("\"&'*./:<>?\\|").find(c) != std::string::npos)
-            return std::string("BT.CPP does not take ") + (std::isspace(u) ? std::string("white space") : "'" + std::string(1, c) + "'") +
+            return std::string("BT.CPP does not take ") +
+                   (std::isspace(u) ? std::string("white space") : "'" + std::string(1, c) + "'") +
                    " in a tree ID (it refuses \" & ' * . / : < > ? \\ | and white space)";
     }
     return {};
@@ -244,7 +248,8 @@ private:
         std::error_code ec;
         const std::string canon = fs::weakly_canonical(fs::absolute(file), ec).string();
         if (std::find(loading_.begin(), loading_.end(), canon) != loading_.end()) {
-            error(from, from_line, "<include> of " + file + " includes itself (through " + joined(loading_, " -> ") + ")");
+            error(from, from_line,
+                  "<include> of " + file + " includes itself (through " + joined(loading_, " -> ") + ")");
             return;
         }
         if (!loaded_.insert(canon).second) return;  // included twice: its trees are already here
@@ -264,7 +269,8 @@ private:
         const char* format = root->Attribute("BTCPP_format");
         if (!format || std::string(format) != "4") {
             error(file, root->GetLineNum(),
-                  std::string("fw reads BTCPP_format=\"4\"") + (format ? ", not \"" + std::string(format) + "\"" : " (the file does not say which)") +
+                  std::string("fw reads BTCPP_format=\"4\"") +
+                      (format ? ", not \"" + std::string(format) + "\"" : " (the file does not say which)") +
                       "; Groot2 converts a version 3 file to version 4");
             return;
         }
@@ -280,8 +286,9 @@ private:
             const std::string tag = e->Name();
             if (tag == "include") {
                 if (e->Attribute("ros_pkg")) {
-                    error(file, e->GetLineNum(), "<include ros_pkg=...> is not supported: fw does not look up ROS "
-                                                 "packages; give the path relative to this file");
+                    error(file, e->GetLineNum(),
+                          "<include ros_pkg=...> is not supported: fw does not look up ROS "
+                          "packages; give the path relative to this file");
                     continue;
                 }
                 const char* p = e->Attribute("path");
@@ -296,25 +303,30 @@ private:
                 std::string named;
                 if (!written_id && lone) {
                     named = fs::path(file).stem().string();
-                    warning(file, e->GetLineNum(), "<BehaviorTree> has no ID: it is the only tree, so it takes the "
-                                                   "file's name, '" + named + "'; give it ID=\"...\" to choose another");
+                    warning(file, e->GetLineNum(),
+                            "<BehaviorTree> has no ID: it is the only tree, so it takes the "
+                            "file's name, '" +
+                                named + "'; give it ID=\"...\" to choose another");
                 } else if (!written_id) {
-                    error(file, e->GetLineNum(), "<BehaviorTree> needs ID when there are several trees: add ID=\"...\" "
-                                                 "(it names the tree file: nav -> nav.tree.yaml, common__nav -> "
-                                                 "common/nav.tree.yaml)");
+                    error(file, e->GetLineNum(),
+                          "<BehaviorTree> needs ID when there are several trees: add ID=\"...\" "
+                          "(it names the tree file: nav -> nav.tree.yaml, common__nav -> "
+                          "common/nav.tree.yaml)");
                     continue;
                 }
                 const std::string id = written_id ? std::string(written_id) : named;
                 if (trees_.count(id)) {
-                    error(file, e->GetLineNum(), "BehaviorTree '" + id + "' is defined twice (also in " +
-                                                     trees_[id].file + ":" + std::to_string(trees_[id].line) + ")");
+                    error(file, e->GetLineNum(),
+                          "BehaviorTree '" + id + "' is defined twice (also in " + trees_[id].file + ":" +
+                              std::to_string(trees_[id].line) + ")");
                     continue;
                 }
                 ITree t;
                 t.id = id;
                 t.file = file;
                 t.line = e->GetLineNum();
-                if (auto why = id_problem(id); !why.empty()) error(file, t.line, "BehaviorTree ID '" + t.id + "': " + why);
+                if (auto why = id_problem(id); !why.empty())
+                    error(file, t.line, "BehaviorTree ID '" + t.id + "': " + why);
                 t.path = path_of(t.id);
                 trees_[id] = std::move(t);
                 order_.push_back(id);
@@ -322,7 +334,8 @@ private:
             } else if (tag == "TreeNodesModel") {
                 read_models(e, file);
             } else {
-                warning(file, e->GetLineNum(), "<" + tag + "> is not read (fw reads <BehaviorTree>, <TreeNodesModel> and <include>)");
+                warning(file, e->GetLineNum(),
+                        "<" + tag + "> is not read (fw reads <BehaviorTree>, <TreeNodesModel> and <include>)");
             }
         }
         loading_.pop_back();
@@ -332,8 +345,9 @@ private:
     // The ID is the file's path under the folder, without .tree.yaml, __ for /
     static std::string id_problem(const std::string& id) {
         static const std::regex seg("[A-Za-z0-9_.\\-]+");
-        const std::string how = "it names the tree file (nav -> nav.tree.yaml, common__approach -> "
-                                "common/approach.tree.yaml)";
+        const std::string how =
+            "it names the tree file (nav -> nav.tree.yaml, common__approach -> "
+            "common/approach.tree.yaml)";
         if (id.find('/') != std::string::npos) return how + ", with __ for /; rename the tree in the XML";
         if (id.find("___") != std::string::npos)
             return how + ", and ___ cannot say where the / goes; rename the tree in the XML";
@@ -344,8 +358,9 @@ private:
         std::string s;
         while (std::getline(ss, s, '/')) {
             if (!std::regex_match(s, seg) || s.find("..") != std::string::npos || s == ".")
-                return how + ", so each part is letters, digits, _, - and . (no spaces, no .., no empty part between "
-                             "__); rename the tree in the XML";
+                return how +
+                       ", so each part is letters, digits, _, - and . (no spaces, no .., no empty part between "
+                       "__); rename the tree in the XML";
         }
         return {};
     }
@@ -392,7 +407,8 @@ private:
             ++count;
         }
         if (count != 1) {
-            error(t.file, t.line, "BehaviorTree '" + t.id + "' has " + std::to_string(count) + " root nodes; a tree has one");
+            error(t.file, t.line,
+                  "BehaviorTree '" + t.id + "' has " + std::to_string(count) + " root nodes; a tree has one");
             return;
         }
         std::set<std::string> names;
@@ -419,7 +435,8 @@ private:
             return;
         }
         if (!y.IsMap() && !y.IsNull()) {
-            error(t.file, line, "the fw: comment holds a tree file's inputs, outputs, resources, blackboard, tick and sync");
+            error(t.file, line,
+                  "the fw: comment holds a tree file's inputs, outputs, resources, blackboard, tick and sync");
             return;
         }
         for (const auto& kv : y) {
@@ -432,7 +449,8 @@ private:
         t.has_fw = true;
     }
 
-    Value value(const std::string& raw, const std::string& port, const std::string& file, int line, const std::string& what) {
+    Value value(const std::string& raw, const std::string& port, const std::string& file, int line,
+                const std::string& what) {
         Value v;
         if (raw == "{=}") {
             v.key = true;
@@ -441,8 +459,10 @@ private:
             v.key = true;
             v.text = raw.substr(1, raw.size() - 2);
             if (!v.text.empty() && v.text.front() == '@') {
-                error(file, line, what + ": '" + raw + "' is a root blackboard key (@), which fw does not have: a tree's "
-                                         "keys are its own, and a SubTree's interface is remapped");
+                error(file, line,
+                      what + ": '" + raw +
+                          "' is a root blackboard key (@), which fw does not have: a tree's "
+                          "keys are its own, and a SubTree's interface is remapped");
                 return v;
             }
         } else {
@@ -450,7 +470,9 @@ private:
             return v;
         }
         if (!identifier(v.text))
-            error(file, line, what + ": '" + v.text + "' cannot be a key's name in fw (letters, digits and _, starting with a letter)");
+            error(file, line,
+                  what + ": '" + v.text +
+                      "' cannot be a key's name in fw (letters, digits and _, starting with a letter)");
         else if (v.text == "status")
             error(file, line, what + ": 'status' is the behavior block's built-in output in fw; rename the key");
         return v;
@@ -478,16 +500,22 @@ private:
         for (const XMLElement* c = e->FirstChildElement(); c; c = c->NextSiblingElement()) kids.push_back(c);
 
         if (!identifier(n.kind)) {
-            error(file, n.line, "'" + n.kind + "' cannot be a node's kind in fw (a BT algorithm's name: letters, digits and _)");
+            error(file, n.line,
+                  "'" + n.kind + "' cannot be a node's kind in fw (a BT algorithm's name: letters, digits and _)");
             return n;
         }
         const bool script = n.kind == "Script" || n.kind == "ScriptCondition";
         if (script)
-            dropped(file, n.line, what + ": scripts are not supported; kept as a placeholder leaf, to be written "
-                                  "as a BT algorithm");
+            dropped(file, n.line,
+                    what +
+                        ": scripts are not supported; kept as a placeholder leaf, to be written "
+                        "as a BT algorithm");
         if (!n.builtin && !n.subtree && !kids.empty()) {
-            error(file, n.line, "fw has no " + what + ": only the built-in control and decorator nodes have children" +
-                                    (n.kind == "Precondition" ? "; Precondition is a script: use a condition leaf with IfThenElse or Sequence" : ""));
+            error(file, n.line,
+                  "fw has no " + what + ": only the built-in control and decorator nodes have children" +
+                      (n.kind == "Precondition"
+                           ? "; Precondition is a script: use a condition leaf with IfThenElse or Sequence"
+                           : ""));
             return n;
         }
 
@@ -500,20 +528,26 @@ private:
             }
             if (an == "name") {
                 if (!identifier(av))
-                    dropped(file, n.line, what + " name '" + av + "' is not an instance name in fw (letters, digits and _, starting with a letter); the node gets the default name");
+                    dropped(
+                        file, n.line,
+                        what + " name '" + av +
+                            "' is not an instance name in fw (letters, digits and _, starting with a letter); the node gets the default name");
                 else if (!names.insert(av).second)
-                    dropped(file, n.line, what + " name '" + av + "' is used twice in this tree; the node gets the default name");
-                else
-                    n.name = av;
+                    dropped(file, n.line,
+                            what + " name '" + av + "' is used twice in this tree; the node gets the default name");
+                else n.name = av;
                 continue;
             }
             if (!an.empty() && an[0] == '_') {
                 if (n.subtree && an == "_autoremap") {
                     if (av == "true" || av == "1") n.autoremap = true;
-                    else if (av != "false" && av != "0") error(file, n.line, what + " _autoremap is true or false, not '" + av + "'");
+                    else if (av != "false" && av != "0")
+                        error(file, n.line, what + " _autoremap is true or false, not '" + av + "'");
                 } else if (script_attributes().count(an)) {
-                    error(file, n.line, what + " " + an + ": pre / post conditions are scripts, which fw does not support; "
-                                                          "without it the tree would do something else");
+                    error(file, n.line,
+                          what + " " + an +
+                              ": pre / post conditions are scripts, which fw does not support; "
+                              "without it the tree would do something else");
                 } else if (info_attributes().count(an)) {
                     dropped(file, n.line, what + " " + an + " is not kept");
                 } else {
@@ -522,7 +556,9 @@ private:
                 continue;
             }
             if (n.subtree) {
-                if (an == "tree") error(file, n.line, what + " port 'tree': fw tree files use tree for the SubTree's file; rename the port");
+                if (an == "tree")
+                    error(file, n.line,
+                          what + " port 'tree': fw tree files use tree for the SubTree's file; rename the port");
                 else n.ports.emplace_back(an, value(av, an, file, n.line, what + " " + an));
             } else if (n.builtin) {
                 builtin_param(n, an, av, file, what);
@@ -550,7 +586,8 @@ private:
         }
         if (n.builtin) {
             for (const auto& p : n.builtin->params) {
-                const bool optional = p == "success_count" || p == "failure_count" || p == "max_failures" || p == "then_skip";
+                const bool optional = p == "success_count" || p == "failure_count" || p == "max_failures" ||
+                                      p == "then_skip";
                 if (optional) continue;
                 auto named = [&](const auto& x) { return x.first == p; };
                 const bool have = std::any_of(n.params.begin(), n.params.end(), named) ||
@@ -562,7 +599,8 @@ private:
             if (cls == TreeNodeClass::control) {
                 if (kids.empty()) error(file, n.line, what + " is a control node and has no children");
             } else if (cls == TreeNodeClass::decorator) {
-                if (kids.size() != 1) error(file, n.line, what + " is a decorator: it has one child, not " + std::to_string(kids.size()));
+                if (kids.size() != 1)
+                    error(file, n.line, what + " is a decorator: it has one child, not " + std::to_string(kids.size()));
             } else if (!kids.empty()) {
                 error(file, n.line, what + " is a leaf and has no children");
             }
@@ -581,7 +619,8 @@ private:
         return fw;
     }
 
-    void builtin_param(INode& n, const std::string& an, const std::string& av, const std::string& file, const std::string& what) {
+    void builtin_param(INode& n, const std::string& an, const std::string& av, const std::string& file,
+                       const std::string& what) {
         const bool braced = av.size() >= 2 && av.front() == '{' && av.back() == '}';
         if (n.kind.rfind("Switch", 0) == 0) {
             if (an == "variable") {
@@ -601,13 +640,15 @@ private:
         for (const auto& p : xml_params()) {
             if (n.kind != p.kind || an != p.xml) continue;
             const std::string pw = what + " " + an;
-            if (braced && (p.what == XmlParam::Kind::integer || p.what == XmlParam::Kind::duration || p.what == XmlParam::Kind::boolean)) {
+            if (braced && (p.what == XmlParam::Kind::integer || p.what == XmlParam::Kind::duration ||
+                           p.what == XmlParam::Kind::boolean)) {
                 error(file, n.line, pw + " is a constant in fw tree files, not a key ('" + av + "')");
                 return;
             }
             switch (p.what) {
                 case XmlParam::Kind::integer:
-                    if (!std::regex_match(av, integer_re())) error(file, n.line, pw + " is an integer, not '" + av + "'");
+                    if (!std::regex_match(av, integer_re()))
+                        error(file, n.line, pw + " is an integer, not '" + av + "'");
                     else n.params.emplace_back(p.fw, av.front() == '+' ? av.substr(1) : av);
                     return;
                 case XmlParam::Kind::duration: {
@@ -617,8 +658,7 @@ private:
                         error(file, n.line, pw + " is a number of milliseconds, not '" + av + "'");
                     else if (ec != std::errc() || end != av.data() + av.size())  // more digits than a duration holds
                         error(file, n.line, pw + " is too large a number of milliseconds ('" + av + "')");
-                    else
-                        n.params.emplace_back(p.fw, ms == 0 ? "0" : std::to_string(ms) + "ms");
+                    else n.params.emplace_back(p.fw, ms == 0 ? "0" : std::to_string(ms) + "ms");
                     return;
                 }
                 case XmlParam::Kind::boolean:
@@ -648,15 +688,18 @@ private:
         for (const auto& p : xml_params())
             if (n.kind == p.kind) known.push_back(p.xml);
         if (n.kind.rfind("Switch", 0) == 0) known = {"variable", "case_1", "...", "case_" + std::string(1, n.kind[6])};
-        error(file, n.line, what + " has no attribute '" + an + "'" +
-                                (known.empty() ? "" : " (it takes " + joined(known, ", ") + ")"));
+        error(
+            file, n.line,
+            what + " has no attribute '" + an + "'" + (known.empty() ? "" : " (it takes " + joined(known, ", ") + ")"));
     }
 
     void leaf_check(INode& n, const std::string& file) {
         if (cat_.count(n.kind) || scaffold_.count(n.kind)) return;
         const auto m = models_.find(n.kind);
-        warning(file, n.line, "no manifest lists a BT algorithm '" + n.kind + "': the tree file keeps it as a placeholder, "
-                              "and fw check reports it until there is one (see the fw scaffold command)");
+        warning(file, n.line,
+                "no manifest lists a BT algorithm '" + n.kind +
+                    "': the tree file keeps it as a placeholder, "
+                    "and fw check reports it until there is one (see the fw scaffold command)");
         std::string cmd = "fw scaffold " + n.kind + " --kind ";
         if (m != models_.end()) {
             cmd += m->second.cls == "Condition" ? "bt_condition" : "bt_action";
@@ -679,10 +722,10 @@ private:
             const std::string& id = n.params.front().second;
             auto it = trees_.find(id);
             if (it == trees_.end())
-                warning(in.file, n.line, "SubTree '" + id + "' is not in this XML: the tree file names " +
-                                             path_of(id) + ", which has to exist");
-            else
-                it->second.used = true;
+                warning(in.file, n.line,
+                        "SubTree '" + id + "' is not in this XML: the tree file names " + path_of(id) +
+                            ", which has to exist");
+            else it->second.used = true;
         }
         for (const auto& c : n.children) mark_used(c, in);
     }
@@ -699,7 +742,8 @@ private:
     void interface_of(ITree& t) {
         if (t.iface_state == 2) return;
         if (t.iface_state == 1) {
-            error(t.file, t.line, "BehaviorTree '" + t.id + "' runs itself through its SubTrees; a tree cannot contain itself");
+            error(t.file, t.line,
+                  "BehaviorTree '" + t.id + "' runs itself through its SubTrees; a tree cannot contain itself");
             t.iface_state = 2;
             return;
         }
@@ -768,21 +812,27 @@ private:
                 if (n.autoremap) {
                     n.autoremap = false;
                     if (!sub.iface_known)
-                        error(t.file, n.line, "SubTree '" + id + "' _autoremap: fw writes each remap, and the tree's "
-                                              "interface is not known (no TreeNodesModel, no remaps elsewhere); write its "
-                                              "ports as attributes");
+                        error(t.file, n.line,
+                              "SubTree '" + id +
+                                  "' _autoremap: fw writes each remap, and the tree's "
+                                  "interface is not known (no TreeNodesModel, no remaps elsewhere); write its "
+                                  "ports as attributes");
                     for (const auto& p : sub.iface)
-                        if (std::none_of(n.ports.begin(), n.ports.end(), [&](const auto& x) { return x.first == p.name; }))
+                        if (std::none_of(n.ports.begin(), n.ports.end(),
+                                         [&](const auto& x) { return x.first == p.name; }))
                             n.ports.emplace_back(p.name, Value{true, p.name});
                 }
                 for (const auto& [port, v] : n.ports) {
-                    const auto ip = std::find_if(sub.iface.begin(), sub.iface.end(), [&](const IfacePort& p) { return p.name == port; });
-                    if (v.key) use(v.text, ip == sub.iface.end() || !ip->output, ip != sub.iface.end() && ip->output,
-                                   ip != sub.iface.end() && ip->type != "TODO_type" ? ip->type : "");
+                    const auto ip = std::find_if(sub.iface.begin(), sub.iface.end(),
+                                                 [&](const IfacePort& p) { return p.name == port; });
+                    if (v.key)
+                        use(v.text, ip == sub.iface.end() || !ip->output, ip != sub.iface.end() && ip->output,
+                            ip != sub.iface.end() && ip->type != "TODO_type" ? ip->type : "");
                 }
             } else if (n.autoremap) {
                 n.autoremap = false;
-                error(t.file, n.line, "SubTree '" + id + "' _autoremap: the tree is not in this XML, so its interface is not known");
+                error(t.file, n.line,
+                      "SubTree '" + id + "' _autoremap: the tree is not in this XML, so its interface is not known");
             }
         } else if (!n.builtin) {
             const auto c = cat_.find(n.kind);
@@ -825,7 +875,8 @@ private:
 
     // ---- writing ----
     std::string text_of(const ITree& t) const {
-        std::string o = "# Imported from " + fs::path(t.file).filename().string() + " (BehaviorTree " + t.id + ") by fw bt import\n";
+        std::string o = "# Imported from " + fs::path(t.file).filename().string() + " (BehaviorTree " + t.id +
+                        ") by fw bt import\n";
         o += "version: 1\n";
         if (t.has_fw) {
             o += t.fw_text;
@@ -896,8 +947,11 @@ public:
             const std::string id = id_of(t->path);
             if (auto why = id_path_problem(t->path); !why.empty()) rep_.errors.push_back({t->path, 0, why});
             if (auto it = ids.find(id); it != ids.end())
-                rep_.errors.push_back({t->path, 0, "the tree files " + it->second + " and " + t->path + " both become "
-                                                   "BehaviorTree ID '" + id + "'; rename one"});
+                rep_.errors.push_back({t->path, 0,
+                                       "the tree files " + it->second + " and " + t->path +
+                                           " both become "
+                                           "BehaviorTree ID '" +
+                                           id + "'; rename one"});
             ids[id] = t->path;
         }
         XMLDocument doc;
@@ -929,14 +983,15 @@ private:
     Report rep_;
     std::vector<const TreeSpec*> trees_;  // the root first, then the SubTrees as they are found
     std::vector<std::shared_ptr<const TreeSpec>> keep_;
-    std::vector<std::string> leaves_;     // BT algorithms used, in order
+    std::vector<std::string> leaves_;  // BT algorithms used, in order
 
     // The path under trees/ (or graphs/), without .tree.yaml, __ for /
     static std::string id_of(const std::string& path) {
         std::string id = path;
         if (starts_with(id, "trees/")) id = id.substr(6);
         const std::string ext = ".tree.yaml";
-        if (id.size() > ext.size() && id.compare(id.size() - ext.size(), ext.size(), ext) == 0) id.resize(id.size() - ext.size());
+        if (id.size() > ext.size() && id.compare(id.size() - ext.size(), ext.size(), ext) == 0)
+            id.resize(id.size() - ext.size());
         return replaced(id, "/", kIdSep);
     }
 
@@ -948,7 +1003,8 @@ private:
         if (bare.find(kIdSep) != std::string::npos)
             return "its BehaviorTree ID writes / as __, so a tree file's folders and name cannot hold __; rename it";
         if (id.find("___") != std::string::npos)
-            return "its BehaviorTree ID '" + id + "' writes / as __, and a _ next to a / makes ___, which cannot say "
+            return "its BehaviorTree ID '" + id +
+                   "' writes / as __, and a _ next to a / makes ___, which cannot say "
                    "where the / was; rename the folder or file";
         if (auto why = bt_id_problem(id); !why.empty())
             return "its BehaviorTree ID is '" + id + "': " + why + "; rename the tree file";
@@ -978,9 +1034,7 @@ private:
         YAML::Node y;
         try {
             y = YAML::Load(text);
-        } catch (const YAML::Exception&) {
-            return {};
-        }
+        } catch (const YAML::Exception&) { return {}; }
         if (!y.IsMap()) return {};
         std::vector<std::pair<int, std::string>> keys;  // line (0-based), key
         for (const auto& kv : y) keys.emplace_back(kv.first.Mark().line, kv.first.Scalar());
@@ -993,14 +1047,16 @@ private:
             if (std::find(fw_sections().begin(), fw_sections().end(), keys[i].second) == fw_sections().end()) continue;
             const auto from = static_cast<std::size_t>(keys[i].first);
             const auto to = i + 1 < keys.size() ? static_cast<std::size_t>(keys[i + 1].first) : lines.size();
-            std::vector<std::string> part(lines.begin() + static_cast<long>(from), lines.begin() + static_cast<long>(std::min(to, lines.size())));
+            std::vector<std::string> part(lines.begin() + static_cast<long>(from),
+                                          lines.begin() + static_cast<long>(std::min(to, lines.size())));
             while (!part.empty() && (trim(part.back()).empty() || trim(part.back())[0] == '#')) part.pop_back();
             for (const auto& l : part) out += l + "\n";
         }
         if (out.empty()) return {};
         if (out.find("--") != std::string::npos || out.back() == '-') {
-            rep_.warnings.push_back({t.path, 0, "its inputs / outputs / blackboard text holds '--', which an XML comment "
-                                                "cannot; the fw: comment is left out, so an import will not restore them"});
+            rep_.warnings.push_back({t.path, 0,
+                                     "its inputs / outputs / blackboard text holds '--', which an XML comment "
+                                     "cannot; the fw: comment is left out, so an import will not restore them"});
             rep_.dropped.push_back({t.path, 0, "inputs, outputs, resources, blackboard, tick and sync (fw only)"});
             return {};
         }
@@ -1033,8 +1089,9 @@ private:
             bool exact = true;
             const std::string v = ms(n.duration.value_or(Duration(0)), exact);
             if (!exact)
-                rep_.errors.push_back({t.path, n.line, n.kind + " " + n.name + ": BT.CPP counts whole milliseconds, and " +
-                                                       std::to_string(n.duration->count()) + " ns is not"});
+                rep_.errors.push_back({t.path, n.line,
+                                       n.kind + " " + n.name + ": BT.CPP counts whole milliseconds, and " +
+                                           std::to_string(n.duration->count()) + " ns is not"});
             attr(k, v);
         };
         const std::string& k = n.kind;
@@ -1087,13 +1144,16 @@ private:
         for (const auto& kind : leaves_) {
             const auto it = cat_.find(kind);
             if (it == cat_.end()) {
-                rep_.warnings.push_back({"", 0, "no manifest lists a BT algorithm '" + kind + "'; TreeNodesModel leaves it out"});
+                rep_.warnings.push_back(
+                    {"", 0, "no manifest lists a BT algorithm '" + kind + "'; TreeNodesModel leaves it out"});
                 continue;
             }
             XMLElement* e = doc.NewElement(it->second.bt_kind == "condition" ? "Condition" : "Action");
             e->SetAttribute("ID", kind.c_str());
             for (const auto& p : it->second.ports) {
-                XMLElement* pe = doc.NewElement(p.dir == PortDir::in ? "input_port" : p.dir == PortDir::out ? "output_port" : "inout_port");
+                XMLElement* pe = doc.NewElement(p.dir == PortDir::in    ? "input_port"
+                                                : p.dir == PortDir::out ? "output_port"
+                                                                        : "inout_port");
                 pe->SetAttribute("name", p.name.c_str());
                 pe->SetAttribute("type", p.type.c_str());
                 e->InsertEndChild(pe);
@@ -1121,8 +1181,8 @@ private:
 void note_json(std::string& o, const std::vector<Note>& v) {
     o += "[";
     for (std::size_t i = 0; i < v.size(); ++i)
-        o += std::string(i ? "," : "") + "{\"file\":" + json_string(v[i].file) + ",\"line\":" + std::to_string(v[i].line) +
-             ",\"message\":" + json_string(v[i].message) + "}";
+        o += std::string(i ? "," : "") + "{\"file\":" + json_string(v[i].file) +
+             ",\"line\":" + std::to_string(v[i].line) + ",\"message\":" + json_string(v[i].message) + "}";
     o += "]";
 }
 
@@ -1135,12 +1195,14 @@ std::string type_id_of_cpp(const std::string& raw) {
     if (c.empty()) return {};
     if (c.find('/') != std::string::npos) return c;  // a type ID already (fw bt export writes them)
     static const std::vector<std::pair<std::string, std::string>> plain = {
-        {"double", "fw/float64"}, {"float", "fw/float32"}, {"int", "fw/int32"}, {"int32_t", "fw/int32"},
-        {"std::int32_t", "fw/int32"}, {"int64_t", "fw/int64"}, {"std::int64_t", "fw/int64"}, {"long", "fw/int64"},
-        {"bool", "fw/bool"}, {"std::string", "fw/string"}};
+        {"double", "fw/float64"},     {"float", "fw/float32"},      {"int", "fw/int32"},
+        {"int32_t", "fw/int32"},      {"std::int32_t", "fw/int32"}, {"int64_t", "fw/int64"},
+        {"std::int64_t", "fw/int64"}, {"long", "fw/int64"},         {"bool", "fw/bool"},
+        {"std::string", "fw/string"}};
     for (const auto& [k, v] : plain)
         if (c == k) return v;
-    if (starts_with(c, "std::__cxx11::basic_string<char") || starts_with(c, "std::basic_string<char")) return "fw/string";
+    if (starts_with(c, "std::__cxx11::basic_string<char") || starts_with(c, "std::basic_string<char"))
+        return "fw/string";
     static const std::regex msg("([A-Za-z][A-Za-z0-9_]*)::msg::([A-Za-z][A-Za-z0-9]*)(_<std::allocator<void>>)?");
     std::smatch m;
     if (std::regex_match(c, m, msg)) return m[1].str() + "/msg/" + m[2].str();
@@ -1153,9 +1215,7 @@ Catalog catalog_from_manifests(const std::vector<std::string>& manifests) {
         YAML::Node m;
         try {
             m = YAML::Load(json);
-        } catch (const YAML::Exception&) {
-            continue;
-        }
+        } catch (const YAML::Exception&) { continue; }
         if (!m.IsMap() || !m["blocks"] || !m["blocks"].IsSequence()) continue;
         for (const auto& b : m["blocks"]) {
             if (!b["bt_kind"] || b["bt_kind"].Scalar() == "none" || !b["name"]) continue;
@@ -1191,8 +1251,9 @@ std::vector<std::string> write_import(ImportResult& r, const std::string& graphs
             if (fs::exists(fs::path(graphs_dir) / path, ec)) exist.push_back(path);
         if (!exist.empty()) {
             r.report.exist = exist;  // for whoever asks before forcing it: not to be read back from the error's words
-            r.report.errors.push_back({"", 0, "these tree files exist: " + joined(exist, ", ") +
-                                                  "; nothing was written (--force overwrites them)"});
+            r.report.errors.push_back(
+                {"", 0,
+                 "these tree files exist: " + joined(exist, ", ") + "; nothing was written (--force overwrites them)"});
             return written;
         }
     }
@@ -1230,7 +1291,8 @@ std::string report_json(const Report& r, const std::vector<std::string>& written
     o += "],\"candidates\":[";
     for (std::size_t i = 0; i < r.candidates.size(); ++i) {
         o += std::string(i ? "," : "") + "{\"tree\":" + json_string(r.candidates[i].first) + ",\"keys\":[";
-        for (std::size_t j = 0; j < r.candidates[i].second.size(); ++j) o += (j ? "," : "") + json_string(r.candidates[i].second[j]);
+        for (std::size_t j = 0; j < r.candidates[i].second.size(); ++j)
+            o += (j ? "," : "") + json_string(r.candidates[i].second[j]);
         o += "]}";
     }
     o += "],\"exist\":[";

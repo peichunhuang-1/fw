@@ -89,8 +89,7 @@ void wait_stop(int ms) {
     pollfd p{stop_pipe[0], POLLIN, 0};
     if (::poll(&p, 1, ms) > 0) {
         char b[64];
-        while (::read(stop_pipe[0], b, sizeof b) > 0) {
-        }
+        while (::read(stop_pipe[0], b, sizeof b) > 0) {}
     }
 }
 
@@ -106,7 +105,8 @@ void forward_signal(int sig) {
 }
 
 const char* describe(int status, char* buf, std::size_t n) {
-    if (WIFSIGNALED(status)) std::snprintf(buf, n, "killed by signal %d (%s)", WTERMSIG(status), strsignal(WTERMSIG(status)));
+    if (WIFSIGNALED(status))
+        std::snprintf(buf, n, "killed by signal %d (%s)", WTERMSIG(status), strsignal(WTERMSIG(status)));
     else std::snprintf(buf, n, "exited with code %d", WEXITSTATUS(status));
     return buf;
 }
@@ -135,7 +135,7 @@ int supervise(int argc, char** argv, const std::string& graph_path, const std::s
         auto parsed = fw::parse_graph_file(graph_path);
         if (parsed.graph && parsed.graph->spec.boxes.count(box)) policy = parsed.graph->spec.boxes.at(box);
     }
-    struct sigaction sa {};
+    struct sigaction sa{};
     sa.sa_handler = forward_signal;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGINT, &sa, nullptr);  // no SA_RESTART: waitpid returns, and is called again
@@ -195,8 +195,7 @@ int supervise(int argc, char** argv, const std::string& graph_path, const std::s
             }
         });
         int status = 0;
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-        }
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
         child_pid = 0;
         fw::ros::remove_shm_segments(box, pid);  // its shared memory links, however it ended
         reader.join();  // the socket closes with the child (anything it started closes inherited descriptors)
@@ -224,8 +223,10 @@ int supervise(int argc, char** argv, const std::string& graph_path, const std::s
         if (policy.restart_window)
             while (!crashes.empty() && now - crashes.front() > *policy.restart_window) crashes.pop_front();
         if (policy.max_restarts && crashes.size() >= *policy.max_restarts) {
-            std::fprintf(stderr, "error: box '%s' crashed (%s) after %zu restart(s)%s; max_restarts reached, it is not "
-                         "restarted again\n", box.c_str(), describe(status, what, sizeof what), crashes.size(),
+            std::fprintf(stderr,
+                         "error: box '%s' crashed (%s) after %zu restart(s)%s; max_restarts reached, it is not "
+                         "restarted again\n",
+                         box.c_str(), describe(status, what, sizeof what), crashes.size(),
                          policy.restart_window ? (" within " + seconds_text(*policy.restart_window)).c_str() : "");
             return 5;
         }
@@ -263,9 +264,10 @@ const char* state_name(std::uint8_t id) {
 }
 
 int usage() {
-    std::fprintf(stderr, "usage: fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] "
-                         "[--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>] "
-                         "[--exit-with-parent]\n");
+    std::fprintf(stderr,
+                 "usage: fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] "
+                 "[--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>] "
+                 "[--exit-with-parent]\n");
     return 2;
 }
 
@@ -349,7 +351,7 @@ int main(int argc, char** argv) {
         } else if (a == "--instance" && i + 1 < argc) {
             instance = argv[++i];  // empty: the world's only robot of the graph's kind
         } else if (a == "--runtime-dir" && i + 1 < argc) {
-            runtime_dir = argv[++i];  // empty: resolve via FW_RUNTIME_DIR or default
+            runtime_dir = argv[++i];          // empty: resolve via FW_RUNTIME_DIR or default
         } else if (a == "--ros-args") break;  // ROS arguments follow (remapping, log level)
         else return usage();
     }
@@ -367,10 +369,10 @@ int main(int argc, char** argv) {
     }
     std::thread([] {  // the outer process is gone (even SIGKILLed): stop in order, as on SIGTERM
         char c;
-        while (read(outer_fd, &c, 1) != 0 && errno == EINTR) {
-        }
+        while (read(outer_fd, &c, 1) != 0 && errno == EINTR) {}
         request_stop();
-    }).detach();
+    })
+        .detach();
     autostart = child_target == "active" || child_target == "inactive";
     const bool activate = child_target == "active";
 
@@ -381,8 +383,10 @@ int main(int argc, char** argv) {
     if (!parsed.graph) return 1;
     const auto& gf = *parsed.graph;
     if (!expected_sha.empty() && expected_sha != gf.sha256) {
-        std::fprintf(stderr, "error: %s changed since its launch file was generated; regenerate it with "
-                             "`fw launch %s`\n", graph_path.c_str(), graph_path.c_str());
+        std::fprintf(stderr,
+                     "error: %s changed since its launch file was generated; regenerate it with "
+                     "`fw launch %s`\n",
+                     graph_path.c_str(), graph_path.c_str());
         return 1;
     }
     if (gf.ros_distro != FW_ROS_DISTRO) {
@@ -417,7 +421,7 @@ int main(int argc, char** argv) {
             rclcpp::shutdown();
             return 1;
         }
-        // Seed any referenced config:// files via copy-on-write so hot reload and fw params commit never touch RO install
+        // Copy the config:// files it uses before their first write: hot reload and commit never touch the install
         for (const auto& e : spec.edges) {
             if (e.scope.overrides.rfind("config://", 0) == 0) {  // a sub-graph instance's overrides file
                 std::string rel = e.scope.overrides.substr(9), seed_err;
@@ -447,8 +451,10 @@ int main(int argc, char** argv) {
     rclcpp::NodeOptions options;
     if (target == fw::Target::sim) {  // sim-protocol.md: the world's time, and the robot's namespace
         if (!spec.sim) {
-            std::fprintf(stderr, "error: %s: --target sim: the graph has no sim target (sim:, or a block bound to the "
-                                 "world; its robot in robots: <name>: { kind, path })\n", graph_path.c_str());
+            std::fprintf(stderr,
+                         "error: %s: --target sim: the graph has no sim target (sim:, or a block bound to the "
+                         "world; its robot in robots: <name>: { kind, path })\n",
+                         graph_path.c_str());
             rclcpp::shutdown();
             return 1;
         }
@@ -464,7 +470,9 @@ int main(int argc, char** argv) {
         // The robot's namespace: the bridges' topics are relative to it, and the same graph runs once per robot
         options.arguments({"--ros-args", "-r", "__ns:=/" + spec.sim_robot()->instance});  // connect: there is one
     } else if (!instance.empty()) {
-        std::fprintf(stderr, "error: fw_container: --instance names a robot in the simulated world; it goes with --target sim\n");
+        std::fprintf(
+            stderr,
+            "error: fw_container: --instance names a robot in the simulated world; it goes with --target sim\n");
         rclcpp::shutdown();
         return 1;
     }
@@ -488,8 +496,9 @@ int main(int argc, char** argv) {
         }
     }
     if (lockstep)
-        world->start_lockstep(node->box(), step_clock, bridges, step_timeout, [n = node.get()] { return n->receivers_missing(); },
-                              [n = node.get()](std::size_t i) { return n->ros_input_publishers(i); });
+        world->start_lockstep(
+            node->box(), step_clock, bridges, step_timeout, [n = node.get()] { return n->receivers_missing(); },
+            [n = node.get()](std::size_t i) { return n->ros_input_publishers(i); });
     {
         // The whole graph: its errors stop the box here; its warnings are said once, by configure
         // (in the box's log, only this box's own when fw launch started it)
@@ -511,9 +520,10 @@ int main(int argc, char** argv) {
         const std::string root = spec.runtime_root.empty() ? gf.project_root : spec.runtime_root;
         session_folder = (std::filesystem::path(root) / "out" / "runs" / id).string();
     }
-    auto agent = std::make_unique<fw::AgentLink>(box, [&node](const std::string& path) { node->box().reload_file(path); },
-                                                 fw::BoxControl{std::filesystem::weakly_canonical(graph_path, absolute_error).string(),
-                                                                gf.sha256, &node->box(), &fw::ros::message_definition, session_folder});
+    auto agent = std::make_unique<fw::AgentLink>(
+        box, [&node](const std::string& path) { node->box().reload_file(path); },
+        fw::BoxControl{std::filesystem::weakly_canonical(graph_path, absolute_error).string(), gf.sha256, &node->box(),
+                       &fw::ros::message_definition, session_folder});
 
     // The executor's threads take the box priority: they are started from a thread that applied it
     BoxExecutors exec(node->get_node_base_interface());
@@ -544,21 +554,27 @@ int main(int argc, char** argv) {
             stop_requested = true;
         }
         if (world && activate && !stop_requested && lockstep && !world->has_step(std::chrono::seconds(5))) {
-            std::fprintf(stderr, "error: box '%s' cannot run in the simulated world: no step for 5 s: the world does "
-                                 "not run in lockstep\n", box.c_str());
+            std::fprintf(stderr,
+                         "error: box '%s' cannot run in the simulated world: no step for 5 s: the world does "
+                         "not run in lockstep\n",
+                         box.c_str());
             code = 1;
             stop_requested = true;
         }
         if (world && activate && !stop_requested && !lockstep)  // realtime: fw's timing moves with the world's /clock
             if (auto why = world->clock_moves(); !why.empty()) {
-                std::fprintf(stderr, "error: box '%s' cannot run in the simulated world: %s\n", box.c_str(), why.c_str());
+                std::fprintf(stderr, "error: box '%s' cannot run in the simulated world: %s\n", box.c_str(),
+                             why.c_str());
                 code = 1;
                 stop_requested = true;
             }
     }
     // The world starting over (sim-protocol.md, reset and start): its control messages wake the loop below
     bool sim_was_active = false;  // active when the reset came: activated again at its start
-    if (world) world->on_control([] { if (stop_pipe[1] >= 0) (void)!::write(stop_pipe[1], "c", 1); });
+    if (world)
+        world->on_control([] {
+            if (stop_pipe[1] >= 0) (void)!::write(stop_pipe[1], "c", 1);
+        });
     const bool job = gf.spec.mode == fw::Mode::job;
     bool job_done = false;
     std::uint8_t told = 0;
@@ -582,7 +598,8 @@ int main(int argc, char** argv) {
                 sim_was_active = false;
                 node->box().world_started_over();  // its data from before the reset is not this epoch's
                 if (node->activate().id() != State::PRIMARY_STATE_ACTIVE) {
-                    std::fprintf(stderr, "error: box '%s' did not start again after the world's reset (see the log above)\n",
+                    std::fprintf(stderr,
+                                 "error: box '%s' did not start again after the world's reset (see the log above)\n",
                                  box.c_str());
                     code = 1;
                     stop_requested = true;

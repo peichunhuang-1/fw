@@ -78,7 +78,7 @@ bool parse_param(const std::string& s, std::uint64_t& v) { return parse_int(s, v
 bool parse_param(const std::string& s, double& v) {
     // YAML's special values, then a plain number (the whole text)
     static const std::pair<const char*, double> special[] = {
-        {".inf", HUGE_VAL}, {".Inf", HUGE_VAL}, {".INF", HUGE_VAL}, {"+.inf", HUGE_VAL}, {"+.Inf", HUGE_VAL},
+        {".inf", HUGE_VAL},  {".Inf", HUGE_VAL},   {".INF", HUGE_VAL},   {"+.inf", HUGE_VAL}, {"+.Inf", HUGE_VAL},
         {"+.INF", HUGE_VAL}, {"-.inf", -HUGE_VAL}, {"-.Inf", -HUGE_VAL}, {"-.INF", -HUGE_VAL}};
     for (const auto& [t, x] : special)
         if (s == t) {
@@ -89,7 +89,8 @@ bool parse_param(const std::string& s, double& v) {
         v = std::nan("");
         return true;
     }
-    if (s.empty() || s.find_first_not_of("0123456789+-.eE") != std::string::npos) return false;  // no hex, inf, nan text
+    if (s.empty() || s.find_first_not_of("0123456789+-.eE") != std::string::npos)
+        return false;  // no hex, inf, nan text
     char* end = nullptr;
     v = std::strtod(s.c_str(), &end);
     return end == s.c_str() + s.size();
@@ -114,7 +115,8 @@ void check_params_def(const ParamsSchema& s) {
     std::set<std::string> keys, groups;
     for (const auto& g : s.groups)
         if (!groups.insert(g.name).second)
-            Registry::instance().add_error("FW_PARAMS(" + std::string(s.type) + "): group '" + g.name + "' appears twice");
+            Registry::instance().add_error("FW_PARAMS(" + std::string(s.type) + "): group '" + g.name +
+                                           "' appears twice");
     for (const auto& f : s.fields)
         if (!keys.insert(f.key).second)
             Registry::instance().add_error("FW_PARAMS(" + std::string(s.type) + "): key '" + f.key + "' appears twice");
@@ -123,8 +125,8 @@ void check_params_def(const ParamsSchema& s) {
 void check_hardware_def(const ParamsSchema& s) {
     for (const auto& f : s.fields)
         if (!f.unit.empty() && !find_unit(f.unit))
-            Registry::instance().add_error("FW_HARDWARE(" + std::string(s.type) + "): " + f.key + ": unknown UNIT(\"" + f.unit +
-                                           "\") (" + unit_names() + ")");
+            Registry::instance().add_error("FW_HARDWARE(" + std::string(s.type) + "): " + f.key + ": unknown UNIT(\"" +
+                                           f.unit + "\") (" + unit_names() + ")");
 }
 
 }  // namespace detail

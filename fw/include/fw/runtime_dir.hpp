@@ -32,8 +32,8 @@ bool ensure_writable_runtime_dir(const std::string& dir, std::string& error);
 
 // Copy-on-write seed: if `runtime_root != package_root` and `<runtime_root>/<subdir>/<rel>` does not exist yet
 // while `<package_root>/<subdir>/<rel>` exists, copy the read-only default into `<runtime_root>/<subdir>/<rel>`.
-bool seed_runtime_file(const std::string& package_root, const std::string& runtime_root,
-                       const std::string& subdir, const std::string& rel_path, std::string& error);
+bool seed_runtime_file(const std::string& package_root, const std::string& runtime_root, const std::string& subdir,
+                       const std::string& rel_path, std::string& error);
 
 // Where a URI written inside a sub-graph instance resolves. Empty: the graph's own.
 struct UriScope {
@@ -60,9 +60,9 @@ std::string resolve_uri_path(const std::string& package_root, const std::string&
                              const std::string& prefix, const std::string& rel_path, bool for_write,
                              const UriScope& scope = {});
 
-// A data:// file or folder (rel without the prefix) a resource of a sub-graph instance opens: <rw>/data/<instance>/<rel>.
-// Before its first use it is seeded by a copy of the shared default: <rw>/data/<rel>, else the installed package's
-// data/<rel>, else <project_root>/data/<rel>. Returns the path; error set when the copy fails.
+// A data:// file or folder (rel without the prefix) a resource of a sub-graph instance opens:
+// <rw>/data/<instance>/<rel>. Before its first use it is seeded by a copy of the shared default: <rw>/data/<rel>, else
+// the installed package's data/<rel>, else <project_root>/data/<rel>. Returns the path; error set when the copy fails.
 std::string seed_instance_data(const std::string& project_root, const std::string& runtime_root, const std::string& rel,
                                const UriScope& scope, std::string& error);
 

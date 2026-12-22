@@ -81,9 +81,7 @@ void Container::Core::close_files(bool clean) {
                 why = data::fsync_path(tmp);
                 if (why.empty() && std::rename(tmp.c_str(), r->data_path.c_str()) != 0)
                     why = "cannot rename " + tmp + ": " + std::strerror(errno);
-            } catch (const std::exception& e) {
-                why = std::string("fw_save threw: ") + e.what();
-            }
+            } catch (const std::exception& e) { why = std::string("fw_save threw: ") + e.what(); }
             if (!why.empty()) emit(Severity::error, what + ": not saved: " + why);
         } else if (store) {
             emit(Severity::warning, what + ": not saved: the box did not clean up normally");
@@ -103,7 +101,7 @@ bool Container::Core::run_lifecycle(HandlerKind kind) {
             continue;
         }
         if (b.is_driver() || !b.inst) continue;  // no instance: its restart failed
-        if (b.dev && !b.dev->drive) continue;  // not opened in a replay or job
+        if (b.dev && !b.dev->drive) continue;    // not opened in a replay or job
         if (b.actuator && kind == HandlerKind::deactivate) safe_stop_now(b, StopReason::deactivate);  // drained
         for (std::size_t k = 0; k < b.h.size(); ++k) {
             if (b.h[k].d->kind != kind) continue;
@@ -133,7 +131,8 @@ bool Container::Core::run_lifecycle(HandlerKind kind) {
             InvCtx ctx(*this, b, k, inv.stamp);
             // Configure-time detection: callbacks run one at a time, so the change is this block's;
             // fw::parallel_for pools are the framework's and do not count
-            const bool measure = (kind == HandlerKind::configure || kind == HandlerKind::activate) && configure_detection();
+            const bool measure = (kind == HandlerKind::configure || kind == HandlerKind::activate) &&
+                                 configure_detection();
             const std::int64_t t0 = measure ? internal::process_threads() : 0, f0 = fw_threads;
             std::string error;
             const bool done = call(b, k, inv, ctx, &error);
@@ -158,10 +157,11 @@ bool Container::Core::run_lifecycle(HandlerKind kind) {
         if ((kind == HandlerKind::configure || kind == HandlerKind::activate) && !b.thread_warned &&
             b.configure_created > extra) {
             b.thread_warned = true;
-            emit(Severity::warning, "block '" + b.name + "' created " + std::to_string(b.configure_created) +
-                                        " thread(s) in its constructor / ON_CONFIGURE / ON_ACTIVATE but declares THREADS(" +
-                                        std::to_string(b.threads) + "), which allows " + std::to_string(extra) +
-                                        "; declare them with OPTIONS(THREADS(n)) or the graph's threads");
+            emit(Severity::warning,
+                 "block '" + b.name + "' created " + std::to_string(b.configure_created) +
+                     " thread(s) in its constructor / ON_CONFIGURE / ON_ACTIVATE but declares THREADS(" +
+                     std::to_string(b.threads) + "), which allows " + std::to_string(extra) +
+                     "; declare them with OPTIONS(THREADS(n)) or the graph's threads");
         }
     }
     return ok;
@@ -172,8 +172,9 @@ bool Container::Core::configure_detection() {
     if (internal::containers() <= 1) return true;
     if (!thread_check_off_logged) {
         thread_check_off_logged = true;
-        emit(Severity::info, "box '" + box_name + "': several boxes run in this process, so the thread checks "
-                             "cannot tell them apart and are off");
+        emit(Severity::info, "box '" + box_name +
+                                 "': several boxes run in this process, so the thread checks "
+                                 "cannot tell them apart and are off");
     }
     return false;
 }
@@ -209,9 +210,7 @@ bool Container::Core::run_plugins(HandlerKind kind) {
         try {
             std::lock_guard<std::mutex> pl(b.plugin_mu);
             b.plugin->call(kind, ctx);
-        } catch (const std::exception& e) {
-            why = e.what();
-        } catch (...) {
+        } catch (const std::exception& e) { why = e.what(); } catch (...) {
             why = "a non-standard exception";
         }
         if (why.empty() && kind == HandlerKind::configure)

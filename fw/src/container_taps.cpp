@@ -14,7 +14,7 @@ std::string Container::Core::yq(const std::string& v) {  // a YAML single-quoted
 }
 
 template <class Ports>
-          void Container::Core::yaml_ports(std::ostringstream& o, const char* what, const Ports& ports) {
+void Container::Core::yaml_ports(std::ostringstream& o, const char* what, const Ports& ports) {
     o << "    " << what << ":";
     if (ports.empty()) o << " []";
     o << "\n";
@@ -121,7 +121,8 @@ void Container::Core::tap(TapRt& t, const AnyMsg& msg) {
     }
     if (!t.drop_logged.exchange(true))
         emit(Severity::warning, "tap '" + t.ep.block + "." + t.ep.port + "': the tap queue (tap_queue " +
-                                    std::to_string(box.tap_queue) + ") is full, tapped messages are dropped "
+                                    std::to_string(box.tap_queue) +
+                                    ") is full, tapped messages are dropped "
                                     "(further drops are counted, not logged)");
 }
 
@@ -162,8 +163,9 @@ void Container::Core::tap_loop() {
             }
             // Warned at the end of a run of dropped items, before they count as done (so idle sees the warning)
             if (discarded && (!drop || !tq.ready())) {
-                emit(Severity::warning, "deactivate: " + std::to_string(discarded) + " tapped message(s) were not "
-                                        "recorded within stop_timeout and were dropped");
+                emit(Severity::warning, "deactivate: " + std::to_string(discarded) +
+                                            " tapped message(s) were not "
+                                            "recorded within stop_timeout and were dropped");
                 discarded = 0;
             }
             if (!drop) write_tap(it);
@@ -182,16 +184,19 @@ void Container::Core::tap_loop() {
         // Asleep until an item, the stop or the next tick: no polling (a sender's wake is never lost, wake.hpp)
         std::optional<SteadyTime> until;
         if (ticking) until = next_tick;
-        tq_wake.wait([this] {
-            if (tq.ready()) return true;
-            std::lock_guard<std::mutex> lk(tq_mu);
-            return tq_stop;
-        }, until);
+        tq_wake.wait(
+            [this] {
+                if (tq.ready()) return true;
+                std::lock_guard<std::mutex> lk(tq_mu);
+                return tq_stop;
+            },
+            until);
     }
 }
 
 // A serialized tapped message to its destinations: the recorder / publisher (tap_sink), and the stream
-void Container::Core::sink(const TapRt& t, const TapItem& it, const AnyMsg& msg, const std::vector<std::uint8_t>& bytes) {
+void Container::Core::sink(const TapRt& t, const TapItem& it, const AnyMsg& msg,
+                           const std::vector<std::uint8_t>& bytes) {
     // ep is fixed once the tap exists: its strings are copied once, not for every message
     if (!t.sink_ep_set) {
         t.sink_ep = t.ep;
@@ -217,7 +222,9 @@ void Container::Core::write_tap(const TapItem& it) {
         std::vector<std::uint8_t>& bytes = scratch.bytes;
         t.codec->to_cdr(
             it.msg.data.get(), nullptr,
-            [](void* c, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); },
+            [](void* c, const std::uint8_t* d, std::size_t n) {
+                static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
+            },
             &bytes);
         sink(t, it, it.msg, bytes);
         t.written.add();
@@ -277,7 +284,9 @@ void Container::Core::write_resource_tap(const TapItem& it) {
         std::vector<std::uint8_t>& bytes = scratch.bytes;
         t.codec->to_cdr(
             obj.get(), nullptr,
-            [](void* c, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); },
+            [](void* c, const std::uint8_t* d, std::size_t n) {
+                static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
+            },
             &bytes);
         if (held) {  // the value is the resource itself: it goes back before the sink, which gets only the stamp
             resource_unread(r, locked_at);
@@ -407,7 +416,9 @@ TapRt& Container::Core::resource_tap_of(BlockRt& node) {
 }
 
 // Waits until the tap queue is empty and nothing is in progress
-bool Container::Core::wait_taps_until(SteadyTime deadline) { return wait_counter_zero(tq_pending, tq_idle_mu, tq_idle, deadline); }
+bool Container::Core::wait_taps_until(SteadyTime deadline) {
+    return wait_counter_zero(tq_pending, tq_idle_mu, tq_idle, deadline);
+}
 
 void Container::Core::start_taps() {
     tq.reset(std::max<std::size_t>(box.tap_queue, 1));  // no sender before configure finishes
@@ -479,9 +490,11 @@ std::array<TapRt*, 3> Container::Core::trace_taps_of(BlockRt& b) {
             taps.push_back(std::move(t));
             return taps.back().get();
         };
-        TapRt* info = make("_tree_info", type_id<BtTreeInfo>(), type_info<BtTreeInfo>().wire, detail::bt_tree_info_codec());
+        TapRt* info = make("_tree_info", type_id<BtTreeInfo>(), type_info<BtTreeInfo>().wire,
+                           detail::bt_tree_info_codec());
         info->bt_info = true;
-        TapRt* cp = make("_checkpoint", type_id<BtCheckpoint>(), type_info<BtCheckpoint>().wire, detail::bt_checkpoint_codec());
+        TapRt* cp = make("_checkpoint", type_id<BtCheckpoint>(), type_info<BtCheckpoint>().wire,
+                         detail::bt_checkpoint_codec());
         tr = make("_trace", type_id<BtTrace>(), type_info<BtTrace>().wire, detail::bt_trace_codec());
         b.bt->info.store(info, std::memory_order_release);
         b.bt->checkpoint.store(cp, std::memory_order_release);
@@ -492,7 +505,8 @@ std::array<TapRt*, 3> Container::Core::trace_taps_of(BlockRt& b) {
 
 // "block/key" (SubTree keys "block/approach/key") -> its slot in b, if b is that block
 std::optional<std::size_t> Container::Core::key_slot(const BlockRt& b, const std::string& ref) {
-    if (!b.bt || ref.size() <= b.name.size() + 1 || ref.compare(0, b.name.size(), b.name) != 0 || ref[b.name.size()] != '/')
+    if (!b.bt || ref.size() <= b.name.size() + 1 || ref.compare(0, b.name.size(), b.name) != 0 ||
+        ref[b.name.size()] != '/')
         return std::nullopt;
     const std::string key = ref.substr(b.name.size() + 1);
     const auto& slots = b.bt->plan->slots;

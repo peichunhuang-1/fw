@@ -177,9 +177,7 @@ void Container::Core::tree_snapshot(BlockRt& b) {
                     ks.value = sp.codec->to_yaml(key.value.data.get());
                     if (ks.value.size() > 256) ks.value = ks.value.substr(0, 256) + "...";
                 }
-            } catch (const std::exception&) {
-                ks.value.clear();
-            }
+            } catch (const std::exception&) { ks.value.clear(); }
         }
         t.keys.push_back(std::move(ks));
     }
@@ -324,9 +322,7 @@ bool Container::Core::tree_lifecycle(BlockRt& b, HandlerKind kind, std::string* 
             case HandlerKind::cleanup: bt.exec->cleanup(); break;
             default: break;
         }
-    } catch (const std::exception& e) {
-        error = e.what();
-    }
+    } catch (const std::exception& e) { error = e.what(); }
     host.end();
     bt.mute_keys = false;
     (void)bt.exec->take_trace();

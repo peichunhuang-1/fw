@@ -6,7 +6,8 @@ namespace fw {
 
 // ---- call connections ----
 
-void Container::Core::complete(const std::shared_ptr<detail::CallRecord>& r, CallStatus s, AnyMsg response, std::string error) {
+void Container::Core::complete(const std::shared_ptr<detail::CallRecord>& r, CallStatus s, AnyMsg response,
+                               std::string error) {
     if (current) {
         current->replies.push_back({r, s, std::move(response), std::move(error)});
         return;
@@ -120,7 +121,8 @@ void Container::Core::forward_call(BlockRt& p, const std::shared_ptr<detail::Cal
 }
 
 // Completes a call exactly once; a second completion is a late reply.
-void Container::Core::finish_call(const std::shared_ptr<detail::CallRecord>& r, CallStatus s, AnyMsg response, std::string error) {
+void Container::Core::finish_call(const std::shared_ptr<detail::CallRecord>& r, CallStatus s, AnyMsg response,
+                                  std::string error) {
     if (r->generation != generation) return;  // a call of a previous run
     std::shared_lock<std::shared_timed_mutex> lk(blocks_mu);
     if (r->generation != generation) return;
@@ -178,7 +180,8 @@ void Container::Core::finish_call(const std::shared_ptr<detail::CallRecord>& r, 
     else eos_eval_at({&b});
     if (eos_check) eos_check_now("a call ended", &b, 1);
     flux.end();
-    if (was == detail::CallRecord::State::held) finished_one();  // releases the provider's hold, after the reply was claimed
+    if (was == detail::CallRecord::State::held)
+        finished_one();  // releases the provider's hold, after the reply was claimed
 }
 
 void Container::Core::expire_calls(SteadyTime now) {
@@ -190,7 +193,9 @@ void Container::Core::expire_calls(SteadyTime now) {
     for (auto& r : expired) {
         const auto& cd = blocks[r->caller_block]->desc->calls[r->call_port];
         finish_call(r, CallStatus::timeout, {},
-                    "no reply within " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(cd.timeout).count()) + " ms");
+                    "no reply within " +
+                        std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(cd.timeout).count()) +
+                        " ms");
     }
 }
 
@@ -216,7 +221,9 @@ void Container::Core::set_health(BlockRt& b, HealthSource src, Health h, std::st
     }
     const auto snap = b.read_health();
     const auto& msg = snap.message[static_cast<std::size_t>(src)];
-    emit(h == Health::error ? Severity::error : h == Health::degraded ? Severity::warning : Severity::info,
+    emit(h == Health::error      ? Severity::error
+         : h == Health::degraded ? Severity::warning
+                                 : Severity::info,
          "block '" + b.name + "' reports " + to_string(h) +
              (src == HealthSource::report ? std::string() : std::string(" (") + to_string(src) + ")") +
              (msg.empty() ? "" : ": " + msg));

@@ -85,7 +85,8 @@ FileInfo read_file(const std::string& path, bool with_attachments) {
     const std::uint64_t size = r.size();
     if (!fi.partial && size >= mcap::internal::MinHeaderLength + mcap::internal::FooterLength &&
         mcap::McapReader::ReadFooter(r, size - mcap::internal::FooterLength, &footer).ok() && footer.summaryStart) {
-        const std::uint64_t end = footer.summaryOffsetStart ? footer.summaryOffsetStart : size - mcap::internal::FooterLength;
+        const std::uint64_t end = footer.summaryOffsetStart ? footer.summaryOffsetStart
+                                                            : size - mcap::internal::FooterLength;
         std::unordered_map<mcap::ChannelId, std::string> topics;
         std::optional<mcap::Statistics> stats;
         std::vector<mcap::MetadataIndex> metas;
@@ -284,7 +285,8 @@ bool same_state(const TreeState& s, const BtCheckpoint& c) {
 
 void apply(TreeState& s, const BtCheckpoint& c) {
     // Sent at the end of the tick just applied: what that tick ticked stays shown
-    if (!s.known || c.tick_seq != s.tick_seq || s.ticked.size() != c.status.size()) s.ticked.assign(c.status.size(), false);
+    if (!s.known || c.tick_seq != s.tick_seq || s.ticked.size() != c.status.size())
+        s.ticked.assign(c.status.size(), false);
     s.tick_seq = c.tick_seq;
     s.stamp_ns = c.stamp.ns;
     s.status = c.status;
@@ -441,8 +443,10 @@ std::vector<TreeState> trace_at(const std::string& path, const std::string& bloc
         };
         Ch ch;
         if (ends_with(c->topic, "/_trace")) ch.kind = Event::Kind::trace, ch.codec = detail::bt_trace_codec();
-        else if (ends_with(c->topic, "/_checkpoint")) ch.kind = Event::Kind::checkpoint, ch.codec = detail::bt_checkpoint_codec();
-        else if (ends_with(c->topic, "/_tree_info")) ch.kind = Event::Kind::info, ch.codec = detail::bt_tree_info_codec();
+        else if (ends_with(c->topic, "/_checkpoint"))
+            ch.kind = Event::Kind::checkpoint, ch.codec = detail::bt_checkpoint_codec();
+        else if (ends_with(c->topic, "/_tree_info"))
+            ch.kind = Event::Kind::info, ch.codec = detail::bt_tree_info_codec();
         else return;
         ch.box = meta("fw_box");
         ch.block = meta("fw_block");
@@ -574,9 +578,15 @@ std::optional<std::int64_t> parse_when(const std::string& s) {
         if (n + 1 == s.size()) {
             long long v = 0;
             const char u = s[n];
-            const long long mul = u == 's' ? 1 : u == 'm' ? 60 : u == 'h' ? 3600 : u == 'd' ? 86400 : u == 'w' ? 604800 : 0;
+            const long long mul = u == 's'   ? 1
+                                  : u == 'm' ? 60
+                                  : u == 'h' ? 3600
+                                  : u == 'd' ? 86400
+                                  : u == 'w' ? 604800
+                                             : 0;
             const auto [end, ec] = std::from_chars(s.data(), s.data() + n, v);
-            if (mul && (ec != std::errc() || v > std::numeric_limits<long long>::max() / mul)) return std::nullopt;  // too far back
+            if (mul && (ec != std::errc() || v > std::numeric_limits<long long>::max() / mul))
+                return std::nullopt;  // too far back
             if (mul) return static_cast<std::int64_t>(std::time(nullptr)) - v * mul;
         }
     }
@@ -608,10 +618,10 @@ std::string graph_name(const std::string& file) {
 struct Session {
     std::string id, dir;
     std::string location, kind;  // the runtime folder it is in, and which (Place::kind)
-    std::int64_t start = 0;  // epoch seconds
+    std::int64_t start = 0;      // epoch seconds
     std::string graph, graph_file;
     std::vector<FileInfo> files;  // the recordings with fw_run
-    std::uint64_t size = 0;      // every file in the folder
+    std::uint64_t size = 0;       // every file in the folder
     std::string notes;
     bool recording = false, interrupted = false, changed = false;
 };
@@ -730,7 +740,9 @@ Session load_session(const Project& p, const fs::path& dir, std::vector<FileInfo
             if (c == std::string::npos) continue;
             const std::string k = l.substr(0, c), v = l.substr(c + 2);
             if (k == "graph" && !v.empty()) s.graph = v;
-            else if (k == "start" && !v.empty() && std::all_of(v.begin(), v.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); }))
+            else if (k == "start" && !v.empty() && std::all_of(v.begin(), v.end(), [](char ch) {
+                         return std::isdigit(static_cast<unsigned char>(ch));
+                     }))
                 s.start = std::stoll(v);
         }
     }
@@ -761,14 +773,14 @@ std::vector<Session> sessions(const Project& p, std::vector<Loose>* loose) {
                     it.disable_recursion_pending();
                     continue;
                 }
-                if (it->is_regular_file(ec) && is_mcap(it->path())) unsessioned->push_back(read_file(it->path().string(), false));
+                if (it->is_regular_file(ec) && is_mcap(it->path()))
+                    unsessioned->push_back(read_file(it->path().string(), false));
             }
             for (auto& f : files) loose->push_back({std::move(f), place.root});
         }
     }
-    std::sort(out.begin(), out.end(), [](const Session& a, const Session& b) {
-        return a.start != b.start ? a.start > b.start : a.id > b.id;
-    });
+    std::sort(out.begin(), out.end(),
+              [](const Session& a, const Session& b) { return a.start != b.start ? a.start > b.start : a.id > b.id; });
     return out;
 }
 
@@ -859,25 +871,29 @@ int rec_list(const Project& p, const std::string& graph, std::optional<std::int6
             const Session& s = *shown[i];
             const auto [a, b] = span_of(s);
             o += i ? "," : "";
-            o += "{\"session\":" + json_string(s.id) + ",\"dir\":" + json_string(s.dir) + ",\"location\":" + json_string(s.location) +
-                 ",\"location_kind\":" + json_string(s.kind) + ",\"start\":" + json_string(iso_time(s.start)) +
-                 ",\"graph\":" + json_string(s.graph) + ",\"boxes\":{";
+            o += "{\"session\":" + json_string(s.id) + ",\"dir\":" + json_string(s.dir) +
+                 ",\"location\":" + json_string(s.location) + ",\"location_kind\":" + json_string(s.kind) +
+                 ",\"start\":" + json_string(iso_time(s.start)) + ",\"graph\":" + json_string(s.graph) + ",\"boxes\":{";
             bool first = true;
             for (const auto& [box, n] : boxes_of(s)) {
                 o += (first ? "" : ",") + json_string(box) + ":" + std::to_string(n);
                 first = false;
             }
-            o += "},\"length_s\":" + std::to_string(b > a ? (b - a) / 1e9 : 0.0) + ",\"size\":" + std::to_string(s.size) +
-                 ",\"git\":" + json_string(git_of(s)) + ",\"state\":" + json_string(state_of(s)) +
-                 ",\"changed\":" + (s.changed ? "true" : "false") + ",\"note\":" + json_string(first_line(s.notes)) + "}";
+            o += "},\"length_s\":" + std::to_string(b > a ? (b - a) / 1e9 : 0.0) +
+                 ",\"size\":" + std::to_string(s.size) + ",\"git\":" + json_string(git_of(s)) +
+                 ",\"state\":" + json_string(state_of(s)) + ",\"changed\":" + (s.changed ? "true" : "false") +
+                 ",\"note\":" + json_string(first_line(s.notes)) + "}";
         }
         o += "],\"unsessioned\":[";
         for (std::size_t i = 0; i < loose.size(); ++i)
-            o += std::string(i ? "," : "") + "{\"path\":" + json_string(loose[i].file.path) + ",\"location\":" + json_string(loose[i].location) +
-                 ",\"time\":" + json_string(iso_time(mtime(loose[i].file.path))) + ",\"size\":" + std::to_string(loose[i].file.size) + "}";
+            o += std::string(i ? "," : "") + "{\"path\":" + json_string(loose[i].file.path) +
+                 ",\"location\":" + json_string(loose[i].location) +
+                 ",\"time\":" + json_string(iso_time(mtime(loose[i].file.path))) +
+                 ",\"size\":" + std::to_string(loose[i].file.size) + "}";
         o += "],\"locations\":[";
         for (std::size_t i = 0; i < p.places.size(); ++i)
-            o += std::string(i ? "," : "") + "{\"path\":" + json_string(p.places[i].root) + ",\"kind\":" + json_string(p.places[i].kind) +
+            o += std::string(i ? "," : "") + "{\"path\":" + json_string(p.places[i].root) +
+                 ",\"kind\":" + json_string(p.places[i].kind) +
                  ",\"runs\":" + json_string(p.places[i].runs().string()) + "}";
         std::printf("%s]}\n", o.c_str());
         return 0;
@@ -887,17 +903,21 @@ int rec_list(const Project& p, const std::string& graph, std::optional<std::int6
         return 0;
     }
     // Where each is, when it is not the project's own
-    const bool elsewhere = std::any_of(shown.begin(), shown.end(), [](const Session* s) { return s->kind != "project"; });
-    std::vector<std::vector<std::string>> rows{{"SESSION", "START", "GRAPH", "BOXES", "LENGTH", "SIZE", "GIT", "STATE", "NOTE"}};
+    const bool elsewhere = std::any_of(shown.begin(), shown.end(),
+                                       [](const Session* s) { return s->kind != "project"; });
+    std::vector<std::vector<std::string>> rows{
+        {"SESSION", "START", "GRAPH", "BOXES", "LENGTH", "SIZE", "GIT", "STATE", "NOTE"}};
     if (elsewhere) rows[0].push_back("IN");
     for (const Session* s : shown) {
         const auto [a, b] = span_of(*s);
         std::string boxes;
-        for (const auto& [box, n] : boxes_of(*s)) boxes += (boxes.empty() ? "" : ",") + box + (n > 1 ? "×" + std::to_string(n) : "");
+        for (const auto& [box, n] : boxes_of(*s))
+            boxes += (boxes.empty() ? "" : ",") + box + (n > 1 ? "×" + std::to_string(n) : "");
         std::string state = state_of(*s);
         if (s->changed) state += ",changed";
-        rows.push_back({s->id, fmt_time(s->start), s->graph, boxes.empty() ? "-" : boxes, b > a ? fmt_length((b - a) / 1e9) : "-",
-                        fmt_size(s->size), git_of(*s).empty() ? "-" : git_of(*s), state, first_line(s->notes)});
+        rows.push_back({s->id, fmt_time(s->start), s->graph, boxes.empty() ? "-" : boxes,
+                        b > a ? fmt_length((b - a) / 1e9) : "-", fmt_size(s->size),
+                        git_of(*s).empty() ? "-" : git_of(*s), state, first_line(s->notes)});
         if (elsewhere) {  // the note column is not the last any more: an empty one reads as a dash
             if (rows.back()[8].empty()) rows.back()[8] = "-";
             rows.back().push_back(s->kind == "project" ? "project" : s->location);
@@ -933,17 +953,22 @@ int rec_show(const Project& p, const std::string& arg, bool json) {
             if (!recorded.count(a.name) && (a.name.rfind("graph/", 0) == 0 || a.name.rfind("trees/", 0) == 0))
                 recorded[a.name] = compare(p, a);
     if (json) {
-        std::string o = "{\"session\":" + json_string(s->id) + ",\"dir\":" + json_string(s->dir) + ",\"location\":" + json_string(s->location) +
-                        ",\"location_kind\":" + json_string(s->kind) + ",\"start\":" +
-                        json_string(iso_time(s->start)) + ",\"graph\":" + json_string(s->graph) + ",\"state\":" + json_string(state_of(*s)) +
-                        ",\"git_commit\":" + json_string(run("git_commit")) + ",\"git_dirty\":" + json_string(run("git_dirty")) +
-                        ",\"fw_version\":" + json_string(run("fw_version")) + ",\"abi\":" + json_string(run("abi")) + ",\"files\":[";
+        std::string o = "{\"session\":" + json_string(s->id) + ",\"dir\":" + json_string(s->dir) +
+                        ",\"location\":" + json_string(s->location) + ",\"location_kind\":" + json_string(s->kind) +
+                        ",\"start\":" + json_string(iso_time(s->start)) + ",\"graph\":" + json_string(s->graph) +
+                        ",\"state\":" + json_string(state_of(*s)) +
+                        ",\"git_commit\":" + json_string(run("git_commit")) +
+                        ",\"git_dirty\":" + json_string(run("git_dirty")) +
+                        ",\"fw_version\":" + json_string(run("fw_version")) + ",\"abi\":" + json_string(run("abi")) +
+                        ",\"files\":[";
         for (std::size_t i = 0; i < s->files.size(); ++i) {
             const auto& f = s->files[i];
-            o += std::string(i ? "," : "") + "{\"path\":" + json_string(f.path) + ",\"box\":" + json_string(f.run.count("box") ? f.run.at("box") : "") +
-                 ",\"run_id\":" + json_string(f.run.count("run_id") ? f.run.at("run_id") : "") + ",\"size\":" + std::to_string(f.size) +
-                 ",\"state\":" + json_string(state_of(f)) + ",\"start_ns\":" + std::to_string(f.start_ns) +
-                 ",\"end_ns\":" + std::to_string(f.end_ns) + ",\"channels\":{";
+            o += std::string(i ? "," : "") + "{\"path\":" + json_string(f.path) +
+                 ",\"box\":" + json_string(f.run.count("box") ? f.run.at("box") : "") +
+                 ",\"run_id\":" + json_string(f.run.count("run_id") ? f.run.at("run_id") : "") +
+                 ",\"size\":" + std::to_string(f.size) + ",\"state\":" + json_string(state_of(f)) +
+                 ",\"start_ns\":" + std::to_string(f.start_ns) + ",\"end_ns\":" + std::to_string(f.end_ns) +
+                 ",\"channels\":{";
             bool first = true;
             for (const auto& [t, n] : f.channels) {
                 o += (first ? "" : ",") + json_string(t) + ":" + std::to_string(n);
@@ -966,17 +991,22 @@ int rec_show(const Project& p, const std::string& arg, bool json) {
     std::printf("graph    %s\n", s->graph.c_str());
     std::printf("state    %s\n", state_of(*s).c_str());
     if (!run("git_commit").empty())
-        std::printf("git      %s%s\n", run("git_commit").c_str(), run("git_dirty") == "true" ? " (with uncommitted changes)" : "");
-    if (any) std::printf("fw       %s, ABI %s%s\n", run("fw_version").c_str(), run("abi").c_str(), run("sim_time") == "true" ? ", sim time" : "");
+        std::printf("git      %s%s\n", run("git_commit").c_str(),
+                    run("git_dirty") == "true" ? " (with uncommitted changes)" : "");
+    if (any)
+        std::printf("fw       %s, ABI %s%s\n", run("fw_version").c_str(), run("abi").c_str(),
+                    run("sim_time") == "true" ? ", sim time" : "");
     std::printf("size     %s\n", fmt_size(s->size).c_str());
     std::printf("\nrecordings:\n");
     if (s->files.empty()) std::printf("  (none)\n");
     for (const auto& f : s->files) {
         std::string len = f.summary && f.end_ns > f.start_ns ? fmt_length((f.end_ns - f.start_ns) / 1e9) : "-";
         std::printf("  %s  box %s  run %s  %s  %s  %s\n", fs::path(f.path).filename().c_str(),
-                    f.run.count("box") ? f.run.at("box").c_str() : "?", f.run.count("run_id") ? f.run.at("run_id").c_str() : "?",
-                    fmt_size(f.size).c_str(), len.c_str(), state_of(f).c_str());
-        for (const auto& [t, n] : f.channels) std::printf("      %-48s %llu\n", t.c_str(), static_cast<unsigned long long>(n));
+                    f.run.count("box") ? f.run.at("box").c_str() : "?",
+                    f.run.count("run_id") ? f.run.at("run_id").c_str() : "?", fmt_size(f.size).c_str(), len.c_str(),
+                    state_of(f).c_str());
+        for (const auto& [t, n] : f.channels)
+            std::printf("      %-48s %llu\n", t.c_str(), static_cast<unsigned long long>(n));
         if (f.partial && !f.recording) std::printf("      cut off: fw rec recover %s\n", s->id.c_str());
     }
     if (!recorded.empty()) {
@@ -1028,7 +1058,8 @@ int remove_sessions(const std::vector<Session>& gone, bool yes) {
     return failed || skipped ? 1 : 0;
 }
 
-int rec_prune(const Project& p, std::optional<std::int64_t> older, std::optional<long> keep, const std::string& graph, bool yes) {
+int rec_prune(const Project& p, std::optional<std::int64_t> older, std::optional<long> keep, const std::string& graph,
+              bool yes) {
     auto all = sessions(p, nullptr);  // newest first
     std::vector<Session> gone;
     long kept = 0;
@@ -1107,7 +1138,8 @@ int rec_mv(const Project& p, const std::string& arg, const std::string& to) {
     }
     if (!fs::exists(from / "session.yaml", ec)) {
         std::ofstream f(from / "session.yaml", std::ios::binary);
-        f << "# kept by fw rec mv: what the session's first name told\ngraph: " << s->graph << "\nstart: " << s->start << "\n";
+        f << "# kept by fw rec mv: what the session's first name told\ngraph: " << s->graph << "\nstart: " << s->start
+          << "\n";
         if (!f.flush()) {
             std::fprintf(stderr, "fw rec mv: cannot write %s/session.yaml\n", from.c_str());
             return 1;
@@ -1123,18 +1155,19 @@ int rec_mv(const Project& p, const std::string& arg, const std::string& to) {
 }
 
 int rec_usage() {
-    std::fprintf(stderr,
-                 "usage: fw rec list [--graph <name>] [--since <time>] [--all] [--runtime-dir <dir>] [--json]\n"
-                 "       fw rec show <session> [--json]\n"
-                 "       fw rec mv <session> <new name>\n"
-                 "       fw rec note <session> <text>\n"
-                 "       fw rec recover <session>\n"
-                 "       fw rec rm <session> [--yes]\n"
-                 "       fw rec prune (--older-than <time> | --keep <n>) [--graph <name>] [--yes]\n"
-                 "         (time: 2026-11-10, 2026-11-10T08:00, or back from now: 30m, 2h, 3d, 1w;\n"
-                 "          session: its name or a unique prefix; options: --root <project>, --runtime-dir <dir>)\n"
-                 "  Recordings are looked for in the project's out/runs, FW_RUNTIME_DIR's and ~/.local/share/fw/<package>'s\n"
-                 "  (--all: every package's there); --runtime-dir <dir>: only that folder's.\n");
+    std::fprintf(
+        stderr,
+        "usage: fw rec list [--graph <name>] [--since <time>] [--all] [--runtime-dir <dir>] [--json]\n"
+        "       fw rec show <session> [--json]\n"
+        "       fw rec mv <session> <new name>\n"
+        "       fw rec note <session> <text>\n"
+        "       fw rec recover <session>\n"
+        "       fw rec rm <session> [--yes]\n"
+        "       fw rec prune (--older-than <time> | --keep <n>) [--graph <name>] [--yes]\n"
+        "         (time: 2026-11-10, 2026-11-10T08:00, or back from now: 30m, 2h, 3d, 1w;\n"
+        "          session: its name or a unique prefix; options: --root <project>, --runtime-dir <dir>)\n"
+        "  Recordings are looked for in the project's out/runs, FW_RUNTIME_DIR's and ~/.local/share/fw/<package>'s\n"
+        "  (--all: every package's there); --runtime-dir <dir>: only that folder's.\n");
     return 2;
 }
 
@@ -1202,8 +1235,9 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
         }
     }
     if (p.places.empty()) {
-        std::fprintf(stderr, "fw rec: no package.xml above this folder; give the project with --root, or a runtime folder with "
-                             "--runtime-dir (--all: every package's under ~/.local/share/fw)\n");
+        std::fprintf(stderr,
+                     "fw rec: no package.xml above this folder; give the project with --root, or a runtime folder with "
+                     "--runtime-dir (--all: every package's under ~/.local/share/fw)\n");
         return 2;
     }
     if (sub == "list" && args.empty()) return rec_list(p, graph, since, json);
@@ -1267,13 +1301,16 @@ int bt_trace_command(int argc, char** argv) {
                  ",\"at\":" + fmt_stamp(t.stamp_ns - t.origin_ns) + ",\"segment\":" + std::to_string(t.segment) +
                  ",\"segments\":" + std::to_string(t.segments) + ",\"known\":" + (t.known ? "true" : "false") +
                  ",\"gap_after\":" + std::to_string(t.gap_after) + ",\"root_since\":" + std::to_string(t.root_since) +
-                 ",\"checked\":" + std::to_string(t.checked) + ",\"mismatched\":" + std::to_string(t.mismatched) + ",\"nodes\":[";
+                 ",\"checked\":" + std::to_string(t.checked) + ",\"mismatched\":" + std::to_string(t.mismatched) +
+                 ",\"nodes\":[";
             for (std::size_t n = 0; n < t.status.size(); ++n) {
                 o += std::string(n ? "," : "") + "{\"path\":" + json_string(n < t.path.size() ? t.path[n] : "") +
                      ",\"kind\":" + json_string(n < t.kind.size() ? t.kind[n] : "") +
                      ",\"parent\":" + std::to_string(n < t.parent.size() ? t.parent[n] : -1) +
-                     ",\"status\":" + json_string(status_name(t.status[n])) + ",\"result\":" + json_string(status_name(t.result[n])) +
-                     ",\"last_tick\":" + std::to_string(t.last_tick[n]) + ",\"ticked\":" + (t.ticked[n] ? "true" : "false") + "}";
+                     ",\"status\":" + json_string(status_name(t.status[n])) +
+                     ",\"result\":" + json_string(status_name(t.result[n])) +
+                     ",\"last_tick\":" + std::to_string(t.last_tick[n]) +
+                     ",\"ticked\":" + (t.ticked[n] ? "true" : "false") + "}";
             }
             o += "]}";
         }
@@ -1290,8 +1327,9 @@ int bt_trace_command(int argc, char** argv) {
         std::printf("\n");
         if (!t.tree.empty()) std::printf("tree %s\n", t.tree.c_str());
         if (!t.known) {
-            if (t.gap_after) std::printf("data missing after tick %llu: the state is unknown until the next checkpoint\n",
-                                         static_cast<unsigned long long>(t.gap_after));
+            if (t.gap_after)
+                std::printf("data missing after tick %llu: the state is unknown until the next checkpoint\n",
+                            static_cast<unsigned long long>(t.gap_after));
             else std::printf("no checkpoint yet at this time: the state is unknown\n");
             if (t.status.empty()) continue;
             std::printf("(the last known state follows)\n");

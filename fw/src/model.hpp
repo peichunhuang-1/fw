@@ -23,36 +23,37 @@ struct EdgeRef {
 };
 
 struct Model {
-    std::vector<const BlockDescriptor*> desc;                    // per block instance
+    std::vector<const BlockDescriptor*> desc;  // per block instance
     // Descriptors adjusted by the graph (a ros_service_in's TIMEOUT / MAX_INFLIGHT, a built-in block's T, init: and
     // STREAM), owned here; desc points to them
     std::vector<std::shared_ptr<const BlockDescriptor>> owned;
-    std::vector<std::string> names;                              // per block instance
-    std::vector<std::string> box;                                // per block instance: its process box
-    std::vector<std::size_t> threads;                            // per block instance: THREADS after the graph's override
+    std::vector<std::string> names;    // per block instance
+    std::vector<std::string> box;      // per block instance: its process box
+    std::vector<std::size_t> threads;  // per block instance: THREADS after the graph's override
     std::vector<EdgeRef> edges;
-    std::vector<std::optional<QosOverride>> edge_qos;            // per edge
-    std::vector<std::optional<Link>> edge_link;                  // per edge: the graph's link
-    std::vector<std::vector<QueueSpec>> queue;                   // effective queue per block input
-    std::vector<std::vector<std::optional<MaxWait>>> max_wait;   // explicit MAX_WAIT per block input (graph > port > block)
-    std::vector<std::vector<std::vector<PortRef>>> targets;      // per block output: connected inputs
-    std::vector<std::vector<std::optional<PortRef>>> call_target; // per block call port: provider (block, serve port)
-    std::vector<std::vector<std::optional<std::size_t>>> resource_of; // per block resource port: its resource node
-    std::vector<std::vector<std::size_t>> serve_depth;           // per block serve port: sum of callers' MAX_INFLIGHT
+    std::vector<std::optional<QosOverride>> edge_qos;  // per edge
+    std::vector<std::optional<Link>> edge_link;        // per edge: the graph's link
+    std::vector<std::vector<QueueSpec>> queue;         // effective queue per block input
+    std::vector<std::vector<std::optional<MaxWait>>>
+        max_wait;                                            // explicit MAX_WAIT per block input (graph > port > block)
+    std::vector<std::vector<std::vector<PortRef>>> targets;  // per block output: connected inputs
+    std::vector<std::vector<std::optional<PortRef>>> call_target;  // per block call port: provider (block, serve port)
+    std::vector<std::vector<std::optional<std::size_t>>> resource_of;  // per block resource port: its resource node
+    std::vector<std::vector<std::size_t>> serve_depth;  // per block serve port: sum of callers' MAX_INFLIGHT
 
     // Set by restrict(): the box's cross-box connections
-    std::vector<RemoteEndpoint> remote_out;                        // one per output that feeds other boxes
-    std::vector<std::vector<std::optional<std::size_t>>> remote_of; // per block output: index into remote_out
-    std::vector<RemoteEndpoint> remote_in;                         // one per (source output, this box)
-    std::vector<std::vector<PortRef>> remote_in_targets;           // per remote_in: inputs it feeds
+    std::vector<RemoteEndpoint> remote_out;                          // one per output that feeds other boxes
+    std::vector<std::vector<std::optional<std::size_t>>> remote_of;  // per block output: index into remote_out
+    std::vector<RemoteEndpoint> remote_in;                           // one per (source output, this box)
+    std::vector<std::vector<PortRef>> remote_in_targets;             // per remote_in: inputs it feeds
 
     // Set by restrict(): the box's ROS boundary ports
-    std::vector<RosEndpoint> ros_in;                                // per ROS input block output
-    std::vector<PortRef> ros_in_ref;                                // per ros_in: (block, output) in this box
-    std::vector<std::vector<std::optional<std::size_t>>> ros_in_of; // per block output: index into ros_in
-    std::vector<RosEndpoint> ros_out;                               // per ROS output block input
-    std::vector<PortRef> ros_out_ref;                               // per ros_out: (block, input) in this box
-    std::vector<std::vector<std::optional<std::size_t>>> ros_out_of; // per block input: index into ros_out
+    std::vector<RosEndpoint> ros_in;                                  // per ROS input block output
+    std::vector<PortRef> ros_in_ref;                                  // per ros_in: (block, output) in this box
+    std::vector<std::vector<std::optional<std::size_t>>> ros_in_of;   // per block output: index into ros_in
+    std::vector<RosEndpoint> ros_out;                                 // per ROS output block input
+    std::vector<PortRef> ros_out_ref;                                 // per ros_out: (block, input) in this box
+    std::vector<std::vector<std::optional<std::size_t>>> ros_out_of;  // per block input: index into ros_out
 
     // Set by restrict(): the box's ROS service blocks
     std::vector<RosServiceEndpoint> srv_in, srv_out;
@@ -148,7 +149,8 @@ struct ResolvedType {
 };
 // The type of each block's variable (empty: none, or nothing fixes it), from the connections between block ports.
 // desc: per g.blocks, null when unknown. report (optional) receives conflicts and variables left unresolved.
-std::vector<std::optional<ResolvedType>> resolve_type_vars(const GraphSpec& g, const std::vector<const BlockDescriptor*>& desc,
+std::vector<std::optional<ResolvedType>> resolve_type_vars(const GraphSpec& g,
+                                                           const std::vector<const BlockDescriptor*>& desc,
                                                            LoadReport* report);
 
 // Resolves names and edges; reports unknown blocks / ports, type mismatches and fan-in as errors.

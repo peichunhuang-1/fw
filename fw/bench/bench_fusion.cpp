@@ -48,7 +48,7 @@ void sink_b(const int&) {
 }
 
 // Written only by their handlers (a block runs one call at a time); read after deactivate
-std::vector<std::int64_t> tick_at;  // when the Ticker's handler ran
+std::vector<std::int64_t> tick_at;   // when the Ticker's handler ran
 std::vector<std::int64_t> tick_e2e;  // Ticker handler -> sink_p, through 4 blocks
 struct Ticker {
     void operator()(std::int64_t& out) {
@@ -84,16 +84,16 @@ void print(const char* name, const Summary& s) {
 }
 
 void wait_for(int which, std::uint64_t target) {
-    while (arrived_count[which].load(std::memory_order_acquire) < target) {
-    }
+    while (arrived_count[which].load(std::memory_order_acquire) < target) {}
 }
 
 // push -> N fwd -> sink, one message in flight at a time
 Summary chain(int n, int rounds) {
     fw::GraphSpec g;
     g.add("b0", "fwd");
-    for (int i = 1; i < n; ++i) g.add("b" + std::to_string(i), "fwd").connect("b" + std::to_string(i - 1) + ".y",
-                                                                               "b" + std::to_string(i) + ".x");
+    for (int i = 1; i < n; ++i)
+        g.add("b" + std::to_string(i), "fwd")
+            .connect("b" + std::to_string(i - 1) + ".y", "b" + std::to_string(i) + ".x");
     g.add("s", "sink_a").connect("b" + std::to_string(n - 1) + ".y", "s.x");
     fw::Container c(g);
     if (c.configure() != fw::Result::ok || c.activate() != fw::Result::ok) std::abort();
@@ -146,8 +146,9 @@ std::vector<std::int64_t> jitter(const std::vector<std::int64_t>& at, std::int64
 void period(int seconds) {
     fw::GraphSpec g;
     g.add("t", "Ticker").add("b0", "fwd64").connect("t.out", "b0.x");
-    for (int i = 1; i < 4; ++i) g.add("b" + std::to_string(i), "fwd64").connect("b" + std::to_string(i - 1) + ".y",
-                                                                                 "b" + std::to_string(i) + ".x");
+    for (int i = 1; i < 4; ++i)
+        g.add("b" + std::to_string(i), "fwd64")
+            .connect("b" + std::to_string(i - 1) + ".y", "b" + std::to_string(i) + ".x");
     g.add("s", "sink_p").connect("b3.y", "s.x");
     tick_at.clear();
     tick_e2e.clear();

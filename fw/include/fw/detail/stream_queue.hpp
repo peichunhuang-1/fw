@@ -28,7 +28,8 @@ inline std::uint64_t get_le(const char* p, int n) {
     return v;
 }
 
-inline std::string stream_frame(std::uint32_t channel, std::int64_t log_time, const std::uint8_t* data, std::size_t size) {
+inline std::string stream_frame(std::uint32_t channel, std::int64_t log_time, const std::uint8_t* data,
+                                std::size_t size) {
     std::string f;
     f.reserve(kStreamHeader + size);
     f.push_back('\0');
@@ -48,12 +49,12 @@ inline std::string with_channel(const std::string& frame, std::uint32_t channel)
 
 struct StreamMessage {
     bool frame = false;
-    std::string line;           // a JSON line, without its '\n'
-    std::string raw;            // a frame as it came
+    std::string line;  // a JSON line, without its '\n'
+    std::string raw;   // a frame as it came
     std::uint32_t channel = 0;
     std::int64_t log_time = 0;
-    std::size_t payload = 0;    // offset of the payload in raw
-    bool broken = false;        // no message: a frame whose length cannot be, so nothing after it can be read
+    std::size_t payload = 0;  // offset of the payload in raw
+    bool broken = false;      // no message: a frame whose length cannot be, so nothing after it can be read
 };
 
 // Reads the next whole message of buf at off and moves off past it; false: none yet, or (m.broken) there never will

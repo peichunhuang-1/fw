@@ -98,12 +98,13 @@ struct Sink {
     std::mutex mu;
     std::vector<std::tuple<fw::TapEndpoint, std::int64_t, int>> got;  // endpoint, stamp, value
     std::function<void(std::size_t, const fw::TapEndpoint&, const fw::AnyMsg&, const std::uint8_t*, std::size_t)> fn() {
-        return [this](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d, std::size_t n) {
-            int v = 0;
-            if (n == sizeof(int)) std::memcpy(&v, d, sizeof(int));
-            std::lock_guard<std::mutex> lk(mu);
-            got.emplace_back(ep, m.stamp.ns, v);
-        };
+        return
+            [this](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d, std::size_t n) {
+                int v = 0;
+                if (n == sizeof(int)) std::memcpy(&v, d, sizeof(int));
+                std::lock_guard<std::mutex> lk(mu);
+                got.emplace_back(ep, m.stamp.ns, v);
+            };
     }
     std::vector<int> values() {
         std::lock_guard<std::mutex> lk(mu);
@@ -193,13 +194,13 @@ TEST_CASE(samples_on_the_ros_clock_skip_unchanged_and_carry_the_write_stamp) {
     b.set(27 * kMs);  // unchanged: skipped
     CHECK(wait_until([&] {
         const auto st = b.c->stats();
-            const auto* t = tap_stats(st, "cnt");
+        const auto* t = tap_stats(st, "cnt");
         return t && t->unchanged == 1;
     }));
     b.set(100 * kMs);  // missed samples are skipped: one more sample time, still unchanged
     CHECK(wait_until([&] {
         const auto st = b.c->stats();
-            const auto* t = tap_stats(st, "cnt");
+        const auto* t = tap_stats(st, "cnt");
         return t && t->unchanged == 2;
     }));
     b.c->push("u.x", fw::make_msg(4, fw::Time{333}));
@@ -207,7 +208,7 @@ TEST_CASE(samples_on_the_ros_clock_skip_unchanged_and_carry_the_write_stamp) {
     b.set(111 * kMs);
     CHECK(wait_until([&] { return b.sink.values().size() == 2; }));
     CHECK(b.sink.values().back() == 9);
-    b.set(50 * kMs);  // back in time: the schedule starts again, at 60 ms
+    b.set(50 * kMs);                     // back in time: the schedule starts again, at 60 ms
     std::this_thread::sleep_for(100ms);  // the timer sees 50 ms on its own (kicks close together are seen once)
     b.c->push("u.x", fw::make_msg(1, fw::Time{444}));
     CHECK(b.c->wait_quiescent(2s));
@@ -218,7 +219,8 @@ TEST_CASE(samples_on_the_ros_clock_skip_unchanged_and_carry_the_write_stamp) {
     CHECK(wait_until([&] { return b.sink.values().size() == 3; }));
     const auto s = b.c->stats();
     const auto* t = tap_stats(s, "cnt");
-    CHECK(t && t->sampled == 3 && t->unchanged == 2 && t->written == 3 && t->bytes == 3 * sizeof(int) && t->port.empty());
+    CHECK(t && t->sampled == 3 && t->unchanged == 2 && t->written == 3 && t->bytes == 3 * sizeof(int) &&
+          t->port.empty());
     // Not sampled while inactive
     CHECK(b.c->deactivate() == fw::Result::ok);
     b.c->push("u.x", fw::make_msg(1, fw::Time{555}));
@@ -273,8 +275,8 @@ TEST_CASE(versioned_and_cow_samples_do_not_hold_writers_others_do) {
         b.c->push(in, fw::make_msg(2, fw::Time{2}));
         CHECK(b.c->wait_quiescent(2s));
         const auto took = std::chrono::steady_clock::now() - t0;
-        if (mode < 2) CHECK(took < 150ms);   // the writer did not wait for the sample
-        else CHECK(took > 150ms);            // it waited for the read lock held through the conversion
+        if (mode < 2) CHECK(took < 150ms);  // the writer did not wait for the sample
+        else CHECK(took > 150ms);           // it waited for the read lock held through the conversion
         CHECK(wait_until([&] { return b.sink.values().size() == 1; }));
         slow_ms = 0;
         CHECK(b.sink.values() == std::vector<int>{1});  // the state when sampled

@@ -32,7 +32,7 @@ public:
     // A writer factory makes a plugin for the type written into it (built-in out:// and state://): one per type,
     // kept here. A prefix may have a source factory and a writer factory that make the same descriptor (state://).
     // source: the output written from (null for a WriteFile<T> call); the factory refuses a type it cannot write. A
-    // variant names the descriptor apart from the source factory's (config:// with a proposal port: "config:<type>+propose")
+    // variant names the descriptor apart from the source factory's (config:<type>+propose: with a proposal port)
     using WriterFactory = BlockDescriptor (*)(TypeId type, const OutputPortDesc* source, std::string& error);
     void add_writer_factory(const std::string& prefix, WriterFactory make, std::string variant = {});
     // The plugin of a prefix that a connection writes `type` into; null with `error` set when there is none

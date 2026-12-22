@@ -48,12 +48,13 @@ void Container::Core::mark_runnable(BlockRt& b, std::size_t h, SteadyTime now) {
 void Container::Core::purge_expired(InputRt& in) {
     if (in.kind != InputRt::Kind::request) return;
     const auto n = in.items.size();
-    in.items.erase(std::remove_if(in.items.begin(), in.items.end(),
-                                  [](const Item& it) {
-                                      return static_cast<const detail::RequestAny*>(it.msg.data.get())
-                                                 ->record->state.load() == detail::CallRecord::State::done;
-                                  }),
-                   in.items.end());
+    in.items.erase(
+        std::remove_if(in.items.begin(), in.items.end(),
+                       [](const Item& it) {
+                           return static_cast<const detail::RequestAny*>(it.msg.data.get())->record->state.load() ==
+                                  detail::CallRecord::State::done;
+                       }),
+        in.items.end());
     in.expired.add(n - in.items.size());
 }
 
@@ -71,7 +72,8 @@ std::optional<Work> Container::Core::claim(BlockRt& b) {
 // first, wherever it is claimed
 bool Container::Core::emergency_queued(const BlockRt& b) {
     for (std::size_t i = 0; i < b.n_in; ++i)
-        if (!b.in[i].items.empty() && b.in[i].handler >= 0 && b.h[static_cast<std::size_t>(b.in[i].handler)].d->emergency)
+        if (!b.in[i].items.empty() && b.in[i].handler >= 0 &&
+            b.h[static_cast<std::size_t>(b.in[i].handler)].d->emergency)
             return true;
     return false;
 }
@@ -86,7 +88,8 @@ GroupRt*& Container::Core::current_group() {
 std::optional<Work> Container::Core::claim_inner(BlockRt& b) {
     // A group's member runs on its group's thread only, in the cycle's order; it keeps its place in a resource's
     // queue (the group waits there). Its pending SAFE_STOP and its emergency data run wherever claimed
-    if (b.group && current_group() != b.group && !(b.actuator && (b.actuator->pending || emergency_queued(b)))) return std::nullopt;
+    if (b.group && current_group() != b.group && !(b.actuator && (b.actuator->pending || emergency_queued(b))))
+        return std::nullopt;
     // restart before has_handlers: a restart changes the instance without mu, while restart says so. An
     // actuator's SAFE_STOP does not wait for a restart's backoff: the old instance stops its hardware
     const bool stop_in_backoff = b.actuator && b.actuator->pending && b.restart == BlockRt::Restart::backoff;
@@ -166,7 +169,8 @@ bool Container::Core::take_resources(BlockRt& b, std::size_t h, Work& w) {
     if (ports.empty()) return true;
     std::vector<ResourceRt*> rs;
     for (auto k : ports)
-        if (b.res[k] && !b.res[k]->file && std::find(rs.begin(), rs.end(), b.res[k]) == rs.end()) rs.push_back(b.res[k]);
+        if (b.res[k] && !b.res[k]->file && std::find(rs.begin(), rs.end(), b.res[k]) == rs.end())
+            rs.push_back(b.res[k]);
     std::sort(rs.begin(), rs.end());
     std::vector<std::unique_lock<std::mutex>> held;
     for (auto* r : rs) held.emplace_back(r->mu);
@@ -187,7 +191,7 @@ bool Container::Core::take_resources(BlockRt& b, std::size_t h, Work& w) {
         ResourceRt* r = b.res[k];
         const auto& pd = b.desc->resources[k];
         if (!r || pd.nonblocking || r->file) continue;  // NONBLOCKING never waits (below); a fw::File takes no lock
-        if (r->versioned && !pd.write) continue;  // nor does a versioned read: it takes the published version
+        if (r->versioned && !pd.write) continue;        // nor does a versioned read: it takes the published version
         const bool free = pd.write ? (!r->writer && r->readers == 0) : !r->writer;
         if (!free || !ahead_ok(r, pd.write)) {
             busy = r;
@@ -307,7 +311,9 @@ void Container::Core::release_resources(Work& w, bool versions) {
     w.locks.clear();
     for (auto& [r, v] : written)
         if (r->node && dispatch)
-            emit_source(*r->node, 0, AnyMsg{type_id<ResourceVersion>(), w.stamp, nullptr, std::make_shared<ResourceVersion>(ResourceVersion{v})});
+            emit_source(*r->node, 0,
+                        AnyMsg{type_id<ResourceVersion>(), w.stamp, nullptr,
+                               std::make_shared<ResourceVersion>(ResourceVersion{v})});
     drain_wakes();
 }
 
@@ -340,7 +346,7 @@ std::optional<Work> Container::Core::claim_locked(BlockRt& b) {
     std::optional<std::size_t> best_port;
     constexpr std::size_t none_tick = ~std::size_t{0};
     std::size_t best_tick = none_tick;  // a plain index: GCC 11 cannot follow an optional through the branches below
-    bool best_emergency = false;  // an actuator's emergency ports go before its commands
+    bool best_emergency = false;        // an actuator's emergency ports go before its commands
     // A group's member claimed outside its group's thread: its emergency data only (claim_inner)
     const bool emergency_only = b.group && current_group() != b.group;
     for (std::size_t i = 0; i < b.in.size(); ++i) {
@@ -388,9 +394,10 @@ std::optional<Work> Container::Core::claim_locked(BlockRt& b) {
     w.b = &b;
     // Its resources first: when one is busy, the work stays where it is and the block waits in that
     // resource's queue (the worker does other work)
-    if (!take_resources(b, best_group ? group_h
-                           : best_port ? static_cast<std::size_t>(b.in[*best_port].handler)
-                                       : best_tick,
+    if (!take_resources(b,
+                        best_group  ? group_h
+                        : best_port ? static_cast<std::size_t>(b.in[*best_port].handler)
+                                    : best_tick,
                         w)) {
         b.lock_wait = true;
         return std::nullopt;
@@ -409,7 +416,8 @@ std::optional<Work> Container::Core::claim_locked(BlockRt& b) {
         if (in.track && g.it.runnable_since) {
             Sample s{now, ns(now - *g.it.runnable_since), busy_now(b, now)};
             for (std::size_t k = 0; k < s.busy_ns.size(); ++k)
-                s.busy_ns[k] = k == w.h ? 0 : s.busy_ns[k] - (k < g.it.busy_snapshot.size() ? g.it.busy_snapshot[k] : 0);
+                s.busy_ns[k] = k == w.h ? 0
+                                        : s.busy_ns[k] - (k < g.it.busy_snapshot.size() ? g.it.busy_snapshot[k] : 0);
             in.samples.push_back(std::move(s));
             in.records = in.samples.size();
         }
@@ -513,9 +521,7 @@ bool Container::Core::want_safe_stop(BlockRt& b, StopReason why) {
 
 // b.mu held: the stamp of an actuator's SAFE_STOP: the ROS time, but not before the last command
 // it handled since activate
-Time Container::Core::stop_stamp(const BlockRt& b, Time now) {
-    return Time{std::max(now.ns, b.actuator->last_ns)};
-}
+Time Container::Core::stop_stamp(const BlockRt& b, Time now) { return Time{std::max(now.ns, b.actuator->last_ns)}; }
 
 // b.mu not held, b not claimed by the caller: its SAFE_STOP runs as soon as the block is free
 void Container::Core::post_safe_stop(BlockRt& b, StopReason why) {
@@ -649,10 +655,9 @@ void Container::Core::device_write(BlockRt& t, std::size_t port, const AnyMsg& m
         }
         if (stopped)
             set_health(*a, HealthSource::actuator, Health::error,
-                       "device '" + t.name + "' could not write its stop value ('" + t.in[port].name + "' threw: " +
-                           err + "); the hardware may not have stopped");
-        else
-            post_safe_stop(*a, StopReason::error);
+                       "device '" + t.name + "' could not write its stop value ('" + t.in[port].name +
+                           "' threw: " + err + "); the hardware may not have stopped");
+        else post_safe_stop(*a, StopReason::error);
     }
 }
 
@@ -668,8 +673,9 @@ void Container::Core::wake_group_of(BlockRt& t) {
 void Container::Core::safe_stop_done(BlockRt& b, StopReason why, bool ok, const std::string& error) {
     b.actuator->safe_stops[static_cast<std::size_t>(why)].add();
     if (!ok)  // a stop that failed is never quiet
-        set_health(b, HealthSource::actuator, Health::error,
-                   std::string("SAFE_STOP (") + to_string(why) + ") threw: " + error + "; the hardware may not have stopped");
+        set_health(
+            b, HealthSource::actuator, Health::error,
+            std::string("SAFE_STOP (") + to_string(why) + ") threw: " + error + "; the hardware may not have stopped");
 }
 
 // Without idle_mu: a waiter that misses this notify sees the count on its next short wait (wait_counter_zero)
@@ -703,9 +709,7 @@ bool Container::Core::call(BlockRt& b, std::size_t h, Invocation& inv, InvCtx& c
             b.inst->invoke(h, inv);
         }
         return true;
-    } catch (const std::exception& e) {
-        what = e.what();
-    } catch (...) {
+    } catch (const std::exception& e) { what = e.what(); } catch (...) {
         what = "a non-standard exception";
     }
     emit(Severity::error, "block '" + b.name + "' handler '" + b.h[h].d->name + "' threw: " + what);

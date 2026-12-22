@@ -30,8 +30,7 @@ ParamNode param_node(const YAML::Node& y) {
                 n.items.push_back(param_node(kv.second));
             }
             break;
-        default:
-            n.kind = ParamNode::Kind::null;
+        default: n.kind = ParamNode::Kind::null;
     }
     return n;
 }
@@ -78,8 +77,8 @@ ParamNode parse_param_yaml(const std::string& text, const std::string& file) {
     try {
         y = YAML::Load(text);
     } catch (const YAML::Exception& e) {
-        throw std::runtime_error(file + ":" + std::to_string(e.mark.line + 1) + ":" + std::to_string(e.mark.column + 1) +
-                                 ": " + e.msg);
+        throw std::runtime_error(file + ":" + std::to_string(e.mark.line + 1) + ":" +
+                                 std::to_string(e.mark.column + 1) + ": " + e.msg);
     }
     ParamNode n = internal::param_node(y);
     if (n.kind == ParamNode::Kind::null) n.line = n.column = 0;
@@ -105,7 +104,8 @@ const ParamNode* param_pointer(const ParamNode& root, std::string_view pointer, 
     }
     while (i < pointer.size()) {
         const std::size_t next = pointer.find('/', i + 1);
-        std::string token(pointer.substr(i + 1, next == std::string_view::npos ? std::string_view::npos : next - i - 1));
+        std::string token(
+            pointer.substr(i + 1, next == std::string_view::npos ? std::string_view::npos : next - i - 1));
         for (std::size_t p; (p = token.find("~1")) != std::string::npos;) token.replace(p, 2, "/");
         for (std::size_t p; (p = token.find("~0")) != std::string::npos;) token.replace(p, 2, "~");
         const ParamNode* child = nullptr;
@@ -145,7 +145,8 @@ std::string param_flow(const ParamNode& n) {
         }
         case ParamNode::Kind::map: {
             std::string s = "{";
-            for (std::size_t i = 0; i < n.items.size(); ++i) s += (i ? ", " : "") + n.keys[i].name + ": " + param_flow(n.items[i]);
+            for (std::size_t i = 0; i < n.items.size(); ++i)
+                s += (i ? ", " : "") + n.keys[i].name + ": " + param_flow(n.items[i]);
             return s + "}";
         }
     }

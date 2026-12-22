@@ -34,8 +34,7 @@ void collect(fw::Msg<int> x) {
 std::atomic<int> drv_count{0};
 void counter_drv(fw::DriverContext& ctx) {
     for (int i = 1; i <= drv_count && ctx.ok(); ++i) ctx.emit("out", i, fw::Time{i * 1000});
-    while (ctx.sleep_for(5ms)) {
-    }
+    while (ctx.sleep_for(5ms)) {}
 }
 
 // Sends three and ends (EOS)
@@ -91,9 +90,8 @@ FW_REGISTER_ALGORITHM(relay_stream, INPUTS(("x", int, trigger)), OUTPUTS(("y", i
 FW_REGISTER_ALGORITHM(collect, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))));
 FW_REGISTER_DRIVER(counter_drv, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(ending_drv, OUTPUTS(("out", int)));
-FW_REGISTER_ALGORITHM_CLASS(Caller,
-    ON(("go", int, trigger), &Caller::on_go, USES("svc")),
-    CALLS(("svc", Svc), &Caller::on_reply));
+FW_REGISTER_ALGORITHM_CLASS(Caller, ON(("go", int, trigger), &Caller::on_go, USES("svc")),
+                            CALLS(("svc", Svc), &Caller::on_reply));
 FW_REGISTER_ALGORITHM_CLASS(Provider, SERVES(("svc", Svc), &Provider::serve));
 FW_REGISTER_ALGORITHM(latest_sum, INPUTS(("tick", int, trigger), ("fb", int, latest, INIT(0))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(gate, INPUTS(("x", int, trigger, QUEUE(1, drop_oldest))));
@@ -168,7 +166,9 @@ bool has(const std::vector<std::string>& v, const std::string& s) {
 }
 
 template <class T>
-fw::Msg<T> msg(T v, std::int64_t stamp = 0) { return fw::make_msg(std::move(v), fw::Time{stamp}); }
+fw::Msg<T> msg(T v, std::int64_t stamp = 0) {
+    return fw::make_msg(std::move(v), fw::Time{stamp});
+}
 
 // Connects one box's egress to another box's push_remote by topic, through the codecs (what the ROS
 // boundary does over DDS)
@@ -192,7 +192,8 @@ struct Bridge {
             const auto ins = to->remote_inputs();
             for (std::size_t k = 0; k < ins.size(); ++k) {
                 if (ins[k].topic != out.topic) continue;
-                fw::AnyMsg r{ins[k].type, m.stamp, nullptr, ins[k].codec->from_cdr(bytes.data(), bytes.size(), nullptr)};
+                fw::AnyMsg r{ins[k].type, m.stamp, nullptr,
+                             ins[k].codec->from_cdr(bytes.data(), bytes.size(), nullptr)};
                 to->push_remote(k, r);
             }
             return bytes.size();
@@ -245,7 +246,8 @@ TEST_CASE(each_box_runs_its_part) {
     }
     const auto sa = a.stats(), sb = b.stats();
     CHECK(sa.remote_out.size() == 1 && sa.remote_out[0].sent == 1 && sa.remote_out[0].serialize.count == 1);
-    CHECK(sa.remote_out.size() == 1 && sa.remote_out[0].bytes == sizeof(int) && sa.remote_out[0].max_bytes == sizeof(int));
+    CHECK(sa.remote_out.size() == 1 && sa.remote_out[0].bytes == sizeof(int) &&
+          sa.remote_out[0].max_bytes == sizeof(int));
     CHECK(sb.remote_in.size() == 1 && sb.remote_in[0].received == 1);
     a.shutdown();
     b.shutdown();
@@ -330,7 +332,8 @@ TEST_CASE(a_remote_arrival_is_counted_once_its_work_is_seen) {
     bool pushed = true;
     while (std::chrono::steady_clock::now() < end && early == 0 && pushed && n < 200000) {
         ++n;
-        pushed = b.push_remote(0, {"fw/int32", fw::Time{n}, nullptr, std::make_shared<int>(n)}) == fw::PushResult::accepted;
+        pushed = b.push_remote(0, {"fw/int32", fw::Time{n}, nullptr, std::make_shared<int>(n)}) ==
+                 fw::PushResult::accepted;
         CHECK(b.wait_quiescent(1s));
     }
     done = true;
@@ -362,7 +365,7 @@ TEST_CASE(an_ended_remote_input_says_what_it_lost) {
     for (int i = 0; i < 2000 && !gate_entered; ++i) std::this_thread::sleep_for(1ms);
     CHECK(gate_entered.load());
     for (int i = 0; i < 3; ++i) CHECK(b.push_remote(0, m) == fw::PushResult::accepted);  // queue of 1: 2 dropped
-    b.note_remote(0, fw::RemoteEvent::lost, 3);  // sequence gaps: 3
+    b.note_remote(0, fw::RemoteEvent::lost, 3);                                          // sequence gaps: 3
     gate_open = true;
     CHECK(b.wait_quiescent(2s));
     CHECK(!logs.contains("ended; box"));
@@ -374,7 +377,8 @@ TEST_CASE(an_ended_remote_input_says_what_it_lost) {
         for (const auto& l : logs.lines) {
             if (l.find("ended; box") == std::string::npos) continue;
             ++said;
-            CHECK(l.find("input /fw/a/r1/y ended; box 'b' lost 6 of its message(s) (received 4): ") != std::string::npos);
+            CHECK(l.find("input /fw/a/r1/y ended; box 'b' lost 6 of its message(s) (received 4): ") !=
+                  std::string::npos);
             CHECK(l.find("3 lost on the way") != std::string::npos);
             CHECK(l.find("1 turned away") != std::string::npos);
             CHECK(l.find("2 dropped by full input queues (g.x 2)") != std::string::npos);
@@ -478,8 +482,9 @@ TEST_CASE(a_latest_value_after_a_remote_input_ended_is_turned_away) {
 
 TEST_CASE(egress_failures_are_counted_and_logged_once) {
     Logs logs;
-    fw::Container a(two_boxes(), {nullptr, logs.sink(), "a",
-                                  [](std::size_t, const fw::AnyMsg&) -> std::size_t { throw std::runtime_error("no route"); }});
+    fw::Container a(two_boxes(), {nullptr, logs.sink(), "a", [](std::size_t, const fw::AnyMsg&) -> std::size_t {
+                                      throw std::runtime_error("no route");
+                                  }});
     CHECK(a.configure() == fw::Result::ok);
     CHECK(a.activate() == fw::Result::ok);
     for (int i = 0; i < 3; ++i) {
@@ -562,7 +567,8 @@ TEST_CASE(eos_done_waits_for_the_cross_box_ends) {
     std::atomic<int> handed{0};
     std::atomic<bool> early{false};
     fw::Container* box = nullptr;
-    fw::Container::Options o{nullptr, logs.sink(), "a", [](std::size_t, const fw::AnyMsg&) -> std::size_t { return 0; }};
+    fw::Container::Options o{nullptr, logs.sink(), "a",
+                             [](std::size_t, const fw::AnyMsg&) -> std::size_t { return 0; }};
     o.remote_output_ended = [&](std::size_t) {
         std::this_thread::sleep_for(100ms);  // slow to hand on: eos_done polled meanwhile must still say no
         if (box->eos_done()) early = true;
@@ -585,7 +591,10 @@ TEST_CASE(cross_box_qos) {
         fw::GraphSpec g;
         g.box("a");
         g.box("b");
-        g.add("r", "relay_stream_w", "a").add("p", "relay_w", "a").add("s1", "collect_w", "b").add("s2", "collect_w", "b");
+        g.add("r", "relay_stream_w", "a")
+            .add("p", "relay_w", "a")
+            .add("s1", "collect_w", "b")
+            .add("s2", "collect_w", "b");
         g.connect("r.y", "s1.x").connect("p.y", "s2.x", fw::QosOverride{fw::Reliability::reliable, 8});
         fw::Container a(g, {nullptr, [](fw::Severity, const std::string&) {}, "a"});
         CHECK(a.validate().ok());
@@ -621,7 +630,10 @@ TEST_CASE(cross_box_qos) {
         fw::GraphSpec g;
         g.box("a");
         g.box("b");
-        g.add("p", "relay_w", "a").add("q", "relay_stream_w", "a").add("l", "latest_sum_w", "b").add("s", "collect_w", "b");
+        g.add("p", "relay_w", "a")
+            .add("q", "relay_stream_w", "a")
+            .add("l", "latest_sum_w", "b")
+            .add("s", "collect_w", "b");
         g.connect("p.y", "l.fb").connect("p.y", "s.x").connect("q.y", "l.tick");
         fw::Container a(g, {nullptr, [](fw::Severity, const std::string&) {}, "a"});
         CHECK(a.configure() == fw::Result::ok);
@@ -638,10 +650,12 @@ TEST_CASE(cross_box_qos) {
             if (i.topic != "/fw/a/p/y") continue;
             if (i.latest) {
                 ++latest;
-                CHECK(i.reliability == fw::Reliability::reliable && i.durability == fw::Durability::transient_local && i.depth == 1);
+                CHECK(i.reliability == fw::Reliability::reliable && i.durability == fw::Durability::transient_local &&
+                      i.depth == 1);
             } else {
                 ++trig;
-                CHECK(i.reliability == fw::Reliability::best_effort && i.durability == fw::Durability::volatile_ && i.depth == 16);
+                CHECK(i.reliability == fw::Reliability::best_effort && i.durability == fw::Durability::volatile_ &&
+                      i.depth == 16);
             }
         }
         CHECK(latest == 1 && trig == 1);
@@ -652,13 +666,15 @@ TEST_CASE(cross_box_qos) {
         for (std::size_t k = 0; k < ins.size(); ++k)
             if (ins[k].topic == "/fw/a/p/y") (ins[k].latest ? li : ti) = k;
         got.clear();
-        CHECK(b.push_remote(li, {"fw/int32", fw::Time{5}, nullptr, std::make_shared<int>(40)}) == fw::PushResult::accepted);
+        CHECK(b.push_remote(li, {"fw/int32", fw::Time{5}, nullptr, std::make_shared<int>(40)}) ==
+              fw::PushResult::accepted);
         CHECK(b.wait_quiescent(1s));
         {
             std::lock_guard<std::mutex> lk(got_mu);
             CHECK(got.empty());  // the latest subscription does not trigger collect
         }
-        CHECK(b.push_remote(ti, {"fw/int32", fw::Time{6}, nullptr, std::make_shared<int>(41)}) == fw::PushResult::accepted);
+        CHECK(b.push_remote(ti, {"fw/int32", fw::Time{6}, nullptr, std::make_shared<int>(41)}) ==
+              fw::PushResult::accepted);
         CHECK(b.wait_quiescent(1s));
         {
             std::lock_guard<std::mutex> lk(got_mu);
@@ -678,7 +694,8 @@ TEST_CASE(cross_box_qos) {
         CHECK(fw::Container(gs, {nullptr, {}, "a"}).validate().ok());
         // weakening the latest connection to best_effort is a warning
         g.edges[0].qos = fw::QosOverride{fw::Reliability::best_effort, std::nullopt};
-        CHECK(has(fw::Container(g, {nullptr, {}, "a"}).validate().warnings, "a best_effort override on a connection into a latest input"));
+        CHECK(has(fw::Container(g, {nullptr, {}, "a"}).validate().warnings,
+                  "a best_effort override on a connection into a latest input"));
     }
     {  // weakening STREAM(4) is an error
         fw::GraphSpec g;
@@ -735,7 +752,8 @@ TEST_CASE(box_load_checks) {
         g.add("r", "relay", "a").add("s", "collect", "x").add("t", "collect");
         auto e = errors(g);
         CHECK(has(e, "block 's' is in box 'x', which is not declared"));
-        CHECK(has(e, "block 't' is in box 'box', which is not declared (a block without a box is in the default box 'box')"));
+        CHECK(has(
+            e, "block 't' is in box 'box', which is not declared (a block without a box is in the default box 'box')"));
         CHECK(has(fw::Container(g).validate().errors, "the graph has 2 boxes; choose the one this container runs"));
         CHECK(has(errors(g, "zzz"), "box 'zzz' is not declared in the graph"));
     }
@@ -770,7 +788,8 @@ TEST_CASE(cross_box_link) {
         for (const auto& o : a.remote_outputs()) {
             if (o.topic == "/fw/a/p/y") {  // to b twice: a trigger input and a latest one, two readers
                 CHECK(o.over_ros == !prod);
-                CHECK(prod ? (o.shm_readers == std::vector<std::string>{"b#stream", "b#latest"}) : o.shm_readers.empty());
+                CHECK(prod ? (o.shm_readers == std::vector<std::string>{"b#stream", "b#latest"})
+                           : o.shm_readers.empty());
             }
             if (o.topic == "/fw/a/q/y") {  // to b (the profile's) and to c (link: ros)
                 CHECK(o.over_ros);
@@ -803,7 +822,8 @@ TEST_CASE(cross_box_link) {
     {
         auto g = two_boxes();
         g.edges[2].link = fw::Link::ros;  // s1.x has none: one subscription of box b, two ways to travel
-        CHECK(has(fw::Container(g, {nullptr, {}, "a"}).validate().errors, "through one subscription, so they travel alike"));
+        CHECK(has(fw::Container(g, {nullptr, {}, "a"}).validate().errors,
+                  "through one subscription, so they travel alike"));
         g.edges[1].link = fw::Link::ros;
         CHECK(fw::Container(g, {nullptr, {}, "a"}).validate().ok());
     }

@@ -78,7 +78,6 @@ bool wait_until(F f, std::chrono::milliseconds limit) {
     return true;
 }
 
-
 // Wall time: what a 200 Hz loop really gives
 std::atomic<int> rate_n{0}, wall_n{0};
 std::atomic<std::int64_t> after_stall_ns{0};
@@ -92,8 +91,7 @@ void stall_drv(fw::DriverContext& ctx) {  // 10 ms periods; one iteration takes 
     for (int k = 0; k < 3; ++k)
         if (!ctx.sleep_period(10ms)) return;
     after_stall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - a).count();
-    while (ctx.sleep_for(5ms)) {
-    }
+    while (ctx.sleep_for(5ms)) {}
 }
 void wall_tick() { ++wall_n; }
 
@@ -113,7 +111,9 @@ struct Box {
     std::shared_ptr<TestClock> clock = std::make_shared<TestClock>();
     Logs logs;
     std::unique_ptr<fw::Container> c;
-    explicit Box(const fw::GraphSpec& g) { c = std::make_unique<fw::Container>(g, fw::Container::Options{clock, logs.sink()}); }
+    explicit Box(const fw::GraphSpec& g) {
+        c = std::make_unique<fw::Container>(g, fw::Container::Options{clock, logs.sink()});
+    }
     // Moves simulated time and tells the box, as BoxNode does on /clock
     void set(std::int64_t ns) {
         clock->t = ns;
@@ -183,7 +183,7 @@ TEST_CASE(forward_jump_ticks_once_or_catches_up) {
     b.c->wait_quiescent(2s);
     const auto p = got(plain), k = got(caught);
     CHECK(p.size() == 1 && p[0] == t0 + 1000 * ms_ns);  // once, now, the missed ones skipped
-    CHECK(k.size() == 10);                               // catchup: every missed tick
+    CHECK(k.size() == 10);                              // catchup: every missed tick
     for (std::size_t i = 0; i < k.size(); ++i) CHECK(k[i] == t0 + static_cast<std::int64_t>(i + 1) * 100 * ms_ns);
     // and on from there: the next plain tick 10 ms after the jump
     b.set(t0 + 1010 * ms_ns);
@@ -233,10 +233,12 @@ TEST_CASE(settled_after_a_reset_waits_for_the_new_time) {
     CHECK(!b.c->settled(fw::Time{0}));
     for (std::int64_t t = 0; t <= 12 * ms_ns; t += 2 * ms_ns) {  // as the lockstep loop steps
         b.set(t);
-        CHECK(wait_until([&] {
-            b.c->clock_changed();
-            return b.c->settled(fw::Time{t});
-        }, 2000ms));
+        CHECK(wait_until(
+            [&] {
+                b.c->clock_changed();
+                return b.c->settled(fw::Time{t});
+            },
+            2000ms));
     }
     b.settle();
     const auto p = got(plain);

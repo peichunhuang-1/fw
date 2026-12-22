@@ -18,7 +18,8 @@ int params(int argc, char** argv) {
     if (root.empty()) root = project_root_from(fs::current_path());
     else root = fs::absolute(root).lexically_normal().string();
     if (root.empty()) {
-        std::fprintf(stderr, "fw params: no package.xml in this folder or above; run it in the project or give --root\n");
+        std::fprintf(stderr,
+                     "fw params: no package.xml in this folder or above; run it in the project or give --root\n");
         return 1;
     }
     const std::string rw_root = fw::resolve_runtime_dir(root, runtime_dir);
@@ -30,7 +31,9 @@ int params(int argc, char** argv) {
             u = u.substr(c + 1);
         }
         if (u.rfind("robot://", 0) == 0) {
-            std::fprintf(stderr, "fw params: '%s': robot:// is read-only: a robot's hardware is changed in its robot.yaml\n", u.c_str());
+            std::fprintf(stderr,
+                         "fw params: '%s': robot:// is read-only: a robot's hardware is changed in its robot.yaml\n",
+                         u.c_str());
             return false;
         }
         if (u.rfind("config://", 0) != 0) {
@@ -52,21 +55,24 @@ int params(int argc, char** argv) {
             return 2;
         }
         if (!instance.empty()) {  // fw_agent finds the instance's overrides file and the key in it
-            const auto r = agent_request("{\"op\":\"set\"," + base + ",\"path\":\"\",\"instance\":" + fw::json_string(instance) +
-                                             ",\"file\":" + fw::json_string("config://" + file) + ",\"key\":" + fw::json_string(scope) +
-                                             ",\"value\":" + fw::json_string(rest[1]) + "}",
-                                         error);
+            const auto r = agent_request(
+                "{\"op\":\"set\"," + base + ",\"path\":\"\",\"instance\":" + fw::json_string(instance) +
+                    ",\"file\":" + fw::json_string("config://" + file) + ",\"key\":" + fw::json_string(scope) +
+                    ",\"value\":" + fw::json_string(rest[1]) + "}",
+                error);
             if (!r) {
                 std::fprintf(stderr, "fw params set: %s\n", error.c_str());
                 return 1;
             }
             if (!r["ok"].as<bool>()) {
                 if (r["error"]) std::fprintf(stderr, "fw params set: %s\n", r["error"].as<std::string>().c_str());
-                for (const auto& e : r["errors"]) std::fprintf(stderr, "fw params set: %s\n", e.as<std::string>().c_str());
+                for (const auto& e : r["errors"])
+                    std::fprintf(stderr, "fw params set: %s\n", e.as<std::string>().c_str());
                 return 1;
             }
             const std::string g = r["group"].as<std::string>();
-            std::printf("%s = %s: applied, pending (group '%s')%s\n", rest[0].c_str(), rest[1].c_str(), g.empty() ? "(default)" : g.c_str(),
+            std::printf("%s = %s: applied, pending (group '%s')%s\n", rest[0].c_str(), rest[1].c_str(),
+                        g.empty() ? "(default)" : g.c_str(),
                         r["persist"].as<bool>() ? "; fw params commit writes it to the instance's overrides file"
                                                 : "; PERSIST(never): never written to the file");
             return 0;
@@ -93,15 +99,19 @@ int params(int argc, char** argv) {
             return 1;
         }
         const std::string g = r["group"].as<std::string>();
-        std::printf("%s = %s: applied, pending (group '%s')%s\n", rest[0].c_str(), rest[1].c_str(), g.empty() ? "(default)" : g.c_str(),
-                    r["persist"].as<bool>() ? "; fw params commit writes it to the file" : "; PERSIST(never): never written to the file");
+        std::printf("%s = %s: applied, pending (group '%s')%s\n", rest[0].c_str(), rest[1].c_str(),
+                    g.empty() ? "(default)" : g.c_str(),
+                    r["persist"].as<bool>() ? "; fw params commit writes it to the file"
+                                            : "; PERSIST(never): never written to the file");
         return 0;
     }
     if (sub != "diff" && sub != "commit" && sub != "discard") return usage();
     if (rest.size() > 1 || (rest.size() == 1 && !parse_uri(rest[0]))) return usage();
     if (!instance.empty()) {
-        std::fprintf(stderr, "fw params %s: name the overrides file itself (config://<file>.yaml); an instance's changes are "
-                             "pending there\n", sub.c_str());
+        std::fprintf(stderr,
+                     "fw params %s: name the overrides file itself (config://<file>.yaml); an instance's changes are "
+                     "pending there\n",
+                     sub.c_str());
         return 2;
     }
     const std::string req = "{\"op\":" + fw::json_string(sub) + "," + base + ",\"file\":" + fw::json_string(file) +
@@ -123,26 +133,28 @@ int params(int argc, char** argv) {
             if (w != last) std::printf("%s\n", w.c_str());
             last = w;
             std::printf("  %s: %s -> %s", l["key"].as<std::string>().c_str(),
-                        l["now"].IsNull() ? "(not in the file)" : l["now"].as<std::string>().c_str(), l["value"].as<std::string>().c_str());
+                        l["now"].IsNull() ? "(not in the file)" : l["now"].as<std::string>().c_str(),
+                        l["value"].as<std::string>().c_str());
             if (l["conflict"].as<bool>()) std::printf("   CONFLICT: the file changed since this was set");
             if (!l["persist"].as<bool>()) std::printf("   (PERSIST(never): not saved)");
-            if (l["applied"] && !l["applied"].as<bool>()) std::printf("   (proposed by an algorithm: takes effect when committed)");
+            if (l["applied"] && !l["applied"].as<bool>())
+                std::printf("   (proposed by an algorithm: takes effect when committed)");
             std::printf("\n");
         }
         return 0;
     }
     if (sub == "commit") {
         for (const auto& l : r["written"])
-            std::printf("written: config/%s %s = %s\n", l["file"].as<std::string>().c_str(), l["key"].as<std::string>().c_str(),
-                        l["value"].as<std::string>().c_str());
+            std::printf("written: config/%s %s = %s\n", l["file"].as<std::string>().c_str(),
+                        l["key"].as<std::string>().c_str(), l["value"].as<std::string>().c_str());
         for (const auto& n : r["notes"]) std::printf("note: %s\n", n.as<std::string>().c_str());
         for (const auto& e : r["refused"]) std::fprintf(stderr, "not committed: %s\n", e.as<std::string>().c_str());
         if (r["written"].size() == 0 && r["refused"].size() == 0) std::printf("nothing to commit\n");
         return r["refused"].size() == 0 ? 0 : 1;
     }
     for (const auto& l : r["lines"])
-        std::printf("discarded: config/%s %s (%s)\n", l["file"].as<std::string>().c_str(), l["key"].as<std::string>().c_str(),
-                    l["value"].as<std::string>().c_str());
+        std::printf("discarded: config/%s %s (%s)\n", l["file"].as<std::string>().c_str(),
+                    l["key"].as<std::string>().c_str(), l["value"].as<std::string>().c_str());
     if (r["lines"].size() == 0) std::printf("nothing to discard\n");
     return 0;
 }

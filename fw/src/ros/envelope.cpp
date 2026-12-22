@@ -10,9 +10,9 @@
 namespace fw::ros {
 namespace {
 
-constexpr std::size_t kEncap = 4;        // CDR encapsulation header
-constexpr std::size_t kSeqOffset = 12;   // after the encapsulation and stamp
-constexpr std::size_t kTypeAt = 24;      // body offset of the type string: after stamp, seq and run
+constexpr std::size_t kEncap = 4;       // CDR encapsulation header
+constexpr std::size_t kSeqOffset = 12;  // after the encapsulation and stamp
+constexpr std::size_t kTypeAt = 24;     // body offset of the type string: after stamp, seq and run
 constexpr std::uint8_t kCdrLe[kEncap] = {0x00, 0x01, 0x00, 0x00};
 
 std::size_t align4(std::size_t body) { return (body + 3) & ~std::size_t{3}; }
@@ -71,7 +71,8 @@ bool decode_envelope(const rclcpp::SerializedMessage& in, EnvelopeView& out) {
     out.seq = get<std::uint64_t>(body + 8);
     out.run = get<std::uint64_t>(body + 16);
     const std::uint32_t type_len = get<std::uint32_t>(body + kTypeAt);
-    if (type_len == 0 || kTypeAt + 4 + std::size_t{type_len} > body_n || body[kTypeAt + 4 + type_len - 1] != 0) return false;
+    if (type_len == 0 || kTypeAt + 4 + std::size_t{type_len} > body_n || body[kTypeAt + 4 + type_len - 1] != 0)
+        return false;
     out.type = std::string_view(reinterpret_cast<const char*>(body + kTypeAt + 4), type_len - 1);
     const std::size_t len_at = align4(kTypeAt + 4 + type_len);
     if (len_at + 4 > body_n) return false;

@@ -95,7 +95,8 @@ bool up(const Node& n) {
 }
 
 // Calls and waits; empty optional: no response within the time
-std::optional<Trigger::Response> ask(const rclcpp::Client<Trigger>::SharedPtr& cl, std::chrono::milliseconds wait = 3000ms) {
+std::optional<Trigger::Response> ask(const rclcpp::Client<Trigger>::SharedPtr& cl,
+                                     std::chrono::milliseconds wait = 3000ms) {
     auto f = cl->async_send_request(std::make_shared<Trigger::Request>());
     if (f.wait_for(wait) != std::future_status::ready) {
         cl->remove_pending_request(f.request_id);
@@ -181,12 +182,12 @@ TEST_CASE(service_out_calls_external_servers) {
     CHECK(go() == fw::PushResult::accepted);  // no server yet: unavailable, degraded
     CHECK(wait_until([&] { return count() == 1; }));
     CHECK(health_of(box->box().stats(), "out") == fw::Health::degraded);
-    auto server = ext->create_service<Trigger>("/fwt/ext", [&](const std::shared_ptr<Trigger::Request>,
-                                                               std::shared_ptr<Trigger::Response> res) {
-        if (slow) std::this_thread::sleep_for(1500ms);  // longer than the caller's TIMEOUT(500ms)
-        res->success = true;
-        res->message = "ext";
-    });
+    auto server = ext->create_service<Trigger>(
+        "/fwt/ext", [&](const std::shared_ptr<Trigger::Request>, std::shared_ptr<Trigger::Response> res) {
+            if (slow) std::this_thread::sleep_for(1500ms);  // longer than the caller's TIMEOUT(500ms)
+            res->success = true;
+            res->message = "ext";
+        });
     auto client = box->create_client<Trigger>("/fwt/ext");  // only to wait for discovery
     CHECK(client->wait_for_service(10s));
     CHECK(go() == fw::PushResult::accepted);
@@ -199,7 +200,8 @@ TEST_CASE(service_out_calls_external_servers) {
         std::lock_guard<std::mutex> lk(replies_mu);
         CHECK(replies.size() == 3);
         if (replies.size() == 3) {
-            CHECK(replies[0].first == fw::CallStatus::unavailable && replies[0].second.find("/fwt/ext is not available") != std::string::npos);
+            CHECK(replies[0].first == fw::CallStatus::unavailable &&
+                  replies[0].second.find("/fwt/ext is not available") != std::string::npos);
             CHECK(replies[1].first == fw::CallStatus::ok && replies[1].second == "ext");
             CHECK(replies[2].first == fw::CallStatus::timeout);
         }
@@ -221,11 +223,11 @@ TEST_CASE(service_in_to_service_out_proxy) {
     g.block("out").service.name = "/fwt/backend";
     auto box = std::make_shared<fw::ros::BoxNode>(g, "", rclcpp::NodeOptions());
     auto ext = std::make_shared<rclcpp::Node>("proxy_ext");
-    auto server = ext->create_service<Trigger>("/fwt/backend", [](const std::shared_ptr<Trigger::Request>,
-                                                                   std::shared_ptr<Trigger::Response> res) {
-        res->success = true;
-        res->message = "backend";
-    });
+    auto server = ext->create_service<Trigger>(
+        "/fwt/backend", [](const std::shared_ptr<Trigger::Request>, std::shared_ptr<Trigger::Response> res) {
+            res->success = true;
+            res->message = "backend";
+        });
     auto cl = ext->create_client<Trigger>("/fwt/proxy");
     Spinner spin({box}, {ext});
     CHECK(up(box));

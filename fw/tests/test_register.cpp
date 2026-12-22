@@ -14,8 +14,16 @@ struct Counted {
     explicit Counted(int x) : v(x) {}
     Counted(const Counted& o) : v(o.v) { ++copies; }
     Counted(Counted&& o) noexcept : v(o.v) { ++moves; }
-    Counted& operator=(const Counted& o) { v = o.v; ++copies; return *this; }
-    Counted& operator=(Counted&& o) noexcept { v = o.v; ++moves; return *this; }
+    Counted& operator=(const Counted& o) {
+        v = o.v;
+        ++copies;
+        return *this;
+    }
+    Counted& operator=(Counted&& o) noexcept {
+        v = o.v;
+        ++moves;
+        return *this;
+    }
 };
 FW_REGISTER_TYPE(Counted, "test/Counted")
 
@@ -64,36 +72,30 @@ void with_pair(const int& x, const Pair& p, int& out) { out = x + p.a + p.b; }
 
 }  // namespace
 
-FW_REGISTER_ALGORITHM(detect,
-    INPUTS(("image", Counted, trigger),
-           ("params", double, latest, INIT(0.5))),
-    OUTPUTS(("boxes", int)));
+FW_REGISTER_ALGORITHM(detect, INPUTS(("image", Counted, trigger), ("params", double, latest, INIT(0.5))),
+                      OUTPUTS(("boxes", int)));
 
 FW_REGISTER_ALGORITHM(by_msg, INPUTS(("image", Counted, trigger)), OUTPUTS(("v", int)));
 FW_REGISTER_ALGORITHM(by_copy, INPUTS(("image", Counted, trigger)), OUTPUTS(("v", int)));
 FW_REGISTER_ALGORITHM(even_only, INPUTS(("x", int, trigger)), OUTPUTS(("even", int)));
 FW_REGISTER_ALGORITHM(forward, INPUTS(("in", Counted, trigger)), OUTPUTS(("out", Counted)));
 FW_REGISTER_ALGORITHM(restamp, INPUTS(("x", int, trigger)), OUTPUTS(("out", int)));
-FW_REGISTER_ALGORITHM(optional_latest,
-    INPUTS(("x", int, trigger), ("p", double, latest), ("pm", double, latest)),
-    OUTPUTS(("out", double)));
-FW_REGISTER_ALGORITHM(tick,
-    INPUTS(("last", int, latest)),
-    OUTPUTS(("out", int)),
-    PERIOD(10ms, catchup),
-    OPTIONS(FW_REENTRANT, MAX_WAIT(fw::unbounded), THREADS(2)));
-FW_REGISTER_ALGORITHM(imu_pass,
-    INPUTS(("x", int, trigger, QUEUE(5, drop_newest), MAX_WAIT(20ms))),
-    OUTPUTS(("imu", int, STREAM(100))));
+FW_REGISTER_ALGORITHM(optional_latest, INPUTS(("x", int, trigger), ("p", double, latest), ("pm", double, latest)),
+                      OUTPUTS(("out", double)));
+FW_REGISTER_ALGORITHM(tick, INPUTS(("last", int, latest)), OUTPUTS(("out", int)), PERIOD(10ms, catchup),
+                      OPTIONS(FW_REENTRANT, MAX_WAIT(fw::unbounded), THREADS(2)));
+FW_REGISTER_ALGORITHM(imu_pass, INPUTS(("x", int, trigger, QUEUE(5, drop_newest), MAX_WAIT(20ms))),
+                      OUTPUTS(("imu", int, STREAM(100))));
 // INIT values may contain commas: the INIT(...) parentheses protect them
-FW_REGISTER_ALGORITHM(with_pair,
-    INPUTS(("x", int, trigger), ("p", Pair, latest, INIT(Pair{1, 2}))),
-    OUTPUTS(("out", int)));
+FW_REGISTER_ALGORITHM(with_pair, INPUTS(("x", int, trigger), ("p", Pair, latest, INIT(Pair{1, 2}))),
+                      OUTPUTS(("out", int)));
 
 namespace {
 
 template <class T>
-fw::AnyMsg make_any(T v, fw::Time stamp) { return fw::make_msg(std::move(v), stamp).any(); }
+fw::AnyMsg make_any(T v, fw::Time stamp) {
+    return fw::make_msg(std::move(v), stamp).any();
+}
 
 // Call once the way the scheduler would (no scheduler yet, so the test drives the descriptor directly)
 struct Runner {
@@ -113,7 +115,9 @@ struct Runner {
 };
 
 template <class T>
-const T& value(const std::optional<fw::AnyMsg>& m) { return *static_cast<const T*>(m->data.get()); }
+const T& value(const std::optional<fw::AnyMsg>& m) {
+    return *static_cast<const T*>(m->data.get());
+}
 
 }  // namespace
 

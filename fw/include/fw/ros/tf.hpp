@@ -32,7 +32,7 @@ class TfBuffer {
 public:
     struct Lookup {
         bool ok = false;
-        std::string error;  // why the lookup failed
+        std::string error;                               // why the lookup failed
         geometry_msgs::msg::TransformStamped transform;  // header.frame_id = target, child_frame_id = source
         explicit operator bool() const { return ok; }
     };

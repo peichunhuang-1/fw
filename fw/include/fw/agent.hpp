@@ -15,7 +15,7 @@ namespace fw {
 class Container;
 struct BoxStats;
 
-std::string agent_dir();          // the folder of the socket, the lock and the log
+std::string agent_dir();  // the folder of the socket, the lock and the log
 std::string agent_socket_path();
 bool agent_dir_private(std::string& error);  // the folder is a real one of this user, private to it
 
@@ -25,8 +25,8 @@ class AgentConnection {
 public:
     static std::unique_ptr<AgentConnection> open(std::string& error, bool start = true);
     ~AgentConnection();
-    bool send(const std::string& line);   // one JSON message
-    bool send_raw(const std::string& bytes);  // as it is (a stream frame)
+    bool send(const std::string& line);                    // one JSON message
+    bool send_raw(const std::string& bytes);               // as it is (a stream frame)
     bool receive(std::string& line, int timeout_ms = -1);  // false: closed, or no message within the timeout
     bool closed() const { return closed_; }
     int fd() const { return fd_; }

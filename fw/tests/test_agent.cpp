@@ -164,7 +164,9 @@ TEST_CASE(set_diff_commit_discard_through_the_agent) {
     // The link starts the agent and says hello; until then no box reads the file
     Out o;
     CHECK(wait_until([&] { return (o = params("set config://g.yaml#/k 2.5")).code == 0; }));
-    CHECK(has(o.text, "config://g.yaml#/k = 2.5: applied, pending (group '(default)'); fw params commit writes it to the file"));
+    CHECK(
+        has(o.text,
+            "config://g.yaml#/k = 2.5: applied, pending (group '(default)'); fw params commit writes it to the file"));
     CHECK(sees(c, 2.5));
     CHECK(read(project / "config" / "g.yaml") == "# tuning\nk: 1   # gain\n");  // not written yet
     // The box's own structure says no
@@ -233,8 +235,9 @@ TEST_CASE(an_instance_s_parameters_through_its_overrides) {
     CHECK(left_sees(1));
     Out o;
     CHECK(wait_until([&] { return (o = params("set left:'config://ig.yaml#/k' 6")).code == 0; }));
-    CHECK(has(o.text, "left:config://ig.yaml#/k = 6: applied, pending (group '(default)'); fw params commit writes it to the "
-                      "instance's overrides file"));
+    CHECK(has(o.text,
+              "left:config://ig.yaml#/k = 6: applied, pending (group '(default)'); fw params commit writes it to the "
+              "instance's overrides file"));
     CHECK(left_sees(6));
     o = params("set left:'config://ig.yaml#/k' fast");
     CHECK(o.code == 1 && has(o.text, "slam.yaml"));
@@ -255,7 +258,10 @@ TEST_CASE(algorithm_proposals) {
     auto graph = [] {
         fw::GraphSpec g;
         g.root = project.string();
-        g.add("p", "calibrate").add("r", "calibrated").connect("p.cal", "config://cal.yaml").connect("config://cal.yaml", "r.cal");
+        g.add("p", "calibrate")
+            .add("r", "calibrated")
+            .connect("p.cal", "config://cal.yaml")
+            .connect("config://cal.yaml", "r.cal");
         return g;
     };
     auto calib_now = [] {
@@ -302,7 +308,8 @@ TEST_CASE(algorithm_proposals) {
         CHECK(wait_until([&] {
             std::lock_guard<std::mutex> lk(lmu);
             for (const auto& l : logs)
-                if (l.find("proposal not delivered, recorded here so it is not lost: /ext: 9, /bias: 4.5") != std::string::npos)
+                if (l.find("proposal not delivered, recorded here so it is not lost: /ext: 9, /bias: 4.5") !=
+                    std::string::npos)
                     return true;
             return false;
         }));
@@ -316,7 +323,10 @@ TEST_CASE(algorithm_proposals) {
     {  // a proposal of another structure than the one read
         fw::GraphSpec g;
         g.root = project.string();
-        g.add("q", "regain").add("r", "calibrated").connect("q.g", "config://cal.yaml").connect("config://cal.yaml", "r.cal");
+        g.add("q", "regain")
+            .add("r", "calibrated")
+            .connect("q.g", "config://cal.yaml")
+            .connect("config://cal.yaml", "r.cal");
         const auto e = fw::Container(g).validate().errors;
         bool found = false;
         for (const auto& x : e) found = found || x.find("propose the structure that is read") != std::string::npos;
@@ -353,8 +363,10 @@ TEST_CASE(the_agent_is_started_again_and_leaves_when_idle) {
     }
     int st = 0;
     ::waitpid(child, &st, 0);
-    CHECK(wait_until([&] { return read(fs::path(fw::agent_dir()) / "agent.log").find("box 'lost' (pid " + std::to_string(child) +
-                                                                                       ") ended without saying so") != std::string::npos; }));
+    CHECK(wait_until([&] {
+        return read(fs::path(fw::agent_dir()) / "agent.log")
+                   .find("box 'lost' (pid " + std::to_string(child) + ") ended without saying so") != std::string::npos;
+    }));
     CHECK(read(fs::path(fw::agent_dir()) / "agent.log").find("box 'box'") != std::string::npos);
     CHECK(read(fs::path(fw::agent_dir()) / "agent.log").find("stopped") != std::string::npos);
     // No connection and nothing to do for FW_AGENT_IDLE (2 s here): it leaves, socket and all
@@ -427,9 +439,9 @@ TEST_CASE(fw_asks_again_when_the_agent_leaves_with_its_connection_unread) {
     Out o{-1, {}};
     std::thread t([&] { o = params("diff"); });
     pollfd p{l, POLLIN, 0};
-    CHECK(::poll(&p, 1, 10000) == 1);         // fw is in the backlog
-    std::this_thread::sleep_for(200ms);       // and has sent its request
-    ::close(l);                               // what the leaving agent does
+    CHECK(::poll(&p, 1, 10000) == 1);    // fw is in the backlog
+    std::this_thread::sleep_for(200ms);  // and has sent its request
+    ::close(l);                          // what the leaving agent does
     ::unlink(path.c_str());
     t.join();
     CHECK(o.code == 0 && !has_quiet(o.text, "did not answer"));
@@ -457,7 +469,8 @@ TEST_CASE(fw_data_through_the_agent) {
     CHECK(wait_until([&] { return (o = run_fw("data backups data://site.db")).code == 0; }));
     CHECK(has(o.text, "0  ") && has(o.text, "-clean.db  clean"));
     std::ofstream(project / "data" / "site.db", std::ios::trunc) << "two";
-    CHECK(wait_until([&] { return has_quiet((o = run_fw("data restore data://site.db --backup 0")).text, "stop it first"); }));
+    CHECK(wait_until(
+        [&] { return has_quiet((o = run_fw("data restore data://site.db --backup 0")).text, "stop it first"); }));
     CHECK(o.code == 1 && has(o.text, "box 'box' (pid "));
     c->shutdown();
     c.reset();
@@ -484,8 +497,9 @@ std::string set_request(const std::string& path, const std::string& value) {
 // A box holding `path` that answers nothing by itself; the diff makes sure the agent has read its hello
 std::unique_ptr<fw::AgentConnection> mute_box(const std::string& name, const std::string& path) {
     auto box = connected();
-    CHECK(box->send("{\"op\":\"hello\",\"role\":\"box\",\"box\":" + fw::json_string(name) + ",\"pid\":1,\"files\":[{\"path\":" +
-                    fw::json_string(path) + ",\"root\":" + fw::json_string(project.string()) + "}]}"));
+    CHECK(box->send("{\"op\":\"hello\",\"role\":\"box\",\"box\":" + fw::json_string(name) +
+                    ",\"pid\":1,\"files\":[{\"path\":" + fw::json_string(path) +
+                    ",\"root\":" + fw::json_string(project.string()) + "}]}"));
     CHECK(box->send(diff_request()));
     std::string line;
     CHECK(box->receive(line, 2000));
@@ -576,13 +590,15 @@ YAML::Node reply_of(fw::AgentConnection& c, std::chrono::milliseconds limit = 50
     return YAML::Node(YAML::NodeType::Undefined);
 }
 std::string tap_request(long pid, const std::string& what, bool publish) {
-    return "{\"op\":\"tap\",\"pid\":" + std::to_string(pid) + "," + what + ",\"record\":false,\"publish\":" + (publish ? "true" : "false") + "}";
+    return "{\"op\":\"tap\",\"pid\":" + std::to_string(pid) + "," + what +
+           ",\"record\":false,\"publish\":" + (publish ? "true" : "false") + "}";
 }
 // A box by hand, with a pid of the test's choosing
-std::unique_ptr<fw::AgentConnection> raw_box(const std::string& name, long pid, std::string* before_reply = nullptr, const std::string& graph = "") {
+std::unique_ptr<fw::AgentConnection> raw_box(const std::string& name, long pid, std::string* before_reply = nullptr,
+                                             const std::string& graph = "") {
     auto box = connected();
-    CHECK(box->send("{\"op\":\"hello\",\"role\":\"box\",\"box\":" + fw::json_string(name) + ",\"pid\":" + std::to_string(pid) +
-                    ",\"graph\":" + fw::json_string(graph) + "}"));
+    CHECK(box->send("{\"op\":\"hello\",\"role\":\"box\",\"box\":" + fw::json_string(name) +
+                    ",\"pid\":" + std::to_string(pid) + ",\"graph\":" + fw::json_string(graph) + "}"));
     CHECK(box->send(diff_request()));
     std::string line;
     while (box->receive(line, 2000) && !has_quiet(line, "\"lines\""))
@@ -613,7 +629,9 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
     fw::Container c(gained());
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     ::setenv("FW_LAUNCH_PID", "4242", 1);
-    auto link = std::make_unique<fw::AgentLink>("seen", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc123", &c, {}, "/p/out/runs/20260101-000000_g"});
+    auto link = std::make_unique<fw::AgentLink>(
+        "seen", [](const std::string&) {},
+        fw::BoxControl{"/g.graph.yaml", "abc123", &c, {}, "/p/out/runs/20260101-000000_g"});
     ::unsetenv("FW_LAUNCH_PID");
 
     auto sub = connected();
@@ -624,14 +642,16 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
         return boxes["boxes"].size() == 1;
     }));
     CHECK(boxes["boxes"][0]["box"].as<std::string>() == "seen" && boxes["boxes"][0]["pid"].as<long>() == ::getpid());
-    CHECK(boxes["boxes"][0]["graph"].as<std::string>() == "/g.graph.yaml" && boxes["boxes"][0]["sha256"].as<std::string>() == "abc123");
+    CHECK(boxes["boxes"][0]["graph"].as<std::string>() == "/g.graph.yaml" &&
+          boxes["boxes"][0]["sha256"].as<std::string>() == "abc123");
     CHECK(boxes["boxes"][0]["launch_pid"].as<long>() == 4242);
     CHECK(boxes["boxes"][0]["session"].as<std::string>() == "/p/out/runs/20260101-000000_g");
 
     auto s = next_push(*sub, "stats");
     CHECK(s.IsDefined() && s["box"].as<std::string>() == "seen" && s["pid"].as<long>() == ::getpid());
     CHECK(s["state"].as<std::string>() == "active" && s["stats"]["box_health"].as<std::string>() == "ok");
-    CHECK(s["stats"]["outputs"][0]["block"].as<std::string>() == "r" && s["stats"]["outputs"][0]["age"]["mean_ns"].as<long>() == 0);
+    CHECK(s["stats"]["outputs"][0]["block"].as<std::string>() == "r" &&
+          s["stats"]["outputs"][0]["age"]["mean_ns"].as<long>() == 0);
     CHECK(s["stats"]["taps"].size() == 0);
 
     // About once a second, and it says so through a lifecycle change
@@ -785,8 +805,8 @@ struct Viewer {
     }
 };
 std::string stream_request(long pid, const std::string& kind, const std::string& name, bool on) {
-    return "{\"op\":\"stream\",\"pid\":" + std::to_string(pid) + ",\"kind\":" + fw::json_string(kind) + ",\"name\":" +
-           fw::json_string(name) + ",\"on\":" + (on ? "true" : "false") + "}";
+    return "{\"op\":\"stream\",\"pid\":" + std::to_string(pid) + ",\"kind\":" + fw::json_string(kind) +
+           ",\"name\":" + fw::json_string(name) + ",\"on\":" + (on ? "true" : "false") + "}";
 }
 double payload(const fw::detail::StreamMessage& m) {
     double k = 0;
@@ -816,7 +836,9 @@ TEST_CASE(a_viewer_watches_a_stream_while_anybody_watches) {
     fw::Container c(g);
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     const long me = ::getpid();
-    fw::BoxControl control{"/s.graph.yaml", "abc", &c, [](const std::string& type) { return type == "test_msgs/msg/Gain" ? "float64 k\n" : ""; }, ""};
+    fw::BoxControl control{"/s.graph.yaml", "abc", &c,
+                           [](const std::string& type) { return type == "test_msgs/msg/Gain" ? "float64 k\n" : ""; },
+                           ""};
     auto link = std::make_unique<fw::AgentLink>("streamy", [](const std::string&) {}, control);
 
     Viewer v;
@@ -832,9 +854,11 @@ TEST_CASE(a_viewer_watches_a_stream_while_anybody_watches) {
     c.push("r.x", fw::make_msg(7, fw::Time{1}));
     CHECK(v.until([&] { return v.frames.size() == 1; }));
     const auto ch = v.line_with("channel");
-    CHECK(ch.IsDefined() && ch["id"].as<int>() == 1 && ch["box"].as<std::string>() == "streamy" && ch["pid"].as<long>() == me);
+    CHECK(ch.IsDefined() && ch["id"].as<int>() == 1 && ch["box"].as<std::string>() == "streamy" &&
+          ch["pid"].as<long>() == me);
     CHECK(ch["topic"].as<std::string>() == "/fw/tap/box/r/g" && ch["type"].as<std::string>() == "test_msgs/msg/Gain");
-    CHECK(ch["schema"].as<std::string>() == "float64 k\n" && ch["kind"].as<std::string>() == "output" && ch["name"].as<std::string>() == "r.g");
+    CHECK(ch["schema"].as<std::string>() == "float64 k\n" && ch["kind"].as<std::string>() == "output" &&
+          ch["name"].as<std::string>() == "r.g");
     CHECK(!ch["trace"].as<bool>() && ch["encoding"].as<std::string>() == "cdr");
     if (v.frames.size() == 1) CHECK(v.frames[0].channel == 1 && payload(v.frames[0]) == 7 && v.frames[0].log_time > 0);
 
@@ -857,7 +881,8 @@ TEST_CASE(a_viewer_watches_a_stream_while_anybody_watches) {
     // Refusals come back as the box says them; a box that is not there
     CHECK(v.send(stream_request(me, "output", "r.nope", true)));
     auto r = v.reply();
-    CHECK(!r["ok"].as<bool>() && r["error"].as<std::string>() == c.set_stream(fw::Container::StreamKind::output, "r.nope", true));
+    CHECK(!r["ok"].as<bool>() &&
+          r["error"].as<std::string>() == c.set_stream(fw::Container::StreamKind::output, "r.nope", true));
     CHECK(v.send(stream_request(me, "nonsense", "r.g", true)));
     CHECK(has(v.reply()["error"].as<std::string>(), "unknown stream kind"));
     CHECK(v.send(stream_request(99999999, "output", "r.g", true)));
@@ -884,8 +909,8 @@ TEST_CASE(a_stream_queue_keeps_order_and_budgets) {
     CHECK(!q.push("a", false, "a5678"));  // a is at 10
     CHECK(!q.push("a", false, "a9"));     // a1234 goes
     CHECK(q.dropped("a") == 1 && q.bytes() == 5 + 3 + 2);
-    CHECK(!q.push("t", true, "t4567"));   // t at 8
-    CHECK(q.push("t", true, "t89"));      // over: t12 and t4567 go, t89 stays
+    CHECK(!q.push("t", true, "t4567"));  // t at 8
+    CHECK(q.push("t", true, "t89"));     // over: t12 and t4567 go, t89 stays
     CHECK(q.dropped("t") == 2);
     CHECK(q.push("u", true, std::string(11, 'x')) && q.dropped("u") == 1);  // alone over the budget
     // An ordinary one alone over the budget goes by itself: what its group queued before it stays
@@ -900,13 +925,16 @@ TEST_CASE(a_stream_queue_keeps_order_and_budgets) {
     std::string b;
     CHECK(!q.pop(b) && q.empty());
     // Frames through the parser, between lines
-    std::string wire = "{\"op\":\"x\"}\n" + fw::detail::stream_frame(5, -3, reinterpret_cast<const std::uint8_t*>("ab"), 2) + "{\"op\":\"y\"}\n";
+    std::string wire = "{\"op\":\"x\"}\n" +
+                       fw::detail::stream_frame(5, -3, reinterpret_cast<const std::uint8_t*>("ab"), 2) +
+                       "{\"op\":\"y\"}\n";
     fw::detail::StreamMessage m;
     std::string part = wire.substr(0, 15);
     CHECK(fw::detail::take_message(part, m) && !m.frame && m.line == "{\"op\":\"x\"}");
     CHECK(!fw::detail::take_message(part, m));  // half a frame
     part += wire.substr(15);
-    CHECK(fw::detail::take_message(part, m) && m.frame && m.channel == 5 && m.log_time == -3 && m.raw.substr(m.payload) == "ab");
+    CHECK(fw::detail::take_message(part, m) && m.frame && m.channel == 5 && m.log_time == -3 &&
+          m.raw.substr(m.payload) == "ab");
     CHECK(fw::detail::with_channel(m.raw, 9).substr(5, 4) == std::string("\x09\0\0\0", 4));
     CHECK(fw::detail::take_message(part, m) && m.line == "{\"op\":\"y\"}" && part.empty() && !m.broken);
     // A length that cannot be: said, not waited for
@@ -925,7 +953,8 @@ TEST_CASE(a_stream_queue_keeps_order_and_budgets) {
     CHECK(odd->send(std::string("\0\x03\0\0\0abc", 8)));  // send adds a line end, which is never reached
     const auto down = next_push(*sub, "box_down");
     CHECK(down.IsDefined() && down["pid"].as<long>() == 5150 && !down["crashed"].as<bool>());
-    CHECK(has(read(fs::path(fw::agent_dir()) / "agent.log"), "box 'odd' (pid 5150) sent a frame of a length that cannot be"));
+    CHECK(has(read(fs::path(fw::agent_dir()) / "agent.log"),
+              "box 'odd' (pid 5150) sent a frame of a length that cannot be"));
 }
 
 TEST_CASE(a_tap_on_a_box_that_does_not_answer_ends_and_keeps_replies_in_order) {
@@ -943,7 +972,10 @@ TEST_CASE(a_tap_on_a_box_that_does_not_answer_ends_and_keeps_replies_in_order) {
     CHECK(box->receive(line, 2000) && has(line, "\"tap\""));  // the first one, or the wait below would stop at it
 
     CHECK(ed->send(tap_request(888, "\"output\":\"a.b\"", true)));
-    CHECK(wait_until([&] { std::string got; return box->receive(got, 100) && has_quiet(got, "\"tap\""); }));
+    CHECK(wait_until([&] {
+        std::string got;
+        return box->receive(got, 100) && has_quiet(got, "\"tap\"");
+    }));
     box.reset();  // not 3 s: nobody is left to answer
     r = reply_of(*ed, 1000ms);
     CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "'mute' ended before it answered"));
@@ -956,11 +988,16 @@ TEST_CASE(a_subscriber_that_stops_reading_loses_statistics_not_its_connection) {
     std::string line;
     CHECK(slow->receive(line, 2000) && has(line, "\"boxes\""));
     auto box = raw_box("flood", 999);
-    const std::string stats = "{\"op\":\"stats\",\"box\":\"flood\",\"pid\":999,\"state\":\"active\",\"stats\":{\"pad\":\"" + std::string(100 * 1024, 'x') + "\"}}";
+    const std::string stats =
+        "{\"op\":\"stats\",\"box\":\"flood\",\"pid\":999,\"state\":\"active\",\"stats\":{\"pad\":\"" +
+        std::string(100 * 1024, 'x') + "\"}}";
     const int sent = 300;  // 30 MiB: over the disconnect limit, had they all been queued
     for (int i = 0; i < sent; ++i) CHECK(box->send(stats));
     CHECK(box->send(diff_request()));
-    CHECK(wait_until([&] { std::string got; return box->receive(got, 100) && has_quiet(got, "\"lines\""); }));  // all read
+    CHECK(wait_until([&] {
+        std::string got;
+        return box->receive(got, 100) && has_quiet(got, "\"lines\"");
+    }));  // all read
     CHECK(slow->send(diff_request()));
     int got = 0;
     bool answered = false;
@@ -1022,7 +1059,8 @@ TEST_CASE(a_crash_is_told_and_kept_but_a_goodbye_or_a_hang_up_is_not_one) {
     CHECK(down.IsDefined() && !down["crashed"].as<bool>() && !down["crash"]);
 
     auto flood = raw_box("flood", 31338);
-    flood->send(std::string(17 * 1024 * 1024, 'x'));  // longer than the agent takes: it may fail halfway, as it hangs up
+    flood->send(
+        std::string(17 * 1024 * 1024, 'x'));  // longer than the agent takes: it may fail halfway, as it hangs up
     down = next_push(*sub, "box_down");
     CHECK(down.IsDefined() && down["pid"].as<long>() == 31338 && !down["crashed"].as<bool>() && !down["crash"]);
     CHECK(has(read(fs::path(fw::agent_dir()) / "agent.log"), "box 'flood' (pid 31338) was disconnected by the agent"));
@@ -1135,12 +1173,15 @@ TEST_CASE(a_panel_takes_exactly_the_groups_it_names_and_every_change_is_told) {
     CHECK(has(read(project / "config" / "u.yaml"), "a: 10\nb: 20\nc: 30\n"));
 
     // What a box changes is told too
-    CHECK(wait_until([&] { return params("set config://keep.yaml#/k 2.5").code == 0; }));  // also: a link without a container hears it while stats are on
+    CHECK(wait_until([&] {
+        return params("set config://keep.yaml#/k 2.5").code == 0;
+    }));  // also: a link without a container hears it while stats are on
     CHECK(next_push(*window, "pending_changed").IsDefined());
     CHECK(params("discard").code == 0);
     CHECK(next_push(*window, "pending_changed").IsDefined());
-    CHECK(asks->send("{\"op\":\"propose\",\"id\":1," + head + "\"path\":\"" + (project / "config" / "keep.yaml").string() +
-                     "\",\"entries\":[{\"key\":\"/k\",\"value\":\"7\",\"base\":\"1\",\"scope\":\"\",\"group\":\"\",\"persist\":true,\"apply\":false}]}"));
+    CHECK(asks->send(
+        "{\"op\":\"propose\",\"id\":1," + head + "\"path\":\"" + (project / "config" / "keep.yaml").string() +
+        "\",\"entries\":[{\"key\":\"/k\",\"value\":\"7\",\"base\":\"1\",\"scope\":\"\",\"group\":\"\",\"persist\":true,\"apply\":false}]}"));
     CHECK(next_push(*asks, "proposed").IsDefined());
     CHECK(next_push(*window, "pending_changed").IsDefined());
     CHECK(params("discard").code == 0);
@@ -1164,7 +1205,8 @@ TEST_CASE(the_crash_file_keeps_the_latest_and_survives_lines_that_cannot_be_read
     const auto lines_in_file = [] {
         std::istringstream all(read(crash_file()));
         std::size_t n = 0;
-        for (std::string line; std::getline(all, line); ++n) CHECK(!YAML::Load(line)["box"].as<std::string>().empty() && line.back() == '}');
+        for (std::string line; std::getline(all, line); ++n)
+            CHECK(!YAML::Load(line)["box"].as<std::string>().empty() && line.back() == '}');
         return n;
     };
     CHECK(lines_in_file() == 50);
@@ -1187,7 +1229,8 @@ std::string shape_of(const YAML::Node& n, const std::string& indent) {
         std::sort(keys.begin(), keys.end());
         std::string out = "{";
         for (std::size_t i = 0; i < keys.size(); ++i)
-            out += std::string(i ? "," : "") + "\n" + indent + "  " + fw::json_string(keys[i]) + ": " + shape_of(n[keys[i]], indent + "  ");
+            out += std::string(i ? "," : "") + "\n" + indent + "  " + fw::json_string(keys[i]) + ": " +
+                   shape_of(n[keys[i]], indent + "  ");
         return out + (keys.empty() ? "}" : "\n" + indent + "}");
     }
     if (n.IsSequence()) return n.size() == 0 ? "[]" : "[" + shape_of(n[0], indent) + "]";
@@ -1215,7 +1258,8 @@ TEST_CASE(the_messages_the_extensions_read_are_as_their_fixture_says) {
     }
     std::ofstream(project / "config" / "shape.yaml") << "a: 1\n";
     fs::create_directories(project / ".fw" / "pending");
-    std::ofstream(project / ".fw" / "pending" / "shape.yaml.yaml") << "- {key: /a, value: '10', base: '1', scope: '', group: ''}\n";
+    std::ofstream(project / ".fw" / "pending" / "shape.yaml.yaml")
+        << "- {key: /a, value: '10', base: '1', scope: '', group: ''}\n";
     fw::GraphSpec g;
     g.root = project.string();
     g.add("r", "regain_shaped");
@@ -1247,7 +1291,8 @@ TEST_CASE(the_messages_the_extensions_read_are_as_their_fixture_says) {
     raw_box("shape_lost", 424242, nullptr, "/shape.graph.yaml").reset();  // without goodbye: a crash
     CHECK(v.until([&] {
         for (const auto& l : v.lines)
-            if (l["op"] && l["op"].as<std::string>() == "box_down" && l["crash"]) return seen.emplace_back("box_down", YAML::Clone(l)), true;
+            if (l["op"] && l["op"].as<std::string>() == "box_down" && l["crash"])
+                return seen.emplace_back("box_down", YAML::Clone(l)), true;
         return false;
     }));
     CHECK(v.send("{\"op\":\"subscribe\"}"));
@@ -1266,20 +1311,22 @@ TEST_CASE(the_messages_the_extensions_read_are_as_their_fixture_says) {
 
     std::string now = "{";
     for (std::size_t i = 0; i < seen.size(); ++i)
-        now += std::string(i ? "," : "") + "\n  " + fw::json_string(seen[i].first) + ": " + shape_of(seen[i].second, "  ");
+        now += std::string(i ? "," : "") + "\n  " + fw::json_string(seen[i].first) + ": " +
+               shape_of(seen[i].second, "  ");
     now += "\n}\n";
     const fs::path fixture = FW_AGENT_FIXTURE;
     if (std::getenv("FW_WRITE_AGENT_FIXTURE")) std::ofstream(fixture) << now;
     const bool same = read(fixture) == now;
     if (!same)
-        std::printf("  The messages fw_agent and a box send are not what %s says. If that is meant:\n"
-                    "    1. write it again: FW_WRITE_AGENT_FIXTURE=1 ./test_agent (in the build folder)\n"
-                    "    2. make the extensions' types follow, which their unit tests then ask for (npm run test:unit in\n"
-                    "       editor and in viewer): editor/src/agent_client.ts (BoxInfo, CrashRecord), pending_view.ts\n"
-                    "       (PendingLine), live_stats.ts (BoxStatsJson); viewer/src/core/agent_stream.ts (LiveBox, Tappable,\n"
-                    "       StreamChannel)\n"
-                    "  They are now:\n%s",
-                    fixture.c_str(), now.c_str());
+        std::printf(
+            "  The messages fw_agent and a box send are not what %s says. If that is meant:\n"
+            "    1. write it again: FW_WRITE_AGENT_FIXTURE=1 ./test_agent (in the build folder)\n"
+            "    2. make the extensions' types follow, which their unit tests then ask for (npm run test:unit in\n"
+            "       editor and in viewer): editor/src/agent_client.ts (BoxInfo, CrashRecord), pending_view.ts\n"
+            "       (PendingLine), live_stats.ts (BoxStatsJson); viewer/src/core/agent_stream.ts (LiveBox, Tappable,\n"
+            "       StreamChannel)\n"
+            "  They are now:\n%s",
+            fixture.c_str(), now.c_str());
     CHECK(same);
 }
 

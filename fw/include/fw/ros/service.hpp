@@ -57,10 +57,12 @@ struct ServiceOpsFor {
     using Res = typename Srv::Response;
 
     static std::shared_ptr<void> serve(rclcpp_lifecycle::LifecycleNode& node, const std::string& name,
-                                       const rclcpp::CallbackGroup::SharedPtr& group, ServiceOps::OnRequest on_request) {
+                                       const rclcpp::CallbackGroup::SharedPtr& group,
+                                       ServiceOps::OnRequest on_request) {
         auto holder = std::make_shared<std::weak_ptr<rclcpp::Service<Srv>>>();
         auto svc = node.create_service<Srv>(
-            name, [holder, on_request](std::shared_ptr<rmw_request_id_t> id, std::shared_ptr<Req> req) {
+            name,
+            [holder, on_request](std::shared_ptr<rmw_request_id_t> id, std::shared_ptr<Req> req) {
                 std::weak_ptr<rclcpp::Service<Srv>> weak = *holder;
                 on_request(std::move(req), [weak, id](const void* response) {
                     if (auto s = weak.lock()) {
@@ -85,13 +87,16 @@ struct ServiceOpsFor {
         return node.create_client<Srv>(name, rmw_qos_profile_services_default, group);
     }
 
-    static bool ready(const std::shared_ptr<void>& c) { return std::static_pointer_cast<rclcpp::Client<Srv>>(c)->service_is_ready(); }
+    static bool ready(const std::shared_ptr<void>& c) {
+        return std::static_pointer_cast<rclcpp::Client<Srv>>(c)->service_is_ready();
+    }
 
     static std::function<void()> send(const std::shared_ptr<void>& c, const void* request,
                                       std::function<void(std::shared_ptr<void>)> done) {
         auto cl = std::static_pointer_cast<rclcpp::Client<Srv>>(c);
         auto req = std::make_shared<Req>(*static_cast<const Req*>(request));  // the shared request stays immutable
-        auto f = cl->async_send_request(req, [done](typename rclcpp::Client<Srv>::SharedFuture fut) { done(fut.get()); });
+        auto f = cl->async_send_request(req,
+                                        [done](typename rclcpp::Client<Srv>::SharedFuture fut) { done(fut.get()); });
         std::weak_ptr<rclcpp::Client<Srv>> weak = cl;
         const auto id = f.request_id;
         return [weak, id] {
@@ -109,7 +114,8 @@ struct ServiceOpsFor {
 
 template <class Srv, auto OnError>
 BlockDescriptor build_service_in(const char* name) {
-    static_assert(::fw::detail::has_srv_types<Srv>::value, "fw: a service type needs nested Request and Response types");
+    static_assert(::fw::detail::has_srv_types<Srv>::value,
+                  "fw: a service type needs nested Request and Response types");
     if constexpr (!std::is_same_v<decltype(OnError), std::nullptr_t>)
         static_assert(std::is_invocable_v<decltype(OnError), CallStatus, const std::string&, typename Srv::Response&>,
                       "fw: on_error is void(fw::CallStatus, const std::string& error, Srv::Response& response)");
@@ -128,7 +134,8 @@ BlockDescriptor build_service_in(const char* name) {
 
 template <class Srv>
 BlockDescriptor build_service_out(const char* name) {
-    static_assert(::fw::detail::has_srv_types<Srv>::value, "fw: a service type needs nested Request and Response types");
+    static_assert(::fw::detail::has_srv_types<Srv>::value,
+                  "fw: a service type needs nested Request and Response types");
     BlockDescriptor d;
     d.name = name;
     d.kind = BlockKind::ros_service_out;
@@ -149,5 +156,4 @@ BlockDescriptor build_service_out(const char* name) {
 #define FW_DETAIL_ON_ERROR(...) FW_DETAIL_ON_ERROR_I(__VA_ARGS__ __VA_OPT__(, ) nullptr)
 #define FW_DETAIL_ON_ERROR_I(first, ...) first
 
-#define FW_REGISTER_ROS_SERVICE_OUT(name, Srv) \
-    FW_DETAIL_REGISTER((::fw::ros::detail::build_service_out<Srv>(#name)))
+#define FW_REGISTER_ROS_SERVICE_OUT(name, Srv) FW_DETAIL_REGISTER((::fw::ros::detail::build_service_out<Srv>(#name)))

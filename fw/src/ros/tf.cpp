@@ -101,11 +101,13 @@ bool TfBuffer::sample_at(const Edge& e, std::int64_t ns, Sample& out, std::strin
     const auto& last = e.chunks.back()->back();
     const std::string edge = "'" + e.parent + "' -> '" + child + "'";
     if (ns > last.ns) {
-        error = "extrapolation into the future: requested " + seconds(ns) + ", the latest data of " + edge + " is at " + seconds(last.ns);
+        error = "extrapolation into the future: requested " + seconds(ns) + ", the latest data of " + edge + " is at " +
+                seconds(last.ns);
         return false;
     }
     if (ns < first.ns) {
-        error = "extrapolation into the past: requested " + seconds(ns) + ", the oldest data of " + edge + " is at " + seconds(first.ns);
+        error = "extrapolation into the past: requested " + seconds(ns) + ", the oldest data of " + edge + " is at " +
+                seconds(first.ns);
         return false;
     }
     // The first chunk whose last sample is at or after ns, then the first sample at or after ns in it
@@ -236,10 +238,12 @@ TfBuffer TfBuffer::with(const std::vector<geometry_msgs::msg::TransformStamped>&
                 e->chunks.back() = last;
             }
         } else {  // out of order: into the chunk it falls in
-            auto c = std::lower_bound(e->chunks.begin(), e->chunks.end(), s.ns,
-                                      [](const std::shared_ptr<const Chunk>& ch, std::int64_t t) { return ch->back().ns < t; });
+            auto c = std::lower_bound(
+                e->chunks.begin(), e->chunks.end(), s.ns,
+                [](const std::shared_ptr<const Chunk>& ch, std::int64_t t) { return ch->back().ns < t; });
             auto ch = std::make_shared<Chunk>(**c);
-            auto at = std::lower_bound(ch->begin(), ch->end(), s.ns, [](const Sample& x, std::int64_t t) { return x.ns < t; });
+            auto at = std::lower_bound(ch->begin(), ch->end(), s.ns,
+                                       [](const Sample& x, std::int64_t t) { return x.ns < t; });
             if (at != ch->end() && at->ns == s.ns) *at = s;
             else ch->insert(at, s);
             if (ch->size() > 2 * kChunk) {
@@ -303,9 +307,10 @@ private:
 };
 
 FW_REGISTER_ALGORITHM_CLASS(tf_buffer,
-    ON(("tf", TFMessage, trigger, QUEUE(100, drop_oldest)), &tf_buffer::on_tf, EMITS("buffer")),
-    ON(("tf_static", TFMessage, trigger, QUEUE(10, drop_oldest)), &tf_buffer::on_static, EMITS("buffer")),
-    OUTPUTS(("buffer", fw::TfBuffer)));
+                            ON(("tf", TFMessage, trigger, QUEUE(100, drop_oldest)), &tf_buffer::on_tf, EMITS("buffer")),
+                            ON(("tf_static", TFMessage, trigger, QUEUE(10, drop_oldest)), &tf_buffer::on_static,
+                               EMITS("buffer")),
+                            OUTPUTS(("buffer", fw::TfBuffer)));
 
 namespace {
 
@@ -322,5 +327,5 @@ fw::BlockDescriptor tf_in_descriptor(fw::BlockDescriptor d) {
 
 }  // namespace
 
-FW_DETAIL_REGISTER(tf_in_descriptor(::fw::detail::build_ros_input("tf_in" FW_DETAIL_CLAUSES(
-    OUTPUTS(("tf", TFMessage), ("tf_static", TFMessage))))));
+FW_DETAIL_REGISTER(tf_in_descriptor(
+    ::fw::detail::build_ros_input("tf_in" FW_DETAIL_CLAUSES(OUTPUTS(("tf", TFMessage), ("tf_static", TFMessage))))));

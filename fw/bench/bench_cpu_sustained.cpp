@@ -80,8 +80,7 @@ std::atomic<std::uint64_t> sunk{0};
 std::atomic<bool> image_like{false};
 
 void idle_src(fw::DriverContext& ctx) {
-    while (ctx.sleep_for(std::chrono::milliseconds(100))) {
-    }
+    while (ctx.sleep_for(std::chrono::milliseconds(100))) {}
 }
 void idle_hop(const int& x, int& y) { y = x; }
 
@@ -382,7 +381,7 @@ std::string tap_case(const std::string& load, const std::string& mode, double se
     const std::string file = (dir / ("tap_" + load + "_" + mode + ".mcap")).string();
     if (mode == "record") rec = std::make_unique<fw::ros::TapRecorder>(file, "box", [](const std::string&) {});
     if (mode.rfind("mcap_", 0) == 0) {
-        const auto c = mode == "mcap_none" ? mcap::Compression::None
+        const auto c = mode == "mcap_none"  ? mcap::Compression::None
                        : mode == "mcap_lz4" ? mcap::Compression::Lz4
                                             : mcap::Compression::Zstd;
         mc = std::make_unique<McapSink>(file, c);
@@ -485,7 +484,9 @@ int main(int argc, char** argv) {
     ::setenv("XDG_RUNTIME_DIR", dir.c_str(), 1);  // the agent's socket in a folder of its own
     ::setenv("FW_AGENT_BIN", (self / "fw_agent").c_str(), 1);
     const bool have_agent = fs::exists(self / "fw_agent");
-    auto wanted = [&](const std::string& n) { return only.empty() || std::find(only.begin(), only.end(), n) != only.end(); };
+    auto wanted = [&](const std::string& n) {
+        return only.empty() || std::find(only.begin(), only.end(), n) != only.end();
+    };
     int failed = 0;
     auto run = [&](const std::string& name, auto&& f) {
         if (!wanted(name)) return;

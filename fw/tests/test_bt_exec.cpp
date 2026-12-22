@@ -163,8 +163,10 @@ struct Run {
     explicit Run(const std::string& root, const std::string& inputs = {}, const std::string& head = {},
                  const std::vector<std::pair<std::string, std::string>>& files = {}) {
         for (const auto& [rel, text] : files) p.write(rel, text);
-        const std::string text = "version: 1\ninputs:\n  go: { type: fw/int32, mode: trigger, queue: { depth: 1, policy: "
-                                 "drop_oldest } }\n" + inputs + head + "root:\n  " + root + "\n";
+        const std::string text =
+            "version: 1\ninputs:\n  go: { type: fw/int32, mode: trigger, queue: { depth: 1, policy: "
+            "drop_oldest } }\n" +
+            inputs + head + "root:\n  " + root + "\n";
         auto r = fw::parse_tree_text(text, p.graphs(), "trees/t.tree.yaml");
         for (const auto& e : r.errors) std::printf("    parse: %s\n", e.c_str());
         if (!r.tree) {
@@ -242,7 +244,8 @@ TEST_CASE(sequence_and_fallback) {
     script("b", {R, S});
     CHECK(t.tick() == R && log_is("a b.start"));
     CHECK(t.tick() == S && log_is("b.run c"));  // resumes at b
-    CHECK(t.host.done.size() == 1 && t.host.done[0].result == S && t.host.done[0].seq == 2 && t.host.done[0].ticks == 2);
+    CHECK(t.host.done.size() == 1 && t.host.done[0].result == S && t.host.done[0].seq == 2 &&
+          t.host.done[0].ticks == 2);
     script("a", {F});
     CHECK(t.tick() == F && log_is("a"));
     CHECK(!t.ex->wants_tick());  // a plain Sequence never gives the flow back
@@ -337,9 +340,10 @@ TEST_CASE(if_then_else_and_while_do_else) {
 }
 
 TEST_CASE(switch_follows_its_variable) {
-    Run t("Switch2: { variable: \"{k}\", case_1: 1, case_2: 2, children: [ Job: { id: one }, Job: { id: two }, "
-          "act: { id: def } ] }",
-          "  k: { type: fw/int32 }\n");
+    Run t(
+        "Switch2: { variable: \"{k}\", case_1: 1, case_2: 2, children: [ Job: { id: one }, Job: { id: two }, "
+        "act: { id: def } ] }",
+        "  k: { type: fw/int32 }\n");
     if (!t) return;
     CHECK(t.tick() == S && log_is("def"));  // no value: default
     t.ex->set_input(1, int_msg(2));
@@ -515,7 +519,7 @@ TEST_CASE(leaf_outputs_stamps_and_root_outputs) {
     t.at(9);
     CHECK(t.ex->tick(fw::Time{777}) == S);
     CHECK(t.value("mid") == 2 && t.value("out") == 3);
-    CHECK(t.host.sent.size() == 1 && t.host.sent[0].first == 0);  // only the root output is sent
+    CHECK(t.host.sent.size() == 1 && t.host.sent[0].first == 0);             // only the root output is sent
     if (!t.host.sent.empty()) CHECK(t.host.sent[0].second.stamp.ns == 777);  // the tick's stamp
     CHECK(t.ex->key(t.slot("mid")).seq == 1);
 }
@@ -557,9 +561,10 @@ TEST_CASE(inout_in_place_or_a_copy) {
 }
 
 TEST_CASE(set_blackboard_copies_and_writes) {
-    Run t("Sequence: { children: [ SetBlackboard: { value: 4, output_key: a }, SetBlackboard: { value: \"{a}\", "
-          "output_key: out }, inc: { x: \"{out}\", y: \"{c}\" } ] }",
-          "", "outputs:\n  out: { type: fw/int32 }\nblackboard:\n  a: { type: fw/int32 }\n");
+    Run t(
+        "Sequence: { children: [ SetBlackboard: { value: 4, output_key: a }, SetBlackboard: { value: \"{a}\", "
+        "output_key: out }, inc: { x: \"{out}\", y: \"{c}\" } ] }",
+        "", "outputs:\n  out: { type: fw/int32 }\nblackboard:\n  a: { type: fw/int32 }\n");
     if (!t) return;
     CHECK(t.tick() == S);
     CHECK(t.value("a") == 4 && t.value("out") == 4 && t.value("c") == 5);
@@ -594,10 +599,11 @@ TEST_CASE(halt_deactivate_and_activate) {
     CHECK(log_is("one.configure two.configure one.activate two.activate"));
 
     Project p;
-    auto r = fw::parse_tree_text("version: 1\ninputs:\n  go: { type: fw/int32, mode: trigger, queue: { depth: 1, "
-                                 "policy: drop_oldest } }\nroot:\n  Sequence: { children: [ Life: { id: ok }, Life: "
-                                 "{ name: dev, id: bad } ] }\n",
-                                 p.graphs(), "trees/t.tree.yaml");
+    auto r = fw::parse_tree_text(
+        "version: 1\ninputs:\n  go: { type: fw/int32, mode: trigger, queue: { depth: 1, "
+        "policy: drop_oldest } }\nroot:\n  Sequence: { children: [ Life: { id: ok }, Life: "
+        "{ name: dev, id: bad } ] }\n",
+        p.graphs(), "trees/t.tree.yaml");
     if (!r.tree) return;
     fw::GraphSpec g;
     g.add_tree("nav", r.tree);
@@ -608,9 +614,7 @@ TEST_CASE(halt_deactivate_and_activate) {
     std::string what;
     try {
         ex.configure();
-    } catch (const std::exception& e) {
-        what = e.what();
-    }
+    } catch (const std::exception& e) { what = e.what(); }
     CHECK(what.find("node 'dev' (Life): ON_CONFIGURE threw: no device") != std::string::npos);
 }
 
@@ -640,7 +644,8 @@ TEST_CASE(tree_halt_outputs_follow_the_halted_handlers) {
         CHECK((h(t) == std::vector<char>{0, 1, 0}));
     }
     {  // inside a SubTree: through the alias to the parent's output
-        const std::string sub = "version: 1\noutputs:\n  y: { type: fw/int32 }\nroot:\n  Job: { id: j, out: \"{y}\" }\n";
+        const std::string sub =
+            "version: 1\noutputs:\n  y: { type: fw/int32 }\nroot:\n  Job: { id: j, out: \"{y}\" }\n";
         Run t("SubTree: { tree: trees/sub.tree.yaml, name: s, y: \"{p}\" }", "", outs, {{"trees/sub.tree.yaml", sub}});
         if (!t) return;
         CHECK((h(t) == std::vector<char>{0, 1, 0}));
@@ -658,14 +663,15 @@ outputs:
 root:
   Sequence: { children: [ inc: { x: "{x}", y: "{y}" }, inc: { x: "{bias}", y: "{b}" } ] }
 )";
-    Run t("Sequence: { children: [ SubTree: { tree: trees/sub.tree.yaml, name: s, x: \"{v}\", y: \"{out}\" }, SubTree: "
-          "{ tree: trees/sub.tree.yaml, name: s2, x: 7 } ] }",
-          "  v: { type: fw/int32 }\n", "outputs:\n  out: { type: fw/int32 }\n", {{"trees/sub.tree.yaml", sub}});
+    Run t(
+        "Sequence: { children: [ SubTree: { tree: trees/sub.tree.yaml, name: s, x: \"{v}\", y: \"{out}\" }, SubTree: "
+        "{ tree: trees/sub.tree.yaml, name: s2, x: 7 } ] }",
+        "  v: { type: fw/int32 }\n", "outputs:\n  out: { type: fw/int32 }\n", {{"trees/sub.tree.yaml", sub}});
     if (!t) return;
     t.ex->set_input(1, int_msg(1));
     CHECK(t.tick() == S);
-    CHECK(t.value("out") == 2 && t.host.sent.size() == 1);  // written inside the SubTree, sent as the root's output
-    CHECK(t.value("s/b") == 101 && t.value("s2/b") == 101);   // each instance its own keys
+    CHECK(t.value("out") == 2 && t.host.sent.size() == 1);   // written inside the SubTree, sent as the root's output
+    CHECK(t.value("s/b") == 101 && t.value("s2/b") == 101);  // each instance its own keys
     CHECK(t.value("s2/y") == 8);                             // its literal input; its output stays private
     CHECK(t.node("s/inc") > t.node("s") && t.node("s2/inc") > t.node("s/inc_2"));  // preorder, instance paths
     // The remapped interface keys are aliases of the parent's; a literal input is the instance's own key
@@ -689,8 +695,8 @@ TEST_CASE(stats_and_trace) {
     CHECK(t.tick() == R);
     auto tr = t.ex->take_trace();
     // Sequence RUNNING, act SUCCESS, Job RUNNING
-    CHECK(tr.size() == 3 && tr[0] == std::make_pair(std::uint32_t{0}, R) && tr[1] == std::make_pair(std::uint32_t{1}, S) &&
-          tr[2] == std::make_pair(std::uint32_t{2}, R));
+    CHECK(tr.size() == 3 && tr[0] == std::make_pair(std::uint32_t{0}, R) &&
+          tr[1] == std::make_pair(std::uint32_t{1}, S) && tr[2] == std::make_pair(std::uint32_t{2}, R));
     CHECK(t.tick() == S);
     tr = t.ex->take_trace();
     // Job SUCCESS, children reset (act was IDLE already? no: SUCCESS -> IDLE), Job -> IDLE, Sequence SUCCESS -> IDLE
@@ -705,9 +711,10 @@ TEST_CASE(stats_and_trace) {
 // A decorator sets itself RUNNING before ticking its child; when it then returns SKIPPED the trace says so: a
 // replay would otherwise take the RUNNING for what it returned
 TEST_CASE(trace_says_skipped) {
-    Run t("Sequence: { children: [ ForceSuccess: { child: { SkipUnlessUpdated: { entry: g, child: { act: { id: a } } } } }, "
-          "act: { id: b } ] }",
-          "  g: { type: fw/int32 }\n");
+    Run t(
+        "Sequence: { children: [ ForceSuccess: { child: { SkipUnlessUpdated: { entry: g, child: { act: { id: a } } } } }, "
+        "act: { id: b } ] }",
+        "  g: { type: fw/int32 }\n");
     if (!t) return;
     t.host.trace = true;
     CHECK(t.tick() == S && log_is("b"));
@@ -718,7 +725,8 @@ TEST_CASE(trace_says_skipped) {
         return std::find(tr.begin(), tr.end(), std::make_pair(n, s)) - tr.begin();
     };
     const auto n = static_cast<std::ptrdiff_t>(tr.size());
-    CHECK(at(su, Status::SKIPPED) < n && at(fs, Status::RUNNING) < at(fs, Status::SKIPPED) && at(fs, Status::SKIPPED) < n);
+    CHECK(at(su, Status::SKIPPED) < n && at(fs, Status::RUNNING) < at(fs, Status::SKIPPED) &&
+          at(fs, Status::SKIPPED) < n);
     CHECK(t.ex->stats(fs).last_result.load() == static_cast<std::uint8_t>(Status::SKIPPED));
 }
 

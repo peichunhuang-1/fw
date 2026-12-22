@@ -57,7 +57,8 @@ void to_local(const int& k, Local& l) { l.v = k; }
 // Reads the state of the last run (latest, optional: none on the first run)
 struct Resume {
     void on_x(const int& x, fw::Optional<const Point&> last) {
-        note("x" + std::to_string(x) + " last " + (last ? std::to_string(static_cast<int>(last->x)) : std::string("none")));
+        note("x" + std::to_string(x) + " last " +
+             (last ? std::to_string(static_cast<int>(last->x)) : std::string("none")));
     }
 };
 
@@ -78,7 +79,6 @@ struct Saver {
     }
 };
 
-
 // Only PERIOD, in a box without a trigger source: never ends; with and without ON_EOS
 struct PeriodPoint {
     void on_tick(Point& p) { p.x = 1; }
@@ -93,7 +93,8 @@ FW_REGISTER_TYPE(Local, "test/Local")
 FW_REGISTER_DRIVER(five, OUTPUTS(("n", int)));
 FW_REGISTER_ALGORITHM(to_point, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", Point)));
 FW_REGISTER_ALGORITHM(to_local, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", Local)));
-FW_REGISTER_ALGORITHM_CLASS(Resume, INPUTS(("last", Point, latest)), ON(("x", int, trigger), &Resume::on_x, USES("last")));
+FW_REGISTER_ALGORITHM_CLASS(Resume, INPUTS(("last", Point, latest)),
+                            ON(("x", int, trigger), &Resume::on_x, USES("last")));
 FW_REGISTER_ALGORITHM_CLASS(PeriodPoint, OUTPUTS(("y", Point)), ON_PERIOD(1s, &PeriodPoint::on_tick, EMITS("y")));
 FW_REGISTER_ALGORITHM_CLASS(PeriodPointEos, OUTPUTS(("y", Point)), ON_PERIOD(1s, &PeriodPointEos::on_tick, EMITS("y")),
                             ON_EOS(&PeriodPointEos::on_eos));
@@ -171,7 +172,8 @@ TEST_CASE(mcap_appends_every_message) {
     CHECK(reader.channels().size() == 1);
     for (const auto& [id, ch] : reader.channels()) {
         const auto schema = reader.schema(ch->schemaId);
-        CHECK(ch->topic == "r.y" && ch->messageEncoding == "cdr" && schema && schema->name == "geometry_msgs/msg/Point");
+        CHECK(ch->topic == "r.y" && ch->messageEncoding == "cdr" && schema &&
+              schema->name == "geometry_msgs/msg/Point");
     }
     int n = 0;
     rclcpp::Serialization<Point> ser;
@@ -201,7 +203,10 @@ TEST_CASE(state_is_the_last_runs_value) {
     auto graph = [&] {
         fw::GraphSpec g;
         g.root = p.root.string();
-        g.add("r", "to_point").add("u", "Resume").connect("r.y", "state://last_point").connect("state://last_point", "u.last");
+        g.add("r", "to_point")
+            .add("u", "Resume")
+            .connect("r.y", "state://last_point")
+            .connect("state://last_point", "u.last");
         return g;
     };
     for (int run = 1; run <= 2; ++run) {
@@ -277,7 +282,8 @@ TEST_CASE(writer_on_eos_warning) {
         g.add("t", "PeriodPoint").connect("t.y", "out://a.mcap").connect("t.y", "state://s");
         const auto w = warnings(g);
         CHECK(w.size() == 2);
-        CHECK(has(w, "'out://a.mcap' (out:geometry_msgs/msg/Point): ON_EOS is never called: out://a.mcap (ends) waits for "));
+        CHECK(has(
+            w, "'out://a.mcap' (out:geometry_msgs/msg/Point): ON_EOS is never called: out://a.mcap (ends) waits for "));
         CHECK(has(w, "'state://s' (state:geometry_msgs/msg/Point): ON_EOS is never called: "));
     }
     {  // behind a block reported already: only that block
@@ -286,7 +292,9 @@ TEST_CASE(writer_on_eos_warning) {
         g.add("t", "PeriodPointEos").connect("t.y", "out://a.mcap").connect("t.y", "state://s");
         const auto w = warnings(g);
         CHECK(w.size() == 1);
-        CHECK(has(w, "'t' (PeriodPointEos): ON_EOS is never called: t (ends) waits for box 'box' (it has no trigger source)"));
+        CHECK(has(
+            w,
+            "'t' (PeriodPointEos): ON_EOS is never called: t (ends) waits for box 'box' (it has no trigger source)"));
     }
 }
 
@@ -301,7 +309,8 @@ TEST_CASE(load_errors) {
     {
         fw::GraphSpec g;
         g.add("r", "to_point").connect("r.y", "out://a.txt");
-        CHECK(has(errors(g), "out://: " + (p.root / "out" / "a.txt").string() + ": the format is the extension, .mcap"));
+        CHECK(
+            has(errors(g), "out://: " + (p.root / "out" / "a.txt").string() + ": the format is the extension, .mcap"));
     }
     {
         fw::GraphSpec g;
@@ -317,22 +326,30 @@ TEST_CASE(load_errors) {
         fw::GraphSpec g;
         g.box("a");
         g.box("b");
-        g.add("r", "to_point", "a").add("q", "to_point", "b").connect("r.y", "out://same.yaml").connect("q.y", "out://same.yaml");
+        g.add("r", "to_point", "a")
+            .add("q", "to_point", "b")
+            .connect("r.y", "out://same.yaml")
+            .connect("q.y", "out://same.yaml");
         CHECK(has(errors(g), "both write " + (p.root / "out" / "same.yaml").string() + "; a file has one writer"));
         g.root = p.root.string();
         fw::Container::Options opts;
         opts.box = "a";
         bool marked = false;
-        for (const auto& d : fw::Container(g, opts).validate().diagnostics)  // the two connections, as the graph writes them
+        for (const auto& d :
+             fw::Container(g, opts).validate().diagnostics)  // the two connections, as the graph writes them
             if (d.where.rule == "file_writer")
-                marked = d.where.edges == std::vector<std::pair<std::string, std::string>>{{"r.y", "out://same.yaml"}, {"q.y", "out://same.yaml"}};
+                marked = d.where.edges == std::vector<std::pair<std::string, std::string>>{{"r.y", "out://same.yaml"},
+                                                                                           {"q.y", "out://same.yaml"}};
         CHECK(marked);
     }
     {  // {box} makes them two files
         fw::GraphSpec g;
         g.box("a");
         g.box("b");
-        g.add("r", "to_point", "a").add("q", "to_point", "b").connect("r.y", "out://{box}.yaml").connect("q.y", "out://{box}.yaml");
+        g.add("r", "to_point", "a")
+            .add("q", "to_point", "b")
+            .connect("r.y", "out://{box}.yaml")
+            .connect("q.y", "out://{box}.yaml");
         CHECK(errors(g).empty());
     }
     {  // two URIs, one file through a symlink
@@ -340,7 +357,10 @@ TEST_CASE(load_errors) {
         std::error_code ec;
         fs::create_directory_symlink(p.root / "out" / "real", p.root / "out" / "link", ec);
         fw::GraphSpec g;
-        g.add("r", "to_point").add("q", "to_point").connect("r.y", "out://real/x.yaml").connect("q.y", "out://link/x.yaml");
+        g.add("r", "to_point")
+            .add("q", "to_point")
+            .connect("r.y", "out://real/x.yaml")
+            .connect("q.y", "out://link/x.yaml");
         CHECK(has(errors(g), "; a file has one writer"));
     }
 }

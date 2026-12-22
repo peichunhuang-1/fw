@@ -40,7 +40,8 @@ struct ManifestDeclaredType {
 struct ManifestSubgraph {
     std::string path;  // relative, as in subgraphs (pkg://<pkg>/<path>)
     std::string description;
-    std::vector<std::pair<std::string, std::string>> blocks;  // name -> "<kind>: <type>" ("subgraph: <file>" when nested)
+    std::vector<std::pair<std::string, std::string>>
+        blocks;  // name -> "<kind>: <type>" ("subgraph: <file>" when nested)
     // kind (inputs, outputs, resources, calls, serves, sim) -> port -> the inner block.port(s) it names
     std::map<std::string, std::map<std::string, std::vector<std::string>>> ports;
 };
@@ -51,12 +52,12 @@ struct ManifestInput {
     std::string source_dir;    // source files under it are recorded relative to it
     std::string types_target;  // exported CMake target for types (e.g. "<pkg>::types"), empty if none
     std::vector<ManifestLibrary> libraries;
-    std::vector<ManifestDeclaredType> declared_types;  // types from headers (including unused ones)
-    std::vector<std::string> subgraphs;  // relative paths installed under share/<pkg>/subgraphs/
+    std::vector<ManifestDeclaredType> declared_types;   // types from headers (including unused ones)
+    std::vector<std::string> subgraphs;                 // relative paths installed under share/<pkg>/subgraphs/
     std::vector<ManifestSubgraph> subgraph_interfaces;  // the same files' interfaces (those that read)
-    std::vector<std::string> trees;      // relative paths installed under share/<pkg>/trees/
-    std::vector<std::string> graphs;     // relative paths installed under share/<pkg>/graphs/
-    std::string docs_index;              // relative path to docs_index.json (e.g. share/<pkg>/docs/docs_index.json)
+    std::vector<std::string> trees;                     // relative paths installed under share/<pkg>/trees/
+    std::vector<std::string> graphs;                    // relative paths installed under share/<pkg>/graphs/
+    std::string docs_index;  // relative path to docs_index.json (e.g. share/<pkg>/docs/docs_index.json)
 };
 
 // The manifest of the given libraries' blocks, which must be in the registry

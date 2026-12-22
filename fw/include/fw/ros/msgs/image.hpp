@@ -34,8 +34,12 @@ struct rclcpp::TypeAdapter<fw::Image, sensor_msgs::msg::Image> {
     using is_specialized = std::true_type;
     using custom_type = fw::Image;
     using ros_message_type = sensor_msgs::msg::Image;
-    static void convert_to_ros_message(const custom_type& src, ros_message_type& dst) { fw::detail::image_to_ros(src, dst); }
-    static void convert_to_custom(const ros_message_type& src, custom_type& dst) { fw::detail::image_from_ros(src, dst); }
+    static void convert_to_ros_message(const custom_type& src, ros_message_type& dst) {
+        fw::detail::image_to_ros(src, dst);
+    }
+    static void convert_to_custom(const ros_message_type& src, custom_type& dst) {
+        fw::detail::image_from_ros(src, dst);
+    }
 };
 
 FW_REGISTER_TYPE(fw::Image, "fw/Image", sensor_msgs::msg::Image)

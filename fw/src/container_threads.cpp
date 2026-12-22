@@ -108,7 +108,8 @@ void Container::Core::check_retained() {
                                         std::to_string(t.retained_tiles) + " tile(s) alive (about " +
                                         std::to_string(t.retained_bytes) + " bytes), more than max_retained_tiles " +
                                         std::to_string(*r.max_retained) + "; the current version has " +
-                                        std::to_string(t.tiles) + ". Something holds old versions: a copy kept by a "
+                                        std::to_string(t.tiles) +
+                                        ". Something holds old versions: a copy kept by a "
                                         "reader, snapshots waiting in queues, or a reader that runs long");
         r.retained_over = over;
     }
@@ -121,8 +122,9 @@ void Container::Core::check_threads() {
     if (internal::active_boxes() > 1) {
         if (!thread_check_off_logged) {
             thread_check_off_logged = true;
-            emit(Severity::info, "box '" + box_name + "': several boxes run in this process, so the thread checks "
-                                 "cannot tell them apart and are off");
+            emit(Severity::info, "box '" + box_name +
+                                     "': several boxes run in this process, so the thread checks "
+                                     "cannot tell them apart and are off");
         }
         return;
     }
@@ -152,7 +154,9 @@ void Container::Core::deliver_and_post(const std::vector<internal::PortRef>& ref
         if (auto w = claim(*t)) post(std::move(*w));
 }
 
-bool Container::Core::wait_quiescent_until(SteadyTime deadline) { return wait_counter_zero(outstanding, idle_mu, idle_cv, deadline); }
+bool Container::Core::wait_quiescent_until(SteadyTime deadline) {
+    return wait_counter_zero(outstanding, idle_mu, idle_cv, deadline);
+}
 
 // ---- timers and blocking detection ----
 
@@ -231,7 +235,7 @@ std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
         bool ticked = false;
         {
             std::lock_guard<std::mutex> blk(b.mu);
-            if (b.ended || b.finishing) continue;  // PERIOD stops with the block's end
+            if (b.ended || b.finishing) continue;       // PERIOD stops with the block's end
             if (b.bt && b.bt->exec && !b.bt->ending) {  // a tree's Delay / Sleep / Timeout
                 auto& bt = *b.bt;
                 if (back && bt.deadline_ns) {  // they start over from now, in the next tick
@@ -294,8 +298,9 @@ void Container::Core::check_clock(SteadyTime now) {
         return;
     }
     clock_warned = true;
-    emit(Severity::warning, "box '" + box_name + "': use_sim_time is on but /clock has not been received for 5 s; "
-                            "PERIOD does not tick and time-based checks do not advance until it is");
+    emit(Severity::warning, "box '" + box_name +
+                                "': use_sim_time is on but /clock has not been received for 5 s; "
+                                "PERIOD does not tick and time-based checks do not advance until it is");
 }
 
 // Cross-handler blocking detection, evaluated once per stats window. With the default allowed wait
@@ -358,7 +363,9 @@ void Container::Core::detect_blocking(SteadyTime now) {
                 in.blocking_warnings.add();
                 const auto& dh = b.h[dom];
                 const std::uint64_t dcalls = dh.calls.get();
-                const double mean_exec = dcalls ? static_cast<double>(dh.exec_total_ns.get()) / static_cast<double>(dcalls) : 0.0;
+                const double mean_exec = dcalls
+                                             ? static_cast<double>(dh.exec_total_ns.get()) / static_cast<double>(dcalls)
+                                             : 0.0;
                 std::ostringstream span;
                 span.setf(std::ios::fixed);
                 span.precision(1);

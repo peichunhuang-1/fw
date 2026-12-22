@@ -50,8 +50,7 @@ struct Busy {
 
 void tick_driver(fw::DriverContext& ctx) {
     record_self();
-    while (ctx.sleep_for(5ms)) {
-    }
+    while (ctx.sleep_for(5ms)) {}
 }
 
 struct Logs {

@@ -29,7 +29,9 @@ namespace {
 
 bool within(std::int64_t got, std::int64_t want, double rel) {
     const double e = std::abs(double(got - want)) / double(std::max<std::int64_t>(want, 1));
-    if (e > rel) std::printf("  %lld vs %lld: %.2f%% off (at most %.2f%%)\n", (long long)got, (long long)want, e * 100, rel * 100);
+    if (e > rel)
+        std::printf("  %lld vs %lld: %.2f%% off (at most %.2f%%)\n", (long long)got, (long long)want, e * 100,
+                    rel * 100);
     return e <= rel;
 }
 

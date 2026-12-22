@@ -40,9 +40,7 @@ std::map<int, int> contents(const M& m) {
 bool throws(const std::function<void()>& f) {
     try {
         f();
-    } catch (const std::logic_error&) {
-        return true;
-    }
+    } catch (const std::logic_error&) { return true; }
     return false;
 }
 
@@ -60,7 +58,9 @@ struct Nested {
 struct MapCounter {
     int& maps;
     template <class M>
-    void operator()(M&) const { ++maps; }
+    void operator()(M&) const {
+        ++maps;
+    }
 };
 
 }  // namespace
@@ -94,13 +94,15 @@ FW_TILE_TYPE(KfTile, bias, cells, names, preint, best, pick, stamp);
 class Opaque {
 public:
     int get() const { return x_; }
+
 private:
     int x_ = 0;
 };
 FW_TILE_UNCHECKED(Opaque);
 }  // namespace tiles
 static_assert(fw::is_tile_v<int> && fw::is_tile_v<std::array<std::uint16_t, 64>> && fw::is_tile_v<tiles::KfTile>);
-static_assert(fw::is_tile_v<tiles::Opaque> && fw::is_tile_v<std::shared_ptr<const tiles::Pre>> && fw::is_tile_v<fw::Msg<int>>);
+static_assert(fw::is_tile_v<tiles::Opaque> && fw::is_tile_v<std::shared_ptr<const tiles::Pre>> &&
+              fw::is_tile_v<fw::Msg<int>>);
 static_assert(fw::is_tile_v<std::chrono::nanoseconds> && fw::is_tile_v<Map>);
 static_assert(!fw::is_tile_v<int*> && !fw::is_tile_v<int&> && !fw::is_tile_v<std::shared_ptr<tiles::Pre>>);
 static_assert(!fw::is_tile_v<std::weak_ptr<tiles::Pre>> && !fw::is_tile_v<std::unique_ptr<const int>>);
@@ -192,7 +194,8 @@ TEST_CASE(many_keys_and_collisions) {
         }
     }
     CHECK(m.size() == ref.size() && contents(m) == ref);
-    for (std::size_t i = 0; i < snaps.size(); ++i) CHECK(contents(snaps[i]) == refs[i] && snaps[i].size() == refs[i].size());
+    for (std::size_t i = 0; i < snaps.size(); ++i)
+        CHECK(contents(snaps[i]) == refs[i] && snaps[i].size() == refs[i].size());
 
     fw::TiledMap<int, std::array<int, 4>, SameHash> c;
     for (int i = 0; i < 50; ++i) c.edit(i)[0] = i;
@@ -235,7 +238,8 @@ TEST_CASE(tile_accounting) {
         Map a;
         for (int i = 0; i < 10; ++i) a.edit(i);
         CHECK(fw::detail::tile_totals().tiles == base.tiles + 10);
-        CHECK(fw::detail::tile_totals().bytes == base.bytes + 10 * static_cast<std::int64_t>(sizeof(std::array<int, 4>)));
+        CHECK(fw::detail::tile_totals().bytes ==
+              base.bytes + 10 * static_cast<std::int64_t>(sizeof(std::array<int, 4>)));
         Map b = a;  // shares: no new tiles
         CHECK(fw::detail::tile_totals().tiles == base.tiles + 10);
         b.edit(1);  // copied
@@ -253,10 +257,10 @@ TEST_CASE(tile_accounting) {
         fw::detail::BindFn bind{acc};
         fw::detail::cow_maps(g, bind);
         CHECK(acc->tiles.load() == 5);
-        Grid reader = g;          // a reader keeps a copy
-        reader.tiles.edit(100);   // its own new tile: not the resource's
+        Grid reader = g;         // a reader keeps a copy
+        reader.tiles.edit(100);  // its own new tile: not the resource's
         CHECK(acc->tiles.load() == 5);
-        Grid next = g;            // a writer's copy keeps charging the resource
+        Grid next = g;  // a writer's copy keeps charging the resource
         fw::detail::AdoptFn adopt;
         fw::detail::cow_map_pairs(next, g, adopt);
         next.tiles.edit(1);

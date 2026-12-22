@@ -68,9 +68,7 @@ bool is_block_kind(const std::string& k) {
            k == "ros_service_out" || k == "bt_action" || k == "bt_condition" || k == "bt_async_action";
 }
 
-bool is_bt_kind(const std::string& k) {
-    return k == "bt_action" || k == "bt_condition" || k == "bt_async_action";
-}
+bool is_bt_kind(const std::string& k) { return k == "bt_action" || k == "bt_condition" || k == "bt_async_action"; }
 
 bool graph_kind_matches(const std::string& spec_kind, const std::string& graph_kind) {
     if (spec_kind == "algorithm") return graph_kind == "algorithm";
@@ -93,7 +91,8 @@ struct PosIndex {
     }
     TextPos pos(std::size_t off) const {
         auto it = std::upper_bound(line_starts.begin(), line_starts.end(), off);
-        const std::size_t idx = (it == line_starts.begin()) ? 0 : static_cast<std::size_t>(it - line_starts.begin() - 1);
+        const std::size_t idx = (it == line_starts.begin()) ? 0
+                                                            : static_cast<std::size_t>(it - line_starts.begin() - 1);
         return {static_cast<int>(idx + 1), static_cast<int>(off - line_starts[idx] + 1)};
     }
 };
@@ -130,17 +129,14 @@ bool apply_raw_edits(const std::string& orig, std::vector<RawEdit>& edits, std::
     }
     edits = std::move(merged);
     out = orig;
-    for (auto it = edits.rbegin(); it != edits.rend(); ++it) {
-        out.replace(it->start, it->end - it->start, it->text);
-    }
+    for (auto it = edits.rbegin(); it != edits.rend(); ++it) { out.replace(it->start, it->end - it->start, it->text); }
     return true;
 }
 
-void emit_raw_edits(const std::string& rel, const std::string& orig, const std::vector<RawEdit>& edits, EditPlan& plan) {
+void emit_raw_edits(const std::string& rel, const std::string& orig, const std::vector<RawEdit>& edits,
+                    EditPlan& plan) {
     const PosIndex idx(orig);
-    for (const auto& e : edits) {
-        plan.edits.push_back({rel, idx.pos(e.start), idx.pos(e.end), e.text});
-    }
+    for (const auto& e : edits) { plan.edits.push_back({rel, idx.pos(e.start), idx.pos(e.end), e.text}); }
 }
 
 // ---- YAML byte-span helpers (same proven approach as fw/src/yaml_edit.cpp) ----
@@ -224,7 +220,8 @@ ScalarSpan locate_yaml_scalar(const std::string& s, const YAML::Node& n, bool in
         if (s[i] == '#' && i > start && (s[i - 1] == ' ' || s[i - 1] == '\t')) break;
         if (is_key && s[i] == ':') {
             const bool next_delim = (i + 1 >= s.size()) || s[i + 1] == ' ' || s[i + 1] == '\t' || s[i + 1] == '\n' ||
-                                    s[i + 1] == '\r' || (in_flow && (s[i + 1] == ',' || s[i + 1] == '}' || s[i + 1] == ']'));
+                                    s[i + 1] == '\r' ||
+                                    (in_flow && (s[i + 1] == ',' || s[i + 1] == '}' || s[i + 1] == ']'));
             if (next_delim) break;
         }
         ++i;
@@ -294,9 +291,11 @@ void discover_project_yaml(const std::string& root, const std::map<std::string, 
     std::set<std::string> graph_set, tree_set;
     const fs::path base = fs::weakly_canonical(fs::path(root));
     std::error_code ec;
-    static const std::set<std::string> skip_dirs = {".git", "build", "install", "log", "node_modules", ".venv", "__pycache__"};
+    static const std::set<std::string> skip_dirs = {".git",         "build", "install",    "log",
+                                                    "node_modules", ".venv", "__pycache__"};
     if (fs::exists(base, ec)) {
-        for (fs::recursive_directory_iterator it(base, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
+        for (fs::recursive_directory_iterator it(base, fs::directory_options::skip_permission_denied, ec), end;
+             it != end; it.increment(ec)) {
             if (ec) continue;
             const auto name = it->path().filename().string();
             if (it->is_directory(ec)) {
@@ -319,8 +318,8 @@ void discover_project_yaml(const std::string& root, const std::map<std::string, 
     trees.assign(tree_set.begin(), tree_set.end());
 }
 
-bool load_project_text(const std::string& root, const std::string& rel, const std::map<std::string, std::string>& unsaved,
-                       std::string& out) {
+bool load_project_text(const std::string& root, const std::string& rel,
+                       const std::map<std::string, std::string>& unsaved, std::string& out) {
     if (const auto it = unsaved.find(rel); it != unsaved.end()) {
         out = it->second;
         return true;
@@ -332,9 +331,7 @@ bool load_project_text(const std::string& root, const std::string& rel, const st
 fw::TreeTexts build_unsaved_trees(const std::map<std::string, std::string>& unsaved) {
     fw::TreeTexts out;
     for (const auto& [rel, text] : unsaved) {
-        if (rel.rfind("graphs/", 0) == 0 && ends_with(rel, ".tree.yaml")) {
-            out[rel.substr(7)] = text;
-        }
+        if (rel.rfind("graphs/", 0) == 0 && ends_with(rel, ".tree.yaml")) { out[rel.substr(7)] = text; }
     }
     return out;
 }
@@ -559,7 +556,8 @@ void collect_endpoint_edit(const std::string& s, std::size_t tok_s, std::size_t 
         return;
     }
     const auto dot = ep.find('.');
-    if (dot == std::string::npos || dot == 0 || dot + 1 >= ep.size() || ep.find('.', dot + 1) != std::string::npos) return;
+    if (dot == std::string::npos || dot == 0 || dot + 1 >= ep.size() || ep.find('.', dot + 1) != std::string::npos)
+        return;
     const std::string blk = ep.substr(0, dot);
     const std::string port = ep.substr(dot + 1);
     if (!matching_instances.count(blk)) return;
@@ -663,8 +661,8 @@ bool collect_map_key_renames(const std::string& s, const YAML::Node& map_node,
         const auto it = renamed_to.find(k);
         if (it == renamed_to.end()) continue;
         if (existing_keys.count(it->second) && !renamed_to.count(it->second)) {
-            why = fmt("cannot rename YAML key '%s' to '%s': key '%s' already exists in the same mapping",
-                      k.c_str(), it->second.c_str(), it->second.c_str());
+            why = fmt("cannot rename YAML key '%s' to '%s': key '%s' already exists in the same mapping", k.c_str(),
+                      it->second.c_str(), it->second.c_str());
             return false;
         }
         const ScalarSpan sp = locate_yaml_scalar(s, kv.first, flow, true);
@@ -700,7 +698,8 @@ bool collect_map_insertions(const std::string& s, const YAML::Node& map_node,
             return false;
         }
         std::size_t back = close;
-        while (back > open + 1 && (s[back - 1] == ' ' || s[back - 1] == '\t' || s[back - 1] == '\n' || s[back - 1] == '\r'))
+        while (back > open + 1 &&
+               (s[back - 1] == ' ' || s[back - 1] == '\t' || s[back - 1] == '\n' || s[back - 1] == '\r'))
             --back;
         const bool empty = (back == open + 1);
         const bool trailing_comma = !empty && s[back - 1] == ',';
@@ -720,9 +719,7 @@ bool collect_map_insertions(const std::string& s, const YAML::Node& map_node,
         return false;
     }
     std::string ins;
-    for (const auto& [k, v] : entries) {
-        ins += "\n" + std::string(indent, ' ') + k + ": " + v;
-    }
+    for (const auto& [k, v] : entries) { ins += "\n" + std::string(indent, ' ') + k + ": " + v; }
     edits.push_back({end, end, ins});
     return true;
 }
@@ -753,9 +750,7 @@ bool collect_insert_hardware_section(const std::string& s, const YAML::Node& blo
         return false;
     }
     std::string ins = "\n" + std::string(indent, ' ') + "hardware:";
-    for (const auto& [k, v] : entries) {
-        ins += "\n" + std::string(indent + 2, ' ') + k + ": " + v;
-    }
+    for (const auto& [k, v] : entries) { ins += "\n" + std::string(indent + 2, ' ') + k + ": " + v; }
     edits.push_back({end, end, ins});
     return true;
 }
@@ -898,7 +893,8 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
         const fw::GraphFileResult res = fw::parse_graph_text(text, abs, unsaved_trees);
         if (!res.errors.empty() || !res.graph) {
             const std::string detail = res.errors.empty() ? "parse failed" : res.errors[0];
-            refuse(plan, "/file", fmt("port rename refused because %s failed to parse: %s", rel.c_str(), detail.c_str()));
+            refuse(plan, "/file",
+                   fmt("port rename refused because %s failed to parse: %s", rel.c_str(), detail.c_str()));
             return;
         }
         loaded_graphs.push_back({rel, abs, std::move(text), std::move(res.graph->spec)});
@@ -921,7 +917,8 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
         const fw::TreeFileResult res = fw::parse_tree_file(graphs_dir, rel_from_graphs, overlay);
         if (!res.errors.empty() || !res.tree) {
             const std::string detail = res.errors.empty() ? "parse failed" : res.errors[0];
-            refuse(plan, "/file", fmt("port rename refused because %s failed to parse: %s", rel.c_str(), detail.c_str()));
+            refuse(plan, "/file",
+                   fmt("port rename refused because %s failed to parse: %s", rel.c_str(), detail.c_str()));
             return;
         }
         loaded_trees.push_back({rel, rel_from_graphs, std::move(text), res.tree});
@@ -961,7 +958,8 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
 
         // 2a) Block port-keyed maps: queue, max_wait, input_timeout, watchdog, sim, topics
         if (!matching_instances.empty() && doc["boxes"] && doc["boxes"].IsMap()) {
-            static const std::vector<std::string> port_maps = {"queue", "max_wait", "input_timeout", "watchdog", "sim", "topics"};
+            static const std::vector<std::string> port_maps = {"queue",    "max_wait", "input_timeout",
+                                                               "watchdog", "sim",      "topics"};
             for (const auto& box_kv : doc["boxes"]) {
                 const YAML::Node blocks = box_kv.second["blocks"];
                 if (!blocks || !blocks.IsMap()) continue;
@@ -988,28 +986,32 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
             const bool seq_flow = (edges.Style() == YAML::EmitterStyle::Flow);
             for (const auto& e : edges) {
                 if (e.IsScalar()) {
-                    if (!collect_arrow_edge_node(lg.text, e, seq_flow, matching_instances, plugin_prefix, renamed_to, raw_edits, why)) {
+                    if (!collect_arrow_edge_node(lg.text, e, seq_flow, matching_instances, plugin_prefix, renamed_to,
+                                                 raw_edits, why)) {
                         refuse(plan, "/file", fmt("%s: %s", lg.rel.c_str(), why.c_str()));
                         return;
                     }
                 } else if (e.IsMap()) {
                     const bool map_flow = (e.Style() == YAML::EmitterStyle::Flow);
                     if (const YAML::Node fn = e["from"]; fn && fn.IsScalar()) {
-                        if (!collect_single_endpoint_node(lg.text, fn, map_flow, matching_instances, plugin_prefix, renamed_to, raw_edits, why)) {
+                        if (!collect_single_endpoint_node(lg.text, fn, map_flow, matching_instances, plugin_prefix,
+                                                          renamed_to, raw_edits, why)) {
                             refuse(plan, "/file", fmt("%s: %s", lg.rel.c_str(), why.c_str()));
                             return;
                         }
                     }
                     if (const YAML::Node tn = e["to"]; tn) {
                         if (tn.IsScalar()) {
-                            if (!collect_single_endpoint_node(lg.text, tn, map_flow, matching_instances, plugin_prefix, renamed_to, raw_edits, why)) {
+                            if (!collect_single_endpoint_node(lg.text, tn, map_flow, matching_instances, plugin_prefix,
+                                                              renamed_to, raw_edits, why)) {
                                 refuse(plan, "/file", fmt("%s: %s", lg.rel.c_str(), why.c_str()));
                                 return;
                             }
                         } else if (tn.IsSequence()) {
                             const bool to_flow = (tn.Style() == YAML::EmitterStyle::Flow);
                             for (const auto& item : tn) {
-                                if (!collect_single_endpoint_node(lg.text, item, to_flow, matching_instances, plugin_prefix, renamed_to, raw_edits, why)) {
+                                if (!collect_single_endpoint_node(lg.text, item, to_flow, matching_instances,
+                                                                  plugin_prefix, renamed_to, raw_edits, why)) {
                                     refuse(plan, "/file", fmt("%s: %s", lg.rel.c_str(), why.c_str()));
                                     return;
                                 }
@@ -1026,7 +1028,8 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
                 if (!t.IsMap()) continue;
                 const bool t_flow = (t.Style() == YAML::EmitterStyle::Flow);
                 if (const YAML::Node on = t["output"]; on && on.IsScalar()) {
-                    if (!collect_single_endpoint_node(lg.text, on, t_flow, matching_instances, "", renamed_to, raw_edits, why)) {
+                    if (!collect_single_endpoint_node(lg.text, on, t_flow, matching_instances, "", renamed_to,
+                                                      raw_edits, why)) {
                         refuse(plan, "/file", fmt("%s: %s", lg.rel.c_str(), why.c_str()));
                         return;
                     }
@@ -1045,7 +1048,8 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
         const fw::GraphFileResult after_res = fw::parse_graph_text(after_text, lg.abs, unsaved_trees);
         if (!after_res.errors.empty() || !after_res.graph) {
             const std::string detail = after_res.errors.empty() ? "parse failed" : after_res.errors[0];
-            refuse(plan, "/file", fmt("%s: edited graph failed re-parse verification: %s", lg.rel.c_str(), detail.c_str()));
+            refuse(plan, "/file",
+                   fmt("%s: edited graph failed re-parse verification: %s", lg.rel.c_str(), detail.c_str()));
             return;
         }
         fw::GraphSpec expected = lg.spec;
@@ -1066,7 +1070,8 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
             if (!t.output.empty()) t.output = rewrite_endpoint_string(t.output, matching_instances, "", renamed_to);
         }
         if (!graph_specs_equal(expected, after_res.graph->spec)) {
-            refuse(plan, "/file", fmt("%s: re-parse equivalence check failed after port rename; refusing to modify", lg.rel.c_str()));
+            refuse(plan, "/file",
+                   fmt("%s: re-parse equivalence check failed after port rename; refusing to modify", lg.rel.c_str()));
             return;
         }
         emit_raw_edits(lg.rel, lg.text, raw_edits, plan);
@@ -1110,16 +1115,20 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
 
         // Re-parse every modified tree with updated SubTree texts and verify equivalence
         for (const auto& pt : pending) {
-            const fw::TreeFileResult after_res = fw::parse_tree_file(graphs_dir, pt.lt->rel_from_graphs, after_unsaved_trees);
+            const fw::TreeFileResult after_res = fw::parse_tree_file(graphs_dir, pt.lt->rel_from_graphs,
+                                                                     after_unsaved_trees);
             if (!after_res.errors.empty() || !after_res.tree) {
                 const std::string detail = after_res.errors.empty() ? "parse failed" : after_res.errors[0];
-                refuse(plan, "/file", fmt("%s: edited tree failed re-parse verification: %s", pt.lt->rel.c_str(), detail.c_str()));
+                refuse(plan, "/file",
+                       fmt("%s: edited tree failed re-parse verification: %s", pt.lt->rel.c_str(), detail.c_str()));
                 return;
             }
             fw::TreeSpec expected = *pt.lt->spec;
             transform_tree_node_ports(expected.root, old_v.name, renamed_to);
             if (!tree_specs_equal(expected, *after_res.tree)) {
-                refuse(plan, "/file", fmt("%s: re-parse equivalence check failed after port rename; refusing to modify", pt.lt->rel.c_str()));
+                refuse(plan, "/file",
+                       fmt("%s: re-parse equivalence check failed after port rename; refusing to modify",
+                           pt.lt->rel.c_str()));
                 return;
             }
             emit_raw_edits(pt.lt->rel, pt.lt->text, pt.raw_edits, plan);
@@ -1140,15 +1149,15 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
     if (plan.field_renames.empty()) return;
 
     if (old_v.kind == "type") {
-        plan.unmodified_notes.push_back(
-            fmt("Saved data:// files for '%s' cannot be migrated automatically; update any C++ uses and regenerate saved data files if needed.",
-                old_v.name.c_str()));
+        plan.unmodified_notes.push_back(fmt(
+            "Saved data:// files for '%s' cannot be migrated automatically; update any C++ uses and regenerate saved data files if needed.",
+            old_v.name.c_str()));
         return;
     }
     if (old_v.kind == "msg" || old_v.kind == "service") {
-        plan.unmodified_notes.push_back(
-            fmt("Existing C++ code, recordings, and external packages referencing renamed fields of '%s' are not modified automatically.",
-                old_v.name.c_str()));
+        plan.unmodified_notes.push_back(fmt(
+            "Existing C++ code, recordings, and external packages referencing renamed fields of '%s' are not modified automatically.",
+            old_v.name.c_str()));
         return;
     }
     if (old_v.kind != "params" && old_v.kind != "hardware") return;
@@ -1193,9 +1202,7 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
             view_type_matches_struct(item.view.params, old_v, pkg)) {
             ports.insert("params");
         }
-        if (!ports.empty()) {
-            matching_blocks[item.view.name] = {item.view.kind, std::move(ports)};
-        }
+        if (!ports.empty()) { matching_blocks[item.view.name] = {item.view.kind, std::move(ports)}; }
     }
 
     // Parse ALL project *.graph.yaml (refuse if ANY graph fails to parse)
@@ -1218,7 +1225,8 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
         const fw::GraphFileResult res = fw::parse_graph_text(text, abs, unsaved_trees);
         if (!res.errors.empty() || !res.graph) {
             const std::string detail = res.errors.empty() ? "parse failed" : res.errors[0];
-            refuse(plan, "/file", fmt("field rename refused because %s failed to parse: %s", rel.c_str(), detail.c_str()));
+            refuse(plan, "/file",
+                   fmt("field rename refused because %s failed to parse: %s", rel.c_str(), detail.c_str()));
             return;
         }
         loaded_graphs.push_back({rel, abs, std::move(text), std::move(res.graph->spec)});
@@ -1257,7 +1265,8 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
                 if (!u.ok || u.scheme != "config") continue;
                 const std::string rel_cfg = "config/" + u.path;
                 if (!is_under_root(root, rel_cfg)) {
-                    refuse(plan, "/file", fmt("%s: config URI '%s' escapes project root", lg.rel.c_str(), e.from.c_str()));
+                    refuse(plan, "/file",
+                           fmt("%s: config URI '%s' escapes project root", lg.rel.c_str(), e.from.c_str()));
                     return;
                 }
                 config_scopes[rel_cfg].insert(u.fragment);
@@ -1275,14 +1284,16 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
             try {
                 before_param = fw::parse_param_yaml(cfg_text, rel_cfg);
             } catch (const std::exception& e) {
-                refuse(plan, "/file", fmt("field rename refused because %s failed to parse: %s", rel_cfg.c_str(), e.what()));
+                refuse(plan, "/file",
+                       fmt("field rename refused because %s failed to parse: %s", rel_cfg.c_str(), e.what()));
                 return;
             }
             YAML::Node doc;
             try {
                 doc = YAML::Load(cfg_text);
             } catch (const YAML::Exception& e) {
-                refuse(plan, "/file", fmt("field rename refused because %s failed to parse: %s", rel_cfg.c_str(), e.what()));
+                refuse(plan, "/file",
+                       fmt("field rename refused because %s failed to parse: %s", rel_cfg.c_str(), e.what()));
                 return;
             }
             if (!doc.IsMap()) continue;
@@ -1326,7 +1337,8 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
             try {
                 after_param = fw::parse_param_yaml(after_text, rel_cfg);
             } catch (const std::exception& e) {
-                refuse(plan, "/file", fmt("%s: edited config failed re-parse verification: %s", rel_cfg.c_str(), e.what()));
+                refuse(plan, "/file",
+                       fmt("%s: edited config failed re-parse verification: %s", rel_cfg.c_str(), e.what()));
                 return;
             }
             fw::ParamNode expected_param = before_param;
@@ -1334,7 +1346,9 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
                 rename_param_node_at(expected_param, toks, 0, effective_renames);
             }
             if (fw::param_canonical(after_param) != fw::param_canonical(expected_param)) {
-                refuse(plan, "/file", fmt("%s: re-parse equivalence check failed after field rename; refusing to modify", rel_cfg.c_str()));
+                refuse(plan, "/file",
+                       fmt("%s: re-parse equivalence check failed after field rename; refusing to modify",
+                           rel_cfg.c_str()));
                 return;
             }
             emit_raw_edits(rel_cfg, cfg_text, raw_edits, plan);
@@ -1382,10 +1396,11 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
                         if (hw_node && hw_node.IsMap()) {
                             // Rename existing explicit keys `old -> new`
                             if (!collect_map_key_renames(lg.text, hw_node, effective_renames, raw_edits, why)) {
-                                refuse(plan, "/file", fmt("%s: block '%s': %s", lg.rel.c_str(), inst.c_str(), why.c_str()));
+                                refuse(plan, "/file",
+                                       fmt("%s: block '%s': %s", lg.rel.c_str(), inst.c_str(), why.c_str()));
                                 return;
                             }
-                            // Any renamed field that was NOT explicitly listed relied on implicit same-name mapping -> insert `new: old`!
+                            // A renamed field that is not listed relied on having the same name: add `new: old`
                             std::set<std::string> existing_hw_keys;
                             for (const auto& hkv : hw_node)
                                 if (hkv.first.IsScalar()) existing_hw_keys.insert(hkv.first.Scalar());
@@ -1393,23 +1408,27 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
                             for (const auto& rn : plan.field_renames) {
                                 if (existing_hw_keys.count(rn.from)) continue;
                                 if (existing_hw_keys.count(rn.to) && !effective_renames.count(rn.to)) {
-                                    refuse(plan, "/file",
-                                           fmt("%s: block '%s': cannot insert implicit hardware mapping '%s: %s' because '%s' already exists",
-                                               lg.rel.c_str(), inst.c_str(), rn.to.c_str(), rn.from.c_str(), rn.to.c_str()));
+                                    refuse(
+                                        plan, "/file",
+                                        fmt("%s: block '%s': cannot insert implicit hardware mapping '%s: %s' because '%s' already exists",
+                                            lg.rel.c_str(), inst.c_str(), rn.to.c_str(), rn.from.c_str(),
+                                            rn.to.c_str()));
                                     return;
                                 }
                                 to_insert.emplace_back(rn.to, rn.from);
                             }
                             if (!collect_map_insertions(lg.text, hw_node, to_insert, raw_edits, why)) {
-                                refuse(plan, "/file", fmt("%s: block '%s': %s", lg.rel.c_str(), inst.c_str(), why.c_str()));
+                                refuse(plan, "/file",
+                                       fmt("%s: block '%s': %s", lg.rel.c_str(), inst.c_str(), why.c_str()));
                                 return;
                             }
                         } else {
-                            // No `hardware:` section yet -> all renamed fields used implicit same-name mapping -> add `hardware: { new: old }`
+                            // No `hardware:` yet: every renamed field relied on having the same name
                             std::vector<std::pair<std::string, std::string>> to_insert;
                             for (const auto& rn : plan.field_renames) to_insert.emplace_back(rn.to, rn.from);
                             if (!collect_insert_hardware_section(lg.text, bnode, to_insert, raw_edits, why)) {
-                                refuse(plan, "/file", fmt("%s: block '%s': %s", lg.rel.c_str(), inst.c_str(), why.c_str()));
+                                refuse(plan, "/file",
+                                       fmt("%s: block '%s': %s", lg.rel.c_str(), inst.c_str(), why.c_str()));
                                 return;
                             }
                         }
@@ -1428,7 +1447,8 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
             const fw::GraphFileResult after_res = fw::parse_graph_text(after_text, lg.abs, unsaved_trees);
             if (!after_res.errors.empty() || !after_res.graph) {
                 const std::string detail = after_res.errors.empty() ? "parse failed" : after_res.errors[0];
-                refuse(plan, "/file", fmt("%s: edited graph failed re-parse verification: %s", lg.rel.c_str(), detail.c_str()));
+                refuse(plan, "/file",
+                       fmt("%s: edited graph failed re-parse verification: %s", lg.rel.c_str(), detail.c_str()));
                 return;
             }
             fw::GraphSpec expected = lg.spec;
@@ -1441,7 +1461,9 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
                 b.hardware = std::move(next_hw);
             }
             if (!graph_specs_equal(expected, after_res.graph->spec)) {
-                refuse(plan, "/file", fmt("%s: re-parse equivalence check failed after hardware field rename; refusing to modify", lg.rel.c_str()));
+                refuse(plan, "/file",
+                       fmt("%s: re-parse equivalence check failed after hardware field rename; refusing to modify",
+                           lg.rel.c_str()));
                 return;
             }
             emit_raw_edits(lg.rel, lg.text, raw_edits, plan);
@@ -1449,8 +1471,7 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
 
         plan.unmodified_notes.push_back(
             "robot.yaml entries are kept unchanged; blocks without an explicit mapping received hardware: { new: old }.");
-        plan.unmodified_notes.push_back(
-            "Graphs outside this project are not modified.");
+        plan.unmodified_notes.push_back("Graphs outside this project are not modified.");
     }
 }
 
@@ -1500,15 +1521,20 @@ bool validate_and_record_renames(const SpecView& old_v, const SpecView& new_view
             const std::string oc = category_of(old_v, rn.from);
             const std::string nc = category_of(new_view, rn.to);
             if (oc.empty()) {
-                refuse(plan, "", fmt("rename source port '%s' does not exist on %s", rn.from.c_str(), old_v.name.c_str()));
+                refuse(plan, "",
+                       fmt("rename source port '%s' does not exist on %s", rn.from.c_str(), old_v.name.c_str()));
                 return false;
             }
             if (nc.empty()) {
-                refuse(plan, "", fmt("rename target port '%s' does not exist in the new spec of %s", rn.to.c_str(), old_v.name.c_str()));
+                refuse(plan, "",
+                       fmt("rename target port '%s' does not exist in the new spec of %s", rn.to.c_str(),
+                           old_v.name.c_str()));
                 return false;
             }
             if (oc != nc) {
-                refuse(plan, "", fmt("cannot rename %s port '%s' to %s port '%s'", oc.c_str(), rn.from.c_str(), nc.c_str(), rn.to.c_str()));
+                refuse(plan, "",
+                       fmt("cannot rename %s port '%s' to %s port '%s'", oc.c_str(), rn.from.c_str(), nc.c_str(),
+                           rn.to.c_str()));
                 return false;
             }
         }
@@ -1522,11 +1548,14 @@ bool validate_and_record_renames(const SpecView& old_v, const SpecView& new_view
         for (const auto& f : new_view.fields) new_names.insert(f.name);
         for (const auto& rn : active) {
             if (!old_names.count(rn.from)) {
-                refuse(plan, "", fmt("rename source field '%s' does not exist on %s", rn.from.c_str(), old_v.name.c_str()));
+                refuse(plan, "",
+                       fmt("rename source field '%s' does not exist on %s", rn.from.c_str(), old_v.name.c_str()));
                 return false;
             }
             if (!new_names.count(rn.to)) {
-                refuse(plan, "", fmt("rename target field '%s' does not exist in the new spec of %s", rn.to.c_str(), old_v.name.c_str()));
+                refuse(plan, "",
+                       fmt("rename target field '%s' does not exist in the new spec of %s", rn.to.c_str(),
+                           old_v.name.c_str()));
                 return false;
             }
         }
@@ -1557,8 +1586,9 @@ bool validate_and_record_renames(const SpecView& old_v, const SpecView& new_view
                 const bool in_req = old_req.count(rn.from) && new_req.count(rn.to);
                 const bool in_res = old_res.count(rn.from) && new_res.count(rn.to);
                 if (!in_req && !in_res) {
-                    refuse(plan, "", fmt("field rename '%s' -> '%s' does not match Request or Response fields on %s",
-                                         rn.from.c_str(), rn.to.c_str(), old_v.name.c_str()));
+                    refuse(plan, "",
+                           fmt("field rename '%s' -> '%s' does not match Request or Response fields on %s",
+                               rn.from.c_str(), rn.to.c_str(), old_v.name.c_str()));
                     return false;
                 }
             }

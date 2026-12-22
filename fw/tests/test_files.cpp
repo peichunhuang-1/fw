@@ -75,8 +75,10 @@ std::string never(const std::filesystem::path&) { return "never valid"; }
 
 }  // namespace
 
-FW_REGISTER_ALGORITHM_CLASS(DbUser, RESOURCES(("db", fw::File, read_write)), ON(("x", int, trigger), &DbUser::on_x, USES("db")),
-                            ON_CONFIGURE(&DbUser::on_configure, USES("db")), ON_CLEANUP(&DbUser::on_cleanup, USES("db")));
+FW_REGISTER_ALGORITHM_CLASS(DbUser, RESOURCES(("db", fw::File, read_write)),
+                            ON(("x", int, trigger), &DbUser::on_x, USES("db")),
+                            ON_CONFIGURE(&DbUser::on_configure, USES("db")),
+                            ON_CLEANUP(&DbUser::on_cleanup, USES("db")));
 FW_REGISTER_ALGORITHM(dbread, INPUTS(("x", int, trigger)), RESOURCES(("db", fw::File, read)));
 FW_REGISTER_TYPE(Counter, "test/Counter")
 FW_REGISTER_TYPE(Plain, "test/Plain")
@@ -127,7 +129,8 @@ bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit 
 
 std::string fresh_root() {
     static int n = 0;
-    const fs::path p = fs::temp_directory_path() / ("fw_files_" + std::to_string(::getpid()) + "_" + std::to_string(n++));
+    const fs::path p = fs::temp_directory_path() /
+                       ("fw_files_" + std::to_string(::getpid()) + "_" + std::to_string(n++));
     fs::remove_all(p);
     fs::create_directories(p / "data");
     return p.string();
@@ -392,7 +395,8 @@ TEST_CASE(store_loads_and_saves) {
         o.log = log.sink();
         fw::Container c(g(false), o);
         CHECK(c.configure() == fw::Result::error);
-        CHECK(has(log.get(), "cnt.txt does not exist (set create_if_missing: true to start with the type's default value)"));
+        CHECK(has(log.get(),
+                  "cnt.txt does not exist (set create_if_missing: true to start with the type's default value)"));
     }
     for (int run = 1; run <= 2; ++run) {
         fw::Container c(g(true));
@@ -498,8 +502,10 @@ TEST_CASE(load_checks) {
     CHECK(has(e([](auto& s) { s.plugin = "data://site.db#/x"; }), "names a file or a folder: no #fragment or :port"));
     CHECK(has(e([](auto& s) { s.backup_on_open = true; }), "backup_on_open needs keep: N"));
     CHECK(has(e([](auto& s) { s.keep = 2; }), "keep applies with backup_on_open"));
-    CHECK(has(e([](auto& s) { s.after_crash = AC::restore_last_clean; }), "restore_last_clean restores a backup: it needs backup_on_open"));
-    CHECK(has(e([](auto& s) { s.copy_on_open = s.create_if_missing = true; }), "copy_on_open leaves the file as it is"));
+    CHECK(has(e([](auto& s) { s.after_crash = AC::restore_last_clean; }),
+              "restore_last_clean restores a backup: it needs backup_on_open"));
+    CHECK(
+        has(e([](auto& s) { s.copy_on_open = s.create_if_missing = true; }), "copy_on_open leaves the file as it is"));
     CHECK(has(e([](auto& s) {
                   s.backup_on_open = true;
                   s.keep = 1;

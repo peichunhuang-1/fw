@@ -15,7 +15,8 @@ namespace fw {
 
 std::string robot_kind_type(const std::string& kind, bool actuator, bool scan) {
     if (actuator) {
-        if (kind == "joint_position" || kind == "joint_velocity" || kind == "joint_effort") return "sensor_msgs/msg/JointState";
+        if (kind == "joint_position" || kind == "joint_velocity" || kind == "joint_effort")
+            return "sensor_msgs/msg/JointState";
         if (kind == "base_twist") return "geometry_msgs/msg/Twist";
         return {};
     }
@@ -53,7 +54,8 @@ public:
         if (!root["fw_robot"]) {
             error(root, "fw_robot is required (fw_robot: " + version + ")");
         } else if (auto v = integer(root["fw_robot"], "fw_robot"); v && *v != sim_protocol::fw_robot) {
-            error(root["fw_robot"], "fw_robot " + std::to_string(*v) + " is not supported; this fw reads fw_robot " + version);
+            error(root["fw_robot"],
+                  "fw_robot " + std::to_string(*v) + " is not supported; this fw reads fw_robot " + version);
         }
         if (!root["name"]) {
             error(root, "name is required: the robot's kind, e.g. name: rover");
@@ -71,7 +73,9 @@ public:
                 error(x, "truth is a list of links, e.g. [base_link]");
             } else {
                 for (const auto& l : x)
-                    if (auto link = scalar(l, "truth")) add(l, s, "truth/" + *link, {"truth", robot_kind_type("truth", false), "truth/" + *link, false});
+                    if (auto link = scalar(l, "truth"))
+                        add(l, s, "truth/" + *link,
+                            {"truth", robot_kind_type("truth", false), "truth/" + *link, false});
             }
         }
         return finish(std::move(r), std::move(s));
@@ -80,7 +84,8 @@ public:
 private:
     void add(const YAML::Node& at, RobotDescription& s, const std::string& name, RobotDescription::Resource res) {
         if (!s.resources.emplace(name, std::move(res)).second)
-            error(at, "'" + name + "' is named twice; the names of sensors, actuators and truth are unique in the file");
+            error(at,
+                  "'" + name + "' is named twice; the names of sensors, actuators and truth are unique in the file");
     }
 
     // hardware:: name -> { value, unit, doc }. A number (or a list of numbers, one unit for it
@@ -146,7 +151,8 @@ private:
             if (e["unit"]) {
                 if (auto u = scalar(e["unit"], w + " unit")) {
                     if (!numeric) {
-                        error(e["unit"], w + ": a " + std::string(h.kind == HardwareEntry::Kind::boolean ? "bool" : "string") +
+                        error(e["unit"], w + ": a " +
+                                             std::string(h.kind == HardwareEntry::Kind::boolean ? "bool" : "string") +
                                              " has no unit");
                         ok = false;
                     } else if (!find_unit(*u)) {
@@ -188,7 +194,8 @@ private:
             std::string type;
             if (*kind == "custom") {
                 if (!e["type"]) {
-                    error(e, w + ": a custom " + (actuator ? "actuator" : "sensor") + " names its message type (type: pkg/msg/Name)");
+                    error(e, w + ": a custom " + (actuator ? "actuator" : "sensor") +
+                                 " names its message type (type: pkg/msg/Name)");
                     continue;
                 }
                 if (auto t = scalar(e["type"], w + " type")) type = *t;
@@ -201,15 +208,18 @@ private:
                 if (e["scan"]) scan = boolean(e["scan"], w + " scan").value_or(false);
                 type = robot_kind_type(*kind, actuator, scan);
                 if (type.empty()) {
-                    error(e["kind"], w + ": unknown " + (actuator ? "actuator" : "sensor") + " kind '" + *kind + "' (" +
-                                         (actuator ? "joint_position, joint_velocity, joint_effort, base_twist or custom"
-                                                   : "imu, camera, depth, lidar, joint_state, odometry, gps or custom") + ")");
+                    error(e["kind"],
+                          w + ": unknown " + (actuator ? "actuator" : "sensor") + " kind '" + *kind + "' (" +
+                              (actuator ? "joint_position, joint_velocity, joint_effort, base_twist or custom"
+                                        : "imu, camera, depth, lidar, joint_state, odometry, gps or custom") +
+                              ")");
                     continue;
                 }
             }
             add(kv.first, s, name, {*kind, type, actuator ? name + "/cmd" : name, actuator});
             if (!actuator && (*kind == "camera" || *kind == "depth"))
-                add(kv.first, s, name + "/camera_info", {"camera_info", robot_kind_type("camera_info", false), name + "/camera_info", false});
+                add(kv.first, s, name + "/camera_info",
+                    {"camera_info", robot_kind_type("camera_info", false), name + "/camera_info", false});
         }
     }
 
@@ -228,7 +238,9 @@ bool is_robot_name(const std::string& name) {
     return std::regex_match(name, re);
 }
 
-RobotFileResult parse_robot_text(const std::string& text, const std::string& path) { return RobotReader(path).run(text); }
+RobotFileResult parse_robot_text(const std::string& text, const std::string& path) {
+    return RobotReader(path).run(text);
+}
 
 RobotFileResult parse_robot_file(const std::string& path) {
     std::ifstream f(path, std::ios::binary);

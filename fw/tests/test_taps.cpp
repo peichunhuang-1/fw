@@ -24,8 +24,7 @@ void relay(const int& x, int& y) { y = x + 1; }
 std::atomic<int> drv_n{0};
 void counter_drv(fw::DriverContext& ctx) {
     for (int i = 1; i <= drv_n && ctx.ok(); ++i) ctx.emit("out", i, fw::Time{i * 100});
-    while (ctx.sleep_for(5ms)) {
-    }
+    while (ctx.sleep_for(5ms)) {}
 }
 
 }  // namespace
@@ -83,7 +82,7 @@ struct Logs {
     int count(const std::string& part) {
         std::lock_guard<std::mutex> lk(mu);
         return static_cast<int>(std::count_if(lines.begin(), lines.end(),
-                                               [&](const std::string& l) { return l.find(part) != std::string::npos; }));
+                                              [&](const std::string& l) { return l.find(part) != std::string::npos; }));
     }
 };
 
@@ -103,7 +102,8 @@ struct Sink {
     std::vector<std::tuple<std::size_t, fw::TapEndpoint, std::int64_t, int>> got;  // index, endpoint, stamp, value
     std::atomic<bool> fail{false};
     std::function<void(std::size_t, const fw::TapEndpoint&, const fw::AnyMsg&, const std::uint8_t*, std::size_t)> fn() {
-        return [this](std::size_t i, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d, std::size_t n) {
+        return [this](std::size_t i, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d,
+                      std::size_t n) {
             std::unique_lock<std::mutex> lk(mu);
             cv.wait(lk, [this] { return open; });
             if (fail) throw std::runtime_error("disk full");
@@ -232,7 +232,7 @@ TEST_CASE(graph_taps_record_and_publish_in_order) {
         for (int k = 0; k < 20; ++k) er.push_back(k + 1), es.push_back(1000 + k);
         for (int k = 0; k < 20; ++k)
             if (k + 2 != 13) ev.push_back(2 * (k + 2));  // the view of 13 throws
-        CHECK(r == er && rs == es);  // in execution order, with the envelope stamp
+        CHECK(r == er && rs == es);                      // in execution order, with the envelope stamp
         CHECK(v == ev);
     }
     const auto s = c.stats();
@@ -272,10 +272,15 @@ TEST_CASE(tap_problems) {
         fw::GraphSpec g;
         g.box("b");
         g.add("p", "relay", "b").add("n", "relay_n", "b").add("r", "relay_w", "b");
-        g.tap("p.y", false, true).tap("n.y", false, true).tap("r.y", true, false).tap("q.y", true, true).tap("bad", true, true);
+        g.tap("p.y", false, true)
+            .tap("n.y", false, true)
+            .tap("r.y", true, false)
+            .tap("q.y", true, true)
+            .tap("bad", true, true);
         const auto e = errors(g);
-        CHECK(has(e, "tap: output 'p.y' carries the in-process type 'fw/int32' (no .msg form); to tap it, declare a view: "
-                     "FW_REGISTER_TYPE(<the type>, \"fw/int32\", VIEW(SomeMsg, &to_msg))"));
+        CHECK(has(e,
+                  "tap: output 'p.y' carries the in-process type 'fw/int32' (no .msg form); to tap it, declare a view: "
+                  "FW_REGISTER_TYPE(<the type>, \"fw/int32\", VIEW(SomeMsg, &to_msg))"));
         CHECK(has(e, "tap: output 'n.y': block type 'relay_n' was built without ROS 2"));
         CHECK(has(e, "tap: output 'r.y': recording needs tap_record: true, and box 'b' does not set it"));
         CHECK(has(e, "tap 'q.y': unknown block 'q'"));

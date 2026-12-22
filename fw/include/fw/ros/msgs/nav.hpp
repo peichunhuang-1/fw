@@ -19,12 +19,33 @@
 
 namespace fw {
 
-struct GridCells { std::string frame_id; float cell_width = 0, cell_height = 0; std::vector<Point> cells; };
-struct MapMetaData { Time map_load_time; float resolution = 0; std::uint32_t width = 0, height = 0; Pose origin; };
-struct OccupancyGrid { std::string frame_id; MapMetaData info; std::vector<std::int8_t> data; };
-struct Odometry { std::string frame_id; std::string child_frame_id; PoseWithCovariance pose; TwistWithCovariance twist; };
+struct GridCells {
+    std::string frame_id;
+    float cell_width = 0, cell_height = 0;
+    std::vector<Point> cells;
+};
+struct MapMetaData {
+    Time map_load_time;
+    float resolution = 0;
+    std::uint32_t width = 0, height = 0;
+    Pose origin;
+};
+struct OccupancyGrid {
+    std::string frame_id;
+    MapMetaData info;
+    std::vector<std::int8_t> data;
+};
+struct Odometry {
+    std::string frame_id;
+    std::string child_frame_id;
+    PoseWithCovariance pose;
+    TwistWithCovariance twist;
+};
 struct Path {
-    struct StampedPose { Header header; Pose pose; };
+    struct StampedPose {
+        Header header;
+        Pose pose;
+    };
     std::string frame_id;
     std::vector<StampedPose> poses;
 };

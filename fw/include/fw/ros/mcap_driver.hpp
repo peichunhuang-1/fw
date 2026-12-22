@@ -3,7 +3,8 @@
 // The mcap driver: plays .mcap files into fixed ports. The ports are declared at registration; the files,
 // the port -> topic binding and the play settings are in the graph:
 //
-//   FW_REGISTER_MCAP_DRIVER(slam_bag, OUTPUTS(("left", fw::Image), ("right", fw::Image), ("imu", sensor_msgs::msg::Imu)));
+//   FW_REGISTER_MCAP_DRIVER(slam_bag,
+//       OUTPUTS(("left", fw::Image), ("right", fw::Image), ("imu", sensor_msgs::msg::Imu)));
 //
 //   bag: { driver: slam_bag, file: [bags://lidar.mcap, bags://cam.mcap],
 //          topics: { left: /cam/left, right: /cam/right, imu: /imu } }
@@ -60,4 +61,5 @@ inline BlockDescriptor as_mcap_driver(BlockDescriptor d) {
 
 // Ports need a .msg form (they come from CDR in the files), like a ROS input's
 #define FW_REGISTER_MCAP_DRIVER(name, ...) \
-    FW_DETAIL_REGISTER(::fw::ros::detail::as_mcap_driver(::fw::detail::build_ros_input(#name FW_DETAIL_CLAUSES(__VA_ARGS__))))
+    FW_DETAIL_REGISTER(                    \
+        ::fw::ros::detail::as_mcap_driver(::fw::detail::build_ros_input(#name FW_DETAIL_CLAUSES(__VA_ARGS__))))

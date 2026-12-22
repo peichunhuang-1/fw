@@ -1,8 +1,8 @@
 #pragma once
 
 // WireCodec for a port type: CDR of the type's .msg form through
-// rmw, with the TypeAdapter conversion for types registered with a .msg form. Generated only in translation units that see ROS 2;
-// elsewhere codec_for<T>() is null and the port cannot cross boxes (a load-time error says so).
+// rmw, with the TypeAdapter conversion for types registered with a .msg form. Generated only in translation units that
+// see ROS 2; elsewhere codec_for<T>() is null and the port cannot cross boxes (a load-time error says so).
 
 #include <algorithm>
 #include <atomic>
@@ -151,8 +151,9 @@ const rosidl_message_type_support_t* wire_type_support() {
 template <class M, class = void>
 struct has_header_stamp : std::false_type {};
 template <class M>
-struct has_header_stamp<M, std::void_t<decltype(std::declval<M&>().header.stamp.sec),
-                                       decltype(std::declval<M&>().header.stamp.nanosec)>> : std::true_type {};
+struct has_header_stamp<
+    M, std::void_t<decltype(std::declval<M&>().header.stamp.sec), decltype(std::declval<M&>().header.stamp.nanosec)>>
+    : std::true_type {};
 
 // Envelope time <-> builtin_interfaces/Time (int32 sec, uint32 nanosec)
 inline void split_stamp(Time t, std::int32_t& sec, std::uint32_t& nanosec) {
@@ -196,7 +197,8 @@ inline bool fixed_size(const rosidl_typesupport_introspection_cpp::MessageMember
 template <class W>
 bool header_position_fixed() {
     const auto* ts = rosidl_typesupport_cpp::get_message_type_support_handle<W>();
-    const auto* intro = get_message_typesupport_handle(ts, rosidl_typesupport_introspection_cpp::typesupport_identifier);
+    const auto* intro = get_message_typesupport_handle(ts,
+                                                       rosidl_typesupport_introspection_cpp::typesupport_identifier);
     if (!intro) {
         rcutils_reset_error();
         return false;
@@ -278,7 +280,8 @@ struct Codec {
         auto& b = s.get();
         serialize_into(w, b);
         if (layout.offset + 8 > b.m.buffer_length)
-            throw std::runtime_error("fw: header.stamp lies outside the serialized form of " + std::string(type_id<W>()));
+            throw std::runtime_error("fw: header.stamp lies outside the serialized form of " +
+                                     std::string(type_id<W>()));
         put32(b.m.buffer + layout.offset, static_cast<std::uint32_t>(sec), layout.little);
         put32(b.m.buffer + layout.offset + 4, nanosec, layout.little);
         sink(ctx, b.m.buffer, b.m.buffer_length);
@@ -295,7 +298,8 @@ struct Codec {
             W w;
             rclcpp::TypeAdapter<T, W>::convert_to_ros_message(v, w);
             if constexpr (has_header_stamp<W>::value) {
-                if (header_stamp) split_stamp(*header_stamp, w.header.stamp.sec, w.header.stamp.nanosec);  // a copy already
+                if (header_stamp)
+                    split_stamp(*header_stamp, w.header.stamp.sec, w.header.stamp.nanosec);  // a copy already
             }
             serialize(w, sink, ctx);
         }
@@ -309,7 +313,8 @@ struct Codec {
         m.allocator = rcutils_get_default_allocator();
         auto w = std::make_shared<W>();
         const auto* ts = wire_type_support<W>();
-        if (rmw_deserialize(&m, ts, w.get()) != RMW_RET_OK) throw std::runtime_error(rmw_error("deserialize", type_id<W>()));
+        if (rmw_deserialize(&m, ts, w.get()) != RMW_RET_OK)
+            throw std::runtime_error(rmw_error("deserialize", type_id<W>()));
         rmw_reset_error();
         if constexpr (has_header_stamp<W>::value) {
             if (header_stamp) *header_stamp = join_stamp(w->header.stamp.sec, w->header.stamp.nanosec);

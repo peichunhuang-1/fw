@@ -171,13 +171,11 @@ struct Global {
 // input_timeout after EOS: a driver that ends once let go, one that runs until the box stops
 std::atomic<bool> end_gate{false};
 void gated_end(fw::DriverContext& ctx) {
-    while (!end_gate && ctx.sleep_for(std::chrono::milliseconds(5))) {
-    }
+    while (!end_gate && ctx.sleep_for(std::chrono::milliseconds(5))) {}
     if (ctx.ok()) ctx.eos();
 }
 void forever(fw::DriverContext& ctx) {
-    while (ctx.sleep_for(std::chrono::milliseconds(50))) {
-    }
+    while (ctx.sleep_for(std::chrono::milliseconds(50))) {}
 }
 struct Two {
     void on_x(const int&) {}
@@ -338,7 +336,8 @@ TEST_CASE(stuck_handler_gives_up_the_restart) {
     fw::Container c(g, {nullptr, logs.sink()});
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     c.push("w.x", fw::make_msg(-2, fw::Time{1}));  // reports error, then hangs 400 ms
-    CHECK(wait_until([&] { return logs.count("restart given up: a handler did not return within stop_timeout") == 1; }));
+    CHECK(
+        wait_until([&] { return logs.count("restart given up: a handler did not return within stop_timeout") == 1; }));
     CHECK(c.wait_quiescent(2s));
     c.push("w.x", fw::make_msg(7, fw::Time{2}));  // the old instance goes on
     CHECK(c.wait_quiescent(2s));
@@ -473,10 +472,12 @@ TEST_CASE(input_timeout_stops_with_eos) {
         g.block("t").input_timeout["y"] = 50ms;
         fw::Container c(g, {nullptr, logs.sink()});
         CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
-        CHECK(wait_until([&] {
-            const auto m = message(c, "t");
-            return m.find("'x'") != std::string::npos && m.find("'y'") != std::string::npos;
-        }, 2000ms));
+        CHECK(wait_until(
+            [&] {
+                const auto m = message(c, "t");
+                return m.find("'x'") != std::string::npos && m.find("'y'") != std::string::npos;
+            },
+            2000ms));
         end_gate = true;
         CHECK(wait_until([&] { return message(c, "t") == "no data on 'y' for more than 50.0 ms"; }, 2000ms));
         std::this_thread::sleep_for(200ms);  // and x does not come back

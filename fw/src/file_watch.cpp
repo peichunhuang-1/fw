@@ -40,7 +40,7 @@ struct Stamp {
 };
 
 Stamp stamp_of(const std::string& path) {
-    struct stat st {};
+    struct stat st{};
     Stamp s;
     if (::stat(path.c_str(), &st) != 0) return s;
     s.exists = true;
@@ -68,11 +68,11 @@ struct FileWatcher::Impl {
     int wake = -1;  // eventfd: stop
 #endif
 
-    std::map<int, std::string> dir_of;                  // Linux: watch descriptor -> folder
+    std::map<int, std::string> dir_of;                   // Linux: watch descriptor -> folder
     std::map<std::string, std::set<std::string>> named;  // Linux: folder/name -> paths as given
-    std::vector<std::string> polled;                     // the paths polled: all of them, or on Linux those inotify refused
-    std::map<std::string, Stamp> seen;                   // polling: the version last reported
-    std::map<std::string, Stamp> unsettled;              // polling: a change not yet still for two polls
+    std::vector<std::string> polled;         // the paths polled: all of them, or on Linux those inotify refused
+    std::map<std::string, Stamp> seen;       // polling: the version last reported
+    std::map<std::string, Stamp> unsettled;  // polling: a change not yet still for two polls
 
     void watch_linux();
     void run_linux();
@@ -94,11 +94,14 @@ void FileWatcher::Impl::watch_linux() {
         std::string refused;  // why a folder of it is not watched
         for (const auto& f : where) {
             const std::string dir = f.parent_path().string();
-            const int wd = inotify_add_watch(inotify, dir.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_MOVED_FROM);
+            const int wd = inotify_add_watch(inotify, dir.c_str(),
+                                             IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_MOVED_FROM);
             if (wd >= 0) dir_of[wd] = dir;
             else if (refused.empty())
                 refused = dir + ": " + std::strerror(errno) +
-                          (errno == ENOSPC ? " (the user's inotify watches are used up: raise fs.inotify.max_user_watches)" : "");
+                          (errno == ENOSPC
+                               ? " (the user's inotify watches are used up: raise fs.inotify.max_user_watches)"
+                               : "");
         }
         if (!refused.empty()) {  // not left unwatched without a word: polled instead, as where there is no inotify
             std::fprintf(stderr, "fw: %s is checked for changes every %d ms instead of being watched: %s\n", p.c_str(),

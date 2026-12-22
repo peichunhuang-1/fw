@@ -52,15 +52,15 @@ inline int run_all() {
 
 }  // namespace fwtest
 
-#define TEST_CASE(name)                                       \
-    static void name();                                       \
-    static ::fwtest::Register name##_reg(#name, &name);       \
+#define TEST_CASE(name)                                 \
+    static void name();                                 \
+    static ::fwtest::Register name##_reg(#name, &name); \
     static void name()
 
-#define CHECK(cond)                                                                  \
-    do {                                                                             \
-        if (!(cond)) {                                                               \
-            ++::fwtest::failures();                                                  \
-            std::printf("  %s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond);   \
-        }                                                                            \
+#define CHECK(cond)                                                                \
+    do {                                                                           \
+        if (!(cond)) {                                                             \
+            ++::fwtest::failures();                                                \
+            std::printf("  %s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); \
+        }                                                                          \
     } while (0)

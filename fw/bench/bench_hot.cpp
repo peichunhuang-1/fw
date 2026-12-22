@@ -60,12 +60,10 @@ std::atomic<int> pump_count{0};
 void pump(fw::DriverContext& ctx, int k) {
     const int n = pump_count.load();
     for (int i = 0; i < n && ctx.ok(); ++i) {  // at most 32 on their way (the queues hold 64): none lost
-        while (std::uint64_t(i) >= arrived[k].load(std::memory_order_acquire) + 32) {
-        }
+        while (std::uint64_t(i) >= arrived[k].load(std::memory_order_acquire) + 32) {}
         ctx.emit("out", i, fw::Time{i + 1});
     }
-    while (ctx.sleep_for(std::chrono::milliseconds(5))) {
-    }
+    while (ctx.sleep_for(std::chrono::milliseconds(5))) {}
 }
 void pump0(fw::DriverContext& ctx) { pump(ctx, 0); }
 void pump1(fw::DriverContext& ctx) { pump(ctx, 1); }
@@ -73,8 +71,7 @@ void pump2(fw::DriverContext& ctx) { pump(ctx, 2); }
 void pump3(fw::DriverContext& ctx) { pump(ctx, 3); }
 void never(const int&) {}
 void stay(fw::DriverContext& ctx) {  // a source that never sends and never ends
-    while (ctx.sleep_for(std::chrono::milliseconds(5))) {
-    }
+    while (ctx.sleep_for(std::chrono::milliseconds(5))) {}
 }
 // A fusion block: x goes on down the chain, e comes from a source that ends (or stays)
 struct Fuse2 {
@@ -129,7 +126,8 @@ FW_REGISTER_ALGORITHM_CLASS(Fuse2, ON(("x", int, trigger, QUEUE(64, drop_oldest)
                             ON(("e", int, trigger), &Fuse2::on_e), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM_CLASS(Fuse5, ON(("x", int, trigger, QUEUE(64, drop_oldest)), &Fuse5::on_x, EMITS("y")),
                             ON(("e1", int, trigger), &Fuse5::on_e), ON(("e2", int, trigger), &Fuse5::on_e),
-                            ON(("e3", int, trigger), &Fuse5::on_e), ON(("e4", int, trigger), &Fuse5::on_e), OUTPUTS(("y", int)));
+                            ON(("e3", int, trigger), &Fuse5::on_e), ON(("e4", int, trigger), &Fuse5::on_e),
+                            OUTPUTS(("y", int)));
 FW_REGISTER_TYPE(Svc::Request, "bench/Svc_Request")
 FW_REGISTER_TYPE(Svc::Response, "bench/Svc_Response")
 FW_REGISTER_ALGORITHM_CLASS(Asker, ON(("x", int, trigger, QUEUE(64, drop_oldest)), &Asker::on_x, USES("svc")),
@@ -173,8 +171,7 @@ PerMsg chain(const std::string& algorithm, int n, int rounds) {
     auto one = [&](int i) {
         const auto before = arrived[0].load();
         c.push("b0.x", fw::make_msg(i, fw::Time{i + 1}));
-        while (arrived[0].load(std::memory_order_acquire) == before) {
-        }
+        while (arrived[0].load(std::memory_order_acquire) == before) {}
     };
     for (int i = 0; i < 2000; ++i) one(i);
     c.wait_quiescent(2s);
@@ -193,8 +190,9 @@ void allocs() {
     std::printf("allocs (per message through N blocks; the slope is per handler call)\n");
     for (const char* a : {"hop", "hop_latest", "hop_resource"}) {
         const PerMsg p2 = chain(a, 2, 100000), p10 = chain(a, 10, 100000);
-        std::printf("  %-13s N=2: %5.1f allocs %6.0f ns   N=10: %5.1f allocs %6.0f ns   per call: %4.2f allocs %5.0f ns\n", a,
-                    p2.allocs, p2.ns, p10.allocs, p10.ns, (p10.allocs - p2.allocs) / 8, (p10.ns - p2.ns) / 8);
+        std::printf(
+            "  %-13s N=2: %5.1f allocs %6.0f ns   N=10: %5.1f allocs %6.0f ns   per call: %4.2f allocs %5.0f ns\n", a,
+            p2.allocs, p2.ns, p10.allocs, p10.ns, (p10.allocs - p2.allocs) / 8, (p10.ns - p2.ns) / 8);
     }
 }
 
@@ -232,7 +230,8 @@ fw::GraphSpec eos_graph(const std::string& middle, int ended) {
             const std::string d = "drv" + std::to_string(e);
             g.add(d, e < ended ? "ended" : "stay");
             for (int k = 0; k < 4; ++k)
-                g.connect(d + ".out", "c" + std::to_string(k) + "_2." + (inputs == 1 ? "e" : "e" + std::to_string(e + 1)));
+                g.connect(d + ".out",
+                          "c" + std::to_string(k) + "_2." + (inputs == 1 ? "e" : "e" + std::to_string(e + 1)));
         }
     } else {
         for (int e = 0; e < ended; ++e) {
@@ -291,13 +290,15 @@ void eos() {
             none = std::max(none, eos_rate(row.middle, 0, 200000));
             one = std::max(one, eos_rate(row.middle, row.ended, 200000));
         }
-        std::printf("  %-47s  none ended: %9.0f /s   ended: %9.0f /s   (%.0f %%)", row.what, none, one, 100 * one / none);
+        std::printf("  %-47s  none ended: %9.0f /s   ended: %9.0f /s   (%.0f %%)", row.what, none, one,
+                    100 * one / none);
         if (call_failed) std::printf("   calls failed: %llu", static_cast<unsigned long long>(call_failed.load()));
         std::printf("\n");
         std::fflush(stdout);
     }
     // The same box, activated and deactivated again and again; in each round the source ends anew
-    std::printf("eos rounds (one box, 10 rounds of activate / deactivate; messages per second in rounds 1, 2, 5, 10)\n");
+    std::printf(
+        "eos rounds (one box, 10 rounds of activate / deactivate; messages per second in rounds 1, 2, 5, 10)\n");
     for (const char* middle : {"fuse", "call"}) {
         for (int ended : {0, 1}) {
             fw::Container c(eos_graph(middle, ended), quiet());
@@ -306,7 +307,8 @@ void eos() {
             for (int r = 1; r <= 10; ++r) rate[r] = eos_round(c, 200000);
             c.cleanup();
             std::printf("  %-5s %-11s  %9.0f  %9.0f  %9.0f  %9.0f   (round 10 / round 1: %.0f %%)\n", middle,
-                        ended ? "one ended" : "none ended", rate[1], rate[2], rate[5], rate[10], 100 * rate[10] / rate[1]);
+                        ended ? "one ended" : "none ended", rate[1], rate[2], rate[5], rate[10],
+                        100 * rate[10] / rate[1]);
             std::fflush(stdout);
         }
     }
@@ -325,8 +327,9 @@ void idle() {
     getrusage(RUSAGE_SELF, &r1);
     auto us = [](const timeval& t) { return t.tv_sec * 1000000.0 + t.tv_usec; };
     const double cpu = us(r1.ru_utime) + us(r1.ru_stime) - us(r0.ru_utime) - us(r0.ru_stime);
-    std::printf("idle (one box, nothing happens, %d s)\n  wake-ups: %.0f /s   CPU: %.2f ms per second (%.3f %% of a core)\n", seconds,
-                double(r1.ru_nvcsw - r0.ru_nvcsw) / seconds, cpu / 1000 / seconds, cpu / 10000 / seconds);
+    std::printf(
+        "idle (one box, nothing happens, %d s)\n  wake-ups: %.0f /s   CPU: %.2f ms per second (%.3f %% of a core)\n",
+        seconds, double(r1.ru_nvcsw - r0.ru_nvcsw) / seconds, cpu / 1000 / seconds, cpu / 10000 / seconds);
     c.deactivate();
     c.cleanup();
 }

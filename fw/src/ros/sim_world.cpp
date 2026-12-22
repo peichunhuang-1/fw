@@ -24,7 +24,6 @@
 #include "fw/robot_hardware.hpp"
 #include "fw/sim_protocol.hpp"
 
-
 #ifndef FW_VERSION
 #define FW_VERSION "0.0.0"
 #endif
@@ -58,7 +57,8 @@ WorldSubscriptions subscribe_world(rclcpp::Node& node, std::function<void(const 
         sim_protocol::world.name, qos(sim_protocol::world),
         [f = std::move(on_world)](const std_msgs::msg::String& m) { f(m.data); });
     s.clock = node.create_subscription<rosgraph_msgs::msg::Clock>(
-        sim_protocol::clock.name, qos(sim_protocol::clock), [f = std::move(on_clock)](const rosgraph_msgs::msg::Clock& c) {
+        sim_protocol::clock.name, qos(sim_protocol::clock),
+        [f = std::move(on_clock)](const rosgraph_msgs::msg::Clock& c) {
             f(static_cast<std::int64_t>(c.clock.sec) * 1000000000 + c.clock.nanosec);
         });
     return s;
@@ -91,13 +91,12 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     YAML::Node w;
     try {
         w = YAML::Load(world_json);
-    } catch (const YAML::Exception& e) {
-        return std::string("the world's /fw_sim/world is not JSON: ") + e.what();
-    }
+    } catch (const YAML::Exception& e) { return std::string("the world's /fw_sim/world is not JSON: ") + e.what(); }
     if (!w.IsMap() || str(w["op"]) != "world") return "the world's /fw_sim/world is not a world message (op: world)";
     if (str(w["proto"]) != std::to_string(kProto))
-        return "the world speaks protocol proto " + (str(w["proto"]).empty() ? std::string("(none)") : str(w["proto"])) +
-               " and this fw speaks proto " + std::to_string(kProto) + " (sim-protocol.md)";
+        return "the world speaks protocol proto " +
+               (str(w["proto"]).empty() ? std::string("(none)") : str(w["proto"])) + " and this fw speaks proto " +
+               std::to_string(kProto) + " (sim-protocol.md)";
     if (str(w["ros_distro"]) != FW_ROS_DISTRO)
         return "the world uses ROS " + str(w["ros_distro"]) + " and this fw " FW_ROS_DISTRO;
     if (!g.sim) return "the graph has no sim target (sim:, or a block bound to the world)";
@@ -119,7 +118,8 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     if (!robot.instance.empty()) {
         if (!found) return "the world has no robot '" + robot.instance + "' (it has " + list(all) + ")";
         if (str(chosen["robot"]) != robot.kind)
-            return "the world's '" + robot.instance + "' is a " + str(chosen["robot"]) + ", and the graph drives a " + robot.kind;
+            return "the world's '" + robot.instance + "' is a " + str(chosen["robot"]) + ", and the graph drives a " +
+                   robot.kind;
     } else {
         if (same.empty()) return "the world has no " + robot.kind + " (it has " + list(all) + ")";
         if (same.size() > 1)
@@ -135,12 +135,15 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     // Its hardware: as its robot.yaml writes it; none and {} are the same. Read as robot.yaml is.
     {
         YAML::Emitter out;
-        out << YAML::BeginMap << YAML::Key << "fw_robot" << YAML::Value << sim_protocol::fw_robot << YAML::Key << "name" << YAML::Value
-            << (robot.kind.empty() ? std::string("robot") : robot.kind);
-        if (chosen["hardware"] && chosen["hardware"].IsMap()) out << YAML::Key << "hardware" << YAML::Value << chosen["hardware"];
+        out << YAML::BeginMap << YAML::Key << "fw_robot" << YAML::Value << sim_protocol::fw_robot << YAML::Key << "name"
+            << YAML::Value << (robot.kind.empty() ? std::string("robot") : robot.kind);
+        if (chosen["hardware"] && chosen["hardware"].IsMap())
+            out << YAML::Key << "hardware" << YAML::Value << chosen["hardware"];
         out << YAML::EndMap;
         auto r = parse_robot_text(out.c_str(), "the world's '" + robot.instance + "'");
-        if (!r.robot) return "the world's '" + robot.instance + "' hardware: " + (r.errors.empty() ? std::string("cannot be read") : r.errors[0]);
+        if (!r.robot)
+            return "the world's '" + robot.instance +
+                   "' hardware: " + (r.errors.empty() ? std::string("cannot be read") : r.errors[0]);
         set_world_hardware(robot.name, r.robot->hardware);
         if (!robot.described) robot.hardware = r.robot->hardware;
     }
@@ -154,7 +157,8 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
                 const std::string n = kv.first.Scalar(), kind = str(kv.second["kind"]);
                 robot.resources[n] = {kind, str(kv.second["type"]), rel(str(kv.second["topic"]), n), false};
                 if (kind == "camera" || kind == "depth")
-                    robot.resources[n + "/camera_info"] = {"camera_info", "sensor_msgs/msg/CameraInfo", n + "/camera_info", false};
+                    robot.resources[n + "/camera_info"] = {"camera_info", "sensor_msgs/msg/CameraInfo",
+                                                           n + "/camera_info", false};
             }
         if (chosen["actuators"] && chosen["actuators"].IsMap())
             for (const auto& kv : chosen["actuators"]) {
@@ -163,8 +167,8 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
             }
         if (chosen["truth"] && chosen["truth"].IsMap())
             for (const auto& kv : chosen["truth"])
-                robot.resources["truth/" + kv.first.Scalar()] = {"truth", "nav_msgs/msg/Odometry",
-                                                               rel(str(kv.second), "truth/" + kv.first.Scalar()), false};
+                robot.resources["truth/" + kv.first.Scalar()] = {
+                    "truth", "nav_msgs/msg/Odometry", rel(str(kv.second), "truth/" + kv.first.Scalar()), false};
         robot.described = true;
         std::set<std::string> unknown;
         for (const auto& b : g.blocks)
@@ -173,7 +177,8 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
                     if (!robot.resources.count(res)) unknown.insert("'" + res + "' (block '" + b.name + "')");
         if (!unknown.empty()) {
             std::vector<std::string> v(unknown.begin(), unknown.end());
-            return "the world's '" + robot.instance + "' has no " + list(v) + " (it has not built them yet, or the graph "
+            return "the world's '" + robot.instance + "' has no " + list(v) +
+                   " (it has not built them yet, or the graph "
                    "was written for another robot)";
         }
     }
@@ -186,7 +191,8 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     std::set<std::string> missing;
     for (const auto& b : g.blocks) {
         if (b.sim.empty()) continue;
-        if (!b.targets.empty() && std::find(b.targets.begin(), b.targets.end(), Target::sim) == b.targets.end()) continue;
+        if (!b.targets.empty() && std::find(b.targets.begin(), b.targets.end(), Target::sim) == b.targets.end())
+            continue;
         for (const auto& [port, res] : b.sim) {
             auto it = robot.resources.find(res);
             if (it == robot.resources.end()) continue;  // reported when the graph was read
@@ -206,13 +212,16 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
             have = kind_in(r.actuator ? "actuators" : "sensors", res);
             if (have.empty()) missing.insert("'" + res + "' (block '" + b.name + "')");
             else if (have != r.kind)
-                return "the world's '" + robot.instance + "' has '" + res + "' as a " + have + ", and the robot.yaml the graph "
-                       "was written for says " + r.kind;
+                return "the world's '" + robot.instance + "' has '" + res + "' as a " + have +
+                       ", and the robot.yaml the graph "
+                       "was written for says " +
+                       r.kind;
         }
     }
     if (!missing.empty()) {
         std::vector<std::string> v(missing.begin(), missing.end());
-        return "the world's '" + robot.instance + "' has no " + list(v) + ": the world has not built them (yet), or built its robot from another robot.yaml";
+        return "the world's '" + robot.instance + "' has no " + list(v) +
+               ": the world has not built them (yet), or built its robot from another robot.yaml";
     }
     return {};
 }
@@ -228,8 +237,8 @@ struct SimWorld::Impl {
     rclcpp::Subscription<rosgraph_msgs::msg::Clock>::SharedPtr clock_sub;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr hello_pub, status_pub;
     rclcpp::Subscription<std_msgs::msg::String>::SharedPtr control_sub;
-    std::int64_t epoch = 0;     // the world's, from connect; a reset moves it on
-    bool resetting = false;     // a reset of epoch is waiting for its start
+    std::int64_t epoch = 0;  // the world's, from connect; a reset moves it on
+    bool resetting = false;  // a reset of epoch is waiting for its start
     std::deque<Control> controls;
     std::function<void()> wake;
     // Lockstep: the world's newest step, and the thread that answers it
@@ -254,9 +263,7 @@ struct SimWorld::Impl {
         YAML::Node m;
         try {
             m = YAML::Load(text);
-        } catch (const YAML::Exception&) {
-            return;
-        }
+        } catch (const YAML::Exception&) { return; }
         if (!m.IsMap() || str(m["proto"]) != std::to_string(kProto) || str(m["op"]) != "step") return;
         Step st;
         try {
@@ -265,9 +272,7 @@ struct SimWorld::Impl {
             st.t_ns = m["t_ns"].as<std::int64_t>();
             if (m["sent"] && m["sent"].IsMap())
                 for (const auto& kv : m["sent"]) st.sent[kv.first.Scalar()] = kv.second.as<std::uint64_t>();
-        } catch (const YAML::Exception&) {
-            return;
-        }
+        } catch (const YAML::Exception&) { return; }
         std::lock_guard<std::mutex> l(mu);
         step = std::move(st);
         ++steps;
@@ -292,8 +297,8 @@ struct SimWorld::Impl {
         for (std::size_t i = 0; i < boxes.size(); ++i) b += (i ? "," : "") + json_string(boxes[i]);
         return "{\"proto\":" + std::to_string(kProto) + ",\"op\":\"" + op + "\",\"launch\":" + json_string(launch) +
                ",\"box\":" + json_string(box) + ",\"boxes\":" + b + "],\"node\":" + json_string(node_name) +
-               ",\"ns\":" + json_string(ns) + ",\"mode\":" + json_string(mode) + ",\"fw_version\":\"" FW_VERSION
-               "\",\"ros_distro\":\"" FW_ROS_DISTRO "\"}";
+               ",\"ns\":" + json_string(ns) + ",\"mode\":" + json_string(mode) +
+               ",\"fw_version\":\"" FW_VERSION "\",\"ros_distro\":\"" FW_ROS_DISTRO "\"}";
     }
     void publish(const std::string& text) {
         std_msgs::msg::String m;
@@ -304,16 +309,12 @@ struct SimWorld::Impl {
         YAML::Node c;
         try {
             c = YAML::Load(text);
-        } catch (const YAML::Exception&) {
-            return;
-        }
+        } catch (const YAML::Exception&) { return; }
         if (!c.IsMap() || str(c["proto"]) != std::to_string(kProto) || !c["epoch"]) return;
         std::int64_t e = 0;
         try {
             e = c["epoch"].as<std::int64_t>();
-        } catch (const YAML::Exception&) {
-            return;
-        }
+        } catch (const YAML::Exception&) { return; }
         const std::string op = str(c["op"]);
         std::function<void()> w;
         {
@@ -407,8 +408,7 @@ std::string SimWorld::connect(GraphSpec& g, std::chrono::milliseconds timeout) {
             const auto n = YAML::Load(w)["epoch"];
             std::lock_guard<std::mutex> l(im.mu);
             if (n) im.epoch = std::max(im.epoch, n.as<std::int64_t>());
-        } catch (const YAML::Exception&) {
-        }
+        } catch (const YAML::Exception&) {}
     }
     return why;
 }
@@ -431,14 +431,12 @@ std::string SimWorld::mode_taken(std::chrono::milliseconds timeout) {
             if (runs != im.mode) return false;
             if (w["epoch"]) im.epoch = std::max(im.epoch, w["epoch"].as<std::int64_t>());  // into lockstep: a new one
             return true;
-        } catch (const YAML::Exception&) {
-            return false;
-        }
+        } catch (const YAML::Exception&) { return false; }
     });
     if (ok) return "";
     return "the world runs " + (runs.empty() ? std::string("(no mode)") : runs) + " and did not take the graph's " +
-           im.mode + " (sim: mode) within " + std::to_string(timeout.count() / 1000) +
-           " s: another fw launch in " + (runs.empty() ? std::string("another mode") : runs) +
+           im.mode + " (sim: mode) within " + std::to_string(timeout.count() / 1000) + " s: another fw launch in " +
+           (runs.empty() ? std::string("another mode") : runs) +
            " is connected to it (the world shows why it refused this box)";
 }
 
@@ -475,7 +473,8 @@ void SimWorld::ready(std::int64_t epoch) {
             const auto f = im.stepped->flow_counts();
             for (const auto& [index, topic, sent0] : im.cmd_base)
                 if (index < f.ros_out.size())
-                    cmds += (cmds.empty() ? "" : ",") + json_string(topic) + ":" + std::to_string(f.ros_out[index] - sent0);
+                    cmds += (cmds.empty() ? "" : ",") + json_string(topic) + ":" +
+                            std::to_string(f.ros_out[index] - sent0);
         }
     }
     std_msgs::msg::String m;
@@ -506,10 +505,9 @@ void SimWorld::start_lockstep(Container& box, std::shared_ptr<StepClock> clock, 
     stop_lockstep();
     im.input_publishers = std::move(input_publishers);  // no stepper runs now
     im.stepping = true;
-    im.stepper = std::thread([&im, &box, clock = std::move(clock), bridges = std::move(bridges), step_timeout,
-                              links_missing = std::move(links_missing)] {
-        im.lockstep(box, clock, bridges, step_timeout, links_missing);
-    });
+    im.stepper = std::thread(
+        [&im, &box, clock = std::move(clock), bridges = std::move(bridges), step_timeout,
+         links_missing = std::move(links_missing)] { im.lockstep(box, clock, bridges, step_timeout, links_missing); });
 }
 
 void SimWorld::stop_lockstep() {
@@ -537,7 +535,9 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
                               Duration timeout, const std::function<std::string()>& links_missing) {
     using namespace std::chrono;
     auto log = [&](const std::string& m) { std::fprintf(stderr, "[fw:%s] %s\n", this->box.c_str(), m.c_str()); };
-    auto abs = [&](const std::string& topic) { return topic.empty() || topic[0] == '/' ? topic : "/" + ns + "/" + topic; };
+    auto abs = [&](const std::string& topic) {
+        return topic.empty() || topic[0] == '/' ? topic : "/" + ns + "/" + topic;
+    };
     // What the box counts from in this epoch (sim-protocol.md: from the first step it sees), per endpoint
     struct In {
         std::size_t index;
@@ -559,16 +559,20 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
     std::string last_done;
     std::optional<Container::FlowCounts> at_done;
 
-    auto done_json = [&](const Step& st, const Container::FlowCounts& f, const std::map<std::string, std::uint64_t>& lost) {
+    auto done_json = [&](const Step& st, const Container::FlowCounts& f,
+                         const std::map<std::string, std::uint64_t>& lost) {
         std::string links, cmds, lo;
         auto add = [](std::string& to, const std::string& item) { to += (to.empty() ? "" : ",") + item; };
         for (std::size_t j = 0; j < remote_out.size() && j < f.remote_out.size(); ++j)
             for (const auto& rb : remote_out[j].to_boxes)
-                add(links, json_string(remote_out[j].topic + ">" + rb) + ":[" + std::to_string(f.remote_out[j]) + ",null]");
+                add(links,
+                    json_string(remote_out[j].topic + ">" + rb) + ":[" + std::to_string(f.remote_out[j]) + ",null]");
         for (std::size_t j = 0; j < remote_in.size() && j < f.remote_in.size(); ++j)
-            add(links, json_string(remote_in[j].topic + ">" + this->box) + ":[null," + std::to_string(f.remote_in[j]) + "]");
+            add(links,
+                json_string(remote_in[j].topic + ">" + this->box) + ":[null," + std::to_string(f.remote_in[j]) + "]");
         for (const auto& o : outs)
-            if (o.index < f.ros_out.size()) add(cmds, json_string(o.topic) + ":" + std::to_string(f.ros_out[o.index] - o.sent0));
+            if (o.index < f.ros_out.size())
+                add(cmds, json_string(o.topic) + ":" + std::to_string(f.ros_out[o.index] - o.sent0));
         for (const auto& [t, n] : lost) add(lo, json_string(t) + ":" + std::to_string(n));
         // The first step's done names the world's topics the box subscribes to: the world sends the epoch's first
         // data once its publishers matched that many subscriptions (sim-protocol.md, lockstep)
@@ -577,9 +581,10 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
             for (const auto& in : ins) add(in_topics, json_string(in.topic));
         const auto next = box.next_due();
         return "{\"proto\":" + std::to_string(kProto) + ",\"op\":\"done\",\"launch\":" + json_string(launch) +
-               ",\"box\":" + json_string(this->box) + ",\"epoch\":" + std::to_string(st.epoch) + ",\"k\":" +
-               std::to_string(st.k) + ",\"links\":{" + links + "},\"cmds\":{" + cmds + "},\"next_ns\":" +
-               (next ? std::to_string(next->ns) : std::string("null")) + (lo.empty() ? "" : ",\"lost\":{" + lo + "}") +
+               ",\"box\":" + json_string(this->box) + ",\"epoch\":" + std::to_string(st.epoch) +
+               ",\"k\":" + std::to_string(st.k) + ",\"links\":{" + links + "},\"cmds\":{" + cmds +
+               "},\"next_ns\":" + (next ? std::to_string(next->ns) : std::string("null")) +
+               (lo.empty() ? "" : ",\"lost\":{" + lo + "}") +
                (st.k == ins_k ? ",\"ins\":[" + in_topics + "]" : std::string()) + "}";
     };
     auto publish_done = [&](const std::string& text) {
@@ -645,10 +650,12 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
             for (std::size_t i = 0; i < ri.size(); ++i)
                 if (bridges.count(ri[i].block)) {
                     const auto t = abs(ri[i].topic);
-                    ins.push_back({i, t, i < f.ros_in.size() ? f.ros_in[i] : 0, st->sent.count(t) ? st->sent.at(t) : 0});
+                    ins.push_back(
+                        {i, t, i < f.ros_in.size() ? f.ros_in[i] : 0, st->sent.count(t) ? st->sent.at(t) : 0});
                 }
             for (std::size_t i = 0; i < ro.size(); ++i)
-                if (bridges.count(ro[i].block)) outs.push_back({i, abs(ro[i].topic), i < f.ros_out.size() ? f.ros_out[i] : 0});
+                if (bridges.count(ro[i].block))
+                    outs.push_back({i, abs(ro[i].topic), i < f.ros_out.size() ? f.ros_out[i] : 0});
             std::lock_guard<std::mutex> l(mu);
             stepped = &box;
             cmd_base.clear();
@@ -663,7 +670,8 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
                 return node->count_publishers(in.topic) > 0 && (!input_publishers || input_publishers(in.index) > 0);
             };
             for (const auto& in : ins)
-                while (stepping && !known(in) && steady_clock::now() < end) std::this_thread::sleep_for(milliseconds(1));
+                while (stepping && !known(in) && steady_clock::now() < end)
+                    std::this_thread::sleep_for(milliseconds(1));
             for (const auto& in : ins)
                 if (!known(in)) log("lockstep: the world does not publish " + in.topic + " (or it has not matched)");
             // The world hears this box: its done and its commands. They are volatile, so one published before DDS
@@ -724,7 +732,9 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
         clock->set(Time{st->t_ns});
         box.clock_changed();
         auto warn_at = steady_clock::now() + seconds(5);
-        auto settled = [&] { return !stepping || box.state() != LifecycleState::active || box.settled(Time{st->t_ns}); };
+        auto settled = [&] {
+            return !stepping || box.state() != LifecycleState::active || box.settled(Time{st->t_ns});
+        };
         while (!box.wait_for_change(settled, steady_clock::now() + milliseconds(2))) {
             if (steady_clock::now() >= warn_at) {
                 log("lockstep: step " + std::to_string(st->k) + " is still running after 5 s");

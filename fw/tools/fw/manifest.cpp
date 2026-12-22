@@ -86,7 +86,8 @@ void scan_declared_package_types(const fs::path& source_dir, const std::string& 
                     if (is_enum) {
                         for (std::size_t at = 0; at <= third.size();) {
                             const auto comma = third.find(',', at);
-                            const std::string n = trimmed(third.substr(at, comma == std::string::npos ? comma : comma - at));
+                            const std::string n = trimmed(
+                                third.substr(at, comma == std::string::npos ? comma : comma - at));
                             if (!n.empty()) dt.enum_names.push_back(n);
                             if (comma == std::string::npos) break;
                             at = comma + 1;
@@ -102,7 +103,8 @@ void scan_declared_package_types(const fs::path& source_dir, const std::string& 
                     } else if (!third.empty()) {
                         if (third.rfind("::", 0) == 0) third.erase(0, 2);
                         const auto a = third.find("::msg::");
-                        dt.wire = (a != std::string::npos) ? (third.substr(0, a) + "/msg/" + third.substr(a + 7)) : third;
+                        dt.wire = (a != std::string::npos) ? (third.substr(0, a) + "/msg/" + third.substr(a + 7))
+                                                           : third;
                     }
                 }
                 if (!dt.name.empty() && dt.name.find_first_of(" \t") == std::string::npos) out.push_back(std::move(dt));
@@ -117,9 +119,7 @@ std::optional<fw::ManifestSubgraph> subgraph_interface(const fs::path& file, con
     YAML::Node root;
     try {
         root = YAML::LoadFile(file.string());
-    } catch (const YAML::Exception&) {
-        return std::nullopt;
-    }
+    } catch (const YAML::Exception&) { return std::nullopt; }
     if (!root.IsMap() || !root["blocks"] || !root["blocks"].IsMap()) return std::nullopt;
     fw::ManifestSubgraph s;
     s.path = rel;

@@ -98,8 +98,8 @@ struct ParamFieldInfo {
     std::optional<std::string> default_text;  // DEFAULT, as YAML flow text
     std::optional<double> min, max;           // RANGE
     std::string desc;
-    std::string unit;                         // FW_HARDWARE: UNIT("m"); empty for other fields
-    const ParamsSchema* nested = nullptr;     // a FW_PARAMS structure
+    std::string unit;                      // FW_HARDWARE: UNIT("m"); empty for other fields
+    const ParamsSchema* nested = nullptr;  // a FW_PARAMS structure
 };
 
 struct ParamsSchema {
@@ -171,7 +171,8 @@ std::string type_name_of() {
     if constexpr (std::is_same_v<F, bool>) return "bool";
     else if constexpr (std::is_same_v<F, std::string>) return "string";
     else if constexpr (std::is_floating_point_v<F>) return "float" + std::to_string(sizeof(F) * 8);
-    else if constexpr (std::is_integral_v<F>) return (std::is_signed_v<F> ? "int" : "uint") + std::to_string(sizeof(F) * 8);
+    else if constexpr (std::is_integral_v<F>)
+        return (std::is_signed_v<F> ? "int" : "uint") + std::to_string(sizeof(F) * 8);
     else if constexpr (is_std_array<F>::value)
         return type_name_of<typename F::value_type>() + "[" + std::to_string(std::tuple_size<F>::value) + "]";
     else if constexpr (is_std_vector<F>::value) return type_name_of<typename F::value_type>() + "[]";
@@ -189,7 +190,9 @@ template <class F>
 bool decode_scalar(const ParamNode& n, F& v, ParamDecoder& dec, const std::optional<Range>& range) {
     if (n.kind != ParamNode::Kind::scalar) {
         dec.error(n, "expected " + type_name_of<F>() + ", got a " +
-                         (n.kind == ParamNode::Kind::map ? "map" : n.kind == ParamNode::Kind::sequence ? "list" : "null"));
+                         (n.kind == ParamNode::Kind::map        ? "map"
+                          : n.kind == ParamNode::Kind::sequence ? "list"
+                                                                : "null"));
         return false;
     }
     if constexpr (std::is_same_v<F, std::string>) {
@@ -208,7 +211,8 @@ bool decode_scalar(const ParamNode& n, F& v, ParamDecoder& dec, const std::optio
         W w{};
         bool ok = parse_param(n.scalar, w);
         if constexpr (std::is_integral_v<F>)
-            ok = ok && w >= static_cast<W>(std::numeric_limits<F>::min()) && w <= static_cast<W>(std::numeric_limits<F>::max());
+            ok = ok && w >= static_cast<W>(std::numeric_limits<F>::min()) &&
+                 w <= static_cast<W>(std::numeric_limits<F>::max());
         else if constexpr (std::is_same_v<F, float>)
             ok = ok && (!std::isfinite(w) || std::fabs(w) <= static_cast<double>(std::numeric_limits<float>::max()));
         if (!ok) {
@@ -216,7 +220,8 @@ bool decode_scalar(const ParamNode& n, F& v, ParamDecoder& dec, const std::optio
             return false;
         }
         if (range && !(static_cast<double>(w) >= range->min && static_cast<double>(w) <= range->max)) {
-            dec.error(n, n.scalar + " is outside RANGE(" + param_text(range->min) + ", " + param_text(range->max) + ")");
+            dec.error(n,
+                      n.scalar + " is outside RANGE(" + param_text(range->min) + ", " + param_text(range->max) + ")");
             return false;
         }
         v = static_cast<F>(w);
@@ -238,8 +243,8 @@ bool decode_param(const ParamNode& n, F& v, ParamDecoder& dec, const std::option
         }
         if constexpr (is_std_array<F>::value) {
             if (n.items.size() != std::tuple_size<F>::value) {
-                dec.error(n, "expected " + std::to_string(std::tuple_size<F>::value) + " elements (" + type_name_of<F>() +
-                                 "), got " + std::to_string(n.items.size()));
+                dec.error(n, "expected " + std::to_string(std::tuple_size<F>::value) + " elements (" +
+                                 type_name_of<F>() + "), got " + std::to_string(n.items.size()));
                 return false;
             }
         } else {
@@ -395,7 +400,9 @@ void add_field(ParamsDef<T>& d, const std::string& group, const FieldSpec<Acc, O
     // Plain function templates, not nested generic lambdas: GCC 11 has an internal error on those
     std::apply([&](const auto&... o) { (apply_field_opt<T, F>(op, acc, o), ...); }, f.opts);
     auto range = op.range;
-    op.decode = [acc, range](const ParamNode& n, T& t, ParamDecoder& dec) { return decode_param(n, acc(t), dec, range); };
+    op.decode = [acc, range](const ParamNode& n, T& t, ParamDecoder& dec) {
+        return decode_param(n, acc(t), dec, range);
+    };
     op.text = [acc](const T& t) { return to_param_text(acc(t)); };
     d.fields.push_back(std::move(op));
 }
@@ -465,11 +472,13 @@ void add_hardware_item(ParamsDef<T>& d, const FieldSpec<Acc, Opts...>& f) {
     using E = typename param_elem<F>::type;
     static_assert(!(is_default_opt<Opts>::value || ...),
                   "fw: a FW_HARDWARE field has no DEFAULT: its value comes from the robot (robot.yaml hardware:)");
-    static_assert(!(is_range_opt<Opts>::value || ...), "fw: a FW_HARDWARE field has no RANGE: the robot's value is what it is");
+    static_assert(!(is_range_opt<Opts>::value || ...),
+                  "fw: a FW_HARDWARE field has no RANGE: the robot's value is what it is");
     static_assert(param_scalar<E>, "fw: a FW_HARDWARE field is a number, bool, std::string or a list of numbers");
     static_assert(!param_number<E> || (is_unit_opt<Opts>::value || ...),
                   "fw: a number field of FW_HARDWARE names its unit: FIELD(x, UNIT(\"m\")) (fw/units.hpp)");
-    static_assert(param_number<E> || !(is_unit_opt<Opts>::value || ...), "fw: UNIT applies to numbers, not to a bool or a string");
+    static_assert(param_number<E> || !(is_unit_opt<Opts>::value || ...),
+                  "fw: UNIT applies to numbers, not to a bool or a string");
     add_item(d, f);
 }
 template <class T, class... Items>
@@ -515,8 +524,9 @@ bool decode_struct(const ParamNode& n, S& v, ParamDecoder& dec) {
         while (j < def.fields.size() && def.fields[j].info.key != k.name) ++j;
         if (j == def.fields.size()) {
             const auto hint = closest_name(k.name, names);
-            dec.error_at(k.line, k.column, "unknown key '" + k.name + "' in " + std::string(def.schema.type) +
-                                               (hint.empty() ? "" : " (did you mean '" + hint + "'?)"));
+            dec.error_at(k.line, k.column,
+                         "unknown key '" + k.name + "' in " + std::string(def.schema.type) +
+                             (hint.empty() ? "" : " (did you mean '" + hint + "'?)"));
             ok = false;
             continue;
         }
@@ -565,45 +575,45 @@ const ParamsSchema& params_schema() {
 }  // namespace fw
 
 // ---- FW_PARAMS ----
-#define FW_PARAMS(T, ...)                                                                              \
-    namespace fw {                                                                                     \
-    template <>                                                                                        \
-    struct TypeName<T, void> {                                                                         \
-        static constexpr bool registered = true;                                                       \
-        static constexpr ::fw::TypeId id() { return #T; }                                              \
-        static constexpr ::fw::TypeId cpp() { return #T; }                                             \
-        static constexpr ::fw::TypeId file() { return __FILE__; }                                      \
-    };                                                                                                 \
-    template <>                                                                                        \
-    struct ParamsTraits<T> {                                                                           \
-        static constexpr bool declared = true;                                                         \
-        static const ::fw::detail::ParamsDef<T>& def() {                                               \
-            static const ::fw::detail::ParamsDef<T> d =                                                \
-                ::fw::detail::params_def<T>(#T __VA_OPT__(, FW_PP1_MAP(FW_DETAIL_PARAM_ITEM, __VA_ARGS__))); \
-            return d;                                                                                  \
-        }                                                                                              \
-    };                                                                                                 \
+#define FW_PARAMS(T, ...)                                                            \
+    namespace fw {                                                                   \
+    template <>                                                                      \
+    struct TypeName<T, void> {                                                       \
+        static constexpr bool registered = true;                                     \
+        static constexpr ::fw::TypeId id() { return #T; }                            \
+        static constexpr ::fw::TypeId cpp() { return #T; }                           \
+        static constexpr ::fw::TypeId file() { return __FILE__; }                    \
+    };                                                                               \
+    template <>                                                                      \
+    struct ParamsTraits<T> {                                                         \
+        static constexpr bool declared = true;                                       \
+        static const ::fw::detail::ParamsDef<T>& def() {                             \
+            static const ::fw::detail::ParamsDef<T> d = ::fw::detail::params_def<T>( \
+                #T __VA_OPT__(, FW_PP1_MAP(FW_DETAIL_PARAM_ITEM, __VA_ARGS__)));     \
+            return d;                                                                \
+        }                                                                            \
+    };                                                                               \
     }
 
 // ---- FW_HARDWARE: as FW_PARAMS, its values from the robot only ----
-#define FW_HARDWARE(T, ...)                                                                            \
-    namespace fw {                                                                                     \
-    template <>                                                                                        \
-    struct TypeName<T, void> {                                                                         \
-        static constexpr bool registered = true;                                                       \
-        static constexpr ::fw::TypeId id() { return #T; }                                              \
-        static constexpr ::fw::TypeId cpp() { return #T; }                                             \
-        static constexpr ::fw::TypeId file() { return __FILE__; }                                      \
-    };                                                                                                 \
-    template <>                                                                                        \
-    struct ParamsTraits<T> {                                                                           \
-        static constexpr bool declared = true;                                                         \
-        static const ::fw::detail::ParamsDef<T>& def() {                                               \
-            static const ::fw::detail::ParamsDef<T> d =                                                \
-                ::fw::detail::hardware_def<T>(#T __VA_OPT__(, FW_PP1_MAP(FW_DETAIL_PARAM_ITEM, __VA_ARGS__))); \
-            return d;                                                                                  \
-        }                                                                                              \
-    };                                                                                                 \
+#define FW_HARDWARE(T, ...)                                                            \
+    namespace fw {                                                                     \
+    template <>                                                                        \
+    struct TypeName<T, void> {                                                         \
+        static constexpr bool registered = true;                                       \
+        static constexpr ::fw::TypeId id() { return #T; }                              \
+        static constexpr ::fw::TypeId cpp() { return #T; }                             \
+        static constexpr ::fw::TypeId file() { return __FILE__; }                      \
+    };                                                                                 \
+    template <>                                                                        \
+    struct ParamsTraits<T> {                                                           \
+        static constexpr bool declared = true;                                         \
+        static const ::fw::detail::ParamsDef<T>& def() {                               \
+            static const ::fw::detail::ParamsDef<T> d = ::fw::detail::hardware_def<T>( \
+                #T __VA_OPT__(, FW_PP1_MAP(FW_DETAIL_PARAM_ITEM, __VA_ARGS__)));       \
+            return d;                                                                  \
+        }                                                                              \
+    };                                                                                 \
     }
 
 #define FW_DETAIL_PARAM_ITEM(x) FW_PARAM_ITEM_##x
@@ -612,17 +622,23 @@ const ParamsSchema& params_schema() {
 #define FW_PARAM_ITEM_FIELD(m, ...) FW_DETAIL_PARAM_FIELD(m __VA_OPT__(, __VA_ARGS__))
 
 #define FW_DETAIL_PARAM_GROUP_ITEM(x) FW_PARAM_GROUP_##x
-#define FW_PARAM_GROUP_PERSIST(k) ::fw::detail::PersistOpt{::fw::Persist::k}
-#define FW_PARAM_GROUP_APPLY(k) ::fw::detail::ApplyOpt{FW_PARAM_APPLY_##k}
+#define FW_PARAM_GROUP_PERSIST(k) \
+    ::fw::detail::PersistOpt { ::fw::Persist::k }
+#define FW_PARAM_GROUP_APPLY(k) \
+    ::fw::detail::ApplyOpt { FW_PARAM_APPLY_##k }
 #define FW_PARAM_APPLY_immediate true
 #define FW_PARAM_GROUP_FIELD(m, ...) FW_DETAIL_PARAM_FIELD(m __VA_OPT__(, __VA_ARGS__))
 
-#define FW_DETAIL_PARAM_FIELD(m, ...)                                                  \
-    ::fw::detail::param_field(#m, [](auto& o) -> auto& { return o.m; }                 \
-                              __VA_OPT__(, FW_PP3_MAP(FW_DETAIL_PARAM_FIELD_OPT, __VA_ARGS__)))
+#define FW_DETAIL_PARAM_FIELD(m, ...) \
+    ::fw::detail::param_field(        \
+        #m, [](auto& o) -> auto& { return o.m; } __VA_OPT__(, FW_PP3_MAP(FW_DETAIL_PARAM_FIELD_OPT, __VA_ARGS__)))
 #define FW_DETAIL_PARAM_FIELD_OPT(x) FW_PARAM_FIELD_##x
 #define FW_PARAM_FIELD_DEFAULT(...) ::fw::detail::default_opt([](auto& f) { f = __VA_ARGS__; })
-#define FW_PARAM_FIELD_RANGE(lo, hi) ::fw::detail::Range{static_cast<double>(lo), static_cast<double>(hi)}
-#define FW_PARAM_FIELD_DESC(s) ::fw::detail::DescOpt{s}
-#define FW_PARAM_FIELD_KEY(s) ::fw::detail::KeyOpt{s}
-#define FW_PARAM_FIELD_UNIT(s) ::fw::detail::UnitOpt{s}
+#define FW_PARAM_FIELD_RANGE(lo, hi) \
+    ::fw::detail::Range { static_cast<double>(lo), static_cast<double>(hi) }
+#define FW_PARAM_FIELD_DESC(s) \
+    ::fw::detail::DescOpt { s }
+#define FW_PARAM_FIELD_KEY(s) \
+    ::fw::detail::KeyOpt { s }
+#define FW_PARAM_FIELD_UNIT(s) \
+    ::fw::detail::UnitOpt { s }

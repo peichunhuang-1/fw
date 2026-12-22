@@ -51,7 +51,7 @@ struct TreeState {
     std::int64_t origin_ns = 0;  // the block's first trace: --at counts from it
     int segment = 0;             // 1, 2, ...: one per activate
     int segments = 0;
-    bool known = false;          // a checkpoint was applied (false: no state yet, or missing data since gap_after)
+    bool known = false;           // a checkpoint was applied (false: no state yet, or missing data since gap_after)
     std::uint64_t gap_after = 0;  // missing data after this tick, waiting for the next checkpoint
     std::vector<bt::Status> status, result;
     std::vector<std::uint64_t> last_tick;

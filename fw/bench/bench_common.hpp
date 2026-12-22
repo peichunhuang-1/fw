@@ -251,9 +251,9 @@ private:
 
 struct MemoryProbe {
     std::int64_t rss_kb = -1;
-    std::int64_t pss_kb = -1;            // proportional: shared pages divided among the processes mapping them
+    std::int64_t pss_kb = -1;  // proportional: shared pages divided among the processes mapping them
     std::int64_t private_dirty_kb = -1;
-    std::int64_t shm_fw_files = -1;      // /dev/shm/fw.* (fw's shm links and rings)
+    std::int64_t shm_fw_files = -1;  // /dev/shm/fw.* (fw's shm links and rings)
     std::int64_t shm_fw_kb = -1;
     std::int64_t threads = -1;
     std::int64_t fds = -1;
@@ -301,7 +301,8 @@ inline MemoryProbe probe_memory(int pid = 0) {
         }
     }
     std::int64_t fds = 0;
-    for (auto it = fs::directory_iterator(proc + "/fd", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) ++fds;
+    for (auto it = fs::directory_iterator(proc + "/fd", ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+        ++fds;
     if (!ec) m.fds = fds;
     std::int64_t files = 0, bytes = 0;
     ec.clear();
@@ -329,7 +330,8 @@ inline MemoryProbe probe_memory(int pid = 0) {
         vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(list), count * sizeof(thread_act_t));
     }
     std::int64_t fds = 0;
-    for (auto it = fs::directory_iterator("/dev/fd", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) ++fds;
+    for (auto it = fs::directory_iterator("/dev/fd", ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+        ++fds;
     if (!ec) m.fds = fds;
 #else
     (void)pid;
@@ -408,14 +410,13 @@ inline std::vector<ThreadSample> sample_threads() {
 #if defined(__linux__)
     namespace fs = std::filesystem;
     std::error_code ec;
-    for (auto it = fs::directory_iterator("/proc/self/task", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    for (auto it = fs::directory_iterator("/proc/self/task", ec); !ec && it != fs::directory_iterator();
+         it.increment(ec)) {
         ThreadSample s;
         const std::string dir = it->path().string();
         try {
             s.tid = std::stoll(it->path().filename().string());
-        } catch (...) {
-            continue;
-        }
+        } catch (...) { continue; }
         {
             std::ifstream f(dir + "/comm");
             std::getline(f, s.name);
@@ -465,15 +466,15 @@ inline std::string thread_role(const std::string& name) {
 
 // A thread used more CPU in one window than its threshold allowed (a burst event)
 struct BurstEvent {
-    std::int64_t t_ns = 0;        // window end, monotonic
+    std::int64_t t_ns = 0;  // window end, monotonic
     std::int64_t window_ns = 0;
     std::int64_t tid = 0;
     std::string thread;
-    std::int64_t cpu_ns = 0;      // used in the window
-    std::int64_t wait_ns = -1;    // waited for a CPU in the window
-    std::int64_t nivcsw = -1;     // involuntary switches in the window
+    std::int64_t cpu_ns = 0;              // used in the window
+    std::int64_t wait_ns = -1;            // waited for a CPU in the window
+    std::int64_t nivcsw = -1;             // involuntary switches in the window
     std::int64_t minflt = 0, majflt = 0;  // of the process in the window
-    std::string label;            // what the benchmark marked as happening then (mark())
+    std::string label;                    // what the benchmark marked as happening then (mark())
 
     std::string json() const {
         return Json::Object()
@@ -737,8 +738,7 @@ inline void sleep_until_ns(std::int64_t t) {
     timespec ts{};
     ts.tv_sec = t / 1'000'000'000;
     ts.tv_nsec = t % 1'000'000'000;
-    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {
-    }
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {}
 #else
     const std::int64_t d = t - mono_ns();
     if (d > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(d));

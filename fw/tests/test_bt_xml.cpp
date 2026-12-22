@@ -68,11 +68,13 @@ const std::string& file_of(const fw::btxml::ImportResult& r, const std::string& 
 
 Catalog catalog() {
     Catalog c;
-    c["MoveTo"] = {"stateful", {{"goal", "geometry_msgs/msg/PoseStamped", PortDir::in},
-                                {"speed", "fw/float64", PortDir::in},
-                                {"label", "fw/string", PortDir::in},
-                                {"result", "fw/int32", PortDir::out}}};
-    c["IsNear"] = {"condition", {{"goal", "geometry_msgs/msg/PoseStamped", PortDir::in}, {"dist", "fw/float64", PortDir::in}}};
+    c["MoveTo"] = {"stateful",
+                   {{"goal", "geometry_msgs/msg/PoseStamped", PortDir::in},
+                    {"speed", "fw/float64", PortDir::in},
+                    {"label", "fw/string", PortDir::in},
+                    {"result", "fw/int32", PortDir::out}}};
+    c["IsNear"] = {"condition",
+                   {{"goal", "geometry_msgs/msg/PoseStamped", PortDir::in}, {"dist", "fw/float64", PortDir::in}}};
     c["Count"] = {"action", {{"n", "fw/int32", PortDir::inout}}};
     return c;
 }
@@ -81,7 +83,9 @@ const char* kHead = "<?xml version=\"1.0\"?>\n<root BTCPP_format=\"4\" main_tree
 
 std::string port(const fw::TreeNode& n, const std::string& name) {
     for (const auto& [k, v] : n.ports)
-        if (k == name) return v.is_key ? "{" + v.key + "}" : (v.literal.quoted ? "\"" + v.literal.scalar + "\"" : v.literal.scalar);
+        if (k == name)
+            return v.is_key ? "{" + v.key + "}"
+                            : (v.literal.quoted ? "\"" + v.literal.scalar + "\"" : v.literal.scalar);
     return "<none>";
 }
 
@@ -137,8 +141,10 @@ TEST_CASE(builtin_nodes_and_parameters) {
     CHECK(c[8].key == "goal" && c[8].children[0].kind == "MoveTo" && c[9].key == "goal");
     const auto& mv = c[8].children[0];
     // The float64 port's literal is plain, the string port's quoted
-    CHECK(port(mv, "goal") == "{goal}" && port(mv, "speed") == "1.5" && port(mv, "label") == "\"1.5\"" && port(mv, "result") == "{r}");
-    CHECK(c[10].key == "answer" && !c[10].value.is_key && c[10].value.literal.scalar == "42" && !c[10].value.literal.quoted);
+    CHECK(port(mv, "goal") == "{goal}" && port(mv, "speed") == "1.5" && port(mv, "label") == "\"1.5\"" &&
+          port(mv, "result") == "{r}");
+    CHECK(c[10].key == "answer" && !c[10].value.is_key && c[10].value.literal.scalar == "42" &&
+          !c[10].value.literal.quoted);
     CHECK(c[11].name == "copy" && c[11].value.is_key && c[11].value.key == "answer" && c[11].key == "other");
     CHECK(c[12].kind == "Switch2" && c[12].key == "answer" && c[12].cases.size() == 2 &&
           c[12].cases[0].literal.scalar == "1" && !c[12].cases[0].literal.quoted && c[12].cases[1].literal.quoted);
@@ -168,7 +174,8 @@ TEST_CASE(names_literals_and_unknown_leaves) {
     CHECK(r.report.errors.empty());
     CHECK(r.files.size() == 1 && r.files[0].first == "main.tree.yaml");
     // A name that is not an instance name, or is used twice, gets the default one
-    CHECK(any_note(r.report.dropped, "'Go to goal' is not an instance name") && any_note(r.report.dropped, "'d' is used twice"));
+    CHECK(any_note(r.report.dropped, "'Go to goal' is not an instance name") &&
+          any_note(r.report.dropped, "'d' is used twice"));
     const auto& text = file_of(r, "main.tree.yaml");
     auto parsed = fw::parse_tree_text(text, graphs(), "main.tree.yaml");
     CHECK(parsed.tree != nullptr);
@@ -185,7 +192,8 @@ TEST_CASE(names_literals_and_unknown_leaves) {
     CHECK(any_note(r.report.warnings, "'Dock'") && any_note(r.report.warnings, "'Ready'"));
     CHECK(r.report.scaffold.size() == 2);
     CHECK(r.report.scaffold.size() == 2 &&
-          r.report.scaffold[0] == "fw scaffold Dock --kind bt_action --input station=fw/int32 --output ok=fw/bool --inout tries=fw/string");
+          r.report.scaffold[0] ==
+              "fw scaffold Dock --kind bt_action --input station=fw/int32 --output ok=fw/bool --inout tries=fw/string");
     CHECK(r.report.scaffold.size() == 2 && has(r.report.scaffold[1], "fw scaffold Ready --kind bt_condition") &&
           has(r.report.scaffold[1], "direction not known") && has(r.report.scaffold[1], "mode, level, flag, note"));
 }
@@ -225,7 +233,8 @@ TEST_CASE(subtrees_interfaces_and_autoremap) {
     CHECK(has(main, "speed: 0.5"));  // the interface's type: a float64
     // _autoremap writes each remap; one written stays
     const std::string pad(10, ' ');
-    CHECK(has(main, "spot: \"{spot}\"\n" + pad + "done: \"{done}\"") && has(main, "spot: 7\n" + pad + "done: \"{done}\""));
+    CHECK(has(main, "spot: \"{spot}\"\n" + pad + "done: \"{done}\"") &&
+          has(main, "spot: 7\n" + pad + "done: \"{done}\""));
     // The files fw reads, SubTrees included
     for (const auto& [path, text] : r.files) put("graphs/" + path, text);
     auto parsed = fw::parse_tree_file(graphs(), "trees/main.tree.yaml");
@@ -237,7 +246,8 @@ TEST_CASE(subtrees_interfaces_and_autoremap) {
               sub.subtree->outputs.size() == 1);
     }
     // main: target read (an input of approach), r written, spot and done: candidates are target and spot
-    CHECK(r.report.candidates.size() == 1 && r.report.candidates[0].second == (std::vector<std::string>{"spot", "target"}));
+    CHECK(r.report.candidates.size() == 1 &&
+          r.report.candidates[0].second == (std::vector<std::string>{"spot", "target"}));
 
     // _autoremap of a tree whose interface nothing says
     const auto xml2 = put("c2.xml", std::string(kHead) + R"(
@@ -264,11 +274,14 @@ TEST_CASE(includes) {
 </root>)");
     auto r = fw::btxml::import_xml(main, "trees", catalog());
     CHECK(r.report.errors.empty() && r.files.size() == 2);
-    put("inc/loop_a.xml", std::string(kHead) + R"(<include path="loop_b.xml"/><BehaviorTree ID="a"><AlwaysSuccess/></BehaviorTree></root>)");
+    put("inc/loop_a.xml",
+        std::string(kHead) +
+            R"(<include path="loop_b.xml"/><BehaviorTree ID="a"><AlwaysSuccess/></BehaviorTree></root>)");
     put("inc/loop_b.xml", std::string(kHead) + R"(<include path="loop_a.xml"/></root>)");
     auto loop = fw::btxml::import_xml((scratch() / "inc/loop_a.xml").string(), "trees", catalog());
     CHECK(any_note(loop.report.errors, "includes itself"));
-    const auto pkg = put("inc/pkg.xml", std::string(kHead) + R"(<include ros_pkg="nav2" path="x.xml"/><include path="nope.xml"/>
+    const auto pkg = put("inc/pkg.xml",
+                         std::string(kHead) + R"(<include ros_pkg="nav2" path="x.xml"/><include path="nope.xml"/>
   <BehaviorTree ID="m"><AlwaysSuccess/></BehaviorTree></root>)");
     auto rp = fw::btxml::import_xml(pkg, "trees", catalog());
     CHECK(any_note(rp.report.errors, "ros_pkg") && any_note(rp.report.errors, "cannot read"));
@@ -314,15 +327,17 @@ TEST_CASE(not_supported) {
     CHECK(any_note(e, "has 2 root nodes"));
     for (const auto& n : e) CHECK(n.line > 0);  // Each with its line
 
-    auto v3 = fw::btxml::import_xml(put("v3.xml", "<root main_tree_to_execute=\"m\"><BehaviorTree ID=\"m\"><AlwaysSuccess/></BehaviorTree></root>"),
-                                    "trees", catalog());
+    auto v3 = fw::btxml::import_xml(
+        put("v3.xml", "<root main_tree_to_execute=\"m\"><BehaviorTree ID=\"m\"><AlwaysSuccess/></BehaviorTree></root>"),
+        "trees", catalog());
     CHECK(any_note(v3.report.errors, "BTCPP_format=\"4\"") && any_note(v3.report.errors, "Groot2"));
     auto bad = fw::btxml::import_xml(put("bad.xml", "<root BTCPP_format=\"4\"><BehaviorTree"), "trees", catalog());
     CHECK(any_note(bad.report.errors, "not well-formed"));
 }
 
 TEST_CASE(writing_and_force) {
-    const auto xml = put("e.xml", std::string(kHead) + R"(<BehaviorTree ID="w"><AlwaysSuccess/></BehaviorTree></root>)");
+    const auto xml = put("e.xml",
+                         std::string(kHead) + R"(<BehaviorTree ID="w"><AlwaysSuccess/></BehaviorTree></root>)");
     auto r = fw::btxml::import_xml(xml, "trees/w", catalog());
     auto written = fw::btxml::write_import(r, graphs(), false);
     CHECK(written == std::vector<std::string>{"trees/w/w.tree.yaml"});
@@ -379,7 +394,8 @@ root:
     CHECK(has(x, "variable=\"{tries}\" case_1=\"1\" case_2=\"2\"") && has(x, "<Sleep name=\"Sleep\" msec=\"0\"/>"));
     CHECK(has(x, "<MoveTo name=\"mv\" goal=\"{goal}\" speed=\"0.25\" label=\"hi there\" result=\"{result}\"/>"));
     // Models of the leaves and the SubTree's interface
-    CHECK(has(x, "<Action ID=\"MoveTo\">") && has(x, "<input_port name=\"goal\" type=\"geometry_msgs/msg/PoseStamped\"/>"));
+    CHECK(has(x, "<Action ID=\"MoveTo\">") &&
+          has(x, "<input_port name=\"goal\" type=\"geometry_msgs/msg/PoseStamped\"/>"));
     CHECK(has(x, "<Condition ID=\"IsNear\">") && has(x, "<inout_port name=\"n\" type=\"fw/int32\"/>"));
     CHECK(has(x, "<SubTree ID=\"x__sub\">") && has(x, "<output_port name=\"result\" type=\"fw/int32\"/>"));
     // The fw sections as written
@@ -399,18 +415,22 @@ root:
     CHECK(a.tree && b.tree);
     for (const auto& e : b.errors) std::fprintf(stderr, "%s\n", e.c_str());
     if (!a.tree || !b.tree) return;
-    CHECK(b.tree->inputs.size() == 2 && b.tree->inputs[0].mode == fw::TreeInputMode::trigger && b.tree->inputs[0].queue &&
-          b.tree->inputs[0].queue->depth == 4 && b.tree->inputs[1].init);
-    CHECK(b.tree->tick_period == std::chrono::milliseconds(100) && b.tree->blackboard.size() == 1 && b.tree->outputs.size() == 1);
-    std::function<bool(const fw::TreeNode&, const fw::TreeNode&)> same = [&](const fw::TreeNode& p, const fw::TreeNode& q) {
+    CHECK(b.tree->inputs.size() == 2 && b.tree->inputs[0].mode == fw::TreeInputMode::trigger &&
+          b.tree->inputs[0].queue && b.tree->inputs[0].queue->depth == 4 && b.tree->inputs[1].init);
+    CHECK(b.tree->tick_period == std::chrono::milliseconds(100) && b.tree->blackboard.size() == 1 &&
+          b.tree->outputs.size() == 1);
+    std::function<bool(const fw::TreeNode&, const fw::TreeNode&)> same = [&](const fw::TreeNode& p,
+                                                                             const fw::TreeNode& q) {
         if (p.kind != q.kind || p.name != q.name || p.count != q.count || p.duration != q.duration || p.key != q.key ||
             p.success_count != q.success_count || p.then_skip != q.then_skip || p.ports.size() != q.ports.size() ||
             p.cases.size() != q.cases.size() || p.children.size() != q.children.size())
             return false;
         for (std::size_t i = 0; i < p.ports.size(); ++i)
-            if (p.ports[i].first != q.ports[i].first || port(p, p.ports[i].first) != port(q, q.ports[i].first)) return false;
+            if (p.ports[i].first != q.ports[i].first || port(p, p.ports[i].first) != port(q, q.ports[i].first))
+                return false;
         if (p.cls == fw::TreeNodeClass::subtree &&
-            (!p.subtree || !q.subtree || !same(p.subtree->root, q.subtree->root) || q.tree_path != "trees/y/x/sub.tree.yaml"))
+            (!p.subtree || !q.subtree || !same(p.subtree->root, q.subtree->root) ||
+             q.tree_path != "trees/y/x/sub.tree.yaml"))
             return false;
         for (std::size_t i = 0; i < p.children.size(); ++i)
             if (!same(p.children[i], q.children[i])) return false;
@@ -420,7 +440,8 @@ root:
     // And once more: the XML is the same
     auto ex2 = fw::btxml::export_tree(graphs(), "trees/y/x/nav.tree.yaml", catalog());
     CHECK(ex2.report.errors.empty());
-    CHECK(has(ex2.xml, "<root BTCPP_format=\"4\" main_tree_to_execute=\"y__x__nav\">") && has(ex2.xml, "msec=\"2000\""));
+    CHECK(has(ex2.xml, "<root BTCPP_format=\"4\" main_tree_to_execute=\"y__x__nav\">") &&
+          has(ex2.xml, "msec=\"2000\""));
 }
 
 TEST_CASE(export_problems) {
@@ -444,7 +465,8 @@ root:
     CHECK(any_note(two.report.errors, "both become BehaviorTree ID 'z'"));
     // What the ID cannot carry back, or BT.CPP cannot take
     put("graphs/trees/a__b.tree.yaml", "version: 1\nroot: { AlwaysSuccess: {} }\n");
-    CHECK(any_note(fw::btxml::export_tree(graphs(), "trees/a__b.tree.yaml", catalog()).report.errors, "cannot hold __"));
+    CHECK(
+        any_note(fw::btxml::export_tree(graphs(), "trees/a__b.tree.yaml", catalog()).report.errors, "cannot hold __"));
     put("graphs/trees/k_/m.tree.yaml", "version: 1\nroot: { AlwaysSuccess: {} }\n");
     CHECK(any_note(fw::btxml::export_tree(graphs(), "trees/k_/m.tree.yaml", catalog()).report.errors, "'k___m'"));
     put("graphs/trees/nav.v2.tree.yaml", "version: 1\nroot: { AlwaysSuccess: {} }\n");
@@ -453,7 +475,8 @@ root:
     // A tree file with errors is not exported
     put("graphs/trees/broken.tree.yaml", "version: 1\nroot: { Sequence: {} }\n");
     auto broken = fw::btxml::export_tree(graphs(), "trees/broken.tree.yaml", catalog());
-    CHECK(!broken.report.errors.empty() && broken.report.errors[0].file == "trees/broken.tree.yaml" && broken.report.errors[0].line > 0);
+    CHECK(!broken.report.errors.empty() && broken.report.errors[0].file == "trees/broken.tree.yaml" &&
+          broken.report.errors[0].line > 0);
 }
 
 // __ in an ID is a folder; / and ___ are refused. W5: the only tree may go without ID
@@ -472,35 +495,42 @@ TEST_CASE(ids_and_trees_without_id) {
   <BehaviorTree ID="__g"><AlwaysSuccess/></BehaviorTree>
 </root>)");
     auto r3 = fw::btxml::import_xml(bad, "trees", catalog());
-    CHECK(any_note(r3.report.errors, "BehaviorTree ID 'a/b'") && any_note(r3.report.errors, "BehaviorTree ID 'c___d'") &&
-          any_note(r3.report.errors, "BehaviorTree ID 'e____f'") && any_note(r3.report.errors, "BehaviorTree ID '__g'"));
+    CHECK(
+        any_note(r3.report.errors, "BehaviorTree ID 'a/b'") && any_note(r3.report.errors, "BehaviorTree ID 'c___d'") &&
+        any_note(r3.report.errors, "BehaviorTree ID 'e____f'") && any_note(r3.report.errors, "BehaviorTree ID '__g'"));
     CHECK(r3.files.empty());
     // W5
-    const auto lone = put("lone_tree.xml", std::string(kHead) + R"(<BehaviorTree><AlwaysSuccess/></BehaviorTree></root>)");
+    const auto lone = put("lone_tree.xml",
+                          std::string(kHead) + R"(<BehaviorTree><AlwaysSuccess/></BehaviorTree></root>)");
     auto r4 = fw::btxml::import_xml(lone, "trees", catalog());
     CHECK(r4.report.errors.empty() && r4.files.size() == 1 && r4.files[0].first == "trees/lone_tree.tree.yaml");
     CHECK(any_note(r4.report.warnings, "takes the file's name, 'lone_tree'"));
     const auto two = put("two.xml", std::string(kHead) + R"(<BehaviorTree><SubTree ID="t"/></BehaviorTree>
   <BehaviorTree ID="t"><AlwaysSuccess/></BehaviorTree></root>)");
     auto r5 = fw::btxml::import_xml(two, "trees", catalog());
-    CHECK(any_note(r5.report.errors, "<BehaviorTree> needs ID when there are several trees: add ID=") && r5.files.empty());
+    CHECK(any_note(r5.report.errors, "<BehaviorTree> needs ID when there are several trees: add ID=") &&
+          r5.files.empty());
 }
 
 TEST_CASE(types_catalog_and_json) {
     using fw::btxml::type_id_of_cpp;
-    CHECK(type_id_of_cpp("double") == "fw/float64" && type_id_of_cpp("int") == "fw/int32" && type_id_of_cpp("bool") == "fw/bool");
+    CHECK(type_id_of_cpp("double") == "fw/float64" && type_id_of_cpp("int") == "fw/int32" &&
+          type_id_of_cpp("bool") == "fw/bool");
     CHECK(type_id_of_cpp("std::string") == "fw/string" && type_id_of_cpp("long") == "fw/int64");
     CHECK(type_id_of_cpp("geometry_msgs::msg::PoseStamped_<std::allocator<void> >") == "geometry_msgs/msg/PoseStamped");
     CHECK(type_id_of_cpp("nav_msgs::msg::Path") == "nav_msgs/msg/Path" && type_id_of_cpp("fw/int32") == "fw/int32");
-    CHECK(type_id_of_cpp("std::vector<double>").empty() && type_id_of_cpp("").empty() && type_id_of_cpp("MyType").empty());
+    CHECK(type_id_of_cpp("std::vector<double>").empty() && type_id_of_cpp("").empty() &&
+          type_id_of_cpp("MyType").empty());
 
     auto c = fw::btxml::catalog_from_manifests({R"({"blocks": [
         {"name": "A", "bt_kind": "none", "inputs": [], "outputs": []},
         {"name": "B", "bt_kind": "stateful", "inputs": [{"name": "x", "type": "fw/int32", "inout": false},
                                                         {"name": "y", "type": "fw/bool", "inout": true}],
-         "outputs": [{"name": "z", "type": "fw/string"}]}]})", "not json {"});
+         "outputs": [{"name": "z", "type": "fw/string"}]}]})",
+                                                "not json {"});
     CHECK(c.size() == 1 && c.count("B") && c["B"].bt_kind == "stateful" && c["B"].ports.size() == 3);
-    CHECK(c["B"].ports[1].dir == PortDir::inout && c["B"].ports[2].dir == PortDir::out && c["B"].ports[2].type == "fw/string");
+    CHECK(c["B"].ports[1].dir == PortDir::inout && c["B"].ports[2].dir == PortDir::out &&
+          c["B"].ports[2].type == "fw/string");
 
     fw::btxml::Report r;
     r.errors.push_back({"a.xml", 3, "bad \"x\""});
@@ -509,9 +539,11 @@ TEST_CASE(types_catalog_and_json) {
     r.exist.push_back("e.tree.yaml");
     const std::string xml = "<root/>";
     const auto j = fw::btxml::report_json(r, {"w.tree.yaml"}, &xml);
-    CHECK(j == "{\"fw_bt\":1,\"ok\":false,\"errors\":[{\"file\":\"a.xml\",\"line\":3,\"message\":\"bad \\\"x\\\"\"}],"
-               "\"warnings\":[],\"dropped\":[],\"written\":[\"w.tree.yaml\"],\"scaffold\":[\"fw scaffold A --kind bt_action\"],"
-               "\"candidates\":[{\"tree\":\"t.tree.yaml\",\"keys\":[\"k\"]}],\"exist\":[\"e.tree.yaml\"],\"xml\":\"<root/>\"}");
+    CHECK(
+        j ==
+        "{\"fw_bt\":1,\"ok\":false,\"errors\":[{\"file\":\"a.xml\",\"line\":3,\"message\":\"bad \\\"x\\\"\"}],"
+        "\"warnings\":[],\"dropped\":[],\"written\":[\"w.tree.yaml\"],\"scaffold\":[\"fw scaffold A --kind bt_action\"],"
+        "\"candidates\":[{\"tree\":\"t.tree.yaml\",\"keys\":[\"k\"]}],\"exist\":[\"e.tree.yaml\"],\"xml\":\"<root/>\"}");
 }
 
 int main() {

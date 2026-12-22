@@ -39,9 +39,7 @@ std::string trim(std::string_view sv) {
     return std::string(sv.substr(b, e - b + 1));
 }
 
-bool starts_with(std::string_view s, std::string_view p) {
-    return s.size() >= p.size() && s.substr(0, p.size()) == p;
-}
+bool starts_with(std::string_view s, std::string_view p) { return s.size() >= p.size() && s.substr(0, p.size()) == p; }
 
 std::string collapse_spaces(std::string_view s) {
     std::string out;
@@ -67,7 +65,8 @@ std::string clean_cpp_type(std::string s) {
     for (std::size_t i = 0; i < s.size(); ++i) {
         char c = s[i];
         if (c == ' ' && !out.empty() && (out.back() == '<' || out.back() == '(')) continue;
-        if (c == ' ' && i + 1 < s.size() && (s[i + 1] == '>' || s[i + 1] == ',' || s[i + 1] == '&' || s[i + 1] == '*')) {
+        if (c == ' ' && i + 1 < s.size() &&
+            (s[i + 1] == '>' || s[i + 1] == ',' || s[i + 1] == '&' || s[i + 1] == '*')) {
             if (s[i + 1] == '>' && !out.empty() && out.back() == '>') {
                 // C++17 allows >>
                 continue;
@@ -655,7 +654,8 @@ struct ParamFieldSpec {
 };
 
 struct RegEntry {
-    std::string macro;       // FW_ROS_MESSAGE, FW_ROS_STAMPED_MESSAGE, FW_REGISTER_TYPE, FW_DETAIL_BT_MSG, FW_PARAMS, FW_HARDWARE, FW_ENUM
+    std::string macro;  // FW_ROS_MESSAGE, FW_ROS_STAMPED_MESSAGE, FW_REGISTER_TYPE, FW_DETAIL_BT_MSG, FW_PARAMS,
+                        // FW_HARDWARE, FW_ENUM
     std::string id;
     std::string cpp;
     std::string wire;
@@ -784,17 +784,22 @@ void parse_param_field(const std::string& field_inner, const std::string& group,
     out.push_back(std::move(pf));
 }
 
-void scan_header_registrations(const HeaderInput& hi, std::vector<RegEntry>& regs,
-                               std::set<std::string>& cow_types, std::set<std::string>& tile_types) {
+void scan_header_registrations(const HeaderInput& hi, std::vector<RegEntry>& regs, std::set<std::string>& cow_types,
+                               std::set<std::string>& tile_types) {
     std::string raw;
     if (!read_file_text(hi.abs_path, raw)) return;
     const std::string clean = strip_comments(raw);
 
     // Walk line by line (ignoring #define lines) and find macro invocations starting at token boundaries
-    static const std::vector<std::string> kMacros = {
-        "FW_ROS_STAMPED_MESSAGE", "FW_ROS_MESSAGE", "FW_REGISTER_TYPE", "FW_DETAIL_BT_MSG",
-        "FW_PARAMS",              "FW_HARDWARE",    "FW_ENUM",          "FW_COW_TYPE",
-        "FW_TILE_TYPE"};
+    static const std::vector<std::string> kMacros = {"FW_ROS_STAMPED_MESSAGE",
+                                                     "FW_ROS_MESSAGE",
+                                                     "FW_REGISTER_TYPE",
+                                                     "FW_DETAIL_BT_MSG",
+                                                     "FW_PARAMS",
+                                                     "FW_HARDWARE",
+                                                     "FW_ENUM",
+                                                     "FW_COW_TYPE",
+                                                     "FW_TILE_TYPE"};
 
     std::size_t pos = 0;
     while (pos < clean.size()) {
@@ -821,7 +826,8 @@ void scan_header_registrations(const HeaderInput& hi, std::vector<RegEntry>& reg
         for (const auto& m : kMacros) {
             if (starts_with(line_trim, m)) {
                 const std::size_t after = m.size();
-                if (after < line_trim.size() && (line_trim[after] == '(' || std::isspace(static_cast<unsigned char>(line_trim[after])))) {
+                if (after < line_trim.size() &&
+                    (line_trim[after] == '(' || std::isspace(static_cast<unsigned char>(line_trim[after])))) {
                     matched = m;
                     break;
                 }
@@ -1045,13 +1051,15 @@ DocEnum parse_enum_member(const XMLElement* mdef, const std::string& scope_cpp, 
     DocEnum en;
     if (const auto* n = mdef->FirstChildElement("name"); n && n->GetText()) en.name = n->GetText();
     en.cpp = scope_cpp.empty() ? en.name : (scope_cpp + "::" + en.name);
-    if (const auto* t = mdef->FirstChildElement("type"); t && t->GetText()) en.underlying_type = clean_cpp_type(t->GetText());
+    if (const auto* t = mdef->FirstChildElement("type"); t && t->GetText())
+        en.underlying_type = clean_cpp_type(t->GetText());
     if (const char* strong = mdef->Attribute("strong")) en.strong = (std::strcmp(strong, "yes") == 0);
     en.description = extract_doc_text(mdef);
     const auto* loc = mdef->FirstChildElement("location");
     const fs::path fpath = resolve_loc_file(loc, file_map);
     const int line = loc ? loc->IntAttribute("line", 0) : 0;
-    if (en.description.empty() && !fpath.empty() && line > 0) en.description = cache.trailing_or_above_comment(fpath, line);
+    if (en.description.empty() && !fpath.empty() && line > 0)
+        en.description = cache.trailing_or_above_comment(fpath, line);
 
     for (const auto* ev = mdef->FirstChildElement("enumvalue"); ev; ev = ev->NextSiblingElement("enumvalue")) {
         DocEnumValue v;
@@ -1145,7 +1153,8 @@ bool run_doxygen_and_parse(const std::vector<fs::path>& all_inputs, const std::v
         const char* rid = c->Attribute("refid");
         const char* kind = c->Attribute("kind");
         if (!rid || !kind) continue;
-        if (std::strcmp(kind, "struct") == 0 || std::strcmp(kind, "class") == 0 || std::strcmp(kind, "namespace") == 0) {
+        if (std::strcmp(kind, "struct") == 0 || std::strcmp(kind, "class") == 0 ||
+            std::strcmp(kind, "namespace") == 0) {
             compounds.emplace_back(rid, kind);
             if (const auto* n = c->FirstChildElement("name"); n && n->GetText()) out.refid_to_cpp[rid] = n->GetText();
         }
@@ -1165,7 +1174,8 @@ bool run_doxygen_and_parse(const std::vector<fs::path>& all_inputs, const std::v
         out.refid_to_cpp[rid] = cname;
 
         if (kind == "namespace") {
-            for (const auto* sec = cdef->FirstChildElement("sectiondef"); sec; sec = sec->NextSiblingElement("sectiondef")) {
+            for (const auto* sec = cdef->FirstChildElement("sectiondef"); sec;
+                 sec = sec->NextSiblingElement("sectiondef")) {
                 const char* sk = sec->Attribute("kind");
                 if (!sk) continue;
                 for (const auto* m = sec->FirstChildElement("memberdef"); m; m = m->NextSiblingElement("memberdef")) {
@@ -1214,7 +1224,8 @@ bool run_doxygen_and_parse(const std::vector<fs::path>& all_inputs, const std::v
             if (const char* irid = ic->Attribute("refid")) ps.inner_refs.emplace_back(irid);
         }
 
-        for (const auto* sec = cdef->FirstChildElement("sectiondef"); sec; sec = sec->NextSiblingElement("sectiondef")) {
+        for (const auto* sec = cdef->FirstChildElement("sectiondef"); sec;
+             sec = sec->NextSiblingElement("sectiondef")) {
             const char* sk = sec->Attribute("kind");
             if (!sk) continue;
             if (std::strcmp(sk, "public-attrib") == 0) {
@@ -1478,8 +1489,8 @@ void write_field_json(const DocField& f, std::ostringstream& out) {
         << ",\"default\":" << (f.has_default ? json_escape(f.default_value) : "null")
         << ",\"ref_cpp\":" << (f.ref_cpp.empty() ? "null" : json_escape(f.ref_cpp))
         << ",\"description\":" << json_escape(f.description)
-        << ",\"unit\":" << (f.unit.empty() ? "null" : json_escape(f.unit))
-        << ",\"range\":" << (f.has_range ? ("[" + json_escape(f.range_min) + "," + json_escape(f.range_max) + "]") : "null")
+        << ",\"unit\":" << (f.unit.empty() ? "null" : json_escape(f.unit)) << ",\"range\":"
+        << (f.has_range ? ("[" + json_escape(f.range_min) + "," + json_escape(f.range_max) + "]") : "null")
         << ",\"key\":" << (f.key.empty() ? "null" : json_escape(f.key))
         << ",\"group\":" << (f.group.empty() ? "null" : json_escape(f.group))
         << ",\"persist\":" << (f.persist.empty() ? "null" : json_escape(f.persist))
@@ -1489,8 +1500,8 @@ void write_field_json(const DocField& f, std::ostringstream& out) {
 void write_enum_json(const DocEnum& en, std::ostringstream& out) {
     out << "{\"name\":" << json_escape(en.name) << ",\"cpp\":" << json_escape(en.cpp)
         << ",\"underlying_type\":" << json_escape(en.underlying_type)
-        << ",\"strong\":" << (en.strong ? "true" : "false")
-        << ",\"description\":" << json_escape(en.description) << ",\"values\":[";
+        << ",\"strong\":" << (en.strong ? "true" : "false") << ",\"description\":" << json_escape(en.description)
+        << ",\"values\":[";
     for (std::size_t i = 0; i < en.values.size(); ++i) {
         if (i) out << ",";
         out << "{\"name\":" << json_escape(en.values[i].name) << ",\"value\":" << json_escape(en.values[i].value)
@@ -1508,10 +1519,8 @@ void write_type_json(const DocType& t, std::ostringstream& out) {
         << ",\"ros_package\":" << (t.ros_package.empty() ? "null" : json_escape(t.ros_package))
         << ",\"wire\":" << (t.wire.empty() ? "null" : json_escape(t.wire))
         << ",\"view\":" << (t.view.empty() ? "null" : json_escape(t.view))
-        << ",\"stamped\":" << (t.stamped ? "true" : "false")
-        << ",\"cross_box\":" << (t.cross_box ? "true" : "false")
-        << ",\"cow\":" << (t.cow ? "true" : "false")
-        << ",\"tile\":" << (t.tile ? "true" : "false")
+        << ",\"stamped\":" << (t.stamped ? "true" : "false") << ",\"cross_box\":" << (t.cross_box ? "true" : "false")
+        << ",\"cow\":" << (t.cow ? "true" : "false") << ",\"tile\":" << (t.tile ? "true" : "false")
         << ",\"description\":" << json_escape(t.description) << ",\"fields\":[";
     for (std::size_t i = 0; i < t.fields.size(); ++i) {
         if (i) out << ",";
@@ -1530,7 +1539,8 @@ void write_type_json(const DocType& t, std::ostringstream& out) {
     out << "],\"methods\":[";
     for (std::size_t i = 0; i < t.methods.size(); ++i) {
         if (i) out << ",";
-        out << "{\"name\":" << json_escape(t.methods[i].name) << ",\"signature\":" << json_escape(t.methods[i].signature)
+        out << "{\"name\":" << json_escape(t.methods[i].name)
+            << ",\"signature\":" << json_escape(t.methods[i].signature)
             << ",\"return_type\":" << json_escape(t.methods[i].return_type)
             << ",\"description\":" << json_escape(t.methods[i].description) << "}";
     }
@@ -1620,7 +1630,8 @@ DocType type_from_json(const JsonVal& j) {
         for (const auto& m : arr->arr)
             t.methods.push_back({m.str("name"), m.str("signature"), m.str("return_type"), m.str("description")});
     if (const auto* arr = j.get("param_groups"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& g : arr->arr) t.param_groups.push_back({g.str("name"), g.str("persist", "ask"), g.boolean("apply_immediate")});
+        for (const auto& g : arr->arr)
+            t.param_groups.push_back({g.str("name"), g.str("persist", "ask"), g.boolean("apply_immediate")});
     if (const auto* arr = j.get("enum_values"); arr && arr->kind == JsonVal::Kind::arr_v)
         for (const auto& v : arr->arr) t.enum_values.push_back({v.str("name"), v.str("value"), v.str("description")});
     if (const auto* arr = j.get("used_by"); arr && arr->kind == JsonVal::Kind::arr_v)
@@ -1687,8 +1698,10 @@ bool build_doc_index(const BuildOptions& opts, DocIndex& out, std::string& error
             {"fw/bool", "bool", "bool", "Built-in boolean primitive (in-process port type)."},
             {"fw/int32", "int32", "std::int32_t", "Built-in 32-bit signed integer primitive (in-process port type)."},
             {"fw/int64", "int64", "std::int64_t", "Built-in 64-bit signed integer primitive (in-process port type)."},
-            {"fw/float32", "float32", "float", "Built-in 32-bit IEEE 754 floating-point primitive (in-process port type)."},
-            {"fw/float64", "float64", "double", "Built-in 64-bit IEEE 754 floating-point primitive (in-process port type)."},
+            {"fw/float32", "float32", "float",
+             "Built-in 32-bit IEEE 754 floating-point primitive (in-process port type)."},
+            {"fw/float64", "float64", "double",
+             "Built-in 64-bit IEEE 754 floating-point primitive (in-process port type)."},
             {"fw/string", "string", "std::string", "Built-in UTF-8 string primitive (in-process port type)."},
         };
         for (const auto& [id, name, cpp, desc] : prims) {
@@ -1725,7 +1738,8 @@ bool build_doc_index(const BuildOptions& opts, DocIndex& out, std::string& error
     ParsedDoxygen dox;
     SourceCache cache;
     if (!doxygen_inputs.empty()) {
-        if (!run_doxygen_and_parse(doxygen_inputs, opts.predefined_macros, opts.doxygen_bin, dox, cache, error)) return false;
+        if (!run_doxygen_and_parse(doxygen_inputs, opts.predefined_macros, opts.doxygen_bin, dox, cache, error))
+            return false;
     }
 
     // Collect namespace aliases from input headers
@@ -2061,7 +2075,8 @@ bool parse_index_json(const std::string& json_text, DocIndex& out, std::string& 
     if (const auto* arr = root.get("types"); arr && arr->kind == JsonVal::Kind::arr_v)
         for (const auto& t : arr->arr) out.types.push_back(type_from_json(t));
     if (const auto* arr = root.get("aliases"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& a : arr->arr) out.aliases.push_back({a.str("name"), a.str("cpp"), a.str("target"), "", a.str("description")});
+        for (const auto& a : arr->arr)
+            out.aliases.push_back({a.str("name"), a.str("cpp"), a.str("target"), "", a.str("description")});
     if (const auto* arr = root.get("blocks"); arr && arr->kind == JsonVal::Kind::arr_v) {
         for (const auto& b : arr->arr) {
             DocBlock db;
@@ -2297,9 +2312,8 @@ bool write_markdown_wiki(const DocIndex& idx, const fs::path& out_dir, std::stri
         index_md << "|---|---|---|---|---|---|\n";
         for (const DocType* t : grouped[g]) {
             const std::string slug = type_slug(t->id);
-            index_md << "| [`" << md_cell(t->id) << "`](types/" << slug << ".md) | " << md_cell(t->kind)
-                     << " | `" << md_cell(t->cpp) << "` | "
-                     << (t->wire.empty() ? "—" : ("`" + md_cell(t->wire) + "`")) << " | "
+            index_md << "| [`" << md_cell(t->id) << "`](types/" << slug << ".md) | " << md_cell(t->kind) << " | `"
+                     << md_cell(t->cpp) << "` | " << (t->wire.empty() ? "—" : ("`" + md_cell(t->wire) + "`")) << " | "
                      << (t->cross_box ? "yes" : "in-process") << " | "
                      << (t->header.empty() ? "—" : ("`" + md_cell(t->header) + "`")) << " |\n";
         }
@@ -2309,7 +2323,8 @@ bool write_markdown_wiki(const DocIndex& idx, const fs::path& out_dir, std::stri
     if (!idx.aliases.empty()) {
         index_md << "## Type Aliases\n\n| Alias | Target | Description |\n|---|---|---|\n";
         for (const auto& a : idx.aliases)
-            index_md << "| `" << md_cell(a.cpp) << "` | `" << md_cell(a.target) << "` | " << md_cell(a.description) << " |\n";
+            index_md << "| `" << md_cell(a.cpp) << "` | `" << md_cell(a.target) << "` | " << md_cell(a.description)
+                     << " |\n";
         index_md << "\n";
     }
 
@@ -2329,15 +2344,18 @@ bool write_markdown_wiki(const DocIndex& idx, const fs::path& out_dir, std::stri
         if (!t.header.empty()) md << "| **Header** | `#include \"" << md_cell(t.header) << "\"` |\n";
         if (!t.cmake_target.empty()) {
             md << "| **CMake Target** | `" << md_cell(t.cmake_target);
-            if (!t.ros_package.empty() && t.ros_package != "fw_msgs") md << " ${" << md_cell(t.ros_package) << "_TARGETS}";
+            if (!t.ros_package.empty() && t.ros_package != "fw_msgs")
+                md << " ${" << md_cell(t.ros_package) << "_TARGETS}";
             md << "` |\n";
         }
-        md << "| **ROS Wire `.msg`** | " << (t.wire.empty() ? "*(in-process only)*" : ("`" + md_cell(t.wire) + "`")) << " |\n";
+        md << "| **ROS Wire `.msg`** | " << (t.wire.empty() ? "*(in-process only)*" : ("`" + md_cell(t.wire) + "`"))
+           << " |\n";
         if (!t.view.empty()) md << "| **Tap View** | `" << md_cell(t.view) << "` |\n";
         if (!t.wire.empty())
             md << "| **Stamped Rule** | "
-               << (t.stamped ? "Yes — `header.stamp` lives in the `fw::Msg<T>` envelope; only `frame_id` is stored on the struct."
-                             : "No top-level ROS header")
+               << (t.stamped
+                       ? "Yes — `header.stamp` lives in the `fw::Msg<T>` envelope; only `frame_id` is stored on the struct."
+                       : "No top-level ROS header")
                << " |\n";
         md << "| **Cross-Box** | " << (t.cross_box ? "Yes (`shm` / `ros`)" : "No (same box only)") << " |\n";
         if (t.cow) md << "| **COW Type** | Yes (`FW_COW_TYPE`) |\n";
@@ -2363,7 +2381,8 @@ bool write_markdown_wiki(const DocIndex& idx, const fs::path& out_dir, std::stri
                    << (f.has_default ? ("`" + md_cell(f.default_value) + "`") : "—") << " | ";
                 if (has_param_meta) {
                     md << (f.unit.empty() ? "—" : ("`" + md_cell(f.unit) + "`")) << " | "
-                       << (f.has_range ? ("`[" + md_cell(f.range_min) + ", " + md_cell(f.range_max) + "]`") : "—") << " | ";
+                       << (f.has_range ? ("`[" + md_cell(f.range_min) + ", " + md_cell(f.range_max) + "]`") : "—")
+                       << " | ";
                     std::string gp = f.group.empty() ? "(default)" : f.group;
                     if (!f.persist.empty()) gp += " / " + f.persist;
                     if (f.apply_immediate) gp += " (immediate)";
@@ -2385,7 +2404,8 @@ bool write_markdown_wiki(const DocIndex& idx, const fs::path& out_dir, std::stri
         if (!t.nested_enums.empty()) {
             md << "## Nested Enums\n\n";
             for (const auto& en : t.nested_enums) {
-                md << "### `" << en.name << "`" << (en.underlying_type.empty() ? "" : (" (`" + en.underlying_type + "`)")) << "\n\n";
+                md << "### `" << en.name << "`"
+                   << (en.underlying_type.empty() ? "" : (" (`" + en.underlying_type + "`)")) << "\n\n";
                 if (!en.description.empty()) md << en.description << "\n\n";
                 md << "| Name | Value | Description |\n|---|---|---|\n";
                 for (const auto& v : en.values)
@@ -2459,14 +2479,15 @@ bool write_html_wiki(const DocIndex& idx, const fs::path& out_dir, std::string& 
 
     // 1. html/index.html (offline instant search)
     std::ostringstream idx_html;
-    idx_html << "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-             << "<title>" << html_escape(idx.package.empty() ? "fw" : idx.package) << " API Docs</title>"
-             << "<style>" << kCss << "</style></head><body>"
-             << "<h1>" << html_escape(idx.package.empty() ? "fw" : idx.package) << " API Reference</h1>"
-             << "<p>Version: <code>" << html_escape(idx.version) << "</code>"
-             << (idx.fw_version.empty() ? "" : (" &middot; fw <code>" + html_escape(idx.fw_version) + "</code>")) << "</p>"
-             << "<input id=\"q\" type=\"search\" placeholder=\"Filter types by ID, C++ name, wire, or group...\" autofocus>"
-             << "<table id=\"tbl\"><thead><tr><th>Type ID</th><th>Kind</th><th>Group</th><th>C++</th><th>ROS Wire</th><th>Header</th></tr></thead><tbody>\n";
+    idx_html
+        << "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        << "<title>" << html_escape(idx.package.empty() ? "fw" : idx.package) << " API Docs</title>"
+        << "<style>" << kCss << "</style></head><body>"
+        << "<h1>" << html_escape(idx.package.empty() ? "fw" : idx.package) << " API Reference</h1>"
+        << "<p>Version: <code>" << html_escape(idx.version) << "</code>"
+        << (idx.fw_version.empty() ? "" : (" &middot; fw <code>" + html_escape(idx.fw_version) + "</code>")) << "</p>"
+        << "<input id=\"q\" type=\"search\" placeholder=\"Filter types by ID, C++ name, wire, or group...\" autofocus>"
+        << "<table id=\"tbl\"><thead><tr><th>Type ID</th><th>Kind</th><th>Group</th><th>C++</th><th>ROS Wire</th><th>Header</th></tr></thead><tbody>\n";
 
     for (const auto& t : idx.types) {
         const std::string slug = type_slug(t.id);
@@ -2490,7 +2511,8 @@ bool write_html_wiki(const DocIndex& idx, const fs::path& out_dir, std::string& 
           << "<title>" << html_escape(t.id) << " - " << html_escape(idx.package) << "</title>"
           << "<style>" << kCss << "</style></head><body>"
           << "<p><a href=\"../index.html\">&larr; Back to index</a></p>"
-          << "<h1><code>" << html_escape(t.id) << "</code> <span class=\"badge\">" << html_escape(t.kind) << "</span></h1>";
+          << "<h1><code>" << html_escape(t.id) << "</code> <span class=\"badge\">" << html_escape(t.kind)
+          << "</span></h1>";
         if (!t.description.empty()) h << "<p>" << html_escape(t.description) << "</p>";
 
         h << "<h2>Metadata</h2><table><tbody>"
@@ -2501,22 +2523,27 @@ bool write_html_wiki(const DocIndex& idx, const fs::path& out_dir, std::string& 
         if (!t.cmake_target.empty())
             h << "<tr><th>CMake Target</th><td><code>" << html_escape(t.cmake_target) << "</code></td></tr>";
         h << "<tr><th>ROS Wire</th><td>"
-          << (t.wire.empty() ? "<em>in-process only</em>" : ("<code>" + html_escape(t.wire) + "</code>")) << "</td></tr>"
+          << (t.wire.empty() ? "<em>in-process only</em>" : ("<code>" + html_escape(t.wire) + "</code>"))
+          << "</td></tr>"
           << "<tr><th>Cross-Box</th><td>" << (t.cross_box ? "Yes" : "No (same box only)") << "</td></tr>";
         if (!t.wire.empty())
             h << "<tr><th>Stamped</th><td>" << (t.stamped ? "Yes (timestamp in envelope)" : "No") << "</td></tr>";
         h << "</tbody></table>";
 
-        h << "<h2>Compact Definition</h2><pre><code>" << html_escape(format_compact_definition(idx, t, false)) << "</code></pre>";
+        h << "<h2>Compact Definition</h2><pre><code>" << html_escape(format_compact_definition(idx, t, false))
+          << "</code></pre>";
         if (!t.fields.empty()) {
-            h << "<h2>Expanded Definition</h2><pre><code>" << html_escape(format_expanded_definition(idx, t)) << "</code></pre>";
+            h << "<h2>Expanded Definition</h2><pre><code>" << html_escape(format_expanded_definition(idx, t))
+              << "</code></pre>";
             h << "<h2>Fields</h2><table><thead><tr><th>Field</th><th>C++ Type</th><th>Default</th><th>Unit</th><th>Range</th><th>Description</th></tr></thead><tbody>";
             for (const auto& f : t.fields) {
                 h << "<tr><td><code>" << html_escape(f.name) << "</code></td><td><code>" << html_escape(f.cpp_type)
-                  << "</code></td><td>" << (f.has_default ? ("<code>" + html_escape(f.default_value) + "</code>") : "&mdash;")
-                  << "</td><td>" << (f.unit.empty() ? "&mdash;" : ("<code>" + html_escape(f.unit) + "</code>"))
-                  << "</td><td>"
-                  << (f.has_range ? ("<code>[" + html_escape(f.range_min) + ", " + html_escape(f.range_max) + "]</code>") : "&mdash;")
+                  << "</code></td><td>"
+                  << (f.has_default ? ("<code>" + html_escape(f.default_value) + "</code>") : "&mdash;") << "</td><td>"
+                  << (f.unit.empty() ? "&mdash;" : ("<code>" + html_escape(f.unit) + "</code>")) << "</td><td>"
+                  << (f.has_range
+                          ? ("<code>[" + html_escape(f.range_min) + ", " + html_escape(f.range_max) + "]</code>")
+                          : "&mdash;")
                   << "</td><td>" << (f.description.empty() ? "&mdash;" : html_escape(f.description)) << "</td></tr>";
             }
             h << "</tbody></table>";
@@ -2524,7 +2551,8 @@ bool write_html_wiki(const DocIndex& idx, const fs::path& out_dir, std::string& 
         if (!t.nested_enums.empty()) {
             h << "<h2>Nested Enums</h2>";
             for (const auto& en : t.nested_enums) {
-                h << "<h3><code>" << html_escape(en.name) << "</code></h3><table><thead><tr><th>Name</th><th>Value</th><th>Description</th></tr></thead><tbody>";
+                h << "<h3><code>" << html_escape(en.name)
+                  << "</code></h3><table><thead><tr><th>Name</th><th>Value</th><th>Description</th></tr></thead><tbody>";
                 for (const auto& v : en.values)
                     h << "<tr><td><code>" << html_escape(v.name) << "</code></td><td>"
                       << (v.value.empty() ? "&mdash;" : ("<code>" + html_escape(v.value) + "</code>")) << "</td><td>"

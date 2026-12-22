@@ -51,7 +51,8 @@ void ros_message_types(std::vector<TypeRow>& rows, std::set<std::string>& seen) 
                 if (!is_identifier(p) || !is_identifier(name)) continue;
                 const std::string id = p + "/msg/" + name;
                 if (!seen.insert(id).second) continue;
-                found.push_back({id, "ros", p, id, p + "::msg::" + name, p + "/msg/" + message_header(name) + ".hpp", {}, false});
+                found.push_back(
+                    {id, "ros", p, id, p + "::msg::" + name, p + "/msg/" + message_header(name) + ".hpp", {}, false});
             }
         }
     }
@@ -93,11 +94,13 @@ std::string types_json(const std::vector<TypeRow>& rows, const std::vector<Servi
     std::string out = "{\"fw_types\":1,\"types\":[";
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
-        out += std::string(i ? ",\n" : "\n") + "{\"id\":" + fw::json_string(r.id) + ",\"source\":" + fw::json_string(r.source) +
-               ",\"group\":" + fw::json_string(r.group) + ",\"wire\":" + opt(r.wire) + ",\"cpp\":" + opt(r.cpp) +
-               ",\"header\":" + opt(r.header) + ",\"enum\":" + (r.is_enum ? strings_json(r.enum_names) : std::string("null"));
+        out += std::string(i ? ",\n" : "\n") + "{\"id\":" + fw::json_string(r.id) +
+               ",\"source\":" + fw::json_string(r.source) + ",\"group\":" + fw::json_string(r.group) +
+               ",\"wire\":" + opt(r.wire) + ",\"cpp\":" + opt(r.cpp) + ",\"header\":" + opt(r.header) +
+               ",\"enum\":" + (r.is_enum ? strings_json(r.enum_names) : std::string("null"));
         if (!r.cmake_package.empty())
-            out += ",\"cmake_package\":" + fw::json_string(r.cmake_package) + ",\"cmake_target\":" + opt(r.cmake_target);
+            out += ",\"cmake_package\":" + fw::json_string(r.cmake_package) +
+                   ",\"cmake_target\":" + opt(r.cmake_target);
         out += "}";
     }
     out += "\n],\"services\":[";
@@ -115,7 +118,8 @@ std::string types_json(const std::vector<TypeRow>& rows, const std::vector<Servi
 // a line, as it is written. Read from the text (unsaved text overrides disk, and adds unsaved headers):
 // one declared elsewhere, or through a macro of the project's own, is not seen and is typed by hand as before.
 template <typename Add>
-void declared_types(const std::string& root, const std::string& own, const std::map<std::string, std::string>& unsaved, Add&& add) {
+void declared_types(const std::string& root, const std::string& own, const std::map<std::string, std::string>& unsaved,
+                    Add&& add) {
     if (root.empty()) return;
     std::error_code ec;
     for (const char* dir : {"params", "types"}) {
@@ -145,7 +149,7 @@ void declared_types(const std::string& root, const std::string& own, const std::
                     return v.substr(a, b - a + 1);
                 };
                 const std::string cpp = trimmed(line.substr(open + 1, end - open - 1));
-                std::string id = cpp, wire;  // FW_PARAMS, FW_HARDWARE: the C++ name is the ID
+                std::string id = cpp, wire;      // FW_PARAMS, FW_HARDWARE: the C++ name is the ID
                 std::vector<std::string> names;  // FW_ENUM's
                 if (!params) {
                     const auto q1 = line.find('"', end), q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
@@ -165,7 +169,8 @@ void declared_types(const std::string& root, const std::string& own, const std::
                     if (is_enum) {  // the rest are its names
                         for (std::size_t at = 0; at <= third.size();) {
                             const auto comma = third.find(',', at);
-                            const std::string n = trimmed(third.substr(at, comma == std::string::npos ? comma : comma - at));
+                            const std::string n = trimmed(
+                                third.substr(at, comma == std::string::npos ? comma : comma - at));
                             if (!n.empty()) names.push_back(n);
                             if (comma == std::string::npos) break;
                             at = comma + 1;
@@ -173,7 +178,8 @@ void declared_types(const std::string& root, const std::string& own, const std::
                     } else if (third.rfind("VIEW", 0) != 0) {
                         if (third.rfind("::", 0) == 0) third.erase(0, 2);
                         const auto a = third.find("::msg::");
-                        const bool msg = a != std::string::npos && is_identifier(third.substr(0, a)) && is_identifier(third.substr(a + 7));
+                        const bool msg = a != std::string::npos && is_identifier(third.substr(0, a)) &&
+                                         is_identifier(third.substr(a + 7));
                         wire = msg ? third.substr(0, a) + "/msg/" + third.substr(a + 7) : third;
                     }
                 }
@@ -187,7 +193,8 @@ void declared_types(const std::string& root, const std::string& own, const std::
 // The project's own msg/*.msg not built yet: listed as ROS messages under "<own> (not built)"
 // after ros_message_types so built ones keep "<own>".
 template <typename Add>
-void declared_messages(const std::string& root, const std::string& own, const std::map<std::string, std::string>& unsaved, Add&& add) {
+void declared_messages(const std::string& root, const std::string& own,
+                       const std::map<std::string, std::string>& unsaved, Add&& add) {
     if (root.empty() || own.empty() || !is_identifier(own)) return;
     std::set<std::string> names;
     std::error_code ec;
@@ -203,7 +210,14 @@ void declared_messages(const std::string& root, const std::string& own, const st
     for (const auto& name : names) {
         if (!is_identifier(name)) continue;
         const std::string id = own + "/msg/" + name;
-        add(TypeRow{id, "ros", own + " (not built)", id, own + "::msg::" + name, own + "/msg/" + message_header(name) + ".hpp", {}, false});
+        add(TypeRow{id,
+                    "ros",
+                    own + " (not built)",
+                    id,
+                    own + "::msg::" + name,
+                    own + "/msg/" + message_header(name) + ".hpp",
+                    {},
+                    false});
     }
 }
 }  // namespace
@@ -218,14 +232,23 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
         if (seen.insert(r.id).second) rows.push_back(std::move(r));
     };
     // fw's own: the built-in numeric types (in-process), then the fw types of the common .msg (fw/ros/msgs)
-    for (const auto& [id, cpp] : std::vector<std::pair<std::string, std::string>>{
-             {"fw/bool", "bool"}, {"fw/int32", "std::int32_t"}, {"fw/int64", "std::int64_t"},
-             {"fw/float32", "float"}, {"fw/float64", "double"}, {"fw/string", "std::string"}})
+    for (const auto& [id, cpp] : std::vector<std::pair<std::string, std::string>>{{"fw/bool", "bool"},
+                                                                                  {"fw/int32", "std::int32_t"},
+                                                                                  {"fw/int64", "std::int64_t"},
+                                                                                  {"fw/float32", "float"},
+                                                                                  {"fw/float64", "double"},
+                                                                                  {"fw/string", "std::string"}})
         add({id, "fw", "fw", "", cpp, "", {}, false});
     for (const auto& group : fw_messages())
         for (const auto& n : group.names)
-            add({"fw/" + n, "fw_messages", "fw " + group.header, group.package + "/msg/" + n, "fw::" + n,
-                 "fw/ros/msgs/" + group.header + ".hpp", {}, false});
+            add({"fw/" + n,
+                 "fw_messages",
+                 "fw " + group.header,
+                 group.package + "/msg/" + n,
+                 "fw::" + n,
+                 "fw/ros/msgs/" + group.header + ".hpp",
+                 {},
+                 false});
 
     // Built packages: the types their blocks use. A header is given only for this project's package, where the
     // registration's file is relative to the package root, which is on the include path (fw_add_blocks)
@@ -305,9 +328,7 @@ std::vector<ServiceRow> collect_services(const std::string& root, std::vector<st
         YAML::Node m;
         try {
             m = YAML::Load(p.json);
-        } catch (const std::exception&) {
-            continue;
-        }
+        } catch (const std::exception&) { continue; }
         for (const auto& b : m["blocks"]) {
             for (const char* key : {"calls", "serves"}) {
                 if (!b[key] || !b[key].IsSequence()) continue;
@@ -315,7 +336,8 @@ std::vector<ServiceRow> collect_services(const std::string& root, std::vector<st
                     const std::string req = c["request"].as<std::string>(""), res = c["response"].as<std::string>("");
                     if (req.empty() || res.empty()) continue;
                     if (p.package == own) built_own.insert({req, res});
-                    if (req.find("/srv/") != std::string::npos && req.size() > 8 && req.compare(req.size() - 8, 8, "_Request") == 0)
+                    if (req.find("/srv/") != std::string::npos && req.size() > 8 &&
+                        req.compare(req.size() - 8, 8, "_Request") == 0)
                         later_srv.push_back(req.substr(0, req.size() - 8));
                 }
             }
@@ -373,7 +395,8 @@ int types(int argc, char** argv) {
             const YAML::Node doc = YAML::Load(text);
             std::string why;
             if (!doc.IsMap() || !read_files_map(doc["files"], root, unsaved, why)) {
-                std::fprintf(stderr, "fw types: --stdin-files: %s\n", why.empty() ? "reads {\"files\": {<path>: <text>}}" : why.c_str());
+                std::fprintf(stderr, "fw types: --stdin-files: %s\n",
+                             why.empty() ? "reads {\"files\": {<path>: <text>}}" : why.c_str());
                 return 1;
             }
         } catch (const YAML::Exception& e) {

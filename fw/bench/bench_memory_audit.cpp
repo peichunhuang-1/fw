@@ -474,7 +474,9 @@ int main(int argc, char** argv) {
     for (bool s : {true, false}) cases.push_back(resources(s));
     for (bool s : {true, false}) cases.push_back(versioned(s));
     for (std::size_t q : {std::size_t(8), std::size_t(32)}) cases.push_back(tap(q));
-    auto wanted = [&](const std::string& n) { return only.empty() || std::find(only.begin(), only.end(), n) != only.end(); };
+    auto wanted = [&](const std::string& n) {
+        return only.empty() || std::find(only.begin(), only.end(), n) != only.end();
+    };
     int failed = 0;
     std::map<std::string, double> fan;  // fanout_<payload>_<n> -> delta in frames
     for (auto& c : cases) {

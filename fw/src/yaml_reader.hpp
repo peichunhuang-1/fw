@@ -93,7 +93,8 @@ public:
                         best = d;
                         hint = c;
                     }
-                error(kv.first, "unknown key '" + k + "' in " + what + (hint.empty() ? "" : " (did you mean '" + hint + "'?)"));
+                error(kv.first,
+                      "unknown key '" + k + "' in " + what + (hint.empty() ? "" : " (did you mean '" + hint + "'?)"));
                 continue;
             }
             if (!seen.insert(k).second) {
@@ -120,16 +121,16 @@ public:
         std::size_t used = 0;
         try {
             v = std::stoll(*s, &used);
-        } catch (const std::exception&) {
-            used = 0;
-        }
+        } catch (const std::exception&) { used = 0; }
         if (used == 0 || used != s->size()) {
             error(n, what + " is an integer, not '" + *s + "'");
             return std::nullopt;
         }
         if ((min && v < *min) || (max && v > *max)) {
-            error(n, what + " must be " + (min && max ? std::to_string(*min) + " .. " + std::to_string(*max)
-                                           : min ? "at least " + std::to_string(*min) : "at most " + std::to_string(*max)));
+            error(n, what + " must be " +
+                         (min && max ? std::to_string(*min) + " .. " + std::to_string(*max)
+                          : min      ? "at least " + std::to_string(*min)
+                                     : "at most " + std::to_string(*max)));
             return std::nullopt;
         }
         return v;
@@ -142,7 +143,8 @@ public:
         error(n, what + " is true or false, not '" + *s + "'");
         return std::nullopt;
     }
-    std::optional<std::string> choice(const YAML::Node& n, const std::string& what, const std::vector<std::string>& options) {
+    std::optional<std::string> choice(const YAML::Node& n, const std::string& what,
+                                      const std::vector<std::string>& options) {
         auto s = scalar(n, what);
         if (!s) return std::nullopt;
         if (std::find(options.begin(), options.end(), *s) != options.end()) return s;
@@ -193,7 +195,9 @@ public:
         return o;
     }
 
-    void note(const YAML::Node& n, const std::string& msg) { diagnose(Severity::info, n.Mark(), where(n.Mark()) + ": " + msg); }
+    void note(const YAML::Node& n, const std::string& msg) {
+        diagnose(Severity::info, n.Mark(), where(n.Mark()) + ": " + msg);
+    }
 
 protected:
     std::string path_;

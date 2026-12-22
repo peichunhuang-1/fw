@@ -127,7 +127,9 @@ TEST_CASE(tf_buffer_lookups) {
         const auto r = b.lookup("map", "base", fw::Time{0});
         CHECK(r.ok && near(r.transform.transform.translation.x, 3.0) && r.transform.header.stamp.sec == 3);
     }
-    CHECK(has(b.lookup("map", "base", at(4)).error, "extrapolation into the future: requested 4.000000 s, the latest data of 'odom' -> 'base' is at 3.000000 s"));
+    CHECK(has(
+        b.lookup("map", "base", at(4)).error,
+        "extrapolation into the future: requested 4.000000 s, the latest data of 'odom' -> 'base' is at 3.000000 s"));
     CHECK(has(b.lookup("map", "base", at(0.5)).error, "extrapolation into the past"));
     CHECK(has(b.lookup("map", "nowhere", at(2)).error, "frame 'nowhere' does not exist"));
     const auto b2 = b.with({tf("world", "robot2", 1, 0)}, false);
@@ -260,8 +262,8 @@ TEST_CASE(tf_out_publishes_tf_and_tf_static) {
     }));
     {
         std::lock_guard<std::mutex> lk(mu);
-        CHECK(got_tf.size() == 1 && got_tf[0].transforms.size() == 1 && got_tf[0].transforms[0].child_frame_id == "base" &&
-              got_tf[0].transforms[0].header.stamp.sec == 5);
+        CHECK(got_tf.size() == 1 && got_tf[0].transforms.size() == 1 &&
+              got_tf[0].transforms[0].child_frame_id == "base" && got_tf[0].transforms[0].header.stamp.sec == 5);
         const auto& all = got_static.back().transforms;
         CHECK(all.size() == 2 && all[0].child_frame_id == "camera" && all[1].child_frame_id == "laser");
     }

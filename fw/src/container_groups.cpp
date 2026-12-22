@@ -105,8 +105,9 @@ bool Container::Core::stop_groups_until(SteadyTime deadline) {
     for (auto& gp : groups) {
         while (!gp->exited && Steady::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         if (!gp->exited) {
-            emit(Severity::error, "deactivate: group '" + gp->name + "' did not finish its cycle within stop_timeout; "
-                                  "the process must be restarted");
+            emit(Severity::error, "deactivate: group '" + gp->name +
+                                      "' did not finish its cycle within stop_timeout; "
+                                      "the process must be restarted");
             return false;
         }
         if (gp->thread.joinable()) gp->thread.join();
@@ -159,8 +160,8 @@ void Container::Core::group_loop(GroupRt& gr) {
         }
         if (now_ros < next) {
             gr.next_ns = next;
-            gr.seen_ns = now_ros;  // every cycle due by now has run
-            changed();             // settled (wait_for_change)
+            gr.seen_ns = now_ros;      // every cycle due by now has run
+            changed();                 // settled (wait_for_change)
             if (clock->simulated()) {  // the clock moves when /clock says so (clock_changed wakes us)
                 const auto w = gr.wakes;
                 gr.cv.wait_for(lk, std::chrono::milliseconds(5), [&] { return gr.stop || gr.wakes != w; });
@@ -183,9 +184,10 @@ void Container::Core::group_loop(GroupRt& gr) {
             gr.start_delay.record(late);
             if (static_cast<double>(late) > gr.jitter_warn * static_cast<double>(p)) {
                 gr.late_starts.add();
-                group_warn(gr, gr.late_warned, t0, "a cycle started " + ms_text(static_cast<double>(late)) +
-                                                       " late, more than " + std::to_string(static_cast<int>(gr.jitter_warn * 100 + 0.5)) +
-                                                       "% of its period of " + ms_text(static_cast<double>(p)));
+                group_warn(gr, gr.late_warned, t0,
+                           "a cycle started " + ms_text(static_cast<double>(late)) + " late, more than " +
+                               std::to_string(static_cast<int>(gr.jitter_warn * 100 + 0.5)) + "% of its period of " +
+                               ms_text(static_cast<double>(p)));
             }
         }
         run_cycle(gr, Time{start});
@@ -194,8 +196,9 @@ void Container::Core::group_loop(GroupRt& gr) {
         if (timed) gr.cycle_time.record(took);
         if (timed && took > p) {
             gr.overruns.add();
-            group_warn(gr, gr.overrun_warned, t0, "a cycle took " + ms_text(static_cast<double>(took)) +
-                                                      ", longer than its period of " + ms_text(static_cast<double>(p)));
+            group_warn(gr, gr.overrun_warned, t0,
+                       "a cycle took " + ms_text(static_cast<double>(took)) + ", longer than its period of " +
+                           ms_text(static_cast<double>(p)));
         }
         next += p;
         const std::int64_t after = clock->now().ns;
@@ -354,14 +357,13 @@ void Container::Core::start_driver(BlockRt& block) {
         std::string why;
         try {
             b->desc->run(ctx);
-        } catch (const std::exception& e) {
-            why = std::string("run() threw: ") + e.what();
-        } catch (...) {
+        } catch (const std::exception& e) { why = std::string("run() threw: ") + e.what(); } catch (...) {
             why = "run() threw a non-standard exception";
         }
         if (why.empty() && self->sources_on && !b->eos_called)
-            why = "run() returned while the box is active without ctx.eos(); a finite driver ends with ctx.eos(), "
-                  "otherwise this is an error";
+            why =
+                "run() returned while the box is active without ctx.eos(); a finite driver ends with ctx.eos(), "
+                "otherwise this is an error";
         {
             std::lock_guard<std::mutex> lk(self->stop_mu);
             b->driver_done = true;
