@@ -17,6 +17,7 @@
 | `ON_EOS` 沒有被呼叫 | 上游是否真的會結束。Ctrl-C 不是資料結束 |
 | job 不結束 | 是否有 driver 未呼叫 `ctx.eos()`，或圖上接有 ROS 輸入 |
 | Ctrl-C 後很久才停止 | driver 是否阻塞於沒有逾時的讀取 |
+| 畫布上顯示「Box … did not start」或「ended with exit code …」 | 冒號後面就是那個框的錯誤；其他框會繼續跑，但收不到它的資料，lockstep 時世界每一步也都在等它。修正後按 Stop 再重新 Run |
 | 行程消失 | 結束碼、崩潰紀錄、gdb（見下） |
 | 樹沒有輸出 | 葉節點必要的輸入是否一直沒有值；統計中的 `missing_input` |
 | 樹的根節點停在 RUNNING | 是否有新的資料引發 tick（[樹檔](../concepts/behavior-tree.md#樹檔)） |
@@ -69,7 +70,7 @@
 
 | 內容 | 位置 |
 |---|---|
-| 從畫布 Run 的輸出 | `<專案>/.fw/launch/<圖>-<hash>.log` |
+| 從畫布 Run 的輸出 | `<專案>/.fw/launch/<圖>-<hash>.log`；前五次的輸出是 `<圖>-<hash>.1.log`（最近一次）到 `.5.log` |
 | 執行時產生的 launch 檔 | `<專案>/.fw/launch/<圖在專案內的資料夾>/<圖>.launch.py`，例如 `.fw/launch/graphs/nav_live.launch.py`（`fw launch --no-run` 與「Export the launch file」產生的則在圖檔旁） |
 | ROS launch 的紀錄 | `~/.ros/log/` |
 | `fw_agent` 的紀錄 | `/tmp/fw-$(id -u)/agent.log`（設有 `XDG_RUNTIME_DIR` 時在 `$XDG_RUNTIME_DIR/fw/`） |

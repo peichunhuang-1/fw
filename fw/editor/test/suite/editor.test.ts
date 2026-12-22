@@ -670,6 +670,11 @@ const net = require("net"), fs = require("fs"), crypto = require("crypto");
 const graph = fs.realpathSync(process.argv[4]);
 const text = fs.readFileSync(graph, "utf8");
 console.log("launching " + graph);
+if (text.includes("# fake: box fails")) {
+  console.log("[fw_container_drive-2] [ERROR] [1.5] [r1.drive]: plugin 'p' (q): configure: the wheels differ");
+  console.log("[fw_container_drive-2] error: box 'drive' did not start (see the log above)");
+  console.log("[ERROR] [fw_container_drive-2]: process has died [pid 9, exit code 1, cmd 'fw_container'].");
+}
 if (text.includes("# fake: fail")) { console.error("it cannot start"); process.exit(3); }
 const asked = process.env.FAKE_LAUNCH_PID ?? "self";
 const launchPid = asked === "self" ? process.pid : asked === "none" ? null : Number(asked);
@@ -746,6 +751,33 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await until("Run again", () => count(session, "#run:not(:disabled)"), (n) => n === 1);
     assert.equal(await count(session, "#run-exit"), 0, "a stop asked for is no failure");
     await until("the end of it", () => session.run.recent, (t) => /draining[^]*\[fw launch ended/.test(t));
+  });
+
+  test("a box that did not start is told on the canvas while the others run, and the run's output is kept", async () => {
+    useFakeLaunch();
+    const { uri, session } = await open("# fake: box fails\n" + GOOD);
+    await clickWhenThere(session, "#run");
+    await until("running", () => runState(session), (t) => t === "Running");
+    const told = '[data-box-failed="drive"]';
+    await until("why", () => session.probe({ action: "text", selector: told }),
+      (t) => /Box drive did not start: the wheels differ\. The other boxes run on without it/.test(String(t)));
+    // Also with its terminal closed
+    vscode.window.terminals.find((t) => t.name === `fw: ${path.basename(uri.fsPath)}`)?.dispose();
+    await clickWhenThere(session, "#stop");
+    await until("stopped", () => session.run.childAlive, (a) => !a);
+    await until("Run again", () => count(session, "#run:not(:disabled)"), (n) => n === 1);
+    assert.equal(await count(session, told), 1, "it stays until the next run");
+    await replaceAll(await vscode.workspace.openTextDocument(uri), GOOD);
+    session.confirmSave = async () => true;
+    await clickWhenThere(session, "#run");
+    await until("running", () => runState(session), (t) => t === "Running");
+    await until("gone", () => count(session, told), (n) => n === 0);
+    const dir = path.join(projectRoot(uri.fsPath), ".fw", "launch");
+    const logs = fs.readdirSync(dir).filter((n) => n.startsWith(path.basename(uri.fsPath)) && n.endsWith(".1.log"));
+    assert.equal(logs.length, 1);
+    assert.match(fs.readFileSync(path.join(dir, logs[0]), "utf8"), /the wheels differ/);
+    await clickWhenThere(session, "#stop");
+    await until("stopped", () => session.run.childAlive, (a) => !a);
   });
 
   test("Ctrl-C in the terminal is Stop", async () => {

@@ -40,6 +40,7 @@ import type { EdgeFocus } from "../webview/edge_focus";
 import { addSample, blockLive, dropsOf, edgeLive, edgeNote, edgeText, healthOf, instanceSample, NO_LIVE, pinEdgeLive, pinEdgeNote, removeBox, settleAsked, simEdgeLive, tapOf } from "../shared/live_stats";
 import type { BoxStatsJson, Live, LiveSample } from "../shared/live_stats";
 import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
+import { LaunchLog, rotateLogs } from "../src/launch_log";
 import { graphSha, isFwLaunch, runView } from "../src/run_state";
 import { configFilesOf, pendingGroups, unitKey } from "../shared/pending_view";
 import type { PendingLine } from "../shared/pending_view";
@@ -3509,4 +3510,46 @@ test("a dropped node: centered on the pointer, or at the nearest place clear of 
   const two = [{ x: 0, y: 0, width: 180, height: 80 }, { x: 0, y: 200, width: 180, height: 80 }];
   const mid = freeSpot({ x: 90, y: 40 }, size, two);
   assert.ok(two.every((b) => clear(mid, b)), JSON.stringify(mid));
+});
+
+test("fw launch's output: a box that did not start and why, one that ended later, and what is no failure", () => {
+  // From a real run whose world has another wheel radius than the project's robot.yaml
+  const why = "robot 'diffbot': the world's hardware is not /w/robots/diffbot/robot.yaml's: 'wheel_radius' is 50 mm in the file, 60 mm in the world";
+  const out = [
+    "[INFO] [fw_container_control-1]: process started with pid [8237]",
+    `[fw_container_drive-2] [ERROR] [1797941172.116511396] [r1.drive]: plugin 'robot://diffbot/hardware#pid/hw' (robot:diffbot_fw::DriveHardware): configure: ${why}`,
+    `[fw_container_drive-2] [ERROR] [1797941172.116580395] [r1.drive]: block 'robot://diffbot/hardware#pid/hw' reports error (lifecycle): configure: ${why}`,
+    "[fw_container_drive-2] error: box 'drive' did not start (see the log above)",
+    "[ERROR] [fw_container_drive-2]: process has died [pid 8239, exit code 1, cmd '/opt/fw/bin/fw_container --box drive'].",
+    "[fw_container_control-1] [fw:control] lockstep: not connected yet: drive (/fw/control/flow)",
+    "[INFO] [fw_container_control-1]: process has finished cleanly [pid 8237]",
+    "",
+  ].join("\n");
+  const drive = { box: "drive", started: false, code: 1, reason: why };
+  const whole = new LaunchLog();
+  assert.equal(whole.feed(out), true);
+  assert.deepEqual(whole.failures, [drive]);
+  const parts = new LaunchLog();  // as a file being written is read
+  let told = 0;
+  for (let i = 0; i < out.length; i += 7) told += parts.feed(out.slice(i, i + 7)) ? 1 : 0;
+  assert.deepEqual([parts.failures, told], [[drive], 1]);
+
+  const later = new LaunchLog();
+  later.feed("[fw_container_my-box-12] [ERROR] [1.5] [ns.my]: block 'a': first\n[fw_container_my-box-12] [ERROR] [2.5] [ns.my]: the last one\n");
+  assert.deepEqual(later.failures, [], "an error in the log alone is no failure of the box");
+  later.feed("[ERROR] [fw_container_my-box-12]: process has died [pid 1, exit code 2, cmd 'x'].\n");
+  later.feed("[ERROR] [fw_container_io-3]: process has died [pid 2, exit code -11, cmd 'x'].\n");
+  assert.deepEqual(later.failures, [{ box: "my-box", started: true, code: 2, reason: "the last one" }], "a signal is a crash, shown as one");
+});
+
+test("the output of the last runs is kept, the newest under the name the docs give", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-logs-"));
+  const log = path.join(dir, "a.graph.yaml-1234.log");
+  for (let run = 1; run <= 5; run++) {
+    rotateLogs(log, 2);
+    fs.writeFileSync(log, `run ${run}`);
+  }
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["a.graph.yaml-1234.1.log", "a.graph.yaml-1234.2.log", "a.graph.yaml-1234.log"]);
+  assert.deepEqual(["", ".1", ".2"].map((n) => fs.readFileSync(log.replace(/\.log$/, `${n}.log`), "utf8")), ["run 5", "run 4", "run 3"]);
+  fs.rmSync(dir, { recursive: true });
 });

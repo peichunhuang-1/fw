@@ -175,6 +175,7 @@ fw 的每個框在 activate 前發布：
 - **世界照連進來的 launch 的 mode 跑**：hello 的 `mode` 和世界的不同，而且沒有別的 launch 參與時，世界切到這個 mode，再發布 `/fw_sim/world`。
   - 切到 lockstep 時開一個新的 epoch，從第 0 步開始：場景回到放的位置，計數從零開始，如同 reset。這時還沒有框 activate，所以不發 reset 與 start，框從 `/fw_sim/world` 取得新的 epoch。
   - 切到 realtime 時從目前的狀態繼續。
+  - 沒有任何 launch 參與之後，世界可以回到它開啟時的 mode，才不會停在 lockstep 沒有人推進；要先等幾秒，讓馬上重新啟動的 launch 或框接得上。fw_sim 等 3 s。
   - 已經有別種 mode 的 launch 參與時，世界拒絕這個 hello，並在自己的介面上顯示原因。
   - 只算 `node` 還在 ROS graph 上的 hello（舊的 hello 不會改變 mode）。node 可能比 hello 晚一點出現在 graph 上，世界最多等 3 s。
 - 框送出 hello 之後，等 `/fw_sim/world` 的 `mode` 變成圖的 mode，再從那則訊息的 `epoch` 開始計數。

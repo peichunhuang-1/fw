@@ -837,6 +837,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         boxes: this.editor.boxesOf(this.doc.uri.fsPath),
         textSha: graphSha(this.doc.getText(), this.subFiles),
         exit: run.exit,
+        boxFailures: run.boxFailures,
         failure: run.failure,
         agentFailure: this.editor.agent.failure,
         crashes: this.editor.crashesOf(this.doc.uri.fsPath),
