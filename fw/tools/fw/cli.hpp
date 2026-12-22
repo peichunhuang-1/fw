@@ -104,6 +104,7 @@ struct FwMessages {
     std::vector<std::string> names;
 };
 const std::vector<FwMessages>& fw_messages();
+struct TypeRow;
 struct ScaffoldTypes {
     std::vector<std::string> includes, ros_packages;
     std::vector<std::pair<std::string, std::string>>
@@ -114,6 +115,7 @@ struct ScaffoldTypes {
     std::map<std::string, std::pair<std::string, std::string>> own;
     // External installed fw package metadata by type ID: {cmake_package, cmake_target}
     std::map<std::string, std::pair<std::string, std::string>> own_pkg;
+    void know(const TypeRow& t);  // a type as fw types lists it
 
     void needs(std::vector<std::string>& list, const std::string& item) {
         if (std::find(list.begin(), list.end(), item) == list.end()) list.push_back(item);
@@ -236,6 +238,12 @@ struct TypeRow {
     bool is_enum = false;
     std::string cmake_package = {}, cmake_target = {};  // non-empty for installed external fw packages
 };
+// The rows ScaffoldTypes::own takes: a project's own types and those of installed fw packages
+inline void ScaffoldTypes::know(const TypeRow& t) {
+    if (t.source != "package" || t.header.empty() || t.cpp.empty()) return;
+    own[t.id] = {t.cpp, t.header};
+    if (!t.cmake_package.empty()) own_pkg[t.id] = {t.cmake_package, t.cmake_target};
+}
 struct ServiceRow {
     std::string id;  // ROS .srv ID (<pkg>/srv/<Name>); empty for a project service struct (named by cpp)
     std::string source, group, cpp, header, request, response;
@@ -279,6 +287,9 @@ std::string adapter_specialization(const std::string& cpp, const std::string& id
                                    const std::vector<std::string>& members, const std::string& where,
                                    const std::vector<std::string>& fields);
 std::string adapter_includes(const AdapterMsg& m);
+// types/<name>_ros.hpp: the TypeAdapter of a type that header declares
+std::string adapter_file(const std::string& cpp, const std::string& id, const std::string& header, const AdapterMsg& m,
+                         const std::vector<std::string>& members, const std::vector<std::string>& fields);
 BuildNeeds adapter_build_needs(const std::string& root, const AdapterMsg& m, bool quiet = false);
 // why given: what is wrong goes there instead of to stderr (a spec's problem)
 std::optional<AdapterMsg> adapter_target(const std::string& to, std::vector<std::string>& fields,
@@ -287,6 +298,16 @@ int scaffold_adapter(int argc, char** argv);
 
 // scaffold_struct.cpp
 int scaffold_struct(int argc, char** argv);
+// Functions that go with a type: declared after it in its header, their bodies to fill in types/<name>.cpp
+struct TypeStubs {
+    std::vector<std::pair<std::string, std::string>> signatures;  // a function's name, and its declaration
+    std::string declared, bodies;
+};
+TypeStubs view_stubs(const std::string& name, const std::string& function, const std::string& msg);  // VIEW(msg, &fn)
+TypeStubs store_stubs(const std::string& name);                                                      // fw_save, fw_load
+// types/<name>.cpp with those bodies; ns empty: the global namespace
+std::string type_source(const std::string& name, const std::string& ns, const std::string& header, bool view,
+                        bool store, const std::string& bodies);
 
 // scaffold.cpp
 int scaffold(int argc, char** argv);

@@ -54,9 +54,10 @@ TextPos PosIndex::pos(std::size_t offset) const {
 }
 
 bool merge_edits(std::size_t text_size, std::vector<RawEdit>& edits, std::string& why) {
-    std::sort(edits.begin(), edits.end(), [](const RawEdit& a, const RawEdit& b) {
-        return a.start != b.start ? a.start < b.start : a.end < b.end;
-    });
+    std::stable_sort(edits.begin(), edits.end(),
+                     [](const RawEdit& a, const RawEdit& b) {  // inserts at one place: in order
+                         return a.start != b.start ? a.start < b.start : a.end < b.end;
+                     });
     std::vector<RawEdit> merged;
     merged.reserve(edits.size());
     for (auto& e : edits) {

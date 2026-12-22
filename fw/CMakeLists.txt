@@ -177,6 +177,9 @@ add_executable(fw
   tools/fw/spec.cpp
   tools/fw/spec_show.cpp
   tools/fw/spec_apply.cpp
+  tools/fw/spec_apply_block.cpp
+  tools/fw/spec_apply_struct.cpp
+  tools/fw/cpp_scan.cpp
   tools/fw/spec_rename.cpp
   tools/fw/source_text.cpp
   tools/fw/types.cpp

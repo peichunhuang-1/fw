@@ -147,6 +147,14 @@ std::string adapter_includes(const AdapterMsg& m) {
            ">\n#include <rclcpp/type_adapter.hpp>\n";
 }
 
+std::string adapter_file(const std::string& cpp, const std::string& id, const std::string& header, const AdapterMsg& m,
+                         const std::vector<std::string>& members, const std::vector<std::string>& fields) {
+    return "#pragma once\n// The TypeAdapter of " + id + ": written by fw scaffold --kind adapter.\n// " + header +
+           " includes it after the struct, before its FW_REGISTER_TYPE (which names " + m.cpp() + "):\n// it needs " +
+           cpp + " declared, and does not include its header.\n\n" + adapter_includes(m) + "\n" +
+           adapter_specialization(cpp, id, m, members, header, fields);
+}
+
 // The package finds and links the message's package (CMakeLists.txt, package.xml), as a block's scaffold does
 BuildNeeds adapter_build_needs(const std::string& root, const AdapterMsg& m, bool quiet) {
     ScaffoldTypes t;
@@ -327,15 +335,7 @@ int scaffold_adapter(int argc, char** argv) {
         return 1;
     }
     const auto members = struct_members(fs::path(root) / row->header, name);
-    std::string text = "#pragma once\n// The TypeAdapter of " + row->id +
-                       ": written by fw scaffold --kind adapter.\n"
-                       "// " +
-                       row->header + " includes it after the struct, before its FW_REGISTER_TYPE (which names " +
-                       m->cpp() +
-                       "):\n"
-                       "// it needs " +
-                       row->cpp + " declared, and does not include its header.\n\n" + adapter_includes(*m) + "\n" +
-                       adapter_specialization(row->cpp, row->id, *m, members, row->header, fields);
+    const std::string text = adapter_file(row->cpp, row->id, row->header, *m, members, fields);
     std::ofstream f(file, std::ios::binary);
     f << text;
     if (!f.flush()) {

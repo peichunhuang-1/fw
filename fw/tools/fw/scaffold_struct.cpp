@@ -397,10 +397,7 @@ int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail)
                 fmt("there is a %s already%s; nothing was written", t.id.c_str(),
                     t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
                 fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
-        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) {
-            types.own[t.id] = {t.cpp, t.header};
-            if (!t.cmake_package.empty()) types.own_pkg[t.id] = {t.cmake_package, t.cmake_target};
-        }
+        types.know(t);
     }
     const fs::path rel = r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file)
                                                              : fs::path("types") / (message_header(name) + ".hpp");
@@ -614,10 +611,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
                 fmt("there is a %s already%s; nothing was written", t.id.c_str(),
                     t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
                 fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
-        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) {
-            types.own[t.id] = {t.cpp, t.header};
-            if (!t.cmake_package.empty()) types.own_pkg[t.id] = {t.cmake_package, t.cmake_target};
-        }
+        types.know(t);
     }
     const fs::path rel = r.edit_mode && !r.edit_file.empty()
                              ? fs::path(r.edit_file)
@@ -768,25 +762,13 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     const std::string view_fn = r.view_fn.substr(
         r.view_fn.rfind("::") == std::string::npos ? 0 : r.view_fn.rfind("::") + 2);
     std::string bodies;
-    if (!view_fn.empty()) {
-        const std::string sig = "void " + view_fn + "(const " + name + "& t, " + view_msg + "& out)";
-        out.signatures.push_back({view_fn, sig});
-        text += "\n// What a tap records of a " + name + " (VIEW)\n" + sig + ";\n";
-        bodies += "\n// What a tap records of a " + name + " (VIEW)\n" + sig +
-                  " {\n    // TODO: fill out from t\n    (void)t;\n    (void)out;\n}\n";
-    }
-    if (r.store) {
-        const std::string save = "void fw_save(const " + name + "& t, const std::filesystem::path& file)",
-                          load = "void fw_load(" + name + "& t, const std::filesystem::path& file)";
-        out.signatures.push_back({"fw_save", save});
-        out.signatures.push_back({"fw_load", load});
-        text += "\n// Saved to data:// between runs (store): fw_save writes it, fw_load reads it back\n" + save +
-                ";\n" + load + ";\n";
-        bodies +=
-            "\n// Saved to data:// between runs (store)\n" + save +
-            " {\n    // TODO: write t to file\n    (void)t;\n    (void)file;\n}\n\n" + load +
-            " {\n    // TODO: read t back from file; throw when it is not one\n    (void)t;\n    (void)file;\n}\n";
-    }
+    const auto add = [&](const TypeStubs& s) {
+        text += s.declared;
+        bodies += s.bodies;
+        for (const auto& [function, signature] : s.signatures) out.signatures.push_back({function, signature});
+    };
+    if (!view_fn.empty()) add(view_stubs(name, view_fn, view_msg));
+    if (r.store) add(store_stubs(name));
     if (r.tile == "checked") text += "\nFW_TILE_TYPE(" + name + ", " + joined(names, ", ") + ");\n";
     if (r.tile == "unchecked") text += "\nFW_TILE_UNCHECKED(" + name + ");\n";
     text += "\n}  // namespace " + pkg + "\n\n";
@@ -796,12 +778,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
             : params ? "FW_PARAMS(" + cpp + declared + ")\n"
                      : "FW_REGISTER_TYPE(" + cpp + ", \"" + id + "\"" + (msg ? ", " + msg->cpp() : std::string()) +
                            (view_fn.empty() ? "" : ", VIEW(" + view_msg + ", &" + r.view_fn + ")") + ")\n";
-    const std::string source_text = "// " + name + "'s " +
-                                    (view_fn.empty() ? "store"
-                                     : r.store       ? "view and store"
-                                                     : "view") +
-                                    ": written by fw scaffold.\n#include \"" + rel.generic_string() +
-                                    "\"\n\nnamespace " + pkg + " {\n" + bodies + "\n}  // namespace " + pkg + "\n";
+    const std::string source_text = type_source(name, pkg, rel.generic_string(), !view_fn.empty(), r.store, bodies);
     out.packages = types.ros_packages;
     if (msg && std::find(out.packages.begin(), out.packages.end(), msg->pkg) == out.packages.end())
         out.packages.push_back(msg->pkg);
@@ -848,5 +825,32 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         }
     }
     return 0;
+}
+
+TypeStubs view_stubs(const std::string& name, const std::string& function, const std::string& msg) {
+    const std::string why = "\n// What a tap records of a " + name + " (VIEW)\n";
+    const std::string signature = "void " + function + "(const " + name + "& t, " + msg + "& out)";
+    return {{{function, signature}},
+            why + signature + ";\n",
+            why + signature + " {\n    // TODO: fill out from t\n    (void)t;\n    (void)out;\n}\n"};
+}
+
+TypeStubs store_stubs(const std::string& name) {
+    const std::string save = "void fw_save(const " + name + "& t, const std::filesystem::path& file)";
+    const std::string load = "void fw_load(" + name + "& t, const std::filesystem::path& file)";
+    return {{{"fw_save", save}, {"fw_load", load}},
+            "\n// Saved to data:// between runs (store): fw_save writes it, fw_load reads it back\n" + save + ";\n" +
+                load + ";\n",
+            "\n// Saved to data:// between runs (store)\n" + save +
+                " {\n    // TODO: write t to file\n    (void)t;\n    (void)file;\n}\n\n" + load +
+                " {\n    // TODO: read t back from file; throw when it is not one\n    (void)t;\n    (void)file;\n}\n"};
+}
+
+std::string type_source(const std::string& name, const std::string& ns, const std::string& header, bool view,
+                        bool store, const std::string& bodies) {
+    const std::string what = view && store ? "view and store" : view ? "view" : "store";
+    const std::string head = "// " + name + "'s " + what + ": written by fw scaffold.\n#include \"" + header + "\"\n\n";
+    if (ns.empty()) return head + bodies;
+    return head + "namespace " + ns + " {\n" + bodies + "\n}  // namespace " + ns + "\n";
 }
 }  // namespace fw_cli

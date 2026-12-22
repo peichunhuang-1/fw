@@ -1676,10 +1676,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     std::set<std::string> listed;      // every ID fw types lists
     for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
         listed.insert(t.id);
-        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) {
-            types.own[t.id] = {t.cpp, t.header};
-            if (!t.cmake_package.empty()) types.own_pkg[t.id] = {t.cmake_package, t.cmake_target};
-        }
+        types.know(t);
         if (t.wire.empty()) in_process.insert(t.id);
     }
     canonical_types(r, types);

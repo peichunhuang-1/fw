@@ -24,6 +24,9 @@ std::size_t after_literal(const std::string& s, std::size_t i);
 std::string blank_comments(std::string text);
 
 // ---- Positions ----
+struct SourceSpan {
+    std::size_t start = 0, end = 0;  // UTF-8 byte offsets [start, end)
+};
 struct TextPos {
     int line = 1, col = 1;  // 1-based line, 1-based UTF-8 byte column
 };

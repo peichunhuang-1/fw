@@ -45,7 +45,7 @@ UNITS = {
     "bt": ["bt", "bt_trace_command"],
     "rec": ["rec_command"],
 }
-CONTAINER = "fw_container"  # its own program: tools/fw_container.cpp, main()
+CONTAINER = "fw_container"  # its own program: tools/fw_container.cpp, read_options()
 # Options a program reads that are not written for people: what fw itself passes
 INTERNAL = {
     CONTAINER: {
@@ -180,10 +180,10 @@ def main():
         problems.append(f"fw {c}: main() runs it, and UNITS does not have it")
     for c in sorted({u.split()[0] for u in UNITS} - run):
         problems.append(f"UNITS: fw {c}: main() does not run it")
-    container_main = functions((source / "tools/fw_container.cpp").read_text()).get("main", "")
-    reads[CONTAINER] = set(COMPARED.findall(container_main))
+    options = functions((source / "tools/fw_container.cpp").read_text()).get("read_options", "")
+    reads[CONTAINER] = set(COMPARED.findall(options))
     if not reads[CONTAINER]:
-        problems.append("tools/fw_container.cpp: no main() that reads options")
+        problems.append("tools/fw_container.cpp: no read_options() that reads options")
 
     usage = usage_of(fw) + usage_of(fw, "rec")
     units = list(UNITS)

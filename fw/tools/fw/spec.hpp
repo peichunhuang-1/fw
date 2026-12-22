@@ -298,9 +298,6 @@ int spec(int argc, char** argv);
 
 // spec_show.cpp: a spec from the source (fw spec show, fw spec list). files: the unsaved
 // text of a file, by its path from the project's root
-struct SourceSpan {
-    std::size_t start = 0, end = 0;  // UTF-8 byte offsets [start, end) into the source file
-};
 struct ClauseSpan {
     std::string word;
     SourceSpan span;
