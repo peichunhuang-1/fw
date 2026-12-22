@@ -119,32 +119,37 @@ HandlerGraph build_handler_graph(const Model& m) {
     return hg;
 }
 
-std::vector<std::size_t> find_trigger_cycle(const HandlerGraph& hg) {
-    const std::size_t n = hg.nodes.size();
-    std::vector<int> color(n, 0);
-    std::vector<std::size_t> parent(n, static_cast<std::size_t>(-1));
-    std::vector<std::size_t> cycle;
-    std::function<bool(std::size_t)> dfs = [&](std::size_t u) {
-        color[u] = 1;
-        for (std::size_t v : hg.trigger_out[u]) {
-            if (color[v] == 1) {
+namespace {
+// A cycle of a graph given as each node's successors: its nodes, each followed by the next, the last by the first;
+// empty when there is none
+std::vector<std::size_t> find_cycle(const std::vector<std::vector<std::size_t>>& next) {
+    enum class Seen { no, open, done };
+    std::vector<Seen> seen(next.size(), Seen::no);
+    std::vector<std::size_t> parent(next.size(), 0), cycle;
+    std::function<bool(std::size_t)> visit = [&](std::size_t u) {
+        seen[u] = Seen::open;
+        for (std::size_t v : next[u]) {
+            if (seen[v] == Seen::open) {
                 cycle.push_back(v);
                 for (std::size_t x = u; x != v; x = parent[x]) cycle.push_back(x);
                 std::reverse(cycle.begin(), cycle.end());
                 return true;
             }
-            if (color[v] == 0) {
+            if (seen[v] == Seen::no) {
                 parent[v] = u;
-                if (dfs(v)) return true;
+                if (visit(v)) return true;
             }
         }
-        color[u] = 2;
+        seen[u] = Seen::done;
         return false;
     };
-    for (std::size_t u = 0; u < n; ++u)
-        if (color[u] == 0 && dfs(u)) return cycle;
+    for (std::size_t u = 0; u < next.size(); ++u)
+        if (seen[u] == Seen::no && visit(u)) return cycle;
     return {};
 }
+}  // namespace
+
+std::vector<std::size_t> find_trigger_cycle(const HandlerGraph& hg) { return find_cycle(hg.trigger_out); }
 
 void add_edge_into(Where& w, const Model& m, const PortRef& port) {
     for (const auto& e : m.edges)
@@ -380,29 +385,6 @@ std::vector<std::size_t> find_wait_never(const WaitGraph& w, std::size_t from) {
     return {};
 }
 
-std::vector<std::size_t> find_wait_cycle(const WaitGraph& w) {
-    std::vector<int> color(w.waits.size(), 0);
-    std::vector<std::size_t> parent(w.waits.size(), 0), cycle;
-    std::function<bool(std::size_t)> dfs = [&](std::size_t u) {
-        color[u] = 1;
-        for (std::size_t v : w.waits[u]) {
-            if (color[v] == 1) {
-                cycle.push_back(v);
-                for (std::size_t x = u; x != v; x = parent[x]) cycle.push_back(x);
-                std::reverse(cycle.begin(), cycle.end());
-                return true;
-            }
-            if (color[v] == 0) {
-                parent[v] = u;
-                if (dfs(v)) return true;
-            }
-        }
-        color[u] = 2;
-        return false;
-    };
-    for (std::size_t u = 0; u < w.waits.size(); ++u)
-        if (color[u] == 0 && dfs(u)) return cycle;
-    return {};
-}
+std::vector<std::size_t> find_wait_cycle(const WaitGraph& w) { return find_cycle(w.waits); }
 
 }  // namespace fw::internal

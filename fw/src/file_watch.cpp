@@ -1,4 +1,5 @@
 #include "file_watch.hpp"
+#include "file_stamp.hpp"
 #include "threads.hpp"
 
 #include <atomic>
@@ -14,8 +15,6 @@
 #include <set>
 #include <thread>
 
-#include <sys/stat.h>
-
 #ifdef __linux__
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -26,35 +25,6 @@
 namespace fw::internal {
 
 namespace fs = std::filesystem;
-
-namespace {
-
-// Size, modification time and inode: what tells a file changed
-struct Stamp {
-    bool exists = false;
-    long long size = 0, mtime_ns = 0, inode = 0;
-    bool operator==(const Stamp& o) const {
-        return exists == o.exists && size == o.size && mtime_ns == o.mtime_ns && inode == o.inode;
-    }
-    bool operator!=(const Stamp& o) const { return !(*this == o); }
-};
-
-Stamp stamp_of(const std::string& path) {
-    struct stat st{};
-    Stamp s;
-    if (::stat(path.c_str(), &st) != 0) return s;
-    s.exists = true;
-    s.size = static_cast<long long>(st.st_size);
-#ifdef __APPLE__
-    s.mtime_ns = static_cast<long long>(st.st_mtimespec.tv_sec) * 1000000000LL + st.st_mtimespec.tv_nsec;
-#else
-    s.mtime_ns = static_cast<long long>(st.st_mtim.tv_sec) * 1000000000LL + st.st_mtim.tv_nsec;
-#endif
-    s.inode = static_cast<long long>(st.st_ino);
-    return s;
-}
-
-}  // namespace
 
 struct FileWatcher::Impl {
     std::vector<std::string> paths;
@@ -70,9 +40,9 @@ struct FileWatcher::Impl {
 
     std::map<int, std::string> dir_of;                   // Linux: watch descriptor -> folder
     std::map<std::string, std::set<std::string>> named;  // Linux: folder/name -> paths as given
-    std::vector<std::string> polled;         // the paths polled: all of them, or on Linux those inotify refused
-    std::map<std::string, Stamp> seen;       // polling: the version last reported
-    std::map<std::string, Stamp> unsettled;  // polling: a change not yet still for two polls
+    std::vector<std::string> polled;             // the paths polled: all of them, or on Linux those inotify refused
+    std::map<std::string, FileStamp> seen;       // polling: the version last reported
+    std::map<std::string, FileStamp> unsettled;  // polling: a change not yet still for two polls
 
     void watch_linux();
     void run_linux();
@@ -146,7 +116,7 @@ void FileWatcher::Impl::run_linux() {
 void FileWatcher::Impl::poll_once() {
     for (const auto& p : polled) {
         if (stop) return;
-        const Stamp now = stamp_of(p);
+        const FileStamp now = file_stamp(p);
         if (now == seen[p]) {
             unsettled.erase(p);
             continue;
@@ -181,7 +151,7 @@ FileWatcher::FileWatcher(std::vector<std::string> paths, std::function<void(cons
     i->wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (i->inotify >= 0 && i->wake >= 0) {
         i->watch_linux();
-        for (const auto& p : i->polled) i->seen[p] = stamp_of(p);  // the baseline, before the constructor returns
+        for (const auto& p : i->polled) i->seen[p] = file_stamp(p);  // the baseline, before the constructor returns
         i->thread = std::thread([i] {
             internal::set_thread_name("fw:watch");
             i->run_linux();
@@ -190,7 +160,7 @@ FileWatcher::FileWatcher(std::vector<std::string> paths, std::function<void(cons
     }
 #endif
     i->polled = i->paths;
-    for (const auto& p : i->polled) i->seen[p] = stamp_of(p);  // the baseline, before the constructor returns
+    for (const auto& p : i->polled) i->seen[p] = file_stamp(p);  // the baseline, before the constructor returns
     i->thread = std::thread([i] {
         internal::set_thread_name("fw:watch");
         i->run_poll();

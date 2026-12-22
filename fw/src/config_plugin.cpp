@@ -12,38 +12,17 @@
 #include <string>
 #include <vector>
 
-#include <sys/stat.h>
-
 #include "fw/config_source.hpp"
 #include "fw/param_file.hpp"
 #include "fw/params.hpp"
 #include "fw/pending.hpp"
 #include "fw/plugin.hpp"
 #include "fw/registry.hpp"
+#include "file_stamp.hpp"
 #include "text.hpp"
 
 namespace fw {
 namespace {
-
-// Size, modification time and inode: a file read while it changed is read again. A different stamp proves a change;
-// an equal one proves nothing (Linux file times are coarse: a same-size rewrite within one tick keeps all three).
-struct Stamp {
-    long long size = -1, mtime_ns = 0, inode = 0;
-    bool operator==(const Stamp& o) const { return size == o.size && mtime_ns == o.mtime_ns && inode == o.inode; }
-};
-Stamp stamp_of(const std::string& path) {
-    struct stat st{};
-    Stamp s;
-    if (::stat(path.c_str(), &st) != 0) return s;
-    s.size = static_cast<long long>(st.st_size);
-#ifdef __APPLE__
-    s.mtime_ns = static_cast<long long>(st.st_mtimespec.tv_sec) * 1000000000LL + st.st_mtimespec.tv_nsec;
-#else
-    s.mtime_ns = static_cast<long long>(st.st_mtim.tv_sec) * 1000000000LL + st.st_mtim.tv_nsec;
-#endif
-    s.inode = static_cast<long long>(st.st_ino);
-    return s;
-}
 
 // One parse per file content, shared by the instances reading parts of it. Keyed by the content
 // itself: the file is read on every change anyway, and its stamp cannot tell a same-size rewrite within one tick.
@@ -58,10 +37,10 @@ std::map<std::string, Parsed> cache;
 
 Parsed parse_file(const std::string& path) {
     for (int attempt = 0;; ++attempt) {
-        const Stamp before = stamp_of(path);
+        const auto before = internal::file_stamp(path);
         Parsed p;
         p.readable = internal::read_text(path, p.text);
-        if (!(stamp_of(path) == before) && attempt < 5) continue;  // changed while read: read it again
+        if (internal::file_stamp(path) != before && attempt < 5) continue;  // changed while read: read it again
         std::lock_guard<std::mutex> lk(cache_mu);
         if (auto it = cache.find(path);
             it != cache.end() && it->second.readable == p.readable && it->second.text == p.text)
