@@ -7,11 +7,15 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import * as vscode from "vscode";
+import type { BoxFailure } from "../shared/protocol";
 import type { BoxInfo } from "./agent_client";
+import { LaunchLog, rotateLogs } from "./launch_log";
 import { isFwLaunch } from "./run_state";
 
 const FOLLOW_MS = 200;
+const WATCH_MS = 500;
 const KEEP_RECENT = 16 * 1024;
+const KEEP_LOGS = 5;  // earlier runs' output, beside the newest
 
 export function projectRoot(file: string): string {
   let dir = path.dirname(file);
@@ -33,6 +37,10 @@ export class GraphRun {
   exit: string | null = null;
   failure: string | null = null;
   recent = "";  // the end of what the terminal shows, for tests
+  private log = new LaunchLog();
+  private logOffset = 0;
+  private logDecoder = new StringDecoder("utf8");
+  private watcher: NodeJS.Timeout | undefined;  // reads for log, with or without a terminal
   private boxes: BoxInfo[] = [];
   private terminal: vscode.Terminal | null = null;
   private writer = new vscode.EventEmitter<string>();
@@ -55,15 +63,21 @@ export class GraphRun {
     return this.child !== null;
   }
 
+  get boxFailures(): BoxFailure[] {
+    return this.log.failures;
+  }
+
   // args: after the graph, e.g. --target sim
   start(env: NodeJS.ProcessEnv, args: string[] = []) {
     this.exit = null;
     this.failure = null;
     this.stopping = false;
+    this.log = new LaunchLog();
     let fd: number;
     try {
       fs.mkdirSync(path.dirname(this.logFile), { recursive: true });
       fs.writeFileSync(path.join(path.dirname(this.logFile), ".gitignore"), "*\n");
+      rotateLogs(this.logFile, KEEP_LOGS);
       fd = fs.openSync(this.logFile, "w");
     } catch (e) {
       this.failure = `could not write ${this.logFile}: ${(e as Error).message}`;
@@ -83,9 +97,11 @@ export class GraphRun {
       const stopped = this.stopping;
       this.child = null;
       if (!stopped && (signal || code !== 0)) this.exit = signal ? `fw launch ended with ${signal}` : `fw launch ended with exit code ${code}`;
+      this.endWatching();
       this.endFollowing(`[fw launch ended: ${signal ?? `exit code ${code}`}]`);
       this.changed();
     });
+    this.watch();
     this.follow(true);
     this.changed();
   }
@@ -96,6 +112,7 @@ export class GraphRun {
     if (this.child) return;
     if (boxes.length === 0) {
       this.stopping = false;
+      this.endWatching();
       this.endFollowing("[the graph stopped]");
       return;
     }
@@ -107,7 +124,10 @@ export class GraphRun {
         return 0;
       }
     })();
-    if (ours > 0 && boxes.some((b) => b.launch_pid === ours)) this.follow(false);
+    if (ours > 0 && boxes.some((b) => b.launch_pid === ours)) {
+      if (!this.watcher) this.watch();
+      this.follow(false);
+    }
   }
 
   async stop(boxes: BoxInfo[]) {
@@ -135,9 +155,34 @@ export class GraphRun {
   }
 
   dispose() {
+    clearInterval(this.watcher);
     clearInterval(this.follower);
     this.terminal?.dispose();
     this.writer.dispose();
+  }
+
+  // What the output says of boxes that failed, from its start
+  private watch() {
+    this.log = new LaunchLog();
+    this.logOffset = 0;
+    this.logDecoder = new StringDecoder("utf8");
+    clearInterval(this.watcher);
+    this.watcher = setInterval(() => this.watchMore() && this.changed(), WATCH_MS);
+  }
+
+  private watchMore(): boolean {
+    const chunk = this.newIn(this.logOffset);
+    if (!chunk) return false;
+    this.logOffset += chunk.length;
+    // Boxes that end because the run is being stopped have not failed
+    return !this.stopping && this.log.feed(this.logDecoder.write(chunk));
+  }
+
+  private endWatching() {
+    if (!this.watcher) return;
+    clearInterval(this.watcher);
+    this.watcher = undefined;
+    this.watchMore();
   }
 
   private follow(show: boolean) {
@@ -183,29 +228,32 @@ export class GraphRun {
     this.writer.fire(text);
   }
 
-  private readMore() {
-    if (!this.opened) return;
-    // Only what is new, from where the last read ended: reading the whole log each tick cost more the longer it ran
-    let chunk: Buffer;
+  // Only what is new, from where the last read ended: reading the whole log each tick cost more the longer it ran
+  private newIn(from: number): Buffer | null {
     let fd: number | undefined;
     try {
       fd = fs.openSync(this.logFile, "r");
       const size = fs.fstatSync(fd).size;
-      if (size < this.offset) this.offset = size;  // cut short (a new run): nothing to add
-      chunk = Buffer.alloc(size - this.offset);
+      const chunk = Buffer.alloc(Math.max(0, size - from));
       let at = 0;
       while (at < chunk.length) {
-        const n = fs.readSync(fd, chunk, at, chunk.length - at, this.offset + at);
+        const n = fs.readSync(fd, chunk, at, chunk.length - at, from + at);
         if (n === 0) break;
         at += n;
       }
-      chunk = chunk.subarray(0, at);
-      this.offset += at;
+      return chunk.subarray(0, at);
     } catch {
-      return;
+      return null;
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
+  }
+
+  private readMore() {
+    if (!this.opened) return;
+    const chunk = this.newIn(this.offset);
+    if (!chunk) return;
+    this.offset += chunk.length;
     const text = this.decoder.write(chunk);
     if (text) this.write(text.replace(/\r?\n/g, "\r\n"));
     if (this.ended) {

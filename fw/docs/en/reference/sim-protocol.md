@@ -175,6 +175,7 @@ Each fw box publishes it before it activates:
 - **The world runs in the mode of the launch that connects**: when a hello's `mode` differs from the world's and no other launch takes part, the world switches to that mode and publishes `/fw_sim/world` again.
   - Into lockstep it starts a new epoch from step 0: the scene back where it was placed and the counts from zero, as at a reset. No box has activated yet, so it publishes no reset or start, and the boxes take the new epoch from `/fw_sim/world`.
   - Into realtime it goes on from where it is.
+  - Once no launch takes part any more, the world may go back to the mode it was opened in, rather than stand in lockstep with nobody to step it. It waits a few seconds first, for a launch or a box that starts again at once. fw_sim waits 3 s.
   - While a launch in the other mode takes part, the world refuses the hello and shows why in its own interface.
   - Only a hello whose `node` is in the ROS graph counts (an old hello does not change the mode). A node can show up in the graph a little after its hello, so the world waits up to 3 s for it.
 - After its hello, a box waits until `/fw_sim/world`'s `mode` is the graph's, then counts from that message's `epoch`.

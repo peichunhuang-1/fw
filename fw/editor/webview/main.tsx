@@ -124,6 +124,12 @@ function App() {
       {run?.agentFailure && <div className="banner" id="agent-status">{run.agentFailure}</div>}
       {run?.failure && <div className="banner banner-error" id="run-failure">{run.failure}</div>}
       {run?.exit && <div className="banner banner-error" id="run-exit">{run.exit}: see its terminal</div>}
+      {run?.boxFailures.map((f, i) => (
+        <div key={i} className="banner banner-error" data-box-failed={f.box}>
+          Box {f.box} {f.started ? `ended with exit code ${f.code}` : "did not start"}: {f.reason ?? "see its terminal"}
+          {run.state === "running" && ". The other boxes run on without it."}
+        </div>
+      ))}
       {run?.stale && <div className="banner" id="run-stale">Graph modified since launch — restart to apply</div>}
       <div className="workspace">
         {FOCUS === null && <Palette items={palette.items} hint={palette.hint} />}

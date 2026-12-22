@@ -290,6 +290,14 @@ export interface PaletteItem {
 }
 
 // What the Run and Stop buttons show (§4.9)
+// A box of the run that ended with an error, while others may run on (src/launch_log.ts)
+export interface BoxFailure {
+  box: string;
+  started: boolean;  // false: it did not get as far as running
+  code: number;
+  reason: string | null;  // null: its output has no error line
+}
+
 export interface RunView {
   state: "idle" | "starting" | "running" | "stopping";
   canRun: boolean;
@@ -297,6 +305,7 @@ export interface RunView {
   external: boolean;  // runs, and nothing tells how to stop it (started with ros2 launch)
   stale: boolean;     // what runs is not the text being edited
   exit: string | null;  // how the last run ended, when that was not asked for
+  boxFailures: BoxFailure[];  // of the last run started here, until the next
   failure: string | null;  // why the last Run or Stop did nothing
   agentFailure: string | null;
   crashes: CrashRecord[];  // of this graph, oldest first

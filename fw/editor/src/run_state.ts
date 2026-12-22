@@ -4,7 +4,7 @@ import * as crypto from "node:crypto";
 import type { BoxInfo } from "./agent_client";
 import type { SubFile } from "./check";
 import type { CrashRecord } from "../shared/protocol";
-import type { RunView } from "../shared/protocol";
+import type { BoxFailure, RunView } from "../shared/protocol";
 
 export function runView(input: {
   childAlive: boolean;
@@ -12,6 +12,7 @@ export function runView(input: {
   boxes: BoxInfo[];
   textSha: string;
   exit: string | null;
+  boxFailures?: BoxFailure[];
   failure: string | null;
   agentFailure: string | null;
   crashes: CrashRecord[];
@@ -29,6 +30,7 @@ export function runView(input: {
     external: live && !stoppable,
     stale: boxes.some((b) => b.sha256 !== input.textSha),
     exit: state === "idle" ? input.exit : null,
+    boxFailures: input.boxFailures ?? [],
     failure: input.failure,
     agentFailure: input.agentFailure,
     crashes: input.crashes,
