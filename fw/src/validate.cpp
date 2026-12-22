@@ -14,6 +14,7 @@
 #include "fw/tree_file.hpp"
 #include "bt_plan.hpp"
 #include "model.hpp"
+#include "text.hpp"
 #include "tree_eos.hpp"
 
 namespace fw::internal {
@@ -54,14 +55,6 @@ std::optional<std::size_t> find_serve(const BlockDescriptor& d, const std::strin
 bool is_data_handler(const HandlerDesc& h) {
     return h.kind == HandlerKind::data || h.kind == HandlerKind::period || h.kind == HandlerKind::reply ||
            h.kind == HandlerKind::serve;
-}
-
-// A name usable as one segment of a ROS name (topics /fw/<box>/<block>/<port>)
-bool ros_segment(const std::string& n) {
-    if (n.empty() || !std::isalpha(static_cast<unsigned char>(n[0]))) return false;
-    for (char ch : n)
-        if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '_') return false;
-    return true;
 }
 
 // QoS of one cross-box connection: upstream STREAM(n) -> reliable, depth n; into a latest input ->
@@ -1037,7 +1030,7 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
         w.blocks = gr.blocks;
         const std::string what = "group '" + gr.name + "'";
         if (!names.insert(gr.name).second) report.error(w, what + " is declared twice");
-        if (!ros_segment(gr.name))
+        if (!internal::plain_name(gr.name))
             report.error(
                 w, what + ": its name is not a valid ROS name segment (letters, digits and _, starting with a letter)");
         std::set<std::string> box;
@@ -1187,7 +1180,7 @@ void check_lockstep_order(const GraphSpec& g, const Model& m, LoadReport& report
 void check(const GraphSpec& g, const Model& m, LoadReport& report) {
     // Boxes and names: names are segments of /fw/<box>/<block>/<port>
     for (const auto& [name, spec] : g.boxes) {
-        if (!ros_segment(name))
+        if (!internal::plain_name(name))
             report.error(at_box(name),
                          "box name '" + name +
                              "' is not a valid ROS name segment (letters, digits and _, starting with a letter)");
@@ -1215,7 +1208,8 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
     std::set<std::string> port_names_checked;
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& blk = g.blocks[b];
-        if (blk.uri.empty() && !ros_segment(blk.name))  // plugin instances are named by their URI and stay in their box
+        if (blk.uri.empty() &&
+            !internal::plain_name(blk.name))  // plugin instances are named by their URI and stay in their box
             report.error(at_block(blk.name),
                          "block name '" + blk.name +
                              "' is not a valid ROS name segment (letters, digits and _, starting with a letter)");
@@ -1352,7 +1346,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
         if (!port_names_checked.insert(d.name).second) continue;
         auto check_port = [&](const std::string& port) {
-            if (!ros_segment(port))
+            if (!internal::plain_name(port))
                 report.error(at_block(blk.name),
                              "block type '" + d.name + "': port name '" + port +
                                  "' is not a valid ROS name segment (letters, digits and _, starting with a letter)");

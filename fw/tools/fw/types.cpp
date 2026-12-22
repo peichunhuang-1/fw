@@ -14,17 +14,7 @@ namespace fw_cli {
 
 // The package's name in <root>/package.xml; empty when there is none
 std::string package_name(const std::string& root) {
-    if (root.empty()) return {};
-    std::ifstream f(fs::path(root) / "package.xml");
-    std::stringstream ss;
-    ss << f.rdbuf();
-    const std::string xml = ss.str();
-    const auto b = xml.find("<name>"), e = xml.find("</name>");
-    if (b == std::string::npos || e == std::string::npos || e < b) return {};
-    std::string n = xml.substr(b + 6, e - b - 6);
-    n.erase(0, n.find_first_not_of(" \t\r\n"));
-    n.erase(n.find_last_not_of(" \t\r\n") + 1);
-    return n;
+    return root.empty() ? "" : fw::internal::package_xml(root, "name");
 }
 namespace {
 bool is_header_file(const std::string& file) {

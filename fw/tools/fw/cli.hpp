@@ -50,9 +50,13 @@
 #include "../../src/text.hpp"
 
 namespace fw_cli {
+using fw::internal::ends_with;
 using fw::internal::joined;
+using fw::internal::json_string;
 using fw::internal::read_text;
+using fw::internal::starts_with;
 using fw::internal::strings_json;
+using fw::internal::trim;
 namespace fs = std::filesystem;
 // main.cpp
 int usage();

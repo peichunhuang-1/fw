@@ -206,17 +206,18 @@ std::string zero_value(const StructField& f) {
     return s.number() ? "0" : s.base == "bool" ? "false" : "";
 }
 
+bool is_block_kind(const std::string& k) {
+    return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "service" &&
+           k != "file_validator";
+}
+bool is_bt_kind(const std::string& k) { return k == "bt_action" || k == "bt_stateful" || k == "bt_condition"; }
+
 namespace {
-using fw::internal::json_string;
 constexpr const char* kVersion = "1.3";
 const std::vector<std::string> kKinds = {
     "algorithm", "bt_action", "bt_stateful", "bt_condition", "device",         "driver",          "mcap_driver",
     "fs_plugin", "ros_input", "ros_output",  "tf_output",    "ros_service_in", "ros_service_out", "params",
     "hardware",  "type",      "enum",        "msg",          "service",        "file_validator"};
-bool is_block_kind(const std::string& k) {
-    return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "service" &&
-           k != "file_validator";
-}
 
 // One key of fw_spec. value: string, integer, number, boolean, strings, any, type, cpp, duration, value,
 // field_type, enum:<a|b>, object:<object>, array:<object>. kinds: the spec's own keys only, the kinds it applies to
@@ -1261,8 +1262,7 @@ bool read_spec(const std::string& text, BlockRequest& block, StructRequest& stru
 // for each handler, each port: trigger (its own), uses (a latest input, which may be optional; an inout port, not in
 // the lifecycle; a resource), emits (an output, from a handler that sends)
 std::string matrix_json(const BlockRequest& r) {
-    const bool bt = r.kind == "bt_action" || r.kind == "bt_stateful" || r.kind == "bt_condition",
-               device = r.kind == "device";
+    const bool bt = is_bt_kind(r.kind), device = r.kind == "device";
     std::vector<std::string> rows;
     for (const auto& h : r.handlers) {
         const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" ||
@@ -1323,7 +1323,7 @@ std::string wait_json(const std::string& chrono) {
 }
 std::string manifest_view(const SpecView& v, bool call_operator) {
     const std::string& k = v.kind;
-    const bool bt = k == "bt_action" || k == "bt_stateful" || k == "bt_condition";
+    const bool bt = is_bt_kind(k);
     const bool boundary = k == "ros_input" || k == "ros_output" || k == "tf_output" || k == "ros_service_in" ||
                           k == "ros_service_out";
     auto b = [](bool x) { return std::string(x ? "true" : "false"); };
@@ -1565,7 +1565,7 @@ std::string duration_json(const std::string& chrono) {
                                                                  {"s", 1000000000LL}, {"h", 3600000000000LL}};
     for (const auto& [suffix, ns] : literals) {
         const std::string s = suffix;
-        if (chrono.size() <= s.size() || chrono.compare(chrono.size() - s.size(), s.size(), s) != 0) continue;
+        if (chrono.size() <= s.size() || !ends_with(chrono, s)) continue;
         const std::string n = chrono.substr(0, chrono.size() - s.size());
         if (digits(n)) return std::to_string(std::stoll(n) * ns);
     }
@@ -1686,7 +1686,7 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
     std::vector<ViewHandler> out;
     const auto outputs = port_names(r.outputs), resources = port_names(r.resources),
                latest = port_names(r.inputs, "latest");
-    if (r.kind == "bt_action" || r.kind == "bt_condition" || r.kind == "bt_stateful") {
+    if (is_bt_kind(r.kind)) {
         if (r.kind != "bt_stateful" && !r.as_class) return out;  // a function
         const auto ins = cat(port_names(r.inputs), port_names(r.inouts));
         if (r.kind != "bt_stateful") {
@@ -1768,7 +1768,7 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
     v.kind = r.kind;
     v.name = r.name;
     v.file = out.file;
-    const bool bt = r.kind == "bt_action" || r.kind == "bt_stateful" || r.kind == "bt_condition";
+    const bool bt = is_bt_kind(r.kind);
     const bool cls = r.as_class || out.actuator;
     if (r.kind == "algorithm" || r.kind == "bt_action" || r.kind == "bt_condition") v.form = cls ? "class" : "function";
     const std::string period = !r.period_cpp.empty()  ? r.period_cpp
@@ -2082,7 +2082,7 @@ int scaffold_spec(int argc, char** argv) {
             st.image = out.image_build;
             needs = plan_build_needs(resolved_root, st, unsaved, build_changes);
         }
-        for (const auto& ch : build_changes) plan.edits.push_back(diff_to_text_edit(ch.rel, ch.before, ch.after));
+        for (const auto& ch : build_changes) plan.edits.push_back(diff_to_edit(ch.rel, ch.before, ch.after));
         plan.added = needs.added;
         plan.unmodified_notes = needs.left;
         std::printf("%s\n", apply_plan_json(plan).c_str());

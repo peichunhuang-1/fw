@@ -12,21 +12,6 @@
 namespace fw_cli {
 namespace {
 
-bool has_suffix(const std::string& s, const std::string& suf) {
-    return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
-}
-
-std::string read_pkg_xml_version(const fs::path& source_dir) {
-    std::string xml;
-    if (!read_text(source_dir / "package.xml", xml)) return {};
-    const auto b = xml.find("<version>"), e = xml.find("</version>");
-    if (b == std::string::npos || e == std::string::npos || e < b) return {};
-    std::string v = xml.substr(b + 9, e - b - 9);
-    const auto s = v.find_first_not_of(" \t\r\n");
-    if (s == std::string::npos) return {};
-    return v.substr(s, v.find_last_not_of(" \t\r\n") - s + 1);
-}
-
 bool is_hdr_ext(const fs::path& p) {
     const std::string ext = p.extension().string();
     return ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx";
@@ -63,7 +48,7 @@ void scan_declared_package_types(const fs::path& source_dir, const std::string& 
                 const std::string cpp = trimmed(line.substr(open + 1, end - open - 1));
                 if (cpp.empty()) continue;
                 // Service Request / Response types stay on call / serve ports, not in manifest.types[]
-                if (has_suffix(cpp, "::Request") || has_suffix(cpp, "::Response")) continue;
+                if (ends_with(cpp, "::Request") || ends_with(cpp, "::Response")) continue;
                 fw::ManifestDeclaredType dt;
                 dt.cpp = cpp;
                 dt.name = cpp;
@@ -156,14 +141,14 @@ void scan_package_assets(const fs::path& source_dir, fw::ManifestInput& in) {
     for (const auto& e : fs::recursive_directory_iterator(graphs_dir, ec)) {
         if (!e.is_regular_file(ec)) continue;
         const std::string rel = fs::relative(e.path(), graphs_dir, ec).generic_string();
-        if (has_suffix(rel, ".subgraph.yaml")) {
+        if (ends_with(rel, ".subgraph.yaml")) {
             const std::string sub_rel = rel.rfind("subgraphs/", 0) == 0 ? rel.substr(10) : rel;
             in.subgraphs.push_back(sub_rel);
             if (auto s = subgraph_interface(e.path(), sub_rel)) in.subgraph_interfaces.push_back(std::move(*s));
-        } else if (has_suffix(rel, ".tree.yaml")) {
+        } else if (ends_with(rel, ".tree.yaml")) {
             const std::string tree_rel = rel.rfind("trees/", 0) == 0 ? rel.substr(6) : rel;
             in.trees.push_back(tree_rel);
-        } else if (has_suffix(rel, ".graph.yaml") && rel.find('/') == std::string::npos) {
+        } else if (ends_with(rel, ".graph.yaml") && rel.find('/') == std::string::npos) {
             in.graphs.push_back(rel);
         }
     }
@@ -225,7 +210,7 @@ int manifest(int argc, char** argv) {
     if (in.package.empty() || out.empty() || libs.empty()) return usage();
 
     if (!in.source_dir.empty()) {
-        if (in.version.empty()) in.version = read_pkg_xml_version(in.source_dir);
+        if (in.version.empty()) in.version = fw::internal::package_xml(in.source_dir, "version");
         scan_declared_package_types(in.source_dir, in.package, in.declared_types);
         scan_package_assets(in.source_dir, in);
         std::error_code ec;

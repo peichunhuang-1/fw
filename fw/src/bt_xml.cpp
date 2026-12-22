@@ -24,24 +24,13 @@ namespace fw::btxml {
 namespace {
 
 namespace fs = std::filesystem;
+using internal::ends_with;
 using internal::joined;
+using internal::plain_name;
+using internal::starts_with;
+using internal::trim;
 using tinyxml2::XMLDocument;
 using tinyxml2::XMLElement;
-
-bool identifier(const std::string& s) {
-    if (s.empty() || !std::isalpha(static_cast<unsigned char>(s[0]))) return false;
-    return std::all_of(s.begin(), s.end(),
-                       [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
-}
-
-bool starts_with(const std::string& s, const std::string& p) { return s.rfind(p, 0) == 0; }
-
-std::string trim(const std::string& s) {
-    const auto b = s.find_first_not_of(" \t\r\n");
-    if (b == std::string::npos) return {};
-    const auto e = s.find_last_not_of(" \t\r\n");
-    return s.substr(b, e - b + 1);
-}
 
 const std::regex& integer_re() {
     static const std::regex r("[-+]?[0-9]+");
@@ -469,7 +458,7 @@ private:
             v.text = raw;
             return v;
         }
-        if (!identifier(v.text))
+        if (!plain_name(v.text))
             error(file, line,
                   what + ": '" + v.text +
                       "' cannot be a key's name in fw (letters, digits and _, starting with a letter)");
@@ -499,7 +488,7 @@ private:
         std::vector<const XMLElement*> kids;
         for (const XMLElement* c = e->FirstChildElement(); c; c = c->NextSiblingElement()) kids.push_back(c);
 
-        if (!identifier(n.kind)) {
+        if (!plain_name(n.kind)) {
             error(file, n.line,
                   "'" + n.kind + "' cannot be a node's kind in fw (a BT algorithm's name: letters, digits and _)");
             return n;
@@ -527,7 +516,7 @@ private:
                 continue;
             }
             if (an == "name") {
-                if (!identifier(av))
+                if (!plain_name(av))
                     dropped(
                         file, n.line,
                         what + " name '" + av +
@@ -990,8 +979,7 @@ private:
         std::string id = path;
         if (starts_with(id, "trees/")) id = id.substr(6);
         const std::string ext = ".tree.yaml";
-        if (id.size() > ext.size() && id.compare(id.size() - ext.size(), ext.size(), ext) == 0)
-            id.resize(id.size() - ext.size());
+        if (id.size() > ext.size() && ends_with(id, ext)) id.resize(id.size() - ext.size());
         return replaced(id, "/", kIdSep);
     }
 

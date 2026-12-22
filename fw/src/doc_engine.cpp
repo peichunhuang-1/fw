@@ -1,4 +1,5 @@
 #include "doc_engine.hpp"
+#include "text.hpp"
 
 #include <fcntl.h>
 #include <spawn.h>
@@ -25,21 +26,15 @@ namespace fw::doc {
 namespace {
 
 namespace fs = std::filesystem;
+using internal::read_text;
+using internal::starts_with;
+using internal::trim;
 using tinyxml2::XMLDocument;
 using tinyxml2::XMLElement;
 using tinyxml2::XMLNode;
 using tinyxml2::XMLText;
 
 // ---- Small string / file helpers ----
-
-std::string trim(std::string_view sv) {
-    const auto b = sv.find_first_not_of(" \t\r\n");
-    if (b == std::string_view::npos) return {};
-    const auto e = sv.find_last_not_of(" \t\r\n");
-    return std::string(sv.substr(b, e - b + 1));
-}
-
-bool starts_with(std::string_view s, std::string_view p) { return s.size() >= p.size() && s.substr(0, p.size()) == p; }
 
 std::string collapse_spaces(std::string_view s) {
     std::string out;
@@ -104,15 +99,6 @@ std::string ros_cpp_to_id(std::string cpp) {
 std::string ros_pkg_of_wire(const std::string& wire) {
     const auto sl = wire.find('/');
     return sl == std::string::npos ? std::string() : wire.substr(0, sl);
-}
-
-bool read_file_text(const fs::path& p, std::string& out) {
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    out = ss.str();
-    return true;
 }
 
 std::vector<std::string> split_lines(const std::string& text) {
@@ -561,7 +547,7 @@ struct SourceCache {
         auto it = by_path.find(key);
         if (it != by_path.end()) return it->second;
         std::string txt;
-        read_file_text(p, txt);
+        read_text(p, txt);
         auto ls = split_lines(txt);
         // Extract leading comment block near top of file (after #pragma once)
         std::string hdr;
@@ -787,7 +773,7 @@ void parse_param_field(const std::string& field_inner, const std::string& group,
 void scan_header_registrations(const HeaderInput& hi, std::vector<RegEntry>& regs, std::set<std::string>& cow_types,
                                std::set<std::string>& tile_types) {
     std::string raw;
-    if (!read_file_text(hi.abs_path, raw)) return;
+    if (!read_text(hi.abs_path, raw)) return;
     const std::string clean = strip_comments(raw);
 
     // Walk line by line (ignoring #define lines) and find macro invocations starting at token boundaries
@@ -1337,7 +1323,7 @@ std::vector<std::string> strings_of(const JsonVal& object, const char* key) {
 // sub-graphs and trees it installs
 void fuse_manifest_json(const fs::path& manifest_path, DocIndex& idx) {
     std::string text;
-    if (!read_file_text(manifest_path, text)) return;
+    if (!read_text(manifest_path, text)) return;
     JsonVal root;
     std::string err;
     JsonParser parser(text);
@@ -1669,7 +1655,7 @@ std::string type_slug(const std::string& id) {
 
 bool write_if_changed(const fs::path& path, const std::string& content, std::string& error) {
     std::string existing;
-    if (read_file_text(path, existing) && existing == content) return true;
+    if (read_text(path, existing) && existing == content) return true;
     std::error_code ec;
     if (path.has_parent_path()) fs::create_directories(path.parent_path(), ec);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -2103,7 +2089,7 @@ bool parse_index_json(const std::string& json_text, DocIndex& out, std::string& 
 
 bool load_index_file(const fs::path& path, DocIndex& out, std::string& error) {
     std::string txt;
-    if (!read_file_text(path, txt)) {
+    if (!read_text(path, txt)) {
         error = "cannot read " + path.string();
         return false;
     }

@@ -782,7 +782,7 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
     };
     const std::string& kind = r.kind;
     const bool device = kind == "device", stateful = kind == "bt_stateful";
-    const bool bt = stateful || kind == "bt_action" || kind == "bt_condition";
+    const bool bt = is_bt_kind(kind);
     const auto find = Ports::find;
     // An input's role as fw writes it: one not given triggers a class; a BT leaf's is latest
     auto role = [&](const ScaffoldPort& p) {
@@ -1039,7 +1039,7 @@ std::string chrono_period(const std::string& v) {
     static const std::vector<std::pair<std::string, std::string>> units = {
         {"ns", "nanoseconds"}, {"us", "microseconds"}, {"ms", "milliseconds"}, {"s", "seconds"}};
     for (const auto& [unit, name] : units) {
-        if (v.size() <= unit.size() || v.compare(v.size() - unit.size(), unit.size(), unit) != 0) continue;
+        if (v.size() <= unit.size() || !ends_with(v, unit)) continue;
         const std::string n = v.substr(0, v.size() - unit.size());
         if (!std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isdigit(c); })) continue;
         if (n.size() > 12 || std::stoll(n) == 0) return {};
@@ -1131,7 +1131,7 @@ int scaffold(int argc, char** argv) {
             return usage();
         }
     }
-    const bool bt = r.kind == "bt_action" || r.kind == "bt_stateful" || r.kind == "bt_condition";
+    const bool bt = is_bt_kind(r.kind);
     if (r.name.empty() || (r.kind != "algorithm" && r.kind != "driver" && r.kind != "device" && !bt)) return usage();
     SpecResult out;
     return scaffold_block(r, true, out);
@@ -1264,7 +1264,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     auto& inouts = r.inouts;
     auto& emergencies = r.emergencies;
     bool& as_class = r.as_class;
-    const bool bt = kind == "bt_action" || kind == "bt_stateful" || kind == "bt_condition";
+    const bool bt = is_bt_kind(kind);
     const bool device = kind == "device";
     // An algorithm that writes a device (an actuator): one of its outputs is :device; or, in a spec, one with a
     // safe_stop handler, which may write no device: its SAFE_STOP sends nothing (test_device's Lamp; the difference

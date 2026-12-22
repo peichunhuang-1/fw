@@ -41,8 +41,7 @@ std::vector<std::pair<std::size_t, std::size_t>> quoted_strings(const std::strin
 // A mount entry (its string's contents) whose target is the robots root
 bool is_robots_entry(const std::string& s, const std::string& target) {
     const std::string t = "target=" + target;
-    return s.find(t + ",") != std::string::npos ||
-           (s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0);
+    return s.find(t + ",") != std::string::npos || ends_with(s, t);
 }
 
 std::string json_escape(const std::string& s) {

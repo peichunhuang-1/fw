@@ -46,18 +46,6 @@ std::optional<fs::path> builtin_api_docs_dir() {
 
 namespace {
 
-std::string package_version_of(const std::string& root) {
-    if (root.empty()) return {};
-    std::string xml;
-    if (!read_text(fs::path(root) / "package.xml", xml)) return {};
-    const auto b = xml.find("<version>"), e = xml.find("</version>");
-    if (b == std::string::npos || e == std::string::npos || e < b) return {};
-    std::string v = xml.substr(b + 9, e - b - 9);
-    const auto s = v.find_first_not_of(" \t\r\n");
-    if (s == std::string::npos) return {};
-    return v.substr(s, v.find_last_not_of(" \t\r\n") - s + 1);
-}
-
 std::optional<fs::path> find_project_manifest(const std::string& root, const std::string& pkg) {
     if (root.empty() || pkg.empty()) return std::nullopt;
     std::error_code ec;
@@ -116,7 +104,7 @@ fw::doc::DocIndex collect_all_docs(const std::string& root, std::vector<std::str
 
     if (!root.empty()) {
         const std::string pkg = package_name(root);
-        const std::string ver = package_version_of(root);
+        const std::string ver = fw::internal::package_xml(root, "version");
         if (project_has_type_headers(root)) {
             fw::doc::DocIndex proj;
             std::string err;
@@ -207,7 +195,7 @@ int docs_generate(int argc, char** argv) {
 
     const std::string pkg = package_name(root);
     if (!manifest) manifest = find_project_manifest(root, pkg);
-    const std::string ver = package_version_of(root);
+    const std::string ver = fw::internal::package_xml(root, "version");
     fw::doc::DocIndex idx;
     std::string err;
     if (!fw::doc::build_project_doc_index(root, pkg.empty() ? fs::path(root).filename().string() : pkg, ver, FW_VERSION,

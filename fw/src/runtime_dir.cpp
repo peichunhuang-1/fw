@@ -1,4 +1,5 @@
 #include "fw/runtime_dir.hpp"
+#include "text.hpp"
 
 #include <unistd.h>
 
@@ -16,18 +17,7 @@ namespace fs = std::filesystem;
 
 std::string package_name_from_root(const std::string& root) {
     if (root.empty()) return {};
-    std::ifstream in(fs::path(root) / "package.xml");
-    if (in) {
-        std::ostringstream ss;
-        ss << in.rdbuf();
-        const std::string xml = ss.str();
-        const auto b = xml.find("<name>"), e = xml.find("</name>");
-        if (b != std::string::npos && e != std::string::npos && e > b) {
-            std::string n = xml.substr(b + 6, e - b - 6);
-            const auto s = n.find_first_not_of(" \t\r\n");
-            if (s != std::string::npos) return n.substr(s, n.find_last_not_of(" \t\r\n") - s + 1);
-        }
-    }
+    if (std::string name = internal::package_xml(root, "name"); !name.empty()) return name;
     return fs::path(root).lexically_normal().filename().string();
 }
 

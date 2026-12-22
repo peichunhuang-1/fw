@@ -12,6 +12,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include "sha256.hpp"
+#include "text.hpp"
 #include "tree_nodes.hpp"
 #include "yaml_reader.hpp"
 
@@ -22,12 +23,6 @@ namespace fs = std::filesystem;
 using internal::Builtin;
 using internal::find_builtin;
 
-bool identifier(const std::string& s) {
-    if (s.empty() || !std::isalpha(static_cast<unsigned char>(s[0]))) return false;
-    return std::all_of(s.begin(), s.end(),
-                       [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
-}
-
 // A tree file's path: relative to graphs/ or pkg://<pkg>/<rel>.tree.yaml, ends with .tree.yaml, no ..
 std::string path_problem(const std::string& p) {
     const std::string ext = ".tree.yaml";
@@ -37,15 +32,13 @@ std::string path_problem(const std::string& p) {
         if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size() ||
             rest.find("..") != std::string::npos || rest.find('\\') != std::string::npos)
             return "a pkg:// tree URI has the form pkg://<package>/<rel>.tree.yaml, without ..";
-        if (p.size() <= ext.size() || p.compare(p.size() - ext.size(), ext.size(), ext) != 0)
-            return "a tree file's name ends with .tree.yaml";
+        if (p.size() <= ext.size() || !internal::ends_with(p, ext)) return "a tree file's name ends with .tree.yaml";
         return {};
     }
     if (p.empty() || p.front() == '/' || p.find("..") != std::string::npos || p.find('\\') != std::string::npos)
         return "a tree file is named relative to the project's graphs/ folder (trees/nav.tree.yaml) or "
                "pkg://<package>/<rel>.tree.yaml, without .. or a leading /";
-    if (p.size() <= ext.size() || p.compare(p.size() - ext.size(), ext.size(), ext) != 0)
-        return "a tree file's name ends with .tree.yaml";
+    if (p.size() <= ext.size() || !internal::ends_with(p, ext)) return "a tree file's name ends with .tree.yaml";
     return {};
 }
 
@@ -198,7 +191,7 @@ private:
 
     // A key, an output, a resource or an input name: an identifier, not the built-in output's
     bool key_name(const YAML::Node& at, const std::string& name, const std::string& what) {
-        if (!identifier(name)) {
+        if (!internal::plain_name(name)) {
             error(at, what + " '" + name + "': names are letters, digits and _, starting with a letter");
             return false;
         }
@@ -319,7 +312,7 @@ private:
             if (s.size() >= 2 && s.front() == '{' && s.back() == '}') {
                 v.is_key = true;
                 v.key = s.substr(1, s.size() - 2);
-                if (!identifier(v.key))
+                if (!internal::plain_name(v.key))
                     error(x, what + ": '" + s +
                                  "' names a blackboard key, and key names are letters, digits and _, "
                                  "starting with a letter");
@@ -356,7 +349,7 @@ private:
             error(x, what + " names the key itself: write " + s->substr(1, s->size() - 2) + ", without braces");
             return {};
         }
-        if (!identifier(*s)) {
+        if (!internal::plain_name(*s)) {
             error(x, what + ": '" + *s + "' is no key name (letters, digits and _, starting with a letter)");
             return {};
         }
@@ -386,7 +379,7 @@ private:
             error(body, what + ": its settings are a mapping ({ name: ..., ... }), or nothing");
             return;
         }
-        if (!identifier(t.kind)) {
+        if (!internal::plain_name(t.kind)) {
             error(kv.first, "'" + t.kind + "' is no node kind (a built-in node or a BT algorithm's name)");
             return;
         }
@@ -405,7 +398,7 @@ private:
                 written.insert(k);
                 if (k == "name") {
                     if (auto s = scalar(x, what + " name")) {
-                        if (!identifier(*s))
+                        if (!internal::plain_name(*s))
                             error(x, what + ": instance name '" + *s +
                                          "' is letters, digits and _, starting with a "
                                          "letter (it names the node's statistics and taps)");

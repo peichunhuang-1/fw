@@ -27,49 +27,6 @@ namespace fw_cli {
 namespace {
 namespace fs = std::filesystem;
 
-inline unsigned char uc(char c) { return static_cast<unsigned char>(c); }
-
-std::string trim(std::string s) {
-    std::size_t a = 0;
-    while (a < s.size() && std::isspace(uc(s[a]))) ++a;
-    std::size_t b = s.size();
-    while (b > a && std::isspace(uc(s[b - 1]))) --b;
-    return s.substr(a, b - a);
-}
-
-bool read_file_text(const fs::path& p, std::string& out) {
-    std::ifstream f(p, std::ios::binary);
-    if (!f) return false;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    out = ss.str();
-    return true;
-}
-
-bool is_under_root(const std::string& root, const std::string& rel) {
-    if (root.empty() || rel.empty()) return false;
-    const fs::path rp(rel);
-    if (rp.is_absolute()) return false;
-    const fs::path base = fs::weakly_canonical(fs::path(root));
-    const fs::path full = (base / rp).lexically_normal();
-    auto bi = base.begin(), fi = full.begin();
-    for (; bi != base.end() && fi != full.end(); ++bi, ++fi)
-        if (*bi != *fi) return false;
-    return bi == base.end() && fi != full.end();
-}
-
-bool ends_with(const std::string& s, const std::string& suf) {
-    return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
-}
-
-bool is_block_kind(const std::string& k) {
-    return k == "algorithm" || k == "driver" || k == "device" || k == "mcap_driver" || k == "fs_plugin" ||
-           k == "ros_input" || k == "ros_output" || k == "tf_output" || k == "ros_service_in" ||
-           k == "ros_service_out" || k == "bt_action" || k == "bt_condition" || k == "bt_async_action";
-}
-
-bool is_bt_kind(const std::string& k) { return k == "bt_action" || k == "bt_condition" || k == "bt_async_action"; }
-
 bool graph_kind_matches(const std::string& spec_kind, const std::string& graph_kind) {
     if (spec_kind == "algorithm") return graph_kind == "algorithm";
     if (spec_kind == "driver" || spec_kind == "mcap_driver") return graph_kind == "driver";
@@ -79,64 +36,6 @@ bool graph_kind_matches(const std::string& spec_kind, const std::string& graph_k
         return graph_kind == "ros";
     }
     return false;
-}
-
-// ---- UTF-8 byte offset -> 1-based line, 1-based UTF-8 byte column ----
-struct PosIndex {
-    std::vector<std::size_t> line_starts;
-    explicit PosIndex(const std::string& s) {
-        line_starts.push_back(0);
-        for (std::size_t i = 0; i < s.size(); ++i)
-            if (s[i] == '\n') line_starts.push_back(i + 1);
-    }
-    TextPos pos(std::size_t off) const {
-        auto it = std::upper_bound(line_starts.begin(), line_starts.end(), off);
-        const std::size_t idx = (it == line_starts.begin()) ? 0
-                                                            : static_cast<std::size_t>(it - line_starts.begin() - 1);
-        return {static_cast<int>(idx + 1), static_cast<int>(off - line_starts[idx] + 1)};
-    }
-};
-
-struct RawEdit {
-    std::size_t start = 0, end = 0;
-    std::string text;
-};
-
-bool apply_raw_edits(const std::string& orig, std::vector<RawEdit>& edits, std::string& out, std::string& why) {
-    std::sort(edits.begin(), edits.end(), [](const RawEdit& a, const RawEdit& b) {
-        return a.start != b.start ? a.start < b.start : a.end < b.end;
-    });
-    // Coalesce adjacent/same-boundary edits so VS Code WorkspaceEdit never receives two edits at the same Position
-    std::vector<RawEdit> merged;
-    for (auto& e : edits) {
-        if (e.start > e.end || e.end > orig.size()) {
-            why = "internal edit offset out of range";
-            return false;
-        }
-        if (!merged.empty()) {
-            auto& prev = merged.back();
-            if (e.start < prev.end) {
-                why = "overlapping YAML edits generated";
-                return false;
-            }
-            if (e.start == prev.end) {
-                prev.end = e.end;
-                prev.text += e.text;
-                continue;
-            }
-        }
-        merged.push_back(std::move(e));
-    }
-    edits = std::move(merged);
-    out = orig;
-    for (auto it = edits.rbegin(); it != edits.rend(); ++it) { out.replace(it->start, it->end - it->start, it->text); }
-    return true;
-}
-
-void emit_raw_edits(const std::string& rel, const std::string& orig, const std::vector<RawEdit>& edits,
-                    EditPlan& plan) {
-    const PosIndex idx(orig);
-    for (const auto& e : edits) { plan.edits.push_back({rel, idx.pos(e.start), idx.pos(e.end), e.text}); }
 }
 
 // ---- YAML byte-span helpers (same proven approach as fw/src/yaml_edit.cpp) ----
@@ -325,7 +224,7 @@ bool load_project_text(const std::string& root, const std::string& rel,
         return true;
     }
     if (!is_under_root(root, rel)) return false;
-    return read_file_text(fs::path(root) / rel, out);
+    return read_text(fs::path(root) / rel, out);
 }
 
 fw::TreeTexts build_unsaved_trees(const std::map<std::string, std::string>& unsaved) {
@@ -854,16 +753,6 @@ bool view_type_matches_struct(const ViewType& vt, const SpecView& st, const std:
     return hit(id) || hit(cpp);
 }
 
-// ---- Refuse helper: never leave partial edits/creates on refusal ----
-void refuse(EditPlan& plan, const std::string& path, const std::string& msg) {
-    plan.level = "refused";
-    plan.edits.clear();
-    plan.creates.clear();
-    plan.rename_instances.clear();
-    plan.rename_prefix.clear();
-    plan.problems.push_back({"error", path, msg});
-}
-
 // ---- Port Rename across all *.graph.yaml and *.tree.yaml ----
 void plan_port_renames_cross_file(const std::string& root, const Shown& old_shown,
                                   const std::map<std::string, std::string>& unsaved, EditPlan& plan) {
@@ -1040,11 +929,11 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
         if (raw_edits.empty()) continue;
 
         // Step 2d: read the edited text again, in memory: it must be the same graph but for the name
-        std::string after_text;
-        if (!apply_raw_edits(lg.text, raw_edits, after_text, why)) {
+        if (!merge_edits(lg.text.size(), raw_edits, why)) {
             refuse(plan, "/file", fmt("%s: %s", lg.rel.c_str(), why.c_str()));
             return;
         }
+        const std::string after_text = with_edits(lg.text, raw_edits);
         const fw::GraphFileResult after_res = fw::parse_graph_text(after_text, lg.abs, unsaved_trees);
         if (!after_res.errors.empty() || !after_res.graph) {
             const std::string detail = after_res.errors.empty() ? "parse failed" : after_res.errors[0];
@@ -1074,7 +963,7 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
                    fmt("%s: re-parse equivalence check failed after port rename; refusing to modify", lg.rel.c_str()));
             return;
         }
-        emit_raw_edits(lg.rel, lg.text, raw_edits, plan);
+        add_edits(plan, lg.rel, lg.text, raw_edits);
     }
 
     // Step 3: Collect surgical YAML edits for *.tree.yaml (BT leaves)
@@ -1104,17 +993,17 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
                 }
             }
             if (raw_edits.empty()) continue;
-            std::string after_text;
-            if (!apply_raw_edits(lt.text, raw_edits, after_text, why)) {
+            if (!merge_edits(lt.text.size(), raw_edits, why)) {
                 refuse(plan, "/file", fmt("%s: %s", lt.rel.c_str(), why.c_str()));
                 return;
             }
+            const std::string after_text = with_edits(lt.text, raw_edits);
             after_unsaved_trees[lt.rel_from_graphs] = after_text;
-            pending.push_back({&lt, std::move(raw_edits), std::move(after_text)});
+            pending.push_back({&lt, std::move(raw_edits), after_text});
         }
 
         // Re-parse every modified tree with updated SubTree texts and verify equivalence
-        for (const auto& pt : pending) {
+        for (auto& pt : pending) {
             const fw::TreeFileResult after_res = fw::parse_tree_file(graphs_dir, pt.lt->rel_from_graphs,
                                                                      after_unsaved_trees);
             if (!after_res.errors.empty() || !after_res.tree) {
@@ -1131,7 +1020,7 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
                            pt.lt->rel.c_str()));
                 return;
             }
-            emit_raw_edits(pt.lt->rel, pt.lt->text, pt.raw_edits, plan);
+            add_edits(plan, pt.lt->rel, pt.lt->text, pt.raw_edits);
         }
     }
 
@@ -1328,11 +1217,11 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
             if (raw_edits.empty()) continue;
 
             // Read the edited text again, in memory: the same parameters but for the name
-            std::string after_text;
-            if (!apply_raw_edits(cfg_text, raw_edits, after_text, why)) {
+            if (!merge_edits(cfg_text.size(), raw_edits, why)) {
                 refuse(plan, "/file", fmt("%s: %s", rel_cfg.c_str(), why.c_str()));
                 return;
             }
+            const std::string after_text = with_edits(cfg_text, raw_edits);
             fw::ParamNode after_param;
             try {
                 after_param = fw::parse_param_yaml(after_text, rel_cfg);
@@ -1351,7 +1240,7 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
                            rel_cfg.c_str()));
                 return;
             }
-            emit_raw_edits(rel_cfg, cfg_text, raw_edits, plan);
+            add_edits(plan, rel_cfg, cfg_text, raw_edits);
         }
 
         plan.unmodified_notes.push_back(
@@ -1439,11 +1328,11 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
             if (raw_edits.empty()) continue;
 
             // Read the edited text again, in memory: the same graph but for the name
-            std::string after_text;
-            if (!apply_raw_edits(lg.text, raw_edits, after_text, why)) {
+            if (!merge_edits(lg.text.size(), raw_edits, why)) {
                 refuse(plan, "/file", fmt("%s: %s", lg.rel.c_str(), why.c_str()));
                 return;
             }
+            const std::string after_text = with_edits(lg.text, raw_edits);
             const fw::GraphFileResult after_res = fw::parse_graph_text(after_text, lg.abs, unsaved_trees);
             if (!after_res.errors.empty() || !after_res.graph) {
                 const std::string detail = after_res.errors.empty() ? "parse failed" : after_res.errors[0];
@@ -1466,7 +1355,7 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
                            lg.rel.c_str()));
                 return;
             }
-            emit_raw_edits(lg.rel, lg.text, raw_edits, plan);
+            add_edits(plan, lg.rel, lg.text, raw_edits);
         }
 
         plan.unmodified_notes.push_back(

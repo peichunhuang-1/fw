@@ -7,20 +7,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from checks import check, compiles, finish
+
 FW = sys.argv[1]
 SCRATCH = Path(sys.argv[2])
 SRC = Path(sys.argv[3])
 CXX = sys.argv[4]
 INCLUDE = Path(sys.argv[5])
-
-failures = 0
-
-
-def check(cond, msg):
-    global failures
-    if not cond:
-        print(f"FAIL: {msg}", file=sys.stderr)
-        failures += 1
 
 
 def run(args, stdin_text=None, cwd=None):
@@ -34,12 +27,8 @@ def run(args, stdin_text=None, cwd=None):
 
 
 def compile_check(path: Path, extra_inc: Path):
-    cmd = [CXX, "-std=c++17", "-fsyntax-only", "-I", str(INCLUDE), "-I", str(extra_inc)]
-    if path.suffix in (".hpp", ".h", ".hh"):
-        cmd += ["-x", "c++"]
-    cmd.append(str(path))
-    r = run(cmd)
-    check(r.returncode == 0, f"compile failed for {path.name}:\n{r.stderr}")
+    ok, err = compiles(CXX, path, INCLUDE, extra_inc)
+    check(ok, f"compile failed for {path.name}:\n{err}")
 
 
 def make_project(name: str) -> Path:
@@ -403,6 +392,67 @@ def test_3_bt_leaf_tree_rename_and_broken_refusal():
     compile_check(root / "algorithms" / "move_to.cpp", root)
 
 
+def test_3b_every_leaf_kind_reaches_its_trees():
+    """A stateful action, a class action and a condition: their ports are renamed in the tree files too."""
+    root = make_project("rename_leaves")
+    leaves = {
+        "Drive": (
+            "class Drive {\n"
+            "public:\n"
+            "    fw::bt::Status start(const double& goal) { left_ = goal; return fw::bt::Status::RUNNING; }\n"
+            "    fw::bt::Status running(const double&) { return left_ > 0 ? fw::bt::Status::RUNNING : fw::bt::Status::SUCCESS; }\n"
+            "    void halted() {}\n"
+            "private:\n"
+            "    double left_ = 0;\n"
+            "};\n"
+            'FW_REGISTER_BT_ACTION_CLASS(Drive, INPUTS(("goal", double, latest)),\n'
+            '    ON_START(&Drive::start, USES("goal")), ON_RUNNING(&Drive::running, USES("goal")), ON_HALTED(&Drive::halted));\n',
+            "bt_stateful",
+        ),
+        "Step": (
+            "class Step {\n"
+            "public:\n"
+            "    fw::bt::Status tick(const double& goal) { return goal > 0 ? fw::bt::Status::SUCCESS : fw::bt::Status::FAILURE; }\n"
+            "};\n"
+            'FW_REGISTER_BT_ACTION_CLASS(Step, INPUTS(("goal", double, latest)), ON_TICK(&Step::tick, USES("goal")));\n',
+            "bt_action",
+        ),
+        "Near": (
+            "fw::bt::Status Near(const double& goal) { return goal < 1 ? fw::bt::Status::SUCCESS : fw::bt::Status::FAILURE; }\n"
+            'FW_REGISTER_BT_CONDITION(Near, INPUTS(("goal", double, latest)));\n',
+            "bt_condition",
+        ),
+    }
+    for name, (code, _) in leaves.items():
+        (root / "algorithms" / f"{name.lower()}.cpp").write_text("#include <fw/fw.hpp>\n" + code, encoding="utf-8")
+    tree = root / "graphs" / "trees" / "go.tree.yaml"
+    tree.write_text(
+        "version: 1\n"
+        "blackboard:\n"
+        "  g: { type: fw/float64 }\n"
+        "root:\n"
+        "  Sequence:\n"
+        "    children:\n"
+        '      - Near: { name: near, goal: "{g}" }\n'
+        '      - Step: { name: step, goal: "{g}" }\n'
+        '      - Drive: { name: drive, goal: "{g}" }\n',
+        encoding="utf-8",
+    )
+    for name, (_, kind) in leaves.items():
+        file = f"algorithms/{name.lower()}.cpp"
+        spec = spec_show(root, file)
+        check(spec["kind"] == kind, f"{name} is a {spec['kind']}, not a {kind}")
+        spec["inputs"][0]["name"] = "target"
+        for h in spec.get("handlers", []):
+            for use in h.get("uses", []):
+                use["port"] = "target"
+        rc, plan, err = spec_apply(root, file, spec, renames=[("goal", "target")])
+        check(rc == 0, f"{kind}: rename failed: {err} {plan}")
+        after = tree.read_text(encoding="utf-8")
+        check(f'- {name}: {{ name: {name.lower()}, target: "{{g}}" }}' in after, f"{kind}: not renamed:\n{after}")
+        compile_check(root / file, root)
+
+
 def test_4_params_field_rename_scope_key_and_collision():
     """params field rename -> config:// + #/scope, KEY('...') preserved, unrelated config untouched, collision refused."""
     root = make_project("rename_params")
@@ -603,13 +653,11 @@ def main():
     test_1_port_rename_all_syntaxes_and_isolation()
     test_2_fs_plugin_uri_and_ros_topics()
     test_3_bt_leaf_tree_rename_and_broken_refusal()
+    test_3b_every_leaf_kind_reaches_its_trees()
     test_4_params_field_rename_scope_key_and_collision()
     test_5_hardware_field_rename_explicit_and_implicit()
     test_6_type_cow_rename_and_swap_and_invalid_renames()
-    if failures:
-        print(f"fw_spec_rename: {failures} failure(s)", file=sys.stderr)
-        sys.exit(1)
-    print("fw_spec_rename: all tests passed")
+    finish()
 
 
 if __name__ == "__main__":

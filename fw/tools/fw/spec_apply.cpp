@@ -20,26 +20,39 @@
 #include "spec.hpp"
 
 namespace fw_cli {
-using fw::internal::json_string;
+
+void refuse(EditPlan& plan, const std::string& path, const std::string& message) {
+    plan.level = "refused";
+    plan.edits.clear();
+    plan.creates.clear();
+    plan.rename_instances.clear();
+    plan.rename_prefix.clear();
+    plan.problems.push_back({"error", path, message});
+}
+
+bool add_edits(EditPlan& plan, const std::string& rel, const std::string& text, std::vector<RawEdit>& edits) {
+    std::string why;
+    if (!merge_edits(text.size(), edits, why)) {
+        refuse(plan, "/file", rel + ": " + why);
+        return false;
+    }
+    const PosIndex at(text);
+    for (const auto& e : edits) plan.edits.push_back({rel, at.pos(e.start), at.pos(e.end), e.text});
+    return true;
+}
+
+TextEdit diff_to_edit(const std::string& rel, const std::string& before, const std::string& after) {
+    std::size_t p = 0;
+    const std::size_t min_len = std::min(before.size(), after.size());
+    while (p < min_len && before[p] == after[p]) ++p;
+    std::size_t s = 0;
+    while (s < min_len - p && before[before.size() - 1 - s] == after[after.size() - 1 - s]) ++s;
+    const PosIndex idx(before);
+    return {rel, idx.pos(p), idx.pos(before.size() - s), after.substr(p, after.size() - p - s)};
+}
 
 namespace {
-unsigned char uc(char c) { return static_cast<unsigned char>(c); }
-
-std::string trim(const std::string& s) {
-    const auto b = s.find_first_not_of(" \t\r\n"), e = s.find_last_not_of(" \t\r\n");
-    return b == std::string::npos ? "" : s.substr(b, e - b + 1);
-}
-
-std::string joined_sep(const std::vector<std::string>& items, const std::string& sep) {
-    std::string out;
-    for (std::size_t i = 0; i < items.size(); ++i) {
-        if (i) out += sep;
-        out += items[i];
-    }
-    return out;
-}
-
-std::string joined_csv(const std::vector<std::string>& items) { return joined_sep(items, ","); }
+std::string joined_csv(const std::vector<std::string>& items) { return joined(items, ","); }
 
 bool yaml_equal(const YAML::Node& a, const YAML::Node& b) {
     if (a.Type() != b.Type()) return false;
@@ -102,102 +115,11 @@ YAML::Node normalize_spec_node(const std::string& json_text) {
     return root;
 }
 
-bool is_block_kind(const std::string& kind) {
-    return kind != "params" && kind != "hardware" && kind != "type" && kind != "enum" && kind != "msg" &&
-           kind != "service" && kind != "file_validator";
-}
-
 bool is_class_block(const SpecView& v) {
     if (v.form == "class") return true;
     if (v.form == "function") return false;
     return v.kind == "device" || v.kind == "driver" || v.kind == "mcap_driver" || v.kind == "fs_plugin" ||
            v.kind == "bt_stateful";
-}
-
-// ---- Line/UTF-8-byte-column index (1-based line, 1-based UTF-8 byte column) ----
-struct PosIndex {
-    const std::string& text;
-    std::vector<std::size_t> lines;
-
-    explicit PosIndex(const std::string& t) : text(t), lines({0}) {
-        for (std::size_t i = 0; i < t.size(); ++i)
-            if (t[i] == '\n') lines.push_back(i + 1);
-    }
-
-    TextPos pos(std::size_t off) const {
-        if (off > text.size()) off = text.size();
-        const auto line = static_cast<std::size_t>(std::upper_bound(lines.begin(), lines.end(), off) - lines.begin());
-        return {static_cast<int>(line), static_cast<int>(off - lines[line - 1] + 1)};
-    }
-};
-
-struct RawEdit {
-    std::size_t start = 0, end = 0;
-    std::string text;
-};
-
-// Sort and coalesce adjacent/same-position RawEdits so emitted TextEdits never touch the same boundary (VS Code safe).
-void finalize_raw_edits(std::vector<RawEdit>& edits) {
-    std::sort(edits.begin(), edits.end(), [](const RawEdit& a, const RawEdit& b) {
-        return a.start != b.start ? a.start < b.start : a.end < b.end;
-    });
-    std::vector<RawEdit> merged;
-    merged.reserve(edits.size());
-    for (auto& e : edits) {
-        if (!merged.empty() && merged.back().end == e.start) {
-            merged.back().end = e.end;
-            merged.back().text += e.text;
-        } else {
-            merged.push_back(std::move(e));
-        }
-    }
-    edits = std::move(merged);
-}
-
-TextEdit diff_to_edit(const std::string& rel, const std::string& before, const std::string& after) {
-    std::size_t p = 0;
-    const std::size_t min_len = std::min(before.size(), after.size());
-    while (p < min_len && before[p] == after[p]) ++p;
-    std::size_t s = 0;
-    while (s < min_len - p && before[before.size() - 1 - s] == after[after.size() - 1 - s]) ++s;
-    const PosIndex idx(before);
-    return {rel, idx.pos(p), idx.pos(before.size() - s), after.substr(p, after.size() - p - s)};
-}
-
-// ---- Lightweight comment-blanking & literal skipping (matches spec_show.cpp) ----
-bool is_digit_sep(const std::string& s, std::size_t i) { return s[i] == '\'' && i > 0 && std::isdigit(uc(s[i - 1])); }
-
-std::size_t skip_literal(const std::string& s, std::size_t i) {
-    if (s[i] == '"' && i > 0 && s[i - 1] == 'R') {
-        const auto open = s.find('(', i);
-        if (open == std::string::npos) return s.size();
-        const std::string end = ")" + s.substr(i + 1, open - i - 1) + "\"";
-        const auto close = s.find(end, open);
-        return close == std::string::npos ? s.size() : close + end.size();
-    }
-    for (std::size_t j = i + 1; j < s.size(); ++j) {
-        if (s[j] == '\\') ++j;
-        else if (s[j] == s[i] || s[j] == '\n') return j + 1;
-    }
-    return s.size();
-}
-
-std::string blank_comments(const std::string& raw) {
-    std::string s = raw;
-    for (std::size_t i = 0; i < s.size();) {
-        if ((s[i] == '"' || s[i] == '\'') && !is_digit_sep(s, i)) {
-            i = skip_literal(s, i);
-        } else if (s.compare(i, 2, "//") == 0) {
-            while (i < s.size() && s[i] != '\n') s[i++] = ' ';
-        } else if (s.compare(i, 2, "/*") == 0) {
-            const auto end = s.find("*/", i + 2);
-            for (const std::size_t stop = end == std::string::npos ? s.size() : end + 2; i < stop; ++i)
-                if (s[i] != '\n') s[i] = ' ';
-        } else {
-            ++i;
-        }
-    }
-    return s;
 }
 
 bool extract_first_quoted(const std::string& s, std::string& out) {
@@ -296,8 +218,8 @@ void patch_quoted_port_names(const std::string& raw, const std::string& blanked,
             if (j < span.end && blanked[j] == '(') {
                 int depth = 0;
                 for (std::size_t k = j; k < span.end;) {
-                    if ((blanked[k] == '"' || blanked[k] == '\'') && !is_digit_sep(blanked, k)) {
-                        k = skip_literal(blanked, k);
+                    if (literal_at(blanked, k)) {
+                        k = after_literal(blanked, k);
                         continue;
                     }
                     if (blanked[k] == '(') ++depth;
@@ -310,8 +232,8 @@ void patch_quoted_port_names(const std::string& raw, const std::string& blanked,
                 if (depth == 0) continue;
             }
         }
-        if (blanked[i] == '"' && !is_digit_sep(blanked, i)) {
-            const std::size_t end = skip_literal(blanked, i);
+        if (blanked[i] == '"') {
+            const std::size_t end = after_literal(blanked, i);
             if (end > i + 1 && end <= span.end && raw[end - 1] == '"') {
                 const std::string val = raw.substr(i + 1, end - i - 2);
                 const auto it = renamed_to.find(val);
@@ -320,8 +242,8 @@ void patch_quoted_port_names(const std::string& raw, const std::string& blanked,
             i = end;
             continue;
         }
-        if (blanked[i] == '\'' && !is_digit_sep(blanked, i)) {
-            i = skip_literal(blanked, i);
+        if (literal_at(blanked, i)) {
+            i = after_literal(blanked, i);
             continue;
         }
         ++i;
@@ -386,13 +308,14 @@ std::string format_handler_options(const ViewHandler& h) {
     std::vector<std::string> u, e;
     for (const auto& x : h.uses) u.push_back("\"" + x.port + "\"");
     for (const auto& x : h.emits) e.push_back("\"" + x + "\"");
-    if (!u.empty()) s += ", USES(" + joined_sep(u, ", ") + ")";
-    if (!e.empty()) s += ", EMITS(" + joined_sep(e, ", ") + ")";
+    if (!u.empty()) s += ", USES(" + joined(u, ", ") + ")";
+    if (!e.empty()) s += ", EMITS(" + joined(e, ", ") + ")";
     if (!h.max_wait.empty()) s += ", MAX_WAIT(" + h.max_wait + ")";
     return s;
 }
 
 std::string handler_clause_word(const std::string& kind) {
+    if (kind == "read") return "ON_READ";
     if (kind == "data") return "ON";
     if (kind == "sync") return "ON_SYNC";
     if (kind == "sync_timeout") return "SYNC_TIMEOUT";
@@ -423,6 +346,7 @@ int clause_rank(const std::string& word) {
     if (word == "PERIOD") return 25;
     if (word == "RESOURCES") return 30;
     if (word == "OUTPUTS") return 40;
+    if (word == "ON_READ") return 45;
     if (word == "ON") return 50;
     if (word == "ON_SYNC") return 55;
     if (word == "SYNC_TIMEOUT") return 56;
@@ -467,21 +391,20 @@ std::string format_options_clause(const SpecOptions& o) {
     if (o.sync_exact) said.push_back("SYNC_EXACT");
     if (!o.sync_slop.empty()) said.push_back("SYNC_SLOP(" + o.sync_slop + ")");
     if (!o.max_wait.empty()) said.push_back("MAX_WAIT(" + o.max_wait + ")");
-    return said.empty() ? "" : ("OPTIONS(" + joined_sep(said, ", ") + ")");
+    return said.empty() ? "" : ("OPTIONS(" + joined(said, ", ") + ")");
 }
 
 std::string format_handler_clause(const SpecView& v, const ViewHandler& h, ScaffoldTypes& types,
                                   const std::string& preserved_first_arg = "") {
     const std::string fn = "&" + v.name + "::" + h.method;
     if (v.kind == "fs_plugin") {
-        if (h.kind == "data" && !h.triggers.empty()) return "ON(\"" + h.triggers[0] + "\", " + fn + ")";
         if (h.kind == "serve") {
             const ViewCall* c = find_call(v.serves, h.serve);
             const std::string tup = !preserved_first_arg.empty() ? preserved_first_arg
                                                                  : (c ? format_call_tuple(*c, types) : "");
             return "SERVES(" + tup + ", " + fn + ")";
         }
-        return handler_clause_word(h.kind) + "(" + fn + ")";
+        if (h.kind != "data") return handler_clause_word(h.kind) + "(" + fn + ")";
     }
     if (h.kind == "data" || h.kind == "emergency") {
         const ViewPort* p = h.triggers.empty() ? nullptr : find_port(v.inputs, h.triggers[0]);
@@ -502,7 +425,7 @@ std::string format_handler_clause(const SpecView& v, const ViewHandler& h, Scaff
                     group.push_back("(\"" + p->name + "\", " + spell_type(p->type, types) + format_port_options(*p) +
                                     ")");
             }
-            tup = "(" + joined_sep(group, ", ") + ")";
+            tup = "(" + joined(group, ", ") + ")";
         }
         return "ON_SYNC(" + tup + ", " + fn + format_handler_options(h) + ")";
     }
@@ -568,12 +491,11 @@ std::vector<ParamSlot> function_or_operator_slots(const SpecView& v, ScaffoldTyp
     return slots;
 }
 
-std::string handler_return_type(const SpecView& v, const ViewHandler& h) {
+constexpr const char* kLeafStatus = "fw::bt::Status";
+
+std::string handler_return_type(const ViewHandler& h) {
     if (h.kind == "emergency") return "bool";
-    if (v.kind == "bt_action" || v.kind == "bt_stateful") {
-        if (h.kind == "tick" || h.kind == "start" || h.kind == "running") return "fw::BtStatus";
-    }
-    if (v.kind == "bt_condition" && h.kind == "tick") return "bool";
+    if (h.kind == "tick" || h.kind == "start" || h.kind == "running") return kLeafStatus;
     return "void";
 }
 
@@ -620,6 +542,8 @@ std::vector<ParamSlot> handler_param_slots(const SpecView& v, const ViewHandler&
                                  format_input_param(*p, opt, types)});
             }
         }
+    } else if (h.kind == "read") {
+        slots.push_back({"ctx", "ctx", "fw::ReadContext& ctx"});
     } else if (h.kind == "safe_stop") {
         slots.push_back({"stop_reason", "stop_reason", "fw::StopReason why"});
     } else if (h.kind == "reply") {
@@ -657,8 +581,7 @@ std::vector<ParamSlot> handler_param_slots(const SpecView& v, const ViewHandler&
             }
         }
     }
-    const bool plain_emits = (v.kind == "bt_action" || v.kind == "bt_stateful" || v.kind == "bt_condition") &&
-                             (h.kind == "tick" || h.kind == "start" || h.kind == "running");
+    const bool plain_emits = h.kind == "tick";  // a leaf's tick always sends them; the others as they decide
     for (const auto& en : h.emits) {
         if (const ViewPort* o = find_port(v.outputs, en)) {
             const std::string t = spell_type(o->type, types);
@@ -693,15 +616,16 @@ std::vector<ParamSlot> rename_slots(std::vector<ParamSlot> slots,
 std::string format_signature(const std::string& ret, const std::string& name, const std::vector<ParamSlot>& slots) {
     std::vector<std::string> ps;
     for (const auto& s : slots) ps.push_back(s.formatted);
-    return ret + " " + name + "(" + joined_sep(ps, ", ") + ")";
+    return ret + " " + name + "(" + joined(ps, ", ") + ")";
 }
 
-std::string format_handler_stub(const SpecView& v, const ViewHandler& h, const std::vector<ParamSlot>& slots) {
-    const std::string ret = handler_return_type(v, h);
+std::string format_handler_stub(const ViewHandler& h, const std::vector<ParamSlot>& slots) {
+    const std::string ret = handler_return_type(h);
     const std::string sig = format_signature(ret, h.method, slots);
     std::string body = "    " + sig + " {\n        // TODO: " + h.kind + " handler\n";
     if (ret == "bool") body += "        return false;\n";
-    else if (ret == "fw::BtStatus") body += "        return fw::BtStatus::Success;\n";
+    else if (ret == kLeafStatus)
+        body += "        return " + ret + (h.kind == "start" ? "::RUNNING" : "::SUCCESS") + ";\n";
     body += "    }\n";
     return body;
 }
@@ -729,8 +653,8 @@ std::vector<std::string> split_cpp_params(const std::string& raw, const std::str
     std::size_t start = open + 1;
     for (std::size_t i = open + 1; i < close; ++i) {
         const char c = blanked[i];
-        if ((c == '"' || c == '\'') && !is_digit_sep(blanked, i)) {
-            i = skip_literal(blanked, i) - 1;
+        if (literal_at(blanked, i)) {
+            i = after_literal(blanked, i) - 1;
             continue;
         }
         if (c == '(') ++paren;
@@ -756,8 +680,8 @@ std::size_t find_matching(const std::string& s, std::size_t open, char oc, char 
     int depth = 0;
     for (std::size_t i = open; i < s.size(); ++i) {
         const char c = s[i];
-        if ((c == '"' || c == '\'') && !is_digit_sep(s, i)) {
-            i = skip_literal(s, i) - 1;
+        if (literal_at(s, i)) {
+            i = after_literal(s, i) - 1;
             continue;
         }
         if (c == oc) ++depth;
@@ -765,8 +689,6 @@ std::size_t find_matching(const std::string& s, std::size_t open, char oc, char 
     }
     return std::string::npos;
 }
-
-bool is_word_char(char c) { return std::isalnum(uc(c)) || c == '_'; }
 
 // Scan method declarations at depth 1 inside [range_start, range_end) (for a class body or free functions).
 std::vector<MethodDecl> scan_methods_in_range(const std::string& raw, const std::string& blanked, const PosIndex& idx,
@@ -776,8 +698,8 @@ std::vector<MethodDecl> scan_methods_in_range(const std::string& raw, const std:
     int brace_depth = 0;
     for (std::size_t i = range_start; i < range_end;) {
         const char c = blanked[i];
-        if ((c == '"' || c == '\'') && !is_digit_sep(blanked, i)) {
-            i = skip_literal(blanked, i);
+        if (literal_at(blanked, i)) {
+            i = after_literal(blanked, i);
             continue;
         }
         if (c == '{') {
@@ -869,8 +791,8 @@ ClassScope find_class_scope(const std::string& raw, const std::string& blanked, 
     ClassScope cs;
     for (std::size_t i = 0; i < limit;) {
         const char c = blanked[i];
-        if ((c == '"' || c == '\'') && !is_digit_sep(blanked, i)) {
-            i = skip_literal(blanked, i);
+        if (literal_at(blanked, i)) {
+            i = after_literal(blanked, i);
             continue;
         }
         if (std::isalpha(uc(c)) || c == '_') {
@@ -900,8 +822,8 @@ ClassScope find_class_scope(const std::string& raw, const std::string& blanked, 
                             int depth = 0;
                             for (std::size_t q = p + 1; q < close;) {
                                 const char ch = blanked[q];
-                                if ((ch == '"' || ch == '\'') && !is_digit_sep(blanked, q)) {
-                                    q = skip_literal(blanked, q);
+                                if (literal_at(blanked, q)) {
+                                    q = after_literal(blanked, q);
                                     continue;
                                 }
                                 if (ch == '{') {
@@ -970,7 +892,7 @@ std::string build_preserved_params(const std::vector<ParamSlot>& old_slots, cons
             out.push_back(ns.formatted);
         }
     }
-    return joined_sep(out, ", ");
+    return joined(out, ", ");
 }
 
 // Compute removal byte range for a top-level clause inside FW_REGISTER_...(...) (includes leading ',' and indent).
@@ -1074,7 +996,8 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
                                                              return h.kind == "data" || h.kind == "sync" ||
                                                                     h.kind == "emergency" || h.kind == "period";
                                                          }));
-    const bool inline_triggers = (new_view.kind == "algorithm" && new_view.form == "class" &&
+    const bool inline_triggers = new_view.kind == "device" || new_view.kind == "fs_plugin" ||
+                                 (new_view.kind == "algorithm" && new_view.form == "class" &&
                                   has_inline_handler_clauses);
     const bool is_call_operator = (new_view.kind == "algorithm" && new_view.form == "class" &&
                                    !has_inline_handler_clauses);
@@ -1111,7 +1034,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
             if (!new_list.empty()) {
                 std::vector<std::string> tups;
                 for (const auto& p : new_list) tups.push_back(fmt_tuple(p));
-                schedule_insert_clause(word, word + "(" + joined_sep(tups, ", ") + ")");
+                schedule_insert_clause(word, word + "(" + joined(tups, ", ") + ")");
             }
             return;
         }
@@ -1193,7 +1116,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
             for (const auto& p : new_list)
                 if (!old_mapped_names.count(p.name)) added.push_back(fmt_tuple(p));
             if (!added.empty()) {
-                raw_edits.push_back({last_surviving_end, last_surviving_end, ", " + joined_sep(added, ", ")});
+                raw_edits.push_back({last_surviving_end, last_surviving_end, ", " + joined(added, ", ")});
             }
             return;
         }
@@ -1209,7 +1132,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
                 tups.push_back(fmt_tuple(np));
             }
         }
-        raw_edits.push_back({cs.span.start, cs.span.end, word + "(" + joined_sep(tups, ", ") + ")"});
+        raw_edits.push_back({cs.span.start, cs.span.end, word + "(" + joined(tups, ", ") + ")"});
     };
 
     edit_port_list_clause("INPUTS", filter_inputs_for_clause(old_v), filter_inputs_for_clause(new_view),
@@ -1261,7 +1184,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         edit_scalar_clause("ON_ERROR", old_v.on_error == new_view.on_error,
                            new_view.on_error.empty() ? "" : ("ON_ERROR(&" + new_view.on_error + ")"));
     }
-    if (!inline_triggers && new_view.kind != "driver") {
+    if ((!inline_triggers || new_view.kind == "device") && new_view.kind != "driver") {
         const bool same = duration_same(old_v.period, new_view.period) &&
                           old_v.period_catchup == new_view.period_catchup;
         const std::string txt = new_view.period.empty() ? ""
@@ -1306,10 +1229,10 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
 
     // 4) Handler clauses (ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ..., CALLS, SERVES)
     auto is_handler_clause_word = [](const std::string& w) {
-        return w == "ON" || w == "ON_SYNC" || w == "SYNC_TIMEOUT" || w == "ON_PERIOD" || w == "ON_EMERGENCY" ||
-               w == "SAFE_STOP" || w == "CALLS" || w == "SERVES" || w == "ON_EOS" || w == "ON_CONFIGURE" ||
-               w == "ON_ACTIVATE" || w == "ON_DEACTIVATE" || w == "ON_CLEANUP" || w == "ON_TICK" || w == "ON_START" ||
-               w == "ON_RUNNING" || w == "ON_HALTED" || w == "ON_FILE_CHANGED";
+        return w == "ON_READ" || w == "ON" || w == "ON_SYNC" || w == "SYNC_TIMEOUT" || w == "ON_PERIOD" ||
+               w == "ON_EMERGENCY" || w == "SAFE_STOP" || w == "CALLS" || w == "SERVES" || w == "ON_EOS" ||
+               w == "ON_CONFIGURE" || w == "ON_ACTIVATE" || w == "ON_DEACTIVATE" || w == "ON_CLEANUP" ||
+               w == "ON_TICK" || w == "ON_START" || w == "ON_RUNNING" || w == "ON_HALTED" || w == "ON_FILE_CHANGED";
     };
 
     std::set<std::size_t> matched_new_handlers;
@@ -1323,7 +1246,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
     };
 
     auto embedded_tuple_unchanged_renamed = [&](const ViewHandler& oh, const ViewHandler& nh) -> bool {
-        if ((nh.kind == "data" || nh.kind == "emergency") && new_view.kind != "fs_plugin") {
+        if (nh.kind == "data" || nh.kind == "emergency") {
             if (oh.triggers.size() != nh.triggers.size() || nh.triggers.empty()) return false;
             if (map_rename(oh.triggers[0], renamed_to) != nh.triggers[0]) return false;
             const ViewPort* op = find_port(old_v.inputs, oh.triggers[0]);
@@ -1443,9 +1366,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
             std::vector<MethodDecl> matches;
             for (const auto& m : fns)
                 if (m.name == old_v.name) matches.push_back(m);
-            const std::string ret = new_view.kind == "bt_action"      ? "fw::BtStatus"
-                                    : new_view.kind == "bt_condition" ? "bool"
-                                                                      : "void";
+            const std::string ret = is_bt_kind(new_view.kind) ? kLeafStatus : "void";
             const std::string expected_sig = format_signature(ret, old_v.name, new_slots);
             if (matches.size() == 1 && matches[0].raw_params.size() == old_slots.size()) {
                 raw_edits.push_back({matches[0].param_open + 1, matches[0].param_close,
@@ -1508,20 +1429,20 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
             const auto new_slots = handler_param_slots(new_view, nh, types);
             if (oh) {
                 const auto old_slots = rename_slots(handler_param_slots(old_v, *oh, types), renamed_to);
-                update_class_method(nh.method, handler_return_type(new_view, nh), old_slots, new_slots);
+                update_class_method(nh.method, handler_return_type(nh), old_slots, new_slots);
             } else {
                 // Brand-new handler: insert stub if method does not already exist in class
                 const bool exists = std::any_of(cls.methods.begin(), cls.methods.end(),
                                                 [&](const MethodDecl& m) { return m.name == nh.method; });
                 if (!exists) {
                     if (cls.found) {
-                        new_stubs += format_handler_stub(new_view, nh, new_slots);
+                        new_stubs += format_handler_stub(nh, new_slots);
                     } else {
                         plan.level = "listed";
                         plan.todo.push_back(
                             {old_shown.file, old_shown.line,
                              fmt("add handler method '%s'",
-                                 format_signature(handler_return_type(new_view, nh), nh.method, new_slots).c_str())});
+                                 format_signature(handler_return_type(nh), nh.method, new_slots).c_str())});
                     }
                 }
             }
@@ -1577,11 +1498,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         }
     }
 
-    // Merge / sort raw_edits for the target file and convert to 1-based UTF-8 byte TextEdits
-    finalize_raw_edits(raw_edits);
-    for (const auto& re : raw_edits) {
-        plan.edits.push_back({old_shown.file, idx.pos(re.start), idx.pos(re.end), re.text});
-    }
+    if (!add_edits(plan, old_shown.file, raw, raw_edits)) return;
 
     // 7) Build file updates (CMakeLists.txt & package.xml) as surgical TextEdits
     if (!types.ros_packages.empty() || !types.fw_packages.empty() || types.ros) {
@@ -1613,8 +1530,8 @@ bool values_equivalent(const std::string& a_in, const std::string& b_in) {
             int depth = 0;
             std::size_t start = 0;
             for (std::size_t i = 0; i < inner.size(); ++i) {
-                if ((inner[i] == '"' || inner[i] == '\'') && !is_digit_sep(inner, i)) {
-                    i = skip_literal(inner, i) - 1;
+                if (literal_at(inner, i)) {
+                    i = after_literal(inner, i) - 1;
                     continue;
                 }
                 if (inner[i] == '{' || inner[i] == '(' || inner[i] == '[') ++depth;
@@ -1660,8 +1577,8 @@ bool find_struct_body_in(const std::string& blanked, std::size_t from, std::size
         if (j >= to || blanked[j] != '{') continue;
         int depth = 0;
         for (std::size_t k = j; k < to;) {
-            if ((blanked[k] == '"' || blanked[k] == '\'') && !is_digit_sep(blanked, k)) {
-                k = skip_literal(blanked, k);
+            if (literal_at(blanked, k)) {
+                k = after_literal(blanked, k);
                 continue;
             }
             if (blanked[k] == '{') ++depth;
@@ -1704,8 +1621,8 @@ std::vector<ParsedMember> parse_struct_members(const std::string& raw, const std
     int depth = 0;
     std::size_t from = open_brace + 1;
     for (std::size_t k = open_brace + 1; k < close_brace;) {
-        if ((blanked[k] == '"' || blanked[k] == '\'') && !is_digit_sep(blanked, k)) {
-            k = skip_literal(blanked, k);
+        if (literal_at(blanked, k)) {
+            k = after_literal(blanked, k);
             continue;
         }
         const char c = blanked[k];
@@ -1773,8 +1690,8 @@ std::vector<ParsedMember> parse_struct_members(const std::string& raw, const std
                         std::size_t j = brace ? i : i + 1;
                         int id = 0;
                         for (; j < d.size(); ++j) {
-                            if ((d[j] == '"' || d[j] == '\'') && !is_digit_sep(d, j)) {
-                                j = skip_literal(d, j) - 1;
+                            if (literal_at(d, j)) {
+                                j = after_literal(d, j) - 1;
                                 continue;
                             }
                             if (d[j] == '(' || d[j] == '{' || d[j] == '[') ++id;
@@ -1851,11 +1768,10 @@ void check_params_dual_defaults(const Shown& old_shown, const std::string& file_
         if (mit == mem_by_name.end()) continue;
         const std::string& mem_init = mit->second.init_expr;
         if (mem_init.empty() || !values_equivalent(mem_init, of.value)) {
-            plan.level = "refused";
-            plan.problems.push_back(
-                {"error", "/fields/" + std::to_string(i) + "/default",
-                 fmt("default of '%s' differs between struct member initializer (%s) and DEFAULT(%s): reconcile them manually before changing this default",
-                     nf.name.c_str(), mem_init.empty() ? "none" : mem_init.c_str(), of.value.c_str())});
+            refuse(
+                plan, "/fields/" + std::to_string(i) + "/default",
+                fmt("default of '%s' differs between struct member initializer (%s) and DEFAULT(%s): reconcile them manually before changing this default",
+                    nf.name.c_str(), mem_init.empty() ? "none" : mem_init.c_str(), of.value.c_str()));
         }
     }
 }
@@ -1889,8 +1805,8 @@ void collect_missing_includes(const std::string& raw, std::size_t limit_pos, con
 std::size_t find_enclosing_ns_close(const std::string& blanked, std::size_t pos) {
     std::vector<std::pair<std::size_t, bool>> stack;  // (open_brace, is_namespace)
     for (std::size_t i = 0; i < pos;) {
-        if ((blanked[i] == '"' || blanked[i] == '\'') && !is_digit_sep(blanked, i)) {
-            i = skip_literal(blanked, i);
+        if (literal_at(blanked, i)) {
+            i = after_literal(blanked, i);
             continue;
         }
         if (blanked[i] == '{') {
@@ -1916,8 +1832,8 @@ std::size_t find_enclosing_ns_close(const std::string& blanked, std::size_t pos)
     if (ns_open == std::string::npos) return std::string::npos;
     int depth = 0;
     for (std::size_t k = ns_open; k < blanked.size();) {
-        if ((blanked[k] == '"' || blanked[k] == '\'') && !is_digit_sep(blanked, k)) {
-            k = skip_literal(blanked, k);
+        if (literal_at(blanked, k)) {
+            k = after_literal(blanked, k);
             continue;
         }
         if (blanked[k] == '{') ++depth;
@@ -1938,8 +1854,8 @@ std::vector<SourceSpan> macro_arg_spans(const std::string& blanked, std::size_t 
     int depth = 0;
     std::size_t arg_s = open + 1;
     for (std::size_t i = open + 1; i < macro_end;) {
-        if ((blanked[i] == '"' || blanked[i] == '\'') && !is_digit_sep(blanked, i)) {
-            i = skip_literal(blanked, i);
+        if (literal_at(blanked, i)) {
+            i = after_literal(blanked, i);
             continue;
         }
         const char c = blanked[i];
@@ -1992,8 +1908,8 @@ std::vector<TraitMacroHit> find_trait_macros(const std::string& raw, const std::
             int depth = 0;
             std::size_t close = std::string::npos;
             for (std::size_t k = j; k < blanked.size();) {
-                if ((blanked[k] == '"' || blanked[k] == '\'') && !is_digit_sep(blanked, k)) {
-                    k = skip_literal(blanked, k);
+                if (literal_at(blanked, k)) {
+                    k = after_literal(blanked, k);
                     continue;
                 }
                 if (blanked[k] == '(') ++depth;
@@ -2368,7 +2284,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
             if (open == std::string::npos || blanked[open] == ';') continue;
             const auto close = blanked.find('}', open);
             if (close != std::string::npos) {
-                raw_edits.push_back({open + 1, close, " " + joined_sep(new_view.values, ", ") + " "});
+                raw_edits.push_back({open + 1, close, " " + joined(new_view.values, ", ") + " "});
                 break;
             }
         }
@@ -2378,7 +2294,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
             const std::string a0 = raw.substr(args[0].start, args[0].end - args[0].start);
             const std::string a1 = raw.substr(args[1].start, args[1].end - args[1].start);
             raw_edits.push_back({old_shown.reg_span.start, old_shown.reg_span.end,
-                                 "FW_ENUM(" + a0 + ", " + a1 + ", " + joined_sep(new_view.values, ", ") + ")"});
+                                 "FW_ENUM(" + a0 + ", " + a1 + ", " + joined(new_view.values, ", ") + ")"});
         }
         std::sort(raw_edits.begin(), raw_edits.end(), [](const RawEdit& a, const RawEdit& b) {
             return a.start != b.start ? a.start < b.start : a.end < b.end;
@@ -2461,9 +2377,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
         }
         std::size_t outer_o = 0, outer_c = 0;
         if (!find_struct_body_in(blanked, 0, blanked.size(), old_v.name, outer_o, outer_c)) {
-            plan.level = "refused";
-            plan.problems.push_back(
-                {"error", "/name", fmt("struct %s not found in %s", old_v.name.c_str(), old_shown.file.c_str())});
+            refuse(plan, "/name", fmt("struct %s not found in %s", old_v.name.c_str(), old_shown.file.c_str()));
             return;
         }
         std::size_t req_o = 0, req_c = 0, res_o = 0, res_c = 0;
@@ -2500,9 +2414,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
     for (const auto& rn : plan.field_renames) field_renamed_to[rn.from] = rn.to;
     std::size_t ob = 0, cb = 0;
     if (!find_struct_body_in(blanked, 0, blanked.size(), old_v.name, ob, cb)) {
-        plan.level = "refused";
-        plan.problems.push_back(
-            {"error", "/name", fmt("struct %s not found in %s", old_v.name.c_str(), old_shown.file.c_str())});
+        refuse(plan, "/name", fmt("struct %s not found in %s", old_v.name.c_str(), old_shown.file.c_str()));
         return;
     }
     patch_struct_body(raw, blanked, ob, cb, old_v.fields, new_view.fields, old_v.kind, "    ", field_renamed_to, types,
@@ -2703,7 +2615,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
         }
         if (new_view.cow) {
             const std::string cow_a0 = cow_hit ? cow_hit->arg0 : cpp_full;
-            const std::string cow_call = "FW_COW_TYPE(" + cow_a0 + ", " + joined_sep(new_fnames, ", ") + ")";
+            const std::string cow_call = "FW_COW_TYPE(" + cow_a0 + ", " + joined(new_fnames, ", ") + ")";
             if (cow_hit) {
                 if (fnames_changed) raw_edits.push_back({cow_hit->call_start, cow_hit->call_end, cow_call});
             } else {
@@ -2716,7 +2628,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
         if (!new_view.tile.empty()) {
             const std::string tile_a0 = tile_hit ? tile_hit->arg0 : new_view.name;
             const std::string tile_call = new_view.tile == "checked"
-                                              ? ("FW_TILE_TYPE(" + tile_a0 + ", " + joined_sep(new_fnames, ", ") + ")")
+                                              ? ("FW_TILE_TYPE(" + tile_a0 + ", " + joined(new_fnames, ", ") + ")")
                                               : ("FW_TILE_UNCHECKED(" + tile_a0 + ")");
             if (tile_hit) {
                 if (old_v.tile != new_view.tile || (new_view.tile == "checked" && fnames_changed)) {
@@ -2739,11 +2651,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
     for (const auto& inc : types.includes) wanted_inc.push_back(inc);
     collect_missing_includes(raw, ob, wanted_inc, raw_edits);
 
-    // Sort, coalesce & emit non-overlapping TextEdits for the header
-    finalize_raw_edits(raw_edits);
-    for (const auto& re : raw_edits) {
-        plan.edits.push_back({old_shown.file, idx.pos(re.start), idx.pos(re.end), re.text});
-    }
+    if (!add_edits(plan, old_shown.file, raw, raw_edits)) return;
 
     // Build file updates (CMakeLists.txt & package.xml)
     if (!types.ros_packages.empty() || !types.fw_packages.empty() || types.ros) {
@@ -2876,32 +2784,25 @@ void classify_edit(const Shown& old_shown, const std::string& file_text, const S
 
     // Refused edits (never touch files)
     if (old_v.kind != new_view.kind) {
-        plan.level = "refused";
-        plan.problems.push_back({"error", "/kind",
-                                 fmt("changing kind from '%s' to '%s' is refused: create a new file instead",
-                                     old_v.kind.c_str(), new_view.kind.c_str())});
+        refuse(plan, "/kind",
+               fmt("changing kind from '%s' to '%s' is refused: create a new file instead", old_v.kind.c_str(),
+                   new_view.kind.c_str()));
     }
     if (old_v.name != new_view.name) {
-        plan.level = "refused";
-        plan.problems.push_back(
-            {"error", "/name",
-             fmt("renaming '%s' to '%s' is refused: renaming a block or type touches many C++ files; rename manually",
-                 old_v.name.c_str(), new_view.name.c_str())});
+        refuse(plan, "/name",
+               fmt("renaming '%s' to '%s' is refused: renaming a block or type touches many C++ files; rename manually",
+                   old_v.name.c_str(), new_view.name.c_str()));
     }
     if ((old_v.kind == "type" || old_v.kind == "enum") && !old_v.id.empty() && !new_view.id.empty() &&
         old_v.id != new_view.id) {
-        plan.level = "refused";
-        plan.problems.push_back(
-            {"error", "/id",
-             fmt("changing type ID from '%s' to '%s' is refused: rename manually across C++ and graphs",
-                 old_v.id.c_str(), new_view.id.c_str())});
+        refuse(plan, "/id",
+               fmt("changing type ID from '%s' to '%s' is refused: rename manually across C++ and graphs",
+                   old_v.id.c_str(), new_view.id.c_str()));
     }
     if (is_block_kind(old_v.kind) && !old_v.form.empty() && !new_view.form.empty() && old_v.form != new_view.form) {
-        plan.level = "refused";
-        plan.problems.push_back(
-            {"error", "/form",
-             fmt("switching form from '%s' to '%s' is refused: convert between function and class manually",
-                 old_v.form.c_str(), new_view.form.c_str())});
+        refuse(plan, "/form",
+               fmt("switching form from '%s' to '%s' is refused: convert between function and class manually",
+                   old_v.form.c_str(), new_view.form.c_str()));
     }
     if (plan.level == "refused") return;
 
@@ -3024,10 +2925,6 @@ EditPlan plan_spec_apply(const std::string& root, const Shown& old_shown, const 
     return plan;
 }
 
-TextEdit diff_to_text_edit(const std::string& rel, const std::string& before, const std::string& after) {
-    return diff_to_edit(rel, before, after);
-}
-
 std::string todos_json(const std::vector<ApplyTodo>& todos) {
     std::vector<std::string> items;
     items.reserve(todos.size());
@@ -3122,28 +3019,22 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
         try {
             env = YAML::Load(text);
         } catch (const YAML::Exception& e) {
-            plan.level = "refused";
-            plan.problems.push_back({"error", "", fmt("--stdin-files: not JSON: %s", e.what())});
+            refuse(plan, "", fmt("--stdin-files: not JSON: %s", e.what()));
             return emit(1);
         }
         std::string why;
         if (!env.IsMap() || !env["spec"]) {
-            plan.level = "refused";
-            plan.problems.push_back(
-                {"error", "", "--stdin-files reads {\"spec\": {...}, \"files\": {...}, \"renames\": [...]}"});
+            refuse(plan, "", "--stdin-files reads {\"spec\": {...}, \"files\": {...}, \"renames\": [...]}");
             return emit(1);
         }
         if (env["files"] && !read_files_map(env["files"], resolved_root, unsaved, why)) {
-            plan.level = "refused";
-            plan.problems.push_back({"error", "", "--stdin-files: " + why});
+            refuse(plan, "", "--stdin-files: " + why);
             return emit(1);
         }
         if (env["renames"] && env["renames"].IsSequence()) {
             for (const auto& rn : env["renames"]) {
                 if (!rn.IsMap() || !rn["from"] || !rn["to"]) {
-                    plan.level = "refused";
-                    plan.problems.push_back(
-                        {"error", "", "--stdin-files: each rename must be {\"from\": ..., \"to\": ...}"});
+                    refuse(plan, "", "--stdin-files: each rename must be {\"from\": ..., \"to\": ...}");
                     return emit(1);
                 }
                 renames.push_back({rn["from"].as<std::string>(), rn["to"].as<std::string>()});
@@ -3156,24 +3047,21 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
         try {
             doc = YAML::Load(text);
         } catch (const YAML::Exception& e) {
-            plan.level = "refused";
-            plan.problems.push_back({"error", "", fmt("not valid YAML/JSON: %s", e.what())});
+            refuse(plan, "", fmt("not valid YAML/JSON: %s", e.what()));
             return emit(1);
         }
         ok = parse_spec_node(doc, block, structure, is_block, out);
     }
 
     if (!ok) {
-        plan.level = "refused";
-        plan.problems.push_back({"error", out.path, out.problem});
+        refuse(plan, out.path, out.problem);
         return emit(1);
     }
 
     Shown old_shown;
     std::string rel_file, file_text, why;
     if (!load_edit_target(resolved_root, target, unsaved, old_shown, rel_file, file_text, why)) {
-        plan.level = "refused";
-        plan.problems.push_back({"error", "/file", why});
+        refuse(plan, "/file", why);
         return emit(1);
     }
 
@@ -3182,8 +3070,7 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
     block.edit_file = structure.edit_file = rel_file;
     const int check_rc = is_block ? scaffold_block(block, false, out) : scaffold_struct_request(structure, false, out);
     if (check_rc != 0) {
-        plan.level = "refused";
-        plan.problems.push_back({"error", out.path, out.problem});
+        refuse(plan, out.path, out.problem);
         return emit(1);
     }
 
@@ -3207,18 +3094,14 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
         std::map<std::string, std::vector<TextEdit>> by_file;
         for (const auto& ed : plan.edits) {
             if (!is_under_root(resolved_root, ed.file)) {
-                plan.level = "refused";
-                plan.problems.push_back(
-                    {"error", "/file", fmt("refused to edit path outside project root: %s", ed.file.c_str())});
+                refuse(plan, "/file", fmt("refused to edit path outside project root: %s", ed.file.c_str()));
                 return emit(1);
             }
             by_file[ed.file].push_back(ed);
         }
         for (const auto& cr : plan.creates) {
             if (!is_under_root(resolved_root, cr.file)) {
-                plan.level = "refused";
-                plan.problems.push_back(
-                    {"error", "/file", fmt("refused to create path outside project root: %s", cr.file.c_str())});
+                refuse(plan, "/file", fmt("refused to create path outside project root: %s", cr.file.c_str()));
                 return emit(1);
             }
         }

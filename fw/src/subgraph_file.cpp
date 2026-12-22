@@ -3,6 +3,7 @@
 #include <filesystem>
 
 #include "fw/package_index.hpp"
+#include "text.hpp"
 
 namespace fw {
 
@@ -11,9 +12,7 @@ namespace fs = std::filesystem;
 namespace {
 const std::string kExt = ".subgraph.yaml";
 
-bool ends_with_ext(const std::string& p) {
-    return p.size() > kExt.size() && p.compare(p.size() - kExt.size(), kExt.size(), kExt) == 0;
-}
+bool ends_with_ext(const std::string& p) { return p.size() > kExt.size() && internal::ends_with(p, kExt); }
 }  // namespace
 
 std::string subgraph_path_problem(const std::string& ref) {

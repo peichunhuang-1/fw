@@ -7,6 +7,7 @@
 #include <set>
 
 #include "cli.hpp"
+#include "source_text.hpp"
 
 namespace fw_cli {
 // A port as fw scaffold writes it. role: an input's trigger / latest / sync, an output's device, a resource's read /
@@ -279,6 +280,8 @@ std::string field_literal(const std::string& type, const std::string& v, std::st
 int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out);
 
 // spec.cpp
+bool is_block_kind(const std::string& kind);  // it registers a block; the others are structures, messages, validators
+bool is_bt_kind(const std::string& kind);     // a leaf of a behavior tree
 std::string chrono_of_ns(long long ns);
 // The handlers fw writes for a block of its own: one per trigger input, the sync group's, the period's, a device's
 // read, write, open and close, an actuator's emergency and SAFE_STOP, a BT leaf's tick or start / running / halted
@@ -329,9 +332,6 @@ int spec_list(bool json, bool stdin_files, const std::string& root);
 struct RenamePair {
     std::string from, to;
 };
-struct TextPos {
-    int line = 1, col = 1;  // 1-based line, 1-based UTF-8 byte column
-};
 struct TextEdit {
     std::string file;
     TextPos start, end;
@@ -362,6 +362,12 @@ struct EditPlan {
     std::vector<std::string> unmodified_notes;
     std::vector<ApplyProblem> problems;
 };
+// A refused plan has no edits, only problems: where in the spec, and why
+void refuse(EditPlan& plan, const std::string& path, const std::string& message);
+// Adds the edits of one file, whose text this is; false: the plan is refused, for they overlap
+bool add_edits(EditPlan& plan, const std::string& rel, const std::string& text, std::vector<RawEdit>& edits);
+// One edit for what is between the common start and the common end of the two texts
+TextEdit diff_to_edit(const std::string& rel, const std::string& before, const std::string& after);
 // Resolve <file>[#<name>] against project root + unsaved files and load its single Shown registration.
 bool load_edit_target(const std::string& root, const std::string& target,
                       const std::map<std::string, std::string>& unsaved, Shown& out, std::string& rel_file,
@@ -378,7 +384,6 @@ bool validate_and_record_renames(const SpecView& old_v, const SpecView& new_view
                                  const std::vector<RenamePair>& renames, EditPlan& plan);
 void plan_cross_file_renames(const std::string& root, const Shown& old_shown, const SpecView& new_view,
                              const std::map<std::string, std::string>& unsaved, EditPlan& plan);
-TextEdit diff_to_text_edit(const std::string& rel, const std::string& before, const std::string& after);
 std::string apply_plan_json(const EditPlan& plan);
 std::string todos_json(const std::vector<ApplyTodo>& todos);
 // Shared spec parser helper (spec.cpp -> spec_apply.cpp)

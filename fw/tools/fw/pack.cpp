@@ -347,7 +347,7 @@ std::string undeclared_in_project(const std::string& root) {
         const std::string name = it->path().filename().string();
         if (it->is_directory(ec)) continue;
         const auto ends = [&](const std::string& suffix) {
-            return name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+            return name.size() > suffix.size() && ends_with(name, suffix);
         };
         const bool tree = ends(".tree.yaml");
         if (!tree && !ends(".graph.yaml") && !ends(".subgraph.yaml")) continue;

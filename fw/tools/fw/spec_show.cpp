@@ -19,65 +19,18 @@
 
 namespace fw_cli {
 using fw::read_package_index;
-using fw::internal::json_string;
 namespace {
-unsigned char uc(char c) { return static_cast<unsigned char>(c); }
-std::string trim(const std::string& s) {
-    const auto b = s.find_first_not_of(" \t\r\n"), e = s.find_last_not_of(" \t\r\n");
-    return b == std::string::npos ? "" : s.substr(b, e - b + 1);
-}
-bool starts_with(const std::string& s, const std::string& p) { return s.rfind(p, 0) == 0; }
-bool ends_with(const std::string& s, const std::string& p) {
-    return s.size() >= p.size() && s.compare(s.size() - p.size(), p.size(), p) == 0;
-}
-
 // ---- The source as the preprocessor cuts it ----
-// A quote that is C++14's digit separator (1'000), not a character literal
-bool separator(const std::string& s, std::size_t i) { return s[i] == '\'' && i > 0 && std::isdigit(uc(s[i - 1])); }
-// The index after a string or character literal that starts at i, raw strings too
-std::size_t after_literal(const std::string& s, std::size_t i) {
-    if (s[i] == '"' && i > 0 && s[i - 1] == 'R') {  // R"delim( ... )delim"
-        const auto open = s.find('(', i);
-        if (open == std::string::npos) return s.size();
-        const std::string end = ")" + s.substr(i + 1, open - i - 1) + "\"";
-        const auto close = s.find(end, open);
-        return close == std::string::npos ? s.size() : close + end.size();
-    }
-    for (std::size_t j = i + 1; j < s.size(); ++j) {
-        if (s[j] == '\\') ++j;
-        else if (s[j] == s[i] || s[j] == '\n') return j + 1;
-    }
-    return s.size();
-}
 // The text with its comments blanked (offsets, lines and columns stay), and where each line starts
 struct Code {
-    std::string text;
-    std::vector<std::size_t> lines;
+    explicit Code(const std::string& raw) : text(blank_comments(raw)), lines(raw) {}
     std::pair<int, int> at(std::size_t off) const {
-        const auto line = static_cast<std::size_t>(std::upper_bound(lines.begin(), lines.end(), off) - lines.begin());
-        return {static_cast<int>(line), static_cast<int>(off - lines[line - 1] + 1)};
+        const TextPos p = lines.pos(off);
+        return {p.line, p.col};
     }
+    std::string text;
+    PosIndex lines;
 };
-Code code_of(const std::string& raw) {
-    Code c{raw, {0}};
-    std::string& s = c.text;
-    for (std::size_t i = 0; i < s.size();) {
-        if ((s[i] == '"' || s[i] == '\'') && !separator(s, i)) {
-            i = after_literal(s, i);
-        } else if (s.compare(i, 2, "//") == 0) {
-            while (i < s.size() && s[i] != '\n') s[i++] = ' ';
-        } else if (s.compare(i, 2, "/*") == 0) {
-            const auto end = s.find("*/", i + 2);
-            for (const std::size_t stop = end == std::string::npos ? s.size() : end + 2; i < stop; ++i)
-                if (s[i] != '\n') s[i] = ' ';
-        } else {
-            ++i;
-        }
-    }
-    for (std::size_t i = 0; i < s.size(); ++i)
-        if (s[i] == '\n') c.lines.push_back(i + 1);
-    return c;
-}
 
 // One argument of a macro, trimmed, and where it starts and ends in the file
 struct Arg {
@@ -99,7 +52,7 @@ bool args_at(const std::string& s, std::size_t open, std::vector<Arg>& out, std:
     std::size_t start = open + 1;
     for (std::size_t i = open; i < s.size();) {
         const char c = s[i];
-        if ((c == '"' || c == '\'') && !separator(s, i)) {
+        if (literal_at(s, i)) {
             i = after_literal(s, i);
             continue;
         }
@@ -160,13 +113,13 @@ struct Lines {
     std::vector<bool> directive, in_if;
 };
 Lines lines_of(const Code& c) {
-    const std::size_t n = c.lines.size();
+    const std::size_t n = c.lines.lines();
     Lines l{std::vector<bool>(n), std::vector<bool>(n)};
     // The directives: their lines, and each one's word and first argument
     std::vector<std::array<std::string, 2>> said(n);
     bool continued = false;
     for (std::size_t i = 0; i < n; ++i) {
-        const std::size_t b = c.lines[i], e = i + 1 < n ? c.lines[i + 1] : c.text.size();
+        const std::size_t b = c.lines.start(i), e = i + 1 < n ? c.lines.start(i + 1) : c.text.size();
         const std::string line = trim(c.text.substr(b, e - b));
         const bool directive = continued || (!line.empty() && line[0] == '#');
         continued = directive && !line.empty() && line.back() == '\\';
@@ -229,7 +182,7 @@ std::vector<Found> registrations(const Code& c, const Lines& l) {
     std::vector<Found> out;
     const std::string& s = c.text;
     for (std::size_t i = 0; i < s.size();) {
-        if ((s[i] == '"' || s[i] == '\'') && !separator(s, i)) {
+        if (literal_at(s, i)) {
             i = after_literal(s, i);
             continue;
         }
@@ -449,7 +402,7 @@ bool member_declarators(const std::string& d, std::vector<std::array<std::string
             std::size_t k = brace ? i : i + 1;
             int depth = 0;
             for (; k < d.size(); ++k) {
-                if ((d[k] == '"' || d[k] == '\'') && !separator(d, k)) {
+                if (literal_at(d, k)) {
                     k = after_literal(d, k) - 1;
                     continue;
                 }
@@ -482,7 +435,7 @@ bool struct_body_members(const std::string& s, std::size_t open, const std::stri
     int depth = 0;
     std::size_t from = open + 1;
     for (std::size_t k = open; k < s.size();) {
-        if ((s[k] == '"' || s[k] == '\'') && !separator(s, k)) {
+        if (literal_at(s, k)) {
             k = after_literal(s, k);
             continue;
         }
@@ -656,7 +609,7 @@ std::vector<std::string> parameters_of(const std::string& s, std::size_t open, s
     int depth = 0;
     std::size_t start = open + 1;
     for (std::size_t i = open + 1; i < close;) {
-        if ((s[i] == '"' || s[i] == '\'') && !separator(s, i)) {
+        if (literal_at(s, i)) {
             i = after_literal(s, i);
             continue;
         }
@@ -715,7 +668,7 @@ std::vector<std::vector<std::string>> declarations(const std::string& s, const s
     const std::string word = call_op ? "operator" : fn;
     int depth = 0;
     for (std::size_t i = from; i < to;) {
-        if ((s[i] == '"' || s[i] == '\'') && !separator(s, i)) {
+        if (literal_at(s, i)) {
             i = after_literal(s, i);
             continue;
         }
@@ -1539,7 +1492,7 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
                              const std::map<std::string, std::string>& unsaved) {
     if (ends_with(rel, ".msg")) return {show_msg(root, rel, text)};
     std::vector<Shown> out;
-    const Code code = code_of(text);
+    const Code code(text);
     const Lines lines = lines_of(code);
     const auto found = registrations(code, lines);
     if (found.empty()) return out;

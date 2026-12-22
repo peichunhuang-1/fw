@@ -21,6 +21,7 @@
 #include "robots_root.hpp"
 #include "fw/tree_file.hpp"
 #include "sha256.hpp"
+#include "text.hpp"
 #include "yaml_reader.hpp"
 
 namespace fw {
@@ -1580,13 +1581,6 @@ private:
         return true;
     }
 
-    static std::string trim(std::string s) {
-        const auto b = s.find_first_not_of(" \t");
-        if (b == std::string::npos) return {};
-        const auto e = s.find_last_not_of(" \t");
-        return s.substr(b, e - b + 1);
-    }
-
     void edges(const YAML::Node& n, GraphSpec& g, std::vector<EdgeSrc>* srcs = nullptr) {
         if (!n.IsSequence()) {
             error(n, "edges is a list: '- a.out -> b.in', '- a.out -> [b.in, c.in]' or '- { from, to, qos }'");
@@ -1605,15 +1599,15 @@ private:
                     error(e, "edge '" + s + "' is written 'a.out -> b.in'");
                     continue;
                 }
-                from = trim(s.substr(0, arrow));
-                std::string rhs = trim(s.substr(arrow + 2));
+                from = internal::trim(s.substr(0, arrow));
+                std::string rhs = internal::trim(s.substr(arrow + 2));
                 if (!rhs.empty() && rhs.front() == '[') {
                     if (rhs.back() != ']') {
                         error(e, "edge '" + s + "': a list of targets is written [b.in, c.in]");
                         continue;
                     }
                     std::stringstream ss(rhs.substr(1, rhs.size() - 2));
-                    for (std::string item; std::getline(ss, item, ',');) to.push_back(trim(item));
+                    for (std::string item; std::getline(ss, item, ',');) to.push_back(internal::trim(item));
                 } else {
                     to.push_back(rhs);
                 }
