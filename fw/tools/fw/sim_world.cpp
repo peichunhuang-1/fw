@@ -4,12 +4,14 @@
 
 #include "fw/ros/fs_writers.hpp"
 #include "fw/ros/sim_world.hpp"
+#endif
 
 #include "cli.hpp"
 
 namespace fw_cli {
+#ifdef FW_WITH_ROS_WRITERS
 // ---- fw sim world (sim-protocol.md): the world as a box would find it, without starting one ----
-int sim_world(int argc, char** argv) {
+static int sim_world(int argc, char** argv) {
     std::string graph, instance;
     bool json = false;
     int timeout_s = 10;
@@ -17,9 +19,13 @@ int sim_world(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--json") json = true;
         else if (a == "--instance" && i + 1 < argc) instance = argv[++i];
-        else if (a == "--timeout" && i + 1 < argc) timeout_s = std::atoi(argv[++i]);
-        else if (!a.empty() && a[0] != '-' && graph.empty()) graph = a;
-        else return usage();
+        else if (a == "--timeout" && i + 1 < argc) {
+            std::int64_t s = 0;
+            if (!fw::detail::parse_param(argv[++i], s) || s < 0 || s > 3600)
+                return bad_usage("sim world", std::string("--timeout ") + argv[i] + ": it takes seconds, to 3600");
+            timeout_s = static_cast<int>(s);
+        } else if (!a.empty() && a[0] != '-' && graph.empty()) graph = a;
+        else return bad_argument("sim world", a);
     }
     std::optional<fw::GraphFile> gf;
     if (!graph.empty()) {
@@ -107,5 +113,15 @@ int sim_world(int argc, char** argv) {
     }
     return ok ? 0 : 1;
 }
-}  // namespace fw_cli
 #endif
+
+int sim(int argc, char** argv) {
+    if (argc < 1 || std::strcmp(argv[0], "world") != 0) return bad_usage("sim", "its subcommand is world");
+#ifdef FW_WITH_ROS_WRITERS
+    return sim_world(argc - 1, argv + 1);
+#else
+    std::fprintf(stderr, "fw sim world: this fw was built without ROS 2\n");
+    return 1;
+#endif
+}
+}  // namespace fw_cli

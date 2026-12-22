@@ -61,8 +61,24 @@ using fw::internal::starts_with;
 using fw::internal::strings_json;
 using fw::internal::trim;
 namespace fs = std::filesystem;
-// main.cpp
-int usage();
+// commands.cpp
+struct Command {
+    const char* name;
+    const char* group;                  // its heading in fw help
+    const char* arguments;              // in fw help's list
+    const char* summary;                // the same
+    int (*run)(int argc, char** argv);  // with what follows the name
+    std::string usage;                  // its lines: "fw <name> ..."; one that goes on is indented
+    std::string about;                  // what fw help <name> says besides; may be empty
+};
+const Command* find_command(const std::string& name);  // null: there is none
+std::string command_list();                            // fw help's
+int print_command_help(const std::string& name);       // "": the list
+// What is wrong with the arguments of command ("launch", "spec show"), then its lines of the usage, on stderr; 2
+int bad_usage(const std::string& command, const std::string& why);
+// An argument that command does not read: an option there is not or with no value after it, or one argument too many
+int bad_argument(const std::string& command, const std::string& arg);
+int completion(int argc, char** argv);
 
 // cli.cpp
 void print_all(const char* prefix, const std::vector<std::string>& lines);
@@ -361,8 +377,6 @@ int explain(int argc, char** argv);
 // A diagnostic code's cause and minimal fix (fw explain); null for a code it does not know
 const char* explanation_cause(const std::string& code);
 const char* explanation_fix(const std::string& code);
-int completion(int argc, char** argv);
-int print_command_help(const std::string& cmd);
 
 // robots.cpp
 int robots(int argc, char** argv);
@@ -371,5 +385,5 @@ int robots(int argc, char** argv);
 int skill(int argc, char** argv);
 
 // sim_world.cpp
-int sim_world(int argc, char** argv);
+int sim(int argc, char** argv);
 }  // namespace fw_cli

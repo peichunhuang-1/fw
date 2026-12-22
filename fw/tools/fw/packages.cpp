@@ -8,10 +8,7 @@ int packages(int argc, char** argv) {
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--json") json = true;
-        else {
-            std::fprintf(stderr, "fw packages: unknown option '%s'\n", a.c_str());
-            return usage();
-        }
+        else return bad_argument("packages", a);
     }
 
     const auto idx = fw::read_package_index();

@@ -144,9 +144,9 @@ int launch(int argc, char** argv) {
         } else if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "--no-run") run = false;
         else if (!a.empty() && a[0] != '-' && graph.empty()) graph = a;
-        else return usage();
+        else return bad_argument("launch", a);
     }
-    if (graph.empty()) return usage();
+    if (graph.empty()) return bad_usage("launch", "name the graph file");
     if (run)  // a domain above 101 starts most times, and fails now and then: say it before it does
         if (const auto d = fw::cli::domain_id_problem(); !d.empty())
             std::fprintf(stderr, "fw launch: warning: %s\n", d.c_str());

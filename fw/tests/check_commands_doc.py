@@ -5,14 +5,13 @@
 
 What fw reads comes from its source. UNITS names, for each command, the functions that read its arguments; in them,
 each comparison of an argument with an option ("--json", "-o") is an option the command reads, and each comparison
-of sub with a word ("set") is one of its subcommands. Then, in the usage (fw and fw rec without arguments, and
-fw_container's when it is given) and in the code block of docs/reference/commands.md and docs/en/reference/commands.md:
+of sub with a word ("set") is one of its subcommands. Then, in the usage (fw help <command>, and fw_container's when it
+is given) and in the code block of docs/reference/commands.md and docs/en/reference/commands.md:
 - each command has its lines, and each of its subcommands is on one of them;
 - each option a command reads is on one of its lines, and each option on its lines is one it reads.
---root may be in a note instead: the usage's "options: --root <project>", and the paragraph of commands.md with
-`--root <project>` that names the command.
+In commands.md, --root may be in a note instead: the paragraph with `--root <project>` that names the command.
 
-It fails too when main() runs a command that UNITS does not have, or when a function that UNITS does not list
+It fails too when fw help lists a command that UNITS does not have, or when a function that UNITS does not list
 compares an argument with an option: a new command, or a new function that reads options, is added to UNITS.
 """
 
@@ -58,7 +57,7 @@ COMMON = "--root"
 
 # A function's first line, at the left margin: <type> <name>(
 SIGNATURE = re.compile(r"^(?:static\s+|inline\s+)?[A-Za-z_][\w:]*(?:<[^;{}()\n]*>)?[ *&]+(\w+)\([^;\n]*$", re.M)
-COMPARED = re.compile(r'(?:==\s*|strcmp\([^,()]*,\s*)"(--?[a-z][a-z0-9-]*)"')
+COMPARED = re.compile(r'(?:[=!]=\s*|strcmp\([^,()]*,\s*)"(--?[a-z][a-z0-9-]*)"')
 SUBCOMMAND = re.compile(r'\bsub\s*[!=]=\s*"(\w+)"')
 OPTION = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*|-[a-z])(?![\w-])")
 
@@ -137,11 +136,11 @@ def check(label, lines, units, reads, subcommands, root_noted):
     return by_unit
 
 
-def usage_of(*cmd):
+def output_of(code, *cmd):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    if r.returncode != 2:
-        problems.append(f"{' '.join(cmd)}: exit code {r.returncode}, not 2 (the usage)")
-    return r.stderr
+    if r.returncode != code:
+        problems.append(f"{' '.join(cmd)}: exit code {r.returncode}, not {code}")
+    return r.stdout + r.stderr
 
 
 def code_block(text):
@@ -175,22 +174,22 @@ def main():
             problems.append(
                 f"{name}() compares an argument with {m.group(1)}: UNITS does not say whose command it reads"
             )
-    run = set(re.findall(r'strcmp\(argv\[1\],\s*"(\w+)"\)', funcs.get("main", "")))
-    for c in sorted(run - {u.split()[0] for u in UNITS}):
-        problems.append(f"fw {c}: main() runs it, and UNITS does not have it")
-    for c in sorted({u.split()[0] for u in UNITS} - run):
-        problems.append(f"UNITS: fw {c}: main() does not run it")
+    run = re.findall(r"^  ([a-z]+) ", output_of(0, fw, "help"), re.M)
+    for c in sorted(set(run) - {u.split()[0] for u in UNITS}):
+        problems.append(f"fw {c}: fw help lists it, and UNITS does not have it")
+    for c in sorted({u.split()[0] for u in UNITS} - set(run)):
+        problems.append(f"UNITS: fw {c}: fw help does not list it")
     options = functions((source / "tools/fw_container.cpp").read_text()).get("read_options", "")
     reads[CONTAINER] = set(COMPARED.findall(options))
     if not reads[CONTAINER]:
         problems.append("tools/fw_container.cpp: no read_options() that reads options")
 
-    usage = usage_of(fw) + usage_of(fw, "rec")
+    usage = "".join(output_of(0, fw, "help", c).split("\n\n")[0] + "\n" for c in run)
     units = list(UNITS)
     if container:
-        usage += usage_of(container)
+        usage += output_of(2, container)
         units.append(CONTAINER)
-    check("usage", usage.splitlines(), units, reads, subcommands, lambda unit: "options: --root <project>" in usage)
+    check("usage", usage.splitlines(), units, reads, subcommands, lambda unit: False)
 
     for doc in ("docs/reference/commands.md", "docs/en/reference/commands.md"):
         text = (source / doc).read_text()

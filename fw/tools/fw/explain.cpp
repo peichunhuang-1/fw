@@ -218,17 +218,11 @@ int explain(int argc, char** argv) {
         if (a == "--json") json = true;
         else if (a == "--list") list = true;
         else if (!a.empty() && a[0] != '-' && code.empty()) code = a;
-        else {
-            std::fprintf(stderr, "fw explain: unexpected '%s'\n", a.c_str());
-            return usage();
-        }
+        else return bad_argument("explain", a);
     }
     const auto& all = explanations();
     if (list || code.empty()) {
-        if (!list) {
-            std::fprintf(stderr, "usage: fw explain <code> [--json] | fw explain --list [--json]\n");
-            return 2;
-        }
+        if (!list) return bad_usage("explain", "name a code, or --list for all of them");
         if (json) {
             std::string out = "{\"fw_explain\":1,\"codes\":[";
             for (std::size_t i = 0; i < all.size(); ++i) out += (i ? "," : "") + json_of(all[i]);

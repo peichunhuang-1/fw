@@ -293,7 +293,7 @@ int types(int argc, char** argv) {
         if (a == "--json") json = true;
         else if (a == "--stdin-files") stdin_files = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else return usage();
+        else return bad_argument("types", a);
     }
     if (root.empty()) root = project_root_from(fs::current_path());
     std::map<std::string, std::string> unsaved;

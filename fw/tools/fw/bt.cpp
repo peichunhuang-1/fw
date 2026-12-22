@@ -69,9 +69,11 @@ std::string under_graphs(const fs::path& p, std::string& graphs, const char* wha
 }
 
 int bt(int argc, char** argv) {
-    if (argc < 1) return usage();
-    const std::string sub = argv[0];
+    const std::string sub = argc > 0 ? argv[0] : "", command = "bt " + sub;
     if (sub == "trace") return fw::rec::bt_trace_command(argc - 1, argv + 1);
+    if (sub != "import" && sub != "export")
+        return bad_usage("bt",
+                         argc > 0 ? "there is no '" + sub + "': import, export or trace" : "import, export or trace?");
     std::vector<std::string> args;
     bool force = false, json = false;
     std::string out;
@@ -80,11 +82,11 @@ int bt(int argc, char** argv) {
         if (a == "--force" && sub == "import") force = true;
         else if (a == "--json") json = true;
         else if (a == "-o" && sub == "export" && i + 1 < argc) out = argv[++i];
-        else if (!a.empty() && a[0] != '-') args.push_back(a);
-        else return usage();
+        else if (!a.empty() && a[0] != '-' && args.size() < (sub == "import" ? 2 : 1)) args.push_back(a);
+        else return bad_argument(command, a);
     }
     if (sub == "import") {
-        if (args.size() != 2) return usage();
+        if (args.size() != 2) return bad_usage(command, "name the XML file and the folder for its tree files");
         std::string graphs;
         std::string dir = under_graphs(args[1], graphs, "the folder for the tree files", "fw bt");
         if (dir.empty() && graphs.empty()) return 1;
@@ -103,28 +105,25 @@ int bt(int argc, char** argv) {
         }
         return r.report.errors.empty() ? 0 : 1;
     }
-    if (sub == "export") {
-        if (args.size() != 1) return usage();
-        std::string graphs;
-        const std::string tree = under_graphs(args[0], graphs, "a tree file", "fw bt");
-        if (tree.empty()) return 1;
-        auto r = fw::btxml::export_tree(graphs, tree, bt_catalog());
-        std::vector<std::string> written;
-        if (r.report.errors.empty() && !out.empty()) {
-            std::ofstream f(out, std::ios::binary | std::ios::trunc);
-            f << r.xml;
-            if (!f.flush()) r.report.errors.push_back({"", 0, "cannot write " + out});
-            else written.push_back(out);
-        }
-        if (json) {
-            std::printf("%s\n", fw::btxml::report_json(r.report, written, out.empty() ? &r.xml : nullptr).c_str());
-        } else {
-            print_report(r.report);
-            if (r.report.errors.empty() && out.empty()) std::fputs(r.xml.c_str(), stdout);
-            for (const auto& w : written) std::fprintf(stderr, "fw bt export: wrote %s\n", w.c_str());
-        }
-        return r.report.errors.empty() ? 0 : 1;
+    if (args.empty()) return bad_usage(command, "name the tree file");
+    std::string graphs;
+    const std::string tree = under_graphs(args[0], graphs, "a tree file", "fw bt");
+    if (tree.empty()) return 1;
+    auto r = fw::btxml::export_tree(graphs, tree, bt_catalog());
+    std::vector<std::string> written;
+    if (r.report.errors.empty() && !out.empty()) {
+        std::ofstream f(out, std::ios::binary | std::ios::trunc);
+        f << r.xml;
+        if (!f.flush()) r.report.errors.push_back({"", 0, "cannot write " + out});
+        else written.push_back(out);
     }
-    return usage();
+    if (json) {
+        std::printf("%s\n", fw::btxml::report_json(r.report, written, out.empty() ? &r.xml : nullptr).c_str());
+    } else {
+        print_report(r.report);
+        if (r.report.errors.empty() && out.empty()) std::fputs(r.xml.c_str(), stdout);
+        for (const auto& w : written) std::fprintf(stderr, "fw bt export: wrote %s\n", w.c_str());
+    }
+    return r.report.errors.empty() ? 0 : 1;
 }
 }  // namespace fw_cli

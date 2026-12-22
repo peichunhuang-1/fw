@@ -172,10 +172,7 @@ int docs_generate(int argc, char** argv) {
         else if (a == "--out" && i + 1 < argc) out_dir = argv[++i];
         else if (a == "--format" && i + 1 < argc) format = argv[++i];
         else if (a == "--manifest" && i + 1 < argc) manifest = argv[++i];
-        else {
-            std::fprintf(stderr, "fw docs generate: unknown option '%s'\n", a.c_str());
-            return 2;
-        }
+        else return bad_argument("docs generate", a);
     }
     if (root.empty()) root = project_root_from(fs::current_path());
     if (root.empty()) {
@@ -219,10 +216,7 @@ int docs_list(int argc, char** argv) {
         else if (a == "--json") json = true;
         else if (a == "--package" && i + 1 < argc) pkg_filter = argv[++i];
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else {
-            std::fprintf(stderr, "fw docs list: unknown option '%s'\n", a.c_str());
-            return 2;
-        }
+        else return bad_argument("docs list", a);
     }
     if (!f_types && !f_blocks && !f_subgraphs && !f_trees) f_types = true;
     if (root.empty()) root = project_root_from(fs::current_path());
@@ -283,20 +277,10 @@ int docs_show(int argc, char** argv) {
         if (a == "--expand") expand = true;
         else if (a == "--json") json = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else if (a.rfind("--", 0) == 0) {
-            std::fprintf(stderr, "fw docs show: unknown option '%s'\n", a.c_str());
-            return 2;
-        } else if (query.empty()) {
-            query = a;
-        } else {
-            std::fprintf(stderr, "fw docs show: unexpected argument '%s'\n", a.c_str());
-            return 2;
-        }
+        else if (query.empty() && !starts_with(a, "-")) query = a;
+        else return bad_argument("docs show", a);
     }
-    if (query.empty()) {
-        std::fprintf(stderr, "fw docs show: missing <id-or-name>\n");
-        return 2;
-    }
+    if (query.empty()) return bad_usage("docs show", "name a type (fw docs list has them)");
     if (root.empty()) root = project_root_from(fs::current_path());
 
     std::vector<std::string> warnings;
@@ -327,11 +311,8 @@ int docs(int argc, char** argv) {
         if (sub == "generate") return docs_generate(argc - 1, argv + 1);
         if (sub == "list") return docs_list(argc - 1, argv + 1);
         if (sub == "show") return docs_show(argc - 1, argv + 1);
-        if (sub == "--path" && argc == 1) {
-            // print user docs directory below
-        } else {
-            return usage();
-        }
+        if (sub != "--path") return bad_argument("docs", sub);
+        if (argc > 1) return bad_argument("docs", argv[1]);
     }
     const auto dir = user_docs_dir();
     if (!dir) {

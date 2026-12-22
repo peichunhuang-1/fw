@@ -143,11 +143,12 @@ int scaffold(int argc, char** argv) {
         } else if (!a.empty() && a[0] != '-' && r.name.empty()) {
             r.name = a;
         } else {
-            return usage();
+            return bad_argument("scaffold", a);
         }
     }
-    const bool bt = is_bt_kind(r.kind);
-    if (r.name.empty() || (r.kind != "algorithm" && r.kind != "driver" && r.kind != "device" && !bt)) return usage();
+    if (r.name.empty()) return bad_usage("scaffold", "name what to make");
+    if (r.kind != "algorithm" && r.kind != "driver" && r.kind != "device" && !is_bt_kind(r.kind))
+        return bad_usage("scaffold", r.kind.empty() ? "give its --kind" : "there is no kind '" + r.kind + "'");
     SpecResult out;
     return scaffold_block(r, true, out);
 }

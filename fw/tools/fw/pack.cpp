@@ -341,7 +341,7 @@ bool read_pack_options(int argc, char** argv, PackOptions& o) {
         else if (a == "--allow-todo") o.allow_todo = true;
         else if (a == "--verify") o.verify = true;
         else {
-            std::fprintf(stderr, "fw pack: unknown option '%s'\n", a.c_str());
+            bad_argument("pack", a);
             return false;
         }
     }
@@ -748,7 +748,7 @@ private:
 
 int pack(int argc, char** argv) {
     PackOptions options;
-    if (!read_pack_options(argc, argv, options)) return usage();
+    if (!read_pack_options(argc, argv, options)) return 2;
     return Pack(std::move(options)).run() ? 0 : 1;
 }
 

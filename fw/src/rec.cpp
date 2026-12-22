@@ -31,6 +31,7 @@
 #include "fw/descriptor.hpp"
 #include "fw/runtime_dir.hpp"
 #include "fw/sim_protocol.hpp"
+#include "cli_usage.hpp"
 #include "sha256.hpp"
 #include "text.hpp"
 
@@ -40,9 +41,12 @@ using bt::Status;
 
 namespace {
 
+using internal::bad_argument;
+using internal::bad_usage;
 using internal::ends_with;
 using internal::json_string;
 using internal::read_text;
+using internal::starts_with;
 
 struct FileCloser {
     void operator()(std::FILE* f) const {
@@ -1154,28 +1158,29 @@ int rec_mv(const Project& p, const std::string& arg, const std::string& to) {
     return 0;
 }
 
-int rec_usage() {
-    std::fprintf(
-        stderr,
-        "usage: fw rec list [--graph <name>] [--since <time>] [--all] [--runtime-dir <dir>] [--json]\n"
-        "       fw rec show <session> [--json]\n"
-        "       fw rec mv <session> <new name>\n"
-        "       fw rec note <session> <text>\n"
-        "       fw rec recover <session>\n"
-        "       fw rec rm <session> [--yes]\n"
-        "       fw rec prune (--older-than <time> | --keep <n>) [--graph <name>] [--yes]\n"
-        "         (time: 2026-11-10, 2026-11-10T08:00, or back from now: 30m, 2h, 3d, 1w;\n"
-        "          session: its name or a unique prefix; options: --root <project>, --runtime-dir <dir>)\n"
-        "  Recordings are looked for in the project's out/runs, FW_RUNTIME_DIR's and ~/.local/share/fw/<package>'s\n"
-        "  (--all: every package's there); --runtime-dir <dir>: only that folder's.\n");
-    return 2;
-}
-
 }  // namespace
 
+const char* const kRecUsage =
+    "fw rec list [--graph <name>] [--since <time>] [--all] [--json] [--root <project>] [--runtime-dir <dir>]\n"
+    "fw rec show <session> [--json] [--root <project>] [--runtime-dir <dir>]\n"
+    "fw rec mv <session> <new name> [--root <project>] [--runtime-dir <dir>]\n"
+    "fw rec note <session> <text> [--root <project>] [--runtime-dir <dir>]\n"
+    "fw rec recover <session> [--root <project>] [--runtime-dir <dir>]\n"
+    "fw rec rm <session> [--yes] [--root <project>] [--runtime-dir <dir>]\n"
+    "fw rec prune (--older-than <time> | --keep <n>) [--graph <name>] [--yes] [--root <project>]\n"
+    "             [--runtime-dir <dir>]\n";
+
 int rec_command(int argc, char** argv, const std::string& default_root) {
-    if (argc < 1) return rec_usage();
-    const std::string sub = argv[0];
+    // How many arguments each takes, options aside; a note's text is the rest of the line
+    static const std::map<std::string, std::size_t> takes = {{"list", 0},    {"show", 1}, {"mv", 2},   {"note", 2},
+                                                             {"recover", 1}, {"rm", 1},   {"prune", 0}};
+    const std::string sub = argc > 0 ? argv[0] : "", command = "rec " + sub;
+    const auto wants = takes.find(sub);
+    if (wants == takes.end())
+        return bad_usage(kRecUsage, "rec",
+                         (argc > 0 ? "there is no '" + sub + "'; there are" : std::string("give its subcommand:")) +
+                             " list, show, mv, note, recover, rm and prune");
+    const std::string lines = internal::usage_lines(kRecUsage, command);
     std::vector<std::string> args;
     std::string root = default_root, graph, runtime_dir;
     bool json = false, yes = false, all = false;
@@ -1185,6 +1190,8 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
         const std::string a = argv[i];
         auto value = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };
         const char* v = nullptr;
+        const bool text = sub == "note" && !args.empty();
+        if (starts_with(a, "-") && !text && !internal::has_option(lines, a)) return bad_argument(kRecUsage, command, a);
         if (a == "--json") json = true;
         else if (a == "--yes") yes = true;
         else if (a == "--all") all = true;
@@ -1201,11 +1208,19 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
         } else if (a == "--keep" && (v = value())) {
             char* end = nullptr;
             const long n = std::strtol(v, &end, 10);
-            if (!*v || *end || n < 0) return rec_usage();
+            if (!*v || *end || n < 0)
+                return bad_usage(kRecUsage, command, std::string("--keep ") + v + ": it takes a number of recordings");
             keep = n;
-        } else if (a.empty() || a[0] != '-' || sub == "note") args.push_back(a);
-        else return rec_usage();
+        } else if (text || (!starts_with(a, "-") && args.size() < wants->second)) args.push_back(a);
+        else return bad_argument(kRecUsage, command, a);
     }
+    if (args.size() < wants->second)
+        return bad_usage(kRecUsage, command,
+                         args.empty()  ? "name the recording (fw rec list has them)"
+                         : sub == "mv" ? "give its new name"
+                                       : "give the text");
+    if (sub == "prune" && !older && !keep)
+        return bad_usage(kRecUsage, command, "say what goes: --older-than or --keep");
     // Where recordings may be: the project's, FW_RUNTIME_DIR's, the package's runtime folder;
     // --all: every package's runtime folder; --runtime-dir: only that one
     Project p{root, {}};
@@ -1240,23 +1255,17 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
                      "--runtime-dir (--all: every package's under ~/.local/share/fw)\n");
         return 2;
     }
-    if (sub == "list" && args.empty()) return rec_list(p, graph, since, json);
-    if (sub == "show" && args.size() == 1) return rec_show(p, args[0], json);
-    if (sub == "note" && args.size() >= 2) {
-        std::string text;
-        for (std::size_t i = 1; i < args.size(); ++i) text += (i > 1 ? " " : "") + args[i];
-        return rec_note(p, args[0], text);
-    }
-    if (sub == "recover" && args.size() == 1) return rec_recover(p, args[0]);
-    if (sub == "mv" && args.size() == 2) return rec_mv(p, args[0], args[1]);
-    if (sub == "rm" && args.size() == 1) {
-        auto s = find_session(p, args[0]);
-        if (!s) return 1;
-        return remove_sessions({*s}, yes);
-    }
-    if (sub == "prune" && args.empty() && (older || keep)) return rec_prune(p, older, keep, graph, yes);
-    return rec_usage();
+    if (sub == "list") return rec_list(p, graph, since, json);
+    if (sub == "show") return rec_show(p, args[0], json);
+    if (sub == "note") return rec_note(p, args[0], internal::joined({args.begin() + 1, args.end()}, " "));
+    if (sub == "recover") return rec_recover(p, args[0]);
+    if (sub == "mv") return rec_mv(p, args[0], args[1]);
+    if (sub == "prune") return rec_prune(p, older, keep, graph, yes);
+    const auto s = find_session(p, args[0]);
+    return s ? remove_sessions({*s}, yes) : 1;
 }
+
+const char* const kTraceUsage = "fw bt trace <file.mcap> [--block <name>] [--at <seconds>] [--json]\n";
 
 int bt_trace_command(int argc, char** argv) {
     std::string file, block;
@@ -1270,20 +1279,13 @@ int bt_trace_command(int argc, char** argv) {
             char* end = nullptr;
             const double v = std::strtod(argv[++i], &end);
             if (end == argv[i] || *end) {
-                std::fprintf(stderr, "fw bt trace: --at takes seconds from the block's first trace, e.g. 12.5\n");
-                return 2;
+                return bad_usage(kTraceUsage, "bt trace", "--at takes seconds from the block's first trace, e.g. 12.5");
             }
             at = v;
         } else if (file.empty() && !a.empty() && a[0] != '-') file = a;
-        else {
-            std::fprintf(stderr, "usage: fw bt trace <file.mcap> [--block <name>] [--at <seconds>] [--json]\n");
-            return 2;
-        }
+        else return bad_argument(kTraceUsage, "bt trace", a);
     }
-    if (file.empty()) {
-        std::fprintf(stderr, "usage: fw bt trace <file.mcap> [--block <name>] [--at <seconds>] [--json]\n");
-        return 2;
-    }
+    if (file.empty()) return bad_usage(kTraceUsage, "bt trace", "name the recording's file");
     std::string error;
     const auto trees = trace_at(file, block, at, &error);
     if (trees.empty()) {

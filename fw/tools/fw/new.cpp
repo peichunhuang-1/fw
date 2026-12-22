@@ -81,9 +81,9 @@ int new_project(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--path" && i + 1 < argc) path = argv[++i];
         else if (!a.empty() && a[0] != '-' && name.empty()) name = a;
-        else return usage();
+        else return bad_argument("new", a);
     }
-    if (name.empty()) return usage();
+    if (name.empty()) return bad_usage("new", "name the project");
     // A ROS package name: lowercase letters, digits and _, starting with a letter
     bool valid = std::islower(static_cast<unsigned char>(name[0])) != 0;
     for (char c : name)
@@ -163,11 +163,11 @@ int skill(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--update") update = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else return usage();
+        else return bad_argument("skill", a);
     }
     const std::string text = claude_skill();
     if (!update) {
-        if (!root.empty()) return usage();
+        if (!root.empty()) return bad_usage("skill", "--root goes with --update");
         std::fwrite(text.data(), 1, text.size(), stdout);
         return 0;
     }

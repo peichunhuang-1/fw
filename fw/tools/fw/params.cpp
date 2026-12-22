@@ -26,17 +26,24 @@ int print_set(const YAML::Node& r, const std::string& error, const std::string& 
 }  // namespace
 
 int params(int argc, char** argv) {
-    if (argc < 1) return usage();
-    const std::string sub = argv[0];
+    const std::string sub = argc > 0 ? argv[0] : "", command = "params " + sub;
+    if (sub != "set" && sub != "diff" && sub != "commit" && sub != "discard")
+        return bad_usage("params", argc > 0 ? "there is no '" + sub + "': set, diff, commit or discard"
+                                            : "set, diff, commit or discard?");
     std::string root, group, runtime_dir;
     std::vector<std::string> rest;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else if (a == "--group" && i + 1 < argc) group = argv[++i];
+        else if (a == "--group" && sub != "set" && i + 1 < argc) group = argv[++i];
         else if (a == "--runtime-dir" && i + 1 < argc) runtime_dir = argv[++i];
-        else rest.push_back(a);
+        else if (sub == "set" ? rest.size() == 1 || (rest.empty() && !starts_with(a, "-"))  // a value may be -0.5
+                              : rest.empty() && !starts_with(a, "-"))
+            rest.push_back(a);
+        else return bad_argument(command, a);
     }
+    if (sub == "set" && rest.size() != 2)
+        return bad_usage(command, "name the parameter, config://<file>#/<key>, and its value");
     if (root.empty()) root = project_root_from(fs::current_path());
     else root = fs::absolute(root).lexically_normal().string();
     if (root.empty()) {
@@ -66,12 +73,13 @@ int params(int argc, char** argv) {
         const auto h = r.find('#');
         file = r.substr(0, h);
         scope = h == std::string::npos ? "" : r.substr(h + 1);
+        if (file.empty()) std::fprintf(stderr, "fw params: '%s' names no file: config://<file>\n", u.c_str());
         return !file.empty();
     };
     const std::string base = "\"root\":" + fw::json_string(rw_root);
     std::string error;
     if (sub == "set") {
-        if (rest.size() != 2 || !parse_uri(rest[0])) return usage();
+        if (!parse_uri(rest[0])) return 2;
         if (scope.empty() || scope[0] != '/') {
             std::fprintf(stderr, "fw params set: name the key with #/... (config://%s#/key)\n", file.c_str());
             return 2;
@@ -98,8 +106,7 @@ int params(int argc, char** argv) {
                                      error);
         return print_set(r, error, rest[0], rest[1], "the file");
     }
-    if (sub != "diff" && sub != "commit" && sub != "discard") return usage();
-    if (rest.size() > 1 || (rest.size() == 1 && !parse_uri(rest[0]))) return usage();
+    if (!rest.empty() && !parse_uri(rest[0])) return 2;
     if (!instance.empty()) {
         std::fprintf(stderr,
                      "fw params %s: name the overrides file itself (config://<file>.yaml); an instance's changes are "

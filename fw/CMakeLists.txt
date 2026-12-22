@@ -165,6 +165,7 @@ target_link_libraries(fw_rec PUBLIC fw_core PRIVATE ${FW_MCAP_TARGET})
 # One file per command (tools/fw/<command>.cpp); cli.hpp has what they share
 add_executable(fw
   tools/fw/main.cpp
+  tools/fw/commands.cpp
   tools/fw/cli.cpp
   tools/fw/check.cpp
   tools/fw/launch.cpp
@@ -627,6 +628,11 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_commands_doc.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_SOURCE_DIR} ${fw_container_usage})
   set_tests_properties(commands_doc PROPERTIES TIMEOUT 60)
+  # What fw says about a wrong argument or a missing project, for every command; bash's completion
+  add_test(NAME cli_arguments
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_arguments.py $<TARGET_FILE:fw>
+            "${fw_odd_scratch}/cli_arguments")
+  set_tests_properties(cli_arguments PROPERTIES TIMEOUT 120)
   # The spec reference page has every kind and key of fw spec schema, zh and en
   add_test(NAME spec_doc
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_spec_doc.py $<TARGET_FILE:fw> ${CMAKE_CURRENT_SOURCE_DIR})
@@ -1028,7 +1034,7 @@ endif()
 # the docs' and these, which run no box: a new test has it until it is named here.
 set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
 manifest_ros|rules|line_ends|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
-graph_file|text|damaged_files|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
+graph_file|text|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
   set(fw_domain 1)

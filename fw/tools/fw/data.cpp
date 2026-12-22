@@ -4,20 +4,27 @@
 namespace fw_cli {
 // ---- fw data: backups of data:// files; restore goes through fw_agent, which knows the boxes using them ----
 int data(int argc, char** argv) {
-    if (argc < 1) return usage();
-    const std::string sub = argv[0];
+    const std::string sub = argc > 0 ? argv[0] : "";
+    if (sub != "backups" && sub != "restore")
+        return bad_usage("data", argc > 0 ? "there is no '" + sub + "': backups or restore" : "backups or restore?");
+    const std::string command = "data " + sub;
     std::string root, uri;
     std::optional<long> backup;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else if (a == "--backup" && i + 1 < argc) backup = std::strtol(argv[++i], nullptr, 10);
-        else if (uri.empty()) uri = a;
-        else return usage();
+        else if (a == "--backup" && sub == "restore" && i + 1 < argc) {
+            std::int64_t n = 0;
+            if (!fw::detail::parse_param(argv[++i], n) || n < 0)
+                return bad_usage(command,
+                                 std::string("--backup ") + argv[i] + ": it takes a number of fw data backups");
+            backup = n;
+        } else if (uri.empty() && !a.empty() && a[0] != '-') uri = a;
+        else return bad_argument(command, a);
     }
-    if ((sub != "backups" && sub != "restore") || uri.empty() || (sub == "restore") != backup.has_value() ||
-        (backup && *backup < 0))
-        return usage();
+    if (uri.empty()) return bad_usage(command, "name the file: data://<file>");
+    if (sub == "restore" && !backup)
+        return bad_usage(command, "say which with --backup <n> (fw data backups lists them)");
     if (uri.rfind("data://", 0) != 0 || uri.size() == 7) {
         std::fprintf(stderr, "fw data: '%s' is not a data:// URI\n", uri.c_str());
         return 1;

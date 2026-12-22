@@ -1979,8 +1979,6 @@ std::string spec_json(const SpecView& v) {
     return s + "}";
 }
 
-namespace {}  // namespace
-
 bool parse_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
                      SpecResult& out) {
     return read_spec_node(doc, block, structure, is_block, out);
@@ -1996,9 +1994,9 @@ int scaffold_spec(int argc, char** argv) {
         else if (a == "--edits") edits_only = true;
         else if (a == "--stdin-files") stdin_files = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else return usage();
+        else return bad_argument("scaffold", a);
     }
-    if (spec_file.empty()) return usage();
+    if (spec_file.empty()) return bad_usage("scaffold", "--spec needs a file, or - for the standard input");
     std::string text;
     if (spec_file == "-") {
         text.assign(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
@@ -2082,14 +2080,17 @@ int scaffold_spec(int argc, char** argv) {
 }
 
 int spec(int argc, char** argv) {
-    const std::string sub = argc > 0 ? argv[0] : "";
+    const std::string sub = argc > 0 ? argv[0] : "", command = "spec " + sub;
+    if (sub != "schema" && sub != "check" && sub != "show" && sub != "list" && sub != "apply")
+        return bad_usage("spec", argc > 0 ? "there is no '" + sub + "': schema, check, show, list or apply"
+                                          : "schema, check, show, list or apply?");
     bool json = false, stdin_files = false, edits_only = false;
     std::string root, target, edit_target;
     std::vector<RenamePair> cli_renames;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--json") json = true;
-        else if (a == "--root" && i + 1 < argc) root = argv[++i];
+        else if (a == "--root" && sub != "schema" && i + 1 < argc) root = argv[++i];
         else if (a == "--stdin-files" && (sub == "show" || sub == "list" || sub == "check" || sub == "apply"))
             stdin_files = true;
         else if (a == "--edit" && sub == "check" && i + 1 < argc) edit_target = argv[++i];
@@ -2097,19 +2098,21 @@ int spec(int argc, char** argv) {
         else if (a == "--rename" && (sub == "apply" || sub == "check") && i + 1 < argc) {
             const std::string pair = argv[++i];
             const auto eq = pair.find('=');
-            if (eq == std::string::npos || eq == 0 || eq + 1 >= pair.size()) return usage();
+            if (eq == std::string::npos || eq == 0 || eq + 1 >= pair.size())
+                return bad_usage(command, "--rename " + pair + ": it takes <old>=<new>");
             cli_renames.push_back({pair.substr(0, eq), pair.substr(eq + 1)});
         } else if (!a.empty() && a[0] != '-' && (sub == "show" || sub == "apply") && target.empty()) target = a;
-        else return usage();
+        else return bad_argument(command, a);
     }
-    if (sub == "schema" && root.empty()) {
+    if (sub == "schema") {
         std::printf("%s%s", json ? schema_json().c_str() : schema_text().c_str(), json ? "\n" : "");
         return 0;
     }
-    if (sub == "show" && !target.empty()) return spec_show(target, json, stdin_files, root);
     if (sub == "list") return spec_list(json, stdin_files, root);
-    if (sub == "apply" && !target.empty()) return spec_apply(target, json, stdin_files, edits_only, cli_renames, root);
-    if (sub != "check") return usage();
+    if ((sub == "show" || sub == "apply") && target.empty())
+        return bad_usage(command, "name the file: <file>[#<name>]");
+    if (sub == "show") return spec_show(target, json, stdin_files, root);
+    if (sub == "apply") return spec_apply(target, json, stdin_files, edits_only, cli_renames, root);
     const std::string text(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>{});
     BlockRequest block;
     StructRequest structure;

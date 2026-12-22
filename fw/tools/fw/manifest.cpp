@@ -112,6 +112,7 @@ int merged() {
 }
 
 int manifest(int argc, char** argv) {
+    if (argc == 0) return merged();
     fw::ManifestInput in;
     std::string out;
     std::vector<std::string> libs;
@@ -126,35 +127,35 @@ int manifest(int argc, char** argv) {
         } else if (a == "--json") {
             json_flag = true;
         } else if (a == "--package") {
-            if (!(v = next())) return usage();
+            if (!(v = next())) return bad_argument("manifest", a);
             in.package = v;
         } else if (a == "--install-dir") {
-            if (!(v = next())) return usage();
+            if (!(v = next())) return bad_argument("manifest", a);
             install_dir = v;
         } else if (a == "--source-dir") {
-            if (!(v = next())) return usage();
+            if (!(v = next())) return bad_argument("manifest", a);
             in.source_dir = v;
         } else if (a == "--version") {
-            if (!(v = next())) return usage();
+            if (!(v = next())) return bad_argument("manifest", a);
             in.version = v;
         } else if (a == "--types-target") {
-            if (!(v = next())) return usage();
+            if (!(v = next())) return bad_argument("manifest", a);
             in.types_target = v;
         } else if (a == "--docs-index") {
-            if (!(v = next())) return usage();
+            if (!(v = next())) return bad_argument("manifest", a);
             in.docs_index = v;
         } else if (a == "-o") {
-            if (!(v = next())) return usage();
+            if (!(v = next())) return bad_argument("manifest", a);
             out = v;
         } else if (!a.empty() && a[0] == '-') {
-            std::fprintf(stderr, "fw manifest: unknown option '%s'\n", a.c_str());
-            return usage();
+            return bad_argument("manifest", a);
         } else {
             libs.push_back(a);
         }
     }
     if ((all_flag || json_flag) && in.package.empty() && out.empty() && libs.empty()) return merged();
-    if (in.package.empty() || out.empty() || libs.empty()) return usage();
+    if (in.package.empty() || out.empty() || libs.empty())
+        return bad_usage("manifest", "a package's manifest takes --package, -o and its libraries");
 
     if (!in.source_dir.empty()) {
         if (in.version.empty()) in.version = fw::internal::package_xml(in.source_dir, "version");

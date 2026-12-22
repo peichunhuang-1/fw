@@ -731,11 +731,14 @@ int check(int argc, char** argv) {
         else if (a == "--stdin-files") stdin_files = true;
         else if (a == "--tree") in.tree_only = true;
         else if (!a.empty() && a[0] != '-' && path.empty()) path = a;
-        else return usage();
+        else return bad_argument("check", a);
     }
-    if (path.empty() || ((from_stdin || stdin_files || in.tree_only) && !json) ||
-        (from_stdin && (stdin_files || in.tree_only)) || (explain && json))
-        return usage();
+    if (path.empty()) return bad_usage("check", in.tree_only ? "name the tree file" : "name the graph file");
+    if ((from_stdin || stdin_files || in.tree_only) && !json)
+        return bad_usage("check", "--stdin, --stdin-files and --tree go with --json");
+    if (from_stdin && (stdin_files || in.tree_only))
+        return bad_usage("check", "--stdin is a graph's text alone: not with --stdin-files or --tree");
+    if (explain && json) return bad_usage("check", "--explain is for people: not with --json");
     if (json) {
         if (from_stdin) {
             std::stringstream ss;

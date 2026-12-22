@@ -65,7 +65,9 @@ std::vector<TreeState> trace_at(const std::string& path, const std::string& bloc
                                 std::string* error);
 
 // The commands: fw rec <sub> ... (root: the project) and fw bt trace ...
+extern const char* const kRecUsage;  // fw rec's lines (cli_usage.hpp)
 int rec_command(int argc, char** argv, const std::string& root);
+extern const char* const kTraceUsage;
 int bt_trace_command(int argc, char** argv);
 
 }  // namespace fw::rec

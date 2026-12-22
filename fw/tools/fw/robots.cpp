@@ -390,19 +390,18 @@ int robots_migrate_cmd(const std::string& root_arg) {
 }  // namespace
 
 int robots(int argc, char** argv) {
-    if (argc < 1) {
-        std::fprintf(stderr, "usage: fw robots root|list|migrate [--json] [--root <project>]\n");
-        return 2;
-    }
-    const std::string sub = argv[0];
+    const std::string sub = argc > 0 ? argv[0] : "", command = "robots " + sub;
+    if (sub != "root" && sub != "list" && sub != "migrate")
+        return bad_usage("robots",
+                         argc > 0 ? "there is no '" + sub + "': root, list or migrate" : "root, list or migrate?");
     std::string root, extra;
     bool json = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else if (a == "--json") json = true;
-        else if (extra.empty() && !a.empty() && a[0] != '-') extra = a;
-        else return usage();
+        if (a == "--root" && sub != "list" && i + 1 < argc) root = argv[++i];
+        else if (a == "--json" && sub != "migrate") json = true;
+        else if (sub == "root" && extra.empty() && !a.empty() && a[0] != '-') extra = a;
+        else return bad_argument(command, a);
     }
     if (sub == "root") {
         if (!extra.empty()) {
@@ -415,16 +414,7 @@ int robots(int argc, char** argv) {
         }
         return robots_root_cmd(root, json);
     }
-    if (sub == "list") {
-        if (!extra.empty() || !root.empty()) return usage();
-        return robots_list_cmd(json);
-    }
-    if (sub == "migrate") {
-        if (!extra.empty() || json) return usage();
-        return robots_migrate_cmd(root);
-    }
-    std::fprintf(stderr, "fw robots: unknown subcommand '%s' (root, list, migrate)\n", sub.c_str());
-    return 2;
+    return sub == "list" ? robots_list_cmd(json) : robots_migrate_cmd(root);
 }
 
 }  // namespace fw_cli

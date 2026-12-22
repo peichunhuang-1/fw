@@ -261,7 +261,7 @@ int scaffold_adapter(int argc, char** argv) {
         else if (a == "--to" && i + 1 < argc) to = argv[++i];
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
         else if (!a.empty() && a[0] != '-' && type.empty()) type = a;
-        else return usage();
+        else return bad_argument("scaffold", a);
     }
     if (type.empty() || to.empty()) {
         std::fprintf(

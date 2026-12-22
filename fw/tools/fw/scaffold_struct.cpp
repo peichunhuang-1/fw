@@ -178,10 +178,10 @@ int scaffold_struct(int argc, char** argv) {
                          kind.empty() ? "params or type" : kind.c_str());
             return 1;
         } else {
-            return usage();
+            return bad_argument("scaffold", a);
         }
     }
-    if (name.empty()) return usage();
+    if (name.empty()) return bad_usage("scaffold", "name the struct");
     SpecResult out;
     return scaffold_struct_request(r, true, out);
 }
