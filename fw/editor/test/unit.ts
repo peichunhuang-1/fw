@@ -9,7 +9,7 @@ import { forTarget, readCheckOutput, runCheck, runningPorts } from "../src/check
 import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
 import { setBoxKey } from "../src/graph_edits";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf, recordersOf } from "../src/graph_edits";
-import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets , dropOldSimKeys } from "../src/graph_edits";
+import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets } from "../src/graph_edits";
 import { addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide } from "../src/graph_edits";
 import { addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
@@ -198,7 +198,7 @@ edges:
   assert.equal(new Set(free.blocks.map((b) => `${b.x},${b.y}`)).size, 4, "every node gets a place of its own");
 });
 
-// ui-lab 07 F5: a new block of a band with nodes in place went on a node of another band beside it (controller over tf)
+// A new block of a band with nodes in place went on a node of another band beside it (controller over tf)
 test("a new node goes clear of the nodes of other bands in its column", () => {
   const text = `boxes:
   control:
@@ -319,7 +319,7 @@ test("Run and Stop: what the agent says and what we started", () => {
   assert.equal(view({ boxes: [box(5, sub)], textSha: sub }).stale, false, "a graph with a sub-graph runs as it is written");
   assert.equal(view({ exit: "e", childAlive: true }).exit, null, "only once it is over");
   assert.equal(view({ exit: "e" }).exit, "e");
-  // Where it records (plan 2026-12-07 §1.3 C): the session folder a box told, while it runs
+  // Where it records: the session folder a box told, while it runs
   assert.equal(view({ boxes: [box(5), { ...box(5), session: "/p/out/runs/20260101-000000_g" }] }).recording, "/p/out/runs/20260101-000000_g");
   assert.equal(view({ boxes: [box(5)] }).recording, null, "a box from before it said");
   assert.equal(view({}).recording, null);
@@ -796,7 +796,7 @@ test("the manifest gives the palette: blocks by the key they are written with, a
   ]);
   assert.match(readManifest("nope") as string, /no result/);
   assert.match(readManifest('{"fw_manifest":3,"packages":[],"builtin":[]}') as string, /format 1 or 2, fw gave 3/);
-  assert.equal(typeof readManifest('{"fw_manifest":2,"packages":[],"builtin":[]}'), "object");  // manifest v2 (UX plan Phase 1)
+  assert.equal(typeof readManifest('{"fw_manifest":2,"packages":[],"builtin":[]}'), "object");  // manifest v2
 });
 
 test("ports: the manifest's first, then what edges use; types and what is not known", () => {
@@ -1065,7 +1065,7 @@ test("reading fw check's output", () => {
   const subFiles = [{ file: "/p/graphs/subgraphs/c.subgraph.yaml", sha256: "abc" }];
   assert.deepEqual((readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], sub_files: subFiles })) as { subFiles: unknown }).subFiles, subFiles);
   assert.equal((readCheckOutput('{"fw_check":1,"sha256":"ab12","diagnostics":[]}') as { graphRead: boolean }).graphRead, true);
-  // A top-level instance's config pin (plan 2026-12-07 §1.3 B); a nested one has none (config: null)
+  // A top-level instance's config pin; a nested one has none (config: null)
   const files = [{ key: "g.yaml", uri: "config://g.yaml", default_path: "/p/config/g.yaml", read_only: false, overridden_keys: ["/k"] }];
   const read = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [
     { name: "left", config: { overrides: "config://over.yaml#/left", files } }, { name: "left__d", config: null }] }));
@@ -1076,7 +1076,7 @@ test("reading fw check's output", () => {
   assert.deepEqual(typeof both === "string" ? both : both.targetsChecked, ["real", "sim"]);
 });
 
-// plan 2026-12-07 §3: Problems and the canvas show the current target's; the other's only as a count on the switch
+// Problems and the canvas show the current target's; the other's only as a count on the switch
 test("diagnostics under a target: what it found or both did; the other target's counted", () => {
   const d = (message: string, targets: string[] | undefined, severity: "error" | "warning" = "error") =>
     ({ severity, code: "", message, line: 1, column: 1, blocks: [], ports: [], edges: [], boxes: [], resources: [], targets });
@@ -1160,9 +1160,8 @@ test("a setup script that fails, or is not there, says so", async () => {
 // ---- What runs ----
 
 const noLatency = { count: 0, mean_ns: 0, p95_ns: 0, max_ns: 0 };
-const statsOf = (over: Partial<BoxStatsJson>): BoxStatsJson => ({ ports: [], remote_in: [], remote_out: [], outputs: [], handlers: [], calls: [], health: [], taps: [], resources: [], ...over });
 const port = (block: string, name: string, received: number, dropped = 0) => ({ block, port: name, received, dropped, coalesced: 0, discarded: 0, sync_unmatched: 0 });
-const sample = (box: string, pid: number, at: number, over: Partial<BoxStatsJson>) => ({ box, pid, state: "active", at, stats: statsOf(over) });
+const sample = (box: string, pid: number, at: number, over: Partial<BoxStatsJson>) => ({ box, pid, state: "active", at, stats: boxStats(over) });
 
 const LIVE_GRAPH = parse(`version: 1
 boxes:
@@ -1629,7 +1628,7 @@ edges:
   });
   const clash = replaceGraph(HEAD + "      m: { algorithm: gone }\n      a: { algorithm: sink }\n      b: { algorithm: fuse }\n      c: { driver: cam_gray }\nedges:\n  - m.x -> a.image\n  - c.image -> m.y\n");
   assert.deepEqual(wiredPorts(clash, "m").map((w) => w.types), [["x/Image"], ["x/Gray"]]);
-  // An algorithm's output wired to a device is what the device writes: its file has SAFE_STOP (§4.7)
+  // An algorithm's output wired to a device is what the device writes: its file has SAFE_STOP
   const dev = replaceGraph(HEAD + "      m: { algorithm: gone }\n      w: { device: bus }\n      s: { algorithm: sink }\nedges:\n  - m.out -> w.cmd\n  - m.o -> s.image\n");
   assert.deepEqual(scaffoldSpec(dev, dev.blocks.find((b) => b.id === "m")!), {
     fw_spec: "1.3",
@@ -1714,7 +1713,7 @@ test("createProject uses fw if it is here, else docker, and says why not", async
   }
 });
 
-// ---- Behavior blocks on the graph (§4.13 S6e) ----
+// ---- Behavior blocks on the graph ----
 
 const treeInfo = (p: string, over: Partial<TreeInfo> = {}): TreeInfo => ({
   path: p, sha256: "", blackboard: [], nodes: [], keys: null,
@@ -1922,7 +1921,7 @@ test("a tree input's or output's questions (C1): type, mode, a queue for trigger
   assert.equal(durationProblem("1.5s"), null);
   assert.match(durationProblem("100")!, /unit/);
   assert.match(durationProblem("0ms")!, /greater than 0/);
-  // C6: a key for a port let go over empty space
+  // A key for a port let go over empty space
   assert.deepEqual(keyKinds("in").map((c) => c.value), ["implicit", "blackboard", "inputs"]);
   assert.deepEqual(keyKinds("out").map((c) => c.value), ["implicit", "blackboard", "outputs"]);
   assert.deepEqual(keyKinds("inout").map((c) => c.value), ["implicit", "blackboard", "inputs", "outputs"]);
@@ -2041,7 +2040,7 @@ resources:
   assert.match((setResourceKey(t, "nope", "keep", "1") as { error: string }).error, /no resource 'nope'/);
 });
 
-// §4.11: what fw_agent and a box really send (fw/tests/fixtures/agent_messages.json, written by fw/tests/test_agent.cpp)
+// What fw_agent and a box really send (fw/tests/fixtures/agent_messages.json, written by fw/tests/test_agent.cpp)
 // against the types written here by hand. Record<keyof T, ...> makes each list below the type's own fields: a field
 // added to a type must be added here (npm run typecheck says so), and then be in what C++ sends.
 type Shape = string | Shape[] | { [key: string]: Shape };
@@ -2282,7 +2281,7 @@ test("the magnifier's jelly stretches along the move, keeps its area, and wobble
   assert.ok(Math.abs(k.x) < 0.2);
 });
 
-// ---- Control-loop groups (§4.3 groups) ----
+// ---- Control-loop groups ----
 import { addGroup, groupNames, setGroupBlocks, setGroupKey } from "../src/graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "../src/group_check";
 
@@ -2346,7 +2345,7 @@ test("a group's blocks are checked as fw check would, while they are chosen", ()
   assert.match(groupProblem(g5, ["e", "p"])!, /'e.cmd' is triggered by 'm.out', outside the group/);
   assert.equal(groupProblem(g5, ["e", "p", "m"]), null);
   assert.ok(g5.blocks.find((b) => b.id === "m")!.actuator && !g5.blocks.find((b) => b.id === "p")!.actuator, "an actuator: SAFE_STOP");
-  // An actuator's emergency input may come from outside: it is handled when it comes, not in a cycle (§4.7)
+  // An actuator's emergency input may come from outside: it is handled when it comes, not in a cycle
   const g3 = parseGraph(GROUP_GRAPH + "  - c.y -> m.estop\n", GROUP_MANIFEST).graph!;
   assert.equal(groupProblem(g3, ["e", "p", "m"]), null);
   // A resource or a URI is no data that triggers: fw check's edges are a block's output into an input
@@ -2470,7 +2469,7 @@ test("a group folds into one node with the ports chosen for it and those joined 
   assert.deepEqual(unfoldIds(graph, ["loop:loop", "x"]), ["e", "a", "x"]);
   const plain = { ...graph, groups: [] };
   assert.equal(foldGroups(plain), plain, "no group: the graph as it is");
-  // ui-lab 07 F4: a block not in the group at the corner of the group's blocks (kinematics, under wheel_loop): the
+  // A block not in the group at the corner of the group's blocks (kinematics, under wheel_loop): the
   // node goes where one of its own blocks is, clear of it
   const k = block("k", 100, 40, ["cmd"], []);
   const hidden = { ...graph, blocks: [block("e", 100, 300, [], ["angle", "spare"]), block("a", 400, 40, ["joint", "stop"], []), graph.blocks[2], k] };
@@ -2486,7 +2485,7 @@ test("a group's pins sit at their ports' heights, in their order, never closer t
   assert.deepEqual(placePins([], 40, 22), []);
 });
 
-// ---- The simulated world (plan isaac-sim D9) ----
+// ---- The simulated world ----
 
 const SIM: SimInfo = {
   robot: "/r/rover/robot.yaml", name: "rover", instance: "", mode: "realtime",
@@ -2565,7 +2564,7 @@ test("sim: a block only in the world wires to an input whose type decodes from i
     "sensor.imu is sensor_msgs/msg/Imu, fuse.pose is fw/PoseStamped");
 });
 
-// The canvas's wire rule against fw check's: what fw check accepts, the canvas draws (2026-12-07). A sub-graph pin on
+// The canvas's wire rule against fw check's: what fw check accepts, the canvas draws. A sub-graph pin on
 // a generic inner port takes the instance's T; a folded group's pin is its block's port, of its block's type; a block
 // only in the world binds any of the world's sensors; Replace with… takes the type a world-only port decodes into
 test("the canvas's wire rules follow fw check: generic sub-graph pins, folded group pins, world-only blocks", () => {
@@ -2620,7 +2619,7 @@ test("sim: what a binding may name, and why not", () => {
   assert.match(bindProblem(g, "plan", "out", "imu")!, /only devices and drivers/);
 });
 
-// The robot's hardware (plan isaac-sim D10): the robot node's one port, into FW_HARDWARE inputs
+// The robot's hardware: the robot node's one port, into FW_HARDWARE inputs
 const HW_MANIFEST = JSON.stringify({
   fw_manifest: 1, builtin: [],
   packages: [{
@@ -2675,14 +2674,14 @@ test("hardware: the robot node in both targets, its port, and a line from it to 
   // Same names need nothing; another is named in the block's hardware:, or it shows as missing
   assert.deepEqual(unmappedFields(g, "pid", "hw"), []);
   assert.deepEqual(unmappedFields(g, "other", "hw"), ["max_speed"]);
-  // sim:'s old robot is not read (fw check says what to write instead): no robot yet
-  const old = parseGraph("version: 1\nros_distro: humble\nsim: { robot: rover, instance: r1 }\nboxes: {}\n").graph!;
-  assert.deepEqual([old.world!.inRobots, old.world!.robotName, old.world!.hardware, old.world!.none, old.world!.robot, old.world!.instance],
+  // sim: alone names no robot
+  const none = parseGraph("version: 1\nros_distro: humble\nsim: { mode: lockstep }\nboxes: {}\n").graph!;
+  assert.deepEqual([none.world!.inRobots, none.world!.robotName, none.world!.hardware, none.world!.none, none.world!.robot, none.world!.instance],
                    [false, null, null, true, "", null]);
   assert.match(hardwareProblem({ ...g, world: { ...g.world!, robotName: null } }, "other", "hw", true)!, /Add robot/);
 });
 
-// The mapping on the canvas (plan sim-usability A2): fw check's word on each field, on its port; the problem a click
+// The mapping on the canvas: fw check's word on each field, on its port; the problem a click
 // fixes; hardware: written from the details
 const HW_FILLED = [{ block: "other", port: "hw", type: "p::Geom", robot: "rover", fields: [
   { field: "wheel_radius", unit: "m", entry: "wheel_radius", mapped: false, value: "0.06", problem: "", closest: "", fits: [{ entry: "wheel_radius", value: "0.06" }] },
@@ -2736,7 +2735,7 @@ test("hardware: each field as fw check read it, the problem a click fixes, and h
   assert.equal(ok(setHardwareMap(mapped, "other", "max_speed", null)), lines);
 });
 
-// A FW_HARDWARE input in a group (2026-11-29): only the robot's hardware feeds it and the robot is outside every group
+// A FW_HARDWARE input in a group: only the robot's hardware feeds it and the robot is outside every group
 // (a group's tab has no robot node), so it is on the group's node in both targets, and its line drawn to it there
 test("hardware: a group's FW_HARDWARE input is on the group's node in both targets, a line to it from the robot's hardware", () => {
   const m = readManifest(HW_MANIFEST);
@@ -2771,17 +2770,17 @@ test("hardware: robots: written by Add robot or from the world; one robot only",
   assert.deepEqual([g.world!.robotName, g.world!.name, g.world!.instance, g.world!.mode], ["r1", "rover", "r1", "lockstep"]);
 });
 
-test("the world's instance goes in the robots: entry, and sim:'s old one goes", () => {
-  const head = "version: 1\nros_distro: humble\nsim: { mode: lockstep, instance: r9 }\nrobots:\n  rover: { kind: rover, path: /robots/rover }\nboxes: {}\n";
+test("the world's instance goes in the robots: entry", () => {
+  const head = "version: 1\nros_distro: humble\nsim: { mode: lockstep }\nrobots:\n  rover: { kind: rover, path: /robots/rover }\nboxes: {}\n";
   const text = ok(setInstance(head, "r2"));
   assert.match(text, /^  rover: \{ kind: rover, path: \/robots\/rover, instance: r2 \}$/m);
-  assert.match(text, /^sim: \{ mode: lockstep \}$/m);  // one place for it
+  assert.match(text, /^sim: \{ mode: lockstep \}$/m);
   assert.equal(parseGraph(text).graph!.world.instance, "r2");
   const again = ok(setInstance(text, "r3"));
   assert.match(again, /instance: r3 \}/);
   assert.doesNotMatch(ok(setInstance(again, null)), /instance/);
-  const old = "version: 1\nros_distro: humble\nsim: { robot: ../rover }\nboxes: {}\n";
-  assert.match(String((setInstance(old, "r1") as { error: string }).error), /no robot yet: Add robot… first/);
+  const none = "version: 1\nros_distro: humble\nsim: {}\nboxes: {}\n";
+  assert.match(String((setInstance(none, "r1") as { error: string }).error), /no robot yet: Add robot… first/);
 });
 
 test("sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out", () => {
@@ -2823,19 +2822,17 @@ test("sim: what Run does to a running world of the other mode", () => {
   assert.match(String(modeNote("realtime", "lockstep")), /^the world runs lockstep: Run switches it to realtime, and it goes on from where it is/);
 });
 
-test("hardware: Change robot keeps the robot's name in the graph; a graph with sim:'s old robot gets robots:", () => {
+test("hardware: Change robot keeps the robot's name in the graph; a graph with sim: only gets robots:", () => {
   const head = "version: 1\nros_distro: humble\nrobots:\n  rover: { kind: rover, path: /robots/rover, instance: r1 }\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\n" +
     "edges:\n  - robot://rover/hardware -> a.hw\n";
   const text = ok(replaceRobot(head, "crawler", "../robots/crawler", null));
   assert.match(text, /^  rover: \{ kind: crawler, path: \.\.\/robots\/crawler \}$/m);  // robot://rover/ lines still name it
   assert.match(text, /robot:\/\/rover\/hardware -> a\.hw/);
-  // sim:'s old robot: robots: has the robot now, sim: keeps only the world's settings
-  const old = "version: 1\nros_distro: humble\nsim: { robot: ../robots/rover, mode: lockstep }\nboxes: {}\n";
-  const moved = ok(replaceRobot(old, "crawler", "/robots/crawler", null));
-  assert.match(moved, /^robots:\n  crawler: \{ kind: crawler, path: \/robots\/crawler \}$/m);
-  assert.doesNotMatch(moved, /robot: \.\.\/robots\/rover/);
-  assert.match(moved, /mode: lockstep/);
-  const w = parseGraph(moved).graph!.world;
+  const simOnly = "version: 1\nros_distro: humble\nsim: { mode: lockstep }\nboxes: {}\n";
+  const added = ok(replaceRobot(simOnly, "crawler", "/robots/crawler", null));
+  assert.match(added, /^robots:\n  crawler: \{ kind: crawler, path: \/robots\/crawler \}$/m);
+  assert.match(added, /mode: lockstep/);
+  const w = parseGraph(added).graph!.world;
   assert.deepEqual([w.inRobots, w.robotName, w.none], [true, "crawler", false]);
 });
 
@@ -2941,15 +2938,10 @@ test("sim: a block only in the world, and the robot the graph drives", () => {
   const text = ok(addSimBlock(SIM_GRAPH, "main", "base", "base_link", "truth/base_link"));
   assert.match(text, /base: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/);
   assert.ok("error" in addSimBlock(SIM_GRAPH, "main", "truth", "x", "imu"));
-  // sim:'s old robot and instance: Add robot… takes them out, and an instance written there stays the robot's
-  const legacy = "version: 1\nros_distro: humble\nsim: { robot: ../rover, instance: r2, mode: lockstep }\nboxes: {}\n";
-  const dropped = dropOldSimKeys(legacy);
-  assert.ok(!("error" in dropped) && dropped.robot === "../rover" && dropped.instance === "r2" && /^sim: \{ mode: lockstep \}$/m.test(dropped.text));
-  const added = ok(setRobot(legacy, "rover", "rover", "/robots/rover", null));
+  // Add robot… to a graph that has sim: already: the world's settings stay as they are
+  const added = ok(setRobot("version: 1\nros_distro: humble\nsim: { mode: lockstep }\nboxes: {}\n", "rover", "rover", "/robots/rover", "r2"));
   assert.match(added, /^robots:\n  rover: \{ kind: rover, path: \/robots\/rover, instance: r2 \}$/m);
   assert.match(added, /^sim: \{ mode: lockstep \}$/m);
-  const only = ok(setRobot("version: 1\nros_distro: humble\nsim:\n  robot: rover\nboxes: {}\n", "rover", "rover", null, null));
-  assert.match(only, /^sim: \{\}$/m);  // a sim target still, with the world's default settings
 });
 
 test("sim: which of the world's robots, written and taken out", () => {
@@ -3001,7 +2993,7 @@ test("every ekf_nav graph parses and is placed, with no layout file", () => {
   }
 });
 
-// ---- Placed sub-graphs on the canvas (UX plan §2.4) ----
+// ---- Placed sub-graphs on the canvas ----
 
 test("a placed sub-graph is one folded node with the ports its file exposes, typed from the inner blocks", () => {
   const m = readManifest(MANIFEST);
@@ -3060,7 +3052,7 @@ test("a placed sub-graph is one folded node with the ports its file exposes, typ
     const block = (id: string) => parsed.graph!.blocks.find((b) => b.id === id)!;
     assert.equal(block("left").kind, "subgraph");
     assert.equal(block("left").missing, false);
-    // its built-in config pin first (plan 2026-12-07 §1.3 B)
+    // its built-in config pin first
     assert.deepEqual(block("left").inputs.map((p) => `${p.role} ${p.name}:${p.type}`), ["input config:null", "input goal:a/G", "serve answer:a/Q -> a/R", "resource map:a/M"]);
     assert.equal(block("left").inputs[0].config, true);
     assert.deepEqual(block("left").outputs.map((p) => `${p.role} ${p.name}`), ["output route", "call ask"]);
@@ -3255,7 +3247,7 @@ test("Extract to Subgraph moves blocks of one box into a file and routes every c
   assert.deepEqual(c.ports.inputs, { x: ["a.x"], b_x: ["b.x"] });
 });
 
-// ui-lab 07 F1: the graph's taps of the moved blocks were dropped without a word. They stay the graph's, naming the
+// The graph's taps of the moved blocks were dropped without a word. They stay the graph's, naming the
 // instance; the sub-graph file gets none (a sub-graph cannot have taps, and what the graph records is its own)
 test("extractSubgraph keeps the graph's taps of the moved blocks, on the instance", () => {
   const text = [
@@ -3296,7 +3288,7 @@ test("extractSubgraph keeps the graph's taps of the moved blocks, on the instanc
   assert.equal((parseYaml(r.subgraph) as Record<string, unknown>).taps, undefined);
 });
 
-// ui-lab 08 F3: a box's workers from the canvas
+// A box's workers from the canvas
 test("setBoxKey writes, changes and takes out a box's workers", () => {
   const text = "boxes:\n  slam:\n    blocks:\n      a: { algorithm: x }\n  io:\n    workers: 1  # one\n    blocks: {}\n";
   const added = setBoxKey(text, "slam", "workers", "6");
@@ -3309,7 +3301,7 @@ test("setBoxKey writes, changes and takes out a box's workers", () => {
   assert.match((setBoxKey(text, "nope", "workers", "2") as { error: string }).error, /no box 'nope'/);
 });
 
-// ui-lab 05 F2: grey text read as a value. An example says it is one
+// Grey text read as a value. An example says it is one
 test("exampleHint marks an example as one", () => {
   assert.equal(exampleHint("2ms"), "e.g. 2ms");
   assert.equal(exampleHint("e.g. 2ms"), "e.g. 2ms");
@@ -3317,7 +3309,7 @@ test("exampleHint marks an example as one", () => {
   assert.equal(exampleHint(""), "");
 });
 
-// A sub-graph on the canvas (UX plan §2.4): its blocks and resources go under one box and come back, text and all
+// A sub-graph on the canvas: its blocks and resources go under one box and come back, text and all
 test("subgraphToGraph / graphToSubgraph move a sub-graph's blocks into one box and back, line for line", () => {
   const file = [
     "# drive loop",
@@ -3409,13 +3401,13 @@ test("a sub-graph's ports: exposed, fed to one more block, renamed with their bl
   assert.deepEqual(view.edges.map((e) => e.id).sort(), ["ctl.cmd -> motor.cmd", "motor.torque -> port://torque", "port://goal -> ctl.goal", "port://goal -> motor.goal"]);
   // A sub-graph drives no robot: no robot node, and a robot:// in it is drawn as the URI it is (fw check refuses it)
   assert.equal(view.subgraph, true);
-  assert.equal(toNodes(view, "real", null).some((n) => n.type === "world"), false);
+  assert.equal(toNodes(view, null).some((n) => n.type === "world"), false);
   const withRobot = parseGraph("robots:\n  r1: { kind: rover }\nboxes:\n  subgraph:\n    blocks:\n      ctl: { algorithm: c }\nedges:\n  - robot://r1/hardware -> ctl.hw\n",
                                null, {}, [], null, [], [], [], true).graph!;
   assert.deepEqual(withRobot.uris.map((u) => u.id), ["robot://r1/hardware"]);
   const graphView = parseGraph("boxes:\n  m:\n    blocks:\n      ctl: { algorithm: c }\n").graph!;
   assert.equal(graphView.subgraph, undefined);
-  assert.equal(toNodes(graphView, "real", null).some((n) => n.type === "world"), true);
+  assert.equal(toNodes(graphView, null).some((n) => n.type === "world"), true);
   // Renaming a block renames the ends that name it
   const renamed = ok(renameSubgraphPortEnds(t, "motor", "wheel"));
   assert.ok(renamed.includes("goal: { to: [ctl.goal, wheel.goal] }") && renamed.includes("torque: { from: wheel.torque }"));
@@ -3482,7 +3474,7 @@ test("listInstalledTrees offers installed packages' trees by pkg://, the first p
   }
 });
 
-// The toolbar's Build shows the build's last step while colcon says nothing (ui-lab finding F2, 2026-12-13)
+// The toolbar's Build shows the build's last step while colcon says nothing
 test("a build's progress: the last step of make's or ninja's output", () => {
   assert.equal(buildProgress("-- Configuring done\n-- Generating done\n"), null);
   assert.deepEqual(buildProgress([
@@ -3496,10 +3488,11 @@ test("a build's progress: the last step of make's or ninja's output", () => {
 });
 
 import { NEW_NODE, freeSpot } from "../webview/free_spot";
+import { boxStats } from "./samples";
 test("a dropped node: centered on the pointer, or at the nearest place clear of the others", () => {
   const size = NEW_NODE;
   assert.deepEqual(freeSpot({ x: 100, y: 100 }, size, []), { x: 10, y: 60 });
-  const robot = { x: 150, y: 0, width: 220, height: 300 };  // dropped at the robot node's left edge (04-tutorial-b2 F6)
+  const robot = { x: 150, y: 0, width: 220, height: 300 };  // dropped at the robot node's left edge
   const at = freeSpot({ x: 160, y: 150 }, size, [robot]);
   const clear = (a: { x: number; y: number }, b: typeof robot) =>
     a.x + size.width <= b.x || b.x + b.width <= a.x || a.y + size.height <= b.y || b.y + b.height <= a.y;

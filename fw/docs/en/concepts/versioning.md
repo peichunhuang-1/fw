@@ -26,8 +26,7 @@ So a library is never loaded and then misbehaves.
 |---|---|
 | `ok` | compatible with this fw |
 | `mismatch` | built with another ABI, both tags in `abi_detail`; it would be refused when loaded, and needs rebuilding |
-| `v1-legacy` | a package in the old format (manifest v1), with the same tag or none recorded; it lacks what only v2 has (sub-graphs, trees, type docs), and the check at load time decides whether it is compatible |
-| `unknown` | a manifest v2 or later that records no ABI; nothing can be told beforehand, and the check at load time decides |
+| `unknown` | the manifest records no ABI; nothing can be told beforehand, and the check at load time decides |
 
 The editor's fw Library marks each package under Installed Packages with the same status.
 

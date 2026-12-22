@@ -1,4 +1,4 @@
-// The tree editor (§4.13, M8 S6b): a tree file on its own canvas
+// The tree editor: a tree file on its own canvas
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -7,6 +7,7 @@ import * as vscode from "vscode";
 import type { ReplaceCandidate } from "../../src/block_ports";
 import type { GraphEditor } from "../../src/graph_editor";
 import type { LiveSample } from "../../shared/live_stats";
+import { boxStats } from "../samples";
 import type { TreeStatsJson } from "../../shared/tree_live";
 import type { TreeSession } from "../../src/tree_editor";
 
@@ -219,7 +220,7 @@ suite("tree editor", () => {
     await until("the named card selected", () => count(session, ".react-flow__node.selected .tree-marked"), (n) => n >= 1);
   });
 
-  // ---- The data view (S6c) ----
+  // ---- The data view ----
 
   const DATA_TREE = `version: 1
 inputs:
@@ -276,7 +277,7 @@ root:
     assert.deepEqual(kinds, ["The new key 'x' for x"], "what kind of key: asked once (C6)");
   });
 
-  // ---- The tree's interface (§6 M6 / M8 supplement C1–C7) ----
+  // ---- The tree's interface ----
 
   // Answers the tab's questions in order, input boxes and pickers alike; what was asked is kept
   function answer(s: TreeSession, answers: (string | undefined)[]): string[] {
@@ -442,7 +443,7 @@ root:
     await until("the value on the card", () => session.probe({ action: "text", selector: node("1") }), (t) => String(t).includes("x = 3"));
   });
 
-  // ---- What runs (S6d): the samples come as a box sends them, once in a while; no agent needed for that ----
+  // ---- What runs: the samples come as a box sends them, once in a while; no agent needed for that ----
 
   const SUB = `version: 1
 inputs:
@@ -487,8 +488,7 @@ root:
         ],
         keys: [{ name: "x", aliases: ["s/x"], type: "fw/int32", writes: 7, has_value: true, stamp: 1_500_000_000, value: "12" }],
       };
-      return { box: "main", pid: PID, state: "active", at, stats: { ports: [], remote_in: [], remote_out: [], outputs: [], handlers: [], calls: [], health: [],
-               taps: [], resources: [], trees: [tree] } };
+      return { box: "main", pid: PID, state: "active", at, stats: boxStats({ trees: [tree] }) };
     };
     // Sent until stopped, as a box does: the agent's own idea of what runs may take one away meanwhile
     const timer = setInterval(() => gs.liveSample(stats(Date.now())), 200);
@@ -500,7 +500,7 @@ root:
   test("a tab opened from the graph shows that instance running; a SubTree's tab its SubTree; it all goes when the box does", async () => {
     const r = await running();
     try {
-      // The block on the graph: the root's colour and how long it runs (S6e E3)
+      // The block on the graph: the root's colour and how long it runs
       await until("the root on the graph", () => r.gs.probe({ action: "attr", selector: '.react-flow__node[data-id="nav"] .block', name: "data-root" }), (v) => v === "running");
       assert.equal(await r.gs.probe({ action: "text", selector: "#running-nav" }), "RUNNING 2.0 s");
       assert.equal(await r.gs.probe({ action: "attr", selector: '.react-flow__node[data-id="nav"] .root-dot', name: "data-last" }), "running", "what the root returned last");
@@ -627,12 +627,11 @@ root:
       await until("the instance's tree", () => gs.treeInstances.map((i) => i.instance), (i) => i.includes("slam__t"));
       const node = (p: string, status: number) => ({ path: p, kind: "X", status, last_result: status, last_tick: 3, ticks: 3, success: 0, failure: 0,
         running: 0, skipped: 0, missing_input: 0, bad_status: 0, exceptions: 0, exec_total_ns: 0, exec_max_ns: 0 });
-      timer = setInterval(() => gs.liveSample({ box: "main", pid: 4343, state: "active", at: Date.now(), stats: {
-        ports: [], remote_in: [], remote_out: [], outputs: [], handlers: [], calls: [], health: [], taps: [], resources: [],
+      timer = setInterval(() => gs.liveSample({ box: "main", pid: 4343, state: "active", at: Date.now(), stats: boxStats({
         trees: [{ block: "slam__t", tree: `pkg://${pkg}/inner/t.tree.yaml`, sha256: sha(INSTALLED), tick_seq: 3, root: 1, root_running_ns: 0, snapshot_tick: 3,
                   files: [{ path: `pkg://${pkg}/inner/t.tree.yaml`, sha256: sha(INSTALLED) }, { path: `pkg://${pkg}/inner/leaf.tree.yaml`, sha256: sha(SUB) }],
                   nodes: [node("Sequence", 1), node("positive", 2), node("leaf", 1), node("leaf/positive", 3)],
-                  keys: [{ name: "x", aliases: ["leaf/x"], type: "fw/int32", writes: 2, has_value: true, stamp: 1_000_000_000, value: "5" }] }] } }), 200);
+                  keys: [{ name: "x", aliases: ["leaf/x"], type: "fw/int32", writes: 2, has_value: true, stamp: 1_000_000_000, value: "5" }] }] }) }), 200);
       // The instance's view, then its behavior block
       assert.equal(await gs.probe({ action: "dblclick", selector: '.react-flow__node[data-id="slam"] .block' }), true);
       const sub = (await until("the instance's view", () => a.session(vscode.Uri.file(path.join(share, "subgraphs", "inst.subgraph.yaml")))))!;
@@ -700,7 +699,7 @@ root:
     await until("the block again", () => graphCount(gs, '.react-flow__node[data-id="a"]'), (n) => n === 1);
   });
 
-  // ---- The graph's side (S6e) ----
+  // ---- The graph's side ----
 
   const GRAPH_HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
   async function openGraph(text: string): Promise<{ graph: vscode.Uri; gs: NonNullable<ReturnType<GraphEditor["session"]>>; a: GraphEditor }> {
@@ -807,7 +806,7 @@ root:
     await gs.probe({ action: "click", selector: "#new-block" });
     await until("refused", () => gs.probe({ action: "text", selector: "#edit-error" }), (t) => /cannot be a tree file's name/.test(String(t)));
 
-    // BE15: the tree's New block opens the Symbol Editor on the chosen BT leaf kind; built when asked, then in the palette
+    // The tree's New block opens the Symbol Editor on the chosen BT leaf kind; built when asked, then in the palette
     const { session } = await openTree(TREE);
     await paletteReady(session);
     const opened: string[] = [];

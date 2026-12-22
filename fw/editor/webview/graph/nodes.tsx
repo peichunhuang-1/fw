@@ -92,7 +92,7 @@ function portTitle(p: GraphPort, tree = false): string {
 function portContext(node: string, p: GraphPort): string | undefined {
   if (p.config) return JSON.stringify({ webviewSection: "configPin", node, preventDefaultContextMenuItems: true });
   if (p.role !== "input" && p.role !== "output") return undefined;
-  // type: what Show Type Doc reads (UX plan §3.3); none while generic, or not known
+  // type: what Show Type Doc reads; none while generic, or not known
   return JSON.stringify({ webviewSection: "port", node, port: p.name, side: p.role === "input" ? "in" : "out",
                           type: p.generic || !p.type ? undefined : p.type, preventDefaultContextMenuItems: true });
 }
@@ -127,7 +127,7 @@ function PortCell({ node, port, side, tree = false, at }: { node: string; port: 
   );
 }
 
-// Where a block exists, on the block itself (plan isaac-sim D9): a click goes Both -> Real only -> Sim only -> Both and
+// Where a block exists, on the block itself: a click goes Both -> Real only -> Sim only -> Both and
 // writes its targets:. Only in a graph with sim:, and not on a block only in the world (it has no kind to run as on the
 // robot).
 const TARGET_STATES: { targets: Target[] | null; label: string; title: string }[] = [
@@ -168,7 +168,7 @@ function TargetsToggle({ block }: { block: GraphBlock }) {
   );
 }
 
-// A placed sub-graph's folded node (UX plan §2.4): where it comes from and how many blocks it holds
+// A placed sub-graph's folded node: where it comes from and how many blocks it holds
 function subgraphLabel(block: GraphBlock): string {
   const s = block.subgraph;
   if (!s || s.problem) return `${block.type} · not found`;
@@ -189,9 +189,9 @@ export function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
   useEffect(() => update(id), [ports, id, update]);
   const marks = useContext(ProblemContext).blocks.get(block.id);
   const live = useContext(LiveContext);
-  const selection = useContext(SelectionContext);  // New group… from the context menu takes them all (§4.3 groups)
+  const selection = useContext(SelectionContext);  // New group… from the context menu takes them all
   const tree = block.kind === "tree";
-  const root = tree ? treeRootLive(live, block.id, block.box) : null;  // S6e E3
+  const root = tree ? treeRootLive(live, block.id, block.box) : null;
   const target = useContext(TargetContext);
   const graph = useContext(GraphContext);
   // Under the other target it is not there: shown faint. Under sim, a block bound to the world is swapped for a bridge.
@@ -248,8 +248,8 @@ export function LoopBlock({ id, data: { block } }: NodeProps<LoopNode>) {
   const all = (group?.blocks ?? []).flatMap((b) => { const m = problems.blocks.get(b); return m ? [m] : []; });
   const marks = all.length === 0 ? undefined : { errors: all.reduce((n, m) => n + m.errors, 0), warnings: all.reduce((n, m) => n + m.warnings, 0), messages: all.flatMap((m) => m.messages) };
   const live = useContext(LiveContext).get(block.box);
-  const now = live?.now.stats.groups?.find((x) => x.name === loopGroup(id));
-  const before = live?.before?.stats.groups?.find((x) => x.name === loopGroup(id));
+  const now = live?.now.stats.groups.find((x) => x.name === loopGroup(id));
+  const before = live?.before?.stats.groups.find((x) => x.name === loopGroup(id));
   const warn = now !== undefined && before !== undefined && (now.late_starts > before.late_starts || now.overruns > before.overruns);
   const rows = Math.max(block.inputs.length, block.outputs.length);
   return (
@@ -406,8 +406,8 @@ function PinSide({ id, pins, side }: { id: string; pins: Pin[]; side: "in" | "ou
 export function Group({ id, data }: NodeProps<GroupNode>) {
   const g = data.group;
   const live = useContext(LiveContext).get(data.box ?? "");
-  const now = live?.now.stats.groups?.find((x) => x.name === g.id);
-  const before = live?.before?.stats.groups?.find((x) => x.name === g.id);
+  const now = live?.now.stats.groups.find((x) => x.name === g.id);
+  const before = live?.before?.stats.groups.find((x) => x.name === g.id);
   const warn = now !== undefined && before !== undefined && (now.late_starts > before.late_starts || now.overruns > before.overruns);
   return (
     <div className={`group-frame${data.target ? " group-target" : ""}${warn ? " group-warn" : ""}`} data-group={g.id}
@@ -428,7 +428,7 @@ export function Group({ id, data }: NodeProps<GroupNode>) {
 }
 
 // Two switches, as a tap has: what runs changes, the file does not (write it in taps: to keep it)
-// A behavior block's mark (§4.13 S6e E3): a root with two children
+// A behavior block's mark: a root with two children
 function TreeIcon() {
   return <Icon name="tree" size={14} className="tree-icon" aria-label="behavior tree" />;
 }

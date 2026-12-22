@@ -14,7 +14,7 @@ import { FileTapContext, GraphContext, LiveContext, TapContext } from "./context
 export function GroupDetails({ group }: { group: GraphGroup }) {
   // In the graph's tab its blocks are folded into its node: its box is the node's
   const box = useContext(GraphContext)?.blocks.find((b) => b.id === group.blocks[0] || b.id === LOOP_ID + group.id)?.box ?? "";
-  const live = useContext(LiveContext).get(box)?.now.stats.groups?.find((x) => x.name === group.id);
+  const live = useContext(LiveContext).get(box)?.now.stats.groups.find((x) => x.name === group.id);
   const set = (key: "period" | "jitter_warn" | "rt_priority" | "cpu") => host.postMessage({ type: "setGroup", group: group.id, key });
   const row = (key: "period" | "jitter_warn" | "rt_priority" | "cpu", value: string | null, empty: string) => (
     <div className="stat-row">
@@ -124,7 +124,7 @@ function BlockNumbers({ block }: { block: GraphBlock }) {
   if (!live) return null;
   // What runs names an output by: a sub-graph instance's is the inner block.port it stands for
   const tapTarget = (port: string) => row(port)?.tap ?? block.subgraph?.ports?.outputs[port] ?? `${block.id}.${port}`;
-  const tree = all.get(block.box)?.now.stats.trees?.some((t) => t.block === block.id) ?? false;  // a behavior block
+  const tree = all.get(block.box)?.now.stats.trees.some((t) => t.block === block.id) ?? false;  // a behavior block
   const tappable = live.state === "active" || live.state === "inactive";
   const declared = block.outputs.filter((o) => !o.unknown && o.role === "output").map((o) => o.name);
   const outputs = [...declared, ...live.outputs.map((o) => o.port).filter((p) => !declared.includes(p))];
@@ -186,7 +186,7 @@ function BlockNumbers({ block }: { block: GraphBlock }) {
   );
 }
 
-// A resource's options (§4.4), each with Change…: the host asks for it as the option needs. A fw::File (plugin:) has its
+// A resource's options, each with Change…: the host asks for it as the option needs. A fw::File (plugin:) has its
 // own, a typed resource the sharing and storing ones; max_retained_tiles only shows once policy is versioned.
 const RESOURCE_OPTIONS = ["policy", "max_retained_tiles", "store", "create_if_missing", "backup_on_open", "keep"];
 const FILE_OPTIONS = ["create_if_missing", "backup_on_open", "keep", "after_crash"];
@@ -233,7 +233,7 @@ export function ResourceDetails({ resource }: { resource: GraphResource }) {
   );
 }
 
-// What the block does once it is in error (§5): written in the file as the choice is made. A value fw check does not
+// What the block does once it is in error: written in the file as the choice is made. A value fw check does not
 // know stays shown, so the choice does not hide what the file says.
 const ON_ERROR: [string, string][] = [["report", "report (default)"], ["stop_box", "stop_box"], ["restart", "restart"]];
 function OnErrorChoice({ block }: { block: GraphBlock }) {
@@ -264,9 +264,9 @@ function OnErrorChoice({ block }: { block: GraphBlock }) {
   );
 }
 
-// An actuator (§4.7): its watchdogs and its emergency input; while it runs, its stops
+// An actuator: its watchdogs and its emergency input; while it runs, its stops
 function ActuatorDetails({ block }: { block: GraphBlock }) {
-  const e = useContext(LiveContext).get(block.box)?.now.stats.actuators?.find((x) => x.block === block.id);
+  const e = useContext(LiveContext).get(block.box)?.now.stats.actuators.find((x) => x.block === block.id);
   const emergency = block.handlers.filter((h) => h.emergency).flatMap((h) => h.triggers);
   const stops = e ? Object.entries(e.safe_stops).filter(([, n]) => n > 0).map(([why, n]) => `${why} ${n}`) : [];
   return (
@@ -287,9 +287,9 @@ function ActuatorDetails({ block }: { block: GraphBlock }) {
   );
 }
 
-// A device (§4.7): whether it is opened here; while it runs, what it wrote and read
+// A device: whether it is opened here; while it runs, what it wrote and read
 function DeviceDetails({ block }: { block: GraphBlock }) {
-  const d = useContext(LiveContext).get(block.box)?.now.stats.devices?.find((x) => x.block === block.id);
+  const d = useContext(LiveContext).get(block.box)?.now.stats.devices.find((x) => x.block === block.id);
   return (
     <div id="details-device" className="details-live">
       {block.actuate !== null && <div className="stat-row"><span className="details-key">actuate</span> {String(block.actuate)}</div>}
@@ -321,7 +321,7 @@ function BlockGroup({ block }: { block: GraphBlock }) {
   );
 }
 
-// A ROS boundary block's names in the graph (§4.7): a topic per port, or its service; one not written yet is red, and
+// A ROS boundary block's names in the graph: a topic per port, or its service; one not written yet is red, and
 // Set… or Change… asks for it, as the right-click's ROS topics… does
 function RosNames({ block }: { block: GraphBlock }) {
   return (
@@ -341,7 +341,7 @@ function RosNames({ block }: { block: GraphBlock }) {
   );
 }
 
-// A sub-graph instance's config (plan 2026-12-07 §1.3 B): the overrides file on its config pin, or the defaults; each
+// A sub-graph instance's config: the overrides file on its config pin, or the defaults; each
 // config file it reads, where its defaults are, and the keys the overrides set
 function InstanceConfig({ block }: { block: GraphBlock }) {
   const c = block.subgraph?.config;
@@ -485,7 +485,7 @@ export function Details({ block }: { block: GraphBlock }) {
   );
 }
 
-// A block's FW_HARDWARE inputs (plan isaac-sim D10, sim-usability A2): each field, the robot's entry it reads and the
+// A block's FW_HARDWARE inputs: each field, the robot's entry it reads and the
 // value it gets in its unit, as fw check read them. The choices are the entries that would fill it; the entry of the
 // field's own name needs no hardware:, so choosing it takes the field out of hardware:.
 export function HardwareMap({ block }: { block: GraphBlock }) {

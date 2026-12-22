@@ -1,4 +1,4 @@
-// What a tree tab shows of a running tree (§4.13, K2, K3, K11; S6d L1–L8): which instances of the open graphs run this
+// What a tree tab shows of a running tree: which instances of the open graphs run this
 // file, and the numbers of one of them from the box's statistics. No vscode here: the page and the tests use it too.
 import { parse as parseYaml } from "yaml";
 import type { TreeInfo } from "./tree_info";
@@ -26,7 +26,7 @@ export interface TreeNodeStatsJson {
 
 export interface TreeKeyStatsJson {
   name: string;  // a SubTree's own keys prefixed: approach/target
-  aliases?: string[];  // a SubTree's interface keys remapped to this one; none from an fw before M8 S6d
+  aliases: string[];  // a SubTree's interface keys remapped to this one
   type: string;
   writes: number;
   has_value: boolean;
@@ -38,7 +38,7 @@ export interface TreeStatsJson {
   block: string;
   tree: string;
   sha256: string;
-  files?: { path: string; sha256: string }[];  // none from an fw before M8 S6d
+  files: { path: string; sha256: string }[];
   tick_seq: number;
   root: number;
   root_running_ns: number;
@@ -51,7 +51,7 @@ export type LiveStatus = "idle" | "running" | "success" | "failure" | "skipped";
 const STATUS: LiveStatus[] = ["idle", "running", "success", "failure", "skipped"];
 const statusOf = (n: number): LiveStatus => STATUS[n] ?? "idle";
 
-// ---- Instances (L1) ----
+// ---- Instances ----
 
 export interface TreeInstance {
   instance: string;  // nav, nav/approach
@@ -76,7 +76,7 @@ export function blockTrees(graphText: string): { block: string; tree: string }[]
   return out;
 }
 
-// Every instance, the SubTrees' too (from fw check's trees, K5), each block's in preorder. A SubTree that refers back to
+// Every instance, the SubTrees' too (from fw check's trees), each block's in preorder. A SubTree that refers back to
 // a tree containing it (an error of fw check) is not followed again.
 export function treeInstances(blocks: { block: string; tree: string }[], infos: TreeInfo[]): TreeInstance[] {
   const out: TreeInstance[] = [];
@@ -97,7 +97,7 @@ export function treeInstances(blocks: { block: string; tree: string }[], infos: 
   return out;
 }
 
-// ---- One instance's numbers (L2, L3, L5, L6) ----
+// ---- One instance's numbers ----
 
 export interface NodeLive {
   status: LiveStatus;
@@ -114,7 +114,7 @@ export interface NodeLive {
   exceptions: number;
   meanNs: number;  // leaves: time in their handlers per tick
   maxNs: number;
-  lastTick?: number;  // a replay's (§6 M9 S3-6): the tick seq it was last ticked by
+  lastTick?: number;  // a replay's: the tick seq it was last ticked by
 }
 
 export interface KeyLive {
@@ -125,7 +125,7 @@ export interface KeyLive {
   stamp: number;
   value: string;  // empty: an in-process type (no text)
   tap: TapState;
-  recorded?: boolean;  // a replay's: false when its key tap is not in the recording (S3-7)
+  recorded?: boolean;  // a replay's: false when its key tap is not in the recording
 }
 
 export interface TreeLive {
@@ -138,8 +138,8 @@ export interface TreeLive {
   nodes: Record<string, NodeLive>;  // by instance name within this file
   keys: Record<string, KeyLive>;    // by key name within this file
   refused: { slot: string; which: TapRefused["which"]; why: string }[];  // key taps refused until the box next starts
-  // A recording at the fw viewer's cursor (§6 M9 S3), not what runs: no counts, times, taps
-  replay?: { known: boolean; gapAfter: number; tick: number; segment: number; segments: number; rootSince: number; hasTicked: boolean };
+  // A recording at the fw viewer's cursor, not what runs: no counts, times, taps
+  replay?: { known: boolean; gapAfter: number; tick: number; segment: number; segments: number; rootSince: number };
 }
 
 // An installed package's tree file (<prefix>/share/<pkg>/trees/<rel>) as fw names it: pkg://<pkg>/<rel>; null when the
@@ -157,7 +157,7 @@ export const isInstalledTree = (rel: string | null) => rel !== null && rel.start
 export const keyTapTarget = (block: string, slot: string) => `${block}._key/${slot}`;
 export const traceTapTarget = (block: string) => `${block}._trace`;
 
-// What the agent's tap request names (§4.13 U2, U3) for a target as the statistics' taps name it (block.port)
+// What the agent's tap request names for a target as the statistics' taps name it (block.port)
 export function tapRequest(kind: "output" | "resource" | "trace" | "key", target: string): Record<string, string> {
   if (kind === "trace") return { trace: target.replace(/\._trace$/, "") };
   if (kind === "key") {
@@ -173,9 +173,9 @@ export function treeLive(now: LiveSample, before: LiveSample | null, instance: s
                          refused: TapRefused[]): TreeLive | null {
   const [block, ...rest] = instance.split("/");
   const prefix = rest.length > 0 ? `${rest.join("/")}/` : "";
-  const t = now.stats.trees?.find((x) => x.block === block);
+  const t = now.stats.trees.find((x) => x.block === block);
   if (!t) return null;
-  const b = before && before.pid === now.pid ? before.stats.trees?.find((x) => x.block === block) ?? null : null;
+  const b = before && before.pid === now.pid ? before.stats.trees.find((x) => x.block === block) ?? null : null;
   const seconds = before ? (now.at - before.at) / 1000 : 0;
   const local = (name: string) => {
     if (!name.startsWith(prefix)) return null;
@@ -208,7 +208,7 @@ export function treeLive(now: LiveSample, before: LiveSample | null, instance: s
   const keys: Record<string, KeyLive> = {};
   for (const k of t.keys) {
     const tap = taps.find((x) => x.block === block && x.port === `_key/${k.name}`);
-    for (const name of [k.name, ...(k.aliases ?? [])]) {
+    for (const name of [k.name, ...k.aliases]) {
       const here = local(name);
       if (here === null) continue;
       keys[here] = {
@@ -217,8 +217,7 @@ export function treeLive(now: LiveSample, before: LiveSample | null, instance: s
       };
     }
   }
-  // An fw before M8 S6d says the root file's only
-  const ran = t.files?.find((f) => f.path === file)?.sha256 ?? (t.tree === file ? t.sha256 : null);
+  const ran = t.files.find((f) => f.path === file)?.sha256;
   const mine = `${block}._key/`;
   return {
     pid: now.pid,
@@ -238,10 +237,10 @@ export function stampText(ns: number): string {
   return `${(ns / 1e9).toFixed(3)} s`;
 }
 
-// A behavior block on the graph's canvas (S6e E3), as a tree tab shows its root (L3): the status now (IDLE again once a
+// A behavior block on the graph's canvas, as a tree tab shows its root: the status now (IDLE again once a
 // round is over), what it returned last (null: not ticked yet), and while it runs for how long, on the box's clock
 export function treeRootLive(live: Live, block: string, box: string): { status: LiveStatus; last: LiveStatus | null; running: string | null } | null {
-  const t = live.get(box)?.now.stats.trees?.find((x) => x.block === block);
+  const t = live.get(box)?.now.stats.trees.find((x) => x.block === block);
   if (!t) return null;
   const status = statusOf(t.root);
   const root = t.nodes[0];  // preorder: the root first

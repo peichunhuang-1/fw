@@ -1,4 +1,4 @@
-// The viewer in VS Code (§6 M9 S2-11): the custom editor on a recording, the recordings view, a session's panel, the
+// The viewer in VS Code: the custom editor on a recording, the recordings view, a session's panel, the
 // API that the fw editor replays through
 import assert from "node:assert/strict";
 import * as path from "node:path";
@@ -114,13 +114,12 @@ suite("fw viewer", () => {
     assert.ok(r.errors.some((e) => e.includes("back-11111111.mcap.partial") && e.includes("cut off")), r.errors.join("\n"));
   });
 
-  test("the API's controls (S3-9): steps, completions, changes either way, play, close", async () => {
+  test("the API's controls: steps, completions, changes either way, play, close", async () => {
     const v = await api();
     const h = (await v.openReplay([front]))!;
     assert.match(h.id, /^replay-\d+$/);
     const nav = h.blocks().find((b) => b.id === "front/nav")!;
-    assert.equal(nav.hasTicked, true);
-    assert.equal(nav.completions, "ticked");
+    assert.equal(nav.completions, 3);
     assert.ok(h.topics().includes("/fw/tap/front/odom/out"));
     h.setCursor(ms(100));
     assert.equal(h.step("front/nav", 1), true);
@@ -150,7 +149,7 @@ suite("fw viewer", () => {
     const sub = v.onDidChangeReplays(() => changes.push(v.replays().length));
     const h = await v.openReplay([front]);
     assert.ok(h);
-    assert.equal(h!.treeState("front/nav", ms(1700))!.tick_seq, 3n);  // tick 3 is stamped before tick 2 (S2-6)
+    assert.equal(h!.treeState("front/nav", ms(1700))!.tick_seq, 3n);  // tick 3 is stamped before tick 2
     await vscode.commands.executeCommand("workbench.action.closeAllEditors");
     await until("the replay to close", () => v.replays().length === 0 || undefined);
     sub.dispose();

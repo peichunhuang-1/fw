@@ -1,4 +1,4 @@
-// Decoding a channel's messages from the schema the file carries (ros2msg + cdr, §6 M9 V3; mcap's json, S4-8)
+// Decoding a channel's messages from the schema the file carries (ros2msg + cdr; mcap's json)
 import { parse } from "@foxglove/rosmsg";
 import { MessageReader } from "@foxglove/rosmsg2-serialization";
 import { BUILTIN_DEFINITIONS } from "./builtin_msgs";
@@ -26,11 +26,4 @@ export function decoderFor(channel: ChannelInfo): Decoder {
   const d: Decoder = (data) => reader.readMessage(data);
   cache.set(channel, d);
   return d;
-}
-
-// Whether the schema has a top-level field (an older BtTrace has no ticked, §6 M9 定案 6)
-export function hasField(channel: ChannelInfo, field: string): boolean {
-  const text = channel.schemaData.trim() ? channel.schemaData : BUILTIN_DEFINITIONS[channel.schemaName] ?? "";
-  const main = text.split(/^={10,}$/m)[0];
-  return parse(main, { ros2: true })[0]?.definitions.some((d) => d.name === field && !d.isConstant) ?? false;
 }

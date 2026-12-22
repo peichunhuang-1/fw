@@ -1,4 +1,4 @@
-// The sim target (sim-protocol.md, plan isaac-sim D4 / D5): blocks outside the run's target are removed with their
+// The sim target (sim-protocol.md): blocks outside the run's target are removed with their
 // connections; under the sim target a device bound to the world becomes fw/sim/Device (the world's data kept and
 // sent when it is read, what it is written published at once), a driver becomes fw/sim/Source (a driver fed by its subscriptions), and an
 // actuator's SAFE_STOP still reaches the world. The bindings' checks, and the graph file's sim: with its robot.yaml.
@@ -85,7 +85,7 @@ FW_REGISTER_DRIVER(imu_drv, OUTPUTS(("imu", int)));
 FW_REGISTER_ALGORITHM(inc, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(mix, INPUTS(("x", int, trigger), ("k", int, latest)), OUTPUTS(("y", int)));
 
-// Hardware (plan isaac-sim D10): what an algorithm needs of the robot, in its own names and units
+// Hardware: what an algorithm needs of the robot, in its own names and units
 struct Geom {
     double wheel_radius = 0;
     double track = 0;
@@ -427,7 +427,7 @@ TEST_CASE(driver_becomes_a_source_driver) {
     CHECK(wait_for([] { return count("got:42") == 2; }));
     CHECK(c.deactivate() == fw::Result::ok);
 
-    // It is a driver, as the block it stands for (plan D5): a job does not warn that it never ends, as for a ROS input
+    // It is a driver, as the block it stands for: a job does not warn that it never ends, as for a ROS input
     {
         auto j = g;
         j.mode = fw::Mode::job;
@@ -507,7 +507,7 @@ TEST_CASE(a_block_only_in_the_world_takes_its_inputs_native_type) {
 }
 
 TEST_CASE(a_reset_drops_the_worlds_data_from_before) {
-    // plan D6: after the world starts over, its data from before the reset that is still on its way is dropped (it
+    // After the world starts over, its data from before the reset that is still on its way is dropped (it
     // is stamped at or after the time the box stopped), until the new epoch's first message
     reset();
     fw::GraphSpec g;
@@ -546,7 +546,7 @@ TEST_CASE(a_reset_drops_the_worlds_data_from_before) {
 }
 
 TEST_CASE(lockstep_notes_parallel_latest_reads) {
-    // plan D7: outside a group, with several workers, a latest input may be read before or after it is written in a step
+    // Outside a group, with several workers, a latest input may be read before or after it is written in a step
     auto graph = [] {
         fw::GraphSpec g;
         g.add("imu", "ImuW").add("i", "inc").add("m", "mix").add("w", "watch");
@@ -908,7 +908,7 @@ TEST_CASE(hardware_fills_a_structure_field_by_field) {
     CHECK(has(fw::hardware_differences(r.robot->hardware, hw), "'track' is 0.34 m in the file, 0.34 kg in the world"));
 }
 
-// Field by field, for the editor's mapping (plan sim-usability A2): what each field reads, its value, and what fits it
+// Field by field, for the editor's mapping: what each field reads, its value, and what fits it
 TEST_CASE(hardware_fields_say_what_each_field_reads_and_what_fits) {
     const auto r = fw::parse_robot_text(std::string("fw_robot: 1\nname: rover\nhardware:\n") + kHardware, "robot.yaml");
     if (!r.robot) return;
@@ -1019,36 +1019,16 @@ TEST_CASE(hardware_in_a_graph_and_its_hard_rules) {
               "the robot is named only (no robots: path): under the real target its hardware is read from its robot.yaml"));
 }
 
-// The robot is named in robots: only (plan refactor 1.2, the user's decision of 2026-11-28): sim: { robot, instance }
-// is refused, with what to write instead, and a robot's names follow one rule
+// The robot is named in robots: only, and a robot's names follow one rule
 TEST_CASE(the_robot_is_named_in_robots) {
     Project p;
     p.robot(kRover);
     const std::string boxes = "boxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n";
     auto errors = [&](const std::string& head) { return p.graph(head + boxes).errors; };
-    CHECK(has(errors("sim: { robot: rover }\n"),
-              "sim robot is no longer read: the graph names its robot in robots: (robots: rover: { kind: rover }), and sim: "
-              "holds the world's mode and step_timeout"));
-    CHECK(has(errors("sim: { robot: ../../rover }\n"),
-              "sim robot is no longer read: the graph names its robot in robots: (robots: <name>: { kind: <robot.yaml's name>, "
-              "path: ../../rover })"));
-    CHECK(has(errors("robots:\n  rover: { kind: rover }\nsim: { instance: r1 }\n"),
-              "sim instance is no longer read: it is the robot's, in robots: (robots: <name>: { kind, path, instance: r1 })"));
-    // One mistake, one error: the old key's says what to write, so "sim needs the robot it drives" is not added
-    auto one = [&](const std::string& head) {
-        const auto e = errors(head);
-        if (e.size() != 1) has(e, "(exactly one error)");  // prints what there is
-        return e.size() == 1;
-    };
-    CHECK(one("sim: { robot: rover }\n"));
-    CHECK(one("sim: { instance: r1 }\n"));
-    // A path is told by its shape; anything else named the kind, and the name rule is said where it is broken
-    CHECK(has(errors("sim: { robot: robot.yaml }\n"), "(robots: <name>: { kind: <robot.yaml's name>, path: robot.yaml })"));
-    CHECK(has(errors("sim: { robot: My-Rover }\n"),
-              "(robots: My-Rover: { kind: My-Rover }), and sim: holds the world's mode and step_timeout; a robot's name uses "
-              "only a-z, 0-9 and _"));
-    // Once the robots: entry is there, the old key is still an error, not a value dropped on one side
-    CHECK(has(errors("robots:\n  rover: { kind: rover, instance: r1 }\nsim: { robot: rover }\n"), "sim robot is no longer read"));
+    // Written in sim:, it is an unknown key, and what is missing is said with where to write it
+    CHECK(has(errors("sim: { robot: rover }\n"), "'robot'"));
+    CHECK(has(errors("sim: { robot: rover }\n"), "sim needs the robot it drives: the graph names it in robots: (robots: <name>: { kind, path }"));
+    CHECK(has(errors("robots:\n  rover: { kind: rover }\nsim: { instance: r1 }\n"), "'instance'"));
     {  // robots: and sim:'s settings
         const auto r = p.graph("robots:\n  rover: { kind: rover, path: ../../rover, instance: r1 }\nsim: { mode: lockstep, step_timeout: 3s }\n" + boxes);
         CHECK(r.errors.empty());
@@ -1065,7 +1045,7 @@ TEST_CASE(the_robot_is_named_in_robots) {
     CHECK(has(fw::parse_robot_text("fw_robot: 1\nname: My-Rover\n", "robot.yaml").errors,
               "name 'My-Rover': a robot's name uses only a-z, 0-9 and _ (its folder under /robots is named so too)"));
     CHECK(fw::is_robot_name("rover_2") && !fw::is_robot_name("Rover") && !fw::is_robot_name("my-rover") && !fw::is_robot_name(""));
-    // A block's robot: (refactor plan Q4) is a robot of robots:, by its name there
+    // A block's robot: is a robot of robots:, by its name there
     auto with_robot = [&](const std::string& head, const std::string& robot) {
         return p.graph(head + "boxes:\n  b:\n    blocks:\n      a: { algorithm: A, robot: " + robot + " }\n").errors;
     };

@@ -1,4 +1,4 @@
-// The tree editor's page (§4.13, K1): a control view (the tree, top to bottom) and a data view in one tab, sharing the
+// The tree editor's page: a control view (the tree, top to bottom) and a data view in one tab, sharing the
 // selection; the text document holds the undo history for both
 import "@xyflow/react/dist/style.css";
 import "./style.css";
@@ -106,11 +106,11 @@ function ProblemList({ problems, go }: { problems: Problem[]; go: (p: Problem) =
   );
 }
 
-// ---- What runs (K11, S6d L3) ----
+// ---- What runs ----
 
 // The bound instance's numbers; null when nothing that runs is shown
 const LiveContext = createContext<TreeLive | null>(null);
-// A replay is shown (§6 M9 S3-4): nothing is edited
+// A replay is shown: nothing is edited
 const ReadOnlyContext = createContext(false);
 
 function nodeLive(live: TreeLive | null, node: TreeNodeView | undefined): NodeLive | null {
@@ -281,7 +281,7 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
         // Only a click selects; a hand moves a little during one, and within this it is no drag
         selectNodesOnDrag={false}
         nodeClickDistance={CLICK_SLOP}
-        // Read-only (S3-4): no drag ever starts. Not nodesDraggable={false}, which loses the double-click that opens a SubTree
+        // Read-only: no drag ever starts. Not nodesDraggable={false}, which loses the double-click that opens a SubTree
         nodeDragThreshold={readOnly ? Number.MAX_SAFE_INTEGER : CLICK_SLOP}
         proOptions={{ hideAttribution: true }}
       >
@@ -294,7 +294,7 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
 }
 
 
-// ---- The data view (K8, S6c) ----
+// ---- The data view ----
 
 type DCardNode = Node<{ card: DataCard; node: TreeNodeView | undefined }, "dcard">;
 type DKeyNode = Node<{ key: DataKey }, "dkey">;
@@ -354,7 +354,7 @@ function DCard({ id, data: { card, node } }: NodeProps<DCardNode>) {
   );
 }
 
-// A key's value as a line: cut short, all of it on hover (L6)
+// A key's value as a line: cut short, all of it on hover
 function valueText(k: KeyLive): string {
   if (k.recorded === false) return "(not recorded)";
   if (!k.hasValue) return "(no value)";
@@ -591,7 +591,7 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
               setHint(wireProblem(dataRef.current, { source: src.nodeId, sourceHandle: src.id ?? null, target: dst.nodeId, targetHandle: dst.id ?? null }));
               return;
             }
-            // Let go over empty space, from a card's port: a new key of its name (D4)
+            // Let go over empty space, from a card's port: a new key of its name
             if (state.toNode || !from || from.nodeId.includes(":") || !from.id) return;
             const port = from.id.slice(from.id.indexOf(":") + 1);
             const e = "changedTouches" in event ? event.changedTouches[0] : event;
@@ -607,7 +607,7 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
           minZoom={0.2}
           selectNodesOnDrag={false}
           nodeClickDistance={CLICK_SLOP}
-          // Read-only (S3-4): no drag ever starts. Not nodesDraggable={false}, which loses the double-click that opens a SubTree
+          // Read-only: no drag ever starts. Not nodesDraggable={false}, which loses the double-click that opens a SubTree
           nodeDragThreshold={readOnly ? Number.MAX_SAFE_INTEGER : CLICK_SLOP}
           proOptions={{ hideAttribution: true }}
         >
@@ -620,7 +620,7 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
   );
 }
 
-// Key taps asked for and not yet in the statistics (as on the graph, §4.9): the switch shows what was asked meanwhile
+// Key taps asked for and not yet in the statistics (as on the graph): the switch shows what was asked meanwhile
 const TapContext = createContext<{ asked: ReadonlyMap<string, TapState>; press: (slot: string, which: TapSwitch, next: TapState) => void }>(
   { asked: new Map(), press: () => {} });
 // The key taps written in the bound graph's taps: (every run has them); null: none can be written here
@@ -645,7 +645,7 @@ function KeyFileTap({ slot }: { slot: string }) {
   );
 }
 
-// A key's tap switches (L8): only what runs changes; to keep it, it is written in the graph's taps:
+// A key's tap switches: only what runs changes; to keep it, it is written in the graph's taps:
 function KeyTap({ k }: { k: KeyLive }) {
   const live = useContext(LiveContext)!;
   const { asked, press } = useContext(TapContext);
@@ -689,7 +689,7 @@ function KeyNumbers({ name }: { name: string }) {
   );
 }
 
-// A node's numbers (L6), as the graph's details give a block's
+// A node's numbers, as the graph's details give a block's
 function NodeNumbers({ node }: { node: TreeNodeView }) {
   const live = useContext(LiveContext);
   const n = nodeLive(live, node);
@@ -718,7 +718,7 @@ function NodeNumbers({ node }: { node: TreeNodeView }) {
   );
 }
 
-// C1: the tree's new input or output, by questions; on the toolbar and the key table
+// The tree's new input or output, by questions; on the toolbar and the key table
 function AddPorts() {
   const readOnly = useContext(ReadOnlyContext);
   if (readOnly) return null;
@@ -731,7 +731,7 @@ function AddPorts() {
   );
 }
 
-// The control view's key table (L5): this file's keys and what they hold now
+// The control view's key table: this file's keys and what they hold now
 function KeyTable({ keys }: { keys: DataKey[] }) {
   const live = useContext(LiveContext);
   const [open, setOpen] = useState(() => (host.getState() as { keyTable?: boolean } | null)?.keyTable ?? true);
@@ -770,7 +770,7 @@ function KeyTable({ keys }: { keys: DataKey[] }) {
   );
 }
 
-// A key's role (C3): a change to or from the tree's interface is asked first
+// A key's role: a change to or from the tree's interface is asked first
 const ROLES: [KeyOrigin, string][] = [
   ["implicit", "a key of this tree (implicit)"], ["blackboard", "blackboard"], ["inputs", "tree input"], ["outputs", "tree output"],
 ];
@@ -821,7 +821,7 @@ function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel 
   );
 }
 
-// With nothing selected (C5): the tree's own tick: and sync:, the latter while there are sync inputs or it is written
+// With nothing selected: the tree's own tick: and sync:, the latter while there are sync inputs or it is written
 function TreeSettingsPanel({ settings, keys, lit }: { settings: TreeSettings; keys: DataKey[]; lit: { which: "tick" | "sync"; seq: number } | null }) {
   const readOnly = useContext(ReadOnlyContext);
   const syncInputs = keys.filter((k) => k.origin === "inputs" && k.mode === "sync").length;
@@ -857,7 +857,7 @@ function TreeSettingsPanel({ settings, keys, lit }: { settings: TreeSettings; ke
   );
 }
 
-// What a problem of the tree's own settings is about (C5): fw check names no node or key for those
+// What a problem of the tree's own settings is about: fw check names no node or key for those
 function settingOf(p: Problem): "tick" | "sync" | null {
   if ((p.nodes ?? []).length > 0 || (p.keys ?? []).length > 0) return null;
   if (/the tree has sync inputs|sync: applies to|\bsync (needs|sets|slop|exact)\b/.test(p.message)) return "sync";
@@ -992,7 +992,7 @@ function Choose({ id, label, value, options, onSet }: { id: string; label: strin
   );
 }
 
-// Why a port takes no value (D8)
+// Why a port takes no value
 const PORT_NOTE = {
   out: "an output writes a key: connect it in the data view",
   inout: "an inout port reads and writes a key: connect it in the data view",
@@ -1039,7 +1039,7 @@ function Details({ node, builtins }: { node: TreeNodeView; builtins: Map<string,
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
-// A replay's controls (§6 M9 S3-8): the viewer's one cursor, which every view of that replay follows
+// A replay's controls: the viewer's one cursor, which every view of that replay follows
 function ReplayControls({ bar, node }: { bar: ReplayBar; node: string | null }) {
   const op = (o: ReplayOp) => host.postMessage({ type: "replayOp", op: o });
   const [speed, setSpeed] = useState(bar.speed);
@@ -1173,7 +1173,7 @@ function App() {
   const go = (p: Problem) => {
     if (!tree) return;
     const setting = settingOf(p);
-    if (setting) {  // C5: the tree's settings show with nothing selected
+    if (setting) {  // The tree's settings show with nothing selected
       setSelected(new Set());
       setSettingLit((old) => ({ which: setting, seq: (old?.seq ?? 0) + 1 }));
       return;
@@ -1199,7 +1199,6 @@ function App() {
           {live.replay.gapAfter ? `Data missing after tick ${live.replay.gapAfter}: the state is unknown until the next checkpoint` : "The state is not known here: no checkpoint yet"}
         </div>
       )}
-      {replay.bar?.note && <div className="banner" id="replay-note">{replay.bar.note}</div>}
       <div className="tree-toolbar">
         <div className="tree-view-seg">
           <button id="view-control" className={`tool${view === "control" ? " tool-on" : ""}`} onClick={() => setView("control")}>Control</button>

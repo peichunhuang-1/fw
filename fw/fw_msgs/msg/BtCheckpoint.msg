@@ -1,4 +1,4 @@
-# A behavior block's whole state (fw §6 M9 C1/C2, taps: trace): sent on /fw/tap/<box>/<block>/_checkpoint at
+# A behavior block's whole state (taps: trace): sent on /fw/tap/<box>/<block>/_checkpoint at
 # activate, every checkpoint period, when the trace tap turns on, and after tapped data was dropped. It is the state
 # after tick tick_seq (0: activate, all IDLE); a replay applies the BtTrace changes with a larger tick_seq.
 # Per node (indexes BtTreeInfo.path): its status, its last result (IDLE: never ticked) and the tick that last ticked it

@@ -1,4 +1,4 @@
-// What the replay page is sent (§6 M9 S2-10), built from a replay without VS Code
+// What the replay page is sent, built from a replay without VS Code
 import * as path from "node:path";
 import { STATUS_NAMES, stateJson } from "./core/bt";
 import type { Replay } from "./core/replay";
@@ -30,8 +30,8 @@ export function initView(r: Replay, paths: string[]): Extract<ToPage, { op: "ini
       density,
       gaps: b.bt.gaps.map((g) => ({ after: Number(g.after), from: rel(g.from), to: g.to === undefined ? null : rel(g.to) })),
       clockBack: b.bt.ticks.filter((t) => t.clockBack).slice(0, MARKS).map((t) => rel(t.stamp)),
-      completions: b.completions.slice(0, MARKS).map((c) => ({ t: rel(c.stamp), result: STATUS_NAMES[c.result] })),
-      completionSource: b.completionSource, ticks: b.bt.ticks.length,
+      completions: b.bt.completions.slice(0, MARKS).map((c) => ({ t: rel(c.stamp), result: STATUS_NAMES[c.result] })),
+      ticks: b.bt.ticks.length,
     };
   });
   const title = paths.length === 1 ? path.basename(paths[0]) : path.basename(path.dirname(paths[0]));

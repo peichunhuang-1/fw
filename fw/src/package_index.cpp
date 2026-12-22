@@ -22,9 +22,9 @@ namespace {
 
 namespace fs = std::filesystem;
 
-void check_manifest_abi(const YAML::Node& m, int mf_ver, std::string& status, std::string& detail) {
+void check_manifest_abi(const YAML::Node& m, std::string& status, std::string& detail) {
     if (!m["abi"] || !m["abi"].IsMap()) {
-        status = (mf_ver <= 1) ? "v1-legacy" : "unknown";
+        status = "unknown";
         return;
     }
     const auto abi = m["abi"];
@@ -32,7 +32,7 @@ void check_manifest_abi(const YAML::Node& m, int mf_ver, std::string& status, st
     const std::string arch = abi["arch"] ? abi["arch"].as<std::string>("") : "";
     const std::string comp = abi["compiler"] ? abi["compiler"].as<std::string>("") : "";
     if (ver == static_cast<long long>(kAbiTag.version) && arch == kAbiTag.arch && comp == kAbiTag.compiler) {
-        status = (mf_ver <= 1) ? "v1-legacy" : "ok";
+        status = "ok";
         return;
     }
     status = "mismatch";
@@ -75,10 +75,9 @@ PackageIndex read_package_index(const std::string* prefixes) {
                     try {
                         const YAML::Node sm = YAML::Load(raw);
                         if (sm.IsMap()) {
-                            const int sv = sm["fw_manifest"] ? sm["fw_manifest"].as<int>(1) : 1;
                             if (sm["version"] && sm["version"].IsScalar()) sh.version = sm["version"].as<std::string>();
                             std::string detail;
-                            check_manifest_abi(sm, sv, sh.abi_status, detail);
+                            check_manifest_abi(sm, sh.abi_status, detail);
                         }
                     } catch (const std::exception&) {
                     }
@@ -97,7 +96,7 @@ PackageIndex read_package_index(const std::string* prefixes) {
                     throw std::runtime_error("not an fw manifest");
                 pm.manifest_version = m["fw_manifest"] ? m["fw_manifest"].as<int>(1) : 1;
                 if (m["version"] && m["version"].IsScalar()) pm.version = m["version"].as<std::string>();
-                check_manifest_abi(m, pm.manifest_version, pm.abi_status, pm.abi_detail);
+                check_manifest_abi(m, pm.abi_status, pm.abi_detail);
                 if (m["cmake"] && m["cmake"].IsMap()) {
                     if (m["cmake"]["package"] && m["cmake"]["package"].IsScalar())
                         pm.cmake_package = m["cmake"]["package"].as<std::string>();
@@ -197,7 +196,7 @@ std::optional<std::string> resolve_pkg_uri(const PackageIndex& index, const std:
 
 namespace {
 
-// The built-in tree nodes (§4.13), for the tree editor's palette and property panel. Names are identifiers: no
+// The built-in tree nodes, for the tree editor's palette and property panel. Names are identifiers: no
 // escaping needed.
 std::string bt_builtins_json() {
     std::string out = "[";
@@ -252,7 +251,7 @@ std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, 
     };
     std::map<std::string, std::vector<std::string>> by_library;  // library -> blocks the graph needs from it
     std::set<std::string> types;
-    // Behavior blocks (§4.13): the BT algorithms of their trees and SubTrees, not the tree file itself
+    // Behavior blocks: the BT algorithms of their trees and SubTrees, not the tree file itself
     std::function<void(const TreeNode&)> leaves = [&](const TreeNode& n) {
         if (!n.builtin && !n.kind.empty()) types.insert(n.kind);
         if (n.subtree) leaves(n.subtree->root);
@@ -262,10 +261,10 @@ std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, 
         if (b.tree) leaves(b.tree->root);
         else if (b.kind != "tree" && !b.type.empty()) types.insert(b.type);  // empty: only in the simulated world
     }
-    // URI connections (§4.8): the library of each prefix's plugin; an unknown prefix is reported with the graph
+    // URI connections: the library of each prefix's plugin; an unknown prefix is reported with the graph
     const auto known = Registry::instance().prefixes();
     for (const auto& e : graph.edges)
-        for (const std::string* end : {&e.from, &e.to}) {  // from: a source; to: a write (§4.8)
+        for (const std::string* end : {&e.from, &e.to}) {  // from: a source; to: a write
             const auto sep = end->find("://");
             if (sep == std::string::npos) continue;
             const std::string prefix = end->substr(0, sep);

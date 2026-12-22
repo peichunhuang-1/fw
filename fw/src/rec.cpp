@@ -1,4 +1,4 @@
-// fw rec and fw bt trace (§6 M9 R3, R5–R7, R9, S1b): recordings read from the mcap files alone (self-describing)
+// fw rec and fw bt trace: recordings read from the mcap files alone (self-describing)
 
 #include "rec.hpp"
 
@@ -56,7 +56,7 @@ std::string attachment_data(const mcap::Attachment& a) {
 
 }  // namespace
 
-// ---- one file (R3) ----
+// ---- one file ----
 
 FileInfo read_file(const std::string& path, bool with_attachments) {
     FileInfo fi;
@@ -143,7 +143,7 @@ FileInfo read_file(const std::string& path, bool with_attachments) {
         return fi;
     }
     // No summary (a .partial, or a file cut short): the header, then the metadata and attachments the recorder writes
-    // before any message (§4.10)
+    // before any message
     for (std::uint64_t off = sizeof(mcap::Magic); off < size;) {
         mcap::Record rec;
         if (!mcap::McapReader::ReadRecord(r, off, &rec).ok()) break;
@@ -163,7 +163,7 @@ bool locked(const std::string& path) {
     return held;
 }
 
-// ---- recover (S1b-6) ----
+// ---- recover ----
 
 Recovered recover(const std::string& partial) {
     Recovered res;
@@ -263,7 +263,7 @@ Recovered recover(const std::string& partial) {
     return res;
 }
 
-// ---- fw bt trace (S1b-2, S1b-3) ----
+// ---- fw bt trace ----
 
 namespace {
 
@@ -297,7 +297,7 @@ void apply(TreeState& s, const BtCheckpoint& c) {
 
 // The executor's rules (bt_exec.cpp): a ticked node returned the last non-IDLE status it was set to in the tick, a
 // SKIPPED entry meaning it returned SKIPPED (its status unchanged); without one it returned the status it had
-// (RUNNING again, say) or, still IDLE, SKIPPED (recordings before the SKIPPED entries)
+// (RUNNING again, say)
 bool apply(TreeState& s, const BtTrace& t) {
     const std::size_t n = s.status.size();
     for (auto i : t.node)
@@ -316,7 +316,7 @@ bool apply(TreeState& s, const BtTrace& t) {
         s.ticked[i] = true;
         s.last_tick[i] = t.tick_seq;
         auto it = set.find(i);
-        s.result[i] = it != set.end() ? it->second : before[i] != Status::IDLE ? before[i] : Status::SKIPPED;
+        s.result[i] = it != set.end() ? it->second : before[i];
     }
     if (n && s.status[0] == Status::RUNNING) {
         if (!s.root_since) s.root_since = t.tick_seq;
@@ -387,7 +387,7 @@ TreeState replay(const std::vector<Event>& ev, std::optional<double> at) {
                 break;
             }
             if (s.known && t.tick_seq != s.tick_seq && t.tick_seq != s.tick_seq + 1) {
-                s.known = false;  // a trace is missing: wait for the next checkpoint (C5)
+                s.known = false;  // a trace is missing: wait for the next checkpoint
                 s.gap_after = s.tick_seq;
             }
             if (!s.known || !apply(s, t)) {
@@ -616,7 +616,7 @@ struct Session {
     bool recording = false, interrupted = false, changed = false;
 };
 
-// A runtime folder that may hold recordings (plan 2026-12-07 §4.2): its out/runs has the sessions
+// A runtime folder that may hold recordings: its out/runs has the sessions
 struct Place {
     std::string root;
     std::string kind;  // project, env (FW_RUNTIME_DIR), installed (~/.local/share/fw/<pkg>), given (--runtime-dir)
@@ -651,7 +651,7 @@ fs::path current_graph(const Project& p, const std::string& file) {
     return {};
 }
 
-// same / changed / missing for one attachment against the project (R4)
+// same / changed / missing for one attachment against the project
 std::string compare(const Project& p, const FileInfo::Attachment& a) {
     if (p.root.empty()) return {};  // no project to compare with
     fs::path cur;
@@ -721,7 +721,7 @@ Session load_session(const Project& p, const fs::path& dir, std::vector<FileInfo
         const auto u = s.id.find('_');
         s.graph = u == std::string::npos ? std::string() : s.id.substr(u + 1);
     }
-    // What fw rec mv kept of the folder's first name (plan 2026-12-07 §4.2): before the recordings and the name
+    // What fw rec mv kept of the folder's first name: before the recordings and the name
     std::string kept;
     if (read_text(dir / "session.yaml", kept)) {
         std::istringstream in(kept);
@@ -749,7 +749,7 @@ std::vector<Session> sessions(const Project& p, std::vector<Loose>* loose) {
                 if (unsessioned && is_mcap(it->path())) unsessioned->push_back(read_file(it->path().string(), false));
                 continue;
             }
-            if (fs::is_empty(it->path(), ec)) continue;  // a launch that recorded nothing (S1-10)
+            if (fs::is_empty(it->path(), ec)) continue;  // a launch that recorded nothing
             out.push_back(load_session(p, it->path(), unsessioned));
             out.back().location = place.root;
             out.back().kind = place.kind;
@@ -814,14 +814,14 @@ std::pair<std::uint64_t, std::uint64_t> span_of(const Session& s) {
     return {a, b};
 }
 
-// A session by its full name or a unique prefix (S1b-8)
-// In every place (plan 2026-12-07 §4.2): the same name in two places is told apart by --runtime-dir
+// A session by its full name or a unique prefix
+// In every place: the same name in two places is told apart by --runtime-dir
 std::optional<Session> find_session(const Project& p, const std::string& arg) {
     std::vector<std::pair<const Place*, fs::path>> exact, prefixed;
     for (const auto& place : p.places) {
         std::error_code ec;
         for (fs::directory_iterator it(place.runs(), ec), e; !ec && it != e; it.increment(ec)) {
-            if (!it->is_directory(ec) || fs::is_empty(it->path(), ec)) continue;  // as fw rec list (S1-10)
+            if (!it->is_directory(ec) || fs::is_empty(it->path(), ec)) continue;  // as fw rec list
             const std::string n = it->path().filename().string();
             if (n == arg) exact.emplace_back(&place, it->path());
             else if (n.rfind(arg, 0) == 0) prefixed.emplace_back(&place, it->path());
@@ -886,7 +886,7 @@ int rec_list(const Project& p, const std::string& graph, std::optional<std::int6
         std::printf("no recordings under %s\n", p.where().c_str());
         return 0;
     }
-    // Where each is, when it is not the project's own (plan 2026-12-07 §4.2)
+    // Where each is, when it is not the project's own
     const bool elsewhere = std::any_of(shown.begin(), shown.end(), [](const Session* s) { return s->kind != "project"; });
     std::vector<std::vector<std::string>> rows{{"SESSION", "START", "GRAPH", "BOXES", "LENGTH", "SIZE", "GIT", "STATE", "NOTE"}};
     if (elsewhere) rows[0].push_back("IN");
@@ -990,7 +990,7 @@ int rec_show(const Project& p, const std::string& arg, bool json) {
     return 0;
 }
 
-// Lists what removing these sessions frees; with yes, removes them (S1b-9)
+// Lists what removing these sessions frees; with yes, removes them
 int remove_sessions(const std::vector<Session>& gone, bool yes) {
     std::uint64_t total = 0;
     int skipped = 0;
@@ -1086,7 +1086,7 @@ int rec_note(const Project& p, const std::string& arg, const std::string& text) 
     return 0;
 }
 
-// A session's new name (plan 2026-12-07 §4.2), in the same place. Before the first rename, what its name told (the
+// A session's new name, in the same place. Before the first rename, what its name told (the
 // graph, the start) is kept in session.yaml, which fw rec reads before the recordings and the name.
 int rec_mv(const Project& p, const std::string& arg, const std::string& to) {
     if (to.empty() || to[0] == '.' || to.find_first_of("/\\") != std::string::npos) {
@@ -1173,7 +1173,7 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
         } else if (a.empty() || a[0] != '-' || sub == "note") args.push_back(a);
         else return rec_usage();
     }
-    // Where recordings may be (plan 2026-12-07 §4.2): the project's, FW_RUNTIME_DIR's, the package's runtime folder;
+    // Where recordings may be: the project's, FW_RUNTIME_DIR's, the package's runtime folder;
     // --all: every package's runtime folder; --runtime-dir: only that one
     Project p{root, {}};
     auto add = [&](const std::string& dir, const char* kind) {

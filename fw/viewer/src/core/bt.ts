@@ -1,17 +1,17 @@
-// A behavior block's state at any time, rebuilt from its checkpoints and traces (§6 M9 S2-8): the rules of
-// fw/src/rec.cpp (S1b-2 and its 實作時另定), rule for rule, so that it says what fw bt trace --json says. Every state
+// A behavior block's state at any time, rebuilt from its checkpoints and traces: the rules of
+// fw/src/rec.cpp, rule for rule, so that it says what fw bt trace --json says. Every state
 // after a checkpoint is kept, so a time is reached from the last one before it rather than from the segment's start.
 
 export const IDLE = 0, RUNNING = 1, SUCCESS = 2, FAILURE = 3, SKIPPED = 4;
 export const STATUS_NAMES = ["IDLE", "RUNNING", "SUCCESS", "FAILURE", "SKIPPED"];
-export const ACTIVATE = 0;
+const ACTIVATE = 0;
 
 export interface TraceMsg {
   tick_seq: bigint;
   stamp: bigint;
   node: ArrayLike<number>;
   status: ArrayLike<number>;
-  ticked?: ArrayLike<number>;  // absent in recordings older than M9
+  ticked: ArrayLike<number>;
 }
 export interface CheckpointMsg {
   tick_seq: bigint;
@@ -55,7 +55,6 @@ export interface TreeState {
   result: number[];
   last_tick: bigint[];
   ticked: boolean[];
-  changed: boolean[];  // the status set by the last tick applied (shown instead of ticked by recordings without it)
   root_since: bigint;
   checked: number;
   mismatched: number;
@@ -65,12 +64,12 @@ function fresh(box: string, block: string, origin: bigint, segment: number, segm
   return {
     box, block, tree: "", tree_sha256: "", path: [], kind: [], parent: [],
     tick_seq: 0n, stamp: 0n, origin, segment, segments, known: false, gap_after: 0n,
-    status: [], result: [], last_tick: [], ticked: [], changed: [], root_since: 0n, checked: 0, mismatched: 0,
+    status: [], result: [], last_tick: [], ticked: [], root_since: 0n, checked: 0, mismatched: 0,
   };
 }
 
 function clone(s: TreeState): TreeState {
-  return { ...s, status: [...s.status], result: [...s.result], last_tick: [...s.last_tick], ticked: [...s.ticked], changed: [...s.changed] };
+  return { ...s, status: [...s.status], result: [...s.result], last_tick: [...s.last_tick], ticked: [...s.ticked] };
 }
 
 function sameArray<T>(a: T[], b: ArrayLike<T>): boolean {
@@ -85,10 +84,7 @@ function sameState(s: TreeState, c: CheckpointMsg): boolean {
 
 function applyCheckpoint(s: TreeState, c: CheckpointMsg) {
   // Sent at the end of the tick just applied: what that tick ticked stays shown
-  if (!s.known || c.tick_seq !== s.tick_seq || s.ticked.length !== c.status.length) {
-    s.ticked = new Array(c.status.length).fill(false);
-    s.changed = new Array(c.status.length).fill(false);
-  }
+  if (!s.known || c.tick_seq !== s.tick_seq || s.ticked.length !== c.status.length) s.ticked = new Array(c.status.length).fill(false);
   s.tick_seq = c.tick_seq;
   s.stamp = c.stamp;
   s.status = Array.from(c.status);
@@ -100,13 +96,11 @@ function applyCheckpoint(s: TreeState, c: CheckpointMsg) {
 }
 
 // The executor's rules: a ticked node returned the last non-IDLE status it was set to in the tick, a SKIPPED entry
-// meaning it returned SKIPPED (its status unchanged); without one the status it had, or SKIPPED while still IDLE
-// (recordings before the SKIPPED entries)
+// meaning it returned SKIPPED (its status unchanged); without one the status it had (RUNNING again, say)
 function applyTrace(s: TreeState, t: TraceMsg): boolean {
   const n = s.status.length;
-  const ticked = t.ticked ?? [];
   for (let k = 0; k < t.node.length; k++) if (t.node[k] >= n) return false;
-  for (let k = 0; k < ticked.length; k++) if (ticked[k] >= n) return false;
+  for (let k = 0; k < t.ticked.length; k++) if (t.ticked[k] >= n) return false;
   if (t.node.length !== t.status.length) return false;
   const before = [...s.status];
   const set = new Map<number, number>();
@@ -115,13 +109,11 @@ function applyTrace(s: TreeState, t: TraceMsg): boolean {
     if (t.status[k] !== IDLE) set.set(t.node[k], t.status[k]);
   }
   s.ticked = new Array(n).fill(false);
-  s.changed = new Array(n).fill(false);
-  for (let k = 0; k < t.node.length; k++) if (t.status[k] !== SKIPPED) s.changed[t.node[k]] = true;
-  for (let k = 0; k < ticked.length; k++) {
-    const i = ticked[k];
+  for (let k = 0; k < t.ticked.length; k++) {
+    const i = t.ticked[k];
     s.ticked[i] = true;
     s.last_tick[i] = t.tick_seq;
-    s.result[i] = set.get(i) ?? (before[i] !== IDLE ? before[i] : SKIPPED);
+    s.result[i] = set.get(i) ?? before[i];
   }
   if (n && s.status[0] === RUNNING) {
     if (!s.root_since) s.root_since = t.tick_seq;
@@ -146,7 +138,7 @@ function step(s: TreeState, e: BtEvent, target: bigint | undefined): boolean {
     const t = e.msg;
     if (target !== undefined && t.stamp > target) return false;
     if (s.known && t.tick_seq !== s.tick_seq && t.tick_seq !== s.tick_seq + 1n) {
-      s.known = false;  // a trace is missing: wait for the next checkpoint (C5)
+      s.known = false;  // a trace is missing: wait for the next checkpoint
       s.gap_after = s.tick_seq;
     }
     if (!s.known || !applyTrace(s, t)) {
@@ -170,7 +162,7 @@ export interface Tick {
   stamp: bigint;
   segment: number;
   known: boolean;  // after it
-  clockBack: boolean;  // stamped before the trace before it in the segment (S2-6)
+  clockBack: boolean;  // stamped before the trace before it in the segment
 }
 export interface Gap {
   after: bigint;  // the last tick known
@@ -184,7 +176,7 @@ export interface Completion {
 }
 
 // What a block is built from: its _tree_info, _trace and _checkpoint messages in file order. Each has a number that
-// stays its own while older ones leave at the front and new ones come at the end (a live window, §6 M9 S5-5); when
+// stays its own while older ones leave at the front and new ones come at the end (a live window); when
 // what is before the first checkpoint left goes, a _tree_info kept from there takes the place just before it.
 export interface BtEventStore {
   readonly first: number;
@@ -224,8 +216,7 @@ export class BtBlock {
   readonly segments: Segment[] = [];
   readonly ticks: Tick[] = [];
   readonly gaps: Gap[] = [];
-  readonly completions: Completion[] = [];  // from the traces' ticked (S2-7); see completionsFrom
-  readonly hasTicked: boolean;
+  readonly completions: Completion[] = [];  // the root's
   #store: BtEventStore;
   #first: number;  // what of the store is walked: [#first, #end)
   #end: number;
@@ -243,10 +234,9 @@ export class BtBlock {
   #onlyInfo = false;  // nothing but _tree_info yet: one segment stands for it, made again when more comes
 
   // events: the block's _tree_info, _trace and _checkpoint messages in file order
-  constructor(box: string, block: string, events: BtEvent[] | BtEventStore, hasTicked: boolean) {
+  constructor(box: string, block: string, events: BtEvent[] | BtEventStore) {
     this.box = box;
     this.block = block;
-    this.hasTicked = hasTicked;
     this.#store = Array.isArray(events) ? { first: 0, end: events.length, at: (n) => events[n] } : events;
     this.#first = this.#end = this.#store.first;
     this.#append();
@@ -355,7 +345,7 @@ export class BtBlock {
           this.#gapAt.push(i);
         }
         const r = s.result[0];
-        if (this.hasTicked && s.known && s.ticked[0] && (r === SUCCESS || r === FAILURE)) {
+        if (s.known && s.ticked[0] && (r === SUCCESS || r === FAILURE)) {
           this.completions.push({ stamp: e.stamp, tick_seq: e.msg.tick_seq, result: r });
           this.#doneAt.push(i);
         }
@@ -420,7 +410,6 @@ export class BtBlock {
       const head = sn[0], n = head.state.status.length;
       this.#counted[0] = { checked: head.state.checked, mismatched: head.state.mismatched };
       head.state.ticked = new Array(n).fill(false);
-      head.state.changed = new Array(n).fill(false);
       // On from it until what the last tick ticked is set anew (a trace applied, a checkpoint met unknowing)
       const w = clone(head.state);
       const end = this.#segEnd(0);
@@ -529,7 +518,7 @@ export class BtBlock {
     return lo - 1;
   }
 
-  // The stamp of the next (+1) or previous (-1) tick in file order from what a time shows (S2-6)
+  // The stamp of the next (+1) or previous (-1) tick in file order from what a time shows
   stepFrom(t: bigint, dir: 1 | -1): bigint | undefined {
     const k = this.tickAt(t);
     if (dir > 0) {
@@ -555,11 +544,6 @@ export class BtBlock {
     }
     return undefined;
   }
-}
-
-// The root's completions of a recording without ticked: its status output, when that was tapped
-export function completionsFrom(status: { stamp: bigint; result: number; tick_seq: bigint }[]): Completion[] {
-  return status.filter((s) => s.result === SUCCESS || s.result === FAILURE).map((s) => ({ ...s }));
 }
 
 // What fw bt trace --json prints for a state (the reference the tests compare with)

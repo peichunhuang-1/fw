@@ -1,4 +1,4 @@
-// The mcap driver (§4.7): stamps (header, publish_time, log time; a tap's publish_time; an unwrapped envelope), log
+// The mcap driver: stamps (header, publish_time, log time; a tap's publish_time; an unwrapped envelope), log
 // time order across files, real-time rate and lossless replay, EOS, /clock, the tap round trip, and the errors at
 // load and configure.
 
@@ -152,7 +152,7 @@ std::string dir() {
     fs::create_directories(d);
     return d;
 }
-// Play settings (fw::ros::McapPlay, §4.7): a config:// file of the test's project root, connected to bag.params
+// Play settings (fw::ros::McapPlay): a config:// file of the test's project root, connected to bag.params
 std::string settings(const std::string& name, const std::string& yaml) {
     fs::create_directories(dir() + "/config");
     std::ofstream(dir() + "/config/" + name + ".yaml") << yaml;
@@ -267,14 +267,13 @@ TEST_CASE(two_files_merge_by_log_time) {
 }
 
 namespace {
-// fw_msgs/msg/Envelope's definition as rosbag2 records it (comments kept), and the one before M4 (no run id)
+// fw_msgs/msg/Envelope's definition as rosbag2 records it (comments kept)
 const std::string kEnvelopeDef =
     "# A cross-box message\nint64 stamp      # envelope stamp\nuint64 seq\nuint64 run       # run id\nstring type\n"
     "uint8[] payload\n";
-const std::string kLegacyEnvelopeDef = "int64 stamp\nuint64 seq\nstring type\nuint8[] payload\n";
 
-// The bytes of an envelope around an Int32; legacy drops the run id (8 bytes at body offset 16)
-std::vector<std::uint8_t> envelope(int value, std::int64_t stamp, bool legacy = false) {
+// The bytes of an envelope around an Int32
+std::vector<std::uint8_t> envelope(int value, std::int64_t stamp) {
     rclcpp::SerializedMessage content;
     const auto v = i32(value);
     rclcpp::Serialization<Int32>().serialize_message(&v, &content);
@@ -283,42 +282,9 @@ std::vector<std::uint8_t> envelope(int value, std::int64_t stamp, bool legacy = 
                              content.get_rcl_serialized_message().buffer_length);
     fw::ros::set_envelope_seq(env, 1);
     const auto& m = env.get_rcl_serialized_message();
-    std::vector<std::uint8_t> out(m.buffer, m.buffer + m.buffer_length);
-    if (legacy) out.erase(out.begin() + 4 + 16, out.begin() + 4 + 24);
-    return out;
+    return {m.buffer, m.buffer + m.buffer_length};
 }
 }  // namespace
-
-TEST_CASE(envelope_layout_from_definition) {
-    using fw::ros::EnvelopeLayout;
-    CHECK(fw::ros::envelope_layout_of(kEnvelopeDef) == EnvelopeLayout::current);
-    CHECK(fw::ros::envelope_layout_of(kLegacyEnvelopeDef) == EnvelopeLayout::legacy);
-    CHECK(fw::ros::envelope_layout_of("# only a comment\n\n") == std::nullopt);
-    CHECK(fw::ros::envelope_layout_of("") == std::nullopt);
-    // a nested definition's run field is not the envelope's
-    CHECK(fw::ros::envelope_layout_of(kLegacyEnvelopeDef + "================\nMSG: x/Y\nuint64 run\n") ==
-          EnvelopeLayout::legacy);
-}
-
-TEST_CASE(legacy_envelope_channel) {
-    clear();
-    const auto e = dir() + "/legacy.mcap";
-    {
-        Bag b(e);
-        const auto ch = b.channel("/fw/a/r/y", fw::ros::kEnvelopeType, {}, kLegacyEnvelopeDef);
-        const auto env = envelope(43, 654321, true);
-        b.raw(ch, env.data(), env.size(), 10 * S, 10 * S);
-        b.channel("/pose", "geometry_msgs/msg/PoseStamped");
-    }
-    auto g = replay_graph({e}, settings("lossless5", "lossless: true\n"));
-    g.block("bag").ros["num"].topic = "/fw/a/r/y";
-    Run r(g);
-    CHECK(r.c->configure() == fw::Result::ok && r.c->activate() == fw::Result::ok);
-    CHECK(r.done());
-    const auto x = all();
-    CHECK(x.size() == 1 && x[0].what == "num" && x[0].value == 43 && x[0].stamp == 654321);
-    r.c->shutdown();
-}
 
 TEST_CASE(tap_and_envelope_channels) {
     clear();
@@ -391,7 +357,7 @@ TEST_CASE(lossless_drops_nothing_and_stamps_on_eos) {
 
 TEST_CASE(lossless_runs_what_is_due_before_the_data) {
     // A PERIOD due at the time of the next message runs before that message: a tick at t sees exactly the data
-    // stamped before t, so two replays sample the same states (§4.7)
+    // stamped before t, so two replays sample the same states
     const auto f = dir() + "/sampled.mcap";
     {
         Bag b(f);
@@ -480,7 +446,7 @@ TEST_CASE(configure_errors) {
     auto v = replay_graph({dir() + "/nofile.mcap"}, {});
     expect(v, "cannot open " + dir() + "/nofile.mcap");
     g.block("bag").ros["num"].topic = "/other";
-    {  // the play settings are checked like any parameters (§4.8)
+    {  // the play settings are checked like any parameters
         auto b = g;
         b.connect(settings("bad", "rate: 2\nloop: true\n"), "bag.params");
         expect(b, "unknown key 'loop' in fw::ros::McapPlay");
@@ -498,16 +464,6 @@ TEST_CASE(configure_errors) {
     auto w = replay_graph({t}, {});
     w.block("bag").ros["pose"].topic = "/fw/tap/a/b/c";
     expect(w, "is a tap of x/Pose2 recorded through its VIEW (geometry_msgs/msg/PoseStamped), which cannot be turned back into it");
-    // Envelopes without a recorded definition: the layout cannot be told, so it is not guessed
-    const auto n = dir() + "/nodef.mcap";
-    {
-        Bag b(n);
-        b.channel("/fw/a/r/y", fw::ros::kEnvelopeType);
-        b.channel("/pose", "geometry_msgs/msg/PoseStamped");
-    }
-    auto u = replay_graph({n}, {});
-    u.block("bag").ros["num"].topic = "/fw/a/r/y";
-    expect(u, "carries fw envelopes without a message definition");
 }
 
 TEST_CASE(load_errors) {
@@ -634,7 +590,7 @@ TEST_CASE(another_clock_is_said) {
     th.join();
 }
 
-// §4.10: a recording's open chunk is written once it is older than the age asked (BoxNode: 1 s), so a box that ends
+// A recording's open chunk is written once it is older than the age asked (BoxNode: 1 s), so a box that ends
 // abnormally keeps what it recorded until then; without it a recording with little data is lost whole (an mcap
 // chunk is written when 768 KB are in it)
 TEST_CASE(a_cut_off_recording_keeps_what_was_brought_to_the_file) {
@@ -670,7 +626,7 @@ TEST_CASE(a_cut_off_recording_keeps_what_was_brought_to_the_file) {
 
 int main(int argc, char** argv) {
     rclcpp::init(argc, argv);
-    fw::register_config_source();  // play settings are config:// connections in graphs built in code (§4.8)
+    fw::register_config_source();  // play settings are config:// connections in graphs built in code
     const int r = fwtest::run_all();
     rclcpp::shutdown();
     fs::remove_all(dir());

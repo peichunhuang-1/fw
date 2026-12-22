@@ -1,10 +1,10 @@
-// A replay (§6 M9 S2-5): a set of recordings opened together, their behavior blocks, and one time cursor
-import { BtBlock, completionsFrom, type BtEvent, type BtEventStore, type Completion } from "./bt";
+// A replay: a set of recordings opened together, their behavior blocks, and one time cursor
+import { BtBlock, type BtEvent, type BtEventStore } from "./bt";
 import { decompressReady } from "./decompress";
 import { McapFile, type AttachmentInfo, type ChannelInfo, type Message } from "./mcap";
-import { decoderFor, hasField } from "./ros";
+import { decoderFor } from "./ros";
 
-// What a replay reads: an mcap file, or the live window of a running graph (§6 M9 S5-2)
+// What a replay reads: an mcap file, or the live window of a running graph
 export interface ChannelIndexLike {
   readonly length: number;
   timeAt(position: number): bigint;
@@ -43,8 +43,6 @@ export interface ReplayBlock {
   id: string;  // box/block, with #2, #3 ... when another file has the same block (a restart)
   file: RecordingSource;
   bt: BtBlock;
-  completions: Completion[];  // the root's: from ticked, else from the status tap, else none (S2-7)
-  completionSource: "ticked" | "status" | "none";
 }
 
 export interface ReplayChannel {
@@ -65,31 +63,27 @@ function blockOf(c: ChannelInfo): { box: string; block: string; port: string } {
 
 // kept: the blocks made of a source's own events (btEvents) at the last load, by box/block: brought up to date
 // rather than made again
-async function loadBlocks(file: RecordingSource, kept: Map<string, BtBlock>): Promise<{ box: string; block: string; bt: BtBlock; completions: Completion[]; source: ReplayBlock["completionSource"] }[]> {
-  const groups = new Map<string, { box: string; block: string; channels: ChannelInfo[]; status?: ChannelInfo }>();
+async function loadBlocks(file: RecordingSource, kept: Map<string, BtBlock>): Promise<BtBlock[]> {
+  const groups = new Map<string, { box: string; block: string; channels: ChannelInfo[] }>();
   for (const c of file.channels.values()) {
     const b = blockOf(c);
-    const kind = SUFFIX[b.port];
+    if (!SUFFIX[b.port]) continue;
     const key = `${b.box}/${b.block}`;
-    if (!kind && b.port !== "status") continue;
     let g = groups.get(key);
     if (!g) groups.set(key, (g = { box: b.box, block: b.block, channels: [] }));
-    if (kind) g.channels.push(c);
-    else if (c.schemaName === "fw_msgs/msg/BtStatus") g.status = c;
+    g.channels.push(c);
   }
-  const out = [];
+  const out: BtBlock[] = [];
   const was = new Map(kept);
   kept.clear();
   for (const [key, g] of groups) {
-    const trace = g.channels.find((c) => blockOf(c).port === "_trace");
-    const ticked = trace ? hasField(trace, "ticked") : false;
     const store = file.btEvents?.(g.box, g.block);
-    if (store && (ticked || !g.status)) {
+    if (store) {
       if (!store.nonInfo) continue;
       let bt = was.get(key);
-      if (!bt || bt.hasTicked !== ticked || !bt.sync(store)) bt = new BtBlock(g.box, g.block, store, ticked);
+      if (!bt || !bt.sync(store)) bt = new BtBlock(g.box, g.block, store);
       kept.set(key, bt);
-      out.push({ box: g.box, block: g.block, bt, completions: bt.completions, source: (ticked ? "ticked" : "none") as ReplayBlock["completionSource"] });
+      out.push(bt);
       continue;
     }
     const items: { order: [number, number]; kind: BtEvent["kind"]; channel: ChannelInfo; position: number }[] = [];
@@ -106,20 +100,7 @@ async function loadBlocks(file: RecordingSource, kept: Map<string, BtBlock>): Pr
       const stamp = it.kind === "info" ? m.publishTime : (msg as { stamp: bigint }).stamp;
       events.push({ kind: it.kind, stamp, msg } as BtEvent);
     }
-    const bt = new BtBlock(g.box, g.block, events, ticked);
-    let completions = bt.completions, source: ReplayBlock["completionSource"] = ticked ? "ticked" : "none";
-    if (!ticked && g.status) {
-      const st = [];
-      const n = file.index.get(g.status.id)?.length ?? 0;
-      for (let p = 0; p < n; p++) {
-        const m = await file.message(g.status.id, p);
-        const v = decoderFor(g.status)(m.data) as { result: number; tick_seq: bigint };
-        st.push({ stamp: m.publishTime, result: v.result, tick_seq: v.tick_seq });
-      }
-      completions = completionsFrom(st);
-      source = "status";
-    }
-    out.push({ box: g.box, block: g.block, bt, completions, source });
+    out.push(new BtBlock(g.box, g.block, events));
   }
   return out;
 }
@@ -161,7 +142,7 @@ export class Replay {
     return r;
   }
 
-  // Again from the sources (a live window that moved, S5-5); the cursor stays where it is, within the new range
+  // Again from the sources (a live window that moved); the cursor stays where it is, within the new range
   async refresh(): Promise<void> {
     this.blocks.splice(0);
     this.errors.splice(0);
@@ -179,11 +160,11 @@ export class Replay {
       try {
         let kept = this.#kept.get(f);
         if (!kept) this.#kept.set(f, (kept = new Map()));
-        for (const b of await loadBlocks(f, kept)) {
-          const base = `${b.box}/${b.block}`;
+        for (const bt of await loadBlocks(f, kept)) {
+          const base = `${bt.box}/${bt.block}`;
           const n = (seen.get(base) ?? 0) + 1;
           seen.set(base, n);
-          r.blocks.push({ id: n > 1 ? `${base}#${n}` : base, file: f, bt: b.bt, completions: b.completions, completionSource: b.source });
+          r.blocks.push({ id: n > 1 ? `${base}#${n}` : base, file: f, bt });
         }
       } catch (e) {
         r.errors.push(`${f.path}: the behavior tree trace cannot be read: ${(e as Error).message}`);
@@ -194,7 +175,7 @@ export class Replay {
       if (f.start !== undefined) times.push(f.start);
       if (f.end !== undefined) times.push(f.end);
     }
-    // A tree's stamps may lie outside the logTimes of other channels (S2-6): the axis covers both
+    // A tree's stamps may lie outside the logTimes of other channels: the axis covers both
     for (const b of r.blocks)
       for (const s of b.bt.segments) times.push(s.start, s.end);
     if (times.length) {
@@ -227,13 +208,13 @@ export class Replay {
     return this.blocks.find((b) => b.id === id);
   }
 
-  // From the cursor: a block's next or previous tick (S2-6), root completion (S2-7)
+  // From the cursor: a block's next or previous tick, root completion
   stepFrom(id: string, dir: 1 | -1): bigint | undefined {
     return this.block(id)?.bt.stepFrom(this.#cursor, dir);
   }
 
   completionFrom(id: string, dir: 1 | -1): bigint | undefined {
-    const c = this.block(id)?.completions ?? [];
+    const c = this.block(id)?.bt.completions ?? [];
     const t = this.#cursor;
     // In file order, not by stamp: a clock that went back leaves the stamps unsorted, so no binary search
     if (dir > 0) return c.find((x) => x.stamp > t)?.stamp;
@@ -247,13 +228,13 @@ export class Replay {
     return out;
   }
 
-  // The last message on a topic at or before a time, over every file (D3), decoded; none: not recorded then
+  // The last message on a topic at or before a time, over every file, decoded; none: not recorded then
   async readChannel(topic: string, t: bigint): Promise<{ logTime: bigint; publishTime: bigint; value: unknown; file: string } | undefined> {
     const m = await this.messageAt(topic, t);
     return m && { logTime: m.logTime, publishTime: m.publishTime, value: m.value, file: m.file };
   }
 
-  // The same, with which message it is (key: the same message, the same key) and its channel's type (§6 M9 S4)
+  // The same, with which message it is (key: the same message, the same key) and its channel's type
   async messageAt(topic: string, t: bigint): Promise<{ key: string; logTime: bigint; publishTime: bigint; value: unknown; file: string; type: string } | undefined> {
     let best: { f: RecordingSource; c: ChannelInfo; p: number; time: bigint } | undefined;
     for (const f of this.files)
@@ -276,7 +257,7 @@ export class Replay {
     return undefined;
   }
 
-  // Every message on a topic over all the files, in logTime order (S4-4: a curve's whole channel); a decoder's error
+  // Every message on a topic over all the files, in logTime order (a curve's whole channel); a decoder's error
   // is thrown before the first message. progress: messages done, of all.
   async eachMessage(topic: string, fn: (logTime: bigint, value: unknown) => void, progress?: (done: number, total: number) => void): Promise<void> {
     const all: { time: bigint; f: RecordingSource; c: ChannelInfo; p: number }[] = [];
@@ -296,7 +277,7 @@ export class Replay {
     }
   }
 
-  // Messages per bin over [start, end] (the density shown under each channel, S2-5)
+  // Messages per bin over [start, end] (the density shown under each channel)
   density(file: RecordingSource, channel: number, bins: number): number[] {
     const quick = file.density?.(channel, this.start, this.end, bins);
     if (quick) return quick;

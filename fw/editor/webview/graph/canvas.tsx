@@ -1,4 +1,4 @@
-// The canvas (§4.9): the graph's nodes, frames and edges, what is dragged, connected and deleted on it, and its
+// The canvas: the graph's nodes, frames and edges, what is dragged, connected and deleted on it, and its
 // panels
 import { Background, Panel, ReactFlow, useEdgesState, useNodesState, useReactFlow, useStore } from "@xyflow/react";
 import type { Connection, Edge, NodeChange, OnBeforeDelete } from "@xyflow/react";
@@ -42,7 +42,7 @@ const edgeTypes = { ortho: OrthoEdgeView };
 const FIT = { maxZoom: 1 };
 const FIT_GROUP = { maxZoom: 1, padding: 0.25 };  // a group's tab: its pins' names are outside its outline
 
-// focus: a group's tab, which shows its blocks; else the graph's, with each group folded into one node (§4.3 groups)
+// focus: a group's tab, which shows its blocks; else the graph's, with each group folded into one node
 export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budget, fitNonce, run, live, params, forgetParamsResult, target }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; focus: string | null; exposed: Record<string, string[]>; routes: Routes; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live; target: Target }) {
   const graph = useMemo(() => (focus === null ? foldGroups(full, exposed, target) : groupOnly(full, focus)!), [full, focus, exposed, target]);
   // In a group's tab, the ports its node shows: on the outline's sides, a line to each from its port
@@ -60,7 +60,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
     return l !== null && dropsOf(l) > 0;
   }).map((e) => e.id).join("\n");
   const dropping = useMemo(() => new Set(droppingKey ? droppingKey.split("\n") : []), [droppingKey]);
-  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph, target, focus));
+  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph, focus));
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([...toEdges(graph, index, dropping, routes), ...pinEdges, ...bindEdges]);
   const nodePress = useNodePress();
   const [held, setHeld] = useState<Held | null>(null);
@@ -124,7 +124,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
     lastTarget.current = target;
     refit.current = true;
   }
-  const hasWorld = !graph.world.none && !graph.subgraph;  // the robot node (plan isaac-sim D10): when its robot comes, all of it in view
+  const hasWorld = !graph.world.none && !graph.subgraph;  // the robot node: when its robot comes, all of it in view
   const lastWorld = useRef(hasWorld);
   if (lastWorld.current !== hasWorld) {
     lastWorld.current = hasWorld;
@@ -132,7 +132,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   }
 
   useEffect(() => {
-    setNodes((previous) => keepState(previous, toNodes(graph, target, focus)));
+    setNodes((previous) => keepState(previous, toNodes(graph, focus)));
     setEdges((previous) => {
       const selected = new Set(previous.filter((e) => e.selected).map((e) => e.id));
       return withRoutes([...toEdges(graph, index, dropping, routes), ...pinEdges, ...bindEdges], autoRef.current).map((e) => (selected.has(e.id) ? { ...e, selected: true } : e));
@@ -248,7 +248,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
 
   // The frames are worked out, not kept: what happens to one is what happens to the nodes in it
   const onShownChange = (changes: NodeChange<ShownNode>[]) => {
-    for (const c of changes) {  // a group's outline, dragged by its title, moves its blocks (§4.3 groups)
+    for (const c of changes) {  // a group's outline, dragged by its title, moves its blocks
       if (c.type === "position" && c.position && isGroupId(c.id)) {
         const frame = groupFrames.find((f) => f.id === c.id);
         const dx = frame ? c.position.x - frame.position.x : 0;
@@ -304,7 +304,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   };
 
   // A problem's place: what it names, selected and in view
-  // A problem one click fixes (plan sim-usability A2): a FW_HARDWARE field to the robot's entry near its name
+  // A problem one click fixes: a FW_HARDWARE field to the robot's entry near its name
   const fix = (p: Problem): ProblemFix | null => {
     const h = hardwareFix(full, p);
     return h && { id: `${h.node}.${h.field}`, label: `Map ${h.field} to ${h.entry}`, title: `${h.node}: { hardware: { ${h.field}: ${h.entry} } }`,
@@ -429,7 +429,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
             const port = isGroupId(c.source) ? `${c.target}.${c.targetHandle}` : `${c.source}.${c.sourceHandle}`;
             return host.postMessage({ type: "expose", group: focus, port, on: true });
           }
-          // From the robot's hardware (plan isaac-sim D10): robot://<robot>/hardware -> block.port
+          // From the robot's hardware: robot://<robot>/hardware -> block.port
           if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE) {
             const name = graphRef.current.world?.robotName;
             if (!name || !c.target || !c.targetHandle) return;
@@ -478,7 +478,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
           setDropGroup(null);
           const going = t.box === null ? [] : t.ids.filter((id) => boxOfNode(full, id) !== t.box);
           if (going.length > 0) return host.postMessage({ type: "moveToBox", nodes: going, box: t.box! });
-          // In its box: dropped in another group's outline it goes to it, elsewhere it only moves (§4.3 groups)
+          // In its box: dropped in another group's outline it goes to it, elsewhere it only moves
           if (boxes.size > 0 || grouped.size > 0 || !("clientX" in event)) return;
           const e = event as unknown as MouseEvent;
           const g = groupMoves(full, nodesRef.current, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), dragged.map((n) => n.id));

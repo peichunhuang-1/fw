@@ -1,5 +1,5 @@
-// The replay page (§6 M9 S2-7, S2-10): the timeline (a lane per behavior block, then the other channels), the
-// controls, the panels (S4), each block's state at the cursor as fw bt trace prints it, and what the files hold
+// The replay page: the timeline (a lane per behavior block, then the other channels), the
+// controls, the panels, each block's state at the cursor as fw bt trace prints it, and what the files hold
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BlockView, ChannelView, FromPage, LayoutView, LiveView, PanelFrame, StateView, ToPage } from "../src/protocol";
@@ -276,7 +276,7 @@ function StateTable({ s, canOpenTree }: { s: StateView; canOpenTree: boolean }) 
   );
 }
 
-// A running graph's window (§6 M9 S5-2, S5-4): following the newest, and what its boxes stream
+// A running graph's window: following the newest, and what its boxes stream
 function LiveBar({ live }: { live: LiveView }) {
   const watched = live.tappables.filter((t) => t.watched).length;
   return (
@@ -295,7 +295,7 @@ function LiveBar({ live }: { live: LiveView }) {
         <span className="abs ui-num">{size(live.bytes)} buffered{live.dropped ? ` · ${live.dropped} dropped` : ""}</span>
       </div>
       {live.connected && live.boxes.length > 0 && live.tappables.length === 0 ? (
-        // A running graph with nothing to stream: "0 of 0" read as "no data" (ui-lab 2026-12-14 F3). Only outputs of a
+        // A running graph with nothing to stream: "0 of 0" read as "no data". Only outputs of a
         // message type, or a type with a VIEW, are tapped; the numbers of the others are in the editor's statistics
         <p className="streams-none" id="streams-none">
           Nothing in this graph can be streamed here: only outputs of a message type (or a type with a VIEW) can be,
@@ -467,7 +467,7 @@ function App() {
     return out;
   }, [init]);
   if (!init) return <div className="loading">{loading}</div>;
-  const rootOff = !block || block.completionSource === "none";
+  const rootOff = !block || block.completions.length === 0;
   return (
     <div className="app">
       <header className="viewer-header">
@@ -498,7 +498,7 @@ function App() {
           )}
           <div className="transport-group">
             <button disabled={rootOff} onClick={() => block && post({ op: "root", block: block.id, dir: -1 })}
-                    title="Previous root completion" data-act="root-prev">
+                    title={rootOff ? "No root completion recorded" : "Previous root completion"} data-act="root-prev">
               <Icon name="skipBack" size={14} />
               <span>Root</span>
             </button>
@@ -518,7 +518,7 @@ function App() {
               <Icon name="chevronRight" size={14} />
             </button>
             <button onClick={() => block && post({ op: "root", block: block.id, dir: 1 })} data-act="root-next" disabled={rootOff}
-                    title={rootOff ? "No root completions recorded" : `Next root completion (from ${block?.completionSource})`}>
+                    title={rootOff ? "No root completion recorded" : "Next root completion"}>
               <span>Root</span>
               <Icon name="skipForward" size={14} />
             </button>

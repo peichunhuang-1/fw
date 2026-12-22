@@ -1,5 +1,5 @@
 // Changes to a graph file from the canvas. The syntax tree only finds the place; the change is made to those lines of
-// text, because printing the tree again would touch every line that is aligned by hand (§4.9).
+// text, because printing the tree again would touch every line that is aligned by hand.
 import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import type { Node, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import type { RosBinding } from "./manifest";
@@ -271,7 +271,7 @@ function dropBlockKeys(text: string, name: string, keys: string[]): EditResult {
   return { text: apply(text, dropItems(text, d.pair.value, d.pair.key, (i) => keys.includes(keyOf(i as Pair)))) };
 }
 
-// What a block does once it is in error (§5). report is the default, so it is taken out rather than written.
+// What a block does once it is in error. report is the default, so it is taken out rather than written.
 // restart_backoff, max_restarts and restart_window go with anything but restart, as fw check refuses them there;
 // restart needs its backoff, which the framework does not choose.
 export type OnError = "report" | "restart" | "stop_box";
@@ -294,7 +294,7 @@ export function addResource(text: string, box: string | null, name: string, valu
   return placed(text, p.root!, ["boxes", inBox, "resources"], `${name}: { ${value} }`);
 }
 
-// A resource's option (policy, store, keep, ...; §4.4): set in place, added, or taken out (value null). Only those lines
+// A resource's option (policy, store, keep, ...): set in place, added, or taken out (value null). Only those lines
 // change.
 export function setResourceKey(text: string, name: string, key: string, value: string | null): EditResult {
   const p = parse(text);
@@ -315,7 +315,7 @@ export function setResourceKey(text: string, name: string, key: string, value: s
   return placed(text, p.root!, path, `${key}: ${written}`);
 }
 
-// ---- The simulated world (sim-protocol.md, plan isaac-sim D9) ----
+// ---- The simulated world (sim-protocol.md) ----
 
 // A port of a block bound to one of the robot's resources, in the block's sim: (resource null: unbound; sim: goes
 // with its last binding). Only those lines change, but for a block only in the world: it names no kind, its bindings
@@ -334,7 +334,7 @@ export function setSimBinding(text: string, name: string, port: string, resource
   return setBlockMapKey(text, name, "sim", port, resource);
 }
 
-// A FW_HARDWARE field filled from another of the robot's entries (plan sim-usability A2): the block's hardware: field ->
+// A FW_HARDWARE field filled from another of the robot's entries: the block's hardware: field ->
 // entry. null takes the field out, so that it reads the entry of its own name, and hardware: with its last field.
 export function setHardwareMap(text: string, name: string, field: string, entry: string | null): EditResult {
   return setBlockMapKey(text, name, "hardware", field, entry);
@@ -352,7 +352,7 @@ function setBlockMapKey(text: string, name: string, map: "sim" | "hardware", key
   return { text: apply(text, dropItems(text, inner.value, inner.key, (i) => keyOf(i as Pair) === key)) };
 }
 
-// Where a block exists (plan isaac-sim D4, D9): null in both targets (targets: taken out), else only in these
+// Where a block exists: null in both targets (targets: taken out), else only in these
 export function setTargets(text: string, name: string, targets: Target[] | null): EditResult {
   if (targets === null) return dropBlockKeys(text, name, ["targets"]);
   if (targets.length === 0) return { error: `${name} would be in no target: give it real, sim or both` };
@@ -380,30 +380,10 @@ export function addSimBlock(text: string, box: string | null, name: string, port
   return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { sim: { ${port}: ${scalarText(resource, true)} }, targets: [sim] }`);
 }
 
-// sim:'s old robot and instance (plan refactor 1.2: no longer read, the robot is in robots:): their values, and the text
-// without them. sim: stays, with the world's settings (or {}).
-export function dropOldSimKeys(text: string): { text: string; robot: string | null; instance: string | null } | { error: string } {
-  const p = parse(text);
-  if ("error" in p) return { error: p.error! };
-  const sim = pairOf(p.root, "sim");
-  if (!isMap(sim?.value)) return { text, robot: null, instance: null };
-  const old = (key: string) => {
-    const v = pairOf(sim!.value as YAMLMap, key)?.value;
-    return isScalar(v) && v.value !== null && String(v.value) !== "" ? String(v.value) : null;
-  };
-  const gone = (i: unknown) => keyOf(i as Pair) === "robot" || keyOf(i as Pair) === "instance";
-  return { text: apply(text, dropItems(text, sim.value, sim.key, gone)), robot: old("robot"), instance: old("instance") };
-}
-
-// The graph's robot (plan isaac-sim D10): robots: <name>: { kind, path, instance }. One for now: a graph with another
-// robot is refused. sim: with the world's mode, when the graph has none and the robot comes from the world. sim:'s old
-// robot and instance go (an instance written there stays the robot's when none is given).
+// The graph's robot: robots: <name>: { kind, path, instance }. A graph has one robot: with another there already it is
+// refused. sim: with the world's mode, when the graph has none and the robot comes from the world.
 export function setRobot(text: string, name: string, kind: string, robotPath: string | null, instance: string | null,
                          simMode: string | null = null): EditResult {
-  const cleared = dropOldSimKeys(text);
-  if ("error" in cleared) return cleared;
-  text = cleared.text;
-  instance = instance ?? cleared.instance;
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const robots = pairOf(p.root, "robots");
@@ -468,30 +448,21 @@ export function setInstance(text: string, instance: string | null): EditResult {
   const robots = pairOf(p.root, "robots");
   const entry = isMap(robots?.value) ? (robots.value.items[0] as Pair | undefined) : undefined;
   if (!entry) return { error: "the graph has no robot yet: Add robot… first (its instance is in its robots: entry)" };
-  const cleared = dropOldSimKeys(text);  // sim:'s old instance, if it is still there
-  if ("error" in cleared) return cleared;
-  const q = parse(cleared.text);
-  if ("error" in q) return { error: q.error! };
-  const r = (pairOf(q.root, "robots")!.value as YAMLMap).items[0] as Pair;
-  if (!isMap(r.value)) return { error: `robots: ${keyOf(r)} is not a map: change it in the text` };
-  const at = pairOf(r.value, "instance");
+  if (!isMap(entry.value)) return { error: `robots: ${keyOf(entry)} is not a map: change it in the text` };
+  const at = pairOf(entry.value, "instance");
   if (instance === null)
-    return at ? { text: apply(cleared.text, dropItems(cleared.text, r.value, r.key, (i) => keyOf(i as Pair) === "instance")) } : cleared;
-  const flow = r.value.flow === true;
+    return { text: at ? apply(text, dropItems(text, entry.value, entry.key, (i) => keyOf(i as Pair) === "instance")) : text };
+  const flow = entry.value.flow === true;
   if (at && isScalar(at.value)) {
     const [start, end] = (at.value as unknown as Located).range;
-    return { text: apply(cleared.text, [[start, end, scalarText(instance, flow)]]) };
+    return { text: apply(text, [[start, end, scalarText(instance, flow)]]) };
   }
-  return placed(cleared.text, q.root, ["robots", String(keyOf(r))], `instance: ${scalarText(instance, flow)}`);
+  return placed(text, p.root, ["robots", String(keyOf(entry))], `instance: ${scalarText(instance, flow)}`);
 }
 
 // Change robot…: the graph's one robot is another. Its name in the graph stays (the robot:// lines name it); its kind,
-// folder and instance are the new one's. A graph with no robots: entry gets one (Add robot…). sim:'s old robot and
-// instance go.
+// folder and instance are the new one's. A graph with no robots: entry gets one (Add robot…).
 export function replaceRobot(text: string, kind: string, robotPath: string | null, instance: string | null): EditResult {
-  const cleared = dropOldSimKeys(text);
-  if ("error" in cleared) return cleared;
-  text = cleared.text;
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const robots = pairOf(p.root, "robots");
@@ -707,7 +678,7 @@ export interface Removal {
   nodes: string[];  // blocks, resources or URIs; their edges and taps go with them, and their place in a group
   edges: { from: string; to: string }[];
   boxes?: string[];  // with all that is in them
-  groups?: string[];  // the groups only: their blocks stay (§4.3 groups)
+  groups?: string[];  // the groups only: their blocks stay
 }
 
 export function remove(text: string, what: Removal): EditResult {
@@ -741,7 +712,7 @@ export function remove(text: string, what: Removal): EditResult {
   for (const [map, section] of maps)
     splices.push(...dropItems(text, map, section.key, (i) => nodes.has(keyOf(i as Pair))));
 
-  // Groups (§4.3 groups): the ones asked for go, and so does one whose every block goes; the others lose those blocks
+  // Groups: the ones asked for go, and so does one whose every block goes; the others lose those blocks
   const groups = pairOf(root, "groups");
   if (groups && isMap(groups.value)) {
     const goingGroups = new Set(what.groups ?? []);
@@ -885,7 +856,7 @@ export function moveToBox(text: string, names: string[], box: string): EditResul
 
 const BLOCK_KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree"];
 
-// The line's kind and type, nothing else: the name and the other keys stay, and fw check says which no longer fit (§4.9)
+// The line's kind and type, nothing else: the name and the other keys stay, and fw check says which no longer fit
 export function replaceBlock(text: string, name: string, kind: string, type: string): EditResult {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
@@ -960,7 +931,7 @@ export function rename(text: string, from: string, to: string): EditResult {
       inTreeTap(pairOf(t, "probe")?.value, true);
     }
   }
-  const groups = pairOf(root, "groups")?.value;  // a group lists its blocks by name (§4.3 groups)
+  const groups = pairOf(root, "groups")?.value;  // a group lists its blocks by name
   if (isMap(groups))
     for (const g of groups.items) {
       const list = pairOf(g.value, "blocks")?.value;
@@ -969,7 +940,7 @@ export function rename(text: string, from: string, to: string): EditResult {
   return { text: apply(text, splices) };
 }
 
-// ---- Groups (§4.3 groups) ----
+// ---- Groups ----
 
 export interface GroupSettings {
   period: string;
@@ -1060,7 +1031,7 @@ export function minimalChange(before: string, after: string): { start: number; e
   return { start, end: before.length - tail, text: after.slice(start, after.length - tail) };
 }
 
-// ---- A sub-graph file's ports (UX plan §2.4) ----
+// ---- A sub-graph file's ports ----
 
 // Which key of a port names its inner ends: data goes in to them, or out from them
 const PORT_KEY: Record<string, "to" | "from"> = { inputs: "to", resources: "to", serves: "to", outputs: "from", calls: "from" };

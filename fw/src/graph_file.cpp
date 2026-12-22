@@ -50,9 +50,9 @@ public:
         }
         gf.project_root = root_ = find_project_root();
         gf.runtime_root = resolve_runtime_dir(root_);
-        gf.spec.root = root_;  // URIs name files under it (§4.8)
+        gf.spec.root = root_;  // URIs name files under it
         gf.spec.runtime_root = gf.runtime_root;
-        gf.spec.file = fs::absolute(path_).lexically_normal().string();  // recordings carry it (§6 M9 D4)
+        gf.spec.file = fs::absolute(path_).lexically_normal().string();  // recordings carry it
         gf.spec.file_text = text;
         gf.spec.file_sha256 = gf.sha256;
         if (gf.project_root.empty()) {
@@ -102,7 +102,7 @@ public:
         }
         expand_instance_ports(root, gf.spec);
         gf.sub_files = sub_files_;
-        if (!gf.sub_files.empty()) {  // the launch file's graph is the graph and the sub-graphs it places (§2.3 Phase 2A)
+        if (!gf.sub_files.empty()) {  // the launch file's graph is the graph and the sub-graphs it places
             std::string all = text;
             for (const auto& [file, sha] : gf.sub_files) all += "\n" + file + "\n" + sha;
             gf.sha256 = internal::sha256_hex(all);
@@ -123,12 +123,11 @@ private:
     std::set<std::string> block_names_;
     std::string root_;  // the project root, for data URIs
     std::map<std::string, TreeFileResult> trees_;  // tree files read, by path (relative to graphs/)
-    const TreeTexts& unsaved_;  // tree files' unsaved text
+    const TreeTexts& unsaved_;
     std::map<std::string, YAML::Node> sim_at_;  // where each block's sim: is written
     std::map<std::string, YAML::Node> robot_at_;  // where each block's robot: is written
-    bool sim_old_keys_ = false;  // sim: names its robot the old way: reported, with the robots: entry to write
 
-    // ---- sub-graphs (plan 2026-12-03 UX §2, Phase 2A) ----
+    // ---- sub-graphs ----
     // The sub-graph file being expanded: its names, and where its instance is written in the graph file
     struct SubCtx {
         std::string prefix;                   // "left__", "nav__left__"
@@ -190,7 +189,7 @@ private:
         return "pkg://" + sub_->package + "/" + (path.rfind(trees, 0) == 0 ? path.substr(trees.size()) : path);
     }
 
-    // A behavior block's tree (§4.13): read once per file; its errors are the graph's, each in its own file
+    // A behavior block's tree: read once per file; its errors are the graph's, each in its own file
     std::shared_ptr<const TreeSpec> tree(const YAML::Node& at, const std::string& path, const std::string& block) {
         if (root_.empty()) return nullptr;  // reported: no project root
         auto it = trees_.find(path);
@@ -253,12 +252,7 @@ private:
                 else if (k == "connect_timeout") { if (auto d = duration(x, kw)) box.connect_timeout = *d; }
                 else if (k == "stats_window") { if (auto d = duration(x, kw)) box.stats_window = *d; }
                 else if (k == "detection_min_samples") { if (auto i = integer(x, kw, 1)) box.detection_min_samples = static_cast<std::size_t>(*i); }
-                else if (k == "tap_record") {  // true / false (§6 M9 R2); the M4 out:// form is gone
-                    if (auto s = scalar(x, kw); s && s->rfind("out://", 0) == 0)
-                        error(x, kw + " is true or false: recordings go to out://runs/<session>/<box>-<run>.mcap"
-                                      "; write tap_record: true instead of '" + *s + "'");
-                    else if (auto b = boolean(x, kw)) box.tap_record = *b;
-                }
+                else if (k == "tap_record") { if (auto b = boolean(x, kw)) box.tap_record = *b; }
                 else if (k == "tap_queue") { if (auto i = integer(x, kw, 1)) box.tap_queue = static_cast<std::size_t>(*i); }
                 else if (k == "on_crash") {
                     if (auto s = choice(x, kw, {"report", "restart"})) box.restart_on_crash = *s == "restart";
@@ -340,7 +334,7 @@ private:
                         error(x, "transport blocks (gRPC / WebSocket) are not implemented yet");
                         continue;
                     }
-                    if (k == "tree") {  // a behavior block (§4.13): its tree file, relative to graphs/
+                    if (k == "tree") {  // a behavior block: its tree file, relative to graphs/
                         if (auto s = scalar(x, what + " tree")) {
                             b.kind = k;
                             b.type = package_tree(*s);
@@ -383,7 +377,7 @@ private:
                         if (auto iv = boolean(i, what + " init '" + port + "'")) b.init[port] = *iv;
                 } else if (k == "op") {
                     if (auto s = scalar(x, what + " op")) b.op = *s;
-                } else if (k == "watchdog") {  // an actuator's command ports (§4.7); 0: none
+                } else if (k == "watchdog") {  // an actuator's command ports; 0: none
                     for (const auto& [port, t] : entries(x, what + " watchdog", all_keys(x))) {
                         if (t.IsScalar() && t.Scalar() == "0") {
                             b.watchdog[port] = Duration::zero();
@@ -391,15 +385,15 @@ private:
                             b.watchdog[port] = *d;
                         }
                     }
-                } else if (k == "actuate") {  // a device is opened during a replay or job (§4.7)
+                } else if (k == "actuate") {  // a device is opened during a replay or job
                     if (auto a = boolean(x, what + " actuate")) b.actuate = *a;
-                } else if (k == "period") {  // how often a device outside a group reads (§4.7)
+                } else if (k == "period") {  // how often a device outside a group reads
                     if (auto d = duration(x, what + " period")) b.period = *d;
                 } else if (k == "sim") {  // port -> the world's resource (sim-protocol.md)
                     for (const auto& [port, r] : entries(x, what + " sim", all_keys(x)))
                         if (auto s = scalar(r, what + " sim '" + port + "'")) b.sim[port] = *s;
                     sim_at_[name] = x;
-                } else if (k == "hardware") {  // its FW_HARDWARE fields under the robot's names (plan isaac-sim D10)
+                } else if (k == "hardware") {  // its FW_HARDWARE fields under the robot's names
                     for (const auto& [field, entry] : entries(x, what + " hardware", all_keys(x)))
                         if (auto e = scalar(entry, what + " hardware '" + field + "'")) b.hardware[field] = *e;
                 } else if (k == "robot") {
@@ -432,7 +426,7 @@ private:
             if (b.kind == "tree" && v["queue"])
                 error(v["queue"], what + ": a behavior block's input queues are set in its tree file (inputs: <name>: queue:)");
             for (const auto& [k, x] : items) {
-                if (k == "file") {  // an mcap driver's data (§4.7)
+                if (k == "file") {  // an mcap driver's data
                     if (b.kind != "driver") {
                         error(x, what + ": file is the data of an mcap driver (driver: <type>)");
                         continue;
@@ -446,7 +440,7 @@ private:
                     continue;
                 }
                 if (k != "topics" && k != "service") continue;
-                if (k == "topics" && b.kind == "driver") {  // an mcap driver: port -> topic (§4.7)
+                if (k == "topics" && b.kind == "driver") {  // an mcap driver: port -> topic
                     for (const auto& [port, t] : entries(x, what + " topics", all_keys(x)))
                         if (auto s2 = scalar(t, what + " topics '" + port + "'")) b.ros[port].topic = *s2;
                     continue;
@@ -462,7 +456,7 @@ private:
         }
     }
 
-    // ---- sub-graphs (plan 2026-12-03 UX §2, Phase 2A) ----
+    // ---- sub-graphs ----
     // A block entry { subgraph: <file> }: the file's blocks, resources, groups and edges join box, named
     // <instance>__<name>; its ports are kept for expand_instance_ports
     void instance(const std::string& name, const YAML::Node& v, const std::string& box, GraphSpec& g) {
@@ -546,7 +540,7 @@ private:
         if (ref.rfind("pkg://", 0) == 0) ctx.package = ref.substr(6, ref.find('/', 6) - 6);
         else if (sub_) ctx.package = sub_->package;
         for (const auto& p : ctx.path) ctx.scope.instance += (ctx.scope.instance.empty() ? "" : "/") + p;
-        if (ref.rfind("pkg://", 0) == 0) {  // another package's sub-graph reads that package's files (§1.3 A)
+        if (ref.rfind("pkg://", 0) == 0) {  // another package's sub-graph reads that package's files
             if (ctx.package != package_name_from_root(root_)) {
                 // share/<package>/subgraphs/<rel>: the package's share folder
                 const std::string share = "/share/" + ctx.package;
@@ -815,7 +809,7 @@ private:
         }
     }
 
-    // An instance's overrides file (§1.3 B): it exists and reads; its top-level keys are files the instance reads; and
+    // An instance's overrides file: it exists and reads; its top-level keys are files the instance reads; and
     // its URI feeds nothing else (it is no parameter structure of its own)
     void check_overrides(const SubgraphInstance& inst, const GraphSpec& g) {
         const EdgeSrc& src = pin_src_.at(inst.name);
@@ -864,7 +858,7 @@ private:
             }
     }
 
-    // config://<file> -> <instance>.config: the instance's overrides file (§1.3 B). Only config://, and only where the
+    // config://<file> -> <instance>.config: the instance's overrides file. Only config://, and only where the
     // outermost instance is placed: a nested instance's files are keys of the outermost one's (d/drive.yaml)
     void config_pin(const GraphSpec::Edge& e, const EdgeSrc& src) {
         const std::string what = "edge '" + e.from + " -> " + e.to + "'";
@@ -981,7 +975,7 @@ private:
         }
         g.edges = std::move(out);
         edge_src_.clear();
-        // A config pin's overrides reach every config:// inside its instance, nested ones too (§1.3 B)
+        // A config pin's overrides reach every config:// inside its instance, nested ones too
         for (const auto& [n, inst] : instances_) {
             if (inst.config.empty()) continue;
             std::string path;
@@ -1119,24 +1113,11 @@ private:
     }
 
     // The world under the sim target (sim-protocol.md): its settings { mode, step_timeout }. The robot it drives is
-    // the graph's robots: entry (plan isaac-sim D10); sim: { robot, instance } named it once and is no longer read.
+    // the graph's robots: entry.
     void sim(const YAML::Node& n, GraphSpec& g) {
         SimSpec s;
-        for (const auto& [k, x] : entries(n, "sim", {"robot", "instance", "mode", "step_timeout"})) {
-            if (k == "robot") {
-                // It named a robot.yaml or its folder (a path), or else the robot's kind
-                const auto v = x.IsScalar() ? x.Scalar() : std::string("<its robot.yaml>");
-                const bool path = !x.IsScalar() || v.find('/') != std::string::npos || fs::path(v).extension() == ".yaml";
-                sim_old_keys_ = true;
-                error(x, "sim robot is no longer read: the graph names its robot in robots: (robots: " +
-                             (path ? "<name>: { kind: <robot.yaml's name>, path: " + v + " }" : v + ": { kind: " + v + " }") +
-                             "), and sim: holds the world's mode and step_timeout" +
-                             (path || is_robot_name(v) ? "" : "; a robot's name uses only a-z, 0-9 and _"));
-            } else if (k == "instance") {
-                sim_old_keys_ = true;
-                error(x, "sim instance is no longer read: it is the robot's, in robots: (robots: <name>: { kind, path, instance: " +
-                             (x.IsScalar() ? x.Scalar() : std::string("<instance>")) + " })");
-            } else if (k == "step_timeout") {
+        for (const auto& [k, x] : entries(n, "sim", {"mode", "step_timeout"})) {
+            if (k == "step_timeout") {
                 if (auto d = duration(x, "sim step_timeout")) {
                     if (*d <= Duration::zero()) error(x, "sim step_timeout must be greater than 0");
                     else s.step_timeout = *d;
@@ -1157,7 +1138,7 @@ private:
         r.hardware = std::move(d.hardware);
     }
 
-    // robots: (plan isaac-sim D10): name -> { kind, path, instance }. One for now.
+    // robots:: name -> { kind, path, instance }. One robot: a second is an error.
     void robots(const YAML::Node& n, GraphSpec& g) {
         for (const auto& [name, x] : entries(n, "robots", all_keys(n))) {
             const std::string what = "robot '" + name + "'";
@@ -1227,15 +1208,15 @@ private:
         }
     }
 
-    // The sim target and its robot (plan isaac-sim D10): sim: holds the world's settings, robots: names the robot of
+    // The sim target and its robot: sim: holds the world's settings, robots: names the robot of
     // both targets. A graph has a sim target where it says so: sim:, or a block bound to the world.
     void reconcile_robots(const YAML::Node& root, GraphSpec& g) {
-        if (g.sim && g.robots.empty() && !sim_old_keys_)  // an old key's error already says what to write
-            error(root["sim"],"sim needs the robot it drives: the graph names it in robots: (robots: <name>: { kind, path }, "
+        if (g.sim && g.robots.empty())
+            error(root["sim"], "sim needs the robot it drives: the graph names it in robots: (robots: <name>: { kind, path }, "
                                "the editor's Add robot…)");
         const bool bound = std::any_of(g.blocks.begin(), g.blocks.end(), [](const GraphSpec::Block& b) { return !b.sim.empty(); });
         if (!g.sim && bound && !g.robots.empty()) g.sim = SimSpec{};
-        // A block's robot: (D10, refactor plan Q4): the robot its sim: and hardware: belong to, by its name in robots:
+        // A block's robot:: the robot its sim: and hardware: belong to, by its name in robots:
         for (const auto& b : g.blocks) {
             if (b.robot.empty() ||
                 std::any_of(g.robots.begin(), g.robots.end(), [&](const GraphSpec::Robot& r) { return r.name == b.robot; }))
@@ -1291,7 +1272,7 @@ private:
         }
     }
 
-    // Control-loop groups (§4.3 groups): name -> { period, blocks, jitter_warn, rt_priority, cpu }
+    // Control-loop groups: name -> { period, blocks, jitter_warn, rt_priority, cpu }
     void groups(const YAML::Node& n, GraphSpec& g) {
         for (const auto& [name, v] : entries(n, "groups", all_keys(n))) {
             const std::string what = "group '" + name + "'";
@@ -1398,7 +1379,7 @@ private:
         if (!has_name && n.IsMap()) error(n, sw + " needs a name");
     }
 
-    // A data URI as a path under the project root (§5 project structure): prefix:// -> <root>/<folder>/
+    // A data URI as a path under the project root: prefix:// -> <root>/<folder>/
     std::string uri_path(const YAML::Node& at, const std::string& uri, const std::string& prefix, const std::string& folder) {
         if (uri.rfind(prefix, 0) != 0) {
             error(at, "'" + uri + "' is not a " + prefix + " URI");
@@ -1414,7 +1395,7 @@ private:
     }
 
     // ---- edges ----
-    // A box's shared resources (§4.4): name -> { type, policy, max_retained_tiles, store, file options }, or a file
+    // A box's shared resources: name -> { type, policy, max_retained_tiles, store, file options }, or a file
     // { plugin: data://..., file options }; the combinations are checked with the graph (expand_resources)
     void resources(const YAML::Node& n, const std::string& what, BoxSpec& box) {
         for (const auto& [name, r] : entries(n, what + " resources", all_keys(n))) {
@@ -1467,8 +1448,8 @@ private:
         }
     }
 
-    // block.port; either end of a connection may also be a URI (§4.8: a plugin's output, or its write / serve port),
-    // checked once the plugins are loaded; a source may be a resource name (§4.4), checked with the boxes
+    // block.port; either end of a connection may also be a URI (a plugin's output, or its write / serve port),
+    // checked once the plugins are loaded; a source may be a resource name, checked with the boxes
     bool port_ref(const YAML::Node& at, const std::string& ref, const std::string& what, bool source = false) {
         if (ref.find("://") != std::string::npos) return true;
         if (source && !ref.empty() && ref.find('.') == std::string::npos) return true;  // a resource
@@ -1535,7 +1516,7 @@ private:
                         }
                     } else if (k == "queue") {
                         queue = queue_value(x, "edge queue");
-                    } else if (k == "link") {  // §4.3 同機快速連線
+                    } else if (k == "link") {
                         if (auto l = choice(x, "edge link", {"shm", "ros"})) link = *l == "shm" ? Link::shm : Link::ros;
                     } else {
                         QosOverride q;
@@ -1593,12 +1574,12 @@ private:
                         probe = *s;
                         has_output = true;
                     }
-                } else if (k == "trace") {  // a behavior block's trace (§4.13)
+                } else if (k == "trace") {  // a behavior block's trace
                     if (auto s = scalar(x, "tap trace")) {
                         ts.trace = *s;
                         has_output = true;
                     }
-                } else if (k == "key") {  // a behavior block's key: block/key (§4.13)
+                } else if (k == "key") {  // a behavior block's key: block/key
                     if (auto s = scalar(x, "tap key")) {
                         ts.key = *s;
                         has_output = true;
@@ -1610,7 +1591,7 @@ private:
                     }
                 } else if (k == "period") {
                     if (auto d = duration(x, "tap period")) ts.period = *d;
-                } else if (k == "checkpoint") {  // a trace tap's checkpoint period (§6 M9 C4)
+                } else if (k == "checkpoint") {  // a trace tap's checkpoint period
                     if (auto d = duration(x, "tap checkpoint")) ts.checkpoint = *d;
                 } else if (k == "output") {
                     if (auto s = scalar(x, "tap output"); s && port_ref(x, *s, "tap output")) {
@@ -1668,13 +1649,13 @@ std::optional<Duration> parse_duration(const std::string& text) {
 
 GraphFileResult parse_graph_text(const std::string& text, const std::string& path,
                                  const std::map<std::string, std::string>& unsaved_trees) {
-    register_config_source();  // the graph's config:// connections (§4.8)
-    register_robot_source();   // robot:// (plan isaac-sim D10)
+    register_config_source();  // the graph's config:// connections
+    register_robot_source();   // robot://
     return Parser(path, unsaved_trees).run(text);
 }
 
 void GraphFile::locate(Diagnostic& d) const {
-    if (!d.file.empty()) return;  // placed in a tree file (§4.13)
+    if (!d.file.empty()) return;  // placed in a tree file
     auto at = [&](const std::string& item) {
         const auto it = positions.find(item);
         if (it == positions.end() || d.line) return;

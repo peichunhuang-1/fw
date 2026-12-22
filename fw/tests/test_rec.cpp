@@ -1,4 +1,4 @@
-// fw rec and fw bt trace (§6 M9 S1b): fixture recordings written as the recorder writes them
+// fw rec and fw bt trace: fixture recordings written as the recorder writes them
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -164,7 +164,7 @@ void write(const fs::path& p, const std::string& text) {
 
 }  // namespace
 
-// The executor's rules on a ticked node's result, a missing trace (C5), and checkpoints compared on the way
+// The executor's rules on a ticked node's result, a missing trace, and checkpoints compared on the way
 TEST_CASE(rebuilds_from_checkpoints_and_traces) {
     fs::create_directories(scratch());
     const std::string path = (scratch() / "rules.mcap").string();
@@ -175,8 +175,8 @@ TEST_CASE(rebuilds_from_checkpoints_and_traces) {
         f.trace(1, 100 * kS, {{0, RUN}, {1, OK}, {2, RUN}}, {0, 1, 2});
         // 2 completes, then the root, then the reset: the last non-IDLE status set is what each returned
         f.trace(2, 101 * kS, {{2, OK}, {0, OK}, {0, I}, {1, I}, {2, I}}, {0, 2});
-        // Ticked with no change while IDLE: SKIPPED
-        f.trace(3, 102 * kS, {}, {0, 1});
+        // All skipped: the root set itself RUNNING before ticking its child, and is reset when the round is over
+        f.trace(3, 102 * kS, {{0, RUN}, {1, SK}, {0, SK}, {0, I}}, {0, 1});
         f.checkpoint(R::period, 3, 102 * kS, {I, I, I}, {SK, SK, OK}, {3, 3, 2}, 0);
         // A RUNNING node ticked again, with no change: RUNNING
         f.trace(4, 103 * kS, {{0, RUN}, {1, RUN}}, {0, 1});
@@ -321,7 +321,7 @@ TEST_CASE(files_partials_locks_and_recover) {
     CHECK(has(fw::rec::recover(r.out).error, "not a .partial"));
 }
 
-// fw rec list / show / note / rm / prune / recover on a project (R5–R7, R9, S1b-4–S1b-10)
+// fw rec list / show / note / rm / prune / recover on a project
 TEST_CASE(sessions_on_a_project) {
     const fs::path root = scratch() / "project";
     fs::remove_all(root);

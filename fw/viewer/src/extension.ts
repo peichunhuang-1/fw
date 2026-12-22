@@ -1,5 +1,5 @@
-// fw recording viewer (§6 M9 V1, S2): a read-only editor of .mcap files, the "fw recordings" view, and the API that
-// other extensions replay through (V2)
+// fw recording viewer: a read-only editor of .mcap files, the "fw recordings" view, and the API that
+// other extensions replay through
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -40,7 +40,7 @@ function handle(p: ReplayPanel): ReplayHandle | undefined {
       r.blocks.map((b) => {
         const s = b.bt.stateAt(undefined);
         return { id: b.id, box: b.bt.box, block: b.bt.block, file: b.file.path, tree: s.tree, tree_sha256: s.tree_sha256,
-                 hasTicked: b.bt.hasTicked, completions: b.completionSource };
+                 completions: b.bt.completions.length };
       }),
     treeState: (id, t) => block(id)?.bt.stateAt(t ?? r.cursor),
     nextChange: (id, node, t, dir) => block(id)?.bt.nextChange(node, t ?? r.cursor, dir ?? 1),
@@ -72,7 +72,7 @@ function handle(p: ReplayPanel): ReplayHandle | undefined {
 
 let log: vscode.OutputChannel | undefined;  // what went wrong in a page
 
-// The fw editor shows a block's tree (S3-1), by its command fw.tree.openReplay; nothing of it is imported here
+// The fw editor shows a block's tree, by its command fw.tree.openReplay; nothing of it is imported here
 const editorThere = () => vscode.extensions.getExtension("fw.fw-graph-editor") !== undefined;
 
 function track(p: ReplayPanel, context: vscode.ExtensionContext) {
@@ -115,7 +115,7 @@ class McapEditor implements vscode.CustomReadonlyEditorProvider {
   }
 }
 
-// A running graph's live window (S5-2): one per graph, shown again when asked again
+// A running graph's live window: one per graph, shown again when asked again
 function openLive(context: vscode.ExtensionContext, stream: AgentStream, graph: string): ReplayPanel {
   const had = [...panels].find((p) => p.live?.graph === graph);
   if (had) {
@@ -153,7 +153,7 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
     tree.onDidCollapseElement((e) => e.element.kind === "live" && view.liveCollapsed()),
     tree.onDidChangeVisibility((e) => !e.visible && view.liveCollapsed()),
     vscode.commands.registerCommand("fw.viewer.refreshRecordings", () => view.refresh()),
-    // The recordings' context menu (plan 2026-12-07 §4.2); Delete takes what is selected with the item
+    // The recordings' context menu; Delete takes what is selected with the item
     vscode.commands.registerCommand("fw.viewer.renameRecording", (item?: Item) => item && view.rename(item)),
     vscode.commands.registerCommand("fw.viewer.deleteRecording", (item?: Item, selected?: Item[]) =>
       view.delete(selected?.length ? selected : item ? [item] : [])),

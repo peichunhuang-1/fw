@@ -1,4 +1,4 @@
-// Tree files (§4.13): the parts that need no VS Code
+// Tree files: the parts that need no VS Code
 import assert from "node:assert/strict";
 import test from "node:test";
 import { freeName, insertNode, moveNode, newNodeText, removeNodes, setNodeKey, valueText } from "../src/tree_edits";
@@ -187,7 +187,7 @@ test("the layout goes top to bottom in file order, with drop places around child
   assert.equal(nearestSlot(empty, { x: 5000, y: 3000 }, null), empty.slots[0], "an empty tree takes its root wherever it is dropped");
 });
 
-// ---- The data view (S6c) ----
+// ---- The data view ----
 import { addEntry, connectPort, removeKey, removeResource, renameKey, setEntryField } from "../src/tree_edits";
 import type { KeyParams } from "../src/tree_edits";
 import { connectProblem, keyNameProblem, layoutData, newKeyFor } from "../shared/tree_data";
@@ -350,7 +350,7 @@ test("header entries: added under what is there or in a new section, fields set"
   assert.equal(ok(setEntryField(DATA, "blackboard", "count", "init", null)), DATA.replace(", init: 0", ""));
 });
 
-// ---- What runs (S6d) ----
+// ---- What runs ----
 
 import { cardLines } from "../webview/tree_layout";
 import { blockTrees, installedTree, isInstalledTree, tapRequest, treeInstances, treeLive } from "../shared/tree_live";
@@ -403,16 +403,16 @@ const statsNode = (path: string, status: number, last: number, lastTick: number,
   missing_input: 0, bad_status: 0, exceptions: 0, exec_total_ns: ticks * 1000, exec_max_ns: 5000,
 });
 
-function sample(at: number, ticks: number, files?: TreeStatsJson["files"]): LiveSample {
+function sample(at: number, ticks: number, files: TreeStatsJson["files"]): LiveSample {
   const tree: TreeStatsJson = {
     block: "nav", tree: "trees/nav.tree.yaml", sha256: "aaa", files, tick_seq: 9, root: 1, root_running_ns: 0, snapshot_tick: 9,
     nodes: [statsNode("main", 1, 2, 9, ticks), statsNode("approach", 1, 0, 9, ticks), statsNode("approach/MoveTo", 2, 2, 8, ticks),
             statsNode("approach/deep", 3, 3, 9, ticks), statsNode("approach/deep/X", 3, 3, 9, ticks), statsNode("never", 0, 0, 0, 0)],
     keys: [{ name: "goal", aliases: ["approach/target"], type: "fw/int32", writes: 3, has_value: true, stamp: 2_500_000_000, value: "7" },
-           { name: "approach/own", type: "fw/bool", writes: 1, has_value: false, stamp: 0, value: "" }],
+           { name: "approach/own", aliases: [], type: "fw/bool", writes: 1, has_value: false, stamp: 0, value: "" }],
   };
-  return { box: "b", pid: 42, state: "active", at, stats: { ports: [], remote_in: [], remote_out: [], outputs: [], handlers: [], calls: [], health: [],
-           taps: [{ block: "nav", port: "_key/goal", record: false, publish: true }], resources: [], trees: [tree] } };
+  return { box: "b", pid: 42, state: "active", at,
+           stats: boxStats({ taps: [{ block: "nav", port: "_key/goal", record: false, publish: true }], trees: [tree] }) };
 }
 
 test("an instance's numbers: its own nodes and keys by their names in its file, aliases included", () => {
@@ -436,10 +436,7 @@ test("an instance's numbers: its own nodes and keys by their names in its file, 
   assert.equal(sub.keys.own.hasValue, false);
   assert.deepEqual(sub.refused, [{ slot: "goal", which: "record", why: "no tap_record" }]);
   assert.equal(treeLive(sample(2000, 20, files), null, "nav/approach", "trees/go.tree.yaml", "changed", [])!.stale, true);
-  // An fw before S6d: only the root file's sha256
-  assert.equal(treeLive(sample(2000, 20), null, "nav", "trees/nav.tree.yaml", "aaa", [])!.stale, false);
-  assert.equal(treeLive(sample(2000, 20), null, "nav/approach", "trees/go.tree.yaml", "bbb", [])!.stale, true);
-  assert.equal(treeLive(sample(2000, 20), null, "arm", "trees/nav.tree.yaml", "aaa", []), null, "no box runs it");
+  assert.equal(treeLive(sample(2000, 20, files), null, "arm", "trees/nav.tree.yaml", "aaa", []), null, "no box runs it");
 });
 
 test("tap requests: what the agent is asked, from the statistics' names", () => {
@@ -459,7 +456,7 @@ test("a card lists its ports as written: a key read or written, a value; not wha
   assert.deepEqual(cardLines(n), ['goal ← "{goal}"', "speed = 0.5", 'cmd → "{cmd}"']);
 });
 
-// ---- A replay in a tree tab (§6 M9 S3-11): the viewer's state as the tab shows it ----
+// ---- A replay in a tree tab: the viewer's state as the tab shows it ----
 
 import { keySlot, keyTopic, messageText, nodeIndex, replayLive } from "../src/tree_replay";
 import type { ReplayTreeState } from "../src/tree_replay";
@@ -467,29 +464,26 @@ import type { ReplayTreeState } from "../src/tree_replay";
 const STATE: ReplayTreeState = {
   box: "main", block: "nav", path: ["main", "ok", "s", "s/inner", "s/no"], tick_seq: 2n, stamp: 200n, segment: 1, segments: 1,
   known: true, gap_after: 0n, status: [1, 2, 1, 1, 1], result: [1, 2, 1, 1, 1], last_tick: [2n, 1n, 2n, 2n, 0n],
-  ticked: [true, false, true, true, false], changed: [false, false, true, true, true], root_since: 1n,
+  ticked: [true, false, true, true, false], root_since: 1n,
 };
 
 test("a replay's state: the root file's nodes by name, the SubTree's under its instance", () => {
-  const root = replayLive(STATE, "nav", true, {});
+  const root = replayLive(STATE, "nav", {});
   assert.deepEqual(Object.keys(root.nodes), ["main", "ok", "s"]);
   assert.equal(root.nodes.main.status, "running");
   assert.equal(root.nodes.ok.current, false, "not ticked by this tick: faded");
   assert.equal(root.nodes.ok.last, "success");
   assert.equal(root.nodes.ok.lastTick, 1);
-  assert.deepEqual(root.replay, { known: true, gapAfter: 0, tick: 2, segment: 1, segments: 1, rootSince: 1, hasTicked: true });
-  const sub = replayLive(STATE, "nav/s", true, {});
+  assert.deepEqual(root.replay, { known: true, gapAfter: 0, tick: 2, segment: 1, segments: 1, rootSince: 1 });
+  const sub = replayLive(STATE, "nav/s", {});
   assert.deepEqual(Object.keys(sub.nodes), ["inner", "no"]);
   assert.equal(sub.nodes.no.last, null, "never ticked");
   assert.equal(nodeIndex(STATE, "nav/s", "no"), 4);
   assert.equal(nodeIndex(STATE, "nav", "no"), -1);
 });
 
-test("a replay without ticked shows what changed; unknown state shows no node", () => {
-  const old = replayLive(STATE, "nav", false, {});
-  assert.equal(old.nodes.main.current, false);
-  assert.equal(old.nodes.s.current, true);
-  const gap = replayLive({ ...STATE, known: false, gap_after: 3n }, "nav", true, {});
+test("a replay whose state is unknown shows no node", () => {
+  const gap = replayLive({ ...STATE, known: false, gap_after: 3n }, "nav", {});
   assert.deepEqual(gap.nodes, {});
   assert.equal(gap.replay?.gapAfter, 3);
 });
@@ -500,7 +494,7 @@ test("a replay's keys: the tap's topic, a SubTree's interface key as the parent'
   assert.equal(keySlot("nav/s", "x", { x: "goal" }), "goal");
   assert.equal(messageText({ data: 7 }), "7");
   assert.equal(messageText({ a: 1n, b: "x" }), '{"a":"1","b":"x"}');
-  const live = replayLive(STATE, "nav", true, {
+  const live = replayLive(STATE, "nav", {
     goal: { recorded: true, stamp: 250n, value: { data: 7 }, slot: "goal", type: "fw/int32" },
     other: { recorded: false, slot: "other", type: "fw/bool" },
     early: { recorded: true, slot: "early", type: "fw/bool" },  // tapped, nothing yet at the cursor
@@ -511,10 +505,11 @@ test("a replay's keys: the tap's topic, a SubTree's interface key as the parent'
   assert.equal(live.keys.early.hasValue, false);
 });
 
-// ---- The tree's interface (§6 M6 / M8 supplement C1–C5) ----
+// ---- The tree's interface ----
 
 import { chain, dropStaleSync, moveEntry, setEntryText, setTreeSetting } from "../src/tree_edits";
 import { readHeader } from "../shared/tree_data";
+import { boxStats } from "./samples";
 import { parseDocument } from "yaml";
 import type { YAMLMap } from "yaml";
 

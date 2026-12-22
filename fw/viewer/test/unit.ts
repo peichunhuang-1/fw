@@ -1,4 +1,4 @@
-// The core without VS Code (§6 M9 S2-11): reading, indexing and the rebuild, against the fixture that
+// The core without VS Code: reading, indexing and the rebuild, against the fixture that
 // fw/tests/gen_viewer_fixture.cpp wrote and what fw bt trace --json said of it
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -105,10 +105,9 @@ test("the timeline: segments, the lost tick, completions, a stamp going back, st
     const nav = r.block("front/nav")!;
     const dock = r.block("front/dock")!;
     assert.deepEqual(r.blocks.map((b) => b.id).sort(), ["front/dock", "front/nav"]);
-    assert.equal(nav.completionSource, "ticked");
     assert.deepEqual(nav.bt.segments.map((s) => [s.index, s.start, s.end]), [[1, ms(100), ms(1000)], [2, ms(1600), ms(1900)]]);
     assert.deepEqual(nav.bt.gaps.map((g) => [g.after, g.from, g.to]), [[6n, ms(800), ms(900)]]);
-    assert.deepEqual(nav.completions.map((c) => [c.tick_seq, c.result]), [[4n, SUCCESS], [3n, SUCCESS], [5n, FAILURE]]);  // tick 8 falls in the gap: unknown
+    assert.deepEqual(nav.bt.completions.map((c) => [c.tick_seq, c.result]), [[4n, SUCCESS], [3n, SUCCESS], [5n, FAILURE]]);  // tick 8 falls in the gap: unknown
     assert.deepEqual(nav.bt.ticks.filter((t) => t.clockBack).map((t) => [t.segment, t.tick_seq]), [[2, 3n]]);
     assert.equal(dock.bt.ticks[0].known, false);  // before its tap-on checkpoint: unknown, not a gap
     assert.equal(dock.bt.gaps.length, 0);
@@ -119,7 +118,7 @@ test("the timeline: segments, the lost tick, completions, a stamp going back, st
     assert.equal(nav.bt.stepFrom(ms(1900), 1), undefined);
     assert.equal(nav.bt.nextChange(2, ms(300)), ms(400));
     assert.equal(nav.bt.nextChange(2, ms(400)), ms(1600));
-    // The cursor, and a key's value at a time (D3)
+    // The cursor, and a key's value at a time
     assert.equal(r.start, ms(0));
     assert.equal(r.end, ms(2000));
     const seen: bigint[] = [];
@@ -135,22 +134,6 @@ test("the timeline: segments, the lost tick, completions, a stamp going back, st
     assert.equal(await r.readChannel("/fw/tap/front/odom/out", ms(-1)), undefined);
     const d = r.density(r.files[0], [...r.files[0].channels.values()].find((c) => c.topic.endsWith("odom/out"))!.id, 4);
     assert.equal(d.reduce((a, b) => a + b, 0), 41);
-  } finally {
-    await r.close();
-  }
-});
-
-test("an older trace without ticked: completions from the status tap", async () => {
-  await decompressReady();
-  const f = await McapFile.open(full);
-  const ch = [...f.channels.values()].find((c) => c.topic.endsWith("nav/_trace"))!;
-  ch.schemaData = ch.schemaData.replace(/^uint32\[\] ticked$/m, "");  // as an M8 recording's schema
-  const r = await Replay.fromFiles([f]);
-  try {
-    const nav = r.block("front/nav")!;
-    assert.equal(nav.completionSource, "status");
-    assert.deepEqual(nav.completions.map((c) => [c.tick_seq, c.result, c.stamp]), [[4n, SUCCESS, ms(400)], [3n, SUCCESS, ms(1650)], [5n, FAILURE, ms(1900)]]);
-    assert.equal(r.block("front/dock")!.completionSource, "ticked");  // its own trace channel still has ticked
   } finally {
     await r.close();
   }
@@ -196,7 +179,7 @@ test("a renamed session keeps the graph and start its first name told (session.y
   }
 });
 
-// plan 2026-12-07 §4.2: the places fw rec finds, grouped for the view
+// The places fw rec finds, grouped for the view
 test("the recordings' places: the project's of each folder, then those elsewhere that have any", () => {
   const ses = (dir: string, location: string, kind: RecSession["location_kind"]): RecSession =>
     ({ session: path.basename(dir), dir, location, location_kind: kind, start: "2026-01-01T00:00:00", graph: "g", boxes: {}, length_s: 0, size: 0,
@@ -234,7 +217,7 @@ test("fw on a PATH", () => {
   }
 });
 
-// ---- the panels (S4-12)
+// ---- the panels
 
 const sensors = path.join(fixtures, "sensors.mcap");
 
@@ -388,7 +371,7 @@ test("the panels' frames from sensors.mcap: images, clouds, the tree, json, curv
   }
 });
 
-// ---- live (§6 M9 S5) ----
+// ---- live ----
 import { FrameParser, type AgentStream, type StreamChannel } from "../src/core/agent_stream";
 import { LiveFile, LiveSession, RING_MIN } from "../src/core/live";
 
@@ -730,10 +713,10 @@ test("a block kept up while its events come and go is the block made of what is 
       if (!cur.length) continue;
       if (bt?.sync(store)) kept++;
       else {
-        bt = new BtBlock("x", "b", store, true);
+        bt = new BtBlock("x", "b", store);
         made++;
       }
-      sameBlock(bt, new BtBlock("x", "b", [...cur], true), `run ${run}, step ${stepNo}`);
+      sameBlock(bt, new BtBlock("x", "b", [...cur]), `run ${run}, step ${stepNo}`);
     }
   }
   assert.ok(kept > made * 5 && drops > 500, `${kept} kept, ${made} made, ${drops} drops`);
@@ -794,7 +777,6 @@ test("a live window's blocks kept up as it moves are what reading it again gives
             const a = b.bt, x = ref.block(b.id)!.bt;
             if (before.get(b.id) === a) kept++;
             sameBlock(a, x, `${where}, ${b.id}`);
-            assert.deepEqual(b.completions, ref.block(b.id)!.completions, where);
             compared++;
           }
           before = new Map(r.blocks.map((b) => [b.id, b.bt]));
@@ -806,7 +788,7 @@ test("a live window's blocks kept up as it moves are what reading it again gives
   assert.ok(compared > 100 && kept > compared / 2 && dropped > 0, `${kept} of ${compared}, ${dropped} dropped`);
 });
 
-// §4.11: what fw_agent and a box really send (fw/tests/fixtures/agent_messages.json, written by fw/tests/test_agent.cpp)
+// What fw_agent and a box really send (fw/tests/fixtures/agent_messages.json, written by fw/tests/test_agent.cpp)
 // against the types written here by hand. Record<keyof T, ...> makes each list below the type's own fields: a field
 // added to a type must be added here (npm run typecheck says so), and then be in what C++ sends.
 type Shape = string | Shape[] | { [key: string]: Shape };
@@ -1022,7 +1004,7 @@ test("a SKIPPED entry in a trace: what the node returned, its status unchanged",
     tr(1n, [[0, RUNNING], [1, RUNNING], [1, SKIPPED], [2, SUCCESS], [0, SUCCESS], [0, IDLE], [1, IDLE], [2, IDLE]], [0, 1, 2]),
     cp(1n, [IDLE, IDLE, IDLE], [SUCCESS, SKIPPED, SUCCESS], [1n, 1n, 1n], 1),
     tr(2n, [[1, RUNNING], [1, SKIPPED]], [0, 1]),
-  ], true);
+  ]);
   let s = b.stateAt(101n);
   assert.equal(s.mismatched, 0);
   assert.equal(s.checked, 1);

@@ -1,4 +1,4 @@
-// Messages between the extension host and the replay page (§6 M9 S2-10). Times are ns from `base` (the replay's
+// Messages between the extension host and the replay page. Times are ns from `base` (the replay's
 // start), as numbers: exact for 104 days.
 import type { CloudFrame } from "./core/cloud";
 import type { Shown } from "./core/fields";
@@ -34,9 +34,8 @@ export interface BlockView {
   segments: { index: number; start: number; end: number }[];
   density: number[];  // ticks per bin
   gaps: { after: number; from: number; to: number | null }[];
-  clockBack: number[];  // stamps of ticks stamped before the tick before them (S2-6)
+  clockBack: number[];  // stamps of ticks stamped before the tick before them
   completions: { t: number; result: string }[];
-  completionSource: "ticked" | "status" | "none";
   ticks: number;
 }
 
@@ -65,7 +64,7 @@ export interface StateView {
   nodes: NodeView[];
 }
 
-// The panels under the timeline (S4-1): what each shows, kept by topic (S4-10)
+// The panels under the timeline: what each shows, kept by topic
 export type PanelKind = "message" | "image" | "cloud" | "plot";
 
 export interface PanelOptions {
@@ -121,7 +120,7 @@ export type PanelFrame =
   | { kind: "cloud"; at: number | null; frameId: string; stamp: number | null; cloud: CloudFrame | null; error?: string }
   | { kind: "plot"; series: Series[]; progress?: string };
 
-// A live window's state (§6 M9 S5-2, S5-4): the graph's boxes, what they can stream and what is watched
+// A live window's state: the graph's boxes, what they can stream and what is watched
 export interface LiveView {
   connected: boolean;  // fw_agent is there
   graph: string;
@@ -149,7 +148,7 @@ export type FromPage =
   | { op: "root"; block: string; dir: 1 | -1 }
   | { op: "play"; speed: number }
   | { op: "pause" }
-  | { op: "openTree"; block: string }  // in the fw editor's tree tab (S3-1)
+  | { op: "openTree"; block: string }  // in the fw editor's tree tab
   | { op: "rendered"; blocks: number; channels: number }  // the page drew an init (for the tests)
   | { op: "pageError"; message: string; stack: string }  // the page could not be drawn, or a handler of it failed
   | { op: "addPanel"; kind: PanelKind; topic: string; field?: string; into?: string }  // into: a plot's id
@@ -158,8 +157,8 @@ export type FromPage =
   | { op: "movePanel"; id: string; to: number }
   | { op: "saveLayout" }
   | { op: "restoreProject" }
-  | { op: "drawn"; id: string; seq: number; info: Record<string, number | string> }  // a frame drawn: send the next (S4-7)
+  | { op: "drawn"; id: string; seq: number; info: Record<string, number | string> }  // a frame drawn: send the next
   | { op: "view"; id: string; view: PanelView }  // the size a panel shows its frame at (not kept with the layout)
   | { op: "resync"; id: string }  // a live curve's update did not follow what the page kept: send it whole
-  | { op: "watch"; pid: number; kind: string; name: string; on: boolean }  // a live window's stream (S5-3)
+  | { op: "watch"; pid: number; kind: string; name: string; on: boolean }  // a live window's stream
   | { op: "follow"; on: boolean };  // a live window's cursor at the newest, or where it is

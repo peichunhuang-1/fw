@@ -325,7 +325,7 @@ suite("graph editor", () => {
     for (const id of ids) await until(`${id} in view`, () => s.probe({ action: "onCanvas", selector: node(id) }), (v) => v === true, 3_000);
   };
 
-  // 04-tutorial-b2 F6: a block dropped on another node goes beside it, not over it (centered on the pointer when that is clear)
+  // A block dropped on another node goes beside it, not over it (centered on the pointer when that is clear)
   test("a drop on a node places the new one clear of it", async () => {
     const { uri, session } = await open(HEAD + "      a:   { algorithm: fw/Not }\nedges: []\n");
     await paletteReady(session);
@@ -369,7 +369,7 @@ suite("graph editor", () => {
     }
   });
 
-  // UX plan §2.4: a *.subgraph.yaml on the canvas, its blocks shown in one box and written at the file's top
+  // A *.subgraph.yaml on the canvas, its blocks shown in one box and written at the file's top
   test("a sub-graph file opens on the canvas: a drop and Expose write its own blocks: and ports:", async () => {
     const SUB = "version: 1\nblocks:\n  a:   { algorithm: fw/Not }   # aligned by hand\nedges: []\n";
     const dir = path.join(root, "graphs", "subgraphs");
@@ -402,7 +402,7 @@ suite("graph editor", () => {
     assert.equal(errorsOf(uri).length, 0);
   });
 
-  // plan 2026-12-07 §1.3 B: an installed package's sub-graph is shown, never changed; its parameters change through
+  // An installed package's sub-graph is shown, never changed; its parameters change through
   // the instance's config overrides file
   test("an installed sub-graph opens on the canvas read-only: a drop is refused and nothing is written", async () => {
     const share = path.join(extraPrefix, "share", `ro_pkg${++counter}`);
@@ -697,6 +697,7 @@ const stats = () => ({
   health: [{ block: "a", health: "ok", message: "", sources: [], restarts: 0 }, { block: "b", health: "degraded", message: "camera is late", sources: [{ source: "input", health: "degraded", message: "camera is late" }], restarts: 0 }],
   taps: [...taps].map(([target, t]) => ({ block: target.split(".")[0], port: target.split(".")[1] ?? "", record: t.record, publish: t.publish })),
   resources: [{ name: "r", reads: 7, writes: 2, version: 2, wait: { count: 0 }, hold: { count: 0 } }],
+  trees: [], actuators: [], devices: [], groups: [], ros_in: [], ros_out: [], ros_services: [],
 });
 s.on("data", (d) => {
   lines += d;
@@ -1144,7 +1145,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await until("its toolbar", () => count(other.session, "#run"), (n) => n === 1);
     assert.equal(await count(other.session, "#crashes-button"), 0, "another graph's");
 
-    // Nobody connected: the agent leaves, and one started later has it (§4.9)
+    // Nobody connected: the agent leaves, and one started later has it
     await closeAll();
     const socket = path.join(process.env.XDG_RUNTIME_DIR!, "fw", "agent.sock");
     await until("the agent left", () => fs.existsSync(socket), (there) => !there);
@@ -1204,7 +1205,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     if (await undoIfFocused()) await editedTo(uri, (t) => t === TWO_BOXES);
   });
 
-  // Control-loop groups (§4.3 groups), with the sample package's device and actuator
+  // Control-loop groups, with the sample package's device and actuator
   const LOOP = HEAD + "      e: { device: Encoder }\n      a: { algorithm: Arm }\n      t: { driver: ticker }\nedges:\n  - e.angle -> a.joint\n";
 
   const loop = node("loop:loop");  // the group, folded into one node in the graph's tab
@@ -1269,7 +1270,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.ok((await textOf(uri)).includes("  loop: { period: 2ms, blocks: [e, a] }\n"));
   });
 
-  // ui-lab 05 F4: a group's tab is a panel with no document, so VS Code's Save did nothing there; fw's, bound to Ctrl+S
+  // A group's tab is a panel with no document, so VS Code's Save did nothing there; fw's, bound to Ctrl+S
   // while a group's tab is in front (fw.groupTab), saves the graph
   test("Save in a group's tab saves its graph", async () => {
     const { uri, session } = await open(LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n");
@@ -1411,7 +1412,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.ok(saved.nodes.a && saved.nodes.b);
   });
 
-  // ui-lab 08 F3: a box's workers had no control on the canvas
+  // A box's workers, set from the canvas
   test("double-clicking a box's thread count sets its workers", async () => {
     const { uri, session } = await open(TWO_BOXES);
     await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
@@ -1992,7 +1993,7 @@ edges:
       );
     };
     try {
-      // B1/BE14: create via Symbol Editor, build when asked, placed on the canvas!
+      // Create via Symbol Editor, build when asked, placed on the canvas!
       const sp1 = await openBlockEditor("algorithm");
       try {
         await sp1.probe({ action: "input", selector: '[data-testid="name-input"]', value: "my_filter" });
@@ -2019,7 +2020,7 @@ edges:
       }
       await until("on the canvas", () => session.probe({ action: "onCanvas", selector: node("my_filter_1") }), (v) => v === true);
 
-      // BE12: A type it cannot name leaves a TODO_: warning allows Create, no build is offered
+      // A type it cannot name leaves a TODO_: warning allows Create, no build is offered
       const sp2 = await openBlockEditor("algorithm");
       try {
         await sp2.probe({ action: "input", selector: '[data-testid="name-input"]', value: "my_other" });

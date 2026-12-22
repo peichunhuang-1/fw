@@ -32,7 +32,7 @@ export function toPinEdges(group: string, pins: { inputs: Pin[]; outputs: Pin[] 
 
 // The robot's node is in every graph, its robot chosen or not. group: in a group's tab it is not drawn: what joins its
 // blocks to it goes out through the pins. A sub-graph file has none: the graph that places it drives the robot.
-export function toNodes(graph: GraphView, target: Target, group: string | null): AnyNode[] {
+export function toNodes(graph: GraphView, group: string | null): AnyNode[] {
   return [
     ...graph.uris.map((u): UriNode => ({ id: u.id, type: "uri", position: { x: u.x, y: u.y }, data: { uri: u } })),
     ...graph.resources.map((r): ResourceNode => ({ id: r.id, type: "resource", position: { x: r.x, y: r.y }, data: { resource: r } })),
@@ -68,7 +68,7 @@ function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = ne
     let top = Math.min(...members.map((n) => n.position.y));
     let right = Math.max(...members.map((n) => n.position.x + (n.measured?.width ?? 180)));
     let bottom = Math.max(...members.map((n) => n.position.y + (n.measured?.height ?? 80)));
-    // The outlines of its groups are inside it too, their titles included (§4.3 groups)
+    // The outlines of its groups are inside it too, their titles included
     for (const [id, r] of groupRects(graph, nodes, leaveOut, side, pinHeight)) {
       const g = graph.groups.find((x) => x.id === id);
       if (!r || !g || !g.blocks.some((b) => boxOfNode(graph, b) === box)) continue;
@@ -132,7 +132,7 @@ export function boxAt(graph: GraphView, nodes: AnyNode[], at: { x: number; y: nu
   return null;
 }
 
-// A group's outline is its blocks, with a margin and its title, as a box's frame is (§4.3 groups)
+// A group's outline is its blocks, with a margin and its title, as a box's frame is
 // pinHeight: in a group's tab, how tall its pins make it (pinNeed): the outline holds them, with room below the last
 function groupRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set(), side = GROUP_MARGIN, pinHeight = 0): Map<string, Rect | null> {
   const out = new Map<string, Rect | null>();
@@ -285,14 +285,14 @@ function outType(full: GraphView, graph: GraphView, node: string, handle: string
 }
 
 // Only that the two types differ (a block only in the world's message fits an input that decodes from it); every
-// other rule is fw check's (§4.9). graph: what the canvas shows, whose ports the line joins; full: the graph's blocks,
+// other rule is fw check's. graph: what the canvas shows, whose ports the line joins; full: the graph's blocks,
 // those a group folds too. A binding to the world names its block's port, and a folded group's node is not its
-// blocks, so the world's rules (plan isaac-sim D9) read full.
+// blocks, so the world's rules read full.
 export function wireProblem(full: GraphView, graph: GraphView, c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): string | null {
   if (!c.source || !c.target) return null;
   // To the outline's side in a group's tab: no line, the port is shown on the group's node, where its lines are drawn
   if (isGroupId(c.source) || isGroupId(c.target)) return null;
-  if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE)  // the robot's hardware (plan isaac-sim D10)
+  if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE)  // the robot's hardware
     return c.targetHandle ? hardwareProblem(full, c.target, c.targetHandle, true) : null;
   if (c.source !== WORLD_ID && c.target !== WORLD_ID && c.targetHandle) {
     const p = hardwareProblem(full, c.target, c.targetHandle, false);

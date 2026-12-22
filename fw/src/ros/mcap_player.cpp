@@ -20,7 +20,6 @@ enum class Mode { plain, tap, envelope };
 struct Route {
     std::size_t output;
     Mode mode;
-    EnvelopeLayout layout = EnvelopeLayout::current;
 };
 
 struct File {
@@ -60,7 +59,6 @@ std::vector<File> open_files(const BlockDescriptor& d, const ReplayBinding& b) {
             const std::string where = "topic " + ch->topic + " in " + path;
             if (ch->messageEncoding != "cdr") throw std::runtime_error(where + " is " + ch->messageEncoding + ", not cdr");
             Mode mode = Mode::plain;
-            EnvelopeLayout layout = EnvelopeLayout::current;
             if (meta(*ch, "fw_tap") == "1") {
                 mode = Mode::tap;
                 if (meta(*ch, "fw_view") == "1")
@@ -68,18 +66,11 @@ std::vector<File> open_files(const BlockDescriptor& d, const ReplayBinding& b) {
                                              type + "), which cannot be turned back into it");
             } else if (type == kEnvelopeType) {
                 mode = Mode::envelope;  // content types are checked per message
-                // Envelopes recorded before M4 have no run id (§4.3): told apart by the recorded definition
-                const auto l = envelope_layout_of(std::string_view(reinterpret_cast<const char*>(schema->data.data()),
-                                                                   schema->data.size()));
-                if (!l)
-                    throw std::runtime_error(where + " carries fw envelopes without a message definition, so their "
-                                             "layout (with or without a run id) cannot be told");
-                layout = *l;
             }
             if (mode != Mode::envelope && type != std::string(out.wire))
                 throw std::runtime_error(where + " carries " + type + ", but port '" + out.name + "' takes " +
                                          std::string(out.wire));
-            f.routes[id] = {p->second, mode, layout};
+            f.routes[id] = {p->second, mode};
             found.insert(ch->topic);
         }
         files.push_back(std::move(f));
@@ -159,7 +150,7 @@ void play_mcap(DriverContext& ctx) {
             std::memcpy(sm.get_rcl_serialized_message().buffer, data, size);
             sm.get_rcl_serialized_message().buffer_length = size;
             EnvelopeView v;
-            if (!decode_envelope(sm, v, route.layout))
+            if (!decode_envelope(sm, v))
                 throw std::runtime_error(mv.channel->topic + ": a malformed fw envelope at log time " + std::to_string(m.logTime));
             if (v.type != out.wire)
                 throw std::runtime_error(mv.channel->topic + " carries " + std::string(v.type) + " in its envelopes, but port '" +
@@ -169,7 +160,7 @@ void play_mcap(DriverContext& ctx) {
         } else {
             Time header{};
             auto payload = out.codec->from_cdr(data, size, out.stamped && route.mode == Mode::plain ? &header : nullptr);
-            if (route.mode == Mode::tap) stamp = static_cast<std::int64_t>(m.publishTime);  // the envelope stamp (§4.10)
+            if (route.mode == Mode::tap) stamp = static_cast<std::int64_t>(m.publishTime);  // the envelope stamp
             else if (header.ns != 0) stamp = header.ns;
             else if (m.publishTime != 0) stamp = static_cast<std::int64_t>(m.publishTime);
             else stamp = static_cast<std::int64_t>(m.logTime);

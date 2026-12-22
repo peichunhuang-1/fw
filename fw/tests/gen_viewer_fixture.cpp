@@ -1,8 +1,8 @@
-// The fixture of the viewer's tests (§6 M9 S2-11): a recording written as TapRecorder writes it, a cut-off copy of
+// The fixture of the viewer's tests: a recording written as TapRecorder writes it, a cut-off copy of
 // it, and what fw bt trace --json says of both at several times; the viewer's TS rebuild must say the same.
 //
-// replay.mcap is the fw editor's (S3-11): a tree of real tree files (written next to it), a SubTree, a key tap.
-// sensors.mcap is the panels' (S4-11): images, point clouds, a nested message, a json channel.
+// replay.mcap is the fw editor's: a tree of real tree files (written next to it), a SubTree, a key tap.
+// sensors.mcap is the panels': images, point clouds, a nested message, a json channel.
 //
 //   gen_viewer_fixture <msg dir> <out dir>           write front.mcap, front.mcap.partial, replay.mcap and its
 //                                                    tree files, sensors.mcap, expected.json
@@ -37,7 +37,7 @@ namespace {
 
 constexpr std::int64_t kT0 = 1762862400LL * 1000000000LL;  // 2025-11-11 12:00:00 UTC
 constexpr std::int64_t kMs = 1000000;
-const auto I = Status::IDLE, RUN = Status::RUNNING, OK = Status::SUCCESS, NO = Status::FAILURE;
+const auto I = Status::IDLE, RUN = Status::RUNNING, OK = Status::SUCCESS, NO = Status::FAILURE, SKIP = Status::SKIPPED;
 
 std::string read_text(const fs::path& p) {
     std::ifstream in(p, std::ios::binary);
@@ -230,8 +230,8 @@ void write_fixture(const std::string& path, const std::string& msgs) {
     f.trace("nav", 4, at(400), {{2, OK}, {0, OK}, {0, I}, {1, I}, {2, I}}, {0, 2});  // the root completes
     f.status("nav", OK, 4, 4, at(400));
     f.trace("dock", 42, at(420), {{2, RUN}}, {0, 2});
-    f.trace("nav", 5, at(500), {}, {0, 1});
-    f.checkpoint("nav", R::period, 5, at(500), {I, I, I}, {Status::SKIPPED, Status::SKIPPED, OK}, {5, 5, 4}, 0);
+    f.trace("nav", 5, at(500), {{0, RUN}, {1, SKIP}, {0, SKIP}, {0, I}}, {0, 1});
+    f.checkpoint("nav", R::period, 5, at(500), {I, I, I}, {SKIP, SKIP, OK}, {5, 5, 4}, 0);
     odom_until(550);
     f.trace("nav", 6, at(600), {{0, RUN}, {1, RUN}}, {0, 1});
     // Tick 7 is lost
@@ -258,7 +258,7 @@ void write_fixture(const std::string& path, const std::string& msgs) {
     f.w.close();
 }
 
-// The fw editor's replay (S3-11): nav runs replay_root, whose SubTree s runs replay_sub; the key goal is tapped
+// The fw editor's replay: nav runs replay_root, whose SubTree s runs replay_sub; the key goal is tapped
 const char* const kReplayRoot = R"(version: 1
 blackboard:
   goal: { type: fw/int32, init: 0 }
@@ -307,7 +307,7 @@ void write_replay(const std::string& path, const std::string& msgs) {
     f.w.close();
 }
 
-// sensors.mcap (§6 M9 S4-11): what the viewer's panels draw, each schema's text in the file as rosbag2 writes it
+// sensors.mcap: what the viewer's panels draw, each schema's text in the file as rosbag2 writes it
 constexpr const char* kSep = "================================================================================\n";
 const std::string kHeaderDeps = std::string(kSep) + "MSG: std_msgs/Header\nbuiltin_interfaces/Time stamp\nstring frame_id\n" +
                                 kSep + "MSG: builtin_interfaces/Time\nint32 sec\nuint32 nanosec\n";
@@ -374,7 +374,7 @@ void write_sensors(const std::string& path) {
     mcap::McapWriterOptions opt("ros2");
     opt.compression = mcap::Compression::Zstd;
     if (!w.open(path, opt).ok()) throw std::runtime_error("cannot write " + path);
-    // The graph it ran (D1): the viewer finds the project's layout file next to it (S4-10)
+    // The graph it ran: the viewer finds the project's layout file next to it
     const std::string graph = "version: 1\nboxes:\n  sense: { blocks: [cam, lidar] }\n";
     mcap::Attachment att;
     att.name = "graph/sensors.graph.yaml";

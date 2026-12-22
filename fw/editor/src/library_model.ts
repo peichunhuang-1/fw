@@ -1,4 +1,4 @@
-// Pure data model for the sidebar fw Library TreeView (block editor plan 2a.2): no VS Code imports so unit tests run in Node.
+// Pure data model for the sidebar fw Library TreeView: no VS Code imports so unit tests run in Node.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { groupOfKind, isBlockKind } from "../shared/spec_protocol";
@@ -45,7 +45,7 @@ function manifestBlockKind(b: ManifestBlock): string {
   return b.kind;
 }
 
-// Pure merge of `fw spec list` and `fw manifest` blocks into the 4 top-level library groups (D3).
+// Pure merge of `fw spec list` and `fw manifest` blocks into the 4 top-level library groups.
 export function buildLibraryGroups(
   specItems: readonly SpecListItem[],
   manifestBlocks: readonly ManifestBlock[],
@@ -186,7 +186,7 @@ export function discoverProjectRoots(workspaceFolders: readonly string[]): { roo
   return out;
 }
 
-// ---- Sub-graphs, trees and installed packages (UX plan §2.4, §4.4) ----
+// ---- Sub-graphs, trees and installed packages ----
 
 // A sub-graph or tree file the library lists: the project's own (a path under the project, editable) or an installed
 // package's (under <prefix>/share/<pkg>/, read-only, written in a graph as pkg://<pkg>/<rel>)
@@ -204,7 +204,7 @@ export interface InstalledPackage {
   package: string;
   version: string | null;
   prefix: string;
-  abiStatus: string;  // ok / mismatch / v1-legacy
+  abiStatus: string;  // ok / mismatch / unknown
   abiDetail: string | null;
   counts: { blocks: number; types: number; subgraphs: number; trees: number };
   subgraphs: string[];  // relative to share/<pkg>/subgraphs/
@@ -334,7 +334,7 @@ export function packCommand(root: string, setup: string | null, setupExists: boo
   return setup && setupExists ? `source ${shellQuote(setup)} && ${pack}` : pack;
 }
 
-// An installed package's types, from the docs_index.json fw packages names (UX plan §3.3, §4.4): what the Library lists
+// An installed package's types, from the docs_index.json fw packages names: what the Library lists
 // under it, each opening its wiki card. A string says why there are none
 export function installedTypes(pkg: InstalledPackage): TypeSummary[] | string {
   if (!pkg.docsIndex) return "No type docs installed";

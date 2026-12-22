@@ -1,8 +1,8 @@
-// What a tree tab shows of a recording (§6 M9 S3): the fw viewer's rebuilt state at its cursor, in the shape of what
+// What a tree tab shows of a recording: the fw viewer's rebuilt state at its cursor, in the shape of what
 // runs (TreeLive), so that the page draws both alike. No vscode here: the tests use it too.
 import type { KeyLive, LiveStatus, NodeLive, TreeLive } from "../shared/tree_live";
 
-// The part of the viewer's TreeState (fw/viewer/src/core/bt.ts) read here; nothing of the viewer is imported (V2)
+// The part of the viewer's TreeState (fw/viewer/src/core/bt.ts) read here; nothing of the viewer is imported
 export interface ReplayTreeState {
   box: string;
   block: string;
@@ -17,7 +17,6 @@ export interface ReplayTreeState {
   result: number[];
   last_tick: bigint[];
   ticked: boolean[];
-  changed?: boolean[];
   root_since: bigint;
 }
 
@@ -32,17 +31,17 @@ const STATUS: LiveStatus[] = ["idle", "running", "success", "failure", "skipped"
 const statusOf = (n: number): LiveStatus => STATUS[n] ?? "idle";
 
 // The instance's prefix within its block's paths: nav → "", nav/s → "s/"
-export function instancePrefix(instance: string): string {
+function instancePrefix(instance: string): string {
   const rest = instance.split("/").slice(1);
   return rest.length > 0 ? `${rest.join("/")}/` : "";
 }
 
-// The index in the state of a node of this file, by its name (S3-5); -1: not there
+// The index in the state of a node of this file, by its name; -1: not there
 export function nodeIndex(state: ReplayTreeState, instance: string, name: string): number {
   return state.path.indexOf(instancePrefix(instance) + name);
 }
 
-// The topic of a key tap (§4.10): what runs names the slot, the parent's key for a SubTree's interface key
+// The topic of a key tap: what runs names the slot, the parent's key for a SubTree's interface key
 export function keyTopic(box: string, block: string, slot: string): string {
   return `/fw/tap/${box}/${block}/_key/${slot}`;
 }
@@ -63,9 +62,8 @@ export function messageText(v: unknown): string {
   return typeof v === "string" ? v : text(v);
 }
 
-// The tab's numbers from the state (S3-6, S3-7). hasTicked false: an older recording, whose traces say what changed
-// only, so that is what is shown as ticked. Counts and times are not recorded: zero, and the page says so.
-export function replayLive(state: ReplayTreeState, instance: string, hasTicked: boolean,
+// The tab's numbers from the state. Counts and times are not recorded: zero, and the page says so.
+export function replayLive(state: ReplayTreeState, instance: string,
                            keys: Record<string, ReplayKeyValue & { slot: string; type: string }>): TreeLive {
   const prefix = instancePrefix(instance);
   const nodes: Record<string, NodeLive> = {};
@@ -78,7 +76,7 @@ export function replayLive(state: ReplayTreeState, instance: string, hasTicked: 
       nodes[name] = {
         status: statusOf(state.status[i]),
         last: last === 0n ? null : statusOf(state.result[i]),
-        current: hasTicked ? !!state.ticked[i] : !!state.changed?.[i],
+        current: !!state.ticked[i],
         lastTick: Number(last),
         ticks: 0, rate: null, success: 0, failure: 0, running: 0, skipped: 0, missingInput: 0, badStatus: 0, exceptions: 0,
         meanNs: 0, maxNs: 0,
@@ -96,7 +94,7 @@ export function replayLive(state: ReplayTreeState, instance: string, hasTicked: 
     refused: [],
     replay: {
       known: state.known, gapAfter: Number(state.gap_after), tick: Number(state.tick_seq), segment: state.segment,
-      segments: state.segments, rootSince: Number(state.root_since), hasTicked,
+      segments: state.segments, rootSince: Number(state.root_since),
     },
   };
 }
