@@ -42,8 +42,6 @@ env["PATH"] = os.path.dirname(fw_container) + ":" + env["PATH"]
 os.makedirs(os.path.join(scratch, "run"))
 env["XDG_RUNTIME_DIR"] = os.path.join(scratch, "run")
 env["FW_AGENT_BIN"] = os.path.join(build_dir, "fw_agent")
-env["ROS_DOMAIN_ID"] = "61"  # its own: the world's topics are global
-os.environ["ROS_DOMAIN_ID"] = env["ROS_DOMAIN_ID"]
 
 robot = os.path.join(source, "tests", "fixtures", "sim", "rover")
 project = os.path.join(scratch, "project")
@@ -249,7 +247,9 @@ check(
 # fw sim world: no world, said with where it looked
 r = subprocess.run([fw, "sim", "world", graph, "--timeout", "2"], capture_output=True, text=True, env=env)
 check(
-    r.returncode == 1 and "no simulated world within 2 s" in r.stdout and "ROS_DOMAIN_ID 61" in r.stdout,
+    r.returncode == 1
+    and "no simulated world within 2 s" in r.stdout
+    and f"ROS_DOMAIN_ID {env['ROS_DOMAIN_ID']}" in r.stdout,
     f"fw sim world, no world: {r.returncode} {r.stdout} {r.stderr}",
 )
 

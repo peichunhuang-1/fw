@@ -42,8 +42,6 @@ env["PATH"] = os.path.dirname(fw_container) + ":" + env["PATH"]
 os.makedirs(os.path.join(scratch, "run"))
 env["XDG_RUNTIME_DIR"] = os.path.join(scratch, "run")
 env["FW_AGENT_BIN"] = os.path.join(build_dir, "fw_agent")
-env["ROS_DOMAIN_ID"] = "62"
-os.environ["ROS_DOMAIN_ID"] = env["ROS_DOMAIN_ID"]
 
 robot = os.path.join(source, "tests", "fixtures", "sim", "rover")
 project = os.path.join(scratch, "project")

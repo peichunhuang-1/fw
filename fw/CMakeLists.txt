@@ -937,17 +937,13 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_reset.py
                 ${CMAKE_CURRENT_BINARY_DIR}/sim_mock_reset_scratch ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(sim_mock_reset PROPERTIES TIMEOUT 120)
-      # The stages fw runs against fw_sim's Isaac world (docker/isaac_smoke.sh), against the mock world: each in a
-      # DDS domain of its own, 63 to 68 (fw_sim 61, fw_sim_lockstep 62)
-      set(fw_isaac_domain 63)
+      # The stages fw runs against fw_sim's Isaac world (docker/isaac_smoke.sh), against the mock world
       foreach(stage s1 s2 s3 s5 s6 s7)
         add_test(NAME fw_isaac_mock.${stage}
           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_isaac_mock.py $<TARGET_FILE:fw>
                   $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR}
-                  ${CMAKE_CURRENT_BINARY_DIR}/fw_isaac_mock_${stage}_scratch ${CMAKE_CURRENT_SOURCE_DIR} ${stage}
-                  ${fw_isaac_domain})
+                  ${CMAKE_CURRENT_BINARY_DIR}/fw_isaac_mock_${stage}_scratch ${CMAKE_CURRENT_SOURCE_DIR} ${stage})
         set_tests_properties(fw_isaac_mock.${stage} PROPERTIES TIMEOUT 300)
-        math(EXPR fw_isaac_domain "${fw_isaac_domain} + 1")
       endforeach()
       # The editor's group and binding rules decide as fw check does: the cases of
       # tests/fixtures/rules, on the blocks of tests/rules_pkg; the editor's unit test runs the same cases
@@ -1054,8 +1050,9 @@ if(BUILD_TESTING)
   endif()
 endif()
 
-# Each test runs in its own DDS domain: ctest -j runs tests side by side, and topics such as /clock (an mcap replay
-# publishes it) would otherwise reach another test's boxes. Child processes (fw launch, the ros_boxes child) inherit it.
+# Each test that runs a box has a DDS domain of its own: ctest -j runs tests side by side, and topics such as /clock (an
+# mcap replay publishes it) or the simulated world's would otherwise reach another test's boxes. Child processes
+# (fw launch, the ros_boxes child) inherit it. The others share domain 1.
 # The label timing: the tests whose result can depend on timing (threads, clocks, processes, DDS), which
 # docker/stress.sh runs again and again on 2 CPUs (CONTRIBUTING.md, "Before a pull request"). Every test has it but
 # the docs' and these, which run no box: a new test has it until it is named here.
@@ -1066,10 +1063,17 @@ if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
   set(fw_domain 1)
   foreach(t IN LISTS fw_all_tests)
+    if(t MATCHES "${fw_untimed_tests}")
+      set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "ROS_DOMAIN_ID=1")
+      continue()
+    endif()
+    math(EXPR fw_domain "${fw_domain} + 1")
+    if(fw_domain GREATER 101)
+      message(FATAL_ERROR "more tests that run a box than DDS domains with safe ports (2 to 101): ${t} would share one")
+    endif()
     set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "ROS_DOMAIN_ID=${fw_domain}")
-    math(EXPR fw_domain "${fw_domain} % 101 + 1")  # 1..101: the range safe for DDS ports
     get_test_property(${t} LABELS fw_labels)
-    if(NOT t MATCHES "${fw_untimed_tests}" AND NOT "docs" IN_LIST fw_labels)
+    if(NOT "docs" IN_LIST fw_labels)
       set_property(TEST ${t} APPEND PROPERTY LABELS timing)
       # And an fw_agent of its own: the boxes of one test are not listed to another
       file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/run/${t}")
