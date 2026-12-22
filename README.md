@@ -49,6 +49,8 @@ gh release download -R peichunhuang-1/fw -p 'fw-host-*.vsix'      # the newest r
 code --install-extension fw-host-*.vsix
 ```
 
+Working over Remote SSH, install it on the host that has Docker: the same command in the SSH window's terminal.
+
 Then, in VS Code, run **fw: New project…** from the command palette, pick an fw version, a folder and the project's
 name, and press **Open in Container**. fw-host pulls the version's image the first time. The tutorial does the same in
 [A0](fw/docs/en/example/a0-start.md) and [B1](fw/docs/en/example/b1-robot-sim.md).

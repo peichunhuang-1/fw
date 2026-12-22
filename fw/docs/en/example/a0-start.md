@@ -30,7 +30,7 @@ The last line builds `fw-humble:<version>`, a name on this machine only, and the
 
 | Extension | ID | What it is for | What it needs |
 |---|---|---|---|
-| fw Host Launcher | `fw.fw-host` | Manages multiple fw versions on your host, runs `fw: New project…`, and upgrades projects' base images (lightweight, version-independent: install once) | Host VS Code + Docker |
+| fw Host Launcher | `fw.fw-host` | Manages multiple fw versions on your host, runs `fw: New project…`, and upgrades projects' base images (lightweight, version-independent: install once) | VS Code, on the machine with Docker: this one, or a host you connect to with Remote SSH |
 | fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | Editing graphs and behavior trees on a canvas, running and stopping them, changing parameters ([editor reference](../reference/tools.md#fw-editor)) | Installed automatically inside the dev container; not needed on the host |
 | fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | Playing back `.mcap` files, live view ([Recording, playback and replay](../concepts/recording.md)) | Installed automatically inside the container; install on the host only if you play back `.mcap` files outside a container |
 
@@ -42,6 +42,8 @@ code --install-extension fw-host-*.vsix
 code --install-extension fw-viewer-0.2.0.vsix     # optional: host-side .mcap playback (source: fw/viewer/dist/fw-viewer.vsix)
 code --list-extensions --show-versions | grep '^fw\.'
 ```
+
+When the projects and Docker are on a host you connect to with Remote SSH, fw-host goes on that host: run the same `code --install-extension fw-host-*.vsix` in the SSH window's terminal, then **Developer: Reload Window** (it needs fw-host 0.2.0 or later; VS Code refuses the earlier ones there, which run on your own machine only). With it on both, an SSH window uses the host's; with it on your machine only, `fw: New project…` tells you to install it on the host. Dev Containers stays on your machine.
 
 To update to a newly built version, add `--force`, then run **Developer: Reload Window**. The extensions in a container are updated by **Dev Containers: Rebuild Container** after the image is rebuilt.
 

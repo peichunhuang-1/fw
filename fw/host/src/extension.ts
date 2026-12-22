@@ -1,7 +1,9 @@
-// fw Host Launcher (extensionKind: ["ui"], zero runtime dependencies).
-// Lives on the host machine, decoupled from any single fw release: creates projects with any fw version via Docker,
+// fw Host Launcher (zero runtime dependencies).
+// Lives on the machine with Docker, never in a project's container: this computer, or one worked on over SSH
+// (extensionKind ["workspace", "ui"]: where it is installed, the window's machine first), decoupled from any single fw release: creates projects with any fw version via Docker,
 // manages local fw-humble images, and upgrades existing projects' .devcontainer/Dockerfile base image.
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { fetchText, lastLine, runDocker } from "./docker";
@@ -15,11 +17,13 @@ import {
   isOldLocalEditor,
   mergeVersionChoices,
   needsRobotsMigrate,
+  oldEditorIsLeftover,
   packageNameProblem,
   parseGitHubReleases,
   parseLocalImages,
   readDockerfileFwImage,
   upgradeDockerfileFwImage,
+  wrongMachine,
 } from "./versions";
 import type { LocalImage, RemoteRelease, SelfUpdateInfo, VersionChoice } from "./versions";
 
@@ -111,7 +115,15 @@ async function pickVersion(title: string, settings: HostSettings): Promise<strin
   return trimmed.includes(":") ? trimmed : `${settings.imageRepo}:${trimmed.replace(/^v/, "")}`;
 }
 
-async function newProjectCommand(): Promise<void> {
+/** Says so and returns true when this window's folders are not on the machine fw-host runs on. */
+function onWrongMachine(runsHere: boolean): boolean {
+  const why = wrongMachine(runsHere, vscode.env.remoteName);
+  if (why) void vscode.window.showErrorMessage(`fw: ${why}`);
+  return why !== null;
+}
+
+async function newProjectCommand(runsHere: boolean): Promise<void> {
+  if (onWrongMachine(runsHere)) return;
   const settings = readSettings();
   const image = await pickVersion("New fw Project — Select fw Version", settings);
   if (!image) return;
@@ -180,7 +192,8 @@ async function openInContainer(uri: vscode.Uri): Promise<void> {
   } catch (e) {
     why = e instanceof Error ? e.message : String(e);
   }
-  const missing = !vscode.extensions.getExtension(DEV_CONTAINERS_ID);
+  // Over SSH Dev Containers runs on the other side, where getExtension does not see it: its command says
+  const missing = !vscode.extensions.getExtension(DEV_CONTAINERS_ID) && /command .* not found/i.test(why);
   const install = "Install Dev Containers";
   const pick = await vscode.window.showWarningMessage(
     missing
@@ -257,7 +270,8 @@ async function manageVersionsCommand(): Promise<void> {
   }
 }
 
-async function upgradeProjectCommand(): Promise<void> {
+async function upgradeProjectCommand(runsHere: boolean): Promise<void> {
+  if (onWrongMachine(runsHere)) return;
   const settings = readSettings();
   // Default to the current workspace folder if it has a .devcontainer/Dockerfile
   let projectDir = vscode.workspace.workspaceFolders
@@ -368,30 +382,32 @@ async function maybeCheckSelfUpdate(context: vscode.ExtensionContext): Promise<v
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  const runsHere = context.extension.extensionKind === vscode.ExtensionKind.UI;
   context.subscriptions.push(
-    vscode.commands.registerCommand("fwHost.newProject", () => newProjectCommand()),
+    vscode.commands.registerCommand("fwHost.newProject", () => newProjectCommand(runsHere)),
     vscode.commands.registerCommand("fwHost.manageVersions", () => manageVersionsCommand()),
-    vscode.commands.registerCommand("fwHost.upgradeProject", () => upgradeProjectCommand()),
+    vscode.commands.registerCommand("fwHost.upgradeProject", () => upgradeProjectCommand(runsHere)),
   );
   // the graph editor's own New project hides while fw-host's is here (its package.json's commandPalette)
   void vscode.commands.executeCommand("setContext", "fwHost.active", true);
   void maybeCheckSelfUpdate(context);
-  void offerOldEditorRemoval(context);
+  void offerOldEditorRemoval(context, runsHere);
 }
 
-/** An fw editor from before 0.3 installed on this computer: offered for removal, once per its version. */
-async function offerOldEditorRemoval(context: vscode.ExtensionContext): Promise<void> {
-  if (vscode.env.remoteName) return; // a dev container's window: the editor there is the container's
+/** An fw editor from before 0.3 installed on this machine: offered for removal, once per its version. */
+async function offerOldEditorRemoval(context: vscode.ExtensionContext, runsHere: boolean): Promise<void> {
+  if (!oldEditorIsLeftover(runsHere, vscode.env.remoteName, fs.existsSync("/opt/fw/setup.bash"))) return;
   const editor = vscode.extensions.getExtension(EDITOR_ID);
   const version = String((editor?.packageJSON as { version?: string } | undefined)?.version ?? "");
   if (!editor || !isOldLocalEditor(version)) return;
-  const key = `fwHost.oldEditorAsked.${version}`;
+  // What is kept is kept on the user's own computer, for every machine: over SSH, asked per machine
+  const key = `fwHost.oldEditorAsked.${version}${vscode.env.remoteName ? `@${os.hostname()}` : ""}`;
   if (context.globalState.get<boolean>(key)) return;
   await context.globalState.update(key, true);
   const remove = "Uninstall it";
   const pick = await vscode.window.showInformationMessage(
-    `fw editor ${version} is installed on this computer. From fw 0.3 the editor comes with each project's dev ` +
-      "container, and fw: New project… here is fw-host's (so it shows twice). Uninstall the local editor?",
+    `fw editor ${version} is installed on ${vscode.env.remoteName ? os.hostname() : "this computer"}. From fw 0.3 the editor comes with each project's dev ` +
+      "container, and fw: New project… here is fw-host's (so it shows twice). Uninstall that editor?",
     remove,
     "Keep it",
   );

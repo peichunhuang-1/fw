@@ -1,8 +1,8 @@
 {
   "name": "fw-host",
   "displayName": "fw Host Launcher",
-  "description": "Create and manage multi-version fw robotics projects in Dev Containers from your host machine",
-  "version": "0.1.1",
+  "description": "Create and manage multi-version fw robotics projects in Dev Containers, on the machine with Docker: this computer or one you connect to over SSH",
+  "version": "0.2.0",
   "publisher": "fw",
   "license": "GPL-3.0-only",
   "private": true,
@@ -15,6 +15,7 @@
   ],
   "main": "./dist/extension.js",
   "extensionKind": [
+    "workspace",
     "ui"
   ],
   "activationEvents": [

@@ -88,4 +88,4 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 
 圖執行時，畫布與樹分頁都依狀態著色，tree block 的標題顯示根節點已經 RUNNING 的時間。
 
-編輯器與 viewer 在新專案的 Dev Container 中已經安裝。本機只裝 fw-host：它的 `fw: New project…` 建立專案、管理本機的 fw 映像、改專案的 fw 版本。要在容器之外回放錄製檔時，另以 `code --install-extension` 在本機安裝 viewer；安裝、更新、確認與移除的指令見 [A0.2 擴充功能](../example/a0-start.md#a02-擴充功能)。
+編輯器與 viewer 在新專案的 Dev Container 中已經安裝。本機（以 Remote SSH 工作時是那台主機）只裝 fw-host：它的 `fw: New project…` 建立專案、管理本機的 fw 映像、改專案的 fw 版本。要在容器之外回放錄製檔時，另以 `code --install-extension` 在本機安裝 viewer；安裝、更新、確認與移除的指令見 [A0.2 擴充功能](../example/a0-start.md#a02-擴充功能)。

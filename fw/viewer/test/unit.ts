@@ -17,6 +17,7 @@ import { frameAt, kindsFor, LivePlots, plotSeries } from "../src/core/frames";
 import { compressedImage, imagePixels, imageScale, imageToRgba, pixelsToRgba } from "../src/core/image";
 import { mergeSeries } from "../src/core/series";
 import type { Series } from "../src/protocol";
+import { PlayClock } from "../webview/clock";
 import type { SentCurve } from "../src/core/frames";
 
 const fixtures = path.resolve(__dirname, "../../test/fixtures");
@@ -1030,4 +1031,56 @@ test("a SKIPPED entry in a trace: what the node returned, its status unchanged",
   assert.deepEqual(s.status, [IDLE, RUNNING, IDLE]);
   assert.equal(s.result[1], SKIPPED);
   assert.equal(b.nextChange(1, 100n), 101n);
+});
+
+// Playing for `seconds` from `from` ms, the host's messages 40 ms apart and each `delay` late (in order, as TCP has
+// them); what the page draws every 33 ms: [when, the cursor in ms]
+function played(delay: (sentAt: number) => number, seconds: number, speed = 1, end = 1e15, stop = Infinity): [number, number][] {
+  const clock = new PlayClock(), came: { at: number; t: number }[] = [];
+  let free = 0;
+  for (let h = 0; h < Math.min(stop, seconds * 1000); h += 40) came.push({ at: (free = Math.max(free, h + delay(h))), t: h * speed * 1e6 });
+  const out: [number, number][] = [];
+  for (let now = 0, i = 0; now < seconds * 1000; now += 33) {
+    for (; i < came.length && came[i].at <= now; i++) clock.receive({ t: came[i].t, playing: true, speed, run: 1 }, came[i].at);
+    if (i) out.push([now, clock.at(now, end) / 1e6]);
+  }
+  return out;
+}
+const steps = (xs: [number, number][]) => xs.slice(1).map((x, i) => x[1] - xs[i][1]);
+
+test("playing over a connection that stalls: the page's cursor goes on evenly", () => {
+  let n = 7;
+  const rand = () => (n = (n * 48271) % 2147483647) / 2147483647;
+  // 30 ms of jitter, and every 3 s nothing for half a second
+  const stalls = (h: number) => 20 + 30 * rand() + (h % 3000 < 500 ? 500 - (h % 3000) : 0);
+  for (const speed of [0.25, 1, 8]) {
+    const drawn = played((h) => stalls(h + 2000), 30, speed);
+    const s = steps(drawn).map((x) => x / speed);
+    assert.ok(Math.min(...s) > 29 && Math.max(...s) < 37, `${speed}x: steps of ${Math.min(...s)} to ${Math.max(...s)} ms for 33 ms`);
+    const [at, t] = drawn[drawn.length - 1];
+    assert.ok(Math.abs(at - 20 - t / speed) < 25, `${speed}x: ${at - t / speed} ms behind the host`);
+  }
+});
+
+test("the page's cursor: latency that grew, a lost connection, the end, moves by hand", () => {
+  // From 5 s on every message is 200 ms later: followed within some seconds, and never backwards
+  const later = played((h) => (h < 5000 ? 20 : 220), 20);
+  assert.ok(Math.min(...steps(later)) > 0);
+  const [at, t] = later[later.length - 1];
+  assert.ok(Math.abs(at - 220 - t) < 5, `${at - t} ms behind the host`);
+  // Nothing more from 1 s on: it waits, 2 s later
+  const lost = played(() => 20, 10, 1, 1e15, 1000);
+  assert.ok(lost[lost.length - 1][1] < 3000);
+  // Back after 6 s: there at once
+  const back = played((h) => (h > 1000 && h < 7000 ? 7000 - h : 20), 9);
+  assert.ok(back.filter(([x]) => x > 7100).every(([x, y]) => Math.abs(x - 20 - y) < 45));
+  // Not past the end
+  assert.equal(Math.max(...played(() => 20, 5, 1, 2e9).map((x) => x[1])), 2000);
+  const c = new PlayClock();
+  c.receive({ t: 5e9, playing: true, speed: 1, run: 1 }, 0);
+  c.receive({ t: 5.04e9, playing: true, speed: 1, run: 1 }, 40);
+  c.receive({ t: 4.9e9, playing: true, speed: 1, run: 2 }, 50);  // a small move back is no late message
+  assert.equal(c.at(50, 1e12), 4.9e9);
+  c.receive({ t: 4.95e9, playing: false, speed: 1, run: 2 }, 100);  // paused: where the host says
+  assert.equal(c.at(900, 1e12), 4.95e9);
 });

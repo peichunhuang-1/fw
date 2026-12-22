@@ -1,4 +1,6 @@
 import * as assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   compareSemver,
@@ -9,6 +11,8 @@ import {
   isDowngrade,
   isNewerSelfUpdate,
   isOldLocalEditor,
+  oldEditorIsLeftover,
+  wrongMachine,
   needsRobotsMigrate,
   mergeVersionChoices,
   packageNameProblem,
@@ -169,4 +173,21 @@ test("an fw editor from before 0.3 on this computer is offered for removal; 0.3 
   assert.equal(isOldLocalEditor("0.3.0-rc.1"), false);
   assert.equal(isOldLocalEditor("0.3.0"), false);
   assert.equal(isOldLocalEditor("dev"), false);
+});
+
+test("where fw-host runs: beside the window's folders, else it says to install it there", () => {
+  assert.equal(wrongMachine(true, undefined), null);  // this computer's own window
+  assert.equal(wrongMachine(false, "ssh-remote"), null);  // installed on the machine worked on
+  assert.match(wrongMachine(true, "ssh-remote")!, /Install it there/);
+  assert.match(wrongMachine(true, "dev-container")!, /inside a container/);
+  const kinds = JSON.parse(readFileSync(join(__dirname, "../../package.json"), "utf8")).extensionKind;
+  assert.deepEqual(kinds, ["workspace", "ui"]);  // ui alone: VS Code refuses it on an SSH machine; ui first: the wrong one runs
+});
+
+test("the old editor is offered for removal where it is a leftover", () => {
+  assert.equal(oldEditorIsLeftover(true, undefined, false), true);
+  assert.equal(oldEditorIsLeftover(false, "ssh-remote", false), true);
+  assert.equal(oldEditorIsLeftover(false, "ssh-remote", true), false);  // a robot with fw's .deb works with it
+  assert.equal(oldEditorIsLeftover(false, "dev-container", false), false);
+  assert.equal(oldEditorIsLeftover(true, "ssh-remote", false), false);
 });

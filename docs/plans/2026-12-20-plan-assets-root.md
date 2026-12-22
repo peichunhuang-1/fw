@@ -12,7 +12,7 @@
 | **主機固定根目錄** | **`~/.local/share/fw/assets/`**，下分 `robots/` 與 `worlds/`（不與 `FW_RUNTIME_DIR` 的 `~/.local/share/fw/<pkg>` 撞名；測試／CI 可用 `FW_ASSETS_DIR` 覆寫）。 |
 | **`fw` 容器掛載** | 僅將 `~/.local/share/fw/assets/robots` 以 **`readonly`** 掛載至 **`/robots`**，不掛載 `/worlds`。`initializeCommand` 預先建立主機 `robots/` 與 `worlds/` 並確保 `o+rx` 權限（供 Isaac Sim UID 1234 讀取）。 |
 | **`fw_sim` 安裝範圍** | 經查證 `../fw_sim/extension/package.json`（純 TypeScript、僅相依 `yaml`、支援 `isaac \| genesis \| mujoco \| mock \| remote`），`fw_sim` 可安裝在任意電腦上管理資產，僅實際啟動 GPU 模擬器需要對應硬體。 |
-| **本機安裝流程與 `fw-host`** | 新增極薄、與 `fw` 版本完全解耦的本機擴充功能 **`fw-host.vsix`**（`extensionKind: ["ui"]`），負責管理多版本 `fw`、`fw: New project` 與升級專案版本，**本機從此不再需要安裝 `fw-editor.vsix`**（容器內自動安裝同版 `fw-editor` / `fw-viewer`）。 |
+| **本機安裝流程與 `fw-host`** | 新增極薄、與 `fw` 版本完全解耦的本機擴充功能 **`fw-host.vsix`**（`extensionKind: ["workspace", "ui"]`），負責管理多版本 `fw`、`fw: New project` 與升級專案版本，**本機從此不再需要安裝 `fw-editor.vsix`**（容器內自動安裝同版 `fw-editor` / `fw-viewer`）。 |
 | **版控與 Git LFS** | `fw_sim` 強制依賴 `git` 與 `git-lfs`（`fw-humble` 映像不需要 `git-lfs`）。本機資料夾匯入時若自身無 `.git`，強制 `git init -b main` + 自動 `git lfs install --local` + 預設 `.gitattributes` + 自動 initial commit。GitHub / GitLab 免費方案預設皆開啟 LFS（無須進後台設定）。 |
 | **平台優先序** | **Linux 優先**，保留 **macOS** 支援（POSIX `sh` / `$HOME` 皆自然相容）；不考量 Windows 主機。 |
 
@@ -197,7 +197,7 @@ inline constexpr const char* host_assets_rel = ".local/share/fw/assets";
 
 `fw-host`（`fw/host/`，套件 ID `fw.fw-host`，產物 `fw-host.vsix`）只做**與 `fw` 內部版本無關的本機端薄層動作**：
 - **零第三方執行期相依**：僅使用 `vscode` API 與 Node.js 內建模組（`child_process`、`https`、`fs`、`path`、`os`），打包大小 < 50 KB。
-- **`extensionKind: ["ui"]`**：永遠跑在使用者本機端，不進容器。
+- **`extensionKind: ["workspace", "ui"]`**（0.2.0 起；原為 `["ui"]`）：跑在有 Docker 的機器上，不進容器。原本只寫「永遠跑在使用者本機端，不進容器」，沒有考慮 Remote SSH：專案與 Docker 在遠端主機時，VS Code 會拒絕把只限 `ui` 的擴充功能裝到那裡。`workspace` 在前，兩邊都裝時才會用主機上的那一份。
 - **零專案範本、零寫死版本號**：建立專案完全委派給使用者挑選的 `ghcr.io/peichunhuang-1/fw-humble:<tag>` 映像內的 `fw new <name>`。
 - **穩定契約**：`fw-host` 唯一依賴的三個穩定介面是 (1) OCI 映像名稱 `ghcr.io/peichunhuang-1/fw-humble:<tag>`（可由設定覆寫）、(2) 映像內的 `fw new <name>`、(3) GitHub Releases API；從 `0.2.x`、`0.3.x` 到 `1.x`、`2.x` 都無需更新 `fw-host` 本體。
 
@@ -249,7 +249,7 @@ inline constexpr const char* host_assets_rel = ".local/share/fw/assets";
 |---|---|---|---|
 | **F0** | **協定常數、容器範本與路徑解析** | 1. [sim_protocol.hpp](../../fw/include/fw/sim_protocol.hpp) 新增 `host_assets_rel`；同步 `fw_sim_mock.py`、`robots_root.ts`、`check_sim_protocol.py`、`unit.ts`。<br>2. 更新 [devcontainer.json.in](../../fw/tools/templates/new/devcontainer.json.in)（`initializeCommand` 建 `robots/` 與 `worlds/` 並 `chmod o+rx`；`mounts` 僅唯讀掛載 `/robots`）。<br>3. [graph_file.cpp](../../fw/src/graph_file.cpp) 補上 `FW_ASSETS_DIR` 與非容器原生主機 `/robots/<name>` 透明對應。 | `check_sim_protocol.py`、`check_fw_new.py`、`accept_base.sh`、`test_sim` |
 | **F1** | **只讀 CLI 與 `fw doctor`** | 1. [robots.cpp](../../fw/tools/fw/robots.cpp) 實作 `fw robots root [--json]`（只讀狀態）、`fw robots list [--json]`、`fw robots migrate [--root <project>]`。<br>2. [doctor.cpp](../../fw/tools/fw/doctor.cpp) 加上 `/robots` 掛載檢查與 help/completion。<br>3. 更新 [check_commands_doc.py](../../fw/tests/check_commands_doc.py)。 | `test_sim`、`check_fw_new.py`、`check_commands_doc.py` |
-| **F2** | **編輯器 Robot 節點清理 + `fw-host` 擴充功能** | 1. `fw/editor` 移除 `Set robots root…` / `robots root: not set`，新增舊容器未掛載一鍵 `Update .devcontainer…`。<br>2. 新增 `fw/host/`（`fw-host.vsix`，`extensionKind: ["ui"]`，零第三方相依）：實作多版本 `fw: New project…`、`fw: Manage fw Versions / Images…`、`fw: Upgrade Project's fw Version…`。<br>3. 整合 `fw-host.vsix` 至 `package_vsix.sh`、`ci.yml`（`editor` job + `.github/ci_changes.sh`）、`release.yml`（隨 Release 發佈，不需放進容器映像）。 | `fw/editor` typecheck、unit、e2e（`test_editor.sh`）；`fw/host` typecheck、unit 測試（版本列表解析、Docker 引數、Dockerfile `FROM` 升級） |
+| **F2** | **編輯器 Robot 節點清理 + `fw-host` 擴充功能** | 1. `fw/editor` 移除 `Set robots root…` / `robots root: not set`，新增舊容器未掛載一鍵 `Update .devcontainer…`。<br>2. 新增 `fw/host/`（`fw-host.vsix`，`extensionKind: ["workspace", "ui"]`，零第三方相依）：實作多版本 `fw: New project…`、`fw: Manage fw Versions / Images…`、`fw: Upgrade Project's fw Version…`。<br>3. 整合 `fw-host.vsix` 至 `package_vsix.sh`、`ci.yml`（`editor` job + `.github/ci_changes.sh`）、`release.yml`（隨 Release 發佈，不需放進容器映像）。 | `fw/editor` typecheck、unit、e2e（`test_editor.sh`）；`fw/host` typecheck、unit 測試（版本列表解析、Docker 引數、Dockerfile `FROM` 升級） |
 | **F3** | **雙語文件與範例專案** | 1. 中英文同步更新 `sim-protocol.md`、`commands.md`、`concepts/sim.md`、`a0-start.md`、`b1-robot-sim.md`、`upgrade-fw.md`；規則寫回 `docs/plans/framework/`。<br>2. 更新 `diffbot_fw`、`orb_slam3_fw` 的 `.devcontainer/` 與 `ekf_nav` 測試夾具。 | `fw/docker/test_all.sh --e2e`、`fw/docker/stress.sh`、`check_fw_docs.py`、`check_tutorial.py` |
 
 ### 7.2 `fw_sim` repo（`../fw_sim`，另行實作）
