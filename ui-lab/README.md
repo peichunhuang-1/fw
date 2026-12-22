@@ -66,9 +66,14 @@ cd ui-lab/mcp && npm install && cd ..
 ./lab.sh up --start diffbot_fw@b1   # 專案是教學 B1 結束時的樣子（已 build），不是 fw new 的；B2 的任務從這裡開始
 ./lab.sh up --start diffbot_fw@b5 --deb orb_slam3_fw   # 專案需要的套件：依賴由 apt 安裝，fw-humble 用實驗室自己的 /opt/fw
 ./lab.sh up --start diffbot_fw@b5 --deb orb_slam3_fw@0.1.0-rc.2   # 指定版本；--deb 也可以是本機的 .deb 檔
+./lab.sh up --host 0.3.0-rc.1       # 使用者自己的電腦，不是開發容器：只裝那一版 Release 的 fw-host；專案在 $LAB_DIR/host/projects
 ./lab.sh compare diffbot_fw@b2      # 實驗室的專案與 B2 的答案差在哪些檔案（不算 build 產物；YAML 比內容，不比註解與順序）
 ./lab.sh status | logs | down
 ```
+
+`--host <版本>` 把這台機器的 Docker（`/var/run/docker.sock`）交給實驗室：fw-host 的 pull、`docker run`、刪除映像都是真的，
+而能用 Docker 的程式等於能動這台機器。只裝自己發布的 fw-host，不要在這個模式裝別的擴充功能。沒有 Dev Containers，所以
+**Open in Container** 不會真的進容器；進去之後的部分由 `fw/docker/accept_base.sh` 測。第一次之前要先跑過一次一般的 `lab.sh up`（VS Code 在它的快取裡）。
 
 `--deb <專案>[@<版本>]` 從範例專案的 GitHub Release 下載與實驗室映像同架構的 `.deb`（`release_deb.py`），以 Release 的
 `SHA256SUMS` 驗證，留在 `$LAB_DIR/deb-cache/`，下次不再下載。沒寫版本時，用 fw 的 submodule 記錄的那一版（一起發布的那組）。
