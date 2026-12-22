@@ -22,9 +22,14 @@ using fwtest::wait_until;
 // A simulated clock the test moves by hand
 class TestClock final : public fw::Clock {
 public:
-    fw::Time now() const override { return fw::Time{t.load()}; }
+    fw::Time now() const override {
+        if (std::this_thread::get_id() != test) ++looks;
+        return fw::Time{t.load()};
+    }
     bool simulated() const override { return true; }
     std::atomic<std::int64_t> t{0};
+    mutable std::atomic<int> looks{0};  // of the box's own threads
+    const std::thread::id test = std::this_thread::get_id();
 };
 
 std::mutex mu;
@@ -206,8 +211,9 @@ TEST_CASE(settled_after_a_reset_waits_for_the_new_time) {
     b.c->clock_changed();
     CHECK(wait_until([&] { return b.c->settled(fw::Time{old_t}); }, 2000ms));  // the timer saw the old time
     clear();
-    b.clock->t = 0;  // the new epoch's step 0, not yet told to the box
-    CHECK(!b.c->settled(fw::Time{0}));
+    const int looks = b.clock->looks;
+    b.clock->t = 0;  // the new epoch's step 0, not yet told to the box: settled only if the timer looked by itself
+    CHECK(!b.c->settled(fw::Time{0}) || b.clock->looks > looks);
     for (std::int64_t t = 0; t <= 12 * ms_ns; t += 2 * ms_ns) {  // as the lockstep loop steps
         b.set(t);
         CHECK(wait_until(

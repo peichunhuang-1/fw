@@ -1027,6 +1027,10 @@ if(BUILD_TESTING)
     get_test_property(${t} LABELS fw_labels)
     if(NOT t MATCHES "${fw_untimed_tests}" AND NOT "docs" IN_LIST fw_labels)
       set_property(TEST ${t} APPEND PROPERTY LABELS timing)
+      # And an fw_agent of its own: the boxes of one test are not listed to another
+      file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/run/${t}")
+      set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/run/${t}"
+                                                         "FW_AGENT_BIN=${CMAKE_CURRENT_BINARY_DIR}/fw_agent")
     endif()
   endforeach()
 endif()
