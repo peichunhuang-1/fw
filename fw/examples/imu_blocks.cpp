@@ -1,6 +1,4 @@
-// Blocks of the M1 example; see m1_blocks.hpp.
-
-#include "m1_blocks.hpp"
+#include "imu_blocks.hpp"
 
 #include <cstdio>
 
@@ -33,7 +31,7 @@ public:
     void on_publish(fw::Optional<Velocity>& out) {
         if (samples_) out = Velocity{vx_, samples_};
     }
-    void on_activate() { last_ = fw::Time{}; }  // avoid a huge dt after a pause (§5)
+    void on_activate() { last_ = fw::Time{}; }  // avoid a huge dt after a pause
 
 private:
     double vx_ = 0;
@@ -56,7 +54,7 @@ FW_REGISTER_ALGORITHM_CLASS(Integrator,
     ON_ACTIVATE(&Integrator::on_activate));
 FW_REGISTER_ALGORITHM(printer, INPUTS(("velocity", Velocity, trigger)));
 
-fw::GraphSpec m1_graph() {
+fw::GraphSpec imu_graph() {
     fw::GraphSpec g;
     g.box("demo");
     g.add("imu", "fake_imu", "demo").add("integrator", "Integrator", "demo").add("printer", "printer", "demo");

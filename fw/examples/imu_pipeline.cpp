@@ -1,4 +1,4 @@
-// M1 example: a fake IMU driver feeding two algorithms in one box, run for one second.
+// A fake IMU driver feeding two algorithms in one box, run for one second.
 //
 //   fake_imu --imu--> integrator --velocity--> printer
 //
@@ -7,10 +7,10 @@
 #include <cstdio>
 #include <thread>
 
-#include "m1_blocks.hpp"
+#include "imu_blocks.hpp"
 
 int main() {
-    fw::Container box(m1_graph());
+    fw::Container box(imu_graph());
     if (box.configure() != fw::Result::ok || box.activate() != fw::Result::ok) return 1;
     std::this_thread::sleep_for(std::chrono::seconds(1));
     if (box.deactivate() != fw::Result::ok) return 1;
