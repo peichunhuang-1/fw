@@ -56,10 +56,9 @@ std::string parse_uri(const std::string& s, Uri& u) {
     return {};
 }
 
-const InputPortDesc* find_input(const BlockDescriptor& d, const std::string& name) {
-    for (const auto& in : d.inputs)
-        if (in.name == name) return &in;
-    return nullptr;
+const InputPortDesc* input_of(const BlockDescriptor& d, const std::string& name) {
+    const auto i = find_input(d, name);
+    return i ? &d.inputs[*i] : nullptr;
 }
 
 // Where a URI of a connection resolves: the connection's sub-graph scope, kept for
@@ -229,8 +228,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         for (const auto& b : g.blocks)
             if (b.name == to_block) tb = &b;
         const BlockDescriptor* td = tb ? descriptor_of(*tb) : nullptr;
-        const InputPortDesc* target = td && dot != std::string::npos ? find_input(*td, edge.to.substr(dot + 1))
-                                                                     : nullptr;
+        const InputPortDesc* target = td && dot != std::string::npos ? input_of(*td, edge.to.substr(dot + 1)) : nullptr;
         if (!target) {
             report.error(at_edge(edge.from, edge.to),
                          what + ": '" + edge.to + "' is not an input of a block in the graph");
@@ -341,7 +339,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             continue;
         }
         for (const auto& [box, plugin] : at) {
-            const InputPortDesc* target = find_input(*plugin, to.port);
+            const InputPortDesc* target = input_of(*plugin, to.port);
             if (!target || !target->params) {
                 report.error(at_edge(edge.from, edge.to),
                              what + ": plugin '" + plugin->name +

@@ -18,6 +18,8 @@ find_package(Threads REQUIRED)
 
 add_library(fw_core SHARED
   src/registry.cpp
+  src/resolve.cpp
+  src/handler_graph.cpp
   src/validate.cpp
   src/container.cpp
   src/container_schedule.cpp

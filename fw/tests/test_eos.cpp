@@ -11,6 +11,7 @@
 
 #include "check.hpp"
 #include "fw/fw.hpp"
+#include "../src/handler_graph.hpp"
 #include "../src/model.hpp"
 
 using namespace std::chrono_literals;

@@ -69,33 +69,9 @@ inline bool is_service(const BlockDescriptor& d) {
     return d.kind == BlockKind::ros_service_in || d.kind == BlockKind::ros_service_out;
 }
 
-// EOS wait graph: nodes are handlers, call ports, outputs and block ends; waits[x] lists what x waits
-// for before it is done. A cycle means EOS can never complete. A resource's readers wait for its writers.
-struct WaitGraph {
-    std::vector<std::string> names;
-    std::vector<std::vector<std::size_t>> waits;
-    std::vector<char> never;             // nodes that are never done: a ROS input's, a ros_service_in's
-    std::vector<std::size_t> block_end;  // per block: its end node
-    // Per block: it ends by the sources rule (no handler of it waits for an upstream or a caller), in a box that
-    // has trigger sources: once they ended and the box is quiescent
-    std::vector<char> by_sources;
-    std::size_t add(std::string name) {
-        names.push_back(std::move(name));
-        waits.emplace_back();
-        never.push_back(0);
-        return names.size() - 1;
-    }
-};
-WaitGraph build_wait_graph(const GraphSpec& g, const Model& m);
-// A cycle as a node path (each waits for the next, the last for the first); empty when there is none
-std::vector<std::size_t> find_wait_cycle(const WaitGraph& w);
-// The shortest path from a node to one that is never done (each waits for the next); empty when there is none
-std::vector<std::size_t> find_wait_never(const WaitGraph& w, std::size_t from);
-
 // The box of a block as written in the graph (empty: the default box)
 std::string box_of(const GraphSpec::Block& b);
 
-// The box a container runs: `requested`, or the graph's only box when empty. Reports an error otherwise.
 // Where a check points (LoadReport::error / warning)
 inline Where at_block(std::string a, std::string b = {}) {
     Where w;
@@ -124,17 +100,23 @@ inline Where at_resource(std::string resource) {
     return w;
 }
 
+// The box a container runs: `requested`, or the graph's only box when empty. Reports an error otherwise.
 std::string choose_box(const GraphSpec& g, const std::string& requested, LoadReport& report);
 
-// Why output `port` of block `block` (type d) cannot be tapped; empty when it can
-// Why a resource cannot be tapped; d is its resource node
-// A behavior block's key tap: "block/key"; empty when it can be tapped
-std::string key_tap_problem(const GraphSpec::Block& b, const std::string& key, bool record, const std::string& box,
-                            bool tap_record);
+// Why a tap cannot be made; empty when it can. A resource's (d is its resource node), a behavior block's key's
+// ("block/key"), a block's output's (d is the block's type)
 std::string resource_tap_problem(const BlockDescriptor& d, const std::string& resource, bool record,
                                  std::optional<Duration> period, const std::string& box, bool tap_record);
+std::string key_tap_problem(const GraphSpec::Block& b, const std::string& key, bool record, const std::string& box,
+                            bool tap_record);
 std::string tap_problem(const BlockDescriptor& d, const std::string& block, const std::string& port, bool record,
                         const std::string& box, bool tap_record);
+
+// A port of a block type by its name
+std::optional<std::size_t> find_input(const BlockDescriptor& d, const std::string& name);
+std::optional<std::size_t> find_output(const BlockDescriptor& d, const std::string& name);
+std::optional<std::size_t> find_call(const BlockDescriptor& d, const std::string& name);
+std::optional<std::size_t> find_serve(const BlockDescriptor& d, const std::string& name);
 
 // Splits "block.port"; false when malformed
 bool split_port_ref(const std::string& ref, std::string& block, std::string& port);
@@ -178,6 +160,15 @@ void expand_target(GraphSpec& g, LoadReport& report);
 void expand_resources(GraphSpec& g, LoadReport& report);
 // One writer per file: records who writes `path` (resolved) in g.written_files, an error for a second
 void one_file_writer(GraphSpec& g, LoadReport& report, const std::string& path, const std::string& who, Where where);
+
+// QoS of one cross-box connection: upstream STREAM(n) -> reliable, depth n; into a latest input ->
+// reliable, transient_local, depth 1 (a box that starts later still gets the last value); otherwise best_effort
+// with the receiving queue's depth; then the graph's override
+RemoteEndpoint connection_qos(const Model& m, std::size_t edge, Mode mode = Mode::service);
+// A ROS boundary port with its graph binding and defaults applied
+// subscribed: a ROS input's port, an output (unset: the block is a ROS input; a sim device bridge has both)
+RosEndpoint ros_endpoint(const GraphSpec& g, const Model& m, std::size_t block, std::size_t port,
+                         std::optional<bool> subscribed = std::nullopt);
 
 // The load-time checks on a resolved model (the whole graph): R1 to R6, STREAM depth, unconnected ports, boxes and
 // names, cross-box connections and QoS.
