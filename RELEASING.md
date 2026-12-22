@@ -95,7 +95,8 @@ fw's images are public: pulling them needs no login. The projects publish no ima
    git tag -a vX.Y.Z-rc.1 -m "fw X.Y.Z-rc.1" && git push origin vX.Y.Z-rc.1
    ```
 4. **Watch** Actions > release. It checks the tag, builds both architectures, tests the `.deb` in a plain ROS 2
-   Humble (`accept.sh`), the image as a project's dev container (`accept_base.sh`), a patch release's ABI against
+   Humble (`accept.sh`), the image as a project's dev container (`accept_base.sh`; again on a project made by the
+   newest earlier final release, upgraded: `ACCEPT_FROM`), a patch release's ABI against
    `vX.Y.0` (`abi_check.sh`), and the projects' released `.deb` of this minor version on the new fw (`compat.sh`).
    Only then it pushes the image and publishes the Release.
 5. When the pre-release is good, tag `vX.Y.Z` on the same commit and watch it the same way.
