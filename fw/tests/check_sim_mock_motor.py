@@ -2,6 +2,7 @@
 torque against inertia, damping, Coulomb friction and a torque limit; encoder counts without a velocity. No ROS.
     check_sim_mock_motor.py <fw source dir>
 """
+
 import importlib.util
 import math
 import pathlib
@@ -84,7 +85,7 @@ w.joints["left"][0] = 1.0
 w.joints["left"][1] = 3.0
 w.joints["right"][0] = -0.001
 msg = types.SimpleNamespace(header=types.SimpleNamespace(stamp=None, frame_id=""), name=[], position=[], velocity=[])
-mock.msg_class = lambda name: (lambda: msg)
+mock.msg_class = lambda name: lambda: msg
 w.header = lambda m, stamp, frame: m
 out = w.make("encoders", {"kind": "joint_state", "joints": ["left", "right"]}, None)
 step = 2 * math.pi / 1024

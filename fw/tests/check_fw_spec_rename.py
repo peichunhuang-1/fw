@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fw spec apply --rename: a port or a field renamed in every file that names it."""
+
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -54,7 +54,7 @@ def make_project(name: str) -> Path:
     (root / "filesystem" / "plugins").mkdir(parents=True)
     (root / "package.xml").write_text(
         f'<?xml version="1.0"?>\n<package format="3">\n  <name>{name}</name>\n'
-        f'  <version>0.1.0</version>\n  <description>test</description>\n'
+        f"  <version>0.1.0</version>\n  <description>test</description>\n"
         f'  <maintainer email="a@b.c">a</maintainer>\n  <license>MIT</license>\n</package>\n',
         encoding="utf-8",
     )
@@ -84,7 +84,7 @@ def spec_apply(root: Path, target: str, spec: dict, renames=None, edits_only=Fal
             env["renames"] = [{"from": a, "to": b} for a, b in renames]
         payload = json.dumps(env)
     else:
-        for a, b in (renames or []):
+        for a, b in renames or []:
             cmd += ["--rename", f"{a}={b}"]
         payload = json.dumps(spec)
     r = run(cmd, stdin_text=payload)
@@ -191,7 +191,9 @@ def test_1_port_rename_all_syntaxes_and_isolation():
                 if isinstance(u, str):
                     pass
             h["uses"] = [
-                ("cfg_in" if u == "cfg" else u) if isinstance(u, str) else ({**u, "port": "cfg_in"} if u["port"] == "cfg" else u)
+                ("cfg_in" if u == "cfg" else u)
+                if isinstance(u, str)
+                else ({**u, "port": "cfg_in"} if u["port"] == "cfg" else u)
                 for u in h["uses"]
             ]
         if "emits" in h:
@@ -202,21 +204,40 @@ def test_1_port_rename_all_syntaxes_and_isolation():
     # First check --edits mode returns instances & no CLI layout warning
     rc_e, plan_e, err_e = spec_apply(root, "algorithms/processor.cpp", spec, renames=renames, edits_only=True)
     check(rc_e == 0, f"edits_only apply failed: {err_e} {plan_e}")
-    check(plan_e["renames"].get("instances") == {"graphs/nav.graph.yaml": ["proc"]}, f"unexpected instances: {plan_e['renames']}")
-    check(not any("layout.json" in n for n in plan_e["unmodified_notes"]), f"edits_only should not warn layout.json: {plan_e['unmodified_notes']}")
-    check(any("/fw/tap/" in n for n in plan_e["unmodified_notes"]), f"missing recordings note: {plan_e['unmodified_notes']}")
+    check(
+        plan_e["renames"].get("instances") == {"graphs/nav.graph.yaml": ["proc"]},
+        f"unexpected instances: {plan_e['renames']}",
+    )
+    check(
+        not any("layout.json" in n for n in plan_e["unmodified_notes"]),
+        f"edits_only should not warn layout.json: {plan_e['unmodified_notes']}",
+    )
+    check(
+        any("/fw/tap/" in n for n in plan_e["unmodified_notes"]),
+        f"missing recordings note: {plan_e['unmodified_notes']}",
+    )
 
     # Now run direct CLI apply
     rc, plan, err = spec_apply(root, "algorithms/processor.cpp", spec, renames=renames, edits_only=False)
     check(rc == 0, f"direct apply failed: {err} {plan}")
-    check(any("layout.json" in n for n in plan["unmodified_notes"]), f"CLI direct mode must note layout.json: {plan['unmodified_notes']}")
+    check(
+        any("layout.json" in n for n in plan["unmodified_notes"]),
+        f"CLI direct mode must note layout.json: {plan['unmodified_notes']}",
+    )
 
     cpp_after = (root / "algorithms" / "processor.cpp").read_text(encoding="utf-8")
     check("// 繁體中文註解：測試 UTF-8 位移" in cpp_after, "UTF-8 comment lost in cpp")
-    check("my_imu_var" in cpp_after and "my_cfg_var" in cpp_after and "my_pose_out" in cpp_after, "C++ param names altered")
+    check(
+        "my_imu_var" in cpp_after and "my_cfg_var" in cpp_after and "my_pose_out" in cpp_after,
+        "C++ param names altered",
+    )
     check('INPUTS(("cfg_in", rename_ports::Vec, latest))' in cpp_after, f"INPUTS not renamed:\n{cpp_after}")
     check('OUTPUTS(("pose_est", rename_ports::Vec))' in cpp_after, f"OUTPUTS not renamed:\n{cpp_after}")
-    check('ON(("imu_raw", rename_ports::Vec, trigger), &Processor::on_imu, USES("cfg_in"), EMITS("pose_est"))' in cpp_after, f"ON not renamed:\n{cpp_after}")
+    check(
+        'ON(("imu_raw", rename_ports::Vec, trigger), &Processor::on_imu, USES("cfg_in"), EMITS("pose_est"))'
+        in cpp_after,
+        f"ON not renamed:\n{cpp_after}",
+    )
     check('SAFE_STOP(&Processor::stop, EMITS("pose_est"))' in cpp_after, f"SAFE_STOP not renamed:\n{cpp_after}")
     check('WATCHDOG("imu_raw", 200ms)' in cpp_after, f"WATCHDOG not renamed:\n{cpp_after}")
     compile_check(root / "algorithms" / "processor.cpp", root)
@@ -230,7 +251,10 @@ def test_1_port_rename_all_syntaxes_and_isolation():
     check("sim: { imu_raw: imu_sensor }" in graph_after, f"sim not renamed:\n{graph_after}")
     check("- src.pose -> proc.imu_raw  # 寫法一：箭頭" in graph_after, f"edge form 1 not renamed:\n{graph_after}")
     check("- proc.pose_est -> [sink1.imu, sink2.imu]" in graph_after, f"edge form 1 list not renamed:\n{graph_after}")
-    check("{ from: proc.pose_est, to: sink1.cfg, qos: { reliability: reliable } }" in graph_after, f"edge form 2 not renamed:\n{graph_after}")
+    check(
+        "{ from: proc.pose_est, to: sink1.cfg, qos: { reliability: reliable } }" in graph_after,
+        f"edge form 2 not renamed:\n{graph_after}",
+    )
     check("- proc.cfg_in" in graph_after, f"edge form 3 not renamed:\n{graph_after}")
     check("{ output: proc.pose_est, record: true }" in graph_after, f"tap not renamed:\n{graph_after}")
     # Verify OtherAlgo's identical port names were NEVER touched!
@@ -286,7 +310,9 @@ def test_2_fs_plugin_uri_and_ros_topics():
     spec_fs = spec_show(root, "filesystem/plugins/map_store.cpp")
     spec_fs["inputs"][0]["name"] = "patch"
     spec_fs["outputs"][0]["name"] = "full_map"
-    rc, plan, err = spec_apply(root, "filesystem/plugins/map_store.cpp", spec_fs, renames=[("tile", "patch"), ("snapshot", "full_map")])
+    rc, plan, err = spec_apply(
+        root, "filesystem/plugins/map_store.cpp", spec_fs, renames=[("tile", "patch"), ("snapshot", "full_map")]
+    )
     check(rc == 0, f"fs_plugin rename failed: {err} {plan}")
     check(plan["renames"].get("prefix") == "map", f"expected prefix=map: {plan['renames']}")
     g_after = (root / "graphs" / "g.graph.yaml").read_text(encoding="utf-8")
@@ -341,16 +367,28 @@ def test_3_bt_leaf_tree_rename_and_broken_refusal():
 
     rc_bad, plan_bad, _ = spec_apply(root, "algorithms/move_to.cpp", spec, renames=[("goal", "target_pose")])
     check(rc_bad != 0 and plan_bad.get("level") == "refused", f"broken graph should refuse rename: {plan_bad}")
-    check(any("broken.graph.yaml" in p["message"] for p in plan_bad.get("problems", [])), f"refusal must name broken.graph.yaml: {plan_bad}")
-    check((root / "algorithms" / "move_to.cpp").read_text(encoding="utf-8") == orig_cpp, "broken graph refusal modified cpp!")
-    check((root / "graphs" / "trees" / "nav.tree.yaml").read_text(encoding="utf-8") == orig_tree, "broken graph refusal modified tree!")
+    check(
+        any("broken.graph.yaml" in p["message"] for p in plan_bad.get("problems", [])),
+        f"refusal must name broken.graph.yaml: {plan_bad}",
+    )
+    check(
+        (root / "algorithms" / "move_to.cpp").read_text(encoding="utf-8") == orig_cpp,
+        "broken graph refusal modified cpp!",
+    )
+    check(
+        (root / "graphs" / "trees" / "nav.tree.yaml").read_text(encoding="utf-8") == orig_tree,
+        "broken graph refusal modified tree!",
+    )
 
     # Remove broken graph, add broken tree -> MUST be refused naming broken.tree.yaml!
     (root / "graphs" / "broken.graph.yaml").unlink()
     (root / "graphs" / "trees" / "broken.tree.yaml").write_text("version: 1\nunknown_tree_key: 1\n", encoding="utf-8")
     rc_bt_bad, plan_bt_bad, _ = spec_apply(root, "algorithms/move_to.cpp", spec, renames=[("goal", "target_pose")])
     check(rc_bt_bad != 0 and plan_bt_bad.get("level") == "refused", f"broken tree should refuse rename: {plan_bt_bad}")
-    check(any("broken.tree.yaml" in p["message"] for p in plan_bt_bad.get("problems", [])), f"refusal must name broken.tree.yaml: {plan_bt_bad}")
+    check(
+        any("broken.tree.yaml" in p["message"] for p in plan_bt_bad.get("problems", [])),
+        f"refusal must name broken.tree.yaml: {plan_bt_bad}",
+    )
 
     # Remove broken tree -> rename succeeds!
     (root / "graphs" / "trees" / "broken.tree.yaml").unlink()
@@ -358,7 +396,9 @@ def test_3_bt_leaf_tree_rename_and_broken_refusal():
     check(rc_ok == 0, f"BT leaf rename failed: {err_ok} {plan_ok}")
     tree_after = (root / "graphs" / "trees" / "nav.tree.yaml").read_text(encoding="utf-8")
     check("# 繁體中文行為樹註解" in tree_after, "UTF-8 comment lost in tree")
-    check('MoveTo: { name: go, target_pose: "{g}", err: "{e}" }' in tree_after, f"MoveTo port not renamed:\n{tree_after}")
+    check(
+        'MoveTo: { name: go, target_pose: "{g}", err: "{e}" }' in tree_after, f"MoveTo port not renamed:\n{tree_after}"
+    )
     check('TurnTo: { name: turn, goal: "{g}" }' in tree_after, f"TurnTo same-named port wrongly touched:\n{tree_after}")
     compile_check(root / "algorithms" / "move_to.cpp", root)
 
@@ -404,19 +444,11 @@ def test_4_params_field_rename_scope_key_and_collision():
         encoding="utf-8",
     )
     (root / "config" / "ekf.yaml").write_text(
-        "# 繁體中文設定檔註解\n"
-        "gain: 2.5  # 實測值\n"
-        "yaml_alpha: 0.7\n"
-        "bias: 0.2\n",
+        "# 繁體中文設定檔註解\ngain: 2.5  # 實測值\nyaml_alpha: 0.7\nbias: 0.2\n",
         encoding="utf-8",
     )
     (root / "config" / "shared.yaml").write_text(
-        "other_sub:\n"
-        "  gain: 99.0\n"
-        "  bias: 88.0\n"
-        "ekf_sub:\n"
-        "  gain: 3.0\n"
-        "  bias: 0.3\n",
+        "other_sub:\n  gain: 99.0\n  bias: 88.0\nekf_sub:\n  gain: 3.0\n  bias: 0.3\n",
         encoding="utf-8",
     )
     (root / "config" / "unrelated.yaml").write_text("gain: 42.0\n", encoding="utf-8")
@@ -486,9 +518,7 @@ def test_5_hardware_field_rename_explicit_and_implicit():
         encoding="utf-8",
     )
     (root / "algorithms" / "other.cpp").write_text(
-        "#include <fw/fw.hpp>\n"
-        "void Other() {}\n"
-        "FW_REGISTER_ALGORITHM(Other);\n",
+        "#include <fw/fw.hpp>\nvoid Other() {}\nFW_REGISTER_ALGORITHM(Other);\n",
         encoding="utf-8",
     )
     (root / "graphs" / "drive.graph.yaml").write_text(
@@ -521,8 +551,11 @@ def test_5_hardware_field_rename_explicit_and_implicit():
     # speed: explicit max_speed -> top_speed: max_wheel, AND implicit wheel_radius -> r_wheel: wheel_radius!
     check("top_speed: max_wheel, r_wheel: wheel_radius" in g_after, f"flow hardware map not updated:\n{g_after}")
     # motors: block map had NO hardware: section -> inserted block hardware: with both implicit mappings!
-    check("      motors:\n        algorithm: SpeedPid\n        hardware:\n          top_speed: max_speed\n          r_wheel: wheel_radius" in g_after,
-          f"block hardware section not inserted:\n{g_after}")
+    check(
+        "      motors:\n        algorithm: SpeedPid\n        hardware:\n          top_speed: max_speed\n          r_wheel: wheel_radius"
+        in g_after,
+        f"block hardware section not inserted:\n{g_after}",
+    )
     # other: unrelated block untouched!
     check("      other: { algorithm: Other }\n" in g_after, f"unrelated block wrongly touched:\n{g_after}")
 
@@ -548,7 +581,10 @@ def test_6_type_cow_rename_and_swap_and_invalid_renames():
     spec["fields"][1]["name"] = "x"
     rc, plan, err = spec_apply(root, "types/state.hpp", spec, renames=[("x", "y"), ("y", "x")])
     check(rc == 0, f"simultaneous swap failed: {err} {plan}")
-    check(any("data://" in n for n in plan["unmodified_notes"]), f"type rename must list data:// note: {plan['unmodified_notes']}")
+    check(
+        any("data://" in n for n in plan["unmodified_notes"]),
+        f"type rename must list data:// note: {plan['unmodified_notes']}",
+    )
     st_after = (root / "types" / "state.hpp").read_text(encoding="utf-8")
     check("FW_COW_TYPE(rename_misc::State, y, x);" in st_after, f"FW_COW_TYPE not updated:\n{st_after}")
     compile_check(root / "types" / "state.hpp", root)

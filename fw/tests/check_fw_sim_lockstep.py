@@ -10,6 +10,7 @@ usage: check_fw_sim_lockstep.py <fw> <fw_container> <build dir> <scratch dir> <s
 """
 
 import os
+import pathlib
 import shutil
 import signal
 import subprocess
@@ -33,9 +34,12 @@ def check(cond, what):
 
 shutil.rmtree(scratch, ignore_errors=True)
 prefix = os.path.join(scratch, "install")
-r = subprocess.run(["cmake", "--install", build_dir, "--component", "fw_sample_ros", "--prefix", prefix],
-                   capture_output=True, text=True)
-check(r.returncode == 0, "install: %s" % r.stderr)
+r = subprocess.run(
+    ["cmake", "--install", build_dir, "--component", "fw_sample_ros", "--prefix", prefix],
+    capture_output=True,
+    text=True,
+)
+check(r.returncode == 0, f"install: {r.stderr}")
 env = dict(os.environ)
 env["AMENT_PREFIX_PATH"] = prefix + ":" + env.get("AMENT_PREFIX_PATH", "")
 env["PATH"] = os.path.dirname(fw_container) + ":" + env["PATH"]
@@ -48,38 +52,40 @@ os.environ["ROS_DOMAIN_ID"] = env["ROS_DOMAIN_ID"]
 robot = os.path.join(source, "tests", "fixtures", "sim", "rover")
 project = os.path.join(scratch, "project")
 os.makedirs(os.path.join(project, "graphs"))
-open(os.path.join(project, "package.xml"), "w").write("<package/>")
+pathlib.Path(project, "package.xml").write_text("<package/>")
 graph = os.path.join(project, "graphs", "rover.graph.yaml")
-graph_text = """version: 1
+graph_text = f"""version: 1
 ros_distro: humble
 robots:
-  rover: { kind: rover, path: %s }
-sim: { mode: lockstep }
+  rover: {{ kind: rover, path: {robot} }}
+sim: {{ mode: lockstep }}
 boxes:
   plan:
     blocks:
-      wave: { algorithm: JsWave }
+      wave: {{ algorithm: JsWave }}
   ctl:
     blocks:
-      act:      { algorithm: JsCmd }
-      wheels:   { device: WheelJs, sim: { speeds: joints, cmd: wheels } }
-      seen:     { ros: js_out, topics: { js: /fwsim/speeds } }
-      imu:      { driver: imu_serial, sim: { imu: imu } }
-      imu_seen: { ros: imu_out, topics: { imu: /fwsim/imu } }
+      act:      {{ algorithm: JsCmd }}
+      wheels:   {{ device: WheelJs, sim: {{ speeds: joints, cmd: wheels }} }}
+      seen:     {{ ros: js_out, topics: {{ js: /fwsim/speeds }} }}
+      imu:      {{ driver: imu_serial, sim: {{ imu: imu }} }}
+      imu_seen: {{ ros: imu_out, topics: {{ imu: /fwsim/imu }} }}
 edges:
   - wave.out -> act.cmd
   - act.out -> wheels.cmd
   - wheels.speeds -> seen.js
   - imu.imu -> imu_seen.imu
-""" % robot
-open(graph, "w").write(graph_text)
+"""
+pathlib.Path(graph).write_text(graph_text)
 # For the world that subscribes late: the boxes wait for it far longer than it takes
 graph_late = os.path.join(project, "graphs", "rover_late.graph.yaml")
-open(graph_late, "w").write(graph_text.replace("sim: { mode: lockstep }", "sim: { mode: lockstep, step_timeout: 10s }"))
+pathlib.Path(graph_late).write_text(
+    graph_text.replace("sim: { mode: lockstep }", "sim: { mode: lockstep, step_timeout: 10s }")
+)
 
 for g in (graph, graph_late):
     r = subprocess.run([fw, "check", g], capture_output=True, text=True, env=env)
-    check(r.returncode == 0, "fw check %s: %d %s" % (g, r.returncode, r.stderr))
+    check(r.returncode == 0, f"fw check {g}: {r.returncode} {r.stderr}")
 
 rclpy.init()
 node = rclpy.create_node("fw_sim_lockstep_test")
@@ -100,8 +106,7 @@ def stamp(m):
 
 
 def readings(msgs):
-    return [(stamp(m), tuple(round(p, 9) for p in m.position))
-            for m in msgs[:N]]
+    return [(stamp(m), tuple(round(p, 9) for p in m.position)) for m in msgs[:N]]
 
 
 def differ(x, y, tag):
@@ -109,17 +114,25 @@ def differ(x, y, tag):
     (docs/plans/issues/2026-12-20-sim-lockstep-readings-late.md): where they part, the stamps of both runs (one that
     goes back: readings of an earlier run read in this one), and the end of the logs of both runs' world and ctl box.
     CI keeps the whole logs (the artifact ctest-logs-<arch>)."""
+
     def back(r):
         return [i for i in range(1, len(r)) if r[i][0] < r[i - 1][0]]
+
     first = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
-    out = ["they part at reading %d of %d/%d: %s" % (first, len(x), len(y), list(zip(x, y))[first:first + 5]),
-           "stamps (ms) a: %s" % [r[0] // 1000000 for r in x],
-           "stamps (ms) %s: %s" % (tag, [r[0] // 1000000 for r in y]),
-           "stamps going back: a %s, %s %s" % (back(x), tag, back(y))]
+    out = [
+        f"they part at reading {first} of {len(x)}/{len(y)}: {list(zip(x, y))[first : first + 5]}",
+        f"stamps (ms) a: {[r[0] // 1000000 for r in x]}",
+        f"stamps (ms) {tag}: {[r[0] // 1000000 for r in y]}",
+        f"stamps going back: a {back(x)}, {tag} {back(y)}",
+    ]
     for t in ("a", tag):
         for n in ("world", "ctl"):
-            path = os.path.join(scratch, "%s.%s.log" % (t, n))
-            out.append("-- %s (end):\n%s" % (os.path.basename(path), open(path).read()[-1500:] if os.path.exists(path) else "(none)"))
+            path = os.path.join(scratch, f"{t}.{n}.log")
+            out.append(
+                "-- {} (end):\n{}".format(
+                    os.path.basename(path), pathlib.Path(path).read_text()[-1500:] if os.path.exists(path) else "(none)"
+                )
+            )
     return "\n".join(out)
 
 
@@ -131,28 +144,56 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0, unm
     publisher): the world waits step_timeout for it before its first data, says so, and goes on"""
     for v in got.values():
         v.clear()
-    blind = node.create_subscription(JointState, "/r1/joints", lambda m: None,
-                                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)) if unmatched else None
-    logs = {n: os.path.join(scratch, "%s.%s.log" % (tag, n)) for n in ("world", "plan", "ctl")}
-    world = subprocess.Popen([sys.executable, os.path.join(source, "tools", "fw_sim_mock.py"), "--mode", opens,
-                              "--robot", os.path.join(robot, "robot.yaml") + ":r1"] + (["--drop", drop] if drop else [])
-                             + (["--subscribe-late", str(late)] if late else []),
-                             env=env, stdin=subprocess.PIPE, stdout=open(logs["world"], "w"), stderr=subprocess.STDOUT, text=True)
+    blind = (
+        node.create_subscription(
+            JointState, "/r1/joints", lambda m: None, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        )
+        if unmatched
+        else None
+    )
+    logs = {n: os.path.join(scratch, f"{tag}.{n}.log") for n in ("world", "plan", "ctl")}
+    world = subprocess.Popen(
+        [
+            sys.executable,
+            os.path.join(source, "tools", "fw_sim_mock.py"),
+            "--mode",
+            opens,
+            "--robot",
+            os.path.join(robot, "robot.yaml") + ":r1",
+        ]
+        + (["--drop", drop] if drop else [])
+        + (["--subscribe-late", str(late)] if late else []),
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=open(logs["world"], "w"),
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
     if unmatched:  # the world sees the subscription in the graph before the boxes come (as fast as they may be)
         spin_until(lambda: node.count_publishers("/r1/joints") > 0, 10)
         time.sleep(1.0)
     benv = dict(env, FW_SESSION="lockstep-" + tag)  # one launch: the world waits for both of its boxes
     if jitter:
         benv["FW_SIM_TEST_JITTER"] = "1"
-    boxes = [subprocess.Popen([fw_container, "--graph", graph_late if late else graph, "--box", b, "--autostart", "--target", "sim"], env=benv,
-                              stdout=open(logs[b], "w"), stderr=subprocess.STDOUT, text=True) for b in ("plan", "ctl")]
+    boxes = [
+        subprocess.Popen(
+            [fw_container, "--graph", graph_late if late else graph, "--box", b, "--autostart", "--target", "sim"],
+            env=benv,
+            stdout=open(logs[b], "w"),
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        for b in ("plan", "ctl")
+    ]
     after = []
     try:
-        check(spin_until(lambda: len(got["speeds"]) >= N, 90), "%s: %d readings through the device bridge\n%s" % (
-            tag, len(got["speeds"]), "".join(open(l).read()[-2000:] for l in logs.values())))
+        check(
+            spin_until(lambda: len(got["speeds"]) >= N, 90),
+            f"{tag}: {len(got['speeds'])} readings through the device bridge\n{''.join(pathlib.Path(log).read_text()[-2000:] for log in logs.values())}",
+        )
         first = readings(got["speeds"])
-        check(any(any(p != 0 for p in r[1]) for r in first), "%s: the wheels moved: %s" % (tag, first[-3:]))
-        check(len(got["imu"]) > 0, "%s: imu through the driver's bridge" % tag)
+        check(any(any(p != 0 for p in r[1]) for r in first), f"{tag}: the wheels moved: {first[-3:]}")
+        check(len(got["imu"]) > 0, f"{tag}: imu through the driver's bridge")
         if reset:
             # Readings of the steps before the reset may still be queued here (not yet spun) when it is sent: the new
             # epoch starts at the first reading whose stamp goes back
@@ -169,11 +210,13 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0, unm
                     prev = stamp(m)
                 return []
 
-            check(spin_until(lambda: len(new_epoch()) >= N, 90),
-                  "%s: readings again after the reset: %d" % (tag, len(new_epoch())))
+            check(
+                spin_until(lambda: len(new_epoch()) >= N, 90),
+                f"{tag}: readings again after the reset: {len(new_epoch())}",
+            )
             after = readings(new_epoch())
         for b in boxes:
-            check(b.poll() is None, "%s: box still runs" % tag)
+            check(b.poll() is None, f"{tag}: box still runs")
     finally:
         for b in boxes:
             b.send_signal(signal.SIGINT)
@@ -190,49 +233,67 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0, unm
             world.wait(timeout=10)
         except Exception:
             world.kill()
-    text = {n: open(l).read() for n, l in logs.items()}
+    text = {n: pathlib.Path(line).read_text() for n, line in logs.items()}
     if drop:  # a lost message: the box waits step_timeout, says so, and goes on
-        check("message(s) on /r1/joints did not arrive within 2000 ms; going on without them" in text["ctl"],
-              "%s: the box reports the lost message:\n%s" % (tag, text["ctl"][-1500:]))
-        check("ctl lost {'/r1/joints': 1}" in text["world"], "%s: the world hears of it:\n%s" % (tag, text["world"][-1500:]))
+        check(
+            "message(s) on /r1/joints did not arrive within 2000 ms; going on without them" in text["ctl"],
+            "{}: the box reports the lost message:\n{}".format(tag, text["ctl"][-1500:]),
+        )
+        check(
+            "ctl lost {'/r1/joints': 1}" in text["world"],
+            "{}: the world hears of it:\n{}".format(tag, text["world"][-1500:]),
+        )
     else:
-        check("lost" not in text["world"] and "did not arrive" not in text["ctl"] + text["plan"] + text["world"],
-              "%s: nothing lost:\n%s" % (tag, text["world"][-1500:]))
-    check(all(b.returncode == 0 for b in boxes), "%s: orderly stop: %s" % (tag, [b.returncode for b in boxes]))
+        check(
+            "lost" not in text["world"] and "did not arrive" not in text["ctl"] + text["plan"] + text["world"],
+            "{}: nothing lost:\n{}".format(tag, text["world"][-1500:]),
+        )
+    check(all(b.returncode == 0 for b in boxes), f"{tag}: orderly stop: {[b.returncode for b in boxes]}")
     if opens != "lockstep":  # the boxes' hello switched it
-        check("mode: %s -> lockstep" % opens in text["world"], "%s: the world took the graph's mode:\n%s" % (tag, text["world"][-1500:]))
+        check(
+            f"mode: {opens} -> lockstep" in text["world"],
+            "{}: the world took the graph's mode:\n{}".format(tag, text["world"][-1500:]),
+        )
     # Step 1 carries the epoch's first data: the world sends it once its publishers matched every subscription the
     # graph shows (sim-protocol.md); one that never matches holds it step_timeout (sent before DDS
     # matched the box's subscription, the first joints would be lost)
-    check(("not matched: /r1/joints" in text["world"]) == unmatched,
-          "%s: the world waits for its publishers to match before its first data:\n%s" % (tag, text["world"][-1500:]))
+    check(
+        ("not matched: /r1/joints" in text["world"]) == unmatched,
+        "{}: the world waits for its publishers to match before its first data:\n{}".format(tag, text["world"][-1500:]),
+    )
     if late:  # the boxes waited for the world's subscriptions, not for step_timeout to run out
-        check("subscribed to the commands (--subscribe-late)" in text["world"],
-              "%s: the world subscribed late:\n%s" % (tag, text["world"][-1500:]))
-        check("does not subscribe" not in text["plan"] + text["ctl"],
-              "%s: the boxes saw the world's subscriptions:\n%s" % (tag, (text["plan"] + text["ctl"])[-1500:]))
+        check(
+            "subscribed to the commands (--subscribe-late)" in text["world"],
+            "{}: the world subscribed late:\n{}".format(tag, text["world"][-1500:]),
+        )
+        check(
+            "does not subscribe" not in text["plan"] + text["ctl"],
+            "{}: the boxes saw the world's subscriptions:\n{}".format(tag, (text["plan"] + text["ctl"])[-1500:]),
+        )
     return first, after
 
 
 a, a_after = run("a", reset=True)
 b, b_after = run("b", reset=True, jitter=True, opens="realtime")  # a slower, uneven machine, a world that opened
 # in realtime and took the graph's lockstep from its hello: the same results
-check(len(a) == N and a == b, "the same readings in both runs:\n%s" % differ(a, b, "b"))
-check(len(a_after) == N and a_after == b_after, "the same readings after the reset in both runs: %s" % (
-    [x for x in zip(a_after, b_after) if x[0] != x[1]][:5]))
-check(a_after[:20] == a[:20], "after a reset the world runs as from its start: %s %s" % (a_after[:3], a[:3]))
+check(len(a) == N and a == b, "the same readings in both runs:\n{}".format(differ(a, b, "b")))
+check(
+    len(a_after) == N and a_after == b_after,
+    f"the same readings after the reset in both runs: {[x for x in zip(a_after, b_after) if x[0] != x[1]][:5]}",
+)
+check(a_after[:20] == a[:20], f"after a reset the world runs as from its start: {a_after[:3]} {a[:3]}")
 run("c", drop="/r1/joints:40")  # every 40th joint state is lost on the way
 # A world slow to subscribe to the boxes' done and commands (DDS announces a world's publishers and its subscriptions
 # apart): a first done sent before that is lost, and the world waits for it for good
 d, _ = run("d", late=1.0)
-check(d == a, "the same readings when the world subscribes late:\n%s" % differ(a, d, "d"))
+check(d == a, "the same readings when the world subscribes late:\n{}".format(differ(a, d, "d")))
 
 e, _ = run("e", unmatched=True)
-check(e == a, "the same readings when a subscription never matches:\n%s" % differ(a, e, "e"))
+check(e == a, "the same readings when a subscription never matches:\n{}".format(differ(a, e, "e")))
 
 node.destroy_node()
 rclpy.shutdown()
 if failures:
-    print("%d failure(s)" % len(failures))
+    print(f"{len(failures)} failure(s)")
     sys.exit(1)
 print("ok")

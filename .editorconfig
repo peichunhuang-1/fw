@@ -1,4 +1,4 @@
-# What the code already follows, for editors to keep following it
+# For editors; lint/lint.sh checks the code's layout in full
 root = true
 
 [*]
@@ -12,7 +12,7 @@ indent_size = 2
 [*.{cpp,hpp,py,sh}]
 indent_size = 4
 
-[third_party/**]
+[fw/{third_party,tests/fixtures}/**]
 charset = unset
 end_of_line = unset
 insert_final_newline = unset

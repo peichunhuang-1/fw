@@ -8,20 +8,34 @@ set -eo pipefail
 step() { echo "== $*"; }
 shopt -s nullglob
 DEBS=(/debs/*.deb)
-[ ${#DEBS[@]} -gt 0 ] || { echo "compat.sh: no .deb in /debs"; exit 1; }
+[ ${#DEBS[@]} -gt 0 ] || {
+    echo "compat.sh: no .deb in /debs"
+    exit 1
+}
 
 step "install ${DEBS[*]##*/} on fw $(dpkg-query -W -f='${Version}' fw-humble)"
 # again while Ubuntu's mirror is syncing ("Mirror sync in progress?"), as everywhere else
-for i in 1 2 3 4 5; do apt-get update > /tmp/update.log 2>&1 && break; [ "$i" = 5 ] && { tail -5 /tmp/update.log; exit 1; }; sleep 15; done
+for i in 1 2 3 4 5; do
+    apt-get update > /tmp/update.log 2>&1 && break
+    [ "$i" = 5 ] && {
+        tail -5 /tmp/update.log
+        exit 1
+    }
+    sleep 15
+done
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${DEBS[@]}" > /tmp/apt.log 2>&1 \
-    || { tail -30 /tmp/apt.log; echo "compat.sh: apt refused them: they do not declare this fw"; exit 1; }
+    || {
+        tail -30 /tmp/apt.log
+        echo "compat.sh: apt refused them: they do not declare this fw"
+        exit 1
+    }
 set +u
 source /opt/ros/humble/setup.bash
 source /opt/fw/setup.bash
 
 step "fw packages"
 fw packages --json > /tmp/packages.json
-python3 - /tmp/packages.json "${DEBS[@]}" <<'EOF'
+python3 - /tmp/packages.json "${DEBS[@]}" << 'EOF'
 import json, subprocess, sys
 index = json.load(open(sys.argv[1]))
 by_name = {p["package"]: p for p in index["packages"]}

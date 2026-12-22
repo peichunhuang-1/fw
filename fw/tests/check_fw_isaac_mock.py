@@ -15,8 +15,11 @@ import sys
 fw, fw_container, build_dir, scratch, source, stage, domain = sys.argv[1:8]
 shutil.rmtree(scratch, ignore_errors=True)
 prefix = os.path.join(scratch, "install")
-r = subprocess.run(["cmake", "--install", build_dir, "--component", "fw_sample_ros", "--prefix", prefix],
-                   capture_output=True, text=True)
+r = subprocess.run(
+    ["cmake", "--install", build_dir, "--component", "fw_sample_ros", "--prefix", prefix],
+    capture_output=True,
+    text=True,
+)
 if r.returncode != 0:
     print("FAIL: install:", r.stderr, flush=True)
     sys.exit(1)
@@ -25,8 +28,25 @@ env["ROS_DOMAIN_ID"] = domain
 os.makedirs(os.path.join(scratch, "run"))
 env["XDG_RUNTIME_DIR"] = os.path.join(scratch, "run")
 env["TMPDIR"] = scratch  # check_fw_isaac.py's project and logs, kept for a failure
-sys.exit(subprocess.call(
-    [sys.executable, os.path.join(source, "tests", "check_fw_isaac.py"), "--stage", stage, "--mock",
-     "--fw", fw, "--fw-container", fw_container, "--prefix", prefix,
-     "--robot", os.path.join(source, "tests", "fixtures", "sim", "rover", "robot.yaml"), "--source", source],
-    env=env))
+sys.exit(
+    subprocess.call(
+        [
+            sys.executable,
+            os.path.join(source, "tests", "check_fw_isaac.py"),
+            "--stage",
+            stage,
+            "--mock",
+            "--fw",
+            fw,
+            "--fw-container",
+            fw_container,
+            "--prefix",
+            prefix,
+            "--robot",
+            os.path.join(source, "tests", "fixtures", "sim", "rover", "robot.yaml"),
+            "--source",
+            source,
+        ],
+        env=env,
+    )
+)

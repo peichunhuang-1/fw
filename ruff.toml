@@ -1,0 +1,13 @@
+# Python's rules and layout (fw/lint/lint.sh runs them): fw_sim's settings
+target-version = "py310" # Ubuntu 22.04's
+line-length = 120
+extend-exclude = ["fw/third_party", "fw/examples/diffbot_fw", "fw/examples/orb_slam3_fw", "fw/tests/fixtures"]
+
+[lint]
+select = ["E", "F", "I", "W", "B", "UP", "SIM"]
+ignore = [
+  "E501",   # long messages; the formatter keeps the code's width
+  "SIM108", # if/else or a conditional expression: whichever reads better
+  "SIM115", # a file given to a process it starts (Popen's stdout) stays open
+  "B905",   # zip of two runs' readings, which may differ in length
+]

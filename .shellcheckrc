@@ -1,0 +1,2 @@
+# What shellcheck does not say of any script (fw/lint/lint.sh runs it)
+disable=SC1091 # a sourced file it cannot see: ROS 2's and the workspace's setup.bash

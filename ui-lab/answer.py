@@ -13,14 +13,15 @@ empty (the editor's edges: []) and the spaces around an edge's arrow do not coun
 for a graph's edges (a fan-out x -> [a, b] counted as its two edges), taps and a group's blocks. XML
 files (package.xml) are compared as elements, in any order. Exit 0 when they are the same, 1 when not.
 """
+
 import fnmatch
+import io
 import json
 import re
-import xml.etree.ElementTree as ET
-import io
 import subprocess
 import sys
 import tarfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import yaml
@@ -35,15 +36,25 @@ def commit(target):
     spec = yaml.safe_load((FW / "examples" / "tutorial.yaml").read_text())
     if project not in spec or step not in spec[project] or step == "beyond":
         steps = [k for k in spec.get(project, {}) if k != "beyond"]
-        sys.exit(f"answer.py: no {target} in fw/examples/tutorial.yaml"
-                 + (f" ({project}: {', '.join(steps)})" if steps else f" (projects: {', '.join(spec)})"))
+        sys.exit(
+            f"answer.py: no {target} in fw/examples/tutorial.yaml"
+            + (f" ({project}: {', '.join(steps)})" if steps else f" (projects: {', '.join(spec)})")
+        )
     repo = FW / "examples" / project
     sha = spec[project][step]
-    have = lambda: subprocess.run(["git", "-C", repo, "cat-file", "-e", sha + "^{commit}"], capture_output=True).returncode == 0
+
+    def have():
+        return (
+            subprocess.run(["git", "-C", repo, "cat-file", "-e", sha + "^{commit}"], capture_output=True).returncode
+            == 0
+        )
+
     if not have():
         subprocess.run(["git", "-C", repo, "fetch", "-q", "origin", "tutorial"], check=False)
         if not have():
-            sys.exit(f"answer.py: examples/{project} has no commit {sha[:7]} ({target}), and its origin's tutorial did not bring it")
+            sys.exit(
+                f"answer.py: examples/{project} has no commit {sha[:7]} ({target}), and its origin's tutorial did not bring it"
+            )
     return repo, sha
 
 
@@ -64,8 +75,10 @@ def data(text, path):
     (`a.out -> b.in`) with the spaces around its arrow as fw reads it (they are trimmed). XML (package.xml): the
     elements, their attributes and text, in any order."""
     if path.endswith(".xml"):
+
         def element(e):
             return (e.tag, tuple(sorted(e.attrib.items())), (e.text or "").strip(), sorted(element(c) for c in e))
+
         return element(ET.fromstring(text))
 
     def strip(v, key=None):
@@ -89,7 +102,9 @@ def data(text, path):
             if isinstance(e, str) and " -> " in e:
                 src, dst = e.split(" -> ", 1)
                 dst = dst.strip()
-                targets = [t.strip() for t in dst[1:-1].split(",")] if dst.startswith("[") and dst.endswith("]") else [dst]
+                targets = (
+                    [t.strip() for t in dst[1:-1].split(",")] if dst.startswith("[") and dst.endswith("]") else [dst]
+                )
                 out += [f"{src.strip()} -> {t}" for t in targets if t]
             elif isinstance(e, dict) and isinstance(e.get("to"), list):
                 out += [{**e, "to": t} for t in e["to"]]
@@ -108,6 +123,7 @@ def data(text, path):
             if isinstance(g, dict) and isinstance(g.get("blocks"), list):
                 g["blocks"] = sorted(g["blocks"], key=key_of)
         return doc
+
     loaded = strip(yaml.safe_load(text))
     return unordered(loaded) if path.endswith((".graph.yaml", ".subgraph.yaml")) else loaded
 

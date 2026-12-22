@@ -45,20 +45,58 @@ FW_ROOT = os.path.dirname(HERE)
 # name -> (program, args per profile, the suite it belongs to, whether it writes a report as JSON)
 # A profile missing from the args map does not run that benchmark.
 SUITES = {
-    "calibrate": ("bench_calibrate", {"quick": ["--seconds", "3"], "standard": ["--seconds", "10"],
-                                      "soak": ["--seconds", "10"]}, "calibration", True),
+    "calibrate": (
+        "bench_calibrate",
+        {"quick": ["--seconds", "3"], "standard": ["--seconds", "10"], "soak": ["--seconds", "10"]},
+        "calibration",
+        True,
+    ),
     # Suite 1: stability and real-time
-    "group_rt": ("bench_group_rt", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite1", True),
-    "intrabox": ("bench_intrabox", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite1", True),
-    "crossbox": ("bench_crossbox", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite1", True),
+    "group_rt": (
+        "bench_group_rt",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite1",
+        True,
+    ),
+    "intrabox": (
+        "bench_intrabox",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite1",
+        True,
+    ),
+    "crossbox": (
+        "bench_crossbox",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite1",
+        True,
+    ),
     # Suite 2: memory
-    "memory_audit": ("bench_memory_audit", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite2", True),
+    "memory_audit": (
+        "bench_memory_audit",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite2",
+        True,
+    ),
     "memory_soak": ("bench_memory_soak", {"soak": []}, "suite2", True),
     # Suite 3 and 4: CPU
-    "cpu_preload": ("bench_cpu_preload", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite3", True),
-    "cpu_sustained": ("bench_cpu_sustained", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite3", True),
-    "cpu_burst": ("bench_cpu_burst", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"],
-                                      "soak": ["--profile", "soak"]}, "suite4", True),
+    "cpu_preload": (
+        "bench_cpu_preload",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite3",
+        True,
+    ),
+    "cpu_sustained": (
+        "bench_cpu_sustained",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite3",
+        True,
+    ),
+    "cpu_burst": (
+        "bench_cpu_burst",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"], "soak": ["--profile", "soak"]},
+        "suite4",
+        True,
+    ),
     # One question each, answered in text
     "hot": ("bench_hot", {"standard": []}, "text", False),
     "tap": ("bench_tap", {"standard": []}, "text", False),
@@ -136,7 +174,10 @@ def capabilities():
 def limit(which):
     try:
         soft, hard = resource.getrlimit(which)
-        f = lambda v: None if v == resource.RLIM_INFINITY else v
+
+        def f(v):
+            return None if v == resource.RLIM_INFINITY else v
+
         return {"soft": f(soft), "hard": f(hard)}
     except (ValueError, OSError):
         return None
@@ -157,7 +198,10 @@ def abi_version():
 def fingerprint(build, cache):
     cmdline = read("/proc/cmdline")
     kernel_v = platform.version()
-    git = lambda *a: sh(["git", "-C", FW_ROOT, *a])
+
+    def git(*a):
+        return sh(["git", "-C", FW_ROOT, *a])
+
     compiler = cache.get("CMAKE_CXX_COMPILER", "")
     libc = platform.libc_ver()
     return {
@@ -219,10 +263,10 @@ def run_one(build, name, program, args, timeout):
     else:
         for line in out.splitlines():
             if line.startswith("BENCH_JSON "):
-                result = json.loads(line[len("BENCH_JSON "):])
+                result = json.loads(line[len("BENCH_JSON ") :])
     if result is not None:
         entry["result"] = result
-    entry["stdout"] = "\n".join(l for l in out.splitlines() if not l.startswith("BENCH_JSON "))[-20000:]
+    entry["stdout"] = "\n".join(line for line in out.splitlines() if not line.startswith("BENCH_JSON "))[-20000:]
     return entry
 
 
@@ -239,7 +283,7 @@ def main():
     a = ap.parse_args()
 
     if a.list:
-        for name, (prog, args, suite, structured) in SUITES.items():
+        for name, (prog, args, suite, _structured) in SUITES.items():
             built = os.path.exists(os.path.join(a.build, prog))
             print(f"{name:14} {suite:12} {prog:22} profiles: {','.join(args):22} {'built' if built else 'not built'}")
         return 0
@@ -251,9 +295,11 @@ def main():
     build_type = cache.get("CMAKE_BUILD_TYPE", "")
     release = build_type in ("Release", "RelWithDebInfo")
     if not release and not a.allow_debug:
-        print(f"run_bench: {a.build} is a '{build_type or 'no build type'}' build; benchmark numbers come from a Release "
-              "build (cmake -DCMAKE_BUILD_TYPE=Release). --allow-debug writes the report anyway, marked release: false.",
-              file=sys.stderr)
+        print(
+            f"run_bench: {a.build} is a '{build_type or 'no build type'}' build; benchmark numbers come from a Release "
+            "build (cmake -DCMAKE_BUILD_TYPE=Release). --allow-debug writes the report anyway, marked release: false.",
+            file=sys.stderr,
+        )
         return 1
 
     unknown = [s for s in a.suite if s not in SUITES]
@@ -273,7 +319,9 @@ def main():
         "env": fingerprint(a.build, cache),
         "benches": [],
     }
-    print(f"run_bench: profile {a.profile}, {len(names)} benchmark(s), build {a.build} ({build_type or 'no build type'})")
+    print(
+        f"run_bench: profile {a.profile}, {len(names)} benchmark(s), build {a.build} ({build_type or 'no build type'})"
+    )
     for name in names:
         prog, args, suite, structured = SUITES[name]
         bargs = list(args.get(a.profile, args.get("standard", [])))
@@ -296,8 +344,10 @@ def main():
 
     cal = next((b for b in report["benches"] if b["name"] == "calibrate"), None)
     cal_ok = bool(cal and cal.get("exit_code") == 0 and "result" in cal)
-    report["calibration"] = {"ok": cal_ok,
-                             "why": None if cal_ok else (cal or {}).get("skipped") or "bench_calibrate failed its checks"}
+    report["calibration"] = {
+        "ok": cal_ok,
+        "why": None if cal_ok else (cal or {}).get("skipped") or "bench_calibrate failed its checks",
+    }
     with open(a.out, "w") as f:
         json.dump(report, f, indent=1, sort_keys=False)
         f.write("\n")

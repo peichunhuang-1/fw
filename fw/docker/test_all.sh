@@ -14,7 +14,10 @@ for a in "$@"; do
     if [ "$a" = --e2e ]; then E2E=1; else ARGS+=("$a"); fi
 done
 VOLUME=${FW_TEST_VOLUME:-fw-test-$(printf %s "$FW" | sha1sum | cut -c1-8)}
-command -v npm > /dev/null || { echo "test_all.sh: npm is not on the PATH; the editor's and the viewer's checks need Node 22.12 or later" >&2; exit 1; }
+command -v npm > /dev/null || {
+    echo "test_all.sh: npm is not on the PATH; the editor's and the viewer's checks need Node 22.12 or later" >&2
+    exit 1
+}
 
 echo "== C++ build and ctest (fw-dev:humble, volume $VOLUME)"
 docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v "$VOLUME:/cache" -v "$FW:/src:ro" fw-dev:humble \

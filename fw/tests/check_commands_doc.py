@@ -15,6 +15,7 @@ fw_container's when it is given) and in the code block of docs/reference/command
 It fails too when main() runs a command that UNITS does not have, or when a function that UNITS does not list
 compares an argument with an option: a new command, or a new function that reads options, is added to UNITS.
 """
+
 import re
 import subprocess
 import sys
@@ -85,7 +86,7 @@ def entries(lines):
     for line in lines:
         text = line.strip()
         if text.startswith("usage:"):
-            text = text[len("usage:"):].strip()
+            text = text[len("usage:") :].strip()
         if text.startswith(("fw ", CONTAINER + " ")) or text in ("fw", CONTAINER):
             current = [text]
             out.append(current)
@@ -108,7 +109,7 @@ def unit_of(entry):
 
 def subcommands_in(entry, unit):
     """The words after 'fw <unit>': 'diff | commit | discard' is three"""
-    rest = re.sub(r"\s*\|\s*", "|", entry).split()[1 + len(unit.split()):]
+    rest = re.sub(r"\s*\|\s*", "|", entry).split()[1 + len(unit.split()) :]
     return set(rest[0].split("|")) if rest else set()
 
 
@@ -171,7 +172,9 @@ def main():
     listed = {name for names in UNITS.values() for name in names}
     for name, text in funcs.items():
         if name not in listed and (m := COMPARED.search(text)):
-            problems.append(f"{name}() compares an argument with {m.group(1)}: UNITS does not say whose command it reads")
+            problems.append(
+                f"{name}() compares an argument with {m.group(1)}: UNITS does not say whose command it reads"
+            )
     run = set(re.findall(r'strcmp\(argv\[1\],\s*"(\w+)"\)', funcs.get("main", "")))
     for c in sorted(run - {u.split()[0] for u in UNITS}):
         problems.append(f"fw {c}: main() runs it, and UNITS does not have it")
@@ -187,8 +190,7 @@ def main():
     if container:
         usage += usage_of(container)
         units.append(CONTAINER)
-    check("usage", usage.splitlines(), units, reads, subcommands,
-          lambda unit: "options: --root <project>" in usage)
+    check("usage", usage.splitlines(), units, reads, subcommands, lambda unit: "options: --root <project>" in usage)
 
     for doc in ("docs/reference/commands.md", "docs/en/reference/commands.md"):
         text = (source / doc).read_text()
@@ -206,8 +208,10 @@ def main():
     for p in problems:
         print("FAIL", p)
     n = sum(len(v - set(INTERNAL.get(k, {}))) for k, v in reads.items())
-    print(f"commands_doc: {len(reads)} commands, {n} options; usage{' (with fw_container)' if container else ''}, "
-          f"commands.md zh and en: {'ok' if not problems else f'{len(problems)} problem(s)'}")
+    print(
+        f"commands_doc: {len(reads)} commands, {n} options; usage{' (with fw_container)' if container else ''}, "
+        f"commands.md zh and en: {'ok' if not problems else f'{len(problems)} problem(s)'}"
+    )
     return 1 if problems else 0
 
 

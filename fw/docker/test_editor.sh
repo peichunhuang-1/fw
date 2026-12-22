@@ -7,17 +7,28 @@ set -eo pipefail
 source /opt/ros/humble/setup.bash
 mkdir /w && tar -C /src --exclude=./editor/node_modules --exclude=./editor/dist --exclude=./editor/.vscode-test --exclude=./viewer/node_modules --exclude=./viewer/dist --exclude=./viewer/.vscode-test --exclude=./host --exclude=./build --exclude=./build-tsan --exclude=./build-base -cf - . | tar -C /w -xf -
 mkdir -p /ws/src
-cp -r /w/fw_msgs /w/tests/fw_test_msgs /ws/src/
-(cd /ws && colcon build --packages-select fw_msgs fw_test_msgs > /ws/colcon.log 2>&1) || { cat /ws/colcon.log; exit 1; }
+cp -R /w/fw_msgs /w/tests/fw_test_msgs /ws/src/
+(cd /ws && colcon build --packages-select fw_msgs fw_test_msgs > /ws/colcon.log 2>&1) || {
+    cat /ws/colcon.log
+    exit 1
+}
 set +u
 source /ws/install/setup.bash
 cd /w
 # In /cache too: only what changed is built again (tar keeps the files' times)
 # A failed configure or build stops here: an fw_container left in /cache from an earlier build would test old code
-cmake -S . -B /cache/build -G Ninja -DCMAKE_BUILD_TYPE=Release > /cache/configure.log 2>&1 ||
-    { echo "configure failed"; tail -40 /cache/configure.log; exit 1; }
+cmake -S . -B /cache/build -G Ninja -DCMAKE_BUILD_TYPE=Release > /cache/configure.log 2>&1 \
+    || {
+        echo "configure failed"
+        tail -40 /cache/configure.log
+        exit 1
+    }
 grep "fw:" /cache/configure.log || true
-cmake --build /cache/build > /cache/build.log 2>&1 || { echo "build failed"; grep -E "error|FAILED" /cache/build.log | head -40; exit 1; }
+cmake --build /cache/build > /cache/build.log 2>&1 || {
+    echo "build failed"
+    grep -E "error|FAILED" /cache/build.log | head -40
+    exit 1
+}
 cd editor
 mkdir -p /cache/npm /cache/vscode-test
 npm ci --cache /cache/npm --no-audit --no-fund > /dev/null

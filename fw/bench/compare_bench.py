@@ -20,11 +20,28 @@ import re
 import sys
 
 LOWER_IS_BETTER = re.compile(
-    r"(_ns|_kb|_bytes|cpu[a-z_]*|overruns|late_starts|skipped|minflt|majflt|nivcsw|drops?|errors?|allocs[a-z_]*|leak[a-z_]*)$")
-NOT_JUDGED = re.compile(r"(^|\.)(count|windows|injected|period_ns|window_ns|abs_threshold_ns|burned_ns|sigma|t_ns|tid|"
-                        r"found_ns|first_after_ns|pass|max_error_pct)$")
-ENV_KEYS = ["cpu_model", "cpu_count", "cpu_governors", "kernel", "preempt_rt", "isolcpus", "nohz_full", "build_type",
-            "container", "cap_sys_nice", "compiler_version", "glibc", "ros_distro", "host_id"]
+    r"(_ns|_kb|_bytes|cpu[a-z_]*|overruns|late_starts|skipped|minflt|majflt|nivcsw|drops?|errors?|allocs[a-z_]*|leak[a-z_]*)$"
+)
+NOT_JUDGED = re.compile(
+    r"(^|\.)(count|windows|injected|period_ns|window_ns|abs_threshold_ns|burned_ns|sigma|t_ns|tid|"
+    r"found_ns|first_after_ns|pass|max_error_pct)$"
+)
+ENV_KEYS = [
+    "cpu_model",
+    "cpu_count",
+    "cpu_governors",
+    "kernel",
+    "preempt_rt",
+    "isolcpus",
+    "nohz_full",
+    "build_type",
+    "container",
+    "cap_sys_nice",
+    "compiler_version",
+    "glibc",
+    "ros_distro",
+    "host_id",
+]
 
 
 def flatten(prefix, v, out):
@@ -120,8 +137,14 @@ def main():
         if only and not only.search(name):
             continue
         if name not in mb or name not in ma:
-            rows.append({"metric": name, "before": mb.get(name), "after": ma.get(name),
-                         "verdict": "added" if name not in mb else "removed"})
+            rows.append(
+                {
+                    "metric": name,
+                    "before": mb.get(name),
+                    "after": ma.get(name),
+                    "verdict": "added" if name not in mb else "removed",
+                }
+            )
             continue
         v = judge(name, mb[name], ma[name], a.threshold)
         change = None if mb[name] == 0 else (ma[name] - mb[name]) / abs(mb[name]) * 100
@@ -130,12 +153,25 @@ def main():
     improved = [r for r in rows if r["verdict"] == "improved"]
 
     if a.json:
-        print(json.dumps({"env_diff": [{"key": k, "before": x, "after": y} for k, x, y in env_diff],
-                          "skipped_before": sb, "skipped_after": sa, "threshold_pct": a.threshold,
-                          "rows": rows, "regressed": len(regressed), "improved": len(improved)}, indent=1))
+        print(
+            json.dumps(
+                {
+                    "env_diff": [{"key": k, "before": x, "after": y} for k, x, y in env_diff],
+                    "skipped_before": sb,
+                    "skipped_after": sa,
+                    "threshold_pct": a.threshold,
+                    "rows": rows,
+                    "regressed": len(regressed),
+                    "improved": len(improved),
+                },
+                indent=1,
+            )
+        )
     else:
-        print(f"before: {b['env'].get('fw_commit', '?')[:10]} {b.get('created')}   "
-              f"after: {a2['env'].get('fw_commit', '?')[:10]} {a2.get('created')}   threshold {a.threshold:g}%")
+        print(
+            f"before: {b['env'].get('fw_commit', '?')[:10]} {b.get('created')}   "
+            f"after: {a2['env'].get('fw_commit', '?')[:10]} {a2.get('created')}   threshold {a.threshold:g}%"
+        )
         if env_diff:
             print("hosts differ (the comparison is of little worth):")
             for k, x, y in env_diff:

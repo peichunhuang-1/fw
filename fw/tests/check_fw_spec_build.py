@@ -11,6 +11,7 @@
 - each block's entry in that manifest is what fw spec check gave as derived.manifest (manifest_view), for
   all it gives; a params or hardware structure a block's port takes is in the manifest's params, with its fields.
 """
+
 import json
 import os
 import shutil
@@ -44,7 +45,9 @@ if SCRATCH.exists():
     shutil.rmtree(SCRATCH)
 SCRATCH.mkdir(parents=True)
 prefix = SCRATCH / "fw"
-r = subprocess.run(["cmake", "--install", BUILD, "--prefix", str(prefix), "--component", "Unspecified"], capture_output=True, text=True)
+r = subprocess.run(
+    ["cmake", "--install", BUILD, "--prefix", str(prefix), "--component", "Unspecified"], capture_output=True, text=True
+)
 check(r.returncode == 0, f"fw installed: {r.stderr[-2000:]}")
 if failures:
     done()
@@ -83,8 +86,14 @@ for s in SPECS:
 check(len(views) >= 40, f"{len(views)} blocks built (left out with a TODO_: {left_out})")
 
 # ---- Built once, loaded ----
-r = subprocess.run(["colcon", "build", "--base-paths", "src", "--event-handlers", "console_cohesion+"], cwd=ws, env=env,
-                   capture_output=True, text=True, timeout=1500)
+r = subprocess.run(
+    ["colcon", "build", "--base-paths", "src", "--event-handlers", "console_cohesion+"],
+    cwd=ws,
+    env=env,
+    capture_output=True,
+    text=True,
+    timeout=1500,
+)
 check(r.returncode == 0, "colcon build: " + "\n".join((r.stdout + r.stderr).splitlines()[-80:]))
 manifest_path = ws / "build" / "proj" / "fw_manifest.json"
 check(manifest_path.exists(), "the package's manifest is written")
@@ -107,7 +116,13 @@ structs = [s for s in structs if "proj::" + s["name"] in used]
 check(structs, "a params structure of the corpus is a block's port")
 for s in structs:
     x = params.get("proj::" + s["name"])
-    check(x is not None and x["hardware"] == (s["kind"] == "hardware") and sorted(f["key"] for f in x["fields"]) ==
-          sorted(f.get("key", f["name"]) for f in s["fields"]), f"{s['name']} is in the manifest's params: {x}")
-print(f"{len(views)} blocks and {len(structs)} params structures a port takes built and compared; left out with a TODO_: {left_out}")
+    check(
+        x is not None
+        and x["hardware"] == (s["kind"] == "hardware")
+        and sorted(f["key"] for f in x["fields"]) == sorted(f.get("key", f["name"]) for f in s["fields"]),
+        f"{s['name']} is in the manifest's params: {x}",
+    )
+print(
+    f"{len(views)} blocks and {len(structs)} params structures a port takes built and compared; left out with a TODO_: {left_out}"
+)
 done()

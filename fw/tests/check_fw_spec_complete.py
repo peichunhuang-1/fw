@@ -15,6 +15,7 @@
 Function bodies are all fw_spec leaves out: a handler's, fw_save / fw_load, a validator's, a TypeAdapter's
 conversions. fw writes them as // TODO: stubs, and none of them is a macro or a keyword.
 """
+
 import json
 import re
 import shutil
@@ -40,7 +41,9 @@ def run(*args, cwd=None, stdin=None):
 
 
 # ---- The keywords, family by family ----
-headers = [h for h in sorted((SOURCE / "include" / "fw").rglob("*.hpp")) if "detail" not in h.parts and h.name != "detail.hpp"]
+headers = [
+    h for h in sorted((SOURCE / "include" / "fw").rglob("*.hpp")) if "detail" not in h.parts and h.name != "detail.hpp"
+]
 text = "\n".join(h.read_text() for h in headers)
 
 
@@ -49,7 +52,9 @@ def enum_values(name):
     return [v.split("=")[0].strip() for v in m.group(1).split(",")] if m else []
 
 
-HELPERS = re.compile(r"FW_(DETAIL|PP\d?|IS|CLAUSE|PORT_OPT|BLOCK_OPT|CALL_OPT|HOPT|PERIOD_OPT|POLICY|PARAM_ITEM|PARAM_FIELD|PARAM_GROUP|PARAM_APPLY|ABI|HAS)_|FW_CSTR$")
+HELPERS = re.compile(
+    r"FW_(DETAIL|PP\d?|IS|CLAUSE|PORT_OPT|BLOCK_OPT|CALL_OPT|HOPT|PERIOD_OPT|POLICY|PARAM_ITEM|PARAM_FIELD|PARAM_GROUP|PARAM_APPLY|ABI|HAS)_|FW_CSTR$"
+)
 FAMILIES = {
     "clause": re.findall(r"#\s*define\s+FW_IS_CLAUSE_(\w+)", text),
     "port option": re.findall(r"#\s*define\s+FW_IS_PORT_OPT_(\w+)", text),
@@ -73,7 +78,10 @@ FAMILIES = {
 for family, words in FAMILIES.items():
     FAMILIES[family] = sorted(set(words))
     check(words, f"include/fw has its {family}s (a family read as none: its pattern no longer matches the headers)")
-check("FW_REGISTER_ALGORITHM" in FAMILIES["macro"] and "FW_PARAMS" in FAMILIES["macro"], f"the macros a project writes: {FAMILIES['macro']}")
+check(
+    "FW_REGISTER_ALGORITHM" in FAMILIES["macro"] and "FW_PARAMS" in FAMILIES["macro"],
+    f"the macros a project writes: {FAMILIES['macro']}",
+)
 
 # A default fw writes as nothing: the spec's key and value, and a file that spells it, which fw spec show reads
 DEFAULTS = {
@@ -97,7 +105,7 @@ def registrations(source):
                 depth += {"(": 1, ")": -1}.get(source[end], 0)
                 if depth == 0:
                     break
-            out.append(source[m.start():end + 1])
+            out.append(source[m.start() : end + 1])
         else:
             out.append(m.group(0))
     return out
@@ -129,11 +137,20 @@ for family, words in FAMILIES.items():
     for word in words:
         total += 1
         if (family, word) in DEFAULTS:
-            check(word not in written, f"{family} {word} is written now ({sorted(written.get(word, []))}): take it out of DEFAULTS")
+            check(
+                word not in written,
+                f"{family} {word} is written now ({sorted(written.get(word, []))}): take it out of DEFAULTS",
+            )
             continue
-        check(word in written, f"{family} {word}: no spec of spec_cases.py makes fw scaffold --spec write it: give fw_spec a key for it, "
-                               "fw scaffold and fw spec show the clause, and spec_cases.py a spec")
-check(set(DEFAULTS) <= {(f, w) for f, ws in FAMILIES.items() for w in ws}, f"each default is a keyword of the headers: {sorted(DEFAULTS)}")
+        check(
+            word in written,
+            f"{family} {word}: no spec of spec_cases.py makes fw scaffold --spec write it: give fw_spec a key for it, "
+            "fw scaffold and fw spec show the clause, and spec_cases.py a spec",
+        )
+check(
+    set(DEFAULTS) <= {(f, w) for f, ws in FAMILIES.items() for w in ws},
+    f"each default is a keyword of the headers: {sorted(DEFAULTS)}",
+)
 
 # PERSIST(ask) as a file spells it: fw spec show reads it as the group's persist
 tuned = p / "params" / "tuned.hpp"
@@ -143,7 +160,9 @@ if tuned.exists():
     r = run("spec", "show", "params/tuned.hpp", "--json", cwd=p)
     items = json.loads(r.stdout)["items"] if r.returncode == 0 else []
     groups = items[0]["spec"].get("groups") if items and items[0]["readable"] else None
-    check(groups and groups[0]["persist"] == "ask", f"fw spec show reads PERSIST(ask) as persist ask: {groups} {r.stderr}")
+    check(
+        groups and groups[0]["persist"] == "ask", f"fw spec show reads PERSIST(ask) as persist ask: {groups} {r.stderr}"
+    )
 
 print(f"{total} keywords in {len(FAMILIES)} families; {len(SPECS)} specs")
 print(f"{len(failures)} failure(s)" if failures else "ok")

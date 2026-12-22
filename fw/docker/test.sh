@@ -14,7 +14,10 @@ tar -C /src --exclude=./editor --exclude=./host --exclude=./viewer/node_modules 
     --exclude=./build --exclude=./build-tsan --exclude=./build-base -cf - . | tar -C "$W" -xf -
 rm -rf "$WS/src" && mkdir -p "$WS/src"
 cp -a "$W/fw_msgs" "$W/tests/fw_test_msgs" "$WS/src/"
-(cd "$WS" && colcon build --packages-select fw_msgs fw_test_msgs > "$WS/colcon.log" 2>&1) || { cat "$WS/colcon.log"; exit 1; }
+(cd "$WS" && colcon build --packages-select fw_msgs fw_test_msgs > "$WS/colcon.log" 2>&1) || {
+    cat "$WS/colcon.log"
+    exit 1
+}
 set +u
 source "$WS/install/setup.bash"
 # BUILD_TESTING set every time: docker/package.sh builds in the same /cache/b with it off
@@ -28,13 +31,13 @@ if ! cmake --build "$B" > "$B/build.log" 2>&1; then
     exit 1
 fi
 cd "$B"
-export PATH="$PWD:$PATH"  # fw_container starts fw_agent from the PATH, as an installed fw does
+export PATH="$PWD:$PATH" # fw_container starts fw_agent from the PATH, as an installed fw does
 status=0
 ctest --output-on-failure --timeout 180 "$@" || status=$?
 # A test failed and a directory is at /logs (-v <dir>:/logs; CI keeps it): ctest's log and the logs in the tests'
 # scratch directories (the processes a test started write theirs there)
 if [ "$status" != 0 ] && [ -d /logs ]; then
-    cp Testing/Temporary/LastTest.log /logs/ 2>/dev/null || true
+    cp Testing/Temporary/LastTest.log /logs/ 2> /dev/null || true
     find . -maxdepth 2 -path './*_scratch/*.log' -exec cp --parents {} /logs/ \;
 fi
 exit "$status"

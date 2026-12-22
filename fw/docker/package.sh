@@ -12,7 +12,11 @@ PREFIX=/opt/fw
 STAGE=/stage
 VERSION=$(sed -n 's/^project(fw VERSION \([0-9.]*\).*/\1/p' /src/CMakeLists.txt)
 DEB_VERSION=${FW_DEB_VERSION:-$VERSION}
-case "$DEB_VERSION" in "$VERSION"|"$VERSION"~*) ;; *) echo "FW_DEB_VERSION=$DEB_VERSION is not fw $VERSION" >&2; exit 1 ;; esac
+case "$DEB_VERSION" in "$VERSION" | "$VERSION"~*) ;; *)
+    echo "FW_DEB_VERSION=$DEB_VERSION is not fw $VERSION" >&2
+    exit 1
+    ;;
+esac
 IMAGE_TAG=${DEB_VERSION/\~/-}
 ARCH=$(dpkg --print-architecture)
 if [ -d /cache ]; then W=/cache/w B_MSGS=/cache/b_msgs B_FW=/cache/b; else W=/w B_MSGS=/w/b_msgs B_FW=/w/b; fi
@@ -26,15 +30,27 @@ tar -C /src --format=posix --exclude=./build --exclude=./build-tsan --exclude=./
 LAUNCHER=(${CCACHE_DIR:+-DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache})
 cmake -S "$W/fw_msgs" -B "$B_MSGS" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DBUILD_TESTING=OFF \
     "${LAUNCHER[@]}" > "$W/msgs.log" 2>&1 \
-    || { tail -30 "$W/msgs.log"; exit 1; }
-cmake --build "$B_MSGS" > "$W/msgs_build.log" 2>&1 || { tail -30 "$W/msgs_build.log"; exit 1; }
+    || {
+        tail -30 "$W/msgs.log"
+        exit 1
+    }
+cmake --build "$B_MSGS" > "$W/msgs_build.log" 2>&1 || {
+    tail -30 "$W/msgs_build.log"
+    exit 1
+}
 DESTDIR=$STAGE cmake --install "$B_MSGS" > /dev/null
 
 # fw itself, without its tests
 cmake -S "$W" -B "$B_FW" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=$PREFIX \
     -DFW_IMAGE_TAG="$IMAGE_TAG" "${LAUNCHER[@]}" > "$W/fw.log" 2>&1 \
-    || { tail -30 "$W/fw.log"; exit 1; }
-cmake --build "$B_FW" > "$W/fw_build.log" 2>&1 || { grep -E "error|FAILED" "$W/fw_build.log" | head -30; exit 1; }
+    || {
+        tail -30 "$W/fw.log"
+        exit 1
+    }
+cmake --build "$B_FW" > "$W/fw_build.log" 2>&1 || {
+    grep -E "error|FAILED" "$W/fw_build.log" | head -30
+    exit 1
+}
 DESTDIR=$STAGE cmake --install "$B_FW" > /dev/null
 
 # Dependencies: ROS 2 Humble itself (rmw and ros2 launch are loaded, not linked), Cyclone DDS (fw's default RMW,
@@ -43,13 +59,14 @@ DESTDIR=$STAGE cmake --install "$B_FW" > /dev/null
 cd "$STAGE"
 mkdir -p debian && echo "Source: fw" > debian/control
 ELF=$(find .$PREFIX -type f \( -name "*.so*" -o -path "*/bin/*" \) -exec sh -c '[ "$(head -c4 "$1" | tail -c3)" = ELF ] && echo "$1"' _ {} \;)
-SHLIBS=$(LD_LIBRARY_PATH=$STAGE$PREFIX/lib:$LD_LIBRARY_PATH dpkg-shlibdeps -O -l$STAGE$PREFIX/lib --ignore-missing-info $ELF 2>/dev/null \
-         | sed -n 's/^shlibs:Depends=//p')
+# shellcheck disable=SC2086  # ELF is a list of files
+SHLIBS=$(LD_LIBRARY_PATH=$STAGE$PREFIX/lib:$LD_LIBRARY_PATH dpkg-shlibdeps -O -l$STAGE$PREFIX/lib --ignore-missing-info $ELF 2> /dev/null \
+    | sed -n 's/^shlibs:Depends=//p')
 rm -rf debian
 # ROS packages carry no shlibs info (dpkg-shlibdeps skips them): the packages owning the ROS libraries the ELF files load
 ROSDEPS=$(for f in $ELF; do LD_LIBRARY_PATH=$STAGE$PREFIX/lib:$LD_LIBRARY_PATH ldd "$f"; done \
-          | sed -n 's|.*=> \(/opt/ros/humble/[^ ]*\).*|\1|p' | sort -u | xargs -r dpkg -S 2>/dev/null | cut -d: -f1 | sort -u \
-          | grep -v '^ros-humble-ros-base$' | paste -sd, - | sed 's/,/, /g')
+    | sed -n 's|.*=> \(/opt/ros/humble/[^ ]*\).*|\1|p' | sort -u | xargs -r dpkg -S 2> /dev/null | cut -d: -f1 | sort -u \
+    | grep -v '^ros-humble-ros-base$' | paste -sd, - | sed 's/,/, /g')
 DEVDEPS=""
 if [ -f ".$PREFIX/lib/libfw_image.so" ]; then
     DEVDEPS="libopencv-core-dev"
@@ -65,7 +82,7 @@ mkdir -p usr/share/doc/fw-humble
     sed -e 's/^$/./' -e 's/^/ /' "$W/third_party/mcap/LICENSE"
 } > usr/share/doc/fw-humble/copyright
 mkdir -p DEBIAN
-cat > DEBIAN/control <<CONTROL
+cat > DEBIAN/control << CONTROL
 Package: fw-humble
 Version: $DEB_VERSION
 Architecture: $ARCH

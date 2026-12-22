@@ -8,6 +8,7 @@ table headed kind, under the heading that names `kind`, lists exactly the kinds.
 fails here until both pages have it, and a row the schema does not have fails too, as commands_doc does for commands.
 Both docs indexes link the page.
 """
+
 import json
 import re
 import subprocess
@@ -62,7 +63,10 @@ def named(heads, rows_of):
     return [n for t in tables(heads[0][1]) if t[0] == rows_of for cell in t[1] for n in re.findall(r"`(\w+)`", cell)]
 
 
-for page, key in ((SOURCE / "docs" / "reference" / "spec.md", "鍵"), (SOURCE / "docs" / "en" / "reference" / "spec.md", "Key")):
+for page, key in (
+    (SOURCE / "docs" / "reference" / "spec.md", "鍵"),
+    (SOURCE / "docs" / "en" / "reference" / "spec.md", "Key"),
+):
     where = page.relative_to(SOURCE)
     check(page.exists(), f"{where} exists")
     if not page.exists():
@@ -73,14 +77,20 @@ for page, key in ((SOURCE / "docs" / "reference" / "spec.md", "鍵"), (SOURCE / 
         check(len(heads) == 1, f"{where}: one heading names `{o}`: {[h[0] for h in heads]}")
         if len(heads) == 1:
             found = named(heads, key)
-            check(sorted(found) == sorted(keys), f"{where}: `{o}`'s keys: missing {sorted(set(keys) - set(found))}, "
-                                                 f"not in the schema {sorted(set(found) - set(keys))}, twice {sorted({k for k in found if found.count(k) > 1})}")
+            check(
+                sorted(found) == sorted(keys),
+                f"{where}: `{o}`'s keys: missing {sorted(set(keys) - set(found))}, "
+                f"not in the schema {sorted(set(found) - set(keys))}, twice {sorted({k for k in found if found.count(k) > 1})}",
+            )
     heads = [s for s in secs if "`kind`" in s[0]]
     check(len(heads) == 1, f"{where}: one heading names `kind`")
     if len(heads) == 1:
         found = named(heads, "kind")
-        check(sorted(found) == sorted(schema["x-fw-kinds"]), f"{where}: the kinds: missing {sorted(set(schema['x-fw-kinds']) - set(found))}, "
-                                                             f"not in the schema {sorted(set(found) - set(schema['x-fw-kinds']))}")
+        check(
+            sorted(found) == sorted(schema["x-fw-kinds"]),
+            f"{where}: the kinds: missing {sorted(set(schema['x-fw-kinds']) - set(found))}, "
+            f"not in the schema {sorted(set(found) - set(schema['x-fw-kinds']))}",
+        )
 for index in (SOURCE / "docs" / "README.md", SOURCE / "docs" / "en" / "README.md"):
     check("(reference/spec.md)" in index.read_text(), f"{index.relative_to(SOURCE)} links reference/spec.md")
 print(f"{len(objects)} objects, {sum(len(k) for k in objects.values())} keys, {len(schema['x-fw-kinds'])} kinds")

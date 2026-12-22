@@ -9,14 +9,21 @@ source /opt/ros/humble/setup.bash
 mkdir -p /cache/w /cache/ws/src
 tar -C /src --exclude=./editor --exclude=./viewer --exclude=./host --exclude=./build --exclude=./build-tsan --exclude=./build-base -cf - . | tar -C /cache/w -xf -
 if [ ! -f /cache/ws/install/setup.bash ]; then
-    cp -r /cache/w/fw_msgs /cache/w/tests/fw_test_msgs /cache/ws/src/
-    (cd /cache/ws && colcon build --packages-select fw_msgs fw_test_msgs > /cache/ws/colcon.log 2>&1) || { cat /cache/ws/colcon.log; exit 1; }
+    cp -R /cache/w/fw_msgs /cache/w/tests/fw_test_msgs /cache/ws/src/
+    (cd /cache/ws && colcon build --packages-select fw_msgs fw_test_msgs > /cache/ws/colcon.log 2>&1) || {
+        cat /cache/ws/colcon.log
+        exit 1
+    }
 fi
 set +u
 source /cache/ws/install/setup.bash
 [ -f /cache/b/build.ninja ] || cmake -S /cache/w -B /cache/b -G Ninja -DCMAKE_BUILD_TYPE=Release > /dev/null
-cmake --build /cache/b > /cache/build.log 2>&1 || { grep -E "error|FAILED" /cache/build.log | head -40; exit 1; }
+cmake --build /cache/b > /cache/build.log 2>&1 || {
+    grep -E "error|FAILED" /cache/build.log | head -40
+    exit 1
+}
 cmake --install /cache/b --component fw_sample_ros --prefix /cache/sample > /dev/null
-stage=$1; shift
+stage=$1
+shift
 exec python3 /cache/w/tests/check_fw_isaac.py --stage "$stage" --fw /cache/b/fw --fw-container /cache/b/fw_container \
     --prefix /cache/sample --robot /cache/w/tests/fixtures/sim/rover/robot.yaml --source /cache/w "$@"
