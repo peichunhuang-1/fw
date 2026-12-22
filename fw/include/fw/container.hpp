@@ -935,10 +935,13 @@ public:
     // Lifecycle transitions
     Result configure();
     Result activate();
-    // The sim target: the world started over after a reset. The next activate drops the world's
-    // data from before it that is still on its way: stamped at or after the time the box stopped, until the first
-    // message stamped earlier (the new epoch's) on each ROS input
+    // The sim target: the world started over after a reset. The next activate drops the world's data from before it
+    // that is still on its way: on each ROS input, what is stamped at or after the time the box stopped, until the
+    // first message stamped earlier (the new epoch's), and for at most 1 s
     void world_started_over();
+    // ... but not on this input (an index of ros_inputs()): all the world sent on it before the reset has arrived
+    // (lockstep counts it), so the next message is of the new epoch
+    void ros_input_drained(std::size_t ros_in);
     Result deactivate();
     Result cleanup();
     Result shutdown();
@@ -988,8 +991,15 @@ public:
     // and remote_outputs(): every message that arrived (handled or not) and every one sent or tried
     struct FlowCounts {
         std::vector<std::uint64_t> ros_in, ros_out, remote_in, remote_out;
+        friend bool operator==(const FlowCounts& a, const FlowCounts& b) {
+            return a.ros_in == b.ros_in && a.ros_out == b.ros_out && a.remote_in == b.remote_in &&
+                   a.remote_out == b.remote_out;
+        }
     };
     FlowCounts flow_counts() const;
+    // The counts of a settled box: every message they count as arrived has been handled, and what it made the box
+    // send is counted too. Empty while the box is not settled at t, or when something crossed its boundary meanwhile
+    std::optional<FlowCounts> settled_counts(Time t);
     // Lockstep, for one waiting thread at a time (the sim target's stepping thread): waits until ready() holds or
     // until `until`, without polling. ready() is looked at again whenever what it reads may have changed: a count of
     // flow_counts(), the timer's PERIOD ticks or a group's cycles (settled, next_due), the box turned idle or its tap

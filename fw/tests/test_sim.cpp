@@ -547,6 +547,46 @@ TEST_CASE(a_reset_drops_the_worlds_data_from_before) {
     CHECK(c.deactivate() == fw::Result::ok);
 }
 
+TEST_CASE(a_reset_at_the_worlds_start_does_not_silence_an_input) {
+    // The box stopped at the world's time 0, as when a reset follows another at once: every message of the new epoch
+    // is stamped at or after that, so none can end the dropping. It ends by itself after 1 s; and nothing is dropped on
+    // an input the world's data has all arrived on (ros_input_drained, lockstep)
+    reset();
+    fw::GraphSpec g;
+    g.add("imu", "ImuW").add("i", "inc").add("w", "watch");
+    g.connect("imu.imu", "i.x").connect("i.y", "w.x");
+    g.block("imu").sim = {{"imu", "imu"}};
+    g.target = fw::Target::sim;
+    on_rover(g);
+    auto clock = std::make_shared<FakeClock>();
+    fw::Container c(g, {clock, nullptr});
+    CHECK(c.configure() == fw::Result::ok);
+    const auto start_over = [&](bool drained) {
+        clock->t = 0;
+        CHECK(c.activate() == fw::Result::ok && c.deactivate() == fw::Result::ok);
+        c.world_started_over();
+        if (drained) c.ros_input_drained(0);
+        CHECK(c.activate() == fw::Result::ok);
+    };
+    std::int64_t t = 0;
+    const auto push = [&] { return c.push_ros(0, payload(1), fw::Time{t += 2}); };
+
+    start_over(false);
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(push() == fw::PushResult::old_epoch);
+    CHECK(fwtest::wait_until([&] { return push() == fw::PushResult::accepted; }, std::chrono::seconds(5)));
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(3));
+    CHECK(push() == fw::PushResult::accepted);
+    CHECK(c.deactivate() == fw::Result::ok);
+
+    start_over(true);
+    CHECK(push() == fw::PushResult::accepted);
+    CHECK(c.deactivate() == fw::Result::ok);
+    start_over(false);  // told for one reset only
+    CHECK(push() == fw::PushResult::old_epoch);
+    CHECK(c.deactivate() == fw::Result::ok);
+}
+
 TEST_CASE(lockstep_notes_parallel_latest_reads) {
     // Outside a group, with several workers, a latest input may be read before or after it is written in a step
     auto graph = [] {

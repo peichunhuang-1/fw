@@ -136,7 +136,7 @@ fw 與 `fw_sim` 共用的機器人與世界放在主機固定的根目錄 `~/.lo
   "mode": "realtime",
   "physics_dt": 0.002,
   "epoch": 0,
-  "proto_minor": 1,
+  "proto_minor": 2,
   "geo_origin": { "lat": 47.3977, "lon": 8.5456, "alt": 488.0 },
   "instances": [
     {
@@ -154,7 +154,7 @@ fw 與 `fw_sim` 共用的機器人與世界放在主機固定的根目錄 `~/.lo
 - `mode`：`realtime` 或 `lockstep`，見[時間](#時間)。世界照連進來的 launch 的 mode 跑（見 [hello](#hello)）。
 - `epoch`：從 0 起，每次 reset 加 1；世界切到 lockstep 時也加 1。
 - `instances[].sensors` 等欄位是世界端依 `robot.yaml` 實際建立的項目，fw 以這裡為準。
-- `proto_minor`（沒有時為 0）是 `proto` 1 之內的新增；minor 1 加上 `geo_origin`、`hardware` 與 `robot_dir`。
+- `proto_minor`（沒有時為 0）是 `proto` 1 之內的新增；minor 1 加上 `geo_origin`、`hardware` 與 `robot_dir`；minor 2 為 lockstep 加上 reset 的 `sent` 與 ready 的 `links`（見 [reset 與 start](#reset-與-start)）。
 - `geo_origin`：世界座標原點的 WGS84 位置，gps 感測器以它為準（fw_sim 的世界檔 `world.yaml` 的 `geo_origin`）。
 - `instances[].hardware`：機器人 `robot.yaml` 的 `hardware:` 原樣，不換算；沒有時欄位不存在。sim target 下 fw 從這裡取得機器人的硬體參數；圖也指名機器人自己的檔案時，兩邊逐項比對，不同就是啟動錯誤。
 - `instances[].robot_dir`：世界讀取這台機器人的資料夾 `/robots/<name>`；從 robot 根目錄外複製進世界的機器人沒有這個欄位。
@@ -198,14 +198,17 @@ fw 的框在 activate 前檢查：
 
 世界要重新開始（重設場景、時間回到起點）時：
 
-1. 世界暫停物理，發布 `{"proto": 1, "op": "reset", "epoch": e}`，`e` 為新的 epoch。
-2. 每個參與的框停止（deactivate）：處理完已收到的資料，致動者照常 `SAFE_STOP(deactivate)`，把停止值寫進 device。之後發布 `{"proto": 1, "op": "ready", "launch": ..., "box": ..., "epoch": e}`。lockstep 時 ready 另帶 `"cmds": {"/r1/wheels/cmd": 61}`：這個框在結束的 epoch 裡送往世界的命令數，和 done 的 `cmds` 同樣起算，但包含停止值。
-3. 世界等到所有參與的框都 ready（逾時由世界端決定，建議 10 s；逾時時列出沒有回應的框）。lockstep 時，世界也要等 ready 的 `cmds` 全部到達（同一個逾時），停止值才會在它所屬的 epoch 裡套用，而不是被算進、套用在下一個 epoch。接著重設場景與時鐘，更新 `/fw_sim/world` 的 `epoch`，再發布 `{"proto": 1, "op": "start", "epoch": e}`。
+1. 世界暫停物理，發布 `{"proto": 1, "op": "reset", "epoch": e}`，`e` 為新的 epoch。lockstep 時 reset 另帶 `"sent": {"/r1/imu": 600, ...}`：世界在結束的 epoch 裡，每個 topic 發布的筆數，和 step 的 `sent` 同樣計數。
+2. 每個參與的框停止（deactivate）：處理完已收到的資料，致動者照常 `SAFE_STOP(deactivate)`，把停止值寫進 device。之後發布 `{"proto": 1, "op": "ready", "launch": ..., "box": ..., "epoch": e}`。lockstep 時，框先等 reset 的 `sent` 全部到達（最多等它的 step timeout），ready 並另帶：
+   - `"cmds": {"/r1/wheels/cmd": 61}`：這個框在結束的 epoch 裡送往世界的命令數，和 done 的 `cmds` 同樣起算，包含停止值；
+   - `"links"`，和 done 的相同：這個框在每條跨框連線上送出與接收的筆數。之後又有資料到達時，框會再發布一次 ready，和 done 一樣。
+3. 世界等到所有參與的框都 ready（逾時由世界端決定，建議 10 s；逾時時列出沒有回應的框）。lockstep 時，世界也要等到結束的 epoch 沒有任何東西還在路上（同一個逾時）：ready 的 `cmds` 全部到達，停止值才會在它所屬的 epoch 裡套用，而不是被算進、套用在下一個 epoch；每條跨框連線的接收筆數也不少於送出筆數，框才不會把舊 epoch 的訊息當成新的。接著重設場景與時鐘，更新 `/fw_sim/world` 的 `epoch`，再發布 `{"proto": 1, "op": "start", "epoch": e}`。
 4. 每個框收到 start 後重新 activate，所有狀態依一般的 activate 規則重設（[生命週期](../concepts/basics.md#生命週期)）。lockstep 時，世界接著發布新 epoch 的第 0 步。
 
 - 在 reset 與 start 之間，世界不發布感測器資料，`/clock` 可以倒退。
 - fw 收到 epoch 小於目前值的 start、step 一律忽略。
 - 世界沒有經過 reset 就讓 `/clock` 倒退時，fw 照一般的時間倒退處理並警示，但不保證狀態一致。
+- reset 不帶 `sent` 的世界（`proto_minor` 1 以下），以及 realtime 下的世界，遲到的資料由框依時間戳丟掉（[模擬](../concepts/sim.md#世界重新開始時)）。ready 不帶 `links` 的框（fw 0.2），世界不等它的跨框連線。
 
 ## 時間
 
@@ -249,7 +252,7 @@ realtime 時，世界也以 **reliable** 發布感測器與 truth topic：fw 的
    ```
 
    - `links`：這個框參與的每條跨框連線的 `[送出累計, 接收累計]`，名稱是 `<topic>><接收的框>`。送出端對每個接收的框各回報一筆送出累計，接收端回報接收累計，另一半為 `null`。
-   - `cmds`：從這個 epoch 開始，這個框送往世界的每個命令 topic 的累計筆數。
+   - `cmds`：從這個 epoch 開始（也就是從它的 ready 起），這個框送往世界的每個命令 topic 的累計筆數；看到這個 epoch 的第一步之前送出的也算。
    - `next_ns`：這個框下一個到期的時間（`PERIOD`、group 週期、watchdog、`input_timeout` 中最早者）；沒有時為 `null`。
    - `ins`（只在框於一個 epoch 看到的第一步的 done 出現）：框訂閱的世界 topic，`["/r1/imu", "/r1/joints"]`；這些訂閱已和世界的發布者完成 DDS 配對。
    - `lost`（只在有遺失時出現）：`{ topic: n }`，過了框的 step 逾時（圖的 `sim: step_timeout`，預設 2 秒）仍未到達的 `sent` 筆數。框等了這麼久之後就不再等、發出警告，並從此把它們當成已到達。這次執行已不是決定性的，世界應該加以標示。

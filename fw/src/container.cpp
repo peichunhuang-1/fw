@@ -352,6 +352,11 @@ Result Container::configure() {
 
 void Container::world_started_over() { core_->started_over = true; }
 
+void Container::ros_input_drained(std::size_t ros_in) {
+    const auto ri = std::atomic_load(&core_->rosin);
+    if (ros_in < ri->size()) (*ri)[ros_in].drained = true;
+}
+
 Result Container::activate() {
     auto& c = *core_;
     std::lock_guard<std::mutex> lk(c.lifecycle_mu);
@@ -365,8 +370,9 @@ Result Container::activate() {
     // taken as this epoch's: it is stamped at or after the time the box stopped
     {
         const bool over = c.started_over.exchange(false) && c.stopped_at_ns.load() >= 0;
+        c.stale_until = Steady::now() + std::chrono::seconds(1);
         if (auto ri = std::atomic_load(&c.rosin))
-            for (auto& r : *ri) r.stale_gate = over;
+            for (auto& r : *ri) r.stale_gate = !r.drained.exchange(false) && over;
     }
     // Filesystem sources sent their values at configure; drivers and timers start below
     {
@@ -840,7 +846,9 @@ PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload
         default: stamp = received ? *received : c.clock->now(); break;
     }
     if (rs.stale_gate.load(std::memory_order_relaxed) && header_stamp) {  // judged by the time the world wrote
-        if (header_stamp->ns >= c.stopped_at_ns.load()) {
+        // Not for longer than anything can be on its way: a box that stopped right after the world's start has only
+        // newer messages to come
+        if (header_stamp->ns >= c.stopped_at_ns.load() && Steady::now() < c.stale_until.load()) {
             rs.old_epoch.add();
             return PushResult::old_epoch;
         }
@@ -1079,6 +1087,14 @@ Container::FlowCounts Container::flow_counts() const {
     std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
     for (const auto& r : c.rout) f.remote_out.push_back(r.sent.get() + r.failed.get());
     return f;
+}
+
+std::optional<Container::FlowCounts> Container::settled_counts(Time t) {
+    // settled alone does not tell which counts it goes with: a message that arrives after it is counted as well, its
+    // work still to run. The same counts before and after it are of what had run when it was true
+    auto before = flow_counts();
+    if (!settled(t) || !(flow_counts() == before)) return std::nullopt;
+    return before;
 }
 
 bool Container::wait_for_change(const std::function<bool()>& ready, std::chrono::steady_clock::time_point until) {

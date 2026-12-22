@@ -933,6 +933,10 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_sim_lockstep_scratch
                 ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(fw_sim_lockstep PROPERTIES TIMEOUT 400)
+      add_test(NAME sim_mock_reset
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_reset.py
+                ${CMAKE_CURRENT_BINARY_DIR}/sim_mock_reset_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(sim_mock_reset PROPERTIES TIMEOUT 120)
       # The stages fw runs against fw_sim's Isaac world (docker/isaac_smoke.sh), against the mock world: each in a
       # DDS domain of its own, 63 to 68 (fw_sim 61, fw_sim_lockstep 62)
       set(fw_isaac_domain 63)

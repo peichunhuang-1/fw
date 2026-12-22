@@ -176,7 +176,7 @@ A world can start over (a reset): the scene goes back to its start, and so does 
 
 1. It stops, as a deactivate does. Actuators run `SAFE_STOP(deactivate)`, so their stop values reach the world, and the data already received is finished.
 2. It tells the world it is ready. The world waits for every box, then resets the scene and the clock.
-3. When the world says start, the box activates again, and every state is reset by the usual activate rules ([Lifecycle](basics.md#lifecycle)). A device's bridge sends nothing it received before the reset. The world's data from before the reset that arrives after it (stamped at or after the time the box stopped) is dropped on each input until the new epoch's first message, and counted as `old_epoch` in the statistics.
+3. When the world says start, the box activates again, and every state is reset by the usual activate rules ([Lifecycle](basics.md#lifecycle)). A device's bridge sends nothing it received before the reset. The world's data from before the reset that arrives after it (stamped at or after the time the box stopped) is dropped on each input until the new epoch's first message, for at most 1 s, and counted as `old_epoch` in the statistics. In [lockstep](#lockstep) none arrives after it: the world starts over once everything it, and each box, had sent has arrived.
 
 ```text
 [fw:ctl] the simulated world starts over (epoch 1): stopping

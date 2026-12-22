@@ -466,6 +466,53 @@ TEST_CASE(a_latest_value_after_a_remote_input_ended_is_turned_away) {
     b.shutdown();
 }
 
+TEST_CASE(settled_counts_are_of_work_that_ran) {
+    // Lockstep says done with these: what the box received and sent, once it settled. Box b sends one message on for
+    // each it receives, so it has sent at least as many as they say it received (one more while a message that was
+    // handled is not counted yet: the world waits for that count). Read after the box was seen settled, they also had
+    // a message that came in between, whose work had not run: the world stepped on without what it would send
+    // (docs/plans/issues/2026-12-23-lockstep-reset-holes.md)
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b").workers = 1;
+    g.box("c");
+    g.add("r1", "relay_w", "a").add("r2", "relay_w", "b").add("s", "collect_w", "c");
+    g.connect("r1.y", "r2.x").connect("r2.y", "s.x");
+    struct StoppedClock final : fw::Clock {
+        fw::Time now() const override { return fw::Time{0}; }
+        bool simulated() const override { return true; }
+    };
+    fw::Container b(
+        g, {std::make_shared<StoppedClock>(), {}, "b", [](std::size_t, const fw::AnyMsg&) { return sizeof(int); }});
+    CHECK(b.configure() == fw::Result::ok && b.activate() == fw::Result::ok);
+    b.clock_changed();
+    CHECK(fwtest::wait_until([&] { return b.settled(fw::Time{0}); }));
+    std::atomic<bool> done{false};
+    std::atomic<int> settled{0}, early{0};
+    std::thread watch([&] {
+        while (!done) {
+            const auto f = b.settled_counts(fw::Time{0});
+            if (!f) continue;
+            ++settled;
+            if (f->remote_in.at(0) > f->remote_out.at(0)) ++early;
+        }
+    });
+    const auto end = std::chrono::steady_clock::now() + 2s;
+    int n = 0;
+    while (std::chrono::steady_clock::now() < end && early == 0) {
+        ++n;
+        CHECK(b.push_remote(0, {"fw/int32", fw::Time{0}, nullptr, std::make_shared<int>(n)}) ==
+              fw::PushResult::accepted);
+        CHECK(b.wait_quiescent(1s));
+    }
+    done = true;
+    watch.join();
+    CHECK(early == 0);
+    CHECK(n > 1000 && settled > 1000);
+    std::printf("%d messages, settled %d times, %d counted before their work ran\n", n, settled.load(), early.load());
+    b.shutdown();
+}
+
 TEST_CASE(egress_failures_are_counted_and_logged_once) {
     Logs logs;
     fw::Container a(two_boxes(), {nullptr, logs.sink(), "a", [](std::size_t, const fw::AnyMsg&) -> std::size_t {

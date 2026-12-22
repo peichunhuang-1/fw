@@ -1,10 +1,12 @@
 """The sim target's lockstep (sim-protocol.md), with the mock world tools/fw_sim_mock.py: two boxes, the commands of
 one crossing to the other, its actuator writing the world through a device bridge, whose reads come back. The world
 steps only once both boxes are done, so two runs give the same readings, message for message, also when one machine
-is slower and uneven, and when the world opened in realtime and took lockstep from the boxes' hello. A reset in lockstep starts the steps over, and nothing is lost on the way: the actuators' stop
-values arrive before the world starts over (rule 9), not in the next epoch. A message the world
-sent and that never arrives holds its step for step_timeout, is reported lost, and the run goes on. A world that
-subscribes to the boxes' done and commands only after their hello loses neither: a box's first done waits for them.
+is slower and uneven, and when the world opened in realtime and took lockstep from the boxes' hello. A reset in
+lockstep starts the steps over, and nothing of one epoch comes in the next: the actuators' stop values arrive before
+the world starts over, and so does a reading that is late when it resets; also when it resets again as soon as it has
+started. A message the world sent and that never arrives holds its step for step_timeout, is reported lost, and the
+run goes on. A world that subscribes to the boxes' done and commands only after their hello loses neither: a box's
+first done waits for them.
 
 usage: check_fw_sim_lockstep.py <fw> <fw_container> <build dir> <scratch dir> <source dir>
 """
@@ -130,12 +132,48 @@ def differ(x, y, tag):
     return "\n".join(out)
 
 
-def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0, unmatched=False):
+def start_over(tag, world, how):
+    """Resets the running world: the first N readings of the new epoch. how: "reset"; "reset twice", the second as soon
+    as the first has started; "reset unseen", when a step's joint states are still on their way and the boxes have not
+    seen that step."""
+
+    def tell(command):
+        world.stdin.write(command + "\n")
+        world.stdin.flush()
+
+    late = how == "reset unseen"
+    if late:
+        tell("late /r1/joints 0.3")
+    # Readings of the steps before the reset may still be queued here (not yet spun) when it is sent: the new
+    # epoch starts at the first reading whose stamp goes back
+    last = stamp(got["speeds"][-1])
+    got["speeds"].clear()
+    tell(how)
+
+    def new_epoch():
+        prev = last
+        for i, m in enumerate(got["speeds"]):
+            if stamp(m) < prev:
+                return got["speeds"][i:]
+            prev = stamp(m)
+        return []
+
+    if late:
+        check(spin_until(new_epoch, 30), f"{tag}: a reading after the reset ({how})")
+        tell("late /r1/joints 0")
+    check(
+        spin_until(lambda: len(new_epoch()) >= N, 90),
+        f"{tag}: readings again after the reset ({how}): {len(new_epoch())}",
+    )
+    return readings(new_epoch())
+
+
+def run(tag, resets=(), jitter=False, drop=None, opens="lockstep", late=0, unmatched=False):
     """One run: the world (opening in `opens`; it runs in the mode of the launch that connects) and both boxes; the
-    first N readings (and, with reset, the first N after it). late: the world subscribes to done that many seconds
-    after both boxes' hello, and to the commands as long after that (fw_sim_mock.py --subscribe-late). unmatched: a
-    subscription to /r1/joints that the ROS graph shows and DDS never matches (it asks transient_local of a volatile
-    publisher): the world waits step_timeout for it before its first data, says so, and goes on"""
+    first N readings, and the first N after each of the resets (start_over). late: the world subscribes to done that
+    many seconds after both boxes' hello, and to the commands as long after that (fw_sim_mock.py --subscribe-late).
+    unmatched: a subscription to /r1/joints that the ROS graph shows and DDS never matches (it asks transient_local of a
+    volatile publisher): the world waits step_timeout for it before its first data, says so, and goes on"""
     for v in got.values():
         v.clear()
     blind = (
@@ -188,27 +226,8 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0, unm
         first = readings(got["speeds"])
         check(any(any(p != 0 for p in r[1]) for r in first), f"{tag}: the wheels moved: {first[-3:]}")
         check(len(got["imu"]) > 0, f"{tag}: imu through the driver's bridge")
-        if reset:
-            # Readings of the steps before the reset may still be queued here (not yet spun) when it is sent: the new
-            # epoch starts at the first reading whose stamp goes back
-            last = stamp(got["speeds"][-1])
-            got["speeds"].clear()
-            world.stdin.write("reset\n")
-            world.stdin.flush()
-
-            def new_epoch():
-                prev = last
-                for i, m in enumerate(got["speeds"]):
-                    if stamp(m) < prev:
-                        return got["speeds"][i:]
-                    prev = stamp(m)
-                return []
-
-            check(
-                spin_until(lambda: len(new_epoch()) >= N, 90),
-                f"{tag}: readings again after the reset: {len(new_epoch())}",
-            )
-            after = readings(new_epoch())
+        for how in resets:
+            after.append(start_over(tag, world, how))
         for b in boxes:
             check(b.poll() is None, f"{tag}: box still runs")
     finally:
@@ -267,8 +286,8 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0, unm
     return first, after
 
 
-a, a_after = run("a", reset=True)
-b, b_after = run("b", reset=True, jitter=True, opens="realtime")  # a slower, uneven machine, a world that opened
+a, (a_after,) = run("a", ["reset"])
+b, (b_after,) = run("b", ["reset"], jitter=True, opens="realtime")  # a slower, uneven machine, a world that opened
 # in realtime and took the graph's lockstep from its hello: the same results
 check(len(a) == N and a == b, "the same readings in both runs:\n{}".format(differ(a, b, "b")))
 check(
@@ -276,6 +295,11 @@ check(
     f"the same readings after the reset in both runs: {[x for x in zip(a_after, b_after) if x[0] != x[1]][:5]}",
 )
 check(a_after[:20] == a[:20], f"after a reset the world runs as from its start: {a_after[:3]} {a[:3]}")
+# A reading on its way while the world resets, and a reset right after the start of another
+f, (f_late, f_twice) = run("f", ["reset unseen", "reset twice"])
+check(f == a, "the same readings in a third run:\n{}".format(differ(a, f, "f")))
+check(f_late == a_after, "the same readings when one was late at the reset:\n{}".format(differ(a_after, f_late, "f")))
+check(f_twice == a_after, "the same readings after two resets at once:\n{}".format(differ(a_after, f_twice, "f")))
 run("c", drop="/r1/joints:40")  # every 40th joint state is lost on the way
 # A world slow to subscribe to the boxes' done and commands (DDS announces a world's publishers and its subscriptions
 # apart): a first done sent before that is lost, and the world waits for it for good

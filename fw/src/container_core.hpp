@@ -411,9 +411,10 @@ struct RemoteInRt {
 struct RosInRt {
     internal::Counter received, zero_stamp, not_active, malformed, qos_incompatible, dropped, old_epoch;
     std::atomic<bool> zero_logged{false};
-    // The sim target after a reset: the world's data from before it, still on its way, is dropped:
-    // stamped at or after the time the box stopped, until the first message from before that time (the new epoch's)
+    // The sim target after a reset: the world's data from before it, still on its way, is dropped: stamped at or after
+    // the time the box stopped, until the first message from before that time (the new epoch's) or until stale_until
     std::atomic<bool> stale_gate{false};
+    std::atomic<bool> drained{false};  // ros_input_drained: nothing is on its way; the next activate does not drop
 };
 
 struct RosOutRt {
@@ -817,6 +818,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // world_started_over: the next activate drops the world's data from before
     std::atomic<std::int64_t> stopped_at_ns{-1};
     std::atomic<bool> started_over{false};
+    std::atomic<SteadyTime> stale_until{SteadyTime{}};
     std::shared_ptr<std::vector<RosOutRt>> rosout = std::make_shared<std::vector<RosOutRt>>();
     std::vector<std::unique_ptr<BlockRt>> blocks;
     std::vector<std::unique_ptr<GroupRt>> groups;  // control-loop groups of this box, with the blocks

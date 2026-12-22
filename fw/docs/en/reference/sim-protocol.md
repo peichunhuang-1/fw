@@ -136,7 +136,7 @@ Published once when the world starts, and again whenever it changes (an instance
   "mode": "realtime",
   "physics_dt": 0.002,
   "epoch": 0,
-  "proto_minor": 1,
+  "proto_minor": 2,
   "geo_origin": { "lat": 47.3977, "lon": 8.5456, "alt": 488.0 },
   "instances": [
     {
@@ -154,7 +154,7 @@ Published once when the world starts, and again whenever it changes (an instance
 - `mode`: `realtime` or `lockstep`; see [Time](#time). The world runs in the mode of the launch that connects (see [hello](#hello)).
 - `epoch`: starts at 0 and goes up by 1 at every reset, and when the world switches to lockstep.
 - `instances[].sensors` and the fields beside it list what the world actually built from `robot.yaml`. fw goes by this list.
-- `proto_minor` (absent: 0) counts additions within `proto` 1; minor 1 adds `geo_origin`, `hardware` and `robot_dir`.
+- `proto_minor` (absent: 0) counts additions within `proto` 1; minor 1 adds `geo_origin`, `hardware` and `robot_dir`; minor 2 adds, for lockstep, `sent` in reset and `links` in ready ([reset and start](#reset-and-start)).
 - `geo_origin`: the WGS84 point of the world frame's origin, which its gps sensors measure from (fw_sim's world file, `world.yaml`'s `geo_origin`).
 - `instances[].hardware`: the robot's `hardware:` as its `robot.yaml` writes it, not converted; absent when it has none. Under the sim target fw takes the robot's hardware from here, and compares it entry by entry with the robot's own file when the graph names one (a difference is a start-up error).
 - `instances[].robot_dir`: the folder the world read the robot from, `/robots/<name>`; absent for a robot copied into the world from outside the robots root.
@@ -198,14 +198,17 @@ Before it activates, an fw box checks:
 
 When the world starts over (the scene is reset, time goes back to its start):
 
-1. The world pauses the physics and publishes `{"proto": 1, "op": "reset", "epoch": e}`, where `e` is the new epoch.
-2. Each box that takes part stops (deactivates): it finishes the data it has received, and its actuators run `SAFE_STOP(deactivate)` as usual, writing their stop values to their devices. Then it publishes `{"proto": 1, "op": "ready", "launch": ..., "box": ..., "epoch": e}`. Under lockstep, ready also carries `"cmds": {"/r1/wheels/cmd": 61}`: the commands the box sent the world in the epoch that ends, counted as done's `cmds` are, its stop values included.
-3. The world waits until every box that takes part is ready. The timeout is the world's choice, 10 s suggested; on a timeout it names the boxes that did not answer. Under lockstep it also waits, within the same timeout, until the commands in ready's `cmds` have all arrived, so that the stop values act in the epoch they belong to instead of being counted and applied in the next one. Then it resets the scene and the clock, updates `epoch` in `/fw_sim/world`, and publishes `{"proto": 1, "op": "start", "epoch": e}`.
+1. The world pauses the physics and publishes `{"proto": 1, "op": "reset", "epoch": e}`, where `e` is the new epoch. Under lockstep, reset also carries `"sent": {"/r1/imu": 600, ...}`: the messages the world published on each topic in the epoch that ends, counted as step's `sent` is.
+2. Each box that takes part stops (deactivates): it finishes the data it has received, and its actuators run `SAFE_STOP(deactivate)` as usual, writing their stop values to their devices. Then it publishes `{"proto": 1, "op": "ready", "launch": ..., "box": ..., "epoch": e}`. Under lockstep it first waits until everything in reset's `sent` has arrived (at most its step timeout), and ready also carries:
+   - `"cmds": {"/r1/wheels/cmd": 61}`: the commands the box sent the world in the epoch that ends, counted as done's `cmds` are, its stop values included;
+   - `"links"`, as in done: what the box has sent and received on its links to other boxes. When more arrives on them it publishes ready again, as it does done.
+3. The world waits until every box that takes part is ready. The timeout is the world's choice, 10 s suggested; on a timeout it names the boxes that did not answer. Under lockstep it also waits, within the same timeout, until nothing of the epoch that ends is on its way: the commands in ready's `cmds` have all arrived, so that the stop values act in the epoch they belong to instead of being counted and applied in the next one; and on each cross-box link the receiver's count is at least the sender's, so that no box takes a message of the old epoch for one of the new. Then it resets the scene and the clock, updates `epoch` in `/fw_sim/world`, and publishes `{"proto": 1, "op": "start", "epoch": e}`.
 4. Each box activates again when start arrives, and every state is reset by the usual activate rules ([Lifecycle](../concepts/basics.md#lifecycle)). In lockstep, the world then publishes step 0 of the new epoch.
 
 - Between reset and start the world publishes no sensor data, and `/clock` may go back.
 - fw ignores a start or step whose epoch is lower than the current one.
 - If `/clock` goes back without a reset, fw handles it as any jump back in time, with a warning, but does not promise consistent state.
+- A world that does not send `sent` in reset (`proto_minor` 1 or lower), and every world in realtime, leaves its late data to the box, which drops it by its time stamps ([Simulation](../concepts/sim.md#when-the-world-starts-over)). A box that does not send `links` in ready (fw 0.2) is not waited for on them.
 
 ## Time
 
@@ -249,7 +252,7 @@ In realtime too, the world publishes its sensor and truth topics **reliable**: f
    ```
 
    - `links`: `[sent so far, received so far]` for each cross-box link this box is on, named `<topic>><receiving box>`. The sending end reports one per receiving box with the sent count, the receiving end the received count, each with `null` for the other half.
-   - `cmds`: the number of messages this box has sent on each command topic to the world since this epoch began.
+   - `cmds`: the number of messages this box has sent on each command topic to the world since this epoch began, that is since its ready; also those it sent before it saw the epoch's first step.
    - `next_ns`: when this box next has something due (the earliest of `PERIOD`, group cycles, watchdogs and `input_timeout`), or `null` when nothing is.
    - `ins` (only in the done of the first step the box sees in an epoch): the world's topics the box subscribes to, `["/r1/imu", "/r1/joints"]`, its subscriptions already DDS-matched with the world's publishers.
    - `lost` (only when something was lost): `{ topic: n }`, the messages of `sent` that had not arrived after the box's step timeout (the graph's `sim: step_timeout`, default 2 s). The box waited that long, then went on without them, warned, and counts them as arrived from then on. The run is no longer deterministic; the world should say so.

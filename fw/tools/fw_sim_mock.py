@@ -17,10 +17,14 @@ the inertia J (kg m^2) against viscous damping B (N m s/rad) and Coulomb frictio
 adds effort * dt to the joint's speed once (unit inertia). --encoder-cpr makes joint_state an encoder's: positions in
 whole counts of N per turn, and no velocity (the robot's side estimates it).
 
-While it runs it reads commands from stdin: reset, pause, resume, status, quit.
+While it runs it reads commands from stdin: reset, pause, resume, status, quit; and for tests: "reset twice" (the
+second as soon as the first has started), "reset unseen" (right after the next step's data, before the boxes see that
+step: /fw_sim/step keeps only the newest one), and "late TOPIC S" (from now on TOPIC's messages arrive S seconds after
+they were sent, in order; 0 ends it).
 """
 
 import argparse
+import collections
 import json
 import math
 import os
@@ -271,7 +275,7 @@ class Instance:
             self.world.count_sent(topic)
             if self.world.dropped(topic):
                 continue  # --drop: counted as sent, never published (a lost message, for tests)
-            pub.publish(self.make(n, e, stamp))
+            self.world.publish_data(topic, pub, self.make(n, e, stamp))
         for link, pub in self.truth.items():
             pub.publish(self.odometry(stamp, "world", link))
             self.world.count_sent(f"/{self.ns}/truth/{link}")
@@ -446,7 +450,11 @@ class World:
         self.launches = {}  # launch -> {"boxes": set expected, "joined": set, "ns": str}
         self.nodes = {}  # (launch, box) -> [full node name, monotonic time it was last seen]
         self.dones = {}  # (launch, box) -> done message
-        self.ready = {}  # (launch, box) ready for the pending reset -> the commands it sent in the epoch (lockstep)
+        self.ready = {}  # (launch, box) -> its ready for the pending reset
+        self.again = False  # "reset twice": another reset once this one has started
+        self.unseen = False  # "reset unseen": a reset instead of the next step message
+        self.late_by = {}  # "late TOPIC S": topic -> seconds
+        self.on_the_way = collections.deque()  # (monotonic time it arrives, topic, publisher, message), late ones
         self.paused = False
         self.resetting = None  # wall time the reset was sent
         self.held = []  # (wall time, hello) in the other mode whose node was not in the ROS graph yet (retry_held)
@@ -468,6 +476,12 @@ class World:
     def count_sent(self, topic):
         self.sent[topic] = self.sent.get(topic, 0) + 1
 
+    def publish_data(self, topic, pub, m):
+        if self.late_by.get(topic) or any(t == topic for _, t, _, _ in self.on_the_way):  # late, or behind a late one
+            self.on_the_way.append((time.monotonic() + self.late_by.get(topic, 0), topic, pub, m))
+        else:
+            pub.publish(m)
+
     def send(self, pub, **fields):
         pub.publish(self.String(data=json.dumps({"proto": PROTO, **fields})))
 
@@ -486,7 +500,7 @@ class World:
             ros_distro=ROS_DISTRO,
             name=self.args.name,
             mode=self.mode,
-            proto_minor=1,
+            proto_minor=2,
             geo_origin=GEO_ORIGIN,
             physics_dt=self.dt,
             epoch=self.epoch,
@@ -589,7 +603,7 @@ class World:
     def on_status(self, msg):
         m = self.parse(msg, "status")
         if m and m.get("op") == "ready" and m.get("epoch") == self.epoch and self.resetting is not None:
-            self.ready[(m.get("launch"), m.get("box"))] = m.get("cmds") or {}
+            self.ready[(m.get("launch"), m.get("box"))] = m  # said again when what arrived changed: the newest counts
 
     def on_done(self, msg):
         m = self.parse(msg, "done")
@@ -616,7 +630,11 @@ class World:
         if self.mode == "lockstep":
             self.dones.clear()
             self.waited_since = time.monotonic()
-            self.send(self.step_pub, op="step", epoch=self.epoch, k=self.k, t_ns=self.t_ns, sent=dict(self.sent))
+            if self.unseen:
+                self.unseen = False
+                self.begin_reset()
+            else:
+                self.send(self.step_pub, op="step", epoch=self.epoch, k=self.k, t_ns=self.t_ns, sent=dict(self.sent))
 
     def due(self, rate, k):
         """Whether a topic at `rate` Hz (None: every step) publishes at step k: at each step that
@@ -639,21 +657,29 @@ class World:
             missing = info["boxes"] - info["joined"]
             if missing:
                 out.append(f"launch {line}: no hello yet from {', '.join(sorted(missing))}")
-        links, cmds = {}, {}
+        done = {}
         for key in sorted(self.participants()):
             d = self.dones.get(key)
-            if not d or d.get("k") != self.k:
+            if d and d.get("k") == self.k:
+                done[key] = d
+            else:
                 out.append(f"no done for step {self.k} from {key[0]}/{key[1]}")
-                continue
-            for name, (s, r) in (d.get("links") or {}).items():
-                cur = links.setdefault((key[0], name), [None, None])
+        return out + self.look_short(done)
+
+    def look_short(self, said):
+        """What the boxes sent, by the last done or ready of each (said), and has not arrived: a text for each. Kept in
+        self.short, for a timeout to count as arrived (count_as_arrived)."""
+        links, cmds = {}, {}
+        for (line, _), m in said.items():
+            for name, (s, r) in (m.get("links") or {}).items():
+                cur = links.setdefault((line, name), [None, None])
                 if s is not None:
                     cur[0] = s
                 if r is not None:
                     cur[1] = r
-            for topic, n in (d.get("cmds") or {}).items():
+            for topic, n in (m.get("cmds") or {}).items():
                 cmds[topic] = cmds.get(topic, 0) + n
-        self.short = {}  # what is short, for a timeout to count as arrived
+        out, self.short = [], {}
         for (line, name), (s, r) in links.items():
             r = (r or 0) + self.link_offset.get((line, name), 0)
             if s is not None and r < s:
@@ -665,6 +691,14 @@ class World:
                 out.append(f"{topic}: {n} commands sent, {got} arrived")
                 self.short[("cmd", topic)] = n - got
         return out
+
+    def count_as_arrived(self):
+        """What was short is lost: later steps do not wait for it."""
+        for key, n in self.short.items():
+            if key[0] == "link":
+                self.link_offset[key[1:]] = self.link_offset.get(key[1:], 0) + n
+            else:
+                self.cmd_offset[key[1]] = self.cmd_offset.get(key[1], 0) + n
 
     def next_deadline(self):
         ns = [d.get("next_ns") for d in self.dones.values() if d.get("next_ns") is not None]
@@ -699,11 +733,7 @@ class World:
         ):
             # every box is done, but a link or a command topic is short: lost, step on anyway
             self.log(f"step {self.k}: lost: " + "; ".join(blockers) + "; stepping on (this run is not deterministic)")
-            for key, n in self.short.items():  # counted as arrived from now on, so later steps do not wait for them
-                if key[0] == "link":
-                    self.link_offset[key[1:]] = self.link_offset.get(key[1:], 0) + n
-                else:
-                    self.cmd_offset[key[1]] = self.cmd_offset.get(key[1], 0) + n
+            self.count_as_arrived()
             blockers = []
         if blockers:
             if time.monotonic() - self.waited_since > 5:
@@ -736,28 +766,25 @@ class World:
         self.ready.clear()
         self.resetting = time.monotonic()
         self.log(f"reset: epoch {self.epoch}, waiting for {len(self.participants())} box(es) to be ready")
-        self.send(self.control_pub, op="reset", epoch=self.epoch)
+        # lockstep: what it sent in the epoch that ends: a box is ready once all of it arrived
+        sent = {"sent": dict(self.sent)} if self.mode == "lockstep" else {}
+        self.send(self.control_pub, op="reset", epoch=self.epoch, **sent)
 
     def finish_reset_if_ready(self):
-        waiting = self.participants() - set(self.ready)
-        # lockstep: the commands the boxes sent before they stopped (their stop values) arrive in the epoch they belong
-        # to, not in the next one, where they would count and act (rule 9)
-        sent = {}
-        for cmds in self.ready.values():
-            for topic, n in cmds.items():
-                sent[topic] = sent.get(topic, 0) + n
-        short = {t: n - self.cmd_received.get(t, 0) - self.cmd_offset.get(t, 0) for t, n in sent.items()}
-        short = {t: n for t, n in short.items() if n > 0}
+        boxes = self.participants()
+        waiting = boxes - set(self.ready)
+        # lockstep: what the boxes sent before they stopped, their stop values and what they told each other, arrives in
+        # the epoch it belongs to, not in the next one, where it would count and act
+        short = self.look_short({b: m for b, m in self.ready.items() if b in boxes})
         if (waiting or short) and time.monotonic() - self.resetting < self.args.reset_timeout:
             return
         if waiting:
             self.log(
                 "reset: no ready from " + ", ".join(f"{line}/{b}" for line, b in sorted(waiting)) + "; starting anyway"
             )
-        for topic, n in sorted(short.items()):
-            self.log(
-                f"reset: {n} command(s) on {topic} did not arrive; starting anyway (this run is not deterministic)"
-            )
+        if short:
+            self.log("reset: lost: " + "; ".join(short) + "; starting anyway (this run is not deterministic)")
+            self.count_as_arrived()
         self.start_epoch()
 
     def start_epoch(self, announce=True):
@@ -778,6 +805,9 @@ class World:
         if announce:
             self.send(self.control_pub, op="start", epoch=self.epoch)
         self.publish_step()
+        if self.again:
+            self.again = False
+            self.begin_reset()
 
     def switch_mode(self, mode, launch):
         """Into the mode of the launch that connects (sim-protocol.md, hello); no other launch takes part. Into
@@ -794,8 +824,15 @@ class World:
     # -- main loop ---------------------------------------------------------------------------
     def command(self, line):
         c = line.strip()
-        if c == "reset":
+        late = c.split() if c.startswith("late ") else []
+        if c in ("reset", "reset twice"):
+            self.again = c != "reset"
             self.begin_reset()
+        elif c == "reset unseen":
+            self.unseen = True
+        elif len(late) == 3:
+            self.late_by[late[1]] = float(late[2])
+            self.log(f"{late[1]} is late by {late[2]} s")
         elif c == "pause":
             self.paused = True
             self.log("paused")
@@ -851,6 +888,9 @@ class World:
         while self.rclpy.ok():
             ex.spin_once(timeout_sec=0.0005)
             now = time.monotonic()
+            while self.on_the_way and now >= self.on_the_way[0][0]:
+                _, _, pub, m = self.on_the_way.popleft()
+                pub.publish(m)
             if self.args.subscribe_late:
                 self.subscribe_late(now)
             while not commands.empty():

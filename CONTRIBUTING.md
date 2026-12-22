@@ -131,6 +131,9 @@ before a release. So run the tests that can race on this machine first, the way 
   run-time checks, which name a race or a use after free even when nothing went wrong. Each takes a few minutes, and
   the first time as long as a build of everything. A report about a library that is not fw's goes into
   `fw/tests/tsan.supp`, with why it is no race; one about fw's code is fixed.
+- For a change of the simulator protocol, or of either side of it (`fw/src/ros/sim_world.cpp`,
+  `fw/tools/fw_sim_mock.py`): change its model first (`fw/tests/model/lockstep.tla`), then `fw/docker/check_model.sh`,
+  which tries every order in which the world and the boxes can act (seconds). It has found what no test had met.
 - The label `timing` is on every test but the docs' and those `fw_untimed_tests` names in `fw/CMakeLists.txt`
   (compile checks, `fw spec`, data only): the tests that run threads, clocks, processes or DDS. A new test has it
   until it is named there; name it there only if it runs no box.
