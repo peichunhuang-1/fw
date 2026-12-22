@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""fw spec and fw scaffold --spec (block editor plan 1.2, 1.4; fw_spec 1.2, docs/plans/2026-11-30-plan-block-editor-spec.md).
+"""fw spec and fw scaffold --spec (fw_spec).
   check_fw_spec.py <fw> <scratch dir>
 - fw spec schema: the JSON Schema has every object, and a key's kinds and whether it is written;
-- a spec is read strictly (BE2): a key not in the schema, of another kind, or not written yet is an error at its path;
-  besides the cases by hand, every key of the schema is tried (1.8a): each object's unknown key, each key's value of
+- a spec is read strictly: a key not in the schema or of another kind is an error at its path;
+  besides the cases by hand, every key of the schema is tried: each object's unknown key, each key's value of
   another JSON type, each required key left out, each spec key on every kind it does not apply to;
 - fw spec check writes nothing, and gives the spec as fw reads it and what fw derives;
 - the rules are the flags' own, said for the spec at the path they are about;
 - the same block or struct from the flags and from the spec is the same file, and the same CMakeLists.txt and
-  package.xml (one generator, BE4).
+  package.xml (one generator).
 """
 import json
 import shutil
@@ -76,28 +76,19 @@ for o in ("spec", "type", "cpp", "input", "output", "resource", "call", "serve",
     check(o in schema["$defs"], f"the schema has {o}")
 for o, d in schema["$defs"].items():
     for k, p in d.get("properties", {}).items():
-        check("description" in p and "x-fw-clause" in p and isinstance(p.get("x-fw-written"), bool), f"{o}.{k} has its notes")
+        check("description" in p and "x-fw-clause" in p, f"{o}.{k} has its notes")
         if o == "spec":
             check(set(p["x-fw-kinds"]) <= set(schema["x-fw-kinds"]), f"spec.{k}'s kinds are kinds")
 check(schema["$defs"]["spec"]["required"] == ["fw_spec", "kind", "name"], "a spec must have fw_spec, kind and name")
-check(schema["$defs"]["input"]["properties"]["coalesce"]["x-fw-written"] is True, "COALESCE is written (1.5b)")
-check(all(k["x-fw-written"] for o in schema["$defs"].values() for k in o.get("properties", {}).values()) and
-      schema["x-fw-written-kinds"] == schema["x-fw-kinds"], "every key and kind of fw_spec is written (block editor plan 1.6d)")
-check(all(schema["$defs"]["spec"]["properties"][k]["x-fw-written"] for k in ("view", "cow", "tile", "store", "values")), "a type's options and an enum's values are written (1.6c)")
-check(schema["$defs"]["input"]["properties"]["queue"]["x-fw-written"] is True, "QUEUE is written (1.4)")
-check(schema["$defs"]["input"]["properties"]["watchdog"]["x-fw-written"] is True, "WATCHDOG is written")
-check(schema["$defs"]["input"]["properties"]["optional"]["x-fw-written"] is True, "an input's optional is written (1.1)")
-check(schema["$defs"]["type"]["properties"]["cpp"]["x-fw-written"] is True, "a type's spelling (cpp) is written (1.6a)")
+check(all(k in schema["$defs"][o]["properties"] for o, ks in {
+    "spec": ("view", "cow", "tile", "store", "values"), "input": ("coalesce", "queue", "watchdog", "optional"), "type": ("cpp",),
+    "handler": ("catchup", "timeout", "max_wait", "call"), "use": ("optional",), "options": ("threads",)}.items() for k in ks),
+      "the schema has every option of a port, a handler, a type and an enum")
 check({"$ref": "#/$defs/type"} in schema["$defs"]["field_type"]["oneOf"] and "array" in json.dumps(schema["$defs"]["field_value"]) and
-      schema["$defs"]["field"]["properties"]["init"]["$ref"] == "#/$defs/field_value", "a field's type as {id, cpp}, its value as a JSON array (fw_spec 1.2)")
-check(all(schema["$defs"]["handler"]["properties"][k]["x-fw-written"] for k in ("catchup", "timeout", "max_wait")) and
-      schema["$defs"]["use"]["properties"]["optional"]["x-fw-written"], "a handler's catchup, timeout, max_wait and a use's optional are written (1.4b)")
-check(schema["$defs"]["handler"]["properties"]["call"]["x-fw-written"] is True and schema["$defs"]["options"]["properties"]["threads"]["x-fw-written"],
-      "a reply handler's call and the options are written (1.4c)")
+      schema["$defs"]["field"]["properties"]["init"]["$ref"] == "#/$defs/field_value", "a field's type as {id, cpp}, its value as a JSON array")
 text = run("spec", "schema").stdout
 for kind in schema["x-fw-kinds"]:
     check(f"  {kind}" in text, f"fw spec schema lists {kind}")
-check("*" not in "".join(text.splitlines()[1:]), f"fw spec schema marks nothing as not written yet (1.6d): {text}")
 
 # ---- Reading strictly: the first problem, at its path ----
 p = project("strict")
@@ -110,18 +101,18 @@ cases = [
     (json.dumps({"fw_spec": 1.0, "kind": "algorithm", "name": "X"}), "/fw_spec", "expected a string"),
     (json.dumps({"fw_spec": "1.0", "name": "X"}), "/kind", "'kind' is missing"),
     (spec("widget", "X"), "/kind", "unknown kind 'widget'"),
-    # File validators (block editor plan 1.5c)
+    # File validators
     (spec("file_validator", "X", function=3), "/function", "expected a string"),
     (spec("file_validator", "X", fields=[]), "/fields", "'fields' does not apply to a file_validator"),
     (spec("algorithm", "X", inputz=[]), "/inputz", "unknown key 'inputz'"),
     (spec("driver", "X", form="class"), "/form", "'form' does not apply to a driver"),
     (spec("algorithm", "X", inputs=[{"name": "a", "coalesce": 1}]), "/inputs/0/coalesce", "expected true or false"),
-    # Filesystem plugins (block editor plan 1.5b)
+    # Filesystem plugins
     (spec("fs_plugin", "X", prefix=3), "/prefix", "expected a string"),
     (spec("fs_plugin", "X", one_instance="yes"), "/one_instance", "expected true or false"),
     (spec("fs_plugin", "X", outputs=[{"name": "o", "guaranteed": 1}]), "/outputs/0/guaranteed", "expected true or false"),
     (spec("fs_plugin", "X", form="class"), "/form", "'form' does not apply to a fs_plugin"),
-    # A type's spelling (block editor plan 1.6a): written as it is where a key takes one
+    # A type's spelling: written as it is where a key takes one
     (spec("algorithm", "X", inputs=[{"name": "a", "type": {"cpp": ""}}]), "/inputs/0/type/cpp", "a type's C++ is one line"),
     (spec("algorithm", "X", inputs=[{"name": "a", "type": {"cpp": "int; int"}}]), "/inputs/0/type/cpp", "a type's C++ is one line"),
     (spec("algorithm", "X", inputs=[{"name": "a", "type": {"id": ""}}]), "/inputs/0/type/id", "a type ID is not empty"),
@@ -143,7 +134,7 @@ cases = [
     (spec("algorithm", "X", period={"period": 0}), "/period/period", "a duration in ns above 0"),
     (spec("algorithm", "X", period={"period": "1s"}), "/period/period", "a duration in ns above 0"),
     (spec("algorithm", "X", inputs=[{"name": "e"}], handlers=[{"kind": "emergency", "triggers": ["f"]}]), "/handlers/0/triggers/0", "'f' is not an input"),
-    # A handler as given (block editor plan 1.4b)
+    # A handler as given
     (spec("algorithm", "X", handlers=[{"kind": "bogus"}]), "/handlers/0/kind", "unknown handler kind 'bogus'"),
     (spec("algorithm", "X", handlers=[{"kind": "data", "triggers": ["a"], "method": "9x"}]), "/handlers/0/method", "cannot be a method's name"),
     (spec("algorithm", "X", handlers=[{"kind": "data"}]), "/handlers/0", "a data handler names its trigger input"),
@@ -152,21 +143,21 @@ cases = [
     (spec("algorithm", "X", handlers=[{"kind": "period", "period": 1000, "timeout": 1000}]), "/handlers/0/timeout", "only a sync_timeout handler has a timeout"),
     (spec("algorithm", "X", handlers=[{"kind": "sync_timeout"}]), "/handlers/0", "gives its timeout"),
     (spec("algorithm", "X", handlers=[{"kind": "period", "period": 1000, "max_wait": 1000}]), "/handlers/0/max_wait", "MAX_WAIT is a data, sync, reply or serve handler's"),
-    # Calls, serves and options (block editor plan 1.4c)
+    # Calls, serves and options
     (spec("algorithm", "X", calls=[{"name": "c"}]), "/calls/0", "'srv' is missing"),
     (spec("algorithm", "X", calls=[{"name": "c", "srv": T("std_srvs/srv/Trigger"), "max_inflight": 0}]), "/calls/0/max_inflight", "one call or more"),
     (spec("algorithm", "X", inputs=[{"name": "c"}], calls=[{"name": "c", "srv": T("std_srvs/srv/Trigger")}]), "/calls/0/name", "port 'c' is given twice"),
     (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "data", "triggers": ["a"], "call": "c"}]), "/handlers/0/call", "only a reply handler has a call port"),
     (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "serve"}]), "/handlers/0", "a serve handler names its serve port"),
     (spec("algorithm", "X", options={"threads": 0}), "/options/threads", "one thread or more"),
-    # The ROS boundary and mcap drivers (block editor plan 1.5a)
+    # The ROS boundary and mcap drivers
     (spec("ros_service_in", "X", srv=T("std_srvs/srv/Trigger"), on_error="9x"), "/on_error", "cannot be a function's name"),
     (spec("ros_service_out", "X", srv=T("std_srvs/srv/Trigger"), on_error="f"), "/on_error", "'on_error' does not apply to a ros_service_out"),
     (spec("ros_input", "X", inputs=[{"name": "a"}]), "/inputs", "'inputs' does not apply to a ros_input"),
     (spec("mcap_driver", "X", handlers=[]), "/handlers", "'handlers' does not apply to a mcap_driver"),
     (spec("algorithm", "X", handlers=[{"kind": "eos", "uses": [{"port": "p", "optional": 1}]}]), "/handlers/0/uses/0/optional", "expected true or false"),
     (spec("bt_action", "X", inputs=[{"name": "i", "role": "inout", "optional": True}]), "/inputs/0/optional", "an inout port is fw::InOut"),
-    # Fields: FieldTypes and their values (block editor plan 1.6a, fw_spec 1.2)
+    # Fields: FieldTypes and their values (fw_spec 1.2)
     (spec("type", "T", fields=[{"name": "x", "type": "double"}]), "/fields/0/type", "'double' is not a FieldType"),
     (spec("type", "T", fields=[{"name": "x", "type": "float64[0]"}]), "/fields/0/type", "its sizes are [] or [N]"),
     (spec("type", "T", fields=[{"name": "x", "type": "float64[3"}]), "/fields/0/type", "its sizes are [] or [N]"),
@@ -189,7 +180,7 @@ cases = [
     (spec("type", "T", fields=[{"name": "x", "type": "float64", "init": {"cpp": ""}}]), "/fields/0/init/cpp", "C++ as written is not empty"),
     (spec("params", "P", fields=[{"name": "x", "type": "float64", "default": "0.5"}]), "/fields/0/default", "a float64's value is a number"),
     (spec("params", "P", fields=[{"name": "x", "type": "int32", "default": 1.5}]), "/fields/0/default", "a whole number"),
-    # A parameter's options and groups (block editor plan 1.6b)
+    # A parameter's options and groups
     (spec("params", "P", fields=[{"name": "x", "type": "float64", "min": 0}]), "/fields/0", "RANGE takes both min and max"),
     (spec("params", "P", fields=[{"name": "x", "type": "float64", "min": "0", "max": 1}]), "/fields/0/min", "expected a number"),
     (spec("params", "P", fields=[{"name": "x", "type": "float64", "min": 2, "max": 1}]), "/fields/0/min", "min (2) is above max (1)"),
@@ -223,7 +214,7 @@ cases = [
     (spec("hardware", "H", fields=[{"name": "ok", "type": "bool", "unit": "m"}]), "/fields/0/unit", "UNIT applies to numbers"),
     (spec("hardware", "H", fields=[{"name": "r", "type": "float64", "unit": "m", "default": 1}]), "/fields/0/default", "no default"),
     (spec("type", "T", adapter=True), "/adapter", "give wire"),
-    # A message of the project's own (block editor plan 1.6d): rosidl's names and types
+    # A message of the project's own: rosidl's names and types
     (spec("msg", "status"), "/name", "cannot be a message's name"),
     (spec("msg", "M", fields=[{"name": "X", "type": "float64"}]), "/fields/0/name", "cannot be a .msg field's name"),
     (spec("msg", "M", fields=[{"name": "a__b", "type": "float64"}]), "/fields/0/name", "cannot be a .msg field's name"),
@@ -251,7 +242,7 @@ cases = [
     (spec("msg", "M", constants=[{"name": "A", "type": "int32", "value": {"cpp": "1"}}]), "/constants/0/value", "a number, true or false, or a string"),
     (spec("msg", "M", constants=[{"name": "A", "type": "int32"}]), "/constants/0", "'value' is missing"),
     (spec("msg", "M", namespace="proj"), "/namespace", "'namespace' does not apply to a msg"),
-    # A type's view, cow, tile and store; an enum (block editor plan 1.6c)
+    # A type's view, cow, tile and store; an enum
     (spec("type", "T", view={"msg": T("geometry_msgs/msg/Point"), "fn": "f"}, wire=T("sensor_msgs/msg/JointState"), adapter=True), "/view",
      "VIEW and a wire are both FW_REGISTER_TYPE's third argument"),
     (spec("type", "T", view={"msg": T("proj/Thing"), "fn": "f"}), "/view/msg/id", "proj/Thing is not a .msg type"),
@@ -279,7 +270,7 @@ for text, path, why in cases:
     got_path, got = problem(text, p)
     check(got_path == path and got is not None and why in got, f"{why}: at {path}, got {got_path}: {got}")
 
-# ---- Strictly, on every key of the schema (block editor plan 1.8a) ----
+# ---- Strictly, on every key of the schema ----
 # Drawn from fw spec schema --json, so a key the schema gains is tried too: each object's unknown key, each key's
 # value of another JSON type, each required key left out, and each spec key on every kind it does not apply to.
 D = schema["$defs"]
@@ -415,7 +406,7 @@ rules = [
     (spec("algorithm", "X", inputs=[{"name": "a"}], file="algorithms/Y/Y.cpp"), "/file", "fw writes it at algorithms/X/X.cpp"),
     (spec("params", "P", namespace="other"), "/namespace", "the package's namespace, proj"),
     (spec("type", "T", id="proj/U"), "/id", "has the ID proj/T"),
-    # Each option where the registration takes it (block editor plan 1.4; register.hpp, ports.md)
+    # Each option where the registration takes it (register.hpp, ports.md)
     (spec("algorithm", "X", inputs=[{"name": "a", "role": "trigger"}, {"name": "p", "role": "latest", "queue": {"depth": 2, "policy": "drop_oldest"}}]),
      "/inputs/1/queue", "QUEUE is a trigger or sync input's; 'p' is latest"),
     (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "b", "queue": {"depth": 2, "policy": "drop_oldest"}}]),
@@ -424,7 +415,7 @@ rules = [
     (spec("algorithm", "X", inputs=[{"name": "a", "role": "trigger"}, {"name": "p", "role": "latest", "max_wait": 1000}]),
      "/inputs/1/max_wait", "MAX_WAIT on a port is an algorithm's trigger input's"),
     (spec("device", "X", inputs=[{"name": "cmd", "queue": {"depth": 2, "policy": "drop_oldest"}}]), "/inputs/0/queue", "QUEUE on a device's input is not written"),
-    # device.hpp refuses it at load; oracle 1 found check let it through (block editor plan 1.8b)
+    # device.hpp refuses it at load
     (spec("device", "X", outputs=[{"name": "s", "type": T("fw/float64")}], period={"period": 1000000, "catchup": True}), "/period/catchup",
      "a device's period has no catchup"),
     (spec("bt_action", "X", inputs=[{"name": "a", "queue": {"depth": 2, "policy": "drop_oldest"}}]), "/inputs/0/queue", "'a' is latest"),
@@ -437,7 +428,7 @@ rules = [
      "/resources/0/access", "read_write is for fw::File"),
     (spec("algorithm", "X", inputs=[{"name": "a"}], resources=[{"name": "f", "type": {"id": "fw/File"}, "access": "write"}]),
      "/resources/0/access", "a fw::File is read or read_write"),
-    # Handlers as given (block editor plan 1.4b; register.hpp, device.hpp): each where the registration takes it
+    # Handlers as given (register.hpp, device.hpp): each where the registration takes it
     (spec("algorithm", "X", form="function", inputs=[{"name": "a"}], handlers=[{"kind": "eos"}]), "/handlers", "a function has no handlers"),
     (spec("algorithm", "X", inputs=[{"name": "b"}], handlers=[{"kind": "data", "triggers": ["a"]}]), "/handlers/0/triggers/0", "'a' is not an input"),
     (spec("device", "X", inputs=[{"name": "cmd"}], handlers=[{"kind": "tick"}]), "/handlers/0/kind", "a device has no tick handler"),
@@ -496,7 +487,7 @@ rules = [
     (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "p", "role": "latest", "optional": True}], handlers=[{"kind": "data", "triggers": ["a"], "uses": [{"port": "p"}]}]),
      "/inputs/1/optional", "an input's optional is the one handler's of a function or of operator()"),
     (spec("algorithm", "X", inputs=[{"name": "a", "optional": True}]), "/inputs/0/optional", "and 'a' is trigger"),
-    # Calls, serves and options as the registration takes them (block editor plan 1.4c)
+    # Calls, serves and options as the registration takes them
     (spec("algorithm", "X", form="function", inputs=[{"name": "a"}], calls=[CALL]), "/calls", "a function neither calls nor serves"),
     (spec("algorithm", "X", inputs=[{"name": "a"}], calls=[{"name": "c", "srv": T("proj/Plan")}]), "/calls/0/srv/id", "proj/Plan is not a .srv type"),
     (spec("algorithm", "X", inputs=[{"name": "a"}], calls=[CALL], handlers=[{"kind": "reply", "call": "z"}]), "/handlers/0/call", "'z' is not a call port"),
@@ -516,7 +507,7 @@ rules = [
     (spec("algorithm", "X", inputs=[{"name": "a"}], options={"sync_exact": True}), "/options/sync_exact", "and it has none"),
     (spec("bt_action", "X", inputs=[{"name": "a"}], options={"reentrant": True}), "/options/reentrant", "a BT leaf's OPTIONS hold only THREADS"),
     (spec("device", "X", inputs=[{"name": "cmd"}], options={"threads": 2}), "/options", "'options' does not apply to a device"),
-    # The ROS boundary and mcap drivers (block editor plan 1.5a; ros_io.hpp, service.hpp)
+    # The ROS boundary and mcap drivers (ros_io.hpp, service.hpp)
     (spec("ros_service_in", "X"), "/srv", "a ROS service names its .srv"),
     (spec("ros_service_out", "X", srv=T("proj/Plan")), "/srv/id", "proj/Plan is not a .srv type"),
     (spec("ros_input", "X"), "/outputs", "it has the ports of its topics"),
@@ -528,7 +519,7 @@ rules = [
     (spec("ros_input", "X", outputs=[{"name": "o", "type": T("fw/float64")}]), "/outputs/0/type", "fw/float64 has no .msg form"),
     (spec("mcap_driver", "X", outputs=[{"name": "o", "type": T("fw/File")}]), "/outputs/0/type", "fw/File has no .msg form"),
     (spec("ros_input", "X", outputs=[{"name": "o", "type": T("std_msgs/msg/Bool"), "device": True}]), "/outputs/0", "an algorithm's output"),
-    # Filesystem plugins (block editor plan 1.5b; plugin.hpp, registry.cpp)
+    # Filesystem plugins (plugin.hpp, registry.cpp)
     (spec("fs_plugin", "X", outputs=[{"name": "o"}]), "/prefix", "a filesystem plugin has its PREFIX"),
     (spec("fs_plugin", "X", prefix="Maps", outputs=[{"name": "o"}]), "/prefix", "PREFIX(\"Maps\") is not a folder name"),
     (spec("fs_plugin", "X", prefix="bags", outputs=[{"name": "o"}]), "/prefix", "bags:// is built in"),
@@ -545,7 +536,7 @@ rules = [
     (spec("fs_plugin", "X", prefix="p", outputs=[{"name": "o"}], handlers=[{"kind": "tick"}]), "/handlers/0/kind", "a filesystem plugin has no tick handler"),
     (spec("fs_plugin", "X", prefix="p", outputs=[{"name": "o"}], handlers=[{"kind": "file_changed"}, {"kind": "file_changed", "method": "again"}]),
      "/handlers/1", "a block has one file_changed handler"),
-    # File validators (block editor plan 1.5c)
+    # File validators
     (spec("file_validator", "a b"), "/name", "'a b' cannot be a validator's name"),
     (spec("file_validator", "9lives"), "/function", "give the function's name (function): 9lives_ok is not a C++ name"),
     (spec("file_validator", "x", function="9x"), "/function", "'9x' cannot be a function's name"),
@@ -575,7 +566,7 @@ check(out["spec"]["inputs"][0]["watchdog"] == 200000000, f"a watchdog in ns: {ou
 code, out = checked(spec("params", "Gains", fields=[{"name": "k", "type": "float64", "default": 3}]), p)
 check(out["spec"]["fields"] == [{"name": "k", "type": "float64", "default": 3.0}] and out["spec"]["namespace"] == "proj",
       f"a params spec as fw reads it: {out['spec']}")
-# Handlers as given (block editor plan 1.4b): what a handler leaves out is none; fw's own for each start source none takes
+# Handlers as given: what a handler leaves out is none; fw's own for each start source none takes
 code, out = checked(spec("algorithm", "Hand", inputs=[{"name": "a", "type": T("fw/float64")}, {"name": "b", "type": T("fw/float64")},
                                                      {"name": "p", "type": T("fw/int32"), "role": "latest"}],
                          outputs=[{"name": "o", "type": T("fw/float64")}],
@@ -587,7 +578,7 @@ check(code == 0 and list(hs) == ["take", "on_b", "on_activate"] and out["derived
 check(hs.get("take") == {"kind": "data", "method": "take", "triggers": ["a"], "uses": [{"port": "p", "optional": True}], "max_wait": "unbounded"},
       f"a handler as given, emits none: {hs.get('take')}")
 check(hs.get("on_b", {}).get("uses") == [{"port": "p"}] and hs.get("on_b", {}).get("emits") == ["o"], f"fw's handler for b uses and sends all: {hs.get('on_b')}")
-# What fw derives for the editor (spec §3.3): each signature as written, and the matrix's cells that may be ticked
+# What fw derives for the editor: each signature as written, and the matrix's cells that may be ticked
 check(out["derived"]["signatures"].get("take") == "void take(const double& a, fw::Optional<const std::int32_t&> p)",
       f"the signature fw writes: {out['derived']['signatures']}")
 check(out["derived"]["matrix"].get("take") == {"a": ["trigger"], "b": [], "p": ["uses", "optional"], "o": ["emits"]} and
@@ -596,14 +587,14 @@ check(out["derived"]["matrix"].get("take") == {"a": ["trigger"], "b": [], "p": [
 code, out = checked(spec("algorithm", "Op", form="class", inputs=[{"name": "a", "type": T("fw/float64")}, {"name": "p", "type": T("fw/int32"), "role": "latest", "optional": True}],
                          handlers=[{"kind": "activate"}]), p)
 check(code == 0 and [h["kind"] for h in out["spec"]["handlers"]] == ["activate"] and out["spec"]["inputs"][1].get("optional") is True,
-      f"a class with one start source and no handler for it is operator() (spec §1.1): {out}")
+      f"a class with one start source and no handler for it is operator(): {out}")
 code, out = checked(spec("device", "DevH", inputs=[{"name": "params", "type": T("fw/int32"), "role": "latest"}, {"name": "cmd", "type": T("fw/float64")}],
                          outputs=[{"name": "s", "type": T("fw/float64")}], handlers=[{"kind": "read", "uses": [{"port": "params"}]}]), p)
 check(code == 0 and [(h["kind"], h["method"]) for h in out["spec"]["handlers"]] == [("read", "read"), ("data", "write_cmd")],
       f"a device given handlers: fw writes its write, not open and close: {out}")
 check(out["derived"]["matrix"].get("read") == {"params": ["uses", "optional"], "cmd": [], "s": []} and
       out["derived"]["signatures"].get("write_cmd") == "void write_cmd(const double& cmd)", f"a device's read sends with ctx.emit: {out['derived']}")
-# Calls and serves (block editor plan 1.4c): a reply and a serve handler of fw's own; fw::Context& for what calls
+# Calls and serves: a reply and a serve handler of fw's own; fw::Context& for what calls
 code, out = checked(spec("algorithm", "SvcCheck", inputs=[{"name": "x", "type": T("fw/float64")}], calls=[CALL],
                          serves=[{"name": "s", "srv": T("std_srvs/srv/Trigger")}], handlers=[{"kind": "data", "triggers": ["x"], "uses": [{"port": "c"}]}]), p)
 check(code == 0 and [(h["kind"], h["method"]) for h in out["spec"]["handlers"]] == [("data", "on_x"), ("reply", "on_c_reply"), ("serve", "on_s")] and
@@ -617,7 +608,7 @@ check(out["derived"]["matrix"].get("on_x") == {"x": ["trigger"], "c": ["uses"], 
       out["derived"]["matrix"].get("on_s") == {"x": [], "c": ["uses"], "s": ["trigger"]}, f"call and serve ports in the matrix: {out['derived']['matrix']}")
 code, out = checked(spec("algorithm", "OnlySrv", serves=[{"name": "s", "srv": T("std_srvs/srv/Trigger")}]), p)
 check(code == 0 and out["derived"]["form"]["forced_by"].startswith("it calls or serves"), f"a block that only serves is a class: {out}")
-# The ROS boundary and mcap drivers (block editor plan 1.5a): no form; ROS_SERVICE_IN's function; where each goes
+# The ROS boundary and mcap drivers: no form; ROS_SERVICE_IN's function; where each goes
 code, out = checked(spec("ros_service_in", "SrvIn", srv=T("std_srvs/srv/Trigger"), on_error="failed"), p)
 check(code == 0 and "form" not in out["derived"] and out["derived"]["writes"] == ["algorithms/SrvIn/SrvIn.cpp"] and
       out["derived"]["signatures"] == {"failed": "void failed(fw::CallStatus status, const std::string& error, std_srvs::srv::Trigger::Response& response)"} and
@@ -626,7 +617,7 @@ code, out = checked(spec("mcap_driver", "Bag", outputs=[{"name": "imu", "type": 
 check(code == 0 and out["derived"]["writes"] == ["drivers/Bag/Bag.cpp"] and out["derived"]["build"] == ["sensor_msgs"], f"an mcap driver: {out}")
 code, out = checked(spec("ros_output", "Out", inputs=[{"name": "a", "type": T("std_msgs/msg/Bool")}, {"name": "b", "type": T("std_msgs/msg/Bool")}]), p)
 check(code == 0 and [i["role"] for i in out["spec"]["inputs"]] == ["trigger", "trigger"], f"a ROS output's inputs are trigger: {out['spec']}")
-# Filesystem plugins (block editor plan 1.5b): a class; its handlers take fw::PluginContext& and send with ctx.emit
+# Filesystem plugins: a class; its handlers take fw::PluginContext& and send with ctx.emit
 code, out = checked(spec("fs_plugin", "Traj", prefix="traj", inputs=[{"name": "n", "type": T("fw/int32"), "queue": WQ}],
                          outputs=[{"name": "size", "type": T("fw/int32"), "guaranteed": True}]), p)
 check(code == 0 and out["derived"]["form"] == {"value": "class", "forced_by": "a filesystem plugin is a class"} and
@@ -634,11 +625,11 @@ check(code == 0 and out["derived"]["form"] == {"value": "class", "forced_by": "a
       f"a plugin: fw writes a handler per write port, and on_configure for what it reads: {out}")
 check(out["derived"]["signatures"].get("on_n") == "void on_n(fw::PluginContext& ctx, const std::int32_t& n)" and
       out["derived"]["matrix"].get("on_n") == {"n": ["trigger"], "size": []}, f"a plugin's handler: {out['derived']}")
-# A file validator (block editor plan 1.5c): its function, named after it when not given
+# A file validator: its function, named after it when not given
 code, out = checked(spec("file_validator", "site-db"), p)
 check(code == 0 and out["spec"] == {"fw_spec": "1.3", "kind": "file_validator", "name": "site-db", "file": "types/site_db_validator.cpp", "function": "site_db_ok"} and
       out["derived"]["signatures"] == {"site_db_ok": "std::string site_db_ok(const std::filesystem::path& file)"}, f"a file validator: {out}")
-# Fields (block editor plan 1.6a, fw_spec 1.2): any FieldType, a list's value as a JSON array; a spelling stays only where
+# Fields (fw_spec 1.2): any FieldType, a list's value as a JSON array; a spelling stays only where
 # it is not fw's, and one that has a FieldType is given it, as fw spec show gives them
 FIELDS = [{"name": "a", "type": "uint8", "init": 7}, {"name": "v", "type": "float32[]"}, {"name": "m", "type": "float64[3]", "init": [1, 2, 3]},
           {"name": "c", "type": {"id": "float64[9]", "cpp": "double[9]"}, "init": [1, 0, 0]}, {"name": "n", "type": {"id": "int32", "cpp": "std::int32_t"}},
@@ -652,7 +643,7 @@ check(code == 0 and out["problems"] == [] and out["spec"]["fields"] == [
     {"name": "d", "type": "float64", "init": 0}, {"name": "q", "type": "float64[]"}, {"name": "l", "type": {"cpp": "long"}, "init": {"cpp": "3L"}},
     {"name": "g", "type": "geometry_msgs/msg/Point"}, {"name": "w", "type": "uint64", "init": {"cpp": "18446744073709551615u"}},
     {"name": "s", "type": "string[2]", "init": ["a", "b"]}] and out["derived"]["build"] == ["geometry_msgs"], f"fields as fw reads them: {out}")
-# A parameter's options (1.6b): a group's fields together where its first is, each group listed with its options;
+# A parameter's options: a group's fields together where its first is, each group listed with its options;
 # another FW_PARAMS struct
 code, out = checked(spec("params", "Grouped", fields=[
     {"name": "a", "type": "float64", "group": "motion", "min": 0, "max": 5, "default": 1, "unit": "m/s", "desc": "the \"top\" speed"},
@@ -666,7 +657,7 @@ check(code == 0 and [f["name"] for f in out["spec"]["fields"]] == ["a", "d", "b"
 code, out = checked(spec("params", "Lists", fields=[{"name": "k", "type": "int16[]", "default": [-3, 4]}, {"name": "t", "type": "float64[2][]"}]), p)
 check(code == 0 and out["spec"]["fields"] == [{"name": "k", "type": "int16[]", "default": [-3, 4]}, {"name": "t", "type": "float64[2][]"}],
       f"a parameter's list and its default: {out}")
-# A type's view, cow and store (1.6c): fw's ns::fn, two files, the functions it writes; an enum
+# A type's view, cow and store: fw's ns::fn, two files, the functions it writes; an enum
 code, out = checked(spec("type", "Map", fields=[{"name": "res", "type": "float64", "init": 0.2}, {"name": "n", "type": "uint64"}], cow=True, store=True,
                          view={"msg": T("geometry_msgs/msg/Point"), "fn": "map_view"}), p)
 check(code == 0 and out["spec"]["view"] == {"msg": {"id": "geometry_msgs/msg/Point"}, "fn": "proj::map_view"} and out["spec"]["cow"] and out["spec"]["store"] and
@@ -677,7 +668,7 @@ check(code == 0 and out["spec"]["view"] == {"msg": {"id": "geometry_msgs/msg/Poi
 code, out = checked(spec("enum", "Mode", values=["AUTO", "MANUAL"]), p)
 check(code == 0 and out["spec"] == {"fw_spec": "1.3", "kind": "enum", "name": "Mode", "file": "types/mode.hpp", "namespace": "proj", "id": "proj/Mode",
                                     "values": ["AUTO", "MANUAL"]} and out["derived"]["writes"] == ["types/mode.hpp"], f"an enum: {out}")
-# A message (1.6d): this package's <package>/<Name> written <Name>; the packages it needs; one fw types does not list
+# A message: this package's <package>/<Name> written <Name>; the packages it needs; one fw types does not list
 code, out = checked(spec("msg", "Status", fields=[{"name": "pose", "type": "geometry_msgs/Pose"}, {"name": "few", "type": "int32[<=4]"},
                                                   {"name": "label", "type": "string<=16"}, {"name": "other", "type": "nope_msgs/Thing[]"}],
                          constants=[{"name": "NAME", "type": "string", "value": "nav"}, {"name": "BIG", "type": "uint64", "value": 18446744073709551615}]), p)
@@ -694,8 +685,8 @@ check(code == 0 and [f["type"] for f in out["spec"]["fields"]] == ["Other", "Oth
       f"this package's message is <Name>: {out}")
 (p / "msg" / "Other.msg").unlink()
 (p / "msg").rmdir()
-# A port's type as spelled (1.6a): an ID wherever fw knows one; a service struct of the project's own by its C++; what fw
-# cannot name or find a header for is a warning (BE12), not an error
+# A port's type as spelled: an ID wherever fw knows one; a service struct of the project's own by its C++; what fw
+# cannot name or find a header for is a warning, not an error
 q = project("spelt")
 (q / "types" / "add_srv.hpp").write_text("""#pragma once
 #include "fw/fw.hpp"
@@ -732,8 +723,8 @@ check(r.returncode == 0 and "it writes algorithms/Q/Q.cpp" in r.stdout, f"fw spe
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", bad=1))
 check(r.returncode == 1 and "/bad: unknown key 'bad'" in r.stderr, f"a problem without --json: {r.stderr}")
 
-# What the difference test found (block editor plan 1.8c): a stateful leaf's OPTIONS; SAFE_STOP on an algorithm that
-# writes no device, an actuator still; every TODO_ fw writes is a warning (BE12), at the part not given
+# What the difference test found: a stateful leaf's OPTIONS; SAFE_STOP on an algorithm that
+# writes no device, an actuator still; every TODO_ fw writes is a warning, at the part not given
 code, out = checked(spec("bt_stateful", "S", inputs=[{"name": "a", "type": T("fw/int32")}], options={"threads": 2}), p)
 check(code == 0 and out["spec"].get("options") == {"threads": 2}, f"a stateful leaf's OPTIONS(THREADS): {out['problems']}")
 code, out = checked(spec("bt_stateful", "S", inputs=[{"name": "a", "type": T("fw/int32")}], options={"reentrant": True}), p)
@@ -750,8 +741,8 @@ for text, where in ((spec("algorithm", "Idle", inputs=[{"name": "p", "type": T("
                     (spec("algorithm", "Bare", inputs=[{"name": "a"}]), ["/inputs/0/type"])):
     code, out = checked(text, p)
     check(code == 0 and [(w["severity"], w["path"]) for w in out["problems"]] == [("warning", x) for x in where] and
-          all("TODO_" in w["message"] for w in out["problems"]), f"every TODO_ fw writes is a warning (BE12): {where} / {out['problems']}")
-# A .msg fw types does not list is a warning too (block editor plan 1.9): fw writes its C++ name and #include, and the
+          all("TODO_" in w["message"] for w in out["problems"]), f"every TODO_ fw writes is a warning: {where} / {out['problems']}")
+# A .msg fw types does not list is a warning too: fw writes its C++ name and #include, and the
 # build finds it or fails; one fw types lists, and this project's own message in msg/, are not
 for text, where in ((spec("algorithm", "M", inputs=[{"name": "a", "type": T("no_pkg/msg/Such")}]), ["/inputs/0/type"]),
                     (spec("algorithm", "M", inputs=[{"name": "a", "type": T("sensor_msgs/msg/Imu")}]), []),
@@ -841,7 +832,7 @@ check(r.returncode == 2, "--spec with other flags is a usage error")
 r = run("scaffold", "--spec", "-", cwd=q, stdin=spec("algorithm", "Bad", inputz=1))
 check(r.returncode == 1 and "fw scaffold: /inputz: unknown key 'inputz'" in r.stderr, f"fw scaffold --spec says the problem: {r.stderr}")
 
-# ---- fw_spec 1.3 (block editor plan 2a.1): service, derived.files, check --stdin-files, scaffold --json, types services & unbuilt msg ----
+# ---- fw_spec 1.3: service, derived.files, check --stdin-files, scaffold --json, types services & unbuilt msg ----
 s2 = project("v13")
 # 1. kind: "service" strictness and positive cases
 for bad_spec, at, why in (
@@ -950,7 +941,7 @@ td_u = json.loads(r_tok.stdout) if r_tok.returncode == 0 else {}
 check(r_tok.returncode == 0 and any(x["id"] == "proj/DraftType" for x in td_u.get("types", [])) and
       any(x["id"] == "proj/msg/DraftMsg" for x in td_u.get("types", [])), f"fw types --stdin-files sees unsaved types & msg: {r_tok.stderr}")
 
-# 5. Sub-object x-fw-kinds in schema and partial derived.matrix on unused-call/unused-port errors (BE6)
+# 5. Sub-object x-fw-kinds in schema and partial derived.matrix on unused-call/unused-port errors
 check(schema["$defs"]["output"]["properties"]["guaranteed"].get("x-fw-kinds") == ["fs_plugin"] and
       schema["$defs"]["input"]["properties"]["coalesce"].get("x-fw-kinds") == ["fs_plugin"] and
       schema["$defs"]["output"]["properties"]["device"].get("x-fw-kinds") == ["algorithm"],

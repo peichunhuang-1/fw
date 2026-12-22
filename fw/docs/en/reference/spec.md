@@ -442,7 +442,7 @@ The exit code is 1 with an error, 0 with warnings only. With `--stdin-files`, st
 
 ### fw spec schema
 
-Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-12), each key with its `description`, `x-fw-clause` (its clause), `x-fw-kinds` (the kinds a spec's key applies to) and `x-fw-written`. The property panel is drawn from it.
+Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-12), each key with its `description`, `x-fw-clause` (its clause) and `x-fw-kinds` (the kinds a spec's key applies to). The property panel is drawn from it.
 
 ## Strict and incomplete
 

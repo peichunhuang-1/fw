@@ -1,4 +1,4 @@
-// fw spec, and fw scaffold --spec (block editor plan 1.2): fw_spec 1.3, docs/plans/2026-11-30-plan-block-editor-spec.md.
+// fw spec, and fw scaffold --spec: fw_spec 1.3, docs/plans/2026-11-30-plan-block-editor-spec.md.
 //
 //   fw spec schema [--json]
 //       What a spec may say: each kind's keys, what each is in the registration, and whether this fw writes it yet.
@@ -9,9 +9,9 @@
 //       and what fw derives from it (the form, whether it writes a device, the files and their previews, the ROS
 //       packages). Writes nothing; exit 1 with a problem.
 //   fw scaffold --spec <file | -> [--json] [--root <project>]
-//       Writes what the spec says, through the code that writes fw scaffold's flags (BE4).
+//       Writes what the spec says, through the code that writes fw scaffold's flags.
 //
-// Every key of fw_spec 1.0 is in kKeys. A spec is read strictly (BE2): a key not there is an error, and so is one
+// Every key of fw_spec 1.0 is in kKeys. A spec is read strictly: a key not there is an error, and so is one
 // this fw does not write yet: what a spec says is never dropped.
 #include "spec.hpp"
 
@@ -34,7 +34,7 @@ std::string fmt(const char* format, ...) {
     return out;
 }
 
-// A duration in ns as a std::chrono expression, in the largest unit that divides it (spec §0.3)
+// A duration in ns as a std::chrono expression, in the largest unit that divides it
 std::string chrono_of_ns(long long ns) {
     static const std::pair<long long, const char*> units[] = {
         {1000000000LL, "seconds"}, {1000000LL, "milliseconds"}, {1000LL, "microseconds"}, {1LL, "nanoseconds"}};
@@ -62,7 +62,7 @@ bool json_number(const std::string& v) {
     return i == v.size();
 }
 
-// ---- Fields (spec §0.4, block editor plan 1.6a) ----
+// ---- Fields ----
 namespace {
 const std::vector<std::string> kNumberTypes = {"int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64"};
 std::string strip(const std::string& s) {
@@ -124,7 +124,7 @@ bool field_shape(const std::string& type, FieldShape& out, std::string& why) {
         i = close + 1;
     }
     if (out.scalar()) return true;
-    // A type ID: <package>/<Name>, <package>/msg/<Name>, or a FW_PARAMS struct's C++ name, its ID (spec §0.2)
+    // A type ID: <package>/<Name>, <package>/msg/<Name>, or a FW_PARAMS struct's C++ name, its ID
     auto parts = [&](const std::string& sep) {
         std::size_t at = 0, n = 0;
         for (;; ++n) {
@@ -200,23 +200,17 @@ std::string zero_value(const StructField& f) {
 
 namespace {
 using fw::internal::json_string;
-// 1.1: an input's optional (block editor plan 1.4b). 1.2: a field's type as {id, cpp}, a field's value as a JSON
-// array (1.6a). 1.3: kind "service" with request and response fields (2a.1).
 constexpr const char* kVersion = "1.3";
 const std::vector<std::string> kKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver",
                                          "fs_plugin", "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
                                          "params", "hardware", "type", "enum", "msg", "service", "file_validator"};
-// What this fw writes (block editor plan 1.2; the ROS boundary and mcap drivers 1.5a); the rest come in 1.5–1.6, 2a.1
-const std::vector<std::string> kWrittenKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver", "fs_plugin",
-                                                "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
-                                                "params", "hardware", "type", "enum", "msg", "service", "file_validator"};
 bool is_block_kind(const std::string& k) {
     return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "service" && k != "file_validator";
 }
 
-// One key of fw_spec 1.0. value: string, integer, number, boolean, strings, any, type, cpp, duration, value,
+// One key of fw_spec. value: string, integer, number, boolean, strings, any, type, cpp, duration, value,
 // field_type, enum:<a|b>, object:<object>, array:<object>. kinds: the spec's own keys only, the kinds it applies to
-// ("*": all). written: this fw writes it.
+// ("*": all).
 struct Key {
     const char* object;
     const char* name;
@@ -224,133 +218,132 @@ struct Key {
     const char* kinds;
     const char* clause;
     const char* doc;
-    bool written;
     bool required;
 };
 const Key kKeys[] = {
-    {"spec", "fw_spec", "string", "*", "", "the version the spec is written in, major.minor", true, true},
+    {"spec", "fw_spec", "string", "*", "", "the version the spec is written in, major.minor", true},
     {"spec", "kind", "enum:algorithm|bt_action|bt_stateful|bt_condition|device|driver|mcap_driver|fs_plugin|ros_input|ros_output|tf_output|ros_service_in|ros_service_out|params|hardware|type|enum|msg|service|file_validator",
-     "*", "FW_REGISTER_*, FW_PARAMS, FW_HARDWARE, FW_ENUM", "what it registers", true, true},
-    {"spec", "name", "string", "*", "the registration's first argument", "a block: its function or class; a struct: its C++ name", true, true},
-    {"spec", "file", "string", "*", "", "where it is; a new one goes where fw puts its kind", true, false},
-    {"spec", "namespace", "string", "params,hardware,type,enum,service", "", "the struct's namespace", true, false},
-    {"spec", "form", "enum:function|class", "algorithm,bt_action,bt_condition", "FW_REGISTER_*(_CLASS)", "a function, or a class whose members keep state", true, false},
-    {"spec", "inputs", "array:input", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin,ros_output,tf_output", "INPUTS, ON, ON_SYNC, ON_EMERGENCY", "what it reads", true, false},
-    {"spec", "outputs", "array:output", "algorithm,bt_action,bt_stateful,device,driver,mcap_driver,fs_plugin,ros_input", "OUTPUTS", "what it sends", true, false},
-    {"spec", "resources", "array:resource", "algorithm,bt_action,bt_stateful,bt_condition", "RESOURCES", "the shared state it uses", true, false},
-    {"spec", "calls", "array:call", "algorithm", "CALLS", "the services it calls", true, false},
-    {"spec", "serves", "array:serve", "algorithm,fs_plugin", "SERVES", "the services it provides", true, false},
-    {"spec", "handlers", "array:handler", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin", "ON, ON_PERIOD, ON_EOS, ON_CONFIGURE, ...", "a class's handlers", true, false},
-    {"spec", "period", "object:period", "algorithm,device", "PERIOD(t, catchup)", "a timer: what starts a function with no trigger input; how often a device reads outside a group", true, false},
-    {"spec", "options", "object:options", "algorithm,bt_action,bt_stateful", "OPTIONS(...)", "the block's options", true, false},
-    {"spec", "params", "type", "driver,fs_plugin", "PARAMS(T)", "its parameters' structure", true, false},
-    {"spec", "prefix", "string", "fs_plugin", "PREFIX(\"x\")", "the URI prefix and folder", true, false},
-    {"spec", "one_instance", "boolean", "fs_plugin", "ONE_INSTANCE", "one instance of a file in the whole graph", true, false},
-    {"spec", "srv", "type", "ros_service_in,ros_service_out", "the registration's second argument", "the service type", true, false},
-    {"spec", "on_error", "string", "ros_service_in", "the registration's third argument", "the function that answers when the call fails", true, false},
-    {"spec", "hints", "object:hints", "driver", "", "what only a new file's body uses; not read back", true, false},
-    {"spec", "id", "string", "type,enum", "FW_REGISTER_TYPE, FW_ENUM", "its type ID, <package>/<Name>", true, false},
-    {"spec", "fields", "array:field", "params,hardware,type,msg", "FIELD(...), the struct's members", "its fields", true, false},
-    {"spec", "groups", "array:group", "params", "GROUP(...)", "its groups", true, false},
-    {"spec", "wire", "type", "type", "FW_REGISTER_TYPE's third argument", "the .msg it crosses boxes as", true, false},
-    {"spec", "adapter", "boolean", "type", "rclcpp::TypeAdapter", "its TypeAdapter to the wire .msg: in its header when it is new", true, false},
-    {"spec", "view", "object:view", "type", "VIEW(msg, &fn)", "what a tap records of it", true, false},
-    {"spec", "cow", "boolean", "type", "FW_COW_TYPE", "copy on write: every member, in order", true, false},
-    {"spec", "tile", "enum:checked|unchecked", "type", "FW_TILE_TYPE, FW_TILE_UNCHECKED", "a tile type", true, false},
-    {"spec", "store", "boolean", "type", "fw_save, fw_load", "stored in data://", true, false},
-    {"spec", "values", "strings", "enum", "FW_ENUM's names", "its values", true, false},
-    {"spec", "constants", "array:constant", "msg", "the .msg's constants", "its constants", true, false},
-    {"spec", "request", "array:field", "service", "struct Request's members", "the service's request fields", true, false},
-    {"spec", "response", "array:field", "service", "struct Response's members", "the service's response fields", true, false},
-    {"spec", "function", "string", "file_validator", "FW_REGISTER_FILE_VALIDATOR's function", "the function that checks a file", true, false},
-    {"spec", "derived", "any", "*", "", "what fw spec check derives; ignored when read", true, false},
+     "*", "FW_REGISTER_*, FW_PARAMS, FW_HARDWARE, FW_ENUM", "what it registers", true},
+    {"spec", "name", "string", "*", "the registration's first argument", "a block: its function or class; a struct: its C++ name", true},
+    {"spec", "file", "string", "*", "", "where it is; a new one goes where fw puts its kind", false},
+    {"spec", "namespace", "string", "params,hardware,type,enum,service", "", "the struct's namespace", false},
+    {"spec", "form", "enum:function|class", "algorithm,bt_action,bt_condition", "FW_REGISTER_*(_CLASS)", "a function, or a class whose members keep state", false},
+    {"spec", "inputs", "array:input", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin,ros_output,tf_output", "INPUTS, ON, ON_SYNC, ON_EMERGENCY", "what it reads", false},
+    {"spec", "outputs", "array:output", "algorithm,bt_action,bt_stateful,device,driver,mcap_driver,fs_plugin,ros_input", "OUTPUTS", "what it sends", false},
+    {"spec", "resources", "array:resource", "algorithm,bt_action,bt_stateful,bt_condition", "RESOURCES", "the shared state it uses", false},
+    {"spec", "calls", "array:call", "algorithm", "CALLS", "the services it calls", false},
+    {"spec", "serves", "array:serve", "algorithm,fs_plugin", "SERVES", "the services it provides", false},
+    {"spec", "handlers", "array:handler", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin", "ON, ON_PERIOD, ON_EOS, ON_CONFIGURE, ...", "a class's handlers", false},
+    {"spec", "period", "object:period", "algorithm,device", "PERIOD(t, catchup)", "a timer: what starts a function with no trigger input; how often a device reads outside a group", false},
+    {"spec", "options", "object:options", "algorithm,bt_action,bt_stateful", "OPTIONS(...)", "the block's options", false},
+    {"spec", "params", "type", "driver,fs_plugin", "PARAMS(T)", "its parameters' structure", false},
+    {"spec", "prefix", "string", "fs_plugin", "PREFIX(\"x\")", "the URI prefix and folder", false},
+    {"spec", "one_instance", "boolean", "fs_plugin", "ONE_INSTANCE", "one instance of a file in the whole graph", false},
+    {"spec", "srv", "type", "ros_service_in,ros_service_out", "the registration's second argument", "the service type", false},
+    {"spec", "on_error", "string", "ros_service_in", "the registration's third argument", "the function that answers when the call fails", false},
+    {"spec", "hints", "object:hints", "driver", "", "what only a new file's body uses; not read back", false},
+    {"spec", "id", "string", "type,enum", "FW_REGISTER_TYPE, FW_ENUM", "its type ID, <package>/<Name>", false},
+    {"spec", "fields", "array:field", "params,hardware,type,msg", "FIELD(...), the struct's members", "its fields", false},
+    {"spec", "groups", "array:group", "params", "GROUP(...)", "its groups", false},
+    {"spec", "wire", "type", "type", "FW_REGISTER_TYPE's third argument", "the .msg it crosses boxes as", false},
+    {"spec", "adapter", "boolean", "type", "rclcpp::TypeAdapter", "its TypeAdapter to the wire .msg: in its header when it is new", false},
+    {"spec", "view", "object:view", "type", "VIEW(msg, &fn)", "what a tap records of it", false},
+    {"spec", "cow", "boolean", "type", "FW_COW_TYPE", "copy on write: every member, in order", false},
+    {"spec", "tile", "enum:checked|unchecked", "type", "FW_TILE_TYPE, FW_TILE_UNCHECKED", "a tile type", false},
+    {"spec", "store", "boolean", "type", "fw_save, fw_load", "stored in data://", false},
+    {"spec", "values", "strings", "enum", "FW_ENUM's names", "its values", false},
+    {"spec", "constants", "array:constant", "msg", "the .msg's constants", "its constants", false},
+    {"spec", "request", "array:field", "service", "struct Request's members", "the service's request fields", false},
+    {"spec", "response", "array:field", "service", "struct Response's members", "the service's response fields", false},
+    {"spec", "function", "string", "file_validator", "FW_REGISTER_FILE_VALIDATOR's function", "the function that checks a file", false},
+    {"spec", "derived", "any", "*", "", "what fw spec check derives; ignored when read", false},
 
-    {"type", "id", "string", "", "", "the type ID: fw types lists them", true, false},
-    {"type", "cpp", "string", "", "", "the C++ spelling, as a file has it; written as it is (BE12: it may not build)", true, false},
-    {"cpp", "cpp", "string", "", "", "C++ as written; only the build checks it", true, true},
+    {"type", "id", "string", "", "", "the type ID: fw types lists them", false},
+    {"type", "cpp", "string", "", "", "the C++ spelling, as a file has it; written as it is, so it may not build", false},
+    {"cpp", "cpp", "string", "", "", "C++ as written; only the build checks it", true},
 
-    {"input", "name", "string", "", "the port's name", "the port's name", true, true},
-    {"input", "type", "type", "", "the port's type", "the type it reads", true, false},
-    {"input", "role", "enum:trigger|latest|sync|inout", "algorithm,bt_action,bt_stateful,bt_condition,device", "trigger, latest, sync, inout", "trigger: runs it; latest: the newest value; sync: paired by time; inout: a BT leaf's", true, false},
-    {"input", "queue", "object:queue", "algorithm,fs_plugin", "QUEUE(n, policy)", "its queue", true, false},
-    {"input", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
-    {"input", "init", "value", "algorithm,bt_action,bt_stateful,bt_condition,device", "INIT(v)", "its value before any comes", true, false},
-    {"input", "coalesce", "boolean", "fs_plugin", "COALESCE", "only the latest matters", true, false},
-    {"input", "optional", "boolean", "algorithm,bt_action,bt_condition", "fw::Optional<const T&>", "a latest input the one handler of a function or operator() may run without (1.1)", true, false},
-    {"input", "watchdog", "duration", "algorithm", "WATCHDOG(\"port\", t)", "a command's watchdog: SAFE_STOP when none comes for this long", true, false},
+    {"input", "name", "string", "", "the port's name", "the port's name", true},
+    {"input", "type", "type", "", "the port's type", "the type it reads", false},
+    {"input", "role", "enum:trigger|latest|sync|inout", "algorithm,bt_action,bt_stateful,bt_condition,device", "trigger, latest, sync, inout", "trigger: runs it; latest: the newest value; sync: paired by time; inout: a BT leaf's", false},
+    {"input", "queue", "object:queue", "algorithm,fs_plugin", "QUEUE(n, policy)", "its queue", false},
+    {"input", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", false},
+    {"input", "init", "value", "algorithm,bt_action,bt_stateful,bt_condition,device", "INIT(v)", "its value before any comes", false},
+    {"input", "coalesce", "boolean", "fs_plugin", "COALESCE", "only the latest matters", false},
+    {"input", "optional", "boolean", "algorithm,bt_action,bt_condition", "fw::Optional<const T&>", "a latest input the one handler of a function or operator() may run without (1.1)", false},
+    {"input", "watchdog", "duration", "algorithm", "WATCHDOG(\"port\", t)", "a command's watchdog: SAFE_STOP when none comes for this long", false},
 
-    {"output", "name", "string", "", "the port's name", "the port's name", true, true},
-    {"output", "type", "type", "", "the port's type", "the type it sends", true, false},
-    {"output", "stream", "integer", "", "STREAM(n)", "a stream: the depth of the queues it feeds", true, false},
-    {"output", "guaranteed", "boolean", "fs_plugin", "GUARANTEED", "it has a value once configure is done", true, false},
-    {"output", "device", "boolean", "algorithm", "SAFE_STOP's EMITS", "what a device is written: SAFE_STOP sends its stop value", true, false},
+    {"output", "name", "string", "", "the port's name", "the port's name", true},
+    {"output", "type", "type", "", "the port's type", "the type it sends", false},
+    {"output", "stream", "integer", "", "STREAM(n)", "a stream: the depth of the queues it feeds", false},
+    {"output", "guaranteed", "boolean", "fs_plugin", "GUARANTEED", "it has a value once configure is done", false},
+    {"output", "device", "boolean", "algorithm", "SAFE_STOP's EMITS", "what a device is written: SAFE_STOP sends its stop value", false},
 
-    {"resource", "name", "string", "", "the port's name", "the port's name", true, true},
-    {"resource", "type", "type", "", "the resource's type", "the resource's type", true, false},
-    {"resource", "access", "enum:read|write|read_write", "", "read, write, read_write", "read with others, write alone; read_write is a fw::File's", true, false},
-    {"resource", "nonblocking", "boolean", "", "NONBLOCKING", "read without waiting for a writer", true, false},
+    {"resource", "name", "string", "", "the port's name", "the port's name", true},
+    {"resource", "type", "type", "", "the resource's type", "the resource's type", false},
+    {"resource", "access", "enum:read|write|read_write", "", "read, write, read_write", "read with others, write alone; read_write is a fw::File's", false},
+    {"resource", "nonblocking", "boolean", "", "NONBLOCKING", "read without waiting for a writer", false},
 
-    {"call", "name", "string", "", "the call port's name", "the call port's name", true, true},
-    {"call", "srv", "type", "", "the service type", "the service type", true, true},
-    {"call", "max_inflight", "integer", "", "MAX_INFLIGHT(n)", "calls at once", true, false},
-    {"call", "timeout", "duration", "", "TIMEOUT(t)", "how long a reply may take", true, false},
+    {"call", "name", "string", "", "the call port's name", "the call port's name", true},
+    {"call", "srv", "type", "", "the service type", "the service type", true},
+    {"call", "max_inflight", "integer", "", "MAX_INFLIGHT(n)", "calls at once", false},
+    {"call", "timeout", "duration", "", "TIMEOUT(t)", "how long a reply may take", false},
 
-    {"serve", "name", "string", "", "the serve port's name", "the serve port's name", true, true},
-    {"serve", "srv", "type", "", "the service type", "the service type", true, true},
+    {"serve", "name", "string", "", "the serve port's name", "the serve port's name", true},
+    {"serve", "srv", "type", "", "the service type", "the service type", true},
 
     {"handler", "kind", "enum:data|sync|sync_timeout|period|eos|configure|activate|deactivate|cleanup|reply|serve|emergency|safe_stop|read|tick|start|running|halted|file_changed",
      "", "ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, ON_EMERGENCY, SAFE_STOP, ON_READ, ON_TICK, ON_START, ON_RUNNING, ON_HALTED, ON_FILE_CHANGED",
-     "what runs it", true, true},
-    {"handler", "method", "string", "", "&Cls::method", "the member function", true, false},
-    {"handler", "triggers", "strings", "", "the ports that run it", "the trigger port, or the sync group", true, false},
-    {"handler", "period", "duration", "algorithm", "ON_PERIOD(t, ...)", "its timer", true, false},
-    {"handler", "catchup", "boolean", "algorithm", "catchup", "a missed period is run, not skipped", true, false},
-    {"handler", "timeout", "duration", "algorithm", "SYNC_TIMEOUT(t, ...)", "how long a sync group waits", true, false},
-    {"handler", "uses", "array:use", "", "USES(...)", "the latest inputs, resources and call ports it uses", true, false},
-    {"handler", "emits", "strings", "", "EMITS(...)", "the outputs it may send", true, false},
-    {"handler", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
-    {"handler", "call", "string", "algorithm", "CALLS", "the call port whose replies it handles", true, false},
-    {"handler", "serve", "string", "algorithm,fs_plugin", "SERVES", "the serve port whose requests it handles", true, false},
+     "what runs it", true},
+    {"handler", "method", "string", "", "&Cls::method", "the member function", false},
+    {"handler", "triggers", "strings", "", "the ports that run it", "the trigger port, or the sync group", false},
+    {"handler", "period", "duration", "algorithm", "ON_PERIOD(t, ...)", "its timer", false},
+    {"handler", "catchup", "boolean", "algorithm", "catchup", "a missed period is run, not skipped", false},
+    {"handler", "timeout", "duration", "algorithm", "SYNC_TIMEOUT(t, ...)", "how long a sync group waits", false},
+    {"handler", "uses", "array:use", "", "USES(...)", "the latest inputs, resources and call ports it uses", false},
+    {"handler", "emits", "strings", "", "EMITS(...)", "the outputs it may send", false},
+    {"handler", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", false},
+    {"handler", "call", "string", "algorithm", "CALLS", "the call port whose replies it handles", false},
+    {"handler", "serve", "string", "algorithm,fs_plugin", "SERVES", "the serve port whose requests it handles", false},
 
-    {"use", "port", "string", "", "USES(\"port\")", "a latest input, a resource or a call port", true, true},
-    {"use", "optional", "boolean", "", "fw::Optional", "it may run without a value", true, false},
+    {"use", "port", "string", "", "USES(\"port\")", "a latest input, a resource or a call port", true},
+    {"use", "optional", "boolean", "", "fw::Optional", "it may run without a value", false},
 
-    {"period", "period", "duration", "", "PERIOD(t)", "the period", true, true},
-    {"period", "catchup", "boolean", "", "catchup", "a missed period is run, not skipped", true, false},
+    {"period", "period", "duration", "", "PERIOD(t)", "the period", true},
+    {"period", "catchup", "boolean", "", "catchup", "a missed period is run, not skipped", false},
 
-    {"options", "threads", "integer", "", "THREADS(n)", "its thread budget", true, false},
-    {"options", "reentrant", "boolean", "algorithm", "FW_REENTRANT", "it may run more than once at a time", true, false},
-    {"options", "restart_process", "boolean", "algorithm", "RESTART_PROCESS", "a restart restarts the whole process", true, false},
-    {"options", "sync_exact", "boolean", "algorithm", "SYNC_EXACT", "a sync group pairs equal times only", true, false},
-    {"options", "sync_slop", "duration", "algorithm", "SYNC_SLOP(t)", "the widest span a sync group pairs", true, false},
-    {"options", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
+    {"options", "threads", "integer", "", "THREADS(n)", "its thread budget", false},
+    {"options", "reentrant", "boolean", "algorithm", "FW_REENTRANT", "it may run more than once at a time", false},
+    {"options", "restart_process", "boolean", "algorithm", "RESTART_PROCESS", "a restart restarts the whole process", false},
+    {"options", "sync_exact", "boolean", "algorithm", "SYNC_EXACT", "a sync group pairs equal times only", false},
+    {"options", "sync_slop", "duration", "algorithm", "SYNC_SLOP(t)", "the widest span a sync group pairs", false},
+    {"options", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", false},
 
-    {"queue", "depth", "integer", "", "QUEUE(n, ...)", "how many it holds", true, true},
-    {"queue", "policy", "enum:drop_oldest|drop_newest", "", "QUEUE(..., policy)", "what goes when it is full", true, true},
+    {"queue", "depth", "integer", "", "QUEUE(n, ...)", "how many it holds", true},
+    {"queue", "policy", "enum:drop_oldest|drop_newest", "", "QUEUE(..., policy)", "what goes when it is full", true},
 
-    {"hints", "loop_period", "duration", "", "ctx.sleep_period(...) in the driver's body", "how often its loop runs", true, false},
+    {"hints", "loop_period", "duration", "", "ctx.sleep_period(...) in the driver's body", "how often its loop runs", false},
 
-    {"field", "name", "string", "", "FIELD(name, ...), the member", "the member's name", true, true},
-    {"field", "type", "field_type", "", "the member's type", "bool, string, float32, float64, int8..int64, uint8..uint64, a type ID; T[], T[N]; or {id, cpp} with the file's spelling (1.2)", true, true},
-    {"field", "default", "field_value", "params", "DEFAULT(v) and the member's first value", "a parameter's default", true, false},
-    {"field", "init", "field_value", "type,service", "the member's first value", "a type's member's first value", true, false},
-    {"field", "min", "number", "params", "RANGE(min, ...)", "its smallest value", true, false},
-    {"field", "max", "number", "params", "RANGE(..., max)", "its largest value", true, false},
-    {"field", "desc", "string", "params,hardware", "DESC(\"...\")", "what it is", true, false},
-    {"field", "key", "string", "params,hardware", "KEY(\"k\")", "its key in the YAML when it is not its name", true, false},
-    {"field", "unit", "string", "params,hardware", "UNIT(\"m\")", "a number's unit (fw/units.hpp)", true, false},
-    {"field", "group", "string", "params", "GROUP(\"g\", ...)", "its group", true, false},
+    {"field", "name", "string", "", "FIELD(name, ...), the member", "the member's name", true},
+    {"field", "type", "field_type", "", "the member's type", "bool, string, float32, float64, int8..int64, uint8..uint64, a type ID; T[], T[N]; or {id, cpp} with the file's spelling (1.2)", true},
+    {"field", "default", "field_value", "params", "DEFAULT(v) and the member's first value", "a parameter's default", false},
+    {"field", "init", "field_value", "type,service", "the member's first value", "a type's member's first value", false},
+    {"field", "min", "number", "params", "RANGE(min, ...)", "its smallest value", false},
+    {"field", "max", "number", "params", "RANGE(..., max)", "its largest value", false},
+    {"field", "desc", "string", "params,hardware", "DESC(\"...\")", "what it is", false},
+    {"field", "key", "string", "params,hardware", "KEY(\"k\")", "its key in the YAML when it is not its name", false},
+    {"field", "unit", "string", "params,hardware", "UNIT(\"m\")", "a number's unit (fw/units.hpp)", false},
+    {"field", "group", "string", "params", "GROUP(\"g\", ...)", "its group", false},
 
-    {"group", "name", "string", "", "GROUP(\"g\", ...)", "the group's name", true, true},
-    {"group", "persist", "enum:ask|never", "", "PERSIST(ask|never)", "whether a change is offered to be kept", true, false},
-    {"group", "apply_immediate", "boolean", "", "APPLY(immediate)", "a proposal applies at once", true, false},
+    {"group", "name", "string", "", "GROUP(\"g\", ...)", "the group's name", true},
+    {"group", "persist", "enum:ask|never", "", "PERSIST(ask|never)", "whether a change is offered to be kept", false},
+    {"group", "apply_immediate", "boolean", "", "APPLY(immediate)", "a proposal applies at once", false},
 
-    {"view", "msg", "type", "", "VIEW(msg, ...)", "the .msg a tap records", true, true},
-    {"view", "fn", "string", "", "VIEW(..., &fn)", "the function that makes it", true, true},
+    {"view", "msg", "type", "", "VIEW(msg, ...)", "the .msg a tap records", true},
+    {"view", "fn", "string", "", "VIEW(..., &fn)", "the function that makes it", true},
 
-    {"constant", "name", "string", "", "the constant's name", "the constant's name", true, true},
-    {"constant", "type", "string", "", "the constant's type", "the constant's type", true, true},
-    {"constant", "value", "value", "", "the constant's value", "the constant's value", true, true},
+    {"constant", "name", "string", "", "the constant's name", "the constant's name", true},
+    {"constant", "type", "string", "", "the constant's type", "the constant's type", true},
+    {"constant", "value", "value", "", "the constant's value", "the constant's value", true},
 };
 
 const Key* find_key(const std::string& object, const std::string& name) {
@@ -392,16 +385,16 @@ std::string schema_property(const Key& k) {
     else if (v != "any") s += "\"$ref\":\"#/$defs/" + v + "\",";
     s += "\"description\":" + json_string(k.doc) + ",\"x-fw-clause\":" + json_string(k.clause);
     if (k.kinds[0] != '\0') s += ",\"x-fw-kinds\":" + strings_json(kinds_of(k));
-    return s + ",\"x-fw-written\":" + (k.written ? "true" : "false") + "}";
+    return s + "}";
 }
 std::string schema_json() {
     std::vector<std::string> objects;
     for (const auto& k : kKeys)
         if (std::find(objects.begin(), objects.end(), k.object) == objects.end()) objects.push_back(k.object);
     std::string s = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"fw_spec-1.0\",\"title\":\"fw_spec 1.0\","
-                    "\"description\":\"What fw scaffold makes, as fw spec reads it (block editor plan, the spec's schema)\","
+                    "\"description\":\"What fw scaffold makes, as fw spec reads it\","
                     "\"x-fw-version\":\"" + std::string(kVersion) + "\",\"x-fw-kinds\":" + strings_json(kKinds) +
-                    ",\"x-fw-written-kinds\":" + strings_json(kWrittenKinds) + ",\"$ref\":\"#/$defs/spec\",\"$defs\":{";
+                    ",\"$ref\":\"#/$defs/spec\",\"$defs\":{";
     for (const auto& o : objects) {
         std::string props, required;
         for (const auto& k : kKeys) {
@@ -416,20 +409,19 @@ std::string schema_json() {
          "{\"$ref\":\"#/$defs/cpp\"},{\"const\":\"unbounded\"}]},"
          "\"value\":{\"oneOf\":[{\"type\":[\"number\",\"boolean\",\"string\"]},{\"$ref\":\"#/$defs/cpp\"}]},"
          "\"field_type\":{\"description\":\"bool, string, float32, float64, int8..int64, uint8..uint64, or a type ID; then [] or [N]; "
-         "or {id, cpp}: the file's spelling of it (1.2)\",\"oneOf\":[{\"type\":\"string\"},{\"$ref\":\"#/$defs/type\"}]},"
-         "\"field_value\":{\"description\":\"a literal of the field's type, a list's as a JSON array (1.2), or C++\","
+         "or {id, cpp}: the file's spelling of it\",\"oneOf\":[{\"type\":\"string\"},{\"$ref\":\"#/$defs/type\"}]},"
+         "\"field_value\":{\"description\":\"a literal of the field's type, a list's as a JSON array, or C++\","
          "\"oneOf\":[{\"type\":[\"number\",\"boolean\",\"string\"]},{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/field_value\"}},"
          "{\"$ref\":\"#/$defs/cpp\"}]}}}";
     return s;
 }
 std::string schema_text() {
-    std::string s = std::string("fw_spec ") + kVersion + ": the keys of each kind; * is not written by this fw yet (fw spec schema --json: the JSON Schema)\n";
+    std::string s = std::string("fw_spec ") + kVersion + ": the keys of each kind (fw spec schema --json: the JSON Schema)\n";
     for (const auto& kind : kKinds) {
-        const bool written = std::find(kWrittenKinds.begin(), kWrittenKinds.end(), kind) != kWrittenKinds.end();
-        s += "  " + kind + (written ? "" : "*") + ":";
+        s += "  " + kind + ":";
         for (const auto& k : kKeys)
             if (std::string(k.object) == "spec" && applies(k, kind) && std::string(k.name) != "derived")
-                s += " " + std::string(k.name) + (k.written ? "" : "*");
+                s += " " + std::string(k.name);
         s += "\n";
     }
     std::vector<std::string> objects;
@@ -438,13 +430,13 @@ std::string schema_text() {
     for (const auto& o : objects) {
         s += "  " + o + ":";
         for (const auto& k : kKeys)
-            if (o == k.object) s += " " + std::string(k.name) + (k.written ? "" : "*");
+            if (o == k.object) s += " " + std::string(k.name);
         s += "\n";
     }
     return s;
 }
 
-// ---- Reading a spec (BE2): strictly, the first problem only ----
+// ---- Reading a spec: strictly, the first problem only ----
 struct Reader {
     SpecResult& out;
     std::string kind;
@@ -467,7 +459,7 @@ struct Reader {
         v = n.Scalar() == "true";
         return true;
     }
-    // A JSON number, as its text (RANGE's bounds, block editor plan 1.6b)
+    // A JSON number, as its text (RANGE's bounds)
     bool number(const YAML::Node& n, const std::string& path, std::string& v) {
         if (!plain(n) || !json_number(n.Scalar())) return fail(path, "expected a number");
         v = n.Scalar();
@@ -481,8 +473,7 @@ struct Reader {
         v = std::stoll(s);
         return true;
     }
-    // A map's keys against kKeys: one it does not have, one of another kind, one this fw does not write yet; then
-    // the ones it must have
+    // A map's keys against kKeys: one it does not have, one of another kind; then the ones it must have
     bool keys(const YAML::Node& n, const std::string& object, const std::string& path) {
         if (!n.IsMap()) return fail(path.empty() ? "" : path, "expected an object");
         const bool top = object == "spec";
@@ -492,14 +483,13 @@ struct Reader {
             const Key* k = find_key(object, key);
             if (!k) return fail(at, fmt("unknown key '%s'", key.c_str()));
             if (top && !applies(*k, kind)) return fail(at, fmt("'%s' does not apply to a %s", key.c_str(), kind.c_str()));
-            if (!k->written) return fail(at, fmt("'%s' is not written by this fw yet (block editor plan, phase 1)", key.c_str()));
         }
         for (const auto& k : kKeys)
             if (object == k.object && k.required && (!top || applies(k, kind)) && !n[k.name])
                 return fail(path, fmt("'%s' is missing", k.name));
         return true;
     }
-    // A type: its ID, and its spelling (cpp) where a key takes one (block editor plan 1.6a): written as it is
+    // A type: its ID, and its spelling (cpp) where a key takes one: written as it is
     bool type(const YAML::Node& n, const std::string& path, std::string& id, std::string* cpp = nullptr, const char* why_id = nullptr) {
         if (!keys(n, "type", path)) return false;
         if (n["cpp"] && !cpp) return fail(path + "/cpp", fmt("fw writes %s's C++ itself: give its ID only", why_id ? why_id : "it"));
@@ -624,7 +614,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             return true;
         }))
         return false;
-    // Call and serve ports (block editor plan 1.4c): a name of their own, and a .srv
+    // Call and serve ports: a name of their own, and a .srv
     auto service = [&](const YAML::Node& p, const std::string& at, const char* object, CallPort& c) {
         if (!rd.keys(p, object, at) || !rd.string(p["name"], at + "/name", c.name)) return false;
         if (!is_identifier(c.name))
@@ -685,7 +675,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             return true;
         }))
         return false;
-    // Handlers (block editor plan 1.4b): written as given; what one leaves out is none, but a method it does not name
+    // Handlers: written as given; what one leaves out is none, but a method it does not name
     // is fw's, and a sync handler's triggers are the sync group. fw writes its own for each start source none of them
     // takes (scaffold_block). An emergency handler also says which input is the emergency's, and a period handler a
     // class's timer.
@@ -752,7 +742,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
                     return rd.fail(at + "/max_wait", "MAX_WAIT is a data, sync, reply or serve handler's (ON, ON_SYNC, CALLS, SERVES)");
                 if (!rd.duration(h["max_wait"], at + "/max_wait", v.max_wait, true)) return false;
             }
-            // A reply handler's call port, a serve handler's serve port (block editor plan 1.4c)
+            // A reply handler's call port, a serve handler's serve port
             for (const auto& [key, kind, port] : {std::tuple<const char*, const char*, std::string*>{"call", "reply", &v.call},
                                                   std::tuple<const char*, const char*, std::string*>{"serve", "serve", &v.serve}}) {
                 if (h[key]) {
@@ -784,7 +774,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
         r.period_path = "/period/period";
         if (doc["period"]["catchup"] && !rd.boolean(doc["period"]["catchup"], "/period/catchup", r.period_catchup)) return false;
     }
-    // A ROS service's .srv, and ROS_SERVICE_IN's function that answers a call that does not end ok (1.5a)
+    // A ROS service's .srv, and ROS_SERVICE_IN's function that answers a call that does not end ok
     if (doc["srv"]) {
         if (!rd.type(doc["srv"], "/srv", r.srv, nullptr, "a ROS service's .srv")) return false;
         r.srv_path = "/srv/id";
@@ -794,7 +784,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
         if (!is_identifier(r.on_error))
             return rd.fail("/on_error", fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit", r.on_error.c_str()));
     }
-    if (doc["params"] && r.kind == "fs_plugin") {  // a filesystem plugin's PARAMS(T), beside its write ports (1.5b)
+    if (doc["params"] && r.kind == "fs_plugin") {  // a filesystem plugin's PARAMS(T), beside its write ports
         if (!rd.type(doc["params"], "/params", r.plugin_params, &r.plugin_params_cpp)) return false;
         r.plugin_params_path = "/params/id";
     } else if (doc["params"]) {  // a driver's PARAMS(T): fw scaffold's input params
@@ -840,7 +830,7 @@ std::string integer_literal(const std::string& base, const std::string& v, std::
     return {};
 }
 
-// A field's value (spec §0.3, fw_spec 1.2): a literal of its type, a list's as a JSON array, or C++ as written
+// A field's value: a literal of its type, a list's as a JSON array, or C++ as written
 bool field_value(Reader& rd, const YAML::Node& v, const std::string& at, const FieldShape* shape, std::size_t dims, std::string& out) {
     if (v.IsMap()) {
         if (!rd.keys(v, "cpp", at) || !rd.string(v["cpp"], at + "/cpp", out)) return false;
@@ -885,7 +875,7 @@ bool in_range(Reader& rd, const YAML::Node& v, const std::string& at, double lo,
     return (d >= lo && d <= hi) || rd.fail(at, fmt("%s is outside RANGE(%s)", v.Scalar().c_str(), range.c_str()));
 }
 
-// A msg (block editor plan 1.6d): its fields as .msg writes them, and its constants
+// A msg: its fields as .msg writes them, and its constants
 bool read_msg(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     if (!rd.each(doc["fields"], "/fields", [&](const YAML::Node& p, const std::string& at) {
             StructField f;
@@ -946,7 +936,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                 return rd.fail(at + "/name", fmt("'%s' cannot be a field's name: letters, digits and _, not starting with a digit", f.name.c_str()));
             if (std::any_of(dst.begin(), dst.end(), [&](const StructField& o) { return o.name == f.name; }))
                 return rd.fail(at + "/name", fmt("field '%s' is given twice", f.name.c_str()));
-            // Its type: a FieldType, or {id, cpp} with the file's spelling, written as it is (fw_spec 1.2)
+            // Its type: a FieldType, or {id, cpp} with the file's spelling, written as it is
             std::string type_at = at + "/type";
             if (p["type"].IsMap()) {
                 if (!rd.type(p["type"], type_at, f.type, &f.cpp)) return false;
@@ -958,9 +948,9 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             std::string why;
             const bool shaped = !f.type.empty();
             if (shaped && !field_shape(f.type, shape, why)) return rd.fail(type_at, why);
-            if (params || hardware) {  // read from YAML by its type (§4.8)
+            if (params || hardware) {  // read from YAML by its type
                 if (!shaped) return rd.fail(at + "/type", fmt("a %s field is read from YAML by its type: give its FieldType (id)", params ? "FW_PARAMS" : "FW_HARDWARE"));
-                // Another FW_PARAMS struct (1.6b): its ID is its C++ name, so it has no '/'
+                // Another FW_PARAMS struct: its ID is its C++ name, so it has no '/'
                 if (params && !shape.scalar() && shape.base.find('/') != std::string::npos)
                     return rd.fail(type_at, fmt("a FW_PARAMS field is a number, bool, string, a list of them or another FW_PARAMS struct: %s is none",
                                                 shape.base.c_str()));
@@ -980,7 +970,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                 if (!params && !hardware) return rd.fail(at + "/unit", "a unit is a parameter's or a FW_HARDWARE field's (UNIT)");
                 if (!rd.string(unit, at + "/unit", f.unit) || !one_line(rd, f.unit, at + "/unit", "a unit")) return false;
             }
-            // A parameter's options (block editor plan 1.6b): RANGE, DESC, KEY, its GROUP
+            // A parameter's options: RANGE, DESC, KEY, its GROUP
             if (!params && !hardware)
                 for (const char* k : {"min", "max", "desc", "key", "group"})
                     if (p[k]) return rd.fail(at + "/" + k, fmt("%s is a parameter's or a FW_HARDWARE field's", k));
@@ -1018,7 +1008,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     };
     if (service) return read_fields(doc["request"], "/request", r.request) && read_fields(doc["response"], "/response", r.response);
     if (!read_fields(doc["fields"], "/fields", r.fields)) return false;
-    // FW_PARAMS's GROUPs (1.6b): each named by a field; one a field names and the list does not has the defaults
+    // FW_PARAMS's GROUPs: each named by a field; one a field names and the list does not has the defaults
     if (!rd.each(doc["groups"], "/groups", [&](const YAML::Node& g, const std::string& at) {
             ViewGroup x;
             x.path = at;
@@ -1037,7 +1027,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             return true;
         }))
         return false;
-    // A type's VIEW, FW_COW_TYPE, FW_TILE_*, fw_save / fw_load; an enum's values (block editor plan 1.6c)
+    // A type's VIEW, FW_COW_TYPE, FW_TILE_*, fw_save / fw_load; an enum's values
     if (const YAML::Node v = doc["view"]) {
         if (!rd.keys(v, "view", "/view") || !rd.type(v["msg"], "/view/msg", r.view_msg, nullptr, "a view's .msg") ||
             !rd.string(v["fn"], "/view/fn", r.view_fn))
@@ -1089,8 +1079,6 @@ bool read_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& s
     if (!doc["kind"]) return rd.fail("/kind", "'kind' is missing");
     if (!rd.string(doc["kind"], "/kind", rd.kind)) return false;
     if (std::find(kKinds.begin(), kKinds.end(), rd.kind) == kKinds.end()) return rd.fail("/kind", fmt("unknown kind '%s'", rd.kind.c_str()));
-    if (std::find(kWrittenKinds.begin(), kWrittenKinds.end(), rd.kind) == kWrittenKinds.end())
-        return rd.fail("/kind", fmt("a %s is not written by this fw yet (block editor plan, phase 1)", rd.kind.c_str()));
     if (!rd.keys(doc, "spec", "")) return false;
     is_block = is_block_kind(rd.kind);
     return is_block ? read_block(rd, doc, block) : read_struct(rd, doc, structure);
@@ -1108,7 +1096,7 @@ bool read_spec(const std::string& text, BlockRequest& block, StructRequest& stru
     return read_spec_node(doc, block, structure, is_block, out);
 }
 
-// The cells of a class's handler matrix that may be ticked (spec §3.3; BE6: the editor draws them, it decides none):
+// The cells of a class's handler matrix that may be ticked (the editor draws them, it decides none):
 // for each handler, each port: trigger (its own), uses (a latest input, which may be optional; an inout port, not in
 // the lifecycle; a resource), emits (an output, from a handler that sends)
 std::string matrix_json(const BlockRequest& r) {
@@ -1117,7 +1105,7 @@ std::string matrix_json(const BlockRequest& r) {
     for (const auto& h : r.handlers) {
         const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" || h.kind == "cleanup";
         const bool sends = !lifecycle && h.kind != "emergency" && h.kind != "safe_stop" && h.kind != "read" && !(device && h.kind == "data") &&
-                           r.kind != "fs_plugin";  // a plugin's handlers send with ctx.emit (§4.8)
+                           r.kind != "fs_plugin";  // a plugin's handlers send with ctx.emit
         std::vector<std::string> cells;
         auto cell = [&](const std::string& port, std::vector<std::string> can) { cells.push_back(json_string(port) + ":" + strings_json(can)); };
         auto mine = [&](const std::string& port) { return std::find(h.triggers.begin(), h.triggers.end(), port) != h.triggers.end(); };
@@ -1130,7 +1118,7 @@ std::string matrix_json(const BlockRequest& r) {
         for (const auto& i : r.inouts) cell(i.name, lifecycle ? std::vector<std::string>{} : std::vector<std::string>{"uses"});
         for (const auto& x : r.resources) cell(x.name, {"uses"});
         // A call port: the reply handler's trigger; used by what calls it, not by the end of the data, the lifecycle or
-        // SAFE_STOP (§4.1). A serve port: its serve handler's trigger only.
+        // SAFE_STOP. A serve port: its serve handler's trigger only.
         const bool calls = !lifecycle && h.kind != "eos" && h.kind != "safe_stop";
         for (const auto& c : r.calls) {
             std::vector<std::string> can;
@@ -1145,10 +1133,10 @@ std::string matrix_json(const BlockRequest& r) {
     return "{" + joined(rows, ",") + "}";
 }
 
-// ---- manifest_view (BE3, spec §4, block editor plan 1.8b) ----
+// ---- manifest_view ----
 // The block's entry in its package's built manifest, as write_block writes it, for what the spec decides: fw spec
-// check's derived.manifest. Oracle 1 compares it with the manifest of what fw scaffold writes, built; oracle 3 with a
-// package's own sources, built. What only the build knows is left out: a type given as C++ only (and so whether it is
+// check's derived.manifest. The tests compare it with the built manifest of what fw scaffold writes, and of a package's
+// own sources. What only the build knows is left out: a type given as C++ only (and so whether it is
 // a FW_PARAMS structure), a resource's cow and store, the source line, a ROS port's defaults. A value given as C++
 // is {"cpp": ...}, which is not compared.
 std::string count_json(const std::string& n) {
@@ -1177,7 +1165,7 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
         if (o.device) devices.push_back(o.name);
     }
     // MAX_WAIT: on a port's tuple; a data or sync handler's is on its first trigger port, a reply or serve handler's
-    // on its call or serve port (§4.3)
+    // on its call or serve port
     std::map<std::string, std::string> waits;
     for (const auto& h : v.handlers) {
         if (h.max_wait.empty()) continue;
@@ -1204,7 +1192,7 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
         inputs.push_back(s);
     };
     for (const auto& p : v.inputs) input(p.name, p.type, p.role == "inout" ? "latest" : p.role, p.role == "inout", &p);
-    // A driver's or a plugin's PARAMS(T); an mcap driver's play settings (spec §4)
+    // A driver's or a plugin's PARAMS(T); an mcap driver's play settings
     if (k == "mcap_driver") input("params", {"fw::ros::McapPlay", ""}, "latest", false, nullptr);
     else if (!v.params.id.empty() || !v.params.cpp.empty()) input("params", v.params, "latest", false, nullptr);
     std::vector<std::string> outs, calls, serves, resources;
@@ -1227,7 +1215,7 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
         resources.push_back("{\"name\":" + json_string(x.name) + "," + type(x.type) + "\"write\":" + b(x.role == "write" || x.role == "read_write") +
                             ",\"nonblocking\":" + b(x.nonblocking) + (x.type.id.empty() ? "" : ",\"file\":" + b(x.type.id == "fw/File")) + "}");
     // The handlers: what each uses, split as the manifest has it (inputs, resources, call ports); an inout port is
-    // optional there (§4.13)
+    // optional there
     std::vector<std::string> handlers;
     auto handler = [&](const std::string& name, const std::string& kind, const std::vector<std::string>& triggers, const std::vector<ViewUse>& uses,
                        const std::vector<std::string>& emits, const std::string& period, bool catchup, const std::string& timeout, bool emergency,
@@ -1247,7 +1235,7 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
     };
     // A function's or operator()'s one handler: named after the block or operator(); it USES every latest input and
     // resource, EMITS every output; a BT leaf's ticks, an algorithm's runs on its trigger inputs, its sync group or its
-    // timer (spec §4)
+    // timer
     if (v.form == "function" || call_operator) {
         std::vector<ViewUse> uses;
         std::vector<std::string> triggers;
@@ -1269,11 +1257,11 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
     bool watches = false;
     for (const auto& h : v.handlers) {
         if (h.kind == "file_changed") {
-            watches = true;  // the block's watches_file (BE13)
+            watches = true;  // the block's watches_file
             continue;
         }
         const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" || h.kind == "cleanup";
-        if (k == "fs_plugin" && lifecycle) continue;  // in the plugin's own thunk table, not the handlers (spec §4)
+        if (k == "fs_plugin" && lifecycle) continue;  // in the plugin's own thunk table, not the handlers
         const auto kind = kinds.find(h.kind);
         if (kind == kinds.end()) continue;
         // SAFE_STOP sends what writes a device; a device's read sends every output (no EMITS)
@@ -1296,14 +1284,14 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
 
 std::string derived_json(const BlockRequest& block, bool is_block, const SpecResult& out) {
     std::string s = "{\"actuator\":" + std::string(out.actuator ? "true" : "false");
-    // The ROS boundary and mcap drivers have no code of their own, so no form (1.5a)
+    // The ROS boundary and mcap drivers have no code of their own, so no form
     static const std::vector<std::string> formless = {"mcap_driver", "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out"};
     if (is_block && std::find(formless.begin(), formless.end(), block.kind) == formless.end()) {
         const bool cls = block.as_class || out.actuator || block.kind == "device" || block.kind == "bt_stateful" || block.kind == "fs_plugin";
         s += ",\"form\":{\"value\":\"" + std::string(block.kind == "driver" ? "function" : cls ? "class" : "function") +
              "\",\"forced_by\":" + (out.forced_by.empty() ? "null" : json_string(out.forced_by)) + "}";
     }
-    if (is_block || !out.signatures.empty()) {  // a file validator's function too (1.5c)
+    if (is_block || !out.signatures.empty()) {  // a file validator's function too
         std::vector<std::string> sigs;
         for (const auto& [fn, sig] : out.signatures) sigs.push_back(json_string(fn) + ":" + json_string(sig));
         s += ",\"signatures\":{" + joined(sigs, ",") + "}";
@@ -1311,7 +1299,7 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
     if (is_block) s += ",\"matrix\":" + matrix_json(block) + ",\"manifest\":" + manifest_view(block_view(block, out), block.call_operator);
     std::vector<std::string> writes;
     if (!out.file.empty()) writes.push_back(out.file);
-    writes.insert(writes.end(), out.more_files.begin(), out.more_files.end());  // a type's .cpp (1.6c)
+    writes.insert(writes.end(), out.more_files.begin(), out.more_files.end());  // a type's .cpp
     std::vector<std::string> files_kv;
     for (const auto& [rel, content] : out.files) files_kv.push_back(json_string(rel) + ":" + json_string(content));
     return s + ",\"writes\":" + strings_json(writes) + ",\"files\":{" + joined(files_kv, ",") + "},\"build\":" + strings_json(out.packages) + "}";
@@ -1363,7 +1351,7 @@ bool json_literal(const std::string& v) {
     return json_number(v);
 }
 std::string value_json(const std::string& v) { return json_literal(v) ? v : "{\"cpp\":" + json_string(v) + "}"; }
-// A list's value, {1, 0, 0}, as a JSON array when each of its values is a literal (fw_spec 1.2); false otherwise
+// A list's value, {1, 0, 0}, as a JSON array when each of its values is a literal; false otherwise
 bool list_json(const std::string& v, std::size_t dims, std::string& out) {
     const std::string t = strip(v);
     if (t.size() < 2 || t.front() != '{' || t.back() != '}') return false;
@@ -1423,7 +1411,7 @@ ViewHandler handler(const char* kind, const std::string& method, std::vector<std
 }  // namespace
 
 namespace {
-// A reply handler for each call port, a serve handler for each serve port (block editor plan 1.4c)
+// A reply handler for each call port, a serve handler for each serve port
 void services(const BlockRequest& r, const std::vector<std::string>& uses, const std::vector<std::string>& outputs, std::vector<ViewHandler>& out) {
     for (const auto& c : r.calls) {
         out.push_back(handler("reply", "on_" + c.name + "_reply", {}, use_list(uses), outputs));
@@ -1463,7 +1451,7 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
         } else {
             out.push_back(handler("start", "start", {}, use_list(cat(ins, resources)), outputs));
             out.push_back(handler("running", "running", {}, use_list(cat(ins, resources)), outputs));
-            // It is called whether its inputs have values or not (§4.13); a BT leaf's inputs are all latest
+            // It is called whether its inputs have values or not; a BT leaf's inputs are all latest
             out.push_back(handler("halted", "halted", {}, use_list(ins, port_names(r.inputs), true), outputs));
         }
         return out;
@@ -1491,7 +1479,7 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
         services(r, uses, outputs, out);
         if (!r.emergencies.empty())
             out.push_back(handler("emergency", "on_" + r.emergencies[0].name, {r.emergencies[0].name}, use_list(uses), {}));
-        // It may come before any command: its latest inputs are Optional (§4.7); what it EMITS is the outputs' device
+        // It may come before any command: its latest inputs are Optional; what it EMITS is the outputs' device
         out.push_back(handler("safe_stop", "safe_stop", {}, use_list(uses, latest, true), {}));
         return out;
     }
@@ -1579,7 +1567,7 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
     v.kind = r.kind;
     v.name = r.name;
     v.file = out.file;
-    if (r.kind == "file_validator") {  // a function and its registration, no struct (1.5c)
+    if (r.kind == "file_validator") {  // a function and its registration, no struct
         v.function = r.function;
         return v;
     }
@@ -1593,9 +1581,9 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
         v.fields.push_back(x);
     }
     if (!r.to.empty()) v.wire = {r.to, ""};
-    v.groups = r.groups;  // each, as scaffold_struct_request lists them (1.6b)
+    v.groups = r.groups;  // each, as scaffold_struct_request lists them
     if (!r.view_msg.empty()) v.view_msg = {r.view_msg, ""};
-    v.view_fn = r.view_fn;  // ns::fn, as scaffold_struct_request makes it (1.6c)
+    v.view_fn = r.view_fn;  // ns::fn, as scaffold_struct_request makes it
     v.cow = r.cow;
     v.tile = r.tile;
     v.store = r.store;
@@ -1603,13 +1591,13 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
         v.id = !r.id.empty() ? r.id : (pkg + "/" + r.name);
         v.values = r.values;
     }
-    if (r.kind == "msg") {  // no namespace: a .msg is the package's (1.6d)
+    if (r.kind == "msg") {  // no namespace: a .msg is the package's
         v.ns.clear();
         v.fields.clear();
         for (const auto& f : r.fields) v.fields.push_back({f.name, {f.type, ""}, "", "", "", "", "", "", ""});
         v.constants = r.constants;
     }
-    if (r.kind == "service") {  // nested Request and Response structs (fw_spec 1.3, 2a.1)
+    if (r.kind == "service") {  // nested Request and Response structs
         auto conv = [](const std::vector<StructField>& src) {
             std::vector<ViewField> dst;
             for (const auto& f : src)
@@ -1928,7 +1916,7 @@ int spec(int argc, char** argv) {
         if (edit_plan.level == "refused") ok = false;
     }
     if (json) {
-        // The first error, or what may not build (BE12: warnings, block editor plan 1.6a)
+        // The first error, or what may not build (warnings)
         std::vector<std::string> problems;
         if (!ok && !out.problem.empty())
             problems.push_back("{\"severity\":\"error\",\"path\":" + json_string(out.path) + ",\"message\":" + json_string(out.problem) + "}");
@@ -1958,7 +1946,7 @@ int spec(int argc, char** argv) {
     return ok ? 0 : 1;
 }
 
-// ---- A .msg's grammar (block editor plan 1.6d): rosidl's ----
+// ---- A .msg's grammar: rosidl's ----
 namespace {
 const std::vector<std::string> kMsgPrimitives = {"bool",  "byte",   "char",  "float32", "float64", "int8",   "uint8", "int16",
                                                  "uint16", "int32", "uint32", "int64",  "uint64", "string", "wstring"};

@@ -38,7 +38,7 @@ export interface ManifestBlockLike {
   source?: { file: string; line: number } | null;
 }
 
-// ---- Explicit Rename Tracking (D5 / BE8: NEVER guess renames!) ----
+// ---- Renames: only those the user made, never guessed ----
 
 function clonePlain<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
@@ -182,7 +182,7 @@ export function pruneHandlersOnPortRemove(
   return out;
 }
 
-// ---- Manifest -> Read-Only SpecView Fallback (Plan 2b.5) ----
+// ---- Manifest -> Read-Only SpecView Fallback ----
 
 export function manifestBlockToSpec(block: ManifestBlockLike): Record<string, unknown> {
   let kind = block.kind;
@@ -246,7 +246,7 @@ export function manifestBlockToSpec(block: ManifestBlockLike): Record<string, un
   return spec;
 }
 
-// ---- Lightweight C++ Registration Macro Locator for CodeLens (Plan 2b.5) ----
+// ---- Lightweight C++ Registration Macro Locator for CodeLens ----
 
 export interface RegistrationLensHit {
   macro: string;
@@ -307,7 +307,7 @@ function bareCppName(raw: string): string {
 }
 
 // Find FW_REGISTER_*, FW_PARAMS, FW_HARDWARE, FW_ENUM declarations for VS Code CodeLens placement.
-// Note: actual semantic parsing is ALWAYS done by `fw spec show` (BE1).
+// Note: actual semantic parsing is ALWAYS done by `fw spec show`.
 export function findRegistrationMacros(text: string): RegistrationLensHit[] {
   const blanked = blankCppCommentsAndStrings(text);
   const lines = blanked.split("\n");
@@ -346,7 +346,7 @@ export function findRegistrationMacros(text: string): RegistrationLensHit[] {
   return out;
 }
 
-// ---- Cross-File Unified Diff Preview (Plan 2b.5, pure JSX-safe data) ----
+// ---- Cross-File Unified Diff Preview (pure JSX-safe data) ----
 
 export interface DiffLine {
   kind: "ctx" | "add" | "del" | "hunk";
@@ -364,7 +364,7 @@ export interface FileDiffPreview {
 // Convert 1-based UTF-8 byte column on `lineText` to UTF-16 char offset (browser & Node safe, zero Buffer dependency).
 const utf8Encoder = new TextEncoder();
 
-export function utf8ByteColToCharIndex(lineText: string, col1: number): number {
+function utf8ByteColToCharIndex(lineText: string, col1: number): number {
   const targetByte = Math.max(0, Math.floor(col1) - 1);
   if (targetByte === 0 || lineText.length === 0) return 0;
   let bytePos = 0;
@@ -403,7 +403,7 @@ export function applyTextEditsInMemory(orig: string, edits: readonly SpecTextEdi
 }
 
 // Compact LCS line diff with context lines around changes.
-export function computeUnifiedDiffLines(before: string, after: string, context = 3): { added: number; removed: number; lines: DiffLine[] } {
+function computeUnifiedDiffLines(before: string, after: string, context = 3): { added: number; removed: number; lines: DiffLine[] } {
   const a = before.length === 0 ? [] : before.replace(/\r\n/g, "\n").split("\n");
   const b = after.length === 0 ? [] : after.replace(/\r\n/g, "\n").split("\n");
   // Trim shared trailing empty split element when both end with '\n'

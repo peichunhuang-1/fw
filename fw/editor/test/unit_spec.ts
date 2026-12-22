@@ -94,19 +94,18 @@ const SAMPLE_SCHEMA: SpecSchema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   "x-fw-version": `${SPEC_MAJOR}.${SPEC_MINOR}`,
   "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"],
-  "x-fw-written-kinds": ["algorithm", "type", "service", "params", "hardware"],
   $defs: {
     spec: {
       type: "object",
       properties: {
-        fw_spec: { type: "string", "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"], "x-fw-written": true },
-        kind: { type: "string", "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"], "x-fw-written": true },
-        name: { type: "string", "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"], "x-fw-written": true },
-        inputs: { type: "array", "x-fw-kinds": ["algorithm"], "x-fw-written": true },
-        fields: { type: "array", "x-fw-kinds": ["type", "params", "hardware"], "x-fw-written": true },
-        request: { type: "array", "x-fw-kinds": ["service"], "x-fw-written": true },
-        future_opt: { type: "boolean", "x-fw-kinds": ["algorithm"], "x-fw-written": true },
-        derived: { "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"], "x-fw-written": true },
+        fw_spec: { type: "string", "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"] },
+        kind: { type: "string", "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"] },
+        name: { type: "string", "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"] },
+        inputs: { type: "array", "x-fw-kinds": ["algorithm"] },
+        fields: { type: "array", "x-fw-kinds": ["type", "params", "hardware"] },
+        request: { type: "array", "x-fw-kinds": ["service"] },
+        future_opt: { type: "boolean", "x-fw-kinds": ["algorithm"] },
+        derived: { "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"] },
       },
       required: ["fw_spec", "kind", "name"],
     },
@@ -631,7 +630,6 @@ test("schemaFieldsFor filters sub-object fields by x-fw-kinds (guaranteed/coales
     $schema: "https://json-schema.org/draft/2020-12/schema",
     "x-fw-version": "1.3",
     "x-fw-kinds": ["algorithm", "fs_plugin"],
-    "x-fw-written-kinds": ["algorithm", "fs_plugin"],
     $defs: {
       output: {
         properties: {
@@ -710,7 +708,7 @@ test("SpecClient caches types results and deduplicates concurrent clean types fe
   assert.equal(client.cachedTypes("/ws/pkg", env), null);
 });
 
-// ---- 2b.3 BE5 / D5 WorkspaceEdit pure helpers & SpecClient apply/scaffoldEdits ----
+// ---- WorkspaceEdit helpers and SpecClient apply / scaffoldEdits ----
 
 test("utf8ColToUtf16 converts 1-based UTF-8 byte columns to 0-based UTF-16 positions across CJK and emoji (D5)", () => {
   // Pure ASCII
@@ -837,7 +835,7 @@ test("parseApplyOutput and SpecClient.apply / scaffoldEdits enforce root bounds 
   assert.deepEqual(calls[1].args, ["scaffold", "--spec", "-", "--edits", "--json", "--stdin-files", "--root", "/ws/pkg"]);
 });
 
-test("renameLayoutText updates edges and exposed pins only for matching instances and fs_plugin prefix (BE8)", () => {
+test("renameLayoutText updates edges and exposed pins only for matching instances and fs_plugin prefix", () => {
   const layout = writeLayoutText(
     { proc: { x: 100, y: 200 }, other: { x: 300, y: 400 } },
     {
@@ -1057,7 +1055,7 @@ test("2b.5 manifestBlockToSpec and buildEditPlanDiffs handle manifest fallback a
   assert.equal(diffs[2].file, "graphs/g.graph.layout.json");
 });
 
-// ---- Sub-graphs, trees and installed packages in fw Library (UX plan §2.4, §4.4) ----
+// ---- Sub-graphs, trees and installed packages in fw Library ----
 
 const PACKAGES_JSON = JSON.stringify({
   fw_packages: 1,
@@ -1168,7 +1166,7 @@ test("Export Package runs fw pack for the project, in its environment once it ha
   assert.equal(packCommand("/p", null, false), "fw pack --root '/p' -o '/p/dist' --verify");
 });
 
-// The type wiki card (UX plan §3.3), from what fw docs show --json --expand printed for fw/Pose2D
+// The type wiki card, from what fw docs show --json --expand printed for fw/Pose2D
 test("typeDocMarkdown lays out fw docs show --json as a card, and says why there is none", () => {
   const pose = {
     fw_docs: 1,

@@ -442,7 +442,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 
 ### fw spec schema
 
-列出每種 kind 能用的鍵；`--json` 輸出 JSON Schema（draft 2020-12），每個鍵另帶 `description`、`x-fw-clause`（對應的子句）、`x-fw-kinds`（spec 層的鍵適用的 kind）與 `x-fw-written`，屬性面板照它畫。
+列出每種 kind 能用的鍵；`--json` 輸出 JSON Schema（draft 2020-12），每個鍵另帶 `description`、`x-fw-clause`（對應的子句）與 `x-fw-kinds`（spec 層的鍵適用的 kind），屬性面板照它畫。
 
 ## 嚴格與不完整
 

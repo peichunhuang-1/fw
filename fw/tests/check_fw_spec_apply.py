@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""fw spec check --edit and fw spec apply (block editor plan 2b.1):
+"""fw spec check --edit and fw spec apply:
   check_fw_spec_apply.py <fw> <scratch dir> <fw's source folder>
 
 Verifies:
-- Oracle 4: applying an unchanged spec from `fw spec show` yields 0 edits, level == "auto",
+- applying an unchanged spec from `fw spec show` yields 0 edits, level == "auto",
   and byte-identical files across EVERY readable registration in ekf_nav, rules_pkg,
   sample_ros_pkg, and all generated specs in spec_cases.py (including UTF-8 Chinese comments).
-- BE7 Level 3 refusals: kind change, block/type name change, type id change, function<->class
+- refused edits: kind change, block/type name change, type id change, function<->class
   form switch -> level == "refused", 0 edits, non-zero exit.
-- BE7 Level 2 classification: removing a port and swapping trigger<->latest on a class block
+- listed edits: removing a port and swapping trigger<->latest on a class block
   -> level == "listed" with non-empty todo.
 - Multi-registration #<name> disambiguation, --stdin-files, and path-traversal rejection.
 """
@@ -73,8 +73,8 @@ def make_project(name):
     return parent / "proj"
 
 
-def check_oracle4_project(proj_root, label):
-    """Run Oracle 4 on every readable registration returned by `fw spec list --json`."""
+def check_unchanged(proj_root, label):
+    """Applies every readable registration of `fw spec list --json` as it is: nothing may change."""
     r = run("spec", "list", "--json", cwd=proj_root)
     check(r.returncode == 0, f"{label}: fw spec list failed: {r.stderr}")
     if r.returncode != 0:
@@ -119,7 +119,7 @@ def check_oracle4_project(proj_root, label):
 
 
 def copy_test_pkg(pkg_name):
-    q = make_project(f"oracle4_{pkg_name}")
+    q = make_project(f"unchanged_{pkg_name}")
     for sub in ("algorithms", "drivers", "devices", "types", "params", "filesystem"):
         if (q / sub).exists():
             shutil.rmtree(q / sub)
@@ -133,14 +133,14 @@ def main():
         shutil.rmtree(SCRATCH)
     SCRATCH.mkdir(parents=True)
 
-    # ---- 1. Oracle 4 across ekf_nav, rules_pkg, sample_ros_pkg ----
-    ekf_count = check_oracle4_project(SOURCE / "tests" / "fixtures" / "ekf_nav", "ekf_nav")
-    rules_count = check_oracle4_project(copy_test_pkg("rules_pkg"), "rules_pkg")
-    ros_count = check_oracle4_project(copy_test_pkg("sample_ros_pkg"), "sample_ros_pkg")
-    print(f"Oracle 4 real projects: ekf_nav={ekf_count}, rules_pkg={rules_count}, sample_ros_pkg={ros_count}")
+    # ---- 1. An unchanged spec changes nothing: ekf_nav, rules_pkg, sample_ros_pkg ----
+    ekf_count = check_unchanged(SOURCE / "tests" / "fixtures" / "ekf_nav", "ekf_nav")
+    rules_count = check_unchanged(copy_test_pkg("rules_pkg"), "rules_pkg")
+    ros_count = check_unchanged(copy_test_pkg("sample_ros_pkg"), "sample_ros_pkg")
+    print(f"unchanged specs of real projects: ekf_nav={ekf_count}, rules_pkg={rules_count}, sample_ros_pkg={ros_count}")
 
-    # ---- 2. Oracle 4 across all spec_cases.py generated specs ----
-    proj = make_project("spec_cases_oracle4")
+    # ---- 2. ... and in every spec of spec_cases.py ----
+    proj = make_project("spec_cases_unchanged")
     for rel, content in FILES.items():
         p = proj / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -153,8 +153,8 @@ def main():
         check(sr.returncode == 0, f"spec_cases {name}: scaffold failed: {sr.stderr}")
         if sr.returncode == 0:
             scaffolded += 1
-    cases_count = check_oracle4_project(proj, "spec_cases")
-    print(f"Oracle 4 spec_cases: scaffolded={scaffolded}, checked={cases_count}")
+    cases_count = check_unchanged(proj, "spec_cases")
+    print(f"unchanged specs of spec_cases: scaffolded={scaffolded}, checked={cases_count}")
 
     # ---- 3. Direct CLI mode (without --edits) + UTF-8 Chinese comments stays byte-identical ----
     p_utf8 = make_project("utf8_noop")
@@ -182,7 +182,7 @@ def main():
     check(ar.returncode == 0, f"utf8 direct no-op apply failed: {ar.stderr}")
     check(alg_path.read_bytes() == orig_bytes, "utf8 direct no-op apply modified file bytes!")
 
-    # ---- 4. BE7 Level 3 Refusals ----
+    # ---- 4. Refused edits ----
     # 4a) Change block kind (algorithm -> driver)
     bad_kind = copy.deepcopy(shown_spec)
     bad_kind["kind"] = "driver"
@@ -240,7 +240,7 @@ def main():
     data = json.loads(res.stdout)
     check(res.returncode != 0 and data.get("level") == "refused", f"type id change should be refused: {data}")
 
-    # ---- 5. BE7 Level 2 Classification (via fw spec check --json --edit) ----
+    # ---- 5. Listed edits (via fw spec check --json --edit) ----
     # 5a) Removing an existing port -> listed + todo
     removed_port = copy.deepcopy(shown_spec)
     removed_port["inputs"] = [i for i in removed_port["inputs"] if i["name"] != "gain"]
@@ -284,7 +284,7 @@ def main():
     tr_esc = run("spec", "apply", "../escape.cpp", "--edits", "--json", "--root", str(p_utf8), stdin=json.dumps(shown_spec))
     check(tr_esc.returncode != 0 and json.loads(tr_esc.stdout)["level"] == "refused", f"path traversal should be refused: {tr_esc.stdout}")
 
-    # ---- 7. 2b.2: Ekf custom clause order, alias preservation, param-name preservation, public stub insertion ----
+    # ---- 7. Ekf custom clause order, alias preservation, param-name preservation, public stub insertion ----
     ekf_copy = SCRATCH / "ekf_edit"
     if ekf_copy.exists():
         shutil.rmtree(ekf_copy)
@@ -323,12 +323,12 @@ def main():
               "Ekf on_cleanup stub not inserted in public section before private:")
         check("ON_CLEANUP(&Ekf::on_cleanup)" in ekf_after and "OPTIONS(THREADS(2))" in ekf_after,
               "Ekf new clauses missing")
-        # Re-show + Oracle 4 no-op on edited Ekf
+        # Shown again and applied unchanged: edited Ekf
         ekf_re = json.loads(run("spec", "show", f"{ekf_rel}#Ekf", "--json", cwd=ekf_copy).stdout)["items"][0]["spec"]
         ekf_noop = json.loads(run("spec", "apply", f"{ekf_rel}#Ekf", "--edits", "--json", cwd=ekf_copy, stdin=json.dumps(ekf_re)).stdout)
-        check(ekf_noop["edits"] == [], f"Oracle 4 failed after editing Ekf: {ekf_noop}")
+        check(ekf_noop["edits"] == [], f"an unchanged spec changed something after editing Ekf: {ekf_noop}")
 
-    # ---- 8. 2b.2: Function block Level 1 edit + new ROS type (#include + CMakeLists.txt + package.xml) + compile ----
+    # ---- 8. Function block edit + new ROS type (#include + CMakeLists.txt + package.xml) + compile ----
     p_fn = make_project("fn_edit")
     fn_spec = {
         "fw_spec": "1.3",
@@ -368,7 +368,7 @@ def main():
         ok, err = compiles(fn_path, p_fn)
         check(ok, f"edited ScaleFn failed to compile: {err}")
 
-    # ---- 9. 2b.2: Class block add trigger input + ON_PERIOD handler (<chrono> + stubs) + compile ----
+    # ---- 9. Class block add trigger input + ON_PERIOD handler (<chrono> + stubs) + compile ----
     p_cls = make_project("cls_edit")
     cls_spec = {
         "fw_spec": "1.3",
@@ -399,9 +399,9 @@ def main():
         check(ok, f"edited GainCls failed to compile: {err}")
         cls_re = json.loads(run("spec", "show", f"{cls_rel}#GainCls", "--json", cwd=p_cls).stdout)["items"][0]["spec"]
         cls_noop = json.loads(run("spec", "apply", f"{cls_rel}#GainCls", "--edits", "--json", cwd=p_cls, stdin=json.dumps(cls_re)).stdout)
-        check(cls_noop["edits"] == [], f"Oracle 4 failed after editing GainCls: {cls_noop}")
+        check(cls_noop["edits"] == [], f"an unchanged spec changed something after editing GainCls: {cls_noop}")
 
-    # ---- 10. 2b.2: BE7 Level 2 overload protection (never touch overloaded method) ----
+    # ---- 10. overload protection (never touch overloaded method) ----
     p_ov = make_project("overload_edit")
     ov_dir = p_ov / "algorithms" / "Overloaded"
     ov_dir.mkdir(parents=True)
@@ -439,7 +439,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         check("void on_in(int helper) { (void)helper; }" in ov_after,
               "Overloaded on_in(int) was unexpectedly modified!")
 
-    # ---- 11. 2b.2: BE7 Level 2 port deletion keeps method body + trigger<->latest swap compiles ----
+    # ---- 11. port deletion keeps method body + trigger<->latest swap compiles ----
     p_l2 = make_project("level2_edit")
     l2_spec = {
         "fw_spec": "1.3",
@@ -457,7 +457,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
     assert r.returncode == 0, r.stderr
     l2_rel = json.loads(r.stdout)["wrote"][0]
     l2_path = p_l2 / l2_rel
-    # Put a distinctive marker inside on_in body to verify BE7 never deletes method bodies
+    # Put a distinctive marker inside on_in body to see that method bodies are never deleted
     l2_path.write_text(l2_path.read_text(encoding="utf-8").replace("// TODO: the handler's work", "// KEEP_THIS_BODY_MARKER"), encoding="utf-8")
     l2_shown = json.loads(run("spec", "show", f"{l2_rel}#SwapAlg", "--json", cwd=p_l2).stdout)["items"][0]["spec"]
 
@@ -489,18 +489,18 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         ddata = json.loads(sr_del.stdout)
         check(ddata["level"] == "listed" and len(ddata["todo"]) >= 1, f"SwapAlg delete should be listed: {ddata}")
         l2_del_after = l2_path.read_text(encoding="utf-8")
-        check("void on_gain(" in l2_del_after, "BE7 violated: deleting handler/port must NEVER delete method body!")
+        check("void on_gain(" in l2_del_after, "deleting a handler or a port must never delete a method body")
         check("ON((\"gain\"" not in l2_del_after, "Removed ON(gain) clause still present")
         ok, err = compiles(l2_path, p_l2)
         check(ok, f"SwapAlg after deleting gain port failed to compile: {err}")
 
     # =========================================================================
-    # 2b.3: BE9 struct partial rewrites (params, hardware, type, enum, msg, service, file_validator)
+    # Struct partial rewrites (params, hardware, type, enum, msg, service, file_validator)
     #       + fw scaffold --spec - --edits --json --stdin-files
     # =========================================================================
     p_st = make_project("struct_edits_2b3")
 
-    # 12) params: sync dual defaults (member initializer + DEFAULT), add grouped field, preserve Chinese comment + compile + Oracle 4
+    # 12) params: sync dual defaults (member initializer + DEFAULT), add grouped field, preserve Chinese comment + compile + applied unchanged
     r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
         "fw_spec": "1.3", "kind": "params", "name": "FilterParams",
         "fields": [
@@ -532,12 +532,12 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         check('KEY("cutoff")' in fp_after and 'UNIT("Hz")' in fp_after, "FilterParams KEY/UNIT missing")
         ok, err = compiles(fp_path, p_st)
         check(ok, f"FilterParams failed to compile: {err}")
-        # Oracle 4 round-trip after edit
+        # Shown again and applied unchanged
         fp_round = json.loads(run("spec", "show", f"{fp_rel}#FilterParams", "--json", cwd=p_st).stdout)["items"][0]["spec"]
         rr = run("spec", "apply", f"{fp_rel}#FilterParams", "--edits", "--json", cwd=p_st, stdin=json.dumps(fp_round))
-        check(rr.returncode == 0 and json.loads(rr.stdout)["edits"] == [], f"FilterParams post-edit Oracle 4 failed: {rr.stdout}")
+        check(rr.returncode == 0 and json.loads(rr.stdout)["edits"] == [], f"FilterParams changed when applied unchanged after the edit: {rr.stdout}")
 
-    # 13) params BE9 dual-default mismatch: refuse editing mismatched default; allow editing unrelated desc
+    # 13) params dual-default mismatch: refuse editing mismatched default; allow editing unrelated desc
     mis_rel = "params/mismatch_params.hpp"
     mis_path = p_st / mis_rel
     mis_text = (
@@ -559,11 +559,11 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
     mis_bad["fields"][0]["default"] = 3.0
     chk_bad = run("spec", "check", "--json", "--edit", f"{mis_rel}#MismatchParams", cwd=p_st, stdin=json.dumps(mis_bad))
     check(chk_bad.returncode != 0 and json.loads(chk_bad.stdout)["level"] == "refused",
-          f"BE9 dual-default mismatch check should refuse: {chk_bad.stdout}")
+          f"dual-default mismatch check should refuse: {chk_bad.stdout}")
     ap_bad = run("spec", "apply", f"{mis_rel}#MismatchParams", "--json", cwd=p_st, stdin=json.dumps(mis_bad))
     check(ap_bad.returncode != 0 and json.loads(ap_bad.stdout)["level"] == "refused",
-          f"BE9 dual-default mismatch apply should refuse: {ap_bad.stdout}")
-    check(mis_path.read_text(encoding="utf-8") == mis_text, "Refused BE9 dual-default mismatch modified file!")
+          f"dual-default mismatch apply should refuse: {ap_bad.stdout}")
+    check(mis_path.read_text(encoding="utf-8") == mis_text, "Refused dual-default mismatch modified file!")
     # Editing only desc of mismatched field (default unchanged) MUST succeed and preserve both values
     mis_ok = copy.deepcopy(mis_spec)
     mis_ok["fields"][0]["desc"] = "kept mismatch"
@@ -573,7 +573,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
     check("double gain = 1.0;" in mis_path.read_text(encoding="utf-8") and "DEFAULT(2.0)" in mis_path.read_text(encoding="utf-8"),
           "Unchanged mismatched default was altered when only desc changed!")
 
-    # 14) hardware: add field with UNIT/DESC, remove field, preserve Chinese comment + compile + Oracle 4
+    # 14) hardware: add field with UNIT/DESC, remove field, preserve Chinese comment + compile + applied unchanged
     r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
         "fw_spec": "1.3", "kind": "hardware", "name": "DriveHw",
         "fields": [
@@ -634,7 +634,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
                   f"GridTile .cpp missing stubs: {cpp_txt}")
             ok, err = compiles(gt_cpp, p_st)
             check(ok, f"GridTile types/grid_tile.cpp failed to compile: {err}")
-        # Removing store -> Level 2 listed with todo (BE7: keeps .cpp bodies)
+        # Removing store -> listed with todo (keeps .cpp bodies)
         gt_nostore = copy.deepcopy(json.loads(run("spec", "show", f"{gt_rel}#GridTile", "--json", cwd=p_st).stdout)["items"][0]["spec"])
         gt_nostore.pop("store", None)
         sr_ns = run("spec", "apply", f"{gt_rel}#GridTile", "--edits", "--json", cwd=p_st, stdin=json.dumps(gt_nostore))
@@ -674,7 +674,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         ok, err = compiles(mp_path, p_st)
         check(ok, f"MyPose with generated TypeAdapter failed to compile: {err}")
 
-    # 17) enum: add/reorder enumerators, preserve Chinese comment + compile + Oracle 4
+    # 17) enum: add/reorder enumerators, preserve Chinese comment + compile + applied unchanged
     r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
         "fw_spec": "1.3", "kind": "enum", "name": "DriveMode", "values": ["Idle", "Auto"],
     }))
@@ -692,7 +692,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         ok, err = compiles(en_path, p_st)
         check(ok, f"DriveMode failed to compile: {err}")
 
-    # 18) msg: edit fields & constants, preserve Chinese comments, update CMakeLists.txt & package.xml + Oracle 4
+    # 18) msg: edit fields & constants, preserve Chinese comments, update CMakeLists.txt & package.xml + applied unchanged
     r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
         "fw_spec": "1.3", "kind": "msg", "name": "Telemetry",
         "constants": [{"name": "OK", "type": "uint8", "value": 0}],
@@ -714,7 +714,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         check("sensor_msgs" in (p_st / "CMakeLists.txt").read_text(encoding="utf-8"), "Telemetry.msg didn't update CMakeLists.txt")
         check("<depend>sensor_msgs</depend>" in (p_st / "package.xml").read_text(encoding="utf-8"), "Telemetry.msg didn't update package.xml")
 
-    # 19) service: edit nested Request & Response fields + compile + Oracle 4
+    # 19) service: edit nested Request & Response fields + compile + applied unchanged
     r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
         "fw_spec": "1.3", "kind": "service", "name": "Calibrate",
         "request": [{"name": "samples", "type": "int32", "init": 10}],
@@ -735,7 +735,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         ok, err = compiles(sv_path, p_st)
         check(ok, f"Calibrate service failed to compile: {err}")
 
-    # 20) file_validator: changing function updates macro, inserts stub, keeps old body (BE7), level == listed, compiles
+    # 20) file_validator: changing function updates macro, inserts stub, keeps old body, level == listed, compiles
     r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
         "fw_spec": "1.3", "kind": "file_validator", "name": "map_v1", "function": "check_v1",
     }))
@@ -755,7 +755,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         ok, err = compiles(fv_path, p_st)
         check(ok, f"file_validator failed to compile: {err}")
 
-    # 21) fw scaffold --spec - --edits --json --stdin-files (BE5 D6 unification: no disk write, emits creates + build edits)
+    # 21) fw scaffold --spec - --edits --json --stdin-files: writes nothing, gives the files to create and the build edits
     p_sc = make_project("scaffold_edits_2b3")
     unsaved_cmake = (p_sc / "CMakeLists.txt").read_text(encoding="utf-8") + "\n# unsaved comment\n"
     sc_env = {

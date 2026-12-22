@@ -1,4 +1,4 @@
-// Shared protocol and schema types between the extension host and the spec editor webview (block editor plan 2a.2).
+// Shared protocol and schema types between the extension host and the spec editor webview.
 // Pure TypeScript: no Node or VS Code imports so both extension host and browser webview can share it.
 
 export const SPEC_MAJOR = 1;
@@ -21,9 +21,7 @@ export const BLOCK_KINDS = [
   "ros_service_out",
 ] as const;
 
-export const TYPE_KINDS = ["type", "enum", "msg", "service", "file_validator"] as const;
-export const PARAM_KINDS = ["params"] as const;
-export const HARDWARE_KINDS = ["hardware"] as const;
+const TYPE_KINDS = ["type", "enum", "msg", "service", "file_validator"] as const;
 
 export type BlockKind = (typeof BLOCK_KINDS)[number];
 export type TypeKind = (typeof TYPE_KINDS)[number];
@@ -37,7 +35,7 @@ export function isBlockKind(kind: string): kind is BlockKind {
   return BLOCK_KIND_SET.has(kind);
 }
 
-export function isTypeKind(kind: string): kind is TypeKind {
+function isTypeKind(kind: string): kind is TypeKind {
   return TYPE_KIND_SET.has(kind);
 }
 
@@ -48,7 +46,7 @@ export function groupOfKind(kind: string): LibraryGroupId {
   return "blocks";
 }
 
-// ---- JSON Schema from `fw spec schema --json` (BE11) ----
+// ---- JSON Schema from `fw spec schema --json` ----
 
 export interface SchemaProperty {
   type?: string | string[];
@@ -61,7 +59,6 @@ export interface SchemaProperty {
   description?: string;
   "x-fw-clause"?: string;
   "x-fw-kinds"?: string[];
-  "x-fw-written"?: boolean;
 }
 
 export interface SchemaObject {
@@ -81,7 +78,6 @@ export interface SpecSchema {
   description?: string;
   "x-fw-version": string;
   "x-fw-kinds": string[];
-  "x-fw-written-kinds": string[];
   $ref?: string;
   $defs: Record<string, SchemaObject>;
 }
@@ -96,7 +92,7 @@ export function parseSpecVersion(version: string): { major: number; minor: numbe
   return { major: Number(m[1]), minor: Number(m[2]) };
 }
 
-// BE11: different major version disables the spec editor; newer minor version stays usable (unknown optional keys preserved)
+// Different major version disables the spec editor; newer minor version stays usable (unknown optional keys preserved)
 export function checkSpecVersion(version: string): VersionCheck {
   const parsed = parseSpecVersion(version);
   if (!parsed) {
@@ -119,7 +115,7 @@ export function checkSpecVersion(version: string): VersionCheck {
   };
 }
 
-// BE11: keep only keys declared in the schema for this spec's kind (never send derived or unrecognized keys),
+// Keep only keys declared in the schema for this spec's kind (never send derived or unrecognized keys),
 // while preserving newer-minor optional keys that the schema lists.
 export function filterSpecBySchema(spec: Record<string, unknown>, schema: SpecSchema): Record<string, unknown> {
   const props = schema.$defs?.spec?.properties;

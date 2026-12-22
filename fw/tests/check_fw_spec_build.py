@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Oracle 1 (BE3, block editor plan 1.8b): what fw scaffold --spec writes, built, is what fw spec check said.
+"""What fw scaffold --spec writes, built, is what fw spec check said.
   check_fw_spec_build.py <fw> <scratch dir> <fw's build folder>
 - fw is installed from its build folder into the scratch dir, where a project finds it (find_package(fw));
 - every spec of the corpus (spec_cases.py) is written into one project of fw new, which colcon builds once: blocks
-  of every kind, params, hardware, types and enums, and the project's own messages (rosidl: the permanent build of
-  1.6d's messages, spec §2.4). A spec whose files fw writes with a TODO_ is left out (BE12: it stops the build until
+  of every kind, params, hardware, types and enums, and the project's own messages (rosidl: their one
+  permanent build). A spec whose files fw writes with a TODO_ is left out (it stops the build until
   the name is replaced);
 - the build loads each library to write the package's manifest (fw_add_blocks), so a block that does not register
   fails it;
-- each block's entry in that manifest is what fw spec check gave as derived.manifest (manifest_view, spec §4), for
+- each block's entry in that manifest is what fw spec check gave as derived.manifest (manifest_view), for
   all it gives; a params or hardware structure a block's port takes is in the manifest's params, with its fields.
 """
 import json
@@ -92,7 +92,7 @@ if failures:
     done()
 manifest = json.loads(manifest_path.read_text())
 
-# ---- Oracle 1: each block as derived.manifest says ----
+# ---- Each block as derived.manifest says ----
 blocks = {b["name"]: b for b in manifest["blocks"]}
 for name, view in views.items():
     b = blocks.get(name)

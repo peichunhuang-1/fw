@@ -123,7 +123,7 @@ FW_HARDWARE(ws_pkg::LibHw, FIELD(wheel, UNIT("m")))
     const hwNodes = await api.library.getChildren(byId.get("hardware")!);
     assert.ok(hwNodes.some((n) => n.nodeKind === "item" && n.item.name === "LibHw"), "Hardware lists LibHw");
 
-    // Clicking an item opens it in the Block Editor (2b.5), and `fw.library.openSource` jumps straight to source
+    // Clicking an item opens it in the Block Editor, and `fw.library.openSource` jumps straight to source
     await vscode.commands.executeCommand("fw.library.openItem", libAlg.item);
     const editSession = api.specEditor!.lastSession;
     assert.ok(editSession, "clicking library item opened Block Editor session");
@@ -292,7 +292,7 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
     }
   });
 
-  test("Symbol Editor switches block kinds (ros_service_in, fs_plugin) and respects BE12 warning vs error Create gating", async () => {
+  test("Symbol Editor switches block kinds (ros_service_in, fs_plugin) and takes Create away for an error, not for a warning", async () => {
     const api = await editorApi();
     const session = await openSymbolEditor(api);
     try {
@@ -317,7 +317,7 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
         (t) => typeof t === "string" && t.includes("FW_REGISTER_FS_PLUGIN("),
       );
 
-      // BE12: invalid name disables Create (error); unrecognized .msg gives warning only and allows Create!
+      // Invalid name disables Create (error); unrecognized .msg gives warning only and allows Create!
       await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: "algorithm" });
       await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "123invalid" });
       await until(
@@ -332,7 +332,7 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
       await session.probe({ action: "input", selector: '[data-testid="prop-input-type-custom-id"]', value: "ghost_pkg/msg/UnknownMsg" });
 
       await until(
-        "warning reported with 0 errors and Create remains enabled (BE12)",
+        "warning reported with 0 errors and Create remains enabled",
         async () => ({
           counts: await session.probe({ action: "text", selector: '[data-testid="problems-count"]' }),
           disabled: await session.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
@@ -448,7 +448,7 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
         );
       };
 
-      // 1) params + group + D2 config/<name>.yaml
+      // 1) params + group + config/<name>.yaml
       await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "FilterParams" });
       await session.probe({ action: "click", selector: '[data-testid="add-group"]' });
       await session.probe({ action: "click", selector: '[data-testid="row-fields-0"]' });
@@ -667,9 +667,9 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
     }
   });
 
-  test("BE8 port rename via applySpecPlan atomically updates .cpp, *.graph.yaml, and *.graph.layout.json", async () => {
+  test("a port rename via applySpecPlan atomically updates .cpp, *.graph.yaml, and *.graph.layout.json", async () => {
     const api = await editorApi();
-    // Use an isolated project root so intentionally broken test graphs left by earlier suites do not block BE8 rename
+    // Use an isolated project root so intentionally broken test graphs left by earlier suites do not block the rename
     const proj = fs.mkdtempSync(path.join(os.tmpdir(), "fw-be8-rename-"));
     try {
       const algDir = path.join(proj, "algorithms");
@@ -804,7 +804,7 @@ suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
     if (proj) fs.rmSync(proj, { recursive: true, force: true });
   });
 
-  test("CodeLens opens edit mode, where jumps to source, external change reloads, and Diff/BE7 banners work", async () => {
+  test("CodeLens opens edit mode, where jumps to source, external change reloads, and the Diff preview and the banners work", async () => {
     const api = await editorApi();
     const algRel = "algorithms/gain.cpp";
     const algPath = path.join(proj, algRel);
@@ -873,20 +873,20 @@ suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
         (n) => Number(n) === 2,
       );
 
-      // 4) BE7 Level 3 refused banner when toggling form function -> class
+      // 4) refused banner when toggling form function -> class
       await session!.probe({ action: "click", selector: '[data-testid="form-class"]' });
       await until(
-        "BE7 Level 3 refused banner shown",
+        "refused banner shown",
         () => session!.probe({ action: "count", selector: '[data-testid="level-refused-banner"]' }),
         (n) => Number(n) === 1,
       );
       assert.equal(await session!.probe({ action: "disabled", selector: '[data-testid="btn-apply"]' }), true);
 
-      // Switch back to function, remove `bias` input -> BE7 Level 2 listed banner + todo jump + Diff preview
+      // Switch back to function, remove `bias` input -> listed banner + todo jump + Diff preview
       await session!.probe({ action: "click", selector: '[data-testid="form-function"]' });
       await session!.probe({ action: "click", selector: '[data-testid="remove-input-1"]' });
       await until(
-        "BE7 Level 2 listed banner shown",
+        "listed banner shown",
         () => session!.probe({ action: "count", selector: '[data-testid="level-listed-banner"]' }),
         (n) => Number(n) === 1,
       );

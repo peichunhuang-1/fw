@@ -1,4 +1,5 @@
-// fw spec apply (block editor plan 2b.1–2b.4): BE7 edit classification, Oracle 4 no-op guarantee, and partial rewrites.
+// fw spec apply: classifies the edit a changed spec asks for and rewrites only the parts of the source it changes; a
+// spec that changes nothing leaves the file byte for byte as it is.
 //
 //   fw spec apply <file>[#<name>] [--json] [--stdin-files] [--edits] [--rename <old>=<new>]... [--root <project>]
 //
@@ -74,7 +75,7 @@ bool yaml_equal(const YAML::Node& a, const YAML::Node& b) {
     return false;
 }
 
-// Normalize a spec_json() document for Oracle 4 semantic equality: ignore file & hints, and normalize unordered
+// Normalize a spec_json() document to compare two specs by meaning: ignore file & hints, and normalize unordered
 // port/handler collections by their identity keys while preserving field/constant/value order.
 YAML::Node normalize_spec_node(const std::string& json_text) {
     YAML::Node root = YAML::Load(json_text);
@@ -115,7 +116,7 @@ bool is_class_block(const SpecView& v) {
            v.kind == "bt_stateful";
 }
 
-// ---- Line/UTF-8-byte-column index (D5: 1-based line, 1-based UTF-8 byte column) ----
+// ---- Line/UTF-8-byte-column index (1-based line, 1-based UTF-8 byte column) ----
 struct PosIndex {
     const std::string& text;
     std::vector<std::size_t> lines;
@@ -529,7 +530,7 @@ std::string format_handler_clause(const SpecView& v, const ViewHandler& h, Scaff
     return handler_clause_word(h.kind) + "(" + fn + format_handler_options(h) + ")";
 }
 
-// ---- Handler parameter slot model (for BE7 signature matching & preservation) ----
+// ---- Handler parameter slots, to match a method's signature and keep what is the user's ----
 struct ParamSlot {
     std::string key;         // semantic identity (e.g. "trigger:imu", "use:params", "emit:out")
     std::string type_sig;    // canonical type/optionality/access signature to detect changes
@@ -698,7 +699,7 @@ std::string format_handler_stub(const SpecView& v, const ViewHandler& h, const s
     return body;
 }
 
-// ---- C++ Class / Function declaration scanner (BE7: exact unique match & arity verification) ----
+// ---- C++ Class / Function declaration scanner (exact unique match & arity verification) ----
 struct MethodDecl {
     std::string name;
     std::size_t param_open = 0, param_close = 0;
@@ -979,7 +980,7 @@ std::string detect_clause_indent(const std::string& raw, const Shown& shown) {
     return "    ";
 }
 
-// ---- Core Block Partial Rewrite Engine (BE7 Level 1 & Level 2) ----
+// ---- Partial rewrite of a block's registration and class ----
 void plan_block_edits(const std::string& root, const Shown& old_shown, const std::string& raw,
                       const SpecView& new_view, const std::map<std::string, std::string>& unsaved,
                       EditPlan& plan) {
@@ -1331,7 +1332,6 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         if (!is_handler_clause_word(cs.word)) continue;
         const ViewHandler* oh = find_matching_old_handler(cs);
         if (!oh) continue;
-        // Match against new_view.handlers
         std::size_t match_idx = new_view.handlers.size();
         for (std::size_t ni = 0; ni < new_view.handlers.size(); ++ni) {
             if (matched_new_handlers.count(ni)) continue;
@@ -1403,7 +1403,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         raw_edits.push_back({anchor, anchor, ins});
     }
 
-    // 5) Method signatures & new handler stubs (BE7 Level 1 & Level 2; NEVER delete method bodies; BE8: do NOT rename C++ params!)
+    // 5) Method signatures & new handler stubs. A method's body is never deleted, a C++ parameter never renamed
     if (old_v.form == "function") {
         const auto old_slots = rename_slots(function_or_operator_slots(old_v, types), renamed_to);
         const auto new_slots = function_or_operator_slots(new_view, types);
@@ -1495,7 +1495,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
             if (cls.needs_public_label) prefix = "  public:\n";
             raw_edits.push_back({cls.public_insert_at, cls.public_insert_at, prefix + new_stubs});
         }
-        // Removed handlers: NEVER delete method bodies; list in todo (Level 2)
+        // Removed handlers: never delete method bodies; list them in todo
         for (const auto& oh : old_v.handlers) {
             if (new_handler_methods.count(oh.method)) continue;
             int mline = old_shown.line;
@@ -1541,7 +1541,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         }
     }
 
-    // Merge / sort raw_edits for the target file and convert to 1-based UTF-8 byte TextEdits (D5)
+    // Merge / sort raw_edits for the target file and convert to 1-based UTF-8 byte TextEdits
     finalize_raw_edits(raw_edits);
     for (const auto& re : raw_edits) {
         plan.edits.push_back({old_shown.file, idx.pos(re.start), idx.pos(re.end), re.text});
@@ -1562,7 +1562,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
 }
 
 // =================================================================================================
-// 2b.3: BE9 struct partial rewrites (params, hardware, type, enum, msg, service, file_validator)
+// Struct partial rewrites (params, hardware, type, enum, msg, service, file_validator)
 // =================================================================================================
 
 bool values_equivalent(const std::string& a_in, const std::string& b_in) {
@@ -1667,7 +1667,7 @@ struct ParsedMember {
     std::string indent;
 };
 
-// Parse simple BE9 member declarations directly inside struct `{ ... }`.
+// The simple member declarations directly inside struct `{ ... }`
 std::vector<ParsedMember> parse_struct_members(const std::string& raw, const std::string& blanked,
                                                std::size_t open_brace, std::size_t close_brace) {
     std::vector<ParsedMember> out;
@@ -1792,8 +1792,8 @@ std::vector<ParsedMember> parse_struct_members(const std::string& raw, const std
     return out;
 }
 
-// BE9 dual-default verification for FW_PARAMS: refuse changing a field's default if its struct member initializer and
-// DEFAULT(...) originally disagreed.
+// A FW_PARAMS field has two defaults, its member initializer and DEFAULT(...): refuse changing a field's default if the two
+// disagreed before.
 void check_params_dual_defaults(const Shown& old_shown, const std::string& file_text, const SpecView& new_view,
                                 const std::vector<RenamePair>& renames, EditPlan& plan) {
     if (old_shown.view.kind != "params" || file_text.empty()) return;
@@ -1824,7 +1824,7 @@ void check_params_dual_defaults(const Shown& old_shown, const std::string& file_
             plan.level = "refused";
             plan.problems.push_back(
                 {"error", "/fields/" + std::to_string(i) + "/default",
-                 fmt("default of '%s' differs between struct member initializer (%s) and DEFAULT(%s) (BE9): reconcile them manually before changing this default",
+                 fmt("default of '%s' differs between struct member initializer (%s) and DEFAULT(%s): reconcile them manually before changing this default",
                      nf.name.c_str(), mem_init.empty() ? "none" : mem_init.c_str(), of.value.c_str())});
         }
     }
@@ -2330,7 +2330,6 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
 
     // ---- 2) enum (enum class + FW_ENUM) ----
     if (old_v.kind == "enum") {
-        // Update enum class <Name> { ... }
         const std::string pat = "enum class " + old_v.name;
         for (std::size_t i = blanked.find(pat); i != std::string::npos; i = blanked.find(pat, i + 1)) {
             std::size_t j = i + pat.size();
@@ -2367,7 +2366,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
                 raw_edits.push_back({old_shown.reg_span.start, old_shown.reg_span.end,
                                      "FW_REGISTER_FILE_VALIDATOR(" + a0 + ", &" + new_view.function + ")"});
             }
-            // Insert stub if new function is not declared yet (keep old function body intact, BE7)
+            // Insert stub if new function is not declared yet (keep old function body intact)
             const auto fns = scan_methods_in_range(raw, blanked, idx, 0, old_shown.reg_span.start, true);
             const bool has_fn = std::any_of(fns.begin(), fns.end(), [&](const MethodDecl& m) { return m.name == new_view.function; });
             if (!has_fn) {
@@ -2598,9 +2597,9 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
             std_headers.insert("filesystem");
             const std::string save = "void fw_save(const " + new_view.name + "& t, const std::filesystem::path& file)";
             const std::string load = "void fw_load(" + new_view.name + "& t, const std::filesystem::path& file)";
-            ns_insert_text += "\n// Saved to data:// between runs (store, §4.4): fw_save writes it, fw_load reads it back\n" +
+            ns_insert_text += "\n// Saved to data:// between runs (store): fw_save writes it, fw_load reads it back\n" +
                               save + ";\n" + load + ";\n";
-            cpp_bodies += "\n// Saved to data:// between runs (store, §4.4)\n" + save +
+            cpp_bodies += "\n// Saved to data:// between runs (store)\n" + save +
                           " {\n    // TODO: write t to file\n    (void)t;\n    (void)file;\n}\n\n" + load +
                           " {\n    // TODO: read t back from file; throw when it is not one\n    (void)t;\n    (void)file;\n}\n";
         }
@@ -2716,7 +2715,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
 }
 
 bool apply_edits_to_text(const std::string& orig, const std::vector<TextEdit>& edits, std::string& out, std::string& why) {
-    // Build 1-based line start byte offsets (UTF-8 byte columns, D5)
+    // Build 1-based line start byte offsets (UTF-8 byte columns)
     std::vector<std::size_t> lines = {0};
     for (std::size_t i = 0; i < orig.size(); ++i)
         if (orig[i] == '\n') lines.push_back(i + 1);
@@ -2831,34 +2830,34 @@ void classify_edit(const Shown& old_shown, const std::string& file_text, const S
     is_noop = false;
     const SpecView& old_v = old_shown.view;
 
-    // BE7 Level 3: Refused edits (never touch files)
+    // Refused edits (never touch files)
     if (old_v.kind != new_view.kind) {
         plan.level = "refused";
         plan.problems.push_back({"error", "/kind",
-                                 fmt("changing kind from '%s' to '%s' is refused (BE7): create a new file instead",
+                                 fmt("changing kind from '%s' to '%s' is refused: create a new file instead",
                                      old_v.kind.c_str(), new_view.kind.c_str())});
     }
     if (old_v.name != new_view.name) {
         plan.level = "refused";
         plan.problems.push_back({"error", "/name",
-                                 fmt("renaming '%s' to '%s' is refused (BE7): renaming a block or type touches many C++ files; rename manually",
+                                 fmt("renaming '%s' to '%s' is refused: renaming a block or type touches many C++ files; rename manually",
                                      old_v.name.c_str(), new_view.name.c_str())});
     }
     if ((old_v.kind == "type" || old_v.kind == "enum") && !old_v.id.empty() && !new_view.id.empty() && old_v.id != new_view.id) {
         plan.level = "refused";
         plan.problems.push_back({"error", "/id",
-                                 fmt("changing type ID from '%s' to '%s' is refused (BE7): rename manually across C++ and graphs",
+                                 fmt("changing type ID from '%s' to '%s' is refused: rename manually across C++ and graphs",
                                      old_v.id.c_str(), new_view.id.c_str())});
     }
     if (is_block_kind(old_v.kind) && !old_v.form.empty() && !new_view.form.empty() && old_v.form != new_view.form) {
         plan.level = "refused";
         plan.problems.push_back({"error", "/form",
-                                 fmt("switching form from '%s' to '%s' is refused (BE7): convert between function and class manually",
+                                 fmt("switching form from '%s' to '%s' is refused: convert between function and class manually",
                                      old_v.form.c_str(), new_view.form.c_str())});
     }
     if (plan.level == "refused") return;
 
-    // Oracle 4: semantic no-op -> 0 edits, level "auto"
+    // Semantic no-op -> 0 edits, level "auto"
     if (renames.empty()) {
         const YAML::Node old_norm = normalize_spec_node(old_shown.spec);
         const YAML::Node new_norm = normalize_spec_node(spec_json(new_view));
@@ -2869,14 +2868,14 @@ void classify_edit(const Shown& old_shown, const std::string& file_text, const S
         }
     }
 
-    // BE8: validate explicit renames (never guess renames)
+    // Validate explicit renames (never guess renames)
     if (!validate_and_record_renames(old_v, new_view, renames, plan)) return;
 
-    // BE9: refuse editing a FW_PARAMS field's default if its member initializer and DEFAULT(...) disagreed
+    // Refuse editing a FW_PARAMS field's default if its member initializer and DEFAULT(...) disagreed
     check_params_dual_defaults(old_shown, file_text, new_view, renames, plan);
     if (plan.level == "refused") return;
 
-    // BE7 Level 2: Listed edits (method body kept; compiler flags remaining references)
+    // Listed edits (method body kept; the compiler flags the references left)
     plan.level = "auto";
     if (!is_block_kind(old_v.kind)) {
         if (old_v.kind == "type") {
@@ -3149,7 +3148,7 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
         if (p.severity == "error") has_error = true;
     if (has_error) return emit(1);
 
-    // BE8: CLI direct mode does not modify *.graph.layout.json (editor updates them via --edits); explain to the user.
+    // CLI direct mode does not modify *.graph.layout.json (editor updates them via --edits); explain to the user.
     if (!edits_only && !plan.port_renames.empty()) {
         plan.unmodified_notes.push_back(
             "*.graph.layout.json files are not updated by the CLI; edge routes will re-layout automatically and exposed group pins must be re-selected in the editor.");

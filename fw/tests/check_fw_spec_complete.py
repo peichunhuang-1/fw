@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every registration macro and keyword of fw's headers has its place in fw_spec (BE10, block editor plan 1.8a).
+"""Every registration macro and keyword of fw's headers has its place in fw_spec.
   check_fw_spec_complete.py <fw> <scratch dir> <fw's source folder>
 - the keywords are read from include/fw, family by family: the clauses; the port, block, call, handler and period
   options; the trigger policies; a resource's access and NONBLOCKING; QUEUE's policies; MAX_WAIT's fw::unbounded;
@@ -8,11 +8,11 @@
   and the macros' own helpers (FW_DETAIL_*, FW_PP*, FW_IS_*, FW_CLAUSE_*, the options' expansions, FW_CSTR), the ABI
   stamp (FW_ABI_*) and feature tests (FW_HAS_*);
 - each is written by fw scaffold --spec, in a registration, for some spec of the corpus (spec_cases.py): fw_spec says
-  it, and oracle 2 (check_fw_spec_show.py) reads it back. A default fw does not spell is listed with its key, and fw
+  it, and check_fw_spec_show.py reads it back. A default fw does not spell is listed with its key, and fw
   spec show reads it as a file spells it;
 - so a clause or an option the framework gains fails here until fw_spec, fw scaffold and fw spec show have it, as
   commands_doc does for a command.
-Function bodies are all fw_spec leaves out (Q2): a handler's, fw_save / fw_load, a validator's, a TypeAdapter's
+Function bodies are all fw_spec leaves out: a handler's, fw_save / fw_load, a validator's, a TypeAdapter's
 conversions. fw writes them as // TODO: stubs, and none of them is a macro or a keyword.
 """
 import json
@@ -132,7 +132,7 @@ for family, words in FAMILIES.items():
             check(word not in written, f"{family} {word} is written now ({sorted(written.get(word, []))}): take it out of DEFAULTS")
             continue
         check(word in written, f"{family} {word}: no spec of spec_cases.py makes fw scaffold --spec write it: give fw_spec a key for it, "
-                               "fw scaffold and fw spec show the clause, and spec_cases.py a spec (BE10)")
+                               "fw scaffold and fw spec show the clause, and spec_cases.py a spec")
 check(set(DEFAULTS) <= {(f, w) for f, ws in FAMILIES.items() for w in ws}, f"each default is a keyword of the headers: {sorted(DEFAULTS)}")
 
 # PERSIST(ask) as a file spells it: fw spec show reads it as the group's persist

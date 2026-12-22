@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The spec reference page has every kind and key of fw spec schema, zh and en (block editor plan 1.9).
+"""The spec reference page has every kind and key of fw spec schema, zh and en.
   check_spec_doc.py <fw> <fw's source folder>
 For each object of fw spec schema --json (the envelope spec, input, handler, ...), docs/reference/spec.md and
 docs/en/reference/spec.md each have one heading that names it in backticks; under it, before the next heading, the

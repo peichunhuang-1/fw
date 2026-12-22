@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""The difference test (BE12, block editor plan 1.8c): fw spec check decides as building and loading do.
+"""The difference test: fw spec check decides as building and loading do.
   check_fw_spec_diff.py <fw> <scratch dir> <fw's source folder> <compiler> <fw's include folder>
 fw spec check has its rules, and register.hpp, with the checks made when a library is loaded, has its own: a spec is
-the same block either way (the plan's risk table). Three corpora, a test only (the user's decision: nothing in fw is
-there for it):
-1. what check takes builds and loads: fw_spec_build (oracle 1) builds the corpus of spec_cases.py. Here, each spec of
-   it check warns of (BE12: fw writes a TODO_) fails to compile, and only at its TODO_s;
+the same block either way. Three corpora:
+1. what check takes builds and loads: fw_spec_build builds the corpus of spec_cases.py. Here, each spec of
+   it check warns of (fw writes a TODO_) fails to compile, and only at its TODO_s;
 2. what compiles and loads, check takes: every registration of fw's tests, the test packages and ekf_nav, read by fw
    spec show (its file and namespace left out), has no error from check. Refused may be only what fw does not write
    yet (check says "not written by this fw yet") and what the load refuses (LOAD_FAILS);
@@ -95,7 +94,7 @@ def checked(spec, package="proj"):
     return [x for x in c["problems"] if x["severity"] == "error"], [x for x in c["problems"] if x["severity"] == "warning"]
 
 
-# ---- 1. What check warns of fails to compile, at its TODO_s only (BE12) ----
+# ---- 1. What check warns of fails to compile, at its TODO_s only ----
 # The whole corpus in one project, as fw_spec_build has it: a spec names the corpus' types
 p = project("incomplete")
 for path, text in FILES.items():
@@ -204,8 +203,8 @@ FW_WRITES = {
     "bt_stateful_incomplete": "a stateful leaf's halted, which fw writes when it is not given",
     "bt_halted_uses": "halted's uses are Optional: fw writes them so",
     "device_outputs_without_read": "a device's read, which fw writes when it has outputs",
-    "multi_with_trigger_inputs": "the clause a port is in (INPUTS or ON): fw's choice (spec §7.1)",
-    "device_trigger_input": "the clause a port is in (INPUTS or ON): fw's choice (spec §7.1)",
+    "multi_with_trigger_inputs": "the clause a port is in (INPUTS or ON): fw's choice",
+    "device_trigger_input": "the clause a port is in (INPUTS or ON): fw's choice",
     "bt_inout_not_copyable": "the type's own C++ (it cannot be copied): a spec names a type only",
 }
 q = project("written")

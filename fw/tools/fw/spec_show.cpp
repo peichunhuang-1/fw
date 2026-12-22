@@ -1,9 +1,9 @@
-// fw spec show and fw spec list (block editor plan 1.3): what a project's source registers, as fw_spec 1.1. Read-only.
+// fw spec show and fw spec list: what a project's source registers, as fw_spec 1.1. Read-only.
 //
 //   fw spec show <file>[#<name>] [--json] [--stdin-files] [--root <project>]
 //       Each registration in the file as a spec, with where each part of it is (a JSON pointer: line and column). One
-//       fw does not read says why: a macro of the project's own, an #if around it, or a clause, an option or a kind
-//       that a later step of the block editor plan reads. --stdin-files: {"files": {<path>: <text>}} on stdin, the
+//       fw does not read says why: a macro of the project's own, an #if around it, or a clause or an option
+//       it does not know. --stdin-files: {"files": {<path>: <text>}} on stdin, the
 //       unsaved text of files by their path in the project.
 //   fw spec list [--json] [--stdin-files] [--root <project>]
 //       Every registration and struct of the project (drivers/, algorithms/, devices/, types/, params/,
@@ -11,8 +11,8 @@
 //       reads it.
 //
 // The source is cut as the preprocessor cuts a macro's arguments: at the commas outside parentheses only (braces and
-// angle brackets do not group), with strings, characters and comments skipped. What 1.3 reads is what fw scaffold
-// writes (1.2); show and the generator grow together from 1.4 on, so that what one writes the other reads back.
+// angle brackets do not group), with strings, characters and comments skipped. What fw scaffold writes, show reads
+// back.
 #include <tuple>
 
 #include "spec.hpp"
@@ -293,7 +293,7 @@ Scope scope_of(const Code& c) {
     return sc;
 }
 
-// A type's ID from its spelling in a file (spec §0.2), and the C++ fw writes for an ID
+// A type's ID from its spelling in a file, and the C++ fw writes for an ID
 struct Types {
     std::map<std::string, std::string> by_cpp;                       // a C++ name (no leading ::) -> its ID
     std::map<std::string, std::pair<std::string, std::string>> own;  // as ScaffoldTypes::own
@@ -313,7 +313,7 @@ struct Types {
         }
     }
     // The types the file registers itself: FW_REGISTER_TYPE's and FW_ENUM's ID; FW_PARAMS's and FW_HARDWARE's C++
-    // name, which is their ID. fw types reads a project's from params/ and types/ only (block editor plan 1.5a).
+    // name, which is their ID. fw types reads a project's from params/ and types/ only.
     void learn(const std::vector<Found>& found) {
         for (const auto& f : found) {
             if (!f.closed || f.args.empty()) continue;
@@ -372,7 +372,7 @@ struct Types {
     }
 };
 
-// Whether the file declares fw_save or fw_load of a type <name> (store: §4.4)
+// Whether the file declares fw_save or fw_load of a type <name> (store)
 bool stores(const std::string& s, const std::string& name) {
     auto word = [](char c) { return std::isalnum(uc(c)) || c == '_'; };
     for (const char* fn : {"fw_save(", "fw_load("})
@@ -481,7 +481,7 @@ bool struct_body_members(const std::string& s, std::size_t open, const std::stri
             if (!d.empty()) {
                 const std::size_t before = out.size();
                 if (!member_declarators(d, out)) {
-                    why = "struct " + name + " has more than members (\"" + d.substr(0, 40) + "\"): fw reads a struct whose body is its members only (BE9)";
+                    why = "struct " + name + " has more than members (\"" + d.substr(0, 40) + "\"): fw reads a struct whose body is its members only";
                     return false;
                 }
                 if (offsets)
@@ -499,7 +499,7 @@ bool struct_body_members(const std::string& s, std::size_t open, const std::stri
 }
 
 // The members of `struct <name> { ... }`: each declaration's (member_declarators) directly inside its braces; false
-// and why when it has something else (a method, a nested type, a base), which fw does not read (BE9)
+// and why when it has something else (a method, a nested type, a base), which fw does not read
 bool struct_members(const std::string& s, const std::string& name, std::vector<std::array<std::string, 3>>& out, std::string& why) {
     for (std::size_t i = s.find("struct " + name); i != std::string::npos; i = s.find("struct " + name, i + 1)) {
         if (i > 0 && (std::isalnum(uc(s[i - 1])) || s[i - 1] == '_')) continue;
@@ -507,7 +507,7 @@ bool struct_members(const std::string& s, const std::string& name, std::vector<s
         if (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')) continue;
         while (j < s.size() && std::isspace(uc(s[j]))) ++j;
         if (j < s.size() && s[j] == ':') {
-            why = "struct " + name + " has a base: fw reads a struct whose body is its members only (BE9)";
+            why = "struct " + name + " has a base: fw reads a struct whose body is its members only";
             return false;
         }
         if (j >= s.size() || s[j] != '{') continue;  // a declaration, not the definition
@@ -517,8 +517,8 @@ bool struct_members(const std::string& s, const std::string& name, std::vector<s
     return false;
 }
 
-// A service struct's nested Request and Response structs (fw_spec 1.3, block editor plan 2a.1):
-// `struct <name> { struct Request { ... }; struct Response { ... }; };` — nothing else inside its braces (BE9).
+// A service struct's nested Request and Response structs:
+// `struct <name> { struct Request { ... }; struct Response { ... }; };` — nothing else inside its braces.
 bool service_members(const std::string& s, const std::string& name, std::vector<std::array<std::string, 3>>& req_out,
                      std::vector<std::array<std::string, 3>>& res_out, std::vector<std::size_t>& req_at, std::vector<std::size_t>& res_at,
                      std::size_t& req_struct_at, std::size_t& res_struct_at, std::string& why) {
@@ -528,7 +528,7 @@ bool service_members(const std::string& s, const std::string& name, std::vector<
         if (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')) continue;
         while (j < s.size() && std::isspace(uc(s[j]))) ++j;
         if (j < s.size() && s[j] == ':') {
-            why = "struct " + name + " has a base: fw reads a service struct whose body has Request and Response only (BE9)";
+            why = "struct " + name + " has a base: fw reads a service struct whose body has Request and Response only";
             return false;
         }
         if (j >= s.size() || s[j] != '{') continue;
@@ -563,7 +563,7 @@ bool service_members(const std::string& s, const std::string& name, std::vector<
             }
             const std::size_t item_at = k;
             if (s.compare(k, 6, "struct") != 0 || k + 6 >= s.size() || !std::isspace(uc(s[k + 6]))) {
-                why = "struct " + name + " has more than Request and Response (\"" + trim(s.substr(k, 40)) + "\"): fw reads Request and Response only (BE9)";
+                why = "struct " + name + " has more than Request and Response (\"" + trim(s.substr(k, 40)) + "\"): fw reads Request and Response only";
                 return false;
             }
             k += 6;
@@ -573,11 +573,11 @@ bool service_members(const std::string& s, const std::string& name, std::vector<
             const std::string inner = s.substr(w0, k - w0);
             skip_ws();
             if (k < s.size() && s[k] == ':') {
-                why = "struct " + name + "::" + inner + " has a base: fw reads a struct whose body is its members only (BE9)";
+                why = "struct " + name + "::" + inner + " has a base: fw reads a struct whose body is its members only";
                 return false;
             }
             if ((inner != "Request" && inner != "Response") || k >= s.size() || s[k] != '{') {
-                why = "struct " + name + " has more than Request and Response (\"" + trim(s.substr(item_at, 40)) + "\"): fw reads Request and Response only (BE9)";
+                why = "struct " + name + " has more than Request and Response (\"" + trim(s.substr(item_at, 40)) + "\"): fw reads Request and Response only";
                 return false;
             }
             const bool is_req = inner == "Request";
@@ -608,7 +608,7 @@ bool service_members(const std::string& s, const std::string& name, std::vector<
     return false;
 }
 
-// ---- A handler's declaration: which latest inputs it takes as fw::Optional (block editor plan 1.4b) ----
+// ---- A handler's declaration: which latest inputs it takes as fw::Optional ----
 // Where the body of `class <name>` or `struct <name>` opens (its definition, not a declaration); npos when the file has
 // none
 std::size_t class_body(const std::string& s, const std::string& name) {
@@ -654,7 +654,7 @@ bool optional_param(std::string p) {
     if (starts_with(p, "fw::")) p = p.substr(4);
     return starts_with(p, "Optional<") || starts_with(p, "Optional <");
 }
-// fw::Context& first, bound to no port (§4.1)
+// fw::Context& first, bound to no port
 bool context_param(const std::string& p) {
     std::string t;
     for (const char c : p)
@@ -754,7 +754,6 @@ struct Reading {
         return false;
     }
     void where(const std::string& path, std::size_t at) { out.where.push_back({path, code.at(at)}); }
-    bool later(const std::string& what, const char* step) { return no(what + " is read by fw spec show from block editor plan " + step + " on"); }
     bool unknown(const std::string& word) {
         return no("'" + word.substr(0, 40) + "' is not a word of fw's registrations: a macro of the project's own? (fw reads only what it can see)");
     }
@@ -788,7 +787,7 @@ struct Reading {
                 p.nonblocking = true;
             } else if (word == "read_write" && !w.call && std::string(list) == "resources") {
                 p.role = word;
-            } else if (word == "COALESCE" && !w.call && std::string(list) == "inputs") {  // a filesystem plugin's (1.5b)
+            } else if (word == "COALESCE" && !w.call && std::string(list) == "inputs") {  // a filesystem plugin's
                 p.coalesce = true;
             } else if (word == "GUARANTEED" && !w.call && std::string(list) == "outputs") {
                 p.guaranteed = true;
@@ -825,7 +824,7 @@ struct Reading {
                 return unknown(args[i].text);
             }
         }
-        if (safe_stop) {  // what SAFE_STOP sends is what its outputs write to devices (spec §1.3)
+        if (safe_stop) {  // what SAFE_STOP sends is what its outputs write to devices
             for (const auto& e : h.emits) {
                 const auto o = std::find_if(v.outputs.begin(), v.outputs.end(), [&](const ViewPort& p) { return p.name == e; });
                 if (o == v.outputs.end()) return no("SAFE_STOP sends '" + e + "', which is not an output");
@@ -848,12 +847,12 @@ struct Reading {
                  : starts_with(m, "FW_REGISTER_ALGORITHM") ? "algorithm" : m == "FW_REGISTER_MCAP_DRIVER" ? "mcap_driver"
                  : m == "FW_REGISTER_ROS_INPUT" ? "ros_input" : m == "FW_REGISTER_ROS_OUTPUT" ? "ros_output" : m == "FW_REGISTER_TF_OUTPUT" ? "tf_output"
                  : m == "FW_REGISTER_ROS_SERVICE_IN" ? "ros_service_in" : m == "FW_REGISTER_ROS_SERVICE_OUT" ? "ros_service_out" : "fs_plugin";
-        // A ROS service (1.5a): its .srv, and ROS_SERVICE_IN's function for a call that does not end ok
+        // A ROS service: its .srv, and ROS_SERVICE_IN's function for a call that does not end ok
         if (v.kind == "ros_service_in" || v.kind == "ros_service_out") {
             if (f.args.size() < 2 || f.args.size() > (v.kind == "ros_service_in" ? 3u : 2u)) return unknown(f.args.back().text);
             v.srv = types.srv_view(f.args[1].text, scope);
             // fw writes a ROS service's C++ itself, so check takes its ID only: a file's own spelling (using Trigger =
-            // std_srvs::srv::Trigger) is not kept once the ID is known (the difference test, block editor plan 1.8c)
+            // std_srvs::srv::Trigger) is not kept once the ID is known (the difference test)
             if (!v.srv.id.empty()) v.srv.cpp.clear();
             where("/srv", f.args[1].at);
             if (f.args.size() == 3) {
@@ -873,7 +872,7 @@ struct Reading {
             const Arg& a = f.args[i];
             const Head c = head(a);
             const std::string& w = c.word;
-            if (w == "ONE_INSTANCE" && !c.call && v.kind == "fs_plugin") {  // the one clause without parentheses (1.5b)
+            if (w == "ONE_INSTANCE" && !c.call && v.kind == "fs_plugin") {  // the one clause without parentheses
                 v.one_instance = true;
                 where("/one_instance", a.at);
                 continue;
@@ -959,7 +958,7 @@ struct Reading {
                 if (!unquote(c.args[0].text, port)) return unknown(c.args[0].text);
                 watchdogs.push_back({port, c.args[1].text});
             } else if ((w == "CALLS" || w == "SERVES") && c.args.size() >= 2) {
-                // (port, Srv[, MAX_INFLIGHT(n)][, TIMEOUT(t)]), &C::fn, options (block editor plan 1.4c)
+                // (port, Srv[, MAX_INFLIGHT(n)][, TIMEOUT(t)]), &C::fn, options
                 const Head t = head(c.args[0]);
                 ViewCall call;
                 if (!t.word.empty() || !t.call || t.args.size() < 2) return unknown(c.args[0].text);
@@ -1021,8 +1020,8 @@ struct Reading {
         // A driver's parameters are its PARAMS, not an input
         return optionals();
     }
-    // Which latest inputs each handler takes as fw::Optional, from its declaration in the file (block editor plan
-    // 1.4b): a handler's uses; a function's or operator()'s inputs (fw_spec 1.1)
+    // Which latest inputs each handler takes as fw::Optional, from its declaration in the file: a handler's
+    // uses; a function's or operator()'s inputs
     bool optionals() {
         auto latest = [&](const std::string& port) {
             return std::any_of(v.inputs.begin(), v.inputs.end(), [&](const ViewPort& p) { return p.name == port && p.role == "latest"; });
@@ -1050,7 +1049,7 @@ struct Reading {
         const bool call_operator = v.kind == "algorithm" && v.form == "class" && std::none_of(v.handlers.begin(), v.handlers.end(), [](const ViewHandler& h) {
                                        return h.kind == "data" || h.kind == "sync" || h.kind == "sync_timeout" || h.kind == "period" || h.kind == "emergency";
                                    });
-        if (function || call_operator) {  // its inputs, resources and outputs in their order (§4.4)
+        if (function || call_operator) {  // its inputs, resources and outputs in their order
             const auto first = std::find_if(v.inputs.begin(), v.inputs.end(), [](const ViewPort& p) { return p.role == "latest"; });
             if (first != v.inputs.end()) {
                 std::vector<std::string> ps;
@@ -1067,13 +1066,13 @@ struct Reading {
             if (first == h.uses.end()) continue;
             std::vector<std::string> ps;
             if (!params(v.name, h.method, first->port, ps)) return false;
-            // Before its USES: its trigger's (§4.1): a data or emergency handler's port, a sync group's, SAFE_STOP's
+            // Before its USES: its trigger's: a data or emergency handler's port, a sync group's, SAFE_STOP's
             // fw::StopReason, a device's fw::ReadContext&
             const std::size_t lead = h.kind == "data" || h.kind == "emergency" || h.kind == "safe_stop" || h.kind == "read" || h.kind == "reply" ? 1
                                      : h.kind == "serve"                                                                                        ? 2
                                      : h.kind == "sync" || h.kind == "sync_timeout"                                                             ? h.triggers.size()
                                                                                                                                                 : 0;
-            // A call port in USES is a permission to call, not a parameter (§4.1)
+            // A call port in USES is a permission to call, not a parameter
             auto calls = [&](const std::string& port) {
                 return std::any_of(v.calls.begin(), v.calls.end(), [&](const ViewCall& c) { return c.name == port; });
             };
@@ -1091,7 +1090,7 @@ struct Reading {
         }
         return true;
     }
-    // FW_ENUM(T, "id", names...) and its enum class (§4.13, block editor plan 1.6c): its names only; values given in
+    // FW_ENUM(T, "id", names...) and its enum class: its names only; values given in
     // C++ (A = 3) or an underlying type have no place in a spec
     bool enumeration(const Found& f, const std::string& cpp) {
         const auto last = cpp.rfind("::");
@@ -1127,7 +1126,7 @@ struct Reading {
         }
         return no("enum class " + v.name + " is not in this file");
     }
-    // A service struct (fw_spec 1.3, block editor plan 2a.1): paired FW_REGISTER_TYPE(<Outer>::Request, "<pkg>/<Name>_Request")
+    // A service struct: paired FW_REGISTER_TYPE(<Outer>::Request, "<pkg>/<Name>_Request")
     // and FW_REGISTER_TYPE(<Outer>::Response, "<pkg>/<Name>_Response"), with `struct <Name> { struct Request{...}; struct Response{...}; };`.
     bool service(const Found& req_f, const Found& res_f, const std::string& outer_cpp) {
         const std::string clean = starts_with(outer_cpp, "::") ? outer_cpp.substr(2) : outer_cpp;
@@ -1189,7 +1188,6 @@ struct Reading {
             if (m == "FW_ENUM") out.name = at == std::string::npos ? first : first.substr(at + 2);
             else if (!unquote(first, out.name)) out.name = first;
             if (m == "FW_ENUM") return enumeration(f, first);
-            // A file validator (1.5c): its name and its function
             v.kind = "file_validator";
             v.name = out.name;
             if (f.args.size() != 2 || !unquote(first, v.name)) return unknown(f.args.back().text);
@@ -1207,22 +1205,22 @@ struct Reading {
         v.name = last == std::string::npos ? cpp : cpp.substr(last + 2);
         v.ns = last == std::string::npos ? "" : cpp.substr(starts_with(cpp, "::") ? 2 : 0, last - (starts_with(cpp, "::") ? 2 : 0));
         out.name = v.name;
-        // FW_COW_TYPE (at global scope, as cpp) and FW_TILE_* (in its namespace, by its name) of this type (1.6c)
+        // FW_COW_TYPE (at global scope, as cpp) and FW_TILE_* (in its namespace, by its name) of this type
         std::vector<const Found*> traits;
         for (const auto& t : all)
             if (one_of(kTraitMacros, t.macro) && !t.args.empty() &&
                 (trim(t.args[0].text) == cpp || trim(t.args[0].text) == v.name || "::" + trim(t.args[0].text) == cpp || trim(t.args[0].text) == "::" + cpp))
                 traits.push_back(&t);
         if (!traits.empty() && v.kind != "type") return no(traits[0]->macro + " is a type's, not a " + v.kind + "'s");
-        // A struct inside another: a service's Request or Response (§4.3); fw writes a struct in a namespace
+        // A struct inside another: a service's Request or Response; fw writes a struct in a namespace
         if (const auto outer = v.ns.rfind("::"); !v.ns.empty() && declares_struct(code.text, outer == std::string::npos ? v.ns : v.ns.substr(outer + 2)))
-            return no(cpp + " is a struct inside " + v.ns + ", as a service's Request and Response are: fw writes one in a namespace, and a "
-                      "service struct of the project's own from block editor plan 2a on");
+            return no(cpp + " is a struct inside " + v.ns + ", as a service's Request and Response are: fw writes the "
+                      "service's own struct");
         std::vector<std::array<std::string, 3>> members;
         std::string why;
         if (!struct_members(code.text, v.name, members, why)) return no(why);
         // A member's type: its FieldType, with the file's spelling where fw writes that otherwise; only its C++ when it
-        // has none (fw_spec 1.2, block editor plan 1.6a). A parameter's is read from YAML by its FieldType.
+        // has none. A parameter's is read from YAML by its FieldType.
         auto typed = [&](const std::array<std::string, 3>& mem, ViewField& x) {
             const std::string& spelling = mem[0];
             x.type = {field_type_of(spelling, [&](const std::string& c) { return types.id_of(c, scope); }), ""};
@@ -1238,10 +1236,10 @@ struct Reading {
         };
         if (v.kind == "type") {
             if (f.args.size() < 2 || !unquote(f.args[1].text, v.id)) return unknown(f.args.size() < 2 ? cpp : f.args[1].text);
-            v.store = stores(code.text, v.name);  // fw_save and fw_load declared with it (1.6c)
+            v.store = stores(code.text, v.name);  // fw_save and fw_load declared with it
             if (f.args.size() > 2) {
                 const Head third = head(f.args[2]);
-                if (third.word == "VIEW") {  // VIEW(msg, &fn) (1.6c)
+                if (third.word == "VIEW") {  // VIEW(msg, &fn)
                     if (third.args.size() != 2) return unknown(f.args[2].text);
                     v.view_msg = types.view(third.args[0].text, scope);
                     std::string fn = trim(third.args[1].text);
@@ -1278,7 +1276,7 @@ struct Reading {
             return true;
         }
         // FIELD(m, DEFAULT(v), RANGE(lo, hi), UNIT("u"), DESC("text"), KEY("k")), on its own or in a GROUP("g",
-        // PERSIST(ask|never), APPLY(immediate), FIELD...) (block editor plan 1.6b)
+        // PERSIST(ask|never), APPLY(immediate), FIELD...)
         std::vector<std::string> listed;
         auto read_field = [&](const Arg& arg, const std::string& group) {
             const Head field = head(arg);
@@ -1340,7 +1338,7 @@ struct Reading {
 };
 }  // namespace
 
-// A message of the project's own (block editor plan 1.6d): its constants and its fields, as fw writes them; a field's
+// A message of the project's own: its constants and its fields, as fw writes them; a field's
 // default value (float64 x 1.0), or a string constant not in quotes, has no place in a spec
 Shown show_msg(const std::string& root, const std::string& rel, const std::string& text) {
     Shown s;
@@ -1423,7 +1421,7 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
         if (consumed[idx]) continue;
         const auto& f = found[idx];
         if (one_of(kTraitMacros, f.macro)) continue;  // read with its type
-        // Pair FW_REGISTER_TYPE(<Outer>::Request, ...) and FW_REGISTER_TYPE(<Outer>::Response, ...) into one service (2a.1)
+        // Pair FW_REGISTER_TYPE(<Outer>::Request, ...) and FW_REGISTER_TYPE(<Outer>::Response, ...) into one service
         if (f.macro == "FW_REGISTER_TYPE" && f.closed && !f.in_if && !f.args.empty()) {
             std::string first = trim(f.args[0].text);
             if (starts_with(first, "::")) first = first.substr(2);
@@ -1560,7 +1558,7 @@ std::vector<Shown> list_project(const std::string& root, const std::map<std::str
             for (auto& s : show_file(root, rel, text, files)) out.push_back(std::move(s));
         }
     }
-    // A project's own .msg (fw_spec's msg, block editor plan 1.6d)
+    // A project's own .msg (fw_spec's msg)
     std::vector<fs::path> msgs;
     for (fs::directory_iterator it(fs::path(root) / "msg", ec), end; it != end && !ec; it.increment(ec))
         if (it->path().extension() == ".msg") msgs.push_back(it->path());

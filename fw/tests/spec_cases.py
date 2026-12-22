@@ -1,8 +1,7 @@
-"""The specs fw's tests write, read back and build (block editor plan 1.8a): one corpus for oracle 2
-(check_fw_spec_show.py), the completeness test (check_fw_spec_complete.py, BE10) and, from 1.8b, the one package built
-once. Each is a spec without its envelope ("fw_spec"); a project of fw new named proj holds them all, with FILES.
-Each group's comment says which step of the block editor plan added it. manifest_differences compares fw spec check's
-derived.manifest with a built manifest (oracles 1 and 3, 1.8b).
+"""The specs fw's tests write, read back and build: one corpus for check_fw_spec_show.py,
+check_fw_spec_complete.py and the one package check_fw_spec_build.py builds. Each is a spec without its envelope ("fw_spec"); a project of fw new named proj holds them all, with FILES.
+manifest_differences compares fw spec check's
+derived.manifest with a built manifest.
 """
 
 T = lambda i: {"id": i}  # noqa: E731
@@ -40,7 +39,7 @@ SPECS = [
      "outputs": [{"name": "o", "type": T("geometry_msgs/msg/Twist")}], "resources": [{"name": "m", "type": T("fw/float64"), "access": "write"}]},
     {"kind": "bt_condition", "name": "Ok", "inputs": [{"name": "a", "type": T("fw/float64")}], "resources": [{"name": "m", "type": T("fw/float64"), "access": "read"}]},
     {"kind": "bt_condition", "name": "OkC", "form": "class", "inputs": [{"name": "a", "type": T("fw/float64")}]},
-    # The ports' options (block editor plan 1.4)
+    # The ports' options
     {"kind": "algorithm", "name": "Opts", "inputs": [{"name": "a", "type": T("fw/float64"), "role": "trigger", "queue": {"depth": 4, "policy": "drop_oldest"},
                                                       "max_wait": 20000000},
                                                      {"name": "p", "type": T("fw/float64"), "role": "latest", "init": 0.5},
@@ -61,8 +60,8 @@ SPECS = [
     {"kind": "driver", "name": "OptsGen", "outputs": [{"name": "o", "type": T("fw/float64"), "stream": 200}]},
     {"kind": "bt_condition", "name": "OptsOk", "inputs": [{"name": "a", "type": T("fw/float64"), "init": 1.5}],
      "resources": [{"name": "m", "type": T("fw/float64"), "access": "read", "nonblocking": True}]},
-    # Handlers as given (block editor plan 1.4b): methods, uses (optional), emits, MAX_WAIT, catchup, SYNC_TIMEOUT, the
-    # end of the data and the lifecycle; fw's own for a start source none takes; operator(); an input's optional (1.1)
+    # Handlers as given: methods, uses (optional), emits, MAX_WAIT, catchup, SYNC_TIMEOUT, the
+    # end of the data and the lifecycle; fw's own for a start source none takes; operator(); an input's optional
     {"kind": "algorithm", "name": "Hand", "inputs": [{"name": "a", "type": T("fw/float64"), "role": "trigger"}, {"name": "b", "type": T("fw/int32"), "role": "trigger"},
                                                      {"name": "s1", "type": T("fw/float64"), "role": "sync"}, {"name": "s2", "type": T("fw/float64"), "role": "sync"},
                                                      {"name": "p", "type": T("fw/int32"), "role": "latest"}, {"name": "q", "type": T("fw/string"), "role": "latest"}],
@@ -104,7 +103,7 @@ SPECS = [
      "handlers": [{"kind": "start", "uses": [{"port": "a"}, {"port": "m"}], "emits": ["o"]}, {"kind": "running", "uses": [{"port": "a"}]},
                   {"kind": "halted", "method": "stop", "uses": [{"port": "a"}]}, {"kind": "cleanup", "uses": [{"port": "m"}]}]},
     {"kind": "bt_condition", "name": "OkOpt", "inputs": [{"name": "a", "type": T("fw/float64"), "optional": True}]},
-    # Calls, serves and options (block editor plan 1.4c)
+    # Calls, serves and options
     {"kind": "algorithm", "name": "Svc", "inputs": [{"name": "x", "type": T("fw/int32")}, {"name": "p", "type": T("fw/float64"), "role": "latest"}],
      "outputs": [{"name": "o", "type": T("fw/float64")}],
      "calls": [{"name": "flip", "srv": T("std_srvs/srv/SetBool"), "max_inflight": 4, "timeout": 2000000000}],
@@ -122,7 +121,7 @@ SPECS = [
                                                        {"name": "s2", "type": T("fw/float64"), "role": "sync"}],
      "options": {"sync_slop": 50000000, "max_wait": 10000000}},
     {"kind": "bt_action", "name": "OptBt", "inputs": [{"name": "a", "type": T("fw/float64")}], "outputs": [{"name": "o", "type": T("fw/float64")}], "options": {"threads": 2}},
-    # The ROS boundary and mcap drivers (block editor plan 1.5a)
+    # The ROS boundary and mcap drivers
     {"kind": "ros_input", "name": "RosIn", "outputs": [{"name": "scan", "type": T("sensor_msgs/msg/LaserScan"), "stream": 4}, {"name": "flag", "type": T("fw/Bool")}]},
     {"kind": "ros_output", "name": "RosOut", "inputs": [{"name": "pose", "type": T("geometry_msgs/msg/PoseStamped")},
                                                        {"name": "odom", "type": T("nav_msgs/msg/Odometry"), "role": "trigger"}]},
@@ -132,7 +131,7 @@ SPECS = [
     {"kind": "ros_service_out", "name": "SrvOut", "srv": T("std_srvs/srv/Trigger")},
     {"kind": "mcap_driver", "name": "Bag", "outputs": [{"name": "imu", "type": T("sensor_msgs/msg/Imu"), "stream": 800},
                                                       {"name": "fix", "type": T("sensor_msgs/msg/NavSatFix")}]},
-    # Filesystem plugins (block editor plan 1.5b)
+    # Filesystem plugins
     {"kind": "fs_plugin", "name": "Words", "prefix": "vocab", "outputs": [{"name": "words", "type": T("fw/string"), "guaranteed": True}],
      "handlers": [{"kind": "configure"}, {"kind": "file_changed", "method": "reload"}]},
     {"kind": "fs_plugin", "name": "Traj", "prefix": "traj", "one_instance": True, "params": T("proj::Gains"),
@@ -142,7 +141,7 @@ SPECS = [
     {"kind": "fs_plugin", "name": "SrvPlug", "prefix": "svc", "serves": [{"name": "save", "srv": T("std_srvs/srv/Trigger")}],
      "outputs": [{"name": "o", "type": T("fw/float64"), "stream": 4}]},
     {"kind": "fs_plugin", "name": "FillPlug", "prefix": "fill", "inputs": [{"name": "a", "type": T("fw/float64"), "queue": {"depth": 8, "policy": "drop_newest"}}]},
-    # File validators (block editor plan 1.5c)
+    # File validators
     {"kind": "file_validator", "name": "sqlite", "function": "sqlite_ok"},
     {"kind": "file_validator", "name": "site-db"},
     {"kind": "type", "name": "Pose2", "fields": [{"name": "x", "type": "float64", "init": 0.5}, {"name": "id", "type": "int32"},
@@ -150,7 +149,7 @@ SPECS = [
     {"kind": "type", "name": "Wheels", "wire": T("sensor_msgs/msg/JointState"), "fields": [{"name": "left", "type": "float64"}]},
     {"kind": "hardware", "name": "Geom", "fields": [{"name": "r", "type": "float64", "unit": "m"}, {"name": "n", "type": "int32", "unit": "1"},
                                                     {"name": "ok", "type": "bool"}]},
-    # Fields (block editor plan 1.6a, fw_spec 1.2): every number, lists of N and lists, C arrays as spelled, C++ only,
+    # Fields (fw_spec 1.2): every number, lists of N and lists, C arrays as spelled, C++ only,
     # .msg and project types, a FW_PARAMS struct; list values
     {"kind": "type", "name": "Many", "fields": [
         {"name": "i8", "type": "int8", "init": -128}, {"name": "u16", "type": "uint16", "init": 65535}, {"name": "i64", "type": "int64", "init": -5},
@@ -167,7 +166,7 @@ SPECS = [
         {"name": "tags", "type": "string[]", "default": ["x"]}, {"name": "n", "type": {"id": "int32", "cpp": "std::int32_t"}, "default": 2}]},
     {"kind": "hardware", "name": "Rig", "fields": [{"name": "offsets", "type": "float64[]", "unit": "m"}, {"name": "ids", "type": "uint8", "unit": "1"},
                                                    {"name": "label", "type": "string"}]},
-    # A parameter's options (1.6b): RANGE, UNIT, DESC, KEY, GROUP with its options, another FW_PARAMS struct; a group's
+    # A parameter's options: RANGE, UNIT, DESC, KEY, GROUP with its options, another FW_PARAMS struct; a group's
     # fields are put together
     {"kind": "params", "name": "Tuned", "fields": [
         {"name": "speed", "type": "float64", "default": 1.5, "min": 0, "max": 5, "unit": "m/s", "desc": "the \"top\" speed", "group": "motion"},
@@ -175,7 +174,7 @@ SPECS = [
         {"name": "gains", "type": "proj::Gains"}, {"name": "ks", "type": "float64[]", "default": [0.5, 1], "min": -1, "max": 1, "group": "motion"}],
      "groups": [{"name": "debug", "persist": "never", "apply_immediate": True}]},
     {"kind": "hardware", "name": "Rig2", "fields": [{"name": "r", "type": "float64", "unit": "m", "desc": "wheel radius", "key": "wheel_radius"}]},
-    # A type's view, cow, tile and store; an enum (1.6c): a COW map of checked tiles, with a view and a store, and the enum
+    # A type's view, cow, tile and store; an enum: a COW map of checked tiles, with a view and a store, and the enum
     # as a member
     {"kind": "enum", "name": "Mode", "values": ["AUTO", "MANUAL", "OFF"]},
     {"kind": "type", "name": "Cell", "tile": "checked", "fields": [{"name": "hits", "type": "uint16[64]"}, {"name": "seen", "type": "bool"}]},
@@ -184,26 +183,26 @@ SPECS = [
      "fields": [{"name": "res", "type": "float64", "init": 0.2}, {"name": "mode", "type": "proj/Mode", "init": {"cpp": "Mode::AUTO"}},
                 {"name": "fill", "type": "proj/Cell"}, {"name": "tiles", "type": {"cpp": "fw::TiledMap<std::int64_t, Cell>"}}]},
     {"kind": "type", "name": "Saved", "store": True, "fields": [{"name": "n", "type": "uint64"}]},
-    # Messages of the project's own (1.6d): constants, bounded types, another package's message, this package's
+    # Messages of the project's own: constants, bounded types, another package's message, this package's
     {"kind": "msg", "name": "Status", "constants": [{"name": "MODE_AUTO", "type": "int32", "value": 0}, {"name": "NAME", "type": "string", "value": "nav"},
                                                     {"name": "GAIN", "type": "float64", "value": 0.5}, {"name": "ON", "type": "bool", "value": True}],
      "fields": [{"name": "x", "type": "float64"}, {"name": "pose", "type": "geometry_msgs/Pose"}, {"name": "counts", "type": "uint64[]"},
                 {"name": "label", "type": "string<=16"}, {"name": "few", "type": "int32[<=4]"}, {"name": "three", "type": "float32[3]"}]},
     {"kind": "msg", "name": "Wrapper", "fields": [{"name": "status", "type": "Status"}, {"name": "history", "type": "Status[]"},
                                                   {"name": "stamp", "type": "builtin_interfaces/Time"}]},
-    # Service structs of the project's own (fw_spec 1.3, block editor plan 2a.1): nested Request and Response structs
+    # Service structs of the project's own (fw_spec 1.3): nested Request and Response structs
     {"kind": "service", "name": "AddSrv",
      "request": [{"name": "a", "type": "int32"}, {"name": "b", "type": "float64", "init": 1.5}],
      "response": [{"name": "sum", "type": "float64"}, {"name": "pt", "type": "geometry_msgs/msg/Point"}]},
     {"kind": "service", "name": "PingSrv"},
-    # A port's type as spelled (1.6a): fw's spelling of its ID is not kept; a service struct of the project's own by its C++
+    # A port's type as spelled: fw's spelling of its ID is not kept; a service struct of the project's own by its C++
     {"kind": "algorithm", "name": "Spelt", "inputs": [{"name": "a", "type": {"id": "fw/float64", "cpp": "double"}},
                                                       {"name": "b", "type": {"id": "fw/int32", "cpp": "int"}, "role": "latest"}],
      "outputs": [{"name": "o", "type": {"cpp": "proj::Pose2"}}], "calls": [{"name": "add", "srv": {"cpp": "proj::AddSrv"}}],
      "handlers": [{"kind": "data", "triggers": ["a"], "uses": [{"port": "add"}], "emits": ["o"]}]},
-    # What the difference test found the spec could not say, or said without a warning (block editor plan 1.8c): a
+    # What the difference test found the spec could not say, or said without a warning: a
     # stateful leaf's OPTIONS; SAFE_STOP on an algorithm that writes no device (test_device's Lamp); a function nothing
-    # starts, which fw writes with PERIOD(TODO_period) and check warns of (BE12)
+    # starts, which fw writes with PERIOD(TODO_period) and check warns of
     {"kind": "bt_stateful", "name": "MoveOpt", "inputs": [{"name": "goal", "type": T("fw/int32")}], "outputs": [{"name": "cmd", "type": T("fw/int32")}],
      "options": {"threads": 4}},
     {"kind": "algorithm", "name": "Lamp", "form": "class", "inputs": [{"name": "v", "type": T("fw/int32")}, {"name": "limit", "type": T("fw/int32"), "role": "latest"}],
@@ -211,13 +210,13 @@ SPECS = [
     {"kind": "algorithm", "name": "Idle", "inputs": [{"name": "p", "type": T("fw/int32"), "role": "latest"}]},
 ]
 
-# Extra files to seed before SPECS (empty from 2a.1 on: AddSrv is generated by kind "service" in SPECS)
+# Extra files to seed before SPECS
 FILES = {}
 
 
 def manifest_differences(view, built, at=""):
-    """Where fw spec check's derived.manifest (manifest_view, BE3) and a block's entry in a built manifest differ
-    (oracles 1 and 3, block editor plan 1.8b). Only what the view gives is compared: a key it leaves out, or a value it
+    """Where fw spec check's derived.manifest (manifest_view) and a block's entry in a built manifest differ.
+    Only what the view gives is compared: a key it leaves out, or a value it
     gives as {"cpp": ...}, only the build knows. Ports, calls and serves are matched by name, handlers by kind and
     name, a handler's uses by port; lists of names in any order."""
     if isinstance(view, dict) and set(view) == {"cpp"}:

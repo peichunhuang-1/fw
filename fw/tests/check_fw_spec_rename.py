@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BE8 cross-file port & field rename test (block editor plan 2b.4)."""
+"""fw spec apply --rename: a port or a field renamed in every file that names it."""
 import json
 import os
 import shutil
@@ -93,7 +93,7 @@ def spec_apply(root: Path, target: str, spec: dict, renames=None, edits_only=Fal
 
 
 def test_1_port_rename_all_syntaxes_and_isolation():
-    """BE8: 3 edge syntaxes, taps, 6 port-keyed maps, C++ body untouched, same-named port on different block untouched."""
+    """3 edge syntaxes, taps, 6 port-keyed maps, C++ body untouched, same-named port on different block untouched."""
     root = make_project("rename_ports")
     (root / "types" / "vec.hpp").write_text(
         "#pragma once\n#include <fw/fw.hpp>\nnamespace rename_ports {\nstruct Vec { double x = 0; };\n}\n"
@@ -213,7 +213,7 @@ def test_1_port_rename_all_syntaxes_and_isolation():
 
     cpp_after = (root / "algorithms" / "processor.cpp").read_text(encoding="utf-8")
     check("// 繁體中文註解：測試 UTF-8 位移" in cpp_after, "UTF-8 comment lost in cpp")
-    check("my_imu_var" in cpp_after and "my_cfg_var" in cpp_after and "my_pose_out" in cpp_after, "BE8 violated: C++ param names altered")
+    check("my_imu_var" in cpp_after and "my_cfg_var" in cpp_after and "my_pose_out" in cpp_after, "C++ param names altered")
     check('INPUTS(("cfg_in", rename_ports::Vec, latest))' in cpp_after, f"INPUTS not renamed:\n{cpp_after}")
     check('OUTPUTS(("pose_est", rename_ports::Vec))' in cpp_after, f"OUTPUTS not renamed:\n{cpp_after}")
     check('ON(("imu_raw", rename_ports::Vec, trigger), &Processor::on_imu, USES("cfg_in"), EMITS("pose_est"))' in cpp_after, f"ON not renamed:\n{cpp_after}")
@@ -242,7 +242,7 @@ def test_1_port_rename_all_syntaxes_and_isolation():
 
 
 def test_2_fs_plugin_uri_and_ros_topics():
-    """BE8: fs_plugin scheme://...:port rename + ros_output topics map rename."""
+    """fs_plugin scheme://...:port rename + ros_output topics map rename."""
     root = make_project("rename_uri")
     (root / "types" / "vec.hpp").write_text(
         "#pragma once\n#include <fw/fw.hpp>\nnamespace rename_uri {\nstruct Vec { double x = 0; };\n}\n"
@@ -305,7 +305,7 @@ def test_2_fs_plugin_uri_and_ros_topics():
 
 
 def test_3_bt_leaf_tree_rename_and_broken_refusal():
-    """BE8: BT leaf port rename in *.tree.yaml + refusal on broken *.graph.yaml / *.tree.yaml."""
+    """BT leaf port rename in *.tree.yaml + refusal on broken *.graph.yaml / *.tree.yaml."""
     root = make_project("rename_bt")
     (root / "types" / "vec.hpp").write_text(
         "#pragma once\n#include <fw/fw.hpp>\nnamespace rename_bt {\nstruct Vec { double x = 0; };\n}\n"
@@ -364,7 +364,7 @@ def test_3_bt_leaf_tree_rename_and_broken_refusal():
 
 
 def test_4_params_field_rename_scope_key_and_collision():
-    """BE8: params field rename -> config:// + #/scope, KEY('...') preserved, unrelated config untouched, collision refused."""
+    """params field rename -> config:// + #/scope, KEY('...') preserved, unrelated config untouched, collision refused."""
     root = make_project("rename_params")
     (root / "params" / "ekf_params.hpp").write_text(
         "#pragma once\n"
@@ -462,7 +462,7 @@ def test_4_params_field_rename_scope_key_and_collision():
 
 
 def test_5_hardware_field_rename_explicit_and_implicit():
-    """BE8: hardware field rename -> update explicit hardware: keys + insert implicit { new: old } in flow & block maps."""
+    """hardware field rename -> update explicit hardware: keys + insert implicit { new: old } in flow & block maps."""
     root = make_project("rename_hw")
     (root / "params" / "drive_geom.hpp").write_text(
         "#pragma once\n"
@@ -528,7 +528,7 @@ def test_5_hardware_field_rename_explicit_and_implicit():
 
 
 def test_6_type_cow_rename_and_swap_and_invalid_renames():
-    """BE8: type field rename updates FW_COW_TYPE + data:// note; simultaneous swap a<->b; invalid renames refused."""
+    """type field rename updates FW_COW_TYPE + data:// note; simultaneous swap a<->b; invalid renames refused."""
     root = make_project("rename_misc")
     (root / "types" / "state.hpp").write_text(
         "#pragma once\n#include <fw/fw.hpp>\n"

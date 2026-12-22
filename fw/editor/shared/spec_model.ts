@@ -1,4 +1,4 @@
-// Pure spec editor data model and helpers shared between webview UI and Node unit tests (block editor plan 2a.3).
+// Pure spec editor data model and helpers shared between webview UI and Node unit tests.
 // Zero Node or VS Code imports; imports only ./spec_protocol so folder architecture rules stay intact.
 import { filterSpecBySchema, SPEC_VERSION } from "./spec_protocol";
 import { stripOriginKeys } from "./spec_edit_model";
@@ -20,7 +20,7 @@ export const TYPE_EDITOR_KINDS: readonly SpecKind[] = [
   "file_validator",
 ] as const;
 
-export const FIELD_SCALAR_TYPES: readonly string[] = [
+const FIELD_SCALAR_TYPES: readonly string[] = [
   "float64",
   "float32",
   "int32",
@@ -35,7 +35,7 @@ export const FIELD_SCALAR_TYPES: readonly string[] = [
   "string",
 ] as const;
 
-export const MSG_SCALAR_TYPES: readonly string[] = [
+const MSG_SCALAR_TYPES: readonly string[] = [
   "float64",
   "float32",
   "int32",
@@ -149,7 +149,7 @@ export const FW_UNITS: readonly { name: string; dimension: string }[] = [
 
 export type DurationUnit = "ns" | "us" | "ms" | "s" | "min" | "h";
 
-export const DURATION_UNITS: { unit: DurationUnit; ns: number }[] = [
+const DURATION_UNITS: { unit: DurationUnit; ns: number }[] = [
   { unit: "h", ns: 3_600_000_000_000 },
   { unit: "min", ns: 60_000_000_000 },
   { unit: "s", ns: 1_000_000_000 },
@@ -205,7 +205,7 @@ export function formatDurationValue(val: unknown): string {
   return "";
 }
 
-// ---- JSON Schema introspection (BE11 + Schema-driven Property Panel) ----
+// ---- JSON Schema introspection (for the property panel) ----
 
 export type SchemaWidget =
   | "string"
@@ -239,13 +239,13 @@ export interface SchemaFieldDescriptor {
   refName?: string;
 }
 
-export function refTarget(ref?: string): string | null {
+function refTarget(ref?: string): string | null {
   if (!ref) return null;
   const prefix = "#/$defs/";
   return ref.startsWith(prefix) ? ref.slice(prefix.length) : null;
 }
 
-export function inferSchemaWidget(prop: SchemaProperty): SchemaWidget {
+function inferSchemaWidget(prop: SchemaProperty): SchemaWidget {
   const ref = refTarget(prop.$ref);
   if (ref) {
     if (
@@ -309,7 +309,7 @@ export function schemaFieldsFor(schema: SpecSchema, objectName: string, kind?: s
   return out;
 }
 
-// BE11: finds optional schema fields introduced by a newer minor fw_spec that the editor does not explicitly render.
+// Finds optional schema fields introduced by a newer minor fw_spec that the editor does not explicitly render.
 export function unknownOptionalSchemaFields(
   schema: SpecSchema,
   objectName: string,
@@ -502,7 +502,7 @@ export function switchSpecKind(
   return next;
 }
 
-// ---- Handler Matrix helpers (BE6: zero semantic rules; purely mutates handler entries per derived.matrix) ----
+// ---- Handler Matrix helpers (zero semantic rules; purely mutates handler entries per derived.matrix) ----
 
 export interface SpecUseItem {
   port: string;
@@ -584,7 +584,7 @@ export function toggleHandlerMatrix(
   return next;
 }
 
-// ---- Spec cleanup before sending to `fw spec check` / `fw scaffold --spec` (BE11) ----
+// ---- Spec cleanup before sending to `fw spec check` / `fw scaffold --spec` ----
 
 function isEmptyRecord(v: unknown): boolean {
   return typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v as Record<string, unknown>).length === 0;
@@ -697,7 +697,7 @@ export function formatFieldValueInput(value: unknown): string {
   return String(value);
 }
 
-// Computes the type/service reference for backfilling a Symbol Editor pin after creating a type in the inline sub-view (D3).
+// Computes the type/service reference for backfilling a Symbol Editor pin after creating a type in the inline sub-view.
 export function createdTypeRef(
   spec: Record<string, unknown>,
   packageName: string,
@@ -717,7 +717,7 @@ export function createdTypeRef(
     return { id: packageName ? `${packageName}/msg/${name}` : name };
   }
   if (kind === "service") {
-    // Project service structs are referenced by C++ spelling `{ cpp: "pkg::ServiceName" }` (spec §0.2 / scaffold.cpp)
+    // Project service structs are referenced by C++ spelling `{ cpp: "pkg::ServiceName" }` (scaffold.cpp)
     return { cpp: ns ? `${ns}::${name}` : name };
   }
   return null;
