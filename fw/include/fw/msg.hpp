@@ -10,7 +10,7 @@
 
 namespace fw {
 
-// Envelope extension area (batch etc., §6 TODO). Empty for now; new fields go here only,
+// Envelope extension area (batch etc.). Empty for now; new fields go here only,
 // so the layout of AnyMsg stays the same and the ABI does not break.
 struct EnvelopeExt;
 
@@ -56,7 +56,7 @@ private:
     AnyMsg m_;
 };
 
-// Create a new message with an explicit timestamp (overrides inheritance, §4.3 timestamps)
+// Create a new message with an explicit timestamp (overrides inheritance)
 template <class T>
 Msg<T> make_msg(T value, Time stamp) {
     AnyMsg m;

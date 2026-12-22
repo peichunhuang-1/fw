@@ -1,4 +1,4 @@
-// Multi-box graphs (§4.3): load-time checks over the whole graph, the part each box runs, and cross-box
+// Multi-box graphs: load-time checks over the whole graph, the part each box runs, and cross-box
 // routing through the egress / push_remote interface the ROS boundary uses. Runs without ROS: the .msg form
 // and codec of an int port are faked by copying registered descriptors.
 
@@ -38,7 +38,7 @@ void counter_drv(fw::DriverContext& ctx) {
     }
 }
 
-// Sends three and ends (EOS, §4.3)
+// Sends three and ends (EOS)
 void ending_drv(fw::DriverContext& ctx) {
     for (int i = 1; i <= 3 && ctx.ok(); ++i) ctx.emit("out", i, fw::Time{i * 1000});
 }
@@ -342,7 +342,7 @@ TEST_CASE(a_remote_arrival_is_counted_once_its_work_is_seen) {
     b.shutdown();
 }
 
-// B3 (§4.7): a cross-box input that ends says what of it the receiving box lost, by cause, once; lossless replay
+// A cross-box input that ends says what of it the receiving box lost, by cause, once; lossless replay
 // waits for the driver's own box only, so this is where a loss across boxes shows. Nothing lost: nothing said.
 TEST_CASE(an_ended_remote_input_says_what_it_lost) {
     fw::GraphSpec g;
@@ -393,7 +393,7 @@ TEST_CASE(an_ended_remote_input_says_what_it_lost) {
     c.shutdown();
 }
 
-// §4.3: a cross-box input ends once its sender's last message is in, or when eos_timeout passes without it. A
+// A cross-box input ends once its sender's last message is in, or when eos_timeout passes without it. A
 // message that comes after that end (late, past eos_timeout) is turned away: the handlers it would trigger are
 // done and their outputs may have ended, so running it would send after the end (FW_EOS_CHECK aborts on that).
 // Counted (after_end) and said once per round; a new round takes the input again.
@@ -550,7 +550,7 @@ TEST_CASE(driver_outputs_cross_boxes) {
     CHECK((got_stamps == std::vector<std::int64_t>{1000, 2000, 3000}));
 }
 
-// eos_done only once every cross-box output's end was handed on (§4.3): a process that stops at eos_done would
+// eos_done only once every cross-box output's end was handed on: a process that stops at eos_done would
 // otherwise close before the receiver is told the last output ended (fw_job hung so)
 TEST_CASE(eos_done_waits_for_the_cross_box_ends) {
     Logs logs;
@@ -746,7 +746,7 @@ TEST_CASE(box_load_checks) {
     }
 }
 
-// §4.3 同機快速連線: the profile decides the transport of connections without a link; one output can have both
+// The profile decides the transport of connections without a link; one output can have both
 TEST_CASE(cross_box_link) {
     const auto quiet = [](fw::Severity, const std::string&) {};
     auto graph = [](fw::Profile profile) {

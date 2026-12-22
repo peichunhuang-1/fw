@@ -1,4 +1,4 @@
-// Where fw_agent listens (§4.11): the same place as agent_socket_path in src/agent.cpp. Shared by the editor and the
+// Where fw_agent listens: the same place as agent_socket_path in src/agent.cpp. Shared by the editor and the
 // viewer, which each bundle it: $XDG_RUNTIME_DIR/fw/agent.sock, else /tmp/fw-<uid>/agent.sock.
 import * as fs from "node:fs";
 import * as path from "node:path";

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Acceptance of the base image (§4.9), from the host: docker run <image> fw new as this user, the project's own thin
+# Acceptance of the base image, from the host: docker run <image> fw new as this user, the project's own thin
 # Dockerfile, and in it, with the runArgs and mounts of its devcontainer.json as the user it names (its initializeCommand
 # first, with a home of its own): colcon build, fw check, both example graphs, the read-only /robots.
 #   docker/accept_base.sh [image]        default: fw-humble:<version>

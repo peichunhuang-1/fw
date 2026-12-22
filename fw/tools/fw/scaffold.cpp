@@ -4,22 +4,22 @@
 //               [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>][:device]]... [--inout <port>[=<type>]]...
 //               [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s] [--class] [--root <project>]
 //               [--emergency <port>[=<type>]] [--watchdog <port>=<n>ns|us|ms|s]...
-//       A block's source file with its registration (§4.9), under algorithms/<name>/ or drivers/<name>/; a file that
+//       A block's source file with its registration, under algorithms/<name>/ or drivers/<name>/; a file that
 //       exists stays as it is. What it cannot know is written so that it does not compile; with every type known (fw
-//       types: a header of this project's own types) and every role given, it compiles as it is (M6 / M8 supplement
-//       B1). An input not given its role triggers when it is the only one or in a class. --period is an algorithm's
+//       types: a header of this project's own types) and every role given, it compiles as it is.
+//       An input not given its role triggers when it is the only one or in a class. --period is an algorithm's
 //       PERIOD when no input starts it, a class's ON_PERIOD, or a driver's loop. --class writes an algorithm as a
 //       class: a handler per trigger input, one for the sync group and one for --period, each using every latest
-//       input and resource. The bt_ kinds are BT leaves (§4.13): --input is latest, --inout is fw::InOut; a stateful
-//       action is always a class. An algorithm with an :device output writes a device (an actuator, §4.7): it is a
+//       input and resource. The bt_ kinds are BT leaves: --input is latest, --inout is fw::InOut; a stateful
+//       action is always a class. An algorithm with an :device output writes a device (an actuator): it is a
 //       class with an ON handler per trigger input, --emergency its ON_EMERGENCY, --watchdog a command port's
-//       WATCHDOG, and a SAFE_STOP that EMITS its :device outputs (the stop values). A device (§4.7, devices/<name>/)
+//       WATCHDOG, and a SAFE_STOP that EMITS its :device outputs (the stop values). A device (devices/<name>/)
 //       is a class: --output what it reads (ON_READ), each trigger --input what it writes (ON), :latest inputs its
 //       parameters (ON_CONFIGURE opens it with them, ON_CLEANUP closes it); --period how often it reads outside a group.
 #include "spec.hpp"
 
 namespace fw_cli {
-// ---- fw scaffold (§4.9): a block's source file, with the one copy of its template here as fw new's is ----
+// ---- fw scaffold: a block's source file, with the one copy of its template here as fw new's is ----
 bool is_identifier(const std::string& s) {
     if (s.empty() || std::isdigit(static_cast<unsigned char>(s[0]))) return false;
     return std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; });
@@ -47,14 +47,14 @@ const std::vector<FwMessages>& fw_messages() {
     return table;
 }
 namespace {
-// A resource's parameter and how it is used, as given (M6 / M8 supplement B1); not given, they do not compile
+// A resource's parameter and how it is used, as given; not given, they do not compile
 std::string resource_param(const ScaffoldPort& r, const std::string& t) {
-    // A fw::File takes no lock: its handle, read_write or read (§4.4); a read that does not wait may have no value
+    // A fw::File takes no lock: its handle, read_write or read; a read that does not wait may have no value
     if (r.type == "fw/File") return (r.role == "read_write" ? "fw::File& " : "const fw::File& ") + r.name;
     if (r.nonblocking) return "fw::Optional<fw::Read<" + t + ">> " + r.name;
     return (r.role == "read" ? "fw::Read<" : r.role == "write" ? "fw::Write<" : "TODO_Read_or_Write<") + t + "> " + r.name;
 }
-// A port's options in its tuple, as given (block editor plan 1.4; ports.md): an input's QUEUE, MAX_WAIT and INIT, an
+// A port's options in its tuple, as given (ports.md): an input's QUEUE, MAX_WAIT and INIT, an
 // output's STREAM, a read resource's NONBLOCKING. Flags give none.
 std::string port_options(const ScaffoldPort& p) {
     std::string s;
@@ -63,7 +63,7 @@ std::string port_options(const ScaffoldPort& p) {
     if (!p.init.empty()) s += ", INIT(" + p.init + ")";
     if (!p.stream.empty()) s += ", STREAM(" + p.stream + ")";
     if (p.nonblocking) s += ", NONBLOCKING";
-    if (p.coalesce) s += ", COALESCE";  // a filesystem plugin's write port's, its output's (1.5b)
+    if (p.coalesce) s += ", COALESCE";  // a filesystem plugin's write port's, its output's
     if (p.guaranteed) s += ", GUARANTEED";
     return s;
 }
@@ -99,7 +99,7 @@ std::string clause_of(const std::string& kind) {
          : kind == "cleanup" ? "ON_CLEANUP" : kind == "tick" ? "ON_TICK" : kind == "start" ? "ON_START" : kind == "running" ? "ON_RUNNING"
          : kind == "file_changed" ? "ON_FILE_CHANGED" : "ON_HALTED";
 }
-// What a new handler of the end of the data or of the lifecycle is for (§4.1)
+// What a new handler of the end of the data or of the lifecycle is for
 std::string lifecycle_todo(const std::string& kind) {
     return kind == "eos" ? "the end of the data: what to send last (live sources never end; a stop is deactivate)"
          : kind == "configure" ? "once, before the data flows: load, open, allocate"
@@ -121,7 +121,7 @@ bool any_chrono(const BlockRequest& r) {
     });
 }
 
-// A handler's parameters and its clause's options, from the ports it names (§4.1): a latest input is const T& or
+// A handler's parameters and its clause's options, from the ports it names: a latest input is const T& or
 // fw::Optional<const T&>, an inout port fw::InOut<T>&, a resource as resource_param; an output fw::Optional<T>&, or
 // T& when it is written whatever the handler does (a BT leaf's tick)
 struct Ports {
@@ -146,7 +146,7 @@ struct Ports {
             if (c.name == name) return &c;
         return nullptr;
     }
-    // A handler that uses a call port calls it: fw::Context& comes first (spec §7.9)
+    // A handler that uses a call port calls it: fw::Context& comes first
     bool calls(const ViewHandler& h) const {
         return std::any_of(h.uses.begin(), h.uses.end(), [&](const ViewUse& u) { return find_call(r.calls, u.port) != nullptr; });
     }
@@ -161,7 +161,7 @@ struct Ports {
     std::vector<std::string> uses(const ViewHandler& h) {
         std::vector<std::string> out;
         for (const auto& u : h.uses) {
-            if (find_call(r.calls, u.port)) continue;  // a call port is a permission, not a parameter (§4.1)
+            if (find_call(r.calls, u.port)) continue;  // a call port is a permission, not a parameter
             if (const auto* x = find(r.resources, u.port)) out.push_back(resource_param(*x, types.spelled(x->type, x->cpp)));
             else if (const auto* io = find(r.inouts, u.port)) out.push_back("fw::InOut<" + types.spelled(io->type, io->cpp) + ">& " + io->name);
             else if (const auto* in = find(r.inputs, u.port)) out.push_back(input_param(*in, u.optional));
@@ -176,7 +176,7 @@ struct Ports {
         }
         return out;
     }
-    // Its trigger's parameters, then USES, then EMITS (§4.1)
+    // Its trigger's parameters, then USES, then EMITS
     std::vector<std::string> params(std::vector<std::string> first, const ViewHandler& h, const std::vector<std::string>& sent, bool plain) {
         if (calls(h)) first.insert(first.begin(), "fw::Context& ctx");
         const auto u = uses(h), e = emits(sent, plain);
@@ -196,7 +196,7 @@ struct Ports {
         if (!h.max_wait.empty()) s += ", MAX_WAIT(" + h.max_wait + ")";
         return s;
     }
-    // A reply or a serve handler: its method and its clause, CALLS or SERVES (block editor plan 1.4c)
+    // A reply or a serve handler: its method and its clause, CALLS or SERVES
     void service(const ViewHandler& h, std::string& body, std::vector<std::string>& clauses) {
         const bool reply = h.kind == "reply";
         const CallPort& c = *find_call(reply ? r.calls : r.serves, reply ? h.call : h.serve);
@@ -213,7 +213,7 @@ struct Ports {
                 "\n    }\n";
         clauses.push_back(std::string(reply ? "CALLS(" : "SERVES(") + tuple + ", &" + r.name + "::" + h.method + options(h, h.emits) + ")");
     }
-    // OPTIONS(...), last (block editor plan 1.4c)
+    // OPTIONS(...), last
     static void block_options(const SpecOptions& o, std::vector<std::string>& clauses) {
         std::vector<std::string> said;
         if (!o.threads.empty()) said.push_back("THREADS(" + o.threads + ")");
@@ -224,7 +224,7 @@ struct Ports {
         if (!o.max_wait.empty()) said.push_back("MAX_WAIT(" + o.max_wait + ")");
         if (!said.empty()) clauses.push_back("OPTIONS(" + joined(said, ", ") + ")");
     }
-    // A handler of the end of the data or of the lifecycle: its method and its clause (§4.1)
+    // A handler of the end of the data or of the lifecycle: its method and its clause
     void lifecycle(const ViewHandler& h, std::string& body, std::vector<std::string>& clauses) {
         body += "    " + signature("void", h.method, params({}, h, h.emits, false)) + " {\n        // TODO: " + lifecycle_todo(h.kind) + "\n    }\n";
         clauses.push_back(clause_of(h.kind) + "(&" + r.name + "::" + h.method + options(h, h.emits) + ")");
@@ -232,7 +232,7 @@ struct Ports {
 };
 
 // An algorithm or a driver. period: a std::chrono expression (--period), empty when not given. A class has the
-// handlers r.handlers holds; operator() is the one of a class with one start source (spec §1.1).
+// handlers r.handlers holds; operator() is the one of a class with one start source.
 std::string scaffold_text(const BlockRequest& r, bool driver, const std::string& period, ScaffoldTypes& types, SpecResult& result) {
     const std::string& name = r.name;
     const auto& inputs = r.inputs;
@@ -285,7 +285,7 @@ std::string scaffold_text(const BlockRequest& r, bool driver, const std::string&
                 std::vector<std::string> group;
                 for (const auto& s : h.triggers) {
                     const ScaffoldPort& i = ports.input(s);
-                    first.push_back(ports.input_param(i, h.kind == "sync_timeout"));  // a port may have nothing (§4.3)
+                    first.push_back(ports.input_param(i, h.kind == "sync_timeout"));  // a port may have nothing
                     group.push_back("(\"" + i.name + "\", " + types.spelled(i.type, i.cpp) + port_options(i) + ")");
                 }
                 if (h.kind == "sync") {
@@ -307,7 +307,7 @@ std::string scaffold_text(const BlockRequest& r, bool driver, const std::string&
         }
         body += "};\n";
     } else {
-        // A function, or operator() (spec §1.1): its inputs, resources and outputs in their order (§4.4)
+        // A function, or operator(): its inputs, resources and outputs in their order
         std::vector<std::string> args, ins, res;
         bool started = false;  // by an input; none (all latest, or no input) is a PERIOD
         for (const auto& i : inputs) {
@@ -351,7 +351,7 @@ std::string scaffold_text(const BlockRequest& r, bool driver, const std::string&
     return scaffold_heading(name, out) + out;
 }
 
-// An algorithm that writes devices (an actuator, §4.7): a class with an ON handler per trigger input (or operator()
+// An algorithm that writes devices (an actuator): a class with an ON handler per trigger input (or operator()
 // for its one command), ON_EMERGENCY, WATCHDOG, and SAFE_STOP, which EMITS the :device outputs (the stop values its
 // devices are sent). SAFE_STOP takes the latest inputs it uses as Optional (it may come before any value).
 std::string actuator_scaffold_text(const BlockRequest& r, const std::vector<std::pair<std::string, std::string>>& watchdogs, ScaffoldTypes& types,
@@ -380,7 +380,7 @@ std::string actuator_scaffold_text(const BlockRequest& r, const std::vector<std:
         for (const auto& o : sent) body += "        // " + o + " = ...;\n";
         body += "    }\n";
     };
-    if (r.call_operator) {  // its inputs, resources and outputs in their order (§4.4)
+    if (r.call_operator) {  // its inputs, resources and outputs in their order
         std::vector<std::string> args, sent;
         for (const auto& i : r.inputs) args.push_back(ports.input_param(i, i.optional));
         for (const auto& x : r.resources) args.push_back(resource_param(x, types.spelled(x.type, x.cpp)));
@@ -432,7 +432,7 @@ std::string actuator_scaffold_text(const BlockRequest& r, const std::vector<std:
     return scaffold_heading(name, out) + out;
 }
 
-// A device (§4.7): a class; ON_READ emits its outputs (what it reads), an ON handler per trigger input writes it,
+// A device: a class; ON_READ emits its outputs (what it reads), an ON handler per trigger input writes it,
 // ON_CONFIGURE opens it with its latest inputs (its parameters), ON_CLEANUP closes it. Its methods: the lifecycle,
 // then read, then the writes; its clauses in fw's order.
 std::string device_scaffold_text(const BlockRequest& r, const std::string& period, ScaffoldTypes& types, SpecResult& result) {
@@ -485,7 +485,7 @@ std::string device_scaffold_text(const BlockRequest& r, const std::string& perio
     return scaffold_heading(name, out) + out;
 }
 
-// A BT leaf (§4.13, M8 S5): action, stateful action or condition. Latest inputs are const T& (FAILURE without a value),
+// A BT leaf: action, stateful action or condition. Latest inputs are const T& (FAILURE without a value),
 // inout ports fw::InOut<T>&; the stateful handlers send outputs as fw::Optional, so a handler that leaves one sends nothing.
 std::string bt_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecResult& result) {
     const std::string& name = r.name;
@@ -522,7 +522,7 @@ std::string bt_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecRe
     if (cls) {
         body = "class " + name + " {\n  public:\n" +
                (kind == "bt_stateful"
-                    ? "    // A stateful action (§4.13): start on the first tick, running on the next ones until it is done, halted\n"
+                    ? "    // A stateful action: start on the first tick, running on the next ones until it is done, halted\n"
                       "    // when its parent no longer needs it. One handler runs at a time, so members need no lock.\n"
                     : "    // One handler runs at a time, so members need no lock. Outputs are written whatever it returns.\n");
         for (const auto& h : r.handlers) {
@@ -552,7 +552,7 @@ std::string bt_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecRe
                "\n    return fw::bt::Status::SUCCESS;\n}\n";
     }
     Ports::block_options(r.options, clauses);
-    std::string out = "// A BT leaf: it runs in tree files only (graphs/trees/*.tree.yaml, §4.13).\n" + ros_needs(types);
+    std::string out = "// A BT leaf: it runs in tree files only (graphs/trees/*.tree.yaml).\n" + ros_needs(types);
     out += "#include \"fw/fw.hpp\"\n";
     for (const auto& i : types.includes) out += i + "\n";
     out += "\nnamespace {\n" + body + "}  // namespace\n\n";
@@ -563,7 +563,7 @@ std::string bt_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecRe
     return scaffold_heading(name, out) + out;
 }
 
-// The ROS boundary and an mcap driver (§4.12, block editor plan 1.5a): a registration of ports and types, with no code
+// The ROS boundary and an mcap driver: a registration of ports and types, with no code
 // of its own but ROS_SERVICE_IN's function for a call that does not end ok. Topics, services and files are the graph's.
 std::string boundary_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecResult& result) {
     const std::string& name = r.name;
@@ -582,7 +582,7 @@ std::string boundary_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, 
         if (!r.on_error.empty()) {
             args.push_back("&" + r.on_error);
             body = "// Answers the outside caller when the call in the graph does not end ok (failed, timeout, busy...): a ROS service\n"
-                   "// has no channel for errors (§4.12)\n" +
+                   "// has no channel for errors\n" +
                    ports.signature("void", r.on_error, {"fw::CallStatus status", "const std::string& error", srv + "::Response& response"}) +
                    " {\n    // TODO: fill the response from the status and the error\n    (void)status;\n    (void)error;\n    (void)response;\n}\n";
         }
@@ -608,7 +608,7 @@ std::string boundary_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, 
     return scaffold_heading(name, out) + out;
 }
 
-// A filesystem plugin (§4.8, block editor plan 1.5b): a class whose handlers take fw::PluginContext& first and no USES or
+// A filesystem plugin: a class whose handlers take fw::PluginContext& first and no USES or
 // EMITS (they send with ctx.emit); its files are <prefix>://<file>, in the project's <prefix>/ folder
 std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecResult& result) {
     const std::string& name = r.name;
@@ -621,7 +621,7 @@ std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, Sp
     if (!r.plugin_params.empty() || !r.plugin_params_cpp.empty()) clauses.push_back("PARAMS(" + types.spelled(r.plugin_params, r.plugin_params_cpp) + ")");
     if (!outs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
     std::string body = "class " + name + " {\n  public:\n"
-                       "    // A filesystem plugin (§4.8): its files are " + r.prefix + "://<file>, in the project's " + r.prefix + "/ folder. Its\n"
+                       "    // A filesystem plugin: its files are " + r.prefix + "://<file>, in the project's " + r.prefix + "/ folder. Its\n"
                        "    // handlers run one at a time, each with the file's fw::PluginContext: ctx.path(), ctx.emit(), ctx.params<T>().\n";
     for (const auto& h : r.handlers) {
         const std::string fn = "&" + name + "::" + h.method;
@@ -661,10 +661,10 @@ std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, Sp
     return scaffold_heading(name, out) + out;
 }
 
-// The handlers fw writes for a spec (block editor plan 1.4b), into r.handlers: each one the spec gives, as given (a
+// The handlers fw writes for a spec, into r.handlers: each one the spec gives, as given (a
 // method it does not name is fw's), and fw's own for each start source none of them takes; a device's open and close
 // only when the spec gives no handlers. A class the spec says is a class, with one start source and no handler for
-// it, is operator() (spec §1.1). In fw's order: what starts it, then the end of the data and the lifecycle. False,
+// it, is operator(). In fw's order: what starts it, then the end of the data and the lifecycle. False,
 // with where and why, when one cannot be written.
 bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period, std::string& at, std::string& why) {
     auto no = [&](const std::string& path, const std::string& message) {
@@ -678,7 +678,7 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
     const auto find = Ports::find;
     // An input's role as fw writes it: one not given triggers a class; a BT leaf's is latest
     auto role = [&](const ScaffoldPort& p) { return !p.role.empty() ? p.role : bt ? std::string("latest") : std::string("trigger"); };
-    // The handlers each kind has (spec §1.1; register.hpp, device.hpp)
+    // The handlers each kind has (register.hpp, device.hpp)
     const bool plugin = kind == "fs_plugin";
     const std::vector<std::string> kinds =
         plugin     ? std::vector<std::string>{"data", "serve", "eos", "configure", "activate", "deactivate", "cleanup", "file_changed"}
@@ -697,13 +697,13 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
             return no(h.path + "/kind", "an algorithm that writes a device ends with SAFE_STOP(eos), called in place of ON_EOS: it has no eos handler");
         if (std::find(kinds.begin(), kinds.end(), h.kind) == kinds.end())
             return no(h.path + "/kind", fmt("%s has no %s handler; its handlers are %s", what.c_str(), h.kind.c_str(), joined(kinds, ", ").c_str()));
-        // A plugin's handlers take fw::PluginContext& and send with ctx.emit; its ON_EOS ends its writes (§4.8)
+        // A plugin's handlers take fw::PluginContext& and send with ctx.emit; its ON_EOS ends its writes
         if (plugin && (!h.uses.empty() || !h.emits.empty()))
             return no(h.path + (h.uses.empty() ? "/emits" : "/uses"), "a filesystem plugin's handlers have no uses or emits: they take fw::PluginContext& and "
                                                                       "send with ctx.emit");
         if (plugin && h.kind == "eos" && r.inputs.empty() && r.serves.empty())
             return no(h.path + "/kind", "a plugin's ON_EOS goes with its write ports (inputs) or its serve ports");
-        // A reply handler's call port, a serve handler's serve port (block editor plan 1.4c)
+        // A reply handler's call port, a serve handler's serve port
         if (h.kind == "reply" && !Ports::find_call(r.calls, h.call)) return no(h.path + "/call", fmt("'%s' is not a call port", h.call.c_str()));
         if (h.kind == "serve" && !Ports::find_call(r.serves, h.serve)) return no(h.path + "/serve", fmt("'%s' is not a serve port", h.serve.c_str()));
         for (std::size_t m = 0; m < n; ++m) {
@@ -731,7 +731,7 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
             return no(h.path + "/triggers", "only a data, sync, sync_timeout or emergency handler has triggers");
         }
         if (!h.has_method) h.method = handler_method(kind, h);
-        // What it uses: latest inputs, a BT leaf's inout ports, resources (§4.1)
+        // What it uses: latest inputs, a BT leaf's inout ports, resources
         for (std::size_t k = 0; k < h.uses.size(); ++k) {
             ViewUse& u = h.uses[k];
             const std::string port_at = u.path + "/port";
@@ -764,7 +764,7 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
                 u.optional = true;
             }
         }
-        // What it sends: outputs, from a handler that sends (§4.1)
+        // What it sends: outputs, from a handler that sends
         if (!h.emits.empty()) {
             const char* not_here = h.kind == "emergency" ? "an emergency handler returns whether to stop; SAFE_STOP sends the stop values"
                                    : h.kind == "safe_stop" ? "SAFE_STOP sends the outputs that write a device: their device: true says which"
@@ -788,7 +788,7 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
                     return no(h.path + "/max_wait", fmt("max_wait is given twice: on the input '%s' and on its handler", t.c_str()));
         }
     }
-    // operator(): a class the spec says is a class, whose one start source no given handler takes (spec §1.1)
+    // operator(): a class the spec says is a class, whose one start source no given handler takes
     std::size_t sources = group.empty() ? 0 : 1;
     sources += period.empty() ? 0 : 1;
     for (const auto& i : r.inputs) sources += role(i) == "trigger" ? 1 : 0;
@@ -829,7 +829,7 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
                           fmt("'%s' is the method of another handler: each handler is a member function of its own", given.method.c_str()));
             }
     // Keep the resolved handlers on `r` even if a later uses/emits check fails, so `fw spec check --json`
-    // can still return `derived.matrix` for the editor to tick the missing uses/emits cell (BE6).
+    // can still return `derived.matrix` for the editor to tick the missing uses/emits cell.
     r.handlers = all;
     // Each latest input, inout port and resource is used, and each output sent, by a handler (register.hpp:
     // all_latest_used, all_resources_used, all_outputs_emitted); operator() and a function take them all
@@ -874,7 +874,7 @@ std::string chrono_period(const std::string& v) {
 }
 
 int scaffold(int argc, char** argv) {
-    // --spec: what to make is a spec's (fw_spec 1.0, block editor plan 1.2), which names its kind itself
+    // --spec: what to make is a spec's (fw_spec 1.0), which names its kind itself
     for (int i = 0; i < argc; ++i)
         if (std::strcmp(argv[i], "--spec") == 0) return scaffold_spec(argc, argv);
     for (int i = 0; i + 1 < argc; ++i)
@@ -920,7 +920,7 @@ int scaffold(int argc, char** argv) {
                     return 1;
                 }
             ports->push_back(std::move(port));
-        } else if (a == "--watchdog" && i + 1 < argc) {  // <port>=<duration>: of an algorithm that writes a device (§4.7)
+        } else if (a == "--watchdog" && i + 1 < argc) {  // <port>=<duration>: of an algorithm that writes a device
             const std::string v = argv[++i];
             const auto eq = v.find('=');
             if (eq == std::string::npos || eq == 0) {
@@ -948,12 +948,11 @@ int scaffold(int argc, char** argv) {
     return scaffold_block(r, true, out);
 }
 
-// A block's checks and its file (§4.9, M6 / M8 supplement B1), from fw scaffold's flags or from a spec (block editor
-// plan 1.2): the same checks in the same order. Each says what it always said to the flags, and to a spec where in
+// A block's checks and its file, from fw scaffold's flags or from a spec: the same checks in the same order. Each says what it always said to the flags, and to a spec where in
 // it and in its own words (empty: the same words). write false only checks, for fw spec check: nothing is written,
 // and what fw derives goes to out.
 namespace {
-// A type a spec spells itself, as fw spec show gives it (spec §0.2, block editor plan 1.6a): its ID wherever fw knows
+// A type a spec spells itself, as fw spec show gives it: its ID wherever fw knows
 // one, the spelling kept only where fw writes that ID otherwise
 void canonical_type(const ScaffoldTypes& types, std::string& id, std::string& cpp, bool service) {
     if (cpp.empty()) return;
@@ -971,8 +970,8 @@ void canonical_types(BlockRequest& r, const ScaffoldTypes& types) {
         for (auto& c : *list) canonical_type(types, c.srv, c.srv_cpp, true);
     canonical_type(types, r.plugin_params, r.plugin_params_cpp, false);
 }
-// What may not build (BE12): a type fw cannot name (it writes TODO_), a spelling whose header it does not know, a .msg
-// fw types does not list (1.9)
+// What may not build: a type fw cannot name (it writes TODO_), a spelling whose header it does not know, a .msg
+// fw types does not list
 std::vector<std::pair<std::string, std::string>> type_warnings(const BlockRequest& r, const ScaffoldTypes& types, const std::set<std::string>& listed,
                                                                const std::string& root) {
     std::vector<std::pair<std::string, std::string>> out;
@@ -994,7 +993,7 @@ std::vector<std::pair<std::string, std::string>> type_warnings(const BlockReques
     if (!r.srv.empty()) warn("/srv", r.srv, "", true);
     return out;
 }
-// What else fw writes as a TODO_ (BE12, block editor plan 1.8c): a function nothing starts, an input given no role
+// What else fw writes as a TODO_: a function nothing starts, an input given no role
 // among several, a resource given no access, a port given no type. Each stops the build as an unknown type does, so
 // fw spec check says so too: it warns when, and only when, the file it writes has a TODO_.
 std::vector<std::pair<std::string, std::string>> todo_warnings(const BlockRequest& r, const std::string& text, bool warned) {
@@ -1050,15 +1049,15 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     bool& as_class = r.as_class;
     const bool bt = kind == "bt_action" || kind == "bt_stateful" || kind == "bt_condition";
     const bool device = kind == "device";
-    // An algorithm that writes a device (an actuator, §4.7): one of its outputs is :device; or, in a spec, one with a
+    // An algorithm that writes a device (an actuator): one of its outputs is :device; or, in a spec, one with a
     // safe_stop handler, which may write no device: its SAFE_STOP sends nothing (test_device's Lamp; the difference test
-    // found the spec could not say it, block editor plan 1.8c)
+    // found the spec could not say it)
     const auto device_out = std::find_if(outputs.begin(), outputs.end(), [](const ScaffoldPort& p) { return p.role == "device"; });
     const bool stops = r.from_spec && kind == "algorithm" &&
                        std::any_of(r.handlers.begin(), r.handlers.end(), [](const ViewHandler& h) { return h.kind == "safe_stop"; });
     const bool actuator = device_out != outputs.end() || stops;
     out.actuator = actuator;
-    // A spec with handlers is a class: a function has none (spec §1.5); nor does one call or serve (§4.1)
+    // A spec with handlers is a class: a function has none; nor does one call or serve
     const bool services = !r.calls.empty() || !r.serves.empty();
     if (r.from_spec && (!r.handlers.empty() || services) && (kind == "algorithm" || kind == "bt_action" || kind == "bt_condition")) {
         if (r.form == "function")
@@ -1070,11 +1069,11 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
             out.forced_by = !r.handlers.empty() ? "it has handlers" : "it calls or serves: CALLS and SERVES are a class's";
         }
     }
-    // The types a spec spells itself (block editor plan 1.6a), as fw spec show gives them: an ID wherever fw knows one, the
+    // The types a spec spells itself, as fw spec show gives them: an ID wherever fw knows one, the
     // spelling only where it is not fw's (this project's types come in when its root is known, below)
     canonical_types(r, ScaffoldTypes{});
-    // A service is a .srv (block editor plan 1.4c), or a struct of the project's own with Request and Response given by
-    // its C++ (1.6a)
+    // A service is a .srv, or a struct of the project's own with Request and Response given by
+    // its C++
     for (const auto* list : {&r.calls, &r.serves})
         for (const auto& c : *list)
             if (!c.srv.empty() && ScaffoldTypes{}.srv(c.srv).empty())
@@ -1085,7 +1084,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                     "device: true is an algorithm's output, one that writes a device");
     if (!is_identifier(name))
         return fail("/name", fmt("'%s' cannot be a block's name: it is a C++ name (letters, digits and _, not starting with a digit)", name.c_str()), "");
-    // The ROS boundary and mcap drivers (§4.12, block editor plan 1.5a): ports and types; a ROS service's .srv
+    // The ROS boundary and mcap drivers: ports and types; a ROS service's .srv
     const bool boundary = kind == "mcap_driver" || kind == "ros_input" || kind == "ros_output" || kind == "tf_output" || kind == "ros_service_in" ||
                           kind == "ros_service_out";
     if (boundary) {
@@ -1107,7 +1106,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                 return fail(i.path + "/type", "", "a TF output's ports are geometry_msgs/msg/TransformStamped or tf2_msgs/msg/TFMessage");
         }
     }
-    // A filesystem plugin (§4.8, block editor plan 1.5b): its PREFIX, its write ports (each with a QUEUE), its PARAMS
+    // A filesystem plugin: its PREFIX, its write ports (each with a QUEUE), its PARAMS
     const bool plugin = kind == "fs_plugin";
     if (plugin) {
         if (r.prefix.empty()) return fail("/prefix", "", "a filesystem plugin has its PREFIX: its URIs' prefix and its folder");
@@ -1143,7 +1142,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                     "an emergency input and a watchdog stop what writes a device: give an output device: true, or a safe_stop handler");
     std::vector<std::pair<std::string, std::string>> watchdogs;  // port, std::chrono expression
     if (actuator) {
-        // A spec's actuator is a class by its form; the flags take no --class (§4.7)
+        // A spec's actuator is a class by its form; the flags take no --class
         if (!period.empty() || (as_class && !r.from_spec))
             return fail(r.period_path, fmt("%s: an algorithm that writes a device is always a class, run by its commands",
                                             !period.empty() ? "--period" : "--class"),
@@ -1193,7 +1192,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
         if (!period.empty() && outputs.empty())
             return fail(r.period_path, "--period is how often a device reads; it needs an --output",
                         "period is how often a device reads; it needs an output");
-        // device.hpp refuses it when the library is loaded (oracle 1 found check let it through, block editor plan 1.8b)
+        // device.hpp refuses it when the library is loaded
         if (r.period_catchup) return fail("/period/catchup", "", "a device's period has no catchup: a reading is taken now, a missed one is gone");
         out.forced_by = "a device is a class";
     }
@@ -1231,7 +1230,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     if (driver && !inputs.empty() && !inputs[0].role.empty())
         return fail(inputs[0].path, "a driver's params are not trigger, latest or sync: it reads them when it wants", "");
     if (kind == "algorithm" && !actuator) {  // one that writes a device was checked above: a class run by its commands
-        // What starts it (§4.1): the registration's rules, said before a file is written
+        // What starts it: the registration's rules, said before a file is written
         auto count = [&](const char* role) {
             return std::count_if(inputs.begin(), inputs.end(), [&](const ScaffoldPort& p) { return p.role == role; });
         };
@@ -1240,7 +1239,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
             const auto w = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role == "sync"; });
             return fail(w->path, "a sync input is paired with another by time stamp: give two or more, or make it trigger", "");
         }
-        // A spec that leaves its form out is a class when more than one thing starts it (spec §5)
+        // A spec that leaves its form out is a class when more than one thing starts it
         if (r.from_spec && r.form.empty() && !as_class) {
             const auto alone = count("trigger") + (inputs.size() == 1 ? unset : 0) + (syncs > 0 ? 1 : 0) + (period.empty() ? 0 : 1);
             if (alone > 1) {
@@ -1272,7 +1271,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                                              syncs > 0 && std::string(fn) == "synced" ? "sync group" : "timer", w->name.c_str()), "");
         }
     }
-    // A port's options (block editor plan 1.4): each where the registration takes it (register.hpp, ports.md)
+    // A port's options: each where the registration takes it (register.hpp, ports.md)
     if (r.from_spec) {
         for (const auto* list : {&inputs, &emergencies})
             for (const auto& i : *list) {
@@ -1302,12 +1301,12 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
             if (file && x.role == "write") return fail(x.path + "/access", "", "a fw::File is read or read_write");
         }
     }
-    // The handlers fw writes: a spec's as given, and fw's own for each start source none of them takes (block editor
-    // plan 1.4b); the flags give none
+    // The handlers fw writes: a spec's as given, and fw's own for each start source none of them takes;
+    // the flags give none
     if (r.from_spec) {
         std::string at, why;
         if (!resolve_handlers(r, actuator, period, at, why)) return fail(at, "", why);
-        // An input's optional: a latest input of the one handler of a function or of operator() (fw_spec 1.1)
+        // An input's optional: a latest input of the one handler of a function or of operator()
         const bool single = (kind == "algorithm" && (!as_class || r.call_operator)) || ((kind == "bt_action" || kind == "bt_condition") && !as_class);
         for (const auto& i : inputs) {
             if (!i.optional) continue;
@@ -1319,7 +1318,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                 return fail(i.path + "/optional", "", fmt("optional is a latest input's (fw::Optional<const T&>), and '%s' is %s", i.name.c_str(),
                                                           role.empty() ? "given no role" : role.c_str()));
         }
-        // OPTIONS (block editor plan 1.4c; register.hpp, validate.cpp)
+        // OPTIONS (register.hpp, validate.cpp)
         const SpecOptions& o = r.options;
         const std::string& at_o = r.options_path;
         if (bt) {
@@ -1354,7 +1353,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
         if (t.wire.empty()) in_process.insert(t.id);
     }
     canonical_types(r, types);
-    // A ROS topic carries a .msg: a type with no .msg form cannot cross it (§4.5, register.hpp's all_wire)
+    // A ROS topic carries a .msg: a type with no .msg form cannot cross it (register.hpp's all_wire)
     if (boundary)
         for (const auto* list : {&inputs, &outputs})
             for (const auto& p : *list)

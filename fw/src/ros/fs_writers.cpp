@@ -1,4 +1,4 @@
-// Built-in writer plugins (§4.8): out:// and state://, made per type at load time (writer factories). They serialize
+// Built-in writer plugins: out:// and state://, made per type at load time (writer factories). They serialize
 // what they write through the port type's .msg form, so they live with ROS 2.
 //
 //   out://x.mcap    every message appended (zstd chunks), one channel per source ("block.port"); written to
@@ -118,7 +118,7 @@ private:
     uint64_t size_ = 0;
 };
 
-// out:// (§4.8)
+// out://
 class OutPlugin final : public PluginInstance {
 public:
     void call(HandlerKind kind, PluginContext&) override {
@@ -234,7 +234,7 @@ private:
     std::map<std::string, mcap::SchemaId> schemas_;
 };
 
-// state:// (§4.8): "fw-state 1 <pkg/msg/Type>\n" then the CDR of the value
+// state://: "fw-state 1 <pkg/msg/Type>\n" then the CDR of the value
 class StatePlugin final : public PluginInstance {
 public:
     void call(HandlerKind kind, PluginContext& ctx) override {

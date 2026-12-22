@@ -1,4 +1,4 @@
-// A box's statistics as JSON (§4.11): what the agent forwards to the editor. Every field of BoxStats, under the same
+// A box's statistics as JSON: what the agent forwards to the editor. Every field of BoxStats, under the same
 // names; durations in ns, as "<name>_ns".
 
 #include <chrono>
@@ -120,18 +120,18 @@ std::string stats_json(const BoxStats& b) {
             }))
             .num("restarts", h.restarts).ns("restart_time", h.restart_time).done();
     }));
-    o.raw("actuators", list(b.actuators, [](const ActuatorStats& e) {  // §4.7
+    o.raw("actuators", list(b.actuators, [](const ActuatorStats& e) {
         Obj stops;
         for (std::size_t r = 0; r < kStopReasons; ++r) stops.num(to_string(static_cast<StopReason>(r)), e.safe_stops[r]);
         return Obj().str("block", e.block).flag("latched", e.latched).raw("safe_stops", stops.done())
             .num("latched_commands", e.latched_commands).num("watchdog_trips", e.watchdog_trips).done();
     }));
-    o.raw("devices", list(b.devices, [](const DeviceStats& d) {  // §4.7
+    o.raw("devices", list(b.devices, [](const DeviceStats& d) {
         return Obj().str("block", d.block).flag("drives", d.drives).num("writes", d.writes)
             .num("write_errors", d.write_errors).num("reads", d.reads).num("read_errors", d.read_errors)
             .num("suppressed", d.suppressed).done();
     }));
-    o.raw("groups", list(b.groups, [](const GroupStats& g) {  // §4.3 groups
+    o.raw("groups", list(b.groups, [](const GroupStats& g) {
         return Obj().str("name", g.name).ns("period", g.period).num("cycles", g.cycles).num("late_starts", g.late_starts)
             .num("overruns", g.overruns).num("skipped", g.skipped).num("aborted", g.aborted)
             .raw("start_delay", latency(g.start_delay)).raw("cycle_time", latency(g.cycle_time))
@@ -146,7 +146,7 @@ std::string stats_json(const BoxStats& b) {
             .num("coalesced_ticks", h.coalesced_ticks).num("discarded_ticks", h.discarded_ticks)
             .num("blocking_warnings", h.blocking_warnings).ns("exec_total", h.exec_total).ns("exec_max", h.exec_max).done();
     }));
-    o.raw("trees", list(b.trees, [](const TreeStats& t) {  // behavior blocks (§4.13); status values as fw::bt::Status
+    o.raw("trees", list(b.trees, [](const TreeStats& t) {  // behavior blocks; status values as fw::bt::Status
         return Obj().str("block", t.block).str("tree", t.tree).str("sha256", t.sha256)
             .raw("files", list(t.files, [](const TreeFileStats& f) { return Obj().str("path", f.path).str("sha256", f.sha256).done(); }))
             .num("tick_seq", t.tick_seq)

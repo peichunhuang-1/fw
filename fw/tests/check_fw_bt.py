@@ -1,4 +1,4 @@
-"""fw bt import / export and fw scaffold's BT leaves (§4.13, M8 S5), through the command line.
+"""fw bt import / export and fw scaffold's BT leaves, through the command line.
 
 usage: check_fw_bt.py <fw> <scratch dir> <c++ compiler> <fw include dir>
 """

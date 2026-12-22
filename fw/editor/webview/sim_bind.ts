@@ -1,10 +1,10 @@
-// Binding a port to the simulated world's resource on the canvas (plan isaac-sim D9): the rules of fw check's sim
+// Binding a port to the simulated world's resource on the canvas: the rules of fw check's sim
 // target, from what it read (the robot's resources, the ports' .msg forms), so that a line that would not stand is not
 // drawn. fw check still has the last word.
 import type { GraphBlock, GraphView, WorldResource } from "../shared/protocol";
 import { LOOP_ID } from "./group_view";
 
-// Whether a port may be bound to the world's resource, and why not, from what fw check read (plan isaac-sim D9)
+// Whether a port may be bound to the world's resource, and why not, from what fw check read
 export function bindProblem(graph: GraphView, node: string, port: string, res: string): string | null {
   const [name, p] = node.startsWith(LOOP_ID) && port.includes(".") ? [port.slice(0, port.indexOf(".")), port.slice(port.indexOf(".") + 1)] : [node, port];
   const b = graph.blocks.find((x) => x.id === name);
@@ -47,7 +47,7 @@ export function missingAdapter(graph: GraphView, node: string, port: string, res
   return { portType: sp.type, msg: r.type };
 }
 
-// A line from the robot's hardware port (plan isaac-sim D10), or into a FW_HARDWARE input: why it would not stand.
+// A line from the robot's hardware port, or into a FW_HARDWARE input: why it would not stand.
 // from_hardware: the line starts at the robot node's hardware port. A folded group's pin is its block's port.
 export function hardwareProblem(graph: GraphView, node: string, port: string, fromHardware: boolean): string | null {
   const [name, input] = node.startsWith(LOOP_ID) && port.includes(".") ? [port.slice(0, port.indexOf(".")), port.slice(port.indexOf(".") + 1)] : [node, port];
@@ -63,8 +63,8 @@ export function hardwareProblem(graph: GraphView, node: string, port: string, fr
   return null;
 }
 
-// The fields of a FW_HARDWARE input with no robot entry of their name, and none named in the block's hardware: (they
-// need a mapping, written in the block's hardware: for now)
+// The fields of a FW_HARDWARE input with no robot entry of their name, and none named in the block's hardware:, where
+// the mapping they need is written
 export function unmappedFields(graph: GraphView, node: string, port: string): string[] {
   const b = graph.blocks.find((x) => x.id === node);
   const p = b?.inputs.find((x) => x.name === port);
@@ -73,7 +73,7 @@ export function unmappedFields(graph: GraphView, node: string, port: string): st
   return p.hardware.filter((f) => !b.hardware?.[f.key] && !hw.some((e) => e.name === f.key)).map((f) => f.key);
 }
 
-// The fix of a problem about a FW_HARDWARE field (plan sim-usability A2): the robot has no entry of the name the field
+// The fix of a problem about a FW_HARDWARE field: the robot has no entry of the name the field
 // reads, and fw check found one near it that would fill it. Which field: the problem names the port, its message the
 // field and the name looked for. null: no such problem, or fw check has not read the field since the file changed
 export function hardwareFix(graph: GraphView, p: { message: string; ports: string[] }): { node: string; field: string; entry: string } | null {

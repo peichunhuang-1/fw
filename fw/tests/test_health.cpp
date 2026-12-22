@@ -1,4 +1,4 @@
-// Block health and on_error (§5): sources kept apart, exceptions, input_timeout, driver and algorithm restarts
+// Block health and on_error: sources kept apart, exceptions, input_timeout, driver and algorithm restarts
 // (backoff, limits, failures, a stuck handler, deactivate during the backoff, calls of the old instance), stop_box,
 // and the load-time checks.
 
@@ -168,7 +168,7 @@ struct Global {
 
 }  // namespace
 
-// input_timeout after EOS (§5): a driver that ends once let go, one that runs until the box stops
+// input_timeout after EOS: a driver that ends once let go, one that runs until the box stops
 std::atomic<bool> end_gate{false};
 void gated_end(fw::DriverContext& ctx) {
     while (!end_gate && ctx.sleep_for(std::chrono::milliseconds(5))) {
@@ -523,7 +523,7 @@ TEST_CASE(on_error_load_checks) {
     CHECK(has(e, "block 'gl': on_error: restart cannot rebuild a block that declares RESTART_PROCESS"));
     CHECK(has(e, "block 'm': restart_backoff, max_restarts and restart_window apply with on_error: restart"));
     CHECK(has(e, "block 'm': input_timeout on 'y', which is not a trigger or sync input"));
-    fw::GraphSpec c;  // on_crash (§5): the box's backoff is the user's to choose, as for on_error
+    fw::GraphSpec c;  // on_crash: the box's backoff is the user's to choose, as for on_error
     c.box("b").restart_on_crash = true;
     c.add("w", "Worker", "b");
     CHECK(has(errors(c), "box 'b': on_crash: restart needs restart_backoff"));

@@ -1,5 +1,5 @@
-// A filesystem plugin (§4.8) for the manifest test: COALESCE on a write port, and ON_FILE_CHANGED (block editor plan
-// 1.7, BE13). notes://<file> is a text file; a line written is appended, and count is how many lines it has.
+// A filesystem plugin for the manifest test: COALESCE on a write port, and ON_FILE_CHANGED.
+// notes://<file> is a text file; a line written is appended, and count is how many lines it has.
 #include <cstdint>
 #include <fstream>
 #include <string>

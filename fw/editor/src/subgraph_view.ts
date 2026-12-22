@@ -1,4 +1,4 @@
-// A sub-graph file on the graph canvas (UX plan §2.4): the canvas and every edit it makes know a graph, whose blocks
+// A sub-graph file on the graph canvas: the canvas and every edit it makes know a graph, whose blocks
 // are in boxes; a *.subgraph.yaml has its blocks and resources at the top, as the one box that places it will run them.
 // So the canvas is given the file with those two sections moved, text and all, under one box, and an edit made there
 // is given back to the file by moving them out again. Only indentation changes, both ways (four spaces in, the same

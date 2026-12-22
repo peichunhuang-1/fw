@@ -77,7 +77,7 @@ def data(text, path):
             return re.sub(r"\s*->\s*", " -> ", v.strip())
         return v
 
-    # Lists whose order means nothing to fw, compared as sets (05-tutorial-b3 F7): the edges, one per target (a fan-out
+    # Lists whose order means nothing to fw, compared as sets: the edges, one per target (a fan-out
     # `x -> [a, b]` is the two edges x -> a and x -> b), the taps, and a group's blocks (a cycle's order comes from its
     # connections). Any other list keeps its order.
     def key_of(x):

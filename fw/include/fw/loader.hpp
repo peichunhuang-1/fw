@@ -1,7 +1,7 @@
 #pragma once
 
-// Loads a block library (.so). Its blocks register themselves during static initialization (§4.1);
-// descriptors whose ABI tag differs from the framework's are rejected by the registry (§5).
+// Loads a block library (.so). Its blocks register themselves during static initialization;
+// descriptors whose ABI tag differs from the framework's are rejected by the registry.
 
 #include <string>
 #include <vector>

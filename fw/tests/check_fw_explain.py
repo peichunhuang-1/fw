@@ -1,4 +1,4 @@
-"""fw explain (plan 2026-12-03 UX §5.2): every diagnostic code fw's checks report has an explanation, and every
+"""fw explain: every diagnostic code fw's checks report has an explanation, and every
 explanation is of a code the checks report; one code's text and JSON; an unknown code fails.
 
 usage: check_fw_explain.py <fw> <fw's source folder>

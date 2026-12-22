@@ -1,4 +1,4 @@
-// BehaviorTree.CPP XML in and out of tree files (§4.13 K13, S6e E4 E5): fw bt import / export --json, with what they
+// BehaviorTree.CPP XML in and out of tree files: fw bt import / export --json, with what they
 // say in a notification and the details in the fw Output channel.
 import * as fs from "node:fs";
 import * as path from "node:path";

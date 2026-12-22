@@ -1,5 +1,5 @@
 #!/bin/bash
-# The checks of an fw project in CI (§5): run inside the project's development container, in the project folder.
+# The checks of an fw project in CI: run inside the project's development container, in the project folder.
 # Installed with fw (/opt/fw/share/fw/project_ci.sh), so a project is checked the way the fw it is built on checks.
 #   bash /opt/fw/share/fw/project_ci.sh [--gpu] [--pack <out>] [--version <deb version>]
 # colcon build, colcon test (the project's own tests; those with the CTest label gpu only with --gpu, as a CI machine

@@ -1,5 +1,5 @@
-// The executor of behavior blocks' trees (§4.13, M8 S3). Each built-in node follows BehaviorTree.CPP 4.11's
-// tick() / halt() (the S0 notes in §4.13); the differences are fw's: timers are deadlines checked in a tick the host
+// The executor of behavior blocks' trees. Each built-in node follows BehaviorTree.CPP 4.11's
+// tick() / halt(); the differences are fw's: timers are deadlines checked in a tick the host
 // schedules, never a thread that halts a node; KeepRunningUntilFailure asks for a framework tick on SUCCESS.
 
 #include "bt_exec.hpp"
@@ -70,7 +70,7 @@ void TreeExec::activate() {
     for (std::size_t n = 0; n < st_.size(); ++n) {
         st_[n] = State{};
         stats_[n].status.store(static_cast<std::uint8_t>(Status::IDLE), std::memory_order_relaxed);
-        // tick_seq starts over: so do the ticks that refer to it (G3, §6 M9 C2)
+        // tick_seq starts over: so do the ticks that refer to it
         stats_[n].last_tick.store(0, std::memory_order_relaxed);
         stats_[n].last_result.store(static_cast<std::uint8_t>(Status::IDLE), std::memory_order_relaxed);
     }
@@ -168,7 +168,7 @@ Status TreeExec::tick(Time stamp) {
         if (!root_since_tick_) root_since_tick_ = tick_seq_;
         return r;
     }
-    // Completed, or SKIPPED: the round is over (SKIPPED sends no status, §4.13)
+    // Completed, or SKIPPED: the round is over (SKIPPED sends no status)
     if (completed(r)) host_.status(r, tick_seq_, root_ticks_);
     reset(0);
     root_since_.reset();
@@ -225,7 +225,7 @@ Status TreeExec::exec(std::size_t n) {
     s.last_result.store(static_cast<std::uint8_t>(r), std::memory_order_relaxed);
     if (r != Status::SKIPPED) set(n, r);
     // SKIPPED sets no status, but a node may have set its own (a decorator RUNNING before ticking its child): the
-    // trace says what it returned, or a replay would take that status for its result (§6 M9 S1b-2)
+    // trace says what it returned, or a replay would take that status for its result
     else if (tracing_) trace_.emplace_back(static_cast<std::uint32_t>(n), Status::SKIPPED);
     const auto& p = plan_->nodes[n];
     if (is_decorator(p.kind) && r != Status::RUNNING && completed(st_[p.children[0]].status)) reset(p.children[0]);
@@ -259,7 +259,7 @@ void TreeExec::halt_node(std::size_t n) {
             s.skipped = 0;
             reset_children(n);
             break;
-        case BtNode::sequence_with_memory:  // keeps its index (§4.13)
+        case BtNode::sequence_with_memory:  // keeps its index
         case BtNode::while_do_else:
             reset_children(n);
             break;
@@ -286,7 +286,7 @@ void TreeExec::halt_node(std::size_t n) {
             halt_child(p.children[0]);
             break;
         case BtNode::inverter: case BtNode::force_success: case BtNode::force_failure: case BtNode::keep_running:
-        case BtNode::run_once: case BtNode::subtree:  // RunOnce keeps what it remembers (§4.13)
+        case BtNode::run_once: case BtNode::subtree:  // RunOnce keeps what it remembers
             halt_child(p.children[0]);
             break;
         case BtNode::sleep:
@@ -403,7 +403,7 @@ Status TreeExec::control(std::size_t n) {
                         for (std::size_t j = 0; j < count; ++j)
                             if (j != i) halt_child(ch[j]);
                         if (s.running_child == -1) s.running_child = static_cast<int>(i);
-                        return r;  // several children RUNNING are allowed (§4.13, BT.CPP's default)
+                        return r;  // several children RUNNING are allowed (BT.CPP's default)
                     case Status::FAILURE:
                         if (seq) {
                             reset_children(n);
@@ -586,7 +586,7 @@ Status TreeExec::decorator(std::size_t n) {
                     ++s.count;
                     again = s.count < p.count || p.count == -1;
                     halt_child(c);
-                    if (prev == Status::IDLE && again) {  // give the flow back, so that it can be halted (§4.13)
+                    if (prev == Status::IDLE && again) {  // give the flow back, so that it can be halted
                         wake_ = true;
                         return Status::RUNNING;
                     }
@@ -610,7 +610,7 @@ Status TreeExec::decorator(std::size_t n) {
                 case Status::FAILURE: halt_child(c); return Status::FAILURE;
                 case Status::SUCCESS:
                     halt_child(c);
-                    wake_ = true;  // fw has no polling: ask for the next tick (§4.13, the one difference from BT.CPP)
+                    wake_ = true;  // fw has no polling: ask for the next tick (the one difference from BT.CPP)
                     return Status::RUNNING;
                 case Status::RUNNING: return Status::RUNNING;
                 default: return s.status;  // SKIPPED: BT.CPP returns its own status
@@ -671,13 +671,13 @@ Status TreeExec::decorator(std::size_t n) {
         }
         case BtNode::skip_unless_updated: case BtNode::wait_value_update: {
             const Status not_updated = p.kind == BtNode::skip_unless_updated ? Status::SKIPPED : Status::RUNNING;
-            if (s.still) {  // a running child: no check (§4.13)
+            if (s.still) {  // a running child: no check
                 const Status r = exec(c);
                 s.still = r == Status::RUNNING;
                 return r;
             }
             const auto& k = bb_[p.key];
-            if (!k.value) return not_updated;  // no value: not updated
+            if (!k.value) return not_updated;
             const std::uint64_t prev = s.seen;
             s.seen = k.seq;
             if (prev == k.seq) return not_updated;
@@ -733,13 +733,13 @@ Status TreeExec::leaf(std::size_t n) {
     if (d->bt_kind == BtKind::stateful) {
         if (s.status == Status::IDLE) h = h_[n].start;
         else if (s.status == Status::RUNNING) h = h_[n].running;
-        else return s.status;  // completed, not reset by its parent yet: as is (§4.13)
+        else return s.status;  // completed, not reset by its parent yet: as is
     }
     Invocation inv;
     std::vector<AnyMsg> local, hold;
     prepare(n, inv, local, hold);
     for (const auto& u : d->handlers[h].uses)
-        if (!u.optional && !inv.inputs[u.input]) {  // a const T& / Msg<T> input without a value (§4.13)
+        if (!u.optional && !inv.inputs[u.input]) {  // a const T& / Msg<T> input without a value
             stats_[n].missing_input.add();
             host_.leaf_done(n, false);
             return Status::FAILURE;
@@ -765,7 +765,7 @@ Status TreeExec::leaf(std::size_t n) {
     return r;
 }
 
-// The leaf's inputs (§4.13): its key's value in place; else its literal / DEFAULTs; else its INIT; else none
+// The leaf's inputs: its key's value in place; else its literal / DEFAULTs; else its INIT; else none
 void TreeExec::prepare(std::size_t n, Invocation& inv, std::vector<AnyMsg>& local, std::vector<AnyMsg>& hold) {
     const auto& p = plan_->nodes[n];
     const auto* d = p.desc;
@@ -781,7 +781,7 @@ void TreeExec::prepare(std::size_t n, Invocation& inv, std::vector<AnyMsg>& loca
             auto& key = bb_[k];
             if (in.inout) {
                 inv.inputs[i] = &key.value;
-                // Another port of the same leaf reads the key: hold a reference, so InOut works on a copy (§4.13 J4)
+                // Another port of the same leaf reads the key: hold a reference, so InOut works on a copy
                 for (std::size_t j = 0; j < d->inputs.size(); ++j)
                     if (j != i && p.in_slots[j] == k && key.value) {
                         hold.push_back(key.value);

@@ -23,7 +23,7 @@ class SpeedPid {
                            speeds.stamp());
     }
 
-    void on_activate() { int_l_ = int_r_ = 0, last_ns_ = 0; }  // every start, and a world that starts over (D6)
+    void on_activate() { int_l_ = int_r_ = 0, last_ns_ = 0; }  // every start, and a world that starts over
 
   private:
     static double wheel(double want, double now, double& integral, double dt, const ekf_nav::DriveGeometry& hw,

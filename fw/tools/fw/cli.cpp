@@ -6,7 +6,7 @@ void print_all(const char* prefix, const std::vector<std::string>& lines) {
     for (const auto& l : lines) std::fprintf(stderr, "%s%s\n", prefix, l.c_str());
 }
 
-// ---- fw params (§4.8): through fw_agent, the only writer of parameter files and the pending layer ----
+// ---- fw params: through fw_agent, the only writer of parameter files and the pending layer ----
 
 std::string project_root_from(const fs::path& start) {
     std::error_code ec;
@@ -59,8 +59,8 @@ bool read_files_map(const YAML::Node& node, const std::string& root, std::map<st
 YAML::Node agent_request(const std::string& request, std::string& error) {
     const YAML::Node none(YAML::NodeType::Undefined);
     std::string line;
-    // Twice at most: an agent exiting idle may have taken the connection into its backlog and closed it unread
-    // (review P10). Only a closed connection is tried again, not one that stays silent.
+    // Twice at most: an agent exiting idle may have taken the connection into its backlog and closed it unread.
+    // Only a closed connection is tried again, not one that stays silent.
     for (int attempt = 0;; ++attempt) {
         auto c = fw::AgentConnection::open(error);
         if (!c) return none;

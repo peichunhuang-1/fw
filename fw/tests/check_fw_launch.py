@@ -1,4 +1,4 @@
-"""fw launch (§5): the generated launch file, a run through ros2 launch with data across two boxes, an orderly stop
+"""fw launch: the generated launch file, a run through ros2 launch with data across two boxes, an orderly stop
 that outlasts launch's default 5 s (the box's stop_timeout governs), and a graph changed after generation.
 
 usage: check_fw_launch.py <fw> <fw_container> <build dir> <scratch dir>
@@ -20,7 +20,7 @@ from geometry_msgs.msg import PoseStamped
 from rclpy.qos import QoSProfile
 
 fw, fw_container, build_dir, scratch = sys.argv[1:5]
-# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link (§4.3 同機快速連線)
+# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link
 PROFILE = ["--profile", os.environ["FW_TEST_PROFILE"]] if os.environ.get("FW_TEST_PROFILE") else []
 failures = []
 
@@ -107,7 +107,7 @@ while not out and time.time() < end and proc.poll() is None:
     rclpy.spin_once(node, timeout_sec=0.1)
 check(bool(out), "data through front and back")
 
-# The control channel (§4.11): what the extension host does, on the agent's socket
+# The control channel: what the extension host does, on the agent's socket
 sock_path = env["XDG_RUNTIME_DIR"] + "/fw/agent.sock"
 
 
@@ -199,12 +199,12 @@ check(os.path.isfile(os.path.join(ran, "graphs", "e2e.launch.py")) and open(os.p
       "the run's launch file: %s" % ([os.path.join(d, f) for d, _, fs in os.walk(ran) for f in fs] if os.path.isdir(ran) else "no .fw/launch"))
 check(not os.path.exists(os.path.join(project, "graphs", "__pycache__")), "nothing of the run is left among the graphs")
 
-# Sessions (§6 M9 R1, S1-10): the launch made out/runs/<session> and, as nothing was recorded, removed it at exit
+# Sessions: the launch made out/runs/<session> and, as nothing was recorded, removed it at exit
 runs = os.path.join(project, "out", "runs")
 check(os.path.isdir(runs) and os.listdir(runs) == [], "an empty session folder is removed: %s" %
       (os.listdir(runs) if os.path.isdir(runs) else "no out/runs"))
 
-# fw launch itself ended from outside (§5 fw launch): SIGTERM, the terminal closed (SIGHUP), or it was killed (SIGKILL,
+# fw launch itself ended from outside: SIGTERM, the terminal closed (SIGHUP), or it was killed (SIGKILL,
 # which it cannot forward: the child asks for SIGINT at its parent's death, Linux only). The graph stops with it:
 # ros2 launch gets SIGINT each time, since on SIGTERM it leaves its processes running.
 def boxes_running():

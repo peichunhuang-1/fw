@@ -1,6 +1,6 @@
 #pragma once
 
-// Recordings on disk (§6 M9 R3, R5–R7, R9, S1b): what fw rec and fw bt trace read, from the mcap files alone
+// Recordings on disk: what fw rec and fw bt trace read, from the mcap files alone
 
 #include <cstdint>
 #include <map>
@@ -12,11 +12,11 @@
 
 namespace fw::rec {
 
-// One recording file: from its summary section; a .partial has none, so only the records after its header (R3)
+// One recording file: from its summary section; a .partial has none, so only the records after its header
 struct FileInfo {
     std::string path;
     bool partial = false;    // <name>.mcap.partial
-    bool recording = false;  // partial and its writer still holds the lock (S1b-5)
+    bool recording = false;  // partial and its writer still holds the lock
     std::uint64_t size = 0;
     std::map<std::string, std::string> run;  // the fw_run metadata; empty: none
     struct Attachment {
@@ -30,10 +30,10 @@ struct FileInfo {
 };
 FileInfo read_file(const std::string& path, bool with_attachments);
 
-// A writer holds the file (an exclusive flock while it writes, S1b-5)
+// A writer holds the file (an exclusive flock while it writes)
 bool locked(const std::string& path);
 
-// <name>.mcap from <name>.mcap.partial (S1b-6): every whole record up to the damaged tail; the partial is removed
+// <name>.mcap from <name>.mcap.partial: every whole record up to the damaged tail; the partial is removed
 // only when the new file is written
 struct Recovered {
     std::string out, error;
@@ -41,7 +41,7 @@ struct Recovered {
 };
 Recovered recover(const std::string& partial);
 
-// A behavior block's state at one time, rebuilt from its checkpoints and traces (S1b-2)
+// A behavior block's state at one time, rebuilt from its checkpoints and traces
 struct TreeState {
     std::string box, block, tree, tree_sha256;
     std::vector<std::string> path, kind;  // from _tree_info; empty: none recorded
@@ -52,7 +52,7 @@ struct TreeState {
     int segment = 0;             // 1, 2, ...: one per activate
     int segments = 0;
     bool known = false;          // a checkpoint was applied (false: no state yet, or missing data since gap_after)
-    std::uint64_t gap_after = 0;  // missing data after this tick, waiting for the next checkpoint (C5)
+    std::uint64_t gap_after = 0;  // missing data after this tick, waiting for the next checkpoint
     std::vector<bt::Status> status, result;
     std::vector<std::uint64_t> last_tick;
     std::vector<bool> ticked;  // in the last tick applied

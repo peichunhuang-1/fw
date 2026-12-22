@@ -1,6 +1,6 @@
 #pragma once
 
-// Streams on the fw_agent socket (§6 M9 L2, L4, S5-6, S5-7): binary frames between the JSON lines, and the queue a
+// Streams on the fw_agent socket: binary frames between the JSON lines, and the queue a
 // sender keeps per connection. Used by the box (AgentLink), fw_agent and the tests; header-only.
 //
 // A frame: 0x00, u32 length (of what follows), u32 channel id, i64 log time (ns), the CDR payload; little-endian.
@@ -67,7 +67,7 @@ inline bool take_message(const std::string& buf, std::size_t& off, StreamMessage
     if (buf[off] == '\0') {
         if (left < 5) return false;
         const std::size_t len = get_le(buf.data() + off + 1, 4);
-        if (len < 12 || len - 12 > kStreamBudget) {  // less than its own header, or more than is ever sent (L4)
+        if (len < 12 || len - 12 > kStreamBudget) {  // less than its own header, or more than is ever sent
             m.broken = true;
             return false;
         }
@@ -96,9 +96,9 @@ inline bool take_message(std::string& buf, StreamMessage& m) {
     return true;
 }
 
-// Bytes waiting for a socket, in the order they came, each counted against its group's budget (L4). Over budget,
-// an ordinary group loses its oldest; a trace group (S5-6) loses everything it has queued, and push says so: the
-// sender then asks for a checkpoint, from which the receiver can go on (C5).
+// Bytes waiting for a socket, in the order they came, each counted against its group's budget. Over budget,
+// an ordinary group loses its oldest; a trace group loses everything it has queued, and push says so: the
+// sender then asks for a checkpoint, from which the receiver can go on.
 class StreamQueue {
 public:
     explicit StreamQueue(std::size_t budget = kStreamBudget) : budget_(budget) {}

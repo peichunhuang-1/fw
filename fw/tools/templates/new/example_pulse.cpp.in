@@ -1,4 +1,4 @@
-// An example driver (§4.7): a value every 500 ms until the box stops (graphs/example.graph.yaml)
+// An example driver: a value every 500 ms until the box stops (graphs/example.graph.yaml)
 #include <chrono>
 
 #include "fw/fw.hpp"

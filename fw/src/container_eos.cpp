@@ -1,10 +1,10 @@
-// Container::Core: EOS: when a block, a source and the box have ended. Its methods in the section "EOS (§4.3)", which
+// Container::Core: EOS: when a block, a source and the box have ended. Its methods in the section "EOS", which
 // container_core.hpp declares in this order.
 #include "container_core.hpp"
 
 namespace fw {
 
-// ---- EOS (§4.3) ----
+// ---- EOS ----
 
 bool Container::Core::is_unit(const HandlerDesc& h) {  // handlers that wait for an upstream or a caller
     return h.kind == HandlerKind::data || h.kind == HandlerKind::reply || h.kind == HandlerKind::serve;
@@ -12,7 +12,7 @@ bool Container::Core::is_unit(const HandlerDesc& h) {  // handlers that wait for
 
 // Nothing more comes from a block that is a source of the box's trigger data
 bool Container::Core::trigger_sources_ended() {
-    if (trigger_sources.empty() && trigger_remotes.empty()) return false;  // no source at all: never (§4.3)
+    if (trigger_sources.empty() && trigger_remotes.empty()) return false;  // no source at all: never
     for (auto* b : trigger_sources)
         if (!b->ended) return false;
     for (auto r : trigger_remotes)
@@ -36,7 +36,7 @@ void Container::Core::end_output(BlockRt& b, std::size_t j, EosNotes& n) {
     }
 }
 
-// input_timeout (§5) stops on a port EOS reached; a port already late is cleared on the timer
+// input_timeout stops on a port EOS reached; a port already late is cleared on the timer
 void Container::Core::mark_upstream_ended(InputRt& in) {
     if (in.upstream_ended.exchange(true) || !in.timeout_ns) return;
     kick_timer();
@@ -47,7 +47,7 @@ void Container::Core::end_block(BlockRt& b, EosNotes& n) {
     if (b.ended) return;
     b.ended = true;
     for (auto& in : b.in)
-        if (in.timeout_ns) kick_timer();  // its input_timeout stops with it (§5)
+        if (in.timeout_ns) kick_timer();  // its input_timeout stops with it
     for (std::size_t j = 0; j < b.out_ended.size(); ++j) end_output(b, j, n);
     std::fill(b.call_done.begin(), b.call_done.end(), 1);
     bool all = true;
@@ -188,7 +188,7 @@ void Container::Core::begin_finish(BlockRt& b, EosNotes& n) {
     {
         std::lock_guard<std::mutex> lk(b.mu);
         b.finishing = true;
-        std::optional<StopReason> stop;  // an actuator: SAFE_STOP instead of ON_EOS, unless it stopped (§4.7)
+        std::optional<StopReason> stop;  // an actuator: SAFE_STOP instead of ON_EOS, unless it stopped
         if (b.actuator && (!b.actuator->stopped || b.actuator->pending)) {
             stop = b.actuator->pending ? *b.actuator->pending : StopReason::eos;
             b.actuator->stopped = true;
@@ -208,7 +208,7 @@ void Container::Core::begin_finish(BlockRt& b, EosNotes& n) {
                 x.h = he;
                 x.eos_finish = true;
                 x.stop = stop;
-                // §4.3: the current ROS time; in a lossless replay the last replayed data's
+                // The current ROS time; in a lossless replay the last replayed data's
                 x.stamp = replay_lossless ? Time{replay_last_ns.load()} : clock->now();
                 if (stop) x.stamp = stop_stamp(b, x.stamp);  // SAFE_STOP: not before its last command
                 x.latest.resize(b.in.size());
@@ -242,8 +242,8 @@ void Container::Core::eos_block_done(BlockRt& b, bool ok, const std::string& err
     eos_eval();
 }
 
-// eos_mu and b.mu held: a behavior block whose tree is RUNNING once its draining is done halts it (§4.13 "After
-// EOS"), holding the block as a tick does. It does not wait for what the tree reads (its halted handlers may see
+// eos_mu and b.mu held: a behavior block whose tree is RUNNING once its draining is done halts it, holding the block
+// as a tick does. It does not wait for what the tree reads (its halted handlers may see
 // old values): only the block's end does.
 void Container::Core::begin_tree_halt(BlockRt& b, EosNotes& n) {
     Work x;
@@ -273,12 +273,12 @@ void Container::Core::tree_halt_done(BlockRt& b) {
 // eos_mu held. One block: handlers that can no longer run, ended outputs, and its end. True when it changed.
 bool Container::Core::eval_block(BlockRt& b, bool global, EosNotes& n) {
     const auto kind = b.desc->kind;
-    if (kind == BlockKind::resource) {  // with its last writer (§4.4)
+    if (kind == BlockKind::resource) {  // with its last writer
         if (b.ended) return false;
         for (const BlockRt* wr : b.resource->writers)
             if (!wr->ended) return false;
         end_block(b, n);
-        if (TapRt* t = b.resource->tap.load()) tap(*t, AnyMsg{});  // its final state (§4.10), unless unchanged
+        if (TapRt* t = b.resource->tap.load()) tap(*t, AnyMsg{});  // its final state, unless unchanged
         return true;
     }
     if (b.ended || kind == BlockKind::driver || b.desc->device_reads() || kind == BlockKind::ros_input ||
@@ -310,12 +310,12 @@ bool Container::Core::eval_block(BlockRt& b, bool global, EosNotes& n) {
     if (b.finishing) return false;
     if (b.sync && sync_after_eos(b)) n.kicks.push_back(&b);
     for (auto& in : b.in) purge_expired(in);  // a request whose call ended is not waited for
-    // No instance and none to come (the restart failed for good, §5): what is queued can never run. inst is
+    // No instance and none to come (the restart failed for good): what is queued can never run. inst is
     // read only once the restart is over.
     const bool no_instance = b.restart == BlockRt::Restart::none && b.restart_off && !b.has_handlers();
     if (no_instance) take_blocked_requests(b, n.abandon);  // its callers are told now, not at their timeout
     // Whether handler h still has work in what is queued: something it can run now, or something blocked whose
-    // latest value may still come. Its outputs stay open for that: what it emits then is before their end (§4.3)
+    // latest value may still come. Its outputs stay open for that: what it emits then is before their end
     bool waits_for_latest = false;
     auto pending = [&](bool any, bool runnable, std::size_t h) {
         if (!any || no_instance) return false;
@@ -409,7 +409,7 @@ bool Container::Core::eval_block(BlockRt& b, bool global, EosNotes& n) {
         return changed;
     }
     if (b.bt) {
-        if (b.bt->period) return changed;  // tick: period: it never ends (§4.13)
+        if (b.bt->period) return changed;  // tick: period: it never ends
         if (b.bt->eos == BehaviorRt::Eos::active) b.bt->eos = BehaviorRt::Eos::draining;
         b.bt->ending = true;               // no tick is claimed any more: the running one finishes
     }
@@ -418,7 +418,7 @@ bool Container::Core::eval_block(BlockRt& b, bool global, EosNotes& n) {
         return changed;
     }
     if (b.running > 0 || b.restart != BlockRt::Restart::none) return changed;
-    if (b.bt) {  // its framework tick, timers and wake data are cancelled (§4.13 R3)
+    if (b.bt) {  // its framework tick, timers and wake data are cancelled
         auto& f = b.h[b.bt->fw_h];
         f.tick_pending = false;
         f.tick_runnable.reset();
@@ -445,7 +445,7 @@ bool Container::Core::eval_block(BlockRt& b, bool global, EosNotes& n) {
         b.bt->eos = BehaviorRt::Eos::closed;
         changed = true;
     }
-    // A reader ends after the writers of what it reads: its ON_EOS sees their last writes (§4.4)
+    // A reader ends after the writers of what it reads: its ON_EOS sees their last writes
     for (std::size_t k = 0; k < b.res.size(); ++k)
         if (b.res[k] && !b.desc->resources[k].write && !b.res[k]->node->ended) return changed;
     bool blocked = false;
@@ -487,7 +487,7 @@ void Container::Core::eos_eval(bool global) {
 
 // After a change that only these blocks can see (a handler of theirs finished, a call of theirs ended): what
 // another block's evaluation reads of them is under eos_mu and changes only in an evaluation, so the rest of
-// the box is evaluated only when one of them moved (review E9)
+// the box is evaluated only when one of them moved
 void Container::Core::eos_eval_at(std::initializer_list<BlockRt*> at) {
     if (!sources_on || !eos_any) return;
     EosNotes n;
@@ -513,7 +513,7 @@ void Container::Core::eval_all(bool global, EosNotes& n, std::vector<std::string
 }
 
 // FW_EOS_CHECK: nothing is expected to be due here. own: the caller's own EosFlux, 0 or 1.
-// FW_EOS_CHECK: an output is ended only once nothing can send on it any more (§4.3, §4.13 "After EOS"), so a
+// FW_EOS_CHECK: an output is ended only once nothing can send on it any more, so a
 // send after its end is a wrong end, never a race. eos_mu is not held where blocks send; while the box is not
 // running (lifecycle callbacks) out_ended is the last round's and is not checked.
 void Container::Core::check_not_ended(const BlockRt& b, std::size_t j) {
@@ -591,7 +591,7 @@ void Container::Core::driver_ended(BlockRt& b) {
     eos_eval();
 }
 
-// The EOS structure of the box (§4.3), once its blocks exist
+// The EOS structure of the box, once its blocks exist
 void Container::Core::build_eos() {
     remote_ended.assign(model.remote_in.size(), 0);
     remote_gates = std::vector<RemoteGate>(model.remote_in.size());
@@ -637,8 +637,8 @@ void Container::Core::build_eos() {
     for (auto& bp : blocks) {
         BlockRt& b = *bp;
         const auto& d = *b.desc;
-        // Trigger sources (§4.3): drivers and ROS inputs feeding trigger / sync inputs (in this box or another),
-        // and ros_service_in. A source feeding only latest inputs does not count (R6)
+        // Trigger sources: drivers and ROS inputs feeding trigger / sync inputs (in this box or another),
+        // and ros_service_in. A source feeding only latest inputs does not count
         bool source = d.kind == BlockKind::ros_service_in;
         if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver || d.device_reads() ||
             d.source_plugin()) {
@@ -666,10 +666,10 @@ void Container::Core::build_eos() {
     }
 }
 
-// A handler of b finished: whether EOS may have moved on (review E9)
+// A handler of b finished: whether EOS may have moved on
 bool Container::Core::eos_may_move(const BlockRt& b) const { return eos_any && (b.eos_always || b.eos_touched); }
 
-// At activate: a new round (§4.3)
+// At activate: a new round
 void Container::Core::eos_reset() {
     for (auto& gt : remote_gates) {  // not under eos_mu: a push holds mu and may evaluate EOS
         std::lock_guard<std::mutex> gl(gt.mu);

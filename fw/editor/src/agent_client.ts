@@ -1,4 +1,4 @@
-// The extension host's one connection to fw_agent (§4.11): one JSON message per line. Replies come in the order of the
+// The extension host's one connection to fw_agent: one JSON message per line. Replies come in the order of the
 // requests and have no op; what is pushed has one. Started when it does not answer, connected again when it goes away.
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
@@ -17,7 +17,7 @@ export interface BoxInfo {
   graph: string;      // absolute
   sha256: string;     // of its text when the box read it
   launch_pid: number | null;  // the fw launch that started it; none when something else did
-  session?: string;  // the folder it records to (plan 2026-12-07 §1.3 C); none or empty: not told
+  session?: string;  // the folder it records to; none or empty: not told
 }
 
 function connectTo(file: string): Promise<net.Socket | null> {
@@ -85,7 +85,7 @@ export class AgentClient {
     void this.connect();
   }
 
-  // Nobody is looking: no statistics are sent for this connection any more (§4.11)
+  // Nobody is looking: no statistics are sent for this connection any more
   close() {
     this.wanted = false;
     clearTimeout(this.timer);

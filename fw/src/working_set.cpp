@@ -1,4 +1,4 @@
-// Tile files of the disk–RAM working set (§4.8): written to <file>.partial, fsynced, then renamed into place
+// Tile files of the disk–RAM working set: written to <file>.partial, fsynced, then renamed into place
 #include <fcntl.h>
 #include <unistd.h>
 

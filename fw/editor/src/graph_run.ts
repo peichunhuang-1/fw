@@ -1,4 +1,4 @@
-// A graph running from the editor (§4.9). fw launch writes to a file and not to a pipe of ours: it must outlive this
+// A graph running from the editor. fw launch writes to a file and not to a pipe of ours: it must outlive this
 // window (a reload comes back to it), and a closed pipe would end what writes to it. A terminal follows the file.
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";

@@ -1,6 +1,6 @@
 #pragma once
 
-// Filesystem plugins (§4.8): a URI prefix x:// is the project folder <root>/x/; the plugin turns what is there into
+// Filesystem plugins: a URI prefix x:// is the project folder <root>/x/; the plugin turns what is there into
 // typed outputs that the graph connects to blocks (vocab://ORBvoc.bin -> tracking.vocab). One instance per
 // (URI, box). Its callbacks take a PluginContext and send with ctx.emit, in configure or later (its own threads).
 //
@@ -23,7 +23,7 @@
 // The PluginContext& of a callback is valid during that callback; a thread of the plugin's own sends through
 // ctx.keep(), valid until the plugin's ON_CLEANUP returned (the plugin stops its threads before that).
 //
-// Write ports (§4.8): a plugin that writes declares trigger inputs with ON, an optional ON_EOS and write confirmation
+// Write ports: a plugin that writes declares trigger inputs with ON, an optional ON_EOS and write confirmation
 // with SERVES; its handlers take fw::PluginContext& first and have no USES / EMITS. They run on the plugin's own
 // writer thread (never a worker), in arrival order across ports, and never at the same time as its other callbacks.
 // A write port must declare its QUEUE (the graph may override it on the connection); any drop makes it degraded.
@@ -65,12 +65,12 @@ public:
     // The input this instance feeds (a factory-made plugin such as config:// decodes for its parameter type)
     virtual const InputPortDesc& target() const = 0;
 
-    virtual const std::string& root() const = 0;      // the project root (§5)
+    virtual const std::string& root() const = 0;      // the project root
 
-    // Reports the plugin's health (§5); writes a warning to the box's log. A write that failed reports degraded or
-    // error with the reason (it is the plugin's last error in the statistics, §4.8)
+    // Reports the plugin's health; writes a warning to the box's log. A write that failed reports degraded or
+    // error with the reason (it is the plugin's last error in the statistics)
     virtual void report(Health h, std::string message) = 0;
-    // A write handler wrote this many bytes (the plugin's write statistics, §4.8)
+    // A write handler wrote this many bytes (the plugin's write statistics)
     virtual void wrote(std::size_t bytes) = 0;
     // What feeds a write port: "block.port" and its output (type, .msg form, serialization); port null when
     // nothing is connected
@@ -83,11 +83,11 @@ public:
     virtual void warn(const std::string& message) = 0;
     // The same context for the plugin's own threads, valid until its ON_CLEANUP returned
     virtual std::shared_ptr<PluginContext> keep() const = 0;
-    // config:// in a sub-graph instance whose config pin is connected: its overrides (plan 2026-12-07 §1.3 B); null
+    // config:// in a sub-graph instance whose config pin is connected: its overrides; null
     // when none
     virtual const ConfigOverrides* overrides() const { return nullptr; }
 
-    // The current value of the PARAMS port (§4.8)
+    // The current value of the PARAMS port
     template <class T>
     Msg<T> params() const {
         for (const auto& in : descriptor().inputs)

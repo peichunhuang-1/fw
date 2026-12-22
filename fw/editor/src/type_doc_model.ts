@@ -1,4 +1,4 @@
-// The type wiki card (UX plan §3.3): what `fw docs show <id> --json --expand` says of a type, as Markdown for the
+// The type wiki card: what `fw docs show <id> --json --expand` says of a type, as Markdown for the
 // editor's preview, and the type list `fw docs list --types --json` gives for picking one. No VS Code imports, so unit
 // tests run in Node. Not a second doc engine: fw reads the headers, this only lays out what it said.
 

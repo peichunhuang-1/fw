@@ -17,7 +17,7 @@ struct Time {
 
 using Duration = std::chrono::nanoseconds;
 
-// MAX_WAIT(fw::unbounded): never warn (§4.3)
+// MAX_WAIT(fw::unbounded): never warn
 struct Unbounded {};
 inline constexpr Unbounded unbounded{};
 

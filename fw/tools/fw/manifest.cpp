@@ -2,7 +2,7 @@
 //
 //   fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--version <ver>]
 //               [--types-target <target>] [--docs-index <path>] -o <file> <lib.so>...
-//       The manifest of one package (§4.9, v2), written by fw_add_blocks() after the build. Exits non-zero on any load
+//       The manifest of one package (v2), written by fw_add_blocks() after the build. Exits non-zero on any load
 //       error (ABI mismatch, duplicate block names, dlopen failure), so the build fails.
 //
 //   fw manifest [--all] [--json]

@@ -1,6 +1,6 @@
 #pragma once
 
-// Messages of behavior blocks (§4.13): the built-in output `status`, and the trace a `taps: trace` records. Their
+// Messages of behavior blocks: the built-in output `status`, and the trace a `taps: trace` records. Their
 // .msg forms are fw_msgs/msg/BtStatus, BtTrace, BtTreeInfo and BtCheckpoint; fw encodes them itself (CDR, no ROS needed), so they
 // cross boxes and can be tapped in any build.
 
@@ -33,7 +33,7 @@ struct BtTrace {
     std::vector<std::uint32_t> ticked;
 };
 
-// A tree's whole state after tick tick_seq (§6 M9 C2), per node index; a replay seeks to one and applies later traces
+// A tree's whole state after tick tick_seq, per node index; a replay seeks to one and applies later traces
 struct BtCheckpoint {
     enum class Reason : std::uint8_t { activate = 0, period = 1, tap_on = 2, resync = 3 };
     std::uint64_t tick_seq = 0;

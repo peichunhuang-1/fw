@@ -46,7 +46,7 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path, 
     const std::string rel = graph_abs.lexically_relative(launch_dir).generic_string();
     const std::string name = graph_abs.filename().string();
     const bool job = graph.spec.mode == Mode::job;
-    // Sessions (§6 M9 R1, S1-10): <project>/out/runs, relative to the launch file as GRAPH is
+    // Sessions: <project>/out/runs, relative to the launch file as GRAPH is
     const fs::path root = graph.project_root.empty() ? graph_abs.parent_path() : fs::path(graph.project_root);
     const std::string root_rel = fs::absolute(root).lexically_normal().lexically_relative(launch_dir).generic_string();
     const std::string pkg_name = package_name_from_root(root.string());
@@ -69,7 +69,7 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path, 
       << "PKG_NAME = " << py(pkg_name.empty() ? std::string("fw") : pkg_name) << "\n"
       << "GRAPH_SHA256 = " << py(graph.sha256) << "\n"
       << "JOB = " << (job ? "True" : "False") << "  # mode: " << (job ? "job" : "service") << "\n"
-      << "# fw launch --profile; ros2 launch <this file> profile:=dev|prod overrides it (fw §4.3 同機快速連線)\n"
+      << "# fw launch --profile; ros2 launch <this file> profile:=dev|prod overrides it\n"
       << "PROFILE = " << py(to_string(profile)) << "\n";
     if (sim)
         o << "# fw launch --target / --instance; ros2 launch <this file> target:=real|sim instance:=<name> overrides them\n"
@@ -93,7 +93,7 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path, 
       << "    return PROJECT_ROOT\n\n\n"
       << "RUNS = os.path.join(_default_runtime_dir(), 'out', 'runs')\n\n\n"
       << "def _session():\n"
-      << "    # One session per launch (fw §6 M9 R1): every box records into RUNS/<session>/. os.mkdir is atomic, so two\n"
+      << "    # One session per launch: every box records into RUNS/<session>/. os.mkdir is atomic, so two\n"
       << "    # launches never get one name; the folder is removed at exit when nothing was recorded\n"
       << "    base = time.strftime('%Y%m%d-%H%M%S') + '_' + GRAPH_NAME\n"
       << "    os.makedirs(RUNS, exist_ok=True)\n"
@@ -142,7 +142,7 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path, 
       << "    if status:\n"
       << "        with open(status, 'a') as f:\n"
       << "            f.write('%s %d\\n' % (event.action.name, event.returncode))\n"
-      << "    # mode: job (§4.3): a box that fails ends the whole job, as the others would wait for its EOS\n"
+      << "    # mode: job: a box that fails ends the whole job, as the others would wait for its EOS\n"
       << "    if JOB and event.returncode != 0:\n"
       << "        return [EmitEvent(event=Shutdown(reason='%s exited with %d' % (event.action.name, event.returncode)))]\n\n\n"
       << "def generate_launch_description():\n"

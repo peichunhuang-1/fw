@@ -83,7 +83,7 @@ private:
             error(at, "'" + name + "' is named twice; the names of sensors, actuators and truth are unique in the file");
     }
 
-    // hardware: (plan isaac-sim D10): name -> { value, unit, doc }. A number (or a list of numbers, one unit for it
+    // hardware:: name -> { value, unit, doc }. A number (or a list of numbers, one unit for it
     // all) names a unit of fw/units.hpp; a bool or a string has none.
     void hardware_of(const YAML::Node& n, RobotDescription& s) {
         static const std::regex name_re("[A-Za-z_][A-Za-z0-9_]*");

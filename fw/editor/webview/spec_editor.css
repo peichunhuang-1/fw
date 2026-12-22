@@ -1,4 +1,4 @@
-/* Symbol Editor & Type Editor Webview styles (block editor plan 2a.3 / 2a.4).
+/* Symbol Editor & Type Editor Webview styles.
    Shares fw/shared/ui_tokens.css so Light, Dark, and High-Contrast VS Code themes render natively. */
 @import "../../shared/ui_tokens.css";
 
@@ -1127,7 +1127,7 @@ button, input, select, textarea {
   font-size: var(--text-sm);
 }
 
-/* ---- Type Editor Tables & Sub-view Bar (2a.4) ---- */
+/* ---- Type Editor Tables & Sub-view Bar ---- */
 .se-subview-bar {
   flex-shrink: 0;
   display: flex;

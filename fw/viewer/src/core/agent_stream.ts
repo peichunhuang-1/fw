@@ -1,5 +1,5 @@
-// The viewer's own connection to fw_agent (§6 M9 S5-1): it only watches. JSON lines and binary frames on one socket
-// (S5-7); fw_agent is not started from here: without it there is no running graph to watch. No VS Code here.
+// The viewer's own connection to fw_agent: it only watches. JSON lines and binary frames on one socket
+//; fw_agent is not started from here: without it there is no running graph to watch. No VS Code here.
 import { EventEmitter } from "node:events";
 import * as net from "node:net";
 import { agentDirProblem, agentSocketPath } from "../../../shared/agent_socket";
@@ -20,7 +20,7 @@ export interface LiveBox {
   graph: string;
   sha256: string;
   launch_pid: number | null;
-  session?: string;  // the folder it records to (plan 2026-12-07 §1.3 C); none or empty: not told
+  session?: string;  // the folder it records to; none or empty: not told
   tappable: Tappable[];
 }
 
@@ -128,7 +128,7 @@ export interface AgentStreamEvents {
 }
 
 // Connects while somebody needs it (want), again every RETRY_MS when it goes away; what is watched is asked for
-// again. Not otherwise: a connection keeps fw_agent from ending when idle (§4.11)
+// again. Not otherwise: a connection keeps fw_agent from ending when idle
 export class AgentStream extends EventEmitter<AgentStreamEvents> {
   static RETRY_MS = 2000;
   #socket: net.Socket | null = null;
@@ -279,7 +279,7 @@ export class AgentStream extends EventEmitter<AgentStreamEvents> {
     });
   }
 
-  // Watching is counted: the box streams while any of this window's users watches (S5-3)
+  // Watching is counted: the box streams while any of this window's users watches
   async watch(pid: number, kind: StreamKind, name: string): Promise<string | undefined> {
     const key = `${pid}\n${kind}\n${name}`;
     const w = this.#watched.get(key);

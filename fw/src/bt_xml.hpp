@@ -1,6 +1,6 @@
 #pragma once
 
-// BT.CPP XML (BTCPP_format="4") and tree files (§4.13, M8 S5): fw bt import / fw bt export. Only the fw tool and its
+// BT.CPP XML (BTCPP_format="4") and tree files: fw bt import / fw bt export. Only the fw tool and its
 // tests use it, so tinyxml2 stays out of fw_graph and fw_container.
 
 #include <map>

@@ -15,7 +15,7 @@
 // ekf_nav/WheelSpeeds crosses boxes and the sim bridges as this message.
 // The four wheels' velocities (rad/s): left to fl and rl, right to fr and rr; back, the mean of each side. A message
 // without one of the joints, or without their velocities, throws std::invalid_argument.
-// header.stamp is not set here: fw writes the envelope's stamp into it when sent (§4.3) and reads it back
+// header.stamp is not set here: fw writes the envelope's stamp into it when sent and reads it back
 // when received.
 namespace ekf_nav::wheel_joints {
 // The wheels' joints, in the order a JointState of the robot names them: the left ones are fl and rl, the right ones

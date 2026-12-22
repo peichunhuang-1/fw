@@ -139,7 +139,7 @@ FW_REGISTER_FS_PLUGIN(Pl, OUTPUTS(("o", int)), ON_CONFIGURE(&Pl::on_configure));
 #endif
 #endif
 
-// ---- call connections (§4.3) ----
+// ---- call connections ----
 struct Svc {
     struct Request { int x; };
     struct Response { int y; };
@@ -164,13 +164,13 @@ FW_REGISTER_ALGORITHM_CLASS(CallBlock, ON(("a", int, trigger), &CallBlock::on_a,
     CALLS(("svc", Svc, RETRIES(3)), &CallBlock::on_reply));
 #endif
 
-// ---- type registration (§4.5) ----
+// ---- type registration ----
 #if defined(CASE_reserved_type_name)
 struct Reserved {};
 FW_REGISTER_TYPE(Reserved, "pkg/msg/Reserved")
 #endif
 
-// ---- COW types (§4.4) ----
+// ---- COW types ----
 #if defined(CASE_cow_member_missing) || defined(CASE_cow_member_order) || defined(CASE_cow_member_type)
 struct CowGrid {
     double res;
@@ -196,7 +196,7 @@ struct PtrGrid {
 FW_COW_TYPE(PtrGrid, res, scratch, tiles);
 #endif
 
-// ---- tile types (§4.4) ----
+// ---- tile types ----
 #if defined(CASE_tile_mutable_shared_ptr) || defined(CASE_tile_undeclared) || defined(CASE_tile_member_missing)
 struct Preintegrated {
     double bias = 0;
@@ -227,7 +227,7 @@ FW_TILE_TYPE(KeyFrameTile, bias);
 fw::TiledMap<int, int*> pointers;
 #endif
 
-// ---- file resources (§4.4, M4 S7) ----
+// ---- file resources ----
 #if defined(CASE_file_write)
 void fwrite_(const int&, fw::File&) {}
 FW_REGISTER_ALGORITHM(fwrite_, INPUTS(("x", int, trigger)), RESOURCES(("db", fw::File, write)));
@@ -241,7 +241,7 @@ void fparam_(const int&, const fw::File&) {}
 FW_REGISTER_ALGORITHM(fparam_, INPUTS(("x", int, trigger)), RESOURCES(("db", fw::File, read_write)));
 #endif
 
-// ---- BT algorithms (§4.13, M8 S1) ----
+// ---- BT algorithms ----
 fw::bt::Status bt_one(const int&, int&) { return fw::bt::Status::SUCCESS; }
 fw::bt::Status bt_cond(const int&) { return fw::bt::Status::SUCCESS; }
 void bt_void(const int&, int&) {}
@@ -328,7 +328,7 @@ enum PlainEnum { PA, PB };
 FW_ENUM(PlainEnum, "cf/PlainEnum", PA, PB)
 #endif
 
-// Actuators (§4.7): an algorithm class with SAFE_STOP
+// Actuators: an algorithm class with SAFE_STOP
 struct EffCases {
     void on_cmd(const int&) {}
     void on_cmd_out(const int&, fw::Optional<int>&) {}
@@ -378,7 +378,7 @@ FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd)
                             WATCHDOG("b", std::chrono::milliseconds(100)));
 #endif
 
-// Devices (§4.7)
+// Devices
 struct DevCases {
     void read(fw::ReadContext&) {}
     void read_plain() {}

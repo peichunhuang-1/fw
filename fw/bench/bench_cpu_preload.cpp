@@ -1,4 +1,4 @@
-// Suite 3A (plan 2026-12-03 benchmark §4.1): what starting a box costs, stage by stage. Not a ctest (its numbers are
+// Suite 3A: what starting a box costs, stage by stage. Not a ctest (its numbers are
 // the machine's); bench/run_bench.py runs it.
 //
 // Every start is a process of its own (forked from this one before it has any threads), so each stage runs for the

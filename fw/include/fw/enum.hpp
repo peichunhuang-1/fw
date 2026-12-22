@@ -1,6 +1,6 @@
 #pragma once
 
-// FW_ENUM (§4.13): an enum class with names a tree file can write (blackboard init:, port literals, SetBlackboard,
+// FW_ENUM: an enum class with names a tree file can write (blackboard init:, port literals, SetBlackboard,
 // Switch cases). It also gives the type its ID, like FW_REGISTER_TYPE.
 //
 //   namespace slam { enum class TrackState { NOT_INITIALIZED, OK, RECENTLY_LOST, LOST }; }

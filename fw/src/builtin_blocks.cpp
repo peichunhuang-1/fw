@@ -1,4 +1,4 @@
-// Built-in algorithms (§4.6), compiled into libfw_core: the graph writes `algorithm: fw/Gate`. Their ports are generic:
+// Built-in algorithms, compiled into libfw_core: the graph writes `algorithm: fw/Gate`. Their ports are generic:
 // the type is the variable T until the graph resolves it (internal::resolve), and only the envelope passes through, so
 // a forward is a pointer copy and keeps the original stamp. The basic operations read the data: their function is
 // chosen once T is known (BlockDescriptor::specialize), so a wrong type is a load error and a message costs no dispatch.
@@ -61,7 +61,7 @@ OutputPortDesc bool_out(std::string name) {
 
 InputPortDesc when_port(Trigger trigger) {
     auto p = bool_in("when", trigger);
-    p.graph_init = trigger == Trigger::latest;  // init: { when: true } (§4.6): INIT applies to latest ports
+    p.graph_init = trigger == Trigger::latest;  // init: { when: true }: INIT applies to latest ports
     return p;
 }
 

@@ -1,4 +1,4 @@
-// Tile accounts and owner tokens of fw::TiledMap (§4.4): one counter for the whole process, in the core library
+// Tile accounts and owner tokens of fw::TiledMap: one counter for the whole process, in the core library
 #include "fw/tiled_map.hpp"
 
 namespace fw::detail {

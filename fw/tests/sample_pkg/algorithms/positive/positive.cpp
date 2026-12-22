@@ -1,4 +1,4 @@
-// A BT condition (§4.13), for the tree editor's tests: it only goes in a tree, never on a graph's palette
+// A BT condition, for the tree editor's tests: it only goes in a tree, never on a graph's palette
 #include "fw/fw.hpp"
 
 namespace {

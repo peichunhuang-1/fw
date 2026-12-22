@@ -1,4 +1,4 @@
-// Suite 2A (plan 2026-12-03 benchmark §3.1, §3.2): what fw's own handling of large data costs in memory, inside one
+// Suite 2A: what fw's own handling of large data costs in memory, inside one
 // box. Not a ctest (its numbers are the machine's); bench/run_bench.py runs it. The cross-box side (PSS of every
 // process plus /dev/shm per transport, and the shared memory ring's segments) is in bench_crossbox.
 //

@@ -1,6 +1,6 @@
 #pragma once
 
-// A behavior block's compiled tree (§4.13, M8 S3): what the load-time checks resolved (tree_check.cpp), in the form
+// A behavior block's compiled tree: what the load-time checks resolved (tree_check.cpp), in the form
 // the executor runs (bt_exec.cpp). Nodes in preorder, SubTrees expanded; keys as slots, a SubTree's interface keys
 // already the same slot as the parent's key they alias.
 
@@ -60,7 +60,7 @@ struct BtPlanSlot {
     std::size_t input = kNoSlot;       // the root tree's input it is
     std::size_t output = kNoSlot;      // the root tree's output it is (a write is sent)
     // Its other instance names: a SubTree's input or output remapped to the parent's key ("approach/target"
-    // for approach.target: "{goal}"); the statistics and key taps know it by these too (§4.13, S6d L2)
+    // for approach.target: "{goal}"); the statistics and key taps know it by these too
     std::vector<std::string> aliases;
 };
 

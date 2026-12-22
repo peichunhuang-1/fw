@@ -1,4 +1,4 @@
-// Built-in writer plugins (§4.8, M4 S6): out:// (.mcap appends, .yaml keeps the latest, .partial until closed,
+// Built-in writer plugins: out:// (.mcap appends, .yaml keeps the latest, .partial until closed,
 // {box} / {start}), state:// (the value of the last run, never this run's writes), write confirmation with
 // fw::WriteFile<T>, one writer per file, load-time errors
 #include <unistd.h>
@@ -258,7 +258,7 @@ TEST_CASE(write_confirmation) {
     c.shutdown();
 }
 
-// A writer's "ON_EOS is never called" only when no block on its chain is reported already (§4.3)
+// A writer's "ON_EOS is never called" only when no block on its chain is reported already
 TEST_CASE(writer_on_eos_warning) {
     Project p;
     auto warnings = [](const fw::GraphSpec& g) {
@@ -323,7 +323,7 @@ TEST_CASE(load_errors) {
         fw::Container::Options opts;
         opts.box = "a";
         bool marked = false;
-        for (const auto& d : fw::Container(g, opts).validate().diagnostics)  // the two connections, as the graph writes them (§4.9)
+        for (const auto& d : fw::Container(g, opts).validate().diagnostics)  // the two connections, as the graph writes them
             if (d.where.rule == "file_writer")
                 marked = d.where.edges == std::vector<std::pair<std::string, std::string>>{{"r.y", "out://same.yaml"}, {"q.y", "out://same.yaml"}};
         CHECK(marked);

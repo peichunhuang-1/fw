@@ -1,4 +1,4 @@
-// robot:// (plan isaac-sim D10): see fw/robot_hardware.hpp
+// robot://: see fw/robot_hardware.hpp
 #include "fw/robot_hardware.hpp"
 
 #include <algorithm>

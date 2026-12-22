@@ -1,4 +1,4 @@
-// What a tab shows of the graph (§4.3 groups). The graph's tab draws each control-loop group as one node, its
+// What a tab shows of the graph. The graph's tab draws each control-loop group as one node, its
 // blocks folded into it; a group's own tab shows its blocks and the lines between them. The file stays as it is.
 import type { GraphBlock, GraphEdge, GraphPort, GraphView, Target } from "../shared/protocol";
 
@@ -15,8 +15,8 @@ export function foldedInto(graph: GraphView): Map<string, string> {
 
 // What a group's node shows, as block.port: the ports chosen in its tab, and those it cannot hide (locked): the ones a
 // line joins to outside it, and under the sim target what of its devices the world is bound to, which every device
-// output and written input is (plan isaac-sim D4), so that it is bound, and its binding drawn, at the node; and in
-// both targets each FW_HARDWARE input, which only the robot's hardware feeds (plan isaac-sim D10), from the robot node
+// output and written input is, so that it is bound, and its binding drawn, at the node; and in
+// both targets each FW_HARDWARE input, which only the robot's hardware feeds, from the robot node
 // world: locked because the world binds it, with no line to outside; hardware: locked as a FW_HARDWARE input, the same
 export interface Pin { port: GraphPort; locked: boolean; world?: boolean; hardware?: boolean }
 const PORT_ROW = 34;  // about a port row's height on the canvas
@@ -30,7 +30,7 @@ export function groupPins(graph: GraphView, group: string, exposed: Record<strin
       && owner.get(out ? e.target : e.source) !== LOOP_ID + group);
     const world = !outside && target === "sim" && b.kind === "device"
       && (b.simPorts ?? []).some((s) => s.port === p.name && s.dir === (out ? "output" : "input"));
-    // A FW_HARDWARE input (plan isaac-sim D10): the robot's hardware only feeds it, and the robot is outside every group
+    // A FW_HARDWARE input: the robot's hardware only feeds it, and the robot is outside every group
     const hardware = !out && !outside && (p.hardware?.length ?? 0) > 0;
     const locked = outside || world || hardware;
     return locked || chosen.has(`${b.id}.${p.name}`)
@@ -58,7 +58,7 @@ function foldedAt(members: GraphBlock[], inputs: number, outputs: number, others
 
 // The graph with each group folded into one node, showing its pins; what only joins its blocks to each other is in its
 // own tab. It is where its blocks' corner is, unless a node that is not one of them is there (the corner of the
-// members' box can be another block's place: ui-lab 07 F4, kinematics hidden under wheel_loop); then where one of its
+// members' box can be another block's place); then where one of its
 // blocks is, the first that leaves every other node clear.
 export function foldGroups(graph: GraphView, exposed: Record<string, string[]> = {}, target: Target = "real"): GraphView {
   const owner = foldedInto(graph);

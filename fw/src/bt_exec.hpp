@@ -1,6 +1,6 @@
 #pragma once
 
-// The executor of a behavior block's tree (§4.13, M8 S3): built-in nodes with BT.CPP 4.11's semantics, the
+// The executor of a behavior block's tree: built-in nodes with BT.CPP 4.11's semantics, the
 // blackboard, halt, timers and the framework ticks nodes ask for. It runs a TreePlan; what the container provides
 // (the clock, sending outputs, resources) comes through TreeHost. Not thread-safe: the host runs one tick at a time
 // and never calls set_input during one (the behavior block is not reentrant).
@@ -34,19 +34,19 @@ public:
     virtual void status(bt::Status result, std::uint64_t tick_seq, std::uint64_t root_ticks) = 0;
     virtual void* resource(std::size_t resource, bool write) = 0;  // the tree's resource, for one leaf call
     virtual Context* context() = 0;
-    virtual bool tracing() { return false; }  // record status changes for BtTrace (§4.13 G4)
+    virtual bool tracing() { return false; }  // record status changes for BtTrace
     // A leaf threw (exception) or returned a status its kind cannot (bad_status); lifecycle: in ON_DEACTIVATE /
     // ON_CLEANUP (ON_CONFIGURE / ON_ACTIVATE throw out of configure() / activate())
     enum class LeafError { exception, bad_status, lifecycle };
     virtual void leaf_error(std::size_t /*node*/, LeafError /*kind*/, const std::string& /*what*/) {}
     // A leaf's handler returned (ok: it did not throw); after every call that asked for resources, lifecycle
-    // callbacks included: a versioned writer's copy is published here (§4.13 S4)
+    // callbacks included: a versioned writer's copy is published here
     virtual void leaf_done(std::size_t /*node*/, bool /*ok*/) {}
-    // A key was written or cleared (value empty), for key taps (§4.13 S4)
+    // A key was written or cleared (value empty), for key taps
     virtual void key_written(std::size_t /*slot*/, const AnyMsg& /*value*/) {}
 };
 
-// Per node (§4.13 statistics, G3); relaxed atomics, read by the statistics without a lock
+// Per node; relaxed atomics, read by the statistics without a lock
 struct BtNodeStats {
     Counter ticks, success, failure, running, skipped;
     Counter missing_input, bad_status, exceptions;
@@ -69,7 +69,7 @@ public:
     TreeExec(const TreeExec&) = delete;
     TreeExec& operator=(const TreeExec&) = delete;
 
-    // Lifecycle (§4.13): one instance per leaf, its callbacks in preorder. configure throws (naming the node) when a
+    // Lifecycle: one instance per leaf, its callbacks in preorder. configure throws (naming the node) when a
     // leaf's ON_CONFIGURE does; activate starts from IDLE with the inputs' and blackboard's init; deactivate halts the
     // tree (stamp: now), then clears the blackboard
     void configure();
@@ -95,7 +95,7 @@ public:
     std::optional<Time> root_running_since() const { return root_since_; }
     std::uint64_t root_running_since_tick() const { return root_since_tick_; }  // 0: the root is not RUNNING
     std::vector<std::pair<std::uint32_t, bt::Status>> take_trace() { return std::exchange(trace_, {}); }
-    // While tracing: the nodes ticked in the last tick, each once, in the order first ticked (§6 M9 S1-1)
+    // While tracing: the nodes ticked in the last tick, each once, in the order first ticked
     std::vector<std::uint32_t> take_ticked() { return std::exchange(ticked_, {}); }
 
 private:

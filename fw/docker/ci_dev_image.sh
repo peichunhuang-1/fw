@@ -1,5 +1,5 @@
 #!/bin/bash
-# fw-dev:humble for CI (Appendix D), kept on the registry as <repository>:humble-<hash of docker/Dockerfile>-<arch>,
+# fw-dev:humble for CI, kept on the registry as <repository>:humble-<hash of docker/Dockerfile>-<arch>,
 # so a changed Dockerfile is a new image and the old one stays what older commits used. Pulled when it is there,
 # else built (and pushed with --push). Also tagged fw-dev:humble and fw-dev:humble-<arch>, the names
 # docker/build_base.sh and docker/test_all.sh look for. Prints the image.

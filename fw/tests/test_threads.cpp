@@ -1,4 +1,4 @@
-// Block threads (§4.3): THREADS and the graph's override, fw::parallel_for, the budget check at load, the
+// Block threads: THREADS and the graph's override, fw::parallel_for, the budget check at load, the
 // configure-time detection and the process check.
 
 #include <algorithm>
@@ -315,9 +315,8 @@ TEST_CASE(a_stand_in_is_not_a_thread_over_the_budget) {
 }
 
 // The check's two readings, the process's threads and the stand-ins, with a stand-in that ends between them: the
-// threads were read while it was alive, then the pool joined it. It is still left out, step by step here what a
-// check on a busy machine meets now and then (CI, 2026-12-16 and -17: 'exceeds its thread budget' in the test above,
-// where both writers' stand-ins leave at almost the same moment)
+// threads were read while it was alive, then the pool joined it. It is still left out. Step by step here what a
+// check on a busy machine meets now and then
 TEST_CASE(a_stand_in_that_leaves_while_the_threads_are_read_is_left_out) {
     using fw::internal::process_threads;
     using fw::internal::rt::WorkerPool;

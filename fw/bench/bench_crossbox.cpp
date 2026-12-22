@@ -1,4 +1,4 @@
-// Suite 1C (plan 2026-12-03 benchmark §2.3): connections between boxes in processes of their own on one machine:
+// Suite 1C: connections between boxes in processes of their own on one machine:
 // fw's shared memory link (profile prod), fw over DDS (profile dev), and plain rclcpp pub/sub with the same message
 // as the reference. Not a ctest (its numbers are the machine's); bench/run_bench.py runs it.
 //
@@ -24,13 +24,13 @@
 // container gives only when asked (Docker: --shm-size=1g); a smaller /dev/shm is noted in the report.
 //
 // Per case: latency (p50 / p95 / p99 / p99.9 / max), inter-arrival jitter (|gap - period|), messages sent in the
-// window and received (the loss ratio), and throughput (MB/s received). Memory (Suite 2A, §3.2): each process's PSS
+// window and received (the loss ratio), and throughput (MB/s received). Memory (Suite 2A): each process's PSS
 // at the end of the window, and /dev/shm/fw.* (files and kB) sampled every 100 ms through the window. memory_kb is
 // sum(PSS): PSS already holds each process's share of the /dev/shm segments it maps, so the shared memory ring is in
 // it once (shm_kb_highest says how much of it is the ring). memory_amplification_<transport> compares each case of one sender and one receiver
 // with size_64b_1000hz of the same transport: (memory_kb - its memory_kb) / the message size, the copies of a message
 // the transport keeps alive. shm_files_highest against shm_files_at_end of a varying size shows whether the ring's
-// old segments are released when it grows. CPU (Suite 3B, §4.2): each process's CPU time over the window, per second
+// old segments are released when it grows. CPU (Suite 3B): each process's CPU time over the window, per second
 // and per message it sent or received (sender_cpu_us_per_msg, receiver_cpu_us_per_msg). quick runs a subset (one size of each order,
 // no restart_sender) for 3 s each; standard every case for 15 s each.
 //

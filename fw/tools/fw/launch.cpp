@@ -1,7 +1,7 @@
 // fw launch.
 //
 //   fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]
-//       --profile (default dev, §4.3 同機快速連線) is the launch file's default for its launch argument profile.
+//       --profile (default dev) is the launch file's default for its launch argument profile.
 //       Checks the graph as fw check does, writes its ROS 2 launch file and runs it with ros2 launch (--no-run: only
 //       writes it). Without -o a run's file is .fw/launch/<the graph's folder in the project>/<name>.launch.py of
 //       the project; with --no-run, or outside a project, it is <name>.launch.py next to the graph. Exits with the worst exit code of the boxes (0 when all
@@ -15,7 +15,7 @@ extern char** environ;
 namespace fw_cli {
 namespace {
 // ros2 launch as a child (its own process group: a terminal's Ctrl-C reaches it once, through us). Every box
-// writes its exit code to FW_LAUNCH_STATUS; we exit with the worst (ros2 launch itself exits 0, §5 fw launch).
+// writes its exit code to FW_LAUNCH_STATUS; we exit with the worst (ros2 launch itself exits 0).
 std::atomic<pid_t> launch_child{0};  // read by the signal handler
 
 // Every stop reaches ros2 launch as SIGINT: SIGTERM, and SIGHUP (the terminal closed, an ssh session lost) too.
@@ -33,7 +33,7 @@ int run_launch(const std::string& file) {
     }
     close(fd);
     setenv("FW_LAUNCH_STATUS", status_path, 1);
-    setenv("FW_LAUNCH_PID", std::to_string(getpid()).c_str(), 1);  // the boxes report it: the editor stops us by it (§4.9)
+    setenv("FW_LAUNCH_PID", std::to_string(getpid()).c_str(), 1);  // the boxes report it: the editor stops us by it
     // --noninteractive: at a terminal, ros2 launch takes a Ctrl-C as already delivered to its processes by the
     // terminal and sends them nothing until its timeout. Here they are in its group, not the terminal's, and the
     // SIGINT is the one we forward, so it has to pass it on.

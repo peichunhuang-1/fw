@@ -1,4 +1,4 @@
-// config:// (§4.8): the built-in parameter source. A factory-made plugin: its one output has the FW_PARAMS type of
+// config://: the built-in parameter source. A factory-made plugin: its one output has the FW_PARAMS type of
 // the port it feeds; it reads <root>/config/<path>, takes the fragment (#/a/b) and decodes it, at configure.
 // Hot reload: when the file changed it sends again, only when its own fragment's value changed; a file that does not
 // read or decode keeps the last value and reports degraded until it does.
@@ -45,7 +45,7 @@ Stamp stamp_of(const std::string& path) {
     return s;
 }
 
-// One parse per file content, shared by the instances reading parts of it (§4.8 hot reload). Keyed by the content
+// One parse per file content, shared by the instances reading parts of it. Keyed by the content
 // itself: the file is read on every change anyway, and its stamp cannot tell a same-size rewrite within one tick.
 struct Parsed {
     bool readable = false;
@@ -79,16 +79,16 @@ Parsed parse_file(const std::string& path) {
     }
 }
 
-// This process's config:// instances and the pending overlay (§4.8): the effective value is the YAML file with the
+// This process's config:// instances and the pending overlay: the effective value is the YAML file with the
 // overlay set on top
 struct Held {
     std::string path, fragment, root;
     const ParamsSchema* schema = nullptr;
-    std::optional<ConfigOverrides> overrides;  // a sub-graph instance's config pin (plan 2026-12-07 §1.3 B)
+    std::optional<ConfigOverrides> overrides;  // a sub-graph instance's config pin
 };
 std::mutex held_mu;
 std::mutex proposer_mu;
-Proposer proposer;  // fw_container's link to fw_agent (§4.8)
+Proposer proposer;  // fw_container's link to fw_agent
 std::vector<const Held*> held;
 std::map<std::string, std::vector<std::pair<std::string, ParamNode>>> overlay;  // path -> key -> value
 
@@ -114,7 +114,7 @@ void mark_second(ParamNode& n) {
     for (auto& i : n.items) mark_second(i);
 }
 
-// over merged onto base (plan 2026-12-07 §1.3 B): maps key by key, anything else replaced whole
+// over merged onto base: maps key by key, anything else replaced whole
 void merge_into(ParamNode& base, const ParamNode& over) {
     if (base.kind != ParamNode::Kind::map || over.kind != ParamNode::Kind::map) {
         base = over;
@@ -233,7 +233,7 @@ public:
     }
 
 private:
-    // A restart reads the YAML only (§4.8): say that changes are waiting for review
+    // A restart reads the YAML only: say that changes are waiting for review
     void notice_pending(PluginContext& ctx) {
         const std::string config = ctx.root() + "/config/";
         const ConfigOverrides* ov = ctx.overrides();
@@ -256,7 +256,7 @@ private:
     Held me_;
 
 public:
-    // The proposal port (§4.8, config:<type>+propose): the keys that differ from the effective value go to fw_agent
+    // The proposal port (config:<type>+propose): the keys that differ from the effective value go to fw_agent
     void invoke(std::size_t, Invocation& inv) override {
         PluginContext& ctx = *inv.plugin_ctx;
         const ParamsSchema& schema = *ctx.descriptor().outputs[0].params;
@@ -331,7 +331,7 @@ private:
     }
 };
 
-// config:// with a proposal port (§4.8): the source descriptor and a write port "propose" of the same structure
+// config:// with a proposal port: the source descriptor and a write port "propose" of the same structure
 BlockDescriptor make_propose(TypeId type, const OutputPortDesc* source, std::string& error);
 
 std::vector<std::string> check(const BlockDescriptor& d, const std::string& path, const std::string& fragment) {
@@ -353,7 +353,7 @@ BlockDescriptor make(const InputPortDesc& target, std::string& error) {
                 std::string(target.type);
         return {};
     }
-    if (target.params->hardware) {  // plan isaac-sim D10: hardware comes from the robot only
+    if (target.params->hardware) {  // hardware comes from the robot only
         error = "'" + target.name + "' is hardware (FW_HARDWARE " + std::string(target.type) +
                 "): it takes only robot://<robot>/hardware, not config://";
         return {};
@@ -366,7 +366,7 @@ BlockDescriptor make(const InputPortDesc& target, std::string& error) {
     o.params = target.params;
     d.outputs.push_back(o);
     d.create_plugin = [] { return std::unique_ptr<PluginInstance>(new ConfigSource); };
-    d.watches_file = true;  // hot reload (§4.8)
+    d.watches_file = true;  // hot reload
     d.check_source = &check;
     d.check_overridden = &check_overridden;
     return d;

@@ -1,4 +1,4 @@
-"""fw_container's outer process (§5 行程框監看, M4 S8) and fw params end to end (§4.8): on_crash restart with its
+"""fw_container's outer process and fw params end to end: on_crash restart with its
 backoff and max_restarts (exit 5), on_crash report, SIGINT forwarded, the inner process ends when the outer one is
 SIGKILLed, with --exit-with-parent the box stops in order when what started it is SIGKILLed (ros2 launch),
 a lifecycle deactivate past stop_timeout comes back inactive, a cleanup of a RESTART_PROCESS box comes
@@ -21,7 +21,7 @@ from lifecycle_msgs.srv import ChangeState, GetState
 from rclpy.qos import QoSProfile
 
 fw, fw_container, build_dir, scratch = [os.path.abspath(a) for a in sys.argv[1:5]]
-# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link (§4.3 同機快速連線)
+# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link
 PROFILE = ["--profile", os.environ["FW_TEST_PROFILE"]] if os.environ.get("FW_TEST_PROFILE") else []
 failures = []
 
@@ -255,7 +255,7 @@ t.send(-1)
 check(b.wait_for("crashed (killed by signal 6") and b.wait_for("on_crash: report, it is not restarted"), "report: logged")
 check(b.wait_exit() == 5, "report: exit 5 (%s)" % b.p.returncode)
 
-# A lifecycle deactivate that does not stop within stop_timeout: the process comes back inactive (§5)
+# A lifecycle deactivate that does not stop within stop_timeout: the process comes back inactive
 g = relay_graph("stk", ["stop_timeout: 1s"])
 t = Topics("stk")
 b = Box(g, "stk")

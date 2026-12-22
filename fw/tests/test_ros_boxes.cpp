@@ -1,4 +1,4 @@
-// Cross-box connections over ROS 2 (§4.3): BoxNodes in one process (through DDS) and in two processes.
+// Cross-box connections over ROS 2: BoxNodes in one process (through DDS) and in two processes.
 // Built only with ROS 2 and fw_msgs; run with fw_msgs sourced.
 
 #include <spawn.h>
@@ -93,7 +93,7 @@ void ping(const Int32& tick, const Int32& fb, Int32& out) { out.data = tick.data
 void pong(const Int32& x, Int32& y) { y.data = x.data * 10; }
 void ping_sink(fw::Msg<Int32> x) { record("ping", x->data, x.stamp().ns); }
 
-// EOS across boxes (§4.3)
+// EOS across boxes
 std::atomic<bool> eos_gate{true};  // eos_five waits for it
 void eos_five(fw::DriverContext& ctx) {
     while (!eos_gate && ctx.ok()) std::this_thread::sleep_for(1ms);
@@ -112,7 +112,7 @@ void live_feed(fw::DriverContext& ctx) {  // a live source: never ends
         ctx.emit("out", m, fw::Time{k});
     }
 }
-struct TickEos {  // only PERIOD: ends with its box's trigger sources (§4.3)
+struct TickEos {  // only PERIOD: ends with its box's trigger sources
     void on_tick() {}
     void on_eos() { record("tick_eos", 1, 0); }
 };
@@ -160,7 +160,7 @@ FW_REGISTER_ALGORITHM(img_sink, INPUTS(("img", fw::Image, trigger, QUEUE(2, drop
 
 namespace {
 
-// FW_TEST_PROFILE=prod runs every case over the shared memory link (§4.3 同機快速連線; ctest ros_boxes_shm), except
+// FW_TEST_PROFILE=prod runs every case over the shared memory link (ctest ros_boxes_shm), except
 // those whose sender is a raw DDS publisher of the test (dds_box)
 fw::Profile test_profile() {
     const char* p = std::getenv("FW_TEST_PROFILE");
@@ -292,7 +292,7 @@ TEST_CASE(flow_layout_matches_rosidl) {
           got[2].run == 1 && got[0].run == 9);
 }
 
-// fw's own CDR of the behavior messages (§4.13) is what rmw writes and reads
+// fw's own CDR of the behavior messages is what rmw writes and reads
 namespace {
 template <class Fw, class Ros>
 bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
@@ -337,7 +337,7 @@ TEST_CASE(behavior_messages_match_rosidl) {
     CHECK(same_bytes(t, fw::detail::bt_trace_codec(), rt));
     CHECK(rt.tick_seq == 9 && rt.stamp == -5 && (rt.node == std::vector<std::uint32_t>{0, 4, 2}) &&
           (rt.status == std::vector<std::uint8_t>{1, 4, 0}) && (rt.ticked == std::vector<std::uint32_t>{0, 4}));
-    fw::BtCheckpoint cp;  // §6 M9 C2
+    fw::BtCheckpoint cp;
     cp.tick_seq = 12;
     cp.stamp = fw::Time{77};
     cp.reason = fw::BtCheckpoint::Reason::resync;
@@ -448,7 +448,7 @@ TEST_CASE(eos_no_stale_state_from_an_earlier_round) {
 
 TEST_CASE(eos_after_the_sender_restarted) {
     // The sender's process restarted (a new run id, numbers from 1 again) and reports its end before this round's
-    // data arrived, at exactly the number seen of the earlier process: that must not end the input (§4.3), nor the
+    // data arrived, at exactly the number seen of the earlier process: that must not end the input, nor the
     // earlier process's late messages. Only the new run's last message does
     clear_got();
     fw::GraphSpec g;
@@ -501,7 +501,7 @@ TEST_CASE(eos_after_the_sender_restarted) {
 
 TEST_CASE(eos_source_into_another_box_latest_only) {
     // A never-ending source that feeds only latest inputs of another box is not a trigger source of its own box,
-    // as inside a box (§4.3): the box ends with its other sources, and nothing warns
+    // as inside a box: the box ends with its other sources, and nothing warns
     clear_got();
     eos_gate = true;
     fw::GraphSpec g;
@@ -551,7 +551,7 @@ TEST_CASE(three_boxes_in_one_process) {
     down(nodes);
 }
 
-TEST_CASE(a_gate_crosses_boxes) {  // its T brings the wire form and the codec, its STREAM the reliable connection (§4.6)
+TEST_CASE(a_gate_crosses_boxes) {  // its T brings the wire form and the codec, its STREAM the reliable connection
     clear_got();
     fw::GraphSpec g;
     g.box("a");
@@ -732,7 +732,7 @@ TEST_CASE(receiver_lifecycle) {
 TEST_CASE(latest_reaches_late_receivers) {
     // A cross-box latest input gets the source's last message even when its box starts later, and again after
     // deactivate / activate (transient_local, subscribed while active). The same output also feeds a trigger input
-    // there: that subscription is volatile, so the old message never triggers it (§4.3).
+    // there: that subscription is volatile, so the old message never triggers it.
     clear_got();
     fw::GraphSpec g;
     g.box("xa");
@@ -776,7 +776,7 @@ TEST_CASE(latest_reaches_late_receivers) {
 
 TEST_CASE(latest_skips_are_not_loss) {
     // A burst into a latest input while its box does not take messages: the depth-1 reader keeps only the newest,
-    // and the skipped ones are not counted as loss (§4.3)
+    // and the skipped ones are not counted as loss
     clear_got();
     fw::GraphSpec g;
     g.box("ya");
@@ -889,7 +889,7 @@ int run_child() {
 
 char** g_argv = nullptr;
 
-// §4.3 同機快速連線: prod sends over the shared memory ring only (no DDS publisher), a link: ros connection stays
+// prod sends over the shared memory ring only (no DDS publisher), a link: ros connection stays
 // on DDS, and boxes of different profiles put the receiving block in error instead of silently getting nothing
 std::shared_ptr<fw::ros::BoxNode> box_in(fw::GraphSpec g, const std::string& box, fw::Profile profile) {
     g.profile = profile;

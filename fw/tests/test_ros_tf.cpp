@@ -1,4 +1,4 @@
-// TF (§4.7 §4.12): fw::TfBuffer lookups, tf_in -> tf_buffer against an external node, and tf_out on /tf and
+// TF: fw::TfBuffer lookups, tf_in -> tf_buffer against an external node, and tf_out on /tf and
 // /tf_static. Built only with ROS 2.
 
 #include <cmath>
@@ -178,7 +178,7 @@ TEST_CASE(tf_in_to_tf_buffer) {
     auto box = std::make_shared<fw::ros::BoxNode>(g, "", rclcpp::NodeOptions());
     Spinner spin({box}, {ext});
     // Configured, and activated only later, as a lifecycle manager may do: the latched value is not refused in
-    // between (CI 2026-12-18: it arrived between configure and activate, was refused and never came again). Had
+    // between (latched, it would never come again). Had
     // /tf_static been subscribed now, it would have matched by the time /tf has; then it gets a second to arrive
     CHECK(box->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
     CHECK(wait_until([&] { return dyn->get_subscription_count() >= 1; }));

@@ -27,7 +27,7 @@ bool identifier(const std::string& s) {
     return std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
 }
 
-// A tree file's path (B1): relative to graphs/ or pkg://<pkg>/<rel>.tree.yaml, ends with .tree.yaml, no ..
+// A tree file's path: relative to graphs/ or pkg://<pkg>/<rel>.tree.yaml, ends with .tree.yaml, no ..
 std::string path_problem(const std::string& p) {
     const std::string ext = ".tree.yaml";
     if (p.rfind("pkg://", 0) == 0) {
@@ -186,7 +186,7 @@ private:
 
     void root_only(TreeSpec& t, const std::string& what, const YAML::Node& at) { t.root_only.emplace_back(what, pos(at)); }
 
-    // A key, an output, a resource or an input name (B9): an identifier, not the built-in output's
+    // A key, an output, a resource or an input name: an identifier, not the built-in output's
     bool key_name(const YAML::Node& at, const std::string& name, const std::string& what) {
         if (!identifier(name)) {
             error(at, what + " '" + name + "': names are letters, digits and _, starting with a letter");
@@ -292,7 +292,7 @@ private:
     }
 
     // ---- nodes ----
-    // A value: "{key}" or a literal (C1)
+    // A value: "{key}" or a literal
     TreeValue value(const YAML::Node& x, const std::string& what) {
         TreeValue v;
         std::tie(v.line, v.column) = pos(x);
@@ -549,11 +549,11 @@ private:
             }
             if ((t.subtree = parse(sh_, t.tree_path))) return;
         }
-        // Its errors are reported in its own file; the parent's node says so, for the parent's page (E2)
+        // Its errors are reported in its own file; the parent's node says so, for the parent's page
         note(at, "SubTree '" + t.tree_path + "' has errors; they are reported in that file");
     }
 
-    // Instance names (B6): written ones are kept (unique), the others numbered from their kind in preorder
+    // Instance names: written ones are kept (unique), the others numbered from their kind in preorder
     void names(TreeSpec& t) {
         std::set<std::string> taken;
         std::function<void(TreeNode&)> written = [&](TreeNode& n) {

@@ -1,4 +1,4 @@
-// BE8 cross-file port & field rename (block editor plan 2b.4):
+// Renames a port or a field in every file of the project that names it:
 //   - Uses fw's own graph_file / tree_file / param_file parsers (never text grep).
 //   - Refuses the rename if ANY *.graph.yaml or *.tree.yaml in the project fails to parse.
 //   - Replaces only exact YAML byte spans (preserving comments, quoting, formatting, and UTF-8).
@@ -83,7 +83,7 @@ bool graph_kind_matches(const std::string& spec_kind, const std::string& graph_k
     return false;
 }
 
-// ---- UTF-8 byte offset -> 1-based line, 1-based UTF-8 byte column (D5) ----
+// ---- UTF-8 byte offset -> 1-based line, 1-based UTF-8 byte column ----
 struct PosIndex {
     std::vector<std::size_t> line_starts;
     explicit PosIndex(const std::string& s) {
@@ -371,7 +371,7 @@ ParsedUri parse_fw_uri(const std::string& s) {
     return u;
 }
 
-// ---- Structural equality for BE8 re-parse equivalence check ----
+// ---- Structural equality, for the check that a rename changed nothing but the name ----
 bool queue_ov_eq(const fw::QueueOverride& a, const fw::QueueOverride& b) {
     return a.depth == b.depth && a.policy == b.policy;
 }
@@ -882,7 +882,7 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
     const fw::TreeTexts unsaved_trees = build_unsaved_trees(unsaved);
     const std::string graphs_dir = (fs::path(root) / "graphs").string();
 
-    // Step 1: Parse EVERY *.graph.yaml and EVERY *.tree.yaml first (BE8: refuse if ANY fails to parse!)
+    // Step 1: Parse EVERY *.graph.yaml and EVERY *.tree.yaml first (refuse if ANY fails to parse!)
     struct LoadedGraph {
         std::string rel, abs, text;
         fw::GraphSpec spec;
@@ -1036,7 +1036,7 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
 
         if (raw_edits.empty()) continue;
 
-        // Step 2d: BE8 In-memory re-parse equivalence check!
+        // Step 2d: read the edited text again, in memory: it must be the same graph but for the name
         std::string after_text;
         if (!apply_raw_edits(lg.text, raw_edits, after_text, why)) {
             refuse(plan, "/file", fmt("%s: %s", lg.rel.c_str(), why.c_str()));
@@ -1126,7 +1126,7 @@ void plan_port_renames_cross_file(const std::string& root, const Shown& old_show
         }
     }
 
-    // Step 4: BE8 unmodified_notes
+    // Step 4: what is not renamed
     plan.unmodified_notes.push_back(
         "Recordings (/fw/tap/<box>/<block>/<port>) and viewer saved layouts are not modified by port rename.");
     plan.unmodified_notes.push_back(
@@ -1164,7 +1164,7 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
         if (old_v.kind == "params") {
             const auto it = old_fields_by_name.find(rn.from);
             if (it != old_fields_by_name.end() && !it->second->key.empty()) {
-                // BE8: field has KEY("k") -> YAML key is "k", do NOT touch config:// files!
+                // Field has KEY("k") -> YAML key is "k", do NOT touch config:// files!
                 continue;
             }
         }
@@ -1198,7 +1198,7 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
         }
     }
 
-    // Parse ALL project *.graph.yaml (BE8: refuse if ANY graph fails to parse)
+    // Parse ALL project *.graph.yaml (refuse if ANY graph fails to parse)
     std::vector<std::string> graph_files, tree_files;
     discover_project_yaml(root, unsaved, graph_files, tree_files);
     const fw::TreeTexts unsaved_trees = build_unsaved_trees(unsaved);
@@ -1316,7 +1316,7 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
             }
             if (raw_edits.empty()) continue;
 
-            // BE8 In-memory re-parse equivalence check via fw::parse_param_yaml + fw::param_canonical
+            // Read the edited text again, in memory: the same parameters but for the name
             std::string after_text;
             if (!apply_raw_edits(cfg_text, raw_edits, after_text, why)) {
                 refuse(plan, "/file", fmt("%s: %s", rel_cfg.c_str(), why.c_str()));
@@ -1419,7 +1419,7 @@ void plan_field_renames_cross_file(const std::string& root, const Shown& old_sho
 
             if (raw_edits.empty()) continue;
 
-            // BE8 In-memory re-parse equivalence check!
+            // Read the edited text again, in memory: the same graph but for the name
             std::string after_text;
             if (!apply_raw_edits(lg.text, raw_edits, after_text, why)) {
                 refuse(plan, "/file", fmt("%s: %s", lg.rel.c_str(), why.c_str()));

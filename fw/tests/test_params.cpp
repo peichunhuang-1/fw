@@ -1,4 +1,4 @@
-// FW_PARAMS (§4.8): decoding YAML into a structure, every error with its position, the schema the manifest shows,
+// FW_PARAMS: decoding YAML into a structure, every error with its position, the schema the manifest shows,
 // URI fragments (JSON Pointer) and the canonical text that tells a change
 #include <array>
 #include <cmath>

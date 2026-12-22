@@ -1,4 +1,4 @@
-// Sub-graph files as the graph editor needs them (UX plan §2.4): where a placed sub-graph's file is, and what its
+// Sub-graph files as the graph editor needs them: where a placed sub-graph's file is, and what its
 // ports are, so that an instance is drawn as one folded node with its ports. No VS Code imports, so unit tests run in
 // Node. Not a second checker: fw check reads the same files and says what is wrong with them.
 import * as fs from "node:fs";
@@ -102,7 +102,7 @@ export function readSubgraphInfo(ref: string, graphsDir: string, includingDir: s
   };
   // The type of an inner block.port, by what kind of port it is
   type Side = "inputs" | "outputs" | "resources" | "calls" | "serves";
-  // generic: the inner port's type is its block's T (§4.6), which fits anything until the graph settles it
+  // generic: the inner port's type is its block's T, which fits anything until the graph settles it
   type Typed = { type: string; generic: boolean };
   const typeOf = (end: string, side: Side): Typed | null => {
     const dot = end.indexOf(".");
@@ -159,7 +159,7 @@ export function graphSubgraphs(graphText: string, graphsDir: string, prefixes: r
   return refs.map((ref) => readSubgraphInfo(ref, graphsDir, includingDir, prefixes, manifest));
 }
 
-// Every sub-graph a graph can place (UX plan §2.4, §4.4): the project's own under graphs/ (written relative to it), then
+// Every sub-graph a graph can place: the project's own under graphs/ (written relative to it), then
 // those of the packages installed in the prefixes (pkg://<pkg>/<rel>; the first prefix with a package wins, as fw
 // resolves it), but the project's own package
 export function listSubgraphRefs(graphsDir: string, prefixes: readonly string[], ownPackage: string): { ref: string; package: string | null }[] {
@@ -207,7 +207,7 @@ export function subgraphPaletteItems(refs: readonly { ref: string; package: stri
 
 const NAME = /^[a-z_][a-z0-9_]*$/;
 
-// A new instance's name (UX plan §2.2): the file's name when it is free (drive_loop), then drive_loop_2, _3, ...
+// A new instance's name: the file's name when it is free (drive_loop), then drive_loop_2, _3, ...
 export function subgraphInstanceName(ref: string, taken: ReadonlySet<string>): string {
   const stem = ref.split("/").pop()!.slice(0, -EXT.length).replace(/[^A-Za-z0-9_]/g, "_").toLowerCase();
   const base = NAME.test(stem) ? stem : `sub_${stem}`;
@@ -216,7 +216,7 @@ export function subgraphInstanceName(ref: string, taken: ReadonlySet<string>): s
 }
 
 // The installed package a sub-graph file belongs to (share/<package>/subgraphs/..., with the package's fw_manifest.json
-// and no CMakeLists.txt, as fw's is_installed_package_root), or null: a project's own file (plan 2026-12-07 §1.3 B)
+// and no CMakeLists.txt, as fw's is_installed_package_root), or null: a project's own file
 export function installedPackageOf(file: string): string | null {
   for (let dir = path.dirname(file); path.dirname(dir) !== dir; dir = path.dirname(dir)) {
     if (path.basename(dir) !== "subgraphs") continue;

@@ -1,5 +1,5 @@
-// Sync groups (§4.3): the approximate rule, exact, SYNC_SLOP, stamps that do not increase, groups waiting for a latest
-// input, SYNC_TIMEOUT on the ROS clock, the drain and EOS; R3 and the other load checks.
+// Sync groups: the approximate rule, exact, SYNC_SLOP, stamps that do not increase, groups waiting for a latest
+// input, SYNC_TIMEOUT on the ROS clock, the drain and EOS; the load checks (R3: a sync port on a cycle).
 
 #include <atomic>
 #include <chrono>
@@ -111,7 +111,7 @@ void leftover_script(fw::DriverContext& ctx) {
 }
 void relay_int(const int& x, int& y) { y = x; }
 
-// Cycles for R3
+// A sync port on a cycle (R3)
 struct CycleSync {
     void on_pair(const int&, const int&, int& out) { out = 0; }
 };
@@ -625,7 +625,7 @@ TEST_CASE(r3_rejects_sync_on_a_cycle) {
     g.add("p", "CycleSync").add("r", "loop_back").add("rb", "relay_int");
     g.connect("p.out", "r.x").connect("r.y", "p.a").connect("rb.y", "p.b");
     CHECK(load_error(g, "R3: sync input 'p.a'"));
-    // What it marks on the graph (§4.9): the port and the cycle's connections, not the other input's
+    // What it marks on the graph: the port and the cycle's connections, not the other input's
     const auto report = fw::Container(g).validate();
     for (const auto& d : report.diagnostics) {
         if (d.where.rule != "R3") continue;

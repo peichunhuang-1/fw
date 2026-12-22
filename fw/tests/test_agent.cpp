@@ -1,4 +1,4 @@
-// fw_agent and fw params end to end (§4.8, §4.11, M4 S3): a box keeps a link; set is checked by the box's own
+// fw_agent and fw params end to end: a box keeps a link; set is checked by the box's own
 // structure, applied at once and kept pending; diff, commit (comments kept), discard, a conflict; the agent started
 // again by the box when it went away; a box ending without goodbye; the agent leaving when idle
 #include <algorithm>
@@ -45,7 +45,7 @@ struct Gain {
 FW_PARAMS(Gain, FIELD(k))
 
 namespace {
-struct Calib {  // an algorithm proposes it (§4.8): ext waits for commit, bias applies at once
+struct Calib {  // an algorithm proposes it: ext waits for commit, bias applies at once
     double ext = 0;
     double bias = 0;
 };
@@ -206,7 +206,7 @@ TEST_CASE(set_diff_commit_discard_through_the_agent) {
     c.shutdown();
 }
 
-// fw params set <instance>:'config://<file>#/key' (plan 2026-12-07 §1.3 B): the change goes to the instance's
+// fw params set <instance>:'config://<file>#/key': the change goes to the instance's
 // overrides file, under the key of that file; the file itself is not touched
 TEST_CASE(an_instance_s_parameters_through_its_overrides) {
     std::ofstream(project / "config" / "ig.yaml") << "k: 1\n";
@@ -343,7 +343,7 @@ TEST_CASE(the_agent_is_started_again_and_leaves_when_idle) {
         CHECK(params("discard").code == 0 && sees(c, 1));
     }  // goodbye: a normal stop
     c.shutdown();
-    // A box that ends without goodbye: the agent tells (M4 S8 acts on it)
+    // A box that ends without goodbye: the agent tells
     const pid_t child = ::fork();
     if (child == 0) {
         auto* link = new fw::AgentLink("lost", [](const std::string&) {});
@@ -411,7 +411,7 @@ TEST_CASE(the_agent_s_folder_must_be_a_private_one_of_this_user) {
     ::setenv("XDG_RUNTIME_DIR", run.c_str(), 1);
 }
 
-// review P10: an agent leaving idle closes its socket with a connection still in the backlog, unread. Played here by
+// An agent leaving idle closes its socket with a connection still in the backlog, unread. Played here by
 // a socket that listens and never accepts: fw connects, sends, reads the close, and asks again (a real agent starts)
 TEST_CASE(fw_asks_again_when_the_agent_leaves_with_its_connection_unread) {
     const std::string run = ::getenv("XDG_RUNTIME_DIR");
@@ -439,7 +439,7 @@ TEST_CASE(fw_asks_again_when_the_agent_leaves_with_its_connection_unread) {
     ::setenv("XDG_RUNTIME_DIR", run.c_str(), 1);
 }
 
-// fw data (§4.4, M4 S7): backups listed through the agent; restore refused while a box holds the file
+// fw data: backups listed through the agent; restore refused while a box holds the file
 TEST_CASE(fw_data_through_the_agent) {
     fs::create_directories(project / "data");
     std::ofstream(project / "data" / "site.db") << "one";
@@ -493,7 +493,7 @@ std::unique_ptr<fw::AgentConnection> mute_box(const std::string& name, const std
 }
 }  // namespace
 
-// §4.11: one thread serves everyone, so a box that does not answer holds up only the set that asked it
+// One thread serves everyone, so a box that does not answer holds up only the set that asked it
 TEST_CASE(a_box_that_does_not_answer_holds_up_nobody_else) {
     const std::string path = (project / "config" / "mute.yaml").string();
     std::ofstream(path) << "k: 1\n";
@@ -601,7 +601,7 @@ std::shared_ptr<void> no_from_cdr(const std::uint8_t*, std::size_t, fw::Time*) {
 const fw::WireCodec fake_codec{&int_to_cdr, &no_from_cdr};
 }  // namespace
 
-// §4.11: who runs, their statistics while someone subscribes, and how they ended
+// Who runs, their statistics while someone subscribes, and how they ended
 TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
     {
         auto d = *fw::Registry::instance().find("regain");
@@ -626,7 +626,7 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
     CHECK(boxes["boxes"][0]["box"].as<std::string>() == "seen" && boxes["boxes"][0]["pid"].as<long>() == ::getpid());
     CHECK(boxes["boxes"][0]["graph"].as<std::string>() == "/g.graph.yaml" && boxes["boxes"][0]["sha256"].as<std::string>() == "abc123");
     CHECK(boxes["boxes"][0]["launch_pid"].as<long>() == 4242);
-    CHECK(boxes["boxes"][0]["session"].as<std::string>() == "/p/out/runs/20260101-000000_g");  // plan 2026-12-07 §1.3 C
+    CHECK(boxes["boxes"][0]["session"].as<std::string>() == "/p/out/runs/20260101-000000_g");
 
     auto s = next_push(*sub, "stats");
     CHECK(s.IsDefined() && s["box"].as<std::string>() == "seen" && s["pid"].as<long>() == ::getpid());
@@ -667,7 +667,7 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
     c.cleanup();
 }
 
-// §4.10 §4.11: the switch reaches set_tap / set_resource_tap, and a refusal comes back word for word
+// The switch reaches set_tap / set_resource_tap, and a refusal comes back word for word
 TEST_CASE(a_tap_switch_goes_through_and_a_refusal_comes_back_as_it_is) {
     fw::Container c(gained());
     CHECK(c.configure() == fw::Result::ok);
@@ -721,7 +721,7 @@ void gain_to_cdr(const void* g, const fw::Time*, fw::WireCodec::Sink sink, void*
 }
 const fw::WireCodec gain_codec{&gain_to_cdr, &no_from_cdr};
 
-// A viewer (§6 M9 S5-1): JSON lines and binary frames on one socket, read by hand
+// A viewer: JSON lines and binary frames on one socket, read by hand
 struct Viewer {
     std::unique_ptr<fw::AgentConnection> c = connected();
     std::string buf;
@@ -800,7 +800,7 @@ bool streams(fw::Container& c, const std::string& port) {
 }
 }  // namespace
 
-// §6 M9 S5: a viewer watches an output through the agent: the box tells what it can stream, streams while anybody
+// A viewer watches an output through the agent: the box tells what it can stream, streams while anybody
 // watches, each watcher gets the channel once and the frames renumbered for it
 TEST_CASE(a_viewer_watches_a_stream_while_anybody_watches) {
     {
@@ -875,7 +875,7 @@ TEST_CASE(a_viewer_watches_a_stream_while_anybody_watches) {
     c.cleanup();
 }
 
-// §6 M9 L4, S5-6: the order frames came in, each group within its budget: an ordinary one loses its oldest, a trace
+// The order frames came in, each group within its budget: an ordinary one loses its oldest, a trace
 // all it has queued (said, so that a checkpoint is asked for)
 TEST_CASE(a_stream_queue_keeps_order_and_budgets) {
     fw::detail::StreamQueue q(10);
@@ -949,7 +949,7 @@ TEST_CASE(a_tap_on_a_box_that_does_not_answer_ends_and_keeps_replies_in_order) {
     CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "'mute' ended before it answered"));
 }
 
-// §4.11: statistics are the first to go, so they alone never cost a slow subscriber its connection
+// Statistics are the first to go, so they alone never cost a slow subscriber its connection
 TEST_CASE(a_subscriber_that_stops_reading_loses_statistics_not_its_connection) {
     auto slow = connected();
     CHECK(slow->send("{\"op\":\"subscribe\"}"));
@@ -998,7 +998,7 @@ bool lists_pid(const YAML::Node& crashes, long pid) {
 }
 }  // namespace
 
-// §4.9: an end without goodbye is told, kept, and still there for an agent started later; a goodbye is no crash, and
+// An end without goodbye is told, kept, and still there for an agent started later; a goodbye is no crash, and
 // neither is a connection the agent itself ended, whose box may still run
 TEST_CASE(a_crash_is_told_and_kept_but_a_goodbye_or_a_hang_up_is_not_one) {
     auto sub = connected();
@@ -1034,7 +1034,7 @@ TEST_CASE(a_crash_is_told_and_kept_but_a_goodbye_or_a_hang_up_is_not_one) {
     CHECK(lists_pid(crashes_now(), 31337));
 }
 
-// §4.9: clearing takes one graph's records, for good, and every window hears of it
+// Clearing takes one graph's records, for good, and every window hears of it
 TEST_CASE(clearing_takes_only_that_graphs_crashes_and_tells_the_subscribers) {
     raw_box("mine", 41001, nullptr, "/g/mine.graph.yaml").reset();
     raw_box("theirs", 41002, nullptr, "/g/theirs.graph.yaml").reset();
@@ -1064,7 +1064,7 @@ TEST_CASE(clearing_takes_only_that_graphs_crashes_and_tells_the_subscribers) {
     CHECK(!lists_pid(listed, 41001) && lists_pid(listed, 41002));
 }
 
-// §4.9: the latest 50 of all graphs; what cannot be read is left out, and the file is whole again afterwards
+// The latest 50 of all graphs; what cannot be read is left out, and the file is whole again afterwards
 TEST_CASE(a_panel_takes_exactly_the_groups_it_names_and_every_change_is_told) {
     std::ofstream(project / "config" / "u.yaml") << "a: 1\nb: 2\nc: 3\n";
     fs::create_directories(project / ".fw" / "pending");
@@ -1201,7 +1201,7 @@ std::string shape_of(const YAML::Node& n, const std::string& indent) {
 }
 }  // namespace
 
-// §4.11: the extensions' types of these messages are written by hand (editor/src/agent_client.ts, pending_view.ts,
+// The extensions' types of these messages are written by hand (editor/src/agent_client.ts, pending_view.ts,
 // live_stats.ts; viewer/src/core/agent_stream.ts). What fw_agent and a box really send is kept as a fixture, which
 // the extensions' unit tests hold their types against: a field renamed here fails this case, and the fixture written
 // again fails theirs until the types follow.

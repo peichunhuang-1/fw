@@ -1,6 +1,6 @@
 #pragma once
 
-// Sub-graphs (plan 2026-12-03 UX §2, Phase 2A): a *.subgraph.yaml is a reusable piece of one box: blocks, private
+// Sub-graphs: a *.subgraph.yaml is a reusable piece of one box: blocks, private
 // resources, control-loop groups and edges, with ports: naming the inner ports its parent graph connects to. A
 // graph places it as a block entry of a box:
 //
@@ -32,7 +32,7 @@
 //
 // It runs in one process and drives no robot of its own: boxes, robots, sim, mode, cores, use_sim_time, ros_distro
 // and taps belong to the parent graph and are errors here, and so are an inner block's hardware, sim and robot. The
-// parent writes them on the instance (Phase 2B):
+// parent writes them on the instance:
 //
 //     left_ctrl:
 //       subgraph: subgraphs/drive_loop.subgraph.yaml
@@ -84,7 +84,7 @@ struct SubgraphInstance {
     // robot's hardware entry per FW_HARDWARE field of the inner blocks robot://<robot>/hardware reaches through it
     std::map<std::string, std::string> sim_bindings;
     std::map<std::string, std::string> hardware;
-    // Its built-in config pin (plan 2026-12-07 §1.3 B; a top-level instance only): the overrides URI connected to it
+    // Its built-in config pin (a top-level instance only): the overrides URI connected to it
     // ("config://slam.yaml#/left"), empty when not connected; and the config files it reads, as the keys of that
     // file ("orb_tracking.yaml", "d/drive.yaml" for a nested instance's)
     std::string config;

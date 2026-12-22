@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs fw's benchmark suite and writes one bench_report.json (plan 2026-12-03 benchmark §1, §5 Phase 0).
+"""Runs fw's benchmark suite and writes one bench_report.json.
 
     bench/run_bench.py [--build <dir>] [--profile quick|standard|soak] [--suite <name>]... [-o bench_report.json]
                        [--allow-debug] [--soak-hours H] [--list]
@@ -42,27 +42,27 @@ SCHEMA = "fw-bench-report/1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 FW_ROOT = os.path.dirname(HERE)
 
-# name -> (program, args per profile, the plan's suite it belongs to, structured)
+# name -> (program, args per profile, the suite it belongs to, whether it writes a report as JSON)
 # A profile missing from the args map does not run that benchmark.
 SUITES = {
     "calibrate": ("bench_calibrate", {"quick": ["--seconds", "3"], "standard": ["--seconds", "10"],
                                       "soak": ["--seconds", "10"]}, "calibration", True),
-    # Suite 1: stability and real-time (Phase 1)
+    # Suite 1: stability and real-time
     "group_rt": ("bench_group_rt", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite1", True),
     "intrabox": ("bench_intrabox", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite1", True),
     "crossbox": ("bench_crossbox", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite1", True),
-    # Suite 2: memory (Phase 2)
+    # Suite 2: memory
     "memory_audit": ("bench_memory_audit", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite2", True),
     "memory_soak": ("bench_memory_soak", {"soak": []}, "suite2", True),
-    # Suite 3 and 4: CPU (Phase 3)
+    # Suite 3 and 4: CPU
     "cpu_preload": ("bench_cpu_preload", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite3", True),
     "cpu_sustained": ("bench_cpu_sustained", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite3", True),
     "cpu_burst": ("bench_cpu_burst", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"],
                                       "soak": ["--profile", "soak"]}, "suite4", True),
-    # The point benchmarks of the 2026-11-13 review, kept as text
-    "hot": ("bench_hot", {"standard": []}, "legacy", False),
-    "tap": ("bench_tap", {"standard": []}, "legacy", False),
-    "fusion": ("bench_fusion", {"standard": []}, "legacy", False),
+    # One question each, answered in text
+    "hot": ("bench_hot", {"standard": []}, "text", False),
+    "tap": ("bench_tap", {"standard": []}, "text", False),
+    "fusion": ("bench_fusion", {"standard": []}, "text", False),
 }
 
 
@@ -194,7 +194,7 @@ def run_one(build, name, program, args, timeout):
     exe = os.path.join(build, program)
     entry = {"name": name, "program": program, "args": args}
     if not os.path.exists(exe):
-        entry["skipped"] = "not built (" + program + "): its phase of the benchmark plan is not implemented yet"
+        entry["skipped"] = "not built (" + program + ")"
         return entry
     with tempfile.NamedTemporaryFile(prefix="fw_bench_", suffix=".json", delete=False) as tf:
         json_path = tf.name

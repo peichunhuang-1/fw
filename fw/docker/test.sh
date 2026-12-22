@@ -1,5 +1,5 @@
 #!/bin/bash
-# Linux verification (Appendix D): builds fw_msgs (and the test-only fw_test_msgs) and fw, then runs every test. Run inside fw-dev:humble:
+# Linux verification: builds fw_msgs (and the test-only fw_test_msgs) and fw, then runs every test. Run inside fw-dev:humble:
 #   docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v <path>/fw:/src:ro fw-dev:humble bash /src/docker/test.sh [ctest args]
 # (SYS_NICE / rtprio let test_priority check realtime boxes; priority_denied drops them again with prlimit / setpriv.)
 # BUILD_TYPE (default Release) selects the CMake build type. CCACHE_DIR set: built through ccache (CI). A compiler warning fails the build (FW_WARNINGS_AS_ERRORS).
@@ -28,7 +28,7 @@ if ! cmake --build "$B" > "$B/build.log" 2>&1; then
     exit 1
 fi
 cd "$B"
-export PATH="$PWD:$PATH"  # fw_container starts fw_agent from the PATH (§4.11), as an installed fw does
+export PATH="$PWD:$PATH"  # fw_container starts fw_agent from the PATH, as an installed fw does
 status=0
 ctest --output-on-failure --timeout 180 "$@" || status=$?
 # A test failed and a directory is at /logs (-v <dir>:/logs; CI keeps it): ctest's log and the logs in the tests'

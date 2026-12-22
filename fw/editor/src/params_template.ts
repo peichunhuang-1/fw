@@ -1,5 +1,5 @@
 // A parameter file's first text, from the structure that reads it: every field with its default, and what it is in a
-// comment. The manifest has the structures (§4.8); nothing here is guessed, so a field without a default has no value.
+// comment. The manifest has the structures; nothing here is guessed, so a field without a default has no value.
 export interface ParamsField {
   key: string;
   group: string;
@@ -8,7 +8,7 @@ export interface ParamsField {
   min: number | null;
   max: number | null;
   desc: string;
-  unit?: string;  // FW_HARDWARE (plan isaac-sim D10)
+  unit?: string;  // FW_HARDWARE
 }
 export interface ParamsSchema {
   type: string;
@@ -93,7 +93,7 @@ function toSnakeName(name: string): string {
   return out;
 }
 
-// Builds a starter `config/<snake>.yaml` for a newly created FW_PARAMS spec (block editor plan 2a.4, D2).
+// Builds a starter `config/<snake>.yaml` for a newly created FW_PARAMS spec.
 export function paramsConfigYamlFromSpec(
   spec: Record<string, unknown>,
   packageName: string,

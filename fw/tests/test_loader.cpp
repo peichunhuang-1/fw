@@ -1,4 +1,4 @@
-// Loading block libraries and the ABI check (§5).
+// Loading block libraries and the ABI check.
 
 #include <cstring>
 

@@ -37,7 +37,7 @@ edges:
   - c.out -> pout.pose
   - config://e2e_offset.yaml -> c.offset
 `;
-// A behavior block (§4.13 S6e E6): the poses of pose_burst tick it, and its key is a type a tap can publish
+// A behavior block: the poses of pose_burst tick it, and its key is a type a tap can publish
 const BT_TREE = `version: 1
 inputs:
   pose: { type: geometry_msgs/msg/PoseStamped, mode: trigger, queue: { depth: 32 } }
@@ -298,7 +298,7 @@ suite("the real fw launch", () => {
   });
 });
 
-// The simulated world on the canvas (plan isaac-sim D9): the world node from the robot's robot.yaml as fw check read it,
+// The simulated world on the canvas: the world node from the robot's robot.yaml as fw check read it,
 // a port bound by a line to its resource, a line that would not stand refused with why, the details' binding, and the
 // real / sim switch
 const ROBOT = `fw_robot: 1
@@ -336,7 +336,7 @@ suite("the simulated world on the canvas", () => {
   test("the world node, a binding drawn, one refused, one picked, and real again", async () => {
     const { uri, session } = await open(SIM_GRAPH);
     const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
-    // The switch is in the tab's title bar (plan D9): its commands, once the tab is the active one
+    // The switch is in the tab's title bar: its commands, once the tab is the active one
     await until("the sim target", async () => {
       await vscode.commands.executeCommand("fw.targetSim");
       return count(session, ".world");
@@ -373,7 +373,7 @@ suite("the simulated world on the canvas", () => {
     await session.probe({ action: "select", selector: '#details-sim select[data-sim-port="cmd"]', value: "wheels" });
     await until("both in the file", doc, (t) => t.includes("sim: { speeds: joints, cmd: wheels }"));
 
-    // New block from the world (plan D9): a block only in the world, bound to the sensor picked
+    // New block from the world: a block only in the world, bound to the sensor picked
     let kinds: string[] = [];
     session.pickKind = async (more: string[] = []) => {
       kinds = more;
@@ -385,7 +385,7 @@ suite("the simulated world on the canvas", () => {
     await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/.test(t));
     assert.deepEqual(kinds, ["from the world (sim only)"]);
 
-    // Where a block exists, from the toggle on it (plan D9): Both -> Real only -> Sim only -> Both
+    // Where a block exists, from the toggle on it: Both -> Real only -> Sim only -> Both
     const toggle = '.react-flow__node[data-id="act"] .targets-toggle';
     const state = () => session.probe({ action: "attr", selector: toggle, name: "data-targets" });
     await until("the toggle", state, (v) => v === "real+sim");
@@ -409,7 +409,7 @@ suite("the simulated world on the canvas", () => {
     assert.equal(await session.probe({ action: "text", selector: "#run" }), "Run · real");
   });
 
-  // 2026-12-07: a block only in the world is its bindings: its last line taken away takes it (its tap too); a sensor
+  // A block only in the world is its bindings: its last line taken away takes it (its tap too); a sensor
   // dragged from the robot node to where there is nothing makes it again, bound. And a file with an error in it keeps
   // the robot node as the last check that read it said, its resources and lines
   test("a block only in the world goes with its last binding and comes back from a sensor dragged out; an error in the file leaves the robot node", async () => {
@@ -431,7 +431,7 @@ suite("the simulated world on the canvas", () => {
     assert.equal(await count(session, ".react-flow__edge.edge-sim"), 1);
 
     // Made again in one move: the sensor dragged out of the robot node to empty canvas, a block bound to it, its
-    // output named as asked (2026-12-15, mission 03 F3: the tutorial's pose, not the resource's base_link)
+    // output named as asked (the tutorial's pose, not the resource's base_link)
     let asked = "";
     session.ask = async (prompt) => {
       asked = prompt;
@@ -455,7 +455,7 @@ suite("the simulated world on the canvas", () => {
     assert.equal(await count(session, ".react-flow__edge.edge-sim"), 1, "the imu's line stays");
   });
 
-  // plan 2026-12-07 §3: Problems follow Real | Sim; what only the other target finds is counted on its side of the switch
+  // Problems follow Real | Sim; what only the other target finds is counted on its side of the switch
   test("Problems show the current target's; what only the other finds is counted on the switch", async () => {
     // lone runs only on the robot: its inputs fed by nothing is what only the real target finds
     const { uri, session } = await open(SIM_GRAPH.replace("edges:", "      lone:   { algorithm: fw/Not, targets: [real] }\nedges:"));
@@ -477,7 +477,7 @@ suite("the simulated world on the canvas", () => {
     await until("no count on Real", () => count(session, "#target-switch-real .target-elsewhere"), (n) => n === 0);
   });
 
-  // The world's mode (sim-protocol.md, 2026-11-30): chosen on the robot node, with lockstep's step timeout, never by text
+  // The world's mode (sim-protocol.md): chosen on the robot node, with lockstep's step timeout, never by text
   test("the world's mode on the robot node: lockstep, its step timeout, a wrong one refused, and realtime again", async () => {
     const { uri, session } = await open(SIM_GRAPH);
     const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
@@ -525,7 +525,7 @@ suite("the simulated world on the canvas", () => {
     await until("no step timeout", () => count(session, "#step-timeout"), (n) => n === 0);
   });
 
-  // A device in a group (plan isaac-sim D9, 2026-11-29): the graph's tab folds the group into one node and a group's tab
+  // A device in a group: the graph's tab folds the group into one node and a group's tab
   // has no robot node, so under Sim the node shows what of its device the world binds; from there it is bound, and drawn
   test("a group's device: its ports on the group's node under Sim, bound from there", async () => {
     const { uri, session } = await open(SIM_GRAPH + "groups:\n  loop: { period: 10ms, blocks: [wheels, act] }\n");
@@ -573,7 +573,7 @@ suite("the simulated world on the canvas", () => {
     assert.ok(doc().includes("sim: { speeds: joints }"));
   });
 
-  // The robot's hardware (plan isaac-sim D10): the robot node in the real target, its one hardware port dragged to a
+  // The robot's hardware: the robot node in the real target, its one hardware port dragged to a
   // FW_HARDWARE input, a line to another input refused with why, and Add robot… from the robots root
   test("the robot's hardware: a line from its port, one refused, and Add robot", async () => {
     const robots = path.join(root, "robots_root");
@@ -647,7 +647,7 @@ boxes:
     assert.ok(offered[1].includes("imu") && !offered[1].includes("wheels"), `the robot's sensors, not its actuators: ${offered[1]}`);
     await until("the robot node", () => count(second.session, ".world-real #add-robot"), (n) => n === 1);
     assert.equal(await second.session.probe({ action: "text", selector: "#add-robot" }), "Change robot…");
-    // A robot.yaml…: the file dialog starts in the project's robots/ (B1.2 keeps the robot there), else the graph's folder
+    // A robot.yaml…: the file dialog starts in the project's robots/ (where a project keeps its own), else the graph's folder
     const starts: string[] = [];
     second.session.pickSoon = async () => "\0file" as never;
     second.session.pickRobot = async (from: string) => (starts.push(from), undefined);
@@ -664,7 +664,7 @@ boxes:
     assert.deepEqual(starts, [path.join(root, "graphs"), robotsHere]);
   });
 
-  // The robot's hardware mapped on the canvas (plan sim-usability A2), not in the text: a field whose name the robot
+  // The robot's hardware mapped on the canvas, not in the text: a field whose name the robot
   // has not, fixed by its problem's button with the entry near it; in the block's details each field's choices, the
   // entries that fit it with the value each gives; another entry, and the field's own name again
   test("the robot's hardware mapped: the problem's fix, the details' choices, and a field's own name again", async () => {
@@ -711,7 +711,7 @@ edges:
     await until("its own name again", doc, (t) => t.includes("go: { algorithm: GoAhead, hardware: { track: tracks } }"));
   });
 
-  // A FW_HARDWARE input in a group (2026-11-29): only the robot's hardware feeds it and a group's tab has no robot
+  // A FW_HARDWARE input in a group: only the robot's hardware feeds it and a group's tab has no robot
   // node, so it is on the group's node (under Real too), and the line from the robot's hardware port goes to it there
   test("a group's FW_HARDWARE input: on the group's node, a line to it from the robot's hardware, one from a block refused", async () => {
     const robots = path.join(root, "robots_group");
@@ -756,7 +756,7 @@ groups:
 
   // The example as it is (ekf_nav's nav_live, its robot:// lines and all, no layout file): the title bar's Real | Sim,
   // the robot node, and New block's block from the world. Its robot under a robots root of the test's own.
-  // BE15 real VS Code e2e: robot node's New struct… and New block's hardware open Type Editor with robot.yaml entries
+  // The robot node's New struct… and New block's hardware open Type Editor with robot.yaml entries
   // (including numeric lists!), plus Graph/Tree New block, Create this block's source file, and Write a TypeAdapter…
   test("a FW_HARDWARE struct from the robot's entries: the robot node's New struct…, and New block's kind hardware", async () => {
     const robots = path.join(root, "robots_new_hw");
@@ -857,9 +857,9 @@ boxes:
     }
   });
 
-  // BE15 e2e coverage for all remaining entry points in real VS Code + real fw:
+  // The other ways into the block and type editors, with the real fw:
   // Graph New block (algorithm), Tree New block (bt_condition), Create this block's source file (device: true prefill),
-  // and canvas Write a TypeAdapter… (D4).
+  // and canvas Write a TypeAdapter….
   test("BE15 entry points in real VS Code: Graph/Tree New block, Create source file with device prefill, and Write a TypeAdapter", async () => {
     const xml = path.join(root, "package.xml");
     const xmlBefore = fs.readFileSync(xml, "utf8");
@@ -960,7 +960,7 @@ edges:
         sp3.panel.dispose();
       }
 
-      // 4) Canvas Write a TypeAdapter… (D4: kept working in 2a until 2b.3 moves it to fw spec apply)
+      // 4) Canvas Write a TypeAdapter… (kept working in 2a until 2b.3 moves it to fw spec apply)
       await session.writeAdapter("be15_pkg/MyCustom", "std_msgs/msg/Float64");
       assert.ok(fs.existsSync(path.join(root, "types", "my_custom_ros.hpp")), "TypeAdapter header written");
       assert.match(fs.readFileSync(customHdr, "utf8"), /my_custom_ros\.hpp/);
@@ -1032,10 +1032,10 @@ edges:
     await vscode.commands.executeCommand("fw.targetReal");
   });
 
-  // Plan 2b.6 real VS Code e2e: edit an existing built block + real colcon rebuild, cross-file BE8 port rename
-  // (.cpp + *.graph.yaml + *.graph.layout.json) + rebuild + fw check, BE7 Level 2 listed todo jump & body
-  // preservation, and BE7 Level 3 refused structural change.
-  test("2b.6 modify existing built block, rebuild, BE8 cross-file port rename, BE7 Level 2 listed, and Level 3 refused", async () => {
+  // Edit an existing built block and rebuild it with colcon, rename a port across files
+  // (.cpp + *.graph.yaml + *.graph.layout.json) + rebuild + fw check, a listed edit's todo jump and the
+  // body it keeps, and a refused structural change.
+  test("modify an existing built block, rebuild, rename a port across files, a listed edit and a refused one", async () => {
     const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "fw-e2e-2b6-"));
     const fwPrefix = path.join(tmpBase, "fw_install");
     const proj = path.join(tmpBase, "e2e_edit_pkg");
@@ -1217,14 +1217,14 @@ edges:
         await until("applied banner shown after adding scale", () => sp.probe({ action: "count", selector: '[data-testid="applied-banner"]' }), (n) => Number(n) === 1);
         const afterAdd = fs.readFileSync(filterPath, "utf8");
         assert.ok(afterAdd.includes('("scale", double, latest)') && afterAdd.includes('USES("bias", "scale")'), `expected scale added & used:\n${afterAdd}`);
-        assert.ok(afterAdd.includes("const double& scale"), `expected BE7 Level 1 handler signature updated:\n${afterAdd}`);
+        assert.ok(afterAdd.includes("const double& scale"), `expected the handler's signature updated:\n${afterAdd}`);
         assert.ok(afterAdd.includes("// 保留既有演算法本體與中文註解") && afterAdd.includes("clean = r + b;"), `body preserved:\n${afterAdd}`);
 
         // Real colcon rebuild updates manifest and live graph canvas shows the new `filt.scale` port!
         await until("rebuilt manifest exposes filt.scale on graph canvas", () => count(gSession, '[data-port="filt.scale"]'), (n) => n === 1, 90_000);
         runFwCheck();
 
-        // 2) Cross-file BE8 port rename (`raw` -> `sample`) updating .cpp, *.graph.yaml, and *.graph.layout.json + rebuild
+        // 2) Cross-file port rename (`raw` -> `sample`) updating .cpp, *.graph.yaml, and *.graph.layout.json + rebuild
         await sp.probe({ action: "click", selector: '[data-testid="pin-in-2"]' });
         await until("raw input selected", () => sp.probe({ action: "value", selector: '[data-testid="prop-input-name"]' }), (v) => v === "raw");
         await sp.probe({ action: "input", selector: '[data-testid="prop-input-name"]', value: "sample" });
@@ -1263,10 +1263,10 @@ edges:
         assert.ok("src.tick -> filt.sample" in afterRenameLayout.edges && !("src.tick -> filt.raw" in afterRenameLayout.edges), JSON.stringify(afterRenameLayout.edges));
         runFwCheck();
 
-        // 3) BE7 Level 2 `listed` edit (remove `bias` input): banner + todo jump + body preserved on Apply
+        // 3) `listed` edit (remove `bias` input): banner + todo jump + body preserved on Apply
         await sp.probe({ action: "click", selector: '[data-testid="remove-input-0"]' });
         await until(
-          "BE7 Level 2 listed banner and Apply ready",
+          "listed banner and Apply ready",
           async () => ({
             listed: Number(await sp.probe({ action: "count", selector: '[data-testid="level-listed-banner"]' })),
             todo: Number(await sp.probe({ action: "count", selector: '[data-testid="todo-jump-0"]' })),
@@ -1289,13 +1289,13 @@ edges:
           () => !fs.readFileSync(filterPath, "utf8").includes('"bias"'),
         );
         const afterRemove = fs.readFileSync(filterPath, "utf8");
-        assert.ok(afterRemove.includes("// 保留既有演算法本體與中文註解") && afterRemove.includes("clean = r + b;"), `BE7 must never delete method body:\n${afterRemove}`);
+        assert.ok(afterRemove.includes("// 保留既有演算法本體與中文註解") && afterRemove.includes("clean = r + b;"), `an edit must never delete method body:\n${afterRemove}`);
 
-        // 4) BE7 Level 3 `refused` edit (switch class -> function): red banner, Apply disabled, file untouched
+        // 4) `refused` edit (switch class -> function): red banner, Apply disabled, file untouched
         const beforeRefused = fs.readFileSync(filterPath, "utf8");
         await until("form-function button enabled", () => sp.probe({ action: "disabled", selector: '[data-testid="form-function"]' }), (d) => d === false);
         await sp.probe({ action: "click", selector: '[data-testid="form-function"]' });
-        await until("BE7 Level 3 refused banner shown", () => sp.probe({ action: "count", selector: '[data-testid="level-refused-banner"]' }), (n) => Number(n) === 1);
+        await until("refused banner shown", () => sp.probe({ action: "count", selector: '[data-testid="level-refused-banner"]' }), (n) => Number(n) === 1);
         assert.equal(await sp.probe({ action: "disabled", selector: '[data-testid="btn-apply"]' }), true);
         assert.equal(await sp.probe({ action: "disabled", selector: '[data-testid="btn-apply-build"]' }), true);
         assert.equal(fs.readFileSync(filterPath, "utf8"), beforeRefused);

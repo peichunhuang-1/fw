@@ -1,6 +1,6 @@
 #pragma once
 
-// config:// and the pending layer (§4.8), inside a process that runs boxes: fw_container's link to fw_agent uses
+// config:// and the pending layer, inside a process that runs boxes: fw_container's link to fw_agent uses
 // these. The effective value of a config:// instance is its YAML file with this process's pending overlay set on top.
 
 #include <functional>
@@ -34,11 +34,11 @@ std::vector<std::pair<std::string, std::string>> config_overlay(const std::strin
 // The files the config:// instances of this process read (absolute), and their project roots
 std::vector<std::pair<std::string, std::string>> config_held_files();
 
-// The config overrides of the sub-graph instances this process reads (plan 2026-12-07 §1.3 B): fw params names a
+// The config overrides of the sub-graph instances this process reads: fw params names a
 // parameter by instance and inner URI, and fw_agent finds its key in the overrides file here
 std::vector<ConfigOverrides> config_held_overrides();
 
-// An algorithm's proposal (§4.8): the keys whose value differs from the effective one
+// An algorithm's proposal: the keys whose value differs from the effective one
 struct ProposalEntry {
     std::string key;    // file-level JSON Pointer
     std::string value;  // YAML flow text

@@ -1,6 +1,6 @@
 #pragma once
 
-// Manifest (§4.9): the registry's content as JSON, one per package, read by the editor and fw_container.
+// Manifest: the registry's content as JSON, one per package, read by the editor and fw_container.
 //
 //   fw manifest --package <pkg> --source-dir <dir> -o fw_manifest.json <lib.so>...
 //
@@ -36,7 +36,7 @@ struct ManifestDeclaredType {
     bool is_enum = false;
 };
 
-// A sub-graph file's interface (plan 2026-12-03 UX Phase 2B): what a parent graph connects to, read from the file
+// A sub-graph file's interface: what a parent graph connects to, read from the file
 struct ManifestSubgraph {
     std::string path;  // relative, as in subgraphs (pkg://<pkg>/<path>)
     std::string description;
@@ -61,7 +61,7 @@ struct ManifestInput {
 
 // The manifest of the given libraries' blocks, which must be in the registry
 std::string manifest_json(const ManifestInput& in, const Registry& registry = Registry::instance());
-// The built-in blocks (§4.6) as a JSON array; a generic port's type is the variable T
+// The built-in blocks as a JSON array; a generic port's type is the variable T
 std::string builtin_manifest_json(const Registry& registry = Registry::instance());
 
 }  // namespace fw

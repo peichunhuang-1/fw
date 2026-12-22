@@ -1,4 +1,4 @@
-"""The editor's group and binding rules decide as fw check does (refactor plan phase 4): the cases of
+"""The editor's group and binding rules decide as fw check does: the cases of
 tests/fixtures/rules (README.md there). For each case fw check --json runs, as the editor runs it (both targets), on
 the graph with the case's group or binding written in. The case is refused when that has an error the graph alone
 does not have, and fw: names a part of it. editor/test/unit_rules.ts runs the editor's side of the same cases, from

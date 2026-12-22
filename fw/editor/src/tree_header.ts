@@ -1,4 +1,4 @@
-// The questions that write a tree file's interface (§6 M6 / M8 supplement C1, C3, C5, C6): an input's or output's
+// The questions that write a tree file's interface: an input's or output's
 // fields, an input's mode and queue, the sync group's setting, and what kind of key a port let go over empty space
 // gets. Asked as New block's are (new_block.ts): a cancel of any of them writes nothing.
 import { INPUT_MODES, POLICIES, queued } from "../shared/tree_inputs";
@@ -58,7 +58,7 @@ export async function askPortFields(section: "inputs" | "outputs", name: string,
   return { fields: `{ ${parts.join(", ")} }`, mode };
 }
 
-// The tree's sync: (C5): how close a set's stamps must be. The field and the text to write.
+// The tree's sync:: how close a set's stamps must be. The field and the text to write.
 export async function askSync(asker: Asker): Promise<[string, string] | undefined> {
   const how = await asker.pick("How close the stamps of the sync inputs must be (sync:)", [
     { value: "slop", label: "within a slop", description: "stamps at most this far apart make a set" },
@@ -70,7 +70,7 @@ export async function askSync(asker: Asker): Promise<[string, string] | undefine
   return slop ? ["slop", slop] : undefined;
 }
 
-// C6: what a port let go over empty space gets; an input reads a tree input, an output writes a tree output
+// What a port let go over empty space gets; an input reads a tree input, an output writes a tree output
 export type KeyKind = "implicit" | "blackboard" | "inputs" | "outputs";
 export function keyKinds(dir: "in" | "out" | "inout"): Choice<KeyKind>[] {
   const all: Choice<KeyKind>[] = [

@@ -202,8 +202,8 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep", late=0, unm
     if opens != "lockstep":  # the boxes' hello switched it
         check("mode: %s -> lockstep" % opens in text["world"], "%s: the world took the graph's mode:\n%s" % (tag, text["world"][-1500:]))
     # Step 1 carries the epoch's first data: the world sends it once its publishers matched every subscription the
-    # graph shows (sim-protocol.md); one that never matches holds it step_timeout (CI 2026-12-19: the first joints,
-    # sent before DDS matched the box's subscription, were lost)
+    # graph shows (sim-protocol.md); one that never matches holds it step_timeout (sent before DDS
+    # matched the box's subscription, the first joints would be lost)
     check(("not matched: /r1/joints" in text["world"]) == unmatched,
           "%s: the world waits for its publishers to match before its first data:\n%s" % (tag, text["world"][-1500:]))
     if late:  # the boxes waited for the world's subscriptions, not for step_timeout to run out
@@ -223,7 +223,7 @@ check(len(a_after) == N and a_after == b_after, "the same readings after the res
 check(a_after[:20] == a[:20], "after a reset the world runs as from its start: %s %s" % (a_after[:3], a[:3]))
 run("c", drop="/r1/joints:40")  # every 40th joint state is lost on the way
 # A world slow to subscribe to the boxes' done and commands (DDS announces a world's publishers and its subscriptions
-# apart): a first done sent before that is lost, and the world waits for it for good (CI arm64, 2026-12-16)
+# apart): a first done sent before that is lost, and the world waits for it for good
 d, _ = run("d", late=1.0)
 check(d == a, "the same readings when the world subscribes late:\n%s" % differ(a, d, "d"))
 

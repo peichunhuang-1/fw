@@ -1,4 +1,4 @@
-// Built-in blocks (§4.6): Gate, Switch, Select, Merge; the basic operations and fw/Compare; their type variable, init:,
+// Built-in blocks: Gate, Switch, Select, Merge; the basic operations and fw/Compare; their type variable, init:,
 // op:, STREAM through them, the manifest.
 
 #include <unistd.h>
@@ -853,6 +853,6 @@ TEST_CASE(the_manifest_shows_t) {
 }
 
 int main() {
-    fw::register_config_source();  // the graphs here are built in code (§4.8)
+    fw::register_config_source();  // the graphs here are built in code
     return fwtest::run_all();
 }

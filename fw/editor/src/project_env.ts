@@ -1,4 +1,4 @@
-// The environment of fw check, fw manifest and fw launch: the window's, with the project's setup script on top (§4.9).
+// The environment of fw check, fw manifest and fw launch: the window's, with the project's setup script on top.
 // colcon build rewrites the script, so its time tells when to read it again.
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";

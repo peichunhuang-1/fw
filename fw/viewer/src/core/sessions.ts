@@ -1,4 +1,4 @@
-// A project's recordings (§6 M9 R8, S2-4): the sessions under out/runs/ and the files outside them, from the files
+// A project's recordings: the sessions under out/runs/ and the files outside them, from the files
 // alone, as fw rec list finds them (fw/src/rec.cpp sessions()); the viewer never runs fw
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -101,7 +101,7 @@ export async function listRecordings(root: string): Promise<Recordings> {
       continue;
     }
     const inside = await entries(p);
-    if (inside.length === 0) continue;  // a launch that recorded nothing (S1-10)
+    if (inside.length === 0) continue;  // a launch that recorded nothing
     const s: Session = { id: e.name, dir: p, start: 0, graph: "", files: [], size: await folderSize(p), notes: "" };
     let graphFile = "";
     for (const x of inside) {
@@ -118,7 +118,7 @@ export async function listRecordings(root: string): Promise<Recordings> {
     s.start = sessionTime(s.id) ?? (await fs.stat(p)).mtimeMs;
     const u = s.id.indexOf("_");
     s.graph = graphFile ? graphName(graphFile) : u >= 0 ? s.id.slice(u + 1) : "";
-    // What fw rec mv kept of its first name (plan 2026-12-07 §4.2), before the recordings and the name
+    // What fw rec mv kept of its first name, before the recordings and the name
     const kept = await fs.readFile(path.join(p, "session.yaml"), "utf8").catch(() => "");
     const keptGraph = /^graph: (.+)$/m.exec(kept)?.[1];
     const keptStart = /^start: (\d+)$/m.exec(kept)?.[1];

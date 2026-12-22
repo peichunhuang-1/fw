@@ -1,4 +1,4 @@
-// fw check --json in a child process, so that a block crashing while it loads stays there (§4.9)
+// fw check --json in a child process, so that a block crashing while it loads stays there
 import * as path from "node:path";
 import { FW_TIMEOUT_MS, lastLine, runFw } from "./fw_process";
 import type { Elsewhere, Problem, SimPort, Target, ThreadBudget, WorldResource } from "../shared/protocol";
@@ -18,7 +18,7 @@ export interface SimInfo {
   ports: Record<string, SimPort[]>;
 }
 
-// The graph's robots (plan isaac-sim D10) as fw check read them: name in the graph, kind, robot.yaml, instance, and
+// The graph's robots as fw check read them: name in the graph, kind, robot.yaml, instance, and
 // the hardware of its robot.yaml (null: named only, or the file did not read)
 export interface RobotInfo {
   name: string;
@@ -28,7 +28,7 @@ export interface RobotInfo {
   hardware: { name: string; value: string; unit: string; doc: string }[] | null;
 }
 
-// A block's FW_HARDWARE input, field by field as fw check read its robot's hardware (plan sim-usability A2): the entry
+// A block's FW_HARDWARE input, field by field as fw check read its robot's hardware: the entry
 // each field reads (mapped: the block's hardware: names it), the value it gets in the field's unit or why none, the
 // nearest entry that would fill it when the robot has no such name, and every entry that would, with its value
 export interface HardwareInfo {
@@ -40,7 +40,7 @@ export interface HardwareInfo {
             fits: { entry: string; value: string }[] }[];
 }
 
-// A top-level sub-graph instance's config pin (plan 2026-12-07 §1.3 B), as fw check read it: the overrides file
+// A top-level sub-graph instance's config pin, as fw check read it: the overrides file
 // connected to it (null: none, the defaults), and each config file the instance reads: its key in the overrides file,
 // where its default is, whether that default is an installed package's (read-only), and the keys the overrides set
 export interface InstanceConfig {
@@ -68,16 +68,15 @@ export interface InstancePorts {
 export interface CheckResult {
   diagnostics: CheckDiagnostic[];
   budget: ThreadBudget | null;  // none when the graph does not resolve
-  trees: TreeInfo[];  // the tree files read that parse; none from an fw before M8 S6
-  sim: SimInfo | null;  // none without sim:, when its robot.yaml did not read, or from an fw before the sim target
-  robots: RobotInfo[];  // none from an fw before D10
-  hardware: HardwareInfo[];  // none from an fw before plan sim-usability A2, or without a robot whose hardware is read
-  subgraphs: InstanceConfig[];  // the top-level instances' config; none from an fw before plan 2026-12-07 phase 2
-  // Every sub-graph file the graph places, in the order fw takes them for the graph's sha256 (the box's); none from an fw
-  // before it gave them, or when the graph places none
+  trees: TreeInfo[];  // the tree files read that parse
+  sim: SimInfo | null;  // none without sim:, or when its robot.yaml did not read
+  robots: RobotInfo[];
+  hardware: HardwareInfo[];  // none without a robot whose hardware is read
+  subgraphs: InstanceConfig[];  // the top-level instances' config
+  // Every sub-graph file the graph places, in the order fw takes them for the graph's sha256 (the box's)
   subFiles: SubFile[];
-  instancePorts: InstancePorts[];  // every instance, nested ones too; none from an fw before it gave them
-  targetsChecked: string[];  // the targets fw checked; none when its checks did not run, or from an fw before them
+  instancePorts: InstancePorts[];  // every instance, nested ones too
+  targetsChecked: string[];  // the targets fw checked; none when its checks did not run
   // The graph file read (fw gives its sha256): when it did not, sim, robots, hardware and subgraphs say nothing of the
   // graph, which the editor keeps from the last check that read it
   graphRead: boolean;
@@ -104,7 +103,7 @@ export function readCheckOutput(stdout: string): CheckResult | string {
            targetsChecked: Array.isArray(doc.targets_checked) ? doc.targets_checked : [], graphRead: doc.sha256 !== "" };
 }
 
-// What the canvas and Problems show under a target (plan 2026-12-07 §3): what it found, or both did, or what no target
+// What the canvas and Problems show under a target: what it found, or both did, or what no target
 // was checked for; what only the other target found is counted for its side of the Real | Sim switch. Under a target
 // fw did not check (Sim with no world yet), everything shows: there is nothing to compare.
 export function forTarget(diagnostics: Problem[], targetsChecked: string[], target: Target): { shown: Problem[]; elsewhere: Elsewhere | null } {
@@ -126,7 +125,7 @@ export async function runCheck(file: string, text: string, env: NodeJS.ProcessEn
   return runCheckWith(["check", "--json", "--stdin", file], file, text, env, signal, timeoutMs);
 }
 
-// A graph with the unsaved text of tree files it may use (§4.13, K4; paths relative to graphs/): what fw reads of those
+// A graph with the unsaved text of tree files it may use (paths relative to graphs/): what fw reads of those
 // files comes from here, not the disk
 export async function runGraphCheckFiles(file: string, text: string, trees: Record<string, string>, env: NodeJS.ProcessEnv,
                                          signal: AbortSignal, timeoutMs = FW_TIMEOUT_MS): Promise<CheckOutcome> {
@@ -134,7 +133,7 @@ export async function runGraphCheckFiles(file: string, text: string, trees: Reco
                       signal, timeoutMs);
 }
 
-// A tree file alone (§4.13, K4): parsed only, with the unsaved text of tree files (paths relative to graphs/)
+// A tree file alone: parsed only, with the unsaved text of tree files (paths relative to graphs/)
 export async function runTreeCheck(file: string, unsaved: Record<string, string>, env: NodeJS.ProcessEnv,
                                    signal: AbortSignal, timeoutMs = FW_TIMEOUT_MS): Promise<CheckOutcome> {
   return runCheckWith(["check", "--json", "--stdin-files", "--tree", file], file, JSON.stringify({ files: unsaved }), env,

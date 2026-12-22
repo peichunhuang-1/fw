@@ -1,4 +1,4 @@
-// Review 2026-11-13 E8: what the second copy of a cross-box message costs. BoxNode::send serializes the content
+// What the second copy of a cross-box message costs. BoxNode::send serializes the content
 // (the codec's to_cdr) and then encode_envelope copies that CDR into the envelope. Measured here per payload size:
 // the envelope step alone (its allocation and its copy: what writing the CDR straight into the envelope would
 // save) and the publish that follows (one subscription in this process). Not a ctest: run in a Release build.

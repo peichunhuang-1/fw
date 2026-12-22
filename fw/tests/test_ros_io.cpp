@@ -1,4 +1,4 @@
-// ROS boundary blocks in the core (§4.7 §4.12): the envelope stamp of ROS input ports (§4.3), routing to ROS
+// ROS boundary blocks in the core: the envelope stamp of ROS input ports, routing to ROS
 // outputs through ros_egress, statistics, health and load-time checks. Runs without ROS: the boundary
 // descriptors are built by hand with a fake .msg form for int ports.
 
@@ -59,7 +59,7 @@ struct Provider {
 
 std::mutex replies_mu;
 std::vector<std::pair<fw::CallStatus, int>> replies;  // status, response y (or -1)
-// Serves by calling on: its own call has TIMEOUT(100ms) (nested call timeouts, §4.3)
+// Serves by calling on: its own call has TIMEOUT(100ms) (nested call timeouts)
 struct Middle {
     void serve(fw::Context& ctx, const Svc::Request& r, fw::Responder<Svc> res) {
         ctx.call("down", r);
@@ -88,7 +88,7 @@ FW_REGISTER_ALGORITHM_CLASS(Middle, SERVES(("svc", Svc), &Middle::serve, USES("d
 FW_REGISTER_ALGORITHM_CLASS(Caller, ON(("go", int, trigger, QUEUE(8, drop_oldest)), &Caller::on_go, USES("svc")),
                             CALLS(("svc", Svc, MAX_INFLIGHT(4), TIMEOUT(100ms)), &Caller::on_reply));
 
-// ON_EOS behind a source that never ends (§4.3): a provider that finishes at the end, a sink that counts
+// ON_EOS behind a source that never ends: a provider that finishes at the end, a sink that counts
 struct Finisher {
     void serve(const Svc::Request&, fw::Responder<Svc> res) { res.reply(Svc::Response{}); }
     void on_eos() {}
@@ -97,7 +97,7 @@ struct EosCount {
     void on_x(const int&) {}
     void on_eos() {}
 };
-struct PeriodEos {  // only PERIOD: it ends with its box's trigger sources (§4.3)
+struct PeriodEos {  // only PERIOD: it ends with its box's trigger sources
     void on_tick() {}
     void on_eos() {}
 };
@@ -328,7 +328,7 @@ TEST_CASE(ros_input_header_or_receive) {
     c.shutdown();
 }
 
-// The ROS boundary's ingress (§8 ROS 邊界的執行緒): a lane runs its items in order, one at a time; lanes run in
+// The ROS boundary's ingress: a lane runs its items in order, one at a time; lanes run in
 // parallel on the box's workers; queued items keep the box from being quiescent; refused while not active
 TEST_CASE(ingress_lanes_keep_order_and_run_in_parallel) {
     fw::Container c(input_graph(), {std::make_shared<FakeClock>(), {}});  // 2 workers

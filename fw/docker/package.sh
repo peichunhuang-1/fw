@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the fw .deb (§5 release form): fw and fw_msgs installed under /opt/fw, with /opt/fw/setup.bash. Run inside
+# Builds the fw .deb: fw and fw_msgs installed under /opt/fw, with /opt/fw/setup.bash. Run inside
 # fw-dev:humble (any architecture it runs as):
 #   docker run --rm -v <path>/fw:/src:ro -v <out>:/out fw-dev:humble bash /src/docker/package.sh
 # With a volume at /cache (-v <volume>:/cache) the CMake builds are kept there and only changed files rebuild.

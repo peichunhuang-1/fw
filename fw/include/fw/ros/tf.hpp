@@ -1,6 +1,6 @@
 #pragma once
 
-// TF (§4.7): fw::TfBuffer and the built-in blocks of library fw_tf
+// TF: fw::TfBuffer and the built-in blocks of library fw_tf
 //
 //   tf_in      ROS input: outputs "tf" and "tf_static" (tf2_msgs/msg/TFMessage) from /tf and /tf_static
 //   tf_buffer  algorithm: inputs "tf" and "tf_static", output "buffer" (fw::TfBuffer), read with latest

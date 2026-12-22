@@ -1,4 +1,4 @@
-// ROS services in the graph (§4.7): ros_service_in / ros_service_out against external rclcpp clients and servers.
+// ROS services in the graph: ros_service_in / ros_service_out against external rclcpp clients and servers.
 // Built only with ROS 2.
 
 #include <atomic>

@@ -1,5 +1,5 @@
-"""BehaviorTree.CPP 4 itself reads what fw bt export writes, and fw bt import reads BT.CPP's own example XML
-(§4.13 Z2, M8). Linux, when behaviortree_cpp is installed (ros-humble-behaviortree-cpp).
+"""BehaviorTree.CPP 4 itself reads what fw bt export writes, and fw bt import reads BT.CPP's own example XML.
+Linux, when behaviortree_cpp is installed (ros-humble-behaviortree-cpp).
 
 usage: check_bt_cpp_interop.py <fw> <bt_cpp_load> <build dir> <scratch dir> <examples dir>
 
@@ -162,7 +162,7 @@ for name in IMPORTS:
     ok, said = bt_cpp(xml, named)  # the example itself, with the same stand-ins: what BT.CPP makes of the original
     check(ok, "%s: BT.CPP reads the original: %s" % (name, said))
     proj = new_project(name)
-    r = fw_bt(proj, "import", xml, "graphs/trees/examples", "--json")  # a subfolder: its IDs carry the folder as __ (W2)
+    r = fw_bt(proj, "import", xml, "graphs/trees/examples", "--json")  # a subfolder: its IDs carry the folder as __
     try:
         report = json.loads(r.stdout)
     except ValueError:
@@ -180,7 +180,7 @@ for name in IMPORTS:
         if os.path.basename(written) == main + ".tree.yaml":  # the main tree ends as the original does
             check(again.split()[:2] == said.split()[:2], "%s: %s ends as the original (%s): %s" % (name, written, said, again))
 
-# 3. What fw refuses of them, each with its reason (§4.13 Y1)
+# 3. What fw refuses of them, each with its reason
 REFUSED = {
     "t09_scripting_0": "fw has no <Precondition>",
     "ex03_ncurses_manual_selector_0": "fw has no <ManualSelector>",

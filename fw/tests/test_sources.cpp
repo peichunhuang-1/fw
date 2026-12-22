@@ -1,4 +1,4 @@
-// Filesystem plugins and parameters (§4.8, M4 S1): URI connections become plugin instances in the box of the block
+// Filesystem plugins and parameters: URI connections become plugin instances in the box of the block
 // they feed; config:// decodes FW_PARAMS structures at configure, before the blocks configure; a driver's PARAMS
 // port; DEFAULTs for an unconnected parameter port; lifecycle callbacks and guaranteed sources; load-time errors
 #include <atomic>
@@ -291,7 +291,7 @@ TEST_CASE(driver_params_and_defaults) {
         CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
         CHECK(wait_until([] { return notes().size() >= 2; }));
         const auto n = notes();
-        // Unconnected: every field has a DEFAULT, so the port has them (§4.8)
+        // Unconnected: every field has a DEFAULT, so the port has them
         CHECK(!n.empty() && n[0] == (connected ? "driver rate 9.000000 off" : "driver rate 2.500000 on"));
         // A driver's PARAMS input is reported in BoxStats.ports (received once when fed by config://, 0 when DEFAULTs)
         const auto st = c.stats();
@@ -374,7 +374,7 @@ TEST_CASE(sources_in_two_boxes) {
 }
 
 TEST_CASE(sources_do_not_keep_the_box_from_ending) {
-    // A parameter source feeds a latest port only: not a trigger source, so EOS completes with the driver (§4.3)
+    // A parameter source feeds a latest port only: not a trigger source, so EOS completes with the driver
     clear();
     go = false;
     Project p;
@@ -394,6 +394,6 @@ TEST_CASE(sources_do_not_keep_the_box_from_ending) {
 }
 
 int main() {
-    fw::register_config_source();  // the graphs here are built in code (§4.8)
+    fw::register_config_source();  // the graphs here are built in code
     return fwtest::run_all();
 }

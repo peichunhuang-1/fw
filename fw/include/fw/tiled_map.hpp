@@ -1,6 +1,6 @@
 #pragma once
 
-// fw::TiledMap and COW types (§4.4): the copy-on-write state behind snapshots and versioned resources.
+// fw::TiledMap and COW types: the copy-on-write state behind snapshots and versioned resources.
 //
 //   fw::TiledMap<Key, Tile, Hash = std::hash<Key>>    sparse key -> tile; copying it costs O(1) and shares every tile
 //
@@ -70,7 +70,7 @@ namespace fw {
 
 namespace detail {
 
-// Where tiles are counted (§4.4): tiles and approximate bytes (sizeof(Tile) each). Shared by the tiles charged to
+// Where tiles are counted: tiles and approximate bytes (sizeof(Tile) each). Shared by the tiles charged to
 // it; freed with the last of them.
 struct TileAccount {
     std::atomic<std::int64_t> refs{1};
@@ -661,13 +661,13 @@ struct CountFn {
 
 }  // namespace detail
 
-// T can be a tile (§4.4): see the top of this file
+// T can be a tile: see the top of this file
 template <class T>
 inline constexpr bool is_tile_v = detail::TileOk<std::remove_cv_t<T>>::value;
 
 }  // namespace fw
 
-// FW_COW_TYPE(T, members...) at global scope: every member of T, in declaration order (§4.4)
+// FW_COW_TYPE(T, members...) at global scope: every member of T, in declaration order
 #define FW_DETAIL_COW_OK(m) ::fw::detail::cow_member_ok<std::remove_cv_t<decltype(fw_cow_self::m)>>()
 #define FW_DETAIL_COW_VISIT(m) v(t.m)
 #define FW_DETAIL_COW_VISIT2(m) v(a.m, b.m)
@@ -709,7 +709,7 @@ inline constexpr bool is_tile_v = detail::TileOk<std::remove_cv_t<T>>::value;
     static_assert(fw::CowTraits<T>::layout_ok(),                                                                       \
                   "fw: FW_COW_TYPE must list every member of the type, in declaration order")
 
-// FW_TILE_TYPE(T, members...) in T's own namespace: T can be a tile, or a member of one (§4.4). Lists every member
+// FW_TILE_TYPE(T, members...) in T's own namespace: T can be a tile, or a member of one. Lists every member
 // of T, in declaration order, and checks each is a tile type: the error names the one that is not
 #define FW_DETAIL_TILE_MEMBER(m)                                                                                      \
     (void)[] {                                                                                                         \

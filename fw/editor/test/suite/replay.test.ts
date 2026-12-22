@@ -1,4 +1,4 @@
-// A recording replayed in the tree tab (§6 M9 S3-11), through the fw viewer loaded next to this extension: the
+// A recording replayed in the tree tab, through the fw viewer loaded next to this extension: the
 // binding list, colours at the cursor, the keys' recorded values, a SubTree's tab, a tree file that changed since
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -62,7 +62,7 @@ const text = (s: TreeSession, selector: string) => s.probe({ action: "text", sel
     assert.ok(h, "the viewer opened the recording");
     await vscode.commands.executeCommand("vscode.openWith", rootTree, "fw.tree");
     const tab = (await until("the tree's tab", () => a.trees!.session(rootTree)))!;
-    // The replay is offered for this file (S3-1), and chosen as a page would choose it
+    // The replay is offered for this file, and chosen as a page would choose it
     await until("the replay offered", () => tab.bindingOptions(), (o) => o.some((x) => x.replay === h.id && x.block === "main/nav" && !x.disabled));
     tab.bind({ graph: "", instance: "nav", replay: h.id, block: "main/nav" });
     return { a, h, tab };
@@ -78,10 +78,10 @@ const text = (s: TreeSession, selector: string) => s.probe({ action: "text", sel
     assert.equal(await count(tab, `${card("1")} .live-faded`), 0);
     await until("the key's value", () => text(tab, '[data-key-row="goal"]'), (t) => /goal7/.test(t));
     assert.match(await text(tab, "#replay-time"), /tick 2 · activate 1 of 1 · root RUNNING since tick 1/);
-    // Read-only (S3-4): no palette, an edit refused
+    // Read-only: no palette, an edit refused
     assert.equal(await count(tab, "#palette"), 0);
     assert.equal(tab.readOnly, true);
-    // The tab's controls move the one cursor (S3-8)
+    // The tab's controls move the one cursor
     assert.equal(await tab.probe({ action: "click", selector: '[data-act="next"]' }), true);
     await until("the next tick", () => h.cursor(), (t) => t === ms(300));
     await until("the root done", () => tab.probe({ action: "attr", selector: `${card("")} .live-dot`, name: "data-last" }), (v) => v === "failure");
@@ -93,7 +93,7 @@ const text = (s: TreeSession, selector: string) => s.probe({ action: "text", sel
     assert.equal(await tab.probe({ action: "click", selector: '[data-act="change-next"]' }), true);
     await until("s's next change", () => h.cursor(), (t) => t === ms(700));
     await until("its details", () => text(tab, "#node-live"), (t) => /running/.test(t) && /tick 7/.test(t) && /not recorded/.test(t));
-    // The lost tick 4: unknown until tick 6's checkpoint (C5)
+    // The lost tick 4: unknown until tick 6's checkpoint
     h.setCursor(ms(550));
     await until("the gap", () => count(tab, "#replay-gap"), (c) => c === 1);
     assert.match(await text(tab, "#replay-gap"), /after tick 3/);

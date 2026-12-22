@@ -1,4 +1,4 @@
-// The tree files of a project, for the graph's palette and Replace (§4.13 S6e, E1, E2). No vscode: the tests use it.
+// The tree files of a project, for the graph's palette and Replace. No vscode: the tests use it.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { PaletteItem } from "../shared/protocol";
@@ -34,7 +34,7 @@ export function treePaletteItems(files: string[]): PaletteItem[] {
     : { group: "tree", section: "tree", key: "tree", name }));
 }
 
-// The trees installed packages offer (UX plan §4.4), as pkg://<pkg>/<rel>.tree.yaml: share/<pkg>/trees/ of each prefix
+// The trees installed packages offer, as pkg://<pkg>/<rel>.tree.yaml: share/<pkg>/trees/ of each prefix
 // that has an fw package, the first prefix with a package winning as fw resolves it; not the project's own package
 export function listInstalledTrees(prefixes: readonly string[], ownPackage: string): string[] {
   const out: string[] = [];

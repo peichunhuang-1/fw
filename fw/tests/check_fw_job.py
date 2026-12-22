@@ -1,4 +1,4 @@
-"""mode: job (§4.3 EOS) through fw launch: two boxes that end by themselves (exit 0), a job whose block ends in
+"""mode: job through fw launch: two boxes that end by themselves (exit 0), a job whose block ends in
 error (exit 4) and stops the other box with it, and fw check's warning about a source that never ends.
 
 usage: check_fw_job.py <fw> <fw_container> <build dir> <scratch dir>
@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 fw, fw_container, build_dir, scratch = sys.argv[1:5]
-# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link (§4.3 同機快速連線)
+# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link
 PROFILE = ["--profile", os.environ["FW_TEST_PROFILE"]] if os.environ.get("FW_TEST_PROFILE") else []
 failures = []
 
@@ -70,7 +70,7 @@ check(rc == 0, "the job ends by itself, exit 0:\n" + log[-3000:])
 check(re.search(r"fw_container_front-\d\]: process has finished cleanly", log) and
       re.search(r"fw_container_back-\d\]: process has finished cleanly", log), "both boxes exit 0:\n" + log[-3000:])
 check("every block has ended (EOS)" in log, "EOS reached:\n" + log[-3000:])
-check("tallied 20 poses" in log, "nothing is lost across boxes, however the boxes start (§4.3):\n" + log[-3000:])
+check("tallied 20 poses" in log, "nothing is lost across boxes, however the boxes start:\n" + log[-3000:])
 
 # A receiver that never comes: the job does not start, and says who is missing
 alone = graph("alone", """version: 1
@@ -124,7 +124,7 @@ check("ON_EOS not called: latest input 'ref' has no value" in log, "the reason i
 check(re.search(r"fw_container_waiter-\d\]: process has finished cleanly", log),
       "the other box is stopped (normally) with it:\n" + log[-3000:])
 
-# A behavior block (§4.13): its tree ticks per pose, its status crosses boxes (fw_msgs/msg/BtStatus), EOS ends it
+# A behavior block: its tree ticks per pose, its status crosses boxes (fw_msgs/msg/BtStatus), EOS ends it
 os.makedirs(os.path.join(project, "graphs", "trees"), exist_ok=True)
 open(os.path.join(project, "graphs", "trees", "check.tree.yaml"), "w").write("""version: 1
 inputs:
@@ -155,7 +155,7 @@ print("tree job: fw launch exit %d" % rc, flush=True)
 check(rc == 0, "the tree's job ends by itself, exit 0:\n" + log[-3000:])
 check("tallied 20 tree results, last tick 20" in log, "every tick's status crossed boxes:\n" + log[-3000:])
 
-# Its recording (§6 M9 S1b): one session of this launch, read back by fw rec and fw bt trace
+# Its recording: one session of this launch, read back by fw rec and fw bt trace
 runs = os.path.join(project, "out", "runs")
 sessions = sorted(os.listdir(runs)) if os.path.isdir(runs) else []
 check(len(sessions) == 1 and sessions[0].endswith("_tree"), "one session, the others were empty: %s" % sessions)
@@ -189,7 +189,7 @@ check(r.returncode == 0 and "front/nav  tick 5 " in r.stdout and "pose_ok" in r.
 check(fw_run("rec", "note", sid, "the tree job").returncode == 0 and
       "the tree job" in fw_run("rec", "list").stdout, "fw rec note")
 
-# Every place's recordings (plan 2026-12-07 §4.2): the project's, FW_RUNTIME_DIR's and the package's runtime folder
+# Every place's recordings: the project's, FW_RUNTIME_DIR's and the package's runtime folder
 check(s0.get("location") == project and s0.get("location_kind") == "project", "the session's place: %s" % s0)
 elsewhere = os.path.join(scratch, "elsewhere")  # FW_RUNTIME_DIR
 xdg = os.path.join(scratch, "xdg")  # its fw/<package>: what ros2 launch of the installed package records into
@@ -200,7 +200,7 @@ pkg = re.search(r"<name>([^<]+)</name>", open(os.path.join(project, "package.xml
 pkg = pkg.group(1) if pkg else os.path.basename(project)
 shutil.copytree(os.path.join(runs, sid), os.path.join(xdg, "fw", pkg, "out", "runs", "20260101-000001_inst"))
 shutil.copytree(os.path.join(runs, sid), os.path.join(xdg, "fw", "other_pkg", "out", "runs", "20260101-000002_other"))
-# fw/assets is the shared robots' and worlds' folder (plan 2026-12-20), not a package: --all leaves it out
+# fw/assets is the shared robots' and worlds' folder, not a package: --all leaves it out
 shutil.copytree(os.path.join(runs, sid), os.path.join(xdg, "fw", "assets", "out", "runs", "20260101-000003_assets"))
 env_places = dict(env, FW_RUNTIME_DIR=elsewhere, XDG_DATA_HOME=xdg)
 
@@ -258,7 +258,7 @@ check(r.returncode == 0 and "would remove" in r.stdout and os.path.isdir(os.path
 r = fw_run("rec", "rm", sid, "--yes")
 check(r.returncode == 0 and not os.path.exists(os.path.join(runs, sid)), "fw rec rm: " + r.stdout + r.stderr)
 
-# Streamed live (§6 M9 S5-11): while a graph runs, a client of fw_agent (as the viewer is) watches the tree's trace
+# Streamed live: while a graph runs, a client of fw_agent (as the viewer is) watches the tree's trace
 # and a ROS-typed output; each comes as its channel line, then binary frames of CDR
 import socket
 import struct

@@ -52,7 +52,7 @@ project = os.path.join(scratch, "project")
 os.makedirs(os.path.join(project, "graphs"))
 open(os.path.join(project, "package.xml"), "w").write("<package/>")
 graph = os.path.join(project, "graphs", "rover.graph.yaml")
-# The robot (plan isaac-sim D10): robots: names it; the blocks bound to the world make the sim target
+# The robot: robots: names it; the blocks bound to the world make the sim target
 robots = "robots:\n  rover: { kind: rover, path: %s }" % robot
 open(graph, "w").write("""version: 1
 ros_distro: humble
@@ -96,7 +96,7 @@ r = subprocess.run([fw, "check", half], capture_output=True, text=True, env=env)
 real_only = [l for l in r.stderr.splitlines() if "truth_seen" in l]
 check(real_only and all("real target: " in l for l in real_only) and "sim target: " not in r.stderr,
       "fw check, real only: %d %s" % (r.returncode, r.stderr))
-# --json: which target found it is a field, not a prefix (plan 2026-12-07 §3): the editor shows the current target's
+# --json: which target found it is a field, not a prefix: the editor shows the current target's
 r = subprocess.run([fw, "check", "--json", half], capture_output=True, text=True, env=env)
 doc = json.loads(r.stdout)
 mine = [d for d in doc["diagnostics"] if "truth_seen" in d["message"]]
@@ -131,7 +131,7 @@ open(bad, "w").write(open(graph).read().replace(robots, ""))
 r = subprocess.run([fw, "check", "--json", bad], capture_output=True, text=True, env=env)
 check(r.stdout and json.loads(r.stdout).get("sim", 0) is None, "fw check --json: no sim: %s" % r.stdout[-300:])
 
-# fw check --json: a FW_HARDWARE input field by field as the robot fills it (plan sim-usability A2), for the editor's
+# fw check --json: a FW_HARDWARE input field by field as the robot fills it, for the editor's
 # mapping: what each field reads and the value it gets, or why none, and the entries that would fill it
 hw_graph = os.path.join(project, "graphs", "hw.graph.yaml")
 open(hw_graph, "w").write("""version: 1
@@ -257,7 +257,7 @@ try:
     check(spin_until(lambda: (send(1.5), any(c.velocity and c.velocity[0] == 1.5 for c in got["cmd"]))[1], 10),
           "a command reaches the world: %s" % [list(c.velocity) for c in got["cmd"]][-5:])
     # Sent on, as a controller does: this test seeing the box's command does not mean the world's subscription has
-    # matched the box's publisher yet, and a command sent before that is lost (CI's 2-core arm64 runner, 2026-12-15)
+    # matched the box's publisher yet, and a command sent before that is lost
     check(spin_until(lambda: (send(1.5), any(s.velocity and abs(s.velocity[0] - 1.5) < 1e-6 for s in got["speeds"][-20:]))[1], 10),
           "the world's joints follow it: %s\n%s" % ([list(s.velocity) for s in got["speeds"]][-3:], open(world_log).read()[-1500:]))
 
@@ -268,8 +268,7 @@ try:
     check(spin_until(lambda: any(s.get("op") == "ready" and s.get("box") == "ctl" and s.get("epoch") == 1 for s in got["status"]), 10),
           "ready for the reset: %s" % got["status"])
     # Waited for: the box sends its SAFE_STOP values, then ready, but on two topics, and this node takes one message of
-    # each topic in turn; the zero can still be queued behind the earlier commands when ready is taken (fw CI arm64,
-    # 2026-12-19)
+    # each topic in turn; the zero can still be queued behind the earlier commands when ready is taken
     check(spin_until(lambda: any(c.velocity and c.velocity[0] == 0 for c in got["cmd"][n:]), 5),
           "SAFE_STOP at the reset: %s" % [list(c.velocity) for c in got["cmd"][n:]])
     check(spin_until(lambda: "started again (epoch 1)" in open(box_log).read(), 15), "the box started again:\n" + open(box_log).read())

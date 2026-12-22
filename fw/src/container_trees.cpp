@@ -1,12 +1,12 @@
 // Container::Core: behavior blocks: running a tree, its snapshots, checkpoints and taps, and its lifecycle. Its methods
-// in the section "behavior blocks (§4.13 S4)", which container_core.hpp declares in this order.
+// in the section "behavior blocks", which container_core.hpp declares in this order.
 #include "container_core.hpp"
 
 namespace fw {
 
-// ---- behavior blocks (§4.13 S4) ----
+// ---- behavior blocks ----
 
-// A leaf threw (§4.13 R5): the block's exceptions health, as a handler's
+// A leaf threw: the block's exceptions health, as a handler's
 void Container::Core::note_failure(BlockRt& b, const std::string& what) {
     b.exceptions_in_window.fetch_add(1);
     {
@@ -18,7 +18,7 @@ void Container::Core::note_failure(BlockRt& b, const std::string& what) {
         set_health(b, HealthSource::exceptions, Health::degraded, what);
 }
 
-// b.mu held: a framework tick is pending (§4.13 L3); the caller claims the block
+// b.mu held: a framework tick is pending; the caller claims the block
 void Container::Core::request_framework(BlockRt& b) {
     auto& hr = b.h[b.bt->fw_h];
     if (hr.tick_pending) return;
@@ -44,7 +44,7 @@ void Container::Core::tree_run(Work& w) {
         back = std::exchange(bt.clock_back, false);
     }
     const bool halt = w.eos_finish || w.halt_tree || w.tree_eos_halt;
-    // Data ticks: the data's stamp; period: its tick time; the framework's ticks and halts: now (§4.13)
+    // Data ticks: the data's stamp; period: its tick time; the framework's ticks and halts: now
     const Time stamp = halt || w.h == bt.fw_h ? clock->now() : w.stamp;
     InvCtx ctx(*this, b, w.h, stamp);
     host.begin(w, ctx, stamp, false);
@@ -93,7 +93,7 @@ void Container::Core::tree_run(Work& w) {
     if (kick) kick_timer();
 }
 
-// The statistics ask for a tree's snapshot (§4.13 T2). A tree that is running or held makes it at the end of its
+// The statistics ask for a tree's snapshot. A tree that is running or held makes it at the end of its
 // tick; an idle one gets a work item that only makes it, holding the block as a tick does, so a tree that stopped
 // ticking (EOS, its inputs stopped) is not left with an old one. Counted before sources_on is read: deactivate
 // turns that off and then waits for nothing to be outstanding, so the item never runs into its lifecycle.
@@ -103,7 +103,7 @@ void Container::Core::ask_snapshot(BlockRt& b) {
 }
 
 // The tree's thread is asked for something (a snapshot, a checkpoint, key values): a running tree does it at the
-// end of its tick, an idle one gets a work item that only does that (as ask_snapshot, §4.13 T2)
+// end of its tick, an idle one gets a work item that only does that (as ask_snapshot)
 void Container::Core::ask_tree(BlockRt& b) {
     auto& bt = *b.bt;
     outstanding.fetch_add(1);
@@ -126,7 +126,7 @@ void Container::Core::ask_tree(BlockRt& b) {
     post(std::move(x));
 }
 
-// The statistics' snapshot (§4.13 T2), by the thread running the tree
+// The statistics' snapshot, by the thread running the tree
 void Container::Core::tree_snapshot(BlockRt& b) {
     auto& bt = *b.bt;
     if (!bt.exec) return;
@@ -187,7 +187,7 @@ void Container::Core::tree_snapshot(BlockRt& b) {
     bt.snapshot = std::move(s);
 }
 
-// BtTreeInfo (§4.13 G4): when the trace tap is turned on, and at every activate; on the tree's thread (S1-3)
+// BtTreeInfo: when the trace tap is turned on, and at every activate; on the tree's thread
 void Container::Core::send_tree_info(BlockRt& b, Time stamp) {
     TapRt* t = b.bt->info.load(std::memory_order_acquire);
     if (!t || !t->on()) return;
@@ -207,7 +207,7 @@ void Container::Core::send_tree_info(BlockRt& b, Time stamp) {
 
 bool Container::Core::tap_on(const TapRt* t) { return t && t->on(); }
 
-// The tree's whole state after its last tick (§6 M9 C2), on the tree's thread
+// The tree's whole state after its last tick, on the tree's thread
 void Container::Core::send_checkpoint(BlockRt& b, BtCheckpoint::Reason reason, Time stamp) {
     auto& bt = *b.bt;
     TapRt* t = bt.checkpoint.load(std::memory_order_acquire);
@@ -231,7 +231,7 @@ void Container::Core::send_checkpoint(BlockRt& b, BtCheckpoint::Reason reason, T
     tap(*t, AnyMsg{type_id<BtCheckpoint>(), stamp, nullptr, std::move(m)});
 }
 
-// Key taps (§6 M9 D3, S1-7, S1-8): the keys' current values, stamped with when they are sent; all: every tapped
+// Key taps: the keys' current values, stamped with when they are sent; all: every tapped
 // key (activate), otherwise the ones that were just turned on
 void Container::Core::send_keys(BlockRt& b, Time stamp, bool all) {
     auto& bt = *b.bt;
@@ -248,7 +248,7 @@ void Container::Core::send_keys(BlockRt& b, Time stamp, bool all) {
     }
 }
 
-// After a tick or halt (ticked: a tick), or on an idle tree when asked: what the trace taps owe (§6 M9 C3)
+// After a tick or halt (ticked: a tick), or on an idle tree when asked: what the trace taps owe
 void Container::Core::tree_taps(BlockRt& b, Time stamp, bool ticked) {
     auto& bt = *b.bt;
     if (!bt.exec) {  // its restart failed: nothing to send, and nothing is asked again
@@ -285,11 +285,11 @@ void Container::Core::tree_taps(BlockRt& b, Time stamp, bool ticked) {
     if (bt.want_keys.exchange(false)) send_keys(b, stamp, false);
 }
 
-// A tree's lifecycle callbacks (§4.13 R1): every leaf, in preorder, holding the tree's resources. deactivate
+// A tree's lifecycle callbacks: every leaf, in preorder, holding the tree's resources. deactivate
 // halts the tree first (its leaves' ON_HALTED outputs are sent), then clears the blackboard.
 bool Container::Core::tree_lifecycle(BlockRt& b, HandlerKind kind, std::string* why) {
     auto& bt = *b.bt;
-    if (!bt.exec) return false;  // its restart failed (§5)
+    if (!bt.exec) return false;  // its restart failed
     Work locks;
     locks.b = &b;
     locks.h = bt.fw_h;
@@ -303,10 +303,10 @@ bool Container::Core::tree_lifecycle(BlockRt& b, HandlerKind kind, std::string* 
         switch (kind) {
             case HandlerKind::configure: bt.exec->configure(); break;
             case HandlerKind::activate: {
-                bt.mute_keys = true;  // its key writes are sent together below (S1-7)
+                bt.mute_keys = true;  // its key writes are sent together below
                 bt.exec->activate();
                 // Latest values the block holds (connected sources, DEFAULTs): the keys start with them, as a
-                // block's latest inputs keep theirs (§4.13)
+                // block's latest inputs keep theirs
                 std::vector<std::pair<std::size_t, AnyMsg>> held;
                 {
                     std::lock_guard<std::mutex> lk(b.mu);
@@ -338,7 +338,7 @@ bool Container::Core::tree_lifecycle(BlockRt& b, HandlerKind kind, std::string* 
         if (why && why->empty()) *why = error;
     }
     if (kind == HandlerKind::activate || kind == HandlerKind::deactivate) tree_snapshot(b);
-    if (kind == HandlerKind::activate && error.empty()) {  // a new segment of the trace (§6 M9 C3)
+    if (kind == HandlerKind::activate && error.empty()) {  // a new segment of the trace
         bt.want_tap_on = false;
         bt.resync = false;
         bt.resend_info = false;
@@ -360,7 +360,7 @@ bool Container::Core::tree_lifecycle(BlockRt& b, HandlerKind kind, std::string* 
     return error.empty();
 }
 
-// Deactivate (§4.13 R2): a tree whose root is RUNNING halts on a worker, so its outputs reach downstream
+// Deactivate: a tree whose root is RUNNING halts on a worker, so its outputs reach downstream
 // before the box stops. True when one was posted (the box drains again).
 bool Container::Core::halt_running_trees() {
     bool posted = false;

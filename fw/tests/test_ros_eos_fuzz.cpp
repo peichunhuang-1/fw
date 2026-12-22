@@ -1,4 +1,4 @@
-// EOS (§4.3) on random graphs spread over several boxes: BoxNodes in one process, their connections through DDS.
+// EOS on random graphs spread over several boxes: BoxNodes in one process, their connections through DDS.
 // Drivers that end at different times feed chains, fusion blocks, blocks that wait for a latest value, blocks with a
 // PERIOD and blocks that are restarted on the way, each in a random box; as a job (the boxes wait for each other at
 // activate) or as a service (the data starts once every topic is matched). Whatever the graph and the timing, every
@@ -193,7 +193,7 @@ std::string run_boxes(const fw::GraphSpec& g, const std::vector<std::string>& na
     go = false;
     {
         std::vector<Node> nodes;
-        // FW_TEST_PROFILE=prod: over the shared memory link (§4.3 同機快速連線; ctest ros_eos_fuzz_shm)
+        // FW_TEST_PROFILE=prod: over the shared memory link (ctest ros_eos_fuzz_shm)
         const char* profile = std::getenv("FW_TEST_PROFILE");
         auto spec = g;
         spec.profile = profile && std::string(profile) == "prod" ? fw::Profile::prod : fw::Profile::dev;

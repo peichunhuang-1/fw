@@ -1,4 +1,4 @@
-// A sub-graph instance's config overrides file (plan 2026-12-07 §1.3 B), as Create Config Overrides… writes it: every
+// A sub-graph instance's config overrides file, as Create Config Overrides… writes it: every
 // config file the instance reads is a top-level key, with its defaults below it, all commented out. Uncommenting a
 // value (and its key) overrides it; what stays commented keeps the default. Still a valid, empty overrides file.
 

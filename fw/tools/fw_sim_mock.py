@@ -43,8 +43,8 @@ TOPICS = {
     "/fw_sim/done": (False, 100),
     "/clock": (False, 1),
 }
-ROBOTS_ROOT = "/robots"  # the robots root (plan isaac-sim D10): <ROBOTS_ROOT>/<name> is a robot on both sides
-HOST_ASSETS_REL = ".local/share/fw/assets"  # host path relative to $HOME (plan 2026-12-20): robots/ and worlds/
+ROBOTS_ROOT = "/robots"  # the robots root: <ROBOTS_ROOT>/<name> is a robot on both sides
+HOST_ASSETS_REL = ".local/share/fw/assets"  # host path relative to $HOME: robots/ and worlds/
 ROS_DISTRO = "humble"
 NAME = re.compile(r"^[a-z0-9_]+$")
 
@@ -114,7 +114,7 @@ def load_robot(path):
     sensors = entries("sensors", SENSOR_TYPES)
     actuators = entries("actuators", ACTUATOR_TYPES)
     truth = [str(t) for t in (doc.get("truth") or [])]
-    hardware = doc.get("hardware")  # plan isaac-sim D10: forwarded as written; fw checks it
+    hardware = doc.get("hardware")  # forwarded as written; fw checks it
     if hardware is not None and not isinstance(hardware, dict):
         raise RobotError(f"{path}: hardware is a map: name -> {{value, unit, doc}}")
     return {"name": name, "path": os.path.abspath(path), "sensors": sensors, "actuators": actuators, "truth": truth,
@@ -350,7 +350,7 @@ class Instance:
             "actuators": {n: {"kind": e["kind"], "topic": f"/{self.ns}/{n}/cmd", "type": actuator_type(e)} for n, e in r["actuators"].items()},
             "truth": {l: f"/{self.ns}/truth/{l}" for l in r["truth"]},
             **({"hardware": r["hardware"]} if r["hardware"] is not None else {}),
-            # the robots root (D10): a robot read from /robots/<name> has that folder on both sides
+            # the robots root: a robot read from /robots/<name> has that folder on both sides
             **({"robot_dir": os.path.dirname(r["path"])} if os.path.dirname(os.path.dirname(r["path"])) == ROBOTS_ROOT else {}),
         }
 
@@ -645,7 +645,7 @@ class World:
             return False
         if self.k == 0:
             # Step 1 carries an epoch's first data: not before the publishers matched the boxes' subscriptions, or
-            # it is lost and the step waits for it until a timeout (2026-12-19). At most step_timeout
+            # it is lost and the step waits for it until a timeout. At most step_timeout
             late = self.unmatched()
             if late:
                 if self.match_since is None:
@@ -702,7 +702,7 @@ class World:
         self.resetting = None
         self.publish_world()
         # Said before it is announced: a box acts on op start at once, and a test that saw the box start again then
-        # reads this log (2026-12-21-sim-mock-start-logged-late)
+        # reads this log
         self.log("start")
         if announce:
             self.send(self.control_pub, op="start", epoch=self.epoch)

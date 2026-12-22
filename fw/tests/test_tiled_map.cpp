@@ -1,4 +1,4 @@
-// fw::TiledMap and COW types (§4.4, M4 S5): copy-on-write sharing, owner tokens, TileRef invalidation, the trie
+// fw::TiledMap and COW types: copy-on-write sharing, owner tokens, TileRef invalidation, the trie
 // under many keys and hash collisions, for_each_changed, tile accounting, FW_COW_TYPE, tile types (is_tile_v)
 #include <array>
 #include <chrono>
@@ -71,7 +71,7 @@ FW_COW_TYPE(Nested, grid, extra);
 static_assert(fw::CowTraits<Map>::value && fw::CowTraits<Grid>::value && fw::CowTraits<Nested>::value);
 static_assert(!fw::CowTraits<std::vector<int>>::value);
 
-// Tile types (§4.4): value semantics, so a copied tile never shares what it can change
+// Tile types: value semantics, so a copied tile never shares what it can change
 namespace tiles {
 struct Pre {
     double bias = 0;

@@ -1,4 +1,4 @@
-// EOS (§4.3) on random graphs: drivers that end at different times feed chains, fusion blocks, blocks that wait for a
+// EOS on random graphs: drivers that end at different times feed chains, fusion blocks, blocks that wait for a
 // latest value, callers with their providers, blocks sharing a resource, sync blocks, blocks with a PERIOD and blocks
 // that are restarted on the way; some graphs run a second round (deactivate, activate). Whatever the graph and the
 // timing, the box ends, every ON_EOS runs exactly once and after the block's last handler, and no data is lost on the
@@ -375,7 +375,7 @@ bool one(std::uint32_t seed, bool verbose) {
         bool idle = a.idle;
         const std::size_t outs_before = outs.size();
         // A tree that asks for ticks for ever keeps the box busy until its input ends: behind a block that ends
-        // only once the box is quiescent, neither would end (the sources rule, §4.3)
+        // only once the box is quiescent, neither would end (the sources rule)
         if (kind == 15 && a.idle) kind = 13;
         switch (kind) {
             case 0:
@@ -644,7 +644,7 @@ bool ends(fw::GraphSpec& g, int items, int* got, int gap_us = 0, std::vector<std
 TEST_CASE(waiting_for_a_resource_at_the_end_leaves_the_worker_to_its_holder) {
     // A tree is halted at its end holding its resources, and waits for them on a worker. Another block's claim
     // holds the resource from the moment it is made, while its work waits for a worker: with the only worker
-    // asleep in that wait, the box never ended (found by the random graphs with trees, 2026-11-13)
+    // asleep in that wait, the box never ended
     for (int i = 0; i < 20; ++i) {
         fw::GraphSpec g;
         g.add("d", "drv0").add("w1", "Wr").add("w2", "Wr").add("s1", "Sink").add("s2", "Sink").add("s3", "Sink");
@@ -680,7 +680,7 @@ TEST_CASE(a_block_that_always_has_more_to_run_leaves_the_worker_to_the_others) {
 
 TEST_CASE(a_loop_without_a_limit_behind_a_period_block) {
     // k has only a PERIOD: it ends once the driver ended and the box is quiescent. A loop that asks for its next
-    // tick for ever keeps the box busy, so k never ends and never stops the loop (§4.3). Loops that stop by
+    // tick for ever keeps the box busy, so k never ends and never stops the loop. Loops that stop by
     // themselves or wait in between end; which one a loop is cannot be told from the tree, hence a warning
     const std::string fwd = "{ ft_fwd: { x: \"{a}\", y: \"{y}\" } }", until = "{ ft_until: { x: \"{a}\", y: \"{y}\" } }";
     struct Case {

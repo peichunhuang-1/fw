@@ -1,9 +1,9 @@
-// The benchmark suite's calibration (plan 2026-12-03 benchmark §1, §6.1): before any number about fw is trusted,
+// The benchmark suite's calibration: before any number about fw is trusted,
 // the instruments are checked against what is known, on the machine that will run the suites. Not a ctest (its
 // numbers depend on the machine); run_bench.py runs it first and marks the report when a check fails.
 //
 //   os_baseline   a cyclictest-style loop: clock_nanosleep(TIMER_ABSTIME) at 1 kHz with nothing else, the wake-up
-//                 latency this host gives any thread (the lower bound fw's group loops are compared to, G0)
+//                 latency this host gives any thread (the lower bound fw's group loops are compared to)
 //   inject_2ms    the same loop with exactly 2.0 ms of work every 500th cycle: the histogram must report a cycle
 //                 time maximum within 5% of 2.0 ms and count the injections as overruns
 //   burst         a thread named fw:calib burns 5 ms of CPU at a known moment: the burst monitor must report an

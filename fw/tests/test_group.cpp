@@ -1,4 +1,4 @@
-// Devices that read and control-loop groups (§4.3 groups, §4.7): a device outside a group (registered PERIOD, the
+// Devices that read and control-loop groups: a device outside a group (registered PERIOD, the
 // graph's period:, ctx.eos(), latest inputs); a group's cycle (its devices read first, PERIOD handlers once a cycle,
 // members in order on the group's own thread, writes to its device in the same cycle, outputs to the outside
 // dispatched as usual, latest inputs from anywhere); an open loop of PERIOD alone; a member that throws; a device's EOS;
@@ -109,7 +109,7 @@ struct Motor {  // the actuator: it sends the arm what it is told, 0 to stop
     void on_deactivate() { note("deactivate"); }
 };
 
-struct StopMotor {  // an actuator with an emergency input, which may come from outside its group (§4.7)
+struct StopMotor {  // an actuator with an emergency input, which may come from outside its group
     void on_cmd(const int& v, fw::Optional<int>& out) {
         note("cmd:" + std::to_string(v));
         out = v;
@@ -225,7 +225,7 @@ TEST_CASE(a_device_outside_a_group_reads_on_its_period) {
     const int n = count_prefix("sample:");
     CHECK(n >= 6 && n <= 12);
     CHECK(count_prefix("out:") >= n - 1);
-    {  // on a thread of its own (§4.7): not a worker's, which run the outside block
+    {  // on a thread of its own: not a worker's, which run the outside block
         std::lock_guard<std::mutex> lk(mu);
         std::thread::id reader, worker;
         bool one = true;

@@ -1,13 +1,13 @@
-// fw_agent (§4.11, M4 S3): one per machine and user. The only writer of parameter files and the pending layer
-// (§4.8). Boxes (fw_container) keep a connection while they run; fw params sends requests.
+// fw_agent: one per machine and user. The only writer of parameter files and the pending layer. Boxes (fw_container)
+// keep a connection while they run; fw params sends requests.
 //
 //   fw_agent [--detach] [--idle <seconds>]
 //
 // --detach: the first process returns at once, the agent runs on in its own session (nobody's child). It ends when
 // it has had no connection and nothing to do for --idle seconds (default 60, or FW_AGENT_IDLE): a new connection
 // stops the count. It closes its socket and lock before it exits, so one that cannot connect then starts a new one.
-// A box whose connection closes without "bye" ended abnormally (a crash); M4 S8 restarts it. The latest crashes stay in
-// crashes.jsonl next to the socket (§4.9): with nobody connected the agent leaves, and what it only held would be lost.
+// A box whose connection closes without "bye" ended abnormally (a crash). The latest crashes stay in
+// crashes.jsonl next to the socket: with nobody connected the agent leaves, and what it only held would be lost.
 //
 // Messages, one JSON object per line. From a box: hello {box, pid, files: [{path, root, overlay: [[key, value]]}]},
 // files {files}, checked {id, held, errors, scope, group, persist, base}, stats {box, pid, state, stats}, tapped {id,
@@ -22,12 +22,12 @@
 // the boxes as they sent it, box_up {info}, box_down {box, pid, crashed, crash} (crash: only when crashed),
 // crashes_cleared {graph}, pending_changed {root} (what diff says is different now).
 //
-// Streams (§6 M9 S5): a box tells what it can stream, tappable {items: [{kind, name, topic, type, period?}]} (also
+// Streams: a box tells what it can stream, tappable {items: [{kind, name, topic, type, period?}]} (also
 // in box_json, pushed as tappable {box, pid, items}). A viewer asks stream {pid, kind, name, on}; the box streams
 // while anybody watches (to it: stream {id, kind, name, on}, answered tapped {id, error}; resend {kind, name} for a
 // new watcher, or a trace that lost frames). The box announces channel {tap, kind, name, trace, block, port, topic,
 // type, schema, encoding} and sends binary frames (fw/detail/stream_queue.hpp); each watcher gets channel {id, box,
-// pid, ...} once and the frames renumbered, through a queue with a budget per channel (L4, S5-6).
+// pid, ...} once and the frames renumbered, through a queue with a budget per channel.
 
 #include <algorithm>
 #include <cerrno>
@@ -84,12 +84,12 @@ std::string canon(const std::string& p) {
     return ec ? fs::path(p).lexically_normal().string() : c.string();
 }
 
-// One thread serves every client (§4.11): nothing here may wait for one of them. A client's unsent output waits in
+// One thread serves every client: nothing here may wait for one of them. A client's unsent output waits in
 // its own buffer; one that stops reading is disconnected at this size, as is one sending a longer line.
 constexpr std::size_t kClientBufferLimit = 16 * 1024 * 1024;
 constexpr int kSocketBuffer = 1 << 20;  // SO_SNDBUF / SO_RCVBUF of each connection (the system may give less)
 constexpr auto kCheckTimeout = std::chrono::seconds(3);
-// Statistics are the first to go (§4.11): a client this far behind skips them, the next ones say the same and more.
+// Statistics are the first to go: a client this far behind skips them, the next ones say the same and more.
 // What it cannot do without counts toward the limit above.
 constexpr std::size_t kStatsBacklogLimit = 1024 * 1024;
 
@@ -105,7 +105,7 @@ struct Client {
     std::string box;
     long pid = 0;
     std::string graph, sha256;
-    std::string session;  // the folder its recordings go to (plan 2026-12-07 §1.3 C); empty: not told
+    std::string session;  // the folder its recordings go to; empty: not told
     long launch_pid = 0;  // 0: not started by fw launch
     bool subscribed = false;
     bool bye = false;
@@ -113,11 +113,11 @@ struct Client {
     std::map<std::string, std::string> roots;                           // canonical file -> project root
     std::map<std::string, std::map<std::string, std::string>> applied;  // canonical file -> key -> value it applied
     std::map<std::string, std::string> path_as_sent;                    // canonical file -> the box's own spelling
-    std::set<std::string> data;                                         // data files it holds (§4.4), canonical
-    // Sub-graph instances' config overrides (plan 2026-12-07 §1.3 B): (instance, inner file URI) -> (path, pointer)
+    std::set<std::string> data;                                         // data files it holds, canonical
+    // Sub-graph instances' config overrides: (instance, inner file URI) -> (path, pointer)
     std::map<std::pair<std::string, std::string>, std::pair<std::string, std::string>> overrides;
-    // Streams (§6 M9 S5). A box: what it can stream, and the channels it announced (by its tap index). A viewer:
-    // what it watches (box pid, kind, name), its channel ids, and its frames, each channel within its budget (L4)
+    // Streams. A box: what it can stream, and the channels it announced (by its tap index). A viewer:
+    // what it watches (box pid, kind, name), its channel ids, and its frames, each channel within its budget
     struct Channel {
         std::string kind, name;
         bool trace = false;
@@ -196,7 +196,7 @@ public:
     }
 
 private:
-    static constexpr std::size_t kLimit = 50;  // §4.9
+    static constexpr std::size_t kLimit = 50;
     struct Line {
         std::string graph, json;
     };
@@ -238,7 +238,7 @@ public:
                 idle_since = std::chrono::steady_clock::now();
             } else if (std::chrono::duration<double>(std::chrono::steady_clock::now() - idle_since).count() >= idle_s_) {
                 // One that connected since the poll waits in the backlog, and would be dropped when the socket
-                // closes: it is taken and served instead (review P10). What connects after this check, until
+                // closes: it is taken and served instead. What connects after this check, until
                 // main closes the socket, is still lost: its client tries again (fw's agent_request).
                 pollfd l{listen_, POLLIN, 0};
                 if (::poll(&l, 1, 0) > 0 && (l.revents & POLLIN)) {
@@ -290,7 +290,7 @@ private:
         }
         c->buf.append(b, static_cast<std::size_t>(n));
         handle_lines(*c);
-        // A box's stream frame is whole only once read, up to its budget (§6 M9 L4)
+        // A box's stream frame is whole only once read, up to its budget
         const std::size_t limit = c->role == "box" && !c->buf.empty() && c->buf[0] == '\0'
                                       ? kClientBufferLimit + fw::detail::kStreamBudget + fw::detail::kStreamHeader
                                       : kClientBufferLimit;
@@ -404,7 +404,7 @@ private:
                ",\"tappable\":" + b.tappable + "}";
     }
 
-    // ---- streams (§6 M9 S5) ----
+    // ---- streams ----
     using StreamKey = std::tuple<long, std::string, std::string>;  // box pid, kind, name
 
     Client* box_of(long pid) {
@@ -499,7 +499,7 @@ private:
             if (s->frames.push(group, ch->second.trace, std::move(frame))) resend = true;
             flush(*s);
         }
-        // A trace that lost frames on the way to a viewer goes on from a new checkpoint (S5-6)
+        // A trace that lost frames on the way to a viewer goes on from a new checkpoint
         if (resend && box.fd >= 0) send(box, stream_line("resend", k, 0, true));
     }
 
@@ -511,7 +511,7 @@ private:
             if (Client* b = box_of(std::get<0>(k)); b && !watched_by_others(k, &c)) send(*b, stream_line("stream", k, 0, false));
     }
 
-    // Boxes push statistics only while someone subscribes (§4.11)
+    // Boxes push statistics only while someone subscribes
     void update_stats_wanted() {
         const bool wanted = std::any_of(clients_.begin(), clients_.end(), [](const auto& s) { return s->subscribed && s->fd >= 0; });
         if (wanted == stats_wanted_) return;
@@ -583,7 +583,7 @@ private:
         for (const auto& p : data) c.data.insert(canon(p.as<std::string>()));
     }
 
-    // fw data restore (§4.4): only while no box holds the file (a running box's file belongs to its plugin)
+    // fw data restore: only while no box holds the file (a running box's file belongs to its plugin)
     void data_restore(Client& c, const YAML::Node& m) {
         std::string path = m["path"].as<std::string>();
         std::string key = canon(path);
@@ -697,7 +697,7 @@ private:
         }
     }
 
-    // Every request and what a box says, by its op: the protocol's one list on this side (§4.11)
+    // Every request and what a box says, by its op: the protocol's one list on this side
     struct Op {
         void (Agent::*run)(Client&, const YAML::Node&);
         bool box_only = false;  // from anything else it is an unknown request
@@ -828,7 +828,7 @@ private:
              ",\"items\":" + c.tappable + "}");
     }
 
-    // An algorithm's proposal (§4.8), from a box: its keys go to the pending layer; those that apply now (APPLY(immediate),
+    // An algorithm's proposal, from a box: its keys go to the pending layer; those that apply now (APPLY(immediate),
     // PERSIST(never)) reach every box reading the file, the others take effect once committed
     void propose(Client& c, const YAML::Node& m) {
         const std::string id = m["id"].as<std::string>();
@@ -894,7 +894,7 @@ private:
         s->root = m["root"].as<std::string>();
         s->path = m["path"].as<std::string>();
         s->key = m["key"].as<std::string>();
-        if (m["instance"]) {  // instance:config://<file>#/key: the key in that instance's overrides file (§1.3 B)
+        if (m["instance"]) {  // instance:config://<file>#/key: the key in that instance's overrides file
             const std::string inst = m["instance"].as<std::string>(), file = m["file"].as<std::string>();
             const Client* box = nullptr;
             for (const auto& b : clients_)
@@ -953,7 +953,7 @@ private:
                 }
     }
 
-    // A tap switch (§4.10), by the box's pid (box names repeat across projects). The box says yes or why not; the
+    // A tap switch, by the box's pid (box names repeat across projects). The box says yes or why not; the
     // client's next requests wait, as behind a set.
     struct TapRequest {
         Client* requester;

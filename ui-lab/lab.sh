@@ -98,7 +98,7 @@ case "${1:-}" in
     # Host network: VS Code's CDP listens on 127.0.0.1 only, and the host's MCP server must reach it.
     # ROS stays on this machine (ROS_LOCALHOST_ONLY) in a domain of its own.
     # Realtime as the project's dev container allows it (.devcontainer/devcontainer.json: SYS_NICE, rtprio 99), so that a
-    # group with rt_priority runs as in the tutorial (05-tutorial-b3 F6); on all cores but the first two, so that a
+    # group with rt_priority runs as in the tutorial; on all cores but the first two, so that a
     # realtime thread that spins cannot starve the host's VS Code window and agents
     cpus=$(nproc); cpuset=$([ "$cpus" -gt 2 ] && echo "2-$((cpus - 1))" || echo "0-$((cpus - 1))")
     docker run -d --name "$NAME" --network host --shm-size=1g \

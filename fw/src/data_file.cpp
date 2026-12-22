@@ -1,4 +1,4 @@
-// data:// files (§4.4 fw::File, M4 S7): open / close around the users, backups and their rotation, the clean mark,
+// data:// files: open / close around the users, backups and their rotation, the clean mark,
 // restore, copies, validators
 #include "fw/data_file.hpp"
 
@@ -185,7 +185,7 @@ std::vector<Listed> listed(const std::string& path) {
     return out;
 }
 
-// Keeps the newest `keep`, and the newest clean one besides (§4.4: crashes in a row never rotate the good one out)
+// Keeps the newest `keep`, and the newest clean one besides (crashes in a row never rotate the good one out)
 void rotate(const std::string& path, std::size_t keep) {
     bool clean_kept = false;
     std::size_t i = 0;
@@ -249,7 +249,7 @@ DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool 
         return r;
     }
     const std::string sidecar = sidecar_of(path);
-    if (spec.copy_on_open) {  // the users get a copy; the file is only read (§4.4)
+    if (spec.copy_on_open) {  // the users get a copy; the file is only read
         if (!exists) {
             r.error = target + " does not exist; copy_on_open copies an existing file";
             return r;

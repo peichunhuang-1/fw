@@ -1,5 +1,5 @@
 #!/bin/bash
-# The editor and the viewer in a real VS Code, on Linux with ROS (§4.9, §6 M9 S6-7): the real fw launch, fw_container and
+# The editor and the viewer in a real VS Code, on Linux with ROS: the real fw launch, fw_container and
 # fw_agent; the viewer as packed (its .vsix). Inside fw-dev-editor:humble:
 #   docker run --rm --shm-size=1g -v fw-editor-cache:/cache -v <path>/fw:/src:ro fw-dev-editor:humble bash /src/docker/test_editor.sh
 # /cache keeps VS Code (about 1 GB) and the npm packages between runs. --all also runs the suite with stand-ins.

@@ -21,7 +21,7 @@ using geometry_msgs::msg::PoseWithCovarianceStamped;
 
 class Ekf {
   public:
-    // Every start (and a world that starts over, plan isaac-sim D6) begins at the local frame's origin, where the
+    // Every start (and a world that starts over) begins at the local frame's origin, where the
     // first GPS fixes are (GpsLocal), heading as the first IMU message says
     void on_activate() {
         s_ = ekf_nav::EkfState{};

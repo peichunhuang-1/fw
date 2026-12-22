@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fw's commands and their options, in the usage and in commands.md, zh and en (refactor plan phase 3).
+"""fw's commands and their options, in the usage and in commands.md, zh and en.
 
   check_commands_doc.py <fw> <fw's source folder> [<fw_container>]
 

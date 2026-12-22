@@ -1,6 +1,6 @@
 #pragma once
 
-// The built-in nodes of behavior trees (§4.13): their class and the parameters each takes (tree_file.cpp parses them,
+// The built-in nodes of behavior trees: their class and the parameters each takes (tree_file.cpp parses them,
 // tree_check.cpp names them in its hints)
 
 #include <string>
@@ -10,7 +10,7 @@
 
 namespace fw::internal {
 
-// Built-in nodes (§4.13) and the parameters each takes
+// Built-in nodes and the parameters each takes
 struct Builtin {
     const char* kind;
     TreeNodeClass cls;
@@ -78,7 +78,7 @@ inline ChildLimits child_limits(const Builtin& b) {
     }
 }
 
-// What a built-in node's parameter is (the same name means the same thing on every node, §4.13)
+// What a built-in node's parameter is (the same name means the same thing on every node)
 enum class ParamForm {
     count,     // an integer (num_cycles, num_attempts: -1 forever; success_count, failure_count, max_failures)
     duration,  // with a unit (500ms), or 0

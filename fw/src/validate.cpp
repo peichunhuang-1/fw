@@ -56,7 +56,7 @@ bool is_data_handler(const HandlerDesc& h) {
            h.kind == HandlerKind::serve;
 }
 
-// A name usable as one segment of a ROS name (topics /fw/<box>/<block>/<port>, §4.3)
+// A name usable as one segment of a ROS name (topics /fw/<box>/<block>/<port>)
 bool ros_segment(const std::string& n) {
     if (n.empty() || !std::isalpha(static_cast<unsigned char>(n[0]))) return false;
     for (char ch : n)
@@ -64,7 +64,7 @@ bool ros_segment(const std::string& n) {
     return true;
 }
 
-// QoS of one cross-box connection (§4.3): upstream STREAM(n) -> reliable, depth n; into a latest input ->
+// QoS of one cross-box connection: upstream STREAM(n) -> reliable, depth n; into a latest input ->
 // reliable, transient_local, depth 1 (a box that starts later still gets the last value); otherwise best_effort
 // with the receiving queue's depth; then the graph's override
 RemoteEndpoint connection_qos(const Model& m, std::size_t e, Mode mode = Mode::service) {
@@ -87,11 +87,11 @@ RemoteEndpoint connection_qos(const Model& m, std::size_t e, Mode mode = Mode::s
         if (o->reliability) q.reliability = *o->reliability;
         if (o->depth) q.depth = *o->depth;
     }
-    if (mode == Mode::job) q.reliability = Reliability::reliable;  // a job does not lose data between boxes (§4.3 EOS)
+    if (mode == Mode::job) q.reliability = Reliability::reliable;  // a job does not lose data between boxes
     return q;
 }
 
-// A ROS boundary port with its graph binding and defaults applied (§4.7 §4.12)
+// A ROS boundary port with its graph binding and defaults applied
 // subscribed: a ROS input's port, an output (unset: the block is a ROS input; a sim device bridge has both)
 RosEndpoint ros_endpoint(const GraphSpec& g, const Model& m, std::size_t b, std::size_t port,
                          std::optional<bool> subscribed = std::nullopt) {
@@ -141,7 +141,7 @@ struct Node {
 
 struct HandlerGraph {
     std::vector<Node> nodes;
-    std::vector<std::vector<std::size_t>> trigger_out;  // trigger edges (R1)
+    std::vector<std::vector<std::size_t>> trigger_out;  // trigger edges
     std::vector<std::vector<std::size_t>> any_out;      // trigger and latest edges
     struct LatestEdge {
         std::size_t from;  // node emitting
@@ -191,7 +191,7 @@ HandlerGraph build_handler_graph(const Model& m) {
         std::vector<std::size_t> emitters;
         if (src->kind == BlockKind::driver) {
             emitters.push_back(node_of[e.from.block][0]);
-        } else if (src->kind == BlockKind::resource) {  // the version port: every handler that writes it (§4.4)
+        } else if (src->kind == BlockKind::resource) {  // the version port: every handler that writes it
             for (std::size_t cb = 0; cb < m.desc.size(); ++cb)
                 for (std::size_t k = 0; k < m.resource_of[cb].size(); ++k) {
                     if (m.resource_of[cb][k] != e.from.block || !m.desc[cb]->resources[k].write) continue;
@@ -278,7 +278,7 @@ std::vector<std::size_t> find_trigger_cycle(const HandlerGraph& hg) {
     return {};
 }
 
-// What the canvas marks for a rule (§4.9): connections as the graph writes them
+// What the canvas marks for a rule: connections as the graph writes them
 void add_edge(Where& w, std::string from, std::string to) {
     std::pair<std::string, std::string> e{std::move(from), std::move(to)};
     if (std::find(w.edges.begin(), w.edges.end(), e) == w.edges.end()) w.edges.push_back(std::move(e));
@@ -333,7 +333,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
     const std::size_t none = static_cast<std::size_t>(-1);
     std::vector<std::vector<std::size_t>> handler(m.desc.size()), call(m.desc.size()), output(m.desc.size());
     std::vector<std::size_t> end(m.desc.size(), none);
-    // A behavior block's halt at EOS (§4.13 "After EOS"): after its draining (its data handlers), not after what it
+    // A behavior block's halt at EOS: after its draining (its data handlers), not after what it
     // reads; the outputs a halt can send (tree_halt_outputs, as the container reads them) and its end wait for it
     std::vector<std::size_t> halts(m.desc.size(), none);
     std::vector<std::vector<char>> halt_out(m.desc.size());
@@ -344,7 +344,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
         end[b] = w.add(n + " (ends)");
         for (const auto& o : d.outputs) output[b].push_back(w.add(n + "." + o.name));
         for (const auto& c : d.calls) call[b].push_back(w.add(n + "." + c.name + " (calls)"));
-        if (d.kind == BlockKind::ros_input || d.kind == BlockKind::ros_service_in || d.source_plugin()) {  // never send EOS (§4.3)
+        if (d.kind == BlockKind::ros_input || d.kind == BlockKind::ros_service_in || d.source_plugin()) {  // never send EOS
             w.never[end[b]] = 1;
             for (auto o : output[b]) w.never[o] = 1;
             for (auto c : call[b]) w.never[c] = 1;
@@ -375,7 +375,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
                     r.push_back(call[cb][k]);
         return r;
     };
-    // Per box, what a block without a handler that waits ends after (§4.3, the sources rule): the box's trigger
+    // Per box, what a block without a handler that waits ends after (the sources rule): the box's trigger
     // sources (drivers and ROS inputs feeding trigger / sync inputs, in any box; ros_service_in) and the outputs
     // of other boxes feeding its trigger / sync inputs. A box without any never ends.
     std::map<std::string, std::vector<std::size_t>> box_sources;
@@ -402,12 +402,12 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
             case BlockKind::ros_service_in:
                 continue;  // sources: a driver ends with ctx.eos(), the others never
             case BlockKind::device:
-                if (d.device_reads()) continue;  // a source: its ON_READ ends with ctx.eos() (§4.7)
+                if (d.device_reads()) continue;  // a source: its ON_READ ends with ctx.eos()
                 break;  // one that only writes ends like an algorithm
             case BlockKind::fs_plugin:
-                if (d.source_plugin()) continue;  // a source; one with write ports ends like an algorithm (§4.8)
+                if (d.source_plugin()) continue;  // a source; one with write ports ends like an algorithm
                 break;
-            case BlockKind::resource:  // ends with its last writer (§4.4); its version port with it
+            case BlockKind::resource:  // ends with its last writer; its version port with it
                 for (std::size_t cb = 0; cb < m.desc.size(); ++cb)
                     for (std::size_t k = 0; k < m.resource_of[cb].size(); ++k)
                         if (m.resource_of[cb][k] == b && m.desc[cb]->resources[k].write && !m.desc[cb]->resources[k].file)
@@ -422,7 +422,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
                 for (auto c : callers_of(b, 0)) endw.push_back(c);
                 continue;
             case BlockKind::algorithm:
-            case BlockKind::behavior:  // ends like an algorithm: its trigger / sync inputs (§4.13; wake is latest)
+            case BlockKind::behavior:  // ends like an algorithm: its trigger / sync inputs (wake is latest)
                 break;
         }
         // A call port is done when the handlers using it are, except its own reply handler: retrying from there
@@ -447,12 +447,12 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
             if (halts[b] != none && hd.kind == HandlerKind::data) w.waits[halts[b]].push_back(handler[b][h]);
         }
         if (halts[b] != none) endw.push_back(halts[b]);
-        // A reader ends after the writers of what it reads (§4.4): its end waits for the resource's
+        // A reader ends after the writers of what it reads: its end waits for the resource's
         for (std::size_t k = 0; k < m.resource_of[b].size(); ++k)
             if (m.resource_of[b][k] && !d.resources[k].write && !d.resources[k].file)  // fw::File: no order
                 w.waits[end[b]].push_back(end[*m.resource_of[b][k]]);
         // No handler waits for an upstream or a caller (only PERIOD, only latest inputs, nothing connected): the
-        // block ends with its box's trigger sources (§4.3), so its ON_EOS waits for them
+        // block ends with its box's trigger sources, so its ON_EOS waits for them
         bool waits = false;
         for (const auto& hd : d.handlers) {
             if (hd.kind == HandlerKind::data)
@@ -614,11 +614,11 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
             report.error(at_block(blk.name), "block '" + blk.name + "': no registered block type '" + blk.type + "'");
         else if (!d)  // its tree has errors, reported by expand_trees
             report.errors.push_back("block '" + blk.name + "': " + blk.type + " has errors");
-        if (d && d->bt_kind != BtKind::none)  // §4.13: tree leaves and graph blocks do not mix
+        if (d && d->bt_kind != BtKind::none)  // tree leaves and graph blocks do not mix
             report.error(at_block(blk.name), "block '" + blk.name + "': '" + blk.type +
                                                  "' is a BT algorithm; it goes in a tree file (graphs/trees/*.tree.yaml), "
                                                  "not in the graph");
-        if (d && !blk.kind.empty() && d->kind != BlockKind::behavior) {  // the graph file's kind key (appendix B)
+        if (d && !blk.kind.empty() && d->kind != BlockKind::behavior) {  // the graph file's kind key
             const char* actual = d->kind == BlockKind::algorithm  ? "algorithm"
                                  : d->kind == BlockKind::driver  ? "driver"
                                  : d->kind == BlockKind::device  ? "device"
@@ -644,7 +644,7 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
     }
     if (!report.ok()) return m;
 
-    // Built-in blocks (§4.6): their T, init: and op: go into the instance's own descriptor, so cross-box connections,
+    // Built-in blocks: their T, init: and op: go into the instance's own descriptor, so cross-box connections,
     // taps and the checks below see ordinary ports
     std::vector<BlockDescriptor*> adjusted(m.desc.size(), nullptr);
     {
@@ -698,7 +698,7 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
     m.resource_of.resize(m.desc.size());
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         m.call_target[b].resize(m.desc[b]->calls.size());
-        // Resource bindings (§4.4): made by expand_resources, the resource node is a block of the graph
+        // Resource bindings: made by expand_resources, the resource node is a block of the graph
         m.resource_of[b].resize(m.desc[b]->resources.size());
         if (m.desc[b]->kind != BlockKind::resource)
             for (const auto& [port, r] : g.blocks[b].resources)
@@ -729,7 +729,7 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
         const auto* fd = m.desc[fi->second];
         const auto* td = m.desc[ti->second];
         const std::string what = "edge '" + e.from + " -> " + e.to + "': ";
-        if (auto call = find_call(*fd, fp)) {  // call connection (§4.3)
+        if (auto call = find_call(*fd, fp)) {  // call connection
             auto serve = find_serve(*td, tp);
             if (!serve) {
                 report.error(at_edge(e.from, e.to), what + "'" + fp + "' is a CALLS port; it connects to a SERVES port, and '" + tb +
@@ -797,7 +797,7 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
         m.targets[fi->second][*out].push_back({ti->second, *in});
     }
 
-    // STREAM(n) through built-in blocks (§4.6), or the input after one falls back to depth 1 and silently drops data.
+    // STREAM(n) through built-in blocks, or the input after one falls back to depth 1 and silently drops data.
     // Each message on a trigger input can make one output message, so the outputs carry the sum over the trigger inputs,
     // a trigger input without STREAM counting as its default depth 1. Upstream first; a built-in block on a trigger
     // cycle is never reached, and R1 rejects that graph.
@@ -830,7 +830,7 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
         }
     }
 
-    // Effective queues: graph override > registration > upstream STREAM(n) > default (§4.3)
+    // Effective queues: graph override > registration > upstream STREAM(n) > default
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
         const auto& blk = g.blocks[b];
@@ -907,7 +907,7 @@ std::string key_tap_problem(const GraphSpec::Block& b, const std::string& key, b
     std::size_t slot = internal::kNoSlot;
     for (std::size_t k = 0; k < plan.slots.size(); ++k)
         if (plan.slots[k].name == name) slot = k;
-    for (std::size_t k = 0; k < plan.slots.size() && slot == internal::kNoSlot; ++k)  // a SubTree's remapped key (S6d L2)
+    for (std::size_t k = 0; k < plan.slots.size() && slot == internal::kNoSlot; ++k)  // a SubTree's remapped key
         if (std::find(plan.slots[k].aliases.begin(), plan.slots[k].aliases.end(), name) != plan.slots[k].aliases.end()) slot = k;
     if (slot == internal::kNoSlot) {
         std::vector<std::string> names;
@@ -969,7 +969,7 @@ std::string choose_box(const GraphSpec& g, const std::string& requested, LoadRep
     return {};
 }
 
-// Control-loop groups (§4.3 groups): members in one box, each in one group, of the kinds a cycle can call (devices and
+// Control-loop groups: members in one box, each in one group, of the kinds a cycle can call (devices and
 // algorithms) and without handlers of their own timing other than PERIOD (called once a cycle); at least one member
 // that runs every cycle (a device that reads, or a PERIOD handler); trigger inputs fed from the group only
 void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
@@ -1029,7 +1029,7 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
     }
     // Trigger inputs of a member come from its group: what arrives at its own time cannot keep the cycle's order (a
     // device in a group is written by its group only). An actuator's emergency input may come from anywhere: it is
-    // handled when it comes, not in a cycle (§4.7)
+    // handled when it comes, not in a cycle
     for (const auto& e : m.edges) {
         const auto to = group_of.find(m.names[e.to.block]);
         if (to == group_of.end()) continue;
@@ -1049,7 +1049,7 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
     }
 }
 
-// Devices (§4.7): only an actuator writes one, directly, from its own box, and its SAFE_STOP sends what it writes, so
+// Devices: only an actuator writes one, directly, from its own box, and its SAFE_STOP sends what it writes, so
 // the device is sent a stop value whenever the actuator stops
 void check_devices(const GraphSpec& /*g: the same arguments as the other checks*/, const Model& m, LoadReport& report) {
     for (const auto& e : m.edges) {
@@ -1081,7 +1081,7 @@ void check_devices(const GraphSpec& /*g: the same arguments as the other checks*
     }
 }
 
-// Lockstep (plan isaac-sim D7, sim-protocol.md): a step's data is all handled before time moves on, but outside a group
+// Lockstep (sim-protocol.md): a step's data is all handled before time moves on, but outside a group
 // a box's workers handle links in parallel, so a block that reads a latest input fed by another block may see it
 // before or after that block's output of the same step. A note per box: such blocks belong in a group, or the box
 // runs with workers: 1, where it must reproduce bit for bit
@@ -1118,11 +1118,11 @@ void check_lockstep_order(const GraphSpec& g, const Model& m, LoadReport& report
 }
 
 void check(const GraphSpec& g, const Model& m, LoadReport& report) {
-    // Boxes and names (§4.3): names are segments of /fw/<box>/<block>/<port>
+    // Boxes and names: names are segments of /fw/<box>/<block>/<port>
     for (const auto& [name, spec] : g.boxes) {
         if (!ros_segment(name))
             report.error(at_box(name), "box name '" + name + "' is not a valid ROS name segment (letters, digits and _, starting with a letter)");
-        // Priority values (§5); platform and permission are checked when the box configures
+        // Priority values; platform and permission are checked when the box configures
         const auto& p = spec.priority;
         if (p.nice && p.realtime)
             report.error(at_box(name), "box '" + name + "': priority sets both nice and realtime; choose one");
@@ -1147,7 +1147,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         if (blk.uri.empty() && !ros_segment(blk.name))  // plugin instances are named by their URI and stay in their box
             report.error(at_block(blk.name), "block name '" + blk.name + "' is not a valid ROS name segment (letters, digits and _, starting with a letter)");
         if (!blk.uri.empty() && m.desc[b]->check_source) {  // a plugin's own check of its file (config:// decodes the YAML)
-            // robot:// (plan isaac-sim D10) fills one block's port, and its errors are that block's mapping: told there
+            // robot:// fills one block's port, and its errors are that block's mapping: told there
             std::vector<std::string> fed;
             if (blk.uri.rfind("robot://", 0) == 0)
                 for (const auto& e : m.edges)
@@ -1162,7 +1162,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                                     (blk.box.empty() ? " (a block without a box is in the default box 'box')" : ""));
         }
         const auto& d = *m.desc[b];
-        // mcap drivers (§4.7): sim time, every port bound, files; file / topics only on them
+        // mcap drivers: sim time, every port bound, files; file / topics only on them
         if (d.mcap_player) {
             if (!g.use_sim_time)
                 report.error(at_block(blk.name), "block '" + blk.name + "': an mcap driver needs use_sim_time: true (its stamps "
@@ -1179,7 +1179,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         } else if (d.kind == BlockKind::driver && !blk.bridge && (!blk.files.empty() || !blk.ros.empty())) {
             report.error(at_block(blk.name), "block '" + blk.name + "': file and topics apply to mcap drivers");
         }
-        // on_error and input_timeout (§5)
+        // on_error and input_timeout
         if (blk.on_error == OnError::restart) {
             if (!blk.restart_backoff)
                 report.error(at_block(blk.name), "block '" + blk.name + "': on_error: restart needs restart_backoff (how long to "
@@ -1203,7 +1203,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             if (t <= Duration::zero())
                 report.error(at_block(blk.name), "block '" + blk.name + "': input_timeout on '" + port + "' must be positive");
         }
-        // Devices (§4.7): how often one outside a group reads, actuate, and whether it is opened in this graph
+        // Devices: how often one outside a group reads, actuate, and whether it is opened in this graph
         const GraphSpec::Group* grp = nullptr;
         for (const auto& gr : g.groups)
             if (std::find(gr.blocks.begin(), gr.blocks.end(), blk.name) != gr.blocks.end()) grp = &gr;
@@ -1238,7 +1238,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 report.add(std::move(note));
             }
         }
-        // Actuators (§4.7): watchdog overrides of their command ports
+        // Actuators: watchdog overrides of their command ports
         if (!d.safe_stop_handler()) {
             if (!blk.watchdog.empty())
                 report.error(at_block(blk.name), "block '" + blk.name + "': watchdog applies to actuators (blocks with "
@@ -1269,7 +1269,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         for (const auto& p : d.serves) check_port(p.name);
     }
 
-    // Cross-box connections (§4.3 §4.5)
+    // Cross-box connections
     // (source output, receiving box, into latest inputs) -> its first connection: those share one subscription
     std::map<std::tuple<std::size_t, std::size_t, std::string, bool>, std::size_t> one_subscription;
     for (std::size_t e = 0; e < m.edges.size(); ++e) {
@@ -1280,7 +1280,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         const std::string ref = "connection '" + m.names[edge.from.block] + "." + out.name + " -> " +
                                 m.names[edge.to.block] + "." + in.name + "' (box '" + m.box[edge.from.block] +
                                 "' -> '" + m.box[edge.to.block] + "')";
-        {  // one subscription, one transport (§4.3 同機快速連線): the same link, or none, on each of them
+        {  // one subscription, one transport: the same link, or none, on each of them
             const auto [it, fresh] = one_subscription.emplace(
                 std::make_tuple(edge.from.block, edge.from.port, m.box[edge.to.block], in.trigger == Trigger::latest), e);
             if (!fresh && m.edge_link[it->second] != m.edge_link[e]) {
@@ -1330,7 +1330,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                                         "'); call connections stay within a box, use ros_service_in / ros_service_out "
                                         "across boxes");
 
-    // ROS boundary blocks (§4.7 §4.12)
+    // ROS boundary blocks
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
         const auto& blk = g.blocks[b];
@@ -1411,7 +1411,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
     }
 
-    // Threads (§4.3): workers + the extra threads blocks declare, per box and for all boxes (one machine for now)
+    // Threads: workers + the extra threads blocks declare, per box and for all boxes (they run on one machine)
     {
         const std::size_t hw = std::thread::hardware_concurrency();
         const std::size_t cores = g.cores ? *g.cores : hw;
@@ -1425,7 +1425,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 report.error(at_block(m.names[b]), "block '" + m.names[b] + "': threads must be at least 1 (it counts the worker that runs the block)");
             per_box[m.box[b]] += m.threads[b] > 1 ? m.threads[b] - 1 : 0;
         }
-        for (const auto& gr : g.groups)  // each group's own thread (§4.3 groups), in its members' box
+        for (const auto& gr : g.groups)  // each group's own thread, in its members' box
             for (std::size_t b = 0; b < m.desc.size(); ++b)
                 if (!gr.blocks.empty() && m.names[b] == gr.blocks[0]) ++per_box[m.box[b]];
         for (std::size_t b = 0; b < m.desc.size(); ++b) {  // a device that reads, outside a group: its own thread too
@@ -1455,11 +1455,11 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                                       std::to_string(cores) + " cores of " + where);
     }
 
-    // Taps (§4.10) and the reserved box name
+    // Taps and the reserved box name
     if (g.boxes.count("tap"))
         report.error(at_box("tap"), "box name 'tap' is reserved: tap topics are /fw/tap/<box>/<block>/<port>");
     for (const auto& t : g.taps) {
-        if (!t.trace.empty() || !t.key.empty()) {  // a behavior block's trace or key (§4.13)
+        if (!t.trace.empty() || !t.key.empty()) {  // a behavior block's trace or key
             const std::string& ref = t.trace.empty() ? t.key : t.trace;
             const std::string blk = t.trace.empty() ? t.key.substr(0, t.key.find('/')) : t.trace;
             const std::string what = t.trace.empty() ? "tap on key '" + t.key + "'" : "trace tap on '" + t.trace + "'";
@@ -1542,7 +1542,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             report.error(at_port(t.output), "tap: " + why);
     }
 
-    // ROS service blocks (§4.7)
+    // ROS service blocks
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
         const auto& blk = g.blocks[b];
@@ -1571,7 +1571,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
     }
 
-    // Sync options without sync ports; a sync port without upstream never aligns (§4.3)
+    // Sync options without sync ports; a sync port without upstream never aligns
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
         const auto& name = g.blocks[b].name;
@@ -1590,7 +1590,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             report.error(at_block(name), "block '" + name + "': SYNC_EXACT / SYNC_SLOP need sync ports");
     }
 
-    // Hardware (plan isaac-sim D10): a FW_HARDWARE port takes its values from the robot only
+    // Hardware: a FW_HARDWARE port takes its values from the robot only
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
         if (d.kind == BlockKind::fs_plugin) continue;
@@ -1633,7 +1633,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 report.warning(at_port(ref).code("unconnected"), "input '" + ref + "' is not connected; its handler is never triggered by it");
                 continue;
             }
-            if (in.params) {  // a parameter port: its DEFAULTs, when every field has one (§4.8)
+            if (in.params) {  // a parameter port: its DEFAULTs, when every field has one
                 std::string missing;
                 for (const auto& f : in.params->fields)
                     if (!f.default_text) missing += (missing.empty() ? "" : ", ") + f.key;
@@ -1654,7 +1654,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
     }
 
-    // Lifecycle callbacks (§4.8): data has not flowed at configure / activate, and need not have reached every port
+    // Lifecycle callbacks: data has not flowed at configure / activate, and need not have reached every port
     // by deactivate / cleanup; a latest port they use has a value only from a guaranteed source (or its DEFAULTs,
     // INIT), else the parameter is fw::Optional
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
@@ -1689,7 +1689,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
     }
 
-    // Resource ports (§4.4): each is connected to a resource of its box
+    // Resource ports: each is connected to a resource of its box
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
         if (d.kind == BlockKind::resource) continue;
@@ -1706,7 +1706,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
     }
 
-    // Call connections (§4.3)
+    // Call connections
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
         for (std::size_t k = 0; k < d.calls.size(); ++k) {
@@ -1736,7 +1736,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
     }
 
-    // Cycles (§4.3 R1 / R2 / R5), analysed per handler
+    // Cycles, analysed per handler
     const HandlerGraph hg = build_handler_graph(m);
     const auto cycle = find_trigger_cycle(hg);
     if (!cycle.empty()) {
@@ -1751,7 +1751,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
         report.error(on_cycle.code("R1"), os.str());
     }
-    // R3 (§4.3): no sync port on a cycle, whatever its connections (latest and call connections count)
+    // R3: no sync port on a cycle, whatever its connections (latest and call connections count)
     {
         std::vector<char> seen(hg.nodes.size());
         std::vector<std::size_t> stack, came_from(hg.nodes.size());
@@ -1780,7 +1780,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                                         "latest input instead");
         }
     }
-    // R6 (§4.3 EOS): the wait graph must have no cycle. Data handlers' cycles are R1's; what is left are outputs of
+    // R6: the wait graph must have no cycle. Data handlers' cycles are R1's; what is left are outputs of
     // ON_EOS / PERIOD, which end only with their block.
     if (cycle.empty()) {
         const auto wg = build_wait_graph(g, m);
@@ -1811,7 +1811,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             report.error(where.code("R6"), os.str());
         }
         // ON_EOS that waits, through the chain, for a ROS input or ros_service_in is never called, in any mode: the
-        // framework does not end them for the user (§4.3). A built-in writer (out://, state://) is reported only
+        // framework does not end them for the user. A built-in writer (out://, state://) is reported only
         // when its chain passes no block already reported: behind one, it says nothing new, and it closes its file
         // at cleanup anyway; alone, it is the only sign the data never ends (a job that never finishes)
         std::set<std::size_t> reported_ends;
@@ -1835,7 +1835,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
         // A tree whose loop asks for its next tick again and again keeps the box from being quiescent, and a block
         // that ends by the sources rule waits for exactly that. Behind such a block the tree's input never ends,
-        // so the loop is never stopped: neither ends, nor does the box (§4.3). Whether the loop stops by itself
+        // so the loop is never stopped: neither ends, nor does the box. Whether the loop stops by itself
         // (its child fails, or succeeds) is not known here, so this is a warning; a loop that waits (a stateful
         // leaf, Sleep, Delay, WaitValueUpdate) leaves the box quiescent meanwhile and is not reported.
         std::vector<std::size_t> ender(wg.waits.size(), static_cast<std::size_t>(-1));  // end node -> its block
@@ -1883,7 +1883,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                                (behind == b ? "" : ", or give '" + g.blocks[behind].name + "' a trigger input"));
         }
     }
-    // One mcap driver per graph (§4.7): several files go to the same one
+    // One mcap driver per graph: several files go to the same one
     {
         std::vector<std::string> players;
         for (std::size_t b = 0; b < m.desc.size(); ++b)
@@ -1895,7 +1895,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                                     "); use one, with file: [a.mcap, b.mcap] for several files");
         }
     }
-    // mode: job with a trigger source that never ends (§4.3 EOS)
+    // mode: job with a trigger source that never ends
     if (g.mode == Mode::job) {
         for (std::size_t b = 0; b < m.desc.size(); ++b) {
             const auto& d = *m.desc[b];
@@ -1970,7 +1970,7 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
         ++lb;
     }
 
-    // (source block, output, into latest inputs) -> remote_in: latest inputs get their own subscription (§4.3)
+    // (source block, output, into latest inputs) -> remote_in: latest inputs get their own subscription
     std::map<std::tuple<std::size_t, std::size_t, bool>, std::size_t> in_of;
     for (std::size_t e = 0; e < w.edges.size(); ++e) {
         const auto& edge = w.edges[e];
@@ -1984,7 +1984,7 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
             q.reliability = Reliability::reliable;
             q.depth = std::max<std::size_t>(q.depth, 100);
         }
-        // The graph's link, else the run's profile (§4.3 同機快速連線)
+        // The graph's link, else the run's profile
         const Link link = w.edge_link[e] ? *w.edge_link[e] : g.profile == Profile::prod ? Link::shm : Link::ros;
         if (from && to) {
             m.edges.push_back({{*from, edge.from.port}, {*to, edge.to.port}});
@@ -1992,7 +1992,7 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
             m.edge_link.push_back(w.edge_link[e]);
             m.targets[*from][edge.from.port].push_back({*to, edge.to.port});
         } else if (from) {
-            // One publisher per output: reliable if any connection needs it, depth the largest (§4.3)
+            // One publisher per output: reliable if any connection needs it, depth the largest
             auto& slot = m.remote_of[*from][edge.from.port];
             if (!slot) {
                 slot = m.remote_out.size();
@@ -2020,7 +2020,7 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
                 r.to_boxes.push_back(w.box[edge.to.block]);
             if (link == Link::ros) {
                 r.over_ros = true;
-            } else {  // one reader per subscription the receiving box would have (§4.3)
+            } else {  // one reader per subscription the receiving box would have
                 const std::string reader = w.box[edge.to.block] + (q.latest ? "#latest" : "#stream");
                 if (std::find(r.shm_readers.begin(), r.shm_readers.end(), reader) == r.shm_readers.end())
                     r.shm_readers.push_back(reader);
@@ -2049,7 +2049,7 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
             m.remote_in_targets[it->second].push_back({*to, edge.to.port});
         }
     }
-    // ROS boundary ports (§4.7 §4.12)
+    // ROS boundary ports
     for (std::size_t b = 0; b < w.desc.size(); ++b) {
         if (!local[b]) continue;
         const auto& d = *w.desc[b];

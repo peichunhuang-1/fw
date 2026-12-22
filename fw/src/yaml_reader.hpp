@@ -1,6 +1,6 @@
 #pragma once
 
-// Reading YAML for the graph file and tree files (appendix B): every error with file:line:col, all reported at once,
+// Reading YAML for the graph file and tree files: every error with file:line:col, all reported at once,
 // unknown keys with a "did you mean" hint (never corrected).
 
 #include <algorithm>

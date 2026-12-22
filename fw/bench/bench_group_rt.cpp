@@ -1,4 +1,4 @@
-// Suite 1A (plan 2026-12-03 benchmark §2.1): how steadily a control-loop group runs, and what its priority settings
+// Suite 1A: how steadily a control-loop group runs, and what its priority settings
 // buy under load. Not a ctest (its numbers are the machine's); bench/run_bench.py runs it.
 //
 // The loop is the shape of a real one: a device reads (ON_READ) -> an algorithm (the PID) -> an actuator (ON +
@@ -40,7 +40,7 @@
 //                  [--cycles N] [--work-us U]
 //
 // quick: 3 s per case (21 cases, about 1.5 min); standard: 40 s per case (about 15 min). --cycles N runs N cycles
-// per case instead (the plan's 100,000 for a p99.99 that means something: about 100 s per case at 1 kHz).
+// per case instead (100,000 for a p99.99 that means something: about 100 s per case at 1 kHz).
 
 #include <sys/mman.h>
 #include <sys/resource.h>

@@ -3,12 +3,12 @@
 //   fw bt import <file.xml> <dir> [--force] [--json]
 //   fw bt export <tree.yaml> [-o <file.xml>] [--json]
 //       BT.CPP XML (BTCPP_format 4) to tree files under <dir> (in the project's graphs/), and a tree file with its
-//       SubTrees to one XML document (§4.13, M8 S5).
+//       SubTrees to one XML document.
 #include "cli.hpp"
 
 namespace fw_cli {
 namespace {
-// ---- fw bt (§4.13, M8 S5): BT.CPP XML <-> tree files ----
+// ---- fw bt: BT.CPP XML <-> tree files ----
 fw::btxml::Catalog bt_catalog() {
     std::vector<std::string> manifests;
     for (const auto& p : fw::read_package_index().packages) manifests.push_back(p.json);
@@ -68,7 +68,7 @@ std::string under_graphs(const fs::path& p, std::string& graphs, const char* wha
 int bt(int argc, char** argv) {
     if (argc < 1) return usage();
     const std::string sub = argv[0];
-    if (sub == "trace") return fw::rec::bt_trace_command(argc - 1, argv + 1);  // §6 M9 S1b-3
+    if (sub == "trace") return fw::rec::bt_trace_command(argc - 1, argv + 1);
     std::vector<std::string> args;
     bool force = false, json = false;
     std::string out;

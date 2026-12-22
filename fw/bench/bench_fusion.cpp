@@ -1,7 +1,7 @@
-// M7 S0: cost of runtime fusion (§4.10 A), to decide whether compile-time fusion (`fw freeze`, §4.10 B) is worth it.
+// Cost of runtime fusion, to decide whether compile-time fusion (`fw freeze`) is worth it.
 //
 // Measures, inside one Container (no ROS):
-//   chain/N   push -> N fwd blocks -> sink. The downstream of a block continues on the same worker (§4.3), so the
+//   chain/N   push -> N fwd blocks -> sink. The downstream of a block continues on the same worker, so the
 //             slope over N is the cost of one in-box edge and the intercept is the hand-off from push to a worker.
 //   fanout    src -> {sink A, sink B}: one downstream continues inline, the other is dispatched to a worker.
 //   period    a PERIOD(1ms) block -> chain of 4 -> sink: lateness of each tick and end-to-end latency.

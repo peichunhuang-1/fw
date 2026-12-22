@@ -1,4 +1,4 @@
-// What the unsaved parameter changes panel shows (§4.9). Separate from VS Code so that a test can run it. The pending
+// What the unsaved parameter changes panel shows. Separate from VS Code so that a test can run it. The pending
 // layer belongs to the whole project; a group is committed or discarded whole.
 
 // One line of fw_agent's diff

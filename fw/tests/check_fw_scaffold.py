@@ -1,4 +1,4 @@
-"""fw scaffold (§4.9): where a block's file goes, what it says, what stops the build, and that an existing file stays.
+"""fw scaffold: where a block's file goes, what it says, what stops the build, and that an existing file stays.
 
 usage: check_fw_scaffold.py <fw> <scratch dir> <c++ compiler> <fw include dir>
 """
@@ -62,7 +62,7 @@ r = run("custom", "--kind", "algorithm", "--input", "x=sample/Counts", "--output
 path = os.path.join(project, "algorithms", "custom", "custom.cpp")
 text = open(path).read()
 check("TODO_sample_Counts" in text and "TODO_type" in text, text)
-# ... and says so as it writes it, with flags as with a spec (ui-lab 04 F5: a TODO_ found only by reading the file)
+# ... and says so as it writes it, with flags as with a spec
 check("warning: fw cannot name sample/Counts" in r.stderr and "warning: 'y' is given no type" in r.stderr,
       "an unknown type and a missing one are warned of: %s" % r.stderr)
 ok, err = compiles(path)
@@ -168,7 +168,7 @@ open(path, "w").write(text.replace("TODO_Read_or_Write", "fw::Read").replace("TO
 ok, err = compiles(path)
 check(ok, "a class with its resource decided compiles: " + err)
 
-# Every role given (M6 / M8 supplement B1): no TODO_ is left, and it compiles as it is
+# Every role given: no TODO_ is left, and it compiles as it is
 def written(name, *args, folder="algorithms"):
     r = run(name, *args, "--root", project)
     path = os.path.join(project, folder, name, name + ".cpp")
@@ -194,7 +194,7 @@ text = written("clock", "--kind", "algorithm", "--period", "2s", "--output", "y=
 check("PERIOD(std::chrono::seconds(2))" in text and "void clock(std::int32_t& y)" in text, text)
 text = written("tick", "--kind", "driver", "--period", "250us", "--output", "n=fw/int32", folder="drivers")
 check("ctx.sleep_period(std::chrono::microseconds(250))" in text, text)
-# An algorithm that writes a device (an actuator, §4.7): an :device output makes it a class with an ON per command,
+# An algorithm that writes a device (an actuator): an :device output makes it a class with an ON per command,
 # ON_EMERGENCY, WATCHDOG and a SAFE_STOP that EMITS the :device outputs only; algorithms/<name>/
 text = written("wheels", "--kind", "algorithm", "--input", "cmd=fw/float64", "--input", "trim=fw/float64:trigger",
                "--input", "k=fw/bool:latest", "--emergency", "estop=fw/bool", "--watchdog", "cmd=200ms",
@@ -232,7 +232,7 @@ r = run("bad_drv", "--kind", "driver", "--output", "y=fw/int32:device", "--root"
 check(r.returncode == 1 and "an algorithm's output" in r.stderr, ":device on a driver: " + r.stderr)
 r = run("bad_kind", "--kind", "actuator", "--input", "x=fw/int32", "--output", "y=fw/int32", "--root", project)
 check(r.returncode != 0, "--kind actuator is gone: an algorithm with an :device output")
-# A device (§4.7): a class; ON_READ emits its outputs, an ON per trigger input writes, latest inputs open it; devices/<name>/
+# A device: a class; ON_READ emits its outputs, an ON per trigger input writes, latest inputs open it; devices/<name>/
 text = written("enc", "--kind", "device", "--input", "k=fw/bool:latest", "--input", "cmd=fw/float64",
                "--output", "angle=fw/float64", "--period", "2ms", folder="devices")
 check("void open(const bool& k)" in text and "void read(fw::ReadContext& ctx)" in text and
@@ -275,7 +275,7 @@ check("fw::Write<std::int32_t> m, fw::Read<std::int32_t> n" in text, text)
 written("bt_look", "--kind", "bt_condition", "--input", "x=fw/int32", "--resource", "m=fw/int32:read")
 written("bt_long", "--kind", "bt_stateful", "--input", "x=fw/int32", "--resource", "m=fw/int32:write", "--output", "o=fw/int32")
 written("bt_cls", "--kind", "bt_action", "--class", "--resource", "m=fw/int32:read", "--inout", "c=fw/int32")
-# What the tree editor's New block questions give (B4): every input :latest, every resource read or write
+# What the tree editor's New block questions give: every input :latest, every resource read or write
 written("bt_q_cond", "--kind", "bt_condition", "--input", "x=fw/float64:latest", "--resource", "m=fw/int32:read", "--class")
 written("bt_q_long", "--kind", "bt_stateful", "--input", "g=fw/int32:latest", "--output", "o=fw/bool", "--inout", "c=fw/int32",
         "--resource", "m=fw/int32:read")
@@ -519,7 +519,7 @@ rows = {t["id"]: t["wire"] for t in listed}
 check([rows.get("deps/" + n, "-") for n in ("Hand", "Wired", "Folded", "Alias", "After")] ==
       [None, "nav_msgs/msg/OccupancyGrid", "std_msgs/msg/Header", "GridMsg", None], "the wire of a declared type: " + str(rows))
 os.remove(os.path.join(root, "types", "by_hand.hpp"))
-# A robot's hardware (FW_HARDWARE, plan isaac-sim D10) is there too, by its C++ name as parameters are
+# A robot's hardware (FW_HARDWARE) is there too, by its C++ name as parameters are
 open(os.path.join(root, "params", "geometry.hpp"), "w").write(
     '#pragma once\n#include "fw/fw.hpp"\n\nnamespace deps {\nstruct Geometry {\n    double radius = 0;\n};\n}  // namespace deps\n\n'
     'FW_HARDWARE(deps::Geometry, FIELD(radius, UNIT("m"), DESC("the wheels\' radius")))\n')
@@ -536,7 +536,7 @@ check(r.returncode == 0 and '#include "types/goal.hpp"' in text and '#include "p
 ok, err = compiles(path, root)
 check(ok, "a block of the new struct and parameters compiles as it is: " + err + text)
 
-# ---- --kind hardware: FW_HARDWARE, what an algorithm needs of the robot's hardware (plan isaac-sim D10) ----
+# ---- --kind hardware: FW_HARDWARE, what an algorithm needs of the robot's hardware ----
 r = run("Chassis", "--kind", "hardware", "--field", "wheel_radius:double:mm", "--field", "max_speed:double:rad/s",
         "--field", "poles:int:1", "--field", "has_brake:bool", "--field", "model:string", "--root", root)
 path = os.path.join(root, "params", "chassis.hpp")
@@ -588,7 +588,7 @@ check(r.returncode == 0 and '#include "params/chassis.hpp"' in text and "const d
 ok, err = compiles(path, root)
 check(ok, "a block of the scaffolded hardware compiles as it is: " + err + text)
 
-# ---- --kind adapter: a TypeAdapter between a type of the project and a .msg (plan isaac-sim D4) ----
+# ---- --kind adapter: a TypeAdapter between a type of the project and a .msg ----
 def ros_includes():
     out = []
     for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(":"):
@@ -614,7 +614,7 @@ check("struct rclcpp::TypeAdapter<deps::Goal, geometry_msgs::msg::Point> {" in t
 cmake, xml = both(root)
 check("find_package(geometry_msgs REQUIRED)" in cmake and "${geometry_msgs_TARGETS}" in cmake and "<depend>geometry_msgs</depend>" in xml,
       "the package finds and links the message: " + cmake + xml)
-# The type's header includes it, after the struct, and registers the message (plan sim-usability A5): the type crosses as
+# The type's header includes it, after the struct, and registers the message: the type crosses as
 # the message, and its header compiles with the TODO bodies
 goal = os.path.join(root, "types", "goal.hpp")
 g = open(goal).read()

@@ -1,4 +1,4 @@
-// A placed sub-graph's interface (UX plan §2.2, §2.4), as the extension read its *.subgraph.yaml: what the canvas
+// A placed sub-graph's interface, as the extension read its *.subgraph.yaml: what the canvas
 // draws on the instance's folded node. The extension and the pages both read it.
 
 export interface SubgraphPortInfo {

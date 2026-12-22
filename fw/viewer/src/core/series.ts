@@ -1,4 +1,4 @@
-// A live curve as the page keeps it (§6 M9 S5-5): the host sends a curve whole once, then only what came and how much
+// A live curve as the page keeps it: the host sends a curve whole once, then only what came and how much
 // left at its front, so that a refresh over a slow link (Remote SSH) costs what came, not the whole window. No VS Code
 // and nothing of the host here: the page bundles it.
 import type { Series } from "../protocol";

@@ -1,4 +1,4 @@
-// Suite 2B (plan 2026-12-03 benchmark §3.3): a long run under a mixed load, sampled once a second, to tell an
+// Suite 2B: a long run under a mixed load, sampled once a second, to tell an
 // allocator's plateau from memory that keeps growing. Not a ctest; bench/run_bench.py runs it in the soak profile.
 //
 // The load, in one box of this process:
@@ -28,7 +28,7 @@
 // What it can see depends on the run's length: frames in flight move the heap by 6 MB at a time, so a leak shows once
 // it outgrows that. In 45 s a clean run's slopes still wander by a few hundred MB/h; an hour, about 10 MB/h.
 //
-// Before the soak, a self-check (plan §6.1) in a forked child process: 45 s of the same load with a leak injected (one
+// Before the soak, a self-check in a forked child process: 45 s of the same load with a leak injected (one
 // fresh 1 MB block kept every 100 frames by each of the 4 holders, about 4 GB/h) must be reported a leak, and 45 s without must not. The report
 // says whether it passed (calibration_ok); --no-self-check skips it.
 //

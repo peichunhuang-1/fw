@@ -1,4 +1,4 @@
-// Devices and actuators (§4.7): registration; an actuator's SAFE_STOP at each of its points (deactivate, a handler that
+// Devices and actuators: registration; an actuator's SAFE_STOP at each of its points (deactivate, a handler that
 // threw, watchdog, emergency, EOS, a restart) and the stop values it sends its device; the watchdog and its graph
 // override, the emergency latch; a device's writes (at once, on the writer's thread), reads (at its period outside a
 // group; one that finds a write running waits for it), a write that throws, and that a device is not opened during a
@@ -107,7 +107,7 @@ struct Lamp {
     }
 };
 
-// Parameters as an algorithm takes them: a latest input of a FW_PARAMS type (§4.8)
+// Parameters as an algorithm takes them: a latest input of a FW_PARAMS type
 struct Limits {
     double max_speed = 0;
     std::string brake;
@@ -320,7 +320,7 @@ TEST_CASE(a_command_after_a_gap_the_timer_missed_trips_the_watchdog_first) {
 
 // The stop value is stamped with the ROS time, but not before the last command the actuator handled since activate:
 // in lockstep the clock can be a step behind the data, and what the actuator sends would go back in time
-// (2026-12-21-isaac-s7-last-command-unread). A new activate starts over (a world's reset sets its time back).
+// (docs/plans/issues/2026-12-21-isaac-s7-last-command-unread.md). A new activate starts over (a world's reset sets its time back).
 TEST_CASE(the_stop_value_is_not_stamped_before_the_last_command) {
     reset();
     auto clock = std::make_shared<StepClock>();
@@ -590,7 +590,7 @@ TEST_CASE(parameters_reach_the_commands_and_safe_stop) {
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     c.push("w.cmd", fw::make_msg(9, fw::Time{1}));
     CHECK(wait_until([] { return count("write:5") == 1; }));
-    std::ofstream(root / "config" / "limits.yaml") << "max_speed: 3\nbrake: release\n";  // hot reload (§4.8)
+    std::ofstream(root / "config" / "limits.yaml") << "max_speed: 3\nbrake: release\n";  // hot reload
     CHECK(wait_until([&] {
         c.push("w.cmd", fw::make_msg(9, fw::Time{1}));
         std::this_thread::sleep_for(20ms);
@@ -658,6 +658,6 @@ TEST_CASE(load_checks) {
 }
 
 int main() {
-    fw::register_config_source();  // config:// for the parameters test; the graphs here are built in code (§4.8)
+    fw::register_config_source();  // config:// for the parameters test; the graphs here are built in code
     return fwtest::run_all();
 }

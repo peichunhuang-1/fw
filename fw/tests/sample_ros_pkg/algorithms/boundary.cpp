@@ -21,7 +21,7 @@ inline void pose2_view(const Pose2& p, geometry_msgs::msg::Point& out) {
     out.x = p.x;
     out.y = p.y;
 }
-// fw params end to end (§4.8): a parameter changed through fw_agent reaches a running fw_container
+// fw params end to end: a parameter changed through fw_agent reaches a running fw_container
 struct Offset {
     double dz = 0;
 };
@@ -43,7 +43,7 @@ void slow_relay(const geometry_msgs::msg::PoseStamped& in, geometry_msgs::msg::P
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     out = in;
 }
-// fw_container's outer process (§5): z = -1 crashes the process, z = -2 holds the handler for 30 s (a deactivate
+// fw_container's outer process: z = -1 crashes the process, z = -2 holds the handler for 30 s (a deactivate
 // cannot stop in stop_timeout); other poses are relayed with z + 1
 void pose_crash(const geometry_msgs::msg::PoseStamped& in, geometry_msgs::msg::PoseStamped& out) {
     if (in.pose.position.z == -1) std::abort();
@@ -55,7 +55,7 @@ void pose_offset(const geometry_msgs::msg::PoseStamped& in, const sample::Offset
     out = in;
     out.pose.position.z += o.dz;
 }
-// Stands for a block with global state (§5 RESTART_PROCESS): a cleanup of its box restarts the process
+// Stands for a block with global state (RESTART_PROCESS): a cleanup of its box restarts the process
 struct PoseGlobal {
     void on_pose(const geometry_msgs::msg::PoseStamped&) {}
 };
@@ -69,7 +69,7 @@ void pose_burst(fw::DriverContext& ctx) {
     }
     ctx.eos();
 }
-// A live stream to watch (§6 M9 S5-11): 80 poses 50 ms apart, then EOS
+// A live stream to watch: 80 poses 50 ms apart, then EOS
 void pose_drip(fw::DriverContext& ctx) {
     for (int k = 1; k <= 80 && ctx.ok(); ++k) {
         geometry_msgs::msg::PoseStamped m;
@@ -86,13 +86,13 @@ struct PoseCount {
     void on_pose(const geometry_msgs::msg::PoseStamped&) { ++n; }
     void on_eos(const geometry_msgs::msg::PoseStamped&) {}
 };
-// Says how many poses reached it (fw launch test: a job loses nothing across boxes, §4.3)
+// Says how many poses reached it (fw launch test: a job loses nothing across boxes)
 struct PoseTally {
     int n = 0;
     void on_pose(const geometry_msgs::msg::PoseStamped&) { ++n; }
     void on_eos() { std::fprintf(stderr, "tallied %d poses\n", n); }
 };
-// A behavior block's leaf (§4.13): a pose with x > 0 succeeds; and the count of its tree's results, across boxes
+// A behavior block's leaf: a pose with x > 0 succeeds; and the count of its tree's results, across boxes
 fw::bt::Status pose_ok(const geometry_msgs::msg::PoseStamped& p) {
     return p.pose.position.x > 0 ? fw::bt::Status::SUCCESS : fw::bt::Status::FAILURE;
 }

@@ -1,5 +1,5 @@
-// Call connections (§4.3) and the handler context (§4.1): exactly one reply per call, R4 deferral,
-// MAX_INFLIGHT, real-time timeouts, draining, load-time checks.
+// Call connections and the handler context: exactly one reply per call, calls sent after the handler
+// returns, MAX_INFLIGHT, real-time timeouts, draining, load-time checks.
 
 #include <algorithm>
 #include <atomic>
@@ -418,7 +418,7 @@ TEST_CASE(expired_requests_leave_the_queue) {
 
 TEST_CASE(abandoned_replies_drain_before_discarding) {
     // The abandoned reply makes the notifier emit 'done', which the waiter's blocked job waits for: the job
-    // must run, not be discarded together with the request (§4.3 drain, step 2 b before c).
+    // must run, not be discarded together with the request (draining runs what is queued before it drops requests).
     Logs logs;
     fw::GraphSpec g;
     g.add("n", "Notifier").add("p", "GatedProvider").add("w", "waiter");
@@ -496,7 +496,7 @@ TEST_CASE(call_load_checks) {
         g.add("c", "Caller").add("m", "Middle").add("p", "Provider").connect("c.align", "m.in").connect("m.out", "p.align");
         auto r = fw::Container(g).validate();
         CHECK(r.ok() && has(r.warnings, "call timeout chain: 'c.align' (100 ms)"));
-        for (const auto& d : r.diagnostics) {  // What it marks on the graph (§4.9): both connections
+        for (const auto& d : r.diagnostics) {  // What it marks on the graph: both connections
             if (d.where.rule != "call_chain") continue;
             const std::vector<std::pair<std::string, std::string>> edges{{"c.align", "m.in"}, {"m.out", "p.align"}};
             CHECK(d.where.edges == edges);

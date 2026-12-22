@@ -1,4 +1,4 @@
-# fw (§5): source after ROS 2 Humble, before a project's install/setup.bash:
+# fw: source after ROS 2 Humble, before a project's install/setup.bash:
 #   source /opt/ros/humble/setup.bash && source /opt/fw/setup.bash
 # Puts fw's CLI, libraries, CMake package (find_package(fw)), fw_msgs and built-in blocks (ament index) in reach.
 

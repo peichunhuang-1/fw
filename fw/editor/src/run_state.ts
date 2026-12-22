@@ -1,4 +1,4 @@
-// What the Run and Stop buttons show (§4.9). Separate from VS Code so that a test can run it. The agent tells what runs;
+// What the Run and Stop buttons show. Separate from VS Code so that a test can run it. The agent tells what runs;
 // the process we started only covers the time before its boxes appear and after they are gone.
 import * as crypto from "node:crypto";
 import type { BoxInfo } from "./agent_client";

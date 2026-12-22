@@ -67,7 +67,7 @@ EDGES = {
     "s2": ["imu.imu -> imu_seen.imu", "joints.js -> js_seen.js", "truth.pose -> truth_seen.odom"],
     "s3": ["wave.out -> act.cmd", "act.out -> wheels.cmd", "wheels.speeds -> speeds.js"],
     "s5": ["truth.pose -> truth_seen.odom", "truth.pose -> go.pose", "go.out -> wheels.cmd", "wheels.speeds -> speeds.js",
-           "robot://rover/hardware -> go.hw"],  # its wheel radius and track: the rover's (plan isaac-sim D10)
+           "robot://rover/hardware -> go.hw"],  # its wheel radius and track: the rover's
 }
 # What reaches each output, at least so often per second of the world's time (JsWave: 50/s; the rover's imu 200/s)
 EXPECT = {
@@ -154,7 +154,7 @@ def epoch_parts(cmds):
     """The commands per epoch, by their stamps (the truth each answers; a stop has 0): an epoch starts where they go
     back by more than a second. Not at any step back: the stop value at the reset is stamped with the box's clock
     (SAFE_STOP at deactivate), which in lockstep can be a step behind the truth the last command answered: the
-    world publishes a step's truth before its /clock (2026-12-21-isaac-s7-last-command-unread)"""
+    world publishes a step's truth before its /clock"""
     split, cur = [], None
     for m in cmds:
         if stamp(m) == 0:
@@ -224,7 +224,7 @@ instance = (", instance: %s" % args.instance) if args.instance else ""
 # The graph runs in the world: s1 binds nothing to it, so sim: says so, as the editor leaves it (sim.md); without it
 # the graph has no sim target (85fe765) and fw check --target sim refused s1
 mode = "sim: { mode: lockstep }\n" if args.stage == "s7" else "sim: {}\n" if args.stage == "s1" else ""
-# The robot (plan isaac-sim D10) is "rover" in the graph, as the edges name it (robot://rover/hardware); its kind is
+# The robot is "rover" in the graph, as the edges name it (robot://rover/hardware); its kind is
 # its robot.yaml's name
 robot_yaml = os.path.abspath(args.robot)
 if os.path.isdir(robot_yaml):
@@ -345,7 +345,7 @@ try:
         # Read on until the last epoch's commands are all here but its last step's: in lockstep the world steps only
         # when the box is done, after its command, so they were sent; this node takes one message at a time, the two
         # topics in turn, and a command can still be queued behind the next step's truth
-        # (2026-12-21-isaac-s7-last-command-unread)
+        # (docs/plans/issues/2026-12-21-isaac-s7-last-command-unread.md)
         def unread():
             parts = epoch_parts(cmds)  # the last epoch's commands, as lockstep_pairs splits them
             have = {round(stamp(m), 6) for m in (parts[-1] if parts else [])}

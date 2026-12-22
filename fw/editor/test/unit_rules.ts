@@ -1,4 +1,4 @@
-// The editor's group and binding rules decide as fw check does (refactor plan phase 4): the cases of
+// The editor's group and binding rules decide as fw check does: the cases of
 // tests/fixtures/rules (README.md there), on each graph as the canvas has it from what fw says of it (fw.json, which the
 // ctest rules keeps current). fw check's side of the same cases is tests/check_rules.py.
 import assert from "node:assert/strict";

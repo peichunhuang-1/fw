@@ -1,6 +1,6 @@
 #pragma once
 
-// Where tap recordings go and what they carry about their run (§6 M9 R1, R2, R4, S1-9, S1-10)
+// Where tap recordings go and what they carry about their run
 
 #include <string>
 

@@ -1,4 +1,4 @@
-// BT algorithms (§4.13, M8 S1): FW_REGISTER_BT_*, ON_TICK / ON_START / ON_RUNNING / ON_HALTED, fw::bt::Status,
+// BT algorithms: FW_REGISTER_BT_*, ON_TICK / ON_START / ON_RUNNING / ON_HALTED, fw::bt::Status,
 // fw::InOut<T>, FW_ENUM and the literal table.
 
 #include <stdexcept>

@@ -1,7 +1,7 @@
 // fw types.
 //
 //   fw types [--json] [--stdin-files] [--root <project>]
-//       Every type a port can have, for the editor's type picker (§6 M6 / M8 supplement A1): fw's built-in types,
+//       Every type a port can have, for the editor's type picker: fw's built-in types,
 //       the fw types of the common .msg, the types the blocks of built packages use, unbuilt project headers and
 //       msg/*.msg, and the .msg types of the ROS environment (share/<pkg>/msg under AMENT_PREFIX_PATH). With --json,
 //       also lists services (ROS share/<pkg>/srv/*.srv and the project's own service structs with Request/Response).
@@ -10,7 +10,7 @@
 #include "cli.hpp"
 
 namespace fw_cli {
-// ---- fw types (§6 M6 / M8 supplement A1): every type a port can have, for the editor's type picker ----
+// ---- fw types: every type a port can have, for the editor's type picker ----
 
 // The package's name in <root>/package.xml; empty when there is none
 std::string package_name(const std::string& root) {
@@ -111,7 +111,7 @@ std::string types_json(const std::vector<TypeRow>& rows, const std::vector<Servi
 }
 
 // What the headers under params/ and types/ declare and no built block uses yet (so no manifest has it): the first
-// argument of a FW_PARAMS, FW_HARDWARE, FW_REGISTER_TYPE or FW_ENUM (with its names: block editor plan 1.6c) that starts
+// argument of a FW_PARAMS, FW_HARDWARE, FW_REGISTER_TYPE or FW_ENUM (with its names) that starts
 // a line, as it is written. Read from the text (unsaved text overrides disk, and adds unsaved headers):
 // one declared elsewhere, or through a macro of the project's own, is not seen and is typed by hand as before.
 template <typename Add>
@@ -132,7 +132,7 @@ void declared_types(const std::string& root, const std::string& own, const std::
             if (!override_text && !read_text(fs::path(root) / rel, disk)) continue;
             std::istringstream in(override_text ? *override_text : disk);
             for (std::string line; std::getline(in, line);) {
-                // A robot's hardware (FW_HARDWARE, plan isaac-sim D10) is named as parameters are: by its C++ name
+                // A robot's hardware (FW_HARDWARE) is named as parameters are: by its C++ name
                 const bool params = line.rfind("FW_PARAMS(", 0) == 0 || line.rfind("FW_HARDWARE(", 0) == 0;
                 const bool is_enum = line.rfind("FW_ENUM(", 0) == 0;
                 if (!params && !is_enum && line.rfind("FW_REGISTER_TYPE(", 0) != 0) continue;
@@ -184,7 +184,7 @@ void declared_types(const std::string& root, const std::string& own, const std::
     }
 }
 
-// The project's own msg/*.msg not built yet (block editor plan 2a.1): listed as ROS messages under "<own> (not built)"
+// The project's own msg/*.msg not built yet: listed as ROS messages under "<own> (not built)"
 // after ros_message_types so built ones keep "<own>".
 template <typename Add>
 void declared_messages(const std::string& root, const std::string& own, const std::map<std::string, std::string>& unsaved, Add&& add) {
@@ -290,7 +290,7 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
     return rows;
 }
 
-// Every service for CALLS, SERVES and ROS service boundaries (block editor plan 2a.1): the project's own service
+// Every service for CALLS, SERVES and ROS service boundaries: the project's own service
 // structs (paired Request/Response in types/*.hpp), then ROS share/<pkg>/srv/*.srv under AMENT_PREFIX_PATH.
 std::vector<ServiceRow> collect_services(const std::string& root, std::vector<std::string>& errors,
                                          const std::map<std::string, std::string>& unsaved) {

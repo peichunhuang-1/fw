@@ -243,7 +243,7 @@ struct AgentLink::Impl {
     long next_id = 0;                       // proposals waiting for their answer, guarded by mu
     std::map<long, std::string> answered;   // id -> why it failed, empty when it is in the pending layer
     std::set<long> awaited;                 // the ids a propose still waits for: a late answer is not kept
-    // Streams (§6 M9 S5-8): the tap thread queues, the streamer thread writes; reset with each connection
+    // Streams: the tap thread queues, the streamer thread writes; reset with each connection
     std::mutex sq_mu;
     std::condition_variable sq_cv;
     detail::StreamQueue sq;
@@ -375,7 +375,7 @@ struct AgentLink::Impl {
         return c.send(line);
     }
 
-    // An algorithm's proposal (§4.8): sent, then waited for until fw_agent wrote it to the pending layer
+    // An algorithm's proposal: sent, then waited for until fw_agent wrote it to the pending layer
     std::string propose(const std::string& root, const std::string& path, const std::vector<ProposalEntry>& entries) {
         std::string msg = "{\"op\":\"propose\",\"root\":" + json_string(root) + ",\"path\":" + json_string(path) + ",\"entries\":[";
         for (std::size_t i = 0; i < entries.size(); ++i) {
@@ -419,14 +419,14 @@ struct AgentLink::Impl {
             out += "]}";
             first = false;
         }
-        out += "],\"overrides\":[";  // sub-graph instances' config overrides (plan 2026-12-07 §1.3 B): fw params names them
+        out += "],\"overrides\":[";  // sub-graph instances' config overrides: fw params names them
         first = true;
         for (const auto& o : config_held_overrides()) {
             out += std::string(first ? "" : ",") + "{\"instance\":" + json_string(o.instance) + ",\"file\":" + json_string(o.file) +
                    ",\"path\":" + json_string(o.path) + ",\"pointer\":" + json_string(o.pointer) + "}";
             first = false;
         }
-        out += "],\"data\":[";  // data files it holds (§4.4): fw data restore leaves them alone
+        out += "],\"data\":[";  // data files it holds: fw data restore leaves them alone
         first = true;
         for (const auto& p : data::data_held_files()) {
             out += std::string(first ? "" : ",") + json_string(p);
@@ -482,14 +482,14 @@ struct AgentLink::Impl {
                                                            std::chrono::duration_cast<Duration>(std::chrono::duration<double>(
                                                                m["period_s"] ? m["period_s"].as<double>() : 0.0)));
             send(c, "{\"op\":\"tapped\",\"id\":" + m["id"].as<std::string>() + ",\"error\":" + json_string(why) + "}");
-        } else if (op == "stream") {  // a viewer watches it, or nobody does any more (§6 M9 S5-3)
+        } else if (op == "stream") {  // a viewer watches it, or nobody does any more
             std::string why;
             Container::StreamKind k;
             if (!control.container) why = "box '" + box + "' has no control channel";
             else if (!kind_of(m["kind"].as<std::string>(), k)) why = "unknown stream kind '" + m["kind"].as<std::string>() + "'";
             else why = control.container->set_stream(k, m["name"].as<std::string>(), m["on"].as<bool>());
             send(c, "{\"op\":\"tapped\",\"id\":" + m["id"].as<std::string>() + ",\"error\":" + json_string(why) + "}");
-        } else if (op == "resend") {  // a new watcher, or one whose trace lost messages (S5-6)
+        } else if (op == "resend") {  // a new watcher, or one whose trace lost messages
             Container::StreamKind k;
             if (control.container && kind_of(m["kind"].as<std::string>(), k)) control.container->stream_resend(k, m["name"].as<std::string>());
         } else if (op == "proposed") {
@@ -534,7 +534,7 @@ struct AgentLink::Impl {
                     ok = send(*conn, "{\"op\":\"files\",\"files\":" + now + "}");
                     sent_files = std::move(now);
                 }
-                // What it can stream changes as its boxes configure (§6 M9 S5-4)
+                // What it can stream changes as its boxes configure
                 if (control.container)
                     if (std::string now = tappable_json(); ok && now != tappable_sent) {
                         ok = send(*conn, "{\"op\":\"tappable\",\"items\":" + now + "}");

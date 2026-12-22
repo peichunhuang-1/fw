@@ -18,7 +18,7 @@ import { Canvas } from "./graph/canvas";
 import { Palette } from "./graph/palette";
 import { PageGuard, tellPageErrors } from "./page_guard";
 
-const FOCUS = document.body.dataset.group ?? null;  // a group's own tab (§4.3 groups)
+const FOCUS = document.body.dataset.group ?? null;  // a group's own tab
 
 function App() {
   const [graph, setGraph] = useState<GraphView | null>(null);

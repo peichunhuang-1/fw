@@ -1,4 +1,4 @@
-// Container::Core, the runtime of one box (§4.3): the types it runs on and its declaration. container.cpp has
+// Container::Core, the runtime of one box: the types it runs on and its declaration. container.cpp has
 // the public Container and the few helpers above Core's first section; container_<part>.cpp has the bodies of
 // Core's methods by its sections (each section's line below names its file). Only these files include it.
 #pragma once
@@ -77,7 +77,7 @@ inline std::string ms_text(double nanoseconds) {
 }
 
 // Waits until an atomic counter is zero. The side that brings it to zero notifies without taking mu (it may be a
-// higher-priority thread than the waiter, §5), so a notify can fall between the waiter's check and its wait: the
+// higher-priority thread than the waiter), so a notify can fall between the waiter's check and its wait: the
 // short wait bounds that delay.
 inline bool wait_counter_zero(const std::atomic<std::size_t>& n, std::mutex& mu, std::condition_variable& cv,
                               SteadyTime deadline) {
@@ -98,7 +98,7 @@ public:
     ~WorkerPool() {
         if (!threads_.empty()) stop();
     }
-    // init runs first on each worker (the box priority, §5). stand_ins: a worker that has to wait for something
+    // init runs first on each worker (the box priority). stand_ins: a worker that has to wait for something
     // another task holds gets a stand-in (below); not for a pool whose tasks must stay on one thread.
     // name: the threads' name, "<name>-<i>" (set_thread_name; the benchmarks tell the framework's threads apart by it)
     void start(std::size_t n, std::function<void()> init = {}, bool stand_ins = false, std::string name = "fw:worker") {
@@ -118,7 +118,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         return !tasks_.empty();
     }
-    // A worker of a pool is about to sleep until another task gives something up (a resource, §4.4). That task
+    // A worker of a pool is about to sleep until another task gives something up (a resource). That task
     // may be waiting in this pool, and with every worker asleep like this it would never run: for as long as the
     // returned object lives, another thread takes the worker's place. Null when the caller is not such a worker.
     struct StandIn {
@@ -151,7 +151,7 @@ public:
         return s;
     }
     // The process's threads as count() reads them, without the stand-ins: those are the framework's own, not a
-    // block's (the thread budget check, §4.3). A stand-in may start or end while count() reads, so every one alive
+    // block's (the thread budget check). A stand-in may start or end while count() reads, so every one alive
     // at any moment of the reading is left out: those started by its end, less those joined before its start. One is
     // started before its thread exists and joined after its thread ended (join() returns once the kernel marked it
     // exiting, and process_threads() skips such a thread), so a stand-in count() saw is always left out; one it did
@@ -245,10 +245,10 @@ private:
     bool stop_ = false;
 };
 
-// fw::parallel_for (§4.3): set on every thread while it runs a parallel body (nested calls run sequentially)
+// fw::parallel_for: set on every thread while it runs a parallel body (nested calls run sequentially)
 inline thread_local bool in_parallel = false;
 
-// One waiting item's contribution to cross-handler blocking detection (§4.3)
+// One waiting item's contribution to cross-handler blocking detection
 struct Sample {
     SteadyTime at;
     std::int64_t wait_ns;                 // time spent runnable before starting
@@ -259,12 +259,12 @@ struct Item {
     AnyMsg msg;
     std::uint64_t seq;
     SteadyTime arrived;
-    std::optional<SteadyTime> runnable_since;  // unset while blocked (§4.3 data states)
+    std::optional<SteadyTime> runnable_since;  // unset while blocked
     std::vector<std::int64_t> busy_snapshot;
     std::int64_t arrived_ros = 0;  // sync ports with SYNC_TIMEOUT: arrival on the ROS clock
 };
 
-// A group taken out of the sync ports (§4.3), waiting to run. It.msg stays empty; msgs has one per sync port,
+// A group taken out of the sync ports, waiting to run. It.msg stays empty; msgs has one per sync port,
 // empty where an incomplete group has nothing.
 struct SyncGroup {
     Item it;
@@ -274,11 +274,11 @@ struct SyncGroup {
 
 struct InputRt {
     enum class Kind { data, reply, request };
-    Kind kind = Kind::data;  // reply / request: the internal queues of a CALLS / SERVES port (§4.3)
+    Kind kind = Kind::data;  // reply / request: the internal queues of a CALLS / SERVES port
     std::string name;
     Trigger trigger = Trigger::trigger;
     QueueSpec queue{1, QueuePolicy::drop_oldest};
-    bool coalesce = false;  // COALESCE (§4.8)
+    bool coalesce = false;  // COALESCE
     internal::Counter coalesced;
     std::optional<MaxWait> max_wait;
     int handler = -1;  // trigger ports: the handler they trigger
@@ -301,25 +301,25 @@ struct InputRt {
     SteadyTime last_arrival;
     SteadyTime samples_since;  // start of the span the held samples cover
     std::deque<Sample> samples;
-    // input_timeout (§5), ROS clock, guarded by BlockRt::mu
+    // input_timeout, ROS clock, guarded by BlockRt::mu
     std::optional<std::int64_t> timeout_ns;
     std::int64_t last_seen_ns = 0;  // ROS time of the last arrival (activate counts as one)
     bool timed_out = false;
-    std::atomic<bool> upstream_ended{false};  // EOS reached this port (any trigger): input_timeout stops (§5)
-    // An actuator's WATCHDOG (§4.7), ROS clock, guarded by BlockRt::mu: armed by the first command since activate
+    std::atomic<bool> upstream_ended{false};  // EOS reached this port (any trigger): input_timeout stops
+    // An actuator's WATCHDOG, ROS clock, guarded by BlockRt::mu: armed by the first command since activate
     std::optional<std::int64_t> watchdog_ns;
     bool wd_armed = false;
     std::int64_t wd_last_ns = 0;
-    // Sync ports (§4.3): their items wait here for a group and are never runnable themselves
+    // Sync ports: their items wait here for a group and are never runnable themselves
     internal::Counter sync_unmatched;
     internal::Counter sync_out_of_order;
     std::optional<std::int64_t> sync_last;  // the last stamp taken in
     bool sync_warned = false;
 };
 
-// A block's group of sync ports (§4.3); guarded by BlockRt::mu
+// A block's group of sync ports; guarded by BlockRt::mu
 struct SyncRt {
-    // Items lost before the first group ever formed: warned once per activation (§4.3)
+    // Items lost before the first group ever formed: warned once per activation
     bool formed = false;
     bool lost_unformed = false;
     bool no_group_warned = false;
@@ -344,7 +344,7 @@ struct HandlerRt {
     std::uint64_t tick_seq = 0;
     Time tick_stamp;
     std::optional<SteadyTime> tick_runnable;
-    std::int64_t next_tick_ns = 0;  // the next tick, ROS time (§4.3); 0 until the clock has a time
+    std::int64_t next_tick_ns = 0;  // the next tick, ROS time; 0 until the clock has a time
     std::int64_t period_ns = 0;     // PERIOD / ON_PERIOD on the box's timer; 0: no timer (in a group, a device, or none)
     internal::Counter calls;
     internal::Counter exceptions;
@@ -357,10 +357,10 @@ struct HandlerRt {
 struct ResourceRt;
 struct BehaviorRt;
 
-// A tapped output, or a tapped resource (§4.10)
+// A tapped output, or a tapped resource
 struct TapRt {
     std::size_t index = 0;
-    // A behavior block's trace, tree info or checkpoint tap (§6 M9 S1-4): a drop asks for a checkpoint
+    // A behavior block's trace, tree info or checkpoint tap: a drop asks for a checkpoint
     BehaviorRt* bt = nullptr;
     bool bt_info = false;
     TapEndpoint ep;                  // flags below are the current ones
@@ -368,7 +368,7 @@ struct TapRt {
     mutable bool sink_ep_set = false;
     const WireCodec* codec = nullptr;
     std::atomic<bool> record{false}, publish{false};
-    std::atomic<bool> stream{false};  // to fw_agent (§6 M9 L1)
+    std::atomic<bool> stream{false};  // to fw_agent
     Container::StreamKind skind = Container::StreamKind::output;  // what streams it, by what name (set_stream)
     std::string sname;
     bool on() const {
@@ -393,7 +393,7 @@ struct OutputRt {
     std::atomic<TapRt*> tap{nullptr};  // set once per configure; on while record or publish
 };
 
-// Cross-box connections (§4.3)
+// Cross-box connections
 struct RemoteOutRt {
     internal::Counter sent, failed, bytes;
     internal::MaxNs max_bytes;
@@ -405,11 +405,11 @@ struct RemoteInRt {
     internal::Counter received, lost, not_active, type_mismatch, malformed, dropped, after_end;
 };
 
-// ROS boundary ports (§4.7 §4.12)
+// ROS boundary ports
 struct RosInRt {
     internal::Counter received, zero_stamp, not_active, malformed, qos_incompatible, dropped, old_epoch;
     std::atomic<bool> zero_logged{false};
-    // The sim target after a reset (plan isaac-sim D6): the world's data from before it, still on its way, is dropped:
+    // The sim target after a reset: the world's data from before it, still on its way, is dropped:
     // stamped at or after the time the box stopped, until the first message from before that time (the new epoch's)
     std::atomic<bool> stale_gate{false};
 };
@@ -423,21 +423,21 @@ struct RosOutRt {
 struct CallRt {
     std::size_t inflight = 0;  // guarded by BlockRt::mu
     // Replies between the end of the call (inflight decremented) and their reply queue, guarded by BlockRt::mu:
-    // EOS must not take the call port as done in between (§4.3)
+    // EOS must not take the call port as done in between
     std::size_t in_transit = 0;
     internal::Counter sent, busy, unavailable, timeouts, abandoned, failed, ok, late, orphaned;
 };
 
 struct BlockRt;
 
-// A shared resource of the box (§4.4): its value, and the lock the scheduler takes for handlers. The lock is a count
+// A shared resource of the box: its value, and the lock the scheduler takes for handlers. The lock is a count
 // with a FIFO wait list of blocks: a block takes it only when no one waits ahead of it (a reader also when only
 // readers wait ahead), so neither readers nor writers starve.
 struct ResourceRt {
     std::string name;
     TypeId type;
     BlockRt* node = nullptr;              // its block: the version port, its EOS
-    std::vector<BlockRt*> writers;        // blocks writing it: it ends with them (§4.4)
+    std::vector<BlockRt*> writers;        // blocks writing it: it ends with them
     std::shared_ptr<void> value;
     std::mutex mu;                        // guards the fields below
     int readers = 0;
@@ -449,20 +449,20 @@ struct ResourceRt {
     std::deque<Waiter> queue;
     std::uint64_t version = 0;
     // Every write (lifecycle callbacks too) and the trigger stamp of the last one (0 for a lifecycle callback): a
-    // resource tap samples only what changed (§4.10)
+    // resource tap samples only what changed
     std::uint64_t changes = 0;
     Time change_stamp{};
     std::atomic<TapRt*> tap{nullptr};
     internal::Counter reads, writes;
     internal::Histogram wait, hold;       // waiting for the lock; holding it
-    // COW types (§4.4): TileRefs end with each write. policy: versioned: `value` is the published version (read
+    // COW types: TileRefs end with each write. policy: versioned: `value` is the published version (read
     // under mu); readers pin it and never wait, a writer works on a copy that is published when it returns
     const CowOps* cow = nullptr;
     bool versioned = false;
     std::optional<std::uint64_t> max_retained;  // max_retained_tiles
     detail::TileAccount* account = nullptr;     // versioned: where its tiles are counted
     bool retained_over = false;                 // its warning fired (timer thread)
-    // Files (§4.4, M4 S7): a fw::File (no lock: its users get the value directly), or a store: of a shared
+    // Files: a fw::File (no lock: its users get the value directly), or a store: of a shared
     // resource. Opened at configure before the blocks, closed at cleanup after them.
     bool file = false;
     const ResourcePortDesc* port = nullptr;
@@ -476,7 +476,7 @@ struct ResourceRt {
     }
 };
 
-// A behavior block (§4.13 S4): its tree's executor, and what the box keeps for it
+// A behavior block: its tree's executor, and what the box keeps for it
 struct BehaviorRt {
     std::shared_ptr<const internal::TreePlan> plan;
     std::shared_ptr<const TreeSpec> tree;
@@ -489,29 +489,29 @@ struct BehaviorRt {
     std::vector<std::uint64_t> arrived, applied;  // per input: latest values that arrived / were written to keys
     std::int64_t deadline_ns = 0;  // its earliest timer, ROS time (0: none)
     bool clock_back = false;       // the ROS clock jumped back: its timers start over before the next tick
-    bool ending = false;           // EOS: every trigger unit is done; no tick is claimed any more (§4.13)
-    // Its EOS (§4.13 "After EOS"), guarded by Core::eos_mu: draining (no tick is claimed, the running ones finish),
+    bool ending = false;           // EOS: every trigger unit is done; no tick is claimed any more
+    // Its EOS, guarded by Core::eos_mu: draining (no tick is claimed, the running ones finish),
     // halting (the tree was RUNNING: its halt is posted or running), closed (what a halt can send has ended; the
     // block ends once what it reads has). Ended is BlockRt::ended.
     enum class Eos : std::uint8_t { active, draining, halting, closed };
     Eos eos = Eos::active;
     std::vector<char> halt_out;    // per output: a halt can send it (tree_eos.hpp); fixed at build
     std::atomic<bool> overflow_warned{false}, bad_status_warned{false};  // per activation
-    // Taps (§4.13): made at most once per configure (like OutputRt::tap); on while record or publish
+    // Taps: made at most once per configure (like OutputRt::tap); on while record or publish
     std::atomic<TapRt*> trace{nullptr}, info{nullptr};
     std::vector<std::atomic<TapRt*>> key_taps;  // per slot
-    std::atomic<TapRt*> checkpoint{nullptr};    // with trace and info (§6 M9 C1)
-    std::atomic<std::int64_t> checkpoint_ns{3'000'000'000};  // the checkpoint period, ROS clock (C4; default 3s)
-    // Asked of the tree's thread (S1-3, S1-4, S1-7): the trace tap turned on, key taps turned on (key_resend per
+    std::atomic<TapRt*> checkpoint{nullptr};    // with trace and info
+    std::atomic<std::int64_t> checkpoint_ns{3'000'000'000};  // the checkpoint period, ROS clock (default 3s)
+    // Asked of the tree's thread: the trace tap turned on, key taps turned on (key_resend per
     // slot), tapped trace data was dropped (resend_info: the tree info was)
     std::atomic<bool> want_tap_on{false}, want_keys{false}, resync{false}, resend_info{false};
     // Activated on simulated time before the first /clock: its tree info, checkpoint and keys wait for a time, so a
-    // recording does not start the segment at log time 0 (§6 M9 C3)
+    // recording does not start the segment at log time 0
     std::atomic<bool> want_activate{false};
     std::vector<std::atomic<bool>> key_resend;
     // The tree's thread only
     std::int64_t last_checkpoint_ns = 0;  // the stamp of the last checkpoint
-    bool mute_keys = false;               // activate: its key writes are sent once afterwards (S1-7)
+    bool mute_keys = false;               // activate: its key writes are sent once afterwards
     // Per slot: a port using it, for key taps and the statistics' value text
     struct SlotPort {
         TypeId wire, view;
@@ -520,7 +520,7 @@ struct BehaviorRt {
         const ParamsSchema* params = nullptr;
     };
     std::vector<SlotPort> slot_port;
-    // The statistics' snapshot (§4.13 T2): stats() asks, the worker makes it at the end of the next tick, or at once
+    // The statistics' snapshot: stats() asks, the worker makes it at the end of the next tick, or at once
     // when the tree is idle (ask_snapshot)
     struct Snapshot {
         TreeStats stats;
@@ -531,28 +531,27 @@ struct BehaviorRt {
     std::shared_ptr<const Snapshot> snapshot;
 };
 
-// An actuator (§4.7): a block with SAFE_STOP. Guarded by BlockRt::mu, except the counters
+// An actuator: a block with SAFE_STOP. Guarded by BlockRt::mu, except the counters
 struct ActuatorRt {
     std::size_t safe_stop = 0;         // its SAFE_STOP handler
     bool stopped = false;              // SAFE_STOP is due or done since the last command it handled
     bool latched = false;              // an emergency stop: commands are not handled until the next activate
     std::optional<StopReason> pending; // SAFE_STOP to run; claimed before anything else
     // The latest stamp of a command it handled since activate: its stop values are never stamped before it, so what
-    // it sends does not go back in time (in lockstep the ROS clock can be a step behind the data, issue
-    // 2026-12-21-isaac-s7-last-command-unread)
+    // it sends does not go back in time (in lockstep the ROS clock can be a step behind the data)
     std::int64_t last_ns = std::numeric_limits<std::int64_t>::min();
     std::array<internal::Counter, kStopReasons> safe_stops;
     internal::Counter latched_commands, watchdog_trips;
 };
 
-// A device (§4.7): what it writes runs where it is sent, at once (device_write); its calls never overlap (BlockRt::running)
+// A device: what it writes runs where it is sent, at once (device_write); its calls never overlap (BlockRt::running)
 struct DeviceRt {
     bool drive = true;  // false: a replay or a job without actuate: true (fixed when built): it is never opened
     std::vector<std::vector<BlockRt*>> writers;  // per input: the actuators that write it
     internal::Counter writes, write_errors, reads, read_errors, suppressed;
 };
 
-// A control-loop group (§4.3 groups): its members run on its own thread, once per period: its devices read first
+// A control-loop group: its members run on its own thread, once per period: its devices read first
 struct GroupRt {
     std::string name;
     std::int64_t period_ns = 0;
@@ -563,7 +562,7 @@ struct GroupRt {
     BoxPriority priority;              // its rt_priority / cpu
     std::vector<BlockRt*> order;       // devices that read, then the others in the order of the group's trigger connections
     std::vector<BlockRt*> devices;     // its devices that read (and are opened)
-    std::vector<BlockRt*> actuators;   // its actuators
+    std::vector<BlockRt*> actuators;
     std::thread thread;
     std::mutex mu;                     // guards stop and wakes
     std::condition_variable cv;
@@ -594,7 +593,7 @@ struct GroupRt {
 
 struct BlockRt {
     std::size_t index = 0;
-    GroupRt* group = nullptr;  // the group it runs in (§4.3 groups): only the group's thread runs its data
+    GroupRt* group = nullptr;  // the group it runs in: only the group's thread runs its data
     std::size_t n_in = 0;  // data inputs; reply queues follow, then request queues
     std::unique_ptr<SyncRt> sync;  // it has sync ports
     bool retry_claim = false;  // claim_locked popped an expired request; pick again
@@ -603,23 +602,23 @@ struct BlockRt {
     std::unique_ptr<BlockInstance> inst;
     // A sim device bridge (sim_bridge.hpp): the world's data it keeps for its reads, shared by its instances
     std::shared_ptr<internal::SimDeviceState> sim_state;
-    // Filesystem plugins (§4.8): the instance, its URI, file and fragment, and which outputs sent a value
+    // Filesystem plugins: the instance, its URI, file and fragment, and which outputs sent a value
     std::unique_ptr<PluginInstance> plugin;
     std::string uri, path, fragment;
     std::optional<ConfigOverrides> overrides;  // config:// of a sub-graph instance with its config pin connected
     std::string path_pattern;  // path as the graph wrote it: {box} and {start} are filled in at each configure
     std::vector<std::atomic<bool>> plugin_sent;
-    std::mutex plugin_mu;  // its callbacks never overlap: lifecycle, ON_FILE_CHANGED, write handlers (§4.8)
-    std::unique_ptr<WorkerPool> writer;  // a plugin with write ports: its writer thread (§4.8), configure to cleanup
-    // An instance that runs handlers: an algorithm's, or a plugin with write ports (§4.8)
+    std::mutex plugin_mu;  // its callbacks never overlap: lifecycle, ON_FILE_CHANGED, write handlers
+    std::unique_ptr<WorkerPool> writer;  // a plugin with write ports: its writer thread, configure to cleanup
+    // An instance that runs handlers: an algorithm's, or a plugin with write ports
     bool has_handlers() const { return inst || (plugin && writer) || (bt && bt->exec); }
-    std::unique_ptr<BehaviorRt> bt;  // a behavior block (§4.13)
-    std::unique_ptr<ActuatorRt> actuator;  // an actuator (§4.7)
-    std::unique_ptr<DeviceRt> dev;    // a device (§4.7)
+    std::unique_ptr<BehaviorRt> bt;
+    std::unique_ptr<ActuatorRt> actuator;
+    std::unique_ptr<DeviceRt> dev;
     internal::Counter bytes_written;     // ... its statistics: bytes it reported, time per write, most items waiting
     internal::Histogram write_time;
     std::size_t max_queued = 0;          // guarded by mu
-    // Shared resources (§4.4): a resource node owns its resource; a block has one per resource port. Guarded by mu:
+    // Shared resources: a resource node owns its resource; a block has one per resource port. Guarded by mu:
     // the resource it waits for (in that resource's queue), since when
     std::unique_ptr<ResourceRt> resource;
     std::vector<ResourceRt*> res;
@@ -642,7 +641,6 @@ struct BlockRt {
 
     std::vector<CallRt> calls;
 
-    // Threads (§4.3)
     std::size_t threads = 1;              // THREADS after the graph's override
     std::mutex pool_mu;
     std::unique_ptr<WorkerPool> pool;     // fw::parallel_for: THREADS - 1 threads, made on first use
@@ -650,8 +648,8 @@ struct BlockRt {
     std::int64_t configure_created = 0;   // threads added by its constructor and lifecycle callbacks at configure
     bool thread_warned = false;
 
-    // Health (§5). Writers are the box's own threads (handlers, ROS callbacks) and take health_write_mu among
-    // themselves; stats() reads without a lock (a lower-priority reader never holds up a writer, §5 priority).
+    // Health. Writers are the box's own threads (handlers, ROS callbacks) and take health_write_mu among
+    // themselves; stats() reads without a lock (a lower-priority reader never holds up a writer).
     // Each change publishes a new immutable snapshot; old ones are freed by a writer once no reader is copying.
     struct HealthSnap {
         std::array<Health, kHealthSources> level{};
@@ -679,7 +677,7 @@ struct BlockRt {
     std::string last_exception;          // guarded by health_write_mu
     std::atomic<std::uint64_t> exceptions_in_window{0};
 
-    // on_error (§5). The restart state is guarded by mu (claim reads it). An algorithm's restart: backoff ->
+    // on_error. The restart state is guarded by mu (claim reads it). An algorithm's restart: backoff ->
     // idle (waiting for running handlers and their outputs) -> running (rebuilding on a worker, holding the
     // block); from scheduling to the end it counts as unfinished work. A driver's: backoff, then a new thread.
     OnError on_error = OnError::report;
@@ -696,10 +694,10 @@ struct BlockRt {
 
     std::thread driver;
     bool driver_done = true;  // guarded by Core::stop_mu
-    std::atomic<bool> eos_called{false};  // the driver called ctx.eos() (§4.3)
-    ReplayBinding replay;                 // mcap drivers (§4.7)
+    std::atomic<bool> eos_called{false};  // the driver called ctx.eos()
+    ReplayBinding replay;                 // mcap drivers
 
-    // EOS (§4.3), reset at activate. Guarded by Core::eos_mu, except where noted.
+    // EOS, reset at activate. Guarded by Core::eos_mu, except where noted.
     std::vector<char> in_connected;     // per data input: it has an upstream (fixed at build)
     std::vector<std::optional<internal::PortRef>> in_upstream;  // per data input: its in-box upstream output
     std::vector<char> in_ended;         // per data input: its upstream ended, or it has none
@@ -707,7 +705,7 @@ struct BlockRt {
     std::vector<char> call_done;        // per call port: no handler can call it any more
     std::vector<char> out_ended;        // per output
     bool eos_waits = false;             // a handler waits for an upstream or a caller; else the sources rule (fixed)
-    // Whether one of its handlers finishing may move EOS on (review E9): a block whose trigger inputs all still
+    // Whether one of its handlers finishing may move EOS on: a block whose trigger inputs all still
     // have a running upstream cannot be done, so its handlers finishing skip the box-wide evaluation. eos_always
     // (fixed at build): calls, serves, resources, sync, a behavior tree, no data handler, not an algorithm.
     // eos_touched (set under eos_mu, read without it): an input of it ended, or has no upstream.
@@ -721,19 +719,19 @@ struct BlockRt {
     bool is_driver() const { return desc->kind == BlockKind::driver; }
     bool is_ros_output() const { return desc->kind == BlockKind::ros_output; }
 
-    // ROS service blocks (§4.7)
+    // ROS service blocks
     internal::Counter srv_requests, srv_unanswered, srv_unavailable;
 };
 
 struct Work {
     BlockRt* b = nullptr;
     std::size_t h = 0;
-    bool eos_finish = false;  // ON_EOS (§4.3): the block ends when it returns
-    bool halt_tree = false;   // a behavior block's halt when the box stops (§4.13)
-    bool tree_eos_halt = false;  // a behavior block's halt at EOS (§4.13 "After EOS"): its halted outputs end after it
-    bool snapshot_tree = false;  // only a behavior block's statistics snapshot, no tick (§4.13 T2)
-    std::optional<StopReason> stop;  // an actuator's SAFE_STOP (§4.7), and why
-    bool sample_eos = false;         // a device's read called ctx.eos() (§4.7), set by execute
+    bool eos_finish = false;  // ON_EOS: the block ends when it returns
+    bool halt_tree = false;   // a behavior block's halt when the box stops
+    bool tree_eos_halt = false;  // a behavior block's halt at EOS: its halted outputs end after it
+    bool snapshot_tree = false;  // only a behavior block's statistics snapshot, no tick
+    std::optional<StopReason> stop;  // an actuator's SAFE_STOP, and why
+    bool sample_eos = false;         // a device's read called ctx.eos(), set by execute
     bool ok = true;           // set by execute
     std::string error;
     std::optional<std::size_t> port;
@@ -741,13 +739,13 @@ struct Work {
     std::vector<AnyMsg> group;  // a sync group: one per sync port, empty where it has nothing
     std::vector<std::optional<AnyMsg>> latest;
     Time stamp;
-    // Resources taken for it (§4.4): one pointer per resource port (null: not used, or NONBLOCKING not taken), the
+    // Resources taken for it: one pointer per resource port (null: not used, or NONBLOCKING not taken), the
     // locks with their mode (versioned: the pinned version, or the writer's copy), and when they were taken
     struct ResLock {
         ResourceRt* r;
         bool write;
         std::shared_ptr<void> obj;
-        bool per_leaf = false;  // a behavior block's versioned write: its leaves publish (§4.13), not the release
+        bool per_leaf = false;  // a behavior block's versioned write: its leaves publish, not the release
     };
     std::vector<void*> res;
     std::vector<ResLock> locks;
@@ -775,7 +773,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     LogSink log;
     std::string box_name;  // the box this container runs
     LoadReport box_report; // choosing the box failed: reported by validate / configure
-    std::unique_ptr<internal::FileWatcher> watcher;  // hot reload (§4.8): from configure to cleanup
+    std::unique_ptr<internal::FileWatcher> watcher;  // hot reload: from configure to cleanup
     BoxSpec box;           // its settings
     std::function<std::size_t(std::size_t, const AnyMsg&)> egress;
     std::function<bool()> before_start;
@@ -786,7 +784,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::mutex stream_mu;  // held while stream_sink runs
     std::function<void(const Container::StreamItem&)> stream_sink;
 
-    // Taps (§4.10): entries live from configure to cleanup (pointers stay valid); one tap thread per box
+    // Taps: entries live from configure to cleanup (pointers stay valid); one tap thread per box
     std::mutex tap_mu;
     std::vector<std::unique_ptr<TapRt>> taps;
     struct TapItem {
@@ -794,10 +792,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         AnyMsg msg;
         bool record = false, publish = false, stream = false;
     };
-    // The tap queue is lock-free for senders (§4.10): a worker never waits for the tap thread, whatever its
+    // The tap queue is lock-free for senders: a worker never waits for the tap thread, whatever its
     // priority. tq_mu and the condition variables are only for the tap thread and for waiting on it.
     internal::TapRing<TapItem> tq;
-    std::atomic<std::size_t> tq_pending{0};      // queued or being written: unfinished work (§4.3 idle)
+    std::atomic<std::size_t> tq_pending{0};      // queued or being written: unfinished work
     std::atomic<std::uint64_t> tq_discard{0};    // items queued before this position are dropped (deactivate)
     std::mutex tq_mu;
     internal::Wake tq_wake;           // items, stop: senders wake the tap thread without a lock (wake.hpp)
@@ -813,13 +811,13 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::shared_ptr<std::vector<RemoteInRt>> rin = std::make_shared<std::vector<RemoteInRt>>();
     // per model.ros_in / ros_out; swapped atomically like rin (receives and QoS events come from ROS threads)
     std::shared_ptr<std::vector<RosInRt>> rosin = std::make_shared<std::vector<RosInRt>>();
-    // The sim target: the ROS time when the box last deactivated (a reset stops it there); -1: not yet (D6). Set by
+    // The sim target: the ROS time when the box last deactivated (a reset stops it there); -1: not yet. Set by
     // world_started_over: the next activate drops the world's data from before
     std::atomic<std::int64_t> stopped_at_ns{-1};
     std::atomic<bool> started_over{false};
     std::shared_ptr<std::vector<RosOutRt>> rosout = std::make_shared<std::vector<RosOutRt>>();
     std::vector<std::unique_ptr<BlockRt>> blocks;
-    std::vector<std::unique_ptr<GroupRt>> groups;  // control-loop groups of this box (§4.3 groups), with the blocks
+    std::vector<std::unique_ptr<GroupRt>> groups;  // control-loop groups of this box, with the blocks
     // Changed under lifecycle_mu; atomic so that state_now() can read it while a transition runs
     std::atomic<LifecycleState> state{LifecycleState::unconfigured};
     std::mutex lifecycle_mu;
@@ -829,8 +827,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::atomic<bool> dispatch{false};    // claiming allowed: active, and while draining
     std::atomic<bool> sources_on{false};  // drivers' ok(), timers ticking
 
-    // Claimed works not yet finished (§4.3 quiescent). Counted without a lock, so a worker never waits for a
-    // lower-priority thread that waits for quiescence (§5 priority); idle_mu is only for the waiters.
+    // Claimed works not yet finished. Counted without a lock, so a worker never waits for a
+    // lower-priority thread that waits for quiescence; idle_mu is only for the waiters.
     std::atomic<std::size_t> outstanding{0};
     std::mutex idle_mu;
     std::condition_variable idle_cv;
@@ -846,7 +844,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     std::atomic<std::uint64_t> discarded_blocked{0};
 
-    // Health (§5): observers, and the box's own error (stopped by stop_box, a lifecycle callback threw at cleanup)
+    // Health: observers, and the box's own error (stopped by stop_box, a lifecycle callback threw at cleanup)
     std::function<void()> health_changed;
     std::function<void(const std::string&)> stop_request;
     std::function<void()> self_stop;   // Container::deactivate, when stop_request is unset
@@ -854,14 +852,14 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::mutex stopper_mu;             // stopper and closing: a worker sets them (request_stop) as shutdown joins
     bool closing = false;              // shutdown is under way: it deactivates itself, no stopper starts
     std::mutex driver_restart_mu;
-    // PERIOD on the ROS clock (§4.3), timer thread only
+    // PERIOD on the ROS clock, timer thread only
     std::int64_t last_ros_ns = 0;
     // Lockstep (Container::settled, next_due): the ROS time the timer last looked at the PERIOD ticks, after posting
     // every one due then; and when the next tick or tree deadline is due (0: none)
     std::atomic<std::int64_t> ticks_seen_ns{std::numeric_limits<std::int64_t>::min()};
     std::atomic<std::int64_t> ticks_next_ns{0};
     // Lockstep (Container::wait_for_change): its waiter looks again once something it may read changed. changed()
-    // never blocks (wake.hpp), so a worker of any priority calls it (§5)
+    // never blocks (wake.hpp), so a worker of any priority calls it
     internal::Wake change_wake;
     void changed() { change_wake.notify(); }
     SteadyTime activated_at;
@@ -870,14 +868,14 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::mutex box_health_mu;
     std::string box_error;
 
-    // EOS (§4.3), per activation. eos_mu comes before any BlockRt::mu.
+    // EOS, per activation. eos_mu comes before any BlockRt::mu.
     std::mutex eos_mu;
     std::atomic<bool> eos_any{false};          // an EOS happened in this activation
     std::atomic<bool> eos_quiescence{false};   // a block waits for every source to end and the box to be quiescent
     std::atomic<bool> eos_task{false};         // that check is posted
     std::atomic<bool> eos_complete{false};     // every block ended
     // Cross-box output ends noted (eos_mu) but not yet handed to remote_output_ended (outside it). eos_done waits for
-    // them: a process that stops once every block ended would otherwise close before the last Flow is sent (§4.3)
+    // them: a process that stops once every block ended would otherwise close before the last Flow is sent
     std::atomic<int> remote_ends_pending{0};
     // FW_EOS_CHECK (tests): wherever an evaluation is skipped, and whenever the box turns idle, evaluating the whole
     // box must find nothing to do; if it does, something changed without an evaluation after it, and the process
@@ -919,7 +917,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     };
     static EosCheckStats& eos_check_stats();
     std::vector<char> remote_ended;            // per model.remote_in
-    // Per model.remote_in: whether it ended, for what is pushed to it (§4.3). A message that comes after the end
+    // Per model.remote_in: whether it ended, for what is pushed to it. A message that comes after the end
     // (it did not arrive within eos_timeout) would reach handlers that are done, whose outputs may have ended: it is
     // turned away. push_remote checks and delivers under mu; remote_input_ended closes it under mu before EOS moves
     // on, so a message is either in a queue before the end is evaluated or turned away. Pushes to one input come one
@@ -938,12 +936,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::function<void(std::size_t)> remote_output_ended;
     std::function<void()> eos_done_cb;
 
-    // Replay (§4.7): the clock an mcap driver plays, lossless mode (no data age), the last replayed stamp
+    // Replay: the clock an mcap driver plays, lossless mode (no data age), the last replayed stamp
     std::function<void(Time)> clock_sink;
     std::atomic<bool> replay_lossless{false};
     std::atomic<std::int64_t> replay_last_ns{0};
 
-    // Call connections (§4.3). generation changes at cleanup, so replies to calls of a previous run are ignored;
+    // Call connections. generation changes at cleanup, so replies to calls of a previous run are ignored;
     // blocks_mu guards the blocks' lifetime for threads outside the scheduler (replies, timeouts, stats).
     std::atomic<std::uint64_t> generation{1};
     std::shared_timed_mutex blocks_mu;
@@ -951,7 +949,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::multimap<SteadyTime, std::shared_ptr<detail::CallRecord>> pending;  // by deadline
 
     // The handler context of the invocation running on this thread; replies made inside a handler are
-    // deferred until it returns (R4)
+    // deferred until it returns
     class InvCtx;
     static thread_local InvCtx* current;
 
@@ -966,7 +964,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     bool about_this_box(const Where& w) const;
     void warn_remote_loss(std::size_t remote_in) const;
 
-    // ---- scheduling (§4.3) ---- container_schedule.cpp
+    // ---- scheduling ---- container_schedule.cpp
     static bool ready(const BlockRt& b, std::size_t h);
     static std::vector<std::int64_t> busy_now(const BlockRt& b, SteadyTime now);
     static void mark_runnable(BlockRt& b, std::size_t h, SteadyTime now);
@@ -976,7 +974,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     static GroupRt*& current_group();
     std::optional<Work> claim_inner(BlockRt& b);
 
-    // ---- shared resources (§4.4) ---- container_schedule.cpp
+    // ---- shared resources ---- container_schedule.cpp
     std::mutex wake_mu;
     std::vector<ResourceRt*> to_wake;  // resources whose waiters try again (drain_wakes, without block locks)
 
@@ -1041,7 +1039,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     bool call(BlockRt& b, std::size_t h, Invocation& inv, InvCtx& ctx, std::string* error = nullptr);
     std::vector<std::optional<AnyMsg>> execute(Work& w);
 
-    // ---- behavior blocks (§4.13 S4) ---- container_trees.cpp
+    // ---- behavior blocks ---- container_trees.cpp
     // What a tree's executor asks of the box. Set up for one tick, halt or lifecycle pass at a time (the block is
     // not reentrant), on the thread running it.
     class TreeHostImpl final : public internal::TreeHost {
@@ -1077,7 +1075,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
 
         Time now() override { return c_.clock->now(); }
-        void emit(std::size_t j, const AnyMsg& m) override {  // a leaf returned: sent now (§4.13)
+        void emit(std::size_t j, const AnyMsg& m) override {  // a leaf returned: sent now
             c_.check_not_ended(b_, j);
             c_.record_output(b_, j, m);
             c_.send_remote(b_, j, m);
@@ -1093,7 +1091,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (r->file) return r->value.get();
             if (!r->versioned) return k < w_->res.size() ? w_->res[k] : nullptr;
             if (!write) return cur_[k].get();
-            if (!open_[k]) open_[k] = r->cow->copy(cur_[k].get());  // this leaf's copy (§4.13)
+            if (!open_[k]) open_[k] = r->cow->copy(cur_[k].get());  // this leaf's copy
             return open_[k].get();
         }
         Context* context() override { return ctx_; }
@@ -1120,7 +1118,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     break;
             }
         }
-        // A versioned writer's copy is published when its leaf returns; the rest of the tick sees it (§4.13)
+        // A versioned writer's copy is published when its leaf returns; the rest of the tick sees it
         void leaf_done(std::size_t, bool ok) override {
             for (std::size_t k = 0; k < open_.size(); ++k) {
                 if (!open_[k]) continue;
@@ -1141,7 +1139,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 }
                 cur_[k] = std::move(copy);
                 old.reset();
-                if (v && r->node && c_.dispatch)  // lifecycle writes send no version (§4.4)
+                if (v && r->node && c_.dispatch)  // lifecycle writes send no version
                     c_.emit_source(*r->node, 0, AnyMsg{type_id<ResourceVersion>(), stamp_, nullptr,
                                                        std::make_shared<ResourceVersion>(ResourceVersion{v})});
             }
@@ -1150,7 +1148,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (!v || slot >= b_.bt->key_taps.size() || b_.bt->mute_keys) return;
             if (TapRt* t = b_.bt->key_taps[slot].load(std::memory_order_acquire)) {
                 AnyMsg m = v;
-                m.stamp = stamp_;  // when it became the key's value: the tick's stamp (§6 M9 S1-8)
+                m.stamp = stamp_;  // when it became the key's value: the tick's stamp
                 c_.tap(*t, m);
             }
         }
@@ -1179,7 +1177,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     bool tree_lifecycle(BlockRt& b, HandlerKind kind, std::string* why);
     bool halt_running_trees();
 
-    // ---- call connections (§4.3) ---- container_calls.cpp
+    // ---- call connections ---- container_calls.cpp
     void complete(const std::shared_ptr<detail::CallRecord>& r, CallStatus s, AnyMsg response, std::string error) override;
     void deliver_reply(BlockRt& b, std::size_t k, detail::ReplyAny reply);
     void send_call(BlockRt& b, std::size_t k, AnyMsg request, RosCallDone external = {});
@@ -1188,7 +1186,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void expire_calls(SteadyTime now);
     void set_health(BlockRt& b, HealthSource src, Health h, std::string message);
 
-    // ---- EOS (§4.3) ---- container_eos.cpp
+    // ---- EOS ---- container_eos.cpp
     // What an evaluation found, done once eos_mu is released
     struct EosNotes {
         std::vector<std::size_t> remote_outs;                       // cross-box outputs that ended
@@ -1228,7 +1226,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     bool eos_may_move(const BlockRt& b) const;
     void eos_reset();
 
-    // ---- on_error (§5) ---- container_errors.cpp
+    // ---- on_error ---- container_errors.cpp
     void on_block_error(BlockRt& b);
     void request_stop(const std::string& why);
     bool restart_allowed(BlockRt& b, SteadyTime now);
@@ -1247,13 +1245,13 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void drop_orphaned_replies(BlockRt& b);
     void restart_driver(BlockRt& b);
 
-    // ---- automatic health (§5) ---- container_errors.cpp
+    // ---- automatic health ---- container_errors.cpp
     void note_exception(BlockRt& b, std::size_t h, const std::string& what);
     void check_exceptions();
     std::optional<SteadyTime> check_inputs();
     std::optional<SteadyTime> check_watchdogs();
 
-    // ---- sync groups (§4.3) ---- container_sync.cpp
+    // ---- sync groups ---- container_sync.cpp
     void push_group(BlockRt& b, std::deque<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs, Time stamp, SteadyTime now);
     void emit_sync_group(BlockRt& b, SteadyTime now);
     void sync_match(BlockRt& b, std::optional<std::int64_t> arrived, bool final);
@@ -1275,7 +1273,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void record_output(BlockRt& b, std::size_t j, const AnyMsg& msg);
     void apply_box_priority(const std::string& thread);
 
-    // ---- the tap recording's run information (§6 M9 D1, D2, D4, R4, S1-11), once per configure ---- container_taps.cpp
+    // ---- the tap recording's run information, once per configure ---- container_taps.cpp
     static std::string yq(const std::string& v);
     template <class Ports>
     static void yaml_ports(std::ostringstream& o, const char* what, const Ports& ports);
@@ -1283,7 +1281,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     static void tree_files(const TreeSpec& t, std::vector<const TreeSpec*>& out);
     std::shared_ptr<const TapRecording> make_recording(const std::string& session);
 
-    // ---- taps (§4.10) ---- container_taps.cpp
+    // ---- taps ---- container_taps.cpp
     void tap(TapRt& t, const AnyMsg& msg);
     void finish_tap_item();
     void tap_loop();
@@ -1303,7 +1301,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     void write_tap(const TapItem& it);
 
-    // ---- resource taps (§4.10) ---- container_taps.cpp
+    // ---- resource taps ---- container_taps.cpp
     void write_resource_tap(const TapItem& it);
     SteadyTime resource_read(ResourceRt& r);
     void resource_unread(ResourceRt& r, SteadyTime locked_at);
@@ -1320,7 +1318,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     static std::optional<std::size_t> key_slot(const BlockRt& b, const std::string& ref);
     TapRt* key_tap_of(BlockRt& b, std::size_t slot);
 
-    // ---- threads (§4.3) ---- container_threads.cpp
+    // ---- threads ---- container_threads.cpp
     // A block's parallel_for pool counts against its own THREADS, like any thread it creates
     std::atomic<std::int64_t> fw_threads{0};  // threads of fw::parallel_for pools alive now
     std::mutex thread_mu;                     // the process check's state: activate sets it, the timer reads it
@@ -1335,7 +1333,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                   const std::function<void(std::size_t, std::size_t)>& chunk);
     void release_pools();
 
-    // A versioned resource's tiles (§4.4): the current version's, and those only old versions or copies keep alive
+    // A versioned resource's tiles: the current version's, and those only old versions or copies keep alive
     struct ResourceTiles {
         std::int64_t tiles = 0, bytes = 0, retained_tiles = 0, retained_bytes = 0;
     };
@@ -1385,10 +1383,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         const BlockDescriptor& descriptor() const override { return *b_->desc; }
         void eos() override {
             if (b_->eos_called.exchange(true)) return;
-            if (core_->sources_on) core_->driver_ended(*b_);  // deactivating: not an end of the data (§4.3)
+            if (core_->sources_on) core_->driver_ended(*b_);  // deactivating: not an end of the data
         }
         const ReplayBinding* replay() const override { return b_->desc->mcap_player ? &b_->replay : nullptr; }
-        bool wait_idle() override {  // lossless (§4.7): the box idle (this driver is no work of its own)
+        bool wait_idle() override {  // lossless: the box idle (this driver is no work of its own)
             while (ok())
                 if (core_->wait_quiescent_until(Steady::now() + std::chrono::milliseconds(50)) &&
                     core_->wait_taps_until(Steady::now() + std::chrono::milliseconds(50)) &&
@@ -1399,7 +1397,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         void publish_clock(Time t) override {
             if (core_->clock_sink) core_->clock_sink(t);
             core_->kick_timer();  // in this box at once (PERIOD, input_timeout)
-            // lossless (§4.7): what is due by t (PERIOD, group cycles) runs before the data stamped t, as at a
+            // lossless: what is due by t (PERIOD, group cycles) runs before the data stamped t, as at a
             // lockstep step; otherwise a tick and the next message race, and two replays sample different states.
             // Only when this box's clock took t (it is the box's own /clock).
             // Woken when the timer or a group has looked (changed()); the only waiter in a replay's box, lockstep's
@@ -1416,7 +1414,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         void set_lossless(bool on) override {
             core_->replay_lossless = on;
             if (!on) return;
-            // lossless waits for this box only (§4.7): what goes to another box is sent as fast as this one is
+            // lossless waits for this box only: what goes to another box is sent as fast as this one is
             // done, and the other box's queues drop what it cannot take. Said here, since nothing else shows it.
             std::string outs;
             for (std::size_t j = 0; j < b_->remote.size(); ++j)
@@ -1432,7 +1430,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
 
     protected:
-        AnyMsg params_any() const override {  // its PARAMS port (§4.8)
+        AnyMsg params_any() const override {  // its PARAMS port
             std::lock_guard<std::mutex> lk(b_->mu);
             return b_->in.empty() || !b_->in[0].latest ? AnyMsg{} : *b_->in[0].latest;
         }
@@ -1440,7 +1438,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (b_->eos_called)
                 throw std::logic_error("fw: driver '" + b_->name + "' emitted after ctx.eos()");
             if (!core_->dispatch) return;  // the box is no longer active
-            if (b_->desc->mcap_player) core_->replay_last_ns = msg.stamp.ns;  // ON_EOS of a lossless replay (§4.3)
+            if (b_->desc->mcap_player) core_->replay_last_ns = msg.stamp.ns;  // ON_EOS of a lossless replay
             core_->emit_source(*b_, output, msg);
         }
 
@@ -1451,7 +1449,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         bool due_set_ = false;
     };
 
-    // Filesystem plugins (§4.8): their callbacks get this context; they send from configure or their own threads
+    // Filesystem plugins: their callbacks get this context; they send from configure or their own threads
     class PluginCtx final : public PluginContext {
     public:
         PluginCtx(std::shared_ptr<Core> core, BlockRt* b) : core_(std::move(core)), b_(b) {}
@@ -1485,7 +1483,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         std::shared_ptr<PluginContext> keep() const override { return std::make_shared<PluginCtx>(core_, b_); }
 
     protected:
-        AnyMsg params_any() const override {  // its PARAMS port (§4.8)
+        AnyMsg params_any() const override {  // its PARAMS port
             std::lock_guard<std::mutex> lk(b_->mu);
             for (std::size_t i = 0; i < b_->desc->inputs.size() && i < b_->in.size(); ++i)
                 if (b_->desc->inputs[i].name == "params" && b_->in[i].latest) return *b_->in[i].latest;
@@ -1505,7 +1503,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     bool run_plugins(HandlerKind kind);
     std::vector<std::string> watched_paths();
     std::mutex tap_record_mu;
-    std::shared_ptr<const TapRecording> recording;  // this configure's (§6 M9 R2); null: not recording
+    std::shared_ptr<const TapRecording> recording;  // this configure's; null: not recording
     std::atomic<bool> recording_on{false};
     std::string start_text;       // this configure's {start} (YYYYmmdd-HHMMSS)
     std::mutex watch_mu;
@@ -1517,7 +1515,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void stop_watching();
     void file_changed(const std::string& path);
 
-    // ---- control-loop groups (§4.3 groups) ---- container_groups.cpp
+    // ---- control-loop groups ---- container_groups.cpp
     void build_groups();
     void start_groups();
     bool stop_groups_until(SteadyTime deadline);

@@ -1,4 +1,4 @@
-// Tree files (§4.13, M8 S2): parsing (appendix B), the load-time checks of behavior blocks (appendix C), SubTree
+// Tree files: parsing, the load-time checks of behavior blocks, SubTree
 // aliases and cycles, and the behavior block's descriptor in the graph.
 
 #include <unistd.h>
@@ -291,10 +291,10 @@ TEST_CASE(minimal_tree_is_a_block_of_the_graph) {
     g.add_tree("nav", t.tree);
     fw::Container c(g);
     CHECK(c.validate().ok());
-    CHECK(c.configure() == fw::Result::ok);  // runs since S4 (test_behavior.cpp)
+    CHECK(c.configure() == fw::Result::ok);
     CHECK(c.cleanup() == fw::Result::ok);
     auto bad = check(p, kMinimal, {"nav.out -> nav.x"});
-    CHECK(has(bad.errors, "R1"));  // every trigger input reaches every output (§4.13 R1)
+    CHECK(has(bad.errors, "R1"));  // every trigger input reaches every output
 }
 
 TEST_CASE(leaves_ports_and_literals) {

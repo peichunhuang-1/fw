@@ -1,4 +1,4 @@
-// The disk–RAM working set (§4.8, M4 S9): fw::WorkingSetLoader in a plugin loads the tiles its focus asks for in
+// The disk–RAM working set: fw::WorkingSetLoader in a plugin loads the tiles its focus asks for in
 // the background, marks what is not in memory, keeps max_tiles (LRU of the tiles not wanted), writes changed tiles
 // back (.partial, rename) and flushes at cleanup; snapshots keep evicted tiles alive. A plugin's PARAMS port is fed
 // from config:// (URI -> URI), and ONE_INSTANCE allows one instance per file in the graph.
@@ -392,6 +392,6 @@ TEST_CASE(plugin_params_connections_and_one_instance) {
 }
 
 int main() {
-    fw::register_config_source();  // the graphs here are built in code (§4.8)
+    fw::register_config_source();  // the graphs here are built in code
     return fwtest::run_all();
 }

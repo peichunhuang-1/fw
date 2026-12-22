@@ -1,6 +1,6 @@
 #pragma once
 
-// robot://<robot>/hardware (plan isaac-sim D10): the robot's hardware parameters into a FW_HARDWARE port. The values
+// robot://<robot>/hardware: the robot's hardware parameters into a FW_HARDWARE port. The values
 // are robot.yaml's hardware: (the real target: the file of the graph's robots: path; the sim target: what the world
 // sent), filled in field by field (the block's hardware: names a field's entry, else the entry of the field's name)
 // and converted to each field's UNIT. One instance per port it feeds; read-only.
@@ -43,7 +43,7 @@ inline std::string robot_fragment(const std::string& block, const std::string& p
 std::shared_ptr<void> hardware_value(const ParamsSchema& schema, const Hardware& hw, const std::map<std::string, std::string>& map,
                                      const std::string& what, const std::string& robot, std::vector<std::string>& errors);
 
-// One field of a FW_HARDWARE structure as a robot's hardware fills it (plan sim-usability A2: the editor's mapping):
+// One field of a FW_HARDWARE structure as a robot's hardware fills it (the editor's mapping):
 // the entry it reads (the block's hardware: names it, else the field's own name), that entry's value in the field's
 // unit or why there is none, and every entry that would fill it, with the value it would give
 struct HardwareFieldView {

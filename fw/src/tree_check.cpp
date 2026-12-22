@@ -1,4 +1,4 @@
-// Load-time checks of behavior blocks (§4.13, appendix C) and the descriptor each gets from its tree's interface.
+// Load-time checks of behavior blocks and the descriptor each gets from its tree's interface.
 
 #include <algorithm>
 #include <cstdint>
@@ -78,7 +78,7 @@ private:
     }
 };
 
-// One blackboard key's storage: a SubTree's interface key is an alias of its parent's (§4.13)
+// One blackboard key's storage: a SubTree's interface key is an alias of its parent's
 struct Slot {
     std::string name;     // as the tree that owns it writes it (SubTree keys: instance/key)
     TypeId type;
@@ -160,7 +160,7 @@ public:
         // Each tree file's keys and their types, for the editor (fw check --json); a SubTree used twice has the same
         keys_of(root);
         for (const auto& s : scopes_) keys_of(s);
-        // A tick source (§4.13)
+        // A tick source
         const bool ticks = t.tick_period || std::any_of(t.inputs.begin(), t.inputs.end(), [](const TreePort& p) {
                                return p.mode != TreeInputMode::latest;
                            });
@@ -172,7 +172,7 @@ public:
         return descriptor(t);
     }
 
-    // The compiled tree (§4.13, S3); set when run() returned a descriptor
+    // The compiled tree; set when run() returned a descriptor
     std::shared_ptr<const TreePlan> plan() const { return plan_; }
 
 private:
@@ -461,7 +461,7 @@ private:
                                                                 std::string(in.params->type) + " has fields without DEFAULT (" +
                                                                 missing + "); connect it to a key (an input fed by config://) "
                                                                 "or give its value");
-                } else {  // its DEFAULTs (R2), as an unconnected parameter port of the graph
+                } else {  // its DEFAULTs, as an unconnected parameter port of the graph
                     ParamNode empty;
                     empty.kind = ParamNode::Kind::map;
                     ParamDecoder dec(who + " (DEFAULTs)");
@@ -567,7 +567,7 @@ private:
         for (const auto* list : {&t.inputs, &t.outputs})
             for (const auto& p : *list) {
                 if (written.count(p.name)) continue;
-                const auto i = new_slot(c.prefix + p.name);  // the instance's own key (B3)
+                const auto i = new_slot(c.prefix + p.name);  // the instance's own key
                 slots_[i].declared = true;
                 slots_[i].written = list == &t.inputs;  // read-only inside, so no writer is expected
                 slots_[i].type_from = (list == &t.inputs ? "inputs of " : "outputs of ") + t.path;
@@ -604,7 +604,7 @@ private:
         c.resources[r.name] = it->second;
     }
 
-    // Key types (C3) and keys nothing writes (C4)
+    // Key types and keys nothing writes
     void types_and_readers() {
         for (std::size_t i = 0; i < slots_.size(); ++i) {
             auto& sl = slots_[i];
@@ -684,7 +684,7 @@ private:
             }
             return;
         }
-        // SwitchN: the variable's type compares its cases (C8)
+        // SwitchN: the variable's type compares its cases
         if (!literal_form(sl->type, sl->params).variable) {
             error(file, n.key_line, n.key_column, node, n.key,
                   node + " switches on '" + n.key + "' (" + std::string(sl->type) + "), which a Switch cannot compare: "
@@ -748,7 +748,7 @@ private:
                 in.codec = e->out->codec;
             }
             in.params = e->params;
-            // wake: latest on the descriptor (R1 / R6 / EOS treat it so, §4.13); S4 ticks the tree on it
+            // wake: latest on the descriptor (R1 / R6 / EOS treat it so); S4 ticks the tree on it
             in.trigger = p.mode == TreeInputMode::trigger ? Trigger::trigger
                          : p.mode == TreeInputMode::sync  ? Trigger::sync
                                                           : Trigger::latest;
@@ -778,7 +778,7 @@ private:
             const auto* e = types_.find(p.type);
             add_out(p.name, e->id, e);
         }
-        {  // the root's result (§4.13): fw::BtStatus, encoded by fw itself
+        {  // the root's result: fw::BtStatus, encoded by fw itself
             const TypeInfo ti = type_info<BtStatus>();
             OutputPortDesc out;
             out.name = "status";

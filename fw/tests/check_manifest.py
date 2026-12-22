@@ -1,4 +1,4 @@
-"""Manifest (§4.9) and fw_add_blocks() (§5 project structure): the generated JSON, determinism, the ABI error,
+"""Manifest and fw_add_blocks(): the generated JSON, determinism, the ABI error,
 and the installed layout.
 
 usage: check_manifest.py <fw> <sample lib> <sample manifest> <bad-abi lib> <build dir> <scratch dir>
@@ -27,7 +27,7 @@ m = json.loads(raw)
 check(m["fw_manifest"] == 2 and m["package"] == "fw_sample", "header")
 check(m["cmake"] == {"package": "fw_sample", "types_target": "fw_sample::types"}, "cmake: %s" % m.get("cmake"))
 check("subgraphs" in m and "trees" in m and "graphs" in m and "docs" in m, "manifest v2 asset keys")
-# A sub-graph's interface (UX Phase 2B): what a parent graph connects to, as the file writes it
+# A sub-graph's interface: what a parent graph connects to, as the file writes it
 check(m["subgraphs"] == ["double_scale.subgraph.yaml"], "subgraphs: %s" % m["subgraphs"])
 check(m["subgraph_interfaces"] == [{"path": "double_scale.subgraph.yaml", "description": "two scale stages; the first sets the second's gain",
                                     "blocks": {"first": "algorithm: scale", "second": "algorithm: scale"},
@@ -89,7 +89,7 @@ t = blocks["ticker"]
 check(t["kind"] == "driver" and t["inputs"] == [] and t["outputs"] == [{"name": "tick", "type": "fw/int32",
                                                                           "stream": None, "guaranteed": False, "generic": False}], "ticker")
 
-# An actuator (§4.7): an algorithm with SAFE_STOP
+# An actuator: an algorithm with SAFE_STOP
 a = blocks["Arm"]
 check(a["kind"] == "algorithm" and [o["name"] for o in a["outputs"]] == ["out"]
       and a["source"]["file"] == "algorithms/arm/arm.cpp", "Arm: %s" % a["kind"])
@@ -101,7 +101,7 @@ check(ah["on_estop"]["kind"] == "data" and ah["on_estop"]["emergency"] and ah["o
 check(ah["safe_stop"]["kind"] == "safe_stop" and ah["safe_stop"]["triggers"] == [] and ah["safe_stop"]["emits"] == ["out"],
       "Arm safe_stop: %s" % ah["safe_stop"])
 
-# A device (§4.7), collected from devices/
+# A device, collected from devices/
 e = blocks["Encoder"]
 check(e["kind"] == "device" and e["source"]["file"] == "devices/encoder/encoder.cpp"
       and [i["name"] for i in e["inputs"]] == ["cmd"] and [o["name"] for o in e["outputs"]] == ["angle"],
@@ -113,7 +113,7 @@ check(len(e["handlers"]) == 2 and e["handlers"][0]["kind"] == "period" and e["ha
 # Port types
 types = {x["name"]: x for x in m["types"]}
 check(list(types) == sorted(types), "types sorted")
-# The C++ name and registration file (M6 / M8 supplement A2): relative to the package when it is in it
+# The C++ name and registration file: relative to the package when it is in it
 check(types["sample/Path"] == {"name": "sample/Path", "wire": None, "stamped": False, "view": None, "cpp": "sample::Path",
                                "file": "types/plan.hpp", "public_header": "fw_sample/types/plan.hpp", "enum": None},
       "Path type: %s" % types.get("sample/Path"))
@@ -133,7 +133,7 @@ check(r.returncode == 0, "second run: %s" % r.stderr)
 with open(again, "rb") as f:
     check(f.read() == raw, "deterministic output")
 
-# A library with another ABI fails (F4)
+# A library with another ABI fails
 bad_out = os.path.join(scratch, "bad.json")
 r = subprocess.run([fw, "manifest", "--package", "bad", "--source-dir", ".", "-o", bad_out, bad_lib],
                    capture_output=True, text=True)
@@ -154,7 +154,7 @@ check(os.path.isfile(installed) and open(installed, "rb").read() == raw, "instal
 marker = os.path.join(prefix, "share", "ament_index", "resource_index", "fw_blocks", "fw_sample")
 check(os.path.isfile(marker) and os.path.getsize(marker) == 0, "ament index marker")
 
-# fw types (M6 / M8 supplement A1): the installed package, fw's types and the ROS environment's .msg
+# fw types: the installed package, fw's types and the ROS environment's .msg
 msg_dir = os.path.join(scratch, "ros", "share", "fake_msgs", "msg")
 os.makedirs(msg_dir, exist_ok=True)
 open(os.path.join(msg_dir, "PoseTF2D.msg"), "w").write("float64 x\n")

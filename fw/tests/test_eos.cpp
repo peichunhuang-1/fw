@@ -1,6 +1,6 @@
-// EOS (§4.3): per output, through chains, branches, several triggers, PERIOD, latest, cycles and calls; data still
+// EOS: per output, through chains, branches, several triggers, PERIOD, latest, cycles and calls; data still
 // queued or blocked; ON_EOS without its latest or throwing; drivers that end badly; deactivate and a second round;
-// restarts; the R6 wait graph.
+// restarts; the wait graph of the EOS cycle check (R6).
 
 #include <atomic>
 #include <chrono>
@@ -428,7 +428,7 @@ struct Run {
 };
 
 // A chain that never ends (forever -> relay -> quiet) beside the part under test: the box stays busy, so EOS is
-// evaluated after a partial end while other handlers keep finishing (§4.3; review E9)
+// evaluated after a partial end while other handlers keep finishing
 void add_live_chain(fw::GraphSpec& g) {
     g.add("lv", "forever").add("lr", "relay").add("lq", "quiet");
     g.connect("lv.out", "lr.x").connect("lr.y", "lq.x");
@@ -738,7 +738,7 @@ TEST_CASE(stats_and_service_mode_stay_active) {
     r.c->shutdown();
 }
 
-// ---- a partial end while the box keeps running (review E9) ----
+// ---- a partial end while the box keeps running ----
 
 TEST_CASE(partial_end_while_others_run) {
     // One chain ends; the live chain keeps the box from ending and keeps running
@@ -855,7 +855,7 @@ TEST_CASE(blocked_latest_ends_while_others_run) {
     r.c->shutdown();
 }
 
-// ---- ends that no finished handler brings about (EOS audit of 2026-11-13) ----
+// ---- ends that no finished handler brings about ----
 
 TEST_CASE(blocked_data_reaches_downstream_before_its_end) {
     // N's items are blocked until l comes, x has ended meanwhile: what N emits then still comes before C's end
@@ -922,7 +922,7 @@ TEST_CASE(blocked_replies_requests_and_groups_reach_downstream) {
 
 TEST_CASE(restart_given_up_with_data_queued_still_ends) {
     // The restart fails and max_restarts is reached: no instance is left for the queued items, and the block ends
-    // without its ON_EOS; the box is not left waiting (§4.3, §5)
+    // without its ON_EOS; the box is not left waiting
     reset();
     once_made = 0;
     fw::GraphSpec g;
@@ -991,7 +991,7 @@ TEST_CASE(r6_wait_graph) {
     g.connect("a.y", "b.x").connect("b.y", "a.z");
     const auto report = fw::Container(g, {nullptr, {}}).validate();
     const auto& e = report.errors;
-    for (const auto& d : report.diagnostics) {  // What it marks on the graph (§4.9)
+    for (const auto& d : report.diagnostics) {  // What it marks on the graph
         if (d.where.rule != "R6") continue;
         CHECK(d.where.blocks == (std::vector<std::string>{"a", "b"}));
         const std::vector<std::pair<std::string, std::string>> edges{{"a.y", "b.x"}, {"b.y", "a.z"}};
@@ -1008,7 +1008,7 @@ TEST_CASE(r6_wait_graph) {
     w.waits[x].push_back(y);
     w.waits[y].push_back(z);
     CHECK(fw::internal::find_wait_cycle(w).empty());
-    w.waits[z].push_back(x);  // e.g. a resource wait added later (M4)
+    w.waits[z].push_back(x);
     CHECK(fw::internal::find_wait_cycle(w).size() == 3);
 }
 

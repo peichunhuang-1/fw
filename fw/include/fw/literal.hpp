@@ -1,6 +1,6 @@
 #pragma once
 
-// Literals of tree files (§4.13): port literals, blackboard init:, SetBlackboard value and Switch cases are YAML,
+// Literals of tree files: port literals, blackboard init:, SetBlackboard value and Switch cases are YAML,
 // turned into a value of the key's type by its type ID.
 //
 //   fw/bool, fw/int32, fw/int64, fw/float32, fw/float64, fw/string, FW_ENUM types (by name): literals and Switch variables

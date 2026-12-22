@@ -1,5 +1,5 @@
 #pragma once
-// A wake-up that the sending side gives without a lock and without waiting (§4.10 the tap thread): the waiter
+// A wake-up that the sending side gives without a lock and without waiting (the tap thread): the waiter
 // marks itself asleep and looks at its condition once more before it sleeps; a sender that made the condition
 // true and then finds the mark posts a semaphore. A full fence on both sides (store then load, Dekker style)
 // makes sure one of them sees the other, so no wake-up is lost and the waiter needs no polling timeout.

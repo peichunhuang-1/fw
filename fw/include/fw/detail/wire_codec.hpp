@@ -1,6 +1,6 @@
 #pragma once
 
-// WireCodec for a port type (§4.3 cross-box, §4.7 / §4.12 ROS boundary): CDR of the type's .msg form through
+// WireCodec for a port type: CDR of the type's .msg form through
 // rmw, with the TypeAdapter conversion for types registered with a .msg form. Generated only in translation units that see ROS 2;
 // elsewhere codec_for<T>() is null and the port cannot cross boxes (a load-time error says so).
 
@@ -100,7 +100,7 @@ private:
     std::unique_ptr<SerializedBuffer> own_;
 };
 
-// The RMW's own type support of W, looked up once (§8 ROS 邊界的執行緒). rmw_serialize / rmw_deserialize take the
+// The RMW's own type support of W, looked up once. rmw_serialize / rmw_deserialize take the
 // rosidl_typesupport_cpp handle and ask it for the RMW's type support on every call; that handle answers by
 // looking the symbol up in the type support library (dlsym, string formatting) each time, which costs about as
 // much as serializing a small message. The handle returned here answers the same questions from a cache: the
@@ -167,7 +167,7 @@ inline Time join_stamp(std::int32_t sec, std::uint32_t nanosec) {
     return Time{static_cast<std::int64_t>(sec) * 1000000000 + static_cast<std::int64_t>(nanosec)};
 }
 
-// Where header.stamp lies in the serialized form, found once per type (§4.12). The position comes from the
+// Where header.stamp lies in the serialized form, found once per type. The position comes from the
 // RMW's actual encoding (two serializations with distinct stamps, compared), so no CDR layout is assumed; it is
 // used only when every top-level field before header has a fixed size, which makes the position the same for
 // every message. Otherwise each message is copied and its stamp set before serializing.
@@ -224,7 +224,7 @@ struct Codec {
         sink(ctx, b.m.buffer, b.m.buffer_length);
     }
 
-    // Probes the stamp position with a copy of the first message sent (§4.12)
+    // Probes the stamp position with a copy of the first message sent
     static StampLayout probe(const W& sample) {
         StampLayout l;
         if (!header_position_fixed<W>()) return l;
@@ -339,7 +339,7 @@ struct Codec {
 #endif
 
 #ifdef FW_HAS_WIRE_CODEC
-// A view (VIEW, §4.10): converted with the registered function, then serialized; one way only
+// A view (VIEW): converted with the registered function, then serialized; one way only
 template <class T>
 struct ViewCodec {
     using V = typename TypeName<T>::view_type;

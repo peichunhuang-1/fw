@@ -1,4 +1,4 @@
-// A block library whose descriptor carries another ABI: fw manifest must fail (F4)
+// A block library whose descriptor carries another ABI: fw manifest must fail
 
 #include "fw/fw.hpp"
 

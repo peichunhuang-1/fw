@@ -1,6 +1,6 @@
 #!/bin/bash
-# fw's version (§5): project(fw VERSION) in CMakeLists.txt. fw, the editor and the viewer go out as one version
-# (§6 M9 S6-6), so both package.json must say the same.
+# fw's version: project(fw VERSION) in CMakeLists.txt. fw, the editor and the viewer go out as one version,
+# so both package.json must say the same.
 #   docker/version.sh                 prints X.Y.Z
 #   docker/version.sh --tag <tag>     checks a release tag against it, vX.Y.Z or vX.Y.Z-rc.N, and prints for CI:
 #                                     version=X.Y.Z deb=<Debian version> image=<image tag> prerelease=true|false

@@ -1,6 +1,6 @@
 #pragma once
 
-// The disk–RAM working set (§4.8): data larger than RAM, pushed to the algorithms as snapshots of the tiles in
+// The disk–RAM working set: data larger than RAM, pushed to the algorithms as snapshots of the tiles in
 // memory. A filesystem plugin holds a fw::WorkingSetLoader; it loads the tiles its focus asks for on a background
 // thread, evicts the least recently wanted ones beyond max_tiles, writes changed tiles back (write-behind), and
 // sends fw::WorkingSet values: a COW value, so a snapshot costs O(1) and keeps the tiles it holds alive.

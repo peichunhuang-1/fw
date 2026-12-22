@@ -1,5 +1,5 @@
 #pragma once
-// data:// files (§4.4 fw::File, M4 S7): what the plugin does with a file around its users. Shared by the container
+// data:// files: what the plugin does with a file around its users. Shared by the container
 // (open at configure, close at cleanup), a resource's store:, and fw_agent (fw data backups / restore).
 //
 // Next to the file (or folder) <f> the plugin keeps <f>.backups/: state.json (open while a box uses it, clean once
@@ -36,7 +36,7 @@ struct Backup {
     bool clean = false;
 };
 std::vector<Backup> list_backups(const std::string& path);  // newest first
-// fw data restore (§4.4): the current file is backed up first (labelled by state.json), then backup n (from
+// fw data restore: the current file is backed up first (labelled by state.json), then backup n (from
 // list_backups, 0 = newest) replaces it. Empty when done, else why not.
 std::string restore_backup(const std::string& path, std::size_t n, std::string& note);
 
@@ -48,7 +48,7 @@ std::vector<std::string> data_held_files();
 
 // Write a whole file, replaced at once: its folder made when it is not there, <path>.partial, fsync, renamed over the
 // old one (a failure leaves no .partial), the folder fsync'ed. Empty when done, else why not. The one way files are
-// written whole here: the pending layer and config files (§4.8), out:// and state:// (fs_writers), state.json.
+// written whole here: the pending layer and config files, out:// and state:// (fs_writers), state.json.
 std::string atomic_write(const std::string& path, const std::string& content);
 std::string atomic_write(const std::string& path, const std::string& head, const void* data, std::size_t size);  // head, then data
 std::string fsync_path(const std::string& path);

@@ -1,6 +1,6 @@
 #pragma once
 
-// Registration macros (§4.1, §4.7, §4.13): FW_REGISTER_ALGORITHM, FW_REGISTER_ALGORITHM_CLASS, FW_REGISTER_DRIVER,
+// Registration macros: FW_REGISTER_ALGORITHM, FW_REGISTER_ALGORITHM_CLASS, FW_REGISTER_DRIVER,
 // FW_REGISTER_BT_ACTION(_CLASS), FW_REGISTER_BT_CONDITION(_CLASS); FW_REGISTER_DEVICE is in fw/device.hpp.
 // They only build a plain descriptor and add it to the registry.
 //
@@ -118,7 +118,7 @@ struct names_unique<tlist<P...>> {
 struct trigger_t { static constexpr Trigger value = Trigger::trigger; };
 struct latest_t { static constexpr Trigger value = Trigger::latest; };
 struct sync_t { static constexpr Trigger value = Trigger::sync; };
-struct inout_t { static constexpr Trigger value = Trigger::latest; };  // BT algorithms: fw::InOut<T> (§4.13)
+struct inout_t { static constexpr Trigger value = Trigger::latest; };  // BT algorithms: fw::InOut<T>
 struct catchup_t {};
 
 struct QueueOpt { std::size_t depth; QueuePolicy policy; };
@@ -131,12 +131,12 @@ struct MaxWaitOpt {
     MaxWaitOpt(Unbounded) : w{true, {}} {}
 };
 struct StreamOpt { std::size_t n; };
-struct GuaranteedOpt {};  // GUARANTEED: filesystem plugin outputs (§4.8)
-struct CoalesceOpt {};    // COALESCE: only the latest matters; an item replaced is superseded, not lost (§4.8)
-struct PrefixClause { const char* prefix; };  // PREFIX("x"): filesystem plugins (§4.8)
-struct OneInstanceClause {};  // ONE_INSTANCE: one instance of a file in the whole graph (§4.8)
-template <class T> struct ParamsClause {};      // PARAMS(T): a driver's parameter port (§4.8)
-template <class Fn> struct FileChangedClause { Fn fn; };  // ON_FILE_CHANGED: filesystem plugins (§4.8)
+struct GuaranteedOpt {};  // GUARANTEED: filesystem plugin outputs
+struct CoalesceOpt {};    // COALESCE: only the latest matters; an item replaced is superseded, not lost
+struct PrefixClause { const char* prefix; };  // PREFIX("x"): filesystem plugins
+struct OneInstanceClause {};  // ONE_INSTANCE: one instance of a file in the whole graph
+template <class T> struct ParamsClause {};      // PARAMS(T): a driver's parameter port
+template <class Fn> struct FileChangedClause { Fn fn; };  // ON_FILE_CHANGED: filesystem plugins
 template <class Fn> FileChangedClause<Fn> make_file_changed(Fn fn) { return {fn}; }
 template <class C> struct params_of;
 template <class T> struct params_of<ParamsClause<T>> { using type = T; };
@@ -158,7 +158,7 @@ struct InPort {
     using type = T;
     using policy = Pol;
     using name = Name;
-    static constexpr bool has_queue = HasQueue;  // QUEUE(...) was given (a plugin's write port needs it, §4.8)
+    static constexpr bool has_queue = HasQueue;  // QUEUE(...) was given (a plugin's write port needs it)
     InputPortDesc desc;
 };
 
@@ -235,12 +235,12 @@ OutPort<T, Name> out_port(Opts... opts) {
         p.desc.view = t.view;
         p.desc.view_codec = detail::view_codec_for<T>();
     }
-    if constexpr (ParamsTraits<T>::declared) p.desc.params = &params_schema<T>();  // a proposal (§4.8)
+    if constexpr (ParamsTraits<T>::declared) p.desc.params = &params_schema<T>();  // a proposal
     (apply_out(p.desc, opts), ...);
     return p;
 }
 
-// ---- Resource ports (§4.4) ----
+// ---- Resource ports ----
 template <class T>
 std::shared_ptr<void> cow_copy(const void* p) {
     const T& from = *static_cast<const T*>(p);
@@ -274,7 +274,7 @@ struct res_write_t { static constexpr bool write = true, read_write = false; };
 struct res_read_write_t { static constexpr bool write = true, read_write = true; };  // fw::File
 struct res_opt_NONBLOCKING {};
 
-// store: (§4.4): fw_save(const T&, const std::filesystem::path&) and fw_load(T&, const std::filesystem::path&), by ADL
+// store:: fw_save(const T&, const std::filesystem::path&) and fw_load(T&, const std::filesystem::path&), by ADL
 template <class T, class = void>
 struct has_store : std::false_type {};
 template <class T>
@@ -332,7 +332,7 @@ ResPort<T, Name, Mode::write, (std::is_same_v<Opts, res_opt_NONBLOCKING> || ...)
 template <class Ports, std::size_t... I>
 std::vector<ResourcePortDesc> res_descs(const Ports& ports, std::index_sequence<I...>) { return {std::get<I>(ports).desc...}; }
 
-// ---- Call and serve ports (§4.3) ----
+// ---- Call and serve ports ----
 template <class Srv, class Name>
 struct CallPort {
     using srv = Srv;
@@ -386,7 +386,7 @@ ServePort<Srv, Name> serve_port() {
 // ---- Block clauses ----
 template <class... Ps> struct InputsClause { std::tuple<Ps...> ports; };
 template <class... Ps> struct OutputsClause { std::tuple<Ps...> ports; };
-template <class... Ps> struct ResourcesClause { std::tuple<Ps...> ports; };  // RESOURCES (§4.4)
+template <class... Ps> struct ResourcesClause { std::tuple<Ps...> ports; };  // RESOURCES
 template <class... Os> struct OptionsClause { BlockOptions opts; };
 template <class...> struct PeriodClause { PeriodSpec spec; };
 
@@ -424,7 +424,7 @@ PeriodClause<> make_period(std::chrono::duration<R, P> d, BadKeyword) {
     return make_period(d);
 }
 
-// ---- Handler clauses (§4.1) ----
+// ---- Handler clauses ----
 // Member function pointers are kept as values; their types drive all compile-time checks.
 template <class... N> struct Uses {};
 template <class... N> struct Emits {};
@@ -437,14 +437,14 @@ template <class Port, class Fn, class U, class E> struct CallsClause { Port port
 template <class Port, class Fn, class U, class E> struct ServesClause { Port port; Fn fn; const char* fn_name; };
 template <class Ports, class Fn, class U, class E> struct OnSyncClause { Ports ports; Fn fn; const char* fn_name; };
 template <class Fn, class U, class E> struct SyncTimeoutClause { Duration timeout; Fn fn; const char* fn_name; };
-// ON_TICK / ON_START / ON_RUNNING / ON_HALTED: BT algorithms (§4.13)
+// ON_TICK / ON_START / ON_RUNNING / ON_HALTED: BT algorithms
 template <HandlerKind K, class Fn, class U, class E> struct BtClause { Fn fn; const char* fn_name; };
-// Actuators (§4.7): SAFE_STOP (it EMITS the stop values), ON_EMERGENCY (a trigger port; its function returns bool),
+// Actuators: SAFE_STOP (it EMITS the stop values), ON_EMERGENCY (a trigger port; its function returns bool),
 // WATCHDOG(port, d)
 template <class Fn, class U, class E> struct SafeStopClause { Fn fn; const char* fn_name; };
 template <class Port, class Fn, class U> struct EmergencyClause { Port port; Fn fn; const char* fn_name; };
 template <class Name> struct WatchdogClause { using name_t = Name; Duration d; };
-// ON_READ(&Cls::fn, USES(...)): a device's read (fw/device.hpp, §4.7)
+// ON_READ(&Cls::fn, USES(...)): a device's read (fw/device.hpp)
 template <class Fn, class U> struct ReadClause { Fn fn; const char* fn_name; };
 
 inline void apply_h(std::optional<MaxWait>& mw, bool&, MaxWaitOpt o) { mw = o.w; }
@@ -696,7 +696,7 @@ template <class... P> struct ports_of<InputsClause<P...>> { using type = tlist<P
 template <class... P> struct ports_of<OutputsClause<P...>> { using type = tlist<P...>; };
 template <class... P> struct ports_of<ResourcesClause<P...>> { using type = tlist<P...>; };
 
-// OPTIONS of a BT algorithm hold THREADS(n) only (§4.13)
+// OPTIONS of a BT algorithm hold THREADS(n) only
 template <class C> struct options_only_threads : std::true_type {};
 template <class... Os>
 struct options_only_threads<OptionsClause<Os...>>
@@ -736,7 +736,7 @@ template <std::size_t I> struct InSrc { static constexpr std::size_t index = I; 
 template <std::size_t J> struct OutSrc { static constexpr std::size_t index = J; };
 template <class S> struct is_in_src : std::false_type {};
 template <std::size_t I> struct is_in_src<InSrc<I>> : std::true_type {};
-// A sync port as SYNC_TIMEOUT sees it: fw::Optional, empty when that port had nothing (§4.3)
+// A sync port as SYNC_TIMEOUT sees it: fw::Optional, empty when that port had nothing
 template <std::size_t I> struct SyncOptSrc { static constexpr std::size_t index = I; };
 template <std::size_t I> struct is_in_src<SyncOptSrc<I>> : std::true_type {};
 template <class S> struct is_sync_opt_src : std::false_type {};
@@ -873,7 +873,7 @@ struct ArgFor<P, RsrcSrc<R, Port>> {
 template <class Srv> struct ReplySrc {};
 template <class Srv> struct ReqSrc {};
 template <class Srv> struct ResSrc {};
-struct StopSrc {};  // SAFE_STOP's fw::StopReason (§4.7)
+struct StopSrc {};  // SAFE_STOP's fw::StopReason
 template <class S> struct is_special_src : std::false_type {};
 template <> struct is_special_src<StopSrc> : std::true_type {};
 template <std::size_t R, class Port> struct is_special_src<RsrcSrc<R, Port>> : std::true_type {};
@@ -1008,7 +1008,7 @@ struct Binder<InputList, OutputList, std::tuple<P...>, tlist<S...>> {
     }
 
     // Whether the k-th parameter is an fw::Optional input (may run without a value)
-    // Whether every input parameter may be called without a value (fw::Optional or fw::InOut): ON_HALTED (§4.13)
+    // Whether every input parameter may be called without a value (fw::Optional or fw::InOut): ON_HALTED
     static constexpr bool inputs_optional() {
         return ((!is_in_src<S>::value || is_optional_input(param_traits<P>::kind) ||
                  param_traits<P>::kind == ParamKind::inout) &&
@@ -1061,7 +1061,7 @@ constexpr bool check_handler_fn() {
     return true;
 }
 
-// ON_EMERGENCY returns bool: true stops the actuator and latches it (§4.7)
+// ON_EMERGENCY returns bool: true stops the actuator and latches it
 template <class Cls, class Fn>
 constexpr bool check_emergency_fn() {
     using sig = fn_sig<Fn>;
@@ -1075,7 +1075,7 @@ constexpr bool check_emergency_fn() {
     return true;
 }
 
-// BT handlers return fw::bt::Status; ON_HALTED returns void (§4.13)
+// BT handlers return fw::bt::Status; ON_HALTED returns void
 template <class Cls, class Fn, HandlerKind K>
 constexpr bool check_bt_handler_fn() {
     using sig = fn_sig<Fn>;
@@ -1091,8 +1091,8 @@ constexpr bool check_bt_handler_fn() {
     return true;
 }
 
-// A handler may declare fw::Context& as its first parameter (§4.1); it is bound to no port. A filesystem plugin's
-// write handlers take fw::PluginContext& there instead (§4.8).
+// A handler may declare fw::Context& as its first parameter; it is bound to no port. A filesystem plugin's
+// write handlers take fw::PluginContext& there instead.
 template <class Params> struct strip_ctx { using type = Params; static constexpr bool has = false; static constexpr bool plugin = false; };
 template <class... A> struct strip_ctx<std::tuple<Context&, A...>> { using type = std::tuple<A...>; static constexpr bool has = true; static constexpr bool plugin = false; };
 template <class... A> struct strip_ctx<std::tuple<PluginContext&, A...>> { using type = std::tuple<A...>; static constexpr bool has = true; static constexpr bool plugin = true; };
@@ -1118,7 +1118,7 @@ Thunk make_thunk(Fn fn) {
     if constexpr (!B::count_ok) {
         return Thunk{};  // already reported; avoids follow-up errors
     } else if constexpr (std::is_same_v<typename sig::ret, bt::Status>) {
-        // A BT handler (§4.13): its status is set once it returned and its outputs were collected
+        // A BT handler: its status is set once it returned and its outputs were collected
         return [fn](void* o, Invocation& inv) {
             bt::Status st = bt::Status::FAILURE;
             B::call([&](auto&&... a) {
@@ -1134,7 +1134,7 @@ Thunk make_thunk(Fn fn) {
             inv.status = st;
         };
     } else if constexpr (std::is_same_v<typename sig::ret, bool>) {
-        // ON_EMERGENCY (§4.7): true asks for SAFE_STOP(emergency); an actuator is a class
+        // ON_EMERGENCY: true asks for SAFE_STOP(emergency); an actuator is a class
         using Cls = typename sig::cls;
         return [fn](void* o, Invocation& inv) {
             bool stop = false;
@@ -1331,7 +1331,7 @@ void add_all_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const Tupl
     (add_declared<Cls, InputList, OutputList, CallList, ResList, NI, I, Cs...>(d, thunks, std::get<I>(cs)), ...);
 }
 
-// Port names a tree file uses for its own keys (§4.13): a BT algorithm cannot take them
+// Port names a tree file uses for its own keys: a BT algorithm cannot take them
 template <class L> struct no_reserved_bt_names;
 template <class... P>
 struct no_reserved_bt_names<tlist<P...>>
@@ -1340,7 +1340,7 @@ struct no_reserved_bt_names<tlist<P...>>
 template <class L> struct has_write_res;
 template <class... P> struct has_write_res<tlist<P...>> : std::bool_constant<(P::write || ...)> {};
 
-// The compile-time rules of BT algorithms (§4.13); BK none: none of their clauses and ports
+// The compile-time rules of BT algorithms; BK none: none of their clauses and ports
 template <BtKind BK, class DeclIns, class OutputList, class ResList, class Opts, class... Cs>
 constexpr bool check_bt_rules() {
     constexpr std::size_t n_bt = count_if<is_bt, Cs...>;
@@ -1387,7 +1387,7 @@ constexpr bool check_bt_rules() {
     return true;
 }
 
-// Run-time checks of a BT algorithm's ports: options a tree has no use for (§4.13)
+// Run-time checks of a BT algorithm's ports: options a tree has no use for
 inline void check_bt_ports(const BlockDescriptor& d) {
     auto err = [&](const std::string& port, const char* opt) {
         Registry::instance().add_error("BT algorithm '" + d.name + "': " + opt + " on port '" + port +
@@ -1403,7 +1403,7 @@ inline void check_bt_ports(const BlockDescriptor& d) {
         if (p.stream) err(p.name, "STREAM");
 }
 
-// WATCHDOG(port, d) of an actuator (§4.7): its port is a trigger input of a command handler
+// WATCHDOG(port, d) of an actuator: its port is a trigger input of a command handler
 template <class InputList, class C>
 void apply_watchdog(BlockDescriptor& d, const C& c) {
     if constexpr (is_watchdog<C>::value) {
@@ -1428,7 +1428,7 @@ void apply_watchdog(BlockDescriptor& d, const C& c) {
     }
 }
 
-// The compile-time rules of actuators (§4.7): a class with SAFE_STOP. ON_EMERGENCY and WATCHDOG belong to one; it
+// The compile-time rules of actuators: a class with SAFE_STOP. ON_EMERGENCY and WATCHDOG belong to one; it
 // ends with SAFE_STOP(eos), so it has no ON_EOS. Whether it writes a device is the graph's to say (fw check).
 template <BtKind BK, class... Cs>
 constexpr bool check_actuator_rules() {
@@ -1446,7 +1446,7 @@ constexpr bool check_actuator_rules() {
 
 // Builds the descriptor shared by plain-function and class blocks.
 // Cls is void for plain functions; short_fn is the single-handler shorthand (function pointer or &Cls::operator()).
-// BK: a BT algorithm (§4.13); its function form has the single handler bt_tick.
+// BK: a BT algorithm; its function form has the single handler bt_tick.
 template <class Cls, BtKind BK = BtKind::none, class ShortFn, class... Cs>
 BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs) {
     static_assert(count_inst<InputsClause, Cs...> <= 1 && count_inst<OutputsClause, Cs...> <= 1 &&
@@ -1531,7 +1531,7 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
         static_assert(n_sources >= 1, "fw: block has no trigger source (trigger / sync port or PERIOD) and would never run");
         using sig = fn_sig<ShortFn>;
         static_assert(std::is_void_v<typename sig::ret>, "fw: algorithm functions must return void; results go through output parameters");
-        // Parameters: INPUTS, RESOURCES, OUTPUTS, in their order (§4.4)
+        // Parameters: INPUTS, RESOURCES, OUTPUTS, in their order
         using Srcs = typename positional<std::make_index_sequence<NI>, std::make_index_sequence<NR>,
                                          std::make_index_sequence<NO>, ResList>::type;
         using B = Binder<InputList, OutputList, bound_params_t<ShortFn>, Srcs>;
@@ -1573,7 +1573,7 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
     if constexpr (bt) check_bt_ports(d);
     (apply_watchdog<InputList>(d, cs), ...);
     std::shared_ptr<const std::vector<Thunk>> shared = thunks;
-    d.thunks = shared;  // a filesystem plugin calls them on its own object (§4.8)
+    d.thunks = shared;  // a filesystem plugin calls them on its own object
     if constexpr (std::is_void_v<Cls>) {
         d.create = [shared] { return std::unique_ptr<BlockInstance>(new FunctionBlock(shared)); };
     } else {
@@ -1609,7 +1609,7 @@ BlockDescriptor build_class(const char* name, const Cs&... cs) {
     }
 }
 
-// FW_REGISTER_BT_ACTION / FW_REGISTER_BT_CONDITION (§4.13)
+// FW_REGISTER_BT_ACTION / FW_REGISTER_BT_CONDITION
 template <auto Fn, BtKind BK, class... Cs>
 BlockDescriptor build_bt_function(const char* name, const Cs&... cs) {
     static_assert(std::is_pointer_v<decltype(Fn)> && std::is_function_v<std::remove_pointer_t<decltype(Fn)>>,
@@ -1853,7 +1853,7 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_REGISTER_ALGORITHM_CLASS(Cls, ...) \
     FW_DETAIL_REGISTER(::fw::detail::build_class<Cls>(#Cls FW_DETAIL_CLAUSES(__VA_ARGS__)))
 
-// BT algorithms (§4.13): tree leaves only
+// BT algorithms: tree leaves only
 #define FW_REGISTER_BT_ACTION(fn, ...) \
     FW_DETAIL_REGISTER((::fw::detail::build_bt_function<&fn, ::fw::BtKind::action>(#fn FW_DETAIL_CLAUSES(__VA_ARGS__))))
 #define FW_REGISTER_BT_CONDITION(fn, ...) \

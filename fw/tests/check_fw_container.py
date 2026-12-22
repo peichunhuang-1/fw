@@ -1,4 +1,4 @@
-"""fw_container, fw check and the merged fw manifest (§5): a two-box graph file run as two processes, found
+"""fw_container, fw check and the merged fw manifest: a two-box graph file run as two processes, found
 through the ament index; an orderly stop on SIGINT; graph and library errors.
 
 usage: check_fw_container.py <fw> <fw_container> <build dir> <scratch dir>
@@ -17,7 +17,7 @@ from geometry_msgs.msg import PoseStamped
 from rclpy.qos import QoSProfile
 
 fw, fw_container, build_dir, scratch = sys.argv[1:5]
-# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link (§4.3 同機快速連線)
+# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link
 PROFILE = ["--profile", os.environ["FW_TEST_PROFILE"]] if os.environ.get("FW_TEST_PROFILE") else []
 failures = []
 

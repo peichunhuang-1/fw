@@ -186,7 +186,7 @@ std::string package_xml_with(const std::string& before, const std::vector<std::s
     return text;
 }
 
-// The project's own message in its CMakeLists.txt (block editor plan 1.6d), as ekf_nav has it: rosidl_generate_interfaces(
+// The project's own message in its CMakeLists.txt, as ekf_nav has it: rosidl_generate_interfaces(
 // ${PROJECT_NAME} msg/<Name>.msg DEPENDENCIES ...) after the find_package() calls, its typesupport target, that target
 // in fw_add_blocks(LIBRARIES), and find_package() for rosidl_default_generators and the packages its fields use
 std::string cmake_with_message(const std::string& before, const std::string& msg, const std::vector<std::string>& deps, BuildNeeds& needs) {
@@ -271,7 +271,7 @@ std::string cmake_with_message(const std::string& before, const std::string& msg
     return text;
 }
 
-// package.xml for the project's own messages (1.6d): rosidl's buildtool_depend, exec_depend and member_of_group after
+// package.xml for the project's own messages: rosidl's buildtool_depend, exec_depend and member_of_group after
 // its last buildtool_depend; a <depend> for each package its fields use
 std::string package_xml_with_message(const std::string& before, const std::vector<std::string>& deps, BuildNeeds& needs) {
     std::string text = before;
@@ -377,7 +377,7 @@ BuildNeeds plan_build_needs(const std::string& root, const ScaffoldTypes& types,
     }
     return needs;
 }
-// The project's own message in both files (block editor plan 1.6d)
+// The project's own message in both files
 BuildNeeds add_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps) {
     BuildNeeds needs;
     for (const bool cmake : {true, false}) {

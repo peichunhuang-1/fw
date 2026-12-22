@@ -1,4 +1,4 @@
-// Hot reload (§4.8, M4 S2): a parameter file that changed is read once its writing is done (closed, or renamed into
+// Hot reload: a parameter file that changed is read once its writing is done (closed, or renamed into
 // place) and sent when the instance's own fragment changed; a broken or removed file keeps the last value and
 // reports degraded until it is fixed; ON_FILE_CHANGED of a user plugin; a change while inactive
 #include <atomic>
@@ -290,7 +290,7 @@ TEST_CASE(a_same_size_rewrite_with_the_same_stamp_is_seen) {
 #endif
 
 TEST_CASE(pending_overlay_and_the_set_check) {
-    // The process side of fw params set (§4.8): the block's own structure checks a value; the overlay is the
+    // The process side of fw params set: the block's own structure checks a value; the overlay is the
     // effective value on top of the YAML; clearing it returns to the file
     clear();
     Project p;
@@ -345,7 +345,7 @@ TEST_CASE(a_start_says_pending_changes_wait) {
     c.shutdown();
 }
 
-// §4.8: a file whose folder cannot be watched (here: it is not there yet) is not left without a word: it is polled, as
+// A file whose folder cannot be watched (here: it is not there yet) is not left without a word: it is polled, as
 // where there is no inotify, while the others are watched as ever
 TEST_CASE(a_file_whose_folder_cannot_be_watched_is_polled) {
     const fs::path dir = fs::temp_directory_path() / ("fw_watch_test_" + std::to_string(::getpid()));
@@ -375,7 +375,7 @@ TEST_CASE(a_file_whose_folder_cannot_be_watched_is_polled) {
     fs::remove_all(dir);
 }
 
-// A sub-graph instance's config overrides (plan 2026-12-07 §1.3 B): its config:// is its own plugin instance, the
+// A sub-graph instance's config overrides: its config:// is its own plugin instance, the
 // overrides merged key by key on the file; a change of either file reloads; a mistake in the overrides is told at
 // the overrides file's line; fw params' check takes keys of the overrides file
 TEST_CASE(a_sub_graph_instance_s_config_overrides) {

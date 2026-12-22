@@ -1,4 +1,4 @@
-// Extract to Subgraph… (UX plan §2.4): blocks of one box become a *.subgraph.yaml, and the graph places it once in
+// Extract to Subgraph…: blocks of one box become a *.subgraph.yaml, and the graph places it once in
 // their stead. Every connection that crossed the selection's edge goes through a port of the sub-graph: data (and
 // config:// / robot://<r>/hardware URIs) into an input, out of an output, a resource of the box into a resources port,
 // a call out into a calls port and a call in into a serves port. Edges among the chosen blocks, and the groups made
@@ -171,7 +171,7 @@ export function extractSubgraph(text: string, names: readonly string[], instance
   flowAt(["ports"], 1);
   const subgraph = doc.toString({ lineWidth: 0 });
 
-  // The graph's taps of the chosen blocks name the instance now (ui-lab 07 F1: they were dropped without a word): an
+  // The graph's taps of the chosen blocks name the instance now (they were dropped without a word): an
   // output that became a port of the sub-graph by that port, any other by the block inside it, <instance>/<block>...
   const outputPort = new Map(Object.entries(ports.outputs).map(([port, end]) => [end, port]));
   const retargeted = retargetTaps(text, (field, name) => {

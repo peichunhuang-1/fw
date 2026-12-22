@@ -42,7 +42,7 @@ struct JsCmd {
 void imu_serial(fw::DriverContext&) { std::abort(); }
 }  // namespace
 
-// The rover's geometry, from its robot.yaml hardware: (plan isaac-sim D10): the closed loop's wheel radius and track
+// The rover's geometry, from its robot.yaml hardware:: the closed loop's wheel radius and track
 struct RoverGeometry {
     double wheel_radius = 0;
     double track = 0;

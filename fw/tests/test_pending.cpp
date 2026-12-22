@@ -1,4 +1,4 @@
-// The pending layer (§4.8): entries per config file, diff against the YAML now (conflicts), commit of whole groups
+// The pending layer: entries per config file, diff against the YAML now (conflicts), commit of whole groups
 // into the file (comments kept, backup in .fw/history), PERSIST(never), discard
 #include <filesystem>
 #include <fstream>

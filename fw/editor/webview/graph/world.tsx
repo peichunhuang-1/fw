@@ -1,4 +1,4 @@
-// The robot node, under the sim target (plan isaac-sim D9, D10): the world's resources, the robot's hardware, and
+// The robot node, under the sim target: the world's resources, the robot's hardware, and
 // what is missing before it can run
 import { Handle, Position, useUpdateNodeInternals } from "@xyflow/react";
 import type { NodeProps } from "@xyflow/react";
@@ -12,7 +12,7 @@ import { OverPortContext, TargetContext, WorldLiveContext } from "./contexts";
 import { modeNote } from "../sim_bind";
 
 // The world a graph with sim: runs in: the robot's sensors and actuators. A block's output is bound to a sensor by a
-// line into it, a device's written input to an actuator by a line out of it (plan isaac-sim D9).
+// line into it, a device's written input to an actuator by a line out of it.
 export function World({ id, data: { world } }: NodeProps<WorldNode>) {
   const target = useContext(TargetContext);
   if (world.none) return <NoRobot world={world} />;
@@ -20,7 +20,7 @@ export function World({ id, data: { world } }: NodeProps<WorldNode>) {
   return <WorldSim id={id} world={world} />;
 }
 
-// Older dev container without the fixed /robots mount: say how to update it (plan 2026-12-20)
+// Older dev container without the fixed /robots mount: say how to update it
 function Unmounted({ world }: { world: GraphWorld }) {
   if (!world.unmounted) return null;
   return (
@@ -32,7 +32,7 @@ function Unmounted({ world }: { world: GraphWorld }) {
   );
 }
 
-// The robot of the graph (plan isaac-sim D10, plan 2026-12-20): Add robot… (Change robot… once there is one)
+// The robot of the graph: Add robot… (Change robot… once there is one)
 function RobotTools({ world }: { world: GraphWorld }) {
   return (
     <div className="world-tools">
@@ -42,7 +42,7 @@ function RobotTools({ world }: { world: GraphWorld }) {
   );
 }
 
-// The robot's hardware (plan isaac-sim D10): one port, the whole of it, for a FW_HARDWARE input; its entries listed
+// The robot's hardware: one port, the whole of it, for a FW_HARDWARE input; its entries listed
 function HardwareRows({ world }: { world: GraphWorld }) {
   return (
     <>

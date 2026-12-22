@@ -1,5 +1,5 @@
 #!/bin/bash
-# Packs the editor's, the viewer's and fw-host's .vsix (§6 M9 S6-5) into <out>/fw-editor.vsix, <out>/fw-viewer.vsix and
+# Packs the editor's, the viewer's and fw-host's .vsix into <out>/fw-editor.vsix, <out>/fw-viewer.vsix and
 # <out>/fw-host.vsix, on this machine's Node; used by docker/build_base.sh and by CI. Logs in <out>/vsix-<pkg>.log.
 # fw-host goes on the host, not in the image, and has a version of its own (RELEASING.md).
 #   docker/package_vsix.sh <out>

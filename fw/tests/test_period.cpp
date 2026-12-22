@@ -1,4 +1,4 @@
-// PERIOD on the ROS clock (§4.3): simulated time that runs, pauses, jumps forward (once, or every tick with catchup,
+// PERIOD on the ROS clock: simulated time that runs, pauses, jumps forward (once, or every tick with catchup,
 // at its own time) and back (starts again); no ticks before the clock has a time; the warning without /clock.
 
 #include <atomic>
@@ -157,7 +157,7 @@ TEST_CASE(simulated_time_runs_and_pauses) {
     b.settle();
     const auto p = got(plain);
     CHECK(p.size() == 10);  // a 10 ms PERIOD
-    // A tick's stamp is the clock when the timer thread looks (§4.3): the step that made it due, or a later one
+    // A tick's stamp is the clock when the timer thread looks: the step that made it due, or a later one
     // of its period when the clock went on before the thread ran (it is not waited for here)
     for (std::size_t i = 0; i < p.size(); ++i) {
         const std::int64_t due = t0 + static_cast<std::int64_t>(i + 1) * 10 * ms_ns;

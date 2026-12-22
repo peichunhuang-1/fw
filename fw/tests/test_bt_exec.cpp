@@ -1,4 +1,4 @@
-// The tree executor (§4.13, M8 S3): built-in nodes against BT.CPP 4.11's tick() / halt(), the blackboard, leaf
+// The tree executor: built-in nodes against BT.CPP 4.11's tick() / halt(), the blackboard, leaf
 // calls, InOut copies, halt, timers, framework ticks and their merging. Trees are compiled by the load-time checks
 // and run with a fake host (manual clock).
 
@@ -614,7 +614,7 @@ TEST_CASE(halt_deactivate_and_activate) {
     CHECK(what.find("node 'dev' (Life): ON_CONFIGURE threw: no device") != std::string::npos);
 }
 
-// T5: which outputs a halt can send (tree_eos.hpp): ON_HALTED's EMITS and InOut ports, through their keys, when the
+// Which outputs a halt can send (tree_eos.hpp): ON_HALTED's EMITS and InOut ports, through their keys, when the
 // key is a root output; never status
 TEST_CASE(tree_halt_outputs_follow_the_halted_handlers) {
     auto h = [](const Run& r) {
@@ -668,7 +668,7 @@ root:
     CHECK(t.value("s/b") == 101 && t.value("s2/b") == 101);   // each instance its own keys
     CHECK(t.value("s2/y") == 8);                             // its literal input; its output stays private
     CHECK(t.node("s/inc") > t.node("s") && t.node("s2/inc") > t.node("s/inc_2"));  // preorder, instance paths
-    // The remapped interface keys are aliases of the parent's; a literal input is the instance's own key (S6d L2)
+    // The remapped interface keys are aliases of the parent's; a literal input is the instance's own key
     const auto aliases = [&](const std::string& name) {
         for (const auto& sl : t.plan->slots)
             if (sl.name == name) return sl.aliases;
@@ -697,13 +697,13 @@ TEST_CASE(stats_and_trace) {
     CHECK(!tr.empty() && tr.back() == std::make_pair(std::uint32_t{0}, Status::IDLE));
     const auto& js = t.ex->stats(t.node("Job"));
     CHECK(js.ticks.get() == 2 && js.running.get() == 1 && js.success.get() == 1 && js.last_tick.load() == 2);
-    CHECK(t.ex->stats(t.node("act")).last_tick.load() == 1);  // not ticked in the second one (G3)
+    CHECK(t.ex->stats(t.node("act")).last_tick.load() == 1);  // not ticked in the second one
     t.host.trace = false;
     CHECK(t.tick() == S && t.ex->take_trace().empty());
 }
 
-// A decorator sets itself RUNNING before ticking its child; when it then returns SKIPPED the trace says so (§6 M9
-// S1b-2: a replay would otherwise take the RUNNING for what it returned)
+// A decorator sets itself RUNNING before ticking its child; when it then returns SKIPPED the trace says so: a
+// replay would otherwise take the RUNNING for what it returned
 TEST_CASE(trace_says_skipped) {
     Run t("Sequence: { children: [ ForceSuccess: { child: { SkipUnlessUpdated: { entry: g, child: { act: { id: a } } } } }, "
           "act: { id: b } ] }",

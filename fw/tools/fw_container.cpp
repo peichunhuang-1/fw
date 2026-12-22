@@ -1,4 +1,4 @@
-// fw_container (§5): runs one process box of a graph file as a ROS 2 LifecycleNode.
+// fw_container: runs one process box of a graph file as a ROS 2 LifecycleNode.
 //
 //   fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [--profile dev|prod]
 //                [--exit-with-parent]
@@ -7,13 +7,13 @@
 // stops as on SIGTERM. ros2 launch stops its processes only when it ends in order (SIGINT); killed, or ended by a
 // SIGTERM sent to it rather than to fw launch, it would leave the boxes running, with no parent, on the robot.
 //
-// --profile (§4.3 同機快速連線): how the box's cross-box connections without a link of their own travel, dev
+// --profile: how the box's cross-box connections without a link of their own travel, dev
 // (default) over DDS, prod over the shared memory link; every box of a run takes the same one.
 //
 // --graph-sha256 (from a launch file written by fw launch): the graph must still be the one the launch file was
 // made from; otherwise the box does not start (a box added since would silently not run).
 //
-// Two processes (§5 行程框監看). The outer one (what launch files start) does not initialize ROS: it runs the same
+// Two processes. The outer one (what launch files start) does not initialize ROS: it runs the same
 // program as the inner one (--child), forwards SIGINT / SIGTERM to it, restarts it by the box's on_crash, and exits
 // with its code. The inner one reads the graph and finds the project root, loads the block libraries the graph uses
 // (ament index + manifests), runs the whole graph's load-time checks, then spins the node on the box's two
@@ -24,7 +24,7 @@
 //
 // Exit codes: 0 stopped cleanly (SIGINT / SIGTERM: deactivate, cleanup, shutdown), or a job that ended well;
 // 1 graph, library or configure error; 2 usage; 3 deactivate exceeded stop_timeout (the process must be
-// restarted, §5); 4 a job ended with a block in error, or was stopped by a block's on_error: stop_box (§4.3);
+// restarted); 4 a job ended with a block in error, or was stopped by a block's on_error: stop_box;
 // 5 the box crashed and is not restarted (on_crash: report, or max_restarts within restart_window).
 // A crash is an inner process killed by a signal or exiting with another code. Codes 1 and 3 are not crashes: 1
 // would fail again; 3 is restarted when the inner process asks for it (a lifecycle deactivate that did not stop in
@@ -94,7 +94,7 @@ void wait_stop(int ms) {
     }
 }
 
-// ---- The outer process: runs the box in a child process and restarts it (§5) ----
+// ---- The outer process: runs the box in a child process and restarts it ----
 
 std::atomic<pid_t> child_pid{0};
 std::atomic<int> outer_signal{0};
@@ -198,7 +198,7 @@ int supervise(int argc, char** argv, const std::string& graph_path, const std::s
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
         child_pid = 0;
-        fw::ros::remove_shm_segments(box, pid);  // its shared memory links (§4.3), however it ended
+        fw::ros::remove_shm_segments(box, pid);  // its shared memory links, however it ended
         reader.join();  // the socket closes with the child (anything it started closes inherited descriptors)
         close(sv[0]);
 
@@ -214,7 +214,7 @@ int supervise(int argc, char** argv, const std::string& graph_path, const std::s
             target = restart_to;
             continue;
         }
-        // A crash (§5 on_crash)
+        // A crash
         if (!policy.restart_on_crash) {
             std::fprintf(stderr, "error: box '%s' crashed (%s); on_crash: report, it is not restarted\n", box.c_str(),
                          describe(status, what, sizeof what));
@@ -275,12 +275,12 @@ void print_all(const char* prefix, const std::vector<std::string>& lines) {
 
 using State = lifecycle_msgs::msg::State;
 
-// The box's two executor threads (§8 ROS 邊界的執行緒), each a SingleThreadedExecutor. Control: the node's default
+// The box's two executor threads, each a SingleThreadedExecutor. Control: the node's default
 // callback group (lifecycle and parameter services), where a deactivate may wait up to stop_timeout; data: every
 // other group (cross-box and ROS inputs, which only hand the bytes to the box's workers, services, flow,
 // diagnostics), so a block waiting on a reply still gets it meanwhile. One thread each: a MultiThreadedExecutor
 // hands its wait set from thread to thread for every message. We start the threads ourselves, so the caller knows
-// when both exist: they must be there before the box configures, or the configure-time detection (§4.3) would take
+// when both exist: they must be there before the box configures, or the configure-time detection would take
 // them for threads a block created. No timeout and no thread counting, so load or other threads cannot fool it.
 class BoxExecutors {
 public:
@@ -419,7 +419,7 @@ int main(int argc, char** argv) {
         }
         // Seed any referenced config:// files via copy-on-write so hot reload and fw params commit never touch RO install
         for (const auto& e : spec.edges) {
-            if (e.scope.overrides.rfind("config://", 0) == 0) {  // a sub-graph instance's overrides file (§1.3 B)
+            if (e.scope.overrides.rfind("config://", 0) == 0) {  // a sub-graph instance's overrides file
                 std::string rel = e.scope.overrides.substr(9), seed_err;
                 rel.resize(std::min(rel.size(), rel.find('#')));
                 if (!fw::seed_runtime_file(gf.project_root, spec.runtime_root, "config", rel, seed_err)) {
@@ -491,7 +491,7 @@ int main(int argc, char** argv) {
         world->start_lockstep(node->box(), step_clock, bridges, step_timeout, [n = node.get()] { return n->receivers_missing(); },
                               [n = node.get()](std::size_t i) { return n->ros_input_publishers(i); });
     {
-        // The whole graph (appendix C): its errors stop the box here; its warnings are said once, by configure
+        // The whole graph: its errors stop the box here; its warnings are said once, by configure
         // (in the box's log, only this box's own when fw launch started it)
         const auto report = node->box().validate();
         print_all("error: ", report.errors);
@@ -502,10 +502,10 @@ int main(int argc, char** argv) {
         }
     }
 
-    // fw_agent (§4.11): made sure to run, for online parameter changes (§4.8) and crash supervision (M4 S8)
+    // fw_agent: made sure to run, for online parameter changes and crash supervision
     std::error_code absolute_error;
     // The launch's session folder (FW_SESSION), told to the agent so the editor and viewer show where it records
-    // (plan 2026-12-07 §1.3 C)
+    //
     std::string session_folder;
     if (const char* id = std::getenv("FW_SESSION"); id && *id) {
         const std::string root = spec.runtime_root.empty() ? gf.project_root : spec.runtime_root;
@@ -515,7 +515,7 @@ int main(int argc, char** argv) {
                                                  fw::BoxControl{std::filesystem::weakly_canonical(graph_path, absolute_error).string(),
                                                                 gf.sha256, &node->box(), &fw::ros::message_definition, session_folder});
 
-    // The executor's threads take the box priority (§5): they are started from a thread that applied it
+    // The executor's threads take the box priority: they are started from a thread that applied it
     BoxExecutors exec(node->get_node_base_interface());
     std::promise<void> executor_ready;
     const auto& priority = gf.spec.boxes.at(box).priority;
@@ -562,7 +562,7 @@ int main(int argc, char** argv) {
     const bool job = gf.spec.mode == fw::Mode::job;
     bool job_done = false;
     std::uint8_t told = 0;
-    std::string restart_to;  // the process restarts into this state (§5)
+    std::string restart_to;  // the process restarts into this state
     // A stop is seen at once; the rest is looked at every 250 ms (what the outer process is told, a restart),
     // a job's end every 50 ms
     while (!stop_requested && rclcpp::ok() && !priority_failed) {
@@ -580,7 +580,7 @@ int main(int argc, char** argv) {
                 if (node->box().state() != fw::LifecycleState::needs_restart) world->ready(ctl->epoch);
             } else if (sim_was_active) {
                 sim_was_active = false;
-                node->box().world_started_over();  // its data from before the reset is not this epoch's (D6)
+                node->box().world_started_over();  // its data from before the reset is not this epoch's
                 if (node->activate().id() != State::PRIMARY_STATE_ACTIVE) {
                     std::fprintf(stderr, "error: box '%s' did not start again after the world's reset (see the log above)\n",
                                  box.c_str());
@@ -657,7 +657,7 @@ int main(int argc, char** argv) {
     exec.remove();
     if (code == 3) {
         std::fflush(nullptr);
-        std::_Exit(3);  // threads left behind cannot be joined (§5): leave without running destructors
+        std::_Exit(3);  // threads left behind cannot be joined: leave without running destructors
     }
     if (world) world->stop_lockstep();  // before the box it answers for goes
     node.reset();

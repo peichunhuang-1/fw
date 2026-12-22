@@ -1,12 +1,12 @@
 // Where the nodes are on the canvas. It is kept out of the graph file; a file missing or not matching just means the
-// nodes it does not place are placed automatically (§4.9).
+// nodes it does not place are placed automatically.
 import * as fs from "node:fs";
 import type { Positions } from "../shared/protocol";
 
 // An edge's line as the last automatic layout drew it, ends included; it stands only while its ends are still there
 export type Routes = Record<string, [number, number][]>;
 
-// The ports of a group's blocks its folded node shows, by group (§4.3 groups): chosen in the group's tab
+// The ports of a group's blocks its folded node shows, by group: chosen in the group's tab
 export type Exposed = Record<string, string[]>;
 
 export const layoutPath = (graphFile: string) => graphFile.replace(/\.yaml$/, "") + ".layout.json";

@@ -1,4 +1,4 @@
-// Writing values back into YAML text (§4.8 commit): only the value's text changes; comments and layout stay
+// Writing values back into YAML text (fw params commit): only the value's text changes; comments and layout stay
 #include <stdexcept>
 #include <string>
 #include <vector>

@@ -1,4 +1,4 @@
-// Suite 3B (plan 2026-12-03 benchmark §4.2): the CPU fw itself keeps using, with the handlers' own work taken out
+// Suite 3B: the CPU fw itself keeps using, with the handlers' own work taken out
 // (they do nothing). Not a ctest (its numbers are the machine's); bench/run_bench.py runs it. The cross-box side
 // (CPU per message of the sending and receiving processes over shm, ros and plain rclcpp) is in bench_crossbox.
 //

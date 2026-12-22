@@ -2,7 +2,7 @@
 #include "cli.hpp"
 
 namespace fw_cli {
-// ---- fw data (§4.4): backups of data:// files; restore goes through fw_agent, which knows the boxes using them ----
+// ---- fw data: backups of data:// files; restore goes through fw_agent, which knows the boxes using them ----
 int data(int argc, char** argv) {
     if (argc < 1) return usage();
     const std::string sub = argv[0];

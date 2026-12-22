@@ -1,4 +1,4 @@
-// The viewer against the real fw (§6 M9 S6-7), on Linux with ROS (docker/test_editor.sh): a graph run by fw launch,
+// The viewer against the real fw, on Linux with ROS (docker/test_editor.sh): a graph run by fw launch,
 // its fw_container and fw_agent. The Live view lists it, its live window draws the tree's lane and streams an output,
 // and once stopped its recording is in the session list and replays
 import assert from "node:assert/strict";
@@ -102,7 +102,7 @@ suite("the viewer on the real fw", () => {
     v.__test.recordings.liveCollapsed();
     await until("the connection closed", () => !v.__test.stream.connected);
     const files = await until("the session's recording", async () => {
-      const sessions = (await view.getChildren()).filter((i) => i.kind === "recSession");  // listed by fw rec (plan 2026-12-07 §4.2)
+      const sessions = (await view.getChildren()).filter((i) => i.kind === "recSession");  // listed by fw rec
       for (const s of sessions) {
         const f = (await view.getChildren(s)).map((i) => view.getTreeItem(i));
         if (f.some((x) => String(x.label).endsWith(".mcap"))) return f;
@@ -121,7 +121,7 @@ suite("the viewer on the real fw", () => {
     assert.equal(launch.exitCode === 0 || launch.signalCode === null, true, `fw launch: ${log.slice(-2000)}`);
   });
 
-  // plan 2026-12-07 §4.2: the view manages the recordings with fw rec, and what it shows is what fw rec list says
+  // The view manages the recordings with fw rec, and what it shows is what fw rec list says
   test("a session renamed, noted and deleted from the recordings view, as fw rec list sees it", async () => {
     const v = await api();
     const view = v.__test.recordings;

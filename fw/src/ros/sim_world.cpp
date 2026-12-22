@@ -132,7 +132,7 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     if (str(chosen["fw_robot"]) != std::to_string(sim_protocol::fw_robot))
         return "the world's '" + robot.instance + "' is described with fw_robot " + str(chosen["fw_robot"]) +
                "; this fw reads fw_robot " + std::to_string(sim_protocol::fw_robot);
-    // Its hardware (plan isaac-sim D10): as its robot.yaml writes it; none and {} are the same. Read as robot.yaml is.
+    // Its hardware: as its robot.yaml writes it; none and {} are the same. Read as robot.yaml is.
     {
         YAML::Emitter out;
         out << YAML::BeginMap << YAML::Key << "fw_robot" << YAML::Value << sim_protocol::fw_robot << YAML::Key << "name" << YAML::Value
@@ -658,7 +658,7 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
             const auto end = steady_clock::now() + timeout;
             // Matched by the box's own subscription, not only known to the ROS graph: the graph can show a publisher
             // before DDS matched it with the subscription, and what it sends meanwhile is lost (the world's first
-            // data, CI 2026-12-19). The world, for its part, waits for its publishers to match (sim-protocol.md)
+            // data). The world, for its part, waits for its publishers to match (sim-protocol.md)
             auto known = [&](const In& in) {
                 return node->count_publishers(in.topic) > 0 && (!input_publishers || input_publishers(in.index) > 0);
             };

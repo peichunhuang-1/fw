@@ -1,6 +1,6 @@
 #pragma once
 
-// Parameter files (§4.8): YAML -> ParamNode, the URI fragment (#/a/b, JSON Pointer) and a canonical text to tell
+// Parameter files: YAML -> ParamNode, the URI fragment (#/a/b, JSON Pointer) and a canonical text to tell
 // whether a value changed. yaml-cpp stays here, out of fw_core.
 
 #include <string>
@@ -29,7 +29,7 @@ void param_set(ParamNode& root, const std::string& pointer, ParamNode value);
 // The node as YAML flow text, as a user would write it ("612.5", "[1, 2]", "{k1: 1}", "\"text\"")
 std::string param_flow(const ParamNode& n);
 
-// Registers the built-in config:// source (§4.8; it lives here, with the YAML reader). Reading a graph file does it;
+// Registers the built-in config:// source (it lives here, with the YAML reader). Reading a graph file does it;
 // a program that builds its GraphSpec in code calls it before creating containers. Calling it again does nothing.
 void register_config_source();
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the base image fw-humble:<version>, fw-editor.vsix and fw-viewer.vsix (in the image), and fw-host.vsix (for the
-# host), for one architecture (§4.9), locally:
+# host), for one architecture, locally:
 #   docker/build_base.sh [arm64|amd64]        default: this Docker's own architecture
 # Needs fw-dev:humble-<arch> (or fw-dev:humble if its architecture matches <arch>) and Node. Writes to <fw>/build-base/<arch>/.
 # Optional environment variables:
@@ -37,7 +37,7 @@ fi
 NODE_OK=$(node -p 'const [a, b] = process.versions.node.split(".").map(Number); a > 22 || (a === 22 && b >= 12)' 2>/dev/null) \
     || { echo "Node is not installed (needs 22.12 or later)" >&2; exit 1; }
 [ "$NODE_OK" = true ] || { echo "Node $(node -v) is too old (needs 22.12 or later)" >&2; exit 1; }
-# fw, the editor and the viewer go out as one version (§6 M9 S6-6)
+# fw, the editor and the viewer go out as one version
 VERSION=$("$FW/docker/version.sh")
 OUT=$FW/build-base/$ARCH
 rm -rf "$OUT" && mkdir -p "$OUT"

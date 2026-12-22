@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares two bench_report.json files (run_bench.py) metric by metric (plan 2026-12-03 benchmark §5 Phase 0).
+"""Compares two bench_report.json files (run_bench.py) metric by metric.
 
     bench/compare_bench.py <before.json> <after.json> [--threshold PCT] [--only REGEX] [--all] [--fail-on-regression]
                            [--json]

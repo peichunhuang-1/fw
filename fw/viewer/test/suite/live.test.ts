@@ -1,4 +1,4 @@
-// A running graph's live window in VS Code (§6 M9 S5-11), against a fake fw_agent on this test's socket: the Live
+// A running graph's live window in VS Code, against a fake fw_agent on this test's socket: the Live
 // view lists the graph, its traces are watched as it opens, the cursor follows the newest until moved by hand, a
 // panel's topic is streamed when asked, and nobody watching any more is told to the agent
 import assert from "node:assert/strict";

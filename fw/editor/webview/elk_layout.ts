@@ -1,4 +1,4 @@
-// Auto layout (§4.9, and the tree's data view): ELK's layered layout, left to right, a group (a box) as a node with
+// Auto layout (and the tree's data view): ELK's layered layout, left to right, a group (a box) as a node with
 // what is in it inside, every port where the page drew it, and the edges' lines in right angles round the nodes. It
 // works from what the canvas measured, so it runs in the page and not in the extension host.
 import ELK from "elkjs/lib/elk.bundled.js";
@@ -9,7 +9,7 @@ import type { GraphView } from "../shared/protocol";
 
 // What is laid out, in the order the file has it: a node by its id, or a group of them with the room its frame takes
 // A group with an id is a node edges can end on too: ports, each on its side, in the order that crosses fewest lines
-// (a group's outline in its tab, with its pins, §4.3 groups)
+// (a group's outline in its tab, with its pins)
 export type LayoutPort = { handle: string; type: "source" | "target"; side: "WEST" | "EAST" };
 export type LayoutItem = string | { members: string[]; padding: { top: number; side: number }; id?: string; ports?: LayoutPort[] };
 export type LayoutEdge = { id: string; source: string; sourceHandle: string | null; target: string; targetHandle: string | null };

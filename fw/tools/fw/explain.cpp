@@ -1,4 +1,4 @@
-// fw explain <code> [--json], fw explain --list [--json] (plan 2026-12-03 UX §5.2): what a diagnostic's code in
+// fw explain <code> [--json], fw explain --list [--json]: what a diagnostic's code in
 // fw check --json means, when it happens, and the smallest change that fixes it. The codes are the `code` field of
 // fw check --json's diagnostics; tests/check_fw_explain.py keeps this table and the codes the checks report the same.
 #include "cli.hpp"

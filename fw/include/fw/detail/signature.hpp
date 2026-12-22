@@ -1,6 +1,6 @@
 #pragma once
 
-// Deduce port types and ownership from the function signature (§4.1, §4.2).
+// Deduce port types and ownership from the function signature.
 
 #include <memory>
 #include <optional>
@@ -25,7 +25,7 @@ enum class ParamKind {
     out_opt,      // Optional<T>&              no message when left empty
     out_msg,      // Msg<T>&                   forward / explicit timestamp
     out_opt_msg,  // Optional<Msg<T>>&
-    inout,        // InOut<T>&                 BT algorithms: read-modify-write a key (§4.13)
+    inout,        // InOut<T>&                 BT algorithms: read-modify-write a key
     invalid,
 };
 
@@ -203,7 +203,7 @@ struct Arg<P, ParamKind::out_opt> {
     }
 };
 
-// Msg<T>& keeps its own envelope (including the stamp) instead of inheriting the trigger's stamp (§4.3)
+// Msg<T>& keeps its own envelope (including the stamp) instead of inheriting the trigger's stamp
 template <class P>
 struct Arg<P, ParamKind::out_msg> {
     using T = typename param_traits<P>::value_type;
@@ -224,7 +224,7 @@ struct InOutAccess {
     template <class T> static bool& had(InOut<T>& v) { return v.had_; }
 };
 
-// The key's value, in place when the key is its only holder (§4.13), else a copy
+// The key's value, in place when the key is its only holder, else a copy
 template <class P>
 struct Arg<P, ParamKind::inout> {
     using T = typename param_traits<P>::value_type;

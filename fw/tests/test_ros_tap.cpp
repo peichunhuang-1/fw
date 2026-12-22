@@ -1,4 +1,4 @@
-// Taps over ROS 2 (§4.10): recording to mcap (schemas, metadata, publish_time = envelope stamp, content as is),
+// Taps over ROS 2: recording to mcap (schemas, metadata, publish_time = envelope stamp, content as is),
 // publishing on /fw/tap/..., views. Built only with ROS 2 and mcap_vendor.
 
 #include <unistd.h>
@@ -44,7 +44,7 @@ FW_REGISTER_TYPE(test_tap::Pose2, "test/Pose2", VIEW(geometry_msgs::msg::Point, 
 
 namespace {
 
-// header.stamp 0 on purpose (content, §4.3): the recording keeps it, publish_time carries the envelope stamp
+// header.stamp 0 on purpose (content): the recording keeps it, publish_time carries the envelope stamp
 void stamp_zero(const PoseStamped& in, PoseStamped& out) {
     out = in;
     out.header.stamp.sec = 0;
@@ -145,7 +145,7 @@ TEST_CASE(record_and_publish) {
     const auto st = box->box().stats();
     for (const auto& t : st.taps) CHECK(t.written == static_cast<std::uint64_t>(sent) && t.failed == 0 && t.dropped == 0);
     const std::string file = box->tap_file();
-    // out/runs/<session>/<box>-<run>.mcap (§6 M9 R2, S1-9): this process reserved the session
+    // out/runs/<session>/<box>-<run>.mcap: this process reserved the session
     char run_hex[17];
     std::snprintf(run_hex, sizeof run_hex, "%016llx", static_cast<unsigned long long>(fw::process_run_id()));
     const auto fp = std::filesystem::path(file);
@@ -174,8 +174,8 @@ TEST_CASE(record_and_publish) {
         }
     }
     CHECK(topic_of.size() == 2);
-    // Self-describing (§6 M9 D2, D4, R4): fw_run and the manifest fragment (a graph built in code has no file or trees)
-    {  // every record, the summary's indexes included (R3 reads them)
+    // Self-describing: fw_run and the manifest fragment (a graph built in code has no file or trees)
+    {  // every record, the summary's indexes included (fw rec reads them)
         std::map<std::string, std::string> run;
         std::vector<std::string> attachments;
         int metadata_index = 0, attachment_index = 0;
@@ -229,7 +229,7 @@ TEST_CASE(record_and_publish) {
     std::filesystem::remove_all(dir);
 }
 
-// A resource tap (§4.10, M4 S9): sampled states recorded through the view, marked fw_resource, stamped with the write
+// A resource tap: sampled states recorded through the view, marked fw_resource, stamped with the write
 TEST_CASE(resource_tap_records_sampled_states) {
     const std::string dir = "/tmp/fw_rtap_test_" + std::to_string(getpid());
     std::filesystem::remove_all(dir);

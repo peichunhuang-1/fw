@@ -278,7 +278,7 @@ function TargetSwitch() {
   const elsewhere = useContext(ElsewhereContext);
   const none = graph?.world.none ?? true;
   if (graph?.subgraph) return null;
-  // What only the other target's check found: its count here, so that switching is not hiding it (plan 2026-12-07 §3)
+  // What only the other target's check found: its count here, so that switching is not hiding it
   const found = (t: Target) => {
     if (elsewhere?.target !== t || t === target) return null;
     const n = elsewhere.errors + elsewhere.warnings;

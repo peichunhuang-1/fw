@@ -1,6 +1,6 @@
 #pragma once
 
-// Box priority (§5): nice or SCHED_FIFO, CPU affinity and locked memory for a box's threads. The container applies
+// Box priority: nice or SCHED_FIFO, CPU affinity and locked memory for a box's threads. The container applies
 // it to its workers, drivers and timer; fw_container also to the executor's threads (started from a thread that
 // applied it, so they inherit it).
 

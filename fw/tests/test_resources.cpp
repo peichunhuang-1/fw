@@ -1,7 +1,7 @@
-// Shared resources (§4.4, M4 S4): the scheduler takes the locks before a handler runs (all or none), a block that
+// Shared resources: the scheduler takes the locks before a handler runs (all or none), a block that
 // waits holds no worker, FIFO order (no starvation), NONBLOCKING reads, the version port, lifecycle callbacks,
 // locks released on exceptions, writers end before readers (EOS), load-time checks.
-// policy: versioned (M4 S5): readers never wait and see whole versions, a failed write publishes nothing, TileRefs
+// policy: versioned: readers never wait and see whole versions, a failed write publishes nothing, TileRefs
 // end with the handler, retained-tile statistics and their warning.
 #include <algorithm>
 #include <array>
@@ -374,7 +374,7 @@ TEST_CASE(an_exception_releases_the_lock) {
 }
 
 TEST_CASE(writers_end_before_readers) {
-    // The reader's ON_EOS sees every write: it ends after the writer (§4.4)
+    // The reader's ON_EOS sees every write: it ends after the writer
     clear();
     auto g = base();
     g.add("d", "five").add("w", "fuse").add("f", "Final");
@@ -424,7 +424,7 @@ TEST_CASE(load_checks) {
         g.add("grid", "other");
         CHECK(has(errors(g), "resource 'grid' has the name of a block"));
     }
-    {  // A writes g and reads i; B writes i and reads g: each waits for the other to end (R6)
+    {  // A writes g and reads i; B writes i and reads g: each waits for the other to end
         fw::GraphSpec g;
         g.box("box").resources["g"].type = "test/Grid";
         g.box("box").resources["i"].type = "test/Ints";
@@ -436,7 +436,7 @@ TEST_CASE(load_checks) {
         g.add("w", "fuse").add("v", "version_sink").connect("grid", "w.map").connect("grid.version", "v.v");
         CHECK(errors(g).empty());
     }
-    {  // a writer triggered by its own resource's version: each write triggers the next (R1)
+    {  // a writer triggered by its own resource's version: each write triggers the next
         auto g = base();
         g.add("b", "bump").connect("grid", "b.map").connect("grid.version", "b.v");
         CHECK(has(errors(g), "R1"));

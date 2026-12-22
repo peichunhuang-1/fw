@@ -1,4 +1,4 @@
-// Behavior blocks in the container (§4.13, M8 S4): ticks from trigger / sync / wake inputs, latest inputs, outputs
+// Behavior blocks in the container: ticks from trigger / sync / wake inputs, latest inputs, outputs
 // sent as leaves return, stamps, status; framework ticks and timers (real and simulated clocks, the clock jumping
 // back); resources per tick (versioned published per leaf, writer_pref locked for the whole tick); lifecycle,
 // deactivate's halt, EOS, restart, queue overflow; statistics, trace and key taps; the behavior messages' CDR.
@@ -519,7 +519,7 @@ TEST_CASE(eos_runs_queued_ticks_then_halts) {
 }
 
 namespace {
-// A leaf that reads the resource and forwards its input; algorithms that write it (docs/plans/issues/2026-11-20-tree-eos-reader-hang.md)
+// A leaf that reads the resource and forwards its input; algorithms that write it
 Status fwd_p(const int& x, fw::Read<PMap> m, int& y) {
     (void)m->writes;
     y = x;
@@ -544,8 +544,8 @@ FW_REGISTER_BT_ACTION(fwd_v, INPUTS(("x", int, latest)), RESOURCES(("map", VMap,
 FW_REGISTER_ALGORITHM(vacc, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", VMap, write)));
 FW_REGISTER_ALGORITHM(pacc, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", PMap, write)));
 
-// T1: a tree reads R and feeds R's writer through a trigger: the job still ends (docs/plans/issues/2026-11-20-tree-eos-reader-hang.md), the leaf still
-// declares read, writer_pref and versioned alike
+// A tree reads R and feeds R's writer through a trigger: the job still ends, the leaf still declares read, writer_pref
+// and versioned alike (docs/plans/issues/2026-11-20-tree-eos-reader-hang.md)
 TEST_CASE(eos_tree_reads_writer_downstream) {
     for (const bool versioned : {false, true}) {
         auto t = tree(std::string("resources:\n  map: { type: ") + (versioned ? "bhv/VMap" : "bhv/PMap") +
@@ -607,7 +607,7 @@ FW_REGISTER_ALGORITHM(lag, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), 
 FW_REGISTER_BT_ACTION_CLASS(Quick, INPUTS(("x", int, latest)), OUTPUTS(("cmd", int)), ON_START(&Quick::start, USES("x")),
                             ON_RUNNING(&Quick::running), ON_HALTED(&Quick::halted, EMITS("cmd")));
 
-// T2: the issue's controls end as before: the leaf declaring write, an algorithm as the reader
+// Its controls: the leaf declaring write, an algorithm as the reader
 TEST_CASE(eos_tree_reader_controls) {
     for (const bool algorithm : {false, true}) {
         fw::GraphSpec g;
@@ -636,7 +636,7 @@ TEST_CASE(eos_tree_reader_controls) {
     }
 }
 
-// T3: a wake tick still runs when the trigger input ends: the output ends after it, so what it sent is before its end
+// A wake tick still runs when the trigger input ends: the output ends after it, so what it sent is before its end
 TEST_CASE(eos_waits_for_a_running_wake_tick) {
     auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\n  wk: { type: fw/int32, mode: wake, " +
                       kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
@@ -661,7 +661,7 @@ TEST_CASE(eos_waits_for_a_running_wake_tick) {
     CHECK(count("slowy") == ticks_at_end.load());                                    // and nothing after it
 }
 
-// T4: the tree RUNNING at EOS halts; its halted output ends after the halt, without waiting for what the tree reads
+// The tree RUNNING at EOS halts; its halted output ends after the halt, without waiting for what the tree reads
 TEST_CASE(eos_halts_a_running_tree) {
     {  // (a) halted's cmd to a sink: it gets the value; the other outputs ended before
         auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n"
@@ -720,7 +720,7 @@ struct ELoop {  // ON_EOS sends y: it ends only with the block
 FW_REGISTER_ALGORITHM_CLASS(ELoop, ON(("z", int, trigger, QUEUE(16, drop_oldest)), &ELoop::on_z),
                             ON_EOS(&ELoop::on_eos, EMITS("y")), OUTPUTS(("y", int)));
 
-// T6: R6 reads the same summary. The issue's graph passes `fw check` with nothing to say; a real cycle through a
+// The EOS cycle check (R6) knows what a halt can send: a tree that only reads passes `fw check` with nothing to say; a real cycle through a
 // tree's halted output is still an error
 TEST_CASE(r6_models_the_tree_halt) {
     {
@@ -819,7 +819,7 @@ TEST_CASE(statistics_trace_and_key_taps) {
     Box b(std::move(g), o);
     CHECK(b.idle());
     {
-        std::lock_guard<std::mutex> lk(tm);  // BtTreeInfo and a checkpoint at activate (§6 M9 C3)
+        std::lock_guard<std::mutex> lk(tm);  // BtTreeInfo and a checkpoint at activate
         CHECK(tapped.size() == 2 && tapped[0].first == "/fw/tap/box/nav/_tree_info" &&
               tapped[1].first == "/fw/tap/box/nav/_checkpoint");
         if (!tapped.empty()) {
@@ -834,7 +834,7 @@ TEST_CASE(statistics_trace_and_key_taps) {
     }
     b.push("nav.a", 3, 10);
     CHECK(b.idle());
-    (void)b.c->stats();  // asks for a snapshot: the tree is idle, so a work item makes it (T2)
+    (void)b.c->stats();  // asks for a snapshot: the tree is idle, so a work item makes it
     CHECK(b.idle());
     const auto s = b.c->stats();
     const auto* ts = tree_stats(s, "nav");
@@ -862,7 +862,7 @@ TEST_CASE(statistics_trace_and_key_taps) {
             CHECK((tr->node == std::vector<std::uint32_t>{0, 1, 2, 3, 1, 2, 3, 0, 0}));
             CHECK((tr->status == std::vector<Status>{Status::RUNNING, Status::SUCCESS, Status::SUCCESS, Status::SUCCESS,
                                                      Status::IDLE, Status::IDLE, Status::IDLE, Status::SUCCESS, Status::IDLE}));
-            CHECK((tr->ticked == std::vector<std::uint32_t>{0, 1, 2, 3}));  // §6 M9 S1-1
+            CHECK((tr->ticked == std::vector<std::uint32_t>{0, 1, 2, 3}));
             auto tr2 = std::static_pointer_cast<fw::BtTrace>(
                 fw::detail::bt_trace_codec()->from_cdr(tapped[2].second.data(), tapped[2].second.size(), nullptr));
             CHECK((tr2->ticked == std::vector<std::uint32_t>{0, 1}));  // nonzero failed: the Sequence stopped
@@ -879,7 +879,7 @@ TEST_CASE(statistics_trace_and_key_taps) {
     CHECK(b.c->set_trace_tap("nav", false, false).empty());
 }
 
-// §6 M9 S1: checkpoints at activate, by period (the clock going back starts it over), when the trace tap turns on and
+// Checkpoints at activate, by period (the clock going back starts it over), when the trace tap turns on and
 // after dropped data; key taps resend their value when turned on, stamped with the tick that wrote them
 TEST_CASE(checkpoints_and_key_resends) {
     auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
@@ -984,7 +984,7 @@ TEST_CASE(checkpoints_and_key_resends) {
     CHECK(b.idle());
     // The key tap goes off: a tick then sends its trace and the checkpoint it owes, which fit the queue of 2. With
     // the key's value as a third item the checkpoint was queued only when the tap thread took one in between, and
-    // 50 ticks were sometimes not enough (plan §8 P7).
+    // 50 ticks were sometimes not enough.
     CHECK(b.c->set_key_tap("nav/s", false, false).empty());
     CHECK(b.idle());
     // The next ticks owe a checkpoint until one is queued
@@ -999,7 +999,7 @@ TEST_CASE(checkpoints_and_key_resends) {
     CHECK(resync);
 }
 
-// §6 M9 C3: activated on simulated time before the first /clock, the tree info, activate checkpoint and keys wait
+// Activated on simulated time before the first /clock, the tree info, activate checkpoint and keys wait
 // for the clock to have a time, so a recording does not begin the segment at log time 0
 TEST_CASE(activate_taps_wait_for_the_first_clock) {
     auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
@@ -1045,7 +1045,7 @@ TEST_CASE(activate_taps_wait_for_the_first_clock) {
     CHECK(take().empty());
 }
 
-// §6 M9 S5-3, S5-8: a stream is a tap's third destination: it goes only to the stream sink, begins with tree info
+// A stream is a tap's third destination: it goes only to the stream sink, begins with tree info
 // and a checkpoint (or a key's value), and a watcher that needs a new beginning gets one
 TEST_CASE(streams_begin_whole_and_reach_only_the_stream_sink) {
     auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
@@ -1133,7 +1133,7 @@ TEST_CASE(streams_begin_whole_and_reach_only_the_stream_sink) {
     b.c->set_stream_sink(nullptr);
 }
 
-// fw bt trace rebuilds what the executor kept (§6 M9 S1b-2): recorded as the recorder does, with a checkpoint
+// fw bt trace rebuilds what the executor kept: recorded as the recorder does, with a checkpoint
 // after every tick, the state rebuilt from the traces equals each checkpoint; two activates are two segments
 TEST_CASE(replay_matches_the_checkpoints) {
     auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
@@ -1232,7 +1232,7 @@ TEST_CASE(replay_matches_the_checkpoints) {
     std::filesystem::remove(path);
 }
 
-// T2: a tree that stopped ticking still gets a new snapshot (S6e, found by the editor's e2e); one in a tick makes it
+// A tree that stopped ticking still gets a new snapshot; one in a tick makes it
 // at the end of that tick
 TEST_CASE(snapshots_of_idle_and_busy_trees) {
     {  // EOS: the tree is done, and the statistics still show its last round
@@ -1276,7 +1276,7 @@ TEST_CASE(snapshots_of_idle_and_busy_trees) {
     }
 }
 
-// A SubTree's interface keys remapped to the parent's: the statistics name them, key taps take them (S6d L2)
+// A SubTree's interface keys remapped to the parent's: the statistics name them, key taps take them
 TEST_CASE(subtree_keys_have_aliases) {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / ("fw_behavior_alias_" + std::to_string(::getpid()));
@@ -1309,7 +1309,7 @@ TEST_CASE(subtree_keys_have_aliases) {
     CHECK(b.c->set_key_tap("nav/s/zz", false, true).find("no such key") != std::string::npos);
     b.push("nav.a", 3, 10);
     CHECK(b.idle());
-    (void)b.c->stats();  // asks for a snapshot: the tree is idle, so a work item makes it (T2)
+    (void)b.c->stats();  // asks for a snapshot: the tree is idle, so a work item makes it
     CHECK(b.idle());
     const auto s = b.c->stats();
     const auto* ts = tree_stats(s, "nav");
@@ -1385,7 +1385,7 @@ TEST_CASE(trace_and_key_taps_are_checked) {
     CHECK(has(errors({"", false, true, "", std::nullopt, "", "nav/yy", std::nullopt}), "has no key 'yy'; did you mean 'y'?"));
     CHECK(has(errors({"", true, false, "", std::nullopt, "nav", "", std::nullopt}), "recording needs tap_record: true"));
     CHECK(has(errors({"", false, true, "", 1s, "nav", "", std::nullopt}), "period applies to a resource tap"));
-    CHECK(errors({"", false, true, "", std::nullopt, "nav", "", 1s}).empty());  // §6 M9 C4
+    CHECK(errors({"", false, true, "", std::nullopt, "nav", "", 1s}).empty());
     CHECK(has(errors({"", false, true, "", std::nullopt, "", "nav/s", 1s}), "checkpoint applies to a trace tap"));
     CHECK(has(errors({"", false, true, "", std::nullopt, "nav", "", 0s}), "checkpoint must be greater than 0"));
     CHECK(has(errors({"nav.y", false, true, "", std::nullopt, "", "", 1s}), "checkpoint applies to a trace tap"));

@@ -1,5 +1,5 @@
 // Type Editor View for all 7 non-block kinds (`params`, `hardware`, `type`, `enum`, `msg`, `service`, `file_validator`)
-// and inline "New type…" sub-view inside Symbol Editor (block editor plan 2a.4, D3).
+// and inline "New type…" sub-view inside Symbol Editor.
 // Security: pure React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
 import {
   cloneJson,
@@ -323,7 +323,7 @@ export function TypeEditorStage({
 
   return (
     <>
-      {/* D2: Post-create config/<snake>.yaml offer for params */}
+      {/* Post-create config/<snake>.yaml offer for params */}
       {!subView && kind === "params" && canCreateParamsYaml && (
         <div className="se-banner se-banner-info" data-testid="params-yaml-offer">
           <span>
@@ -553,7 +553,7 @@ export function TypeEditorStage({
         </div>
       )}
 
-      {/* Type Traits & Wire / Adapter / View card (BE9 + D4) */}
+      {/* Type Traits & Wire / Adapter / View card */}
       {kind === "type" && (
         <div className="se-section" data-testid="type-options-card">
           <div className="se-section-head">

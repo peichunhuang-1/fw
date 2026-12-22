@@ -1,11 +1,11 @@
 // Container::Core: taps: the recording's run information, the tap thread, and resource, trace and key taps. Its methods
-// in the sections "the tap recording's run information (§6 M9 D1, D2, D4, R4, S1-11), once per configure" and "taps
-// (§4.10)" and "resource taps (§4.10)", which container_core.hpp declares in this order.
+// in the sections "the tap recording's run information, once per configure" and "taps
+//" and "resource taps", which container_core.hpp declares in this order.
 #include "container_core.hpp"
 
 namespace fw {
 
-// ---- the tap recording's run information (§6 M9 D1, D2, D4, R4, S1-11), once per configure ----
+// ---- the tap recording's run information, once per configure ----
 
 std::string Container::Core::yq(const std::string& v) {  // a YAML single-quoted scalar
     std::string r = "'";
@@ -21,7 +21,7 @@ template <class Ports>
     for (const auto& p : ports) o << "      - {name: " << yq(p.name) << ", type: " << yq(std::string(p.type)) << "}\n";
 }
 
-// This box's blocks and its trees' leaf types: port names and types, bt_kind (D2)
+// This box's blocks and its trees' leaf types: port names and types, bt_kind
 std::string Container::Core::manifest_fragment() {
     std::ostringstream o;
     o << "box: " << yq(box_name) << "\nblocks:\n";
@@ -89,7 +89,7 @@ std::shared_ptr<const TapRecording> Container::Core::make_recording(const std::s
     std::set<std::string> shas;
     std::string tree_sha;
     for (const TreeSpec* t : trees) {
-        if (!shas.insert(t->sha256).second) continue;  // one copy per content (D1)
+        if (!shas.insert(t->sha256).second) continue;  // one copy per content
         tree_sha += (tree_sha.empty() ? "" : ",") + t->sha256;
         r->attachments.push_back({"trees/" + t->path, "application/yaml", t->text});
     }
@@ -100,7 +100,7 @@ std::shared_ptr<const TapRecording> Container::Core::make_recording(const std::s
     return r;
 }
 
-// ---- taps (§4.10) ----
+// ---- taps ----
 
 // On the sending thread: a flag check and a pointer into the queue; a full queue drops (never back-pressure)
 void Container::Core::tap(TapRt& t, const AnyMsg& msg) {
@@ -115,7 +115,7 @@ void Container::Core::tap(TapRt& t, const AnyMsg& msg) {
     }
     finish_tap_item();
     t.dropped.add();
-    if (t.bt) {  // the next tick sends a checkpoint, so a replay is whole again (§6 M9 S1-4)
+    if (t.bt) {  // the next tick sends a checkpoint, so a replay is whole again
         if (t.bt_info) t.bt->resend_info = true;
         t.bt->resync = true;
     }
@@ -190,7 +190,7 @@ void Container::Core::tap_loop() {
     }
 }
 
-// A serialized tapped message to its destinations: the recorder / publisher (tap_sink), and the stream (§6 M9 S5-8)
+// A serialized tapped message to its destinations: the recorder / publisher (tap_sink), and the stream
 void Container::Core::sink(const TapRt& t, const TapItem& it, const AnyMsg& msg, const std::vector<std::uint8_t>& bytes) {
     // ep is fixed once the tap exists: its strings are copied once, not for every message
     if (!t.sink_ep_set) {
@@ -230,7 +230,7 @@ void Container::Core::write_tap(const TapItem& it) {
     }
 }
 
-// ---- resource taps (§4.10) ----
+// ---- resource taps ----
 
 // A sample, on the tap thread: versioned pins the published version; writer_pref takes a read lock through the
 // FIFO wait list (a COW type is copied in O(1) and the lock goes at once; any other type stays locked while it is
@@ -451,7 +451,7 @@ TapRt& Container::Core::tap_of(BlockRt& b, std::size_t j) {
     return *taps.back();
 }
 
-// A behavior block's trace taps (§4.13 G4, §6 M9 C1): BtTrace per tick, BtTreeInfo, BtCheckpoint; all three are
+// A behavior block's trace taps: BtTrace per tick, BtTreeInfo, BtCheckpoint; all three are
 // on together; tap_mu held
 void Container::Core::set_trace_taps(BlockRt& b, bool record, bool publish) {
     for (TapRt* t : trace_taps_of(b)) {
@@ -498,12 +498,12 @@ std::optional<std::size_t> Container::Core::key_slot(const BlockRt& b, const std
     const auto& slots = b.bt->plan->slots;
     for (std::size_t k = 0; k < slots.size(); ++k)
         if (slots[k].name == key) return k;
-    for (std::size_t k = 0; k < slots.size(); ++k)  // a SubTree's interface key remapped to the parent's (S6d L2)
+    for (std::size_t k = 0; k < slots.size(); ++k)  // a SubTree's interface key remapped to the parent's
         if (std::find(slots[k].aliases.begin(), slots[k].aliases.end(), key) != slots[k].aliases.end()) return k;
     return std::nullopt;
 }
 
-// A key tap (§4.13 U3); null when the key's type cannot be written out. tap_mu held
+// A key tap; null when the key's type cannot be written out. tap_mu held
 TapRt* Container::Core::key_tap_of(BlockRt& b, std::size_t slot) {
     if (TapRt* t = b.bt->key_taps[slot].load()) return t;
     const auto& sp = b.bt->slot_port[slot];

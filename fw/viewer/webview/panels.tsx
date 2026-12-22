@@ -1,5 +1,5 @@
-// The panels under the timeline (§6 M9 S4): message tree, curves (uPlot), image, point cloud (three.js); each
-// follows the one cursor, and says when it has drawn a frame so that the host sends the next (S4-7)
+// The panels under the timeline: message tree, curves (uPlot), image, point cloud (three.js); each
+// follows the one cursor, and says when it has drawn a frame so that the host sends the next
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -30,7 +30,7 @@ const secs = (ns: number) => (ns / 1e9).toFixed(3);
 const PLOT_POINTS = 200_000;  // a curve's points drawn at most (a live one is kept whole, MAX_PLOT_POINTS)
 const VIEW_SETTLE_MS = 150;  // a panel's size told the host once it stops changing
 
-// The panel buttons of a topic (S4-2)
+// The panel buttons of a topic
 export function AddButtons({ topic, type }: { topic: string; type: string }) {
   const { post } = useContext(Env);
   return (
@@ -43,7 +43,7 @@ export function AddButtons({ topic, type }: { topic: string; type: string }) {
   );
 }
 
-// The area: a toolbar to add panels and keep the layout, then the panels, one column or two by width (S4-1)
+// The area: a toolbar to add panels and keep the layout, then the panels, one column or two by width
 export function PanelArea({ layout, frames, channels }: { layout: LayoutView | undefined; frames: Map<string, { seq: number; frame: PanelFrame }>; channels: ChannelView[] }) {
   const { post } = useContext(Env);
   const topics = [...new Map(channels.filter((c) => !c.bt).map((c) => [c.topic, c.type])).entries()];
@@ -131,7 +131,7 @@ function Panel({ spec, entry, onDrag }: { spec: PanelSpec; entry: { seq: number;
   );
 }
 
-// The frame drawn: the host may send the next (S4-7)
+// The frame drawn: the host may send the next
 function useDrawn(spec: PanelSpec, entry: { seq: number } | undefined, info: () => Record<string, number | string> | undefined, deps: unknown[]) {
   const { post } = useContext(Env);
   useEffect(() => {
@@ -163,7 +163,7 @@ function When({ at, stamp, topic }: { at: number | null; stamp?: number | null; 
   );
 }
 
-// ---- message tree (S4-3)
+// ---- message tree
 
 type Part = string | number;
 const pathText = (parts: Part[]) => parts.map((p, i) => (typeof p === "number" ? `[${p}]` : i ? `.${p}` : p)).join("");
@@ -255,7 +255,7 @@ function Node({ name, value, parts, topic, depth }: { name: string; value: Shown
   );
 }
 
-// ---- curves (S4-4)
+// ---- curves
 
 function useWidth(ref: React.RefObject<HTMLElement | null>): number {
   const [w, setW] = useState(400);
@@ -421,7 +421,7 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
   );
 }
 
-// ---- image (S4-5)
+// ---- image
 
 function ImagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; frame: PanelFrame } | undefined }) {
   const { post } = useContext(Env);
@@ -519,7 +519,7 @@ function ImagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
   );
 }
 
-// ---- point cloud (S4-6)
+// ---- point cloud
 
 // Turbo, as Google's polynomial fit of it
 function turbo(t: number, out: Float32Array, at: number) {

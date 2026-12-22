@@ -1,4 +1,4 @@
-"""The mock world's motors and encoders (tools/fw_sim_mock.py --motor, --encoder-cpr; examples plan E2): a held
+"""The mock world's motors and encoders (tools/fw_sim_mock.py --motor, --encoder-cpr): a held
 torque against inertia, damping, Coulomb friction and a torque limit; encoder counts without a velocity. No ROS.
     check_sim_mock_motor.py <fw source dir>
 """

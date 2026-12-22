@@ -8,7 +8,7 @@
 //       rclcpp::TypeAdapter too, as --kind adapter writes it.
 //
 //   fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit> | --field <name>:bool|string]... [--root <project>]
-//       What an algorithm needs of the robot's hardware, in its own names and units (plan isaac-sim D10):
+//       What an algorithm needs of the robot's hardware, in its own names and units:
 //       params/<name>.hpp with its FW_HARDWARE. Its values are the robot's (robot://<robot>/hardware), so a field has
 //       no default; a number names its unit (fw/units.hpp). DESC and fields of other types are added by hand.
 #include "fw/units.hpp"
@@ -49,7 +49,7 @@ std::string field_literal(const std::string& type, const std::string& v, std::st
     return {};
 }
 
-// A --field's type as fw_spec names it (spec §0.4): int is int32, double float64
+// A --field's type as fw_spec names it: int is int32, double float64
 std::string flag_field_type(const std::string& t) { return t == "int" ? "int32" : t == "double" ? "float64" : t; }
 
 int scaffold_struct(int argc, char** argv) {
@@ -69,7 +69,7 @@ int scaffold_struct(int argc, char** argv) {
         } else if (a == "--root" && i + 1 < argc) {
             root = argv[++i];
         } else if (a == "--field" && i + 1 < argc && hardware) {
-            // <name>:<type>[:<unit>]: the robot's value, so no default (plan isaac-sim D10; the same rules as
+            // <name>:<type>[:<unit>]: the robot's value, so no default (the same rules as
             // FW_HARDWARE's, fw/params.hpp)
             const std::string v = argv[++i];
             const auto colon = v.find(':');
@@ -160,11 +160,11 @@ int scaffold_struct(int argc, char** argv) {
     return scaffold_struct_request(r, true, out);
 }
 
-// A struct's checks and its file, from fw scaffold's flags or from a spec (block editor plan 1.2), as
+// A struct's checks and its file, from fw scaffold's flags or from a spec, as
 // scaffold_block does for a block: the same checks in the same order, each said to the flags as it always was and
 // to a spec with where in it. write false only checks (fw spec check).
 namespace {
-// A file validator (§4.4, block editor plan 1.5c): std::string fn(const std::filesystem::path&), empty when the file is
+// A file validator: std::string fn(const std::filesystem::path&), empty when the file is
 // fine, else why not, and FW_REGISTER_FILE_VALIDATOR("name", &fn), in types/<name>_validator.cpp. Its name is what the
 // graph's validate: says.
 template <class Fail>
@@ -196,7 +196,7 @@ int scaffold_validator(StructRequest& r, bool write, SpecResult& out, Fail&& fai
     out.signatures.push_back({r.function, signature});
     const std::string text = "// " + name + ": written by fw scaffold.\n#include <filesystem>\n#include <string>\n\n#include \"fw/fw.hpp\"\n\nnamespace {\n"
                              "// Checks a file's content for the data:// plugin (validate: " + name + " in the graph): empty when the file is fine,\n"
-                             "// else why not. restore_last_clean picks the backup it restores with it (§4.4).\n" +
+                             "// else why not. restore_last_clean picks the backup it restores with it.\n" +
                              signature + " {\n    // TODO: open the file and check it\n    (void)file;\n    return {};\n}\n}  // namespace\n\n"
                              "FW_REGISTER_FILE_VALIDATOR(\"" + name + "\", &" + r.function + ")\n";
     out.files.push_back({out.file, text});
@@ -212,7 +212,7 @@ int scaffold_validator(StructRequest& r, bool write, SpecResult& out, Fail&& fai
     if (!r.json_out) std::printf("fw scaffold: wrote %s\n", file.string().c_str());
     return 0;
 }
-// A message of the project's own (block editor plan 1.6d): msg/<Name>.msg, its constants then its fields, and rosidl
+// A message of the project's own: msg/<Name>.msg, its constants then its fields, and rosidl
 // in the build as ekf_nav has it. A field's message of this package is written <Name>; one of another, <package>/<Name>,
 // is a DEPENDENCY.
 template <class Fail>
@@ -280,7 +280,7 @@ int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
     return 0;
 }
 
-// An enum (§4.13, block editor plan 1.6c): enum class Name { A, B }; in the package's namespace, and its FW_ENUM, which
+// An enum: enum class Name { A, B }; in the package's namespace, and its FW_ENUM, which
 // gives it its ID and the names a tree file writes, in types/<name>.hpp
 int scaffold_enum(const StructRequest& r, bool write, const std::string& pkg, const fs::path& file, SpecResult& out) {
     const std::string id = pkg + "/" + r.name;
@@ -305,7 +305,7 @@ int scaffold_enum(const StructRequest& r, bool write, const std::string& pkg, co
     return 0;
 }
 
-// A service struct of the project's own (§4.3, fw_spec 1.3, block editor plan 2a.1): struct <Name> with nested
+// A service struct of the project's own: struct <Name> with nested
 // Request and Response structs and paired FW_REGISTER_TYPE registrations in types/<snake>.hpp.
 template <class Fail>
 int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
@@ -464,7 +464,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         if (!r.id.empty() && r.id != id)
             return fail("/id", "", fmt("a type of this package has the ID %s; another is not written by this fw yet", id.c_str()));
     }
-    // A type's VIEW, FW_COW_TYPE, FW_TILE_* (block editor plan 1.6c; type_id.hpp, tiled_map.hpp)
+    // A type's VIEW, FW_COW_TYPE, FW_TILE_* (type_id.hpp, tiled_map.hpp)
     std::string view_msg_cpp;
     if (!r.view_msg.empty()) {
         if (!r.to.empty())
@@ -497,7 +497,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     }
     if (r.tile == "checked" && fields.empty()) return fail("/tile", "", "FW_TILE_TYPE lists every member, in order: give its fields");
     std::vector<std::string> unread;
-    ScaffoldTypes types;  // the fields' types: this project's are included by their header (block editor plan 1.6a)
+    ScaffoldTypes types;  // the fields' types: this project's are included by their header
     std::set<std::string> listed;  // every ID fw types lists
     for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
         listed.insert(t.id);
@@ -519,7 +519,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         if (fs::exists(file, ec))
             return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()), fmt("%s exists", out.file.c_str()));
     }
-    // A view's function and the store's are written in a .cpp of its own (1.6c)
+    // A view's function and the store's are written in a .cpp of its own
     const bool source = !r.view_msg.empty() || r.store;
     const fs::path source_rel = fs::path("types") / (message_header(name) + ".cpp");
     if (source) {
@@ -527,7 +527,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         if (!r.edit_mode && fs::exists(fs::path(root) / source_rel, ec)) return fail("/name", "", fmt("%s exists", source_rel.generic_string().c_str()));
     }
     if (kind == "enum") return scaffold_enum(r, write, pkg, file, out);
-    // A group's fields together, where its first is (block editor plan 1.6b): the order of FW_PARAMS, and of the
+    // A group's fields together, where its first is: the order of FW_PARAMS, and of the
     // members; each group listed, with the defaults when the spec gives none
     if (params) {
         std::vector<StructField> ordered;
@@ -550,7 +550,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         r.groups = std::move(groups);
     }
     // Each member's C++: fw's for its FieldType, or the spec's spelling of it, as fw spec show gives it: a FieldType
-    // wherever there is one, the spelling only where it is not fw's (fw_spec 1.2)
+    // wherever there is one, the spelling only where it is not fw's
     std::vector<std::string> decls;
     for (auto& f : fields) {
         if (!f.cpp.empty() && f.type.empty()) f.type = field_type_of(f.cpp, [&](const std::string& c) { return types.id_of(c); });
@@ -568,7 +568,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
                                                           "finds it, or fails", shape.base.c_str())});
         decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
     }
-    // The standard headers its members use; <filesystem> for fw_save and fw_load (1.6c)
+    // The standard headers its members use; <filesystem> for fw_save and fw_load
     std::set<std::string> std_headers;
     for (const auto& [word, header] : std::vector<std::pair<const char*, const char*>>{
              {"std::array<", "array"}, {"std::int", "cstdint"}, {"std::uint", "cstdint"}, {"std::string", "string"}, {"std::vector<", "vector"}})
@@ -577,7 +577,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     std::string std_includes;
     for (const auto& h : std_headers) std_includes += "#include <" + h + ">\n";
     const std::string view_msg = r.view_msg.empty() ? "" : types.cpp(r.view_msg);  // its header, its package
-    // What is added by hand is said when none of it is given (1.6b)
+    // What is added by hand is said when none of it is given
     const bool options = std::any_of(fields.begin(), fields.end(), [](const StructField& f) {
         return !f.min.empty() || !f.desc.empty() || !f.key.empty() || !f.group.empty();
     });
@@ -625,7 +625,6 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     if (fields.empty()) text += "    // its fields\n";
     text += "};\n";
     // Its view's function and the store's, declared here and written in types/<name>.cpp; FW_TILE_* in its namespace
-    // (1.6c)
     std::vector<std::string> names;
     for (const auto& f : fields) names.push_back(f.name);
     const std::string view_fn = r.view_fn.substr(r.view_fn.rfind("::") == std::string::npos ? 0 : r.view_fn.rfind("::") + 2);
@@ -641,8 +640,8 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
                           load = "void fw_load(" + name + "& t, const std::filesystem::path& file)";
         out.signatures.push_back({"fw_save", save});
         out.signatures.push_back({"fw_load", load});
-        text += "\n// Saved to data:// between runs (store, §4.4): fw_save writes it, fw_load reads it back\n" + save + ";\n" + load + ";\n";
-        bodies += "\n// Saved to data:// between runs (store, §4.4)\n" + save + " {\n    // TODO: write t to file\n    (void)t;\n    (void)file;\n}\n\n" +
+        text += "\n// Saved to data:// between runs (store): fw_save writes it, fw_load reads it back\n" + save + ";\n" + load + ";\n";
+        bodies += "\n// Saved to data:// between runs (store)\n" + save + " {\n    // TODO: write t to file\n    (void)t;\n    (void)file;\n}\n\n" +
                   load + " {\n    // TODO: read t back from file; throw when it is not one\n    (void)t;\n    (void)file;\n}\n";
     }
     if (r.tile == "checked") text += "\nFW_TILE_TYPE(" + name + ", " + joined(names, ", ") + ");\n";
@@ -689,7 +688,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         out.added.insert(out.added.end(), needs.added.begin(), needs.added.end());
         out.left.insert(out.left.end(), needs.left.begin(), needs.left.end());
     }
-    // The packages its fields' types come from (a .msg's, block editor plan 1.6a), as a block's
+    // The packages its fields' types come from (a .msg's), as a block's
     if (!types.ros_packages.empty() || !types.fw_packages.empty()) {
         const BuildNeeds needs = add_build_needs(root, types);
         out.added.insert(out.added.end(), needs.added.begin(), needs.added.end());

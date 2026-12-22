@@ -1,4 +1,4 @@
-"""Phase 0 verification: Doxygen XML fixture gate, SSOT official type completeness, fw docs, --help, doctor, completion.
+"""fw docs and what goes with it: the Doxygen XML fixtures, the official types' pages, --help, doctor, completion.
 
 usage: check_fw_docs.py <fw> <fw_docgen> <build_dir> <scratch_dir> <source_dir>
 """
@@ -169,7 +169,7 @@ srv = fx_by_id.get("fx::LookupSrv")
 check(srv is not None and srv["kind"] == "service" and len(srv["nested_types"]) == 2, f"service detection wrong: {srv}")
 
 # ---------------------------------------------------------------------------
-# 2. Official built-in type completeness Oracle (SSOT anti-drift) + broken links
+# 2. Official built-in type completeness + broken links
 # ---------------------------------------------------------------------------
 api_docs_dir = os.path.join(build_dir, "fw_generated", "api_docs")
 api_index = json.load(open(os.path.join(api_docs_dir, "docs_index.json")))
@@ -330,7 +330,7 @@ check(r.returncode == 0, f"fw doctor --json failed: {r.stderr}")
 doc_j = json.loads(r.stdout)
 check(doc_j["fw_doctor"] == 1 and doc_j["ok"] and doc_j["doxygen"]["ok"] and doc_j["api_docs_dir"] and doc_j["user_docs_dir"], f"doctor json: {doc_j}")
 
-# The RMW and the DDS domain (2026-12-21-job-box-crashes-after-eos): fw's default is Cyclone DDS; Fast DDS, an unset
+# The RMW and the DDS domain: fw's default is Cyclone DDS; Fast DDS, an unset
 # RMW and a domain above 101 are warned about
 def doctor_with(**over):
     e = os.environ.copy()

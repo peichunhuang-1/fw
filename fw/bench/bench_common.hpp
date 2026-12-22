@@ -1,6 +1,6 @@
 #pragma once
 
-// What every benchmark of the suite shares (plan 2026-12-03 benchmark §5 Phase 0). Header only, linked into no
+// What every benchmark of the suite shares. Header only, linked into no
 // library: it measures fw from outside and adds nothing to fw's own hot paths.
 //
 //   LatencyHistogram   a nanosecond histogram with 1/64 relative precision (< 1.6% error), p50 ... p99.99 and max
@@ -8,7 +8,7 @@
 //   probe_rusage()     CPU time, page faults and context switches of the process (getrusage)
 //   ThreadCpu          the CPU time of every thread of this process, with its name (fw:worker-0, fw:grp-<g>, ...)
 //   BurstMonitor       a sampler thread that reads ThreadCpu every few milliseconds and records a burst event when
-//                      a thread used more than its threshold within one window (plan §4.3 mechanism one)
+//                      a thread used more than its threshold within one window (a burst event)
 //   Json               a small JSON writer; Report collects one benchmark's results into bench_report's schema
 //
 // Linux reads /proc; macOS reads the Mach thread list and leaves PSS and /dev/shm out (they are reported as -1).
@@ -223,7 +223,7 @@ private:
         if (v < kSubCount) return static_cast<std::size_t>(v);
         const int k = 63 - __builtin_clzll(v);  // >= kSub
         const int shift = k - (kSub - 1);
-        const auto sub = static_cast<std::size_t>((v >> shift) - (kSubCount / 2));  // 0 .. kSubCount/2-1
+        const auto sub = static_cast<std::size_t>((v >> shift) - (kSubCount / 2));
         return kSubCount + static_cast<std::size_t>(k - kSub) * (kSubCount / 2) + sub;
     }
     static std::uint64_t lower(std::size_t i) {
@@ -463,7 +463,7 @@ inline std::string thread_role(const std::string& name) {
     return name;
 }
 
-// A thread used more CPU in one window than its threshold allowed (plan §4.3 Burst Event Snapshot)
+// A thread used more CPU in one window than its threshold allowed (a burst event)
 struct BurstEvent {
     std::int64_t t_ns = 0;        // window end, monotonic
     std::int64_t window_ns = 0;

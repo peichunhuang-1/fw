@@ -1,10 +1,10 @@
 #pragma once
 
-// Field-table conversions between fw message types and their ROS 2 forms (§4.5). A table entry copies one field
+// Field-table conversions between fw message types and their ROS 2 forms. A table entry copies one field
 // in each direction, so a field cannot be converted one way only; test_ros_types compares every table with the
 // rosidl introspection data, so a field cannot be left out.
 //
-// Stamp rule (§4.3): a port's time lives in the envelope (fw::Msg<T>::stamp()). A message whose ROS form has a
+// Stamp rule: a port's time lives in the envelope (fw::Msg<T>::stamp()). A message whose ROS form has a
 // top-level header therefore keeps only frame_id; the wire header.stamp is written and read by WireCodec. Only an
 // fw::Header carries a stamp of its own: its time is payload (a standalone Header port, Path::StampedPose).
 

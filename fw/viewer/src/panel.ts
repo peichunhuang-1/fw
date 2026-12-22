@@ -1,4 +1,4 @@
-// A replay shown in a webview (§6 M9 S2-5, S2-10): the custom editor of one .mcap, or a panel of a session's files
+// A replay shown in a webview: the custom editor of one .mcap, or a panel of a session's files
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { LiveSession } from "./core/live";
@@ -9,7 +9,7 @@ import { initView, stateViews } from "./views";
 import { over } from "./link";
 
 const SHOW_PROGRESS_MS = 300;
-const LIVE_REFRESH_MS = 500;  // a live window is read again at most this often (S5-5)
+const LIVE_REFRESH_MS = 500;  // a live window is read again at most this often
 // ... and a refresh that took long waits this many times as long before the next: a large window costs at most a
 // fifth of a core, however long its refreshes take
 const LIVE_REFRESH_BACKOFF = 4;
@@ -37,11 +37,11 @@ export class ReplayPanel {
   readonly #playListeners = new Set<(p: { playing: boolean; speed: number }) => void>();
   readonly #closed = new vscode.EventEmitter<void>();
   readonly onDidClose = this.#closed.event;
-  canOpenTree = false;  // the fw editor is there to show a block's tree (S3-1)
-  layoutStore: vscode.Memento | undefined;  // this machine's layouts (S4-10)
+  canOpenTree = false;  // the fw editor is there to show a block's tree
+  layoutStore: vscode.Memento | undefined;  // this machine's layouts
   panels: PanelHost | undefined;
   #panel: vscode.WebviewPanel;
-  readonly live: LiveSession | undefined;  // a running graph's window (S5-2), else recordings
+  readonly live: LiveSession | undefined;  // a running graph's window, else recordings
   follow = true;  // live: the cursor stays at the newest
   #dirty = false;
   #liveTimer: NodeJS.Timeout | undefined;
@@ -228,7 +228,7 @@ export class ReplayPanel {
         return;
     }
     if (!r || this.panels?.receive(m)) return;
-    // Moved by hand: a live window stops following (S5-2)
+    // Moved by hand: a live window stops following
     if (["seek", "step", "root", "play"].includes(m.op)) this.setFollow(false);
     switch (m.op) {
       case "watch":
@@ -262,7 +262,7 @@ export class ReplayPanel {
     }
   }
 
-  // Real time by the stamps (S2-7), from the cursor; at the end it stops
+  // Real time by the stamps, from the cursor; at the end it stops
   play(speed: number) {
     const r = this.replay;
     if (!r) return;

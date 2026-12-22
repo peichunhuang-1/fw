@@ -1,4 +1,4 @@
-"""fw check --json (§4.9): structured diagnostics with their place in the file, unsaved content from stdin, and
+"""fw check --json: structured diagnostics with their place in the file, unsaved content from stdin, and
 stdout carrying the JSON only.
 
 usage: check_fw_check_json.py <fw> <scratch dir>
@@ -101,7 +101,7 @@ missing = [d for d in doc["diagnostics"] if "no_such_block" in d["message"]]
 check(code == 1 and len(missing) == 1 and missing[0]["blocks"] == ["b"] and missing[0]["line"] == 7,
       "a missing block type: %s" % doc["diagnostics"])
 
-# Behavior blocks (§4.13): a tree file's diagnostics name that file, with its line; the graph's block says so
+# Behavior blocks: a tree file's diagnostics name that file, with its line; the graph's block says so
 os.makedirs(os.path.join(project, "graphs", "trees"), exist_ok=True)
 TREE = "version: 1\ninputs:\n  x: { type: fw/bool, mode: trigger, queue: { depth: 1 } }\nroot:\n  Sequence:\n" \
        "    children:\n      - AlwaysSuccess: {}\n"
@@ -129,7 +129,7 @@ check(code == 1 and parse_err and parse_err[0]["file"] == "trees/t.tree.yaml" an
       "a parse error in the tree: %s" % doc["diagnostics"])
 check(note and note[0]["file"] == "" and note[0]["line"] == 7, "the graph's block notes it (info): %s" % doc["diagnostics"])
 
-# The trees the graph reads (§4.13, K5): interface, nodes in preorder with the parser's names, keys' types
+# The trees the graph reads: interface, nodes in preorder with the parser's names, keys' types
 trees_dir = os.path.join(project, "graphs", "trees")
 SUB = "version: 1\ninputs:\n  goal: { type: fw/bool }\nblackboard:\n  seen: { type: fw/int32, init: 0 }\n" \
       "root:\n  SkipUnlessUpdated: { entry: goal, child: { AlwaysSuccess: {} } }\n"
@@ -153,7 +153,7 @@ if len(trees) == 2:
           "a SubTree's keys: %s" % trees["trees/sub.tree.yaml"]["keys"])
     check(len(t["sha256"]) == 64, "and its sha256")
 
-# --stdin-files (K4): unsaved tree text stands in for the file, SubTrees too
+# --stdin-files: unsaved tree text stands in for the file, SubTrees too
 open(os.path.join(trees_dir, "sub.tree.yaml"), "w").write(SUB + "bogus: 1\n")
 files = {"graph": WITH_TREE, "files": {"trees/sub.tree.yaml": SUB.replace("fw/int32", "fw/int64")}}
 code, doc = run("--stdin-files", text=json.dumps(files))
@@ -172,7 +172,7 @@ code, doc = run("--stdin", text=WITH_TREE + "unknown_key: 1\n")
 check(code == 1 and [t["path"] for t in doc["trees"]] == ["trees/sub.tree.yaml", "trees/t.tree.yaml"] and
       all(t["keys"] is None for t in doc["trees"]), "trees of a graph with errors: %s" % doc.get("trees"))
 
-# --tree (K4): a tree file alone, parsed only
+# --tree: a tree file alone, parsed only
 def run_tree(path, *args, text=None):
     r = subprocess.run([fw, "check", "--json", *args, "--tree", path], input=text, capture_output=True, text=True,
                        timeout=60)
@@ -190,7 +190,7 @@ check(code == 1 and "graphs/" in doc["diagnostics"][0]["message"], "--tree outsi
 check(subprocess.run([fw, "check", "--tree", graph], capture_output=True, timeout=60).returncode != 0,
       "--tree needs --json")
 
-# fw manifest: the built-in tree nodes (K9)
+# fw manifest: the built-in tree nodes
 env = dict(os.environ, AMENT_PREFIX_PATH="")
 m = subprocess.run([fw, "manifest"], capture_output=True, text=True, timeout=60, env=env)
 builtins = {b["kind"]: b for b in json.loads(m.stdout).get("bt_builtins", [])} if m.returncode == 0 else {}
@@ -210,7 +210,7 @@ check(plain.returncode == 0 and "ok (1 box(es), 2 block(s))" in plain.stdout, "p
 check(subprocess.run([fw, "check", "--stdin", graph], capture_output=True, timeout=60).returncode != 0,
       "--stdin needs --json")
 
-# Sub-graphs (plan 2026-12-03 UX §2, Phase 2A): a diagnostic about an inner block names its instance path and file,
+# Sub-graphs: a diagnostic about an inner block names its instance path and file,
 # at the instance's line in the graph; the result lists the instances with their ports
 os.makedirs(os.path.join(project, "graphs", "subgraphs"), exist_ok=True)
 open(os.path.join(project, "graphs", "subgraphs", "pair.subgraph.yaml"), "w").write(
@@ -252,7 +252,7 @@ port = [d for d in doc["diagnostics"] if d["code"] == "subgraph_port"]
 check(code == 1 and port and port[0]["line"] == 11 and "has no output 'nope'" in port[0]["message"],
       "a connection to a port the instance does not have: %s" % doc["diagnostics"])
 # A tap of an instance's output: its message names it as written (left.out, left/p.out), not by the name it runs under
-# (left__q.out), which is nowhere in the file (ui-lab 08 F2); the editor still finds it by ports, in run names
+# (left__q.out), which is nowhere in the file; the editor still finds it by ports, in run names
 tapped = placed + "taps:\n  - { output: left.out, record: true }\n  - { output: left/p.out, record: true }\n"
 code, doc = run("--stdin", text=tapped)
 taps = [d for d in doc["diagnostics"] if d["message"].startswith("tap")]

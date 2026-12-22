@@ -1,4 +1,4 @@
-// Loads an XML with BehaviorTree.CPP 4 itself (§4.13 Z2, M8): fw bt export's output must be a tree BT.CPP builds and
+// Loads an XML with BehaviorTree.CPP 4 itself: fw bt export's output must be a tree BT.CPP builds and
 // ticks. The leaves are stand-ins, from a spec the test writes (one per line: Action|Condition <ID> [in|out|inout
 // <port>]...): they return SUCCESS, with ports that take any type.
 //   bt_cpp_load --builtins                  prints the node IDs BT.CPP has built in, one per line

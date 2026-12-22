@@ -1,4 +1,4 @@
-// Which panels a topic's type opens (§6 M9 S4-2); the page uses it too
+// Which panels a topic's type opens; the page uses it too
 import type { PanelKind } from "../protocol";
 
 const IMAGE_TYPES = ["sensor_msgs/msg/Image", "sensor_msgs/msg/CompressedImage"];

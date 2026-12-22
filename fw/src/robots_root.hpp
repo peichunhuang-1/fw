@@ -1,6 +1,6 @@
 #pragma once
 
-// Fixed robots root resolution (plan 2026-12-20):
+// Where the robots of this machine are:
 //   Host fixed root:      ~/<host_assets_rel>/robots  (managed by fw_sim; read-only in fw)
 //   Container mountpoint: <robots_root> (/robots)
 // Single source of truth for graph_file.cpp, fw robots, and fw doctor.

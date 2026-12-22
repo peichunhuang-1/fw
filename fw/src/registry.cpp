@@ -206,7 +206,7 @@ const BlockDescriptor* Registry::resource_block(const ResourcePortDesc& port) {
     BlockDescriptor d;
     d.name = name;
     d.kind = BlockKind::resource;
-    if (!port.file) {  // a fw::File has no version port (§4.4)
+    if (!port.file) {  // a fw::File has no version port
         OutputPortDesc v;
         v.name = "version";
         const TypeInfo t = type_info<ResourceVersion>();

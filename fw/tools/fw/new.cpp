@@ -1,7 +1,7 @@
 // fw new and fw skill.
 //
 //   fw new <name> [--path <dir>]
-//       A new project (§5 project structure): an ament_cmake package with fw_add_blocks(), the fixed folders,
+//       A new project: an ament_cmake package with fw_add_blocks(), the fixed folders,
 //       a runnable example (graphs/example.graph.yaml, graphs/example_job.graph.yaml) and the Claude Code skill
 //       .claude/skills/fw/SKILL.md, which points to the documentation of this fw version (fw docs --path).
 //
@@ -12,7 +12,7 @@
 
 namespace fw_cli {
 namespace {
-// ---- fw new (§5 project structure) ----
+// ---- fw new ----
 const char* kPackageXml =  // tools/templates/new/package.xml.in
 #include "fw_new_package_xml.inc"
     ;
@@ -25,7 +25,7 @@ const char* kGitignore =  // tools/templates/new/gitignore.in
 #include "fw_new_gitignore.inc"
     ;
 
-// The development container (§4.9): the shared base image of this fw version, and what a robot's process needs
+// The development container: the shared base image of this fw version, and what a robot's process needs
 const char* kDevDockerfile =  // tools/templates/new/Dockerfile.in
 #include "fw_new_Dockerfile.inc"
     ;
@@ -69,7 +69,7 @@ const char* kExampleJobGraph =  // tools/templates/new/example_job.graph.yaml.in
 #include "fw_new_example_job_graph_yaml.inc"
     ;
 
-// The project's README (UX plan §5.3): how to build, check and run it, on the robot safely, and after an fw upgrade
+// The project's README: how to build, check and run it, on the robot safely, and after an fw upgrade
 const char* kReadme =  // tools/templates/new/README.md.in
 #include "fw_new_README_md.inc"
     ;
@@ -121,14 +121,14 @@ int new_project(int argc, char** argv) {
         {".devcontainer/Dockerfile", subst(kDevDockerfile)},
         {".devcontainer/devcontainer.json", subst(kDevContainerJson)},
         {kClaudeSkillPath, claude_skill()},  // Claude Code reads it on demand (fw docs); fw skill --update renews it
-        {"drivers/example_count/example_count.cpp", kExampleCount},  // the folder is the driver's name (§4.7)
+        {"drivers/example_count/example_count.cpp", kExampleCount},  // the folder is the driver's name
         {"drivers/example_pulse/example_pulse.cpp", kExamplePulse},
         {"algorithms/example/example_print.cpp", kExampleAlgorithm},
         {"graphs/example.graph.yaml", kExampleGraph},
         {"graphs/example_job.graph.yaml", kExampleJobGraph},
     };
     for (const char* d : {"drivers", "algorithms", "types", "params", "config", "bags", "data", "graphs", "graphs/trees", "systems"}) fs::create_directories(root / d, ec);
-    for (const char* d : {"types", "params", "config", "bags", "graphs/trees", "systems"}) std::ofstream(root / d / ".gitkeep");  // trees: §4.13; systems: graphs run from source only
+    for (const char* d : {"types", "params", "config", "bags", "graphs/trees", "systems"}) std::ofstream(root / d / ".gitkeep");  // systems: graphs run from source only
     for (const auto& [rel, text] : files) {
         fs::create_directories((root / rel).parent_path(), ec);
         std::ofstream f(root / rel, std::ios::binary);

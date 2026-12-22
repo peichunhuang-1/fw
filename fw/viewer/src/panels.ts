@@ -1,5 +1,5 @@
-// The panels of a replay page (§6 M9 S4): which are open, what each is sent at the cursor (latest wins, S4-7), and
-// the layout, kept on this machine and saved to the project on request (S4-10)
+// The panels of a replay page: which are open, what each is sent at the cursor (latest wins), and
+// the layout, kept on this machine and saved to the project on request
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -43,7 +43,7 @@ export class PanelHost {
   readonly drawn = new Map<string, Record<string, number | string>>();  // what the page last drew per panel (tests)
   resyncs = 0;  // live curves' updates the page could not merge (tests: none)
 
-  // live: a live window's graph (its layout is that graph's), and how a panel's topic gets streamed (S5-3)
+  // live: a live window's graph (its layout is that graph's), and how a panel's topic gets streamed
   constructor(private r: Replay, paths: string[], private post: (m: ToPage) => void, private store: vscode.Memento | undefined,
               private live?: { graph: string; watch: (topic: string) => void; release?: (topic: string) => void }) {
     if (live) this.#livePlots = new LivePlots(r);
@@ -51,7 +51,7 @@ export class PanelHost {
     this.#storeKey = `fw.viewer.layout/${g ? `graph:${g}` : `files:${paths.join("|")}`}`;
   }
 
-  // The graph these recordings ran (D1's attachment graph/<file>)
+  // The graph these recordings ran (the attachment graph/<file>)
   graphFile(): string | undefined {
     if (this.live) return path.basename(this.live.graph);
     for (const f of this.r.files) for (const a of f.attachments) if (a.name.startsWith("graph/")) return a.name.slice(6);
@@ -111,7 +111,7 @@ export class PanelHost {
     for (const p of [...this.#specs, ...this.#hidden]) for (const t of PanelHost.topicsOf(p)) this.live.watch(t);
   }
 
-  // A live window moved (S5-5): hidden panels whose topics came, curves again, frames at the cursor
+  // A live window moved: hidden panels whose topics came, curves again, frames at the cursor
   refreshed() {
     if (this.#hidden.length) {
       const topics = new Set(this.r.channels().map((c) => c.info.topic));
@@ -185,7 +185,7 @@ export class PanelHost {
     for (const s of this.#specs) if (s.kind !== "plot") void this.#frame(s.id);
   }
 
-  // A panel of a topic (S4-2, S4-9); a plot's field goes to a new plot or into one open (into); undefined: not for it
+  // A panel of a topic; a plot's field goes to a new plot or into one open (into); undefined: not for it
   add(kind: PanelKind, topic: string, field?: string, into?: string): string | undefined {
     this.live?.watch(topic);
     const type = this.r.topicType(topic);
@@ -212,7 +212,7 @@ export class PanelHost {
     return s.kind === "plot" ? this.#plot(s) : this.#frame(s.id);
   }
 
-  // The panel's message at the cursor, unless the page still draws the last one (then once it says so, S4-7)
+  // The panel's message at the cursor, unless the page still draws the last one (then once it says so)
   async #frame(id: string): Promise<void> {
     const s = this.#specs.find((x) => x.id === id);
     if (!s || s.kind === "plot") return;
@@ -368,7 +368,7 @@ export class PanelHost {
     return false;
   }
 
-  // The layout to the project's file (S4-10), only on request
+  // The layout to the project's file, only on request
   async saveProject(): Promise<boolean> {
     if (!this.#project) return false;
     // Whole or not at all: a reader (another window, git) never sees it half written

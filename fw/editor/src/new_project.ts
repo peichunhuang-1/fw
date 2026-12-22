@@ -1,4 +1,4 @@
-// fw: New project (§4.9)
+// fw: New project
 import * as vscode from "vscode";
 import { baseImage, createProject, packageNameProblem } from "./project_create";
 

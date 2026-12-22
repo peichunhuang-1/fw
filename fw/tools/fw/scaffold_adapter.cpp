@@ -1,7 +1,7 @@
 // fw scaffold --kind adapter, and --kind type --to: a rclcpp::TypeAdapter.
 //
 //   fw scaffold <Type> --kind adapter --to <msg> [--root <project>]
-//       A rclcpp::TypeAdapter between a type of the project and a .msg (§4.5, plan isaac-sim D4):
+//       A rclcpp::TypeAdapter between a type of the project and a .msg:
 //       types/<name>_ros.hpp, its two conversions to fill in, each with the fields of both sides as comments. The
 //       type's own header includes it, and its FW_REGISTER_TYPE gets the message as the third argument, when that
 //       registration starts a line and ends on it (as --kind type writes it); otherwise what to change there by hand
@@ -10,7 +10,7 @@
 
 namespace fw_cli {
 namespace {
-// ---- TypeAdapter scaffolding (fw scaffold --kind adapter, --kind type --to): §4.5, plan isaac-sim D4 ----
+// ---- TypeAdapter scaffolding (fw scaffold --kind adapter, --kind type --to) ----
 
 // sensor_msgs/msg/JointState, sensor_msgs/JointState or sensor_msgs::msg::JointState
 std::optional<AdapterMsg> adapter_msg(std::string s) {
@@ -109,7 +109,7 @@ std::string adapter_specialization(const std::string& cpp, const std::string& id
         "// " + id + " <-> " + m.id() + " (REP 2007):\n// " + id + " crosses boxes and the sim bridges as this message.\n"
         "// Fill in the two conversions. A value the other side cannot hold: throw std::invalid_argument.\n";
     if (header)
-        text += "// header.stamp is not set here: fw writes the envelope's stamp into it when sent (§4.3) and reads it back\n"
+        text += "// header.stamp is not set here: fw writes the envelope's stamp into it when sent and reads it back\n"
                 "// when received.\n";
     text += "template <>\n"
             "struct rclcpp::TypeAdapter<" + cpp + ", " + m.cpp() + "> {\n"
@@ -147,7 +147,7 @@ BuildNeeds adapter_build_needs(const std::string& root, const AdapterMsg& m, boo
     return needs;
 }
 namespace {
-// The type's registration, for its new adapter (plan sim-usability A5): in its header, the one
+// The type's registration, for its new adapter: in its header, the one
 // FW_REGISTER_TYPE(<type>, "<id>") that starts a line and ends on it, as fw scaffold --kind type writes it, gets the
 // message as its third argument, and the adapter's include goes on the line before (FW_REGISTER_TYPE is at the file's
 // top level, after the struct, so the include is too). The header in another form (the registration folded over lines,

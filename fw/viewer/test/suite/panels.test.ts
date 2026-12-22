@@ -1,4 +1,4 @@
-// The panels under the timeline in VS Code (§6 M9 S4-12): each kind drawn by the page, following the cursor; a field
+// The panels under the timeline in VS Code: each kind drawn by the page, following the cursor; a field
 // into a plot; the layout kept on this machine, saved to the project and restored; the API's openPanel
 import assert from "node:assert/strict";
 import * as fs from "node:fs";

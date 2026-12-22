@@ -4,10 +4,10 @@ import type { ParamsResult, ParamsUnit, PendingGroup } from "./pending_view";
 
 export type TapKind = "output" | "resource" | "trace" | "key";
 
-// Where the nodes are on the canvas, by node id (the layout file's nodes, §4.9)
+// Where the nodes are on the canvas, by node id (the layout file's nodes)
 export type Positions = Record<string, { x: number; y: number }>;
 
-// A box whose connection ended without goodbye (§4.9): that is all the agent can see of it
+// A box whose connection ended without goodbye: that is all the agent can see of it
 export interface CrashRecord {
   box: string;
   pid: number;
@@ -15,7 +15,7 @@ export interface CrashRecord {
   time: number;   // seconds since the epoch, when the agent saw it
 }
 
-// A tap as the graph file's taps: writes it (§4.10): ref is what follows its kind, e.g. imu.imu, grid, mission, mission/cmd
+// A tap as the graph file's taps: writes it: ref is what follows its kind, e.g. imu.imu, grid, mission, mission/cmd
 // probe: a sub-graph instance's set of taps, by name (<instance>/<probe>)
 export type FileTapKind = "output" | "resource" | "trace" | "key" | "probe";
 export interface FileTap {
@@ -32,20 +32,20 @@ export interface GraphPort {
   name: string;
   role: PortRole;
   type: string | null;  // null: not known, so nothing can be said about it; a call or serve is "request -> response"
-  trigger: "trigger" | "latest" | "sync" | "wake" | null;  // wake: a tree's input that ticks it (§4.13)
+  trigger: "trigger" | "latest" | "sync" | "wake" | null;  // wake: a tree's input that ticks it
   generic: boolean;  // fits anything until the graph settles its T; fw check decides
   unknown: boolean;  // an edge uses it, and the manifest says the block has no such port
-  // A FW_HARDWARE input (plan isaac-sim D10): its fields and units. It takes only the robot's hardware (robot://)
+  // A FW_HARDWARE input: its fields and units. It takes only the robot's hardware (robot://)
   hardware?: HardwareField[];
-  // A sub-graph instance's built-in config pin (plan 2026-12-07 §1.3 B): it takes a config overrides file
+  // A sub-graph instance's built-in config pin: it takes a config overrides file
   config?: boolean;
   // An output of a block only in the world: the fw types its message decodes into (their .msg form is it). An input
   // of one of them takes it, as fw check's sim target gives the port the type of the inputs it feeds
   decodes?: string[];
 }
 
-// A FW_HARDWARE input's field (plan isaac-sim D10) and, once fw check read the robot's hardware, how the robot fills it
-// (plan sim-usability A2): the entry it reads (mapped: the block's hardware: names it), the value it gets in its unit,
+// A FW_HARDWARE input's field and, once fw check read the robot's hardware, how the robot fills it
+//: the entry it reads (mapped: the block's hardware: names it), the value it gets in its unit,
 // or why none, the nearest entry that would fill it when the robot has no such name, and every entry that would
 export interface HardwareField {
   key: string;
@@ -69,10 +69,10 @@ export interface GraphHandler {
   emits: string[];
   calls: string[];
   resources: string[];
-  emergency: boolean;  // an actuator's ON_EMERGENCY (§4.7)
+  emergency: boolean;  // an actuator's ON_EMERGENCY
 }
 
-// A top-level sub-graph instance's config (plan 2026-12-07 §1.3 B), as fw check read it: the overrides file on its
+// A top-level sub-graph instance's config, as fw check read it: the overrides file on its
 // config pin (null: the defaults), and each config file it reads with the keys the overrides set
 export interface InstanceConfigView {
   overrides: string | null;
@@ -84,7 +84,7 @@ export interface GraphBlock {
   label: string;
   box: string;
   kind: string;  // algorithm, driver, device, ros, transport, tree, subgraph
-  // A placed sub-graph (kind subgraph): where it comes from and what it holds (UX plan §2.4)
+  // A placed sub-graph (kind subgraph): where it comes from and what it holds
   // ports: its ports as what runs names them (the flattened inner block.port), as fw check last read them
   subgraph?: { package: string | null; description: string; blocks: number; problem: string | null; config?: InstanceConfigView;
                ports?: { inputs: Record<string, string[]>; outputs: Record<string, string> };
@@ -100,7 +100,7 @@ export interface GraphBlock {
   onError: string | null;  // as the file writes it; null: not written, so report
   restartBackoff: string | null;
   canRestart: boolean;  // an algorithm, driver, device or tree without RESTART_PROCESS: one the framework can rebuild in place
-  // An actuator (§4.7): an algorithm with SAFE_STOP; each command port's watchdog as it applies (the graph's watchdog:,
+  // An actuator: an algorithm with SAFE_STOP; each command port's watchdog as it applies (the graph's watchdog:,
   // else its WATCHDOG; "0": off)
   actuator: boolean;
   watchdogs: { port: string; time: string }[];
@@ -108,7 +108,7 @@ export interface GraphBlock {
   // The simulated world (sim-protocol.md): its sim: as the file writes it (port -> the robot's resource), its targets:
   // (null: both), and the ports a binding may name with their .msg form, as fw check read them (null: not known)
   sim: Record<string, string>;
-  hardware?: Record<string, string>;  // its hardware: (plan isaac-sim D10): field -> the robot's entry
+  hardware?: Record<string, string>;  // its hardware:: field -> the robot's entry
   targets: Target[] | null;
   simPorts: SimPort[] | null;
   // A ROS boundary block's names, as the file writes them (value null: not written yet): a topic per port, or its
@@ -155,7 +155,7 @@ export interface WorldResource {
   actuator: boolean;
 }
 
-// One of the robot's hardware parameters (plan isaac-sim D10), as its robot.yaml writes it
+// One of the robot's hardware parameters, as its robot.yaml writes it
 export interface HardwareEntryView {
   name: string;
   value: string;  // as text: 60, [0, 90], true, R-2
@@ -163,7 +163,7 @@ export interface HardwareEntryView {
   doc: string;
 }
 
-// The graph's robot on the canvas (plan isaac-sim D9, D10): its top-level robots: (or sim:), what it offers the sim
+// The graph's robot on the canvas: its top-level robots: (or sim:), what it offers the sim
 // target, and its hardware (a port for both targets)
 export interface GraphWorld {
   id: string;  // WORLD_ID
@@ -232,13 +232,13 @@ export interface Problem {
   edges: { from: string; to: string }[];
   boxes: string[];
   resources: string[];
-  // Behavior blocks (§4.13): the file it is placed in (empty: the graph; a tree file, relative to graphs/), and where
-  // in the tree. Optional: older fw check output has none
+  // Behavior blocks: the file it is placed in (empty: the graph; a tree file, relative to graphs/), and where
+  // in the tree
   file?: string;
   tree?: string;
   nodes?: string[];
   keys?: string[];
-  // The targets under which it was found (plan 2026-12-07 §3); none from an fw before it, or when no target was checked
+  // The targets under which it was found; none when no target was checked
   targets?: string[];
 }
 
@@ -264,15 +264,15 @@ export interface GraphView {
   edges: GraphEdge[];
   groups: GraphGroup[];
   world: GraphWorld;  // its robot, for both targets; none: not chosen yet
-  // A sub-graph file (UX plan §2.4): it drives no robot of its own, so no robot node; the graph that places it does
+  // A sub-graph file: it drives no robot of its own, so no robot node; the graph that places it does
   subgraph?: boolean;
   // A sub-graph's probes as its file writes them (a sub-graph's view only): name -> block.port or block (a trace)
   probes?: Record<string, string[]>;
-  // Why this file is shown only (an installed package's sub-graph, plan 2026-12-07 §1.3 B); absent: it can be edited
+  // Why this file is shown only (an installed package's sub-graph); absent: it can be edited
   readOnly?: string;
 }
 
-// A control-loop group (§4.3 groups), as the file writes it; blocks: those of the file, in its order
+// A control-loop group, as the file writes it; blocks: those of the file, in its order
 export interface GraphGroup {
   id: string;
   period: string | null;
@@ -289,7 +289,7 @@ export interface PaletteItem {
   name: string;  // a tree's file, relative to graphs/
 }
 
-// What the Run and Stop buttons show (§4.9)
+// What the Run and Stop buttons show
 // A box of the run that ended with an error, while others may run on (src/launch_log.ts)
 export interface BoxFailure {
   box: string;
@@ -309,7 +309,7 @@ export interface RunView {
   failure: string | null;  // why the last Run or Stop did nothing
   agentFailure: string | null;
   crashes: CrashRecord[];  // of this graph, oldest first
-  recording: string | null;  // the session folder the running boxes record to (plan 2026-12-07 §1.3 C)
+  recording: string | null;  // the session folder the running boxes record to
   records: boolean;  // a running box writes into it; else it is empty, and removed when the run ends
 }
 
@@ -360,12 +360,12 @@ export type FromWebview =
   | { type: "newBox" }
   | { type: "build" }  // colcon build of this project's package
   | { type: "openLive" }  // the fw viewer's live window of this graph, while it runs
-  // at: the middle of the canvas when it was pressed, where the block goes once built (M6 / M8 supplement B3)
+  // at: the middle of the canvas when it was pressed, where the block goes once built
   | { type: "newBlock"; at?: { x: number; y: number; box: string | null } | null }
   | { type: "renameBox"; from: string; to: string }
-  | { type: "setBoxWorkers"; box: string }  // ask for the box's workers (ui-lab 08 F3: no control for it)
+  | { type: "setBoxWorkers"; box: string }  // ask for the box's workers
   | { type: "moveToBox"; nodes: string[]; box: string }
-  // Control-loop groups (§4.3 groups): a new one of these blocks; blocks dragged into a group (null: out of theirs);
+  // Control-loop groups: a new one of these blocks; blocks dragged into a group (null: out of theirs);
   // one of its settings (null: taken out)
   | { type: "newGroup"; nodes: string[] }
   | { type: "groupMembers"; nodes: string[]; group: string | null }
@@ -379,17 +379,17 @@ export type FromWebview =
   | { type: "run" }
   | { type: "stop" }
   | { type: "revealRecording" }  // the running session's folder, in the system's file manager
-  // The simulated world (plan isaac-sim D9): the target shown and run; a port bound to one of the robot's resources
+  // The simulated world: the target shown and run; a port bound to one of the robot's resources
   // (null: unbound); the robot.yaml picked; a block only in the world, made from a resource
   | { type: "setTarget"; target: Target }
   | { type: "bind"; node: string; port: string; resource: string | null }
-  // A FW_HARDWARE field filled from another of the robot's entries (plan sim-usability A2): the block's hardware:
+  // A FW_HARDWARE field filled from another of the robot's entries: the block's hardware:
   // field -> entry; null: from the entry of its own name (taken out)
   | { type: "mapHardware"; node: string; field: string; entry: string | null }
   | { type: "setTargets"; node: string; targets: Target[] | null }  // null: both
   | { type: "addRobot" }  // Add robot… / Change robot…
   | { type: "migrateRobotsRoot" }
-  | { type: "newHardware" }  // New struct… on the robot node: a FW_HARDWARE struct from its entries (plan sim-usability A1)
+  | { type: "newHardware" }  // New struct… on the robot node: a FW_HARDWARE struct from its entries
   | { type: "probeWorld" }  // look at the running world again
   | { type: "setInstance"; instance: string | null }  // null: the world's only robot of the graph's kind
   | { type: "setSimMode"; mode: "realtime" | "lockstep" }  // sim: mode; realtime takes it out
@@ -400,7 +400,7 @@ export type FromWebview =
   | { type: "refreshParams" }
   | { type: "commitParams"; units: ParamsUnit[] }
   | { type: "discardParams"; units: ParamsUnit[] }
-  // target as the statistics' taps name it: block.port, a resource, block._trace, block._key/<key> (S6d L8)
+  // target as the statistics' taps name it: block.port, a resource, block._trace, block._key/<key>
   | { type: "tap"; pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }
   // A switch of a tap in the file's taps: (ref as the file writes it: imu.imu, grid, mission)
   | { type: "setFileTap"; kind: Exclude<FileTapKind, "key">; ref: string; which: TapSwitch; on: boolean }
@@ -413,7 +413,7 @@ export type FromWebview =
   | { type: "setOnError"; node: string; value: "report" | "restart" | "stop_box"; backoff: string | null }
   // A ROS boundary block's names (the details' ROS names): the one named, or with none what is not written yet
   | { type: "bindRos"; node: string; name: RosName | null }
-  // A resource's option from its details (§4.4): asked for by the host, as the option needs
+  // A resource's option from its details: asked for by the host, as the option needs
   | { type: "setResourceOption"; resource: string; key: string }
   | { type: "answer"; id: number; value: unknown };  // tests only
 

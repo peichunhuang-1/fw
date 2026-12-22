@@ -1,4 +1,4 @@
-// File resources and data:// (§4.4, M4 S7): the file is created or must exist, the clean mark, backups and their
+// File resources and data://: the file is created or must exist, the clean mark, backups and their
 // rotation (the newest clean one kept besides), after_crash (use_as_is: degraded; restore_last_clean with a
 // validator), copy_on_open, folders, read users, a resource's store:, fw data restore, load-time checks.
 #include <chrono>
@@ -51,7 +51,7 @@ struct DbUser {
 
 void dbread(const int&, const fw::File& db) { note("read " + db.path()); }
 
-// store: (§4.4)
+// store:
 struct Counter {
     int n = 0;
 };
@@ -541,7 +541,7 @@ TEST_CASE(load_checks) {
         fw::Container::Options opts;
         opts.box = "a";
         bool marked = false;
-        for (const auto& d : fw::Container(g, opts).validate().diagnostics)  // both, on the graph (§4.9)
+        for (const auto& d : fw::Container(g, opts).validate().diagnostics)  // both, on the graph
             if (d.where.rule == "file_writer") marked = d.where.resources == std::vector<std::string>{"db1", "db2"};
         CHECK(marked);
         g.blocks[1].type = "dbread";  // a reader in the other box is fine

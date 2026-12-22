@@ -1,4 +1,4 @@
-// Sub-graphs (plan 2026-12-03 UX §2, Phase 2A): a *.subgraph.yaml placed as a block of a box is expanded into the
+// Sub-graphs: a *.subgraph.yaml placed as a block of a box is expanded into the
 // graph before anything else sees it. Two instances of one file in one box, ports that fan out, nested sub-graphs,
 // cycles, the keys a sub-graph cannot have, pkg:// files, taps and groups, where errors are told, the graph's sha256,
 // and that the expanded graph runs exactly as the same graph written out by hand.
@@ -723,7 +723,7 @@ edges:
     CHECK(has(inner.errors, "probes 'y' is a list of outputs"));
 }
 
-// Where a sub-graph's URIs resolve (plan 2026-12-07 §1.3 A, §6.1): out/state/data are the instance's own; a data://
+// Where a sub-graph's URIs resolve: out/state/data are the instance's own; a data://
 // read falls back to the shared file, then the installed package's; an installed package's config:// is its own only
 TEST_CASE(uri_paths_in_a_sub_graph_scope) {
     Project p;
@@ -843,7 +843,7 @@ edges:
     CHECK(edge_set(g).count("voc://v.bin.v -> left__w.x") == 1);
 }
 
-// Every top-level instance has a config pin (plan 2026-12-07 §1.3 B): config://<file> -> <instance>.config. Its file's
+// Every top-level instance has a config pin: config://<file> -> <instance>.config. Its file's
 // keys are the config files the sub-graph reads (d/g.yaml for a nested instance d's); its config:// become the
 // instance's own plugin instances with the overrides; mistakes are told at the pin
 TEST_CASE(an_instance_s_config_pin) {

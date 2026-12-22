@@ -1,4 +1,4 @@
-// What fw check would refuse of a control-loop group (§4.3 groups), said while the blocks are chosen, before anything is
+// What fw check would refuse of a control-loop group, said while the blocks are chosen, before anything is
 // written. The same rules as validate.cpp's check_groups, from what the canvas knows (the manifest's ports and handlers).
 import type { GraphView } from "../shared/protocol";
 
@@ -33,7 +33,7 @@ export function groupProblem(graph: GraphView, members: string[], own: string | 
     if (!graph.blocks.some((b) => b.id === e.source)) continue;
     const target = graph.blocks.find((b) => b.id === e.target);
     const port = target?.inputs.find((p) => p.name === e.targetPort && p.role === "input");
-    // An actuator's emergency input may come from anywhere: it is handled when it comes, not in a cycle (§4.7)
+    // An actuator's emergency input may come from anywhere: it is handled when it comes, not in a cycle
     if (target?.handlers.some((h) => h.emergency && h.triggers.includes(e.targetPort!))) continue;
     if (port && port.trigger !== "latest")
       return `'${e.target}.${e.targetPort}' is triggered by '${e.from}', outside the group: put '${e.source}' in it too, or make the input latest`;

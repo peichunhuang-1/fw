@@ -6,7 +6,7 @@ namespace fw {
 
 // ---- building the runtime ----
 
-// A behavior block's tree (§4.13 S4): its wake inputs tick it (queued, but not waited for by EOS) and its
+// A behavior block's tree: its wake inputs tick it (queued, but not waited for by EOS) and its
 // framework tick, as handlers of their own; the executor and the ports that tell how each key is written out
 void Container::Core::build_tree(BlockRt& b, const GraphSpec::Block& spec) {
     auto bt = std::make_unique<BehaviorRt>();
@@ -15,7 +15,7 @@ void Container::Core::build_tree(BlockRt& b, const GraphSpec::Block& spec) {
     bt->period = spec.tree && spec.tree->tick_period.has_value();
     const auto& d = *b.desc;
     HandlerDesc proto;
-    proto.kind = HandlerKind::bt_tick;  // not a unit: EOS does not wait for it (§4.13)
+    proto.kind = HandlerKind::bt_tick;  // not a unit: EOS does not wait for it
     for (std::size_t i = 0; i < d.inputs.size(); ++i)
         if (d.inputs[i].trigger == Trigger::latest) proto.uses.push_back({i, true});
     for (std::size_t r = 0; r < d.resources.size(); ++r) proto.resources.push_back(r);
@@ -35,7 +35,7 @@ void Container::Core::build_tree(BlockRt& b, const GraphSpec::Block& spec) {
         }
     auto& fw = bt->extra.emplace_back(proto);
     fw.name = "tick(framework)";
-    // It emits what a halt can send (halted's EMITS and InOut ports, tree_eos.hpp): the same summary R6 reads.
+    // It emits what a halt can send (halted's EMITS and InOut ports, tree_eos.hpp): the same summary the EOS cycle check (R6) reads.
     // The tree's outputs end at its EOS (eval_block), those after its halt.
     bt->halt_out = internal::tree_halt_outputs(*spec.plan, d.outputs.size());
     for (std::size_t o = 0; o < d.outputs.size(); ++o)
@@ -44,7 +44,7 @@ void Container::Core::build_tree(BlockRt& b, const GraphSpec::Block& spec) {
         std::vector<HandlerRt> h(b.h.size() + bt->extra.size());
         for (std::size_t k = 0; k < b.h.size(); ++k) {
             h[k].d = b.h[k].d;
-            h[k].period_ns = b.h[k].period_ns;  // tick: period: (§4.13)
+            h[k].period_ns = b.h[k].period_ns;  // tick: period:
         }
         for (std::size_t k = 0; k < bt->extra.size(); ++k) h[b.h.size() + k].d = &bt->extra[k];
         b.h.swap(h);
@@ -82,7 +82,7 @@ void Container::Core::build_tree(BlockRt& b, const GraphSpec::Block& spec) {
     b.bt = std::move(bt);
 }
 
-// An actuator (§4.7): its SAFE_STOP and its watchdogs (the graph's override, zero: none)
+// An actuator: its SAFE_STOP and its watchdogs (the graph's override, zero: none)
 void Container::Core::build_actuator(BlockRt& b, const GraphSpec::Block* spec) {
     b.actuator = std::make_unique<ActuatorRt>();
     b.actuator->safe_stop = *b.desc->safe_stop_handler();
@@ -94,7 +94,7 @@ void Container::Core::build_actuator(BlockRt& b, const GraphSpec::Block* spec) {
     }
 }
 
-// A device (§4.7): whether it is opened: not while the graph replays (an mcap driver) or is a job, unless the graph
+// A device: whether it is opened: not while the graph replays (an mcap driver) or is a job, unless the graph
 // says actuate: true. Its writers are known once the blocks' targets are (build_device_writers).
 void Container::Core::build_device(BlockRt& b, const GraphSpec::Block* spec) {
     b.dev = std::make_unique<DeviceRt>();
@@ -125,7 +125,7 @@ void Container::Core::build_device_writers() {
             }
 }
 
-// The group a block of this box runs in (§4.3 groups), if any
+// The group a block of this box runs in, if any
 const GraphSpec::Group* Container::Core::in_group(const std::string& block) const {
     for (const auto& gr : g.groups)
         if (std::find(gr.blocks.begin(), gr.blocks.end(), block) != gr.blocks.end()) return &gr;
@@ -148,18 +148,18 @@ void Container::Core::build() {
         const GraphSpec::Block* spec = nullptr;
         for (const auto& gb : g.blocks)
             if (gb.name == b->name) spec = &gb;
-        if (spec && b->desc->mcap_player) {  // its files and topics (§4.7)
+        if (spec && b->desc->mcap_player) {  // its files and topics
             b->replay.files = spec->files;
             for (const auto& [port, rp] : spec->ros) b->replay.topics[port] = rp.topic;
         }
-        if (spec) {  // on_error (§5)
+        if (spec) {  // on_error
             b->on_error = spec->on_error;
             b->restart_backoff = spec->restart_backoff;
             b->max_restarts = spec->max_restarts;
             b->restart_window = spec->restart_window;
         }
-        const bool writes = b->desc->kind == BlockKind::fs_plugin && !b->desc->handlers.empty();  // §4.8
-        const bool behavior = b->desc->kind == BlockKind::behavior;  // §4.13: built as an algorithm, plus its tree
+        const bool writes = b->desc->kind == BlockKind::fs_plugin && !b->desc->handlers.empty();
+        const bool behavior = b->desc->kind == BlockKind::behavior;  // built as an algorithm, plus its tree
         if (runs_handlers(b->desc->kind) || writes || behavior) {
             const auto& d = *b->desc;
             if (behavior) {
@@ -169,7 +169,7 @@ void Container::Core::build() {
                 b->inst = d.create();
                 if (t0 > 0) b->configure_created += internal::process_threads() - t0;
                 if (auto* sim = dynamic_cast<internal::SimDeviceInstance*>(b->inst.get())) {
-                    BlockRt* raw = b.get();  // what it is written goes to the world as a ROS output does (§4.12)
+                    BlockRt* raw = b.get();  // what it is written goes to the world as a ROS output does
                     sim->state->publish = [this, raw](std::size_t i, const AnyMsg& m) { send_ros(*raw, i, m); };
                     b->sim_state = sim->state;
                 }
@@ -249,7 +249,7 @@ void Container::Core::build() {
         if (b->desc->kind == BlockKind::device) build_device(*b, spec);
         if (behavior && spec && spec->plan) build_tree(*b, *spec);
         if (b->desc->kind == BlockKind::ros_service_in) b->calls = std::vector<CallRt>(b->desc->calls.size());
-        // A driver's PARAMS port, or a plugin's without write ports (§4.8): a latest input, no handler
+        // A driver's PARAMS port, or a plugin's without write ports: a latest input, no handler
         if (b->desc->kind == BlockKind::driver || (b->desc->kind == BlockKind::fs_plugin && !writes)) {
             b->n_in = b->desc->inputs.size();
             b->in = std::vector<InputRt>(b->n_in);
@@ -258,7 +258,7 @@ void Container::Core::build() {
                 b->in[i].trigger = Trigger::latest;
             }
         }
-        if (b->desc->kind == BlockKind::resource) {  // the box makes its resource (§4.4)
+        if (b->desc->kind == BlockKind::resource) {  // the box makes its resource
             b->resource = std::make_unique<ResourceRt>();
             b->resource->name = b->name;
             b->resource->type = b->desc->resources[0].type;
@@ -286,7 +286,7 @@ void Container::Core::build() {
                 b->overrides = spec->overrides;
             }
         }
-        // An unconnected parameter port takes its DEFAULTs (§4.8; check() made sure every field has one)
+        // An unconnected parameter port takes its DEFAULTs (check() made sure every field has one)
         for (std::size_t i = 0; i < b->desc->inputs.size() && i < b->in.size(); ++i) {
             const auto& in = b->desc->inputs[i];
             if (!in.params) continue;
@@ -300,7 +300,7 @@ void Container::Core::build() {
         }
         blocks.push_back(std::move(b));
     }
-    for (std::size_t bi = 0; bi < blocks.size(); ++bi) {  // resource ports: the resources of this box (§4.4)
+    for (std::size_t bi = 0; bi < blocks.size(); ++bi) {  // resource ports: the resources of this box
         BlockRt& b = *blocks[bi];
         b.res.assign(b.desc->resources.size(), nullptr);
         if (b.desc->kind == BlockKind::resource) continue;
@@ -325,12 +325,12 @@ void Container::Core::build() {
         std::lock_guard<std::mutex> lk(tap_mu);
         taps.clear();
         for (const auto& ts : g.taps) {
-            if (!ts.trace.empty() || !ts.key.empty()) {  // a behavior block's trace or key (§4.13)
+            if (!ts.trace.empty() || !ts.key.empty()) {  // a behavior block's trace or key
                 for (auto& bp : blocks) {
                     if (!bp->bt) continue;
                     if (!ts.trace.empty() && bp->name == ts.trace) {
                         set_trace_taps(*bp, ts.record, ts.publish);
-                        if (ts.checkpoint) bp->bt->checkpoint_ns = ts.checkpoint->count();  // C4
+                        if (ts.checkpoint) bp->bt->checkpoint_ns = ts.checkpoint->count();
                     }
                     if (!ts.key.empty())
                         if (auto slot = key_slot(*bp, ts.key))
@@ -341,7 +341,7 @@ void Container::Core::build() {
                 }
                 continue;
             }
-            if (!ts.resource.empty()) {  // a resource tap (§4.10)
+            if (!ts.resource.empty()) {  // a resource tap
                 for (auto& bp : blocks)
                     if (bp->resource && bp->name == ts.resource && !bp->resource->file) {
                         TapRt& t = resource_tap_of(*bp);

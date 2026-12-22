@@ -1,6 +1,6 @@
 #pragma once
 // The installed fw packages a project's files use, so that its package.xml names them and the .deb fw pack makes
-// depends on them (plan 2026-12-07 sub-graph follow-up). A file counts only what it writes itself: a block type of
+// depends on them. A file counts only what it writes itself: a block type of
 // another package, a pkg://<package>/ file (a sub-graph, a tree, a robot) and a filesystem plugin's URI prefix. What
 // another package's sub-graph uses inside it is that package's dependency: apt installs it with that package, so
 // sub-graphs nested in any depth need nothing more here.

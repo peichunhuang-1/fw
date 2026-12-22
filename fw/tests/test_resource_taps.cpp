@@ -1,4 +1,4 @@
-// Resource taps (§4.10, M4 S9): a resource sampled every period on the ROS clock while active, on the tap thread;
+// Resource taps: a resource sampled every period on the ROS clock while active, on the tap thread;
 // unchanged ones skipped; the stamp of the write that made it; a final sample when the resource ends; versioned
 // pins without blocking, writer_pref takes a FIFO read lock (a COW type only for an O(1) copy); set_resource_tap;
 // the reasons a resource cannot be tapped. Runs without ROS: the .msg form and view codecs are faked.

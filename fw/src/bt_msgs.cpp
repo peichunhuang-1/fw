@@ -1,4 +1,4 @@
-// Behavior block messages (§4.13): CDR (XCDR1, little endian, as ROS 2's rmw writes) of fw_msgs/msg/BtStatus,
+// Behavior block messages: CDR (XCDR1, little endian, as ROS 2's rmw writes) of fw_msgs/msg/BtStatus,
 // BtTrace, BtTreeInfo and BtCheckpoint, by hand so that the core needs no ROS. test_ros_types compares them with rmw's bytes.
 
 #include "fw/bt_msgs.hpp"

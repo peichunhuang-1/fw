@@ -1,6 +1,6 @@
 #pragma once
 
-// Parameter structures (§4.8): FW_PARAMS declares a struct's YAML form. It validates the YAML (unknown keys, missing
+// Parameter structures: FW_PARAMS declares a struct's YAML form. It validates the YAML (unknown keys, missing
 // fields, types, RANGE), builds the editor's form (manifest) and carries the persistence rules (GROUP, PERSIST).
 //
 //   struct CameraParams { double fx, fy; std::array<double, 3> t; bool draw = false; };
@@ -15,7 +15,7 @@
 // in the YAML; a YAML key that is no field is an error. A nested structure's own GROUPs do not apply: its fields
 // belong to the group of the field that holds it.
 //
-// FW_HARDWARE (plan isaac-sim D10) declares a robot's hardware the algorithm needs, in its own names and units:
+// FW_HARDWARE declares a robot's hardware the algorithm needs, in its own names and units:
 //
 //   struct DriveGeometry { double wheel_radius = 0; double track = 0; };
 //   FW_HARDWARE(DriveGeometry, FIELD(wheel_radius, UNIT("m"), DESC("wheel radius")), FIELD(track, UNIT("m")))
@@ -58,8 +58,8 @@ struct ParamNode {
     int line = 0, column = 0;
 };
 
-// Lines at or past this one come from a second file merged in (a sub-graph instance's config overrides, plan
-// 2026-12-07 §1.3 B): line - kParamSecondFileLine in ParamDecoder's second file
+// Lines at or past this one come from a second file merged in (a sub-graph instance's config overrides):
+// line - kParamSecondFileLine in ParamDecoder's second file
 inline constexpr int kParamSecondFileLine = 1 << 29;
 
 // Collects every error of one decode: "<file>:<line>:<col>: <path>: <message>"
@@ -104,12 +104,12 @@ struct ParamFieldInfo {
 
 struct ParamsSchema {
     TypeId type;
-    bool hardware = false;  // FW_HARDWARE: its values come from the robot only (plan isaac-sim D10)
+    bool hardware = false;  // FW_HARDWARE: its values come from the robot only
     std::vector<ParamGroupInfo> groups;
     std::vector<ParamFieldInfo> fields;
     // A new value from a YAML map; null when the decoder collected errors
     std::shared_ptr<void> (*decode)(const ParamNode&, ParamDecoder&) = nullptr;
-    // A value as YAML flow text ({kp: 1.5, ki: 0.5}): what an algorithm proposes, compared and kept as pending (§4.8)
+    // A value as YAML flow text ({kp: 1.5, ki: 0.5}): what an algorithm proposes, compared and kept as pending
     std::string (*text)(const void*) = nullptr;
 };
 
@@ -257,7 +257,7 @@ bool decode_param(const ParamNode& n, F& v, ParamDecoder& dec, const std::option
     }
 }
 
-// The YAML flow text of a value (DEFAULT in the manifest; YAML write-back, M4 S3)
+// The YAML flow text of a value (DEFAULT in the manifest; YAML write-back)
 template <class F>
 std::string to_param_text(const F& v);
 
@@ -585,7 +585,7 @@ const ParamsSchema& params_schema() {
     };                                                                                                 \
     }
 
-// ---- FW_HARDWARE (plan isaac-sim D10): as FW_PARAMS, its values from the robot only ----
+// ---- FW_HARDWARE: as FW_PARAMS, its values from the robot only ----
 #define FW_HARDWARE(T, ...)                                                                            \
     namespace fw {                                                                                     \
     template <>                                                                                        \

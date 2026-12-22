@@ -1,4 +1,4 @@
-// Pure BE5 / D5 helpers for applying `fw spec apply --edits` and `fw scaffold --spec --edits` plans.
+// Pure helpers for applying `fw spec apply --edits` and `fw scaffold --spec --edits` plans.
 // Zero VS Code imports so pure Node unit tests can test UTF-8 byte -> UTF-16 column conversion,
 // document version guards, and project-root path boundary checks directly.
 import * as path from "node:path";
@@ -6,7 +6,7 @@ import type { SpecApplyResult, SpecRenamePair } from "../shared/spec_protocol";
 import { readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "./layout";
 import { isUnderProjectRoot, normalizeProjectRel } from "./spec_client";
 
-// Convert a 1-based UTF-8 byte column (D5, emitted by C++ `fw spec apply`) on `lineText` into a
+// Convert a 1-based UTF-8 byte column (emitted by C++ `fw spec apply`) on `lineText` into a
 // 0-based UTF-16 code unit column for VS Code `Position`. Clamped safely to [0, lineText.length].
 export function utf8ColToUtf16(lineText: string, col1Based: number): number {
   const targetByte = Math.max(0, Math.floor(col1Based) - 1);
@@ -25,7 +25,7 @@ export function utf8ColToUtf16(lineText: string, col1Based: number): number {
   return utf16Pos;
 }
 
-// Security (BE5): every relative path in `plan.edits` and `plan.creates` MUST stay strictly under `root`.
+// Security: every relative path in `plan.edits` and `plan.creates` MUST stay strictly under `root`.
 export function validatePlanPaths(root: string, plan: SpecApplyResult): string | null {
   for (const cr of plan.creates) {
     if (!isUnderProjectRoot(root, cr.file)) {
@@ -40,7 +40,7 @@ export function validatePlanPaths(root: string, plan: SpecApplyResult): string |
   return null;
 }
 
-// BE5: verify that every open document whose version was snapshotted before calling `fw` still has
+// Verify that every open document whose version was snapshotted before calling `fw` still has
 // the exact same version before we apply the `WorkspaceEdit`. Also check newly-affected open docs.
 export function verifyDocumentVersions(
   affectedFiles: Iterable<string>,
@@ -60,7 +60,7 @@ export function verifyDocumentVersions(
   return null;
 }
 
-// Snapshot open documents under `root` for BE5 version tracking and dirty-state preservation.
+// Snapshot open documents under `root` for version tracking and dirty-state preservation.
 export interface OpenDocLike {
   uri: { scheme: string; fsPath: string };
   version: number;
@@ -114,7 +114,7 @@ export function resolveSafeProjectPath(root: string, rel: string): string | null
   return path.resolve(root, rel);
 }
 
-// Rewrite a single layout endpoint (`blk.port` or `scheme://path[#frag]:port`) using fw's BE8 rename map.
+// Rewrite a single layout endpoint (`blk.port` or `scheme://path[#frag]:port`) using fw's rename map.
 function rewriteLayoutEndpoint(
   endpoint: string,
   instances: ReadonlySet<string>,
@@ -142,7 +142,7 @@ function rewriteLayoutEndpoint(
   return next ? `${blk}.${next}` : endpoint;
 }
 
-// BE8: update `edges` route keys (`a.port -> b.port`) and group `exposed` pins (`blk.port`) in a
+// Update `edges` route keys (`a.port -> b.port`) and group `exposed` pins (`blk.port`) in a
 // `*.graph.layout.json` file using the exact matching instances and rename map from `fw spec apply`.
 // Returns updated JSON text, or null if no entries changed or the layout text is not a valid v1 layout.
 export function renameLayoutText(

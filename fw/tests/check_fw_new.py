@@ -1,4 +1,4 @@
-# fw new (§5, §4.9): the project's files, the development container, the Claude Code skill, and what it refuses;
+# fw new: the project's files, the development container, the Claude Code skill, and what it refuses;
 # fw docs; fw skill [--update].
 #   check_fw_new.py <fw> <scratch dir> <fw version>
 import json
@@ -101,7 +101,7 @@ assert outside.returncode == 1 and "no package.xml" in outside.stderr, outside
 for bad in (["--bad"], ["--root", str(root)]):  # --root only with --update
     assert fw_skill(*bad).returncode == 2, bad
 
-# The fixed robots root (plan 2026-12-20): read-only mount at /robots, managed on the host by fw_sim
+# The fixed robots root: read-only mount at /robots, managed on the host by fw_sim
 def robots(*args, cwd=root, env=None):
     return subprocess.run([fw, "robots", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
 

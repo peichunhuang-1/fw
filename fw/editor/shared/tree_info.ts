@@ -1,6 +1,6 @@
-// fw check --json's trees: (§4.13, K5), which the extension and the pages both read
+// fw check --json's trees:, which the extension and the pages both read
 
-// A tree file as fw check read it (§4.13, K5): the editor takes names and key types from here, never derives them
+// A tree file as fw check read it: the editor takes names and key types from here, never derives them
 export interface TreePortInfo {
   name: string;
   type: string;

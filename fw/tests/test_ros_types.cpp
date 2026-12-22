@@ -1,4 +1,4 @@
-// .msg type IDs and port type information (§4.5); built only with ROS 2.
+// .msg type IDs and port type information; built only with ROS 2.
 
 #include <algorithm>
 #include <cstdio>

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Acceptance of the .deb (§5): installs it in a plain ROS 2 Humble image (no fw sources), makes a project with
+# Acceptance of the .deb: installs it in a plain ROS 2 Humble image (no fw sources), makes a project with
 # fw new, builds it with colcon, checks and runs its example graphs, and removes the package again.
 #   docker run --rm -v <out>:/deb:ro public.ecr.aws/docker/library/ros:humble-ros-base bash /deb/accept.sh
 set -eo pipefail

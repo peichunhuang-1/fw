@@ -1,4 +1,4 @@
-// The run's target (sim-protocol.md, plan isaac-sim D4 / D5): blocks outside it are removed; under the sim target
+// The run's target (sim-protocol.md): blocks outside it are removed; under the sim target
 // the blocks bound to the world are replaced by bridges with their ports (sim_bridge.hpp).
 
 #include <algorithm>
@@ -248,7 +248,7 @@ private:
         if (!bound(b, orig, false)) return;
         auto d = std::make_shared<BlockDescriptor>();
         d->name = kSimSource;
-        d->kind = BlockKind::driver;  // as the block it stands for (plan D5); its data comes in by its ROS subscriptions
+        d->kind = BlockKind::driver;  // as the block it stands for; its data comes in by its ROS subscriptions
         d->builtin = true;
         d->run = &run_source;
         bool ok = true;
@@ -310,7 +310,7 @@ private:
     void sim_only(GraphSpec::Block& b) {
         auto d = std::make_shared<BlockDescriptor>();
         d->name = kSimSource;
-        d->kind = BlockKind::driver;  // as the block it stands for (plan D5); its data comes in by its ROS subscriptions
+        d->kind = BlockKind::driver;  // as the block it stands for; its data comes in by its ROS subscriptions
         d->builtin = true;
         d->run = &run_source;
         bool ok = true;

@@ -273,7 +273,7 @@ std::vector<std::string> TfBuffer::frames() const {
 
 }  // namespace fw
 
-// ---- Built-in blocks (§4.7) ----
+// ---- Built-in blocks ----
 namespace {
 
 using TFMessage = tf2_msgs::msg::TFMessage;

@@ -1,4 +1,4 @@
-// What fw bt --json says (src/bt_xml.cpp report_json), and the import's folders (§4.13 K13, S6e E4 E5). No vscode: the
+// What fw bt --json says (src/bt_xml.cpp report_json), and the import's folders. No vscode: the
 // tests use it.
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -18,7 +18,7 @@ export interface BtReport {
   written: string[];  // import: relative to graphs/; export: the XML file
   scaffold: string[];
   candidates: { tree: string; keys: string[] }[];
-  exist: string[];  // import: tree files in the way, not overwritten; none from an fw before M8 S6e
+  exist: string[];  // import: tree files in the way, not overwritten
 }
 
 export function readBtReport(stdout: string): BtReport | string {

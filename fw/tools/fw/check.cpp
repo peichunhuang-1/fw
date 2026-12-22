@@ -2,9 +2,9 @@
 //
 //   fw check <graph> [--profile dev|prod]
 //       Parses the graph file and runs the whole graph's load-time checks without starting anything. --profile:
-//       also lists each cross-box connection's transport under that profile (§4.3 同機快速連線).
+//       also lists each cross-box connection's transport under that profile.
 //       --json: the result for the editor; --stdin: the graph's text on stdin; --stdin-files: {"graph": text,
-//       "files": {path under graphs/: text}} on stdin; --tree <tree.yaml>: parse a tree file alone (§4.13)
+//       "files": {path under graphs/: text}} on stdin; --tree <tree.yaml>: parse a tree file alone
 #include "cli.hpp"
 #include "fw/package_deps.hpp"
 #include "fw/param_file.hpp"
@@ -13,12 +13,12 @@
 namespace fw_cli {
 namespace {
 // Parses the graph and runs the whole graph's checks (fw check, and fw launch before it writes anything)
-// The whole graph's checks (appendix C), as every box runs them at configure, under each target it runs in: the one
+// The whole graph's checks, as every box runs them at configure, under each target it runs in: the one
 // asked for, else real and, when the graph names a world (sim:), sim too (sim-protocol.md). What only the sim target
-// finds is marked so: in the message for the command line, else (fw check --json, plan 2026-12-07 §3) in only_in, one
+// finds is marked so: in the message for the command line, else (fw check --json) in only_in, one
 // entry per diagnostic of the report: "real", "sim", or "" when both found it.
-// A tap's message names the output by the name it runs under, slam__tracking.pose, which is nowhere in the user's file
-// (ui-lab 08 F2): said as the graph can write it, by the instance's output port (slam.pose) when it is one, else by the
+// A tap's message names the output by the name it runs under, slam__tracking.pose, which is nowhere in the user's file:
+// said as the graph can write it, by the instance's output port (slam.pose) when it is one, else by the
 // block inside the instance (slam/tracking.pose). Only tap messages: they are the ones about a name the user wrote.
 std::string tap_as_written(const fw::GraphFile& gf, std::string m) {
     if (gf.subgraphs.empty() || m.rfind("tap", 0) != 0) return m;
@@ -200,7 +200,7 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optiona
     return parsed.graph;
 }
 namespace {
-// ---- fw check --json (§4.9): what the editor reads ----
+// ---- fw check --json: what the editor reads ----
 // gf: the graph, when it parsed: a diagnostic about a block of a sub-graph names its instance path and file
 // targets: the targets under which it was found (all checked ones unless only one found it)
 std::string diagnostic_json(const fw::Diagnostic& d, const fw::GraphFile* gf, const std::vector<std::string>& targets) {
@@ -239,7 +239,7 @@ void leaf_keys(const fw::ParamNode& n, const std::string& at, std::vector<std::s
     }
 }
 
-// An instance's config pin (plan 2026-12-07 §1.3 B): the overrides URI, and each config file it reads, where its
+// An instance's config pin: the overrides URI, and each config file it reads, where its
 // defaults are and which of its keys the overrides file sets
 std::string instance_config_json(const fw::GraphFile& gf, const fw::SubgraphInstance& s) {
     if (s.instance_path.size() != 1) return "null";
@@ -271,7 +271,7 @@ std::string instance_config_json(const fw::GraphFile& gf, const fw::SubgraphInst
     return "{\"overrides\":" + (s.config.empty() ? std::string("null") : fw::json_string(s.config)) + ",\"files\":" + files + "]}";
 }
 
-// The sub-graph instances the graph places (plan 2026-12-03 UX §2): name, path, file and ports in flattened names
+// The sub-graph instances the graph places: name, path, file and ports in flattened names
 std::string subgraphs_json(const fw::GraphFile& gf) {
     auto lists = [](const std::map<std::string, std::vector<std::string>>& m) {
         std::string o = "{";
@@ -328,7 +328,7 @@ const char* node_class_json(fw::TreeNodeClass c) {
     return "leaf";
 }
 
-// The tree files read, SubTrees included (§4.13, K5): each file's interface, its nodes in preorder (instance names as
+// The tree files read, SubTrees included: each file's interface, its nodes in preorder (instance names as
 // the parser settled them, with their place) and, once the load-time checks ran, its keys' types. The editor draws a
 // tree from these and never derives a name or a type itself.
 std::string trees_json(const std::map<std::string, std::shared_ptr<const fw::TreeSpec>>& roots,
@@ -386,7 +386,7 @@ std::string trees_json(const std::map<std::string, std::shared_ptr<const fw::Tre
     return out + "]";
 }
 
-// The simulated world a graph with sim: connects to (sim-protocol.md, plan isaac-sim D9), for the editor's world
+// The simulated world a graph with sim: connects to (sim-protocol.md), for the editor's world
 // node: the robot's resources as its robot.yaml gives them, and the ports of each device and driver that a binding may
 // name, with their .msg form (empty: in-process). A graph with robots: and no sim: (nothing bound yet) has them too,
 // from its robot.yaml, for the editor's New block from the world. null when the graph has no robot, or its robot.yaml
@@ -430,7 +430,7 @@ std::string sim_json(const fw::GraphFile& gf) {
     return out + "}}";
 }
 
-// The graph's robots (plan isaac-sim D10), for the editor's robot node: its name in the graph, its kind, file and
+// The graph's robots, for the editor's robot node: its name in the graph, its kind, file and
 // instance, and the hardware its robot.yaml gives (each entry's value as text, its unit and doc). A robot named only
 // has no file and no hardware here: the world says, when a box connects.
 std::string robots_json(const fw::GraphFile& gf) {
@@ -461,7 +461,7 @@ std::string robots_json(const fw::GraphFile& gf) {
     return out + "]";
 }
 
-// Each block's FW_HARDWARE inputs, field by field as its robot fills them (plan sim-usability A2), for the editor's
+// Each block's FW_HARDWARE inputs, field by field as its robot fills them, for the editor's
 // mapping in a block's details: the entry each field reads and the value it gets, or why none, the nearest entry that
 // would fill it when the robot has no such name, and every entry that would. Only of a robot whose robot.yaml gives
 // its hardware: one named only gets it from the world, when a box connects.
@@ -493,7 +493,7 @@ std::string hardware_json(const fw::GraphFile& gf) {
     return "[" + out + "]";
 }
 
-// What fw check --json reads besides the file: the editor's unsaved text of the graph and of tree files (§4.13, K4)
+// What fw check --json reads besides the file: the editor's unsaved text of the graph and of tree files
 struct CheckInput {
     std::optional<std::string> graph_text;
     fw::TreeTexts tree_texts;  // by path relative to graphs/
@@ -535,7 +535,7 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         if (!emit(out)) return 1;
         return ok ? 0 : 1;
     };
-    if (in.tree_only) {  // no graph: syntax only, since a tree's load-time checks depend on whether it is a root (K4)
+    if (in.tree_only) {  // no graph: syntax only, since a tree's load-time checks depend on whether it is a root
         std::string graphs;
         const std::string rel = under_graphs(path, graphs, "a tree file", "fw check");
         if (rel.empty()) return finish({}, {{fw::Severity::error, path + ": not a tree file under a project's graphs/", {}}}, "null", "[]");
@@ -635,7 +635,7 @@ std::optional<std::string> read_stdin_files(CheckInput& in) {
 }
 }  // namespace
 
-// --profile dev|prod (§4.3 同機快速連線); false on another value
+// --profile dev|prod; false on another value
 bool profile_arg(const char* v, fw::Profile& p) {
     const std::string s = v;
     if (s != "dev" && s != "prod") {
@@ -646,7 +646,7 @@ bool profile_arg(const char* v, fw::Profile& p) {
     return true;
 }
 namespace {
-// Each cross-box connection of the graph and how it travels under profile (§4.3 同機快速連線)
+// Each cross-box connection of the graph and how it travels under profile
 void print_links(const fw::GraphFile& gf, fw::Profile profile) {
     std::map<std::string, std::string> box_of;
     for (const auto& b : gf.spec.blocks) box_of[b.name] = b.box.empty() ? std::string(fw::kDefaultBox) : b.box;

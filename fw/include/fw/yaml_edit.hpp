@@ -1,6 +1,6 @@
 #pragma once
 
-// Writing values back into a YAML file without touching anything else (§4.8 commit): comments, order, quoting and
+// Writing values back into a YAML file without touching anything else (fw params commit): comments, order, quoting and
 // layout of every other line stay as the user wrote them.
 //
 //   - a scalar (any quoting) or a one-line flow list [1, 2] is replaced where it is

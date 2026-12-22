@@ -1,4 +1,4 @@
-// A block's connections and what follows from them: what can replace it, and what a source file for it declares (§4.9)
+// A block's connections and what follows from them: what can replace it, and what a source file for it declares
 import type { TreeInfo } from "../shared/tree_info";
 import { SPEC_VERSION } from "../shared/spec_protocol";
 import type { Manifest } from "./manifest";
@@ -10,7 +10,7 @@ export interface WiredPort {
   side: "in" | "out";
   types: string[];  // what it must carry as far as is known: its own type, or else what its edges' other ends have
   resource: boolean;  // connected from a resource: a resource port, not an input
-  device: boolean;    // an output connected to a device: what the device writes (§4.7)
+  device: boolean;    // an output connected to a device: what the device writes
   // From a block only in the world: the types its message decodes into, which fit as well as its own (fw check's sim)
   decodes?: Record<string, string[]>;
 }
@@ -61,7 +61,7 @@ export interface ReplaceCandidate {
   why: string | null;  // why it does not fit; null: it does
 }
 
-// A tree file that could take its place (§4.13 S6e, E2): its interface as fw check --tree read it, or why there is none
+// A tree file that could take its place: its interface as fw check --tree read it, or why there is none
 export interface TreeCandidate {
   path: string;  // relative to graphs/
   info: TreeInfo | null;
@@ -97,9 +97,9 @@ export function replaceCandidates(graph: GraphView, manifest: Manifest, id: stri
   return [...all.filter((c) => c.why === null), ...all.filter((c) => c.why !== null)];
 }
 
-// Prefills a fw_spec 1.3 object for a missing block from its wired connections in the graph (BE15, block editor plan 2a.5).
+// Prefills a fw_spec 1.3 object for a missing block from its wired connections in the graph.
 // Only includes a type it can be sure of (not a call's "request -> response"). An algorithm's output wired to a device gets
-// `device: true`, which forces class + SAFE_STOP (§4.7).
+// `device: true`, which forces class + SAFE_STOP.
 export function scaffoldSpec(graph: GraphView, block: GraphBlock): Record<string, unknown> {
   const inputs: Record<string, unknown>[] = [];
   const outputs: Record<string, unknown>[] = [];

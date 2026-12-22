@@ -23,13 +23,13 @@ int params(int argc, char** argv) {
     }
     const std::string rw_root = fw::resolve_runtime_dir(root, runtime_dir);
     std::string file, scope;  // config://<file>[#<scope>]
-    std::string instance;     // <instance>:config://...: a sub-graph instance's file, set in its overrides (§1.3 B)
+    std::string instance;     // <instance>:config://...: a sub-graph instance's file, set in its overrides
     auto parse_uri = [&](std::string u) {
         if (const auto c = u.find(":config://"); c != std::string::npos && c > 0) {
             instance = u.substr(0, c);
             u = u.substr(c + 1);
         }
-        if (u.rfind("robot://", 0) == 0) {  // plan isaac-sim D10
+        if (u.rfind("robot://", 0) == 0) {
             std::fprintf(stderr, "fw params: '%s': robot:// is read-only: a robot's hardware is changed in its robot.yaml\n", u.c_str());
             return false;
         }

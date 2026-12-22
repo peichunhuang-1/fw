@@ -1,6 +1,6 @@
 #pragma once
 
-// Active drivers (§4.7): the framework gives each driver its own thread; the driver runs its own loop
+// Active drivers: the framework gives each driver its own thread; the driver runs its own loop
 // and calls emit(). Drivers only have outputs.
 //
 //   void run(fw::DriverContext& ctx) {
@@ -12,9 +12,9 @@
 //   FW_REGISTER_DRIVER(run, OUTPUTS(("image", Image)));
 //
 // A finite driver (a file, a dataset) calls ctx.eos() after its last emit and returns: the end of its data reaches
-// every block downstream (§4.3 EOS). Returning without it while the box is active is an error (§4.7).
+// every block downstream. Returning without it while the box is active is an error.
 //
-// Parameters (§4.8): PARAMS(T) with a FW_PARAMS structure T gives the driver an input port "params", connected in
+// Parameters: PARAMS(T) with a FW_PARAMS structure T gives the driver an input port "params", connected in
 // the graph like any other (config://drivers/cam.yaml -> cam.params). ctx.params<T>() returns the current value: a
 // snapshot that stays as it is while held; call it again for a newer one (hot reload).
 //
@@ -46,7 +46,7 @@ public:
     // starts over from now instead of catching up. Wakes early and returns as sleep_for does.
     virtual bool sleep_period(Duration period) = 0;
 
-    // The end of this driver's data (§4.3): nothing may be emitted afterwards (emit throws); return from run() next
+    // The end of this driver's data: nothing may be emitted afterwards (emit throws); return from run() next
     virtual void eos() = 0;
 
     // For type-erased drivers such as the mcap driver: the binding (nullptr for other drivers), waiting for the box to
@@ -58,7 +58,7 @@ public:
     // Emits a message of output `output` whose payload has the port's type (no type check: the caller decoded it)
     void emit_message(std::size_t output, AnyMsg msg) { emit_any(output, std::move(msg)); }
 
-    // Emits a new message with an explicit timestamp (the sensor sampling time, §4.3)
+    // Emits a new message with an explicit timestamp (the sensor sampling time)
     template <class T>
     void emit(std::string_view port, T value, Time stamp) {
         const std::size_t i = output_index(port, type_id<T>());
@@ -74,7 +74,7 @@ public:
 
     virtual const BlockDescriptor& descriptor() const = 0;
 
-    // The current value of the PARAMS port (§4.8)
+    // The current value of the PARAMS port
     template <class T>
     Msg<T> params() const {
         const auto& in = descriptor().inputs;

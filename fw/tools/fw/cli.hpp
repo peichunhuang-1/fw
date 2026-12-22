@@ -103,7 +103,7 @@ struct ScaffoldTypes {
     std::vector<std::string> includes, ros_packages;
     std::vector<std::pair<std::string, std::string>> fw_packages;  // installed fw packages: {cmake_package, cmake_target}
     bool image = false;  // fw::Image also links fw::image
-    bool ros = false;    // it links fw::ros whatever its types: a ROS boundary, an mcap driver (block editor plan 1.5a)
+    bool ros = false;    // it links fw::ros whatever its types: a ROS boundary, an mcap driver
     // This project's and installed fw packages' types (C++ name and header), by type ID
     std::map<std::string, std::pair<std::string, std::string>> own;
     // External installed fw package metadata by type ID: {cmake_package, cmake_target}
@@ -124,7 +124,7 @@ struct ScaffoldTypes {
         static const std::vector<std::pair<std::string, std::string>> builtin = {
             {"fw/bool", "bool"}, {"fw/int32", "std::int32_t"}, {"fw/int64", "std::int64_t"},
             {"fw/float32", "float"}, {"fw/float64", "double"}, {"fw/string", "std::string"},
-            {"fw/File", "fw::File"}};  // a file resource (§4.4); fw/fw.hpp declares it
+            {"fw/File", "fw::File"}};  // a file resource; fw/fw.hpp declares it
         for (const auto& [id, name] : builtin)
             if (id == type) return name;
         if (type.rfind("fw/", 0) == 0) {
@@ -156,7 +156,7 @@ struct ScaffoldTypes {
         for (const char c : type.empty() ? std::string("type") : type) todo += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
         return todo;
     }
-    // A service of CALLS or SERVES (block editor plan 1.4c): a .srv's ID, <package>/srv/<Name>; empty when it is not one
+    // A service of CALLS or SERVES: a .srv's ID, <package>/srv/<Name>; empty when it is not one
     std::string srv(const std::string& type) {
         const auto first = type.find('/'), last = type.rfind('/');
         if (first == std::string::npos || last == first || type.substr(first + 1, last - first - 1) != "srv") return {};
@@ -166,7 +166,7 @@ struct ScaffoldTypes {
         needs(ros_packages, pkg);
         return pkg + "::srv::" + name;
     }
-    // A type a spec spells itself ({"cpp"}, block editor plan 1.6a): written as spelled. Its header is its ID's, or
+    // A type a spec spells itself ({"cpp"}): written as spelled. Its header is its ID's, or
     // the one of this project's type with that C++ name; a service struct's is its Request's.
     const std::pair<std::string, std::string>* own_by_cpp(std::string spelling) const {
         if (spelling.rfind("::", 0) == 0) spelling = spelling.substr(2);
@@ -188,14 +188,14 @@ struct ScaffoldTypes {
         else if (const auto* row = own_by_cpp(spelling)) needs(includes, "#include \"" + row->second + "\"");
         return spelling;
     }
-    // Whether fw can name the type and include what declares it; a spec's type it cannot is a warning (BE12)
+    // Whether fw can name the type and include what declares it; a spec's type it cannot is a warning
     bool known(const std::string& id, const std::string& spelling, bool service = false) const {
         ScaffoldTypes t = *this;
         if (id.empty()) return own_by_cpp(spelling) != nullptr;
         const std::string c = service ? t.srv(id) : t.cpp(id);
         return !c.empty() && c.rfind("TODO_", 0) != 0;
     }
-    // A type's ID from a spec's C++ spelling, as fw spec show finds one (spec §0.2): fw's own names, a .msg's, this
+    // A type's ID from a spec's C++ spelling, as fw spec show finds one: fw's own names, a .msg's, this
     // project's types; empty when there is none
     std::string id_of(std::string spelling) const {
         if (spelling.rfind("::", 0) == 0) spelling = spelling.substr(2);
@@ -253,8 +253,7 @@ BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types, 
 BuildNeeds plan_build_needs(const std::string& root, const ScaffoldTypes& types,
                             const std::map<std::string, std::string>& unsaved,
                             std::vector<BuildFileChange>& changes);
-// The project's own message, msg/<Name>.msg, in CMakeLists.txt and package.xml, with the packages its fields use (block
-// editor plan 1.6d)
+// The project's own message, msg/<Name>.msg, in CMakeLists.txt and package.xml, with the packages its fields use
 BuildNeeds add_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps);
 BuildNeeds plan_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps,
                               const std::map<std::string, std::string>& unsaved, std::vector<BuildFileChange>& changes);

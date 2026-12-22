@@ -1,4 +1,4 @@
-# The editor's end-to-end tests (§4.9): fw-dev with what a real VS Code needs. Kept apart so that fw-dev stays small.
+# The editor's end-to-end tests: fw-dev with what a real VS Code needs. Kept apart so that fw-dev stays small.
 #   docker build -t fw-dev-editor:humble -f fw/docker/Dockerfile.editor fw/docker
 FROM fw-dev:humble
 # apt-get update again while Ubuntu's mirror is syncing ("File has unexpected size ... Mirror sync in progress?")

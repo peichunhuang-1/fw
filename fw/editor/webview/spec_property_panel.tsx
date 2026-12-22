@@ -1,4 +1,4 @@
-// Schema-driven Property Panel for Symbol Editor & Type Editor (block editor plan 2a.3 / 2a.4).
+// Schema-driven Property Panel for Symbol Editor & Type Editor.
 // Security: 100% React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
 import {
   cloneJson,
@@ -19,7 +19,7 @@ import type {
 import { Icon } from "./icons";
 import { SchemaFieldControl } from "./spec_widgets";
 
-// Target on the Symbol Editor spec to backfill when the inline "New type…" sub-view completes (D3).
+// Target on the Symbol Editor spec to backfill when the inline "New type…" sub-view completes.
 export type SubViewTarget =
   | { scope: "array"; arrayKey: "inputs" | "outputs" | "resources" | "calls" | "serves"; index: number; propKey: "type" | "srv"; label: string }
   | { scope: "block"; propKey: "params" | "srv"; label: string };
@@ -302,7 +302,7 @@ export function SpecPropertyPanel({
     );
   }
 
-  // 4) Default: Block or Type body properties (100% schema-driven, incl. BE11 newer-minor optional keys)
+  // 4) Default: Block or Type body properties (all from the schema, so a newer fw's optional keys show too)
   const skip = activeMode === "symbol" ? BLOCK_TOP_HANDLED_KEYS : TYPE_TOP_HANDLED_KEYS;
   const bodyFields = schemaFieldsFor(schema, "spec", kind).filter((f) => !skip.has(f.name));
   return (

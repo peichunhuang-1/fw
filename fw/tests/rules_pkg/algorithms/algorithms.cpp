@@ -20,7 +20,7 @@ struct Actuator {
     void safe_stop(fw::StopReason, fw::Optional<int>& out) { out = 0; }
 };
 
-struct EstopActuator {  // its estop input is handled when it comes, not in a cycle (§4.7)
+struct EstopActuator {  // its estop input is handled when it comes, not in a cycle
     void on_cmd(const int& v, fw::Optional<int>& out) { out = v; }
     bool on_estop(const bool& e) { return e; }
     void safe_stop(fw::StopReason, fw::Optional<int>& out) { out = 0; }

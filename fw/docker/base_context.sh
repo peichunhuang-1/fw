@@ -1,5 +1,5 @@
 #!/bin/bash
-# Completes the build context of the base image (§4.9, Dockerfile.base) in <dir>, which already holds fw-humble.deb,
+# Completes the build context of the base image (Dockerfile.base) in <dir>, which already holds fw-humble.deb,
 # fw-humble.deps (docker/package.sh) and both .vsix (docker/package_vsix.sh); used by docker/build_base.sh and by CI.
 #   docker/base_context.sh <dir>
 set -eo pipefail

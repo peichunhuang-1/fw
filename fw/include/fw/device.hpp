@@ -1,9 +1,9 @@
 #pragma once
 
-// Devices (§4.7): a hardware connection, the only block that calls the hardware. A device is a class:
+// Devices: a hardware connection, the only block that calls the hardware. A device is a class:
 //   - each ON handler is what it writes: a trigger input whose value is sent to the hardware where it is emitted, at
 //     once (on the writer's thread, in the same cycle of a group); only an actuator (a block with SAFE_STOP) writes one
-//   - ON_READ is what it reads: it emits its OUTPUTS with ctx.emit, once a cycle in its group (§4.3 groups), outside one
+//   - ON_READ is what it reads: it emits its OUTPUTS with ctx.emit, once a cycle in its group, outside one
 //     on a thread of its own at the graph's period:, else its PERIOD
 //   - ON_CONFIGURE opens the connection (it may USES its latest params), ON_CLEANUP closes it
 // None of its calls overlap. While the graph replays or is a job it is not opened (no lifecycle, reads or writes),
@@ -57,7 +57,7 @@ public:
     // Its data ended (a simulated device, a file): what it emitted in this call is sent, then it is not read again
     void eos() { inv_.eos = true; }
 
-    // Health, as fw::Context::report (§5)
+    // Health, as fw::Context::report
     void report(Health h, std::string message) {
         if (inv_.ctx) inv_.ctx->report(h, std::move(message));
     }

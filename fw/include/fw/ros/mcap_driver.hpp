@@ -1,6 +1,6 @@
 #pragma once
 
-// The mcap driver (§4.7): plays .mcap files into fixed ports. The ports are declared at registration; the files,
+// The mcap driver: plays .mcap files into fixed ports. The ports are declared at registration; the files,
 // the port -> topic binding and the play settings are in the graph:
 //
 //   FW_REGISTER_MCAP_DRIVER(slam_bag, OUTPUTS(("left", fw::Image), ("right", fw::Image), ("imu", sensor_msgs::msg::Imu)));
@@ -24,7 +24,7 @@
 
 namespace fw::ros {
 
-// Play settings (§4.7), the mcap driver's parameters
+// Play settings, the mcap driver's parameters
 struct McapPlay {
     double rate = 1.0;
     bool lossless = false;

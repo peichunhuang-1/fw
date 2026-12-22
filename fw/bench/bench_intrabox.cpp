@@ -1,4 +1,4 @@
-// Suite 1B (plan 2026-12-03 benchmark §2.2): latency and stability of connections inside one box, on the box's
+// Suite 1B: latency and stability of connections inside one box, on the box's
 // worker pool, across graph shapes and load. Not a ctest (its numbers are the machine's); bench/run_bench.py runs it.
 //
 // A driver sends a probe (its send time on the monotonic clock) at a fixed rate (--rate, default 1000 Hz); the block

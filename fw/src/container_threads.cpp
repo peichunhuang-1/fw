@@ -1,10 +1,10 @@
 // Container::Core: worker threads and parallel_for, the timer thread, and blocking detection. Its methods in the
-// sections "threads (§4.3)" and "timers and blocking detection", which container_core.hpp declares in this order.
+// sections "threads" and "timers and blocking detection", which container_core.hpp declares in this order.
 #include "container_core.hpp"
 
 namespace fw {
 
-// ---- threads (§4.3) ----
+// ---- threads ----
 
 void Container::Core::parallel(BlockRt& b, std::size_t begin, std::size_t end, std::size_t grain,
                                const std::function<void(std::size_t, std::size_t)>& chunk) {
@@ -95,7 +95,7 @@ Container::Core::ResourceTiles Container::Core::tiles_of(ResourceRt& r) {
     return t;
 }
 
-// Once per stats window: versioned resources against their max_retained_tiles (§4.4); once each time it is
+// Once per stats window: versioned resources against their max_retained_tiles; once each time it is
 // crossed
 void Container::Core::check_retained() {
     for (auto& bp : blocks) {
@@ -114,7 +114,7 @@ void Container::Core::check_retained() {
     }
 }
 
-// Once per stats window: the process's threads against the box's budget (§4.3)
+// Once per stats window: the process's threads against the box's budget
 void Container::Core::check_threads() {
     std::lock_guard<std::mutex> lk(thread_mu);
     if (thread_baseline < 0) return;
@@ -158,7 +158,7 @@ bool Container::Core::wait_quiescent_until(SteadyTime deadline) { return wait_co
 
 void Container::Core::timer_loop() {
     SteadyTime next_stats = Steady::now() + box.stats_window;
-    // Restarts and input timeouts (§5): computed without timer_mu, since they take block locks and a delivery
+    // Restarts and input timeouts: computed without timer_mu, since they take block locks and a delivery
     // holding a block lock may kick the timer
     auto health_due = [this] {
         auto a = next_restart_event();
@@ -200,7 +200,7 @@ void Container::Core::timer_loop() {
     }
 }
 
-// PERIOD / ON_PERIOD on the ROS clock (§4.3). Returns when to look again on a real-time clock; a simulated one
+// PERIOD / ON_PERIOD on the ROS clock. Returns when to look again on a real-time clock; a simulated one
 // kicks the timer whenever it moves (clock_changed). Timer thread only.
 std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
     if (!sources_on) return std::nullopt;  // PERIOD stops with the sources; call timeouts go on while draining
@@ -231,8 +231,8 @@ std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
         bool ticked = false;
         {
             std::lock_guard<std::mutex> blk(b.mu);
-            if (b.ended || b.finishing) continue;  // PERIOD stops with the block's end (§4.3)
-            if (b.bt && b.bt->exec && !b.bt->ending) {  // a tree's Delay / Sleep / Timeout (§4.13)
+            if (b.ended || b.finishing) continue;  // PERIOD stops with the block's end
+            if (b.bt && b.bt->exec && !b.bt->ending) {  // a tree's Delay / Sleep / Timeout
                 auto& bt = *b.bt;
                 if (back && bt.deadline_ns) {  // they start over from now, in the next tick
                     bt.clock_back = true;
@@ -286,7 +286,7 @@ std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
     return now + std::chrono::nanoseconds(std::max<std::int64_t>(*next_ns - now_ros, 0));
 }
 
-// use_sim_time without /clock: PERIOD never ticks; say so once (§4.3)
+// use_sim_time without /clock: PERIOD never ticks; say so once
 void Container::Core::check_clock(SteadyTime now) {
     if (clock_warned || !sources_on || !clock->simulated() || now < activated_at + std::chrono::seconds(5)) return;
     if (clock->now().ns > 0) {
@@ -298,7 +298,7 @@ void Container::Core::check_clock(SteadyTime now) {
                             "PERIOD does not tick and time-based checks do not advance until it is");
 }
 
-// Cross-handler blocking detection (§4.3), evaluated once per stats window. With the default allowed wait
+// Cross-handler blocking detection, evaluated once per stats window. With the default allowed wait
 // (mean arrival interval) a port is judged only once it has detection_min_samples samples, accumulated
 // over as many windows as needed; with an explicit MAX_WAIT the user set the threshold, so any sample counts.
 void Container::Core::detect_blocking(SteadyTime now) {
@@ -379,7 +379,7 @@ void Container::Core::start_timer() {
     const SteadyTime now = Steady::now();
     for (auto& bp : blocks) {
         for (auto& hr : bp->h)
-            if (hr.d->kind == HandlerKind::period) hr.next_tick_ns = 0;  // from the clock's first time (§4.3)
+            if (hr.d->kind == HandlerKind::period) hr.next_tick_ns = 0;  // from the clock's first time
         for (auto& in : bp->in) in.samples_since = now;
     }
     last_ros_ns = 0;

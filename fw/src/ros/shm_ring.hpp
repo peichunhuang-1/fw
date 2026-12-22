@@ -1,6 +1,6 @@
 #pragma once
 
-// The shared memory link between boxes on one machine (§4.3 同機快速連線), Linux only.
+// The shared memory link between boxes on one machine, Linux only.
 //
 // One Writer per cross-box output: a control segment (its readers, how many messages were written, the current data
 // segment) and data segments of depth slots each. A message of k messages written before it goes to slot k % depth
@@ -66,7 +66,7 @@ public:
     // memory for a larger data segment): the message is lost
     bool write(const std::uint8_t* data, std::size_t size, std::string& why);
     std::uint64_t written() const;
-    // A reader of this key is attached (job: its box is ready, §4.3)
+    // A reader of this key is attached (job: its box is ready)
     bool attached(const std::string& key) const;
     // Every attached reader took every message written
     bool all_taken() const;

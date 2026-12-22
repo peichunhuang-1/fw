@@ -1,6 +1,6 @@
 #pragma once
 
-// Tap recording to mcap (§4.10): one file per box, written on the box's tap thread. Schemas are ros2msg (the .msg
+// Tap recording to mcap: one file per box, written on the box's tap thread. Schemas are ros2msg (the .msg
 // definitions from the ament index, dependencies expanded as rosbag2 does), messages cdr, so ros2 bag and
 // Foxglove read the files; channels carry fw_tap metadata, publish_time is the envelope stamp.
 
@@ -21,10 +21,10 @@ std::string message_definition(const std::string& type);
 
 class TapRecorder {
 public:
-    // path: the recording's file (§6 M9 R2): written as <path>.partial from the first write, renamed to path when
+    // path: the recording's file: written as <path>.partial from the first write, renamed to path when
     // closed; a file of that name is replaced. warn reports a schema whose definition was not found (once per type).
     // box: the fw_box channel metadata. run: written when the file is created, as metadata fw_run and attachments
-    // (the graph, trees, manifest fragment; §6 M9 D1, D2, D4)
+    // (the graph, trees, manifest fragment)
     TapRecorder(std::string path, std::string box, std::function<void(const std::string&)> warn,
                 std::shared_ptr<const TapRecording> run = nullptr);
     ~TapRecorder();
@@ -34,7 +34,7 @@ public:
     // Throws on failure (the file cannot be created or written)
     void write(std::size_t tap, const TapEndpoint& ep, std::int64_t log_time, std::int64_t publish_time,
                const std::uint8_t* data, std::size_t size);
-    // Brings what was written to the file when the open chunk is older than max_age (§4.10): an mcap chunk is
+    // Brings what was written to the file when the open chunk is older than max_age: an mcap chunk is
     // written when it is full (768 KB), which a box with little data reaches after minutes, and a process that
     // ends abnormally loses the open chunk. A box with much data fills its chunks sooner and is left as it is.
     // Throws on failure.

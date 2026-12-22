@@ -1,4 +1,4 @@
-// Taps in the core (§4.10): the tap queue and thread, the sink interface the ROS layer uses, idle vs quiescent,
+// Taps in the core: the tap queue and thread, the sink interface the ROS layer uses, idle vs quiescent,
 // deactivate, set_tap and the reasons an output cannot be tapped. Runs without ROS: the .msg form, view and
 // codecs of int ports are faked by copying registered descriptors.
 
@@ -149,7 +149,7 @@ const fw::TapStats* tap_stats(const fw::BoxStats& s, const std::string& block) {
 }  // namespace
 
 TEST_CASE(tap_ring_many_senders) {
-    // Lock-free tap queue (§4.10): every item arrives once, each sender's items in order
+    // Lock-free tap queue: every item arrives once, each sender's items in order
     constexpr int kSenders = 8, kEach = 20000;
     fw::internal::TapRing<std::pair<int, int>> ring;
     ring.reset(64);

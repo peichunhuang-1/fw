@@ -1,4 +1,4 @@
-// Symbol Editor & Type Editor Webview (block editor plan 2a.3 / 2a.4).
+// Symbol Editor & Type Editor Webview.
 // Pure React JSX auto-escaping, strict CSP, zero unsafe DOM sinks, zero native browser popups.
 import "./spec_editor.css";
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -240,7 +240,7 @@ function App() {
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Edit mode & read-only fallback state (2b.5)
+  // Edit mode & read-only fallback state
   const [editMode, setEditMode] = useState(false);
   const [editTarget, setEditTarget] = useState<string | null>(null);
   const [sourceFile, setSourceFile] = useState<string | null>(null);
@@ -257,7 +257,7 @@ function App() {
   const [appliedInfo, setAppliedInfo] = useState<{ edited: string[]; created: string[]; plan: SpecApplyResult } | null>(null);
   const [activeDiffFile, setActiveDiffFile] = useState<string>("");
 
-  // Inline "New type…" sub-view pushed from a Symbol Editor pin (D3)
+  // Inline "New type…" sub-view pushed from a Symbol Editor pin
   const [subViewTarget, setSubViewTarget] = useState<SubViewTarget | null>(null);
   const [subViewSpec, setSubViewSpec] = useState<Record<string, unknown> | null>(null);
   const [subViewSelection, setSubViewSelection] = useState<SpecSelection>({ kind: "block" });
@@ -1528,7 +1528,7 @@ function App() {
                   </div>
                 )}
 
-                {/* ---- Class Handler Matrix (BE6: 100% driven by derived.matrix) ---- */}
+                {/* ---- Class Handler Matrix (100% driven by derived.matrix) ---- */}
                 {showMatrix && (
                   <div className="se-section" data-testid="handler-matrix">
                     <div className="se-section-head">

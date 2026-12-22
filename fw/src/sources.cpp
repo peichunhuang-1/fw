@@ -1,4 +1,4 @@
-// URI connections (§4.8): each (URI, box) becomes a filesystem plugin instance in that box, and the connection
+// URI connections: each (URI, box) becomes a filesystem plugin instance in that box, and the connection
 // then starts at one of its outputs, or ends at one of its write ports (a connection into the URI) or serve ports
 // (a call into it). Done once when the container is created, so validation, configure and fw check
 // all see the same graph.
@@ -62,11 +62,11 @@ const InputPortDesc* find_input(const BlockDescriptor& d, const std::string& nam
     return nullptr;
 }
 
-// Where a URI of a connection resolves (plan 2026-12-07 §1.3 A, §6.1): the connection's sub-graph scope, kept for
+// Where a URI of a connection resolves: the connection's sub-graph scope, kept for
 // the instance's own prefixes (out, state, data) or an installed package's files; empty: the graph's own
 UriScope scope_of(const Uri& u, const GraphSpec::Edge& e) {
     UriScope s;
-    // config:// is the instance's own when its config pin is connected: the overrides are merged on top (§1.3 B)
+    // config:// is the instance's own when its config pin is connected: the overrides are merged on top
     if (uri_prefix_per_instance(u.prefix) || (u.prefix == "config" && !e.scope.overrides.empty())) s.instance = e.scope.instance;
     s.package_root = e.scope.package_root;
     if (u.prefix == "config") s.overrides = e.scope.overrides;
@@ -106,7 +106,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
     };
     std::vector<Use> uses;
     std::vector<std::size_t> dropped;
-    // A generic port (§4.6) connected to a URI: the plugin is made for the type the block's other connections give it
+    // A generic port connected to a URI: the plugin is made for the type the block's other connections give it
     std::vector<const BlockDescriptor*> descs;
     for (const auto& b : g.blocks) descs.push_back(descriptor_of(b));
     const auto type_vars = resolve_type_vars(g, descs, nullptr);
@@ -125,7 +125,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         if (edge.from.find("://") == std::string::npos && !into) continue;
         const std::string what = "connection '" + edge.from + " -> " + edge.to + "'";
         dropped.push_back(e);
-        if (into) {  // a write (or a call) into a plugin (§4.8)
+        if (into) {  // a write (or a call) into a plugin
             if (edge.from.find("://") != std::string::npos) {  // resolved once the plugins of both are known
                 uri_to_uri.push_back(e);
                 continue;
@@ -135,7 +135,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
                 report.error(at_edge(edge.from, edge.to), what + ": " + why);
                 continue;
             }
-            if (u.prefix == "robot") {  // plan isaac-sim D10: hardware is the robot's, read-only
+            if (u.prefix == "robot") {  // hardware is the robot's, read-only
                 report.error(at_edge(edge.from, edge.to), what + ": robot:// is read-only: a robot's hardware is written in its robot.yaml");
                 continue;
             }
@@ -177,7 +177,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
                 out = &p;
             }
             const bool is_call = callp != nullptr;
-            // The type written: the output's, or a WriteFile<T> call's T (§4.8)
+            // The type written: the output's, or a WriteFile<T> call's T
             TypeId type = out ? out->type : callp->request;
             const bool factory = Registry::instance().writer_factory(u.prefix);
             if (callp && callp->request.substr(0, 13) == "fw/WriteFile/") type = callp->request.substr(13);
@@ -265,7 +265,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
     }
 
     // A URI read and written in one box is one instance: the readers take the writer's descriptor (config:// with a
-    // proposal port, §4.8), which must give them the same structure
+    // proposal port), which must give them the same structure
     std::map<std::pair<std::string, std::string>, const Use*> writer_use;
     for (const auto& u : uses)
         if (u.write && !u.call && !u.plugin->outputs.empty()) writer_use.emplace(std::make_pair(u.uri.text(), u.box), &u);
@@ -283,7 +283,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         u.plugin = w->second->plugin;
     }
 
-    // A parameter source into a plugin's PARAMS port (§4.8): config://ws.yaml -> maps://site/:params. It feeds every
+    // A parameter source into a plugin's PARAMS port: config://ws.yaml -> maps://site/:params. It feeds every
     // instance of that URI, one per box where it is used (a parameter source is one per box)
     struct ParamsEdge {
         std::size_t edge;
@@ -343,7 +343,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
     std::map<std::string, std::set<std::string>> boxes_of;
     for (const auto& u : uses) boxes_of[name_of(u)].insert(u.box);
     std::map<std::pair<std::string, std::string>, std::size_t> instance;  // (scoped uri, box) -> index in g.blocks
-    std::set<std::size_t> written;  // instances a connection writes into (single writer per file, §4.8)
+    std::set<std::size_t> written;  // instances a connection writes into (single writer per file)
     std::map<std::size_t, Where> written_by;  // ... the connections, as the graph writes them
     for (const auto& u : uses) {
         const std::string what = "connection '" + g.edges[u.edge].from + " -> " + g.edges[u.edge].to + "'";
@@ -437,7 +437,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
     }
     for (const auto& pe : params_edges)
         if (auto it = instance.find({pe.uri, pe.box}); it != instance.end()) g.edges[pe.edge].to = g.blocks[it->second].name + "." + pe.port;
-    // ONE_INSTANCE (§4.8): one instance of its file in the whole graph, by the path it resolves to
+    // ONE_INSTANCE: one instance of its file in the whole graph, by the path it resolves to
     std::map<std::string, std::string> one_instance;  // real path -> instance
     for (const auto& [key, i] : instance) {
         const auto& b = g.blocks[i];
@@ -454,13 +454,13 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
                                     "' both open " + at + "; use it from one box, through one URI (its outputs are "
                                     "in-process: the blocks using it share its box)");
     }
-    // One writer per file (§4.8), by the path it resolves to (symlinks followed): two instances of one URI in different
+    // One writer per file, by the path it resolves to (symlinks followed): two instances of one URI in different
     // boxes, or two URIs reaching one file. {start} stays as written, so one pattern written twice is caught too.
     auto one_writer = [&](const std::string& path, const std::string& box, const std::string& who, Where where) {
         one_file_writer(g, report, fill_path(path, box, "{start}"), who, std::move(where));
     };
     for (std::size_t i : written) one_writer(g.blocks[i].path, box_of(g.blocks[i]), g.blocks[i].name, written_by[i]);
-    // Tap recordings go to out://runs/<session>/<box>-<run>.mcap (§6 M9 R2): one name per box, process and configure
+    // Tap recordings go to out://runs/<session>/<box>-<run>.mcap: one name per box, process and configure
     for (const auto& [name, box] : g.boxes)
         if (box.tap_record && g.root.empty())
             report.error(at_box(name), "box '" + name + "': the graph has no project root to record taps under (out/runs/)");
@@ -479,7 +479,7 @@ std::string fill_path(std::string path, const std::string& box, const std::strin
     return path;
 }
 
-// One writer per file (§4.4 §4.8), by the path it resolves to (symlinks followed)
+// One writer per file, by the path it resolves to (symlinks followed)
 void one_file_writer(GraphSpec& g, LoadReport& report, const std::string& path, const std::string& who, Where where) {
     std::error_code ec;
     std::string p = path;
@@ -500,7 +500,7 @@ void one_file_writer(GraphSpec& g, LoadReport& report, const std::string& path, 
     }
 }
 
-// A resource's file settings on their own (§4.4 fw::File, store:); those that depend on its users are checked with them
+// A resource's file settings on their own (store:); those that depend on its users are checked with them
 static void check_file_spec(const std::string& name, ResourceSpec& s, const GraphSpec& g, LoadReport& report) {
     using AC = ResourceSpec::AfterCrash;
     const std::string what = "resource '" + name + "'";
@@ -540,7 +540,7 @@ static void check_file_spec(const std::string& name, ResourceSpec& s, const Grap
         err("validate: " + s.validate + " is not registered (FW_REGISTER_FILE_VALIDATOR in a block library)");
 }
 
-// Shared resources (§4.4): each box resource becomes a node of its box (its version output), and the connections
+// Shared resources: each box resource becomes a node of its box (its version output), and the connections
 // "resource -> block.port" become bindings of resource ports
 void expand_resources(GraphSpec& g, LoadReport& report) {
     std::map<std::string, std::pair<std::string, const ResourceSpec*>> res;  // name -> box, spec
@@ -622,7 +622,7 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
         port_of.emplace(r, rp);
         if (rp->write) {
             const auto [first, added] = written.emplace(r, tb->name);
-            // Also on a copy (copy_on_open): it is one file with two writers, there is no lock on a file (§4.4)
+            // Also on a copy (copy_on_open): it is one file with two writers, there is no lock on a file
             if (!added && !spec->plugin.empty())
                 report.error(at_edge(r, edge.to).code("file_writer"), "'" + first->second + "' and '" + tb->name + "' both use resource '" + r +
                                     "' read_write; a file has one writer (make the others read)");
@@ -645,7 +645,7 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
         if (!s.store.empty() && !p->second->save)
             report.error(at_resource(name), what + ": store: needs fw_save(const " + s.type + "&, const std::filesystem::path&) and "
                                            "fw_load(" + s.type + "&, const std::filesystem::path&), found by ADL");
-        // A sub-graph's private resource writes the instance's own file (plan 2026-12-07 §6.1)
+        // A sub-graph's private resource writes the instance's own file
         auto file_of = [&](const std::string& uri) {
             return s.scope.instance.empty() ? data::data_path(g.root, uri) : g.root + "/data/" + s.scope.instance + "/" + uri.substr(7);
         };

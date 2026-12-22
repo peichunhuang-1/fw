@@ -1,4 +1,4 @@
-// Container: load-time checks (appendix C), scheduler semantics (§4.3) and lifecycle with drain (§5).
+// Container: load-time checks, scheduler semantics and lifecycle with drain.
 
 #include <algorithm>
 #include <atomic>
@@ -282,7 +282,7 @@ TEST_CASE(check_r1_trigger_cycle) {
     CHECK(has(r.errors, "R1: cycle without a latest connection"));
 }
 
-// What a rule marks on the graph (§4.9)
+// What a rule marks on the graph
 static bool marks_edge(const fw::LoadReport& r, const std::string& rule, const std::string& from, const std::string& to) {
     for (const auto& d : r.diagnostics)
         if (d.where.rule == rule)
@@ -315,7 +315,7 @@ TEST_CASE(check_r2_latest_cycle) {
 }
 
 TEST_CASE(check_cycles_per_handler) {
-    // Split.on_fb emits nothing, so split -> b -> split.fb is not a trigger cycle (§4.3 per-handler analysis)
+    // Split.on_fb emits nothing, so split -> b -> split.fb is not a trigger cycle (cycles are looked for per handler)
     fw::GraphSpec g;
     g.add("s", "Split").add("b", "fwd").connect("s.out", "b.x").connect("b.y", "s.fb");
     auto r = fw::Container(g).validate();
@@ -363,7 +363,7 @@ TEST_CASE(check_m1_scope) {
     g.add("p", "sync_pair").add("n", "NeedsParam");
     auto r = fw::Container(g).validate();
     CHECK(has(r.errors, "sync input 'a' is not connected"));
-    // Unconnected and not a parameter port: no value when it configures (§4.8)
+    // Unconnected and not a parameter port: no value when it configures
     CHECK(has(r.errors, "block 'n': ON_CONFIGURE (on_configure) uses latest input 'p', which has no value then"));
 }
 
@@ -597,7 +597,7 @@ TEST_CASE(deactivate_discards_blocked) {
     c.push("g.x", msg(2));
     CHECK(c.deactivate() == fw::Result::ok);
     CHECK(c.stats().discarded_blocked == 2);
-    CHECK(port(c.stats(), "g", "x")->discarded == 2);  // counted on the port, by reason (§5)
+    CHECK(port(c.stats(), "g", "x")->discarded == 2);  // counted on the port, by reason
     CHECK(logs.contains("discarded 2 blocked item(s)"));
 }
 
@@ -906,7 +906,7 @@ TEST_CASE(many_pushers_do_not_delay_deactivate) {
     c.cleanup();
 }
 
-// Health written by concurrent handlers while stats() reads it without a lock (§5)
+// Health written by concurrent handlers while stats() reads it without a lock
 namespace {
 struct Flapper {
     void operator()(fw::Context& ctx, const int& x) {

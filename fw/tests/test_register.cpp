@@ -1,4 +1,4 @@
-// FW_REGISTER_ALGORITHM: descriptor contents and ownership semantics of the signature forms (M1)
+// FW_REGISTER_ALGORITHM: descriptor contents and ownership semantics of the signature forms
 
 #include <string>
 

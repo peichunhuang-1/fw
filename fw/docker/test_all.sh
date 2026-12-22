@@ -1,5 +1,5 @@
 #!/bin/bash
-# Every check of fw from the host, as before a commit (Appendix D): in fw-dev:humble the C++ build, where a compiler
+# Every check of fw from the host, as before a commit: in fw-dev:humble the C++ build, where a compiler
 # warning fails it, and ctest (docker/test.sh, built in a volume of this checkout, so only what changed is built
 # again); then the editor's and the viewer's typecheck and unit tests on this machine's Node (22.12 or later).
 #   docker/test_all.sh [--e2e] [ctest args]      e.g. docker/test_all.sh -R sim

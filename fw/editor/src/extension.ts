@@ -90,7 +90,7 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.bindRos", (context: { node: string }) => activeSession()?.bindRos(context.node)),
     vscode.commands.registerCommand("fw.scaffoldBlock", (context: { node: string }) => activeSession()?.scaffoldNode(context.node)),
     vscode.commands.registerCommand("fw.editBlock", (context: { node: string }) => activeSession()?.editNode(context.node)),
-    // The selected blocks when the one right-clicked is among them, else that one (§4.3 groups)
+    // The selected blocks when the one right-clicked is among them, else that one
     vscode.commands.registerCommand("fw.newGroup", (context: { nodes: string[] }) => activeSession()?.newGroup(context.nodes)),
     // A sub-graph's: the outputs (and traces) of the selected blocks into a probe
     vscode.commands.registerCommand("fw.probeFromSelection", (context: { nodes: string[] }) => activeSession()?.probeFromSelection(context.nodes)),
@@ -105,23 +105,23 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     }),
     vscode.commands.registerCommand("fw.extractSubgraph", (context: { nodes: string[] }) => activeSession()?.extractSubgraph(context.nodes)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),
-    // Ctrl+S in a group's tab saves its graph (ui-lab 05 F4). The context key can lag a tab change: with no group's
+    // Ctrl+S in a group's tab saves its graph. The context key can lag a tab change: with no group's
     // tab in front, it is VS Code's own Save, so a text file is never left unsaved by it
     vscode.commands.registerCommand("fw.saveGraph", async () => {
       const s = editor.groupTabSession();
       if (s) return void (await s.doc.save());
       await vscode.commands.executeCommand("workbench.action.files.save");
     }),
-    // The canvas toolbar's Build, from the command palette (04-tutorial-b2 F1): the project of the graph in front
+    // The canvas toolbar's Build, from the command palette: the project of the graph in front
     vscode.commands.registerCommand("fw.build", () => {
       const s = activeSession();
       if (s && "buildNow" in s) return s.buildNow();
       void vscode.window.showInformationMessage("fw: Build builds the project of the graph in front: open a graph (graphs/*.graph.yaml) first.");
     }),
-    // The Real | Sim switch in the graph tab's title bar (plan isaac-sim D9)
+    // The Real | Sim switch in the graph tab's title bar
     vscode.commands.registerCommand("fw.targetSim", () => activeSession()?.chooseTarget("sim")),
     vscode.commands.registerCommand("fw.targetReal", () => activeSession()?.chooseTarget("real")),
-    // The robot's repository (plan isaac-sim D10, plan 2026-12-20): from /robots (managed by fw sim) or a robot.yaml
+    // The robot's repository: from /robots (managed by fw sim) or a robot.yaml
     vscode.commands.registerCommand("fw.addRobot", () => activeSession()?.addRobot()),
     vscode.commands.registerCommand("fw.importBtXml", () => editor.btXml?.importXml()),
     vscode.commands.registerCommand("fw.exportBtXml", (uri?: vscode.Uri) => editor.btXml?.exportXml(uri instanceof vscode.Uri ? uri : undefined)),

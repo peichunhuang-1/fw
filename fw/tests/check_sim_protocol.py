@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The simulator protocol's constants in one form (refactor plan phase 2).
+"""The simulator protocol's constants in one form.
 
   check_sim_protocol.py <fw's source folder>
 

@@ -160,7 +160,7 @@ struct TapRecorder::Impl {
     void ensure_open() {
         if (open) return;
         std::filesystem::create_directories(std::filesystem::path(path).parent_path());
-        // Held until the file has its final name: fw rec tells a recording from a cut-off one by it (§6 M9 S1b-5).
+        // Held until the file has its final name: fw rec tells a recording from a cut-off one by it.
         // Taken before the writer opens the file, so no moment shows an unlocked .partial of a live writer.
         lock_fd = ::open((path + ".partial").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
         if (lock_fd < 0) throw std::runtime_error("cannot create " + path + ".partial: " + std::strerror(errno));
@@ -183,7 +183,7 @@ struct TapRecorder::Impl {
         chunk_open = false;
         chunk_bytes = 0;
         if (!run) return;
-        // Self-describing (§6 M9 D1, D2, D4, R4): read back from the summary, no project needed
+        // Self-describing: read back from the summary, no project needed
         mcap::Metadata meta;
         meta.name = "fw_run";
         for (const auto& [k, v] : run->run) meta.metadata[k] = v;
@@ -216,7 +216,7 @@ struct TapRecorder::Impl {
                                {"fw_block", ep.block}, {"fw_port", ep.port},
                                {"fw_type", std::string(ep.type)}};
         if (ep.view) meta["fw_view"] = "1";
-        if (ep.resource) meta["fw_resource"] = "1";  // a resource tap: sampled states (§4.10)
+        if (ep.resource) meta["fw_resource"] = "1";  // a resource tap: sampled states
         mcap::Channel ch(ep.topic, "cdr", s->second, meta);
         writer.addChannel(ch);
         channels[tap] = ch.id;

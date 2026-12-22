@@ -7,7 +7,7 @@
 
 namespace fw {
 
-// fw::Optional<T>& (output): no message is produced when left empty (§4.1)
+// fw::Optional<T>& (output): no message is produced when left empty
 // fw::Optional<Msg<T>> (latest input / forwarding output)
 template <class T>
 class Optional : public std::optional<T> {
@@ -29,7 +29,7 @@ public:
     }
 };
 
-// fw::Optional<const T&> (latest input, empty when no value yet, §4.3).
+// fw::Optional<const T&> (latest input, empty when no value yet).
 // std::optional does not support references, so this is a separate implementation.
 template <class T>
 class Optional<const T&> {

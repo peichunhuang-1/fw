@@ -1,4 +1,4 @@
-// Filesystem plugins with write ports (§4.8, M4 S6): connections into a URI, the plugin's writer thread (never a
+// Filesystem plugins with write ports: connections into a URI, the plugin's writer thread (never a
 // worker, arrival order, exclusive with its lifecycle), the queue set on the connection, drops make it degraded,
 // EOS waits for the writes and ON_EOS, write statistics, load-time errors
 #include <atomic>

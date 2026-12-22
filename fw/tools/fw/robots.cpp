@@ -1,4 +1,4 @@
-// fw robots root | list | migrate (plan 2026-12-20).
+// fw robots root | list | migrate
 //
 // Shared robot repositories live on the host at ~/<host_assets_rel>/robots (managed by fw_sim) and are mounted
 // read-only at /robots in fw's dev container. fw only reads them:

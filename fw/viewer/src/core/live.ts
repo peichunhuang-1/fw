@@ -1,4 +1,4 @@
-// A running graph's live window (§6 M9 S5-2, S5-5): what was streamed to this window, kept in memory within a byte
+// A running graph's live window: what was streamed to this window, kept in memory within a byte
 // budget per channel and in all, read as one recording by the replay. No VS Code here.
 import type { AgentStream, LiveBox, StreamChannel, StreamFrame, StreamKind, Tappable } from "./agent_stream";
 import type { BtEvent, BtEventStore } from "./bt";
@@ -238,7 +238,7 @@ export class LiveFile implements RecordingSource {
   }
 
   // Within the budgets: a group loses its oldest; a trace then also what comes before its next checkpoint (a tree's
-  // state is known from a checkpoint on, S5-5), keeping its latest tree info (the nodes' names)
+  // state is known from a checkpoint on), keeping its latest tree info (the nodes' names)
   #trim(g: Group) {
     while (g.bytes > this.budgets.channel && this.#dropFrom(g)) {}
     while (this.size > this.budgets.total) {
@@ -441,7 +441,7 @@ export class LiveSession {
     return this.tappables().find((x) => x.topic === topic || (x.kind === "trace" && bt(x).includes(topic)));
   }
 
-  // byHand: checked in the list (kept until unchecked); else for a panel (S5-3), let go when no panel shows it
+  // byHand: checked in the list (kept until unchecked); else for a panel, let go when no panel shows it
   async watch(pid: number, kind: StreamKind, name: string, on: boolean, byHand = true): Promise<string | undefined> {
     const k = LiveSession.key(pid, kind, name);
     if (!on) {
@@ -466,7 +466,7 @@ export class LiveSession {
     return why;
   }
 
-  // A panel's topic (S5-3): whatever of this graph's boxes streams it
+  // A panel's topic: whatever of this graph's boxes streams it
   async watchTopic(topic: string): Promise<string | undefined> {
     this.#panelTopics.add(topic);
     const t = this.#tappableOf(topic);

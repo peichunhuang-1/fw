@@ -1,4 +1,4 @@
-// What the tree editor draws (§4.13, K5): the structure as the text is now, the instance names as fw check gave them.
+// What the tree editor draws: the structure as the text is now, the instance names as fw check gave them.
 // Names are never derived here: an unwritten name is shown once fw check has named the node.
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import type { Pair, YAMLMap } from "yaml";
@@ -28,7 +28,7 @@ export function builtinViews(manifest: Manifest | null): BuiltinView[] {
 export type TreeParse = { tree: TreeView | null; error: string | null };
 
 // info: fw check's view of this file (null: none yet); others: every tree file it read, for SubTrees' interfaces
-// layout: the data view's layout file (K8)
+// layout: the data view's layout file
 export function parseTree(text: string, info: TreeInfo | null, others: TreeInfo[], manifest: Manifest | null,
                           layout: Positions = {}): TreeParse {
   const doc = parseDocument(text);
@@ -125,7 +125,7 @@ function portsOf(n: TreeNodeView, manifest: Manifest | null, others: TreeInfo[])
   ];
 }
 
-// The names taken in this file, for a new node's (K6): written ones and the ones fw check gave
+// The names taken in this file, for a new node's: written ones and the ones fw check gave
 export function takenNames(tree: TreeView | null): Set<string> {
   return new Set((tree?.nodes ?? []).flatMap((n) => (n.name ? [n.name] : [])));
 }

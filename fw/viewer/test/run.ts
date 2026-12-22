@@ -1,5 +1,5 @@
 // Runs test/suite in a real VS Code with a workspace holding a session of the fixture recordings. --e2e runs
-// test/e2e instead, against the real fw in FW_BIN_DIR (docker/test_editor.sh, §6 M9 S6-7); --vsix <file> runs the
+// test/e2e instead, against the real fw in FW_BIN_DIR (docker/test_editor.sh); --vsix <file> runs the
 // extension as packed, not this source tree
 import { runTests } from "@vscode/test-electron";
 import { execFileSync } from "node:child_process";
@@ -20,7 +20,7 @@ async function main() {
   fs.copyFileSync(path.join(fixtures, "front.mcap"), path.join(session, "front-0a1b2c3d.mcap"));
   fs.copyFileSync(path.join(fixtures, "front.mcap.partial"), path.join(session, "back-11111111.mcap.partial"));
   fs.writeFileSync(path.join(session, "notes.md"), "- 2025-11-11 12:05 first try\n");
-  // The panels' recording (S4-12), of a graph of this project (its layout file goes next to the graph); outside out/,
+  // The panels' recording, of a graph of this project (its layout file goes next to the graph); outside out/,
   // so that the recordings view lists the demo session only
   const sensors = path.join(workspace, "data");
   fs.mkdirSync(sensors, { recursive: true });

@@ -18,7 +18,7 @@ async function main() {
   const sample = path.join(scratch, "sample");  // real blocks of a package, as a build leaves them
   execFileSync("cmake", ["--install", binDir, "--component", "fw_sample", "--prefix", sample], { stdio: "ignore" });
   if (e2e) execFileSync("cmake", ["--install", binDir, "--component", "fw_sample_ros", "--prefix", sample], { stdio: "ignore" });  // what a tap can publish
-  // The fw viewer next to it, for the tree tab's replay (§6 M9 S3-11): built here, its tests skipped without it
+  // The fw viewer next to it, for the tree tab's replay: built here, its tests skipped without it
   const viewer = path.resolve(editor, "../viewer");
   const withViewer = !e2e && fs.existsSync(path.join(viewer, "node_modules"));
   if (withViewer) execFileSync("node", ["esbuild.mjs"], { cwd: viewer, stdio: "ignore" });

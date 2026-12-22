@@ -1,4 +1,4 @@
-// fw: Export Package (.deb) (UX plan Phase 3, §4.3): fw pack for a project of the workspace, in a terminal of its own,
+// fw: Export Package (.deb): fw pack for a project of the workspace, in a terminal of its own,
 // so that its build and the package's checks are in front of the user. The .deb lands in <project>/dist/.
 import * as fs from "node:fs";
 import * as path from "node:path";

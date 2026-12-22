@@ -1,4 +1,4 @@
-/* Behavior tree editor (§4.13): shares fw/shared/ui_tokens.css via style.css */
+/* Behavior tree editor: shares fw/shared/ui_tokens.css via style.css */
 
 .tree-toolbar {
   display: flex;

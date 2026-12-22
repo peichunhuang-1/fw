@@ -51,7 +51,7 @@ const std::regex& number_re() {
     return r;
 }
 
-// The sections of a tree file that only fw has (Y4): carried in an XML comment
+// The sections of a tree file that only fw has: carried in an XML comment
 const std::vector<std::string>& fw_sections() {
     static const std::vector<std::string> s = {"inputs", "outputs", "resources", "blackboard", "tick", "sync"};
     return s;
@@ -83,7 +83,7 @@ const std::vector<XmlParam>& xml_params() {
     return t;
 }
 
-// Pre / post conditions (scripts, §4.13): dropping one changes what the tree does
+// Pre / post conditions (scripts): dropping one changes what the tree does
 const std::set<std::string>& script_attributes() {
     static const std::set<std::string> s = {"_skipIf", "_failureIf", "_successIf", "_while",
                                             "_onSuccess", "_onFailure", "_onHalted", "_post"};
@@ -110,7 +110,7 @@ std::string quoted(const std::string& s) {
     return o + "\"";
 }
 
-// A literal for a port of type `type` (X3): a string is quoted, a number or a bool is plain
+// A literal for a port of type `type`: a string is quoted, a number or a bool is plain
 std::string literal_yaml(const std::string& raw, const std::string& type) {
     static const std::regex plain_safe("[A-Za-z0-9_.+\\-]+");
     const bool number = std::regex_match(raw, number_re());
@@ -174,7 +174,7 @@ struct Use {
     std::string type;
 };
 
-// W2: a tree ID is the tree file's path with __ for / (BT.CPP refuses / in IDs)
+// A tree ID is the tree file's path with __ for / (BT.CPP refuses / in IDs)
 const std::string kIdSep = "__";
 
 std::string replaced(std::string s, const std::string& from, const std::string& to) {
@@ -268,7 +268,7 @@ private:
                       "; Groot2 converts a version 3 file to version 4");
             return;
         }
-        // W5: BT.CPP lets the only tree of a file go without ID; that tree takes the file's name
+        // BT.CPP lets the only tree of a file go without ID; that tree takes the file's name
         int trees_here = 0, includes_here = 0;
         for (const XMLElement* e = root->FirstChildElement(); e; e = e->NextSiblingElement()) {
             trees_here += std::string(e->Name()) == "BehaviorTree";
@@ -329,7 +329,7 @@ private:
         docs_.push_back(std::move(doc));
     }
 
-    // W2: the ID is the file's path under the folder, without .tree.yaml, __ for /
+    // The ID is the file's path under the folder, without .tree.yaml, __ for /
     static std::string id_problem(const std::string& id) {
         static const std::regex seg("[A-Za-z0-9_.\\-]+");
         const std::string how = "it names the tree file (nav -> nav.tree.yaml, common__approach -> "
@@ -374,7 +374,7 @@ private:
     // ---- nodes ----
     void convert(ITree& t) {
         const XMLElement* e = tree_el_[t.id];
-        // Y4: the sections only fw has
+        // The sections only fw has
         for (const tinyxml2::XMLNode* n = e->FirstChild(); n; n = n->NextSibling()) {
             const auto* c = n->ToComment();
             if (!c || !c->Value()) continue;
@@ -673,7 +673,7 @@ private:
         scaffold_[n.kind] = cmd;
     }
 
-    // ---- SubTrees and their interfaces (Y3) ----
+    // ---- SubTrees and their interfaces ----
     void mark_used(const INode& n, const ITree& in) {
         if (n.subtree) {
             const std::string& id = n.params.front().second;
@@ -749,7 +749,7 @@ private:
         t.iface_state = 2;
     }
 
-    // Keys each node reads and writes, with their types where known; expands _autoremap (X6)
+    // Keys each node reads and writes, with their types where known; expands _autoremap
     void usage(INode& n, ITree& t, std::map<std::string, Use>& uses) {
         auto use = [&](const std::string& key, bool read, bool write, const std::string& type) {
             auto& u = uses[key];
@@ -804,7 +804,7 @@ private:
         for (auto& ch : n.children) usage(ch, t, uses);
     }
 
-    // The type of a port, for its literal (X3)
+    // The type of a port, for its literal
     std::string port_type(const INode& n, const std::string& port) const {
         if (n.subtree) {
             auto it = trees_.find(n.params.front().second);
@@ -931,7 +931,7 @@ private:
     std::vector<std::shared_ptr<const TreeSpec>> keep_;
     std::vector<std::string> leaves_;     // BT algorithms used, in order
 
-    // W2: the path under trees/ (or graphs/), without .tree.yaml, __ for /
+    // The path under trees/ (or graphs/), without .tree.yaml, __ for /
     static std::string id_of(const std::string& path) {
         std::string id = path;
         if (starts_with(id, "trees/")) id = id.substr(6);
@@ -969,7 +969,7 @@ private:
         walk(t->root);
     }
 
-    // Y4: the tree file's own text of its fw-only sections
+    // The tree file's own text of its fw-only sections
     std::string fw_comment(const TreeSpec& t) {
         std::ifstream f(t.file, std::ios::binary);
         std::stringstream ss;
@@ -1081,7 +1081,7 @@ private:
         rep_.dropped.push_back({t.path, line, what});
     }
 
-    // Y5: the ports of the BT algorithms used and the SubTrees' interfaces, for Groot
+    // The ports of the BT algorithms used and the SubTrees' interfaces, for Groot
     void models(XMLDocument& doc, XMLElement* root) {
         XMLElement* m = doc.NewElement("TreeNodesModel");
         for (const auto& kind : leaves_) {

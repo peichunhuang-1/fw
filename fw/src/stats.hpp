@@ -1,7 +1,7 @@
 #pragma once
 
-// Statistics primitives (§5). Updated with relaxed atomics, inside the scheduler's existing block lock where
-// there is one, so reading statistics never takes a scheduler lock and cannot delay scheduling (§4.11).
+// Statistics primitives. Updated with relaxed atomics, inside the scheduler's existing block lock where
+// there is one, so reading statistics never takes a scheduler lock and cannot delay scheduling.
 
 #include <array>
 #include <atomic>

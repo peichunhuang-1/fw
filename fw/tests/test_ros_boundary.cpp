@@ -1,4 +1,4 @@
-// ROS boundary blocks over ROS 2 (§4.7 §4.12): the header.stamp position probe of stamp: envelope, and
+// ROS boundary blocks over ROS 2: the header.stamp position probe of stamp: envelope, and
 // ROS inputs / outputs against an external rclcpp node. Built only with ROS 2, fw_msgs and fw_test_msgs.
 
 #include <algorithm>
@@ -41,7 +41,7 @@ using FixedHeader = fw_test_msgs::msg::FixedHeader;
 
 namespace {
 
-// Zeroes header.stamp on purpose (content, §4.3): stamp: envelope restores the envelope stamp on the way out
+// Zeroes header.stamp on purpose (content): stamp: envelope restores the envelope stamp on the way out
 void pose_zero(const PoseStamped& p, PoseStamped& out) {
     out = p;
     out.header.stamp.sec = 0;
@@ -324,7 +324,7 @@ TEST_CASE(external_topics_end_to_end) {
     CHECK(wait_until([&] { return pub->get_subscription_count() == 0 && ipub->get_subscription_count() == 0; }));
 }
 
-// The ROS boundary's ingress (§8 ROS 邊界的執行緒): with one executor thread, as fw_container's data thread, a
+// The ROS boundary's ingress: with one executor thread, as fw_container's data thread, a
 // message slow to deserialize does not hold up another topic of the box: the callback hands the bytes to a worker
 TEST_CASE(a_slow_message_does_not_hold_up_other_topics) {
     fw::GraphSpec g;
@@ -422,7 +422,7 @@ void health_flip(fw::Context& ctx, const int& x) {
 FW_REGISTER_ALGORITHM(health_flip, INPUTS(("x", int, trigger, QUEUE(4, drop_oldest))));
 
 TEST_CASE(health_on_diagnostics_and_stop_box) {
-    // Block health reaches /diagnostics; on_error: stop_box takes the lifecycle node to inactive (§5)
+    // Block health reaches /diagnostics; on_error: stop_box takes the lifecycle node to inactive
     fw::GraphSpec g;
     g.box("hb");
     g.add("r", "health_flip", "hb");
@@ -480,7 +480,7 @@ FW_REGISTER_ALGORITHM(sim_tick, OUTPUTS(("out", int)), PERIOD(10ms));
 FW_REGISTER_ALGORITHM(sim_sink, INPUTS(("x", int, trigger, QUEUE(256, drop_oldest))));
 
 TEST_CASE(period_follows_clock) {
-    // use_sim_time: PERIOD ticks on /clock and stops while it pauses (§4.3)
+    // use_sim_time: PERIOD ticks on /clock and stops while it pauses
     fw::GraphSpec g;
     g.box("sim");
     g.add("t", "sim_tick", "sim").add("s", "sim_sink", "sim").connect("t.out", "s.x");

@@ -1,4 +1,4 @@
-// Numbers for the review of 2026-11-13 (E7, E9, E10), to decide whether the changes it lists are worth making.
+// Costs on the hot paths of one box, to decide whether a change to them is worth making.
 // Inside one Container (no ROS). Not a ctest: run bench_hot in a Release build.
 //
 //   allocs   heap allocations per handler call: a chain of N blocks, the slope over N (E7). With a `latest` input and

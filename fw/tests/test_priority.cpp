@@ -1,4 +1,4 @@
-// Box priority (§5): realtime / nice applied to workers, drivers and the timer, inherited by fw::parallel_for
+// Box priority: realtime / nice applied to workers, drivers and the timer, inherited by fw::parallel_for
 // pools; the calling thread keeps its scheduling; missing permission is a configure error, never a silent fallback.
 //
 //   test_priority          realtime is tested when this process may use it, otherwise only the error

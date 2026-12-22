@@ -1,4 +1,4 @@
-"""Manifest (§4.9) of ROS boundary blocks, a view type and the framework's built-in blocks.
+"""Manifest of ROS boundary blocks, a view type and the framework's built-in blocks.
 
 usage: check_manifest_ros.py <sample_ros manifest> <built-in manifest>
 """
@@ -47,7 +47,7 @@ to = blocks["trigger_out"]
 check(to["kind"] == "ros_service_out" and not to["ros"]["service_error_reply"] and to["serves"][0]["name"] == "serve",
       "trigger_out")
 
-# A filesystem plugin (§4.8): COALESCE on a write port, ON_FILE_CHANGED as watches_file (block editor plan 1.7, BE13)
+# A filesystem plugin: COALESCE on a write port, ON_FILE_CHANGED as watches_file
 n = blocks["Notes"]
 check(n["kind"] == "fs_plugin" and n["prefix"] == "notes" and n["one_instance"] is False and n["watches_file"] is True,
       "Notes: %s" % {k: n.get(k) for k in ("kind", "prefix", "one_instance", "watches_file")})

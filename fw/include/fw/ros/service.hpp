@@ -1,6 +1,6 @@
 #pragma once
 
-// ROS services in the graph (§4.7): built-in blocks that join external ROS services to call connections.
+// ROS services in the graph: built-in blocks that join external ROS services to call connections.
 //
 //   FW_REGISTER_ROS_SERVICE_IN(initialize_in, autoware_adapi_v1_msgs::srv::InitializeLocalization, &fill_error);
 //   FW_REGISTER_ROS_SERVICE_OUT(global_loc_out, hdl_global_localization::srv::QueryGlobalLocalization);

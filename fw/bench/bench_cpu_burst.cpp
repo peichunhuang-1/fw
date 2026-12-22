@@ -1,4 +1,4 @@
-// Suite 4 (plan 2026-12-03 benchmark §4.3): hunting fw's occasional CPU bursts and what they do to a control loop.
+// Suite 4: hunting fw's occasional CPU bursts and what they do to a control loop.
 // Not a ctest (its numbers are the machine's); bench/run_bench.py runs it.
 //
 // Every scenario's box runs a 1 kHz control loop (a group: device read -> PID with 20 us of work -> actuator ->
