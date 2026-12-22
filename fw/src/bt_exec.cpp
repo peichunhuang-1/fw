@@ -326,262 +326,257 @@ void TreeExec::halt_node(std::size_t n) {
 // ---- Control nodes ----
 
 Status TreeExec::control(std::size_t n) {
+    switch (plan_->nodes[n].kind) {
+        case BtNode::sequence:
+        case BtNode::async_sequence:
+        case BtNode::sequence_with_memory:
+        case BtNode::fallback:
+        case BtNode::async_fallback: return in_order(n);
+        case BtNode::reactive_sequence:
+        case BtNode::reactive_fallback: return reactive(n);
+        case BtNode::parallel: return parallel(n);
+        case BtNode::parallel_all: return parallel_all(n);
+        case BtNode::if_then_else: return if_then_else(n);
+        case BtNode::while_do_else: return while_do_else(n);
+        case BtNode::switch_n: return switch_n(n);
+        default: throw std::logic_error("fw: tree node '" + plan_->nodes[n].path + "' is no control node");
+    }
+}
+
+// One child after the other: a sequence goes on after SUCCESS and ends at the first FAILURE, a fallback the other way
+Status TreeExec::in_order(std::size_t n) {
     const auto& p = plan_->nodes[n];
     const auto& ch = p.children;
     const std::size_t count = ch.size();
     auto& s = st_[n];
-    switch (p.kind) {
-        case BtNode::sequence:
-        case BtNode::async_sequence:
-        case BtNode::sequence_with_memory: {
-            const bool memory = p.kind == BtNode::sequence_with_memory;
-            const bool async = p.kind == BtNode::async_sequence || memory;
-            if (s.status == Status::IDLE) s.skipped = 0;
-            set(n, Status::RUNNING);
-            while (s.idx < count) {
-                const Status prev = st_[ch[s.idx]].status;
-                const Status r = exec(ch[s.idx]);
-                switch (r) {
-                    case Status::RUNNING: return r;
-                    case Status::FAILURE:
-                        if (memory) {  // does not reset its index
-                            for (std::size_t i = s.idx; i < count; ++i) halt_child(ch[i]);
-                        } else {
-                            reset_children(n);
-                            s.idx = 0;
-                        }
-                        return r;
-                    case Status::SUCCESS:
-                        ++s.idx;
-                        if (async && prev == Status::IDLE && s.idx < count) {
-                            wake_ = true;
-                            return Status::RUNNING;
-                        }
-                        break;
-                    case Status::SKIPPED:
-                        ++s.idx;
-                        ++s.skipped;
-                        break;
-                    case Status::IDLE: break;
-                }
+    const bool fallback = p.kind == BtNode::fallback || p.kind == BtNode::async_fallback;
+    const bool memory = p.kind == BtNode::sequence_with_memory;
+    const bool async = memory || p.kind == BtNode::async_sequence || p.kind == BtNode::async_fallback;
+    const Status goes_on = fallback ? Status::FAILURE : Status::SUCCESS;
+    if (s.status == Status::IDLE) s.skipped = 0;
+    set(n, Status::RUNNING);
+    while (s.idx < count) {
+        const Status prev = st_[ch[s.idx]].status;
+        const Status r = exec(ch[s.idx]);
+        if (r == Status::RUNNING) return r;
+        if (r == Status::SKIPPED) {
+            ++s.idx;
+            ++s.skipped;
+        } else if (r == goes_on) {
+            ++s.idx;
+            if (async && prev == Status::IDLE && s.idx < count) {  // give the flow back, so that it can be halted
+                wake_ = true;
+                return Status::RUNNING;
             }
-            const bool all_skipped = s.skipped == count;
-            if (s.idx == count) {
-                reset_children(n);
-                s.idx = 0;
-                s.skipped = 0;
-            }
-            return all_skipped ? Status::SKIPPED : Status::SUCCESS;
-        }
-        case BtNode::fallback:
-        case BtNode::async_fallback: {
-            const bool async = p.kind == BtNode::async_fallback;
-            if (s.status == Status::IDLE) s.skipped = 0;
-            set(n, Status::RUNNING);
-            while (s.idx < count) {
-                const Status prev = st_[ch[s.idx]].status;
-                const Status r = exec(ch[s.idx]);
-                switch (r) {
-                    case Status::RUNNING: return r;
-                    case Status::SUCCESS:
-                        reset_children(n);
-                        s.idx = 0;
-                        return r;
-                    case Status::FAILURE:
-                        ++s.idx;
-                        if (async && prev == Status::IDLE && s.idx < count) {
-                            wake_ = true;
-                            return Status::RUNNING;
-                        }
-                        break;
-                    case Status::SKIPPED:
-                        ++s.idx;
-                        ++s.skipped;
-                        break;
-                    case Status::IDLE: break;
-                }
-            }
-            const bool all_skipped = s.skipped == count;
-            if (s.idx == count) {
-                reset_children(n);
-                s.idx = 0;
-                s.skipped = 0;
-            }
-            return all_skipped ? Status::SKIPPED : Status::FAILURE;
-        }
-        case BtNode::reactive_sequence:
-        case BtNode::reactive_fallback: {
-            const bool seq = p.kind == BtNode::reactive_sequence;
-            bool all_skipped = true;
-            if (s.status == Status::IDLE) s.running_child = -1;
-            set(n, Status::RUNNING);
-            for (std::size_t i = 0; i < count; ++i) {
-                const Status r = exec(ch[i]);
-                all_skipped = all_skipped && r == Status::SKIPPED;
-                switch (r) {
-                    case Status::RUNNING:
-                        for (std::size_t j = 0; j < count; ++j)
-                            if (j != i) halt_child(ch[j]);
-                        if (s.running_child == -1) s.running_child = static_cast<int>(i);
-                        return r;  // several children RUNNING are allowed (BT.CPP's default)
-                    case Status::FAILURE:
-                        if (seq) {
-                            reset_children(n);
-                            return r;
-                        }
-                        break;
-                    case Status::SUCCESS:
-                        if (!seq) {
-                            reset_children(n);
-                            return r;
-                        }
-                        break;
-                    case Status::SKIPPED: halt_child(ch[i]); break;
-                    case Status::IDLE: break;
-                }
-            }
-            reset_children(n);
-            return all_skipped ? Status::SKIPPED : (seq ? Status::SUCCESS : Status::FAILURE);
-        }
-        case BtNode::parallel: {
-            const auto threshold = [&](std::int64_t t) {
-                return t < 0 ? static_cast<std::size_t>(
-                                   std::max<std::int64_t>(static_cast<std::int64_t>(count) + t + 1, 0))
-                             : static_cast<std::size_t>(t);
-            };
-            const std::size_t need_success = threshold(p.success_count), need_failure = threshold(p.failure_count);
-            set(n, Status::RUNNING);
-            if (s.completed.size() != count) s.completed.assign(count, false);
-            std::size_t skipped = 0;
-            const auto clear = [&] {
-                s.completed.assign(count, false);
-                s.successes = s.failures = 0;
-            };
-            for (std::size_t i = 0; i < count; ++i) {
-                if (!s.completed[i]) {
-                    switch (exec(ch[i])) {
-                        case Status::SKIPPED: ++skipped; break;
-                        case Status::SUCCESS:
-                            s.completed[i] = true;
-                            ++s.successes;
-                            break;
-                        case Status::FAILURE:
-                            s.completed[i] = true;
-                            ++s.failures;
-                            break;
-                        default: break;
-                    }
-                }
-                if (s.successes >= need_success || (p.success_count < 0 && s.successes + skipped >= need_success)) {
-                    clear();
-                    reset_children(n);
-                    return Status::SUCCESS;
-                }
-                if (count - s.failures < need_success || s.failures == need_failure) {
-                    clear();
-                    reset_children(n);
-                    return Status::FAILURE;
-                }
-            }
-            return skipped == count ? Status::SKIPPED : Status::RUNNING;
-        }
-        case BtNode::parallel_all: {
-            const std::size_t max_failures = p.max_failures < 0
-                                                 ? static_cast<std::size_t>(std::max<std::int64_t>(
-                                                       static_cast<std::int64_t>(count) + p.max_failures + 1, 0))
-                                                 : static_cast<std::size_t>(p.max_failures);
-            std::size_t skipped = 0;
-            set(n, Status::RUNNING);
-            if (s.completed.size() != count) s.completed.assign(count, false);
-            for (std::size_t i = 0; i < count; ++i) {
-                if (s.completed[i]) continue;
-                switch (exec(ch[i])) {
-                    case Status::SUCCESS: s.completed[i] = true; break;
-                    case Status::FAILURE:
-                        s.completed[i] = true;
-                        ++s.failures;
-                        break;
-                    case Status::SKIPPED: ++skipped; break;
-                    default: break;
-                }
-            }
-            if (skipped == count) return Status::SKIPPED;
-            const auto done = static_cast<std::size_t>(std::count(s.completed.begin(), s.completed.end(), true));
-            if (skipped + done >= count) {
-                reset_children(n);
-                s.completed.assign(count, false);
-                const Status r = s.failures >= max_failures ? Status::FAILURE : Status::SUCCESS;
-                s.failures = 0;
-                return r;
-            }
-            return Status::RUNNING;
-        }
-        case BtNode::if_then_else: {
-            set(n, Status::RUNNING);
-            if (s.idx == 0) {
-                const Status c = exec(ch[0]);
-                if (c == Status::RUNNING) return c;
-                if (c == Status::SKIPPED) {
-                    reset_children(n);
-                    return c;
-                }
-                if (c == Status::SUCCESS) s.idx = 1;
-                else if (count == 3) s.idx = 2;
-                else return c;
-            }
-            const Status r = exec(ch[s.idx]);
-            if (r == Status::RUNNING) return r;
+        } else if (memory) {  // does not reset its index
+            for (std::size_t i = s.idx; i < count; ++i) halt_child(ch[i]);
+            return r;
+        } else {
             reset_children(n);
             s.idx = 0;
             return r;
         }
-        case BtNode::while_do_else: {
-            set(n, Status::RUNNING);
-            const Status c = exec(ch[0]);
-            if (c == Status::RUNNING) return c;
-            if (c == Status::SKIPPED) {
-                reset_children(n);
-                return c;
-            }
-            Status r = Status::FAILURE;
-            if (c == Status::SUCCESS) {
-                if (count == 3) halt_child(ch[2]);
-                r = exec(ch[1]);
-            } else if (count == 3) {
-                halt_child(ch[1]);
-                r = exec(ch[2]);
-            }
-            if (r == Status::RUNNING) return r;
-            reset_children(n);
-            return r;
-        }
-        case BtNode::switch_n: {
-            int match = static_cast<int>(p.cases.size());  // default
-            if (p.key != kNoSlot && bb_[p.key].value)
-                for (std::size_t i = 0; i < p.cases.size(); ++i)
-                    if (p.cases[i].data &&
-                        literal_equal(p.key_type, bb_[p.key].value.data.get(), p.cases[i].data.get())) {
-                        match = static_cast<int>(i);
-                        break;
-                    }
-            if (s.running_child != -1 && s.running_child != match)
-                halt_child(ch[static_cast<std::size_t>(s.running_child)]);
-            const Status r = exec(ch[static_cast<std::size_t>(match)]);
-            if (r == Status::SKIPPED) {
-                s.running_child = -1;
-                return r;
-            }
-            if (r == Status::RUNNING) {
-                s.running_child = match;
-            } else {
-                reset_children(n);
-                s.running_child = -1;
-            }
-            return r;
-        }
-        default: break;
     }
-    throw std::logic_error("fw: tree node '" + p.path + "' is no control node");
+    const bool all_skipped = s.skipped == count;
+    reset_children(n);
+    s.idx = 0;
+    s.skipped = 0;
+    return all_skipped ? Status::SKIPPED : goes_on;
+}
+
+// Every child again at each tick, until one is RUNNING or ends it
+Status TreeExec::reactive(std::size_t n) {
+    const auto& p = plan_->nodes[n];
+    const auto& ch = p.children;
+    const std::size_t count = ch.size();
+    auto& s = st_[n];
+    const bool seq = p.kind == BtNode::reactive_sequence;
+    bool all_skipped = true;
+    if (s.status == Status::IDLE) s.running_child = -1;
+    set(n, Status::RUNNING);
+    for (std::size_t i = 0; i < count; ++i) {
+        const Status r = exec(ch[i]);
+        all_skipped = all_skipped && r == Status::SKIPPED;
+        switch (r) {
+            case Status::RUNNING:
+                for (std::size_t j = 0; j < count; ++j)
+                    if (j != i) halt_child(ch[j]);
+                if (s.running_child == -1) s.running_child = static_cast<int>(i);
+                return r;  // several children RUNNING are allowed (BT.CPP's default)
+            case Status::FAILURE:
+                if (seq) {
+                    reset_children(n);
+                    return r;
+                }
+                break;
+            case Status::SUCCESS:
+                if (!seq) {
+                    reset_children(n);
+                    return r;
+                }
+                break;
+            case Status::SKIPPED: halt_child(ch[i]); break;
+            case Status::IDLE: break;
+        }
+    }
+    reset_children(n);
+    return all_skipped ? Status::SKIPPED : (seq ? Status::SUCCESS : Status::FAILURE);
+}
+
+namespace {
+// A threshold of a parallel node: a negative one counts back from all its children (-1: all)
+std::size_t of_children(std::int64_t threshold, std::size_t count) {
+    if (threshold >= 0) return static_cast<std::size_t>(threshold);
+    return static_cast<std::size_t>(std::max<std::int64_t>(static_cast<std::int64_t>(count) + threshold + 1, 0));
+}
+}  // namespace
+
+Status TreeExec::parallel(std::size_t n) {
+    const auto& p = plan_->nodes[n];
+    const auto& ch = p.children;
+    const std::size_t count = ch.size();
+    auto& s = st_[n];
+    const std::size_t need_success = of_children(p.success_count, count),
+                      need_failure = of_children(p.failure_count, count);
+    set(n, Status::RUNNING);
+    if (s.completed.size() != count) s.completed.assign(count, false);
+    std::size_t skipped = 0;
+    const auto clear = [&] {
+        s.completed.assign(count, false);
+        s.successes = s.failures = 0;
+    };
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!s.completed[i]) {
+            switch (exec(ch[i])) {
+                case Status::SKIPPED: ++skipped; break;
+                case Status::SUCCESS:
+                    s.completed[i] = true;
+                    ++s.successes;
+                    break;
+                case Status::FAILURE:
+                    s.completed[i] = true;
+                    ++s.failures;
+                    break;
+                default: break;
+            }
+        }
+        if (s.successes >= need_success || (p.success_count < 0 && s.successes + skipped >= need_success)) {
+            clear();
+            reset_children(n);
+            return Status::SUCCESS;
+        }
+        if (count - s.failures < need_success || s.failures == need_failure) {
+            clear();
+            reset_children(n);
+            return Status::FAILURE;
+        }
+    }
+    return skipped == count ? Status::SKIPPED : Status::RUNNING;
+}
+
+Status TreeExec::parallel_all(std::size_t n) {
+    const auto& p = plan_->nodes[n];
+    const auto& ch = p.children;
+    const std::size_t count = ch.size();
+    auto& s = st_[n];
+    const std::size_t max_failures = of_children(p.max_failures, count);
+    std::size_t skipped = 0;
+    set(n, Status::RUNNING);
+    if (s.completed.size() != count) s.completed.assign(count, false);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (s.completed[i]) continue;
+        switch (exec(ch[i])) {
+            case Status::SUCCESS: s.completed[i] = true; break;
+            case Status::FAILURE:
+                s.completed[i] = true;
+                ++s.failures;
+                break;
+            case Status::SKIPPED: ++skipped; break;
+            default: break;
+        }
+    }
+    if (skipped == count) return Status::SKIPPED;
+    const auto done = static_cast<std::size_t>(std::count(s.completed.begin(), s.completed.end(), true));
+    if (skipped + done >= count) {
+        reset_children(n);
+        s.completed.assign(count, false);
+        const Status r = s.failures >= max_failures ? Status::FAILURE : Status::SUCCESS;
+        s.failures = 0;
+        return r;
+    }
+    return Status::RUNNING;
+}
+
+Status TreeExec::if_then_else(std::size_t n) {
+    const auto& ch = plan_->nodes[n].children;
+    const std::size_t count = ch.size();
+    auto& s = st_[n];
+    set(n, Status::RUNNING);
+    if (s.idx == 0) {
+        const Status c = exec(ch[0]);
+        if (c == Status::RUNNING) return c;
+        if (c == Status::SKIPPED) {
+            reset_children(n);
+            return c;
+        }
+        if (c == Status::SUCCESS) s.idx = 1;
+        else if (count == 3) s.idx = 2;
+        else return c;
+    }
+    const Status r = exec(ch[s.idx]);
+    if (r == Status::RUNNING) return r;
+    reset_children(n);
+    s.idx = 0;
+    return r;
+}
+
+Status TreeExec::while_do_else(std::size_t n) {
+    const auto& ch = plan_->nodes[n].children;
+    const std::size_t count = ch.size();
+    set(n, Status::RUNNING);
+    const Status c = exec(ch[0]);
+    if (c == Status::RUNNING) return c;
+    if (c == Status::SKIPPED) {
+        reset_children(n);
+        return c;
+    }
+    Status r = Status::FAILURE;
+    if (c == Status::SUCCESS) {
+        if (count == 3) halt_child(ch[2]);
+        r = exec(ch[1]);
+    } else if (count == 3) {
+        halt_child(ch[1]);
+        r = exec(ch[2]);
+    }
+    if (r == Status::RUNNING) return r;
+    reset_children(n);
+    return r;
+}
+
+Status TreeExec::switch_n(std::size_t n) {
+    const auto& p = plan_->nodes[n];
+    const auto& ch = p.children;
+    auto& s = st_[n];
+    int match = static_cast<int>(p.cases.size());  // default
+    if (p.key != kNoSlot && bb_[p.key].value)
+        for (std::size_t i = 0; i < p.cases.size(); ++i)
+            if (p.cases[i].data && literal_equal(p.key_type, bb_[p.key].value.data.get(), p.cases[i].data.get())) {
+                match = static_cast<int>(i);
+                break;
+            }
+    if (s.running_child != -1 && s.running_child != match) halt_child(ch[static_cast<std::size_t>(s.running_child)]);
+    const Status r = exec(ch[static_cast<std::size_t>(match)]);
+    if (r == Status::SKIPPED) {
+        s.running_child = -1;
+        return r;
+    }
+    if (r == Status::RUNNING) {
+        s.running_child = match;
+    } else {
+        reset_children(n);
+        s.running_child = -1;
+    }
+    return r;
 }
 
 // ---- Decorators ----

@@ -129,6 +129,22 @@ struct ResolvedType {
     TypeId view;
     const WireCodec* view_codec = nullptr;
 };
+// A generic port made one of that type
+inline void take_type(InputPortDesc& p, const ResolvedType& t) {
+    p.type = t.type;
+    p.wire = t.wire;
+    p.stamped = t.stamped;
+    p.codec = t.codec;
+}
+inline void take_type(OutputPortDesc& p, const ResolvedType& t) {
+    p.type = t.type;
+    p.wire = t.wire;
+    p.stamped = t.stamped;
+    p.codec = t.codec;
+    p.view = t.view;
+    p.view_codec = t.view_codec;
+}
+
 // The type of each block's variable (empty: none, or nothing fixes it), from the connections between block ports.
 // desc: per g.blocks, null when unknown. report (optional) receives conflicts and variables left unresolved.
 std::vector<std::optional<ResolvedType>> resolve_type_vars(const GraphSpec& g,

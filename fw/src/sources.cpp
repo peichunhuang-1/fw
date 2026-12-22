@@ -218,8 +218,6 @@ private:
             if (!t) return error(edge, unknown_type(*b));
             auto& p = resolved_out_.emplace_back(*out);
             take_type(p, *t);
-            p.view = t->view;
-            p.view_codec = t->view_codec;
             out = &p;
         }
         // The type written: the output's, or a WriteFile<T> call's T
@@ -285,13 +283,6 @@ private:
     }
     static std::string unknown_type(const GraphSpec::Block& b) {
         return "the type T of '" + b.name + "' is not known; connect it to a port of a concrete type";
-    }
-    template <class Port>
-    static void take_type(Port& p, const ResolvedType& t) {
-        p.type = t.type;
-        p.wire = t.wire;
-        p.stamped = t.stamped;
-        p.codec = t.codec;
     }
 
     // A URI read and written in one box is one instance: the readers take the writer's descriptor (config:// with a

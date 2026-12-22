@@ -149,6 +149,13 @@ private:
     void store(std::size_t n, Invocation& inv);  // writes its outputs and InOut ports to their keys
     void lifecycle(HandlerKind kind, bool stop_on_throw);
     bt::Status control(std::size_t n);
+    bt::Status in_order(std::size_t n);  // sequences and fallbacks
+    bt::Status reactive(std::size_t n);
+    bt::Status parallel(std::size_t n);
+    bt::Status parallel_all(std::size_t n);
+    bt::Status if_then_else(std::size_t n);
+    bt::Status while_do_else(std::size_t n);
+    bt::Status switch_n(std::size_t n);
     bt::Status decorator(std::size_t n);
 };
 

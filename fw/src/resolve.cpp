@@ -181,311 +181,292 @@ std::vector<std::optional<ResolvedType>> resolve_type_vars(const GraphSpec& g,
     return result;
 }
 
-Model resolve(const GraphSpec& g, LoadReport& report) {
-    Model m;
-    std::map<std::string, std::size_t> index;
-    for (std::size_t b = 0; b < g.blocks.size(); ++b) {
-        const auto& blk = g.blocks[b];
-        if (!index.emplace(blk.name, b).second)
-            report.error(at_block(blk.name), "duplicate block instance name '" + blk.name + "'");
-        const auto* d = descriptor_of(blk);
-        if (!d && blk.kind == "tree" && !blk.tree)  // a graph built in code names the tree with add_tree
-            report.error(at_block(blk.name), "block '" + blk.name + "': tree '" + blk.type + "' was not parsed");
-        else if (!d && !blk.tree)
-            report.error(at_block(blk.name), "block '" + blk.name + "': no registered block type '" + blk.type + "'");
+namespace {
+// The names of a graph made indices, step by step into the model
+class Resolver {
+public:
+    Resolver(const GraphSpec& g, LoadReport& report) : g_(g), report_(report) {}
+
+    Model run() {
+        for (const auto& b : g_.blocks) block(b);
+        if (!report_.ok()) return std::move(m_);
+        adjusted_.resize(m_.desc.size(), nullptr);
+        const auto types = resolve_type_vars(g_, m_.desc, &report_);
+        for (std::size_t b = 0; b < m_.desc.size(); ++b)
+            if (m_.desc[b]->builtin || !g_.blocks[b].init.empty() || !g_.blocks[b].op.empty()) adjust(b, types[b]);
+        make_room();
+        for (const auto& e : g_.edges) connection(e);
+        streams_through_built_ins();
+        for (std::size_t b = 0; b < m_.desc.size(); ++b) queues(b);
+        return std::move(m_);
+    }
+
+private:
+    using Edge = GraphSpec::Edge;
+
+    void error(const GraphSpec::Block& b, const std::string& why) {
+        report_.error(at_block(b.name), "block '" + b.name + "': " + why);
+    }
+    void error(const Edge& e, const std::string& why) {
+        report_.error(at_edge(e.from, e.to), "edge '" + e.from + " -> " + e.to + "': " + why);
+    }
+
+    // A block's type, its box and its threads
+    void block(const GraphSpec::Block& b) {
+        if (!index_.emplace(b.name, m_.desc.size()).second)
+            report_.error(at_block(b.name), "duplicate block instance name '" + b.name + "'");
+        const auto* d = descriptor_of(b);
+        if (!d && b.kind == "tree" && !b.tree)  // a graph built in code names the tree with add_tree
+            error(b, "tree '" + b.type + "' was not parsed");
+        else if (!d && !b.tree) error(b, "no registered block type '" + b.type + "'");
         else if (!d)  // its tree has errors, reported by expand_trees
-            report.errors.push_back("block '" + blk.name + "': " + blk.type + " has errors");
+            report_.errors.push_back("block '" + b.name + "': " + b.type + " has errors");
         if (d && d->bt_kind != BtKind::none)  // tree leaves and graph blocks do not mix
-            report.error(at_block(blk.name),
-                         "block '" + blk.name + "': '" + blk.type +
-                             "' is a BT algorithm; it goes in a tree file (graphs/trees/*.tree.yaml), "
-                             "not in the graph");
-        if (d && !blk.kind.empty() && d->kind != BlockKind::behavior) {  // the graph file's kind key
-            const char* actual = d->kind == BlockKind::algorithm ? "algorithm"
-                                 : d->kind == BlockKind::driver  ? "driver"
-                                 : d->kind == BlockKind::device  ? "device"
-                                                                 : "ros";
-            if (blk.kind != actual)
-                report.error(at_block(blk.name), "block '" + blk.name + "': '" + blk.type + "' is " +
-                                                     (d->kind == BlockKind::algorithm ? "an " : "a ") +
-                                                     (std::string(actual) == "ros" ? "ROS boundary block" : actual) +
-                                                     "; write '" + actual + ": " + blk.type + "'");
-        }
+            error(b, "'" + b.type +
+                         "' is a BT algorithm; it goes in a tree file (graphs/trees/*.tree.yaml), not in the graph");
+        if (d && !b.kind.empty() && d->kind != BlockKind::behavior) check_kind(b, *d);
         if (d && d->kind == BlockKind::ros_service_in && d->calls.size() == 1 &&
-            (blk.service.timeout || blk.service.max_inflight)) {  // the graph sets the call's TIMEOUT / MAX_INFLIGHT
+            (b.service.timeout || b.service.max_inflight)) {  // the graph sets the call's TIMEOUT / MAX_INFLIGHT
             auto own = std::make_shared<BlockDescriptor>(*d);
-            if (blk.service.timeout) own->calls[0].timeout = *blk.service.timeout;
-            if (blk.service.max_inflight) own->calls[0].max_inflight = *blk.service.max_inflight;
-            m.owned.push_back(own);
+            if (b.service.timeout) own->calls[0].timeout = *b.service.timeout;
+            if (b.service.max_inflight) own->calls[0].max_inflight = *b.service.max_inflight;
+            m_.owned.push_back(own);
             d = own.get();
         }
-        m.desc.push_back(d);
-        m.threads.push_back(blk.threads ? *blk.threads : d ? d->options.threads : 1);
-        m.names.push_back(blk.name);
-        m.box.push_back(box_of(blk));
+        m_.desc.push_back(d);
+        m_.threads.push_back(b.threads ? *b.threads : d ? d->options.threads : 1);
+        m_.names.push_back(b.name);
+        m_.box.push_back(box_of(b));
     }
-    if (!report.ok()) return m;
 
-    // Built-in blocks: their T, init: and op: go into the instance's own descriptor, so cross-box connections,
-    // taps and the checks below see ordinary ports
-    std::vector<BlockDescriptor*> adjusted(m.desc.size(), nullptr);
-    {
-        const auto types = resolve_type_vars(g, m.desc, &report);
-        for (std::size_t b = 0; b < m.desc.size(); ++b) {
-            if (!m.desc[b]->builtin && g.blocks[b].init.empty() && g.blocks[b].op.empty()) continue;
-            auto own = std::make_shared<BlockDescriptor>(*m.desc[b]);
-            if (const auto& t = types[b]) {
-                for (auto& p : own->inputs)
-                    if (p.generic) {
-                        p.type = t->type;
-                        p.wire = t->wire;
-                        p.stamped = t->stamped;
-                        p.codec = t->codec;
-                    }
-                for (auto& p : own->outputs)
-                    if (p.generic) {
-                        p.type = t->type;
-                        p.wire = t->wire;
-                        p.stamped = t->stamped;
-                        p.codec = t->codec;
-                        p.view = t->view;
-                        p.view_codec = t->view_codec;
-                    }
-            }
-            for (const auto& [port, value] : g.blocks[b].init) {
-                const auto in = find_input(*own, port);
-                if (!in || !own->inputs[*in].graph_init) {
-                    report.error(at_block(g.blocks[b].name), "block '" + g.blocks[b].name +
-                                                                 "': init: applies to the 'when' port of fw/Gate and "
-                                                                 "fw/Switch, not to '" +
-                                                                 port +
-                                                                 "' (a block's own initial value is INIT in its code)");
-                    continue;
-                }
+    // The graph file's kind key (algorithm: ..., driver: ...) names what the type is
+    void check_kind(const GraphSpec::Block& b, const BlockDescriptor& d) {
+        const std::string actual = d.kind == BlockKind::algorithm ? "algorithm"
+                                   : d.kind == BlockKind::driver  ? "driver"
+                                   : d.kind == BlockKind::device  ? "device"
+                                                                  : "ros";
+        if (b.kind == actual) return;
+        error(b, "'" + b.type + "' is " + (d.kind == BlockKind::algorithm ? "an " : "a ") +
+                     (actual == "ros" ? "ROS boundary block" : actual) + "; write '" + actual + ": " + b.type + "'");
+    }
+
+    // A built-in block: its T, init: and op: go into the instance's own descriptor, so cross-box connections, taps and
+    // the checks below see ordinary ports
+    void adjust(std::size_t b, const std::optional<ResolvedType>& type) {
+        const auto& blk = g_.blocks[b];
+        auto own = std::make_shared<BlockDescriptor>(*m_.desc[b]);
+        if (type) {
+            for (auto& p : own->inputs)
+                if (p.generic) take_type(p, *type);
+            for (auto& p : own->outputs)
+                if (p.generic) take_type(p, *type);
+        }
+        for (const auto& [port, value] : blk.init) {
+            const auto in = find_input(*own, port);
+            if (in && own->inputs[*in].graph_init)
                 own->inputs[*in].init = AnyMsg{type_id<bool>(), Time{0}, nullptr, std::make_shared<bool>(value)};
-            }
-            if (!g.blocks[b].op.empty() && !own->graph_op)
-                report.error(at_block(g.blocks[b].name),
-                             "block '" + g.blocks[b].name + "': op: applies to fw/Compare, not to " + own->name);
-            if (own->specialize && (types[b] || !own->has_generic_ports()))
-                if (const auto why = own->specialize(*own, g.blocks[b].op); !why.empty())
-                    report.error(at_block(g.blocks[b].name),
-                                 "block '" + g.blocks[b].name + "' (" + own->name + "): " + why);
-            adjusted[b] = own.get();
-            m.desc[b] = own.get();
-            m.owned.push_back(std::move(own));
+            else
+                error(blk, "init: applies to the 'when' port of fw/Gate and fw/Switch, not to '" + port +
+                               "' (a block's own initial value is INIT in its code)");
+        }
+        if (!blk.op.empty() && !own->graph_op) error(blk, "op: applies to fw/Compare, not to " + own->name);
+        if (own->specialize && (type || !own->has_generic_ports()))
+            if (const auto why = own->specialize(*own, blk.op); !why.empty())
+                report_.error(at_block(blk.name), "block '" + blk.name + "' (" + own->name + "): " + why);
+        adjusted_[b] = own.get();
+        m_.desc[b] = own.get();
+        m_.owned.push_back(std::move(own));
+    }
+
+    // The tables per port, and the resources' bindings, which expand_resources made: a resource is a block of the graph
+    void make_room() {
+        const std::size_t n = m_.desc.size();
+        m_.targets.resize(n);
+        m_.queue.resize(n);
+        m_.max_wait.resize(n);
+        m_.call_target.resize(n);
+        m_.serve_depth.resize(n);
+        m_.resource_of.resize(n);
+        fan_in_.resize(n);
+        for (std::size_t b = 0; b < n; ++b) {
+            const auto& d = *m_.desc[b];
+            m_.targets[b].resize(d.outputs.size());
+            m_.queue[b].resize(d.inputs.size());
+            m_.max_wait[b].resize(d.inputs.size());
+            m_.call_target[b].resize(d.calls.size());
+            m_.serve_depth[b].assign(d.serves.size(), 0);
+            m_.resource_of[b].resize(d.resources.size());
+            fan_in_[b].assign(d.inputs.size(), 0);
+            if (d.kind == BlockKind::resource) continue;
+            for (const auto& [port, r] : g_.blocks[b].resources)
+                for (std::size_t k = 0; k < d.resources.size(); ++k)
+                    if (const auto it = index_.find(r); d.resources[k].name == port && it != index_.end())
+                        m_.resource_of[b][k] = it->second;
         }
     }
 
-    m.targets.resize(m.desc.size());
-    m.queue.resize(m.desc.size());
-    m.max_wait.resize(m.desc.size());
-    m.call_target.resize(m.desc.size());
-    m.serve_depth.resize(m.desc.size());
-    m.resource_of.resize(m.desc.size());
-    for (std::size_t b = 0; b < m.desc.size(); ++b) {
-        m.call_target[b].resize(m.desc[b]->calls.size());
-        // Resource bindings: made by expand_resources, the resource node is a block of the graph
-        m.resource_of[b].resize(m.desc[b]->resources.size());
-        if (m.desc[b]->kind != BlockKind::resource)
-            for (const auto& [port, r] : g.blocks[b].resources)
-                for (std::size_t k = 0; k < m.desc[b]->resources.size(); ++k)
-                    if (m.desc[b]->resources[k].name == port)
-                        for (std::size_t rb = 0; rb < g.blocks.size(); ++rb)
-                            if (g.blocks[rb].name == r) m.resource_of[b][k] = rb;
-        m.serve_depth[b].assign(m.desc[b]->serves.size(), 0);
-        m.targets[b].resize(m.desc[b]->outputs.size());
-        m.queue[b].resize(m.desc[b]->inputs.size());
-        m.max_wait[b].resize(m.desc[b]->inputs.size());
+    // One connection: both ends are blocks of the graph by now (URIs and resources were expanded)
+    void connection(const Edge& e) {
+        std::string from, out, to, in;
+        if (!split_ref(e.from, from, out) || !split_ref(e.to, to, in))
+            return error(e, "endpoints are written block.port");
+        const auto f = index_.find(from), t = index_.find(to);
+        if (f == index_.end() || t == index_.end())
+            return error(e, "unknown block '" + (f == index_.end() ? from : to) + "'");
+        const auto& fd = *m_.desc[f->second];
+        const auto& td = *m_.desc[t->second];
+        if (const auto call = find_call(fd, out)) {
+            const auto serve = find_serve(td, in);
+            if (!serve)
+                return error(e, "'" + out + "' is a CALLS port; it connects to a SERVES port, and '" + to +
+                                    "' has no SERVES port '" + in + "'");
+            return call_connection(e, {f->second, *call}, {t->second, *serve});
+        }
+        if (find_serve(td, in)) return error(e, "'" + in + "' is a SERVES port; only a CALLS port connects to it");
+        const auto o = find_output(fd, out);
+        const auto i = find_input(td, in);
+        if (!o) return error(e, "block '" + from + "' has no output '" + out + "'");
+        if (!i)
+            return error(e, "block '" + to + "' has no input '" + in +
+                                (td.kind == BlockKind::driver      ? "' (drivers have outputs only)"
+                                 : td.kind == BlockKind::ros_input ? "' (ROS inputs have outputs only)"
+                                                                   : "'"));
+        data_connection(e, {f->second, *o}, {t->second, *i});
     }
 
-    std::vector<std::vector<int>> fan_in(m.desc.size());
-    for (std::size_t b = 0; b < m.desc.size(); ++b) fan_in[b].assign(m.desc[b]->inputs.size(), 0);
+    void call_connection(const Edge& e, const PortRef& from, const PortRef& to) {
+        const auto& c = m_.desc[from.block]->calls[from.port];
+        const auto& s = m_.desc[to.block]->serves[to.port];
+        if (from.block == to.block) return error(e, "a block cannot call itself");
+        if (c.request != s.request || c.response != s.response)
+            return error(
+                e, "service types differ (request " + std::string(c.request) + " vs " + std::string(s.request) + ")");
+        auto& target = m_.call_target[from.block][from.port];
+        if (target)
+            return error(e,
+                         "CALLS port '" + e.from + "' already has a provider; a CALLS port connects to one provider");
+        target = to;
+        m_.serve_depth[to.block][to.port] += c.max_inflight;
+        if (e.link) error(e, "link applies to connections between boxes; a call connection stays within one box");
+    }
 
-    for (const auto& e : g.edges) {
-        std::string fb, fp, tb, tp;
-        if (!split_ref(e.from, fb, fp) || !split_ref(e.to, tb, tp)) {
-            report.error(at_edge(e.from, e.to),
-                         "edge '" + e.from + " -> " + e.to + "': endpoints are written block.port");
-            continue;
+    void data_connection(const Edge& e, const PortRef& from, const PortRef& to) {
+        const auto& out = m_.desc[from.block]->outputs[from.port];
+        const auto& in = m_.desc[to.block]->inputs[to.port];
+        if (out.type != in.type) {
+            if (!out.generic && !in.generic)  // otherwise: the conflict of its T, reported above
+                report_.error(at_edge(e.from, e.to).code("type_mismatch"),
+                              "edge '" + e.from + " -> " + e.to + "': type " + std::string(out.type) +
+                                  " does not match input type " + std::string(in.type));
+            return;
         }
-        auto fi = index.find(fb), ti = index.find(tb);
-        if (fi == index.end() || ti == index.end()) {
-            report.error(at_edge(e.from, e.to), "edge '" + e.from + " -> " + e.to + "': unknown block '" +
-                                                    (fi == index.end() ? fb : tb) + "'");
-            continue;
-        }
-        const auto* fd = m.desc[fi->second];
-        const auto* td = m.desc[ti->second];
-        const std::string what = "edge '" + e.from + " -> " + e.to + "': ";
-        if (auto call = find_call(*fd, fp)) {  // call connection
-            auto serve = find_serve(*td, tp);
-            if (!serve) {
-                report.error(at_edge(e.from, e.to), what + "'" + fp +
-                                                        "' is a CALLS port; it connects to a SERVES port, and '" + tb +
-                                                        "' has no SERVES port '" + tp + "'");
-                continue;
-            }
-            const auto& c = fd->calls[*call];
-            const auto& sv = td->serves[*serve];
-            if (fi->second == ti->second) {
-                report.error(at_edge(e.from, e.to), what + "a block cannot call itself");
-                continue;
-            }
-            if (c.request != sv.request || c.response != sv.response) {
-                report.error(at_edge(e.from, e.to), what + "service types differ (request " + std::string(c.request) +
-                                                        " vs " + std::string(sv.request) + ")");
-                continue;
-            }
-            if (m.call_target[fi->second][*call]) {
-                report.error(
-                    at_edge(e.from, e.to),
-                    what + "CALLS port '" + e.from + "' already has a provider; a CALLS port connects to one provider");
-                continue;
-            }
-            m.call_target[fi->second][*call] = PortRef{ti->second, *serve};
-            m.serve_depth[ti->second][*serve] += c.max_inflight;
-            if (e.link)
-                report.error(at_edge(e.from, e.to), what +
-                                                        "link applies to connections between boxes; a call connection "
-                                                        "stays within one box");
-            continue;
-        }
-        if (find_serve(*td, tp)) {
-            report.error(at_edge(e.from, e.to),
-                         what + "'" + tp + "' is a SERVES port; only a CALLS port connects to it");
-            continue;
-        }
-        auto out = find_output(*fd, fp);
-        auto in = find_input(*td, tp);
-        if (!out) {
-            report.error(at_edge(e.from, e.to),
-                         "edge '" + e.from + " -> " + e.to + "': block '" + fb + "' has no output '" + fp + "'");
-            continue;
-        }
-        if (!in) {
-            report.error(at_edge(e.from, e.to),
-                         "edge '" + e.from + " -> " + e.to + "': block '" + tb + "' has no input '" + tp +
-                             (td->kind == BlockKind::driver      ? "' (drivers have outputs only)"
-                              : td->kind == BlockKind::ros_input ? "' (ROS inputs have outputs only)"
-                                                                 : "'"));
-            continue;
-        }
-        if (fd->outputs[*out].type != td->inputs[*in].type) {
-            if (!fd->outputs[*out].generic &&
-                !td->inputs[*in].generic)  // otherwise: the conflict of its T, reported above
-                report.error(at_edge(e.from, e.to).code("type_mismatch"),
-                             "edge '" + e.from + " -> " + e.to + "': type " + std::string(fd->outputs[*out].type) +
-                                 " does not match input type " + std::string(td->inputs[*in].type));
-            continue;
-        }
-        if (++fan_in[ti->second][*in] == 2) {
-            report.error(at_edge(e.from, e.to).code("fan_in"),
-                         "input '" + e.to +
-                             "' has more than one upstream connection; fan-in is not supported, "
-                             "add another input port or merge with fw/Merge");
-        }
-        m.edges.push_back({{fi->second, *out}, {ti->second, *in}});
-        m.edge_qos.push_back(e.qos);
-        m.edge_link.push_back(e.link);
-        if (e.link && m.box[fi->second] == m.box[ti->second])
-            report.error(
-                at_edge(e.from, e.to),
-                what + "link applies to connections between boxes; this one is inside box '" + m.box[fi->second] + "'");
-        if (e.qos && m.box[fi->second] == m.box[ti->second])
-            report.warning(at_edge(e.from, e.to),
-                           what + "a QoS override applies to cross-box connections only; this one is inside box '" +
-                               m.box[fi->second] + "'");
-        m.targets[fi->second][*out].push_back({ti->second, *in});
+        if (++fan_in_[to.block][to.port] == 2)
+            report_.error(at_edge(e.from, e.to).code("fan_in"),
+                          "input '" + e.to +
+                              "' has more than one upstream connection; fan-in is not supported, add another input "
+                              "port or merge with fw/Merge");
+        m_.edges.push_back({from, to});
+        m_.edge_qos.push_back(e.qos);
+        m_.edge_link.push_back(e.link);
+        m_.targets[from.block][from.port].push_back(to);
+        const std::string& box = m_.box[from.block];
+        if (box != m_.box[to.block]) return;
+        if (e.link) error(e, "link applies to connections between boxes; this one is inside box '" + box + "'");
+        if (e.qos)
+            report_.warning(at_edge(e.from, e.to),
+                            "edge '" + e.from + " -> " + e.to +
+                                "': a QoS override applies to cross-box connections only; this one is inside box '" +
+                                box + "'");
+    }
+
+    bool triggers_built_in(const PortRef& input) const {
+        return adjusted_[input.block] && m_.desc[input.block]->inputs[input.port].trigger != Trigger::latest;
     }
 
     // STREAM(n) through built-in blocks, or the input after one falls back to depth 1 and silently drops data.
     // Each message on a trigger input can make one output message, so the outputs carry the sum over the trigger
     // inputs, a trigger input without STREAM counting as its default depth 1. Upstream first; a built-in block on a
     // trigger cycle is never reached, and R1 rejects that graph.
-    {
-        std::vector<std::vector<const EdgeRef*>> into(m.desc.size());
-        std::vector<std::size_t> pending(m.desc.size(), 0), ready;
-        for (const auto& e : m.edges)
-            if (adjusted[e.to.block] && m.desc[e.to.block]->inputs[e.to.port].trigger != Trigger::latest) {
+    void streams_through_built_ins() {
+        std::vector<std::vector<const EdgeRef*>> into(m_.desc.size());
+        std::vector<std::size_t> pending(m_.desc.size(), 0), ready;
+        for (const auto& e : m_.edges)
+            if (triggers_built_in(e.to)) {
                 into[e.to.block].push_back(&e);
-                if (adjusted[e.from.block]) ++pending[e.to.block];
+                if (adjusted_[e.from.block]) ++pending[e.to.block];
             }
-        for (std::size_t b = 0; b < m.desc.size(); ++b)
-            if (adjusted[b] && pending[b] == 0) ready.push_back(b);
+        for (std::size_t b = 0; b < m_.desc.size(); ++b)
+            if (adjusted_[b] && pending[b] == 0) ready.push_back(b);
         while (!ready.empty()) {
             const auto b = ready.back();
             ready.pop_back();
             std::size_t sum = 0;
             bool any = false;
             for (const auto* e : into[b]) {
-                const auto& s = m.desc[e->from.block]->outputs[e->from.port].stream;
+                const auto& s = m_.desc[e->from.block]->outputs[e->from.port].stream;
                 sum += s ? *s : 1;
                 any = any || s;
             }
-            for (std::size_t j = 0; j < adjusted[b]->outputs.size(); ++j) {
-                if (any) adjusted[b]->outputs[j].stream = sum;
-                for (const auto& t : m.targets[b][j])
-                    if (adjusted[t.block] && m.desc[t.block]->inputs[t.port].trigger != Trigger::latest &&
-                        --pending[t.block] == 0)
-                        ready.push_back(t.block);
+            for (std::size_t j = 0; j < adjusted_[b]->outputs.size(); ++j) {
+                if (any) adjusted_[b]->outputs[j].stream = sum;
+                for (const auto& t : m_.targets[b][j])
+                    if (triggers_built_in(t) && --pending[t.block] == 0) ready.push_back(t.block);
             }
         }
     }
 
-    // Effective queues: graph override > registration > upstream STREAM(n) > default
-    for (std::size_t b = 0; b < m.desc.size(); ++b) {
-        const auto& d = *m.desc[b];
-        const auto& blk = g.blocks[b];
-        for (const auto& [port, spec] : blk.queue) {
-            auto in = find_input(d, port);
-            if (!in || d.inputs[*in].trigger == Trigger::latest) {
-                report.error(at_block(blk.name), "block '" + blk.name + "': queue override for '" + port +
-                                                     "', which is not a trigger or sync input");
-            }
-        }
-        for (const auto& [port, mw] : blk.max_wait) {
-            if (!find_input(d, port))
-                report.error(at_block(blk.name),
-                             "block '" + blk.name + "': MAX_WAIT override for unknown input '" + port + "'");
-        }
+    // The STREAM(n) an input's upstream declares
+    std::optional<std::size_t> stream_into(const PortRef& input) const {
+        std::optional<std::size_t> stream;
+        for (const auto& e : m_.edges)
+            if (e.to.block == input.block && e.to.port == input.port)
+                stream = m_.desc[e.from.block]->outputs[e.from.port].stream;
+        return stream;
+    }
+
+    // A block's effective queues: graph override > registration > upstream STREAM(n) > default
+    void queues(std::size_t b) {
+        const auto& d = *m_.desc[b];
+        const auto& blk = g_.blocks[b];
+        for (const auto& [port, spec] : blk.queue)
+            if (const auto in = find_input(d, port); !in || d.inputs[*in].trigger == Trigger::latest)
+                error(blk, "queue override for '" + port + "', which is not a trigger or sync input");
+        for (const auto& [port, wait] : blk.max_wait)
+            if (!find_input(d, port)) error(blk, "MAX_WAIT override for unknown input '" + port + "'");
         for (std::size_t i = 0; i < d.inputs.size(); ++i) {
             const auto& in = d.inputs[i];
-            std::optional<std::size_t> stream;
-            for (const auto& e : m.edges)
-                if (e.to.block == b && e.to.port == i) stream = m.desc[e.from.block]->outputs[e.from.port].stream;
-            std::optional<QueueSpec> explicit_q;
-            if (auto it = blk.queue.find(in.name); it != blk.queue.end()) {
-                const QueuePolicy declared = in.queue ? in.queue->policy : QueuePolicy::drop_oldest;
-                explicit_q = QueueSpec{it->second.depth, it->second.policy.value_or(declared)};
-            } else if (in.queue) {
-                explicit_q = in.queue;
+            const auto stream = stream_into({b, i});
+            auto declared = in.queue;
+            if (const auto it = blk.queue.find(in.name); it != blk.queue.end())
+                declared = QueueSpec{it->second.depth, it->second.policy.value_or(in.queue ? in.queue->policy
+                                                                                           : QueuePolicy::drop_oldest)};
+            m_.queue[b][i] = declared.value_or(QueueSpec{stream                        ? *stream
+                                                         : in.trigger == Trigger::sync ? std::size_t{10}
+                                                                                       : std::size_t{1},
+                                                         QueuePolicy::drop_oldest});
+            if (declared && stream && declared->depth < *stream) {
+                Where where = at_port(blk.name + "." + in.name);
+                add_edge_into(where, m_, {b, i});
+                report_.warning(where.code("stream_depth"),
+                                "input '" + blk.name + "." + in.name + "' has queue depth " +
+                                    std::to_string(declared->depth) + " but its upstream declares STREAM(" +
+                                    std::to_string(*stream) + "); data that must not be dropped may be dropped");
             }
-
-            if (explicit_q) {
-                m.queue[b][i] = *explicit_q;
-                if (stream && explicit_q->depth < *stream) {
-                    Where where = at_port(blk.name + "." + in.name);
-                    add_edge_into(where, m, {b, i});
-                    report.warning(where.code("stream_depth"),
-                                   "input '" + blk.name + "." + in.name + "' has queue depth " +
-                                       std::to_string(explicit_q->depth) + " but its upstream declares STREAM(" +
-                                       std::to_string(*stream) + "); data that must not be dropped may be dropped");
-                }
-            } else if (stream) {
-                m.queue[b][i] = {*stream, QueuePolicy::drop_oldest};
-            } else {
-                m.queue[b][i] = {in.trigger == Trigger::sync ? std::size_t{10} : std::size_t{1},
-                                 QueuePolicy::drop_oldest};
-            }
-
-            if (auto it = blk.max_wait.find(in.name); it != blk.max_wait.end()) m.max_wait[b][i] = it->second;
-            else if (in.max_wait) m.max_wait[b][i] = in.max_wait;
-            else if (d.options.max_wait) m.max_wait[b][i] = d.options.max_wait;
+            if (const auto it = blk.max_wait.find(in.name); it != blk.max_wait.end()) m_.max_wait[b][i] = it->second;
+            else m_.max_wait[b][i] = in.max_wait ? in.max_wait : d.options.max_wait;
         }
     }
-    return m;
-}
+
+    const GraphSpec& g_;
+    LoadReport& report_;
+    Model m_;
+    std::map<std::string, std::size_t> index_;  // a block's name -> its index
+    std::vector<BlockDescriptor*> adjusted_;    // per block: its own descriptor when it is a built-in one
+    std::vector<std::vector<int>> fan_in_;      // per block input: the connections into it
+};
+}  // namespace
+
+Model resolve(const GraphSpec& g, LoadReport& report) { return Resolver(g, report).run(); }
 
 bool split_port_ref(const std::string& ref, std::string& block, std::string& port) {
     return split_ref(ref, block, port);
