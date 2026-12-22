@@ -85,11 +85,11 @@ edges:
   - { from: ekf.pose, to: mission.pose, link: ros }
 ```
 
-Both transports behave the same: each slot holds the same envelope that DDS carries, and the receiver's sequence numbers, loss statistics, EOS, type checks and QoS depth are identical. When the ring is full, the oldest value is overwritten (like DDS keep_last), and values overwritten before being read count as transport losses; the sender never waits for the receiver, so a stalled or crashed receiver never blocks the sender. The differences:
+Both transports behave the same: the ring holds the same envelopes that DDS carries, and the receiver's sequence numbers, loss statistics, EOS, type checks and QoS depth are identical. When the ring is full, the oldest value is overwritten (like DDS keep_last), and values overwritten before being read count as transport losses; the sender never waits for the receiver, so a stalled or crashed receiver never blocks the sender. The differences:
 
 - Same machine only. The framework does not fall back to DDS: when the receiver cannot find the sender's ring, that input receives no data and the reason is logged.
 - With `prod`, there is no data on `/fw/<box>/...`, so `ros2 topic echo` shows nothing; always observe data with taps.
-- Each output's ring reserves "depth × maximum message size" of shared memory (`/dev/shm`) up front. A message larger than a slot makes the ring switch to larger slots automatically, with no size limit. The development container created by `fw new` runs with `--ipc=host` and uses the host's `/dev/shm` (usually half of memory); a container started by hand with `docker run` and without `--ipc=host` has only 64 MB, so add `--ipc=host` or `--shm-size` when sending large messages such as images, or write that connection as `link: ros`.
+- A message is written straight into the shared memory (`/dev/shm`) and read there, without a copy in between. The ring takes that memory as it needs it: two or three messages while every receiver keeps up, and up to about twice the depth per receiver when one lags. There is no size limit. The development container created by `fw new` runs with `--ipc=host` and uses the host's `/dev/shm` (usually half of memory); a container started by hand with `docker run` and without `--ipc=host` has only 64 MB, so add `--ipc=host` or `--shm-size` when sending large messages such as images, or write that connection as `link: ros`.
 - All boxes of one run must use the same profile. If they differ, the block receiving the connection has health status error, and the message states that the two sides' profiles differ.
 
 ## ROS topics

@@ -7,7 +7,7 @@
 - The base image exists only on the machine that built it; there is no registry yet, so another machine must rebuild it.
 - The `realtime` priority is soft real-time and does not guarantee hard real-time.
 - External communication is currently ROS 2 only; every value crossing boxes is serialized, and the framework provides no back-pressure across boxes.
-- Shared-memory cross-box connections (`prod`, `link: shm`) are limited to one machine, and each output occupies "depth × maximum message size" of `/dev/shm`; a container without `--ipc=host` has only 64 MB (the development container of `fw new` has it) ([Fast same-machine connections](../concepts/boxes-ros.md#fast-same-machine-connections)).
+- Shared-memory cross-box connections (`prod`, `link: shm`) are limited to one machine, and each output takes two or three messages of `/dev/shm`, more when a receiver lags; a container without `--ipc=host` has only 64 MB (the development container of `fw new` has it) ([Fast same-machine connections](../concepts/boxes-ros.md#fast-same-machine-connections)).
 - Playback is limited to behavior trees and data recorded by taps. Graph-level statistics (drop counts, latencies, health) and lifecycle events are not recorded.
 - Live streaming uses a fixed 16 MB queue per channel on the box side. When the viewer cannot keep up, ordinary channels drop their oldest data, while behavior trees resend a checkpoint and mark the gap.
 - The editor has no parameter forms; parameters are changed with `fw params` or by editing the YAML directly.

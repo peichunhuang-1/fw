@@ -21,7 +21,7 @@ docker run --cap-add SYS_NICE --ulimit rtprio=99 --ulimit memlock=-1 --shm-size=
 |---|---|
 | `--cap-add SYS_NICE --ulimit rtprio=99` | SCHED_FIFO 與負的 nice 值（`bench_group_rt` 的 G3–G6、`bench_cpu_burst` 的控制迴路） |
 | `--ulimit memlock=-1` | `lock_memory`（`mlockall`，G5） |
-| `--shm-size=1g` | `link: shm` 傳送數 MB 訊息時的環。8 MB 的訊息約需 70 MB；Docker 預設的 64 MB 不足，訊息會遺失 |
+| `--shm-size=1g` | `link: shm` 傳送數 MB 訊息時的環。8 MB 的訊息占 16–24 MB；接收端落後時超過 Docker 預設的 64 MB，訊息會遺失 |
 
 ## 執行
 

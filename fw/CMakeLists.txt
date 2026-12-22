@@ -829,6 +829,8 @@ if(BUILD_TESTING)
     target_link_libraries(test_shm_ring PRIVATE fw_ros)
     add_test(NAME shm_ring COMMAND test_shm_ring)
     set_tests_properties(shm_ring PROPERTIES TIMEOUT 60)
+    add_test(NAME shm_ring_full COMMAND test_shm_ring --full)
+    set_tests_properties(shm_ring_full PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 
     # Cross-box connections over DDS: needs fw_msgs built and sourced (fw/docker/test.sh does both)
     find_package(fw_msgs QUIET)

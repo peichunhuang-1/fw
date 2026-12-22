@@ -39,8 +39,10 @@ std::uint8_t* open_envelope(std::uint8_t* to, std::int64_t stamp, std::uint64_t 
 // A whole envelope
 void encode_envelope(rclcpp::SerializedMessage& out, std::int64_t stamp, std::uint64_t run, std::string_view type,
                      const std::uint8_t* payload, std::size_t size);
+void set_envelope_seq(std::uint8_t* envelope, std::uint64_t seq);
 void set_envelope_seq(rclcpp::SerializedMessage& msg, std::uint64_t seq);
 // False when the bytes are not a well-formed envelope
+bool decode_envelope(const std::uint8_t* data, std::size_t size, EnvelopeView& out);
 bool decode_envelope(const rclcpp::SerializedMessage& in, EnvelopeView& out);
 
 // fw_msgs/msg/Flow: a box's cross-box outputs and whether each ended, by hand like the envelope

@@ -21,7 +21,7 @@ docker run --cap-add SYS_NICE --ulimit rtprio=99 --ulimit memlock=-1 --shm-size=
 |---|---|
 | `--cap-add SYS_NICE --ulimit rtprio=99` | SCHED_FIFO and negative nice values (`bench_group_rt` G3–G6, the control loop in `bench_cpu_burst`) |
 | `--ulimit memlock=-1` | `lock_memory` (`mlockall`, G5) |
-| `--shm-size=1g` | The `link: shm` ring for multi-MB messages. 8 MB messages need about 70 MB, which Docker's default of 64 MB cannot hold, so messages are lost |
+| `--shm-size=1g` | The `link: shm` ring for multi-MB messages. 8 MB messages take 16–24 MB, and more than Docker's default of 64 MB when the receiver lags, so messages are lost |
 
 ## Running
 

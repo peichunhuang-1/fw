@@ -104,6 +104,15 @@ std::uint8_t* place_in_message(void* ctx, std::size_t size) {
     return m->get_rcl_serialized_message().buffer;
 }
 
+// As GenericPublisher::publish, which takes only a message that owns its bytes
+void publish(rclcpp::GenericPublisher& pub, const std::uint8_t* data, std::size_t size) {
+    rcl_serialized_message_t m = rmw_get_zero_initialized_serialized_message();
+    m.buffer = const_cast<std::uint8_t*>(data);  // read only
+    m.buffer_length = m.buffer_capacity = size;
+    const auto r = rcl_publish_serialized_message(pub.get_publisher_handle().get(), &m, nullptr);
+    if (r != RCL_RET_OK) rclcpp::exceptions::throw_from_rcl_error(r, "failed to publish serialized message");
+}
+
 // The ring reader of an input: one per subscription the box would have
 std::string reader_key(const std::string& box, bool latest) { return box + (latest ? "#latest" : "#stream"); }
 
@@ -458,13 +467,8 @@ void BoxNode::shm_loop() {
                 t.in->taken = {};
             }
             for (int n = 0; n < 64; ++n) {  // then the next ring, so that none waits behind a busy one
-                auto m = std::make_shared<rclcpp::SerializedMessage>();
-                const bool took = t.reader->take([&m](std::size_t size) {
-                    m->reserve(size);
-                    m->get_rcl_serialized_message().buffer_length = size;
-                    return m->get_rcl_serialized_message().buffer;
-                });
-                if (!took) break;
+                shm::Message m = t.reader->take();
+                if (!m.data) break;
                 any = true;
                 receive(t.in, t.in->taken, std::move(m));
             }
@@ -864,9 +868,7 @@ void BoxNode::tap(std::size_t i, const TapEndpoint& ep, const AnyMsg& msg, const
                            : rclcpp::QoS(10).reliable().durability_volatile();
             pub = create_generic_publisher(ep.topic, std::string(ep.schema), qos);
         }
-        rclcpp::SerializedMessage m;
-        place_bytes(&place_in_message, &m, data, size);
-        pub->publish(m);
+        publish(*pub, data, size);
     }
 }
 
@@ -893,7 +895,8 @@ void BoxNode::subscribe(const std::shared_ptr<In>& in) {
     in->sub = create_generic_subscription(
         in->ep.topic, kEnvelopeType, qos_of(in->ep),
         [this, in, last = In::Seen{}](std::shared_ptr<rclcpp::SerializedMessage> m) mutable {
-            receive(in, last, std::move(m));
+            const auto& bytes = m->get_rcl_serialized_message();
+            receive(in, last, shm::Message{bytes.buffer, bytes.buffer_length, m});
         },
         so);
 }
@@ -955,41 +958,47 @@ void BoxNode::close_remote() {
 
 std::size_t BoxNode::send(std::size_t i, const AnyMsg& msg) {
     Out& o = *outs_.at(i);
-    rclcpp::SerializedMessage out;
-    struct Ctx {
-        rclcpp::SerializedMessage* out;
-        std::int64_t stamp;
+    // The envelope is written straight to where it travels from: the ring, or a message for DDS
+    struct Envelope {
+        const AnyMsg& msg;
         TypeId type;
-    } ctx{&out, msg.stamp.ns, o.ep.wire};
-    o.ep.codec->to_cdr(
-        msg.data.get(), nullptr,
-        [](void* c, std::size_t size) {
-            auto* x = static_cast<Ctx*>(c);
-            std::uint8_t* to = place_in_message(x->out, envelope_size(x->type, size));
-            return open_envelope(to, x->stamp, process_run_id(), x->type, size);
-        },
-        &ctx);
-    std::lock_guard<std::mutex> lk(o.mu);
-    set_envelope_seq(out, ++o.seq);
-    if (o.pub) o.pub->publish(out);
-    if (o.ring) {  // the same envelope
-        const auto& m = out.get_rcl_serialized_message();
-        std::string why;
-        if (!o.ring->write(m.buffer, m.buffer_length, why) && !o.ring_failed) {
-            o.ring_failed = true;  // the receivers count the gap as loss
-            RCLCPP_ERROR(get_logger(),
-                         "%s: a message did not fit the shared memory link and is lost: %s "
-                         "(further ones are not logged)",
-                         o.ep.topic.c_str(), why.c_str());
-        }
+        shm::Writer* ring;
+        std::uint8_t* at = nullptr;
+        std::size_t size = 0;
+        bool in_ring = false;
+        std::string no_room{};
+        rclcpp::SerializedMessage apart{};
+    } out{msg, o.ep.wire, o.ring.get()};
+    const WireCodec::Place place = [](void* ctx, std::size_t size) {
+        auto& e = *static_cast<Envelope*>(ctx);
+        e.size = envelope_size(e.type, size);
+        if (e.ring) e.at = e.ring->reserve(e.size, e.no_room);
+        e.in_ring = e.at != nullptr;
+        if (!e.in_ring) e.at = place_in_message(&e.apart, e.size);
+        return open_envelope(e.at, e.msg.stamp.ns, process_run_id(), e.type, size);
+    };
+    std::unique_lock<std::mutex> lk(o.mu, std::defer_lock);
+    if (o.ring) lk.lock();  // one thread at a time writes to it
+    o.ep.codec->to_cdr(msg.data.get(), nullptr, place, &out);
+    if (!lk) lk.lock();
+    set_envelope_seq(out.at, ++o.seq);
+    if (out.in_ring) o.ring->commit();
+    if (o.pub) publish(*o.pub, out.at, out.size);
+    if (!out.no_room.empty() && !o.ring_failed) {
+        o.ring_failed = true;  // the receivers count what they miss as loss
+        RCLCPP_ERROR(get_logger(), "%s: %s: %s (further ones are not logged)", o.ep.topic.c_str(),
+                     out.in_ring ? "the shared memory link holds fewer messages than its queue length, and a receiver "
+                                   "that lags loses the oldest"
+                                 : "a message did not fit the shared memory link and is lost",
+                     out.no_room.c_str());
     }
-    return out.size();
+    return out.size;
 }
 
 // The data executor thread: the envelope's header and loss here, the rest on the input's lane
-void BoxNode::receive(const std::shared_ptr<In>& in, In::Seen& last, std::shared_ptr<rclcpp::SerializedMessage> m) {
+void BoxNode::receive(const std::shared_ptr<In>& in, In::Seen& last, shm::Message m) {
     EnvelopeView v;
-    if (!decode_envelope(*m, v)) {
+    if (!decode_envelope(m.data, m.size, v)) {
         box_.note_remote(in->index, RemoteEvent::malformed);
         return;
     }
@@ -998,16 +1007,16 @@ void BoxNode::receive(const std::shared_ptr<In>& in, In::Seen& last, std::shared
     if (!in->ep.latest && last.seq && last.run == v.run && v.seq > last.seq + 1)
         box_.note_remote(in->index, RemoteEvent::lost, v.seq - last.seq - 1);
     last = {v.run, v.seq};
-    auto work = [this, in, m] { deliver(*in, *m); };
+    auto work = [this, in, m] { deliver(*in, m); };
     // Given up for a newer one of the same input: that one is noted seen after it is delivered (the highest number
     // counts), so the end still waits for it
     auto dropped = [this, in] { box_.note_remote(in->index, RemoteEvent::dropped); };
-    if (!box_.post_ingress(*in->lane, std::move(work), std::move(dropped))) deliver(*in, *m);  // not active: counted
+    if (!box_.post_ingress(*in->lane, std::move(work), std::move(dropped))) deliver(*in, m);  // not active: counted
 }
 
-void BoxNode::deliver(In& in, const rclcpp::SerializedMessage& m) {
+void BoxNode::deliver(In& in, const shm::Message& m) {
     EnvelopeView v;
-    if (!decode_envelope(m, v)) return;  // decoded once already by receive()
+    if (!decode_envelope(m.data, m.size, v)) return;  // decoded once already by receive()
     // EOS: only once this message is in the box (or turned away) does it count as seen, so the end never
     // overtakes it, from here or from the flow callback and the timer
     struct Seen {

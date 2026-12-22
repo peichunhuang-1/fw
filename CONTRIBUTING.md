@@ -133,7 +133,8 @@ before a release. So run the tests that can race on this machine first, the way 
   `fw/tests/tsan.supp`, with why it is no race; one about fw's code is fixed.
 - For a change of the simulator protocol, or of either side of it (`fw/src/ros/sim_world.cpp`,
   `fw/tools/fw_sim_mock.py`): change its model first (`fw/tests/model/lockstep.tla`), then `fw/docker/check_model.sh`,
-  which tries every order in which the world and the boxes can act (seconds). It has found what no test had met.
+  which tries every order in which the world and the boxes can act (seconds). It has found what no test had met. The
+  same for the buffers of the shared memory link (`fw/src/ros/shm_ring.cpp`): `fw/tests/model/ring.tla`.
 - For a change of the editor's pages or of what is behind them (`fw/editor/webview/`, `fw/editor/src/*editor*.ts`,
   `*_edits.ts`), also Bombadil: it clicks, types and drops at random on the real pages, with the real extension and the
   real `fw` behind them, and checks after each step that the page is drawn, shows every block, and that no edit

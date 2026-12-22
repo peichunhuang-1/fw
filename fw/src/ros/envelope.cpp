@@ -67,17 +67,20 @@ void encode_envelope(rclcpp::SerializedMessage& out, std::int64_t stamp, std::ui
     m.buffer_length = total;
 }
 
+void set_envelope_seq(std::uint8_t* envelope, std::uint64_t seq) { put<std::uint64_t>(envelope + kSeqOffset, seq); }
 void set_envelope_seq(rclcpp::SerializedMessage& msg, std::uint64_t seq) {
-    put<std::uint64_t>(msg.get_rcl_serialized_message().buffer + kSeqOffset, seq);
+    set_envelope_seq(msg.get_rcl_serialized_message().buffer, seq);
 }
 
 bool decode_envelope(const rclcpp::SerializedMessage& in, EnvelopeView& out) {
     const auto& m = in.get_rcl_serialized_message();
-    const std::uint8_t* p = m.buffer;
-    const std::size_t n = m.buffer_length;
-    if (!p || n < kEncap + kTypeAt + 8 || p[1] != 0x01) return false;  // little-endian CDR only
-    const std::uint8_t* body = p + kEncap;
-    const std::size_t body_n = n - kEncap;
+    return decode_envelope(m.buffer, m.buffer_length, out);
+}
+
+bool decode_envelope(const std::uint8_t* data, std::size_t size, EnvelopeView& out) {
+    if (!data || size < kEncap + kTypeAt + 8 || data[1] != 0x01) return false;  // little-endian CDR only
+    const std::uint8_t* body = data + kEncap;
+    const std::size_t body_n = size - kEncap;
     out.stamp = get<std::int64_t>(body + 0);
     out.seq = get<std::uint64_t>(body + 8);
     out.run = get<std::uint64_t>(body + 16);
@@ -87,10 +90,9 @@ bool decode_envelope(const rclcpp::SerializedMessage& in, EnvelopeView& out) {
     out.type = std::string_view(reinterpret_cast<const char*>(body + kTypeAt + 4), type_len - 1);
     const std::size_t len_at = align4(kTypeAt + 4 + type_len);
     if (len_at + 4 > body_n) return false;
-    const std::uint32_t size = get<std::uint32_t>(body + len_at);
-    if (len_at + 4 + std::size_t{size} > body_n) return false;
+    out.size = get<std::uint32_t>(body + len_at);
+    if (len_at + 4 + out.size > body_n) return false;
     out.payload = body + len_at + 4;
-    out.size = size;
     return true;
 }
 
