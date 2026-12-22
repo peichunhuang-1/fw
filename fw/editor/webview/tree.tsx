@@ -27,6 +27,7 @@ import { elkLayout } from "./elk_layout";
 import { OrthoEdgeView } from "./ortho_edge";
 import { GlassControls } from "./glass_lens";
 import { Icon } from "./icons";
+import { PageGuard, tellPageErrors } from "./page_guard";
 
 type Routes = Record<string, [number, number][]>;
 const dataEdgeTypes = { ortho: OrthoEdgeView };
@@ -1266,5 +1267,11 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+tellPageErrors((e) => host.postMessage(e));
+// The tests' questions while the page says it could not be drawn: App, which answers them, is gone then
+if (document.body.hasAttribute("data-probe"))
+  window.addEventListener("message", ({ data }: MessageEvent<ToTreeWebview>) => {
+    if (data.type === "probe" && document.getElementById("page-error")) void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
+  });
+createRoot(document.getElementById("root")!).render(<PageGuard tell={(e) => host.postMessage(e)}><App /></PageGuard>);
 

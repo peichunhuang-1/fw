@@ -342,6 +342,7 @@ export type ToWebview =
 export type FromWebview =
   | { type: "ready" }
   | { type: "csp"; directive: string; blocked: string }
+  | { type: "pageError"; message: string; stack: string }  // drawing failed, or a handler threw (webview/page_guard.tsx)
   | { type: "add"; item: PaletteItem; box: string | null; x: number; y: number }
   | { type: "connect"; from: string; to: string }
   | { type: "remove"; nodes: string[]; edges: { from: string; to: string }[]; boxes: string[]; groups?: string[] }

@@ -20,6 +20,7 @@
 | A process disappears | The exit code, the crash log, gdb (see below) |
 | A tree produces no output | Whether a required input of a leaf never has a value; `missing_input` in the statistics |
 | A tree's root stays RUNNING | Whether new data causes ticks ([Tree files](../concepts/behavior-tree.md#tree-files)) |
+| A graph, tree or recording tab stays on "Loading…", or says it could not be drawn | Close the tab and open it again, or press **Draw again**; the file is not changed. If it comes back, the Output panel has the error: channel `fw`, or `fw viewer` for a recording |
 | The editor itself misbehaves | The `fw` channel of the Output panel; the Console of `Developer: Toggle Developer Tools` |
 
 ## A handler never runs

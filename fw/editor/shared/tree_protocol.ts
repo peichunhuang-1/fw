@@ -180,6 +180,7 @@ export type ToTreeWebview =
 export type FromTreeWebview =
   | { type: "ready" }
   | { type: "csp"; directive: string; blocked: string }
+  | { type: "pageError"; message: string; stack: string }  // drawing failed, or a handler threw (webview/page_guard.tsx)
   | { type: "add"; kind: string; parent: number[] | null; index: number }
   | { type: "move"; from: number[]; parent: number[]; index: number }
   | { type: "remove"; paths: number[][] }

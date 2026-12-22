@@ -668,12 +668,36 @@ root:
       await until("bound to it", () => leaf.bound?.instance, (i) => i === "slam__t/leaf");
       await until("its colours", () => status(leaf, ""), (v) => v === "failure");
       assert.equal(leaf.liveView()?.keys.x?.slot, "x", "its x is the parent's x");
+      // Following nothing (or a replay, which has no graph): its names are still those the open graph's check read
+      leaf.bind(null);
+      await until("its names", () => leaf.probe({ action: "texts", selector: ".tree-name" }), (t) => Array.isArray(t) && t.length > 0 && !t.includes("…"));
     } finally {
       clearInterval(timer);
       a.agent.request = original;
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
       fs.rmSync(share, { recursive: true, force: true });
     }
+  });
+
+  // A page that cannot be drawn was black, with nothing said anywhere (the clean-room test of 0.3.0-rc.2)
+  test("a page that fails to draw says why, tells the log, and draws again", async () => {
+    const { session } = await openTree(TREE);
+    await until("the cards", () => count(session, ".tree-card"), (n) => n === 5);
+    const page = session as unknown as { post(m: unknown): void };
+    page.post({ type: "live", live: { state: "active" } });  // no nodes: reading them throws as the cards are drawn
+    await until("the message", () => count(session, "#page-error"), (n) => n === 1);
+    assert.match(String(await session.probe({ action: "text", selector: "#page-error" })), /could not be drawn: .*undefined/);
+    await until("told", () => session.pageErrors, (e) => e.some((m) => m.startsWith("drawing failed: ")));
+    assert.equal(await session.probe({ action: "click", selector: "#page-retry" }), true);
+    await until("the cards again", () => count(session, ".tree-card"), (n) => n === 5);
+    assert.equal(await count(session, "#page-error"), 0);
+    // The graph's page, the same
+    const { gs } = await openGraph(`${GRAPH_HEAD}      a: { algorithm: sample_double }\n`);
+    await until("the block", () => graphCount(gs, '.react-flow__node[data-id="a"]'), (n) => n === 1);
+    (gs as unknown as { post(m: unknown): void }).post({ type: "palette", items: null, failure: null, hint: null });
+    await until("the message", () => graphCount(gs, "#page-error"), (n) => n === 1);
+    assert.equal(await gs.probe({ action: "click", selector: "#page-retry" }), true);
+    await until("the block again", () => graphCount(gs, '.react-flow__node[data-id="a"]'), (n) => n === 1);
   });
 
   // ---- The graph's side (S6e) ----

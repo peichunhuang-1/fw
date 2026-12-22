@@ -45,6 +45,24 @@ suite("fw viewer", () => {
     assert.equal(h.end, ms(2000));
   });
 
+  test("a page that fails to draw says why, and draws again", async () => {
+    const v = await api();
+    await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(front), "fw.mcap");
+    const p: ReplayPanel = await until("the panel", () => v.__test.panels().find((x) => x.paths[0] === front));
+    await p.ready;
+    await until("the page to draw", () => p.rendered);
+    assert.deepEqual(p.pageErrors, []);
+    const toPage = p.panels!["post"];
+    toPage({ op: "cursor", t: 0, playing: false, speed: 1, run: -1, states: null as never });
+    await until("the page to say what failed", () => p.pageErrors.length > 0);
+    assert.match(p.pageErrors[0], /^drawing failed: .*length/);
+    // The page draws an init again only if its guard kept a page to press the button on
+    p.rendered = undefined;
+    toPage({ op: "redraw" });
+    assert.deepEqual(await until("the page to draw again", () => p.rendered), { blocks: 2, channels: 7 });
+    assert.equal(p.pageErrors.length, 1);
+  });
+
   test("the cursor: steps, root completions, the API's reads", async () => {
     const v = await api();
     await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(front), "fw.mcap");

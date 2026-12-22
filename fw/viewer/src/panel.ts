@@ -20,6 +20,8 @@ export class ReplayPanel {
   readonly paths: string[];
   replay: Replay | undefined;
   rendered: { blocks: number; channels: number } | undefined;  // what the page last drew (tests)
+  readonly pageErrors: string[] = [];  // what the page said went wrong in it (tests)
+  log: vscode.OutputChannel | undefined;
   readonly ready: Promise<Replay | undefined>;
   #webview: vscode.Webview;
   #disposables: vscode.Disposable[] = [];
@@ -220,6 +222,10 @@ export class ReplayPanel {
       case "rendered":
         this.rendered = { blocks: m.blocks, channels: m.channels };
         return;
+      case "pageError":
+        this.pageErrors.push(m.message);
+        this.log?.appendLine(`${new Date().toISOString()} ${this.paths.map((p) => path.basename(p)).join(", ")}: the page: ${m.message}\n${m.stack}`);
+        return;
     }
     if (!r || this.panels?.receive(m)) return;
     // Moved by hand: a live window stops following (S5-2)
@@ -334,7 +340,7 @@ function html(webview: vscode.Webview, extensionUri: vscode.Uri): string {
 <title>fw replay</title>
 </head>
 <body>
-<div id="root"></div>
+<div id="root"><p class="loading">Loading the viewer… If this stays, close the tab and open it again.</p></div>
 <script nonce="${nonce}" src="${js}"></script>
 </body>
 </html>`;

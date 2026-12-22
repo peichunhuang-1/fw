@@ -44,7 +44,7 @@ GitHub 上要使用者做的：fw_sim 的 `main` 加 ruleset，要求 `ci` 通�
 
 | # | 沒測的 | 怎麼測 | 依賴 |
 |---|---|---|---|
-| 1 | fw-host 的完整流程（New project → docker pull → `fw new`） | ui-lab 任務，對 `0.3.0-rc.1` 的發布檔，自己的分支 | rc.1 |
+| 1 | fw-host 的完整流程（New project → docker pull → `fw new`） | **已做（2026-12-22）**：[ui-lab/findings/09](../../ui-lab/findings/09-host-new-upgrade.md)，對 `0.3.0-rc.1` 的發布檔；找到的三個問題已修，在 rc.2 | rc.1 |
 | 2 | 0.2 → 0.3 的升級（`fw robots migrate` 在真的舊專案上） | **已做（2026-12-22）**：`ACCEPT_FROM=<0.2.1 映像> fw/docker/accept_base.sh <rc.1 映像>`：舊映像建專案並 build，改 `FROM`、migrate（另一個專案有自己的 `/robots` 與別的 mount）、舊 build 直接跑、重建後整套驗收。通過；release.yml 也跑（從最新的前一個正式版）。`FW_ABI_VERSION` 兩版都是 13，abidiff 相容，所以舊 build 是 `ok` | rc.1 |
 | 3 | 範例專案在 0.3 的 base 上 | **已做**：分支 CI 的 examples job；升到 rc.1 的 PR：diffbot_fw #6（migrate 改的 devcontainer）、orb_slam3_fw #8 | 2.2 |
 | 4 | arm64 + Cyclone | **已做**：`main` 的 arm64 job、rc.1 的 arm64 建置與驗收 | 2.2 |

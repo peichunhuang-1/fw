@@ -63,7 +63,7 @@ import { treeRelative } from "./tree_editor";
 import { blockTrees, tapRequest, treeInstances } from "../shared/tree_live";
 import type { TreeInstance } from "../shared/tree_live";
 import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
-import { TREE_SUFFIX, listInstalledTrees, listTreeFiles, treeBlockName, treePaletteItems } from "./tree_files";
+import { TREE_SUFFIX, installedTreePath, listInstalledTrees, listTreeFiles, treeBlockName, treePaletteItems } from "./tree_files";
 import { parse as parseYaml } from "yaml";
 
 const CHECK_DEBOUNCE_MS = 300;
@@ -305,6 +305,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
           this.cspViolations.push(`${m.directive}: ${m.blocked}`);
           this.editor.log.appendLine(`webview blocked by its content security policy: ${m.directive}: ${m.blocked}`);
           break;
+        case "pageError":
+          this.pageErrors.push(m.message);
+          this.editor.log.appendLine(`${this.doc.uri.fsPath}: graph page: ${m.message}\n${m.stack}`);
+          break;
         case "answer":
           this.answered(m.id, m.value);
           break;
@@ -495,10 +499,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   // An installed package's tree file (pkg://<pkg>/<rel>) in the first prefix that has the package; null when none does
   installedTreeFile(tree: string): string | null {
-    const rest = tree.slice("pkg://".length);
-    const pkg = rest.slice(0, rest.indexOf("/"));
-    const prefix = this.prefixes.find((p) => fs.existsSync(path.join(p, "share", pkg)));
-    return prefix ? path.join(prefix, "share", pkg, "trees", ...rest.slice(pkg.length + 1).split("/")) : null;
+    return installedTreePath(this.prefixes, tree);
   }
 
   // The tree files the last check read, with their ports and SubTrees: an installed tree's view shows them
@@ -2709,7 +2710,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
 <link rel="stylesheet" href="${file("webview.css")}">
 </head>
 <body${testing ? " data-probe" : ""}${group === undefined ? "" : ` data-group="${group.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}"`}>
-<div id="root"></div>
+<div id="root"><p id="page-loading">Loading the graph… If this stays, close the tab and open it again.</p></div>
 <script nonce="${nonce}" src="${file("webview.js")}"></script>
 </body>
 </html>`;
