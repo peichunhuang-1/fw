@@ -9,6 +9,7 @@
 
 #include "fw/registry.hpp"
 #include "number_text.hpp"
+#include "text.hpp"
 
 namespace fw {
 
@@ -103,6 +104,7 @@ std::string float_text(F v) {
 }
 }  // namespace
 
+std::string quoted_text(const std::string& s) { return internal::json_string(s); }  // also a YAML string
 std::string param_text(double v) { return float_text(v); }
 std::string param_text(float v) { return float_text(v); }
 

@@ -165,7 +165,8 @@ bool parse_param(const std::string& s, std::int64_t& v);
 bool parse_param(const std::string& s, std::uint64_t& v);
 bool parse_param(const std::string& s, double& v);
 std::string param_text(double v);
-std::string param_text(float v);  // the float's own digits: 0.1, not 0.10000000149011612
+std::string param_text(float v);                // the float's own digits: 0.1, not 0.10000000149011612
+std::string quoted_text(const std::string& s);  // "in quotes", a line break as \n
 
 template <class F>
 std::string type_name_of() {
@@ -273,9 +274,7 @@ std::string struct_text(const S& v);
 template <class F>
 std::string to_param_text(const F& v) {
     if constexpr (std::is_same_v<F, std::string>) {
-        std::string q = "\"";
-        for (char c : v) q += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
-        return q + "\"";
+        return quoted_text(v);
     } else if constexpr (std::is_same_v<F, bool>) {
         return v ? "true" : "false";
     } else if constexpr (std::is_floating_point_v<F>) {

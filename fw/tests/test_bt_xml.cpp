@@ -480,6 +480,25 @@ root:
 }
 
 // __ in an ID is a folder; / and ___ are refused. W5: the only tree may go without ID
+TEST_CASE(port_names_fw_cannot_write) {
+    // BT.CPP takes goal-x as a port's name; a tree file with it would not be read
+    auto r = fw::btxml::import_xml(put("p.xml", std::string(kHead) + R"(
+  <BehaviorTree ID="main"><Sequence>
+    <MoveTo goal="{goal}" goal-x="1"/>
+    <SubTree ID="sub" to.dock="{goal}" speed="{sp-1}"/>
+  </Sequence></BehaviorTree>
+  <BehaviorTree ID="sub"><AlwaysSuccess/></BehaviorTree>
+  <TreeNodesModel><SubTree ID="sub"><input_port name="at:end"/></SubTree></TreeNodesModel>
+</root>)"),
+                                   "trees", catalog());
+    const auto& e = r.report.errors;
+    CHECK(any_note(e, "<MoveTo> port 'goal-x' is not a name in fw (letters, digits and _"));
+    CHECK(any_note(e, "<SubTree> port 'to.dock' is not a name in fw"));
+    CHECK(any_note(e, "<SubTree> speed: the key 'sp-1' is not a name in fw"));
+    CHECK(any_note(e, "TreeNodesModel: SubTree 'sub' port 'at:end' is not a name in fw"));
+    CHECK(e.size() == 4 && r.files.empty());
+}
+
 TEST_CASE(ids_and_trees_without_id) {
     const auto xml = put("f.xml", std::string(kHead) + R"(
   <BehaviorTree ID="home"><SubTree ID="dock__station"/></BehaviorTree>
@@ -499,6 +518,15 @@ TEST_CASE(ids_and_trees_without_id) {
         any_note(r3.report.errors, "BehaviorTree ID 'a/b'") && any_note(r3.report.errors, "BehaviorTree ID 'c___d'") &&
         any_note(r3.report.errors, "BehaviorTree ID 'e____f'") && any_note(r3.report.errors, "BehaviorTree ID '__g'"));
     CHECK(r3.files.empty());
+    // The same for a SubTree whose tree is in another file, and an ID that would give trees/i..tree.yaml
+    const auto elsewhere = put("f4.xml", std::string(kHead) + R"(
+  <BehaviorTree ID="home"><Sequence><SubTree ID="dock"/><SubTree ID="go #1"/><SubTree ID="i."/></Sequence></BehaviorTree>
+</root>)");
+    auto r6 = fw::btxml::import_xml(elsewhere, "trees", catalog());
+    CHECK(any_note(r6.report.warnings, "SubTree 'dock' is not in this XML"));
+    CHECK(any_note(r6.report.errors, "SubTree ID 'go #1': it names the tree file"));
+    CHECK(any_note(r6.report.errors, "SubTree ID 'i.': it names the tree file"));
+    CHECK(r6.report.errors.size() == 2 && r6.files.empty());
     // W5
     const auto lone = put("lone_tree.xml",
                           std::string(kHead) + R"(<BehaviorTree><AlwaysSuccess/></BehaviorTree></root>)");

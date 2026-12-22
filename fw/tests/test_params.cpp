@@ -189,6 +189,30 @@ TEST_CASE(canonical_text_ignores_layout) {
     CHECK(fw::param_canonical(a) != fw::param_canonical(c));
 }
 
+// A value written on one line, as fw params commit and fw param do, is the same value when it is read again
+TEST_CASE(flow_text_reads_back) {
+    for (const std::string text : {"a: -5",        "a: -.inf",
+                                   "a: true",      "a: 'true'",
+                                   "a: '5'",       "a: null",
+                                   "a: ''",        "a: base/link é",
+                                   "a: \"x\\ny\"", "a: |\n  two\n  lines\n",
+                                   "a: x, y",      "a: http://host:80/#top",
+                                   "a: '?'",       "a: ---",
+                                   "a: ...",       "a: '- b'",
+                                   "a: ' b '",     "a: 'it''s \"so\"'",
+                                   "'b, c': 1",    "'b: c': {d: [1, 'e]', 'f}']}",
+                                   "'': 1",        "a: [[], {}, [{x: '-'}]]"}) {
+        const auto n = fw::parse_param_yaml(text, "f.yaml");
+        const std::string flow = fw::param_flow(n);
+        CHECK(flow.find('\n') == std::string::npos);
+        CHECK(fw::param_canonical(fw::parse_param_yaml(flow, "flow")) == fw::param_canonical(n));
+        for (const auto& item : n.items)
+            CHECK(fw::param_canonical(fw::parse_param_yaml(fw::param_flow(item), "flow")) == fw::param_canonical(item));
+    }
+    const auto n = fw::parse_param_yaml("{gain: 0.5, frame: base_link, dock: a b, on: true, text: '1'}", "f.yaml");
+    CHECK(fw::param_flow(n) == "{gain: 0.5, frame: base_link, dock: a b, on: true, text: \"1\"}");
+}
+
 TEST_CASE(number_text) {
     CHECK(fw::detail::param_text(0.1) == "0.1" && fw::detail::param_text(5.0) == "5" &&
           fw::detail::param_text(-1.0 / 0.0) == "-.inf" && fw::detail::param_text(std::nan("")) == ".nan");

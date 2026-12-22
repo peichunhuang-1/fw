@@ -548,6 +548,9 @@ if(BUILD_TESTING)
   add_executable(test_yaml_edit tests/test_yaml_edit.cpp)
   target_link_libraries(test_yaml_edit PRIVATE fw_graph)
   add_test(NAME yaml_edit COMMAND test_yaml_edit)
+  add_executable(test_damaged_files tests/test_damaged_files.cpp)
+  target_link_libraries(test_damaged_files PRIVATE fw_graph fw_bt_xml fw_rec ${FW_MCAP_TARGET})
+  add_test(NAME damaged_files COMMAND test_damaged_files ${CMAKE_CURRENT_SOURCE_DIR})
   add_executable(test_pending tests/test_pending.cpp)
   target_link_libraries(test_pending PRIVATE fw_graph)
   add_test(NAME pending COMMAND test_pending)
@@ -1025,7 +1028,7 @@ endif()
 # the docs' and these, which run no box: a new test has it until it is named here.
 set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
 manifest_ros|rules|line_ends|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
-graph_file|text|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
+graph_file|text|damaged_files|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
   set(fw_domain 1)

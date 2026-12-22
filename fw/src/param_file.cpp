@@ -1,10 +1,13 @@
 #include "fw/param_file.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
 
 #include <yaml-cpp/yaml.h>
+
+#include "text.hpp"
 
 namespace fw {
 
@@ -129,15 +132,26 @@ const ParamNode* param_pointer(const ParamNode& root, std::string_view pointer, 
     return n;
 }
 
+namespace {
+// Text that reads as itself without quotes, alone and inside [ ] and { }. What this leaves out is never a number,
+// true or null: in quotes it is the same value
+bool plain_anywhere(const std::string& s) {
+    if (s.empty() || s.front() == ' ' || s.back() == ' ') return false;
+    if (s.front() == '-' && s.find_first_of("0123456789.") != 1) return false;  // "-", "- a", "---"
+    if (s.compare(0, 3, "...") == 0 || s.compare(0, 3, internal::kByteOrderMark) == 0) return false;
+    return std::none_of(s.begin(), s.end(), [](unsigned char c) {
+        return c < 0x20 || std::string_view(",[]{}:?#&*!|>'\"%@`").find(static_cast<char>(c)) != std::string_view::npos;
+    });
+}
+std::string flow_scalar(const std::string& s, bool quoted) {
+    return quoted || !plain_anywhere(s) ? detail::quoted_text(s) : s;
+}
+}  // namespace
+
 std::string param_flow(const ParamNode& n) {
     switch (n.kind) {
         case ParamNode::Kind::null: return "null";
-        case ParamNode::Kind::scalar: {
-            if (!n.quoted) return n.scalar;
-            std::string q = "\"";
-            for (char c : n.scalar) q += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
-            return q + "\"";
-        }
+        case ParamNode::Kind::scalar: return flow_scalar(n.scalar, n.quoted);
         case ParamNode::Kind::sequence: {
             std::string s = "[";
             for (std::size_t i = 0; i < n.items.size(); ++i) s += (i ? ", " : "") + param_flow(n.items[i]);
@@ -146,7 +160,7 @@ std::string param_flow(const ParamNode& n) {
         case ParamNode::Kind::map: {
             std::string s = "{";
             for (std::size_t i = 0; i < n.items.size(); ++i)
-                s += (i ? ", " : "") + n.keys[i].name + ": " + param_flow(n.items[i]);
+                s += (i ? ", " : "") + flow_scalar(n.keys[i].name, false) + ": " + param_flow(n.items[i]);
             return s + "}";
         }
     }

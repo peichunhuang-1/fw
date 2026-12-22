@@ -167,6 +167,7 @@ struct Use {
 
 // A tree ID is the tree file's path with __ for / (BT.CPP refuses / in IDs)
 const std::string kIdSep = "__";
+const std::string kNotAName = "is not a name in fw (letters, digits and _, starting with a letter)";
 
 std::string replaced(std::string s, const std::string& from, const std::string& to) {
     for (auto at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size()))
@@ -321,7 +322,7 @@ private:
                 order_.push_back(id);
                 tree_el_[id] = e;
             } else if (tag == "TreeNodesModel") {
-                read_models(e, file);
+                read_models(e);
             } else {
                 warning(file, e->GetLineNum(),
                         "<" + tag + "> is not read (fw reads <BehaviorTree>, <TreeNodesModel> and <include>)");
@@ -346,15 +347,15 @@ private:
         std::stringstream ss(path);
         std::string s;
         while (std::getline(ss, s, '/')) {
-            if (!std::regex_match(s, seg) || s.find("..") != std::string::npos || s == ".")
+            if (!std::regex_match(s, seg) || (s + ".").find("..") != std::string::npos)
                 return how +
-                       ", so each part is letters, digits, _, - and . (no spaces, no .., no empty part between "
-                       "__); rename the tree in the XML";
+                       ", so each part is letters, digits, _, - and . (no spaces, no .., no . at its end, no empty "
+                       "part between __); rename the tree in the XML";
         }
         return {};
     }
 
-    void read_models(const XMLElement* m, const std::string& file) {
+    void read_models(const XMLElement* m) {
         for (const XMLElement* e = m->FirstChildElement(); e; e = e->NextSiblingElement()) {
             const char* id = e->Attribute("ID");
             if (!id) continue;
@@ -372,7 +373,6 @@ private:
             }
             models_[id] = std::move(md);
         }
-        (void)file;
     }
 
     // ---- nodes ----
@@ -458,13 +458,17 @@ private:
             v.text = raw;
             return v;
         }
-        if (!plain_name(v.text))
-            error(file, line,
-                  what + ": '" + v.text +
-                      "' cannot be a key's name in fw (letters, digits and _, starting with a letter)");
+        if (!plain_name(v.text)) error(file, line, what + ": the key '" + v.text + "' " + kNotAName);
         else if (v.text == "status")
             error(file, line, what + ": 'status' is the behavior block's built-in output in fw; rename the key");
         return v;
+    }
+
+    // An attribute of a SubTree or of a BT algorithm is a port of the tree file's node
+    void add_port(INode& n, const std::string& name, const std::string& raw, const std::string& file) {
+        const std::string what = "<" + n.kind + "> ";
+        if (!plain_name(name)) error(file, n.line, what + "port '" + name + "' " + kNotAName + "; rename the port");
+        else n.ports.emplace_back(name, value(raw, name, file, n.line, what + name));
     }
 
     INode node(const XMLElement* e, ITree& t, std::set<std::string>& names) {
@@ -548,7 +552,7 @@ private:
                 if (an == "tree")
                     error(file, n.line,
                           what + " port 'tree': fw tree files use tree for the SubTree's file; rename the port");
-                else n.ports.emplace_back(an, value(av, an, file, n.line, what + " " + an));
+                else add_port(n, an, av, file);
             } else if (n.builtin) {
                 builtin_param(n, an, av, file, what);
             } else {
@@ -556,7 +560,7 @@ private:
                     error(file, n.line, what + " port '" + an + "': child and children are reserved in fw tree files");
                     continue;
                 }
-                n.ports.emplace_back(an, value(av, an, file, n.line, what + " " + an));
+                add_port(n, an, av, file);
             }
         }
         if (n.subtree) {
@@ -710,11 +714,13 @@ private:
         if (n.subtree) {
             const std::string& id = n.params.front().second;
             auto it = trees_.find(id);
-            if (it == trees_.end())
+            if (it != trees_.end()) it->second.used = true;
+            else if (const auto why = id_problem(id); !why.empty())
+                error(in.file, n.line, "SubTree ID '" + id + "': " + why);
+            else
                 warning(in.file, n.line,
                         "SubTree '" + id + "' is not in this XML: the tree file names " + path_of(id) +
                             ", which has to exist");
-            else it->second.used = true;
         }
         for (const auto& c : n.children) mark_used(c, in);
     }
@@ -769,7 +775,9 @@ private:
         };
         const auto m = models_.find(t.id);
         if (m != models_.end() && m->second.cls == "SubTree") {
-            for (const auto& p : m->second.ports) add(p.name, p.type, p.dir != PortDir::in);
+            for (const auto& p : m->second.ports)
+                if (plain_name(p.name)) add(p.name, p.type, p.dir != PortDir::in);
+                else error(t.file, t.line, "TreeNodesModel: SubTree '" + t.id + "' port '" + p.name + "' " + kNotAName);
             t.iface_known = true;
         }
         for (const auto& id : order_) {
