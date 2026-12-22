@@ -63,6 +63,31 @@ inline std::vector<std::string> split(std::string_view s, char separator) {
     }
 }
 
+// Every line of the text ends with \r\n, as Windows editors write
+inline bool windows_line_ends(std::string_view text) {
+    bool any = false;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '\n') continue;
+        if (i == 0 || text[i - 1] != '\r') return false;
+        any = true;
+    }
+    return any;
+}
+
+// The text with \r\n for each \n
+inline std::string with_windows_line_ends(std::string_view text) {
+    std::string out;
+    out.reserve(text.size() + text.size() / 16);
+    for (const char c : text) {
+        if (c == '\n' && (out.empty() || out.back() != '\r')) out += '\r';
+        out += c;
+    }
+    return out;
+}
+
+// The byte order mark some Windows editors put before a UTF-8 text
+inline constexpr std::string_view kByteOrderMark = "\xEF\xBB\xBF";
+
 // The folders of AMENT_PREFIX_PATH, in its order
 inline std::vector<std::string> ament_prefixes() {
     const char* env = std::getenv("AMENT_PREFIX_PATH");

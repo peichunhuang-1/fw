@@ -1,10 +1,12 @@
 #include "fw/yaml_edit.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 
 #include <yaml-cpp/yaml.h>
 
 #include "fw/param_file.hpp"
+#include "text.hpp"
 
 namespace fw {
 namespace {
@@ -313,7 +315,11 @@ void param_set(ParamNode& root, const std::string& pointer, ParamNode value) {
 std::string edit_yaml(const std::string& text, const std::vector<YamlEdit>& edits, const std::string& file,
                       std::vector<std::string>* notes) {
     ParamNode expected = parse_param_yaml(text, file);
-    std::string out = text;
+    // Edited without a byte order mark and with \n; the file keeps its own
+    const bool mark = internal::starts_with(text, internal::kByteOrderMark);
+    const bool windows = internal::windows_line_ends(text);
+    std::string out = text.substr(mark ? internal::kByteOrderMark.size() : 0);
+    if (windows) out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
     for (const auto& e : edits) {
         ParamNode v;
         try {
@@ -339,7 +345,8 @@ std::string edit_yaml(const std::string& text, const std::vector<YamlEdit>& edit
         throw std::runtime_error(file +
                                  ": the edited file would not read back as intended; nothing was written (edit "
                                  "it by hand)");
-    return out;
+    if (windows) out = internal::with_windows_line_ends(out);
+    return (mark ? std::string(internal::kByteOrderMark) : std::string()) + out;
 }
 
 }  // namespace fw

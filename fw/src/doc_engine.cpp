@@ -524,6 +524,7 @@ struct SourceCache {
         if (it != by_path.end()) return it->second;
         std::string txt;
         read_text(p, txt);
+        if (starts_with(txt, internal::kByteOrderMark)) txt.erase(0, internal::kByteOrderMark.size());
         auto ls = split_lines(txt);
         // Extract leading comment block near top of file (after #pragma once)
         std::string hdr;

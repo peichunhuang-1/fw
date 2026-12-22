@@ -27,9 +27,10 @@ void check_params_dual_defaults(const Shown& old_shown, const std::string& file_
 
 // The project's own types: their C++ names, headers and libraries
 void know_own_types(const std::string& root, const std::map<std::string, std::string>& unsaved, ScaffoldTypes& types);
-// The wanted #include lines the file does not have, after the last one before limit
-void add_missing_includes(const std::string& raw, std::size_t limit, const std::vector<std::string>& wanted,
-                          std::vector<RawEdit>& edits);
+// The wanted #include lines the file (its path in the project, its text) does not have, after the last one before
+// limit; never one of itself
+void add_missing_includes(const std::string& rel, const std::string& raw, std::size_t limit,
+                          const std::vector<std::string>& wanted, std::vector<RawEdit>& edits);
 // CMakeLists.txt and package.xml, as the change needs them
 void add_build_edits(const BuildNeeds& needs, const std::vector<BuildFileChange>& changes, EditPlan& plan);
 

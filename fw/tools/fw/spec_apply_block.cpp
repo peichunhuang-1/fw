@@ -957,7 +957,7 @@ private:
                 break;
             }
         wanted.insert(wanted.end(), types_.includes.begin(), types_.includes.end());
-        add_missing_includes(raw_, shown_.reg_span.start, wanted, edits_);
+        add_missing_includes(shown_.file, raw_, shown_.reg_span.start, wanted, edits_);
     }
 
     const std::string& root_;

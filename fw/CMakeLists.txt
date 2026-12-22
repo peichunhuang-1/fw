@@ -962,6 +962,11 @@ if(BUILD_TESTING)
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_stubs_scratch ${CMAKE_CXX_COMPILER}
                 ${CMAKE_CURRENT_SOURCE_DIR}/include)
       set_tests_properties(fw_spec_stubs PROPERTIES TIMEOUT 600)
+      # A project saved with \r\n line ends or a byte order mark reads the same, and edits keep its line ends
+      add_test(NAME line_ends
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_line_ends.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/line_ends_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(line_ends PROPERTIES TIMEOUT 300)
       add_test(NAME rules
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/rules" ${CMAKE_CURRENT_SOURCE_DIR})
@@ -1016,7 +1021,7 @@ endif()
 # docker/stress.sh runs again and again on 2 CPUs (CONTRIBUTING.md, "Before a pull request"). Every test has it but
 # the docs' and these, which run no box: a new test has it until it is named here.
 set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
-manifest_ros|rules|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
+manifest_ros|rules|line_ends|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
 graph_file|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)

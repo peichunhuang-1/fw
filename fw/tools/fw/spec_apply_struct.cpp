@@ -677,7 +677,7 @@ private:
         std::vector<std::string> wanted;
         for (const auto& h : std_headers_) wanted.push_back("#include <" + h + ">");
         wanted.insert(wanted.end(), types_.includes.begin(), types_.includes.end());
-        add_missing_includes(raw_, before, wanted, edits_);
+        add_missing_includes(shown_.file, raw_, before, wanted, edits_);
     }
     // False, with the plan refused, when the struct is not in the file
     bool find_struct(std::size_t& open, std::size_t& close) {

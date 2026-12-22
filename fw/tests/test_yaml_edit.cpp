@@ -8,9 +8,21 @@
 
 namespace {
 
+std::string windows(std::string text) {
+    for (std::size_t at = 0; (at = text.find('\n', at)) != std::string::npos; at += 2) text.insert(at, "\r");
+    return text;
+}
+
+// The edited text. Saved by a Windows editor (\r\n, a byte order mark) the same file has the same edit, and keeps both
 std::string edit(const std::string& text, const std::vector<fw::YamlEdit>& e,
                  std::vector<std::string>* notes = nullptr) {
-    return fw::edit_yaml(text, e, "f.yaml", notes);
+    const std::string mark = "\xEF\xBB\xBF";
+    const std::string out = fw::edit_yaml(text, e, "f.yaml", notes);
+    CHECK(fw::edit_yaml(mark + text, e, "f.yaml") == mark + out);
+    if (text.find('\n') == std::string::npos) return out;  // no line end to follow
+    CHECK(fw::edit_yaml(windows(text), e, "f.yaml") == windows(out));
+    CHECK(fw::edit_yaml(mark + windows(text), e, "f.yaml") == mark + windows(out));
+    return out;
 }
 
 std::string error_of(const std::string& text, const std::vector<fw::YamlEdit>& e) {

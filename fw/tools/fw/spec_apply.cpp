@@ -68,10 +68,10 @@ void know_own_types(const std::string& root, const std::map<std::string, std::st
     for (const auto& t : collect_types(root, unread, unsaved)) types.know(t);
 }
 
-void add_missing_includes(const std::string& raw, std::size_t limit, const std::vector<std::string>& wanted,
-                          std::vector<RawEdit>& edits) {
+void add_missing_includes(const std::string& rel, const std::string& raw, std::size_t limit,
+                          const std::vector<std::string>& wanted, std::vector<RawEdit>& edits) {
     std::string missing;
-    std::set<std::string> seen;
+    std::set<std::string> seen = {"#include \"" + rel + "\""};
     for (const auto& line : wanted)
         if (!line.empty() && seen.insert(line).second && raw.find(line) == std::string::npos) missing += line + "\n";
     if (missing.empty()) return;
@@ -156,6 +156,7 @@ YAML::Node normalize_spec_node(const std::string& json_text) {
     return root;
 }
 
+// The edits' own lines end with \n; a file whose lines end with \r\n keeps its line ends
 bool apply_edits_to_text(const std::string& orig, const std::vector<TextEdit>& edits, std::string& out,
                          std::string& why) {
     // Build 1-based line start byte offsets (UTF-8 byte columns)
@@ -195,6 +196,7 @@ bool apply_edits_to_text(const std::string& orig, const std::vector<TextEdit>& e
     }
     out = orig;
     for (auto it = spans.rbegin(); it != spans.rend(); ++it) { out.replace(it->s, it->e - it->s, it->text); }
+    if (fw::internal::windows_line_ends(orig)) out = fw::internal::with_windows_line_ends(out);
     return true;
 }
 
