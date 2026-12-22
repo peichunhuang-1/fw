@@ -106,38 +106,14 @@ bool Container::Core::run_lifecycle(HandlerKind kind) {
         for (std::size_t k = 0; k < b.h.size(); ++k) {
             if (b.h[k].d->kind != kind) continue;
             Invocation inv;
-            inv.block = b.desc;
             inv.stamp = clock->now();
-            inv.inputs.assign(b.desc->inputs.size(), nullptr);
-            inv.outputs.resize(b.desc->outputs.size());
-            // Latest ports it USES: guaranteed sources and DEFAULTs have a value; others are fw::Optional
-            std::vector<AnyMsg> used(b.desc->inputs.size());
-            {
-                std::lock_guard<std::mutex> bl(b.mu);
-                for (const auto& u : b.h[k].d->uses)
-                    if (u.input < b.in.size() && b.in[u.input].latest) {
-                        used[u.input] = *b.in[u.input].latest;
-                        inv.inputs[u.input] = &used[u.input];
-                    }
-            }
-            // Resources it USES: no data flows during a transition, so the locks are free; taken as usual
-            // all the same, so a versioned write is published (no version is sent) and TileRefs end
-            Work locks;
-            locks.b = &b;
-            locks.stamp = inv.stamp;
-            take_resources_waiting(b, k, locks);
-            inv.resources = locks.res;
-            inv.resources.resize(b.desc->resources.size(), nullptr);
-            InvCtx ctx(*this, b, k, inv.stamp);
             // Configure-time detection: callbacks run one at a time, so the change is this block's;
             // fw::parallel_for pools are the framework's and do not count
             const bool measure = (kind == HandlerKind::configure || kind == HandlerKind::activate) &&
                                  configure_detection();
             const std::int64_t t0 = measure ? internal::process_threads() : 0, f0 = fw_threads;
             std::string error;
-            const bool done = call(b, k, inv, ctx, &error);
-            locks.ok = done;
-            release_resources(locks, false);
+            const bool done = call_held(b, k, inv, false, error);  // no data flows now: no version is sent
             ok = done && ok;
             // Transitions that cannot be undone go on; the block reports error. After cleanup the block
             // is gone, so the box keeps it until it is activated again.
@@ -150,8 +126,6 @@ bool Container::Core::run_lifecycle(HandlerKind kind) {
                 }
             }
             if (measure && t0 > 0) b.configure_created += internal::process_threads() - t0 - (fw_threads - f0);
-            for (auto& dr : ctx.replies) finish_call(dr.record, dr.status, std::move(dr.response), std::move(dr.error));
-            b.h[k].calls.add();
         }
         const auto extra = static_cast<std::int64_t>(b.threads) - 1;
         if ((kind == HandlerKind::configure || kind == HandlerKind::activate) && !b.thread_warned &&

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -22,6 +23,19 @@
 #include "fw/param_file.hpp"
 
 using namespace std::chrono_literals;
+
+namespace {
+struct Hold {  // a service
+    struct Request {
+        int id = 0;
+    };
+    struct Response {
+        std::string why;
+    };
+};
+}  // namespace
+FW_REGISTER_TYPE(Hold::Request, "test_device/HoldRequest")
+FW_REGISTER_TYPE(Hold::Response, "test_device/HoldResponse")
 
 namespace {
 
@@ -132,6 +146,25 @@ struct Half {
     void safe_stop(fw::StopReason, fw::Optional<int>& a) { a = 0; }
 };
 
+// An actuator that answers its open request when it stops, and a caller of it
+struct Gripper {
+    std::optional<fw::Responder<Hold>> kept;
+    void on_cmd(fw::Context& ctx, const int&) { ctx.report(fw::Health::error, "driver chip error"); }
+    void on_hold(const Hold::Request&, fw::Responder<Hold> r) {
+        kept.emplace(std::move(r));
+        note("held");
+    }
+    void safe_stop(fw::StopReason why) {
+        if (kept && *kept) kept->reply({std::string("stopped:") + fw::to_string(why)});
+    }
+};
+struct Holder {
+    void on_go(fw::Context& ctx, const int& id) { ctx.call("hold", Hold::Request{id}); }
+    void on_reply(const fw::Reply<Hold>& r) {
+        note("reply:" + (r.ok() ? r.response().why : std::string(fw::to_string(r.status()))));
+    }
+};
+
 std::atomic<int> to_send{0};
 void counter(fw::DriverContext& ctx) {  // sends to_send values, then ends
     for (int i = 0; i < to_send && ctx.ok(); ++i) ctx.emit("out", i + 1, fw::Time{i + 1});
@@ -151,6 +184,10 @@ FW_REGISTER_DEVICE(Motor, OUTPUTS(("speed", int)), ON_READ(&Motor::read), ON(("c
 FW_REGISTER_ALGORITHM_CLASS(Watch, INPUTS(("v", int, trigger, QUEUE(64, drop_oldest))));
 FW_REGISTER_ALGORITHM_CLASS(Lamp, INPUTS(("v", int, trigger), ("limit", int, latest)),
                             SAFE_STOP(&Lamp::safe_stop, USES("limit")));
+FW_REGISTER_ALGORITHM_CLASS(Gripper, ON(("cmd", int, trigger), &Gripper::on_cmd),
+                            SERVES(("hold", Hold), &Gripper::on_hold), SAFE_STOP(&Gripper::safe_stop));
+FW_REGISTER_ALGORITHM_CLASS(Holder, ON(("go", int, trigger), &Holder::on_go, USES("hold")),
+                            CALLS(("hold", Hold, TIMEOUT(2s)), &Holder::on_reply));
 FW_REGISTER_DRIVER(counter, OUTPUTS(("out", int)));
 FW_PARAMS(Limits, FIELD(max_speed), FIELD(brake, DEFAULT("hold")))
 FW_REGISTER_ALGORITHM_CLASS(Limited, INPUTS(("limits", Limits, latest)), OUTPUTS(("out", int)),
@@ -432,6 +469,23 @@ TEST_CASE(restart_stops_the_old_instance_first) {
     CHECK(e.size() >= 6 && e[1] == "cmd:-2" && e[2] == "write:-2" && e[3] == "stop:error" && e[4] == "write:0" &&
           e[5] == "deactivate");
     c.shutdown();
+}
+
+// What SAFE_STOP answers is sent, also when it runs outside the scheduler (a restart, deactivate)
+TEST_CASE(a_reply_made_in_safe_stop_reaches_the_caller) {
+    reset();
+    fw::GraphSpec g;
+    g.add("gripper", "Gripper").add("holder", "Holder").connect("holder.hold", "gripper.hold");
+    g.block("gripper").on_error = fw::OnError::restart;
+    g.block("gripper").restart_backoff = 20ms;
+    fw::Container c(g, {nullptr, {}});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    c.push("holder.go", fw::make_msg(1, fw::Time{1}));
+    CHECK(wait_until([] { return count("held") == 1; }));
+    c.push("gripper.cmd", fw::make_msg(1, fw::Time{2}));  // reports error: stopped, rebuilt
+    CHECK(wait_until([] { return count("reply:stopped:error") == 1; }));
+    c.shutdown();
+    CHECK(count("reply:timeout") == 0 && count("reply:abandoned") == 0);
 }
 
 TEST_CASE(eos_calls_safe_stop) {

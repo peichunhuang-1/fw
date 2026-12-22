@@ -532,6 +532,38 @@ void Container::Core::post_safe_stop(BlockRt& b, StopReason why) {
     if (auto w = claim(b)) post(std::move(*w));
 }
 
+// A handler called on this thread, outside the scheduler, by who holds the block: a transition's, a restart's,
+// SAFE_STOP. It has the latest ports it USES as they are now (guaranteed sources and DEFAULTs have a value; others are
+// fw::Optional), and its resources, locked as usual, so that a versioned write is published and TileRefs end. The
+// replies it makes are sent; inv.outputs are the caller's to send. versions: whether what it published is sent too
+bool Container::Core::call_held(BlockRt& b, std::size_t k, Invocation& inv, bool versions, std::string& error) {
+    inv.block = b.desc;
+    inv.inputs.assign(b.desc->inputs.size(), nullptr);
+    inv.outputs.resize(b.desc->outputs.size());
+    std::vector<AnyMsg> used(b.desc->inputs.size());
+    {
+        std::lock_guard<std::mutex> lk(b.mu);
+        for (const auto& u : b.h[k].d->uses)
+            if (u.input < b.in.size() && b.in[u.input].latest) {
+                used[u.input] = *b.in[u.input].latest;
+                inv.inputs[u.input] = &used[u.input];
+            }
+    }
+    Work locks;
+    locks.b = &b;
+    locks.stamp = inv.stamp;
+    take_resources_waiting(b, k, locks);
+    inv.resources = locks.res;
+    inv.resources.resize(b.desc->resources.size(), nullptr);
+    InvCtx ctx(*this, b, k, inv.stamp);
+    locks.ok = call(b, k, inv, ctx, &error);
+    release_resources(locks, versions);
+    for (auto& dr : ctx.replies) finish_call(dr.record, dr.status, std::move(dr.response), std::move(dr.error));
+    b.h[k].calls.add();
+    inv.inputs.clear();  // they pointed to `used`
+    return locks.ok;
+}
+
 // An actuator's SAFE_STOP now, on this thread, outside the scheduler: deactivate and a restart, which hold the
 // block. A pending one runs with its own reason. Nothing when it stopped already. The stop values it emits
 // are written to its devices before this returns.
@@ -547,35 +579,12 @@ void Container::Core::safe_stop_now(BlockRt& b, StopReason why) {
         stamp = stop_stamp(b, clock->now());
     }
     if (!r || !b.inst) return;
-    const std::size_t k = b.actuator->safe_stop;
     Invocation inv;
-    inv.block = b.desc;
     inv.stamp = stamp;
     inv.stop_reason = *r;
-    inv.inputs.assign(b.desc->inputs.size(), nullptr);
-    inv.outputs.resize(b.desc->outputs.size());
-    std::vector<AnyMsg> used(b.desc->inputs.size());
-    {
-        std::lock_guard<std::mutex> bl(b.mu);
-        for (const auto& u : b.h[k].d->uses)
-            if (u.input < b.in.size() && b.in[u.input].latest) {
-                used[u.input] = *b.in[u.input].latest;
-                inv.inputs[u.input] = &used[u.input];
-            }
-    }
-    Work locks;
-    locks.b = &b;
-    locks.stamp = inv.stamp;
-    take_resources_waiting(b, k, locks);
-    inv.resources = locks.res;
-    inv.resources.resize(b.desc->resources.size(), nullptr);
-    InvCtx ctx(*this, b, k, inv.stamp);
-    std::string err;
-    const bool done = call(b, k, inv, ctx, &err);
-    locks.ok = done;
-    release_resources(locks, false);
-    safe_stop_done(b, *r, done, err);
-    b.h[k].calls.add();
+    std::string error;
+    const bool done = call_held(b, b.actuator->safe_stop, inv, false, error);
+    safe_stop_done(b, *r, done, error);
     if (!done) return;
     for (std::size_t j = 0; j < inv.outputs.size(); ++j) {  // no data flows now, except to its devices
         if (!inv.outputs[j]) continue;

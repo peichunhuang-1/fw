@@ -992,6 +992,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     static bool want_safe_stop(BlockRt& b, StopReason why);
     void post_safe_stop(BlockRt& b, StopReason why);
     void safe_stop_now(BlockRt& b, StopReason why);
+    bool call_held(BlockRt& b, std::size_t k, Invocation& inv, bool versions, std::string& error);
     static Time stop_stamp(const BlockRt& b, Time now);  // b.mu held
     void device_write(BlockRt& t, std::size_t port, const AnyMsg& msg);
     void wake_group_of(BlockRt& t);

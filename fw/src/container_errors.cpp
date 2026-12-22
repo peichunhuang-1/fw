@@ -143,36 +143,11 @@ bool Container::Core::lifecycle_one(BlockRt& b, HandlerKind kind, std::string* w
     for (std::size_t k = 0; k < b.h.size(); ++k) {
         if (b.h[k].d->kind != kind) continue;
         Invocation inv;
-        inv.block = b.desc;
         inv.stamp = clock->now();
-        inv.inputs.assign(b.desc->inputs.size(), nullptr);
-        inv.outputs.resize(b.desc->outputs.size());
-        std::vector<AnyMsg> used(b.desc->inputs.size());  // latest ports it USES
-        {
-            std::lock_guard<std::mutex> bl(b.mu);
-            for (const auto& u : b.h[k].d->uses)
-                if (u.input < b.in.size() && b.in[u.input].latest) {
-                    used[u.input] = *b.in[u.input].latest;
-                    inv.inputs[u.input] = &used[u.input];
-                }
-        }
-        Work locks;  // a restart runs while the box is active: its resources are locked as usual
-        locks.b = &b;
-        locks.stamp = inv.stamp;
-        take_resources_waiting(b, k, locks);
-        inv.resources = locks.res;
-        inv.resources.resize(b.desc->resources.size(), nullptr);
-        InvCtx ctx(*this, b, k, inv.stamp);
-        std::string err;
-        const bool called = call(b, k, inv, ctx, &err);
-        locks.ok = called;
-        release_resources(locks);
-        if (!called) {
-            ok = false;
-            if (why && why->empty()) *why = b.h[k].d->name + " threw: " + err;
-        }
-        for (auto& dr : ctx.replies) finish_call(dr.record, dr.status, std::move(dr.response), std::move(dr.error));
-        b.h[k].calls.add();
+        std::string error;
+        if (call_held(b, k, inv, true, error)) continue;
+        ok = false;
+        if (why && why->empty()) *why = b.h[k].d->name + " threw: " + error;
     }
     return ok;
 }
