@@ -1,6 +1,5 @@
 #include "fw/robot_file.hpp"
 
-#include <cstdlib>
 #include <fstream>
 #include <regex>
 #include <sstream>
@@ -9,6 +8,7 @@
 
 #include "fw/sim_protocol.hpp"
 #include "fw/units.hpp"
+#include "number_text.hpp"
 #include "yaml_reader.hpp"
 
 namespace fw {
@@ -98,10 +98,9 @@ private:
         }
         auto number = [](const YAML::Node& v, double& out) {
             if (!v.IsScalar() || v.Tag() == "!") return false;
-            const std::string t = v.Scalar();
-            char* end = nullptr;
-            out = std::strtod(t.c_str(), &end);
-            return !t.empty() && end && *end == '\0';
+            const auto x = detail::decimal(v.Scalar());
+            if (x) out = *x;
+            return x.has_value();
         };
         for (const auto& kv : n) {
             const std::string name = kv.first.Scalar();

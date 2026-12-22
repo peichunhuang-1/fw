@@ -18,6 +18,7 @@
 #include "fw/package_index.hpp"
 #include "fw/robot_file.hpp"
 #include "fw/sim_protocol.hpp"
+#include "number_text.hpp"
 #include "robots_root.hpp"
 #include "fw/tree_file.hpp"
 #include "sha256.hpp"
@@ -1403,9 +1404,8 @@ private:
                 } else if (k == "jitter_warn") {  // 10% (or 10): a part of the period
                     std::string t = x.IsScalar() ? x.Scalar() : std::string();
                     if (!t.empty() && t.back() == '%') t.pop_back();
-                    char* end = nullptr;
-                    const double pct = t.empty() ? -1 : std::strtod(t.c_str(), &end);
-                    if (t.empty() || *end != '\0' || pct <= 0 || pct > 100)
+                    const double pct = detail::decimal(t).value_or(-1);
+                    if (pct <= 0 || pct > 100)
                         error(x,
                               what + " jitter_warn is a part of the period, more than 0% and at most 100%, e.g. 10%");
                     else gr.jitter_warn = pct / 100.0;
@@ -1741,13 +1741,8 @@ private:
 std::optional<Duration> parse_duration(const std::string& text) {
     std::size_t i = 0;
     while (i < text.size() && (std::isdigit(static_cast<unsigned char>(text[i])) || text[i] == '.')) ++i;
-    if (i == 0 || i == text.size()) return std::nullopt;
-    double v = 0;
-    try {
-        std::size_t used = 0;
-        v = std::stod(text.substr(0, i), &used);
-        if (used != i) return std::nullopt;
-    } catch (const std::exception&) { return std::nullopt; }
+    const auto v = detail::decimal(text.substr(0, i));
+    if (!v) return std::nullopt;
     const std::string unit = text.substr(i);
     double scale = 0;
     if (unit == "ns") scale = 1;
@@ -1757,7 +1752,7 @@ std::optional<Duration> parse_duration(const std::string& text) {
     else if (unit == "m") scale = 60e9;
     else if (unit == "h") scale = 3600e9;
     else return std::nullopt;
-    return Duration(static_cast<std::int64_t>(std::llround(v * scale)));
+    return Duration(static_cast<std::int64_t>(std::llround(*v * scale)));
 }
 
 GraphFileResult parse_graph_text(const std::string& text, const std::string& path,

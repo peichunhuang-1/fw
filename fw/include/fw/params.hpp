@@ -165,6 +165,7 @@ bool parse_param(const std::string& s, std::int64_t& v);
 bool parse_param(const std::string& s, std::uint64_t& v);
 bool parse_param(const std::string& s, double& v);
 std::string param_text(double v);
+std::string param_text(float v);  // the float's own digits: 0.1, not 0.10000000149011612
 
 template <class F>
 std::string type_name_of() {
@@ -278,7 +279,7 @@ std::string to_param_text(const F& v) {
     } else if constexpr (std::is_same_v<F, bool>) {
         return v ? "true" : "false";
     } else if constexpr (std::is_floating_point_v<F>) {
-        return param_text(static_cast<double>(v));
+        return param_text(v);
     } else if constexpr (std::is_integral_v<F>) {
         return std::to_string(v);
     } else if constexpr (is_std_array<F>::value || is_std_vector<F>::value) {

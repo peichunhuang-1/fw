@@ -1,12 +1,21 @@
 // FW_PARAMS: decoding YAML into a structure, every error with its position, the schema the manifest shows,
 // URI fragments (JSON Pointer) and the canonical text that tells a change
 #include <array>
+#include <chrono>
+#include <clocale>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
+#include "fw/graph_file.hpp"
 #include "fw/param_file.hpp"
 #include "fw/params.hpp"
 
@@ -181,7 +190,7 @@ TEST_CASE(canonical_text_ignores_layout) {
 }
 
 TEST_CASE(number_text) {
-    CHECK(fw::detail::param_text(0.1) == "0.1" && fw::detail::param_text(5) == "5" &&
+    CHECK(fw::detail::param_text(0.1) == "0.1" && fw::detail::param_text(5.0) == "5" &&
           fw::detail::param_text(-1.0 / 0.0) == "-.inf" && fw::detail::param_text(std::nan("")) == ".nan");
     double d = 0;
     CHECK(fw::detail::parse_param(".inf", d) && std::isinf(d) && !fw::detail::parse_param("0x10", d) &&
@@ -189,6 +198,96 @@ TEST_CASE(number_text) {
     std::int64_t i = 0;
     CHECK(fw::detail::parse_param("+42", i) && i == 42 && !fw::detail::parse_param("4.0", i) &&
           !fw::detail::parse_param("", i) && !fw::detail::parse_param("99999999999999999999", i));
+    for (const auto& [v, text] : std::vector<std::pair<double, std::string>>{{-0.25, "-0.25"},
+                                                                             {5000, "5000"},
+                                                                             {1234567.5, "1234567.5"},
+                                                                             {0.0001, "0.0001"},
+                                                                             {0.00001, "1e-05"},
+                                                                             {999999999999999.0, "999999999999999"},
+                                                                             {1e15, "1e+15"},
+                                                                             {1234567890123456.0, "1234567890123456"},
+                                                                             {1.5e300, "1.5e+300"},
+                                                                             {5e-324, "5e-324"}})
+        CHECK(fw::detail::param_text(v) == text);
+    // A float's own digits, not those of the double it converts to
+    CHECK(fw::detail::to_param_text(0.1f) == "0.1" && fw::detail::to_param_text(-2.5e-7f) == "-2.5e-07" &&
+          fw::detail::to_param_text(16777216.0f) == "16777216");
+}
+
+// Any value reads back as itself, and has as few digits as printf needs for that
+TEST_CASE(numbers_read_back) {
+    std::mt19937_64 rng(7);
+    int doubles = 0, floats = 0, longer = 0;
+    for (int k = 0; k < 200000; ++k) {
+        const std::uint64_t bits = rng();
+        double d, back = 0;
+        std::memcpy(&d, &bits, sizeof d);
+        if (k % 2) d = static_cast<double>(static_cast<std::int64_t>(bits >> 40)) / 1000.0;  // as people write them
+        float f;
+        const auto half = static_cast<std::uint32_t>(bits >> 7);
+        std::memcpy(&f, &half, sizeof f);
+        if (std::isfinite(d)) {
+            const std::string t = fw::detail::param_text(d);
+            doubles += !fw::detail::parse_param(t, back) || back != d;
+            char buf[40];
+            for (int p = 1; p <= 17; ++p) {
+                std::snprintf(buf, sizeof buf, "%.*g", p, d);
+                if (std::strtod(buf, nullptr) == d) break;
+            }
+            longer += t.size() > std::string(buf).size() && d != std::trunc(d);
+        }
+        if (std::isfinite(f))
+            floats += !fw::detail::parse_param(fw::detail::param_text(f), back) || static_cast<float>(back) != f;
+    }
+    CHECK(doubles == 0 && floats == 0 && longer == 0);
+}
+
+// A library in a block may switch the process to the user's locale (Qt and GTK do): in many the decimal point is a
+// comma, and strtod("0.5") is 0. The test makes such a locale: an image has none
+TEST_CASE(numbers_do_not_follow_the_locale) {
+    const fwtest::TempFolder dir("locale");
+    std::string map = "<code_set_name> ANSI_X3.4-1968\n<comment_char> %\n<escape_char> /\nCHARMAP\n";
+    for (int c = 0; c < 128; ++c) {
+        char line[32];
+        std::snprintf(line, sizeof line, "<U%04X> /x%02x x\n", static_cast<unsigned>(c), static_cast<unsigned>(c));
+        map += line;
+    }
+    dir.write("ascii", map + "END CHARMAP\n");
+    dir.write("source",
+              "comment_char %\nescape_char /\nLC_NUMERIC\ndecimal_point \",\"\nthousands_sep \".\"\ngrouping 3;3\n"
+              "END LC_NUMERIC\n");
+    const std::string make = "localedef -c -f '" + dir.path("ascii") + "' -i '" + dir.path("source") + "' '" +
+                             dir.path("comma") + "' > '" + dir.path("log") + "' 2>&1";
+    // It exits 1 for the categories the source leaves out, and writes the locale all the same (-c)
+    if (std::system(make.c_str()) == -1) CHECK(!"cannot run localedef");
+    ::setenv("LOCPATH", dir.root.c_str(), 1);
+    if (!std::setlocale(LC_NUMERIC, "comma")) {
+#if defined(__GLIBC__)
+        CHECK(!"localedef made no locale");
+        std::printf("%s\n", dir.read("log").c_str());
+#endif
+        return;
+    }
+    char point[8];
+    std::snprintf(point, sizeof point, "%.1f", 0.5);
+    double d = 0;
+    const bool read = fw::detail::parse_param("0.5", d);
+    const std::string written = fw::detail::param_text(0.25) + " " + fw::detail::param_text(1e-7);
+    const auto period = fw::parse_duration("2.5ms");
+    dir.write("package.xml", "<package/>");
+    const auto graph = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes: { b: { blocks: { a: { device: Encoder } } } }
+groups: { servo: { period: 2.5ms, blocks: [a], jitter_warn: 12.5% } }
+)",
+                                            dir.path("g.graph.yaml"));
+    std::setlocale(LC_NUMERIC, "C");
+    CHECK(std::string(point) == "0,5");  // printf does follow it
+    CHECK(read && d == 0.5);
+    CHECK(written == "0.25 1e-07");
+    CHECK(period == std::chrono::microseconds(2500));
+    CHECK(graph.graph && graph.graph->spec.groups.at(0).jitter_warn == 0.125);
+    for (const auto& e : graph.errors) std::printf("    %s\n", e.c_str());
 }
 
 int main() { return fwtest::run_all(); }
