@@ -134,6 +134,18 @@ before a release. So run the tests that can race on this machine first, the way 
 - For a change of the simulator protocol, or of either side of it (`fw/src/ros/sim_world.cpp`,
   `fw/tools/fw_sim_mock.py`): change its model first (`fw/tests/model/lockstep.tla`), then `fw/docker/check_model.sh`,
   which tries every order in which the world and the boxes can act (seconds). It has found what no test had met.
+- For a change of the editor's pages or of what is behind them (`fw/editor/webview/`, `fw/editor/src/*editor*.ts`,
+  `*_edits.ts`), also Bombadil: it clicks, types and drops at random on the real pages, with the real extension and the
+  real `fw` behind them, and checks after each step that the page is drawn, shows every block, and that no edit
+  leaves a file that is no YAML. A few minutes; another `--seed` tries other things:
+
+  ```bash
+  docker run --rm --shm-size=1g -v fw-editor-cache:/cache -v "$PWD/fw:/src:ro" fw-dev-editor:humble \
+      bash /src/docker/test_editor.sh --explore --seconds 60 --seed 1
+  ```
+
+  What it finds gets a unit test like any other bug (`fw/editor/test/unit_*.ts`). It is no check of CI: a random run
+  that fails says nothing about the change it ran on.
 - The label `timing` is on every test but the docs' and those `fw_untimed_tests` names in `fw/CMakeLists.txt`
   (compile checks, `fw spec`, data only): the tests that run threads, clocks, processes or DDS. A new test has it
   until it is named there; name it there only if it runs no box.

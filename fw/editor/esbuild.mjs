@@ -25,6 +25,14 @@ await esbuild.build({
   outdir: "dist/test",
   outbase: "test",
 });
+// The explorer's host is the extension without a VS Code round it
+await esbuild.build({
+  ...host,
+  external: [],
+  alias: { vscode: "./test/explore/vscode_standin.ts" },
+  entryPoints: ["test/explore/host.ts"],
+  outfile: "dist/test/explore/host.js",
+});
 writeNotices(
   shipped.map((r) => r.metafile),
   "dist/THIRD_PARTY_NOTICES.txt",

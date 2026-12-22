@@ -15,5 +15,6 @@
     "skipLibCheck": true,
     "types": ["node", "vscode", "mocha"]
   },
-  "include": ["src", "shared", "webview", "test"]
+  "include": ["src", "shared", "webview", "test"],
+  "exclude": ["test/explore"]
 }
