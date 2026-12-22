@@ -14,7 +14,7 @@ Each fw release is a base image on GitHub's container registry, `ghcr.io/peichun
 docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
 ```
 
-The two example projects' dev containers start from this image (the `FROM` of their `.devcontainer/Dockerfile`); pulling it now only saves the wait at their first start. The release's page on GitHub has the same fw as files: `fw-humble_0.2.0_amd64.deb` / `_arm64.deb` for a machine without Docker, and the `.vsix` (`fw-editor` and `fw-viewer` for the container, `fw-host` for your machine; `fw-host` has a version of its own). `gh release download v0.2.0 -R peichunhuang-1/fw` fetches them all.
+The two example projects' dev containers start from this image (the `FROM` of their `.devcontainer/Dockerfile`); pulling it now only saves the wait at their first start. The release's page on GitHub has the same fw as files: `fw-humble_0.2.0_amd64.deb` / `_arm64.deb` for a machine without Docker, and the `.vsix` of `fw-editor` and `fw-viewer`, which are in the image already. `gh release download v0.2.0 -R peichunhuang-1/fw` fetches them all. `fw-host`, for your machine, comes from the newest release instead ([A0.2](#a02-the-extensions)).
 
 To try a change of fw itself, build the image from fw's source instead, in the folder above it:
 
@@ -34,10 +34,11 @@ The last line builds `fw-humble:<version>`, a name on this machine only, and the
 | fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | Editing graphs and behavior trees on a canvas, running and stopping them, changing parameters ([editor reference](../reference/tools.md#fw-editor)) | Installed automatically inside the dev container; not needed on the host |
 | fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | Playing back `.mcap` files, live view ([Recording, playback and replay](../concepts/recording.md)) | Installed automatically inside the container; install on the host only if you play back `.mcap` files outside a container |
 
-Nothing needs installing in a project's container: the image's `/usr/local/share/fw/` holds `fw-editor.vsix` and `fw-viewer.vsix`, and the project's `devcontainer.json` installs them when the container is created. On your host VS Code, install the version-independent `fw-host.vsix` (and optionally `fw-viewer.vsix` for host-side `.mcap` playback):
+Nothing needs installing in a project's container: the image's `/usr/local/share/fw/` holds `fw-editor.vsix` and `fw-viewer.vsix`, and the project's `devcontainer.json` installs them when the container is created. On your host VS Code, install the version-independent `fw-host.vsix` (and optionally `fw-viewer.vsix` for host-side `.mcap` playback). It works with every fw version and has a version of its own; fw's releases carry it from 0.3.0 on, so take it from the newest one, whichever fw your projects use:
 
 ```bash
-code --install-extension fw-host-0.1.0.vsix       # from the release; built from source: fw/host/dist/fw-host.vsix
+gh release download -R peichunhuang-1/fw -p 'fw-host-*.vsix'   # the newest release's; built from source: fw/host/dist/fw-host.vsix
+code --install-extension fw-host-*.vsix
 code --install-extension fw-viewer-0.2.0.vsix     # optional: host-side .mcap playback (source: fw/viewer/dist/fw-viewer.vsix)
 code --list-extensions --show-versions | grep '^fw\.'
 ```

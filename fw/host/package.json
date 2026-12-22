@@ -2,7 +2,7 @@
   "name": "fw-host",
   "displayName": "fw Host Launcher",
   "description": "Create and manage multi-version fw robotics projects in Dev Containers from your host machine",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "fw",
   "license": "GPL-3.0-only",
   "private": true,
