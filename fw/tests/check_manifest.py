@@ -11,14 +11,9 @@ import shutil
 import subprocess
 import sys
 
+from checks import check, finish
+
 fw, lib, manifest_path, bad_lib, build_dir, scratch = sys.argv[1:7]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what)
 
 
 with open(manifest_path, "rb") as f:
@@ -387,5 +382,4 @@ r = subprocess.run([fw, "types", "--bogus"], capture_output=True, text=True, env
 check(r.returncode == 2 and "fw types" in r.stderr, "fw types usage")
 
 shutil.rmtree(scratch, ignore_errors=True)
-print(f"{len(failures)} failure(s)")
-sys.exit(1 if failures else 0)
+finish()

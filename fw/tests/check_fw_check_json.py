@@ -12,14 +12,9 @@ import shutil
 import subprocess
 import sys
 
+from checks import check, finish
+
 fw, scratch = sys.argv[1:3]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
@@ -412,5 +407,4 @@ check(
     "an error in the sub-graph file is placed in that file: {}".format(doc["diagnostics"]),
 )
 
-print("FAILED" if failures else "ok")
-sys.exit(1 if failures else 0)
+finish()

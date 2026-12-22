@@ -19,19 +19,13 @@ import sys
 import time
 
 import rclpy
+from checks import check, finish
 from nav_msgs.msg import Odometry
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Imu, JointState
 from std_msgs.msg import String
 
 fw, fw_container, build_dir, scratch, source = sys.argv[1:6]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
@@ -457,7 +451,4 @@ finally:
     except Exception:
         world.kill()
 
-if failures:
-    print(f"{len(failures)} failure(s)")
-    sys.exit(1)
-print("ok")
+finish()

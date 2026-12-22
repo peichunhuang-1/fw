@@ -14,14 +14,9 @@ import stat
 import subprocess
 import sys
 
+from checks import check, finish
+
 fw_bin, fw_container_bin, build_dir, scratch = sys.argv[1:5]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 def run(cmd, cwd=None, env=None, timeout=180):
@@ -537,7 +532,4 @@ check(r.returncode == 0 and "package.xml does not name" not in r.stderr, f"an ex
 pathlib.Path(xml_path).write_text(xml_txt)
 
 make_writable_tree(scratch)
-if failures:
-    print(f"{len(failures)} failure(s)", file=sys.stderr)
-    sys.exit(1)
-print("OK: check_fw_pack passed")
+finish()

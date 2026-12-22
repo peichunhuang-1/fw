@@ -18,18 +18,12 @@ import sys
 import time
 
 import rclpy
+from checks import check, finish
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import Imu, JointState
 
 fw, fw_container, build_dir, scratch, source = sys.argv[1:6]
-failures = []
 N = 120  # readings compared between the runs
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
@@ -293,7 +287,4 @@ check(e == a, "the same readings when a subscription never matches:\n{}".format(
 
 node.destroy_node()
 rclpy.shutdown()
-if failures:
-    print(f"{len(failures)} failure(s)")
-    sys.exit(1)
-print("ok")
+finish()

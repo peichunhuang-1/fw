@@ -10,14 +10,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from checks import check, finish
+
 fw, src = sys.argv[1:3]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 # The codes in the source: Where::code("...") in the checks, code("...") in the graph file's sub-graph errors
@@ -57,5 +52,4 @@ check(r.returncode == 1 and "no code 'nope'" in r.stderr and "R1" in r.stderr, f
 r = subprocess.run([fw, "explain", "--help"], capture_output=True, text=True, timeout=30)
 check(r.returncode == 0 and "fw explain --list" in r.stdout, f"explain --help: {r.stdout}")
 
-print("FAILED" if failures else "ok")
-sys.exit(1 if failures else 0)
+finish()

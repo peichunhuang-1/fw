@@ -14,19 +14,13 @@ import sys
 import time
 
 import rclpy
+from checks import check, finish
 from geometry_msgs.msg import PoseStamped
 from rclpy.qos import QoSProfile
 
 fw, fw_container, build_dir, scratch = sys.argv[1:5]
 # FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link
 PROFILE = ["--profile", os.environ["FW_TEST_PROFILE"]] if os.environ.get("FW_TEST_PROFILE") else []
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
@@ -161,5 +155,4 @@ r = subprocess.run([fw, "manifest"], capture_output=True, text=True, env=env2)
 check(r.returncode == 1 and "block 'pose_relay' is registered by two packages" in r.stderr, f"duplicate: {r.stderr}")
 
 shutil.rmtree(scratch, ignore_errors=True)
-print(f"{len(failures)} failure(s)")
-sys.exit(1 if failures else 0)
+finish()

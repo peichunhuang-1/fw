@@ -7,14 +7,7 @@ import json
 import pathlib
 import sys
 
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what)
-
+from checks import check, finish
 
 m = json.loads(pathlib.Path(sys.argv[1]).read_text())
 blocks = {b["name"]: b for b in m["blocks"]}
@@ -141,5 +134,4 @@ check(
     "built-in source stays absolute",
 )
 
-print(f"{len(failures)} failure(s)")
-sys.exit(1 if failures else 0)
+finish()

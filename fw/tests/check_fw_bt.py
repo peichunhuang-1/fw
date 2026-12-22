@@ -11,15 +11,11 @@ import shutil
 import subprocess
 import sys
 
+from checks import check, finish
+from checks import compiles as compiled
+
 fw, scratch, cxx, include = sys.argv[1:5]
-failures = []
 env = dict(os.environ, AMENT_PREFIX_PATH="")  # no installed manifests: every leaf is a placeholder
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 def run(*args, cwd=None):
@@ -27,13 +23,7 @@ def run(*args, cwd=None):
 
 
 def compiles(path):
-    r = subprocess.run(
-        [cxx, "-std=c++17", "-fsyntax-only", "-Wno-c++20-extensions", "-I", include, path],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    return r.returncode == 0, r.stderr
+    return compiled(cxx, path, include)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
@@ -249,5 +239,4 @@ r = scaffold("Bad", "--kind", "bt_action", "--input", "children=fw/bool")
 check(r.returncode == 1 and "reserved" in r.stderr, f"a reserved port name: {r.stderr}")
 check(not os.path.exists(os.path.join(project, "algorithms", "Bad")), "nothing written for the errors")
 
-print(f"{len(failures)} failure(s)")
-sys.exit(1 if failures else 0)
+finish()

@@ -13,16 +13,14 @@
 """
 
 import json
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import yaml
-
-sys.dont_write_bytecode = True  # spec_cases.py is imported from the source tree: no __pycache__ there
-from spec_cases import FILES, SPECS, manifest_differences  # noqa: E402
+from checks import check, compiles, finish, ros_includes
+from spec_cases import FILES, SPECS, manifest_differences
 
 FW, SCRATCH, SOURCE, RULES_MANIFEST, CXX, INCLUDE = (
     sys.argv[1],
@@ -33,13 +31,6 @@ FW, SCRATCH, SOURCE, RULES_MANIFEST, CXX, INCLUDE = (
     sys.argv[6],
 )
 SAMPLE_ROS_MANIFEST = Path(sys.argv[7])
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what)
 
 
 def run(*args, cwd=None, stdin=None):
@@ -54,37 +45,6 @@ def project(where):
     r = run("new", "proj", "--path", str(parent))
     assert r.returncode == 0, r.stderr
     return parent / "proj"
-
-
-def ros_includes():
-    out = []
-    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(":"):
-        d = os.path.join(prefix, "include")
-        if prefix and os.path.isdir(d):
-            # only ament's include/<pkg>/<pkg> layout: a plain CMake package's folder (Cyclone DDS's include/dds,
-            # with its own features.h) would shadow the system's headers
-            out += [os.path.join(d, x) for x in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, x, x))]
-    return out
-
-
-def compiles(path, root):
-    r = subprocess.run(
-        [
-            CXX,
-            "-std=c++17",
-            "-fsyntax-only",
-            "-I",
-            INCLUDE,
-            "-I",
-            str(root),
-            *["-I" + i for i in ros_includes()],
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    return r.returncode == 0, r.stderr[-1500:]
 
 
 def shown(path, cwd, *more):
@@ -141,7 +101,7 @@ for s in SPECS:
         "writes"
     ]:  # a type's header, and its .cpp for a view and a store; a .msg is built in msg_build.sh
         if each.endswith((".hpp", ".cpp")) and "TODO_" not in (p / each).read_text():
-            ok, err = compiles(p / each, p)
+            ok, err = compiles(CXX, p / each, INCLUDE, p, *ros_includes())
             check(ok, f"{s['name']}: what fw writes compiles ({each}): {err}")
     if item and item["readable"]:
         a, b = norm(c["spec"]), norm(item["spec"])
@@ -712,5 +672,4 @@ check(
     + str([(i["name"], i["why"]) for i in listed if not i["readable"]]),
 )
 
-print(f"{len(failures)} failure(s)" if failures else "ok")
-sys.exit(1 if failures else 0)
+finish()

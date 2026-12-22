@@ -11,14 +11,10 @@ import shutil
 import subprocess
 import sys
 
+from checks import check, finish, ros_includes
+from checks import compiles as compiled
+
 fw, scratch, cxx, include = sys.argv[1:5]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 def run(*args, cwd=None):
@@ -26,13 +22,7 @@ def run(*args, cwd=None):
 
 
 def compiles(path, *more):
-    r = subprocess.run(
-        [cxx, "-std=c++17", "-fsyntax-only", "-I", include, *["-I" + m for m in more], path],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    return r.returncode == 0, r.stderr
+    return compiled(cxx, path, include, *more)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
@@ -1123,17 +1113,6 @@ check(ok, "a block of the scaffolded hardware compiles as it is: " + err + text)
 
 
 # ---- --kind adapter: a TypeAdapter between a type of the project and a .msg ----
-def ros_includes():
-    out = []
-    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(":"):
-        d = os.path.join(prefix, "include")
-        if prefix and os.path.isdir(d):
-            # only ament's include/<pkg>/<pkg> layout: a plain CMake package's folder (Cyclone DDS's include/dds,
-            # with its own features.h) would shadow the system's headers
-            out += [os.path.join(d, x) for x in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, x, x))]
-    return out
-
-
 root = deps_project()
 run("Goal", "--kind", "type", "--field", "x:double=0", "--field", "label:string", "--root", root)
 r = run("deps/Goal", "--kind", "adapter", "--to", "geometry_msgs/msg/Point", "--root", root)
@@ -1276,4 +1255,4 @@ check(ok, "a new type with its adapter compiles as it is: " + err)
 r = run("P", "--kind", "params", "--to", "nav_msgs/msg/Odometry", "--root", root)
 check(r.returncode == 1 and "--to is a type's" in r.stderr, r.stderr)
 
-sys.exit(1 if failures else 0)
+finish()

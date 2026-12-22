@@ -15,14 +15,9 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+from checks import check, finish
+
 fw, load, build_dir, scratch, examples = sys.argv[1:6]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
@@ -217,5 +212,4 @@ for name, why in REFUSED.items():
         f"{name}: refused with '{why}', nothing written: {r.stderr}",
     )
 
-print(f"{len(failures)} failure(s)")
-sys.exit(1 if failures else 0)
+finish()

@@ -11,14 +11,9 @@ import shutil
 import subprocess
 import sys
 
+from checks import check, finish
+
 fw_bin, docgen_bin, build_dir, scratch, source_dir = sys.argv[1:6]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 def run(cmd, cwd=None, env=None):
@@ -461,7 +456,4 @@ check(r.returncode == 0 and "_fw_complete" in r.stdout, f"completion bash failed
 r = run([fw_bin, "completion", "zsh"])
 check(r.returncode == 0 and "#compdef fw" in r.stdout, f"completion zsh failed: {r.stderr}")
 
-if failures:
-    print(f"{len(failures)} failure(s)", file=sys.stderr)
-    sys.exit(1)
-print("OK: check_fw_docs passed")
+finish()

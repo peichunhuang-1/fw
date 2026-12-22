@@ -16,16 +16,11 @@ import subprocess
 import sys
 import time
 
+from checks import check, finish
+
 fw, fw_container, build_dir, scratch = sys.argv[1:5]
 # FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link
 PROFILE = ["--profile", os.environ["FW_TEST_PROFILE"]] if os.environ.get("FW_TEST_PROFILE") else []
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
@@ -496,5 +491,4 @@ except subprocess.TimeoutExpired:
 check(p.returncode == 0, "the drip job ends by itself:\n" + out[-3000:])
 
 shutil.rmtree(scratch, ignore_errors=True)
-print(f"{len(failures)} failure(s)")
-sys.exit(1 if failures else 0)
+finish()

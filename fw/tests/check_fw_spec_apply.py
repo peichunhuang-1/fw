@@ -15,60 +15,22 @@ Verifies:
 
 import copy
 import json
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True
-from spec_cases import FILES, SPECS  # noqa: E402
+from checks import check, finish, ros_includes
+from checks import compiles as compiled
+from spec_cases import FILES, SPECS
 
 FW, SCRATCH, SOURCE = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 CXX = sys.argv[4] if len(sys.argv) > 4 else None
 INCLUDE = sys.argv[5] if len(sys.argv) > 5 else None
-failures = []
-
-
-def ros_includes():
-    out = []
-    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(":"):
-        d = os.path.join(prefix, "include")
-        if prefix and os.path.isdir(d):
-            # only ament's include/<pkg>/<pkg> layout: a plain CMake package's folder (Cyclone DDS's include/dds,
-            # with its own features.h) would shadow the system's headers
-            out += [os.path.join(d, x) for x in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, x, x))]
-    return out
 
 
 def compiles(path, root):
-    if not CXX or not INCLUDE:
-        return True, ""
-    extra = ["-x", "c++"] if str(path).endswith((".hpp", ".h")) else []
-    r = subprocess.run(
-        [
-            CXX,
-            "-std=c++17",
-            "-fsyntax-only",
-            "-I",
-            INCLUDE,
-            "-I",
-            str(root),
-            *["-I" + i for i in ros_includes()],
-            *extra,
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    return r.returncode == 0, r.stderr[-1500:]
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what)
+    return compiled(CXX, path, INCLUDE, root, *ros_includes())
 
 
 def run(*args, cwd=None, stdin=None):
@@ -1094,10 +1056,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         check(len(scd.get("added", [])) >= 2, f"scaffold --edits missing added summary: {scd}")
         check(not (p_sc / "algorithms/ImuNorm/ImuNorm.cpp").exists(), "scaffold --edits must NOT write to disk!")
 
-    if failures:
-        print(f"\n{len(failures)} failure(s)")
-        sys.exit(1)
-    print("check_fw_spec_apply: ALL PASSED")
+    finish()
 
 
 if __name__ == "__main__":

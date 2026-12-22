@@ -15,24 +15,16 @@ the same block either way. Three corpora:
 """
 
 import json
-import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # spec_cases.py is imported from the source tree: no __pycache__ there
-from spec_cases import FILES, SPECS  # noqa: E402
+from checks import check, compiles, finish, ros_includes
+from spec_cases import FILES, SPECS
 
 FW, SCRATCH, SOURCE, CXX, INCLUDE = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what)
 
 
 def run(*args, cwd=None, stdin=None):
@@ -47,37 +39,6 @@ def project(where):
     r = run("new", "proj", "--path", str(parent))
     assert r.returncode == 0, r.stderr
     return parent / "proj"
-
-
-def ros_includes():
-    out = []
-    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(":"):
-        d = os.path.join(prefix, "include")
-        if prefix and os.path.isdir(d):
-            # only ament's include/<pkg>/<pkg> layout: a plain CMake package's folder (Cyclone DDS's include/dds,
-            # with its own features.h) would shadow the system's headers
-            out += [os.path.join(d, x) for x in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, x, x))]
-    return out
-
-
-def compiled(path, root):
-    r = subprocess.run(
-        [
-            CXX,
-            "-std=c++17",
-            "-fsyntax-only",
-            "-I",
-            INCLUDE,
-            "-I",
-            str(root),
-            *["-I" + i for i in ros_includes()],
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    return r.returncode == 0, r.stderr
 
 
 # fw spec show reads each file as unsaved text, and fw spec check runs where no file has a block's name yet, both in
@@ -145,7 +106,7 @@ for s in SPECS:
         continue
     for each in (p / f for f in c["derived"]["writes"] if f.endswith((".cpp", ".hpp"))):
         lines = each.read_text().splitlines()
-        ok, err = compiled(each, p)
+        ok, err = compiles(CXX, each, INCLUDE, p, *ros_includes())
         check(not ok, f"{s['name']}: what check warns of does not compile")
         for m in re.finditer(r"^(\S+?):(\d+):\d+: (?:fatal )?error: (.*)$", err, re.M):
             mine = Path(m.group(1)).name == each.name
@@ -303,7 +264,11 @@ for f in (SOURCE / "tests" / "compile_fail.cpp", SOURCE / "tests" / "ros_compile
                 run("spec", "check", "--json", cwd=q, stdin=json.dumps({**spec, "name": f"{it['name']}_{case}"})).stdout
             )
             w = run("scaffold", "--spec", "-", cwd=q, stdin=json.dumps({**spec, "name": f"{it['name']}_{case}"}))
-            ok, err = compiled(q / c["derived"]["writes"][0], q) if w.returncode == 0 else (False, w.stderr)
+            ok, err = (
+                compiles(CXX, q / c["derived"]["writes"][0], INCLUDE, q, *ros_includes())
+                if w.returncode == 0
+                else (False, w.stderr)
+            )
             check(ok, f"{case}: what fw writes from {it['name']}'s spec compiles: {err[-1500:]}")
             written.append(case)
 check(set(FW_WRITES) <= cases, f"each of FW_WRITES is a case: {sorted(set(FW_WRITES) - cases)}")
@@ -316,5 +281,4 @@ print(
 print(
     f"3. {len(cases)} cases: {refused} refused; {len(written)} of C++ fw writes, written and compiled; {len(not_read)} not read: {not_read}"
 )
-print(f"{len(failures)} failure(s)" if failures else "ok")
-sys.exit(1 if failures else 0)
+finish()

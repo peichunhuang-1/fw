@@ -23,17 +23,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # spec_cases.py is imported from the source tree: no __pycache__ there
-from spec_cases import FILES, SPECS  # noqa: E402
+from checks import check, finish
+from spec_cases import FILES, SPECS
 
 FW, SCRATCH, SOURCE = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what)
 
 
 def run(*args, cwd=None, stdin=None):
@@ -165,5 +158,4 @@ if tuned.exists():
     )
 
 print(f"{total} keywords in {len(FAMILIES)} families; {len(SPECS)} specs")
-print(f"{len(failures)} failure(s)" if failures else "ok")
-sys.exit(1 if failures else 0)
+finish()

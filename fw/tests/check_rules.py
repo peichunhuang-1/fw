@@ -17,18 +17,12 @@ import subprocess
 import sys
 
 import yaml
+from checks import check, finish
 
 args = sys.argv[1:]
 write = args[:1] == ["--write"]
 fw, build_dir, scratch, source = args[1:5] if write else args[:4]
 fixtures = os.path.join(source, "tests", "fixtures", "rules")
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
@@ -151,7 +145,4 @@ else:
         )
 
 print(f"{cases} cases")
-if failures:
-    print(f"{len(failures)} failure(s)")
-    sys.exit(1)
-print("ok")
+finish()

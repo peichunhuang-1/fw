@@ -17,15 +17,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+from checks import check, finish
+
 FW = sys.argv[1]
 SCRATCH = Path(sys.argv[2])
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what)
 
 
 def run(*args, cwd=None, stdin=None):
@@ -2650,5 +2645,4 @@ check(
     f"unused call still returns derived.matrix so editor can tick U: {out_u}",
 )
 
-print(f"{len(failures)} failure(s)" if failures else "ok")
-sys.exit(1 if failures else 0)
+finish()

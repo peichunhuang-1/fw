@@ -15,14 +15,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from checks import check, finish
+
 FW, SOURCE = sys.argv[1], Path(sys.argv[2])
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what)
 
 
 r = subprocess.run([FW, "spec", "schema", "--json"], capture_output=True, text=True)
@@ -94,5 +89,4 @@ for page, key in (
 for index in (SOURCE / "docs" / "README.md", SOURCE / "docs" / "en" / "README.md"):
     check("(reference/spec.md)" in index.read_text(), f"{index.relative_to(SOURCE)} links reference/spec.md")
 print(f"{len(objects)} objects, {sum(len(k) for k in objects.values())} keys, {len(schema['x-fw-kinds'])} kinds")
-print(f"{len(failures)} failure(s)" if failures else "ok")
-sys.exit(1 if failures else 0)
+finish()

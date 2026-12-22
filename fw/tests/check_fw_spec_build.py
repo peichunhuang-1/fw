@@ -19,26 +19,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # spec_cases.py is imported from the source tree: no __pycache__ there
-from spec_cases import FILES, SPECS, manifest_differences  # noqa: E402
+from checks import check, failures, finish
+from spec_cases import FILES, SPECS, manifest_differences
 
 FW, SCRATCH, BUILD = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what)
 
 
 def run(*args, cwd=None, stdin=None):
     return subprocess.run([FW, *args], cwd=cwd, input=stdin, capture_output=True, text=True)
-
-
-def done():
-    print(f"{len(failures)} failure(s)" if failures else "ok")
-    sys.exit(1 if failures else 0)
 
 
 if SCRATCH.exists():
@@ -50,7 +38,7 @@ r = subprocess.run(
 )
 check(r.returncode == 0, f"fw installed: {r.stderr[-2000:]}")
 if failures:
-    done()
+    finish()
 env = dict(os.environ)
 for var in ("CMAKE_PREFIX_PATH", "AMENT_PREFIX_PATH"):
     env[var] = str(prefix) + (":" + env[var] if env.get(var) else "")
@@ -98,7 +86,7 @@ check(r.returncode == 0, "colcon build: " + "\n".join((r.stdout + r.stderr).spli
 manifest_path = ws / "build" / "proj" / "fw_manifest.json"
 check(manifest_path.exists(), "the package's manifest is written")
 if failures:
-    done()
+    finish()
 manifest = json.loads(manifest_path.read_text())
 
 # ---- Each block as derived.manifest says ----
@@ -125,4 +113,4 @@ for s in structs:
 print(
     f"{len(views)} blocks and {len(structs)} params structures a port takes built and compared; left out with a TODO_: {left_out}"
 )
-done()
+finish()
