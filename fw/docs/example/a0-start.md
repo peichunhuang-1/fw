@@ -30,7 +30,7 @@ fw/docker/build_base.sh
 
 | 擴充功能 | ID | 用途 | 需要的環境 |
 |---|---|---|---|
-| fw Host Launcher | `fw.fw-host` | 在本機管理多版本 fw 映像、執行 `fw: New project…` 與升級專案版本（極輕量、不綁定特定 fw 版本，裝一次即可） | 本機 VS Code + Docker |
+| fw Host Launcher | `fw.fw-host` | 在本機管理多版本 fw 映像、執行 `fw: New project…` 與升級專案版本（極輕量、不綁定特定 fw 版本，裝一次即可） | VS Code，裝在有 Docker 的那台機器：本機，或以 Remote SSH 連線的主機 |
 | fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | 在畫布上編輯圖與行為樹、執行與停止、修改參數（[操作對照表](../reference/tools.md#fw-editor)） | 隨專案容器自動安裝，本機不需要手動裝 |
 | fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | 回放 `.mcap`、即時檢視（[錄製、回放與重播](../concepts/recording.md)） | 隨專案容器自動安裝；只在本機回放 `.mcap` 時才需另外裝 |
 
@@ -42,6 +42,8 @@ code --install-extension fw-host-*.vsix
 code --install-extension fw-viewer-0.2.0.vsix     # 選用：容器外直接回放 .mcap（原始碼：fw/viewer/dist/fw-viewer.vsix）
 code --list-extensions --show-versions | grep '^fw\.'
 ```
+
+專案與 Docker 在以 Remote SSH 連線的主機上時，fw-host 要裝在那台主機：在 SSH 視窗的終端機執行同一行 `code --install-extension fw-host-*.vsix`，再執行 **Developer: Reload Window**（需要 fw-host 0.2.0 以上；更早的版本只能裝在本機，VS Code 會拒絕）。本機與主機都裝時，SSH 視窗使用主機上的那一份；只裝在本機時，`fw: New project…` 會提示你裝到主機。Dev Containers 仍裝在本機。
 
 更新到新建置的版本時加上 `--force`，再執行 **Developer: Reload Window**。容器內的擴充功能以重建映像後的 **Dev Containers: Rebuild Container** 更新。
 

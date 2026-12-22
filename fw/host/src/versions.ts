@@ -309,3 +309,23 @@ export function isNewerSelfUpdate(currentVersion: string, candidate: SelfUpdateI
   if (!candidate) return false;
   return compareSemver(candidate.version, currentVersion) > 0;
 }
+
+/** Why projects cannot be made or changed from here, or null. fw-host runs where it is installed (extensionKind
+ *  workspace, else ui): on this computer in a window of another machine, the folders are that machine's and Docker
+ *  is this one's. */
+export function wrongMachine(runsHere: boolean, remoteName: string | undefined): string | null {
+  if (!runsHere || !remoteName) return null;
+  if (remoteName === "dev-container" || remoteName === "attached-container")
+    return "This window is inside a container, and fw-host works on the machine that runs it: run the command in a window of that machine (File > Close Remote Connection).";
+  return (
+    "This window's folders are on another machine, and fw-host is installed on this computer only. Install it there " +
+    "too: in this window's terminal, code --install-extension fw-host-<version>.vsix (Docker must be on that machine)."
+  );
+}
+
+/** Whether an old fw editor beside fw-host is a leftover: not in a container (its editor is the project's), and not
+ *  where fw itself is installed (the .deb: a machine without Docker works with that editor). */
+export function oldEditorIsLeftover(runsHere: boolean, remoteName: string | undefined, nativeFw: boolean): boolean {
+  if (nativeFw) return false;
+  return !remoteName || (!runsHere && (remoteName === "ssh-remote" || remoteName === "wsl" || remoteName === "tunnel"));
+}
