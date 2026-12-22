@@ -1,4 +1,4 @@
-// fw manifest: what blocks exist on this machine, for the palette and the ports on the canvas (§4.9)
+// fw manifest: what blocks exist on this machine, for the palette and the ports on the canvas
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { lastLine, runFw } from "./fw_process";
@@ -11,8 +11,8 @@ interface ManifestPort {
   trigger?: "trigger" | "latest" | "sync";
   generic?: boolean;
   params?: string | null;
-  inout?: boolean;  // a BT algorithm's fw::InOut<T> (§4.13)
-  watchdog_ns?: number | null;  // an actuator's WATCHDOG (§4.7)
+  inout?: boolean;  // a BT algorithm's fw::InOut<T>
+  watchdog_ns?: number | null;  // an actuator's WATCHDOG
 }
 interface ManifestCall {
   name: string;
@@ -27,12 +27,12 @@ export interface ManifestHandler {
   emits: string[];
   calls: string[];
   resources: string[];
-  emergency?: boolean;  // an actuator's ON_EMERGENCY (§4.7); none from an fw before them
+  emergency?: boolean;  // an actuator's ON_EMERGENCY
 }
 export interface ManifestBlock {
   name: string;
   kind: string;
-  bt_kind?: string;  // none, or action / stateful / condition: a BT algorithm, which only goes in a tree (§4.13)
+  bt_kind?: string;  // none, or action / stateful / condition: a BT algorithm, which only goes in a tree
   package?: string;
   inputs: ManifestPort[];
   source?: { file: string; line: number } | null;
@@ -45,7 +45,7 @@ export interface ManifestBlock {
   ros?: { defaults?: Record<string, { topic?: string }>; tf_output?: boolean } | null;  // a ROS boundary block's own bindings
 }
 
-// What a ROS boundary block must be given in the graph before fw check takes it (§4.7): a topic for each port its type
+// What a ROS boundary block must be given in the graph before fw check takes it: a topic for each port its type
 // gives none, or its service (one that serves external clients also needs a timeout: the framework chooses none)
 export type RosNeeds = { topics: string[]; service: "in" | "out" | null };
 export function rosNeeds(b: ManifestBlock | undefined): RosNeeds {
@@ -55,7 +55,7 @@ export function rosNeeds(b: ManifestBlock | undefined): RosNeeds {
   const ports = b.kind === "ros_input" ? b.outputs : b.inputs;
   return { topics: ports.map((p) => p.name).filter((p) => !b.ros?.defaults?.[p]?.topic), service: null };
 }
-// A built-in tree node (fw manifest's bt_builtins, §4.13 K9)
+// A built-in tree node (fw manifest's bt_builtins)
 export interface BtBuiltin {
   kind: string;
   class: "control" | "decorator" | "leaf" | "subtree";
@@ -74,7 +74,7 @@ export interface Manifest {
   wires?: Map<string, string>;
 }
 
-export const isBtBlock = (b: ManifestBlock) => b.bt_kind !== undefined && b.bt_kind !== "none";
+const isBtBlock = (b: ManifestBlock) => b.bt_kind !== undefined && b.bt_kind !== "none";
 
 // The key a block of this kind is written with in a graph file; the others do not go in `blocks:`
 const GRAPH_KEY: Record<string, string> = {
@@ -155,8 +155,8 @@ export function amentPrefixes(env: NodeJS.ProcessEnv | undefined, install = ""):
 }
 
 // What a build leaves, by where colcon puts it: install/share/<pkg>/ when merged, install/<pkg>/share/<pkg>/ when not;
-// and, for each of `prefixes` (amentPrefixes), <prefix>/share/<pkg>/: an installed package (UX plan §4.4).
-// Read by asking every so often: VS Code's recursive file watcher did not fire on Linux in a container (§4.9).
+// and, for each of `prefixes` (amentPrefixes), <prefix>/share/<pkg>/: an installed package.
+// Read by asking every so often: VS Code's recursive file watcher did not fire on Linux in a container.
 export function manifestStamp(install: string, prefixes: readonly string[] = []): string {
   const entries = (dir: string) => {
     try {

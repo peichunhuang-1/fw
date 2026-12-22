@@ -1,4 +1,4 @@
-// Reusable schema-driven controls and inline JSX SVG pin glyphs for the Spec Editor (block editor plan 2a.3 / 2a.4).
+// Reusable schema-driven controls and inline JSX SVG pin glyphs for the Spec Editor.
 // Security: 100% React JSX auto-escaping; zero dangerouslySetInnerHTML / innerHTML; zero alert/confirm/prompt/console.log.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -80,7 +80,7 @@ export function OutputPinIcon({ device }: { device?: boolean }) {
 
 // ---- Field wrapper with x-fw-clause, description, and inline pointer problems ----
 
-export function FieldShell({
+function FieldShell({
   label,
   clause,
   description,
@@ -696,7 +696,7 @@ export function TypeValueEditor({
 
 // ---- Duration Editor (`#/$defs/duration`) ----
 
-export function DurationEditor({
+function DurationEditor({
   value,
   onChange,
   allowUnbounded = false,
@@ -841,7 +841,7 @@ export function DurationEditor({
 
 // ---- Value Editor (`#/$defs/value`) ----
 
-export function ScalarValueEditor({
+function ScalarValueEditor({
   value,
   onChange,
   testId,
@@ -1053,7 +1053,7 @@ export function FieldTypeEditor({
 
 // ---- Field Value Editor (`#/$defs/field_value`: scalar, JSON array `[1, 0, 0]`, or `{cpp}`) ----
 
-export function FieldValueEditor({
+function FieldValueEditor({
   value,
   onChange,
   testId,
@@ -1187,7 +1187,7 @@ function StringsFieldEditor({
   );
 }
 
-// ---- Fallback Generic JSON Editor (BE11; keeps draft text while typing partial JSON) ----
+// ---- Fallback Generic JSON Editor (keeps draft text while typing partial JSON) ----
 
 function JsonFieldEditor({
   value,
@@ -1241,7 +1241,7 @@ function JsonFieldEditor({
   );
 }
 
-// ---- Generic Schema Field Renderer (also handles BE11 newer-minor unknown optional keys!) ----
+// ---- A field drawn from the schema alone, for a newer fw's optional keys too ----
 
 export function SchemaFieldControl({
   field,
@@ -1513,7 +1513,7 @@ export function SchemaFieldControl({
     );
   }
 
-  // Fallback generic JSON editor for any future unknown schema shape (BE11)
+  // Fallback generic JSON editor for any future unknown schema shape
   return (
     <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
       <JsonFieldEditor value={value} onChange={onChange} testId={testId} />

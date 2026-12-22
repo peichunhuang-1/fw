@@ -1,4 +1,4 @@
-// Subprocess client for `fw spec ...`, `fw scaffold --spec`, and `fw types` (block editor plan 2a.2).
+// Subprocess client for `fw spec ...`, `fw scaffold --spec`, and `fw types`.
 // Security: spawns `fw` directly with fixed subcommand arrays (no shell); passes spec & unsaved files via stdin JSON;
 // validates every relative path against `<projectRoot> + path.sep` to prevent directory traversal or prefix bypass.
 import * as path from "node:path";
@@ -184,7 +184,7 @@ export function parseApplyOutput(stdout: string): Outcome<SpecApplyResult> {
   };
 }
 
-export function parseListOutput(stdout: string): Outcome<SpecListResult> {
+function parseListOutput(stdout: string): Outcome<SpecListResult> {
   let doc: unknown;
   try {
     doc = JSON.parse(stdout);
@@ -198,7 +198,7 @@ export function parseListOutput(stdout: string): Outcome<SpecListResult> {
   return { ok: true, data: { fw_spec_list: 1, items: r.items } };
 }
 
-export function parseShowOutput(stdout: string): Outcome<SpecShowResult> {
+function parseShowOutput(stdout: string): Outcome<SpecShowResult> {
   let doc: unknown;
   try {
     doc = JSON.parse(stdout);

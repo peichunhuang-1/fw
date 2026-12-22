@@ -1,4 +1,4 @@
-// What the canvas of a graph file and of a tree file have alike (§4.9, §4.13 K1): one text document however many tabs
+// What the canvas of a graph file and of a tree file have alike: one text document however many tabs
 // show it, the messages to those tabs and the tests' probes through them, the questions tests answer in place of VS
 // Code's, an edit made from the canvas, and the layout file that keeps where the nodes are.
 //
@@ -19,7 +19,7 @@ import type { Choice, TypeRow } from "./new_block";
 import type { CanvasToPage, Positions, Probe } from "../shared/protocol";
 
 // The first group that is not `own`; with none, a new one beside it
-export function besideOf(own: vscode.ViewColumn | undefined, groups: readonly (vscode.ViewColumn | undefined)[]): vscode.ViewColumn {
+function besideOf(own: vscode.ViewColumn | undefined, groups: readonly (vscode.ViewColumn | undefined)[]): vscode.ViewColumn {
   return groups.find((g) => g !== undefined && g !== own) ?? vscode.ViewColumn.Beside;
 }
 
@@ -46,7 +46,7 @@ export abstract class CanvasSession<ToPage> {
   build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
     runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
   // The layout file: where the nodes are, the lines of the last automatic layout, and (a graph's) the ports each
-  // group's folded node shows (§4.3 groups). layoutText is what the file holds as far as we know, to tell our writes
+  // group's folded node shows. layoutText is what the file holds as far as we know, to tell our writes
   // from someone else's.
   protected layoutFile: string;
   // Why this file is not changed from the canvas (an installed package's); null: it is
@@ -75,7 +75,7 @@ export abstract class CanvasSession<ToPage> {
     this.layoutWatcher.onDidChange(reload);
     this.layoutWatcher.onDidDelete(reload);
     // An undo brings a deleted node back to its place, so names leave the layout file only when the file is saved.
-    // Reload the companion layout immediately when it is saved in VS Code (e.g. atomic BE8 rename) so a graph save
+    // Reload the companion layout immediately when it is saved in VS Code (e.g. by a rename) so a graph save
     // immediately afterward does not prune against stale in-memory routes before the OS watcher fires.
     const layoutUri = vscode.Uri.file(this.layoutFile).toString();
     this.saved = vscode.workspace.onDidSaveTextDocument((d) => {
@@ -160,7 +160,7 @@ export abstract class CanvasSession<ToPage> {
   }
 
   private async editNow(change: (text: string) => EditResult): Promise<boolean> {
-    if (this.viewOnly !== null) {  // an installed package's file (plan 2026-12-07 §1.3 B): shown, not changed
+    if (this.viewOnly !== null) {  // an installed package's file: shown, not changed
       this.post({ type: "editResult", error: this.viewOnly });
       return false;
     }

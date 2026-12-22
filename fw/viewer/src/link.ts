@@ -29,7 +29,7 @@ export function emulateLink(spec: LinkSpec | undefined, observe?: Observer) {
 }
 
 // A message's bytes as it is sent: typed arrays as they are, the rest about as JSON
-export function sizeOf(v: unknown): number {
+function sizeOf(v: unknown): number {
   if (v === null || v === undefined) return 4;
   if (ArrayBuffer.isView(v)) return v.byteLength;
   if (typeof v === "string") return v.length + 2;

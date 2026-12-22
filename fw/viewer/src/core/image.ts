@@ -1,4 +1,4 @@
-// sensor_msgs Image and CompressedImage for the image panel (§6 M9 S4-5): raw encodings sent in their own channels
+// sensor_msgs Image and CompressedImage for the image panel: raw encodings sent in their own channels
 // and made RGBA on the page, compressed ones left to the page's browser to decode
 
 export interface RawImage {
@@ -33,7 +33,7 @@ export interface PixelFrame {
   of?: [number, number];
 }
 
-export const IMAGE_ENCODINGS = ["rgb8", "bgr8", "rgba8", "bgra8", "mono8", "mono16", "16UC1", "32FC1"];
+const IMAGE_ENCODINGS = ["rgb8", "bgr8", "rgba8", "bgra8", "mono8", "mono16", "16UC1", "32FC1"];
 
 // How many pixels a side of the image are made one (k × k averaged) for a panel showing it at width × height (CSS
 // pixels): as many as keep it at least that size; 1: as it is
@@ -44,7 +44,7 @@ export function imageScale(w: number, h: number, view: { width: number; height: 
 }
 
 // The image as RGBA, each k × k pixels averaged into one (k = 1: as it is); 16-bit and float ones scaled by their own
-// min / max to grey, with that range (S4-5)
+// min / max to grey, with that range
 export function imageToRgba(m: RawImage, k = 1): Exclude<ImageFrame, PixelFrame> {
   return pixelsToRgba(imagePixels(m, k));
 }

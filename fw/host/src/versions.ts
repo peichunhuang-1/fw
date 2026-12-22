@@ -1,7 +1,7 @@
 // Pure multi-version fw discovery, Dockerfile upgrade, and Docker command builders (zero vscode dependencies).
 
 export const DEFAULT_IMAGE_REPO = "ghcr.io/peichunhuang-1/fw-humble";
-export const LOCAL_IMAGE_REPO = "fw-humble";
+const LOCAL_IMAGE_REPO = "fw-humble";
 
 export interface LocalImage {
   image: string;  // full repo:tag
@@ -120,7 +120,7 @@ interface ParsedSemver {
   rc: number | null;  // null means final release (sorts AFTER any -rc.N)
 }
 
-export function parseSemver(raw: string): ParsedSemver | null {
+function parseSemver(raw: string): ParsedSemver | null {
   const m = raw.trim().replace(/^v/, "").match(/^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/);
   if (!m) return null;
   return {

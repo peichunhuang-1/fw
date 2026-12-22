@@ -1,4 +1,4 @@
-// The "fw recordings" view (§6 M9 R8, S2-4; plan 2026-12-07 §4.2): every place recordings are in, as fw rec finds them
+// The "fw recordings" view: every place recordings are in, as fw rec finds them
 // (the project's out/runs, FW_RUNTIME_DIR's, ~/.local/share/fw/<package>'s), renamed, removed, noted and recovered
 // with fw rec; without fw, each workspace folder's out/ as read here, to open only
 import * as fs from "node:fs";
@@ -21,7 +21,7 @@ export type Item =
   | { kind: "live" }
   | { kind: "liveGraph"; graph: string; boxes: LiveBox[] };
 
-export function formatSize(n: number): string {
+function formatSize(n: number): string {
   const u = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   while (n >= 1024 && i < u.length - 1) {
@@ -57,12 +57,12 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
   confirm = async (message: string, yes: string) => (await vscode.window.showWarningMessage(message, { modal: true }, yes)) === yes;
   tell = (message: string) => void vscode.window.showErrorMessage(message);
 
-  // live: the running graphs (§6 M9 S5-2), told by fw_agent
+  // live: the running graphs, told by fw_agent
   #running = new Set<number>();
 
   constructor(private live?: AgentStream) {
     live?.on("boxes", () => {
-      // A box gone: its recordings are finished, so they are read again (plan 2026-12-07 §4.2), with no Refresh
+      // A box gone: its recordings are finished, so they are read again, with no Refresh
       const now = new Set((this.live?.boxes() ?? []).map((b) => b.pid));
       const ended = [...this.#running].some((pid) => !now.has(pid));
       this.#running = now;
@@ -211,7 +211,7 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
       case "liveGraph": {
         const t = new vscode.TreeItem(item.graph ? path.basename(item.graph) : "(no graph file)");
         t.description = item.boxes.map((b) => `${b.box} (${b.pid})`).join(", ");
-        // Where it records (plan 2026-12-07 §1.3 C): the session folder its boxes told
+        // Where it records: the session folder its boxes told
         const recording = item.boxes.find((b) => b.session)?.session;
         if (recording) t.description += ` · recording to ${path.basename(recording)}`;
         t.tooltip = recording ? `${item.graph}\nrecording to ${recording}` : item.graph;
@@ -256,7 +256,7 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
     }
   }
 
-  // ---- What the context menu does (plan 2026-12-07 §4.2): sessions through fw rec, files outside them here ----
+  // ---- What the context menu does: sessions through fw rec, files outside them here ----
 
   // The path an item stands for: a place, a session or a file
   static pathOf(item: Item): string | null {
@@ -294,7 +294,7 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
     this.refresh();
   }
 
-  // Removed for good, once confirmed: no trash (plan 2026-12-07 §6 decision 4)
+  // Removed for good, once confirmed: no trash
   async delete(items: Item[]) {
     const gone = items.filter((i) => i.kind === "recSession" || i.kind === "file");
     if (!gone.length) return;

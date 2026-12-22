@@ -1,4 +1,4 @@
-// sensor_msgs PointCloud2 for the 3D panel (§6 M9 S4-6): x / y / z and one field to colour by, as Float32Arrays,
+// sensor_msgs PointCloud2 for the 3D panel: x / y / z and one field to colour by, as Float32Arrays,
 // sampled evenly above a limit
 
 export interface PointField {
@@ -61,7 +61,7 @@ const TYPES: Record<number, { name: string; size: number; get: (v: DataView, o: 
 };
 
 // The fields that can colour the points: one number each, of a known type
-export function colorFields(c: Cloud): string[] {
+function colorFields(c: Cloud): string[] {
   return c.fields.filter((f) => TYPES[f.datatype]).map((f) => f.name);
 }
 

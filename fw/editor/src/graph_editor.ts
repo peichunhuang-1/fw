@@ -1,5 +1,5 @@
 // A graph file on the canvas. The text document is the truth: undo, the unsaved mark, saving and outside changes are
-// VS Code's (§4.9).
+// VS Code's.
 import { exampleHint } from "./input_hint";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -112,41 +112,41 @@ function realPath(file: string): string {
 
 // One document, however many tabs show it
 export class GraphSession extends CanvasSession<ToWebview> {
-  private groupPanels = new Map<string, vscode.WebviewPanel>();  // a group's own tab, by group (§4.3 groups); also in panels
+  private groupPanels = new Map<string, vscode.WebviewPanel>();  // a group's own tab, by group; also in panels
   private problems: ToWebview = { type: "problems", problems: [], budget: null };
   private pendingLines: PendingLine[] = [];
   private paramsFailure: string | null = null;
   private paramsTimer: NodeJS.Timeout | undefined;
   private watcher: vscode.FileSystemWatcher | undefined;
   private watching = "";
-  private treeUris = new Set<string>();  // tree files this graph's check placed diagnostics in (§4.13)
+  private treeUris = new Set<string>();  // tree files this graph's check placed diagnostics in
   private checked: Problem[] | null = null;  // the last check's diagnostics under the target; null: it has not run
-  // All the last check found, under every target it checked (plan 2026-12-07 §3); null: it has not run
+  // All the last check found, under every target it checked; null: it has not run
   private allChecked: { diagnostics: Problem[]; targetsChecked: string[]; budget: ThreadBudget | null } | null = null;
-  private treeInfos: TreeInfo[] = [];        // and the tree files it read (K5)
+  private treeInfos: TreeInfo[] = [];        // and the tree files it read
   private prefixes: string[] = [];           // AMENT_PREFIX_PATH but the project's install: pkg:// sub-graphs, installed packages
-  private subgraphInfos: SubgraphInfo[] = [];  // the sub-graphs the graph places, as last read (UX plan §2.4)
+  private subgraphInfos: SubgraphInfo[] = [];  // the sub-graphs the graph places, as last read
   // A *.subgraph.yaml: shown and edited as a graph of one box (subgraph_view.ts); fw check and Run take the graphs that
   // place it, not the file itself
   readonly subgraphMode: boolean;
-  private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers (plan isaac-sim D9)
-  private robotInfos: RobotInfo[] = [];      // the graph's robots and their hardware, as fw check read them (plan isaac-sim D10)
-  private instanceConfigs: InstanceConfig[] = [];  // the instances' config pins, as fw check read them (plan 2026-12-07 §1.3 B)
+  private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers
+  private robotInfos: RobotInfo[] = [];      // the graph's robots and their hardware, as fw check read them
+  private instanceConfigs: InstanceConfig[] = [];  // the instances' config pins, as fw check read them
   private subFiles: SubFile[] = [];
   private instancePorts: InstancePorts[] = [];  // the instances' ports in flattened names, as fw check last read them  // the sub-graph files the box's sha256 takes, as fw check last read them
-  private hardwareInfos: HardwareInfo[] = [];  // how the robot fills each FW_HARDWARE input, as fw check read it (plan sim-usability A2)
+  private hardwareInfos: HardwareInfo[] = [];  // how the robot fills each FW_HARDWARE input, as fw check read it
   private target: Target = "real";           // what the canvas shows and Run runs
   private worldLive: WorldLiveMessage = { type: "worldLive", live: null, failure: null, looking: false };  // the running world, under sim
   private worldTimer: NodeJS.Timeout | undefined;
   private probing: AbortController | undefined;
-  private treeFiles: string[];                // every tree file of the project, for the palette (S6e E1)
+  private treeFiles: string[];                // every tree file of the project, for the palette
   private treeWatcher: vscode.FileSystemWatcher;
   private subgraphWatcher: vscode.FileSystemWatcher;  // the project's sub-graph files: the palette, and placed ones' ports
   private shown: ToWebview = { type: "graph", graph: null, parseError: null, routes: {}, exposed: {} };
   private lastGraph: GraphView | null = null;
   private stopFollowing: vscode.Disposable;
   private live = new Map<number, LiveSample>();
-  // A sub-graph's file opened from an instance of it (UX plan §2.4): the graph that places it, the instance and its box.
+  // A sub-graph's file opened from an instance of it: the graph that places it, the instance and its box.
   // What runs shows by the sub-graph's own names, and its taps are the parent's taps: <instance>/<block>..., which an
   // installed (read-only) sub-graph can have too: they are written in the placing project's file, not the package's.
   private instanceView: { parentFile: string; instance: string; box: string } | null = null;  // by pid: the last of each box, for a page that comes back
@@ -158,7 +158,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
                                  validateInput: problem ? (v) => problem(v) ?? undefined : undefined });
   // A choice shown at once with what is known now; what comes later (the running world, asked for seconds) is added
   // below it as it comes, the list busy till then. The rows shown do not move and the highlighted one stays highlighted:
-  // put first, the late rows took the Enter or the click meant for the row the user was on (ui-lab 2026-12-15-03 F1).
+  // put first, the late rows took the Enter or the click meant for the row the user was on.
   // Tests answer in place of it.
   pickSoon = async <T extends string>(title: string, now: Choice<T>[], later: Promise<Choice<T>[]>): Promise<T | undefined> => {
     type Item = vscode.QuickPickItem & { value: T };
@@ -260,12 +260,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   // A group's tab is in front. It is a panel with no document of its own, so VS Code's Save does nothing there: fw's
-  // Save, on Ctrl+S while the context key fw.groupTab is set, saves the graph the group is in (ui-lab 05 F4)
+  // Save, on Ctrl+S while the context key fw.groupTab is set, saves the graph the group is in
   get groupTabActive(): boolean {
     return [...this.groupPanels.values()].some((p) => p.active);
   }
 
-  // A group's own tab: its blocks, on a canvas of their own (§4.3 groups). It goes with the graph's tab, or with the group.
+  // A group's own tab: its blocks, on a canvas of their own. It goes with the graph's tab, or with the group.
   openGroup(group: string) {
     const open = this.groupPanels.get(group);
     if (open) return open.reveal();
@@ -281,7 +281,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   attach(panel: vscode.WebviewPanel) {
     this.panels.add(panel);
-    // The tab's title bar shows this graph's target (plan isaac-sim D9) while one of its tabs is in front
+    // The tab's title bar shows this graph's target while one of its tabs is in front
     panel.onDidChangeViewState(() => this.showTitleTarget());
     this.showTitleTarget();
     panel.webview.onDidReceiveMessage((m: FromWebview) => {
@@ -435,7 +435,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         case "clearCrashes":
           void this.clearCrashes();
           break;
-        case "revealRecording": {  // plan 2026-12-07 §1.3 C
+        case "revealRecording": {
           const folder = this.editor.boxesOf(this.doc.uri.fsPath).find((b) => b.session)?.session;
           if (folder) void vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(folder));
           break;
@@ -484,13 +484,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.editor.trees?.graphChanged(this);
   }
 
-  // A tree file this graph may use changed (K4): its check reads the unsaved text
+  // A tree file this graph may use changed: its check reads the unsaved text
   treeTextChanged() {
     clearTimeout(this.debounce);
     this.debounce = setTimeout(() => void this.check(), CHECK_DEBOUNCE_MS);
   }
 
-  // The instances of behavior blocks in this graph, SubTrees included (S6d L1); those inside its sub-graph instances
+  // The instances of behavior blocks in this graph, SubTrees included; those inside its sub-graph instances
   // too, by the names they run under (slam__tracking), as fw check last read them
   get treeInstances(): TreeInstance[] {
     const inner = this.instancePorts.flatMap((i) => Object.entries(i.trees ?? {}).map(([block, tree]) => ({ block, tree })));
@@ -522,7 +522,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   // A right click on a port. The URI's node exists through the edge, so there is nothing else to add.
-  // ---- A sub-graph file's ports (UX plan §2.4): its boundary, drawn as port:// nodes ----
+  // ---- A sub-graph file's ports: its boundary, drawn as port:// nodes ----
 
   // What goes, and in a sub-graph the ports' ends that named it: a port:// node is the port, an edge to one is an end
   private removeFrom(text: string, what: { nodes: string[]; edges: { from: string; to: string }[]; boxes?: string[]; groups?: string[] }): EditResult {
@@ -621,7 +621,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return this.treeUris.has(uri.toString());
   }
 
-  // A behavior block's tree file (relative to graphs/), as the graph text writes it (§4.13)
+  // A behavior block's tree file (relative to graphs/), as the graph text writes it
   private treeOf(node: string): string | null {
     let doc: unknown;
     try {
@@ -637,7 +637,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return null;
   }
 
-  // A sub-graph instance's config pin (plan 2026-12-07 §1.3 B): its overrides file opens; with nothing connected, one
+  // A sub-graph instance's config pin: its overrides file opens; with nothing connected, one
   // is written (config/<instance>.yaml, or a name asked for when that is taken) listing every config file the
   // instance reads with its defaults, all commented out, and connected
   async configOverrides(node: string) {
@@ -682,7 +682,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const pkgOfView = installedPackageOf(this.doc.uri.fsPath);
     if (tree !== null && pkgOfView !== null && !tree.startsWith("pkg://"))
       tree = `pkg://${pkgOfView}/${tree.startsWith("trees/") ? tree.slice("trees/".length) : tree}`;
-    if (tree !== null && tree.startsWith("pkg://")) {  // an installed package's tree: in the tree editor, read-only (UX plan §4.4)
+    if (tree !== null && tree.startsWith("pkg://")) {  // an installed package's tree: in the tree editor, read-only
       const rest = tree.slice("pkg://".length);
       const pkg = rest.slice(0, rest.indexOf("/"));
       // This view's own package is the folder it was opened from (its prefixes may not be known yet: it is outside the
@@ -699,20 +699,20 @@ export class GraphSession extends CanvasSession<ToWebview> {
       else if (pkgOfView === null) this.editor.trees?.session(vscode.Uri.file(file))?.bind({ graph: this.doc.uri.fsPath, instance: node });
       return;
     }
-    if (tree !== null) {  // a behavior block opens its tree file in the tree editor (K1)
+    if (tree !== null) {  // a behavior block opens its tree file in the tree editor
       const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", tree);
       if (!fs.existsSync(file)) return this.tell(`Tree file not found: ${file}`);
       await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
-      const iv = this.instanceView;  // in a view of an instance: that block of the instance, in its parent (K2)
+      const iv = this.instanceView;  // in a view of an instance: that block of the instance, in its parent
       this.editor.trees?.session(vscode.Uri.file(file))?.bind(iv ? { graph: iv.parentFile, instance: `${iv.instance}__${node}` }
                                                                   : { graph: this.doc.uri.fsPath, instance: node });
       return;
     }
     const block = this.lastGraph?.blocks.find((candidate) => candidate.id === node);
-    if (block?.kind === "subgraph") {  // a placed sub-graph opens its file (UX plan §2.4); an installed one is read-only
+    if (block?.kind === "subgraph") {  // a placed sub-graph opens its file; an installed one is read-only
       const info = this.subgraphInfos.find((s) => s.ref === block.type);
       if (!info?.file) return this.tell(info?.problem ?? `Sub-graph file not found: ${block.type}`);
-      // an installed one opens read-only (plan 2026-12-07 §1.3 B); it shows what this instance runs
+      // an installed one opens read-only; it shows what this instance runs
       await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(info.file), VIEW_TYPE, this.besideColumn());
       this.editor.session(vscode.Uri.file(info.file))?.bindInstance(this.doc.uri.fsPath, node, block.box);
       return;
@@ -1040,7 +1040,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return this.editor.openSessions().filter((s) => s !== this && s.instanceView !== null && realPath(s.instanceView.parentFile) === realPath(this.doc.uri.fsPath));
   }
 
-  // A tap written in taps:, so every run has it (§4.10). A new resource tap asks how often; Esc writes nothing.
+  // A tap written in taps:, so every run has it. A new resource tap asks how often; Esc writes nothing.
   async setFileTap(kind: FileTapKind, ref: string, which: TapSwitch, on: boolean): Promise<boolean> {
     const iv = this.instanceView;
     if (iv) {  // written in the parent's taps:, as <instance>/<block>.<port>, <instance>/<block> or <instance>/<block>/<key>
@@ -1069,8 +1069,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return tapsOf(this.viewText()).taps;
   }
 
-  // What the block does once it is in error (§5). restart asks how long to wait before each restart; Esc writes nothing.
-  // ---- Control-loop groups (§4.3 groups) ----
+  // What the block does once it is in error. restart asks how long to wait before each restart; Esc writes nothing.
+  // ---- Control-loop groups ----
   // What fw check would refuse is said before anything is written; then the name, the period and the optional settings
   async newGroup(nodes: string[]) {
     const graph = this.lastGraph;
@@ -1098,7 +1098,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }));
   }
 
-  // Extract to Subgraph… (UX plan §2.4): the chosen blocks of one box go into graphs/subgraphs/<name>.subgraph.yaml,
+  // Extract to Subgraph…: the chosen blocks of one box go into graphs/subgraphs/<name>.subgraph.yaml,
   // and the graph places it once in their stead, every crossing connection through a port (subgraph_extract.ts)
   async extractSubgraph(nodes: string[]) {
     const graph = this.lastGraph;
@@ -1178,7 +1178,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     await this.edit((text) => setGroupKey(text, group, key, v === "" ? null : v));
   }
 
-  // A box's workers, from the thread count in its header (ui-lab 08 F3: the text was the only way)
+  // A box's workers, from the thread count in its header
   async setBoxWorkers(box: string) {
     let now: string | undefined;
     try {
@@ -1227,7 +1227,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     await this.edit((text) => setOnError(text, node, value, backoff));
   }
 
-  // A resource's option from its details (§4.4, resources.md): each asked as it is written. A value left empty takes it
+  // A resource's option from its details (resources.md): each asked as it is written. A value left empty takes it
   // out. The rules fw check has for them are kept here too: max_retained_tiles only with policy: versioned, and keep with
   // backup_on_open; the rest fw check says.
   async setResourceOption(name: string, key: string) {
@@ -1295,8 +1295,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return { type: "taps", refused: [...this.refused.values()].map(({ target, which, why }) => ({ target, which, why })), failed };
   }
 
-  // Only what runs changes, not the file; a refused switch stays off until the box next starts (§4.9). A tree tab asks
-  // through here too (S6d L8), so the refusals are one list. ok: it was done; error: why it could not be asked.
+  // Only what runs changes, not the file; a refused switch stays off until the box next starts. A tree tab asks
+  // through here too, so the refusals are one list. ok: it was done; error: why it could not be asked.
   async tap(m: { pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }): Promise<{ ok: boolean; error: string | null }> {
     const failed = (why: string | null) => {
       this.post(this.tapsMessage(m.target));
@@ -1352,9 +1352,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     run.start(env, this.target === "sim" ? ["--target", "sim"] : []);
   }
 
-  // ---- The simulated world (sim-protocol.md, plan isaac-sim D9) ----
+  // ---- The simulated world (sim-protocol.md) ----
 
-  // The Real | Sim switch in the tab's title bar (plan isaac-sim D9): its commands, shown by these context keys
+  // The Real | Sim switch in the tab's title bar: its commands, shown by these context keys
   chooseTarget(target: Target) {
     this.setTarget(target);
   }
@@ -1371,7 +1371,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.post({ type: "target", target });
     this.showTitleTarget();
     if (!changed) return;
-    this.publishChecked();  // Problems and the canvas show this target's (plan 2026-12-07 §3)
+    this.publishChecked();  // Problems and the canvas show this target's
     this.editor.trees?.graphChanged(this);
     // Under sim the world node says how the running world is, looked at again every so often
     clearInterval(this.worldTimer);
@@ -1445,7 +1445,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
   }
 
-  // ---- The robot's repository (plan isaac-sim D10, plan 2026-12-20) ----
+  // ---- The robot's repository ----
   // Shared robot repositories live on the host at ~/<HOST_ASSETS_REL>/robots (managed by fw_sim) and are mounted
   // read-only at ROBOTS_ROOT (/robots) in fw's dev container; tests may override this property.
   robotsRoot = resolveRobotsRootDir();
@@ -1493,9 +1493,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
                    [update]).then((a) => (a === update ? this.migrateRobotsRoot() : undefined));
   }
 
-  // Add robot… (Change robot… once the graph has one): the one robot the graph runs on, written into robots: (plan
-  // isaac-sim D10, plan 2026-12-20). Offered: the fixed robots root's robots (managed by fw sim), the running world's,
-  // and a robot.yaml from anywhere.
+  // Add robot… (Change robot… once the graph has one): the one robot the graph runs on, written into robots:.
+  // Offered: the fixed robots root's robots (managed by fw sim), the running world's, and a robot.yaml from anywhere.
   private choosingRobot = false;
   async addRobot(): Promise<boolean> {
     if (this.subgraphMode) {
@@ -1535,7 +1534,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (chosen === undefined) return false;
     let robot: { kind: string; dir: string | null; instance: string | null; mode: string | null } | null = null;
     if (chosen === FILE) {
-      // From the project's robots/, where a project keeps its own (B1.2), else the graph's folder
+      // From the project's robots/, where a project keeps its own, else the graph's folder
       const robots = path.join(projectRoot(this.doc.uri.fsPath), "robots");
       const picked = await this.pickRobot(fs.existsSync(robots) ? robots : dir);
       if (!picked) return false;
@@ -1611,10 +1610,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   // A block only in the world, from one of the robot's resources (ground truth, say): one output bound to it
-  // A binding refused for a missing TypeAdapter (plan isaac-sim D4, D9; block editor plan 2b.3 / BE5):
+  // A binding refused for a missing TypeAdapter:
   // uses `fw spec show` + `fw spec apply --edits --json --stdin-files` and applies the cross-file edits
   // (`types/<snake>_ros.hpp`, type header, `CMakeLists.txt`, `package.xml`) via ONE atomic `WorkspaceEdit`.
-  // Falls back to `fw scaffold --kind adapter` only if the type header is non-BE9 (unreadable by `fw spec show`).
+  // Falls back to `fw scaffold --kind adapter` only if `fw spec show` cannot read the type's header.
   async writeAdapter(portType: string, msg: string) {
     this.post({ type: "editResult", error: null });
     const fail = (why: string) => {
@@ -1683,7 +1682,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       }
     }
 
-    // Fallback for non-BE9 hand-written headers (e.g. structs with methods) where `fw spec show` is read-only
+    // Fallback for hand-written headers (e.g. structs with methods) where `fw spec show` is read-only
     const out = await this.runFwHere(["scaffold", portType, "--kind", "adapter", "--to", msg], "The TypeAdapter was not written");
     const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
     if (!file) return;
@@ -1717,7 +1716,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const name = freshName(last, declaredNames(this.viewText()));
     this.placeNew(name, at.x, at.y);
     const inBox = box;
-    // From the running world, into a graph with no robots: yet: the robot comes along (D10)
+    // From the running world, into a graph with no robots: yet: the robot comes along
     const live = this.worldLive.live;
     const robot = live?.found ? this.robotFromWorld(live.instance) : null;
     if (await this.edit((text) => {
@@ -1748,7 +1747,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return run.stdout;
   }
 
-  // ---- Export, replace, scaffold (§4.9) ----
+  // ---- Export, replace, scaffold ----
 
   async exportLaunch() {
     if (this.doc.isDirty) {
@@ -1769,7 +1768,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (chosen && chosen.why === null) await this.edit((text) => replaceBlock(text, node, chosen.key, chosen.name));
   }
 
-  // Every tree file's interface, from fw check --tree with the unsaved text of the open ones (E2); or why not
+  // Every tree file's interface, from fw check --tree with the unsaved text of the open ones; or why not
   private async treeCandidates(): Promise<TreeCandidate[] | string> {
     if (this.treeFiles.length === 0) return [];
     const env = await this.fwEnv();
@@ -1801,7 +1800,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return session;
   }
 
-  // From what is around it (BE15): opens the Symbol Editor prefilled with wired ports and device: true.
+  // From what is around it: opens the Symbol Editor prefilled with wired ports and device: true.
   async scaffoldNode(node: string) {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     if (!block) return;
@@ -1823,7 +1822,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (specSession) this.wireSpecSession(specSession);
   }
 
-  // Canvas context menu `Edit block…` (plan 2b.5): opens the Block Editor in edit mode for project blocks,
+  // Canvas context menu `Edit block…`: opens the Block Editor in edit mode for project blocks,
   // or read-only manifest view for external / built-in / unreadable blocks.
   async editNode(node: string) {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
@@ -1901,10 +1900,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.post({ type: "editResult", error: `Cannot locate source or manifest entry for '${block.type}'.` });
   }
 
-  // BE15: tree and from-the-world stay on the canvas; C++ blocks open the Symbol Editor and structs open the Type Editor.
-  // Blocks are placed on the canvas only after building (BE14).
+  // Tree and from-the-world stay on the canvas; C++ blocks open the Symbol Editor and structs open the Type Editor.
+  // Blocks are placed on the canvas only after building.
   private async newBlock(at: { x: number; y: number; box: string | null } | null) {
-    // plan isaac-sim D9: a block only in the world (targets: [sim]), from one of the world's sensors or truth links. Every
+    // A block only in the world (targets: [sim]), from one of the world's sensors or truth links. Every
     // graph offers it: one with no robot yet picks it first, and goes on with what fw check reads of its robot.yaml.
     // A sub-graph does not: it has no robot, and its instance's sim: binds its ports.
     const kind = await this.pickKind(this.subgraphMode ? [] : [FROM_WORLD]);
@@ -1946,7 +1945,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (specSession) this.wireSpecSession(specSession);
   }
 
-  // Opens the Type Editor for parameters, types, or robot hardware (BE15), preloading robot.yaml hardware entries (incl. lists).
+  // Opens the Type Editor for parameters, types, or robot hardware, preloading robot.yaml hardware entries (incl. lists).
   private async newStruct(kind: "params" | "type" | "hardware") {
     const root = projectRoot(this.doc.uri.fsPath);
     const world = this.lastGraph?.world;
@@ -2038,7 +2037,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
   }
 
-  // A behavior block's tree (§4.13): an empty file under graphs/trees/, opened in the tree editor to be filled in
+  // A behavior block's tree: an empty file under graphs/trees/, opened in the tree editor to be filled in
   private async newTree() {
     const name = (await this.ask("The new tree's name: its file is graphs/trees/<name>.tree.yaml", "my_tree"))?.trim();
     if (!name) return;
@@ -2063,7 +2062,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const subgraphs = subgraphPaletteItems(listSubgraphRefs(path.join(root, "graphs"), this.prefixes, readPackageName(root)).filter((r) => r.ref !== own));
     // Nor can it hold a ROS boundary: its topics are the graph's (fw check refuses one)
     const ownItems = (this.manifest?.palette ?? []).filter((i) => !(this.subgraphMode && i.key === "ros"));
-    // Before the first build fw manifest cannot run: the palette says so, not nothing (02-extend-example F1)
+    // Before the first build fw manifest cannot run: the palette says so, not nothing
     const hint = this.projectLoaded && this.manifest === null && this.manifestFailure === null
       ? "No blocks yet: the palette lists the project's blocks once it is built." : null;
     return { type: "palette", items: [...ownItems, ...treePaletteItems([...this.treeFiles, ...listInstalledTrees(this.prefixes, readPackageName(root))]), ...subgraphs], failure: this.manifestFailure, hint };
@@ -2092,7 +2091,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const taken = declaredNames(this.viewText());
     const name = item.key === "tree"
       ? treeBlockName(item.name, taken) ?? freshName(path.posix.basename(item.name, ".tree.yaml"), taken)
-      : item.key === "subgraph" ? subgraphInstanceName(item.name, taken)  // drive_loop, drive_loop_2, ... (UX plan §2.2)
+      : item.key === "subgraph" ? subgraphInstanceName(item.name, taken)  // drive_loop, drive_loop_2, ...
       : freshName(item.name, taken);
     if (item.key !== "resource") {
       const bind = item.key === "ros" ? await this.askRosBinding(item.name, name) : null;
@@ -2121,7 +2120,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       const service = (await this.ask(`The ROS service of ${name}`, "/nav/reset", rosName, `/${name}`))?.trim();
       if (!service || rosName(service)) return undefined;
       bind.service = { name: service, timeout: null };
-      if (needs.service === "in") {  // the framework chooses no timeout for external clients (§4.7)
+      if (needs.service === "in") {  // the framework chooses no timeout for external clients
         const timeout = (await this.ask(`How long a call of ${service} may take (service.timeout)`, "2s", periodProblem))?.trim();
         if (!timeout || periodProblem(timeout)) return undefined;
         bind.service.timeout = timeout;
@@ -2218,7 +2217,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return this.lastGraph?.edges ?? [];
   }
 
-  // A port of a group's block shown on its folded node, or not: the editor's own, kept with the places (§4.3 groups)
+  // A port of a group's block shown on its folded node, or not: the editor's own, kept with the places
   private expose(group: string, port: string, on: boolean) {
     const now = new Set(this.exposed[group] ?? []);
     if (on) now.add(port);
@@ -2252,7 +2251,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   // The last check's diagnostics under the current target, to Problems (a tree file's to that file, file: relative to
-  // graphs/) and the canvas; what only the other target found is counted on the switch (plan 2026-12-07 §3)
+  // graphs/) and the canvas; what only the other target found is counted on the switch
   private publishChecked() {
     if (this.allChecked === null) return;
     const { shown, elsewhere } = forTarget(this.allChecked.diagnostics, this.allChecked.targetsChecked, this.target);
@@ -2375,7 +2374,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const env = await this.editor.env.get(script);
     if (running.signal.aborted) return;
     if (env.env === null) return fail(env.failure, !fs.existsSync(script));  // not built yet: the banner offers Build
-    // The open tree files of this project, saved or not (K4): fw reads those texts in place of the disk's
+    // The open tree files of this project, saved or not: fw reads those texts in place of the disk's
     const unsaved: Record<string, string> = {};
     const read: [vscode.TextDocument, number][] = [];
     for (const t of this.editor.openTrees(this.doc.uri.fsPath)) {
@@ -2410,7 +2409,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.robotInfos = outcome.robots;
     this.hardwareInfos = outcome.hardware;
     this.instanceConfigs = outcome.subgraphs;
-    // A behavior block's ports come from its tree file (K10); the world's resources, the ports a binding may name and the
+    // A behavior block's ports come from its tree file; the world's resources, the ports a binding may name and the
     // robot's hardware from what fw check read
     if (portsChanged) this.reparse();
     this.editor.trees?.graphChanged(this);
@@ -2464,7 +2463,7 @@ function pickCandidate(title: string, candidates: ReplaceCandidate[]): Promise<R
 }
 
 // A graph file's name without its ending, and not one that is there
-export function graphNameProblem(root: string, value: string): string | null {
+function graphNameProblem(root: string, value: string): string | null {
   const name = value.trim();
   if (!/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name)) return "letters, digits, _ and -: the ending .graph.yaml is added";
   return fs.existsSync(path.join(root, "graphs", name + ".graph.yaml")) ? `graphs/${name}.graph.yaml exists` : null;
@@ -2480,10 +2479,10 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
   readonly env = new ProjectEnv();
   readonly specClient = new SpecClient();
   newProject?: NewProject;  // here so that tests reach it
-  trees?: TreeEditor;  // the tree files' editor (§4.13), here so that tests reach it
-  btXml?: BtXml;  // BehaviorTree.CPP XML in and out (S6e E4 E5), here so that tests reach it
-  library?: LibraryView;  // sidebar fw Library TreeView (block editor plan 2a.2)
-  specEditor?: SpecEditorManager;  // Symbol & Type Editor WebviewPanel manager (block editor plan 2a.3 / 2a.4)
+  trees?: TreeEditor;  // the tree files' editor, here so that tests reach it
+  btXml?: BtXml;  // BehaviorTree.CPP XML in and out, here so that tests reach it
+  library?: LibraryView;  // sidebar fw Library TreeView
+  specEditor?: SpecEditorManager;  // Symbol & Type Editor WebviewPanel manager
   onLibraryAdd?: (group: LibraryGroupId, root: string) => void | Promise<void>;
   onLibraryOpen?: (item: LibraryEntry) => void | Promise<void>;
   readonly agent: AgentClient;
@@ -2525,7 +2524,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
       { dispose: () => { for (const r of this.runs.values()) r.dispose(); } },
       vscode.workspace.onDidChangeTextDocument((e) => {
         this.sessions.get(e.document.uri.toString())?.documentChanged();
-        if (!e.document.fileName.endsWith(".tree.yaml")) return;  // the graphs of its project check it again (K4)
+        if (!e.document.fileName.endsWith(".tree.yaml")) return;  // the graphs of its project check it again
         const root = projectRoot(e.document.uri.fsPath);
         for (const s of this.sessions.values()) if (projectRoot(s.doc.uri.fsPath) === root) s.treeTextChanged();
       }),
@@ -2589,7 +2588,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
       t.fileName.endsWith(".tree.yaml") && projectRoot(t.uri.fsPath) === root && treeRelative(t.uri.fsPath) !== null);
   }
 
-  // The open graph sessions, for the tree tabs (S6d L1)
+  // The open graph sessions, for the tree tabs
   get graphSessions(): GraphSession[] {
     return [...this.sessions.values()];
   }

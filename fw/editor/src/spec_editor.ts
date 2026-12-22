@@ -1,6 +1,6 @@
-// Extension host manager for the Symbol Editor and Type Editor WebviewPanels (block editor plan 2a.3 / 2a.4 / 2b.5).
+// Extension host manager for the Symbol Editor and Type Editor WebviewPanels.
 // Security: strict per-render nonce CSP (no unsafe-inline/unsafe-eval/CDNs), all file paths verified against `<root> + sep`,
-// all fw invocations through SpecClient (no shell), and all outgoing specs filtered through BE11 schema allow-list.
+// all fw invocations through SpecClient (no shell), and all outgoing specs filtered to what fw's schema lists.
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -46,7 +46,7 @@ import { collectUnsavedProjectFiles, isUnderProjectRoot, normalizeProjectRel } f
 import { applySpecPlan, renameLayoutText, snapshotOpenProjectDocs } from "./spec_workspace_edit";
 import { resolveSafeProjectPath } from "./spec_edits_pure";
 
-export const SPEC_VIEW_TYPE = "fw.specEditor";
+const SPEC_VIEW_TYPE = "fw.specEditor";
 
 export interface OpenSpecOptions {
   root: string;
@@ -96,7 +96,7 @@ export class SpecEditorSession {
   private probes = new Map<number, (value: unknown) => void>();
   private nextProbe = 1;
   private lastResult: SpecScaffoldResult | null = null;
-  // Edit-mode state (2b.5)
+  // Edit-mode state
   private editSourceFile: string | null = null;
   private editSourceLine = 1;
   private webviewDirty = false;
@@ -596,7 +596,7 @@ export class SpecEditorSession {
         return null;
       }
     };
-    // Also preview synchronized *.graph.layout.json diffs (BE8)
+    // Also preview synchronized *.graph.layout.json diffs
     const layoutReplacements = new Map<string, { before: string; after: string }>();
     if (res.data.renames.ports.length > 0 && res.data.renames.instances) {
       const prefix = res.data.renames.prefix ?? "";
@@ -738,7 +738,7 @@ export class SpecEditorSession {
     const spec = filterSpecBySchema(rawSpec, this.schema);
     const { env, setupScript } = await this.resolveEnv();
 
-    // BE5: compute cross-file creates + build edits (`CMakeLists.txt`, `package.xml`) against open docs and apply
+    // Compute cross-file creates + build edits (`CMakeLists.txt`, `package.xml`) against open docs and apply
     // atomically in ONE `vscode.WorkspaceEdit` (retrying once if a document version changed mid-flight).
     let appliedResult: SpecScaffoldResult | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {

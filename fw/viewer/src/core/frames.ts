@@ -1,4 +1,4 @@
-// What each panel draws at the cursor (§6 M9 S4-3 .. S4-6), and a curve's points over a whole channel (S4-4); no
+// What each panel draws at the cursor, and a curve's points over a whole channel; no
 // VS Code here: the tests use it too
 import type { PanelFrame, PanelKind, PanelOptions, PanelView, Series } from "../protocol";
 import { cloudPoints, MAX_POINTS, type Cloud } from "./cloud";
@@ -8,7 +8,7 @@ import { kindsFor, norm } from "./kinds";
 import type { Replay } from "./replay";
 import { decoderFor } from "./ros";
 
-export const MAX_PLOT_POINTS = 200_000;
+const MAX_PLOT_POINTS = 200_000;
 
 export { kindsFor };
 
@@ -24,7 +24,7 @@ function stampOf(r: Replay, v: Header): number | null {
 }
 
 // The points a cloud panel is sent: one a CSS pixel of it (a point is drawn 3 px wide), at least 100 000
-export function cloudCap(view: PanelView | undefined): number {
+function cloudCap(view: PanelView | undefined): number {
   if (!view || view.full || !(view.width > 0 && view.height > 0)) return MAX_POINTS;
   return Math.min(MAX_POINTS, Math.max(100_000, Math.floor(view.width * view.height)));
 }
@@ -61,7 +61,7 @@ export async function frameAt(r: Replay, kind: Exclude<PanelKind, "plot">, topic
   return { key, frame: { kind, at, frameId, stamp, cloud: cloudPoints(m.value as Cloud, options.colorField, cap) } };
 }
 
-// The curves of fields over their topics' whole channels, a topic decoded once for all its fields (S4-4)
+// The curves of fields over their topics' whole channels, a topic decoded once for all its fields
 export async function plotSeries(r: Replay, wants: { topic: string; field: string }[], progress?: (text: string) => void): Promise<Series[]> {
   const out = new Map<string, Series>();
   const key = (w: { topic: string; field: string }) => `${w.topic}\n${w.field}`;
@@ -96,7 +96,7 @@ export async function plotSeries(r: Replay, wants: { topic: string; field: strin
   return wants.map((w) => out.get(key(w))!);
 }
 
-// A live window's curves, kept up as it moves (S5-5): each refresh decodes only the messages that came since the
+// A live window's curves, kept up as it moves: each refresh decodes only the messages that came since the
 // last one and forgets the points that left the window, instead of decoding the whole channel again (at 500 ms a
 // refresh, a 16 MB channel of small messages took a sixth of a core per curve). For a source that numbers its
 // messages in arrival order (seqOf); without one, plotSeries does it all again.

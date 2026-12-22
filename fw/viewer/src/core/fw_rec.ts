@@ -1,4 +1,4 @@
-// The recordings as fw rec finds and manages them (plan 2026-12-07 §4.2): every place they can be (the project's out/runs,
+// The recordings as fw rec finds and manages them: every place they can be (the project's out/runs,
 // FW_RUNTIME_DIR's, ~/.local/share/fw/<package>'s), and mv, rm, note and recover. Used when fw is there: the window's
 // PATH, or the project's setup script (fw.setupScript, as the graph editor reads it); without it the view reads the
 // project's out/ alone (sessions.ts). No vscode here: the unit tests run it.
@@ -80,7 +80,7 @@ export async function findFw(scripts: string[], base: NodeJS.ProcessEnv = proces
   return null;
 }
 
-export function runFw(fw: Fw, args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+function runFw(fw: Fw, args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn(fw.fw, args, { cwd, env: fw.env, timeout: TIMEOUT_MS, killSignal: "SIGKILL" });
     let stdout = "";

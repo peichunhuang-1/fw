@@ -1,4 +1,4 @@
-// Atomic cross-file VS Code WorkspaceEdit applier for BE5 (`fw spec apply --edits` and `fw scaffold --spec --edits`).
+// Atomic cross-file VS Code WorkspaceEdit applier (`fw spec apply --edits` and `fw scaffold --spec --edits`).
 // Security: validates every target path strictly under `<projectRoot> + path.sep` before building the edit.
 import * as fs from "node:fs";
 import * as vscode from "vscode";
@@ -15,7 +15,7 @@ import {
 } from "./spec_edits_pure";
 import type { ProjectDocSnapshot } from "./spec_edits_pure";
 
-export { utf8ColToUtf16, validatePlanPaths, verifyDocumentVersions, snapshotProjectDocs, renameLayoutText };
+export { renameLayoutText };
 export type { ProjectDocSnapshot };
 
 export type ApplyWorkspaceOutcome =
@@ -46,7 +46,7 @@ function toVscodePosition(doc: vscode.TextDocument, line1: number, col1: number)
 }
 
 // Apply a `SpecApplyResult` atomically via ONE `vscode.WorkspaceEdit` (single Undo across all files).
-// Verifies open document versions (BE5), validates all paths under `root`, and flushes cleanly-applied files
+// Verifies open document versions, validates all paths under `root`, and flushes cleanly-applied files
 // that were not already dirty so build tools (`colcon build`) immediately observe them on disk.
 export async function applySpecPlan(
   root: string,
@@ -74,7 +74,7 @@ export async function applySpecPlan(
     editsByFile.set(ed.file, list);
   }
 
-  // BE8: compute synchronized *.graph.layout.json updates for port renames (edges & exposed pins)
+  // Compute synchronized *.graph.layout.json updates for port renames (edges & exposed pins)
   const layoutUpdates = new Map<string, string>();
   if (plan.renames.ports.length > 0 && plan.renames.instances) {
     const openByRel = new Map<string, vscode.TextDocument>();

@@ -1,6 +1,6 @@
-// Native VS Code TreeView ("fw Library", view id `fw.library`) in the Explorer sidebar (block editor plan Q4, 2a.2, D3).
+// Native VS Code TreeView ("fw Library", view id `fw.library`) in the Explorer sidebar.
 // Lists project Blocks, Types, Parameters, and Hardware by merging `fw spec list` with `fw manifest`, each group with an inline `+`;
-// then the project's Sub-graphs and Trees, and the Installed Packages `fw packages --json` finds (UX plan §2.4, §4.4).
+// then the project's Sub-graphs and Trees, and the Installed Packages `fw packages --json` finds.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -24,7 +24,6 @@ import type { ProjectEnv } from "./project_env";
 import { collectUnsavedProjectFiles, isUnderProjectRoot, SpecClient } from "./spec_client";
 
 export type { AssetEntry, InstalledPackage, LibraryEntry, LibraryGroupData };
-export { buildLibraryGroups, discoverProjectRoots };
 
 export type LibraryNode =
   | { nodeKind: "project"; root: string; name: string }
@@ -145,7 +144,7 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     const { subgraphs, trees } = projectAssets(root, own);
     const failed = (error: string): ProjectData => ({ groups: [], subgraphs, trees, installed: [], installedError: null, error });
     const ac = new AbortController();
-    // BE11: check fw_spec schema compatibility first
+    // Check fw_spec schema compatibility first
     const schemaRes = await this.host.specClient.schema(root, env, ac.signal);
     if (!schemaRes.ok) return failed(schemaRes.error);
     const unsaved = collectUnsavedProjectFiles(root, vscode.workspace.textDocuments);

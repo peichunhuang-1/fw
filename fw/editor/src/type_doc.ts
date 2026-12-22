@@ -1,4 +1,4 @@
-// fw: Show Type Doc (UX plan §3.3): a type's wiki card, from `fw docs show <id> --json --expand`, in VS Code's Markdown
+// fw: Show Type Doc: a type's wiki card, from `fw docs show <id> --json --expand`, in VS Code's Markdown
 // preview. The card is a read-only document of the fw-type: scheme (fw-type:/<id>.md?<project root>), so the preview
 // reads it again when it is reopened: what fw says now, not what it said when the card was first shown.
 import * as path from "node:path";
@@ -41,7 +41,7 @@ export class TypeDocProvider implements vscode.TextDocumentContentProvider {
   }
 }
 
-export function typeDocUri(id: string, root: string): vscode.Uri {
+function typeDocUri(id: string, root: string): vscode.Uri {
   return vscode.Uri.from({ scheme: TYPE_DOC_SCHEME, path: `/${encodeURIComponent(id)}.md`, query: encodeURIComponent(root) });
 }
 

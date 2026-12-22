@@ -1,4 +1,4 @@
-// Creating a project (§4.9). The template lives only in fw new: fw's own if it is installed here, else the base image's.
+// Creating a project. The template lives only in fw new: fw's own if it is installed here, else the base image's.
 import * as path from "node:path";
 import { lastLine, runFw } from "./fw_process";
 import type { FwRun } from "./fw_process";
@@ -9,7 +9,7 @@ export const packageNameProblem = (name: string): string | null =>
   /^[a-z][a-z0-9_]*$/.test(name) ? null : "Lowercase letters, digits and _, starting with a letter";
 
 // fw's release of this version on the registry, as fw new names it (fw/CMakeLists.txt FW_IMAGE_REPO)
-export const FW_IMAGE_REPO = "ghcr.io/peichunhuang-1/fw-humble";
+const FW_IMAGE_REPO = "ghcr.io/peichunhuang-1/fw-humble";
 export const baseImage = (setting: string, version: string): string => setting.trim() || `${FW_IMAGE_REPO}:${version}`;
 
 // The files must belong to whoever runs this, and not to the container's root

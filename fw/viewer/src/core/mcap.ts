@@ -1,4 +1,4 @@
-// One mcap file, opened for random access (§6 M9 S2-3): its summary, and per channel where each message is, without
+// One mcap file, opened for random access: its summary, and per channel where each message is, without
 // decompressing a chunk; a file without a summary (a .partial, or one some other tool cut short) is scanned record by
 // record up to its damaged tail. Messages are read on demand through an LRU cache of decompressed chunks.
 import { McapByteReader, McapIndexedReader, parseMagic, parseRecord } from "@mcap/core";
@@ -45,7 +45,7 @@ interface Blob {
 }
 
 // One channel's messages in file order
-export class ChannelIndex {
+class ChannelIndex {
   logTime: BigInt64Array;
   blob: Int32Array;
   at: Uint32Array;  // offset in the blob's records

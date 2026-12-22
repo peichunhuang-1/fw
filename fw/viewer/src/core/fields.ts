@@ -1,4 +1,4 @@
-// A message's fields for the panels (§6 M9 S4-3, S4-4): field paths (pose.position.x, covariance[0]), what the
+// A message's fields for the panels: field paths (pose.position.x, covariance[0]), what the
 // message tree is sent, and a curve's points downsampled without losing its peaks
 
 export type PathPart = string | number;
@@ -18,10 +18,6 @@ export function parsePath(path: string): PathPart[] | undefined {
   return out;
 }
 
-export function formatPath(parts: PathPart[]): string {
-  return parts.map((p, i) => (typeof p === "number" ? `[${p}]` : i ? `.${p}` : p)).join("");
-}
-
 // The value at a path; undefined: not there
 export function getPath(value: unknown, parts: PathPart[]): unknown {
   let v = value;
@@ -38,7 +34,7 @@ export function getPath(value: unknown, parts: PathPart[]): unknown {
   return v;
 }
 
-// A plottable value as a number (int, float, bool; S4-4); undefined: not one
+// A plottable value as a number (int, float, bool); undefined: not one
 export function asNumber(v: unknown): number | undefined {
   if (typeof v === "number") return v;
   if (typeof v === "bigint") return Number(v);
@@ -46,9 +42,9 @@ export function asNumber(v: unknown): number | undefined {
   return undefined;
 }
 
-// What the message tree shows (S4-3): arrays cut at ARRAY_ITEMS with how many more, byte arrays as their length only,
+// What the message tree shows: arrays cut at ARRAY_ITEMS with how many more, byte arrays as their length only,
 // bigints exact. Plain JSON, so that it goes to the page as it is.
-export const ARRAY_ITEMS = 50;
+const ARRAY_ITEMS = 50;
 export type Shown =
   | null | boolean | number | string
   | { $big: string }
@@ -77,7 +73,7 @@ export function shown(v: unknown, depth = 0): Shown {
   return String(v);
 }
 
-// At most `max` points (S4-4: only above that): per bucket of equal x width its first, min, max and last, so a
+// At most `max` points (only above that): per bucket of equal x width its first, min, max and last, so a
 // peak is never lost. xs ascending.
 export function downsample(xs: Float64Array, ys: Float64Array, max: number): { x: Float64Array; y: Float64Array } {
   const n = xs.length;

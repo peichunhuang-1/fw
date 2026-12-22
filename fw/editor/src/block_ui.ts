@@ -1,4 +1,4 @@
-// What the graph's and the tree's New block share once the questions are answered (§6 M6 / M8 supplement A3, B2, B4):
+// What the graph's and the tree's New block share once the questions are answered:
 // the type picker, and the build that brings the new block into the palette.
 import { exampleHint } from "./input_hint";
 import * as fs from "node:fs";
@@ -10,9 +10,9 @@ import { buildNeeds, packageName, typeIdProblem, typeLabel } from "./new_block";
 import type { TypeRow } from "./new_block";
 
 export const BUILD_TIMEOUT_MS = 30 * 60_000;
-export const BUILT_WAIT_MS = 20_000;  // after a build, for its manifest to show the new block
+const BUILT_WAIT_MS = 20_000;  // after a build, for its manifest to show the new block
 
-// A3: fw types' rows by where they come from, searchable by C++ name too; the last row takes a type ID it does not list,
+// fw types' rows by where they come from, searchable by C++ name too; the last row takes a type ID it does not list,
 // which fw check then judges
 const OTHER_TYPE = "Other…";
 export async function pickTypeRow(title: string, types: TypeRow[]): Promise<string | undefined> {
@@ -61,7 +61,7 @@ export interface BuildSteps {
   fail: (error: string) => void;  // shown as the edit error
 }
 
-// B2: only a file with nothing left to fill in, and only when asked: a build takes a while. True once it built.
+// Only a file with nothing left to fill in, and only when asked: a build takes a while. True once it built.
 // added: what fw scaffold put in CMakeLists.txt and package.xml for it, said with the question
 export async function offerBuild(name: string, file: string, s: BuildSteps, added: string[] = []): Promise<boolean> {
   let text = "";
@@ -147,7 +147,7 @@ async function buildPackage(pkg: string, s: BuildSteps): Promise<boolean> {
     return false;
   }
   // A build that went well says so until it is closed: a status-bar message of 5 s was gone before a user who looked
-  // away saw it, and the build seemed to end with nothing (ui-lab 06 F7). A notification with a button stays up.
+  // away saw it, and the build seemed to end with nothing. A notification with a button stays up.
   const took = seconds();
   s.output.appendLine(`built in ${took} s`);
   void vscode.window.showInformationMessage(`${pkg} built in ${took} s`, "Show Output")

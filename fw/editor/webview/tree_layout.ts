@@ -1,8 +1,8 @@
-// The control view's layout (§4.13, K7): top to bottom, children in file order, nothing placed by hand; and the places
+// The control view's layout: top to bottom, children in file order, nothing placed by hand; and the places
 // a node can be dropped, between siblings or under a node that takes a child
 import type { TreeNodeView, TreeView } from "../shared/tree_protocol";
 
-export const CARD_WIDTH = 208;
+const CARD_WIDTH = 208;
 const GAP = 28;      // between siblings' subtrees
 const ROW_GAP = 56;  // between rows
 const HEAD = 44;     // a card's kind and name
@@ -28,7 +28,7 @@ export interface TreeLayout {
   slots: Slot[];
 }
 
-// What a card lists (K11, S6d L4): a built-in node's settings; a leaf's or SubTree's ports as written, a key read
+// What a card lists: a built-in node's settings; a leaf's or SubTree's ports as written, a key read
 // (goal ← {goal}), written (cmd → {cmd}) or a value (speed = 0.5); a port not written is left out
 export function cardLines(n: TreeNodeView): string[] {
   if (n.ports.length > 0) {

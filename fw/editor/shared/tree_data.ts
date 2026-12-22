@@ -1,4 +1,4 @@
-// The data view of a tree (§4.13, K8, S6c D1): the leaves and SubTrees, the built-in nodes that name keys, the keys and
+// The data view of a tree: the leaves and SubTrees, the built-in nodes that name keys, the keys and
 // the tree's resources, and what connects them: a port that writes a key, a key read by a port. Keys come from the
 // header (inputs, outputs, blackboard) and from every name connected; their types from the header, else from fw check.
 import { isMap, isScalar, parseDocument } from "yaml";
@@ -9,11 +9,11 @@ import type { BuiltinView, DataCard, DataEdge, DataKey, DataPort, DataResource, 
 
 type R = [number, number, number];
 const keyOf = (p: Pair) => (isScalar(p.key) ? String(p.key.value) : "");
-export const KEY_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+const KEY_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const KEY_REF = /^\{([A-Za-z][A-Za-z0-9_]*)\}$/;
 
-export const keyId = (name: string) => `key:${name}`;
-export const resourceId = (name: string) => `resource:${name}`;
+const keyId = (name: string) => `key:${name}`;
+const resourceId = (name: string) => `resource:${name}`;
 export const inHandle = (port: string) => `in:${port}`;
 export const outHandle = (port: string) => `out:${port}`;
 export const resHandle = (port: string) => `res:${port}`;
@@ -22,7 +22,7 @@ export const KEY_OUT = "r";  // and for what reads it
 export const RESOURCE_IN = "u";
 
 // What a value as written says: a key ("{goal}"), or a literal
-export function readValue(text: string | null): { key: string | null; literal: string | null } {
+function readValue(text: string | null): { key: string | null; literal: string | null } {
   if (text === null) return { key: null, literal: null };
   let v: unknown = text;
   try {
@@ -193,11 +193,11 @@ export function dataModel(nodes: TreeNodeView[], header: Header, inferred: Recor
   return { cards, keys: [...keys.values()], resources, edges };
 }
 
-// ---- Layout (D9) ----
+// ---- Layout ----
 
-export const DATA_COLUMN = 300;
-export const DATA_HEAD = 44;
-export const DATA_LINE = 20;
+const DATA_COLUMN = 300;
+const DATA_HEAD = 44;
+const DATA_LINE = 20;
 const DATA_ROW_GAP = 24;
 
 // Rows of a card: inputs on the left, outputs on the right (an inout on both), resources under them
@@ -207,8 +207,8 @@ export function cardRows(c: { ports: DataPort[] }): { left: DataPort[]; right: D
   const bottom = c.ports.filter((p) => p.dir === "resource");
   return { left, right, bottom, rows: Math.max(left.length, right.length) + bottom.length };
 }
-export const dataCardHeight = (c: { ports: DataPort[] }) => DATA_HEAD + DATA_LINE * cardRows(c).rows;
-export const DATA_KEY_HEIGHT = 44;
+const dataCardHeight = (c: { ports: DataPort[] }) => DATA_HEAD + DATA_LINE * cardRows(c).rows;
+const DATA_KEY_HEIGHT = 44;
 
 // The id a node has in the layout file: a card by its instance name (none while fw check has not named it), keys and
 // resources by theirs
@@ -272,9 +272,9 @@ export function layoutData(model: DataModel, layout: Positions, nameOf: (cardId:
   };
 }
 
-// ---- Choosing (D3, D4) ----
+// ---- Choosing ----
 
-// What is wrong with connecting the card's port to the key (D3): the types, and SetBlackboard's value and output_key
+// What is wrong with connecting the card's port to the key: the types, and SetBlackboard's value and output_key
 // being of one type. Everything else is fw check's.
 export function connectProblem(data: { keys: readonly DataKey[]; cards: readonly Omit<DataCard, "x" | "y">[] },
                                cardId: string, portName: string, keyName: string): string | null {
@@ -295,7 +295,7 @@ export function connectProblem(data: { keys: readonly DataKey[]; cards: readonly
 }
 
 // Only that the two types differ, both known; every other rule is fw check's
-export function typeProblem(port: { name: string; type: string | null }, key: { name: string; type: string | null }): string | null {
+function typeProblem(port: { name: string; type: string | null }, key: { name: string; type: string | null }): string | null {
   if (!port.type || !key.type || port.type === key.type) return null;
   return `${port.name} is ${port.type}, key '${key.name}' is ${key.type}`;
 }

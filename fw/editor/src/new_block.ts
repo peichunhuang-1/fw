@@ -1,8 +1,6 @@
-// Shared type, unit, duration, and build-needs helpers (no VS Code imports).
-// The legacy Q&A wizards (askNewBlock, askNewStruct, askNewHardware, scaffoldArgsOf) were replaced by the Symbol Editor
-// and Type Editor WebviewPanels (block editor plan 2a.5, BE15).
+// Shared type, unit, duration, and build-needs helpers (no VS Code imports)
 
-// One row of fw types --json (A1)
+// One row of fw types --json
 export type TypeRow = {
   id: string;
   source: string;
@@ -62,9 +60,6 @@ export const UNITS: { name: string; dimension: string }[] = [
   { name: "N*m", dimension: "torque" }, { name: "A", dimension: "current" }, { name: "V", dimension: "voltage" },
   { name: "Hz", dimension: "frequency" }, { name: "1", dimension: "no unit" },
 ];
-
-// One of the robot's hardware entries, as fw check read its robot.yaml (HardwareEntryView)
-export type HardwareEntry = { name: string; value: string; unit: string; doc: string };
 
 // What the written file still needs before it builds: TODO_ names to fill in, and the CMake / package.xml lines
 export function buildNeeds(text: string): { todo: boolean; cmake: string | null } {

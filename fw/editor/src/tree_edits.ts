@@ -1,4 +1,4 @@
-// Changes to a tree file from the canvas (§4.13, K7). As with graph files (graph_edits.ts), the syntax tree only finds
+// Changes to a tree file from the canvas. As with graph files (graph_edits.ts), the syntax tree only finds
 // the place and the change is made to those lines of text. A node written in flow style ({ Sequence: { ... } }) that
 // gets a child added or taken away is first written out over several lines; its children keep their text.
 import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
@@ -203,7 +203,7 @@ function classOf(kind: string, classes: ReadonlyMap<string, string>): string {
 }
 
 // A node of `kind` from the palette goes in as child `index` of `parent`, or as the root when parent is null and the
-// file has none. Its name is written (K6): the kind, numbered past the names taken.
+// file has none. Its name is written: the kind, numbered past the names taken.
 export function insertNode(text: string, parent: TreePath | null, index: number, node: string,
                            classes: ReadonlyMap<string, string>): EditResult {
   const parsed = parse(text);
@@ -344,7 +344,7 @@ function setInBody(text: string, body: unknown, owner: Pair, key: string, v: str
   return { text: apply(text, colon, pairEnd(text, owner), ` { ${key}: ${v} }`.replace(/\n/g, eol)) };
 }
 
-// The text of a new node from the palette (K6: its name is written)
+// The text of a new node from the palette (its name is written)
 export function newNodeText(kind: string, name: string, extra: [string, string][] = []): string {
   const settings = [["name", name], ...extra].map(([k, v]) => `${k}: ${v}`).join(", ");
   return `${kind}: { ${settings} }`;
@@ -356,7 +356,7 @@ export function freeName(kind: string, taken: ReadonlySet<string>): string {
   for (let i = 2; ; i++) if (!taken.has(`${kind}_${i}`)) return `${kind}_${i}`;
 }
 
-// ---- Keys and the header (the data view, S6c) ----
+// ---- Keys and the header (the data view) ----
 
 export type Section = "inputs" | "outputs" | "blackboard" | "resources";
 export type PortRef = { path: TreePath; port: string };
@@ -412,7 +412,7 @@ function entryOf(root: YAMLMap, section: Section, name: string): { section: Pair
   return s && e ? { section: s, entry: e } : null;
 }
 
-// Renames a key in this file (D6): its declaration, every "{from}" and the bare name in entry / variable / output_key
+// Renames a key in this file: its declaration, every "{from}" and the bare name in entry / variable / output_key
 export function renameKey(text: string, from: string, to: string, params: KeyParams, skip: readonly PortRef[] = []): EditResult {
   if (!NAME.test(to)) return { error: `'${to}' is not a key name: letters, digits and _, starting with a letter` };
   if (to === "status") return { error: "status is the behavior block's built-in output (the root's result); choose another name" };
@@ -431,7 +431,7 @@ export function renameKey(text: string, from: string, to: string, params: KeyPar
 }
 
 // Removes an entry of a header section; the last one leaves the section an empty map, which fw check reads
-export function removeEntry(text: string, section: Section, name: string): EditResult {
+function removeEntry(text: string, section: Section, name: string): EditResult {
   const parsed = parse(text);
   if ("error" in parsed) return parsed;
   const e = entryOf(parsed.root, section, name);
@@ -445,7 +445,7 @@ export function removeEntry(text: string, section: Section, name: string): EditR
   return { text: apply(text, lineStart(text, range(e.entry.key)[0]), nextLine(text, pairEnd(text, e.entry)), "") };
 }
 
-// Removes a key (D7): its declaration and what connects to it; refused while a built-in node needs it
+// Removes a key: its declaration and what connects to it; refused while a built-in node needs it
 export function removeKey(text: string, name: string, params: KeyParams, skip: readonly PortRef[] = []): EditResult {
   const parsed = parse(text);
   if ("error" in parsed) return parsed;
@@ -528,7 +528,7 @@ export function setEntryText(text: string, section: Section, name: string, field
   return setInBody(text, e.entry.value, e.entry, field, v);
 }
 
-// A key moved from one header section to another (C3), its fields written anew; from null: an implicit key, to null:
+// A key moved from one header section to another, its fields written anew; from null: an implicit key, to null:
 // the key stays only as what names it. What names it is not changed: the key's name stays.
 export function moveEntry(text: string, name: string, from: Section | null, to: Section | null, fields: string): EditResult {
   if (from === to) return { text };
@@ -537,7 +537,7 @@ export function moveEntry(text: string, name: string, from: Section | null, to: 
   return addEntry(removed.text, to, name, fields);
 }
 
-// Sets or removes (null) a field of the tree's tick: or sync: (C5), the text written as it is. A setting left with no
+// Sets or removes (null) a field of the tree's tick: or sync:, the text written as it is. A setting left with no
 // field goes; a new one goes before root:. field null: the setting goes, with all its fields.
 export function setTreeSetting(text: string, setting: "tick" | "sync", field: string | null, v: string | null): EditResult {
   if (field === null && v !== null) return { error: "a setting is written field by field" };
