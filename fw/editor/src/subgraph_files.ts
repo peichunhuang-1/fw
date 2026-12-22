@@ -4,9 +4,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse } from "yaml";
-import type { Manifest } from "./manifest";
 import type { PaletteItem } from "../shared/protocol";
 import type { SubgraphInfo, SubgraphPortInfo } from "../shared/subgraph_info";
+import type { Manifest } from "./manifest";
 
 export type { SubgraphInfo, SubgraphPortInfo };
 

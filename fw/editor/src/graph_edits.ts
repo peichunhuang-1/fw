@@ -1,9 +1,9 @@
 // Changes to a graph file from the canvas. The syntax tree only finds the place; the change is made to those lines of
 // text, because printing the tree again would touch every line that is aligned by hand.
-import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import type { Node, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
-import type { RosBinding } from "./manifest";
+import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import type { FileTap, FileTapKind, Target } from "../shared/protocol";
+import type { RosBinding } from "./manifest";
 
 export type EditResult = { text: string } | { error: string };
 

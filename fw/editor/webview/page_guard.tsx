@@ -1,7 +1,7 @@
 // What a page shows when drawing it fails. Without it React takes the whole page away and leaves the tab black, with
 // nothing said there or in the extension's log.
-import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
+import { Component } from "react";
 
 export type PageError = { type: "pageError"; message: string; stack: string };
 

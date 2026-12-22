@@ -1,7 +1,7 @@
 // What the page shows when drawing it fails (the editor's pages have the same: fw/editor/webview/page_guard.tsx).
 // Without it React takes the whole page away and leaves the tab black, with nothing said there or in a log.
-import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
+import { Component } from "react";
 import type { FromPage } from "../src/protocol";
 
 type Tell = (e: Extract<FromPage, { op: "pageError" }>) => void;

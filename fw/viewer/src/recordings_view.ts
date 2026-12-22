@@ -8,16 +8,16 @@ import * as vscode from "vscode";
 import type { AgentStream, LiveBox } from "./core/agent_stream";
 import {
   findFw,
+  type Fw,
+  type Place,
   placeLabel,
   placesOf,
   recAction,
-  recList,
-  type Fw,
-  type Place,
   type RecList,
+  recList,
   type RecSession,
 } from "./core/fw_rec";
-import { fileOf, listRecordings, sessionRecordings, type RecordingFile, type Session } from "./core/sessions";
+import { fileOf, listRecordings, type RecordingFile, type Session, sessionRecordings } from "./core/sessions";
 
 export type Item =
   | { kind: "folder"; folder: vscode.WorkspaceFolder }

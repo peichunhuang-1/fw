@@ -1,17 +1,17 @@
 // The panels around the canvas: the problems, crashes, parameters, thread budget, Run and the target, and the
 // hints shown while a line is drawn or pointed at
 import { Panel, useConnection } from "@xyflow/react";
-import { useContext, useEffect, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import type { CrashRecord, GraphView, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
-import { unitKey } from "../../shared/pending_view";
+import { useContext, useEffect, useState } from "react";
 import type { ParamsResult, PendingGroup } from "../../shared/pending_view";
-import { host } from "./host";
+import { unitKey } from "../../shared/pending_view";
+import type { CrashRecord, GraphView, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
 import { Icon } from "../icons";
-import { BOX_ID } from "./model";
 import { ElsewhereContext, GraphContext, TargetContext } from "./contexts";
-import { wireProblem } from "./layout";
+import { host } from "./host";
 import type { Held } from "./layout";
+import { wireProblem } from "./layout";
+import { BOX_ID } from "./model";
 
 // Live while the wire is over a port it does not fit. full: the graph's blocks, a folded group's too (wireProblem)
 export function WireHint({ full, held, done }: { full: GraphView; held: Held | null; done: () => void }) {
@@ -213,6 +213,8 @@ export function ParamsOutcome({ result, forget }: { result: ParamsResult | null;
     if (!result || outcomeStays(result)) return;
     const t = setTimeout(forget, OUTCOME_MS);
     return () => clearTimeout(t);
+    // forget is another function at each render, which must not start the time again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result]);
   if (!result) return null;
   const verb = result.op === "commit" ? "written" : "discarded";

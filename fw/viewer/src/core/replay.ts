@@ -1,7 +1,7 @@
 // A replay: a set of recordings opened together, their behavior blocks, and one time cursor
 import { BtBlock, type BtEvent, type BtEventStore } from "./bt";
 import { decompressReady } from "./decompress";
-import { McapFile, type AttachmentInfo, type ChannelInfo, type Message } from "./mcap";
+import { type AttachmentInfo, type ChannelInfo, McapFile, type Message } from "./mcap";
 import { decoderFor } from "./ros";
 
 // What a replay reads: an mcap file, or the live window of a running graph
@@ -153,11 +153,10 @@ export class Replay {
   }
 
   async #load() {
-    const r = this;
     const files = this.files;
     const seen = new Map<string, number>();
     for (const f of files) {
-      if (f.truncated) r.errors.push(`${f.path}: read up to where it is cut off (${f.error})`);
+      if (f.truncated) this.errors.push(`${f.path}: read up to where it is cut off (${f.error})`);
       try {
         let kept = this.#kept.get(f);
         if (!kept) this.#kept.set(f, (kept = new Map()));
@@ -165,10 +164,10 @@ export class Replay {
           const base = `${bt.box}/${bt.block}`;
           const n = (seen.get(base) ?? 0) + 1;
           seen.set(base, n);
-          r.blocks.push({ id: n > 1 ? `${base}#${n}` : base, file: f, bt });
+          this.blocks.push({ id: n > 1 ? `${base}#${n}` : base, file: f, bt });
         }
       } catch (e) {
-        r.errors.push(`${f.path}: the behavior tree trace cannot be read: ${(e as Error).message}`);
+        this.errors.push(`${f.path}: the behavior tree trace cannot be read: ${(e as Error).message}`);
       }
     }
     const times: bigint[] = [];
@@ -177,10 +176,10 @@ export class Replay {
       if (f.end !== undefined) times.push(f.end);
     }
     // A tree's stamps may lie outside the logTimes of other channels: the axis covers both
-    for (const b of r.blocks) for (const s of b.bt.segments) times.push(s.start, s.end);
+    for (const b of this.blocks) for (const s of b.bt.segments) times.push(s.start, s.end);
     if (times.length) {
-      r.start = times.reduce((a, b) => (b < a ? b : a));
-      r.end = times.reduce((a, b) => (b > a ? b : a));
+      this.start = times.reduce((a, b) => (b < a ? b : a));
+      this.end = times.reduce((a, b) => (b > a ? b : a));
     }
   }
 

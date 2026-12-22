@@ -5,18 +5,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import {
-  BLOCK_KINDS,
-  checkSpecVersion,
-  filterSpecBySchema,
-  groupOfKind,
-  isBlockKind,
-  parseSpecVersion,
-  SPEC_MAJOR,
-  SPEC_MINOR,
-} from "../shared/spec_protocol";
-import type { SpecApplyResult, SpecListItem, SpecProblem, SpecSchema, SpecTypeRow } from "../shared/spec_protocol";
-import { declaredParams, ownHeaders, tagTypes, typeTag } from "../shared/type_tags";
-import {
   applyTextEditsInMemory,
   buildEditPlanDiffs,
   computeExplicitRenames,
@@ -54,26 +42,18 @@ import {
   TYPE_EDITOR_KINDS,
   unknownOptionalSchemaFields,
 } from "../shared/spec_model";
-import { paramsConfigYamlFromSpec } from "../src/params_template";
+import type { SpecApplyResult, SpecListItem, SpecProblem, SpecSchema, SpecTypeRow } from "../shared/spec_protocol";
 import {
-  collectUnsavedProjectFiles,
-  isUnderProjectRoot,
-  normalizeProjectRel,
-  parseApplyOutput,
-  parseCheckOutput,
-  parseScaffoldOutput,
-  parseSchemaOutput,
-  parseTypesOutput,
-  SpecClient,
-} from "../src/spec_client";
-import type { FwRunner } from "../src/spec_client";
-import {
-  renameLayoutText,
-  snapshotProjectDocs,
-  utf8ColToUtf16,
-  validatePlanPaths,
-  verifyDocumentVersions,
-} from "../src/spec_edits_pure";
+  BLOCK_KINDS,
+  checkSpecVersion,
+  filterSpecBySchema,
+  groupOfKind,
+  isBlockKind,
+  parseSpecVersion,
+  SPEC_MAJOR,
+  SPEC_MINOR,
+} from "../shared/spec_protocol";
+import { declaredParams, ownHeaders, tagTypes, typeTag } from "../shared/type_tags";
 import { readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
 import {
   buildLibraryGroups,
@@ -86,9 +66,29 @@ import {
   projectAssets,
   readInstalledPackages,
 } from "../src/library_model";
-import { amentPrefixes, manifestStamp } from "../src/manifest";
-import { readTypeList, typeDocMarkdown } from "../src/type_doc_model";
 import type { ManifestBlock } from "../src/manifest";
+import { amentPrefixes, manifestStamp } from "../src/manifest";
+import { paramsConfigYamlFromSpec } from "../src/params_template";
+import type { FwRunner } from "../src/spec_client";
+import {
+  collectUnsavedProjectFiles,
+  isUnderProjectRoot,
+  normalizeProjectRel,
+  parseApplyOutput,
+  parseCheckOutput,
+  parseScaffoldOutput,
+  parseSchemaOutput,
+  parseTypesOutput,
+  SpecClient,
+} from "../src/spec_client";
+import {
+  renameLayoutText,
+  snapshotProjectDocs,
+  utf8ColToUtf16,
+  validatePlanPaths,
+  verifyDocumentVersions,
+} from "../src/spec_edits_pure";
+import { readTypeList, typeDocMarkdown } from "../src/type_doc_model";
 
 const SAMPLE_SCHEMA: SpecSchema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",

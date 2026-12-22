@@ -2,6 +2,7 @@ import * as assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { redirectTarget } from "../src/docker";
 import {
   compareSemver,
   DEFAULT_IMAGE_REPO,
@@ -11,17 +12,16 @@ import {
   isDowngrade,
   isNewerSelfUpdate,
   isOldLocalEditor,
-  oldEditorIsLeftover,
-  wrongMachine,
-  needsRobotsMigrate,
   mergeVersionChoices,
+  needsRobotsMigrate,
+  oldEditorIsLeftover,
   packageNameProblem,
   parseGitHubReleases,
   parseLocalImages,
   readDockerfileFwImage,
   upgradeDockerfileFwImage,
+  wrongMachine,
 } from "../src/versions";
-import { redirectTarget } from "../src/docker";
 
 test("compareSemver orders finals after rcs and sorts numerically", () => {
   assert.ok(compareSemver("0.10.0", "0.2.1") > 0);

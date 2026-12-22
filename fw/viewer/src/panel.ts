@@ -3,10 +3,10 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import type { LiveSession } from "./core/live";
 import { Replay } from "./core/replay";
+import { over } from "./link";
 import { PanelHost } from "./panels";
 import type { FromPage, StateView, ToPage } from "./protocol";
 import { initView, stateViews } from "./views";
-import { over } from "./link";
 
 const SHOW_PROGRESS_MS = 300;
 const LIVE_REFRESH_MS = 500; // a live window is read again at most this often

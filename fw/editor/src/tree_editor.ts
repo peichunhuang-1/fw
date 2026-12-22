@@ -1,28 +1,44 @@
 // A tree file (graphs/trees/*.tree.yaml) on a canvas of its own. As with graph files the text document is
 // the truth: undo, the unsaved mark and saving are VS Code's, so the control and data views share one history.
-import { exampleHint } from "./input_hint";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import type { LiveSample, TapSwitch } from "../shared/live_stats";
+import type { Positions, Probe, Problem } from "../shared/protocol";
+import { connectProblem, keyNameProblem, layoutIdOf, newKeyFor } from "../shared/tree_data";
+import type { TreeInfo } from "../shared/tree_info";
+import { isInputMode, queued } from "../shared/tree_inputs";
+import type { TreeLive } from "../shared/tree_live";
+import { installedTree, isInstalledTree, keyTapTarget, treeLive } from "../shared/tree_live";
+import type {
+  BindingOption,
+  BindTarget,
+  DataPort,
+  DataView,
+  FromTreeWebview,
+  KeyOrigin,
+  PortField,
+  ReplayBar,
+  ReplayOp,
+  ToTreeWebview,
+  TreeNodeView,
+  TreeView,
+} from "../shared/tree_protocol";
+import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
+import { waitFor } from "./block_ui";
+import { CanvasSession } from "./canvas_session";
 import { runTreeCheck } from "./check";
 import { fwRunProblem, runFw } from "./fw_process";
-import { waitFor } from "./block_ui";
-import { readTypes } from "./new_block";
-import type { Asker, LeafKind, TypeRow } from "./new_block";
-import { askPortFields, askQueue, askSync, depthProblem, durationProblem, keyKinds, queueText } from "./tree_header";
-import { isInputMode, queued } from "../shared/tree_inputs";
-import type { TreeInfo } from "../shared/tree_info";
 import type { GraphEditor, GraphSession } from "./graph_editor";
 import { toVscodeDiagnostic } from "./graph_editor";
-import { CanvasSession } from "./canvas_session";
 import { projectRoot } from "./graph_run";
-import type { Positions } from "../shared/protocol";
-import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
-import { installedTreePath, listInstalledTrees } from "./tree_files";
+import { exampleHint } from "./input_hint";
 import { readPackageName } from "./library_model";
-import type { LiveSample, TapSwitch } from "../shared/live_stats";
-import type { Probe, Problem } from "../shared/protocol";
+import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
+import type { Asker, LeafKind, TypeRow } from "./new_block";
+import { readTypes } from "./new_block";
+import type { KeyParams, PortRef } from "./tree_edits";
 import {
   addEntry,
   chain,
@@ -42,30 +58,13 @@ import {
   setNodeKey,
   setTreeSetting,
 } from "./tree_edits";
-import type { KeyParams, PortRef } from "./tree_edits";
-import { connectProblem, keyNameProblem, layoutIdOf, newKeyFor } from "../shared/tree_data";
+import { installedTreePath, listInstalledTrees } from "./tree_files";
+import { askPortFields, askQueue, askSync, depthProblem, durationProblem, keyKinds, queueText } from "./tree_header";
 import { builtinViews, parseTree, takenNames, treeClasses, treePalette } from "./tree_model";
-import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
-import { installedTree, isInstalledTree, keyTapTarget, treeLive } from "../shared/tree_live";
-import type { TreeLive } from "../shared/tree_live";
-import type {
-  BindTarget,
-  BindingOption,
-  DataPort,
-  DataView,
-  FromTreeWebview,
-  KeyOrigin,
-  PortField,
-  ReplayBar,
-  ReplayOp,
-  ToTreeWebview,
-  TreeNodeView,
-  TreeView,
-} from "../shared/tree_protocol";
-import { keySlot, keyTopic, nodeIndex, replayLive } from "./tree_replay";
 import type { ReplayKeyValue } from "./tree_replay";
-import { RecordedTrees, REPLAY_SCHEME, ViewerLink, replayLabel, replayName, sha256 } from "./viewer_link";
+import { keySlot, keyTopic, nodeIndex, replayLive } from "./tree_replay";
 import type { ReplayHandle } from "./viewer_link";
+import { RecordedTrees, REPLAY_SCHEME, replayLabel, replayName, sha256, ViewerLink } from "./viewer_link";
 
 const CHECK_DEBOUNCE_MS = 300;
 const MANIFEST_POLL_MS = 1000;

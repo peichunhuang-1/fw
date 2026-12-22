@@ -1,14 +1,10 @@
 // The canvas: the graph's nodes, frames and edges, what is dragged, connected and deleted on it, and its
 // panels
-import { Background, Panel, ReactFlow, useEdgesState, useNodesState, useReactFlow, useStore } from "@xyflow/react";
 import type { Connection, Edge, NodeChange, OnBeforeDelete } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Background, Panel, ReactFlow, useEdgesState, useNodesState, useReactFlow, useStore } from "@xyflow/react";
 import type { DragEvent } from "react";
-import { edgesInFocus, focusOf } from "../edge_focus";
-import type { EdgeFocus } from "../edge_focus";
-import { NEW_NODE, freeSpot } from "../free_spot";
-import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
-import type { GraphView, PaletteItem, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Live } from "../../shared/live_stats";
 import {
   dropsOf,
   edgeLive,
@@ -18,53 +14,45 @@ import {
   pinEdgeNote,
   simEdgeLive,
 } from "../../shared/live_stats";
-import type { Live } from "../../shared/live_stats";
+import type { GraphView, PaletteItem, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
+import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import { CLICK_SLOP, useClickWait } from "../click_wait";
+import type { EdgeFocus } from "../edge_focus";
+import { edgesInFocus, focusOf } from "../edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "../edge_lift";
 import { autoLayout, elkLayout } from "../elk_layout";
-import { OrthoEdgeView } from "../ortho_edge";
-import { keptRoute, routeAll } from "../ortho_route";
-import type { Point, Rect as RouteRect, Wire } from "../ortho_route";
+import { freeSpot, NEW_NODE } from "../free_spot";
 import { GlassControls } from "../glass_lens";
-import { Icon } from "../icons";
 import {
   foldedInto,
   foldGroups,
   groupOnly,
   groupPins,
   isLoopId,
-  loopGroup,
   LOOP_ID,
+  loopGroup,
   unfoldIds,
   unfoldMoves,
 } from "../group_view";
-import { host } from "./host";
+import { Icon } from "../icons";
+import { OrthoEdgeView } from "../ortho_edge";
+import type { Point, Rect as RouteRect, Wire } from "../ortho_route";
+import { keptRoute, routeAll } from "../ortho_route";
+import { hardwareFix } from "../sim_bind";
 import {
-  BOX_ID,
-  GROUP_ID,
-  GROUP_MARGIN,
-  GROUP_TITLE,
-  MARGIN,
-  PALETTE_DATA,
-  PIN_ROOM,
-  TITLE,
-  isBoxId,
-  isFrameId,
-  isGroupId,
-} from "./model";
-import type { AnyNode, BlockNode, BoxNode, GroupNode, ResourceNode, Routes, ShownNode } from "./model";
-import {
+  edgeKey,
   GraphContext,
+  indexProblems,
   LiveContext,
   OverPortContext,
   ProblemContext,
   SelectionContext,
   TargetContext,
-  edgeKey,
-  indexProblems,
 } from "./contexts";
+import { Details, GroupDetails, HardwareMap, ResourceDetails, SimBinding, SubgraphProbes } from "./details";
+import { host } from "./host";
+import type { Held } from "./layout";
 import {
-  SIM_EDGE,
   boxAt,
   boxOfNode,
   endpointText,
@@ -74,6 +62,7 @@ import {
   isPinEdge,
   keepState,
   sameRoutes,
+  SIM_EDGE,
   toBindingEdges,
   toEdges,
   toFrames,
@@ -83,23 +72,34 @@ import {
   wireProblem,
   withRoutes,
 } from "./layout";
-import type { Held } from "./layout";
-import { Block, Box, Group, LoopBlock, Resource, Uri, pinNeed } from "./nodes";
-import { World } from "./world";
-import { Details, GroupDetails, HardwareMap, ResourceDetails, SimBinding, SubgraphProbes } from "./details";
+import type { AnyNode, BlockNode, BoxNode, GroupNode, ResourceNode, Routes, ShownNode } from "./model";
+import {
+  BOX_ID,
+  GROUP_ID,
+  GROUP_MARGIN,
+  GROUP_TITLE,
+  isBoxId,
+  isFrameId,
+  isGroupId,
+  MARGIN,
+  PALETTE_DATA,
+  PIN_ROOM,
+  TITLE,
+} from "./model";
+import { Block, Box, Group, LoopBlock, pinNeed, Resource, Uri } from "./nodes";
+import type { ParamsState, ProblemFix } from "./panels";
 import {
   BudgetView,
   CrashList,
   EdgeHint,
   ParamsOutcome,
   ParamsPanel,
+  problemItems,
   ProblemList,
   RunButtons,
   WireHint,
-  problemItems,
 } from "./panels";
-import type { ParamsState, ProblemFix } from "./panels";
-import { hardwareFix } from "../sim_bind";
+import { World } from "./world";
 
 // The middle of what the canvas shows, in its coordinates, and the box there: where New block's block goes once built.
 // The canvas sets it; the palette, outside the canvas, asks it.
@@ -261,7 +261,7 @@ export function Canvas({
       refit.current = false;
       requestAnimationFrame(() => void flow.fitView(focus === null ? FIT : FIT_GROUP));
     }
-  }, [graph, routes, index, dropping, pinEdges, bindEdges, target, setNodes, setEdges, flow]);
+  }, [graph, focus, routes, index, dropping, pinEdges, bindEdges, target, setNodes, setEdges, flow]);
 
   // The lines worked out round the nodes: only the edges change, so that the frames (and their pins) are not made again
   useEffect(() => setEdges((previous) => withRoutes(previous, auto)), [auto, setEdges]);

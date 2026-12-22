@@ -1,9 +1,9 @@
 // fw manifest: what blocks exist on this machine, for the palette and the ports on the canvas
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { PaletteItem } from "../shared/protocol";
 import { lastLine, runFw } from "./fw_process";
 import type { ParamsSchema } from "./params_template";
-import type { PaletteItem } from "../shared/protocol";
 
 interface ManifestPort {
   name: string;

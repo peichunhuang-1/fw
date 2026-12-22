@@ -1,9 +1,9 @@
 // One mcap file, opened for random access: its summary, and per channel where each message is, without
 // decompressing a chunk; a file without a summary (a .partial, or one some other tool cut short) is scanned record by
 // record up to its damaged tail. Messages are read on demand through an LRU cache of decompressed chunks.
-import { McapByteReader, McapIndexedReader, parseMagic, parseRecord } from "@mcap/core";
-import type { McapTypes } from "@mcap/core";
 import * as fs from "node:fs/promises";
+import type { McapTypes } from "@mcap/core";
+import { McapByteReader, McapIndexedReader, parseMagic, parseRecord } from "@mcap/core";
 import { decompress } from "./decompress";
 
 type TypedRecord = McapTypes.TypedMcapRecord;

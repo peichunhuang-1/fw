@@ -1,9 +1,6 @@
 // The tree editor's page: a control view (the tree, top to bottom) and a data view in one tab, sharing the
 // selection; the text document holds the undo history for both
-import "@xyflow/react/dist/style.css";
-import "./style.css";
-import "./tree.css";
-
+import type { Connection, Edge, InternalNode, Node, NodeProps } from "@xyflow/react";
 import {
   Background,
   Handle,
@@ -15,33 +12,29 @@ import {
   useReactFlow,
   useUpdateNodeInternals,
 } from "@xyflow/react";
-import type { Connection, Edge, InternalNode, Node, NodeProps } from "@xyflow/react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { formatNs, formatRate } from "../shared/live_stats";
 import type { TapState, TapSwitch } from "../shared/live_stats";
+import { formatNs, formatRate } from "../shared/live_stats";
 import type { Problem } from "../shared/protocol";
-import { stampText } from "../shared/tree_live";
-import type { KeyLive, NodeLive, TreeLive } from "../shared/tree_live";
 import {
-  KEY_IN,
-  KEY_OUT,
-  RESOURCE_IN,
   cardRows,
   connectProblem,
   inHandle,
+  KEY_IN,
+  KEY_OUT,
   outHandle,
   resHandle,
+  RESOURCE_IN,
 } from "../shared/tree_data";
-import { cardLines, layoutTree, nearestSlot } from "./tree_layout";
-import type { Slot, TreeLayout } from "./tree_layout";
+import { INPUT_MODES, POLICIES, queued } from "../shared/tree_inputs";
+import type { KeyLive, NodeLive, TreeLive } from "../shared/tree_live";
+import { stampText } from "../shared/tree_live";
 import type {
-  BindTarget,
   BindingOption,
+  BindTarget,
   BuiltinView,
-  ReplayBar,
-  ReplayOp,
   DataCard,
   DataKey,
   DataPort,
@@ -50,22 +43,28 @@ import type {
   FromTreeWebview,
   KeyOrigin,
   PortField,
+  ReplayBar,
+  ReplayOp,
   ToTreeWebview,
   TreeNodeView,
   TreePaletteItem,
   TreeSettings,
   TreeView,
 } from "../shared/tree_protocol";
-import { INPUT_MODES, POLICIES, queued } from "../shared/tree_inputs";
-import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
 import { focusOf } from "./edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
 import { elkLayout } from "./elk_layout";
-import { OrthoEdgeView } from "./ortho_edge";
 import { GlassControls } from "./glass_lens";
 import { Icon } from "./icons";
+import { OrthoEdgeView } from "./ortho_edge";
 import { PageGuard, tellPageErrors } from "./page_guard";
+import { answerProbe } from "./test_probe";
+import type { Slot, TreeLayout } from "./tree_layout";
+import { cardLines, layoutTree, nearestSlot } from "./tree_layout";
+import "@xyflow/react/dist/style.css";
+import "./style.css";
+import "./tree.css";
 
 type Routes = Record<string, [number, number][]>;
 const dataEdgeTypes = { ortho: OrthoEdgeView };
@@ -1279,6 +1278,7 @@ function TreeSettingsPanel({
       lit.which === "tick" ? "field-tick-period" : exact ? "field-sync-exact" : "field-sync-slop",
     );
     field?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lit]);
   return (
     <div className="details tree-details" id="tree-settings">

@@ -7,13 +7,13 @@
 //     --outfile=dist/bench/live_bench.js && cp dist/*.wasm dist/bench/ && node dist/bench/live_bench.js [seconds...]
 import { parse } from "@foxglove/rosmsg";
 import { MessageWriter } from "@foxglove/rosmsg2-serialization";
+import type { StreamChannel } from "../src/core/agent_stream";
 import { decompressReady } from "../src/core/decompress";
-import { frameAt, LivePlots, plotSeries, type SentCurve } from "../src/core/frames";
+import { frameAt, LivePlots, type SentCurve } from "../src/core/frames";
 import { LiveFile, MB } from "../src/core/live";
-import { McapFile, type ChannelInfo } from "../src/core/mcap";
+import { type ChannelInfo, McapFile } from "../src/core/mcap";
 import { Replay } from "../src/core/replay";
 import { decoderFor } from "../src/core/ros";
-import type { StreamChannel } from "../src/core/agent_stream";
 import { initView, stateViews } from "../src/views";
 
 const fixtures = `${__dirname}/../../test/fixtures`;
@@ -55,7 +55,7 @@ async function main() {
   const cpW = writerOf(cpC),
     trW = writerOf(trC),
     poseW = writerOf(poseC);
-  const pose0 = decoderFor(poseC)((await sensors.message(poseC.id, 0)).data) as Record<string, any>;
+  const pose0 = decoderFor(poseC)((await sensors.message(poseC.id, 0)).data) as { header: object };
   const cloud = (await sensors.message(cloudC.id, 0)).data;
 
   const seconds = process.argv

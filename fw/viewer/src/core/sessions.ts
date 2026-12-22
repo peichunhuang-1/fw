@@ -2,7 +2,7 @@
 // alone, as fw rec list finds them (fw/src/rec.cpp sessions()); the viewer never runs fw
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { readSummary, type FileSummary } from "./mcap";
+import { type FileSummary, readSummary } from "./mcap";
 
 export interface RecordingFile extends FileSummary {
   // complete: has its summary; unfinished: a .partial, still being written or cut off (only fw rec show can tell:

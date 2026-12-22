@@ -4,12 +4,12 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import type { LiveSample } from "../../shared/live_stats";
+import type { TreeStatsJson } from "../../shared/tree_live";
 import type { ReplaceCandidate } from "../../src/block_ports";
 import type { GraphEditor } from "../../src/graph_editor";
-import type { LiveSample } from "../../shared/live_stats";
-import { boxStats } from "../samples";
-import type { TreeStatsJson } from "../../shared/tree_live";
 import type { TreeSession } from "../../src/tree_editor";
+import { boxStats } from "../samples";
 
 const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
 const setupScript = path.join(root, "install/setup.bash");

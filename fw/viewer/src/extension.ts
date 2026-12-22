@@ -6,9 +6,9 @@ import * as vscode from "vscode";
 import { API_VERSION, type ReplayHandle, type ViewerApi } from "./api";
 import { AgentStream } from "./core/agent_stream";
 import { LiveSession, MB } from "./core/live";
-import { ReplayPanel } from "./panel";
-import { RecordingsView, type Item } from "./recordings_view";
 import { emulateLink } from "./link";
+import { ReplayPanel } from "./panel";
+import { type Item, RecordingsView } from "./recordings_view";
 
 const panels = new Set<ReplayPanel>();
 const changed = new vscode.EventEmitter<void>();

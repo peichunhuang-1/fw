@@ -1,28 +1,28 @@
 // The canvas's nodes: a block, a group folded into one, a resource, a URI, a box's frame and a group's, with their
 // ports, marks and names
-import { Handle, Position, useStore, useUpdateNodeInternals } from "@xyflow/react";
 import type { InternalNode, NodeProps } from "@xyflow/react";
+import { Handle, Position, useStore, useUpdateNodeInternals } from "@xyflow/react";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { formatNs, healthOf } from "../../shared/live_stats";
 import type { GraphBlock, GraphPort, Target } from "../../shared/protocol";
 import { treeRootLive } from "../../shared/tree_live";
-import { formatNs, healthOf } from "../../shared/live_stats";
-import { loopGroup, placePins } from "../group_view";
 import type { Pin } from "../group_view";
-import { host } from "./host";
+import { loopGroup, placePins } from "../group_view";
 import { Icon } from "../icons";
-import { GROUP_MARGIN, GROUP_TITLE, PIN_H, PIN_STEP } from "./model";
-import type { BlockNode, BoxNode, GroupNode, LoopNode, ResourceNode, UriNode } from "./model";
+import type { Marks } from "./contexts";
 import {
   GraphContext,
   LiveContext,
+  markClass,
   OverPortContext,
   ProblemContext,
   RenameContext,
   SelectionContext,
   TargetContext,
-  markClass,
 } from "./contexts";
-import type { Marks } from "./contexts";
+import { host } from "./host";
+import type { BlockNode, BoxNode, GroupNode, LoopNode, ResourceNode, UriNode } from "./model";
+import { GROUP_MARGIN, GROUP_TITLE, PIN_H, PIN_STEP } from "./model";
 
 function Badge({ marks }: { marks: Marks | undefined }) {
   if (!marks) return null;

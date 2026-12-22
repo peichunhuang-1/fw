@@ -1,7 +1,7 @@
 // Creating a project. The template lives only in fw new: fw's own if it is installed here, else the base image's.
 import * as path from "node:path";
-import { lastLine, runFw } from "./fw_process";
 import type { FwRun } from "./fw_process";
+import { lastLine, runFw } from "./fw_process";
 
 const PULL_TIMEOUT_MS = 10 * 60_000; // docker may first fetch the image
 

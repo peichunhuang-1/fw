@@ -2,8 +2,8 @@
 // whole graph is zoomed out. Hold Alt (Option) to inspect or toggle from the zoom controls; Alt + wheel adjusts zoom.
 // Uses crisp flat optics with a subtle crosshair and live magnification readout — zero jelly stretch or bouncy spring.
 
-import { ControlButton, Controls, useStore, useStoreApi } from "@xyflow/react";
 import type { FitViewOptions } from "@xyflow/react";
+import { ControlButton, Controls, useStore, useStoreApi } from "@xyflow/react";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { clampScale, flatness, lensOffset, lensShown, lensZoom, shownZoom } from "./lens_math";

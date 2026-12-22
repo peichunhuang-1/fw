@@ -1,8 +1,8 @@
 // The data view of a tree: the leaves and SubTrees, the built-in nodes that name keys, the keys and
 // the tree's resources, and what connects them: a port that writes a key, a key read by a port. Keys come from the
 // header (inputs, outputs, blackboard) and from every name connected; their types from the header, else from fw check.
-import { isMap, isScalar, parseDocument } from "yaml";
 import type { Pair, YAMLMap } from "yaml";
+import { isMap, isScalar, parseDocument } from "yaml";
 import type { Positions } from "./protocol";
 import type {
   BuiltinView,

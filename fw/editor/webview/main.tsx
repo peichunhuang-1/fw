@@ -1,8 +1,8 @@
-import "@xyflow/react/dist/style.css";
-import "./style.css";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import type { Live, TapRefused, TapState } from "../shared/live_stats";
+import { addSample, NO_LIVE, removeBox, settleAsked } from "../shared/live_stats";
 import type {
   Elsewhere,
   GraphView,
@@ -13,19 +13,19 @@ import type {
   ThreadBudget,
   ToWebview,
 } from "../shared/protocol";
-import { addSample, NO_LIVE, removeBox, settleAsked } from "../shared/live_stats";
-import type { Live, TapRefused, TapState } from "../shared/live_stats";
-import { answerProbe } from "./test_probe";
-import { groupOnly } from "./group_view";
+import { Canvas } from "./graph/canvas";
+import type { FileTaps, TapControl, WorldLiveState } from "./graph/contexts";
+import { ElsewhereContext, FileTapContext, RenameContext, TapContext, WorldLiveContext } from "./graph/contexts";
 import { host } from "./graph/host";
 import type { Routes } from "./graph/model";
-import { ElsewhereContext, FileTapContext, RenameContext, TapContext, WorldLiveContext } from "./graph/contexts";
-import type { FileTaps, TapControl, WorldLiveState } from "./graph/contexts";
-import { NO_PARAMS } from "./graph/panels";
-import type { ParamsState } from "./graph/panels";
-import { Canvas } from "./graph/canvas";
 import { Palette } from "./graph/palette";
+import type { ParamsState } from "./graph/panels";
+import { NO_PARAMS } from "./graph/panels";
+import { groupOnly } from "./group_view";
 import { PageGuard, tellPageErrors } from "./page_guard";
+import { answerProbe } from "./test_probe";
+import "@xyflow/react/dist/style.css";
+import "./style.css";
 
 const FOCUS = document.body.dataset.group ?? null; // a group's own tab
 

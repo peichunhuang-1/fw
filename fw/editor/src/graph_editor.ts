@@ -1,15 +1,48 @@
 // A graph file on the canvas. The text document is the truth: undo, the unsaved mark, saving and outside changes are
 // VS Code's.
-import { exampleHint } from "./input_hint";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { AgentClient } from "./agent_client";
-import { CanvasSession } from "./canvas_session";
+import { parse as parseYaml } from "yaml";
+import type { LiveSample, TapRefused, TapSwitch } from "../shared/live_stats";
+import { instanceSample } from "../shared/live_stats";
+import type { ParamsResult, ParamsUnit, PendingGroup, PendingLine } from "../shared/pending_view";
+import { configFilesOf, pendingGroups } from "../shared/pending_view";
+import type {
+  CrashRecord,
+  Elsewhere,
+  FileTap,
+  FileTapKind,
+  FromWebview,
+  GraphUri,
+  GraphView,
+  PaletteItem,
+  Positions,
+  Probe,
+  Problem,
+  TapKind,
+  Target,
+  ThreadBudget,
+  ToWebview,
+  WorldLive,
+} from "../shared/protocol";
+import { HARDWARE_HANDLE } from "../shared/protocol";
+import { createdTypeRef } from "../shared/spec_model";
+import type { LibraryGroupId, RobotHardwareCandidate } from "../shared/spec_protocol";
+import type { SubgraphInfo } from "../shared/subgraph_info";
+import type { TreeInfo } from "../shared/tree_info";
+import type { TreeInstance } from "../shared/tree_live";
+import { blockTrees, tapRequest, treeInstances } from "../shared/tree_live";
+import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 import type { BoxInfo } from "./agent_client";
-import type { CrashRecord } from "../shared/protocol";
-import { forTarget, runCheck, runGraphCheckFiles, runningPorts, runTreeCheck } from "./check";
+import { AgentClient } from "./agent_client";
+import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
+import { replaceCandidates, scaffoldSpec } from "./block_ports";
+import type { BuildSteps } from "./block_ui";
+import { buildProject, waitFor } from "./block_ui";
+import type { BtXml } from "./bt_xml";
+import { CanvasSession } from "./canvas_session";
 import type {
   CheckDiagnostic,
   HardwareInfo,
@@ -19,71 +52,77 @@ import type {
   SimInfo,
   SubFile,
 } from "./check";
+import { forTarget, runCheck, runGraphCheckFiles, runningPorts, runTreeCheck } from "./check";
 import { overridesTemplate } from "./config_overrides";
-import type { TreeInfo } from "../shared/tree_info";
-import { replaceCandidates, scaffoldSpec } from "./block_ports";
-import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
 import { fwRunProblem, lastLine, runFw } from "./fw_process";
-import { buildProject, waitFor } from "./block_ui";
-import type { BuildSteps } from "./block_ui";
-import { periodProblem, scaffoldAdded } from "./new_block";
-import type { Choice, GraphKind } from "./new_block";
+import type { EditResult, OnError } from "./graph_edits";
 import {
   addBlock,
   addBox,
   addEdge,
   addGroup,
-  setBoxKey,
+  addProbeEntries,
   addResource,
   addSimBlock,
+  addSubgraphPort,
   boxNames,
   declaredNames,
+  dropProbeEntries,
+  dropSubgraphPortEnds,
   emptyGraphText,
   freshName,
   moveToBox,
+  nodeOf,
+  PROBE_NAME,
+  probesOf,
+  recordersOf,
   remove,
+  removeProbe,
   rename,
   renameBox,
+  renameProbe,
+  renameSubgraphPortEnds,
   replaceBlock,
+  replaceRobot,
   rosBoundOf,
+  setBoxKey,
   setGroupBlocks,
   setGroupKey,
+  setHardwareMap,
+  setInstance,
   setOnError,
   setResourceKey,
+  setRobot,
   setRosKey,
   setSimBinding,
-  setHardwareMap,
-  setTargets,
-  setTap,
-  recordersOf,
-  setRobot,
-  replaceRobot,
-  setInstance,
   setSimKey,
-  tapsOf,
-  addSubgraphPort,
-  dropSubgraphPortEnds,
-  renameSubgraphPortEnds,
+  setTap,
+  setTargets,
   subgraphPortSide,
-  nodeOf,
-  addProbeEntries,
-  dropProbeEntries,
-  probesOf,
-  removeProbe,
-  renameProbe,
-  PROBE_NAME,
+  tapsOf,
 } from "./graph_edits";
-import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
-import { durationProblem } from "./tree_header";
-import type { EditResult, OnError } from "./graph_edits";
-
-type RosKey = { map: "topics" | "service"; key: string }; // a binding of a ROS boundary block: topics.<port>, service.name
 import { parseGraph, PORT_SCHEME, positionsOf } from "./graph_model";
 import { GraphRun, projectRoot } from "./graph_run";
-import type { Exposed } from "./layout";
-import type { Routes } from "./layout";
-import type { Positions } from "../shared/protocol";
+import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
+import { exampleHint } from "./input_hint";
+import type { Exposed, Routes } from "./layout";
+import { readPackageName } from "./library_model";
+import type { LibraryEntry, LibraryView } from "./library_view";
+import type { RosBinding } from "./manifest";
 import { amentPrefixes, FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
+import type { Choice, GraphKind } from "./new_block";
+import { periodProblem, scaffoldAdded } from "./new_block";
+import type { NewProject } from "./new_project";
+import type { ParamsUse } from "./params_template";
+import { configTarget, paramsFileText } from "./params_template";
+import { ProjectEnv } from "./project_env";
+import { HOST_ASSETS_REL, resolveRobotsRootDir, ROBOTS_ROOT } from "./robots_root";
+import { graphSha, runView } from "./run_state";
+import { readWorldProbe } from "./sim_world";
+import { isUnderProjectRoot, SpecClient } from "./spec_client";
+import type { SpecEditorManager, SpecEditorSession } from "./spec_editor";
+import { applySpecPlan, snapshotOpenProjectDocs } from "./spec_workspace_edit";
+import { extractSubgraph } from "./subgraph_extract";
 import {
   graphSubgraphs,
   installedPackageOf,
@@ -91,60 +130,18 @@ import {
   subgraphInstanceName,
   subgraphPaletteItems,
 } from "./subgraph_files";
-import { extractSubgraph } from "./subgraph_extract";
 import { graphToSubgraph, isSubgraphFile, SUBGRAPH_BOX, subgraphToGraph } from "./subgraph_view";
-import type { SubgraphInfo } from "../shared/subgraph_info";
-import type { RosBinding } from "./manifest";
-import { instanceSample } from "../shared/live_stats";
-import type { LiveSample, TapRefused, TapSwitch } from "../shared/live_stats";
-import { configFilesOf, pendingGroups } from "../shared/pending_view";
-import type { ParamsResult, ParamsUnit, PendingGroup, PendingLine } from "../shared/pending_view";
-import type { NewProject } from "./new_project";
-import { configTarget, paramsFileText } from "./params_template";
-import type { ParamsUse } from "./params_template";
-import { ProjectEnv } from "./project_env";
-import { HOST_ASSETS_REL, resolveRobotsRootDir, ROBOTS_ROOT } from "./robots_root";
-import type {
-  Elsewhere,
-  FileTap,
-  FileTapKind,
-  FromWebview,
-  GraphUri,
-  GraphView,
-  PaletteItem,
-  Probe,
-  Problem,
-  Target,
-  TapKind,
-  ThreadBudget,
-  ToWebview,
-  WorldLive,
-} from "../shared/protocol";
-import { HARDWARE_HANDLE } from "../shared/protocol";
-import { readWorldProbe } from "./sim_world";
-import { graphSha, runView } from "./run_state";
-import type { BtXml } from "./bt_xml";
-import type { LibraryEntry, LibraryView } from "./library_view";
-import { readPackageName } from "./library_model";
-import type { SpecEditorManager, SpecEditorSession } from "./spec_editor";
-import { createdTypeRef } from "../shared/spec_model";
-import type { LibraryGroupId, RobotHardwareCandidate } from "../shared/spec_protocol";
-import { SpecClient, isUnderProjectRoot } from "./spec_client";
-import { applySpecPlan, snapshotOpenProjectDocs } from "./spec_workspace_edit";
 import type { TreeEditor } from "./tree_editor";
 import { treeRelative } from "./tree_editor";
-import { blockTrees, tapRequest, treeInstances } from "../shared/tree_live";
-import type { TreeInstance } from "../shared/tree_live";
-import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 import {
-  TREE_SUFFIX,
   installedTreePath,
   listInstalledTrees,
   listTreeFiles,
+  TREE_SUFFIX,
   treeBlockName,
   treePaletteItems,
 } from "./tree_files";
-import { parse as parseYaml } from "yaml";
+import { durationProblem } from "./tree_header";
 
 const CHECK_DEBOUNCE_MS = 300;
 const MANIFEST_POLL_MS = 1000;
@@ -153,6 +150,7 @@ const TREE_CHECKS_AT_ONCE = 4; // Replace reads every tree file's interface
 const WORLD_PROBE_MS = 15_000; // how often the world node looks at the running world again
 type WorldLiveMessage = Extract<ToWebview, { type: "worldLive" }>;
 const CHECK_WAIT_MS = 30_000; // New block from the world, for a robot just added: how long its fw check may take
+// New block: a block only in the world, bound to one of its sensors
 const FROM_WORLD = "from the world (sim only)";
 // What a sub-graph leaves to the graph that places it (fw check's subgraph_parent_key)
 const SUBGRAPH_NO_ROBOT =
@@ -161,8 +159,11 @@ const SUBGRAPH_NO_ROBOT =
 const SUBGRAPH_NO_ROS =
   "A ROS boundary belongs to the graph that places the sub-graph: its topic and service names are " +
   "the graph's, and every instance would share them. Expose the port here (Expose as Sub-graph Port…) and place the " +
-  "ROS block in that graph."; // New block: a block only in the world, bound to one of its sensors
+  "ROS block in that graph.";
 export const VIEW_TYPE = "fw.graph";
+
+// A binding of a ROS boundary block: topics.<port>, service.name
+type RosKey = { map: "topics" | "service"; key: string };
 
 // doc: the file the diagnostic is placed in, when it is open here (a tree file's may not be: the line is kept as is)
 export function toVscodeDiagnostic(d: CheckDiagnostic, doc: vscode.TextDocument | null): vscode.Diagnostic {

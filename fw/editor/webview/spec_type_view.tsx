@@ -1,6 +1,7 @@
 // Type Editor View for all 7 non-block kinds (`params`, `hardware`, `type`, `enum`, `msg`, `service`, `file_validator`)
 // and inline "New type…" sub-view inside Symbol Editor.
 // Security: pure React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
+import type { SpecSelection } from "../shared/spec_model";
 import {
   cloneJson,
   fieldKindCapabilities,
@@ -14,7 +15,6 @@ import {
   problemsAtPath,
   snakeCase,
 } from "../shared/spec_model";
-import type { SpecSelection } from "../shared/spec_model";
 import type {
   RobotHardwareCandidate,
   SpecDerived,

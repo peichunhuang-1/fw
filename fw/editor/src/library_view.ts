@@ -6,6 +6,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import type { LibraryGroupId } from "../shared/spec_protocol";
 import { fwRunProblem, runFw } from "./fw_process";
+import type { AssetEntry, InstalledPackage, LibraryEntry, LibraryGroupData } from "./library_model";
 import {
   buildLibraryGroups,
   discoverProjectRoots,
@@ -17,11 +18,10 @@ import {
   readInstalledPackages,
   readPackageName,
 } from "./library_model";
-import type { AssetEntry, InstalledPackage, LibraryEntry, LibraryGroupData } from "./library_model";
 import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
-import type { TypeSummary } from "./type_doc_model";
 import type { ProjectEnv } from "./project_env";
 import { collectUnsavedProjectFiles, isUnderProjectRoot, SpecClient } from "./spec_client";
+import type { TypeSummary } from "./type_doc_model";
 
 export type { AssetEntry, InstalledPackage, LibraryEntry, LibraryGroupData };
 

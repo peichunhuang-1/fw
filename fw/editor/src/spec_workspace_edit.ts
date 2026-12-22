@@ -5,6 +5,7 @@ import * as vscode from "vscode";
 import type { SpecApplyResult, SpecTextEdit } from "../shared/spec_protocol";
 import { layoutPath } from "./layout";
 import { normalizeProjectRel } from "./spec_client";
+import type { ProjectDocSnapshot } from "./spec_edits_pure";
 import {
   renameLayoutText,
   resolveSafeProjectPath,
@@ -13,7 +14,6 @@ import {
   validatePlanPaths,
   verifyDocumentVersions,
 } from "./spec_edits_pure";
-import type { ProjectDocSnapshot } from "./spec_edits_pure";
 
 export { renameLayoutText };
 export type { ProjectDocSnapshot };

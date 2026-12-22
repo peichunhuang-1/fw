@@ -1,14 +1,15 @@
 // From the graph to the canvas: its nodes, the boxes' and groups' frames, the edges and their lines, and what a
 // line being drawn may connect
-import { Position } from "@xyflow/react";
 import type { Edge, InternalNode } from "@xyflow/react";
-import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
-import { bindProblem, hardwareProblem, missingAdapter } from "../sim_bind";
+import { Position } from "@xyflow/react";
 import type { GraphPort, GraphView, Target, ThreadBudget } from "../../shared/protocol";
-import type { Point } from "../ortho_route";
-import { foldedInto, isLoopId, loopGroup } from "../group_view";
+import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import type { Pin } from "../group_view";
-import { BOX_ID, EMPTY_BOX, GROUP_ID, GROUP_MARGIN, GROUP_TITLE, MARGIN, PIN_ROOM, TITLE, isGroupId } from "./model";
+import { foldedInto, isLoopId, loopGroup } from "../group_view";
+import type { Point } from "../ortho_route";
+import { bindProblem, hardwareProblem, missingAdapter } from "../sim_bind";
+import type { ProblemIndex } from "./contexts";
+import { edgeKey, markClass } from "./contexts";
 import type {
   AnyNode,
   BlockNode,
@@ -20,8 +21,7 @@ import type {
   UriNode,
   WorldNode,
 } from "./model";
-import { edgeKey, markClass } from "./contexts";
-import type { ProblemIndex } from "./contexts";
+import { BOX_ID, EMPTY_BOX, GROUP_ID, GROUP_MARGIN, GROUP_TITLE, isGroupId, MARGIN, PIN_ROOM, TITLE } from "./model";
 
 // A pin's line, from the outline's side to its port: deleting it hides the port, but not one joined to outside
 const PIN_EDGE = "pin:";

@@ -1,11 +1,10 @@
 // What the tree editor draws: the structure as the text is now, the instance names as fw check gave them.
 // Names are never derived here: an unwritten name is shown once fw check has named the node.
-import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import type { Pair, YAMLMap } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import type { Positions } from "../shared/protocol";
-import type { TreeInfo } from "../shared/tree_info";
-import type { Manifest } from "./manifest";
 import { dataModel, layoutData, readHeader } from "../shared/tree_data";
+import type { TreeInfo } from "../shared/tree_info";
 import type {
   BuiltinView,
   NodeClass,
@@ -14,6 +13,7 @@ import type {
   TreePaletteItem,
   TreeView,
 } from "../shared/tree_protocol";
+import type { Manifest } from "./manifest";
 
 type R = [number, number, number];
 const keyOf = (p: Pair) => (isScalar(p.key) ? String(p.key.value) : "");

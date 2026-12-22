@@ -253,7 +253,8 @@ export class LiveFile implements RecordingSource {
   // Within the budgets: a group loses its oldest; a trace then also what comes before its next checkpoint (a tree's
   // state is known from a checkpoint on), keeping its latest tree info (the nodes' names)
   #trim(g: Group) {
-    while (g.bytes > this.budgets.channel && this.#dropFrom(g)) {}
+    let more = true;
+    while (more && g.bytes > this.budgets.channel) more = this.#dropFrom(g);
     while (this.size > this.budgets.total) {
       let oldest: Group | undefined,
         seq = Infinity;

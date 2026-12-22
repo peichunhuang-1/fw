@@ -7,7 +7,6 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { buildEditPlanDiffs, manifestBlockToSpec } from "../shared/spec_edit_model";
 import { defaultSpecForKind } from "../shared/spec_model";
-import { filterSpecBySchema, isBlockKind } from "../shared/spec_protocol";
 import type {
   FromSpecWebview,
   LibraryGroupId,
@@ -23,22 +22,23 @@ import type {
   SpecTypeRow,
   ToSpecWebview,
 } from "../shared/spec_protocol";
+import { filterSpecBySchema, isBlockKind } from "../shared/spec_protocol";
 import { declaredParams, ownHeaders, tagTypes } from "../shared/type_tags";
-import { BUILD_TIMEOUT_MS, buildProject, offerBuild } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
-import { runFw } from "./fw_process";
+import { BUILD_TIMEOUT_MS, buildProject, offerBuild } from "./block_ui";
 import type { FwRun } from "./fw_process";
+import { runFw } from "./fw_process";
 import type { GraphEditor } from "./graph_editor";
 import { layoutPath } from "./layout";
 import { readPackageName } from "./library_model";
 import type { LibraryEntry } from "./library_view";
-import { runManifest } from "./manifest";
 import type { ManifestBlock } from "./manifest";
+import { runManifest } from "./manifest";
 import { buildNeeds } from "./new_block";
 import { paramsConfigYamlFromSpec } from "./params_template";
 import { collectUnsavedProjectFiles, isUnderProjectRoot, normalizeProjectRel } from "./spec_client";
-import { applySpecPlan, renameLayoutText, snapshotOpenProjectDocs } from "./spec_workspace_edit";
 import { resolveSafeProjectPath } from "./spec_edits_pure";
+import { applySpecPlan, renameLayoutText, snapshotOpenProjectDocs } from "./spec_workspace_edit";
 
 const SPEC_VIEW_TYPE = "fw.specEditor";
 

@@ -2,6 +2,10 @@
 // controls, the panels, each block's state at the cursor as fw bt trace prints it, and what the files hold
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { unpackCloud } from "../src/core/cloud";
+import { pixelsToRgba } from "../src/core/image";
+import { kindsFor } from "../src/core/kinds";
+import { mergeSeries } from "../src/core/series";
 import type {
   BlockView,
   ChannelView,
@@ -12,14 +16,10 @@ import type {
   StateView,
   ToPage,
 } from "../src/protocol";
-import { unpackCloud } from "../src/core/cloud";
-import { pixelsToRgba } from "../src/core/image";
-import { kindsFor } from "../src/core/kinds";
-import { mergeSeries } from "../src/core/series";
-import { Icon } from "./icons";
 import { PlayClock } from "./clock";
-import { AddButtons, Env, PanelArea } from "./panels";
+import { Icon } from "./icons";
 import { PageGuard, tellPageErrors } from "./page_guard";
+import { AddButtons, Env, PanelArea } from "./panels";
 import "./style.css";
 
 declare function acquireVsCodeApi(): { postMessage(m: FromPage): void };
@@ -212,7 +212,6 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
     );
   };
   // Drawn again only when the window, target, or width changed: a cursor that moves moves only its line
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const lanes = useMemo(
     () => (
       <>
@@ -220,6 +219,7 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
         {others.map((c, k) => channelLane(c, init.blocks.length + k))}
       </>
     ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [init, plot, target, width],
   );
   const midTick = span / 2;

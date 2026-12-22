@@ -1,7 +1,8 @@
 // The details panel of what is selected: a block's (its taps, numbers, settings, ROS names, the robot's hardware it
 // reads, binding to the world), a resource's and a group's
 import { useContext } from "react";
-import { bindable } from "../sim_bind";
+import type { TapSwitch } from "../../shared/live_stats";
+import { blockLive, formatNs, formatRate, resourceLive, tapOf } from "../../shared/live_stats";
 import type {
   FileTapKind,
   GraphBlock,
@@ -12,12 +13,11 @@ import type {
   TapKind,
 } from "../../shared/protocol";
 import { traceTapTarget } from "../../shared/tree_live";
-import { blockLive, formatNs, formatRate, resourceLive, tapOf } from "../../shared/live_stats";
-import type { TapSwitch } from "../../shared/live_stats";
 import { LOOP_ID } from "../group_view";
-import { host } from "./host";
 import { Icon } from "../icons";
+import { bindable } from "../sim_bind";
 import { FileTapContext, GraphContext, LiveContext, TapContext } from "./contexts";
+import { host } from "./host";
 
 export function GroupDetails({ group }: { group: GraphGroup }) {
   // In the graph's tab its blocks are folded into its node: its box is the node's

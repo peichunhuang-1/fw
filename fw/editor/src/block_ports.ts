@@ -1,9 +1,9 @@
 // A block's connections and what follows from them: what can replace it, and what a source file for it declares
-import type { TreeInfo } from "../shared/tree_info";
-import { SPEC_VERSION } from "../shared/spec_protocol";
-import type { Manifest } from "./manifest";
-import { portsOf, treePortsOf } from "./graph_model";
 import type { GraphBlock, GraphPort, GraphView } from "../shared/protocol";
+import { SPEC_VERSION } from "../shared/spec_protocol";
+import type { TreeInfo } from "../shared/tree_info";
+import { portsOf, treePortsOf } from "./graph_model";
+import type { Manifest } from "./manifest";
 
 export interface WiredPort {
   name: string;

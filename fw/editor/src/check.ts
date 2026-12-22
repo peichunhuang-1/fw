@@ -1,8 +1,8 @@
 // fw check --json in a child process, so that a block crashing while it loads stays there
 import * as path from "node:path";
-import { FW_TIMEOUT_MS, lastLine, runFw } from "./fw_process";
 import type { Elsewhere, Problem, SimPort, Target, ThreadBudget, WorldResource } from "../shared/protocol";
 import type { TreeInfo } from "../shared/tree_info";
+import { FW_TIMEOUT_MS, lastLine, runFw } from "./fw_process";
 
 // line: from 1; 0 when it has no place in the file
 export type CheckDiagnostic = Problem;

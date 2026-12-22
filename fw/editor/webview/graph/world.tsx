@@ -1,15 +1,15 @@
 // The robot node, under the sim target: the world's resources, the robot's hardware, and
 // what is missing before it can run
-import { Handle, Position, useUpdateNodeInternals } from "@xyflow/react";
 import type { NodeProps } from "@xyflow/react";
+import { Handle, Position, useUpdateNodeInternals } from "@xyflow/react";
 import { useContext, useEffect } from "react";
-import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import type { GraphWorld } from "../../shared/protocol";
-import { host } from "./host";
+import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import { Icon } from "../icons";
-import type { WorldNode } from "./model";
-import { OverPortContext, TargetContext, WorldLiveContext } from "./contexts";
 import { modeNote } from "../sim_bind";
+import { OverPortContext, TargetContext, WorldLiveContext } from "./contexts";
+import { host } from "./host";
+import type { WorldNode } from "./model";
 
 // The world a graph with sim: runs in: the robot's sensors and actuators. A block's output is bound to a sensor by a
 // line into it, a device's written input to an actuator by a line out of it.

@@ -4,12 +4,12 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import uPlot from "uplot";
-import "uplot/dist/uPlot.min.css";
 import { downsample, type Shown } from "../src/core/fields";
 import { pixelsToRgba } from "../src/core/image";
 import { kindsFor } from "../src/core/kinds";
 import type { ChannelView, FromPage, LayoutView, PanelFrame, PanelKind, PanelSpec } from "../src/protocol";
 import { Icon } from "./icons";
+import "uplot/dist/uPlot.min.css";
 
 export interface PanelEnv {
   post: (m: FromPage) => void;

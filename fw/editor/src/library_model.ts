@@ -1,12 +1,12 @@
 // Pure data model for the sidebar fw Library TreeView: no VS Code imports so unit tests run in Node.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { groupOfKind, isBlockKind } from "../shared/spec_protocol";
 import type { LibraryGroupId, SpecListItem } from "../shared/spec_protocol";
+import { groupOfKind, isBlockKind } from "../shared/spec_protocol";
 import type { ManifestBlock } from "./manifest";
 import { packageName } from "./new_block";
-import { readTypeList } from "./type_doc_model";
 import type { TypeSummary } from "./type_doc_model";
+import { readTypeList } from "./type_doc_model";
 
 export interface LibraryEntry {
   group: LibraryGroupId;

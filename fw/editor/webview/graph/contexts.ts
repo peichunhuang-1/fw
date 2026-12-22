@@ -1,9 +1,9 @@
 // What the canvas gives its nodes and panels: fw check's marks, the live numbers, the graph, the target, the taps
 import { createContext } from "react";
-import type { EdgeFocus } from "../edge_focus";
-import type { Elsewhere, FileTap, GraphView, Problem, Target, TapKind, WorldLive } from "../../shared/protocol";
-import { NO_LIVE } from "../../shared/live_stats";
 import type { Live, TapRefused, TapState, TapSwitch } from "../../shared/live_stats";
+import { NO_LIVE } from "../../shared/live_stats";
+import type { Elsewhere, FileTap, GraphView, Problem, TapKind, Target, WorldLive } from "../../shared/protocol";
+import type { EdgeFocus } from "../edge_focus";
 
 // ---- What fw check marks ----
 

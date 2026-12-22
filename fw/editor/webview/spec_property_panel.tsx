@@ -1,7 +1,7 @@
 // Schema-driven Property Panel for Symbol Editor & Type Editor.
 // Security: 100% React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
-import { cloneJson, materializeHandlers, problemsAtPath, schemaFieldsFor } from "../shared/spec_model";
 import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
+import { cloneJson, materializeHandlers, problemsAtPath, schemaFieldsFor } from "../shared/spec_model";
 import type {
   SourcePos,
   SpecEditorMode,

@@ -12,13 +12,13 @@
 //
 // Elements are named by the refs of the latest `look` ([ref=e12], [ref=f3e7] inside a webview), or by a point.
 // Every action goes to $LAB_DIR/out/trace-<time>.jsonl, so a run that found a bug can be replayed and made a test.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { chromium } from "playwright-core";
 import { z } from "zod";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 
 const LAB = process.env.LAB_DIR ?? path.join(os.homedir(), "fw-ui-lab");
 // The lab's project: the one `lab.sh up` started with (state/project, written each time, so a lab started again with

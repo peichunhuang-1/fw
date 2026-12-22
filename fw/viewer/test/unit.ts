@@ -2,33 +2,34 @@
 // fw/tests/gen_viewer_fixture.cpp wrote and what fw bt trace --json said of it
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import type { LiveBox, Tappable } from "../src/core/agent_stream";
 import {
   BtBlock,
-  stateJson,
-  SUCCESS,
+  type BtEvent,
+  type BtEventStore,
   FAILURE,
   IDLE,
   RUNNING,
   SKIPPED,
-  type BtEvent,
-  type BtEventStore,
+  stateJson,
+  SUCCESS,
 } from "../src/core/bt";
+import { type Cloud, cloudPoints, packCloud, unpackCloud } from "../src/core/cloud";
 import { decompressReady } from "../src/core/decompress";
+import { downsample, getPath, parsePath, shown } from "../src/core/fields";
+import type { SentCurve } from "../src/core/frames";
+import { frameAt, kindsFor, LivePlots, plotSeries } from "../src/core/frames";
+import { fwOnPath, placeLabel, placesOf, type RecList, type RecSession } from "../src/core/fw_rec";
+import { compressedImage, imagePixels, imageScale, imageToRgba, pixelsToRgba } from "../src/core/image";
 import { McapFile, readSummary } from "../src/core/mcap";
 import { Replay } from "../src/core/replay";
-import { listRecordings } from "../src/core/sessions";
-import { fwOnPath, placeLabel, placesOf, type RecList, type RecSession } from "../src/core/fw_rec";
-import { cloudPoints, packCloud, unpackCloud, type Cloud } from "../src/core/cloud";
-import { downsample, getPath, parsePath, shown } from "../src/core/fields";
-import { frameAt, kindsFor, LivePlots, plotSeries } from "../src/core/frames";
-import { compressedImage, imagePixels, imageScale, imageToRgba, pixelsToRgba } from "../src/core/image";
 import { mergeSeries } from "../src/core/series";
+import { listRecordings } from "../src/core/sessions";
 import type { Series } from "../src/protocol";
 import { PlayClock } from "../webview/clock";
-import type { SentCurve } from "../src/core/frames";
 
 const fixtures = path.resolve(__dirname, "../../test/fixtures");
 const full = path.join(fixtures, "front.mcap");
@@ -176,7 +177,7 @@ test("the timeline: segments, the lost tick, completions, a stamp going back, st
 });
 
 test("recordings of a project: sessions, and files outside them", async () => {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync(require("node:os").tmpdir()), "fw-viewer-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "fw-viewer-"));
   try {
     const s = path.join(root, "out/runs/20251111-120000_demo");
     fs.mkdirSync(s, { recursive: true });
@@ -214,7 +215,7 @@ test("recordings of a project: sessions, and files outside them", async () => {
 });
 
 test("a renamed session keeps the graph and start its first name told (session.yaml)", async () => {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync(require("node:os").tmpdir()), "fw-viewer-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "fw-viewer-"));
   try {
     const s = path.join(root, "out/runs/tuned");
     fs.mkdirSync(s, { recursive: true });
@@ -285,7 +286,7 @@ test("the recordings' places: the project's of each folder, then those elsewhere
 });
 
 test("fw on a PATH", () => {
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync(require("node:os").tmpdir()), "fw-path-"));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "fw-path-"));
   try {
     assert.equal(fwOnPath({ PATH: `/nowhere${path.delimiter}${dir}` }), null);
     fs.writeFileSync(path.join(dir, "fw"), "#!/bin/sh\n", { mode: 0o755 });
@@ -508,7 +509,7 @@ test("the panels' frames from sensors.mcap: images, clouds, the tree, json, curv
 });
 
 // ---- live ----
-import { FrameParser, type AgentStream, type StreamChannel } from "../src/core/agent_stream";
+import { type AgentStream, FrameParser, type StreamChannel } from "../src/core/agent_stream";
 import { LiveFile, LiveSession, RING_MIN } from "../src/core/live";
 
 function frameBytes(channel: number, logTime: bigint, data: Uint8Array): Buffer {

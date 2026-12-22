@@ -1,7 +1,7 @@
 // What each panel draws at the cursor, and a curve's points over a whole channel; no
 // VS Code here: the tests use it too
 import type { PanelFrame, PanelKind, PanelOptions, PanelView, Series } from "../protocol";
-import { cloudPoints, MAX_POINTS, type Cloud } from "./cloud";
+import { type Cloud, cloudPoints, MAX_POINTS } from "./cloud";
 import { asNumber, downsample, getPath, parsePath, shown } from "./fields";
 import { compressedImage, imagePixels, imageScale, type RawImage } from "./image";
 import { kindsFor, norm } from "./kinds";

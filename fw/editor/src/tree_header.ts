@@ -1,8 +1,8 @@
 // The questions that write a tree file's interface: an input's or output's
 // fields, an input's mode and queue, the sync group's setting, and what kind of key a port let go over empty space
 // gets. Asked as New block's are (new_block.ts): a cancel of any of them writes nothing.
-import { INPUT_MODES, POLICIES, queued } from "../shared/tree_inputs";
 import type { InputMode } from "../shared/tree_inputs";
+import { INPUT_MODES, POLICIES, queued } from "../shared/tree_inputs";
 import type { Asker, Choice } from "./new_block";
 import { valueText } from "./tree_edits";
 

@@ -3,12 +3,12 @@
 // open, the messages between host and page going over an emulated link (src/link.ts) as over Remote SSH. Per link
 // and panel: frames drawn a second, the time from a frame sent to the page saying it drew it, how far the frame
 // drawn is behind the cursor, and what went over the link.
-import { McapWriter } from "@mcap/core";
-import { parse } from "@foxglove/rosmsg";
-import { MessageWriter } from "@foxglove/rosmsg2-serialization";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { parse } from "@foxglove/rosmsg";
+import { MessageWriter } from "@foxglove/rosmsg2-serialization";
+import { McapWriter } from "@mcap/core";
 import * as vscode from "vscode";
 import type { ViewerApi } from "../../src/api";
 import { McapFile } from "../../src/core/mcap";

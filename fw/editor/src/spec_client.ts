@@ -2,9 +2,6 @@
 // Security: spawns `fw` directly with fixed subcommand arrays (no shell); passes spec & unsaved files via stdin JSON;
 // validates every relative path against `<projectRoot> + path.sep` to prevent directory traversal or prefix bypass.
 import * as path from "node:path";
-import { fwRunProblem, lastLine, runFw } from "./fw_process";
-import type { FwRun } from "./fw_process";
-import { checkSpecVersion } from "../shared/spec_protocol";
 import type {
   SpecApplyResult,
   SpecCheckResult,
@@ -17,6 +14,9 @@ import type {
   SpecTypesResult,
   VersionCheck,
 } from "../shared/spec_protocol";
+import { checkSpecVersion } from "../shared/spec_protocol";
+import type { FwRun } from "./fw_process";
+import { fwRunProblem, lastLine, runFw } from "./fw_process";
 
 export type FwRunner = (
   args: string[],

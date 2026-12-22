@@ -5,84 +5,10 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
-import { forTarget, readCheckOutput, runCheck, runningPorts } from "../src/check";
-import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
-import { setBoxKey } from "../src/graph_edits";
-import {
-  addBlock,
-  addBox,
-  addEdge,
-  addResource,
-  boxNames,
-  emptyGraphText,
-  freshName,
-  minimalChange,
-  moveToBox,
-  remove,
-  rename,
-  renameBox,
-  replaceBlock,
-  rosBoundOf,
-  setOnError,
-  setRosKey,
-  setTap,
-  tapsOf,
-  recordersOf,
-} from "../src/graph_edits";
-import {
-  addSimBlock,
-  replaceRobot,
-  setHardwareMap,
-  setInstance,
-  setResourceKey,
-  setRobot,
-  setSimBinding,
-  setSimKey,
-  setTargets,
-} from "../src/graph_edits";
-import { addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide } from "../src/graph_edits";
-import { addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe } from "../src/graph_edits";
-import { readWorldProbe, worldResources } from "../src/sim_world";
-import {
-  bindProblem,
-  hardwareFix,
-  hardwareProblem,
-  missingAdapter,
-  modeNote,
-  unmappedFields,
-} from "../webview/sim_bind";
-import type { SimInfo } from "../src/check";
-import type { EditResult } from "../src/graph_edits";
-import { parseGraph, treePortsOf } from "../src/graph_model";
-import { extractSubgraph } from "../src/subgraph_extract";
-import { exampleHint } from "../src/input_hint";
-import { graphToSubgraph, subgraphToGraph } from "../src/subgraph_view";
+import type { InternalNode } from "@xyflow/react";
 import { parse as parseYaml } from "yaml";
-import type { PortRole } from "../shared/protocol";
-import { overridesTemplate } from "../src/config_overrides";
-import {
-  blockSubgraphs,
-  graphSubgraphs,
-  installedPackageOf,
-  listSubgraphRefs,
-  readSubgraphInfo,
-  resolveSubgraphRef,
-  subgraphInstanceName,
-  subgraphPaletteItems,
-} from "../src/subgraph_files";
-import type { TreeInfo } from "../shared/tree_info";
-import { graphsFolders, readBtReport, reportLines } from "../src/bt_report";
-import { listInstalledTrees, listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_files";
-import { treeRootLive } from "../shared/tree_live";
-import { manifestStamp } from "../src/manifest";
-import { AgentClient } from "../src/agent_client";
 import { agentSocketPath } from "../../shared/agent_socket";
-import { buildProgress } from "../src/fw_process";
-import { HOST_ASSETS_REL, readRobotsRoot, resolveRobotsRootDir, ROBOTS_ROOT } from "../src/robots_root";
-import type { BoxInfo } from "../src/agent_client";
-import type { CrashRecord, GraphView, SimPort } from "../shared/protocol";
-import { edgesInFocus, focusOf } from "../webview/edge_focus";
-import type { EdgeFocus } from "../webview/edge_focus";
+import type { BoxStatsJson, Live, LiveSample } from "../shared/live_stats";
 import {
   addSample,
   blockLive,
@@ -100,40 +26,72 @@ import {
   simEdgeLive,
   tapOf,
 } from "../shared/live_stats";
-import type { BoxStatsJson, Live, LiveSample } from "../shared/live_stats";
-import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
-import { LaunchLog, rotateLogs } from "../src/launch_log";
-import { graphSha, isFwLaunch, runView } from "../src/run_state";
-import { configFilesOf, pendingGroups, unitKey } from "../shared/pending_view";
 import type { PendingLine } from "../shared/pending_view";
-import { layoutPath, readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
-import { keptRoute, orthoRoute, routeAll, STUB } from "../webview/ortho_route";
-import type { Point, Rect } from "../webview/ortho_route";
-import { autoLayout } from "../webview/elk_layout";
-import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
-import { heldOf, toNodes, wireProblem } from "../webview/graph/layout";
-import {
-  bezel,
-  clampScale,
-  flatness,
-  jellyAtRest,
-  jellyMatrix,
-  jellyStep,
-  jellyTarget,
-  JELLY_MAX,
-  lensOffset,
-  lensShown,
-  lensZoom,
-  READ_ZOOM,
-  SCALE_MAX,
-  SCALE_MIN,
-  shownZoom,
-  SHOWN_BELOW,
-} from "../webview/lens_math";
-import type { InternalNode } from "@xyflow/react";
-import { readManifest, rosNeeds } from "../src/manifest";
+import { configFilesOf, pendingGroups, unitKey } from "../shared/pending_view";
+import type { CrashRecord, GraphView, PortRole, SimPort } from "../shared/protocol";
 import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
-import { ProjectEnv } from "../src/project_env";
+import { FW_UNITS } from "../shared/spec_model";
+import type { TreeInfo } from "../shared/tree_info";
+import { treeRootLive } from "../shared/tree_live";
+import type { BoxInfo } from "../src/agent_client";
+import { AgentClient } from "../src/agent_client";
+import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
+import { graphsFolders, readBtReport, reportLines } from "../src/bt_report";
+import type { SimInfo } from "../src/check";
+import { forTarget, readCheckOutput, runCheck, runningPorts } from "../src/check";
+import { overridesTemplate } from "../src/config_overrides";
+import { buildProgress } from "../src/fw_process";
+import type { EditResult } from "../src/graph_edits";
+import {
+  addBlock,
+  addBox,
+  addEdge,
+  addGroup,
+  addProbeEntries,
+  addResource,
+  addSimBlock,
+  addSubgraphPort,
+  boxNames,
+  dropProbeEntries,
+  dropSubgraphPortEnds,
+  emptyGraphText,
+  freshName,
+  groupNames,
+  minimalChange,
+  moveToBox,
+  probesOf,
+  recordersOf,
+  remove,
+  removeProbe,
+  rename,
+  renameBox,
+  renameProbe,
+  renameSubgraphPortEnds,
+  replaceBlock,
+  replaceRobot,
+  rosBoundOf,
+  setBoxKey,
+  setGroupBlocks,
+  setGroupKey,
+  setHardwareMap,
+  setInstance,
+  setOnError,
+  setResourceKey,
+  setRobot,
+  setRosKey,
+  setSimBinding,
+  setSimKey,
+  setTap,
+  setTargets,
+  subgraphPortSide,
+  tapsOf,
+} from "../src/graph_edits";
+import { parseGraph, treePortsOf } from "../src/graph_model";
+import { exampleHint } from "../src/input_hint";
+import { LaunchLog, rotateLogs } from "../src/launch_log";
+import { layoutPath, readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
+import { manifestStamp, readManifest, rosNeeds } from "../src/manifest";
+import type { Asker } from "../src/new_block";
 import {
   buildNeeds,
   packageName,
@@ -144,8 +102,57 @@ import {
   typeLabel,
   UNITS,
 } from "../src/new_block";
-import type { Asker } from "../src/new_block";
-import { FW_UNITS } from "../shared/spec_model";
+import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
+import { ProjectEnv } from "../src/project_env";
+import { HOST_ASSETS_REL, readRobotsRoot, resolveRobotsRootDir, ROBOTS_ROOT } from "../src/robots_root";
+import { graphSha, isFwLaunch, runView } from "../src/run_state";
+import { readWorldProbe, worldResources } from "../src/sim_world";
+import { extractSubgraph } from "../src/subgraph_extract";
+import {
+  blockSubgraphs,
+  graphSubgraphs,
+  installedPackageOf,
+  listSubgraphRefs,
+  readSubgraphInfo,
+  resolveSubgraphRef,
+  subgraphInstanceName,
+  subgraphPaletteItems,
+} from "../src/subgraph_files";
+import { graphToSubgraph, subgraphToGraph } from "../src/subgraph_view";
+import { listInstalledTrees, listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_files";
+import type { EdgeFocus } from "../webview/edge_focus";
+import { edgesInFocus, focusOf } from "../webview/edge_focus";
+import { autoLayout } from "../webview/elk_layout";
+import { heldOf, toNodes, wireProblem } from "../webview/graph/layout";
+import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
+import {
+  bezel,
+  clampScale,
+  flatness,
+  JELLY_MAX,
+  jellyAtRest,
+  jellyMatrix,
+  jellyStep,
+  jellyTarget,
+  lensOffset,
+  lensShown,
+  lensZoom,
+  READ_ZOOM,
+  SCALE_MAX,
+  SCALE_MIN,
+  SHOWN_BELOW,
+  shownZoom,
+} from "../webview/lens_math";
+import type { Point, Rect } from "../webview/ortho_route";
+import { keptRoute, orthoRoute, routeAll, STUB } from "../webview/ortho_route";
+import {
+  bindProblem,
+  hardwareFix,
+  hardwareProblem,
+  missingAdapter,
+  modeNote,
+  unmappedFields,
+} from "../webview/sim_bind";
 
 const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
 const names = (ports: { name: string }[]) => ports.map((p) => p.name);
@@ -544,7 +551,8 @@ test("the agent's socket: where fw_agent puts it", () => {
 // The viewer leaves the uid to the default. It once came from os.userInfo(), which throws for a uid with no
 // /etc/passwd entry (a container started with -u <uid>): the viewer did not activate at all.
 test("the agent's socket: the default uid is the process's, with no user lookup", () => {
-  const nodeOs = require("node:os") as { userInfo: unknown }; // the module itself: an import cannot be assigned to
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- the module itself: an import cannot be assigned to
+  const nodeOs = require("node:os") as { userInfo: unknown };
   const lookup = nodeOs.userInfo;
   nodeOs.userInfo = () => {
     throw new Error("uv_os_get_passwd returned ENOENT");
@@ -3330,8 +3338,8 @@ test("a tree input's or output's questions (C1): type, mode, a queue for trigger
   );
 });
 
-import { configTarget, paramsFileText } from "../src/params_template";
 import type { ParamsSchema } from "../src/params_template";
+import { configTarget, paramsFileText } from "../src/params_template";
 
 test("a parameter file's first text: each field with its default, what it is in a comment, under the URI's scope", () => {
   const field = (
@@ -3965,7 +3973,6 @@ test("the magnifier's jelly stretches along the move, keeps its area, and wobble
 });
 
 // ---- Control-loop groups ----
-import { addGroup, groupNames, setGroupBlocks, setGroupKey } from "../src/graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "../src/group_check";
 
 const GROUP_MANIFEST = (() => {
@@ -6087,7 +6094,7 @@ test("a build's progress: the last step of make's or ninja's output", () => {
   });
 });
 
-import { NEW_NODE, freeSpot } from "../webview/free_spot";
+import { freeSpot, NEW_NODE } from "../webview/free_spot";
 import { boxStats } from "./samples";
 test("a dropped node: centered on the pointer, or at the nearest place clear of the others", () => {
   const size = NEW_NODE;

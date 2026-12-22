@@ -1,8 +1,8 @@
 // An edge of the graph editor and of the tree's data view: a line in right angles (ortho_route.ts)
-import { BaseEdge, useInternalNode } from "@xyflow/react";
 import type { Edge, EdgeProps, InternalNode } from "@xyflow/react";
-import { keptRoute, orthoRoute, roundedPath } from "./ortho_route";
+import { BaseEdge, useInternalNode } from "@xyflow/react";
 import type { Rect } from "./ortho_route";
+import { keptRoute, orthoRoute, roundedPath } from "./ortho_route";
 
 // route: the last automatic layout's line, ends included; lane: which of the lines out of its node it is. The rest is
 // the view's own.

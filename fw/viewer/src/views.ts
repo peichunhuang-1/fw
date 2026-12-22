@@ -1,6 +1,6 @@
 // What the replay page is sent, built from a replay without VS Code
 import * as path from "node:path";
-import { STATUS_NAMES, stateJson } from "./core/bt";
+import { stateJson, STATUS_NAMES } from "./core/bt";
 import type { Replay } from "./core/replay";
 import type { BlockView, ChannelView, FileView, StateView, ToPage } from "./protocol";
 

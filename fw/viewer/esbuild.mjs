@@ -1,7 +1,7 @@
 // The extension host, the page in the webview, and the tests; the wasm decoders go next to the bundles that load them;
 // and the licenses of what the .vsix ships (dist/THIRD_PARTY_NOTICES.txt, ../shared/notices.mjs)
-import * as esbuild from "esbuild";
 import { copyFileSync, globSync, mkdirSync } from "node:fs";
+import * as esbuild from "esbuild";
 import { node, page } from "../shared/esbuild_options.mjs";
 import { writeNotices } from "../shared/notices.mjs";
 

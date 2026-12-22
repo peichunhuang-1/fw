@@ -1,11 +1,11 @@
 // Runs test/suite in a real VS Code with a workspace holding a session of the fixture recordings. --e2e runs
 // test/e2e instead, against the real fw in FW_BIN_DIR (docker/test_editor.sh); --vsix <file> runs the
 // extension as packed, not this source tree
-import { runTests } from "@vscode/test-electron";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { runTests } from "@vscode/test-electron";
 
 async function main() {
   const viewer = path.resolve(__dirname, "../..");

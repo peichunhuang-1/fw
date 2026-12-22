@@ -6,17 +6,17 @@
 // overrides; the subclass's constructor reads the document (reparse) and starts what it loads.
 import * as path from "node:path";
 import * as vscode from "vscode";
+import type { CanvasToPage, Positions, Probe } from "../shared/protocol";
 import { BUILD_TIMEOUT_MS, pickTypeRow } from "./block_ui";
-import { runFw } from "./fw_process";
 import type { FwRun } from "./fw_process";
+import { runFw } from "./fw_process";
 import type { GraphEditor } from "./graph_editor";
-import { minimalChange } from "./graph_edits";
 import type { EditResult } from "./graph_edits";
-import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
+import { minimalChange } from "./graph_edits";
 import type { Exposed, Routes } from "./layout";
+import { layoutPath, LayoutWriter, readLayoutFile, writeLayoutText } from "./layout";
 import type { Manifest } from "./manifest";
 import type { Choice, TypeRow } from "./new_block";
-import type { CanvasToPage, Positions, Probe } from "../shared/protocol";
 
 // The first group that is not `own`; with none, a new one beside it
 function besideOf(

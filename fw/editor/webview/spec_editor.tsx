@@ -1,8 +1,7 @@
 // Symbol Editor & Type Editor Webview.
 // Pure React JSX auto-escaping, strict CSP, zero unsafe DOM sinks, zero native browser popups.
-import "./spec_editor.css";
-import { Component, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ErrorInfo, ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   computeExplicitRenames,
@@ -10,6 +9,7 @@ import {
   stampOriginalNames,
   syncHandlersOnPortRename,
 } from "../shared/spec_edit_model";
+import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
 import {
   cleanupSpecForSend,
   cloneJson,
@@ -29,7 +29,6 @@ import {
   toggleHandlerMatrix,
   TYPE_EDITOR_KINDS,
 } from "../shared/spec_model";
-import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
 import type {
   FileDiffPreviewMsg,
   FromSpecWebview,
@@ -49,10 +48,11 @@ import type {
 } from "../shared/spec_protocol";
 import { TYPE_TAG_LABEL } from "../shared/type_tags";
 import { Icon } from "./icons";
-import { SpecPropertyPanel } from "./spec_property_panel";
 import type { SubViewTarget } from "./spec_property_panel";
+import { SpecPropertyPanel } from "./spec_property_panel";
 import { TypeEditorStage } from "./spec_type_view";
 import { InputPinIcon, OutputPinIcon, SearchableSelect } from "./spec_widgets";
+import "./spec_editor.css";
 
 interface VsCodeApi {
   postMessage(msg: FromSpecWebview): void;
@@ -1243,8 +1243,8 @@ function App() {
                               inp.watchdog !== undefined ? "wd" : "",
                               inp.queue !== undefined ? "q" : "",
                               inp.init !== undefined ? "init" : "",
-                              Boolean(inp.optional) ? "opt" : "",
-                              Boolean(inp.coalesce) ? "coal" : "",
+                              inp.optional ? "opt" : "",
+                              inp.coalesce ? "coal" : "",
                             ].filter(Boolean);
                             return (
                               <div
@@ -1364,9 +1364,9 @@ function App() {
                             const isSel = activeSelection.kind === "output" && activeSelection.index === idx;
                             const row = typeRowOf(out.type, types);
                             const mods = [
-                              Boolean(out.device) ? "dev" : "",
+                              out.device ? "dev" : "",
                               out.stream !== undefined ? `stream:${String(out.stream)}` : "",
-                              Boolean(out.guaranteed) ? "guar" : "",
+                              out.guaranteed ? "guar" : "",
                             ].filter(Boolean);
                             return (
                               <div

@@ -3,12 +3,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { graphsFolders, readBtReport, reportLines } from "./bt_report";
+import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 import type { BtReport } from "./bt_report";
+import { graphsFolders, readBtReport, reportLines } from "./bt_report";
 import { runFw } from "./fw_process";
 import type { GraphEditor } from "./graph_editor";
 import { projectRoot } from "./graph_run";
-import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 
 export class BtXml {
   // Tests answer in place of the dialogs

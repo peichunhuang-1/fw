@@ -2,7 +2,7 @@
 // Security: 100% React JSX auto-escaping; zero dangerouslySetInnerHTML / innerHTML; zero alert/confirm/prompt/console.log.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Icon } from "./icons";
+import type { DurationUnit, SchemaFieldDescriptor } from "../shared/spec_model";
 import {
   fieldKindCapabilities,
   fieldTypeCandidatesForKind,
@@ -16,8 +16,8 @@ import {
   splitDurationNs,
   UNIT_NS,
 } from "../shared/spec_model";
-import type { DurationUnit, SchemaFieldDescriptor } from "../shared/spec_model";
 import type { SpecKind, SpecProblem, SpecSchema, SpecServiceRow, SpecTypeRow } from "../shared/spec_protocol";
+import { Icon } from "./icons";
 
 // ---- Inline JSX SVG pin icons (no innerHTML / external assets) ----
 
@@ -1048,6 +1048,8 @@ function FieldValueEditor({
     if (formatted !== rawText && JSON.stringify(parseFieldValueInput(rawText)) !== JSON.stringify(value)) {
       setRawText(formatted);
     }
+    // As the value changes from outside, not as the text is typed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
   return (
@@ -1141,6 +1143,8 @@ function StringsFieldEditor({
     if (parsed.length !== arr.length || parsed.some((v, i) => v !== arr[i])) {
       setText(arr.join(", "));
     }
+    // As the value changes from outside, not as the text is typed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [arr]);
 
   return (
@@ -1188,6 +1192,8 @@ function JsonFieldEditor({
     }
     setText(serialized);
     setInvalid(false);
+    // As the value changes from outside, not as the text is typed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
   return (
@@ -1254,7 +1260,7 @@ export function SchemaFieldControl({
             checked={Boolean(value)}
             onChange={(e) => onChange(e.target.checked ? true : undefined)}
           />
-          <span>{Boolean(value) ? "enabled" : "off"}</span>
+          <span>{value ? "enabled" : "off"}</span>
         </label>
       </FieldShell>
     );

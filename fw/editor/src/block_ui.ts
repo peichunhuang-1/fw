@@ -1,13 +1,13 @@
 // What the graph's and the tree's New block share once the questions are answered:
 // the type picker, and the build that brings the new block into the palette.
-import { exampleHint } from "./input_hint";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { fwRunProblem, readBuildProgress } from "./fw_process";
 import type { FwRun } from "./fw_process";
-import { buildNeeds, packageName, typeIdProblem, typeLabel } from "./new_block";
+import { fwRunProblem, readBuildProgress } from "./fw_process";
+import { exampleHint } from "./input_hint";
 import type { TypeRow } from "./new_block";
+import { buildNeeds, packageName, typeIdProblem, typeLabel } from "./new_block";
 
 export const BUILD_TIMEOUT_MS = 30 * 60_000;
 const BUILT_WAIT_MS = 20_000; // after a build, for its manifest to show the new block

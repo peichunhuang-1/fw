@@ -1,8 +1,8 @@
 // Changes to a tree file from the canvas. As with graph files (graph_edits.ts), the syntax tree only finds
 // the place and the change is made to those lines of text. A node written in flow style ({ Sequence: { ... } }) that
 // gets a child added or taken away is first written out over several lines; its children keep their text.
-import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import type { Pair, YAMLMap, YAMLSeq } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 
 export type EditResult = { text: string } | { error: string };
 export type TreePath = number[]; // child indices from the root: [] is the root

@@ -1,7 +1,7 @@
 // The extension host, the pages in the webviews, and the tests; and the licenses of what the shipped bundles hold
 // (dist/THIRD_PARTY_NOTICES.txt, ../shared/notices.mjs)
-import * as esbuild from "esbuild";
 import { globSync } from "node:fs";
+import * as esbuild from "esbuild";
 import { node, page } from "../shared/esbuild_options.mjs";
 import { writeNotices } from "../shared/notices.mjs";
 

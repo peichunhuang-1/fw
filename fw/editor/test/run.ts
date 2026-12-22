@@ -1,9 +1,9 @@
 // Runs test/suite in a real VS Code, against the fw built next to this folder (or FW_BIN_DIR)
-import { runTests } from "@vscode/test-electron";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { runTests } from "@vscode/test-electron";
 
 async function main() {
   const e2e = process.argv.includes("--e2e"); // the real fw launch, on a build with ROS (docker/test_editor.sh)

@@ -2,7 +2,7 @@
 // its fw_container and fw_agent. The Live view lists it, its live window draws the tree's lane and streams an output,
 // and once stopped its recording is in the session list and replays
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -149,7 +149,7 @@ suite("the viewer on the real fw", () => {
     view.tell = (m) => void told.push(m);
     const fwList = () =>
       JSON.parse(
-        require("node:child_process").execFileSync("fw", ["rec", "list", "--json", "--root", root], {
+        execFileSync("fw", ["rec", "list", "--json", "--root", root], {
           encoding: "utf8",
         }),
       ) as { sessions: { session: string; note: string }[] };

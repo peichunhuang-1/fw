@@ -1,8 +1,8 @@
 // Pure spec editor data model and helpers shared between webview UI and Node unit tests.
 // Zero Node or VS Code imports; imports only ./spec_protocol so folder architecture rules stay intact.
-import { filterSpecBySchema, SPEC_VERSION } from "./spec_protocol";
 import { stripOriginKeys } from "./spec_edit_model";
 import type { RobotHardwareCandidate, SchemaProperty, SpecKind, SpecProblem, SpecSchema } from "./spec_protocol";
+import { filterSpecBySchema, SPEC_VERSION } from "./spec_protocol";
 
 export const TYPE_EDITOR_KINDS: readonly SpecKind[] = [
   "type",

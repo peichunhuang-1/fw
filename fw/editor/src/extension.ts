@@ -1,16 +1,16 @@
 import * as vscode from "vscode";
+import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 import { BtXml } from "./bt_xml";
 import { GraphEditor, VIEW_TYPE } from "./graph_editor";
-import { LibraryView } from "./library_view";
 import type { AssetEntry, LibraryEntry, LibraryNode } from "./library_view";
-import { exportPackage } from "./package_export";
-import { showTypeDoc, TYPE_DOC_SCHEME, TypeDocProvider } from "./type_doc";
+import { LibraryView } from "./library_view";
 import { NewProject } from "./new_project";
-import { SpecCodeLensProvider } from "./spec_codelens";
+import { exportPackage } from "./package_export";
 import type { OpenSpecEditorArgs } from "./spec_codelens";
+import { SpecCodeLensProvider } from "./spec_codelens";
 import { SpecEditorManager } from "./spec_editor";
 import { TreeEditor } from "./tree_editor";
-import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
+import { showTypeDoc, TYPE_DOC_SCHEME, TypeDocProvider } from "./type_doc";
 
 export function activate(context: vscode.ExtensionContext): GraphEditor | undefined {
   const editor = new GraphEditor(context);

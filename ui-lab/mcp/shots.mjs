@@ -85,7 +85,7 @@ function sheet(trace) {
     .map((l) => JSON.parse(l));
   const rows = lines.map((e, i) => {
     const n = i + 1;
-    const { shot, ...args } = e.args ?? {};
+    const { shot: _shot, ...args } = e.args ?? {};
     const what = e.tool === "mark" ? `<b>${esc(e.args.note)}</b>` : esc(JSON.stringify(args));
     const extra = [
       e.target && `→ ${esc(e.target)}`,

@@ -7,6 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { fetchText, lastLine, runDocker } from "./docker";
+import type { LocalImage, RemoteRelease, SelfUpdateInfo, VersionChoice } from "./versions";
 import {
   DEFAULT_IMAGE_REPO,
   dockerMigrateArgs,
@@ -25,7 +26,6 @@ import {
   upgradeDockerfileFwImage,
   wrongMachine,
 } from "./versions";
-import type { LocalImage, RemoteRelease, SelfUpdateInfo, VersionChoice } from "./versions";
 
 const DEV_CONTAINERS_ID = "ms-vscode-remote.remote-containers";
 const PULL_TIMEOUT_MS = 10 * 60_000;

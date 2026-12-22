@@ -1,8 +1,27 @@
 // Tree files: the parts that need no VS Code
 import assert from "node:assert/strict";
 import test from "node:test";
-import { freeName, insertNode, moveNode, newNodeText, removeNodes, setNodeKey, valueText } from "../src/tree_edits";
-import type { EditResult } from "../src/tree_edits";
+import type { EditResult, KeyParams } from "../src/tree_edits";
+import {
+  addEntry,
+  chain,
+  connectPort,
+  dropStaleSync,
+  freeName,
+  insertNode,
+  moveEntry,
+  moveNode,
+  newNodeText,
+  removeKey,
+  removeNodes,
+  removeResource,
+  renameKey,
+  setEntryField,
+  setEntryText,
+  setNodeKey,
+  setTreeSetting,
+  valueText,
+} from "../src/tree_edits";
 
 const CLASSES = new Map([
   ["Sequence", "control"],
@@ -165,10 +184,10 @@ test("a new node's name is its kind, numbered past the names taken", () => {
 });
 
 // ---- What the canvas draws ----
-import { parseTree, takenNames, treePalette } from "../src/tree_model";
-import { cardHeight, layoutTree, nearestSlot } from "../webview/tree_layout";
 import type { TreeInfo } from "../shared/tree_info";
 import type { Manifest } from "../src/manifest";
+import { parseTree, takenNames, treePalette } from "../src/tree_model";
+import { cardHeight, cardLines, layoutTree, nearestSlot } from "../webview/tree_layout";
 
 const MANIFEST: Manifest = {
   blocks: new Map([
@@ -306,11 +325,9 @@ test("the layout goes top to bottom in file order, with drop places around child
 });
 
 // ---- The data view ----
-import { addEntry, connectPort, removeKey, removeResource, renameKey, setEntryField } from "../src/tree_edits";
-import type { KeyParams } from "../src/tree_edits";
-import { connectProblem, keyNameProblem, layoutData, newKeyFor } from "../shared/tree_data";
-import { elkLayout } from "../webview/elk_layout";
 import type { InternalNode } from "@xyflow/react";
+import { connectProblem, keyNameProblem, layoutData, newKeyFor, readHeader } from "../shared/tree_data";
+import { elkLayout } from "../webview/elk_layout";
 
 const DATA_MANIFEST: Manifest = {
   ...MANIFEST,
@@ -612,10 +629,9 @@ test("header entries: added under what is there or in a new section, fields set"
 
 // ---- What runs ----
 
-import { cardLines } from "../webview/tree_layout";
-import { blockTrees, installedTree, isInstalledTree, tapRequest, treeInstances, treeLive } from "../shared/tree_live";
-import type { TreeStatsJson } from "../shared/tree_live";
 import type { LiveSample } from "../shared/live_stats";
+import type { TreeStatsJson } from "../shared/tree_live";
+import { blockTrees, installedTree, isInstalledTree, tapRequest, treeInstances, treeLive } from "../shared/tree_live";
 import type { TreeNodeView } from "../shared/tree_protocol";
 
 const runInfo = (path: string, subtrees: [string, string][]): TreeInfo => ({
@@ -804,8 +820,8 @@ test("a card lists its ports as written: a key read or written, a value; not wha
 
 // ---- A replay in a tree tab: the viewer's state as the tab shows it ----
 
-import { keySlot, keyTopic, messageText, nodeIndex, replayLive } from "../src/tree_replay";
 import type { ReplayTreeState } from "../src/tree_replay";
+import { keySlot, keyTopic, messageText, nodeIndex, replayLive } from "../src/tree_replay";
 
 const STATE: ReplayTreeState = {
   box: "main",
@@ -864,11 +880,9 @@ test("a replay's keys: the tap's topic, a SubTree's interface key as the parent'
 
 // ---- The tree's interface ----
 
-import { chain, dropStaleSync, moveEntry, setEntryText, setTreeSetting } from "../src/tree_edits";
-import { readHeader } from "../shared/tree_data";
-import { boxStats } from "./samples";
-import { parseDocument } from "yaml";
 import type { YAMLMap } from "yaml";
+import { parseDocument } from "yaml";
+import { boxStats } from "./samples";
 
 const HEADER = `version: 1
 inputs:

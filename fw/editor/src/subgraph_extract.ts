@@ -6,8 +6,8 @@
 // (its port, or the block inside it), and the file gets none: what a graph records is its own, not the sub-graph's.
 // No VS Code imports, so unit tests run in Node.
 import { Document, parse as parseYaml } from "yaml";
-import { addBlock, addEdge, declaredNames, remove, retargetTaps } from "./graph_edits";
 import type { PortRole } from "../shared/protocol";
+import { addBlock, addEdge, declaredNames, remove, retargetTaps } from "./graph_edits";
 
 // What a block's port is, as the canvas knows it from the manifest: null when it cannot be told (an input, then)
 export type PortRoleOf = (block: string, port: string) => PortRole | null;
