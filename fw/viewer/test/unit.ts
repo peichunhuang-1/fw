@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import type { LiveBox, Tappable } from "../src/core/agent_stream";
+import { type AgentStream, FrameParser, type StreamChannel } from "../src/core/agent_stream";
 import {
   BtBlock,
   type BtEvent,
@@ -24,6 +25,7 @@ import type { SentCurve } from "../src/core/frames";
 import { frameAt, kindsFor, LivePlots, plotSeries } from "../src/core/frames";
 import { fwOnPath, placeLabel, placesOf, type RecList, type RecSession } from "../src/core/fw_rec";
 import { compressedImage, imagePixels, imageScale, imageToRgba, pixelsToRgba } from "../src/core/image";
+import { LiveFile, LiveSession, RING_MIN } from "../src/core/live";
 import { McapFile, readSummary } from "../src/core/mcap";
 import { Replay } from "../src/core/replay";
 import { mergeSeries } from "../src/core/series";
@@ -509,8 +511,6 @@ test("the panels' frames from sensors.mcap: images, clouds, the tree, json, curv
 });
 
 // ---- live ----
-import { type AgentStream, FrameParser, type StreamChannel } from "../src/core/agent_stream";
-import { LiveFile, LiveSession, RING_MIN } from "../src/core/live";
 
 function frameBytes(channel: number, logTime: bigint, data: Uint8Array): Buffer {
   const b = Buffer.alloc(17 + data.length);

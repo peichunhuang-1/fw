@@ -29,9 +29,9 @@ export function typeLabel(t: TypeRow): { label: string; description: string } {
   return { label: t.id, description: [t.cpp ?? "", where].filter(Boolean).join(" · ") };
 }
 
-// A type ID typed by hand: no spaces, and ':' only as '::' (the ID of parameters is their C++ name)
+// A type ID typed by hand: ':' only as '::' (the ID of parameters is their C++ name), and nothing YAML reads as more
 export function typeIdProblem(v: string): string | null {
-  return /^(?:[^\s:]|::)+$/.test(v) ? null : "a type ID: no spaces, and ':' only as '::'";
+  return /^[A-Za-z_](?:[\w/.<>-]|::)*$/.test(v) ? null : "a type ID: letters, digits, _ and /, and ':' only as '::'";
 }
 
 export type GraphKind = "algorithm" | "driver" | "device";

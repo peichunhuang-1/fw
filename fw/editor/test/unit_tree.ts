@@ -1,12 +1,23 @@
 // Tree files: the parts that need no VS Code
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { InternalNode } from "@xyflow/react";
+import type { YAMLMap } from "yaml";
+import { parse as parseYaml, parseDocument } from "yaml";
+import type { LiveSample } from "../shared/live_stats";
+import { connectProblem, keyNameProblem, layoutData, newKeyFor, readHeader } from "../shared/tree_data";
+import type { TreeInfo } from "../shared/tree_info";
+import type { TreeStatsJson } from "../shared/tree_live";
+import { blockTrees, installedTree, isInstalledTree, tapRequest, treeInstances, treeLive } from "../shared/tree_live";
+import type { TreeNodeView } from "../shared/tree_protocol";
+import type { Manifest } from "../src/manifest";
 import type { EditResult, KeyParams } from "../src/tree_edits";
 import {
   addEntry,
   chain,
   connectPort,
   dropStaleSync,
+  flowValueProblem,
   freeName,
   insertNode,
   moveEntry,
@@ -22,6 +33,12 @@ import {
   setTreeSetting,
   valueText,
 } from "../src/tree_edits";
+import { parseTree, takenNames, treePalette } from "../src/tree_model";
+import type { ReplayTreeState } from "../src/tree_replay";
+import { keySlot, keyTopic, messageText, nodeIndex, replayLive } from "../src/tree_replay";
+import { elkLayout } from "../webview/elk_layout";
+import { cardHeight, cardLines, layoutTree, nearestSlot } from "../webview/tree_layout";
+import { boxStats } from "./samples";
 
 const CLASSES = new Map([
   ["Sequence", "control"],
@@ -176,6 +193,20 @@ test("settings: changed in place, added, removed; values quoted only when they m
   assert.equal(valueText("{goal}"), '"{goal}"');
   assert.equal(valueText("a: b"), '"a: b"');
   assert.equal(valueText("true"), "true");
+  assert.equal(valueText(""), '""');
+  // What would end or split it inside the node's { ... }, where most values stand
+  for (const t of ["hello, world", "a}b", "[1", "x # y", "'", 'say "hi"']) {
+    const text = ok(setNodeKey("root:\n  LogMessage: { name: say, message: x }\n", [], "message", t));
+    assert.equal(parseYaml(text).root.LogMessage.message, t, text);
+    assert.deepEqual(Object.keys(parseYaml(text).root.LogMessage), ["name", "message"]);
+  }
+});
+
+test("YAML typed as a key's start value is one value inside the key's braces", () => {
+  for (const ok of ["0", "-1.5", "true", "word", '"a: b # c"', "[1, 2]", "{ x: 1, y: [2] }", "''"])
+    assert.equal(flowValueProblem(ok), null, ok);
+  for (const bad of ["a: b", "1 # one", "1, w: 2", "1, 2", "[1", "'", "}", "1 }", '"', "{ x: 1"])
+    assert.match(flowValueProblem(bad) ?? "", /not one YAML value/, bad);
 });
 
 test("a new node's name is its kind, numbered past the names taken", () => {
@@ -184,10 +215,6 @@ test("a new node's name is its kind, numbered past the names taken", () => {
 });
 
 // ---- What the canvas draws ----
-import type { TreeInfo } from "../shared/tree_info";
-import type { Manifest } from "../src/manifest";
-import { parseTree, takenNames, treePalette } from "../src/tree_model";
-import { cardHeight, cardLines, layoutTree, nearestSlot } from "../webview/tree_layout";
 
 const MANIFEST: Manifest = {
   blocks: new Map([
@@ -325,9 +352,6 @@ test("the layout goes top to bottom in file order, with drop places around child
 });
 
 // ---- The data view ----
-import type { InternalNode } from "@xyflow/react";
-import { connectProblem, keyNameProblem, layoutData, newKeyFor, readHeader } from "../shared/tree_data";
-import { elkLayout } from "../webview/elk_layout";
 
 const DATA_MANIFEST: Manifest = {
   ...MANIFEST,
@@ -629,11 +653,6 @@ test("header entries: added under what is there or in a new section, fields set"
 
 // ---- What runs ----
 
-import type { LiveSample } from "../shared/live_stats";
-import type { TreeStatsJson } from "../shared/tree_live";
-import { blockTrees, installedTree, isInstalledTree, tapRequest, treeInstances, treeLive } from "../shared/tree_live";
-import type { TreeNodeView } from "../shared/tree_protocol";
-
 const runInfo = (path: string, subtrees: [string, string][]): TreeInfo => ({
   path,
   sha256: "",
@@ -820,9 +839,6 @@ test("a card lists its ports as written: a key read or written, a value; not wha
 
 // ---- A replay in a tree tab: the viewer's state as the tab shows it ----
 
-import type { ReplayTreeState } from "../src/tree_replay";
-import { keySlot, keyTopic, messageText, nodeIndex, replayLive } from "../src/tree_replay";
-
 const STATE: ReplayTreeState = {
   box: "main",
   block: "nav",
@@ -879,10 +895,6 @@ test("a replay's keys: the tap's topic, a SubTree's interface key as the parent'
 });
 
 // ---- The tree's interface ----
-
-import type { YAMLMap } from "yaml";
-import { parseDocument } from "yaml";
-import { boxStats } from "./samples";
 
 const HEADER = `version: 1
 inputs:

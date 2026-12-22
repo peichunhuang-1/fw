@@ -86,7 +86,7 @@ test("periods, the fw types rows, and what a written file still needs", () => {
   ]);
   // Typed by hand: parameters are named as in C++, and a lone ':' would be read as a port's role
   for (const ok of ["my_pkg/Grid", "nav::SimParams", "a::b::C"]) assert.equal(typeIdProblem(ok), null, ok);
-  for (const bad of ["", "my pkg/Grid", "nav:SimParams", "nav/Grid:latest", "a:::b"])
+  for (const bad of ["", "my pkg/Grid", "nav:SimParams", "nav/Grid:latest", "a:::b", "[a", "a,b", "'a", "x#", ">a"])
     assert.match(typeIdProblem(bad) ?? "", /only as '::'/, bad);
   assert.match(readTypes(JSON.stringify({ fw_types: 2, types: [] })) as string, /format than 1/);
   assert.equal(readTypes("nope"), "fw types gave no result");

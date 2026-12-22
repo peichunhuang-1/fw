@@ -382,13 +382,14 @@ function ControlView({
         onNodeDoubleClick={(_, n) => n.type === "card" && host.postMessage({ type: "open", path: pathOf(n.id) })}
         onNodeDragStart={(_, n) => n.type === "card" && setDragging(n.id)}
         onNodeDrag={(e, n) => {
-          if (n.type !== "card") return;
+          if (n?.type !== "card") return;
           setLit(nearestSlot(layout, at(e as unknown as MouseEvent), pathOf(n.id)));
         }}
         onNodeDragStop={(e, n) => {
-          const slot = n.type === "card" ? nearestSlot(layout, at(e as unknown as MouseEvent), pathOf(n.id)) : null;
           setDragging(null);
           setLit(null);
+          if (!n) return; // the text changed meanwhile, and the node is gone
+          const slot = n.type === "card" ? nearestSlot(layout, at(e as unknown as MouseEvent), pathOf(n.id)) : null;
           // Back to its place until the text says otherwise
           setNodes((previous) =>
             merge(

@@ -320,18 +320,26 @@ export function moveNode(
 
 // ---- Settings of a node ----
 
+// Text typed to be the value of a key in { ... }, as YAML reads it there: a comma, a bracket or a comment ends it.
+// null: it is not one value
+function readInFlow(typed: string): unknown {
+  const { contents, errors } = parseDocument(`{ v: ${typed} }`);
+  return errors.length === 0 && isMap(contents) && contents.items.length === 1 ? contents.items[0].value : null;
+}
+
 // A value as the user typed it: written as it is when YAML reads it back as that same plain value, quoted otherwise
 // ({goal} would be a map; "{goal}" is a key)
 export function valueText(typed: string): string {
   const t = typed.trim();
-  if (t === "") return '""';
-  try {
-    const doc = parseDocument(t);
-    if (doc.errors.length === 0 && isScalar(doc.contents) && stringify(doc.contents.value).trim() === t) return t;
-  } catch {
-    // quoted below
-  }
-  return JSON.stringify(t);
+  const v = readInFlow(t);
+  return isScalar(v) && t !== "" && stringify(v.value).trim() === t ? t : JSON.stringify(t);
+}
+
+// What is wrong with a value typed as YAML that is to stand in { ... }; null: nothing
+export function flowValueProblem(typed: string): string | null {
+  return readInFlow(typed) !== null
+    ? null
+    : 'not one YAML value: text with : , # [ ] { } or a quote in it goes in quotes, e.g. "a: b"';
 }
 
 // Sets (value: text as typed) or removes (value: null) one of the node's settings: a parameter, a port's value, name

@@ -44,6 +44,7 @@ import {
   chain,
   connectPort,
   dropStaleSync,
+  flowValueProblem,
   freeName,
   insertNode,
   moveEntry,
@@ -144,10 +145,9 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     vscode.window.showQuickPick(choices, { title: "The tree file this SubTree runs" });
   confirm = async (message: string, action: string) =>
     (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
-  ask = (prompt: string, value: string) => vscode.window.showInputBox({ prompt, value });
   pickLeafKind = async () =>
     (await vscode.window.showQuickPick(LEAF_KINDS, { title: "What kind of BT algorithm" }))?.scaffold;
-  // New block's questions, as the graph editor asks them
+  // Questions in an input box, as the graph editor asks them
   askChecked = (prompt: string, placeHolder: string, problem: (value: string) => string | null) =>
     vscode.window.showInputBox({
       prompt,
@@ -661,9 +661,13 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       if (!name) return;
       const type = await this.asker().pickType(`The type of key '${name}'`);
       if (!type) return;
-      const init = await this.ask(`Its value at the start (init), as YAML, e.g. 0; empty: the type's default`, "");
+      const init = (
+        await this.askChecked("Its value at the start (init), as YAML; empty: the type's default", "0", (v) =>
+          v.trim() === "" ? null : flowValueProblem(v.trim()),
+        )
+      )?.trim();
       if (init === undefined) return;
-      const fields = `{ type: ${type}${init.trim() ? `, init: ${init.trim()}` : ""} }`;
+      const fields = `{ type: ${type}${init ? `, init: ${init}` : ""} }`;
       await this.edit((text) => addEntry(text, "blackboard", name, fields));
       return;
     }
@@ -857,8 +861,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   private async declareKey(name: string) {
     const key = this.data?.keys.find((k) => k.name === name);
     if (!key) return this.refuse(`there is no key '${name}' any more`);
-    const type =
-      key.type ?? (await this.ask(`The type of key '${name}' (a type ID, as fw manifest lists it)`, ""))?.trim();
+    const type = key.type ?? (await this.asker().pickType(`The type of key '${name}'`));
     if (!type) return;
     await this.edit((text) => addEntry(text, "blackboard", name, `{ type: ${type} }`));
   }
