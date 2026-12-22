@@ -19,6 +19,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
@@ -32,6 +33,9 @@ using namespace std::chrono_literals;
 using fw::bt::Status;
 
 namespace {
+
+using fwtest::Logs;
+using fwtest::wait_until;
 
 std::mutex mu;
 std::vector<std::string> events;
@@ -62,34 +66,7 @@ bool is(const std::string& prefix, const std::string& want) {
     std::printf("    %s*: '%s', want '%s'\n", prefix.c_str(), got.c_str(), want.c_str());
     return false;
 }
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 5000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
 std::size_t count(const std::string& prefix) { return all(prefix).size(); }
-
-struct Logs {
-    std::mutex m;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& s) {
-            std::lock_guard<std::mutex> lk(m);
-            lines.push_back(s);
-        };
-    }
-    bool has(const std::string& part) {
-        std::lock_guard<std::mutex> lk(m);
-        for (const auto& l : lines)
-            if (l.find(part) != std::string::npos) return true;
-        std::printf("  missing log: %s\n", part.c_str());
-        for (const auto& l : lines) std::printf("    have: %s\n", l.c_str());
-        return false;
-    }
-};
 
 std::string opt(fw::Optional<const int&> v) { return v ? std::to_string(*v) : std::string("-"); }
 
@@ -1323,22 +1300,17 @@ TEST_CASE(snapshots_of_idle_and_busy_trees) {
 
 // A SubTree's interface keys remapped to the parent's: the statistics name them, key taps take them
 TEST_CASE(subtree_keys_have_aliases) {
-    namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() / ("fw_behavior_alias_" + std::to_string(::getpid()));
-    fs::create_directories(root / "graphs" / "trees");
-    std::ofstream(root / "graphs" / "trees" / "sub.tree.yaml")
-        << "version: 1\ninputs:\n  x: { type: fw/int32 }\noutputs:\n  y: { type: fw/int32 }\nroot:\n"
-           "  twice: { x: \"{x}\", y: \"{y}\" }\n";
+    const fwtest::TempFolder project("behavior_alias");
+    project.write("graphs/trees/sub.tree.yaml",
+                  "version: 1\ninputs:\n  x: { type: fw/int32 }\noutputs:\n  y: { type: fw/int32 }\nroot:\n"
+                  "  twice: { x: \"{x}\", y: \"{y}\" }\n");
     const std::string text = std::string("version: 1\ninputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
                              " }\noutputs:\n  y: { type: fw/int32 }\nroot:\n"
                              "  SubTree: { tree: trees/sub.tree.yaml, name: s, x: \"{a}\", y: \"{y}\" }\n";
-    auto r = fw::parse_tree_text(text, (root / "graphs").string(), "trees/t.tree.yaml");
+    auto r = fw::parse_tree_text(text, project.path("graphs"), "trees/t.tree.yaml");
     for (const auto& e : r.errors) std::printf("    tree: %s\n", e.c_str());
     CHECK(r.tree != nullptr);
-    if (!r.tree) {
-        fs::remove_all(root);
-        return;
-    }
+    if (!r.tree) return;
     {
         auto g = graph(r.tree);
         g.taps.push_back({"", false, true, "", std::nullopt, "", "nav/s/x", std::nullopt});
@@ -1369,7 +1341,6 @@ TEST_CASE(subtree_keys_have_aliases) {
         CHECK(ts->files.size() == 2 && ts->files[0].path == "trees/t.tree.yaml" && ts->files[0].sha256 == ts->sha256 &&
               ts->files[1].path == "trees/sub.tree.yaml" && ts->files[1].sha256.size() == 64);
     }
-    fs::remove_all(root);
 }
 
 TEST_CASE(behavior_messages_cdr) {
@@ -1396,13 +1367,11 @@ TEST_CASE(behavior_messages_cdr) {
 
 TEST_CASE(trace_and_key_taps_are_checked) {
     {  // the graph file: one of output / resource / trace / key per tap
-        namespace fs = std::filesystem;
-        const fs::path root = fs::temp_directory_path() / ("fw_behavior_test_" + std::to_string(::getpid()));
-        fs::create_directories(root / "graphs");
-        std::ofstream(root / "package.xml") << "<package/>";
+        const fwtest::TempFolder project("behavior_test");
+        project.write("package.xml", "<package/>");
         const std::string head =
             "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      k: { algorithm: ksink }\ntaps:\n";
-        const std::string path = (root / "graphs" / "g.graph.yaml").string();
+        const std::string path = project.path("graphs/g.graph.yaml");
         const auto r = fw::parse_graph_text(head + "  - { trace: nav, key: nav/x }\n", path);
         bool both = false;
         for (const auto& e : r.errors)
@@ -1414,7 +1383,6 @@ TEST_CASE(trace_and_key_taps_are_checked) {
         CHECK(ok.graph && ok.graph->spec.taps.size() == 2 && ok.graph->spec.taps[0].trace == "nav" &&
               ok.graph->spec.taps[0].publish && ok.graph->spec.taps[1].key == "nav/approach/x" &&
               ok.graph->spec.taps[1].record);
-        fs::remove_all(root);
     }
     auto t = tree(
         std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",

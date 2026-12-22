@@ -25,6 +25,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/agent.hpp"
 #include "fw/detail/stream_queue.hpp"
@@ -37,6 +38,8 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::wait_until;
 struct Gain {
     double k = 0;
 };
@@ -100,15 +103,6 @@ std::string read(const fs::path& p) {
     std::ostringstream ss;
     ss << f.rdbuf();
     return ss.str();
-}
-
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 8000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(20ms);
-    }
-    return f();
 }
 
 // fw params ..., run in the project: its exit code and what it printed

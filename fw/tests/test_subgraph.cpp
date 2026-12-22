@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/config_source.hpp"
@@ -47,18 +48,10 @@ void right_sink(const int& x) {
 
 namespace fs = std::filesystem;
 
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_subgraph_test_" + std::to_string(getpid()));
-    Project() {
-        fs::create_directories(root / "graphs" / "subgraphs");
-        std::ofstream(root / "package.xml") << "<package/>";
-    }
-    ~Project() { fs::remove_all(root); }
-    std::string graph(const std::string& name = "g.graph.yaml") const { return (root / "graphs" / name).string(); }
-    void write(const std::string& rel, const std::string& text) const {
-        fs::create_directories((root / "graphs" / rel).parent_path());
-        std::ofstream(root / "graphs" / rel) << text;
-    }
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("subgraph_test") { TempFolder::write("package.xml", "<package/>"); }
+    std::string graph(const std::string& name = "g.graph.yaml") const { return path("graphs/" + name); }
+    void write(const std::string& rel, const std::string& text) const { TempFolder::write("graphs/" + rel, text); }
 };
 
 bool has(const std::vector<std::string>& v, const std::string& part) {

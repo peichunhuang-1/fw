@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/param_file.hpp"
@@ -25,6 +26,8 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::wait_until;
 struct Hold {  // a service
     struct Request {
         int id = 0;
@@ -199,15 +202,6 @@ FW_REGISTER_ALGORITHM_CLASS(Half, OUTPUTS(("a", int), ("b", int)),
                             SAFE_STOP(&Half::safe_stop, EMITS("a")));
 
 namespace {
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
 
 // w (Wheels) -> m (Sink)
 fw::GraphSpec wheels_graph() {
@@ -633,20 +627,17 @@ TEST_CASE(a_device_is_not_opened_in_a_job) {
 
 TEST_CASE(parameters_reach_the_commands_and_safe_stop) {
     reset();
-    namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() / ("fw_device_" + std::to_string(::getpid()));
-    fs::remove_all(root);
-    fs::create_directories(root / "config");
-    std::ofstream(root / "config" / "limits.yaml") << "max_speed: 5\n";
+    const fwtest::TempFolder project("device");
+    project.write("config/limits.yaml", "max_speed: 5\n");
     fw::GraphSpec g;
-    g.root = root.string();
+    g.root = project.root.string();
     g.add("w", "Limited").add("m", "Sink").connect("config://limits.yaml", "w.limits").connect("w.out", "m.cmd");
     fw::Container c(g, {nullptr, {}});
     CHECK(c.validate().ok());
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     c.push("w.cmd", fw::make_msg(9, fw::Time{1}));
     CHECK(wait_until([] { return count("write:5") == 1; }));
-    std::ofstream(root / "config" / "limits.yaml") << "max_speed: 3\nbrake: release\n";  // hot reload
+    project.write("config/limits.yaml", "max_speed: 3\nbrake: release\n");  // hot reload
     CHECK(wait_until([&] {
         c.push("w.cmd", fw::make_msg(9, fw::Time{1}));
         std::this_thread::sleep_for(20ms);
@@ -654,7 +645,6 @@ TEST_CASE(parameters_reach_the_commands_and_safe_stop) {
     }));
     c.shutdown();
     CHECK(count("limited_stop:release") == 1);  // SAFE_STOP(deactivate) read them too
-    fs::remove_all(root);
 }
 
 TEST_CASE(load_checks) {

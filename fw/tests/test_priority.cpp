@@ -19,6 +19,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/priority.hpp"
@@ -26,6 +27,8 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::Logs;
 
 std::mutex mu;
 std::set<std::pair<int, int>> seen;  // (policy, priority) of handler and parallel_for threads
@@ -52,24 +55,6 @@ void tick_driver(fw::DriverContext& ctx) {
     record_self();
     while (ctx.sleep_for(5ms)) {}
 }
-
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    bool has(const std::string& part) {
-        std::lock_guard<std::mutex> lk(mu);
-        for (const auto& l : lines)
-            if (l.find(part) != std::string::npos) return true;
-        for (const auto& l : lines) std::printf("    log: %s\n", l.c_str());
-        return false;
-    }
-};
 
 bool realtime_permitted() {
 #if defined(__linux__)

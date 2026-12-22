@@ -13,12 +13,15 @@
 #include <tuple>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::Logs;
 
 std::mutex got_mu;
 std::vector<std::pair<int, std::int64_t>> got;  // value, envelope stamp
@@ -212,22 +215,6 @@ class FakeClock final : public fw::Clock {
 public:
     fw::Time now() const override { return fw::Time{t.load()}; }
     std::atomic<std::int64_t> t{1000};
-};
-
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(mu);
-        return static_cast<int>(std::count_if(lines.begin(), lines.end(),
-                                              [&](const std::string& l) { return l.find(part) != std::string::npos; }));
-    }
 };
 
 bool has(const std::vector<std::string>& v, const std::string& part) {

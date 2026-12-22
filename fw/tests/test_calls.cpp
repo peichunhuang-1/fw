@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
@@ -39,6 +40,8 @@ FW_REGISTER_TYPE(Other::Response, "test/Other_Response")
 
 namespace {
 
+using fwtest::Logs;
+
 struct Seen {
     std::mutex mu;
     std::vector<std::pair<int, fw::CallStatus>> replies;  // request x, status
@@ -56,23 +59,6 @@ struct Seen {
     }
 };
 Seen seen;
-
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    bool contains(const std::string& s) {
-        std::lock_guard<std::mutex> lk(mu);
-        for (const auto& l : lines)
-            if (l.find(s) != std::string::npos) return true;
-        return false;
-    }
-};
 
 // ---- caller ----
 struct Caller {

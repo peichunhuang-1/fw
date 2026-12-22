@@ -9,6 +9,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "../src/handler_graph.hpp"
@@ -17,6 +18,9 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::Logs;
+using fwtest::wait_until;
 
 std::mutex mu;
 std::vector<std::string> events;  // in order
@@ -45,34 +49,6 @@ void reset() {
     std::lock_guard<std::mutex> lk(mu);
     events.clear();
 }
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 5000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
-
-struct Logs {
-    std::mutex m;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& s) {
-            std::lock_guard<std::mutex> lk(m);
-            lines.push_back(s);
-        };
-    }
-    bool has(const std::string& part) {
-        std::lock_guard<std::mutex> lk(m);
-        for (const auto& l : lines)
-            if (l.find(part) != std::string::npos) return true;
-        std::printf("  missing log: %s\n", part.c_str());
-        for (const auto& l : lines) std::printf("    have: %s\n", l.c_str());
-        return false;
-    }
-};
 
 const fw::BlockHealth* health(const fw::BoxStats& s, const std::string& b) {
     for (const auto& h : s.health)

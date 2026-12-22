@@ -29,6 +29,7 @@
 #include "fw/ros/msgs/image.hpp"
 #endif
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -40,6 +41,8 @@ using LateHeader = fw_test_msgs::msg::LateHeader;
 using FixedHeader = fw_test_msgs::msg::FixedHeader;
 
 namespace {
+
+using fwtest::wait_until;
 
 // Zeroes header.stamp on purpose (content): stamp: envelope restores the envelope stamp on the way out
 void pose_zero(const PoseStamped& p, PoseStamped& out) {
@@ -91,15 +94,6 @@ FW_REGISTER_ALGORITHM(pose_zero, INPUTS(("p", PoseStamped, trigger, QUEUE(8, dro
                       OUTPUTS(("out", PoseStamped)));
 
 namespace {
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 10000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return pred();
-}
 
 template <class W>
 std::vector<std::uint8_t> to_bytes(const W& v, const fw::Time* stamp) {

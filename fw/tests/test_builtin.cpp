@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/manifest.hpp"
@@ -175,16 +176,9 @@ void check_comparisons() {
 }
 
 // A project root with config/limit.yaml
-struct Project {
-    std::filesystem::path root;
-    explicit Project(const std::string& text) {
-        root = std::filesystem::temp_directory_path() / ("fw_builtin_" + std::to_string(::getpid()));
-        std::filesystem::remove_all(root);
-        std::filesystem::create_directories(root / "config");
-        write(text);
-    }
-    ~Project() { std::filesystem::remove_all(root); }
-    void write(const std::string& text) const { std::ofstream(root / "config" / "limit.yaml") << text; }
+struct Project : fwtest::TempFolder {
+    explicit Project(const std::string& text) : TempFolder("builtin") { write(text); }
+    void write(const std::string& text) const { TempFolder::write("config/limit.yaml", text); }
 };
 
 fw::GraphSpec compared(const Project& p, const std::string& relay, const std::string& op) {

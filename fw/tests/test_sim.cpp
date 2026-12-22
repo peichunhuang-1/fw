@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
@@ -659,19 +660,15 @@ TEST_CASE(binding_checks) {
 
 namespace {
 
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_sim_test_" + std::to_string(getpid()));
-    Project() {
-        fs::create_directories(root / "proj" / "graphs");
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("sim_test") {
+        write("proj/package.xml", "<package/>");
         fs::create_directories(root / "rover");
-        std::ofstream(root / "proj" / "package.xml") << "<package/>";
     }
-    ~Project() { fs::remove_all(root); }
-    void robot(const std::string& text) const { std::ofstream(root / "rover" / "robot.yaml") << text; }
+    void robot(const std::string& text) const { write("rover/robot.yaml", text); }
     fw::GraphFileResult graph(const std::string& body) const {
-        const auto p = (root / "proj" / "graphs" / "g.graph.yaml").string();
-        std::ofstream(p) << "version: 1\nros_distro: humble\n" << body;
-        return fw::parse_graph_file(p);
+        write("proj/graphs/g.graph.yaml", "version: 1\nros_distro: humble\n" + body);
+        return fw::parse_graph_file(path("proj/graphs/g.graph.yaml"));
     }
 };
 

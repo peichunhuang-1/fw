@@ -13,12 +13,15 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::wait_until;
 
 std::mutex mu;
 std::vector<std::string>
@@ -157,15 +160,6 @@ FW_REGISTER_ALGORITHM_CLASS(StopMotor, OUTPUTS(("out", int)),
 FW_REGISTER_DRIVER(counter, OUTPUTS(("out", int)));
 
 namespace {
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)

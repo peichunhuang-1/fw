@@ -12,6 +12,7 @@
 
 #include <unistd.h>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/param_file.hpp"
@@ -19,6 +20,8 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::wait_until;
 struct Gains {
     double kp = 0, ki = 0;
     int mode = 0;
@@ -137,18 +140,8 @@ namespace {
 namespace fs = std::filesystem;
 
 // A project root with config/ files
-struct Project {
-    fs::path root;
-    Project() {
-        root = fs::temp_directory_path() / ("fw_sources_" + std::to_string(::getpid()));
-        fs::remove_all(root);
-        fs::create_directories(root / "config" / "sub");
-    }
-    ~Project() { fs::remove_all(root); }
-    void write(const std::string& rel, const std::string& text) const {
-        fs::create_directories((root / rel).parent_path());
-        std::ofstream(root / rel) << text;
-    }
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("sources") { fs::create_directories(root / "config" / "sub"); }
 };
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
@@ -157,15 +150,6 @@ bool has(const std::vector<std::string>& v, const std::string& part) {
     std::printf("  missing: %s\n", part.c_str());
     for (const auto& s : v) std::printf("    have: %s\n", s.c_str());
     return false;
-}
-
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 2000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return f();
 }
 
 std::vector<std::string> errors_of(const fw::GraphSpec& g, const std::string& box = "") {

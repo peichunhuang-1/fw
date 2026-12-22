@@ -12,6 +12,7 @@
 #include <tuple>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "../src/tap_ring.hpp"
@@ -19,6 +20,8 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::Logs;
 
 void relay(const int& x, int& y) { y = x + 1; }
 std::atomic<int> drv_n{0};
@@ -69,22 +72,6 @@ struct Wired {
     }
 };
 Wired wired;
-
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(mu);
-        return static_cast<int>(std::count_if(lines.begin(), lines.end(),
-                                              [&](const std::string& l) { return l.find(part) != std::string::npos; }));
-    }
-};
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)

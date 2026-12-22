@@ -12,12 +12,15 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::Logs;
 
 std::mutex got_mu;
 std::vector<std::pair<std::string, int>> got;  // sink name, value
@@ -139,23 +142,6 @@ struct Wired {
         register_wired("gate");
         register_wired("LateTwo");
         register_wired("relay", false);
-    }
-};
-
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    bool contains(const std::string& s) {
-        std::lock_guard<std::mutex> lk(mu);
-        for (const auto& l : lines)
-            if (l.find(s) != std::string::npos) return true;
-        return false;
     }
 };
 

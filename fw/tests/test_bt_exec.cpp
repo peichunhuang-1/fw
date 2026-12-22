@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/tree_file.hpp"
@@ -123,15 +124,10 @@ namespace {
 
 constexpr std::int64_t kMs = 1000000;
 
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_bt_exec_test_" + std::to_string(getpid()));
-    Project() {
-        fs::create_directories(root / "graphs" / "trees");
-        std::ofstream(root / "package.xml") << "<package/>";
-    }
-    ~Project() { fs::remove_all(root); }
-    std::string graphs() const { return (root / "graphs").string(); }
-    void write(const std::string& rel, const std::string& text) const { std::ofstream(root / "graphs" / rel) << text; }
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("bt_exec_test") { TempFolder::write("package.xml", "<package/>"); }
+    std::string graphs() const { return path("graphs"); }
+    void write(const std::string& rel, const std::string& text) const { TempFolder::write("graphs/" + rel, text); }
 };
 
 struct Host : fw::internal::TreeHost {

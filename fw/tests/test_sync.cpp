@@ -8,6 +8,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "../src/sync_match.hpp"
@@ -15,6 +16,8 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::Logs;
 
 std::mutex mu;
 std::vector<std::string> events;
@@ -126,23 +129,6 @@ struct SyncOnly {
 };
 
 fw::Msg<int> at(int t) { return fw::make_msg(t, fw::Time{t}); }
-
-struct Logs {
-    std::mutex m;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& s) {
-            std::lock_guard<std::mutex> lk(m);
-            lines.push_back(s);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(m);
-        int n = 0;
-        for (const auto& l : lines) n += l.find(part) != std::string::npos;
-        return n;
-    }
-};
 
 struct Box {
     std::shared_ptr<TestClock> clock = std::make_shared<TestClock>();

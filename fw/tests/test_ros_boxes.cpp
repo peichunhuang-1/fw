@@ -37,6 +37,7 @@
 #include "fw/ros/msgs/image.hpp"
 #endif
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -50,6 +51,8 @@ using PoseStamped = geometry_msgs::msg::PoseStamped;
 using RosImage = sensor_msgs::msg::Image;
 
 namespace {
+
+using fwtest::wait_until;
 
 struct Got {
     std::string sink;
@@ -186,15 +189,6 @@ Int32 i32(int v) {
     Int32 m;
     m.data = v;
     return m;
-}
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 5000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return pred();
 }
 
 using Node = std::shared_ptr<fw::ros::BoxNode>;

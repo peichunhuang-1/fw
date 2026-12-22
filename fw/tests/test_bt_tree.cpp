@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
@@ -72,15 +73,10 @@ FW_REGISTER_ALGORITHM(sink, INPUTS(("x", int, trigger)));
 namespace {
 
 // A project folder with a package.xml; graphs in graphs/, trees in graphs/trees/
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_bt_tree_test_" + std::to_string(getpid()));
-    Project() {
-        fs::create_directories(root / "graphs" / "trees");
-        std::ofstream(root / "package.xml") << "<package/>";
-    }
-    ~Project() { fs::remove_all(root); }
-    std::string graphs() const { return (root / "graphs").string(); }
-    void write(const std::string& rel, const std::string& text) const { std::ofstream(root / "graphs" / rel) << text; }
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("bt_tree_test") { TempFolder::write("package.xml", "<package/>"); }
+    std::string graphs() const { return path("graphs"); }
+    void write(const std::string& rel, const std::string& text) const { TempFolder::write("graphs/" + rel, text); }
 };
 
 bool has(const std::vector<std::string>& v, const std::string& part) {

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <string>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
@@ -23,14 +24,12 @@ void source(fw::DriverContext&) {}
 namespace fs = std::filesystem;
 
 // A project folder with a package.xml; graphs go in its graphs/
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_graph_test_" + std::to_string(getpid()));
-    Project() {
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("graph_test") {
+        write("package.xml", "<package/>");
         fs::create_directories(root / "graphs");
-        std::ofstream(root / "package.xml") << "<package/>";
     }
-    ~Project() { fs::remove_all(root); }
-    std::string graph(const std::string& name = "g.graph.yaml") const { return (root / "graphs" / name).string(); }
+    std::string graph(const std::string& name = "g.graph.yaml") const { return path("graphs/" + name); }
 };
 
 bool has(const std::vector<std::string>& v, const std::string& part) {

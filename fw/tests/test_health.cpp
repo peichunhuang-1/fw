@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
@@ -17,38 +18,8 @@ using namespace std::chrono_literals;
 
 namespace {
 
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(mu);
-        int n = 0;
-        for (const auto& l : lines) n += l.find(part) != std::string::npos;
-        return n;
-    }
-    bool has(const std::string& part) {
-        if (count(part) > 0) return true;
-        std::lock_guard<std::mutex> lk(mu);
-        std::printf("  missing log: %s\n", part.c_str());
-        for (const auto& l : lines) std::printf("    have: %s\n", l.c_str());
-        return false;
-    }
-};
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 5000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
+using fwtest::Logs;
+using fwtest::wait_until;
 
 const fw::BlockHealth* health(const fw::BoxStats& s, const std::string& block) {
     for (const auto& h : s.health)

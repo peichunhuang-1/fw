@@ -15,6 +15,7 @@
 #include <std_msgs/msg/int32.hpp>
 #include <std_srvs/srv/trigger.hpp>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -25,6 +26,8 @@ using Trigger = std_srvs::srv::Trigger;
 using Int32 = std_msgs::msg::Int32;
 
 namespace {
+
+using fwtest::wait_until;
 
 // Answers "done #n"; every third request fails
 struct Worker {
@@ -63,15 +66,6 @@ FW_REGISTER_ROS_SERVICE_IN(trigger_in_bare, Trigger);
 FW_REGISTER_ROS_SERVICE_OUT(trigger_out, Trigger);
 
 namespace {
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 10000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return pred();
-}
 
 using Node = std::shared_ptr<fw::ros::BoxNode>;
 

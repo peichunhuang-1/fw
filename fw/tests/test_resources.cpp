@@ -15,12 +15,15 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::wait_until;
 
 struct Grid {
     std::vector<int> cells;
@@ -170,15 +173,6 @@ struct Log {
         return lines;
     }
 };
-
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return f();
-}
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)

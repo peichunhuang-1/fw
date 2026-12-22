@@ -8,12 +8,16 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::Logs;
+using fwtest::wait_until;
 
 // A simulated clock the test moves by hand
 class TestClock final : public fw::Clock {
@@ -39,23 +43,6 @@ struct SlowTick {  // takes long: later ticks are coalesced
     void on_tick() { std::this_thread::sleep_for(30ms); }
 };
 
-struct Logs {
-    std::mutex m;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& s) {
-            std::lock_guard<std::mutex> lk(m);
-            lines.push_back(s);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(m);
-        int n = 0;
-        for (const auto& l : lines) n += l.find(part) != std::string::npos;
-        return n;
-    }
-};
-
 std::vector<std::int64_t> got(const std::vector<std::int64_t>& v) {
     std::lock_guard<std::mutex> lk(mu);
     return v;
@@ -67,16 +54,6 @@ void clear() {
 }
 
 constexpr std::int64_t ms_ns = 1000000;
-
-template <class F>
-bool wait_until(F f, std::chrono::milliseconds limit) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (!f()) {
-        if (std::chrono::steady_clock::now() > end) return false;
-        std::this_thread::sleep_for(1ms);
-    }
-    return true;
-}
 
 // Wall time: what a 200 Hz loop really gives
 std::atomic<int> rate_n{0}, wall_n{0};

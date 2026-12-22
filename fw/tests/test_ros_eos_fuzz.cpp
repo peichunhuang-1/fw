@@ -25,6 +25,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/int32.hpp>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -33,6 +34,8 @@ using namespace std::chrono_literals;
 using Int32 = std_msgs::msg::Int32;
 
 namespace {
+
+using fwtest::wait_until;
 
 std::atomic<int> eos_calls{0}, double_eos{0}, after_eos{0}, sink_got{0};
 
@@ -166,15 +169,6 @@ struct Spinner {  // spins the nodes for the life of the object
         th.join();
     }
 };
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
 
 struct Out {
     std::string port;  // "block.port"

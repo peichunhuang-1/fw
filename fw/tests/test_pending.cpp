@@ -7,6 +7,7 @@
 
 #include <unistd.h>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/pending.hpp"
 
@@ -14,22 +15,9 @@ namespace {
 
 namespace fs = std::filesystem;
 
-struct Project {
-    fs::path root;
-    Project() {
-        root = fs::temp_directory_path() / ("fw_pending_" + std::to_string(::getpid()));
-        fs::remove_all(root);
-        fs::create_directories(root / "config" / "sub");
-    }
-    ~Project() { fs::remove_all(root); }
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("pending") { fs::create_directories(root / "config" / "sub"); }
     std::string r() const { return root.string(); }
-    void write(const std::string& rel, const std::string& text) const { std::ofstream(root / rel) << text; }
-    std::string read(const std::string& rel) const {
-        std::ifstream f(root / rel);
-        std::ostringstream ss;
-        ss << f.rdbuf();
-        return ss.str();
-    }
 };
 
 fw::PendingEntry entry(std::string key, std::string value, std::optional<std::string> base, std::string group,

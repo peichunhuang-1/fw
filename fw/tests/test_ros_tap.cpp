@@ -20,6 +20,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/serialization.hpp>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -44,6 +45,8 @@ FW_REGISTER_TYPE(test_tap::Pose2, "test/Pose2", VIEW(geometry_msgs::msg::Point, 
 
 namespace {
 
+using fwtest::wait_until;
+
 // header.stamp 0 on purpose (content): the recording keeps it, publish_time carries the envelope stamp
 void stamp_zero(const PoseStamped& in, PoseStamped& out) {
     out = in;
@@ -63,15 +66,6 @@ FW_REGISTER_ALGORITHM(move_to, INPUTS(("in", PoseStamped, trigger, QUEUE(8, drop
                       RESOURCES(("p", test_tap::Pose2, write)));
 
 namespace {
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 10000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return pred();
-}
 
 template <class W>
 W decode(const std::byte* data, std::size_t size) {

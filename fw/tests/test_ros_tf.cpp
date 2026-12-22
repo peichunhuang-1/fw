@@ -13,6 +13,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -23,6 +24,8 @@ using TransformStamped = geometry_msgs::msg::TransformStamped;
 using TFMessage = tf2_msgs::msg::TFMessage;
 
 namespace {
+
+using fwtest::wait_until;
 
 std::mutex probe_mu;
 std::vector<fw::Msg<fw::TfBuffer>> probed;
@@ -65,15 +68,6 @@ bool has(const std::string& s, const std::string& part) {
     if (s.find(part) != std::string::npos) return true;
     std::printf("  missing '%s' in '%s'\n", part.c_str(), s.c_str());
     return false;
-}
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 10000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return pred();
 }
 
 using Node = std::shared_ptr<fw::ros::BoxNode>;

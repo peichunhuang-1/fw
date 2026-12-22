@@ -14,6 +14,7 @@
 
 #include <unistd.h>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/param_file.hpp"
@@ -37,6 +38,8 @@ using MapWS = fw::WorkingSet<int, int>;
 FW_REGISTER_TYPE(MapWS, "test/MapWS");
 
 namespace {
+
+using fwtest::wait_until;
 
 std::atomic<int> want_n{3};  // the focus k wants k, k+1, ... (want_n keys)
 std::atomic<int> param_max{-1};
@@ -131,32 +134,16 @@ namespace {
 
 namespace fs = std::filesystem;
 
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_ws_test_" + std::to_string(getpid()));
-    Project(int max_tiles = 3) {
-        fs::create_directories(root / "maps" / "w" / "t");
-        fs::create_directories(root / "config");
-        std::ofstream(root / "config" / "ws.yaml") << "max_tiles: " << max_tiles << "\nbatch: 1\n";
-        for (int k : {1, 2, 3, 4, 5, 6})
-            std::ofstream(root / "maps" / "w" / "t" / (std::to_string(k) + ".tile")) << k * 10;
+struct Project : fwtest::TempFolder {
+    explicit Project(int max_tiles = 3) : TempFolder("ws_test") {
+        write("config/ws.yaml", "max_tiles: " + std::to_string(max_tiles) + "\nbatch: 1\n");
+        for (int k : {1, 2, 3, 4, 5, 6}) write(file(k), std::to_string(k * 10));
     }
-    ~Project() { fs::remove_all(root); }
-    std::string tile(int k) const {
-        std::ifstream is(root / "maps" / "w" / "t" / (std::to_string(k) + ".tile"));
-        std::string s;
-        std::getline(is, s);
-        return s;
-    }
-};
+    std::string tile(int k) const { return read(file(k)); }
 
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return f();
-}
+private:
+    static std::string file(int k) { return "maps/w/t/" + std::to_string(k) + ".tile"; }
+};
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)

@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/data_file.hpp"
 #include "fw/fw.hpp"
@@ -24,6 +25,8 @@ using namespace std::chrono_literals;
 namespace fs = std::filesystem;
 
 namespace {
+
+using fwtest::wait_until;
 
 std::mutex mu;
 std::vector<std::string> events;
@@ -116,15 +119,6 @@ bool seen(const std::string& part) {
     for (const auto& s : notes())
         if (s.find(part) != std::string::npos) return true;
     return false;
-}
-
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return f();
 }
 
 std::string fresh_root() {

@@ -20,6 +20,7 @@
 
 #include <unistd.h>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/tree_file.hpp"
@@ -309,10 +310,8 @@ FW_REGISTER_FS_PLUGIN(FzSrc, PREFIX("fzsrc"), OUTPUTS(("v", int, GUARANTEED)), O
 
 namespace {
 
-struct Project {  // the plugins' root
-    std::filesystem::path root = std::filesystem::temp_directory_path() / ("fw_eos_fuzz_" + std::to_string(getpid()));
-    Project() { std::filesystem::create_directories(root); }
-    ~Project() { std::filesystem::remove_all(root); }
+struct Project : fwtest::TempFolder {  // the plugins' root
+    Project() : TempFolder("eos_fuzz") {}
 };
 
 // A behavior block's tree: a trigger input a (and what `head` adds), outputs y and cmd

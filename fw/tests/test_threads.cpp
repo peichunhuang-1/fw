@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "../src/container_core.hpp"  // WorkerPool, for the stand-in that leaves while the threads are read
@@ -20,6 +21,8 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::Logs;
 
 std::mutex mu;
 std::vector<std::size_t> budgets;  // ctx.threads() seen
@@ -129,22 +132,6 @@ FW_REGISTER_ALGORITHM_CLASS(LastWrite, RESOURCES(("pad", Pad, write)), ON(("x", 
 FW_REGISTER_DRIVER(one, OUTPUTS(("n", int)));
 
 namespace {
-
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(mu);
-        return static_cast<int>(std::count_if(lines.begin(), lines.end(),
-                                              [&](const std::string& l) { return l.find(part) != std::string::npos; }));
-    }
-};
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)
