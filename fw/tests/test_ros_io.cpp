@@ -112,8 +112,8 @@ FW_REGISTER_ALGORITHM_CLASS(PeriodEos, ON_PERIOD(1s, &PeriodEos::on_tick), ON_EO
 
 namespace {
 
-void int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink s, void* ctx) {
-    s(ctx, static_cast<const std::uint8_t*>(p), sizeof(int));
+std::size_t int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
+    return fw::place_bytes(place, ctx, p, sizeof(int));
 }
 std::shared_ptr<void> int_from_cdr(const std::uint8_t* d, std::size_t, fw::Time*) {
     auto v = std::make_shared<int>();

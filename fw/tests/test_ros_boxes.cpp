@@ -302,13 +302,7 @@ TEST_CASE(flow_layout_matches_rosidl) {
 namespace {
 template <class Fw, class Ros>
 bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
-    std::vector<std::uint8_t> ours;
-    codec->to_cdr(
-        &value, nullptr,
-        [](void* c, const std::uint8_t* d, std::size_t n) {
-            static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
-        },
-        &ours);
+    const std::vector<std::uint8_t> ours = fw::to_cdr(*codec, &value);
     rclcpp::SerializedMessage m(ours.size());
     std::memcpy(m.get_rcl_serialized_message().buffer, ours.data(), ours.size());
     m.get_rcl_serialized_message().buffer_length = ours.size();
@@ -318,15 +312,8 @@ bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
     const auto& b = back.get_rcl_serialized_message();
     // rmw leaves alignment padding uninitialized: compare what fw reads back from rmw's bytes, encoded again
     std::vector<std::uint8_t> again;
-    if (b.buffer_length == ours.size()) {
-        auto v = codec->from_cdr(b.buffer, b.buffer_length, nullptr);
-        codec->to_cdr(
-            v.get(), nullptr,
-            [](void* c, const std::uint8_t* d, std::size_t n) {
-                static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
-            },
-            &again);
-    }
+    if (b.buffer_length == ours.size())
+        again = fw::to_cdr(*codec, codec->from_cdr(b.buffer, b.buffer_length, nullptr).get());
     const bool same = again == ours;
     if (!same) {
         std::printf("    %zu bytes from fw, %zu from rmw\n", ours.size(), b.buffer_length);

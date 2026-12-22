@@ -37,7 +37,7 @@ check(
     ],
     "subgraph_interfaces: {}".format(m.get("subgraph_interfaces")),
 )
-check(m["abi"]["version"] == 13 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
+check(m["abi"]["version"] == 14 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
 lib_name = os.path.basename(lib)
 check(
     m["libraries"]

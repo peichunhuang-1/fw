@@ -48,15 +48,7 @@ std::string read_text(const fs::path& p) {
 
 template <class T>
 std::vector<std::uint8_t> cdr(const fw::WireCodec* codec, const T& v) {
-    std::vector<std::uint8_t> out;
-    codec->to_cdr(
-        &v, nullptr,
-        [](void* ctx, const std::uint8_t* d, std::size_t n) {
-            auto* o = static_cast<std::vector<std::uint8_t>*>(ctx);
-            o->insert(o->end(), d, d + n);
-        },
-        &out);
-    return out;
+    return fw::to_cdr(*codec, &v);
 }
 
 // CDR of std_msgs/msg/Int32

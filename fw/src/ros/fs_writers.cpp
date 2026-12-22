@@ -78,17 +78,6 @@ void write_atomic(const std::string& path, const std::string& head, const void* 
     if (const std::string why = data::atomic_write(path, head, data, size); !why.empty()) throw std::runtime_error(why);
 }
 
-std::vector<std::uint8_t> to_cdr(const WireCodec& codec, const void* payload) {
-    std::vector<std::uint8_t> out;
-    codec.to_cdr(
-        payload, nullptr,
-        [](void* ctx, const std::uint8_t* d, std::size_t n) {
-            static_cast<std::vector<std::uint8_t>*>(ctx)->assign(d, d + n);
-        },
-        &out);
-    return out;
-}
-
 // An mcap sink on a file descriptor, so a write confirmation can fsync it
 class FdSink final : public mcap::IWritable {
 public:

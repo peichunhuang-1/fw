@@ -1,12 +1,10 @@
 #pragma once
 
-// WireCodec for a port type: CDR of the type's .msg form through
-// rmw, with the TypeAdapter conversion for types registered with a .msg form. Generated only in translation units that
-// see ROS 2; elsewhere codec_for<T>() is null and the port cannot cross boxes (a load-time error says so).
+// WireCodec for a port type: CDR of the type's .msg form, written by fw (cdr.hpp) and read by the RMW, with the
+// TypeAdapter conversion for types registered with a .msg form. Generated only in translation units that see ROS 2;
+// elsewhere codec_for<T>() is null and the port cannot cross boxes (a load-time error says so).
 
-#include <algorithm>
 #include <atomic>
-#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -25,10 +23,10 @@
 #include <rmw/serialized_message.h>
 #include <rosidl_runtime_c/message_type_support_struct.h>
 #include <rosidl_typesupport_cpp/message_type_support.hpp>
-#include <rosidl_typesupport_introspection_cpp/field_types.hpp>
 #include <rosidl_typesupport_introspection_cpp/identifier.hpp>
-#include <rosidl_typesupport_introspection_cpp/message_introspection.hpp>
 #include <rcutils/error_handling.h>
+
+#include "fw/detail/cdr.hpp"
 #define FW_HAS_WIRE_CODEC 1
 #endif
 
@@ -54,50 +52,6 @@ struct SerializedBuffer {
     ~SerializedBuffer() { (void)rmw_serialized_message_fini(&m); }
     SerializedBuffer(const SerializedBuffer&) = delete;
     SerializedBuffer& operator=(const SerializedBuffer&) = delete;
-};
-
-// The serialization buffer of this thread, reused message after message: a small message costs no allocation.
-// One that grew it past kScratchKeep gives the memory back afterwards (Release), so a thread that once sent a
-// large message does not hold it; a nested use (a sink that serializes again) gets a buffer of its own.
-class ScratchBuffer {
-public:
-    static constexpr std::size_t kScratchKeep = 64 * 1024;
-    ScratchBuffer() {
-        if (!state().busy) {
-            state().busy = true;
-            b_ = &state().buffer;
-        } else {
-            own_ = std::make_unique<SerializedBuffer>();
-            b_ = own_.get();
-        }
-    }
-    ~ScratchBuffer() {
-        if (own_) return;
-        auto& m = state().buffer.m;
-        if (m.buffer_capacity > kScratchKeep) {  // given back; an empty one again (no throw in a destructor)
-            (void)rmw_serialized_message_fini(&m);
-            rcutils_allocator_t alloc = rcutils_get_default_allocator();
-            m = rmw_get_zero_initialized_serialized_message();
-            if (rmw_serialized_message_init(&m, 0, &alloc) != RMW_RET_OK) rmw_reset_error();
-        }
-        m.buffer_length = 0;
-        state().busy = false;
-    }
-    ScratchBuffer(const ScratchBuffer&) = delete;
-    ScratchBuffer& operator=(const ScratchBuffer&) = delete;
-    SerializedBuffer& get() { return *b_; }
-
-private:
-    struct State {
-        SerializedBuffer buffer;
-        bool busy = false;
-    };
-    static State& state() {
-        thread_local State s;
-        return s;
-    }
-    SerializedBuffer* b_ = nullptr;
-    std::unique_ptr<SerializedBuffer> own_;
 };
 
 // The RMW's own type support of W, looked up once. rmw_serialize / rmw_deserialize take the
@@ -168,132 +122,65 @@ inline Time join_stamp(std::int32_t sec, std::uint32_t nanosec) {
     return Time{static_cast<std::int64_t>(sec) * 1000000000 + static_cast<std::int64_t>(nanosec)};
 }
 
-// Where header.stamp lies in the serialized form, found once per type. The position comes from the
-// RMW's actual encoding (two serializations with distinct stamps, compared), so no CDR layout is assumed; it is
-// used only when every top-level field before header has a fixed size, which makes the position the same for
-// every message. Otherwise each message is copied and its stamp set before serializing.
-struct StampLayout {
-    bool patch = false;
-    std::size_t offset = 0;
-    bool little = true;
-};
-
-// Fixed-size members only (no strings, no unbounded or bounded sequences), recursively
-inline bool fixed_size(const rosidl_typesupport_introspection_cpp::MessageMembers* mm, std::uint32_t upto) {
-    using namespace rosidl_typesupport_introspection_cpp;
-    for (std::uint32_t i = 0; i < upto; ++i) {
-        const auto& f = mm->members_[i];
-        if (f.is_array_ && (f.is_upper_bound_ || f.array_size_ == 0)) return false;
-        if (f.type_id_ == ROS_TYPE_STRING || f.type_id_ == ROS_TYPE_WSTRING) return false;
-        if (f.type_id_ == ROS_TYPE_MESSAGE) {
-            const auto* sub = static_cast<const MessageMembers*>(f.members_->data);
-            if (!fixed_size(sub, sub->member_count_)) return false;
-        }
-    }
-    return true;
-}
-
-// The header is at a fixed position: every top-level field before it has a fixed size
+// What writes a W; null when that is left to the RMW
 template <class W>
-bool header_position_fixed() {
-    const auto* ts = rosidl_typesupport_cpp::get_message_type_support_handle<W>();
-    const auto* intro = get_message_typesupport_handle(ts,
-                                                       rosidl_typesupport_introspection_cpp::typesupport_identifier);
-    if (!intro) {
+const CdrWriter* cdr_writer() {
+    static const CdrWriter* const writer = []() -> const CdrWriter* {  // never freed: threads may use it until the end
+        const auto* ts = get_message_typesupport_handle(rosidl_typesupport_cpp::get_message_type_support_handle<W>(),
+                                                        rosidl_typesupport_introspection_cpp::typesupport_identifier);
+        if (ts) return CdrWriter::of(*static_cast<const CdrWriter::Members*>(ts->data)).release();
         rcutils_reset_error();
-        return false;
-    }
-    const auto* mm = static_cast<const rosidl_typesupport_introspection_cpp::MessageMembers*>(intro->data);
-    for (std::uint32_t i = 0; i < mm->member_count_; ++i)
-        if (std::string(mm->members_[i].name_) == "header") return fixed_size(mm, i);
-    return false;
+        return nullptr;
+    }();
+    return writer;
 }
 
 template <class T>
 struct Codec {
     using W = typename TypeName<T>::wire_type;
 
-    static void serialize_into(const W& w, SerializedBuffer& b) {
-        const auto* ts = wire_type_support<W>();
-        if (rmw_serialize(&w, ts, &b.m) != RMW_RET_OK) throw std::runtime_error(rmw_error("serialize", type_id<W>()));
-        rmw_reset_error();  // the RMW may leave the error of a type support it tried first; it succeeded
-    }
-
-    static void serialize(const W& w, WireCodec::Sink sink, void* ctx) {
-        ScratchBuffer s;
-        auto& b = s.get();
-        serialize_into(w, b);
-        sink(ctx, b.m.buffer, b.m.buffer_length);
-    }
-
-    // Probes the stamp position with a copy of the first message sent
-    static StampLayout probe(const W& sample) {
-        StampLayout l;
-        if (!header_position_fixed<W>()) return l;
-        W a = sample, b = sample;
-        a.header.stamp.sec = 0x01020304;
-        a.header.stamp.nanosec = 0x05060708u;
-        b.header.stamp.sec = 0x11121314;
-        b.header.stamp.nanosec = 0x15161718u;
-        SerializedBuffer sa, sb;
-        serialize_into(a, sa);
-        serialize_into(b, sb);
-        if (sa.m.buffer_length != sb.m.buffer_length) return l;
-        std::size_t lo = SIZE_MAX, hi = 0, n = 0;
-        for (std::size_t i = 0; i < sa.m.buffer_length; ++i) {
-            if (sa.m.buffer[i] == sb.m.buffer[i]) continue;
-            lo = std::min(lo, i);
-            hi = i;
-            ++n;
+    static std::size_t serialize(const W& w, WireCodec::Place place, void* ctx) {
+        if (const CdrWriter* writer = cdr_writer<W>()) {
+            const std::size_t n = writer->size(&w);
+            writer->write(&w, place(ctx, n));
+            return n;
         }
-        if (n != 8 || hi - lo != 7) return l;
-        static const std::uint8_t le[8] = {0x04, 0x03, 0x02, 0x01, 0x08, 0x07, 0x06, 0x05};
-        static const std::uint8_t be[8] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
-        if (std::memcmp(sa.m.buffer + lo, le, 8) == 0) l.little = true;
-        else if (std::memcmp(sa.m.buffer + lo, be, 8) == 0) l.little = false;
-        else return l;
-        l.patch = true;
-        l.offset = lo;
-        return l;
+        SerializedBuffer b;
+        if (rmw_serialize(&w, wire_type_support<W>(), &b.m) != RMW_RET_OK)
+            throw std::runtime_error(rmw_error("serialize", type_id<W>()));
+        rmw_reset_error();  // the RMW may leave the error of a type support it tried first; it succeeded
+        return place_bytes(place, ctx, b.m.buffer, b.m.buffer_length);
     }
 
-    static void put32(std::uint8_t* p, std::uint32_t v, bool little) {
-        for (int k = 0; k < 4; ++k) p[little ? k : 3 - k] = static_cast<std::uint8_t>(v >> (8 * k));
-    }
-
-    // Serializes w with header.stamp = stamp, leaving w unchanged
-    static void serialize_stamped(const W& w, Time stamp, WireCodec::Sink sink, void* ctx) {
+    // With header.stamp = stamp, leaving w unchanged
+    static std::size_t serialize_stamped(const W& w, Time stamp, WireCodec::Place place, void* ctx) {
         std::int32_t sec;
         std::uint32_t nanosec;
         split_stamp(stamp, sec, nanosec);
-        static std::once_flag once;
-        static StampLayout layout;
-        std::call_once(once, [&] { layout = probe(w); });
-        if (!layout.patch) {
+        const CdrWriter* writer = cdr_writer<W>();
+        if (!writer) {
             W c = w;
             c.header.stamp.sec = sec;
             c.header.stamp.nanosec = nanosec;
-            serialize(c, sink, ctx);
-            return;
+            return serialize(c, place, ctx);
         }
-        ScratchBuffer s;
-        auto& b = s.get();
-        serialize_into(w, b);
-        if (layout.offset + 8 > b.m.buffer_length)
-            throw std::runtime_error("fw: header.stamp lies outside the serialized form of " +
-                                     std::string(type_id<W>()));
-        put32(b.m.buffer + layout.offset, static_cast<std::uint32_t>(sec), layout.little);
-        put32(b.m.buffer + layout.offset + 4, nanosec, layout.little);
-        sink(ctx, b.m.buffer, b.m.buffer_length);
+        const std::size_t n = writer->size(&w);
+        std::uint8_t* const to = place(ctx, n);
+        writer->write(&w, to);
+        const auto in_message = reinterpret_cast<const char*>(&w.header.stamp.sec) - reinterpret_cast<const char*>(&w);
+        std::uint8_t* const at = to + writer->position(&w, static_cast<std::size_t>(in_message));
+        std::memcpy(at, &sec, sizeof sec);
+        std::memcpy(at + sizeof sec, &nanosec, sizeof nanosec);  // the field behind it
+        return n;
     }
 
-    static void to_cdr(const void* payload, const Time* header_stamp, WireCodec::Sink sink, void* ctx) {
+    static std::size_t to_cdr(const void* payload, const Time* header_stamp, WireCodec::Place place, void* ctx) {
         const T& v = *static_cast<const T*>(payload);
         if constexpr (std::is_same_v<T, W>) {
             if constexpr (has_header_stamp<W>::value) {
-                if (header_stamp) return serialize_stamped(v, *header_stamp, sink, ctx);
+                if (header_stamp) return serialize_stamped(v, *header_stamp, place, ctx);
             }
-            serialize(v, sink, ctx);
+            return serialize(v, place, ctx);
         } else {
             W w;
             rclcpp::TypeAdapter<T, W>::convert_to_ros_message(v, w);
@@ -301,7 +188,7 @@ struct Codec {
                 if (header_stamp)
                     split_stamp(*header_stamp, w.header.stamp.sec, w.header.stamp.nanosec);  // a copy already
             }
-            serialize(w, sink, ctx);
+            return serialize(w, place, ctx);
         }
     }
 
@@ -349,10 +236,10 @@ template <class T>
 struct ViewCodec {
     using V = typename TypeName<T>::view_type;
 
-    static void to_cdr(const void* payload, const Time*, WireCodec::Sink sink, void* ctx) {
+    static std::size_t to_cdr(const void* payload, const Time*, WireCodec::Place place, void* ctx) {
         V v;
         TypeName<T>::view_fn(*static_cast<const T*>(payload), v);
-        Codec<V>::serialize(v, sink, ctx);
+        return Codec<V>::serialize(v, place, ctx);
     }
     static std::shared_ptr<void> from_cdr(const std::uint8_t*, std::size_t, Time*) {
         throw std::logic_error("fw: a view of " + std::string(type_id<T>()) + " cannot be turned back into it");

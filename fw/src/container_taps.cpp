@@ -220,12 +220,7 @@ void Container::Core::write_tap(const TapItem& it) {
     try {
         TapBytes scratch(tap_bytes);  // the tap thread's buffer, used again for the next message
         std::vector<std::uint8_t>& bytes = scratch.bytes;
-        t.codec->to_cdr(
-            it.msg.data.get(), nullptr,
-            [](void* c, const std::uint8_t* d, std::size_t n) {
-                static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
-            },
-            &bytes);
+        t.codec->to_cdr(it.msg.data.get(), nullptr, &place_in_vector, &bytes);
         sink(t, it, it.msg, bytes);
         t.written.add();
         t.bytes.add(bytes.size());
@@ -282,12 +277,7 @@ void Container::Core::write_resource_tap(const TapItem& it) {
     try {
         TapBytes scratch(tap_bytes);  // the tap thread's buffer, used again for the next message
         std::vector<std::uint8_t>& bytes = scratch.bytes;
-        t.codec->to_cdr(
-            obj.get(), nullptr,
-            [](void* c, const std::uint8_t* d, std::size_t n) {
-                static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
-            },
-            &bytes);
+        t.codec->to_cdr(obj.get(), nullptr, &place_in_vector, &bytes);
         if (held) {  // the value is the resource itself: it goes back before the sink, which gets only the stamp
             resource_unread(r, locked_at);
             held = false;

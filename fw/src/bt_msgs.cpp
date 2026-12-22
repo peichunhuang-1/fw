@@ -39,7 +39,7 @@ public:
         put(static_cast<std::uint32_t>(v.size()));
         for (const auto& e : v) str(e);
     }
-    void send(WireCodec::Sink sink, void* ctx) const { sink(ctx, b_.data(), b_.size()); }
+    std::size_t send(WireCodec::Place place, void* ctx) const { return place_bytes(place, ctx, b_.data(), b_.size()); }
 
 private:
     void align(std::size_t n) {
@@ -114,14 +114,14 @@ bt::Status status_of(std::uint8_t v) {
 }
 
 // ---- BtStatus: uint8 result, uint64 tick_seq, uint64 root_ticks ----
-void status_to(const void* p, const Time*, WireCodec::Sink sink, void* ctx) {
+std::size_t status_to(const void* p, const Time*, WireCodec::Place place, void* ctx) {
     check_host();
     const auto& m = *static_cast<const BtStatus*>(p);
     CdrOut o;
     o.put(status_byte(m.result));
     o.put(m.tick_seq);
     o.put(m.root_ticks);
-    o.send(sink, ctx);
+    return o.send(place, ctx);
 }
 
 std::shared_ptr<void> status_from(const std::uint8_t* d, std::size_t n, Time*) {
@@ -143,7 +143,7 @@ std::string status_yaml(const void* p) {
 }
 
 // ---- BtTrace: uint64 tick_seq, int64 stamp, uint32[] node, uint8[] status, uint32[] ticked ----
-void trace_to(const void* p, const Time*, WireCodec::Sink sink, void* ctx) {
+std::size_t trace_to(const void* p, const Time*, WireCodec::Place place, void* ctx) {
     check_host();
     const auto& m = *static_cast<const BtTrace*>(p);
     CdrOut o;
@@ -153,7 +153,7 @@ void trace_to(const void* p, const Time*, WireCodec::Sink sink, void* ctx) {
     o.put(static_cast<std::uint32_t>(m.status.size()));
     for (auto s : m.status) o.put(status_byte(s));
     o.seq(m.ticked);
-    o.send(sink, ctx);
+    return o.send(place, ctx);
 }
 
 std::shared_ptr<void> trace_from(const std::uint8_t* d, std::size_t n, Time*) {
@@ -195,7 +195,7 @@ void put_statuses(CdrOut& o, const std::vector<bt::Status>& v) {
     for (auto s : v) o.put(status_byte(s));
 }
 
-void checkpoint_to(const void* p, const Time*, WireCodec::Sink sink, void* ctx) {
+std::size_t checkpoint_to(const void* p, const Time*, WireCodec::Place place, void* ctx) {
     check_host();
     const auto& m = *static_cast<const BtCheckpoint*>(p);
     CdrOut o;
@@ -206,7 +206,7 @@ void checkpoint_to(const void* p, const Time*, WireCodec::Sink sink, void* ctx) 
     put_statuses(o, m.result);
     o.seq(m.last_tick);
     o.put(m.root_since);
-    o.send(sink, ctx);
+    return o.send(place, ctx);
 }
 
 std::shared_ptr<void> checkpoint_from(const std::uint8_t* d, std::size_t n, Time*) {
@@ -240,7 +240,7 @@ std::string checkpoint_yaml(const void* p) {
 }
 
 // ---- BtTreeInfo: string block, string tree, string sha256, string[] path, string[] kind, int32[] parent ----
-void info_to(const void* p, const Time*, WireCodec::Sink sink, void* ctx) {
+std::size_t info_to(const void* p, const Time*, WireCodec::Place place, void* ctx) {
     check_host();
     const auto& m = *static_cast<const BtTreeInfo*>(p);
     CdrOut o;
@@ -250,7 +250,7 @@ void info_to(const void* p, const Time*, WireCodec::Sink sink, void* ctx) {
     o.strs(m.path);
     o.strs(m.kind);
     o.seq(m.parent);
-    o.send(sink, ctx);
+    return o.send(place, ctx);
 }
 
 std::shared_ptr<void> info_from(const std::uint8_t* d, std::size_t n, Time*) {

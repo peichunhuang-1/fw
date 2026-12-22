@@ -880,6 +880,17 @@ if(BUILD_TESTING)
       add_test(NAME ros_boundary COMMAND test_ros_boundary)
       set_tests_properties(ros_boundary PROPERTIES TIMEOUT 180)
 
+      # The messages as fw writes them against each RMW there is
+      add_executable(test_ros_cdr tests/test_ros_cdr.cpp)
+      fw_link_unique(test_ros_cdr PRIVATE fw_ros ament_index_cpp::ament_index_cpp ${fw_test_msgs_LIBRARIES})
+      foreach(rmw cyclonedds fastrtps)
+        find_package(rmw_${rmw}_cpp QUIET)
+        if(rmw_${rmw}_cpp_FOUND)
+          add_test(NAME ros_cdr_${rmw} COMMAND test_ros_cdr)
+          set_tests_properties(ros_cdr_${rmw} PROPERTIES TIMEOUT 60 ENVIRONMENT "RMW_IMPLEMENTATION=rmw_${rmw}_cpp")
+        endif()
+      endforeach()
+
       add_executable(test_ros_tf tests/test_ros_tf.cpp)
       target_include_directories(test_ros_tf PRIVATE ${FW_TEST_MSG_INCLUDES})
       fw_link_unique(test_ros_tf PRIVATE fw_tf ${FW_TEST_MSG_LIBS})

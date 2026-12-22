@@ -3,12 +3,13 @@
 <package format="3">
   <name>fw_test_msgs</name>
   <version>0.1.0</version>
-  <description>Message types for the fw tests only (header positions for stamp: envelope).</description>
+  <description>Message types for the fw tests only: the places a header can have, and every kind of field.</description>
   <maintainer email="p8l2n2s2g2k@gmail.com">fw</maintainer>
   <license>GPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>rosidl_default_generators</buildtool_depend>
+  <depend>builtin_interfaces</depend>
   <depend>std_msgs</depend>
   <exec_depend>rosidl_default_runtime</exec_depend>
   <member_of_group>rosidl_interface_packages</member_of_group>

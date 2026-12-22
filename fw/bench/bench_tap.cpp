@@ -66,7 +66,9 @@ namespace {
 
 // The output's .msg form: a codec that writes msg_size bytes (the cost of serializing a message of that size)
 std::vector<std::uint8_t> payload(64 << 20, 7);
-void to_cdr(const void*, const fw::Time*, fw::WireCodec::Sink s, void* ctx) { s(ctx, payload.data(), msg_size.load()); }
+std::size_t to_cdr(const void*, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
+    return fw::place_bytes(place, ctx, payload.data(), msg_size.load());
+}
 std::shared_ptr<void> from_cdr(const std::uint8_t*, std::size_t, fw::Time*) { return nullptr; }
 const fw::WireCodec codec{&to_cdr, &from_cdr};
 

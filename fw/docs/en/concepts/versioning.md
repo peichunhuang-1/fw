@@ -15,7 +15,7 @@ The three parts of the ABI tag are compared together: `FW_ABI_VERSION`, the arch
 
 There are two layers, both when a block library is loaded:
 
-- The library refers to a symbol named after the ABI version (`fw_abi_v13`), which only an fw of that same ABI version defines, so a library of another ABI version fails to load: the symbol is not found.
+- The library refers to a symbol named after the ABI version (`fw_abi_v14`), which only an fw of that same ABI version defines, so a library of another ABI version fails to load: the symbol is not found.
 - Each block's descriptor carries the full ABI tag it was built with; when fw registers the block it compares that with its own, and **rejects the block when they differ**, with both tags in the message (`descriptor ABI … , framework ABI …`).
 
 So a library is never loaded and then misbehaves.

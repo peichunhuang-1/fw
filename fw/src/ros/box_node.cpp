@@ -96,13 +96,12 @@ const char* policy_name(rmw_qos_policy_kind_t k) {
     }
 }
 
-// Copies serialized bytes into a SerializedMessage
-void to_message(void* ctx, const std::uint8_t* data, std::size_t size) {
+// A WireCodec::Place: ctx is a SerializedMessage, which becomes the message
+std::uint8_t* place_in_message(void* ctx, std::size_t size) {
     auto* m = static_cast<rclcpp::SerializedMessage*>(ctx);
     m->reserve(size);
-    auto& raw = m->get_rcl_serialized_message();
-    std::memcpy(raw.buffer, data, size);
-    raw.buffer_length = size;
+    m->get_rcl_serialized_message().buffer_length = size;
+    return m->get_rcl_serialized_message().buffer;
 }
 
 // The ring reader of an input: one per subscription the box would have
@@ -780,7 +779,8 @@ std::size_t BoxNode::ros_input_publishers(std::size_t index) {
 void BoxNode::send_tf(const RosOut& o, const AnyMsg& msg) {
     // Through the port's codec (TypeAdapter types and stamp: envelope included), then as a TFMessage
     rclcpp::SerializedMessage bytes;
-    o.ep.codec->to_cdr(msg.data.get(), o.ep.stamp == RosStamp::envelope ? &msg.stamp : nullptr, &to_message, &bytes);
+    o.ep.codec->to_cdr(msg.data.get(), o.ep.stamp == RosStamp::envelope ? &msg.stamp : nullptr, &place_in_message,
+                       &bytes);
     tf2_msgs::msg::TFMessage tf;
     if (o.ep.wire == TypeId("geometry_msgs/msg/TransformStamped")) {
         tf.transforms.resize(1);
@@ -803,7 +803,8 @@ void BoxNode::send_ros(std::size_t i, const AnyMsg& msg) {
     RosOut& o = *ros_outs_.at(i);
     if (o.ep.tf) return send_tf(o, msg);
     rclcpp::SerializedMessage out;
-    o.ep.codec->to_cdr(msg.data.get(), o.ep.stamp == RosStamp::envelope ? &msg.stamp : nullptr, &to_message, &out);
+    o.ep.codec->to_cdr(msg.data.get(), o.ep.stamp == RosStamp::envelope ? &msg.stamp : nullptr, &place_in_message,
+                       &out);
     o.pub->publish(out);
 }
 
@@ -864,7 +865,7 @@ void BoxNode::tap(std::size_t i, const TapEndpoint& ep, const AnyMsg& msg, const
             pub = create_generic_publisher(ep.topic, std::string(ep.schema), qos);
         }
         rclcpp::SerializedMessage m;
-        to_message(&m, data, size);
+        place_bytes(&place_in_message, &m, data, size);
         pub->publish(m);
     }
 }
@@ -962,9 +963,10 @@ std::size_t BoxNode::send(std::size_t i, const AnyMsg& msg) {
     } ctx{&out, msg.stamp.ns, o.ep.wire};
     o.ep.codec->to_cdr(
         msg.data.get(), nullptr,
-        [](void* c, const std::uint8_t* data, std::size_t size) {
+        [](void* c, std::size_t size) {
             auto* x = static_cast<Ctx*>(c);
-            encode_envelope(*x->out, x->stamp, process_run_id(), x->type, data, size);
+            std::uint8_t* to = place_in_message(x->out, envelope_size(x->type, size));
+            return open_envelope(to, x->stamp, process_run_id(), x->type, size);
         },
         &ctx);
     std::lock_guard<std::mutex> lk(o.mu);

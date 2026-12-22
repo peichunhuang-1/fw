@@ -105,8 +105,8 @@ FW_REGISTER_ALGORITHM(bad_name, INPUTS(("in-x", int, trigger)), OUTPUTS(("y", in
 namespace {
 
 // ---- a fake .msg form for int ports: 4 raw bytes ----
-void int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink sink, void* ctx) {
-    sink(ctx, static_cast<const std::uint8_t*>(p), sizeof(int));
+std::size_t int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
+    return fw::place_bytes(place, ctx, p, sizeof(int));
 }
 std::shared_ptr<void> int_from_cdr(const std::uint8_t* d, std::size_t n, fw::Time*) {
     if (n != sizeof(int)) throw std::runtime_error("bad size");
@@ -168,13 +168,7 @@ struct Bridge {
     std::function<std::size_t(std::size_t, const fw::AnyMsg&)> egress() {
         return [this](std::size_t i, const fw::AnyMsg& m) {
             const auto out = from->remote_outputs()[i];
-            std::vector<std::uint8_t> bytes;
-            out.codec->to_cdr(
-                m.data.get(), nullptr,
-                [](void* ctx, const std::uint8_t* d, std::size_t n) {
-                    static_cast<std::vector<std::uint8_t>*>(ctx)->assign(d, d + n);
-                },
-                &bytes);
+            const std::vector<std::uint8_t> bytes = fw::to_cdr(*out.codec, m.data.get());
             const auto ins = to->remote_inputs();
             for (std::size_t k = 0; k < ins.size(); ++k) {
                 if (ins[k].topic != out.topic) continue;

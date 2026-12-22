@@ -202,9 +202,9 @@ FW_REGISTER_ALGORITHM(frame_sink, INPUTS(("x", Frame, trigger, QUEUE(2, drop_old
 namespace {
 
 // The tap case's source: gen_frame with a .msg form that writes the frame's bytes (what a recorder would serialize)
-void to_cdr(const void* v, const fw::Time*, fw::WireCodec::Sink s, void* ctx) {
+std::size_t to_cdr(const void* v, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
     const auto* f = static_cast<const Frame*>(v);
-    s(ctx, f->bytes.data(), f->bytes.size());
+    return fw::place_bytes(place, ctx, f->bytes.data(), f->bytes.size());
 }
 std::shared_ptr<void> from_cdr(const std::uint8_t*, std::size_t, fw::Time*) { return nullptr; }
 const fw::WireCodec codec{&to_cdr, &from_cdr};

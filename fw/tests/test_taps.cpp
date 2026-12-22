@@ -37,13 +37,13 @@ FW_REGISTER_DRIVER(counter_drv, OUTPUTS(("out", int)));
 
 namespace {
 
-void int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink sink, void* ctx) {
-    sink(ctx, static_cast<const std::uint8_t*>(p), sizeof(int));
+std::size_t int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
+    return fw::place_bytes(place, ctx, p, sizeof(int));
 }
-void view_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink sink, void* ctx) {  // the view doubles it
+std::size_t view_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Place place, void* ctx) {  // the view doubles it
     const int v = *static_cast<const int*>(p) * 2;
     if (v == 2 * 13) throw std::runtime_error("unlucky");
-    sink(ctx, reinterpret_cast<const std::uint8_t*>(&v), sizeof(int));
+    return fw::place_bytes(place, ctx, &v, sizeof v);
 }
 std::shared_ptr<void> no_from_cdr(const std::uint8_t*, std::size_t, fw::Time*) { return nullptr; }
 const fw::WireCodec int_codec{&int_to_cdr, &no_from_cdr};
