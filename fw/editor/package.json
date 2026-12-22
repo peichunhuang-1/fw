@@ -462,7 +462,7 @@
     "package": "npm run build && vsce package --no-dependencies --allow-missing-repository -o dist/fw-editor.vsix",
     "manual": "npm run build && code --extensionDevelopmentPath=\"$PWD\" \"$PWD/test/manual\"",
     "typecheck": "tsc --noEmit",
-    "test:unit": "npm run build && node --test dist/test/unit.js dist/test/unit_tree.js dist/test/unit_rules.js dist/test/unit_spec.js",
+    "test:unit": "npm run build && node --test dist/test/unit*.js",
     "test:vscode": "npm run build && node dist/test/run.js",
     "test": "npm run typecheck && npm run test:unit && node dist/test/run.js"
   },

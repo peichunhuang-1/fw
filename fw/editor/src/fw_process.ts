@@ -57,7 +57,9 @@ export function runFw(
     let stderr = "";
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      // Not waiting for close: something it started may still hold the pipes
+      // Something it started may still hold the pipes: neither wait for them to close nor keep them
+      child.stdout.destroy();
+      child.stderr.destroy();
       finish({ kind: "timeout" });
     }, options.timeoutMs ?? FW_TIMEOUT_MS);
     let finished = false;

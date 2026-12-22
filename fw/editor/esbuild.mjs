@@ -1,6 +1,6 @@
 // The extension host, the pages in the webviews, and the tests; and the licenses of what the shipped bundles hold
 // (dist/THIRD_PARTY_NOTICES.txt, ../shared/notices.mjs)
-import { globSync } from "node:fs";
+import { globSync, rmSync } from "node:fs";
 import * as esbuild from "esbuild";
 import { node, page } from "../shared/esbuild_options.mjs";
 import { writeNotices } from "../shared/notices.mjs";
@@ -13,6 +13,7 @@ const shipped = [
   await esbuild.build(page("webview/tree.tsx", "dist/tree.js")),
   await esbuild.build(page("webview/spec_editor.tsx", "dist/spec_editor.js")),
 ];
+rmSync("dist/test", { recursive: true, force: true }); // a test file that is gone does not run again
 await esbuild.build({
   ...host,
   entryPoints: [

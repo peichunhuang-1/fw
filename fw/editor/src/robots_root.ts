@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-// As include/fw/sim_protocol.hpp has them (unit.ts compares both)
+// As include/fw/sim_protocol.hpp has them (test/unit_programs.ts compares both)
 export const ROBOTS_ROOT = "/robots";
 export const HOST_ASSETS_REL = ".local/share/fw/assets";
 
