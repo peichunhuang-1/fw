@@ -3,9 +3,9 @@
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useUpdateNodeInternals } from "@xyflow/react";
 import { useContext, useEffect } from "react";
+import { Icon } from "../../../shared/icons";
 import type { GraphWorld } from "../../shared/protocol";
 import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
-import { Icon } from "../icons";
 import { modeNote } from "../sim_bind";
 import { OverPortContext, TargetContext, WorldLiveContext } from "./contexts";
 import { host } from "./host";

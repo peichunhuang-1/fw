@@ -1,10 +1,9 @@
-// What the page shows when drawing it fails (the editor's pages have the same: fw/editor/webview/page_guard.tsx).
-// Without it React takes the whole page away and leaves the tab black, with nothing said there or in a log.
+// What a page shows when drawing it fails. Without it React takes the whole page away and leaves the tab black, with
+// nothing said there or in a log.
 import type { ErrorInfo, ReactNode } from "react";
 import { Component } from "react";
-import type { FromPage } from "../src/protocol";
 
-type Tell = (e: Extract<FromPage, { op: "pageError" }>) => void;
+export type TellError = (message: string, stack: string) => void; // the extension: it writes the log
 
 const STACK_LINES = 12; // enough to find the component; a minified stack goes on for hundreds
 const lines = (s: string | null | undefined) =>
@@ -16,13 +15,13 @@ const lines = (s: string | null | undefined) =>
     .join("\n");
 
 // Errors outside drawing (a handler, a promise) leave the page as it is: they are only told, each once, since a
-// handler that fails while playing fails again with every message
-export function tellPageErrors(tell: Tell) {
+// handler that fails on every message would fill the log
+export function tellPageErrors(tell: TellError) {
   const told = new Set<string>();
   const once = (message: string, stack: string | undefined) => {
     if (told.has(message)) return;
     told.add(message);
-    tell({ op: "pageError", message, stack: lines(stack) });
+    tell(message, lines(stack));
   };
   window.addEventListener("error", (e) => {
     // The browser's own notice of a layout that took one more round: no error of the page
@@ -31,7 +30,14 @@ export function tellPageErrors(tell: Tell) {
   window.addEventListener("unhandledrejection", (e) => once(String(e.reason), (e.reason as Error | undefined)?.stack));
 }
 
-export class PageGuard extends Component<{ tell: Tell; children: ReactNode }, { error: Error | null }> {
+interface Props {
+  tell: TellError;
+  safe: string; // what the failure did not touch: "The file is not changed"
+  log: string; // the output channel tell writes to
+  children: ReactNode;
+}
+
+export class PageGuard extends Component<Props, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
 
   static getDerivedStateFromError(error: unknown) {
@@ -40,26 +46,20 @@ export class PageGuard extends Component<{ tell: Tell; children: ReactNode }, { 
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     const e = error instanceof Error ? error : new Error(String(error));
-    this.props.tell({
-      op: "pageError",
-      message: `drawing failed: ${e.message}`,
-      stack: `${lines(e.stack)}\n${lines(info.componentStack)}`,
-    });
+    this.props.tell(`drawing failed: ${e.message}`, `${lines(e.stack)}\n${lines(info.componentStack)}`);
   }
 
   render() {
     if (!this.state.error) return this.props.children;
     return (
-      <div className="app">
-        <div className="warn-banner">
-          <span>
-            This page could not be drawn: {this.state.error.message}. The recording is not changed. The details are in
-            Output, "fw viewer".
-          </span>
-          <button id="page-retry" onClick={() => this.setState({ error: null })}>
-            Draw again
-          </button>
-        </div>
+      <div id="page-error" role="alert">
+        <span>
+          This page could not be drawn: {this.state.error.message}. {this.props.safe}. The details are in Output, "
+          {this.props.log}".
+        </span>
+        <button type="button" id="page-retry" onClick={() => this.setState({ error: null })}>
+          Draw again
+        </button>
       </div>
     );
   }

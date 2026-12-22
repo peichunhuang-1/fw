@@ -17,6 +17,7 @@ export const page = (entry, outfile) => ({
   format: "iife",
   target: "es2022",
   jsx: "automatic",
+  nodePaths: ["node_modules"], // what ../shared imports is the extension's
   minify: true,
   metafile: true,
   define: { "process.env.NODE_ENV": '"production"' },

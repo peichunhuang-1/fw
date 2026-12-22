@@ -2,6 +2,8 @@
 // controls, the panels, each block's state at the cursor as fw bt trace prints it, and what the files hold
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Icon } from "../../shared/icons";
+import { PageGuard, tellPageErrors } from "../../shared/page_guard";
 import { unpackCloud } from "../src/core/cloud";
 import { pixelsToRgba } from "../src/core/image";
 import { kindsFor } from "../src/core/kinds";
@@ -17,8 +19,6 @@ import type {
   ToPage,
 } from "../src/protocol";
 import { PlayClock } from "./clock";
-import { Icon } from "./icons";
-import { PageGuard, tellPageErrors } from "./page_guard";
 import { AddButtons, Env, PanelArea } from "./panels";
 import "./style.css";
 
@@ -723,12 +723,13 @@ function App() {
   );
 }
 
-tellPageErrors(post);
+const tellError = (message: string, stack: string) => post({ op: "pageError", message, stack });
+tellPageErrors(tellError);
 window.addEventListener("message", (e: MessageEvent<ToPage>) => {
   if (e.data.op === "redraw") document.getElementById("page-retry")?.click();
 });
 createRoot(document.getElementById("root")!).render(
-  <PageGuard tell={post}>
+  <PageGuard tell={tellError} safe="The recording is not changed" log="fw viewer">
     <App />
   </PageGuard>,
 );

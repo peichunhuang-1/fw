@@ -1,5 +1,6 @@
 // Schema-driven Property Panel for Symbol Editor & Type Editor.
 // Security: 100% React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
+import { Icon } from "../../shared/icons";
 import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
 import { cloneJson, materializeHandlers, problemsAtPath, schemaFieldsFor } from "../shared/spec_model";
 import type {
@@ -11,7 +12,6 @@ import type {
   SpecServiceRow,
   SpecTypeRow,
 } from "../shared/spec_protocol";
-import { Icon } from "./icons";
 import { SchemaFieldControl } from "./spec_widgets";
 
 // Target on the Symbol Editor spec to backfill when the inline "New type…" sub-view completes.
@@ -24,6 +24,13 @@ export type SubViewTarget =
       label: string;
     }
   | { scope: "block"; propKey: "params" | "srv"; label: string };
+
+// A copy with the field set, or without it when there is no value
+function withField<T extends Record<string, unknown>>(item: T, name: string, value: unknown): T {
+  const next = { ...item, [name]: value };
+  if (value === undefined) delete next[name];
+  return next;
+}
 
 const BLOCK_TOP_HANDLED_KEYS = new Set([
   "fw_spec",
@@ -163,14 +170,7 @@ export function SpecPropertyPanel({
               key={`${basePath}/${f.name}`}
               field={f}
               value={item[f.name]}
-              onChange={(v) =>
-                onUpdateArrayItem(meta.arrayKey, selIndex, (cur) => {
-                  const next = { ...cur };
-                  if (v === undefined) delete next[f.name];
-                  else next[f.name] = v;
-                  return next;
-                })
-              }
+              onChange={(v) => onUpdateArrayItem(meta.arrayKey, selIndex, (cur) => withField(cur, f.name, v))}
               schema={schema}
               kind={kind}
               types={types}
@@ -226,10 +226,7 @@ export function SpecPropertyPanel({
                 onUpdateSpec((prev) => {
                   const materialized = materializeHandlers(prev, checkedSpec);
                   if (!materialized[activeSelection.index]) return prev;
-                  const nextH = { ...materialized[activeSelection.index] };
-                  if (v === undefined) delete nextH[f.name];
-                  else nextH[f.name] = v;
-                  materialized[activeSelection.index] = nextH;
+                  materialized[activeSelection.index] = withField(materialized[activeSelection.index], f.name, v);
                   return { ...prev, handlers: materialized };
                 })
               }
@@ -289,14 +286,7 @@ export function SpecPropertyPanel({
               key={`${basePath}/${f.name}`}
               field={f}
               value={item[f.name]}
-              onChange={(v) =>
-                onUpdateArrayItem(listKey, activeSelection.index, (cur) => {
-                  const next = { ...cur };
-                  if (v === undefined) delete next[f.name];
-                  else next[f.name] = v;
-                  return next;
-                })
-              }
+              onChange={(v) => onUpdateArrayItem(listKey, activeSelection.index, (cur) => withField(cur, f.name, v))}
               schema={schema}
               kind={kind}
               types={types}
@@ -325,14 +315,7 @@ export function SpecPropertyPanel({
             key={`block/${kind}/${f.name}`}
             field={f}
             value={activeSpec[f.name]}
-            onChange={(v) =>
-              onUpdateSpec((prev) => {
-                const next = { ...prev };
-                if (v === undefined) delete next[f.name];
-                else next[f.name] = v;
-                return next;
-              })
-            }
+            onChange={(v) => onUpdateSpec((prev) => withField(prev, f.name, v))}
             schema={schema}
             kind={kind}
             types={types}

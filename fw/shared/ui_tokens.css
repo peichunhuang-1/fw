@@ -121,6 +121,31 @@ body.vscode-high-contrast {
   font-variant-numeric: tabular-nums;
 }
 
+/* The page could not be drawn (page_guard.tsx) */
+#page-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+  color: var(--ui-fg);
+  background: var(--ui-error-bg);
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-error) 35%, transparent);
+}
+
+#page-retry {
+  flex-shrink: 0;
+  height: var(--ctl-h-sm);
+  padding: 0 var(--sp-2);
+  font: inherit;
+  color: var(--ui-fg);
+  background: var(--ui-btn-bg);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
 /* Signature hardware-bench keycap */
 .ui-kbd {
   display: inline-flex;

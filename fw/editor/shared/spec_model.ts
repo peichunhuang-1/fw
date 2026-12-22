@@ -120,7 +120,7 @@ export function fieldTypeCandidatesForKind(
   return ids.length > 0 ? { label: "Project / ROS Types", ids } : null;
 }
 
-// Units matching fw/src/units.cpp (FW_HARDWARE UNIT(...))
+// The units of FW_HARDWARE (fw/units.hpp): src/units.cpp has the table, and a unit test holds this one to it
 export const FW_UNITS: readonly { name: string; dimension: string }[] = [
   { name: "m", dimension: "length" },
   { name: "cm", dimension: "length" },

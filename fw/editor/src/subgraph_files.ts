@@ -7,6 +7,7 @@ import { parse } from "yaml";
 import type { PaletteItem } from "../shared/protocol";
 import type { SubgraphInfo, SubgraphPortInfo } from "../shared/subgraph_info";
 import type { Manifest } from "./manifest";
+import { filesUnder, installedFiles } from "./package_files";
 
 export type { SubgraphInfo, SubgraphPortInfo };
 
@@ -207,49 +208,17 @@ export function graphSubgraphs(
   return refs.map((ref) => readSubgraphInfo(ref, graphsDir, includingDir, prefixes, manifest));
 }
 
-// Every sub-graph a graph can place: the project's own under graphs/ (written relative to it), then
-// those of the packages installed in the prefixes (pkg://<pkg>/<rel>; the first prefix with a package wins, as fw
-// resolves it), but the project's own package
+// Every sub-graph a graph can place: the project's own under graphs/ (written relative to it), then those of the
+// installed packages (pkg://<pkg>/<rel>)
 export function listSubgraphRefs(
   graphsDir: string,
   prefixes: readonly string[],
   ownPackage: string,
 ): { ref: string; package: string | null }[] {
-  const walk = (dir: string, rel: string, out: string[], depth = 0) => {
-    if (depth > 8) return;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (e.name.startsWith(".")) continue;
-      const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(path.join(dir, e.name), r, out, depth + 1);
-      else if (e.isFile() && e.name.endsWith(EXT)) out.push(r);
-    }
-  };
-  const own: string[] = [];
-  walk(graphsDir, "", own);
-  const result: { ref: string; package: string | null }[] = own.sort().map((ref) => ({ ref, package: null }));
-  const seen = new Set<string>([ownPackage]);
-  for (const prefix of prefixes) {
-    let pkgs: string[];
-    try {
-      pkgs = fs.readdirSync(path.join(prefix, "share"));
-    } catch {
-      continue;
-    }
-    for (const pkg of pkgs.sort()) {
-      if (seen.has(pkg) || !fs.existsSync(path.join(prefix, "share", pkg, "fw_manifest.json"))) continue;
-      seen.add(pkg);
-      const files: string[] = [];
-      walk(path.join(prefix, "share", pkg, "subgraphs"), "", files);
-      for (const rel of files.sort()) result.push({ ref: `pkg://${pkg}/${rel}`, package: pkg });
-    }
-  }
-  return result;
+  return [
+    ...filesUnder(graphsDir, EXT).map((ref) => ({ ref, package: null })),
+    ...installedFiles(prefixes, ownPackage, "subgraphs", EXT),
+  ];
 }
 
 // The palette's sub-graphs: the project's under "sub-graphs", an installed package's under its name

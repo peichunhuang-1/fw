@@ -1,6 +1,7 @@
 // fw: New project
 import * as vscode from "vscode";
-import { baseImage, createProject, packageNameProblem } from "./project_create";
+import { packageNameProblem } from "../../shared/new_project";
+import { baseImage, createProject } from "./project_create";
 
 export class NewProject {
   // Tests answer in place of the dialogs

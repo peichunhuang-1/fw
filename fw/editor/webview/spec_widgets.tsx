@@ -2,6 +2,7 @@
 // Security: 100% React JSX auto-escaping; zero dangerouslySetInnerHTML / innerHTML; zero alert/confirm/prompt/console.log.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Icon } from "../../shared/icons";
 import type { DurationUnit, SchemaFieldDescriptor } from "../shared/spec_model";
 import {
   fieldKindCapabilities,
@@ -17,7 +18,6 @@ import {
   UNIT_NS,
 } from "../shared/spec_model";
 import type { SpecKind, SpecProblem, SpecSchema, SpecServiceRow, SpecTypeRow } from "../shared/spec_protocol";
-import { Icon } from "./icons";
 
 // ---- Inline JSX SVG pin icons (no innerHTML / external assets) ----
 

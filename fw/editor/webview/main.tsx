@@ -1,6 +1,7 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { PageGuard, tellPageErrors } from "../../shared/page_guard";
 import type { Live, TapRefused, TapState } from "../shared/live_stats";
 import { addSample, NO_LIVE, removeBox, settleAsked } from "../shared/live_stats";
 import type {
@@ -22,7 +23,6 @@ import { Palette } from "./graph/palette";
 import type { ParamsState } from "./graph/panels";
 import { NO_PARAMS } from "./graph/panels";
 import { groupOnly } from "./group_view";
-import { PageGuard, tellPageErrors } from "./page_guard";
 import { answerProbe } from "./test_probe";
 import "@xyflow/react/dist/style.css";
 import "./style.css";
@@ -233,7 +233,8 @@ function App() {
   );
 }
 
-tellPageErrors((e) => host.postMessage(e));
+const tellError = (message: string, stack: string) => host.postMessage({ type: "pageError", message, stack });
+tellPageErrors(tellError);
 // The tests' questions while the page says it could not be drawn: App, which answers them, is gone then
 if (document.body.hasAttribute("data-probe"))
   window.addEventListener("message", ({ data }: MessageEvent<ToWebview>) => {
@@ -241,7 +242,7 @@ if (document.body.hasAttribute("data-probe"))
       void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
   });
 createRoot(document.getElementById("root")!).render(
-  <PageGuard tell={(e) => host.postMessage(e)}>
+  <PageGuard tell={tellError} safe="The file is not changed" log="fw">
     <App />
   </PageGuard>,
 );

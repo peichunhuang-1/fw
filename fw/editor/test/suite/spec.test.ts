@@ -208,6 +208,39 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
     return session;
   }
 
+  test("a page that fails to draw says why, tells the log, and draws again", async () => {
+    const session = await openSymbolEditor(await editorApi());
+    const count = (selector: string) => session.probe({ action: "count", selector });
+    try {
+      const page = session as unknown as { post(m: unknown): void };
+      // Problems that are no list: reading them throws as the form is drawn
+      page.post({ type: "checked", seq: Number.MAX_SAFE_INTEGER, result: { problems: 1 }, error: null });
+      await until(
+        "the message",
+        () => count("#page-error"),
+        (n) => n === 1,
+      );
+      assert.match(
+        String(await session.probe({ action: "text", selector: "#page-error" })),
+        /could not be drawn: .+ No file was changed/,
+      );
+      await until(
+        "told",
+        () => session.pageErrors,
+        (e) => e.some((m) => m.startsWith("drawing failed: ")),
+      );
+      assert.equal(await session.probe({ action: "click", selector: "#page-retry" }), true);
+      await until(
+        "the form again",
+        () => count('[data-testid="kind-select"]'),
+        (n) => n === 1,
+      );
+      assert.equal(await count("#page-error"), 0);
+    } finally {
+      session.panel.dispose();
+    }
+  });
+
   test("Symbol Editor enforces strict CSP, previews live code, and creates an algorithm block", async () => {
     const api = await editorApi();
     const session = await openSymbolEditor(api);

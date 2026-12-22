@@ -81,6 +81,7 @@ interface LoadedEditState {
 export class SpecEditorSession {
   readonly panel: vscode.WebviewPanel;
   readonly cspViolations: string[] = [];
+  readonly pageErrors: string[] = []; // what the page could not draw, or threw (fw/shared/page_guard.tsx)
   private disposed = false;
   private ready = false;
   private schema: SpecSchema | null = null;
@@ -274,6 +275,11 @@ export class SpecEditorSession {
     }
     if (msg.type === "cspViolation") {
       this.cspViolations.push(msg.detail);
+      return;
+    }
+    if (msg.type === "pageError") {
+      this.pageErrors.push(msg.message);
+      this.editor.log.appendLine(`${this.panel.title}: symbol editor page: ${msg.message}\n${msg.stack}`);
       return;
     }
     if (msg.type === "ready") {

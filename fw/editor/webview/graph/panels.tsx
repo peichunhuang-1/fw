@@ -3,10 +3,10 @@
 import { Panel, useConnection } from "@xyflow/react";
 import type { CSSProperties, ReactNode } from "react";
 import { useContext, useEffect, useState } from "react";
+import { Icon } from "../../../shared/icons";
 import type { ParamsResult, PendingGroup } from "../../shared/pending_view";
 import { unitKey } from "../../shared/pending_view";
 import type { CrashRecord, GraphView, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
-import { Icon } from "../icons";
 import { ElsewhereContext, GraphContext, TargetContext } from "./contexts";
 import { host } from "./host";
 import type { Held } from "./layout";

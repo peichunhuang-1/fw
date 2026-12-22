@@ -5,7 +5,7 @@
 import type { FitViewOptions } from "@xyflow/react";
 import { ControlButton, Controls, useStore, useStoreApi } from "@xyflow/react";
 import { useEffect, useRef, useState } from "react";
-import { Icon } from "./icons";
+import { Icon } from "../../shared/icons";
 import { clampScale, flatness, lensOffset, lensShown, lensZoom, shownZoom } from "./lens_math";
 
 const W = 320;

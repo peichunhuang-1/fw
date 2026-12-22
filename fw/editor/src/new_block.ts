@@ -52,27 +52,6 @@ export function periodProblem(v: string): string | null {
   return m && Number(m[1]) > 0 ? null : "a whole number above 0 and ns, us, ms or s, as 100ms";
 }
 
-// The units of FW_HARDWARE (fw/units.hpp): src/units.cpp has the table, and a unit test holds this one to it
-export const UNITS: { name: string; dimension: string }[] = [
-  { name: "m", dimension: "length" },
-  { name: "cm", dimension: "length" },
-  { name: "mm", dimension: "length" },
-  { name: "rad", dimension: "angle" },
-  { name: "deg", dimension: "angle" },
-  { name: "s", dimension: "time" },
-  { name: "ms", dimension: "time" },
-  { name: "kg", dimension: "mass" },
-  { name: "m/s", dimension: "speed" },
-  { name: "rad/s", dimension: "angular speed" },
-  { name: "rpm", dimension: "angular speed" },
-  { name: "N", dimension: "force" },
-  { name: "N*m", dimension: "torque" },
-  { name: "A", dimension: "current" },
-  { name: "V", dimension: "voltage" },
-  { name: "Hz", dimension: "frequency" },
-  { name: "1", dimension: "no unit" },
-];
-
 // What the written file still needs before it builds: TODO_ names to fill in, and the CMake / package.xml lines
 export function buildNeeds(text: string): { todo: boolean; cmake: string | null } {
   const cmake = /^\/\/ (CMakeLists\.txt needs .*)$/m.exec(text)?.[1] ?? null;

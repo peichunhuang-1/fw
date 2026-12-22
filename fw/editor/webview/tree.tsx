@@ -15,6 +15,8 @@ import {
 import type { DragEvent } from "react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Icon } from "../../shared/icons";
+import { PageGuard, tellPageErrors } from "../../shared/page_guard";
 import type { TapState, TapSwitch } from "../shared/live_stats";
 import { formatNs, formatRate } from "../shared/live_stats";
 import type { Problem } from "../shared/protocol";
@@ -56,9 +58,7 @@ import { focusOf } from "./edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
 import { elkLayout } from "./elk_layout";
 import { GlassControls } from "./glass_lens";
-import { Icon } from "./icons";
 import { OrthoEdgeView } from "./ortho_edge";
-import { PageGuard, tellPageErrors } from "./page_guard";
 import { answerProbe } from "./test_probe";
 import type { Slot, TreeLayout } from "./tree_layout";
 import { cardLines, layoutTree, nearestSlot } from "./tree_layout";
@@ -1987,7 +1987,8 @@ function App() {
   );
 }
 
-tellPageErrors((e) => host.postMessage(e));
+const tellError = (message: string, stack: string) => host.postMessage({ type: "pageError", message, stack });
+tellPageErrors(tellError);
 // The tests' questions while the page says it could not be drawn: App, which answers them, is gone then
 if (document.body.hasAttribute("data-probe"))
   window.addEventListener("message", ({ data }: MessageEvent<ToTreeWebview>) => {
@@ -1995,7 +1996,7 @@ if (document.body.hasAttribute("data-probe"))
       void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
   });
 createRoot(document.getElementById("root")!).render(
-  <PageGuard tell={(e) => host.postMessage(e)}>
+  <PageGuard tell={tellError} safe="The file is not changed" log="fw">
     <App />
   </PageGuard>,
 );

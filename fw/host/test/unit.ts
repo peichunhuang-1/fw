@@ -2,12 +2,12 @@ import * as assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { dockerNewArgs, packageNameProblem } from "../../shared/new_project";
 import { redirectTarget } from "../src/docker";
 import {
   compareSemver,
   DEFAULT_IMAGE_REPO,
   dockerMigrateArgs,
-  dockerNewArgs,
   imageTag,
   isDowngrade,
   isNewerSelfUpdate,
@@ -15,7 +15,6 @@ import {
   mergeVersionChoices,
   needsRobotsMigrate,
   oldEditorIsLeftover,
-  packageNameProblem,
   parseGitHubReleases,
   parseLocalImages,
   readDockerfileFwImage,

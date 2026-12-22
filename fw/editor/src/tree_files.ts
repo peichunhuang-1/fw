@@ -2,31 +2,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { PaletteItem } from "../shared/protocol";
+import { filesUnder, installedFiles } from "./package_files";
 
 export const TREE_SUFFIX = ".tree.yaml";
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/; // a block's name, as graph_edits takes it
 
-// Every *.tree.yaml under graphs/, relative to it with / between folders, sorted; a SubTree's file too, since any tree
-// can be a root. Folders starting with a dot are not looked in.
-export function listTreeFiles(graphsDir: string): string[] {
-  const out: string[] = [];
-  const walk = (dir: string, rel: string) => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (e.name.startsWith(".")) continue;
-      const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(path.join(dir, e.name), r);
-      else if (e.isFile() && e.name.endsWith(TREE_SUFFIX)) out.push(r);
-    }
-  };
-  walk(graphsDir, "");
-  return out.sort();
-}
+// Every tree file under graphs/, relative to it; a SubTree's file too, since any tree can be a root
+export const listTreeFiles = (graphsDir: string): string[] => filesUnder(graphsDir, TREE_SUFFIX);
 
 export function treePaletteItems(files: string[]): PaletteItem[] {
   return files.map((name) =>
@@ -36,26 +18,9 @@ export function treePaletteItems(files: string[]): PaletteItem[] {
   );
 }
 
-// The trees installed packages offer, as pkg://<pkg>/<rel>.tree.yaml: share/<pkg>/trees/ of each prefix
-// that has an fw package, the first prefix with a package winning as fw resolves it; not the project's own package
-export function listInstalledTrees(prefixes: readonly string[], ownPackage: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>([ownPackage]);
-  for (const prefix of prefixes) {
-    let pkgs: string[];
-    try {
-      pkgs = fs.readdirSync(path.join(prefix, "share"));
-    } catch {
-      continue;
-    }
-    for (const pkg of pkgs.sort()) {
-      if (seen.has(pkg) || !fs.existsSync(path.join(prefix, "share", pkg, "fw_manifest.json"))) continue;
-      seen.add(pkg);
-      for (const rel of listTreeFiles(path.join(prefix, "share", pkg, "trees"))) out.push(`pkg://${pkg}/${rel}`);
-    }
-  }
-  return out;
-}
+// The trees installed packages offer, as pkg://<pkg>/<rel>.tree.yaml
+export const listInstalledTrees = (prefixes: readonly string[], ownPackage: string): string[] =>
+  installedFiles(prefixes, ownPackage, "trees", TREE_SUFFIX).map((f) => f.ref);
 
 // An installed tree (pkg://<pkg>/<rel>) in the first prefix that has the package, as fw resolves it; null when none does
 export function installedTreePath(prefixes: readonly string[], tree: string): string | null {

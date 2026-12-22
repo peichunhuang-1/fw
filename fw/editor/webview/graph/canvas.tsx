@@ -4,6 +4,7 @@ import type { Connection, Edge, NodeChange, OnBeforeDelete } from "@xyflow/react
 import { Background, Panel, ReactFlow, useEdgesState, useNodesState, useReactFlow, useStore } from "@xyflow/react";
 import type { DragEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "../../../shared/icons";
 import type { Live } from "../../shared/live_stats";
 import {
   dropsOf,
@@ -34,7 +35,6 @@ import {
   unfoldIds,
   unfoldMoves,
 } from "../group_view";
-import { Icon } from "../icons";
 import { OrthoEdgeView } from "../ortho_edge";
 import type { Point, Rect as RouteRect, Wire } from "../ortho_route";
 import { keptRoute, routeAll } from "../ortho_route";

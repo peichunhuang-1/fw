@@ -408,4 +408,5 @@ export type FromSpecWebview =
   | { type: "openFile"; file: string; line?: number; col?: number }
   | { type: "openSource" }
   | { type: "answer"; id: number; value: unknown }
+  | { type: "pageError"; message: string; stack: string } // drawing failed, or a handler threw (fw/shared/page_guard.tsx)
   | { type: "cspViolation"; detail: string };

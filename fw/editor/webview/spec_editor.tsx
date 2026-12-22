@@ -1,8 +1,9 @@
 // Symbol Editor & Type Editor Webview.
 // Pure React JSX auto-escaping, strict CSP, zero unsafe DOM sinks, zero native browser popups.
-import type { ErrorInfo, ReactNode } from "react";
-import { Component, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Icon } from "../../shared/icons";
+import { PageGuard, tellPageErrors } from "../../shared/page_guard";
 import {
   computeExplicitRenames,
   pruneHandlersOnPortRemove,
@@ -47,7 +48,6 @@ import type {
   ToSpecWebview,
 } from "../shared/spec_protocol";
 import { TYPE_TAG_LABEL } from "../shared/type_tags";
-import { Icon } from "./icons";
 import type { SubViewTarget } from "./spec_property_panel";
 import { SpecPropertyPanel } from "./spec_property_panel";
 import { TypeEditorStage } from "./spec_type_view";
@@ -1931,36 +1931,16 @@ function App() {
   );
 }
 
-class SpecErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  state: { error: Error | null } = { error: null };
-
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
-    // Error is rendered in the fallback banner below.
-  }
-
-  render() {
-    if (this.state.error) {
-      return (
-        <div className="se-root">
-          <div className="se-banner se-banner-error" data-testid="render-error">
-            <span>Spec Editor crashed: {this.state.error.message || String(this.state.error)}</span>
-            <button type="button" className="se-btn se-btn-xs" onClick={() => this.setState({ error: null })}>
-              Retry
-            </button>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
-
+const tellError = (message: string, stack: string) => vscodeApi.postMessage({ type: "pageError", message, stack });
+tellPageErrors(tellError);
+// The tests' questions while the page says it could not be drawn: App, which answers them, is gone then
+if (document.body.hasAttribute("data-probe"))
+  window.addEventListener("message", ({ data }: MessageEvent<ToSpecWebview>) => {
+    if (data.type === "probe" && document.getElementById("page-error"))
+      void runSpecProbe(data.probe).then((value) => vscodeApi.postMessage({ type: "answer", id: data.id, value }));
+  });
 createRoot(document.getElementById("root")!).render(
-  <SpecErrorBoundary>
+  <PageGuard tell={tellError} safe="No file was changed" log="fw">
     <App />
-  </SpecErrorBoundary>,
+  </PageGuard>,
 );

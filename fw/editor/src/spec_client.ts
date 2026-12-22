@@ -16,7 +16,7 @@ import type {
 } from "../shared/spec_protocol";
 import { checkSpecVersion } from "../shared/spec_protocol";
 import type { FwRun } from "./fw_process";
-import { fwRunProblem, lastLine, runFw } from "./fw_process";
+import { fwRunProblem, runFw } from "./fw_process";
 
 export type FwRunner = (
   args: string[],
@@ -257,12 +257,32 @@ function validateUnsaved(root: string, files?: Record<string, string>): Outcome<
   return { ok: true, data: safe };
 }
 
+// Why the file of a target (<file>#<block>) is not one of the project, or null
+function targetProblem(root: string, target: string): string | null {
+  const hash = target.indexOf("#");
+  const file = hash >= 0 ? target.slice(0, hash) : target;
+  return isUnderProjectRoot(root, file) ? null : `target path '${file}' escapes the project root`;
+}
+
 export class SpecClient {
   private schemaCache = new Map<string, Promise<Outcome<SchemaData>>>();
   private typesCache = new Map<string, SpecTypesResult>();
   private typesInFlight = new Map<string, Promise<Outcome<SpecTypesResult>>>();
 
   constructor(private runner: FwRunner = runFw) {}
+
+  // What fw printed, as parse reads it. codes are those of a run that did its work: 1 too where the output then says
+  // what is wrong
+  private async answer<T>(
+    args: string[],
+    options: Parameters<FwRunner>[1],
+    parse: (stdout: string) => Outcome<T>,
+    codes: readonly (number | null)[] = [0],
+  ): Promise<Outcome<T>> {
+    const run = await this.runner(args, options);
+    if (run.kind === "ended" && !run.signal && codes.includes(run.code)) return parse(run.stdout);
+    return { ok: false, error: fwRunProblem(args, run) || `fw ${args[0]} failed` };
+  }
 
   clearCache(): void {
     this.schemaCache.clear();
@@ -305,11 +325,7 @@ export class SpecClient {
 
   private async loadSchema(root: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<Outcome<SchemaData>> {
     const args = ["spec", "schema", "--json"];
-    const run = await this.runner(args, { cwd: root, env, signal });
-    const bad = fwRunProblem(args, run);
-    if (bad) return { ok: false, error: bad };
-    if (run.kind !== "ended") return { ok: false, error: "fw spec schema did not finish" };
-    return parseSchemaOutput(run.stdout);
+    return this.answer(args, { cwd: root, env, signal }, parseSchemaOutput);
   }
 
   async check(
@@ -320,13 +336,8 @@ export class SpecClient {
     signal: AbortSignal,
     edit?: { target: string; renames?: SpecRenamePair[] },
   ): Promise<Outcome<SpecCheckResult>> {
-    if (edit) {
-      const hash = edit.target.indexOf("#");
-      const relFile = hash >= 0 ? edit.target.slice(0, hash) : edit.target;
-      if (!isUnderProjectRoot(root, relFile)) {
-        return { ok: false, error: `target path '${relFile}' escapes the project root` };
-      }
-    }
+    const outside = edit ? targetProblem(root, edit.target) : null;
+    if (outside) return { ok: false, error: outside };
     const validated = validateUnsaved(root, unsavedFiles);
     if (!validated.ok) return validated;
     const hasFiles = Object.keys(validated.data).length > 0;
@@ -344,12 +355,7 @@ export class SpecClient {
     const stdin = useStdinEnvelope
       ? JSON.stringify({ spec, files: validated.data, ...(hasRenames ? { renames: edit!.renames } : {}) })
       : JSON.stringify(spec);
-    const run = await this.runner(args, { cwd: root, env, signal, stdin });
-    if (run.kind !== "ended") return { ok: false, error: fwRunProblem(args, run) ?? "fw spec check failed" };
-    if (run.signal || (run.code !== 0 && run.code !== 1)) {
-      return { ok: false, error: fwRunProblem(args, run) ?? lastLine(run.stderr) };
-    }
-    return parseCheckOutput(run.stdout);
+    return this.answer(args, { cwd: root, env, signal, stdin }, parseCheckOutput, [0, 1]);
   }
 
   async apply(
@@ -361,21 +367,13 @@ export class SpecClient {
     unsavedFiles: Record<string, string> | undefined,
     signal: AbortSignal,
   ): Promise<Outcome<SpecApplyResult>> {
-    const hash = target.indexOf("#");
-    const relFile = hash >= 0 ? target.slice(0, hash) : target;
-    if (!isUnderProjectRoot(root, relFile)) {
-      return { ok: false, error: `target path '${relFile}' escapes the project root` };
-    }
+    const outside = targetProblem(root, target);
+    if (outside) return { ok: false, error: outside };
     const validated = validateUnsaved(root, unsavedFiles);
     if (!validated.ok) return validated;
     const args = ["spec", "apply", target, "--edits", "--json", "--stdin-files", "--root", root];
     const stdin = JSON.stringify({ spec, files: validated.data, renames });
-    const run = await this.runner(args, { cwd: root, env, signal, stdin });
-    if (run.kind !== "ended") return { ok: false, error: fwRunProblem(args, run) ?? "fw spec apply failed" };
-    if (run.signal || (run.code !== 0 && run.code !== 1)) {
-      return { ok: false, error: fwRunProblem(args, run) ?? lastLine(run.stderr) };
-    }
-    return parseApplyOutput(run.stdout);
+    return this.answer(args, { cwd: root, env, signal, stdin }, parseApplyOutput, [0, 1]);
   }
 
   async scaffoldEdits(
@@ -389,12 +387,7 @@ export class SpecClient {
     if (!validated.ok) return validated;
     const args = ["scaffold", "--spec", "-", "--edits", "--json", "--stdin-files", "--root", root];
     const stdin = JSON.stringify({ spec, files: validated.data });
-    const run = await this.runner(args, { cwd: root, env, signal, stdin });
-    if (run.kind !== "ended") return { ok: false, error: fwRunProblem(args, run) ?? "fw scaffold failed" };
-    if (run.signal || (run.code !== 0 && run.code !== 1)) {
-      return { ok: false, error: fwRunProblem(args, run) ?? lastLine(run.stderr) };
-    }
-    return parseApplyOutput(run.stdout);
+    return this.answer(args, { cwd: root, env, signal, stdin }, parseApplyOutput, [0, 1]);
   }
 
   async list(
@@ -408,11 +401,7 @@ export class SpecClient {
     const hasFiles = Object.keys(validated.data).length > 0;
     const args = ["spec", "list", "--json", ...(hasFiles ? ["--stdin-files"] : []), "--root", root];
     const stdin = hasFiles ? JSON.stringify({ files: validated.data }) : "";
-    const run = await this.runner(args, { cwd: root, env, signal, stdin });
-    const bad = fwRunProblem(args, run);
-    if (bad) return { ok: false, error: bad };
-    if (run.kind !== "ended") return { ok: false, error: "fw spec list did not finish" };
-    return parseListOutput(run.stdout);
+    return this.answer(args, { cwd: root, env, signal, stdin }, parseListOutput);
   }
 
   async show(
@@ -422,21 +411,14 @@ export class SpecClient {
     unsavedFiles: Record<string, string> | undefined,
     signal: AbortSignal,
   ): Promise<Outcome<SpecShowResult>> {
-    const hash = target.indexOf("#");
-    const relFile = hash >= 0 ? target.slice(0, hash) : target;
-    if (!isUnderProjectRoot(root, relFile)) {
-      return { ok: false, error: `target path '${relFile}' escapes the project root` };
-    }
+    const outside = targetProblem(root, target);
+    if (outside) return { ok: false, error: outside };
     const validated = validateUnsaved(root, unsavedFiles);
     if (!validated.ok) return validated;
     const hasFiles = Object.keys(validated.data).length > 0;
     const args = ["spec", "show", target, "--json", ...(hasFiles ? ["--stdin-files"] : []), "--root", root];
     const stdin = hasFiles ? JSON.stringify({ files: validated.data }) : "";
-    const run = await this.runner(args, { cwd: root, env, signal, stdin });
-    const bad = fwRunProblem(args, run);
-    if (bad) return { ok: false, error: bad };
-    if (run.kind !== "ended") return { ok: false, error: "fw spec show did not finish" };
-    return parseShowOutput(run.stdout);
+    return this.answer(args, { cwd: root, env, signal, stdin }, parseShowOutput);
   }
 
   async scaffold(
@@ -446,11 +428,7 @@ export class SpecClient {
     signal: AbortSignal,
   ): Promise<Outcome<SpecScaffoldResult>> {
     const args = ["scaffold", "--spec", "-", "--json", "--root", root];
-    const run = await this.runner(args, { cwd: root, env, signal, stdin: JSON.stringify(spec) });
-    const bad = fwRunProblem(args, run);
-    if (bad) return { ok: false, error: bad };
-    if (run.kind !== "ended") return { ok: false, error: "fw scaffold did not finish" };
-    return parseScaffoldOutput(run.stdout);
+    return this.answer(args, { cwd: root, env, signal, stdin: JSON.stringify(spec) }, parseScaffoldOutput);
   }
 
   async types(
@@ -470,11 +448,7 @@ export class SpecClient {
     const runFetch = async (): Promise<Outcome<SpecTypesResult>> => {
       const args = ["types", "--json", ...(hasFiles ? ["--stdin-files"] : []), "--root", root];
       const stdin = hasFiles ? JSON.stringify({ files: validated.data }) : "";
-      const run = await this.runner(args, { cwd: root, env, signal, stdin });
-      const bad = fwRunProblem(args, run);
-      if (bad) return { ok: false, error: bad };
-      if (run.kind !== "ended") return { ok: false, error: "fw types did not finish" };
-      const parsed = parseTypesOutput(run.stdout);
+      const parsed = await this.answer(args, { cwd: root, env, signal, stdin }, parseTypesOutput);
       if (parsed.ok && !hasFiles) {
         this.typesCache.set(key, parsed.data);
       }

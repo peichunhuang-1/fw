@@ -1,6 +1,7 @@
 // Type Editor View for all 7 non-block kinds (`params`, `hardware`, `type`, `enum`, `msg`, `service`, `file_validator`)
 // and inline "New type…" sub-view inside Symbol Editor.
 // Security: pure React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
+import { Icon } from "../../shared/icons";
 import type { SpecSelection } from "../shared/spec_model";
 import {
   cloneJson,
@@ -23,7 +24,6 @@ import type {
   SpecServiceRow,
   SpecTypeRow,
 } from "../shared/spec_protocol";
-import { Icon } from "./icons";
 import { FieldTypeEditor, TypeValueEditor, UnitSelect } from "./spec_widgets";
 
 function FieldTable({

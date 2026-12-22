@@ -6,12 +6,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { dockerNewArgs, packageNameProblem } from "../../shared/new_project";
 import { fetchText, lastLine, runDocker } from "./docker";
 import type { LocalImage, RemoteRelease, SelfUpdateInfo, VersionChoice } from "./versions";
 import {
   DEFAULT_IMAGE_REPO,
   dockerMigrateArgs,
-  dockerNewArgs,
   EDITOR_ID,
   isDowngrade,
   isNewerSelfUpdate,
@@ -19,7 +19,6 @@ import {
   mergeVersionChoices,
   needsRobotsMigrate,
   oldEditorIsLeftover,
-  packageNameProblem,
   parseGitHubReleases,
   parseLocalImages,
   readDockerfileFwImage,

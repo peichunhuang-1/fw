@@ -1,7 +1,7 @@
 // The palette: what can be dragged onto the canvas, and New block…
 import { useMemo, useState } from "react";
+import { Icon } from "../../../shared/icons";
 import type { PaletteItem } from "../../shared/protocol";
-import { Icon } from "../icons";
 import { canvasMiddle } from "./canvas";
 import { host } from "./host";
 import { PALETTE_DATA } from "./model";

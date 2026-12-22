@@ -1,5 +1,7 @@
 // A parameter file's first text, from the structure that reads it: every field with its default, and what it is in a
 // comment. The manifest has the structures; nothing here is guessed, so a field without a default has no value.
+import { snakeCase } from "../shared/spec_model";
+
 export interface ParamsField {
   key: string;
   group: string;
@@ -94,20 +96,6 @@ function yamlDefaultText(v: unknown): string | null {
   return null;
 }
 
-function toSnakeName(name: string): string {
-  let out = "";
-  for (let i = 0; i < name.length; i++) {
-    const c = name[i];
-    if (c >= "A" && c <= "Z") {
-      if (i > 0 && name[i - 1] !== "_" && !(name[i - 1] >= "A" && name[i - 1] <= "Z")) out += "_";
-      out += c.toLowerCase();
-    } else {
-      out += c;
-    }
-  }
-  return out;
-}
-
 // Builds a starter `config/<snake>.yaml` for a newly created FW_PARAMS spec.
 export function paramsConfigYamlFromSpec(
   spec: Record<string, unknown>,
@@ -143,5 +131,5 @@ export function paramsConfigYamlFromSpec(
   const schema: ParamsSchema = { type: typeId, fields };
   const text = paramsFileText([{ scope: "", type: typeId }], new Map([[typeId, schema]]));
   if (text === null) return null;
-  return { rel: `config/${toSnakeName(name)}.yaml`, text };
+  return { rel: `config/${snakeCase(name)}.yaml`, text };
 }
