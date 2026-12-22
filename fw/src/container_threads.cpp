@@ -384,6 +384,7 @@ void Container::Core::start_timer() {
     timer_stop = false;
     timer = std::thread([this] {
         internal::set_thread_name("fw:timer");
+        internal::precise_timers();
         apply_box_priority("timer");
         timer_loop();
     });

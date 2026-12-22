@@ -8,6 +8,7 @@
 
 #if defined(__linux__)
 #include <dirent.h>
+#include <sys/prctl.h>
 #endif
 
 #if defined(__APPLE__)
@@ -71,6 +72,12 @@ void set_thread_name(const std::string& name) {
     pthread_setname_np(name.substr(0, 63).c_str());
 #else
     (void)name;
+#endif
+}
+
+void precise_timers() {
+#if defined(__linux__)
+    prctl(PR_SET_TIMERSLACK, 1UL);
 #endif
 }
 

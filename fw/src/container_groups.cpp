@@ -86,6 +86,7 @@ void Container::Core::start_groups() {
         }
         gr.thread = std::thread([this, &gr] {
             internal::set_thread_name("fw:grp-" + gr.name);
+            internal::precise_timers();
             group_loop(gr);
         });
     }
@@ -141,6 +142,8 @@ void Container::Core::group_loop(GroupRt& gr) {
             emit(Severity::warning, "group '" + gr.name + "': " + why + "; it runs with normal scheduling");
         }
     const std::int64_t p = gr.period_ns;
+    // A declared group starts its cycles on time: it wakes early and waits the rest awake, for up to 5% of its period
+    internal::WakeMargin margin(gr.implicit ? 0 : p / 20);
     std::int64_t next = 0, last_start = 0;
     std::unique_lock<std::mutex> lk(gr.mu);
     while (!gr.stop && !gr.ended) {
@@ -165,8 +168,15 @@ void Container::Core::group_loop(GroupRt& gr) {
             if (clock->simulated()) {  // the clock moves when /clock says so (clock_changed wakes us)
                 const auto w = gr.wakes;
                 gr.cv.wait_for(lk, std::chrono::milliseconds(5), [&] { return gr.stop || gr.wakes != w; });
-            } else {
-                gr.cv.wait_for(lk, std::chrono::nanoseconds(next - now_ros), [&] { return gr.stop; });
+            } else if (const std::int64_t left = next - now_ros; left > margin.ns()) {
+                const SteadyTime until = Steady::now() + std::chrono::nanoseconds(left - margin.ns());
+                gr.cv.wait_until(lk, until, [&] { return gr.stop; });
+                margin.woke(ns(Steady::now() - until));
+            } else {  // on the steady clock: the other one may be set back meanwhile
+                lk.unlock();
+                for (const auto due = Steady::now() + std::chrono::nanoseconds(left); Steady::now() < due;)
+                    internal::spin_pause();
+                lk.lock();
             }
             continue;
         }
@@ -322,6 +332,7 @@ void Container::Core::start_driver(BlockRt& block) {
     auto self = shared_from_this();
     b->driver = std::thread([self, b] {
         internal::set_thread_name("fw:drv-" + b->name);
+        internal::precise_timers();
         self->apply_box_priority("driver '" + b->name + "'");
         DriverCtx ctx(self, b);
         std::string why;
