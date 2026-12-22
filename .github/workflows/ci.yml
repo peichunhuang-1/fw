@@ -75,6 +75,7 @@ jobs:
           cache: npm
           cache-dependency-path: lint/package-lock.json
       - run: lint/lint.sh
+      - run: lint/test_scripts.py
 
   cpp:
     name: C++ build and tests (${{ matrix.arch }})

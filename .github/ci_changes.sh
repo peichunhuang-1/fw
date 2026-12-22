@@ -38,7 +38,7 @@ kind() {
     fw/examples/diffbot_fw | fw/examples/orb_slam3_fw | .gitmodules) echo examples ;;
     # Nothing builds or tests them: plans and notes, the UI lab (run by hand), agents' settings, CI's bots; and
     # release.yml, which a dry run tries (RELEASING.md)
-    docs/* | ui-lab/* | .claude/* | .github/dependabot.yml | .github/workflows/release.yml | .gitignore | .mcp.json) echo none ;;
+    docs/* | ui-lab/* | .claude/* | .github/dependabot.yml | .github/workflows/release.yml | .gitignore | .mcp.json | LICENSE) echo none ;;
     # Only the style's rules, and what editors and git blame read
     lint/* | .prettierrc.json | ruff.toml | .shellcheckrc | fw/.clang-format | .editorconfig | .git-blame-ignore-revs) echo none ;;
     *) if [[ $1 != */* && $1 == *.md ]]; then echo none; else echo unknown; fi ;; # *.md at the top: notes

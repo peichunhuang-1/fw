@@ -19,7 +19,7 @@ says the same. A change that touches several rows runs what each needs.
 
 | The change touches | Pull request | Push to `main` |
 |---|---|---|
-| `docs/`, `ui-lab/`, `.claude/`, `*.md` at the top, `.gitignore`, `.mcp.json`, `.editorconfig`, `.github/dependabot.yml`, `.github/workflows/release.yml` | nothing | nothing |
+| `docs/`, `ui-lab/`, `.claude/`, `*.md` at the top, `LICENSE`, `.gitignore`, `.mcp.json`, `.editorconfig`, `.github/dependabot.yml`, `.github/workflows/release.yml` | nothing | nothing |
 | Code of any kind, wherever it is (`*.cpp`, `*.hpp`, `*.ts`, `*.tsx`, `*.mjs`, `*.css`, `*.py`, `*.sh`), and the style's rules (`lint/`, `fw/.clang-format`, `.prettierrc.json`, `ruff.toml`, `.shellcheckrc`) | style, besides what its row says | the same |
 | `fw/docs/`, `fw/examples/tutorial.yaml` | C++, the docs' tests only | the same |
 | `fw/editor/`, `fw/viewer/`, `fw/host/`, `fw/shared/` | editor | the same |
@@ -32,7 +32,7 @@ says the same. A change that touches several rows runs what each needs.
 | Job | What it checks | Minutes (December 2026) |
 |---|---|---|
 | what the change needs | the table above, and that every shell script is executable | under 1, on every run |
-| style | `lint/lint.sh`: the layout and the simple rules of C++, TypeScript, Python and shell (["Style"](#style)) | under 1 |
+| style | `lint/lint.sh`: the layout and the simple rules of C++, TypeScript, Python and shell (["Style"](#style)); `lint/test_scripts.py`: that the scripts behind this table, the version numbers and the ABI check do what they say | under 1 |
 | C++ (amd64; arm64 on `main`) | the build in `fw-dev` (a compiler warning fails it), then ctest: every test, or the 6 with the label `docs` | 11–15 each, most of it the tests |
 | `.deb` | the package, installed and run in a plain ROS 2 Humble (`accept.sh`); its ABI against the first release of the minor version the source is on (`abi_check.sh`) | 4–12 |
 | editor | the editor's and the viewer's typecheck, unit tests and `.vsix` | 1 |
@@ -52,7 +52,8 @@ Why the table is as it is:
 - A submodule's commit is checked in its own repository's CI. On `main`, the examples job checks the pair on this fw.
 - `release.yml` is not something `ci.yml` can try: a dry run does (next section).
 - A path no rule names runs everything, so a new directory is checked until a rule says otherwise. When you add
-  one, add it to `kind()` in `.github/ci_changes.sh` and to the table here.
+  one, add it to `kind()` in `.github/ci_changes.sh` and to the table here; `lint/test_scripts.py` fails until
+  every file has a rule.
 
 What a change would run: `git diff --no-renames --name-only origin/main... | .github/ci_changes.sh pull_request`
 prints the jobs, and on stderr which files decided it.
