@@ -1,0 +1,13 @@
+# What ThreadSanitizer reports although it is no race (docker/sanitize.sh thread): the libraries below are not built
+# with it, so it does not see how their threads wait for each other. Only for code that is not fw's.
+
+# Cyclone DDS and its RMW: their own atomics, and the locks they hand from thread to thread
+race:libddsc.so
+mutex:libddsc.so
+deadlock:libddsc.so
+race:librmw_cyclonedds_cpp.so
+# rclcpp's logging
+race:libspdlog.so
+mutex:libspdlog.so
+# The executor frees a message that a worker thread of fw has let go of: the count in between is an atomic in rclcpp
+race:rclcpp::Executor::execute_subscription

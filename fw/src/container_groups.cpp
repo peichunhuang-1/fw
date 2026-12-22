@@ -79,11 +79,14 @@ void Container::Core::build_groups() {
 void Container::Core::start_groups() {
     for (auto& gp : groups) {
         GroupRt& gr = *gp;
-        gr.stop = false;
-        gr.seen_ns = std::numeric_limits<std::int64_t>::min();  // a new round: nothing has run yet
-        gr.next_ns = 0;
-        gr.ended = false;
-        gr.exited = false;
+        {
+            std::lock_guard<std::mutex> lk(gr.mu);  // settled and next_due read them meanwhile
+            gr.stop = false;
+            gr.seen_ns = std::numeric_limits<std::int64_t>::min();  // a new round: nothing has run yet
+            gr.next_ns = 0;
+            gr.ended = false;
+            gr.exited = false;
+        }
         gr.thread = std::thread([this, &gr] {
             internal::set_thread_name("fw:grp-" + gr.name);
             group_loop(gr);

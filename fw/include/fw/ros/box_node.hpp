@@ -109,27 +109,23 @@ private:
         std::shared_ptr<rclcpp::GenericSubscription> sub;
         // Deserialized and delivered on the box's workers, in order
         std::shared_ptr<IngressLane> lane;
-        std::uint64_t last_seq = 0;  // the subscription's callback only (one data executor thread)
-        std::uint64_t last_run = 0;
         bool type_logged = false;
+        struct Seen {  // a message's place: its sender's run and its number in it
+            std::uint64_t run = 0, seq = 0;
+        };
         // The shared memory link: wanted while a DDS subscription would exist; the ring it reads
-        // (shm_mu_, gen counts attachments); taken_gen: the shm thread's, so the sequence starts over per attachment
+        // (shm_mu_, gen counts attachments). taken_gen, taken: the shm thread's, the last message of that attachment
         bool shm_wanted = false;
         std::shared_ptr<shm::Reader> reader;
         std::uint64_t shm_gen = 0, taken_gen = 0;
+        Seen taken;
         std::string ring_failed;  // the ring an attachment failed for (logged once), under shm_mu_
         bool link_bad = false;    // its sender uses another transport (the data executor thread only)
         // EOS: the sender's (run id, last sequence number) once it ended; the input ends when that message
         // was seen, or at the deadline (eos_timeout). Guarded by flow_mu_. The highest number seen is kept for the
         // two newest runs, so late messages of a restarted sender's earlier process do not hide the new one's
-        struct RunSeen {
-            std::uint64_t run = 0, seq = 0;
-        };
-        RunSeen seen[2];
-        struct Target {
-            std::uint64_t run = 0, seq = 0;
-        };
-        std::optional<Target> eos_target;
+        Seen seen[2];
+        std::optional<Seen> eos_target;
         void note_seen(std::uint64_t run, std::uint64_t seq);
         std::uint64_t seen_of(std::uint64_t run) const;
         std::chrono::steady_clock::time_point eos_deadline;
@@ -174,8 +170,9 @@ private:
     std::atomic<bool> shm_stop_{false};
     std::mutex shm_mu_;
     void stop_shm();
-    // On the data executor thread: the envelope's header and loss; the rest goes to the input's lane
-    void receive(const std::shared_ptr<In>& in, std::shared_ptr<rclcpp::SerializedMessage> m);
+    // On the data executor thread (a ring's: the shm thread): the envelope's header and loss; the rest goes to the
+    // input's lane. last: the message before it on the same subscription or attachment
+    void receive(const std::shared_ptr<In>& in, In::Seen& last, std::shared_ptr<rclcpp::SerializedMessage> m);
     // On a worker (or inline when the box is not active): deserialize, deliver, note it seen (EOS)
     void deliver(In& in, const rclcpp::SerializedMessage& m);
     void send_ros(std::size_t i, const AnyMsg& msg);

@@ -272,11 +272,13 @@ Result Container::configure() {
     }
     if (!replay_ok) return Result::error;
 
+    bool tapped;
     {
         std::unique_lock<std::shared_timed_mutex> ingress(c.ingress_mu);
         std::unique_lock<std::shared_timed_mutex> blocks(c.blocks_mu);
         c.model = internal::restrict(c.g, whole, c.box_name);
         c.build();
+        tapped = !c.taps.empty();  // here: once the box has its blocks, set_tap may add one at any time
     }
     if (!c.model.remote_out.empty() && !c.egress)
         c.emit(Severity::warning, "box '" + c.box_name +
@@ -286,7 +288,7 @@ Result Container::configure() {
         c.emit(Severity::warning, "box '" + c.box_name +
                                       "' has ROS outputs but no ROS egress; they are not published "
                                       "(run the box through the ROS boundary)");
-    if (!c.taps.empty() && !c.tap_sink)
+    if (tapped && !c.tap_sink)
         c.emit(Severity::warning, "box '" + c.box_name +
                                       "' has taps but no tap sink; tapped messages are serialized "
                                       "and discarded (run the box through the ROS boundary)");

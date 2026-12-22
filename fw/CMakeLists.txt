@@ -12,6 +12,16 @@ endif()
 set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib;$ORIGIN")
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 
+# -DFW_SANITIZE=address,undefined or =thread: the whole build, the tests too, with GCC's or Clang's run-time checks
+set(FW_SANITIZE "" CACHE STRING "Sanitizers to build with (address,undefined or thread)")
+if(FW_SANITIZE)
+  add_compile_options(-fsanitize=${FW_SANITIZE} -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+  add_link_options(-fsanitize=${FW_SANITIZE})
+  if(FW_SANITIZE STREQUAL "thread")
+    add_compile_options(-include ${CMAKE_CURRENT_SOURCE_DIR}/tests/tsan_waits.hpp)
+  endif()
+endif()
+
 # The core (descriptors, registry, scheduler) does not depend on ROS 2 and builds and tests anywhere.
 # The ROS boundary (LifecycleNode, clock, pub/sub) is a separate target, built only when rclcpp is found.
 find_package(Threads REQUIRED)
@@ -460,6 +470,9 @@ if(BUILD_TESTING)
   add_executable(test_container tests/test_container.cpp)
   target_link_libraries(test_container PRIVATE fw_core)
   add_test(NAME container COMMAND test_container)
+  add_executable(test_lifecycle tests/test_lifecycle.cpp)
+  target_link_libraries(test_lifecycle PRIVATE fw_core)
+  add_test(NAME lifecycle COMMAND test_lifecycle)
   add_executable(test_boxes tests/test_boxes.cpp)
   target_link_libraries(test_boxes PRIVATE fw_core)
   add_test(NAME boxes COMMAND test_boxes)
@@ -546,6 +559,9 @@ if(BUILD_TESTING)
   add_executable(test_text tests/test_text.cpp)
   target_link_libraries(test_text PRIVATE fw_graph)
   add_test(NAME text COMMAND test_text)
+  add_executable(test_runtime_dir tests/test_runtime_dir.cpp)
+  target_link_libraries(test_runtime_dir PRIVATE fw_graph)
+  add_test(NAME runtime_dir COMMAND test_runtime_dir)
   add_executable(test_yaml_edit tests/test_yaml_edit.cpp)
   target_link_libraries(test_yaml_edit PRIVATE fw_graph)
   add_test(NAME yaml_edit COMMAND test_yaml_edit)
@@ -634,6 +650,8 @@ if(BUILD_TESTING)
             "${fw_odd_scratch}/cli_arguments")
   set_tests_properties(cli_arguments PROPERTIES TIMEOUT 120)
   # The spec reference page has every kind and key of fw spec schema, zh and en
+  add_test(NAME stats_json
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_stats_json.py ${CMAKE_CURRENT_SOURCE_DIR})
   add_test(NAME spec_doc
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_spec_doc.py $<TARGET_FILE:fw> ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(spec_doc PROPERTIES TIMEOUT 60)
@@ -1039,7 +1057,7 @@ endif()
 # the docs' and these, which run no box: a new test has it until it is named here.
 set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
 manifest_ros|rules|line_ends|full_disk|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
-graph_file|text|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
+graph_file|runtime_dir|stats_json|text|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
   set(fw_domain 1)

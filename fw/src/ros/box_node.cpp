@@ -413,12 +413,14 @@ void BoxNode::attach_shm(const std::shared_ptr<In>& in) {
         for (const auto& st : it->second)
             if (st.topic == in->ep.topic) ring = st.ring;
     }
-    if (ring.empty() || !bell_) return;
+    if (ring.empty()) return;
+    std::shared_ptr<shm::Doorbell> bell;
     {
         std::lock_guard<std::mutex> lk(shm_mu_);
-        if (!in->shm_wanted || (in->reader && in->reader->ring() == ring)) return;
+        if (!bell_ || !in->shm_wanted || (in->reader && in->reader->ring() == ring)) return;
+        bell = bell_;
         try {
-            in->reader = std::make_shared<shm::Reader>(ring, reader_key(box_.box(), in->ep.latest), *bell_,
+            in->reader = std::make_shared<shm::Reader>(ring, reader_key(box_.box(), in->ep.latest), *bell,
                                                        in->ep.latest);
             ++in->shm_gen;
             in->ring_failed.clear();
@@ -431,7 +433,7 @@ void BoxNode::attach_shm(const std::shared_ptr<In>& in) {
             return;
         }
     }
-    bell_->ring();  // what was written before it attached
+    bell->ring();  // what was written before it attached
 }
 
 // The box's shm thread: every ring's new messages, then asleep until a sender rings
@@ -454,8 +456,7 @@ void BoxNode::shm_loop() {
         for (auto& t : rings) {
             if (t.in->taken_gen != t.gen) {  // a new attachment: its sequence starts over, as a new subscription's
                 t.in->taken_gen = t.gen;
-                t.in->last_seq = 0;
-                t.in->last_run = 0;
+                t.in->taken = {};
             }
             for (int n = 0; n < 64; ++n) {  // then the next ring, so that none waits behind a busy one
                 auto m = std::make_shared<rclcpp::SerializedMessage>();
@@ -466,7 +467,7 @@ void BoxNode::shm_loop() {
                 });
                 if (!took) break;
                 any = true;
-                receive(t.in, std::move(m));
+                receive(t.in, t.in->taken, std::move(m));
             }
         }
         if (!any) bell_->sleep_unless_rung_since(seen);
@@ -500,7 +501,7 @@ void BoxNode::apply_flow(const std::string& source, std::vector<std::size_t>& en
             // one the state names, or there is none
             if (in->ep.topic != st.topic || in->eos_reported) continue;
             if (!in->eos_target) {
-                in->eos_target = In::Target{st.run, st.sent};  // only messages of that run count
+                in->eos_target = In::Seen{st.run, st.sent};  // only messages of that run count
                 in->eos_deadline = std::chrono::steady_clock::now() +
                                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                        box_.box_spec().eos_timeout);
@@ -884,13 +885,16 @@ void BoxNode::subscribe(const std::shared_ptr<In>& in) {
         attach_shm(in);
         return;
     }
-    in->last_seq = 0;  // a new subscription: the sequence starts over, no loss is counted
-    in->last_run = 0;
     rclcpp::SubscriptionOptions so;
     so.callback_group = data_group_;
+    // The sequence is the subscription's own: a new one starts over and counts no loss, whatever a callback of the one
+    // before it is still doing
     in->sub = create_generic_subscription(
         in->ep.topic, kEnvelopeType, qos_of(in->ep),
-        [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive(in, std::move(m)); }, so);
+        [this, in, last = In::Seen{}](std::shared_ptr<rclcpp::SerializedMessage> m) mutable {
+            receive(in, last, std::move(m));
+        },
+        so);
 }
 
 void BoxNode::unsubscribe(In& in) {
@@ -931,11 +935,20 @@ void BoxNode::close_remote() {
         ros_ins.swap(ros_ins_);
     }
     for (auto& in : ros_ins) in->sub.reset();
-    for (auto& in : ins_) unsubscribe(*in);
-    bell_.reset();
+    // The data executor may be in on_flow or in the timer of the ends meanwhile: it reads the inputs under these locks
+    std::vector<std::shared_ptr<In>> ins;
+    {
+        std::scoped_lock lk(flow_mu_, shm_mu_);
+        ins.swap(ins_);
+    }
+    for (auto& in : ins) unsubscribe(*in);
+    {
+        std::lock_guard<std::mutex> lk(shm_mu_);
+        bell_.reset();
+    }
     ros_ins.clear();
     ros_outs_.clear();
-    ins_.clear();
+    ins.clear();
     outs_.clear();
 }
 
@@ -972,7 +985,7 @@ std::size_t BoxNode::send(std::size_t i, const AnyMsg& msg) {
 }
 
 // The data executor thread: the envelope's header and loss here, the rest on the input's lane
-void BoxNode::receive(const std::shared_ptr<In>& in, std::shared_ptr<rclcpp::SerializedMessage> m) {
+void BoxNode::receive(const std::shared_ptr<In>& in, In::Seen& last, std::shared_ptr<rclcpp::SerializedMessage> m) {
     EnvelopeView v;
     if (!decode_envelope(*m, v)) {
         box_.note_remote(in->index, RemoteEvent::malformed);
@@ -980,10 +993,9 @@ void BoxNode::receive(const std::shared_ptr<In>& in, std::shared_ptr<rclcpp::Ser
     }
     // Sequence: a gap is loss on the way; a new run id means the sender was restarted and counts afresh. A
     // latest subscription keeps only the newest message, so what it skips is not loss
-    if (!in->ep.latest && in->last_seq && in->last_run == v.run && v.seq > in->last_seq + 1)
-        box_.note_remote(in->index, RemoteEvent::lost, v.seq - in->last_seq - 1);
-    in->last_seq = v.seq;
-    in->last_run = v.run;
+    if (!in->ep.latest && last.seq && last.run == v.run && v.seq > last.seq + 1)
+        box_.note_remote(in->index, RemoteEvent::lost, v.seq - last.seq - 1);
+    last = {v.run, v.seq};
     auto work = [this, in, m] { deliver(*in, *m); };
     // Given up for a newer one of the same input: that one is noted seen after it is delivered (the highest number
     // counts), so the end still waits for it

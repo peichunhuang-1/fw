@@ -45,6 +45,12 @@
 
 extern char** environ;
 
+#ifdef __SANITIZE_THREAD__
+// These tests spin their boxes with several threads. rclcpp runs an input's callbacks one after the other all the same
+// (its group is MutuallyExclusive), but by an atomic that ThreadSanitizer does not see in a library not built with it
+extern "C" const char* __tsan_default_suppressions() { return "race:fw::ros::BoxNode::receive("; }
+#endif
+
 using namespace std::chrono_literals;
 using Int32 = std_msgs::msg::Int32;
 using PoseStamped = geometry_msgs::msg::PoseStamped;
@@ -506,6 +512,50 @@ TEST_CASE(eos_after_the_sender_restarted) {
     exec.cancel();
     th.join();
     b->shutdown();
+}
+
+// The data executor reads the box's inputs while a transition takes them away
+// (docs/plans/issues/2026-12-23-cleanup-while-senders-speak.md)
+TEST_CASE(a_box_is_cleaned_up_while_its_senders_speak) {
+    constexpr int kInputs = 40;
+    fw::GraphSpec g;
+    g.box("ua");
+    g.box("ub");
+    for (int i = 0; i < kInputs; ++i) {
+        const std::string k = std::to_string(i);
+        g.add("r" + k, "relay", "ua").add("k" + k, "collect", "ub").connect("r" + k + ".y", "k" + k + ".x");
+    }
+    auto raw = rclcpp::Node::make_shared("speaking_sender");
+    rclcpp::QoS q{rclcpp::KeepLast(1)};
+    q.reliable().transient_local();
+    auto flow = raw->create_generic_publisher("/fw/ua/flow", fw::ros::kFlowType, q);
+    std::atomic<bool> stop{false};
+    std::thread speaker([&] {  // every output ended after 3 messages that never come, each time in a new run
+        for (std::uint64_t run = 1; !stop; ++run) {
+            const std::string ring = over_shm() ? "/fw_no_ring_" + std::to_string(run) : "";
+            std::vector<fw::ros::FlowOutputState> outs;
+            for (int i = 0; i < kInputs; ++i)
+                outs.push_back({"/fw/ua/r" + std::to_string(i) + "/y", true, 3, run, true, ring});
+            rclcpp::SerializedMessage m;
+            fw::ros::encode_flow(m, "ua", outs);
+            flow->publish(m);
+            std::this_thread::sleep_for(200us);
+        }
+    });
+    for (int round = 0; round < 10; ++round) {
+        auto b = make_box(g, "ub");
+        Spinner spin({b});
+        CHECK(up({b}));
+        CHECK(wait_until([&] { return flow->get_subscription_count() == 1; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5 + 7 * round));
+        if (round % 2 == 0) {
+            CHECK(b->deactivate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+            CHECK(b->cleanup().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED);
+        }
+        CHECK(b->shutdown().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_FINALIZED);
+    }
+    stop = true;
+    speaker.join();
 }
 
 TEST_CASE(eos_source_into_another_box_latest_only) {

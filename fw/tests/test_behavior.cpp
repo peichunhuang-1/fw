@@ -800,7 +800,8 @@ TEST_CASE(queue_overflow_makes_the_block_degraded) {
     const auto* h = health(s, "nav");
     CHECK(h && h->health == fw::Health::degraded);
     CHECK(b.c->deactivate() == fw::Result::ok && b.c->activate() == fw::Result::ok);
-    const auto* h2 = health(b.c->stats(), "nav");
+    const auto after = b.c->stats();
+    const auto* h2 = health(after, "nav");
     CHECK(h2 && h2->health == fw::Health::ok);  // cleared at activate
 }
 

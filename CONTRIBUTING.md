@@ -126,6 +126,11 @@ before a release. So run the tests that can race on this machine first, the way 
 - For what a change is about, take fewer tests and more runs: `fw/docker/stress.sh 50 -R '^fw_sim'`.
 - Run it for a change to `fw/src/`, `fw/include/`, `fw/tools/`, or to a test that runs boxes. A test that fails
   there is handled as one that failed on CI (next section): CI would have met it some day.
+- For a change to threads, locks or who owns what (`fw/src/container*`, `fw/src/ros/`), also
+  `fw/docker/sanitize.sh thread` and `fw/docker/sanitize.sh address`: every test in a build with the compiler's
+  run-time checks, which name a race or a use after free even when nothing went wrong. Each takes a few minutes, and
+  the first time as long as a build of everything. A report about a library that is not fw's goes into
+  `fw/tests/tsan.supp`, with why it is no race; one about fw's code is fixed.
 - The label `timing` is on every test but the docs' and those `fw_untimed_tests` names in `fw/CMakeLists.txt`
   (compile checks, `fw spec`, data only): the tests that run threads, clocks, processes or DDS. A new test has it
   until it is named there; name it there only if it runs no box.
