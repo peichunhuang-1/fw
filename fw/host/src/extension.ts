@@ -23,6 +23,7 @@ import {
 } from "./versions";
 import type { LocalImage, RemoteRelease, SelfUpdateInfo, VersionChoice } from "./versions";
 
+const DEV_CONTAINERS_ID = "ms-vscode-remote.remote-containers";
 const PULL_TIMEOUT_MS = 10 * 60_000;
 const SELF_UPDATE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const LAST_CHECK_KEY = "fwHost.lastSelfUpdateCheck";
@@ -161,13 +162,49 @@ async function newProjectCommand(): Promise<void> {
     openLocal,
   );
   if (action === openContainer) {
-    try {
-      await vscode.commands.executeCommand("remote-containers.openFolder", uri);
-    } catch {
-      await vscode.commands.executeCommand("vscode.openFolder", uri);
-    }
+    await openInContainer(uri);
   } else if (action === openLocal) {
     await vscode.commands.executeCommand("vscode.openFolder", uri);
+  }
+}
+
+/** Opens the project in its dev container. Without the Dev Containers extension it offers to install it: opened on
+ *  this computer instead, the project has no fw and nothing says why. */
+async function openInContainer(uri: vscode.Uri): Promise<void> {
+  const open = () => vscode.commands.executeCommand("remote-containers.openFolder", uri);
+  const openLocal = "Open Folder Here";
+  let why: string;
+  try {
+    await open();
+    return;
+  } catch (e) {
+    why = e instanceof Error ? e.message : String(e);
+  }
+  const missing = !vscode.extensions.getExtension(DEV_CONTAINERS_ID);
+  const install = "Install Dev Containers";
+  const pick = await vscode.window.showWarningMessage(
+    missing
+      ? "The project opens in its container with the Dev Containers extension, which is not installed. fw is in the " +
+          "container: opened on this computer, the project has no fw."
+      : `The project did not open in its container: ${why}`,
+    { modal: true },
+    ...(missing ? [install, openLocal] : [openLocal]),
+  );
+  if (pick === openLocal) {
+    await vscode.commands.executeCommand("vscode.openFolder", uri);
+  } else if (pick === install) {
+    try {
+      await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: "Installing Dev Containers…" },
+        () => vscode.commands.executeCommand("workbench.extensions.installExtension", DEV_CONTAINERS_ID),
+      );
+      await open();
+    } catch (e) {
+      void vscode.window.showErrorMessage(
+        `fw: ${e instanceof Error ? e.message : String(e)}. Install the Dev Containers extension (${DEV_CONTAINERS_ID}), ` +
+          `then open ${uri.fsPath} and run Dev Containers: Reopen in Container.`,
+      );
+    }
   }
 }
 
@@ -273,13 +310,16 @@ async function upgradeProjectCommand(): Promise<void> {
   const dcFile = path.join(projectDir, ".devcontainer", "devcontainer.json");
   const dcText = fs.existsSync(dcFile) ? fs.readFileSync(dcFile, "utf8") : null;
   if (needsRobotsMigrate(dcText, target)) {
-    const run = "Update devcontainer.json";
+    const run: vscode.MessageItem = { title: "Update devcontainer.json" };
+    const later: vscode.MessageItem = { title: "Later", isCloseAffordance: true };
+    // modal: a notification hides itself after some seconds, with the version changed and the mount not
     const pick = await vscode.window.showInformationMessage(
       `${target} mounts the shared robots folder (~/.local/share/fw/assets/robots) at /robots: ` +
         `${path.basename(projectDir)}'s devcontainer.json does not yet. Update it now with fw robots migrate ` +
         "(your other settings stay)?",
+      { modal: true },
       run,
-      "Later",
+      later,
     );
     if (pick === run) {
       const ids = process.getuid && process.getgid ? { uid: process.getuid(), gid: process.getgid() } : null;
