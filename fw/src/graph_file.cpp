@@ -1116,8 +1116,7 @@ private:
         auto inner_block = [&](std::string& ref) {
             if (ref.find('/') == std::string::npos) return true;
             const auto dot = ref.find('.');
-            std::string b = ref.substr(0, dot);
-            for (std::size_t i; (i = b.find('/')) != std::string::npos;) b.replace(i, 1, kSubgraphSeparator);
+            const std::string b = flattened_name(ref.substr(0, dot));
             if (!origins_.count(b)) return false;
             ref = b + (dot == std::string::npos ? std::string() : ref.substr(dot));
             return true;
@@ -1166,10 +1165,8 @@ private:
         // flattened names) takes both
         for (const auto& p : probe_taps_) {
             const auto slash = p.ref.rfind('/');
-            std::string inst_name = slash == std::string::npos ? std::string() : p.ref.substr(0, slash);
-            for (std::size_t i; (i = inst_name.find('/')) != std::string::npos;)
-                inst_name.replace(i, 1, kSubgraphSeparator);
-            const auto it = instances_.find(inst_name);
+            const auto it = instances_.find(slash == std::string::npos ? std::string()
+                                                                       : flattened_name(p.ref.substr(0, slash)));
             if (slash == std::string::npos || it == instances_.end()) {
                 error(p.at, "tap probe '" + p.ref + "': a probe is named <instance>/<probe>, and '" +
                                 (slash == std::string::npos ? p.ref : p.ref.substr(0, slash)) +

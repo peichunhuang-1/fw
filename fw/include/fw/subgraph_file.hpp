@@ -54,6 +54,12 @@ struct PackageIndex;
 // Between an instance's name and an inner name in the flattened graph: left_ctrl__speed
 inline constexpr const char* kSubgraphSeparator = "__";
 
+// The flattened name of an instance, or of a block inside one, given as a path: nav/left_ctrl -> nav__left_ctrl
+inline std::string flattened_name(std::string path) {
+    for (std::size_t i; (i = path.find('/')) != std::string::npos;) path.replace(i, 1, kSubgraphSeparator);
+    return path;
+}
+
 // Where a flattened block, group or resource was written
 struct SubgraphOrigin {
     std::vector<std::string> instance_path;  // outermost first: {"left_ctrl"}, or {"nav", "left_ctrl"} when nested
