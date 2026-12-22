@@ -1,4 +1,4 @@
-"""Phase 1 E2E verification: FwBlocks.cmake (split types lib, headers, assets, launch, docs), Manifest v2,
+"""fw pack and what it packs, end to end: FwBlocks.cmake (split types lib, headers, assets, launch, docs), Manifest v2,
 fw packages (overlay shadowing + ABI status), pkg:// trees, cross-package fw types/scaffold/build,
 RO/RW FW_RUNTIME_DIR separation, and fw pack (.deb) lifecycle.
 
@@ -337,6 +337,11 @@ check(ov_pp is not None and ov_pp["version"] == "9.9.9" and ov_pp["abi_status"] 
 # 3b. fw docs show from installed .deb (without provider source)
 r = run([fw_bin, "docs", "show", "pkg_provider/SensorSample", "--json"], env=installed_env)
 check(r.returncode == 0 and json.loads(r.stdout)["type"]["package"] == "pkg_provider", f"docs show installed type: {r.stdout} {r.stderr}")
+r = run([fw_bin, "docs", "list", "--trees", "--package", "pkg_provider"], env=installed_env)
+check(r.returncode == 0 and r.stdout.split() == ["pkg://pkg_provider/check.tree.yaml"], f"docs list --trees of an installed package: {r.stdout} {r.stderr}")
+r = run([fw_bin, "docs", "list", "--trees", "--subgraphs", "--package", "no_such_pkg", "--json"], env=installed_env)
+listed = json.loads(r.stdout)
+check(listed["trees"] == [] and listed["subgraphs"] == [], f"docs list of a package that is not there: {listed}")
 
 # 3c. fw check on read-only installed graph (zero writes to RO prefix)
 rw_dir = os.path.join(scratch, "runtime_rw")

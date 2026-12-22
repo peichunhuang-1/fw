@@ -1,4 +1,4 @@
-// fw doctor, fw completion, and structured subcommand --help (Phase 0).
+// fw doctor, fw completion, and structured subcommand --help.
 #include "cli.hpp"
 #include "ros_env.hpp"
 
@@ -67,7 +67,7 @@ int print_command_help(const std::string& cmd) {
     if (cmd == "docs") {
         std::printf(
             "usage: fw docs [--path]\n"
-            "       fw docs generate [--root <project>] [--out <dir>] [--format md|html|json|all]\n"
+            "       fw docs generate [--root <project>] [--out <dir>] [--format md|html|json|all] [--manifest <file>]\n"
             "       fw docs list [--types] [--blocks] [--subgraphs] [--trees] [--package <pkg>] [--root <project>] [--json]\n"
             "       fw docs show <id-or-name> [--expand] [--root <project>] [--json]\n"
             "\n"

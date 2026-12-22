@@ -1,4 +1,4 @@
-// The fw command line tool (§5): one executable; tools/fw/<command>.cpp has each of its commands, cli.hpp
+// The fw command line tool: one executable; tools/fw/<command>.cpp has each of its commands, cli.hpp
 // what they share, usage() below lists them.
 #ifdef FW_WITH_ROS_WRITERS
 #include <rclcpp/rclcpp.hpp>
@@ -25,7 +25,7 @@ int usage() {
                  "                    the graph may run in it; starts nothing)\n"
                  "       fw new <name> [--path <dir>]\n"
                  "       fw docs [--path]                         (the documentation of this fw version)\n"
-                 "       fw docs generate [--root <project>] [--out <dir>] [--format md|html|json|all]\n"
+                 "       fw docs generate [--root <project>] [--out <dir>] [--format md|html|json|all] [--manifest <file>]\n"
                  "       fw docs list [--types] [--blocks] [--subgraphs] [--trees] [--package <pkg>] [--root <project>] [--json]\n"
                  "       fw docs show <id-or-name> [--expand] [--root <project>] [--json]\n"
                  "       fw doctor [--root <project>] [--json]    (check ROS 2, doxygen, docs, and fw packages)\n"
@@ -66,7 +66,7 @@ using namespace fw_cli;  // main() as it was beside fw.cpp's anonymous namespace
 
 int main(int argc, char** argv) {
 #ifdef FW_WITH_ROS_WRITERS
-    fw::ros::register_fs_writers();  // out://, state:// (§4.8)
+    fw::ros::register_fs_writers();  // out://, state://
 #endif
     if (argc < 2) return usage();
     if (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0) return print_command_help("");

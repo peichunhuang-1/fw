@@ -1314,7 +1314,16 @@ DocType build_nested_struct_type(const ParsedStruct& ps, const ParsedDoxygen& do
     return nt;
 }
 
-// Fuse optional fw_manifest.json (manifest v1 / v2) into DocIndex
+std::vector<std::string> strings_of(const JsonVal& object, const char* key) {
+    std::vector<std::string> out;
+    if (const auto* arr = object.get(key); arr && arr->kind == JsonVal::Kind::arr_v)
+        for (const auto& s : arr->arr)
+            if (s.kind == JsonVal::Kind::str_v) out.push_back(s.s);
+    return out;
+}
+
+// What the package's fw_manifest.json adds, when there is one: the types' wire types and views, the blocks, and the
+// sub-graphs and trees it installs
 void fuse_manifest_json(const fs::path& manifest_path, DocIndex& idx) {
     std::string text;
     if (!read_file_text(manifest_path, text)) return;
@@ -1341,6 +1350,9 @@ void fuse_manifest_json(const fs::path& manifest_path, DocIndex& idx) {
             if (const std::string v = mt.str("view"); !v.empty()) dt.view = v;
         }
     }
+
+    for (const auto& s : strings_of(root, "subgraphs")) idx.subgraphs.push_back("pkg://" + idx.package + "/" + s);
+    for (const auto& t : strings_of(root, "trees")) idx.trees.push_back("pkg://" + idx.package + "/" + t);
 
     // Extract blocks and build Used By reverse index
     std::map<std::string, std::set<std::string>> used_by;
@@ -2021,17 +2033,15 @@ std::string to_json(const DocIndex& idx) {
         write_ps("serves", b.serves);
         out << "}";
     }
-    out << "\n],\"subgraphs\":[";
-    for (std::size_t i = 0; i < idx.subgraphs.size(); ++i) {
-        if (i) out << ",";
-        out << json_escape(idx.subgraphs[i]);
-    }
-    out << "],\"trees\":[";
-    for (std::size_t i = 0; i < idx.trees.size(); ++i) {
-        if (i) out << ",";
-        out << json_escape(idx.trees[i]);
-    }
-    out << "]}\n";
+    out << "\n]";
+    auto write_names = [&](const char* key, const std::vector<std::string>& names) {
+        out << ",\"" << key << "\":[";
+        for (std::size_t i = 0; i < names.size(); ++i) out << (i ? "," : "") << json_escape(names[i]);
+        out << "]";
+    };
+    write_names("subgraphs", idx.subgraphs);
+    write_names("trees", idx.trees);
+    out << "}\n";
     return out.str();
 }
 
@@ -2071,12 +2081,8 @@ bool parse_index_json(const std::string& json_text, DocIndex& out, std::string& 
             out.blocks.push_back(std::move(db));
         }
     }
-    if (const auto* arr = root.get("subgraphs"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& s : arr->arr)
-            if (s.kind == JsonVal::Kind::str_v) out.subgraphs.push_back(s.s);
-    if (const auto* arr = root.get("trees"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& s : arr->arr)
-            if (s.kind == JsonVal::Kind::str_v) out.trees.push_back(s.s);
+    out.subgraphs = strings_of(root, "subgraphs");
+    out.trees = strings_of(root, "trees");
     return true;
 }
 

@@ -3,8 +3,9 @@
 //   fw docs [--path]
 //       The folder of the user documentation of this fw version (en/ in English, the rest in Chinese): $FW_DOCS_DIR,
 //       else share/fw/docs next to this executable's bin/, else the source tree's docs/ (a build tree's fw).
-//   fw docs generate [--root <project>] [--out <dir>] [--format md|html|json|all]
-//       Generates ROS Message Wiki style Markdown / HTML / JSON docs from this project's types/ and params/ headers.
+//   fw docs generate [--root <project>] [--out <dir>] [--format md|html|json|all] [--manifest <file>]
+//       Generates ROS Message Wiki style Markdown / HTML / JSON docs from this project's types/ and params/ headers;
+//       its blocks, sub-graphs and trees from its manifest (default: the installed one).
 //   fw docs list [--types] [--blocks] [--subgraphs] [--trees] [--package <pkg>] [--root <project>] [--json]
 //       Lists documented types (and blocks/subgraphs/trees) across the project, installed packages, and built-in fw.
 //   fw docs show <id-or-name> [--expand] [--root <project>] [--json]
@@ -166,7 +167,6 @@ fw::doc::DocIndex collect_all_docs(const std::string& root, std::vector<std::str
         }
     }
 
-    // Built-in fw API docs
     if (const auto api = builtin_api_docs_dir()) {
         fw::doc::DocIndex fw_idx;
         std::string err;
@@ -181,11 +181,13 @@ fw::doc::DocIndex collect_all_docs(const std::string& root, std::vector<std::str
 
 int docs_generate(int argc, char** argv) {
     std::string root, out_dir, format = "all";
+    std::optional<fs::path> manifest;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--root" && i + 1 < argc) root = argv[++i];
         else if (a == "--out" && i + 1 < argc) out_dir = argv[++i];
         else if (a == "--format" && i + 1 < argc) format = argv[++i];
+        else if (a == "--manifest" && i + 1 < argc) manifest = argv[++i];
         else {
             std::fprintf(stderr, "fw docs generate: unknown option '%s'\n", a.c_str());
             return 2;
@@ -197,13 +199,18 @@ int docs_generate(int argc, char** argv) {
         return 1;
     }
     if (out_dir.empty()) out_dir = (fs::path(root) / ".fw" / "docs").string();
+    if (std::error_code ec; manifest && !fs::is_regular_file(*manifest, ec)) {
+        std::fprintf(stderr, "fw docs generate: no manifest at %s\n", manifest->c_str());
+        return 1;
+    }
 
     const std::string pkg = package_name(root);
+    if (!manifest) manifest = find_project_manifest(root, pkg);
     const std::string ver = package_version_of(root);
     fw::doc::DocIndex idx;
     std::string err;
-    if (!fw::doc::build_project_doc_index(root, pkg.empty() ? fs::path(root).filename().string() : pkg, ver, FW_VERSION,
-                                          find_project_manifest(root, pkg), idx, err)) {
+    if (!fw::doc::build_project_doc_index(root, pkg.empty() ? fs::path(root).filename().string() : pkg, ver, FW_VERSION, manifest,
+                                          idx, err)) {
         std::fprintf(stderr, "fw docs generate: %s\n", err.c_str());
         return 1;
     }
@@ -246,6 +253,10 @@ int docs_list(int argc, char** argv) {
         merged.blocks.erase(std::remove_if(merged.blocks.begin(), merged.blocks.end(),
                                            [&](const auto& b) { return b.package != pkg_filter; }),
                             merged.blocks.end());
+        const std::string prefix = "pkg://" + pkg_filter + "/";
+        for (auto* names : {&merged.subgraphs, &merged.trees})
+            names->erase(std::remove_if(names->begin(), names->end(), [&](const auto& n) { return n.rfind(prefix, 0) != 0; }),
+                         names->end());
     }
     if (!f_types) merged.types.clear();
     if (!f_blocks) merged.blocks.clear();

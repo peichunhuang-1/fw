@@ -1,4 +1,4 @@
-// Doxygen XML + fw registration documentation engine (Phase 0).
+// Doxygen XML + fw registration documentation engine.
 //
 // Standalone library: depends only on the C++17 standard library and tinyxml2 so fw_docgen can build and generate
 // builtin_types.inc before the fw CLI is compiled (zero circular build dependency).
@@ -118,7 +118,7 @@ struct DocIndex {
     std::vector<DocType> types;
     std::vector<DocAlias> aliases;
     std::vector<DocBlock> blocks;
-    // Reserved for Phase 1 / Phase 2 manifest v2 integration
+    // The sub-graphs and trees the package installs, as a graph names them: pkg://<package>/<path>
     std::vector<std::string> subgraphs;
     std::vector<std::string> trees;
 };
