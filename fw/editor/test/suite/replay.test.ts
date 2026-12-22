@@ -46,7 +46,7 @@ const text = (s: TreeSession, selector: string) => s.probe({ action: "text", sel
 
   suiteSetup(() => {
     fs.mkdirSync(path.dirname(setupScript), { recursive: true });
-    const prefixes = [process.env.FW_TEST_SAMPLE, path.join(root, "install")].filter(Boolean).join(":");
+    const prefixes = [process.env.FW_TEST_SAMPLE, path.join(root, "install"), path.join(root, "opt")].filter(Boolean).join(":");
     fs.writeFileSync(setupScript, `export PATH="${process.env.FW_BIN_DIR}:$PATH"\nexport AMENT_PREFIX_PATH="${prefixes}"\n`);
     fs.mkdirSync(trees, { recursive: true });
     fs.copyFileSync(path.join(fixtures, "replay_root.tree.yaml"), rootTree.fsPath);
@@ -154,5 +154,49 @@ const text = (s: TreeSession, selector: string) => s.probe({ action: "text", sel
     for (const g of vscode.window.tabGroups.all)
       for (const t of g.tabs) if (t.input instanceof vscode.TabInputWebview || String(t.label).includes("main-ffeeddcc")) await vscode.window.tabGroups.close(t);
     await until("unbound", () => tab.replayBound, (b) => b === null);
+  });
+
+  // A block of an installed sub-graph runs a tree of its package: the recording names it pkg://<pkg>/<rel>
+  test("the viewer's Open tree on an installed package's tree: its file, its SubTree's, and the recorded copy without it", async () => {
+    const a = await editorApi();
+    const real = (await (await viewerApi()).openReplay([recording]))!;
+    // The same recording, made by a block whose trees are installed (graphs/trees/ is installed as share/<pkg>/trees/)
+    const pkg = "pkg://replay_pkg/";
+    const h = new Proxy(real, { get: (t, k) => {
+      if (k === "blocks") return () => t.blocks().map((b) => ({ ...b, tree: b.tree.replace(/^trees\//, pkg) }));
+      if (k === "attachments") return async () => (await t.attachments()).map((x) => ({ ...x, name: x.name.replace(/^trees\/trees\//, `trees/${pkg}`) }));
+      const v = Reflect.get(t, k, t) as unknown;
+      return typeof v === "function" ? v.bind(t) : v;
+    } });
+    const share = path.join(root, "opt", "share", "replay_pkg");
+    fs.mkdirSync(path.join(share, "trees"), { recursive: true });
+    for (const f of ["replay_root.tree.yaml", "replay_sub.tree.yaml"]) fs.copyFileSync(path.join(fixtures, f), path.join(share, "trees", f));
+    const link = a.trees!.viewer;
+    const replays = link.replays;
+    link.replays = () => [h];
+    (link as unknown as { trees: Map<string, unknown> }).trees.delete(real.id);  // read again, with these names
+    try {
+      const open = () => vscode.commands.executeCommand("fw.tree.openReplay", { replay: h.id, block: "main/nav" });
+      await open();
+      const tab = (await until("the installed tree's tab", () => a.trees!.session(vscode.Uri.file(path.join(share, "trees", "replay_root.tree.yaml")))))!;
+      assert.equal(tab.rel, `${pkg}replay_root.tree.yaml`);
+      h.setCursor(ms(250));
+      await until("the root running", () => status(tab, ""), (v) => v === "running");
+      assert.equal(await tab.probe({ action: "dblclick", selector: card("1") }), true);
+      const sub = (await until("its SubTree's tab", () => a.trees!.session(vscode.Uri.file(path.join(share, "trees", "replay_sub.tree.yaml")))))!;
+      assert.equal(sub.replayBound?.instance, "nav/s");
+      // Not installed here (someone else's recording): the recorded copy, still named as fw names it
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await until("closed", () => a.trees!.sessionsNow().length, (n) => n === 0);
+      fs.rmSync(share, { recursive: true, force: true });
+      await open();
+      const copy = (await until("the recorded copy", () => a.trees!.sessionsNow()[0]))!;
+      assert.ok(copy.isRecorded);
+      assert.equal(copy.rel, `${pkg}replay_root.tree.yaml`);
+      await until("its cards", () => count(copy, ".tree-card"), (n) => n > 0);
+    } finally {
+      link.replays = replays;
+      fs.rmSync(share, { recursive: true, force: true });
+    }
   });
 });

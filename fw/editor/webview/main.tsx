@@ -16,6 +16,7 @@ import { NO_PARAMS } from "./graph/panels";
 import type { ParamsState } from "./graph/panels";
 import { Canvas } from "./graph/canvas";
 import { Palette } from "./graph/palette";
+import { PageGuard, tellPageErrors } from "./page_guard";
 
 const FOCUS = document.body.dataset.group ?? null;  // a group's own tab (§4.3 groups)
 
@@ -149,4 +150,10 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+tellPageErrors((e) => host.postMessage(e));
+// The tests' questions while the page says it could not be drawn: App, which answers them, is gone then
+if (document.body.hasAttribute("data-probe"))
+  window.addEventListener("message", ({ data }: MessageEvent<ToWebview>) => {
+    if (data.type === "probe" && document.getElementById("page-error")) void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
+  });
+createRoot(document.getElementById("root")!).render(<PageGuard tell={(e) => host.postMessage(e)}><App /></PageGuard>);

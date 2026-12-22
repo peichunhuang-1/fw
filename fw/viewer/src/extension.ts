@@ -70,12 +70,15 @@ function handle(p: ReplayPanel): ReplayHandle | undefined {
   };
 }
 
+let log: vscode.OutputChannel | undefined;  // what went wrong in a page
+
 // The fw editor shows a block's tree (S3-1), by its command fw.tree.openReplay; nothing of it is imported here
 const editorThere = () => vscode.extensions.getExtension("fw.fw-graph-editor") !== undefined;
 
 function track(p: ReplayPanel, context: vscode.ExtensionContext) {
   p.canOpenTree = editorThere();
   p.layoutStore = context.workspaceState;
+  p.log = log;
   panels.add(p);
   p.onDidChangeBlocks(() => changed.fire());
   void p.ready.then(() => changed.fire());
@@ -137,6 +140,7 @@ export interface TestHooks {
 
 export function activate(context: vscode.ExtensionContext): ViewerApi & { __test: TestHooks } {
   const stream = new AgentStream();
+  context.subscriptions.push((log = vscode.window.createOutputChannel("fw viewer")));
   context.subscriptions.push({ dispose: () => stream.close() });
   const view = new RecordingsView(stream);
   const tree = vscode.window.createTreeView("fw.recordings", { treeDataProvider: view, canSelectMany: true });

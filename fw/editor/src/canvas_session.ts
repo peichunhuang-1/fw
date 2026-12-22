@@ -25,6 +25,7 @@ export function besideOf(own: vscode.ViewColumn | undefined, groups: readonly (v
 
 export abstract class CanvasSession<ToPage> {
   readonly cspViolations: string[] = [];
+  readonly pageErrors: string[] = [];  // what the pages could not draw, or threw (webview/page_guard.tsx)
   protected panels = new Set<vscode.WebviewPanel>();
   protected status: string | null = null;
   protected statusBuild = false;  // the status says the project is not built: the page offers Build

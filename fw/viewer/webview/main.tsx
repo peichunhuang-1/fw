@@ -10,6 +10,7 @@ import { mergeSeries } from "../src/core/series";
 import { Icon } from "./icons";
 import { PlayClock } from "./clock";
 import { AddButtons, Env, PanelArea } from "./panels";
+import { PageGuard, tellPageErrors } from "./page_guard";
 import "./style.css";
 
 declare function acquireVsCodeApi(): { postMessage(m: FromPage): void };
@@ -550,4 +551,8 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+tellPageErrors(post);
+window.addEventListener("message", (e: MessageEvent<ToPage>) => {
+  if (e.data.op === "redraw") document.getElementById("page-retry")?.click();
+});
+createRoot(document.getElementById("root")!).render(<PageGuard tell={post}><App /></PageGuard>);

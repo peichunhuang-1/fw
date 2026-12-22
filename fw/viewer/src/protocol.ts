@@ -139,7 +139,8 @@ export type ToPage =
   | { op: "loading"; text: string }
   | { op: "layout"; layout: LayoutView }
   | { op: "frame"; id: string; seq: number; frame: PanelFrame }
-  | { op: "live"; live: LiveView };
+  | { op: "live"; live: LiveView }
+  | { op: "redraw" };  // presses "Draw again" of a page that failed (for the tests)
 
 export type FromPage =
   | { op: "ready" }
@@ -150,6 +151,7 @@ export type FromPage =
   | { op: "pause" }
   | { op: "openTree"; block: string }  // in the fw editor's tree tab (S3-1)
   | { op: "rendered"; blocks: number; channels: number }  // the page drew an init (for the tests)
+  | { op: "pageError"; message: string; stack: string }  // the page could not be drawn, or a handler of it failed
   | { op: "addPanel"; kind: PanelKind; topic: string; field?: string; into?: string }  // into: a plot's id
   | { op: "panel"; id: string; height?: number; options?: PanelOptions; removeSeries?: number }
   | { op: "closePanel"; id: string }

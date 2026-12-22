@@ -20,6 +20,7 @@
 | 行程消失 | 結束碼、崩潰紀錄、gdb（見下） |
 | 樹沒有輸出 | 葉節點必要的輸入是否一直沒有值；統計中的 `missing_input` |
 | 樹的根節點停在 RUNNING | 是否有新的資料引發 tick（[樹檔](../concepts/behavior-tree.md#樹檔)） |
+| 圖、樹或錄製檔的分頁一直停在「Loading…」，或說畫不出來（could not be drawn） | 關掉分頁再打開，或按 **Draw again**；檔案沒有被改動。如果又發生，Output 面板有錯誤內容：`fw` 頻道，錄製檔則是 `fw viewer` 頻道 |
 | 編輯器本身異常 | Output 面板的 `fw` 頻道；`Developer: Toggle Developer Tools` 的 Console |
 
 ## handler 一直不執行

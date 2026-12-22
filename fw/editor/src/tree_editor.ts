@@ -19,7 +19,7 @@ import { CanvasSession } from "./canvas_session";
 import { projectRoot } from "./graph_run";
 import type { Positions } from "../shared/protocol";
 import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
-import { listInstalledTrees } from "./tree_files";
+import { installedTreePath, listInstalledTrees } from "./tree_files";
 import { readPackageName } from "./library_model";
 import type { LiveSample, TapSwitch } from "../shared/live_stats";
 import type { Probe, Problem } from "../shared/protocol";
@@ -131,6 +131,10 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
         case "csp":
           this.cspViolations.push(`${m.directive}: ${m.blocked}`);
           this.editor.log.appendLine(`tree webview blocked by its content security policy: ${m.directive}: ${m.blocked}`);
+          break;
+        case "pageError":
+          this.pageErrors.push(m.message);
+          this.editor.log.appendLine(`${this.rel ?? this.doc.uri.fsPath}: tree page: ${m.message}\n${m.stack}`);
           break;
         case "answer":
           this.answered(m.id, m.value);
@@ -246,7 +250,9 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
 
   protected reparse() {
     const rel = this.rel;
-    const infos = this.installed ? this.boundGraph()?.checkedTrees ?? this.infos : this.infos;
+    // Bound to a replay it has no graph: an open one that places this tree read the same file
+    const graph = this.installed ? this.boundGraph() ?? this.editor.graphSessions.find((g) => g.checkedTrees.some((t) => t.path === rel)) : null;
+    const infos = graph?.checkedTrees ?? this.infos;
     const info = infos.find((t) => t.path === rel) ?? null;
     const parsed = parseTree(this.doc.getText(), info, infos, this.manifest, this.layout);
     if (parsed.tree) this.last = parsed.tree;
@@ -1132,12 +1138,16 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
 
   // A SubTree's file: the project's, under graphs/; an installed package's (pkg://), where it is installed. An installed
   // tree names its SubTrees as its project did (relative to graphs/): they are its package's (tree_file.cpp)
-  private subtreeFile(tree: string): string | null {
+  private subtreeRel(tree: string): string {
     const mine = this.rel;
-    if (isInstalledTree(mine) && !tree.startsWith("pkg://")) {
-      const pkg = mine!.slice("pkg://".length).split("/")[0];
-      tree = `pkg://${pkg}/${tree.startsWith("trees/") ? tree.slice("trees/".length) : tree}`;
-    }
+    if (!isInstalledTree(mine) || tree.startsWith("pkg://")) return tree;
+    const pkg = mine!.slice("pkg://".length).split("/")[0];
+    return `pkg://${pkg}/${tree.startsWith("trees/") ? tree.slice("trees/".length) : tree}`;
+  }
+
+  private subtreeFile(written: string): string | null {
+    const mine = this.rel;
+    const tree = this.subtreeRel(written);
     if (!tree.startsWith("pkg://")) return path.join(projectRoot(this.doc.uri.fsPath), "graphs", tree);
     // This tree's own package: the folder it is in (share/<pkg>/trees/), whatever the prefixes
     if (isInstalledTree(mine)) {
@@ -1158,7 +1168,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       const r = this.replay;
       if (r && this.replays) {
         if (!node.name) return this.tell("fw check has not named this SubTree yet; try again in a moment.");
-        return this.replays.open(r.handle, r.block, `${r.instance}/${node.name}`, node.tree, this.subtreeAliases(node), this.doc.uri.fsPath, false);
+        return this.replays.open(r.handle, r.block, `${r.instance}/${node.name}`, this.subtreeRel(node.tree), this.subtreeAliases(node), this.doc.uri.fsPath, false);
       }
       const file = this.subtreeFile(node.tree);
       if (!file || !fs.existsSync(file)) return this.tell(`Tree file not found: ${file ?? node.tree}`);
@@ -1227,16 +1237,26 @@ export class TreeEditor implements vscode.CustomTextEditorProvider {
   // is), or the recorded one read-only when asked for or when the project has none
   private async openReplayTree(h: ReplayHandle, block: string, instance: string, rel: string, aliases: Record<string, string>,
                                from: string, recorded: boolean) {
-    const file = path.join(projectRoot(from), "graphs", rel);
+    const file = isInstalledTree(rel) ? await this.installedFile(h, rel) : path.join(projectRoot(from), "graphs", rel);
     let uri = vscode.Uri.file(file);
     if (recorded || !fs.existsSync(file)) {
       const text = (await this.viewer.recordedTrees(h)).get(rel);
-      if (text === undefined) return this.tell(`${rel} is neither in this project nor in the recording.`);
+      if (text === undefined) return this.tell(`${rel} is neither ${isInstalledTree(rel) ? "installed" : "in this project"} nor in the recording.`);
       uri = this.recorded.uri(file, h.id);
       this.recorded.put(uri, text);
     }
     await vscode.commands.executeCommand("vscode.openWith", uri, TREE_VIEW_TYPE);
     this.session(uri)?.bindReplay(h, block, instance, aliases);
+  }
+
+  // Where a replay's installed tree (pkg://<pkg>/<rel>) is, with the environment of the project it ran in. Not
+  // installed here: the place it would have in the project's install/, so that a recorded copy keeps its pkg:// name
+  private async installedFile(h: ReplayHandle, rel: string): Promise<string> {
+    const project = projectRoot(h.live ? h.graph ?? "" : h.files[0]);
+    const script = this.editor.setupScript(vscode.Uri.file(path.join(project, "package.xml")));
+    const env = script === null ? null : await this.editor.env.get(script);
+    const [pkg, ...rest] = rel.slice("pkg://".length).split("/");
+    return installedTreePath(amentPrefixes(env?.env ?? undefined), rel) ?? path.join(project, "install", "share", pkg, "trees", ...rest);
   }
 
   // From the graphs' sessions (S6d)
@@ -1291,7 +1311,7 @@ export class TreeEditor implements vscode.CustomTextEditorProvider {
 <link rel="stylesheet" href="${file("tree.css")}">
 </head>
 <body${testing ? " data-probe" : ""}>
-<div id="root"></div>
+<div id="root"><p id="page-loading">Loading the tree… If this stays, close the tab and open it again.</p></div>
 <script nonce="${nonce}" src="${file("tree.js")}"></script>
 </body>
 </html>`;

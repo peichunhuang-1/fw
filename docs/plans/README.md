@@ -29,8 +29,8 @@
 | [2026-12-07 子圖後續](2026-12-07-plan-subgraph-followup.md) | 第 1 至 4 階段已完成 |
 | [2026-12-13 Bug hunt](2026-12-13-bug-hunt.md) | 21 個確認的 bug 都已修正 |
 | [2026-12-15 發行、版本與 CI](2026-12-15-plan-release-ci.md) | 已完成；規則在 [RELEASING.md](../../RELEASING.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md)，未做的在該檔 §7 |
-| [2026-12-20 0.2.1 之後的中長期計畫](2026-12-20-plan-roadmap.md) | 第 1 組（測試與 CI）已完成；第 2 組已實作，待合併與發行 0.3.0（下表）；預設 RMW 改為 Cyclone DDS 已實作（2.5，分支 `feat/default-cyclonedds`）；第 3 組（手把）、第 4 組（學習類 block）未開始 |
-| [2026-12-20 機器人與世界的固定根目錄](2026-12-20-plan-assets-root.md) | 已實作（2026-12-21），待合併與發行 0.3.0：`fw` 的 F0–F3、`fw_sim` 的 S0–S2；`~/.local/share/fw/assets/`、`fw` 只讀不管、`fw_sim` 全權管理 + `fw-host` 多版本啟動器 |
+| [2026-12-20 0.2.1 之後的中長期計畫](2026-12-20-plan-roadmap.md) | 第 1 組（測試與 CI）已完成；第 2 組（下表）與 2.5（預設 RMW 改為 Cyclone DDS）已實作並合併，0.3.0 預發布中；第 3 組（手把）、第 4 組（學習類 block）未開始 |
+| [2026-12-20 機器人與世界的固定根目錄](2026-12-20-plan-assets-root.md) | 已實作並合併，0.3.0 預發布中（2026-12-22）：`fw` 的 F0–F3、`fw_sim` 的 S0–S2；`~/.local/share/fw/assets/`、`fw` 只讀不管、`fw_sim` 全權管理 + `fw-host` 多版本啟動器 |
 
 ## 整理的慣例
 
