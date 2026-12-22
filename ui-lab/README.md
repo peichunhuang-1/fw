@@ -72,8 +72,9 @@ cd ui-lab/mcp && npm install && cd ..
 ```
 
 `--host <版本>` 把這台機器的 Docker（`/var/run/docker.sock`）交給實驗室：fw-host 的 pull、`docker run`、刪除映像都是真的，
-而能用 Docker 的程式等於能動這台機器。只裝自己發布的 fw-host，不要在這個模式裝別的擴充功能。沒有 Dev Containers，所以
-**Open in Container** 不會真的進容器；進去之後的部分由 `fw/docker/accept_base.sh` 測。第一次之前要先跑過一次一般的 `lab.sh up`（VS Code 在它的快取裡）。
+而能用 Docker 的程式等於能動這台機器。這個模式只裝自己的 fw-host 與 Dev Containers。也可以給本機打包的檔：
+`--host fw/host/dist/fw-host.vsix`。起始時沒有 Dev Containers；**Open in Container** 裝了它之後會真的建出容器，留在這台機器上：
+用完刪掉那個專案的 `vsc-<專案>-…` 容器、映像與 `vscode-state-<專案>-…` volume。第一次之前要先跑過一次一般的 `lab.sh up`（VS Code 在它的快取裡）。
 
 `--deb <專案>[@<版本>]` 從範例專案的 GitHub Release 下載與實驗室映像同架構的 `.deb`（`release_deb.py`），以 Release 的
 `SHA256SUMS` 驗證，留在 `$LAB_DIR/deb-cache/`，下次不再下載。沒寫版本時，用 fw 的 submodule 記錄的那一版（一起發布的那組）。

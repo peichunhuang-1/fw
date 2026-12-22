@@ -9,9 +9,9 @@
 #                                     B6 (its dependencies from apt; fw-humble is the lab's own /opt/fw): a file, or an
 #                                     example project's release from GitHub (release_deb.py; without @<version>, the
 #                                     release fw's submodule records), downloaded once into $LAB_DIR/deb-cache
-#   lab.sh up --host <fw version> [--keep]
+#   lab.sh up --host <fw version>|<fw-host.vsix> [--keep]
 #                                     someone's computer instead of a dev container: VS Code with only fw-host, from
-#                                     the release fw v<version> on GitHub, and this machine's Docker (its images and
+#                                     the release fw v<version> on GitHub or a file built here, and this machine's Docker (its images and
 #                                     containers are the real ones); projects go to $LAB_DIR/host/projects
 #   lab.sh compare <project>@<step>   how the lab's project differs from that answer (answer.py compare)
 #   lab.sh down                       stop it
@@ -47,13 +47,16 @@ case "${1:-}" in
     done
     if [ -n "$host" ]; then
       [ -z "$start" ] && [ ${#debs[@]} = 0 ] || { echo "--host has no project: not with --start or --deb" >&2; exit 2; }
+      H="$DIR/host"; mkdir -p "$H"
+      if [ -f "$host" ]; then vsix=("$(realpath "$host")"); else
       [[ "$host" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$ ]] || { echo "--host $host: not X.Y.Z or X.Y.Z-rc.N" >&2; exit 2; }
-      tag="v${BASH_REMATCH[1]}" H="$DIR/host" V="$DIR/host-vsix/v${BASH_REMATCH[1]}"
-      mkdir -p "$H" "$V"
+      tag="v${BASH_REMATCH[1]}" V="$DIR/host-vsix/v${BASH_REMATCH[1]}"
+      mkdir -p "$V"
       gh release download "$tag" -R "$(cd "$REPO" && gh repo view --json nameWithOwner --jq .nameWithOwner)" \
         -p 'fw-host-*.vsix' -p SHA256SUMS -D "$V" --clobber
       (cd "$V" && sha256sum --check --ignore-missing --quiet SHA256SUMS)
       vsix=("$V"/fw-host-*.vsix)
+      fi
       docker rm -f "$NAME" > /dev/null 2>&1 || true
       docker run -d --name "$NAME" --network host --shm-size=1g \
         -v "$HERE/inside:/lab-inside:ro" -v fw-ui-lab-cache:/cache -v "$H:$H" -v "${vsix[0]}:/lab-host.vsix:ro" \
