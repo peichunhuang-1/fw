@@ -8,6 +8,7 @@ import { pixelsToRgba } from "../src/core/image";
 import { kindsFor } from "../src/core/kinds";
 import { mergeSeries } from "../src/core/series";
 import { Icon } from "./icons";
+import { PlayClock } from "./clock";
 import { AddButtons, Env, PanelArea } from "./panels";
 import "./style.css";
 
@@ -21,6 +22,7 @@ type Cursor = Extract<ToPage, { op: "cursor" }>;
 const LABEL = 200;
 const LANE = 28;
 const AXIS_H = 24;
+const DRAW_MS = 30;  // while playing, the cursor is drawn at most this often
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 const seconds = (ns: number) => (ns / 1e9).toFixed(3);
@@ -389,7 +391,9 @@ function received(prev: PanelFrame | undefined, next: PanelFrame): PanelFrame | 
 
 function App() {
   const [init, setInit] = useState<Init>();
-  const [cursor, setCursor] = useState<Cursor>();
+  const [cursor, setCursor] = useState<Cursor>();  // t: as drawn, while playing by the page's own clock
+  const clock = useRef(new PlayClock());
+  const newest = useRef<Cursor>(undefined);
   const [loading, setLoading] = useState("Reading…");
   const [target, setTarget] = useState("");
   const [speed, setSpeed] = useState(1);
@@ -403,7 +407,12 @@ function App() {
       if (m.op === "init") {
         setInit(m);
         setTarget((t) => t || m.blocks[0]?.id || "");
-      } else if (m.op === "cursor") setCursor(m);
+      } else if (m.op === "cursor") {
+        clock.current.receive(m, performance.now());
+        // While playing the newest message is drawn with the next frame, where the clock is by then
+        if (!m.playing || !newest.current?.playing) setCursor(m);
+        newest.current = m;
+      }
       else if (m.op === "loading") setLoading(m.text);
       else if (m.op === "layout") setLayout(m.layout);
       else if (m.op === "frame") setFrames((f) => {
@@ -423,6 +432,20 @@ function App() {
   useEffect(() => {
     if (init) post({ op: "rendered", blocks: init.blocks.length, channels: init.channels.length });
   }, [init]);
+  const playing = !!cursor?.playing, end = init?.end ?? 0;
+  useEffect(() => {
+    if (!playing) return;
+    let id = 0, drawn = 0;
+    const draw = (now: number) => {
+      id = requestAnimationFrame(draw);
+      const m = newest.current;
+      if (now - drawn < DRAW_MS || !m?.playing) return;
+      drawn = now;
+      setCursor({ ...m, t: clock.current.at(performance.now(), end) });
+    };
+    id = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(id);
+  }, [playing, end]);
   const block = useMemo(() => init?.blocks.find((b) => b.id === target), [init, target]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {

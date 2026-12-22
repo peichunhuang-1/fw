@@ -27,6 +27,8 @@ export class ReplayPanel {
   #speed = 1;
   #timer: NodeJS.Timeout | undefined;
   #last = 0;
+  #run = 0;  // counted up when the cursor moves other than by playing on: the page starts its clock again there
+  #ticking = false;
   #pageReady = false;
   #sent = false;
   #onDispose: () => void;
@@ -84,6 +86,7 @@ export class ReplayPanel {
     await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
     if (this.#disposed) return undefined;  // dispose() closed the replay
     this.#disposables.push(this.replay.onCursor(() => {
+      if (!this.#ticking) this.#run++;
       this.#sendCursor();
       this.panels?.cursor();
     }));
@@ -103,6 +106,7 @@ export class ReplayPanel {
     await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
     if (this.#disposed) return undefined;  // dispose() closed the replay
     this.#disposables.push(r.onCursor(() => {
+      if (!this.#ticking) this.#run++;
       this.#sendCursor();
       this.panels?.cursor();
     }));
@@ -201,7 +205,7 @@ export class ReplayPanel {
   #sendCursor() {
     const r = this.replay;
     if (!r || !this.#sent) return;
-    this.#post({ op: "cursor", t: Number(r.cursor - r.start), playing: this.#playing, speed: this.#speed, states: this.states() });
+    this.#post({ op: "cursor", t: Number(r.cursor - r.start), playing: this.#playing, speed: this.#speed, run: this.#run, states: this.states() });
   }
 
   // A message from the page (the tests send them too)
@@ -265,10 +269,16 @@ export class ReplayPanel {
         const now = Date.now();
         const dt = BigInt(Math.round((now - this.#last) * 1e6 * this.#speed));
         this.#last = now;
-        r.setCursor(r.cursor + dt);
+        this.#ticking = true;
+        try {
+          r.setCursor(r.cursor + dt);
+        } finally {
+          this.#ticking = false;
+        }
         if (r.cursor >= r.end) this.pause();
       }, 40);
     }
+    this.#run++;
     this.#sendCursor();
     this.#playChanged();
   }

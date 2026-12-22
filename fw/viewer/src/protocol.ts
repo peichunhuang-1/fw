@@ -134,7 +134,8 @@ export interface LiveView {
 
 export type ToPage =
   | { op: "init"; title: string; base: string; end: number; bins: number; files: FileView[]; channels: ChannelView[]; blocks: BlockView[]; errors: string[]; canOpenTree?: boolean }
-  | { op: "cursor"; t: number; playing: boolean; speed: number; states: StateView[] }
+  // run: another number each time the cursor moved other than by playing on (webview/clock.ts)
+  | { op: "cursor"; t: number; playing: boolean; speed: number; run: number; states: StateView[] }
   | { op: "loading"; text: string }
   | { op: "layout"; layout: LayoutView }
   | { op: "frame"; id: string; seq: number; frame: PanelFrame }
