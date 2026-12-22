@@ -171,6 +171,7 @@ fw::Profile test_profile() {
     const char* p = std::getenv("FW_TEST_PROFILE");
     return p && std::string(p) == "prod" ? fw::Profile::prod : fw::Profile::dev;
 }
+bool over_shm() { return test_profile() == fw::Profile::prod; }
 std::shared_ptr<fw::ros::BoxNode> make_box(fw::GraphSpec g, const std::string& box) {
     g.profile = test_profile();
     return std::make_shared<fw::ros::BoxNode>(std::move(g), box);
@@ -784,8 +785,8 @@ TEST_CASE(latest_reaches_late_receivers) {
 }
 
 TEST_CASE(latest_skips_are_not_loss) {
-    // A burst into a latest input while its box does not take messages: the depth-1 reader keeps only the newest,
-    // and the skipped ones are not counted as loss
+    // A burst into a latest input whose box's executor is stopped: the depth-1 DDS reader keeps only the newest, and
+    // the skipped ones are not counted as loss. Over shared memory the box's own thread reads: it may skip none
     clear_got();
     fw::GraphSpec g;
     g.box("ya");
@@ -811,7 +812,6 @@ TEST_CASE(latest_skips_are_not_loss) {
         a->box().push("r.x", msg(i32(0)));  // 1
         CHECK(ping_until(1001));
     }
-    // yb's executor is stopped: the burst waits in the DDS reader, which keeps the last one
     for (int k = 1; k < 100; ++k) a->box().push("r.x", msg(i32(k)));  // 2 .. 100
     CHECK(a->box().wait_quiescent(2s));
     std::this_thread::sleep_for(300ms);
@@ -820,8 +820,11 @@ TEST_CASE(latest_skips_are_not_loss) {
         CHECK(ping_until(1100));
         const auto st = b->box().stats();
         bool seen = false;
-        for (const auto& r : st.remote_in)
-            if (r.latest) seen = r.received >= 2 && r.received < 100 && r.lost == 0;
+        for (const auto& r : st.remote_in) {
+            if (!r.latest) continue;
+            seen = r.received >= 2 && (r.received < 100 || over_shm()) && r.lost == 0;
+            if (!seen) std::printf("    received %zu, lost %zu\n", std::size_t(r.received), std::size_t(r.lost));
+        }
         CHECK(seen);
         down({a, b});
     }
