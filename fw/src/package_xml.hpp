@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <filesystem>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "text.hpp"
@@ -24,6 +26,25 @@ inline std::string without_xml_comments(const std::string& xml) {
     }
 }
 
+// The text without the five entities XML has for its own characters: R&amp;D is R&D
+inline std::string xml_text(std::string_view s) {
+    static constexpr std::pair<std::string_view, char> entities[] = {
+        {"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
+    std::string out;
+    while (!s.empty()) {
+        std::size_t taken = 1;
+        char c = s[0];
+        for (const auto& [entity, stands_for] : entities)
+            if (starts_with(s, entity)) {
+                c = stands_for;
+                taken = entity.size();
+            }
+        out += c;
+        s.remove_prefix(taken);
+    }
+    return out;
+}
+
 struct XmlElement {
     std::string attributes, text;  // <tag attributes>text</tag>, the text without the spaces around it
 };
@@ -38,7 +59,8 @@ inline std::vector<XmlElement> xml_elements(const std::string& xml, const std::s
         const auto gt = xml.find('>', after);
         const auto end = gt == std::string::npos ? gt : xml.find(close, gt + 1);
         if (end == std::string::npos) break;
-        out.push_back({xml.substr(after, gt - after), trim(std::string_view(xml).substr(gt + 1, end - gt - 1))});
+        out.push_back(
+            {xml.substr(after, gt - after), xml_text(trim(std::string_view(xml).substr(gt + 1, end - gt - 1)))});
     }
     return out;
 }

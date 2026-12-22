@@ -241,14 +241,17 @@ check(
 with open(os.path.join(prov, "package.xml"), "w") as f:
     f.write(
         """<?xml version="1.0"?>
+<!-- <version>9.9.9</version> what is commented out does not count -->
 <package format="3">
   <name>pkg_provider</name>
   <version>0.1.0</version>
-  <description>Provider package for Phase 1 E2E test</description>
+  <description>Provider &amp; package for Phase 1 E2E test</description>
   <maintainer email="dev@example.com">fw dev</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>fw</depend>
+  <!-- <depend>no_such_dep_fw_pack</depend> -->
+  <exec_depend>std_msgs</exec_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>
 """
@@ -286,6 +289,10 @@ if deb_v1:
     if m:
         check((m[3], int(m[4])) == (m[1], int(m[2]) + 1), f"the pin's upper bound is not the next minor:\n{info}")
     check("fw-humble (= " not in info, f"an exact fw-humble pin is left in control:\n{info}")
+    check(
+        re.search(r"Depends:.*\bros-humble-std-msgs\b", info) and "Provider & package" in info and "9.9.9" not in info,
+        f"control from package.xml: an exec_depend, an &amp;, nothing of a comment:\n{info}",
+    )
 
 # 2c. Pack v0.2.0 override check
 r = run(
