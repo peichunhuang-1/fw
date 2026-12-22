@@ -1,4 +1,5 @@
-// The small text helpers the libraries and the tools share: strings, line ends, JSON strings, package.xml, file stamps
+// The small text helpers the libraries and the tools share: strings, line ends, JSON strings, package.xml, file stamps,
+// writing files
 #include <cstdlib>
 #include <filesystem>
 #include <set>
@@ -9,6 +10,7 @@
 #include "../src/file_stamp.hpp"
 #include "../src/package_xml.hpp"
 #include "../src/text.hpp"
+#include "../src/write_text.hpp"
 #include "box_test.hpp"
 #include "check.hpp"
 #include "fw/package_deps.hpp"
@@ -79,6 +81,37 @@ TEST_CASE(package_xml_as_people_write_it) {
     CHECK(xml_elements("<a>1</a><ab>2</ab><a x='1'>3</a><a>open", "a").size() == 2);
     CHECK(xml_elements("<a>R&amp;D &lt;b&gt; &amp;lt; &nbsp; &</a>", "a")[0].text == "R&D <b> &lt; &nbsp; &");
     CHECK(without_xml_comments("a<!--b-->c<!---->d<!--e") == "acd");
+}
+
+TEST_CASE(files_written_whole) {
+    namespace fs = std::filesystem;
+    const fwtest::TempFolder dir("write_text");
+    const auto at = [&](const char* name) { return dir.root / name; };
+    const auto now = [&](const char* name) {
+        std::string text;
+        return read_text(at(name), text) ? text : std::string("<none>");
+    };
+    const auto names = [&] {
+        std::set<std::string> out;
+        for (const auto& e : fs::directory_iterator(dir.root)) out.insert(e.path().filename().string());
+        return out;
+    };
+    CHECK(write_text(at("a/b/new.txt"), "one\n").empty() && now("a/b/new.txt") == "one\n");
+    // What is there: its permissions stay, and a symbolic link stays one
+    CHECK(write_text(at("run.sh"), "old").empty());
+    fs::permissions(at("run.sh"), fs::perms::owner_all);
+    fs::create_symlink("run.sh", at("link"));
+    CHECK(write_text(at("link"), "new").empty() && now("run.sh") == "new" && fs::is_symlink(at("link")) &&
+          fs::status(at("run.sh")).permissions() == fs::perms::owner_all);
+    CHECK(names() == (std::set<std::string>{"a", "link", "run.sh"}));  // and nothing else is left
+    // Several files: one that cannot be written leaves the others as they were
+    CHECK(write_text("/dev/full", "x") == "cannot write /dev/full: No space left on device");
+    CHECK(write_texts({{at("run.sh"), "newer"}, {at("next"), "x"}, {"/dev/full", "x"}}) ==
+          "cannot write /dev/full: No space left on device");
+    CHECK(now("run.sh") == "new" && names() == (std::set<std::string>{"a", "link", "run.sh"}));
+    CHECK(starts_with(write_text(at("run.sh/x"), "x"), "cannot write ") && now("run.sh") == "new");
+    CHECK(write_texts({{at("run.sh"), "newer"}, {at("next"), "x"}}).empty() && now("run.sh") == "newer" &&
+          now("next") == "x");
 }
 
 TEST_CASE(file_stamps) {

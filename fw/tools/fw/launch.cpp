@@ -199,17 +199,12 @@ int launch(int argc, char** argv) {
         }
         setenv("FW_RUNTIME_DIR", fs::absolute(runtime_dir).lexically_normal().c_str(), 1);
     }
-    {
-        const std::string layout_path =
-            for_install && !gf->project_root.empty()
-                ? (fs::path(gf->project_root) / "launch" / fs::path(out).filename()).string()
-                : out;
-        std::ofstream f(out, std::ios::binary | std::ios::trunc);
-        f << fw::launch_file(*gf, layout_path, profile, target);
-        if (!f) {
-            std::fprintf(stderr, "fw launch: cannot write '%s'\n", out.c_str());
-            return 1;
-        }
+    const std::string layout_path = for_install && !gf->project_root.empty()
+                                        ? (fs::path(gf->project_root) / "launch" / fs::path(out).filename()).string()
+                                        : out;
+    if (const auto why = write_text(out, fw::launch_file(*gf, layout_path, profile, target)); !why.empty()) {
+        std::fprintf(stderr, "fw launch: %s\n", why.c_str());
+        return 1;
     }
     std::printf("fw launch: wrote %s\n", out.c_str());
     if (!run) return 0;

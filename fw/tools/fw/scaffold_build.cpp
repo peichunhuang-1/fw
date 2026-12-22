@@ -389,8 +389,8 @@ BuildNeeds plan_message_build(const std::string& root, const std::string& msg, c
 namespace {
 void write_changes(const std::string& root, const std::vector<BuildFileChange>& changes, BuildNeeds& needs) {
     for (const auto& c : changes)
-        if (!(std::ofstream(fs::path(root) / c.rel, std::ios::binary | std::ios::trunc) << c.after).flush())
-            needs.left.push_back(c.rel + " was not changed: it cannot be written");
+        if (const auto why = write_text(fs::path(root) / c.rel, c.after); !why.empty())
+            needs.left.push_back(c.rel + " was not changed: " + why);
 }
 }  // namespace
 

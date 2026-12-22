@@ -49,6 +49,7 @@
 #include "../../src/package_xml.hpp"
 #include "../../src/rec.hpp"
 #include "../../src/text.hpp"
+#include "../../src/write_text.hpp"
 
 namespace fw_cli {
 using fw::internal::ament_prefixes;
@@ -60,6 +61,8 @@ using fw::internal::split;
 using fw::internal::starts_with;
 using fw::internal::strings_json;
 using fw::internal::trim;
+using fw::internal::write_text;
+using fw::internal::write_texts;
 namespace fs = std::filesystem;
 // commands.cpp
 struct Command {

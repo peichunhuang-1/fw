@@ -112,9 +112,7 @@ int bt(int argc, char** argv) {
     auto r = fw::btxml::export_tree(graphs, tree, bt_catalog());
     std::vector<std::string> written;
     if (r.report.errors.empty() && !out.empty()) {
-        std::ofstream f(out, std::ios::binary | std::ios::trunc);
-        f << r.xml;
-        if (!f.flush()) r.report.errors.push_back({"", 0, "cannot write " + out});
+        if (const auto why = write_text(out, r.xml); !why.empty()) r.report.errors.push_back({"", 0, why});
         else written.push_back(out);
     }
     if (json) {

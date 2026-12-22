@@ -1,5 +1,6 @@
 #include "doc_engine.hpp"
 #include "text.hpp"
+#include "write_text.hpp"
 
 #include <fcntl.h>
 #include <spawn.h>
@@ -1053,11 +1054,7 @@ bool run_doxygen_and_parse(const std::vector<fs::path>& all_inputs, const std::v
     const fs::path doxyfile = tmp.path / "Doxyfile";
     const fs::path xml_dir = tmp.path / "xml";
     {
-        std::ofstream df(doxyfile);
-        if (!df) {
-            error = "fw_doc_engine: cannot write " + doxyfile.string();
-            return false;
-        }
+        std::ostringstream df;
         df << "PROJECT_NAME = fw_docgen\n"
            << "OUTPUT_DIRECTORY = " << tmp.path.string() << "\n"
            << "GENERATE_HTML = NO\n"
@@ -1083,6 +1080,11 @@ bool run_doxygen_and_parse(const std::vector<fs::path>& all_inputs, const std::v
         df << "INPUT =";
         for (const auto& p : all_inputs) df << " \"" << p.string() << "\"";
         df << "\n";
+        // Not run with half of it: doxygen would write its HTML and LaTeX into this folder
+        if (const auto why = internal::write_text(doxyfile, df.str()); !why.empty()) {
+            error = "fw_doc_engine: " + why;
+            return false;
+        }
     }
 
     const std::string bin = default_doxygen(doxygen_bin);
@@ -1633,19 +1635,9 @@ std::string type_slug(const std::string& id) {
 bool write_if_changed(const fs::path& path, const std::string& content, std::string& error) {
     std::string existing;
     if (read_text(path, existing) && existing == content) return true;
-    std::error_code ec;
-    if (path.has_parent_path()) fs::create_directories(path.parent_path(), ec);
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out) {
-        error = "fw_doc_engine: cannot write " + path.string();
-        return false;
-    }
-    out.write(content.data(), static_cast<std::streamsize>(content.size()));
-    if (!out) {
-        error = "fw_doc_engine: write failed for " + path.string();
-        return false;
-    }
-    return true;
+    const std::string why = internal::write_text(path, content);
+    if (!why.empty()) error = why;
+    return why.empty();
 }
 
 bool build_doc_index(const BuildOptions& opts, DocIndex& out, std::string& error) {
@@ -2546,13 +2538,10 @@ bool write_all_docs(const DocIndex& idx, const fs::path& out_dir, const std::str
     }
     if (do_json) {
         // Always write docs_index.json (acts as CMake OUTPUT stamp for fw_builtin_docs)
-        std::ofstream out(out_dir / "docs_index.json", std::ios::binary | std::ios::trunc);
-        if (!out) {
-            error = "cannot write " + (out_dir / "docs_index.json").string();
+        if (const auto why = internal::write_text(out_dir / "docs_index.json", to_json(idx)); !why.empty()) {
+            error = why;
             return false;
         }
-        const std::string txt = to_json(idx);
-        out.write(txt.data(), static_cast<std::streamsize>(txt.size()));
     }
     if (do_md && !write_markdown_wiki(idx, out_dir, error)) return false;
     if (do_html && !write_html_wiki(idx, out_dir, error)) return false;

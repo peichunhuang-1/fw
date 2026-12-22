@@ -185,10 +185,8 @@ bool refuse(bool from_spec, bool write, SpecResult& out, const std::string& path
 
 bool write_new_file(const std::string& root, const std::string& rel, const std::string& text, bool quiet) {
     const fs::path file = fs::path(root) / rel;
-    std::error_code ec;
-    fs::create_directories(file.parent_path(), ec);
-    if (!(std::ofstream(file, std::ios::binary) << text).flush()) {
-        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
+    if (const auto why = write_text(file, text); !why.empty()) {
+        std::fprintf(stderr, "fw scaffold: %s\n", why.c_str());
         return false;
     }
     if (!quiet) std::printf("fw scaffold: wrote %s\n", file.string().c_str());

@@ -19,6 +19,7 @@
 #include "fw/tree_file.hpp"
 #include "text.hpp"
 #include "tree_nodes.hpp"
+#include "write_text.hpp"
 
 namespace fw::btxml {
 namespace {
@@ -1254,15 +1255,9 @@ std::vector<std::string> write_import(ImportResult& r, const std::string& graphs
         }
     }
     for (const auto& [path, text] : r.files) {
-        const fs::path f = fs::path(graphs_dir) / path;
-        fs::create_directories(f.parent_path(), ec);
-        std::ofstream o(f, std::ios::binary | std::ios::trunc);
-        o << text;
-        if (!o.flush()) {
-            r.report.errors.push_back({path, 0, "cannot write " + f.string()});
-            continue;
-        }
-        written.push_back(path);
+        if (const auto why = internal::write_text(fs::path(graphs_dir) / path, text); !why.empty())
+            r.report.errors.push_back({path, 0, why});
+        else written.push_back(path);
     }
     return written;
 }

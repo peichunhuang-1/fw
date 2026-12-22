@@ -178,11 +178,8 @@ int manifest(int argc, char** argv) {
         in.libraries.push_back({dir + "/" + std::filesystem::path(path).filename().string(), r.blocks});
     }
     if (!ok) return 1;
-    const std::string json = fw::manifest_json(in);
-    std::ofstream f(out, std::ios::binary | std::ios::trunc);
-    f << json;
-    if (!f) {
-        std::fprintf(stderr, "fw manifest: cannot write '%s'\n", out.c_str());
+    if (const auto why = write_text(out, fw::manifest_json(in)); !why.empty()) {
+        std::fprintf(stderr, "fw manifest: %s\n", why.c_str());
         return 1;
     }
     return 0;

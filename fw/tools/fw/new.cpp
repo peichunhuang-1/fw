@@ -139,11 +139,8 @@ int new_project(int argc, char** argv) {
     for (const char* d : {"types", "params", "config", "bags", "graphs/trees", "systems"})
         std::ofstream(root / d / ".gitkeep");  // systems: graphs run from source only
     for (const auto& [rel, text] : files) {
-        fs::create_directories((root / rel).parent_path(), ec);
-        std::ofstream f(root / rel, std::ios::binary);
-        f << text;
-        if (!f) {
-            std::fprintf(stderr, "fw new: cannot write %s\n", (root / rel).string().c_str());
+        if (const auto why = write_text(root / rel, text); !why.empty()) {
+            std::fprintf(stderr, "fw new: %s\n", why.c_str());
             return 1;
         }
     }
@@ -188,21 +185,8 @@ int skill(int argc, char** argv) {
             return 0;
         }
     }
-    fs::create_directories(file.parent_path(), ec);
-    const fs::path tmp = file.string() + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary);
-        out << text;
-        if (!out) {
-            std::fprintf(stderr, "fw skill: cannot write %s\n", tmp.string().c_str());
-            fs::remove(tmp, ec);
-            return 1;
-        }
-    }
-    fs::rename(tmp, file, ec);  // whole or not at all
-    if (ec) {
-        std::fprintf(stderr, "fw skill: cannot write %s: %s\n", file.string().c_str(), ec.message().c_str());
-        fs::remove(tmp, ec);
+    if (const auto why = write_text(file, text); !why.empty()) {
+        std::fprintf(stderr, "fw skill: %s\n", why.c_str());
         return 1;
     }
     std::printf("fw skill: %s %s (fw %s)\n", existed ? "updated" : "wrote", file.string().c_str(), FW_VERSION);

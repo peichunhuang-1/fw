@@ -207,23 +207,7 @@ bool register_adapter(const fs::path& header, const std::string& cpp, const std:
     if (found != 1) return false;
     text.insert(close_at, ", " + msg_cpp);
     if (!included) text.insert(line_at, include + (crlf ? "\r\n" : "\n"));
-    // Written beside it and moved over it, so that a failed write leaves the header as it was
-    const fs::path next = header.string() + ".fw-scaffold";
-    std::error_code ignored, moved;
-    {
-        std::ofstream out(next, std::ios::binary | std::ios::trunc);
-        out << text;
-        if (!out.flush()) {
-            fs::remove(next, ignored);
-            return false;
-        }
-    }
-    const auto perms = fs::status(header, ignored).permissions();
-    if (perms != fs::perms::unknown) fs::permissions(next, perms, ignored);
-    fs::rename(next, header, moved);
-    if (!moved) return true;
-    fs::remove(next, ignored);
-    return false;
+    return write_text(header, text).empty();
 }
 }  // namespace
 

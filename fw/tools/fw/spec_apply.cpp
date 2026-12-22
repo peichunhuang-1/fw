@@ -199,32 +199,6 @@ bool apply_edits_to_text(const std::string& orig, const std::vector<TextEdit>& e
     if (fw::internal::windows_line_ends(orig)) out = fw::internal::with_windows_line_ends(out);
     return true;
 }
-
-bool write_file_atomic(const fs::path& path, const std::string& content, std::string& why) {
-    std::error_code ec;
-    fs::create_directories(path.parent_path(), ec);
-    const fs::path tmp = path.string() + ".fw_tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) {
-            why = "cannot open temporary file for " + path.string();
-            return false;
-        }
-        f.write(content.data(), static_cast<std::streamsize>(content.size()));
-        if (!f.flush()) {
-            why = "failed writing " + path.string();
-            fs::remove(tmp, ec);
-            return false;
-        }
-    }
-    fs::rename(tmp, path, ec);
-    if (ec) {
-        why = "failed renaming temporary file to " + path.string() + ": " + ec.message();
-        fs::remove(tmp, ec);
-        return false;
-    }
-    return true;
-}
 }  // namespace
 
 bool load_edit_target(const std::string& root, const std::string& target,
@@ -600,6 +574,7 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
                 return emit(1);
             }
         }
+        std::vector<std::pair<fs::path, std::string>> files;
         for (const auto& [rel, file_edits] : by_file) {
             std::string orig, updated, err;
             if (const auto it = unsaved.find(rel); it != unsaved.end()) orig = it->second;
@@ -607,18 +582,16 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
                 plan.problems.push_back({"error", "/file", fmt("cannot read %s", rel.c_str())});
                 return emit(1);
             }
-            if (!apply_edits_to_text(orig, file_edits, updated, err) ||
-                !write_file_atomic(fs::path(resolved_root) / rel, updated, err)) {
+            if (!apply_edits_to_text(orig, file_edits, updated, err)) {
                 plan.problems.push_back({"error", "/file", err});
                 return emit(1);
             }
+            files.emplace_back(fs::path(resolved_root) / rel, std::move(updated));
         }
-        for (const auto& cr : plan.creates) {
-            std::string err;
-            if (!write_file_atomic(fs::path(resolved_root) / cr.file, cr.text, err)) {
-                plan.problems.push_back({"error", "/file", err});
-                return emit(1);
-            }
+        for (const auto& cr : plan.creates) files.emplace_back(fs::path(resolved_root) / cr.file, cr.text);
+        if (const auto why = write_texts(files); !why.empty()) {
+            plan.problems.push_back({"error", "/file", why});
+            return emit(1);
         }
     }
     return emit(0);

@@ -367,9 +367,8 @@ int robots_migrate_cmd(const std::string& root_arg) {
 
     std::string out;
     for (const auto& l : lines) out += l + (crlf ? "\r\n" : "\n");
-    std::ofstream o(file, std::ios::binary | std::ios::trunc);
-    if (!(o << out).flush()) {
-        std::fprintf(stderr, "fw robots migrate: cannot write %s\n", file.string().c_str());
+    if (const auto why = write_text(file, out); !why.empty()) {
+        std::fprintf(stderr, "fw robots migrate: %s\n", why.c_str());
         return 1;
     }
     std::printf("fw robots migrate: updated %s (%s -> %s, read-only); run Dev Containers: Rebuild Container\n",

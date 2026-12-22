@@ -34,6 +34,7 @@
 #include "cli_usage.hpp"
 #include "sha256.hpp"
 #include "text.hpp"
+#include "write_text.hpp"
 
 namespace fw::rec {
 namespace fs = std::filesystem;
@@ -1141,11 +1142,11 @@ int rec_mv(const Project& p, const std::string& arg, const std::string& to) {
         return 1;
     }
     if (!fs::exists(from / "session.yaml", ec)) {
-        std::ofstream f(from / "session.yaml", std::ios::binary);
-        f << "# kept by fw rec mv: what the session's first name told\ngraph: " << s->graph << "\nstart: " << s->start
-          << "\n";
-        if (!f.flush()) {
-            std::fprintf(stderr, "fw rec mv: cannot write %s/session.yaml\n", from.c_str());
+        const auto why = internal::write_text(
+            from / "session.yaml", "# kept by fw rec mv: what the session's first name told\ngraph: " + s->graph +
+                                       "\nstart: " + std::to_string(s->start) + "\n");
+        if (!why.empty()) {
+            std::fprintf(stderr, "fw rec mv: %s\n", why.c_str());
             return 1;
         }
     }
