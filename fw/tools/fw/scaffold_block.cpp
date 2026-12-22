@@ -146,8 +146,8 @@ private:
         if (stateful) return {"start", "running", "halted", "configure", "activate", "deactivate", "cleanup"};
         if (bt) return {"tick", "configure", "activate", "deactivate", "cleanup"};
         if (actuator)
-            return {"data",      "reply",    "serve",      "emergency", "safe_stop",
-                    "configure", "activate", "deactivate", "cleanup"};
+            return {"data",      "period",    "reply",    "serve",      "emergency",
+                    "safe_stop", "configure", "activate", "deactivate", "cleanup"};
         return {"data", "sync",      "sync_timeout", "period",     "reply",  "serve",
                 "eos",  "configure", "activate",     "deactivate", "cleanup"};
     }
@@ -604,12 +604,12 @@ private:
                 "--emergency and --watchdog stop what writes a device: give the output it writes as --output <port>=<type>:device",
                 "an emergency input and a watchdog stop what writes a device: give an output device: true, or a safe_stop handler");
         if (!actuator) return true;
-        // A spec's actuator is a class by its form; the flags take no --class
-        if (!period.empty() || (as_class && !r.from_spec))
+        // The flags say what its commands are; work of its own every period takes a spec
+        if (!r.from_spec && (!period.empty() || as_class))
             return fail(r.period_path,
                         fmt("%s: an algorithm that writes a device is always a class, run by its commands",
                             !period.empty() ? "--period" : "--class"),
-                        "an algorithm that writes a device is run by its commands, not by a period");
+                        "");
         if (r.form == "function") return fail("/form", "", "an algorithm that writes a device is a class");
         if (emergencies.size() > 1)
             return fail(emergencies[1].path,
