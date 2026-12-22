@@ -18,8 +18,12 @@ export function decoderFor(channel: ChannelInfo): Decoder {
     cache.set(channel, d);
     return d;
   }
-  if (channel.messageEncoding !== "cdr") throw new Error(`${channel.topic}: message encoding '${channel.messageEncoding}' is not supported (only cdr and json)`);
-  if (channel.schemaEncoding !== "ros2msg") throw new Error(`${channel.topic}: schema encoding '${channel.schemaEncoding}' is not supported (only ros2msg)`);
+  if (channel.messageEncoding !== "cdr")
+    throw new Error(
+      `${channel.topic}: message encoding '${channel.messageEncoding}' is not supported (only cdr and json)`,
+    );
+  if (channel.schemaEncoding !== "ros2msg")
+    throw new Error(`${channel.topic}: schema encoding '${channel.schemaEncoding}' is not supported (only ros2msg)`);
   const text = channel.schemaData.trim() ? channel.schemaData : BUILTIN_DEFINITIONS[channel.schemaName];
   if (!text) throw new Error(`${channel.topic}: the recording has no definition of ${channel.schemaName}`);
   const reader = new MessageReader(parse(text, { ros2: true }));

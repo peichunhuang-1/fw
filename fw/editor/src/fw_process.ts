@@ -15,16 +15,36 @@ export const lastLine = (text: string) => text.trim().split("\n").pop() ?? "";
 // Why a run of fw failed, or null when it did not. An error of its own is all its "error:" lines.
 export function fwRunProblem(args: string[], run: FwRun): string | null {
   switch (run.kind) {
-    case "timeout": return `fw ${args[0]} did not finish in time`;
-    case "not_found": return "fw is not on the PATH after sourcing the setup script";
-    case "failed": return run.message;
+    case "timeout":
+      return `fw ${args[0]} did not finish in time`;
+    case "not_found":
+      return "fw is not on the PATH after sourcing the setup script";
+    case "failed":
+      return run.message;
   }
   if (!run.signal && run.code === 0) return null;
-  const errors = run.stderr.split("\n").filter((l) => l.startsWith("error: ")).map((l) => l.slice(7));
-  return errors.length === 0 ? lastLine(run.stderr) : errors.length === 1 ? errors[0] : `${errors[0]} (and ${errors.length - 1} more: see Problems)`;
+  const errors = run.stderr
+    .split("\n")
+    .filter((l) => l.startsWith("error: "))
+    .map((l) => l.slice(7));
+  return errors.length === 0
+    ? lastLine(run.stderr)
+    : errors.length === 1
+      ? errors[0]
+      : `${errors[0]} (and ${errors.length - 1} more: see Problems)`;
 }
 
-export function runFw(args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; stdin?: string; timeoutMs?: number; program?: string }): Promise<FwRun> {
+export function runFw(
+  args: string[],
+  options: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    signal: AbortSignal;
+    stdin?: string;
+    timeoutMs?: number;
+    program?: string;
+  },
+): Promise<FwRun> {
   return new Promise((resolve) => {
     const child = spawn(options.program ?? "fw", args, {
       cwd: options.cwd,
@@ -49,10 +69,11 @@ export function runFw(args: string[], options: { cwd: string; env: NodeJS.Proces
     };
     child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
     child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
-    child.stdin.on("error", () => {});  // it may die before reading all of it; the exit says why
+    child.stdin.on("error", () => {}); // it may die before reading all of it; the exit says why
     child.stdin.end(options.stdin ?? "");
     child.on("error", (e: NodeJS.ErrnoException) =>
-      finish(e.code === "ENOENT" ? { kind: "not_found" } : { kind: "failed", message: e.message }));
+      finish(e.code === "ENOENT" ? { kind: "not_found" } : { kind: "failed", message: e.message }),
+    );
     child.on("close", (code, signal) => finish({ kind: "ended", code, signal, stdout, stderr }));
   });
 }
@@ -60,8 +81,8 @@ export function runFw(args: string[], options: { cwd: string; env: NodeJS.Proces
 // ---- A colcon build's progress, from its log while it runs ----
 
 export interface BuildProgress {
-  line: string;            // what it does now, short: "Compiling example_pulse.cpp", "Linking libdemo_fw_blocks.so"
-  percent: number | null;  // make's [ 45%], or ninja's [3/10] as a percent
+  line: string; // what it does now, short: "Compiling example_pulse.cpp", "Linking libdemo_fw_blocks.so"
+  percent: number | null; // make's [ 45%], or ninja's [3/10] as a percent
 }
 
 // The last progress line of a build's output: make's "[ 45%] Building CXX object …/x.cpp.o", ninja's "[3/10] …".
@@ -75,7 +96,10 @@ export function buildProgress(log: string): BuildProgress | null {
     const percent = make ? Number(make[1]) : Math.round((Number(ninja![1]) / Math.max(1, Number(ninja![2]))) * 100);
     const what = (make ? make[2] : ninja![3])
       .replace(/^Building (CXX|C) object (\S+\/)?([^/\s]+?)\.o$/, "Compiling $3")
-      .replace(/^Linking (CXX|C) (shared module|shared library|executable|static library) (\S+\/)?(\S+)$/, "Linking $4");
+      .replace(
+        /^Linking (CXX|C) (shared module|shared library|executable|static library) (\S+\/)?(\S+)$/,
+        "Linking $4",
+      );
     return { line: what.length > 60 ? what.slice(0, 59) + "…" : what, percent: Math.min(100, percent) };
   }
   return null;

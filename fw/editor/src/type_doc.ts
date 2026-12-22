@@ -33,16 +33,25 @@ export class TypeDocProvider implements vscode.TextDocumentContentProvider {
     const ac = new AbortController();
     token.onCancellationRequested(() => ac.abort());
     const args = ["docs", "show", id, "--json", "--expand"];
-    const run = await runFw(args, { cwd: root || process.cwd(), env: await projectEnv(this.host, root), signal: ac.signal });
+    const run = await runFw(args, {
+      cwd: root || process.cwd(),
+      env: await projectEnv(this.host, root),
+      signal: ac.signal,
+    });
     // A type it does not know exits 1 with the reason in the JSON
-    if (run.kind !== "ended" || !run.stdout.trim()) return `# ${id}\n\n${fwRunProblem(args, run) ?? "fw docs show gave no result"}\n`;
+    if (run.kind !== "ended" || !run.stdout.trim())
+      return `# ${id}\n\n${fwRunProblem(args, run) ?? "fw docs show gave no result"}\n`;
     const card = typeDocMarkdown(run.stdout);
     return "error" in card ? `# ${id}\n\n${card.error}\n` : card.markdown;
   }
 }
 
 function typeDocUri(id: string, root: string): vscode.Uri {
-  return vscode.Uri.from({ scheme: TYPE_DOC_SCHEME, path: `/${encodeURIComponent(id)}.md`, query: encodeURIComponent(root) });
+  return vscode.Uri.from({
+    scheme: TYPE_DOC_SCHEME,
+    path: `/${encodeURIComponent(id)}.md`,
+    query: encodeURIComponent(root),
+  });
 }
 
 function projectRoot(): string | null {
@@ -62,13 +71,20 @@ export async function showTypeDoc(host: TypeDocHost, id?: string, root?: string)
     const ac = new AbortController();
     const args = ["docs", "list", "--types", "--json"];
     const run = await runFw(args, { cwd: where, env: await projectEnv(host, where), signal: ac.signal });
-    const list = run.kind === "ended" && run.code === 0 ? readTypeList(run.stdout) : (fwRunProblem(args, run) ?? "fw docs list gave no result");
+    const list =
+      run.kind === "ended" && run.code === 0
+        ? readTypeList(run.stdout)
+        : (fwRunProblem(args, run) ?? "fw docs list gave no result");
     if (typeof list === "string") {
       void vscode.window.showErrorMessage(list);
       return;
     }
     const pick = await vscode.window.showQuickPick(
-      list.map((t) => ({ label: t.id, description: [t.kind, t.wire ?? ""].filter(Boolean).join(" · "), detail: t.description || undefined })),
+      list.map((t) => ({
+        label: t.id,
+        description: [t.kind, t.wire ?? ""].filter(Boolean).join(" · "),
+        detail: t.description || undefined,
+      })),
       { placeHolder: "The type to read", matchOnDescription: true, matchOnDetail: true },
     );
     if (!pick) return;

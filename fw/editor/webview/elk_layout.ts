@@ -11,11 +11,18 @@ import type { GraphView } from "../shared/protocol";
 // A group with an id is a node edges can end on too: ports, each on its side, in the order that crosses fewest lines
 // (a group's outline in its tab, with its pins)
 export type LayoutPort = { handle: string; type: "source" | "target"; side: "WEST" | "EAST" };
-export type LayoutItem = string | { members: string[]; padding: { top: number; side: number }; id?: string; ports?: LayoutPort[] };
-export type LayoutEdge = { id: string; source: string; sourceHandle: string | null; target: string; targetHandle: string | null };
+export type LayoutItem =
+  string | { members: string[]; padding: { top: number; side: number }; id?: string; ports?: LayoutPort[] };
+export type LayoutEdge = {
+  id: string;
+  source: string;
+  sourceHandle: string | null;
+  target: string;
+  targetHandle: string | null;
+};
 export type Layout = { nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]> };
 
-const DEFAULT_SIZE = { width: 180, height: 80 };  // a node the canvas has not measured yet
+const DEFAULT_SIZE = { width: 180, height: 80 }; // a node the canvas has not measured yet
 
 // The spacing, on the graph and again on each group: ELK takes a group's own, not the graph's
 const SPACING = {
@@ -55,12 +62,24 @@ export function autoLayout(
   const outside = (box: string | null) => box === null || !graph.boxes.includes(box);
   const items: LayoutItem[] = [
     ...graph.uris.map((u) => u.id),
-    ...graph.boxes.map((box) => ({ members: [...graph.resources, ...graph.blocks].filter((n) => n.box === box).map((n) => n.id), padding })),
+    ...graph.boxes.map((box) => ({
+      members: [...graph.resources, ...graph.blocks].filter((n) => n.box === box).map((n) => n.id),
+      padding,
+    })),
     ...graph.resources.filter((r) => outside(r.box)).map((r) => r.id),
     ...graph.blocks.filter((b) => outside(b.box)).map((b) => b.id),
     ...(graph.world && internal(WORLD_ID) ? [WORLD_ID] : []),
   ];
-  const edges = [...graph.edges.map((e) => ({ id: e.id, source: e.source, sourceHandle: e.sourcePort, target: e.target, targetHandle: e.targetPort })), ...more];
+  const edges = [
+    ...graph.edges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      sourceHandle: e.sourcePort,
+      target: e.target,
+      targetHandle: e.targetPort,
+    })),
+    ...more,
+  ];
   return elkLayout(items, edges, internal);
 }
 
@@ -71,10 +90,11 @@ export async function elkLayout(
 ): Promise<Layout> {
   elk ??= new ELK();
   // ELK's ids are its own: a name in the graph can be anything
-  const nodeOf = new Map<string, string>();  // ELK id -> node
-  const portIds = new Map<string, string>();  // node, side, handle -> ELK id
-  const beyond = new Map<string, number>();  // ELK port id -> how far past the node's side React Flow puts the end
-  const portKey = (node: string, type: "source" | "target", handle: string | null) => `${node}\0${type}\0${handle ?? ""}`;
+  const nodeOf = new Map<string, string>(); // ELK id -> node
+  const portIds = new Map<string, string>(); // node, side, handle -> ELK id
+  const beyond = new Map<string, number>(); // ELK port id -> how far past the node's side React Flow puts the end
+  const portKey = (node: string, type: "source" | "target", handle: string | null) =>
+    `${node}\0${type}\0${handle ?? ""}`;
 
   const leaf = (id: string): ElkNode => {
     const elkId = `n${nodeOf.size}`;
@@ -91,8 +111,14 @@ export async function elkLayout(
         // ELK keeps a port on the side, so the line is drawn out to the end afterwards
         const side = type === "source" ? width : 0;
         beyond.set(portId, (type === "source" ? h.x + h.width : h.x) - side);
-        ports.push({ id: portId, x: side, y: h.y + h.height / 2, width: 0, height: 0,
-          layoutOptions: { "elk.port.side": type === "source" ? "EAST" : "WEST" } });
+        ports.push({
+          id: portId,
+          x: side,
+          y: h.y + h.height / 2,
+          width: 0,
+          height: 0,
+          layoutOptions: { "elk.port.side": type === "source" ? "EAST" : "WEST" },
+        });
         // An edge that names no handle has the first one, as React Flow draws it
         if (h.id) portIds.set(portKey(id, type, h.id), portId);
         if (i === 0) portIds.set(portKey(id, type, null), portId);
@@ -102,7 +128,7 @@ export async function elkLayout(
   };
 
   const children: ElkNode[] = [];
-  const compound = new Set<string>();  // groups edges can end on
+  const compound = new Set<string>(); // groups edges can end on
   items.forEach((item, i) => {
     if (typeof item === "string") children.push(leaf(item));
     else if (item.members.length > 0) {
@@ -113,8 +139,16 @@ export async function elkLayout(
         return { id: portId, width: 0, height: 0, layoutOptions: { "elk.port.side": p.side } };
       });
       if (item.id !== undefined) compound.add(item.id);
-      children.push({ id: `g${i}`, children: item.members.map(leaf), ports,
-        layoutOptions: { ...SPACING, "elk.padding": `[top=${top},left=${side},bottom=${side},right=${side}]`, ...(ports.length > 0 ? { "elk.portConstraints": "FIXED_SIDE" } : {}) } });
+      children.push({
+        id: `g${i}`,
+        children: item.members.map(leaf),
+        ports,
+        layoutOptions: {
+          ...SPACING,
+          "elk.padding": `[top=${top},left=${side},bottom=${side},right=${side}]`,
+          ...(ports.length > 0 ? { "elk.portConstraints": "FIXED_SIDE" } : {}),
+        },
+      });
     }
   });
 

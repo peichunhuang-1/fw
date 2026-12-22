@@ -3,28 +3,43 @@
 export interface ParamsField {
   key: string;
   group: string;
-  type: string;  // a nested structure's is that structure's name
-  default: string | null;  // as YAML writes it
+  type: string; // a nested structure's is that structure's name
+  default: string | null; // as YAML writes it
   min: number | null;
   max: number | null;
   desc: string;
-  unit?: string;  // FW_HARDWARE
+  unit?: string; // FW_HARDWARE
 }
 export interface ParamsSchema {
   type: string;
-  hardware?: boolean;  // FW_HARDWARE: its values are the robot's (robot://)
+  hardware?: boolean; // FW_HARDWARE: its values are the robot's (robot://)
   fields: ParamsField[];
 }
 
-function fieldLines(schema: ParamsSchema, schemas: ReadonlyMap<string, ParamsSchema>, indent: string, seen: ReadonlySet<string>): string[] {
+function fieldLines(
+  schema: ParamsSchema,
+  schemas: ReadonlyMap<string, ParamsSchema>,
+  indent: string,
+  seen: ReadonlySet<string>,
+): string[] {
   const out: string[] = [];
   for (const f of schema.fields) {
     const nested = schemas.get(f.type);
     if (nested && !seen.has(f.type)) {
-      out.push(`${indent}${f.key}:${f.desc ? `  # ${f.desc}` : ""}`, ...fieldLines(nested, schemas, indent + "  ", new Set([...seen, f.type])));
+      out.push(
+        `${indent}${f.key}:${f.desc ? `  # ${f.desc}` : ""}`,
+        ...fieldLines(nested, schemas, indent + "  ", new Set([...seen, f.type])),
+      );
       continue;
     }
-    const range = f.min !== null && f.max !== null ? `, ${f.min} .. ${f.max}` : f.min !== null ? `, from ${f.min}` : f.max !== null ? `, up to ${f.max}` : "";
+    const range =
+      f.min !== null && f.max !== null
+        ? `, ${f.min} .. ${f.max}`
+        : f.min !== null
+          ? `, from ${f.min}`
+          : f.max !== null
+            ? `, up to ${f.max}`
+            : "";
     const what = `${f.default === null ? "required: " : ""}${f.type}${range}${f.desc ? `: ${f.desc}` : ""}`;
     out.push(`${indent}${f.key}:${f.default === null ? "" : ` ${f.default}`}  # ${what}`);
   }

@@ -8,9 +8,9 @@ import type { GraphBlock, GraphPort, GraphView } from "../shared/protocol";
 export interface WiredPort {
   name: string;
   side: "in" | "out";
-  types: string[];  // what it must carry as far as is known: its own type, or else what its edges' other ends have
-  resource: boolean;  // connected from a resource: a resource port, not an input
-  device: boolean;    // an output connected to a device: what the device writes
+  types: string[]; // what it must carry as far as is known: its own type, or else what its edges' other ends have
+  resource: boolean; // connected from a resource: a resource port, not an input
+  device: boolean; // an output connected to a device: what the device writes
   // From a block only in the world: the types its message decodes into, which fit as well as its own (fw check's sim)
   decodes?: Record<string, string[]>;
 }
@@ -56,21 +56,26 @@ export function wiredPorts(graph: GraphView, id: string): WiredPort[] {
 
 export interface ReplaceCandidate {
   name: string;
-  key: string;  // what goes in the file
+  key: string; // what goes in the file
   group: string;
-  why: string | null;  // why it does not fit; null: it does
+  why: string | null; // why it does not fit; null: it does
 }
 
 // A tree file that could take its place: its interface as fw check --tree read it, or why there is none
 export interface TreeCandidate {
-  path: string;  // relative to graphs/
+  path: string; // relative to graphs/
   info: TreeInfo | null;
-  failure: string | null;  // when info is null
+  failure: string | null; // when info is null
 }
 
 // Every port with an edge must be there, of the same type or generic. Ports with no edge, and keys of the block's line,
 // are fw check's to report. A tree's port whose type fw check could not tell takes anything, as a generic one.
-export function replaceCandidates(graph: GraphView, manifest: Manifest, id: string, trees: TreeCandidate[] = []): ReplaceCandidate[] {
+export function replaceCandidates(
+  graph: GraphView,
+  manifest: Manifest,
+  id: string,
+  trees: TreeCandidate[] = [],
+): ReplaceCandidate[] {
   const current = graph.blocks.find((b) => b.id === id);
   const wired = wiredPorts(graph, id);
   const misfit = (ports: { inputs: GraphPort[]; outputs: GraphPort[] }): string | null => {
@@ -88,11 +93,20 @@ export function replaceCandidates(graph: GraphView, manifest: Manifest, id: stri
   const all = [
     ...manifest.palette
       .filter((item) => item.key !== "resource" && item.key !== "tree" && !same(item.key, item.name))
-      .map((item) => ({ name: item.name, key: item.key, group: item.group, why: misfit(portsOf(manifest.blocks.get(item.name))) })),
+      .map((item) => ({
+        name: item.name,
+        key: item.key,
+        group: item.group,
+        why: misfit(portsOf(manifest.blocks.get(item.name))),
+      })),
     ...trees
       .filter((t) => !same("tree", t.path))
-      .map((t) => ({ name: t.path, key: "tree", group: "tree",
-                     why: t.info ? misfit(treePortsOf(t.info)) : `fw check could not read it: ${t.failure ?? "no result"}` })),
+      .map((t) => ({
+        name: t.path,
+        key: "tree",
+        group: "tree",
+        why: t.info ? misfit(treePortsOf(t.info)) : `fw check could not read it: ${t.failure ?? "no result"}`,
+      })),
   ];
   return [...all.filter((c) => c.why === null), ...all.filter((c) => c.why !== null)];
 }

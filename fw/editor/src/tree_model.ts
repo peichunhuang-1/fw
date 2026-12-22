@@ -6,7 +6,14 @@ import type { Positions } from "../shared/protocol";
 import type { TreeInfo } from "../shared/tree_info";
 import type { Manifest } from "./manifest";
 import { dataModel, layoutData, readHeader } from "../shared/tree_data";
-import type { BuiltinView, NodeClass, TreeNodePort, TreeNodeView, TreePaletteItem, TreeView } from "../shared/tree_protocol";
+import type {
+  BuiltinView,
+  NodeClass,
+  TreeNodePort,
+  TreeNodeView,
+  TreePaletteItem,
+  TreeView,
+} from "../shared/tree_protocol";
 
 type R = [number, number, number];
 const keyOf = (p: Pair) => (isScalar(p.key) ? String(p.key.value) : "");
@@ -16,21 +23,36 @@ export function treeClasses(manifest: Manifest | null): Map<string, NodeClass> {
 }
 
 export function treePalette(manifest: Manifest | null): TreePaletteItem[] {
-  const items: TreePaletteItem[] = (manifest?.btBuiltins ?? []).map((b) => ({ group: "built-in", section: b.class, kind: b.kind }));
-  for (const b of manifest?.btBlocks ?? []) items.push({ group: b.package ?? "", section: b.bt_kind ?? "action", kind: b.name });
+  const items: TreePaletteItem[] = (manifest?.btBuiltins ?? []).map((b) => ({
+    group: "built-in",
+    section: b.class,
+    kind: b.kind,
+  }));
+  for (const b of manifest?.btBlocks ?? [])
+    items.push({ group: b.package ?? "", section: b.bt_kind ?? "action", kind: b.name });
   return items;
 }
 
 export function builtinViews(manifest: Manifest | null): BuiltinView[] {
-  return (manifest?.btBuiltins ?? []).map((b) => ({ kind: b.kind, cls: b.class, children: b.children, params: b.params }));
+  return (manifest?.btBuiltins ?? []).map((b) => ({
+    kind: b.kind,
+    cls: b.class,
+    children: b.children,
+    params: b.params,
+  }));
 }
 
 export type TreeParse = { tree: TreeView | null; error: string | null };
 
 // info: fw check's view of this file (null: none yet); others: every tree file it read, for SubTrees' interfaces
 // layout: the data view's layout file
-export function parseTree(text: string, info: TreeInfo | null, others: TreeInfo[], manifest: Manifest | null,
-                          layout: Positions = {}): TreeParse {
+export function parseTree(
+  text: string,
+  info: TreeInfo | null,
+  others: TreeInfo[],
+  manifest: Manifest | null,
+  layout: Positions = {},
+): TreeParse {
   const doc = parseDocument(text);
   if (doc.errors.length > 0) return { tree: null, error: doc.errors[0].message };
   if (doc.contents !== null && !isMap(doc.contents)) return { tree: null, error: "the top of a tree file is a map" };
@@ -65,8 +87,20 @@ export function parseTree(text: string, info: TreeInfo | null, others: TreeInfo[
     const cls: NodeClass = fromCheck ?? "leaf";
     const block = builtin ? undefined : manifest?.blocks.get(kind);
     const node: TreeNodeView = {
-      id, path, kind, cls, builtin, name, nameWritten: name !== null, parent, children: [], settings, ports: [], tree,
-      source: !!block?.source?.file, line: ((item as unknown as { range: R }).range ? lineOf(text, (item as unknown as { range: R }).range[0]) : 0),
+      id,
+      path,
+      kind,
+      cls,
+      builtin,
+      name,
+      nameWritten: name !== null,
+      parent,
+      children: [],
+      settings,
+      ports: [],
+      tree,
+      source: !!block?.source?.file,
+      line: (item as unknown as { range: R }).range ? lineOf(text, (item as unknown as { range: R }).range[0]) : 0,
     };
     nodes.push(node);
     kids.forEach((c, i) => {
@@ -118,8 +152,14 @@ function portsOf(n: TreeNodeView, manifest: Manifest | null, others: TreeInfo[])
   const b = manifest?.blocks.get(n.kind);
   if (!b) return [];
   return [
-    ...b.inputs.map((p) => ({ name: p.name, dir: p.inout ? "inout" as const : "in" as const, type: p.type, value: value(p.name) })),
-    ...b.outputs.filter((p) => !p.inout && !b.inputs.some((i) => i.name === p.name))
+    ...b.inputs.map((p) => ({
+      name: p.name,
+      dir: p.inout ? ("inout" as const) : ("in" as const),
+      type: p.type,
+      value: value(p.name),
+    })),
+    ...b.outputs
+      .filter((p) => !p.inout && !b.inputs.some((i) => i.name === p.name))
       .map((p) => ({ name: p.name, dir: "out" as const, type: p.type, value: value(p.name) })),
     ...b.resources.map((p) => ({ name: p.name, dir: "resource" as const, type: p.type, value: value(p.name) })),
   ];

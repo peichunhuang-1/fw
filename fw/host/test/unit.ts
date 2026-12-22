@@ -82,11 +82,29 @@ test("parseGitHubReleases parses versions, prerelease filtering, and fw-host sel
 
 test("mergeVersionChoices merges local and remote, marks latest and installed, and handles offline fallback", () => {
   const local = parseLocalImages(
-    [`${DEFAULT_IMAGE_REPO}\t0.2.1\t1.2GB\t1d`, `${DEFAULT_IMAGE_REPO}\tlatest\t1.2GB\t1d`, `fw-humble\t0.3.0\t1.3GB\t1h`].join("\n"),
+    [
+      `${DEFAULT_IMAGE_REPO}\t0.2.1\t1.2GB\t1d`,
+      `${DEFAULT_IMAGE_REPO}\tlatest\t1.2GB\t1d`,
+      `fw-humble\t0.3.0\t1.3GB\t1h`,
+    ].join("\n"),
   );
   const remote = [
-    { tag: "v0.3.0", version: "0.3.0", image: `${DEFAULT_IMAGE_REPO}:0.3.0`, prerelease: false, publishedAt: "", url: "" },
-    { tag: "v0.2.1", version: "0.2.1", image: `${DEFAULT_IMAGE_REPO}:0.2.1`, prerelease: false, publishedAt: "", url: "" },
+    {
+      tag: "v0.3.0",
+      version: "0.3.0",
+      image: `${DEFAULT_IMAGE_REPO}:0.3.0`,
+      prerelease: false,
+      publishedAt: "",
+      url: "",
+    },
+    {
+      tag: "v0.2.1",
+      version: "0.2.1",
+      image: `${DEFAULT_IMAGE_REPO}:0.2.1`,
+      prerelease: false,
+      publishedAt: "",
+      url: "",
+    },
   ];
   const merged = mergeVersionChoices(local, remote);
   assert.deepEqual(
@@ -144,14 +162,26 @@ test("Upgrade: a downgrade is told; fw robots migrate is offered to a project wi
   assert.equal(isDowngrade(`${r}:0.2.1`, `${r}:0.3.0`), false);
   assert.equal(isDowngrade(`${r}:0.3.0`, "fw-humble:local"), false, "a local build is not a version");
   const old = '{\n  // "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"],\n}\n';
-  const fixed = '{ "mounts": ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"] }';
+  const fixed =
+    '{ "mounts": ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"] }';
   assert.equal(needsRobotsMigrate(old, `${r}:0.3.0`), true);
   assert.equal(needsRobotsMigrate(old, `${r}:0.2.1`), false, "0.2 has no fixed root");
   assert.equal(needsRobotsMigrate(old, "fw-humble:local"), true);
   assert.equal(needsRobotsMigrate(fixed, `${r}:0.3.0`), false);
   assert.equal(needsRobotsMigrate(null, `${r}:0.3.0`), false);
   assert.deepEqual(dockerMigrateArgs("/p/demo", `${r}:0.3.0`, { uid: 1000, gid: 1000 }), [
-    "run", "--rm", "--user", "1000:1000", "--volume", "/p/demo:/w", `${r}:0.3.0`, "fw", "robots", "migrate", "--root", "/w",
+    "run",
+    "--rm",
+    "--user",
+    "1000:1000",
+    "--volume",
+    "/p/demo:/w",
+    `${r}:0.3.0`,
+    "fw",
+    "robots",
+    "migrate",
+    "--root",
+    "/w",
   ]);
 });
 
@@ -176,18 +206,18 @@ test("an fw editor from before 0.3 on this computer is offered for removal; 0.3 
 });
 
 test("where fw-host runs: beside the window's folders, else it says to install it there", () => {
-  assert.equal(wrongMachine(true, undefined), null);  // this computer's own window
-  assert.equal(wrongMachine(false, "ssh-remote"), null);  // installed on the machine worked on
+  assert.equal(wrongMachine(true, undefined), null); // this computer's own window
+  assert.equal(wrongMachine(false, "ssh-remote"), null); // installed on the machine worked on
   assert.match(wrongMachine(true, "ssh-remote")!, /Install it there/);
   assert.match(wrongMachine(true, "dev-container")!, /inside a container/);
   const kinds = JSON.parse(readFileSync(join(__dirname, "../../package.json"), "utf8")).extensionKind;
-  assert.deepEqual(kinds, ["workspace", "ui"]);  // ui alone: VS Code refuses it on an SSH machine; ui first: the wrong one runs
+  assert.deepEqual(kinds, ["workspace", "ui"]); // ui alone: VS Code refuses it on an SSH machine; ui first: the wrong one runs
 });
 
 test("the old editor is offered for removal where it is a leftover", () => {
   assert.equal(oldEditorIsLeftover(true, undefined, false), true);
   assert.equal(oldEditorIsLeftover(false, "ssh-remote", false), true);
-  assert.equal(oldEditorIsLeftover(false, "ssh-remote", true), false);  // a robot with fw's .deb works with it
+  assert.equal(oldEditorIsLeftover(false, "ssh-remote", true), false); // a robot with fw's .deb works with it
   assert.equal(oldEditorIsLeftover(false, "dev-container", false), false);
   assert.equal(oldEditorIsLeftover(true, "ssh-remote", false), false);
 });

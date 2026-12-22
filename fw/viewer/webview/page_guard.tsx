@@ -6,8 +6,14 @@ import type { FromPage } from "../src/protocol";
 
 type Tell = (e: Extract<FromPage, { op: "pageError" }>) => void;
 
-const STACK_LINES = 12;  // enough to find the component; a minified stack goes on for hundreds
-const lines = (s: string | null | undefined) => (s ?? "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, STACK_LINES).join("\n");
+const STACK_LINES = 12; // enough to find the component; a minified stack goes on for hundreds
+const lines = (s: string | null | undefined) =>
+  (s ?? "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, STACK_LINES)
+    .join("\n");
 
 // Errors outside drawing (a handler, a promise) leave the page as it is: they are only told, each once, since a
 // handler that fails while playing fails again with every message
@@ -34,7 +40,11 @@ export class PageGuard extends Component<{ tell: Tell; children: ReactNode }, { 
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     const e = error instanceof Error ? error : new Error(String(error));
-    this.props.tell({ op: "pageError", message: `drawing failed: ${e.message}`, stack: `${lines(e.stack)}\n${lines(info.componentStack)}` });
+    this.props.tell({
+      op: "pageError",
+      message: `drawing failed: ${e.message}`,
+      stack: `${lines(e.stack)}\n${lines(info.componentStack)}`,
+    });
   }
 
   render() {
@@ -42,8 +52,13 @@ export class PageGuard extends Component<{ tell: Tell; children: ReactNode }, { 
     return (
       <div className="app">
         <div className="warn-banner">
-          <span>This page could not be drawn: {this.state.error.message}. The recording is not changed. The details are in Output, "fw viewer".</span>
-          <button id="page-retry" onClick={() => this.setState({ error: null })}>Draw again</button>
+          <span>
+            This page could not be drawn: {this.state.error.message}. The recording is not changed. The details are in
+            Output, "fw viewer".
+          </span>
+          <button id="page-retry" onClick={() => this.setState({ error: null })}>
+            Draw again
+          </button>
         </div>
       </div>
     );

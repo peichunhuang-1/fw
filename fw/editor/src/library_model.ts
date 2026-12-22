@@ -18,7 +18,7 @@ export interface LibraryEntry {
   col: number;
   readable: boolean;
   why: string | null;
-  built: boolean | null;  // blocks only; null for types/params/hardware
+  built: boolean | null; // blocks only; null for types/params/hardware
   manifestOnly: boolean;
   description: string;
 }
@@ -144,9 +144,7 @@ export function buildLibraryGroups(
   }
 
   const cmp = (a: LibraryEntry, b: LibraryEntry) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
-    a.file.localeCompare(b.file) ||
-    a.line - b.line;
+    a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.file.localeCompare(b.file) || a.line - b.line;
   for (const g of GROUP_LABELS) byGroup[g.id].sort(cmp);
 
   return GROUP_LABELS.map(({ id, label }) => ({ id, label, root, items: byGroup[id] }));
@@ -192,9 +190,9 @@ export function discoverProjectRoots(workspaceFolders: readonly string[]): { roo
 // package's (under <prefix>/share/<pkg>/, read-only, written in a graph as pkg://<pkg>/<rel>)
 export interface AssetEntry {
   kind: "subgraph" | "tree";
-  name: string;    // the file's name without .subgraph.yaml / .tree.yaml
-  file: string;    // absolute path
-  ref: string;     // how a graph refers to it: project-relative path, or pkg://<pkg>/<rel>
+  name: string; // the file's name without .subgraph.yaml / .tree.yaml
+  file: string; // absolute path
+  ref: string; // how a graph refers to it: project-relative path, or pkg://<pkg>/<rel>
   package: string;
   readOnly: boolean;
 }
@@ -204,12 +202,12 @@ export interface InstalledPackage {
   package: string;
   version: string | null;
   prefix: string;
-  abiStatus: string;  // ok / mismatch / unknown
+  abiStatus: string; // ok / mismatch / unknown
   abiDetail: string | null;
   counts: { blocks: number; types: number; subgraphs: number; trees: number };
-  subgraphs: string[];  // relative to share/<pkg>/subgraphs/
-  trees: string[];      // relative to share/<pkg>/trees/
-  docsIndex: string | null;  // its share/<pkg>/docs/docs_index.json: the types it documents; none when it has none
+  subgraphs: string[]; // relative to share/<pkg>/subgraphs/
+  trees: string[]; // relative to share/<pkg>/trees/
+  docsIndex: string | null; // its share/<pkg>/docs/docs_index.json: the types it documents; none when it has none
   shadowed: { prefix: string; version: string | null; abiStatus: string }[];
 }
 
@@ -218,7 +216,11 @@ const TREE_EXT = ".tree.yaml";
 
 function assetName(file: string): string {
   const base = path.basename(file);
-  return base.endsWith(SUBGRAPH_EXT) ? base.slice(0, -SUBGRAPH_EXT.length) : base.endsWith(TREE_EXT) ? base.slice(0, -TREE_EXT.length) : base;
+  return base.endsWith(SUBGRAPH_EXT)
+    ? base.slice(0, -SUBGRAPH_EXT.length)
+    : base.endsWith(TREE_EXT)
+      ? base.slice(0, -TREE_EXT.length)
+      : base;
 }
 
 // Reads `fw packages --json`; a message when it is not that
@@ -229,7 +231,8 @@ export function readInstalledPackages(stdout: string): { packages: InstalledPack
   } catch {
     return "fw packages --json did not print JSON";
   }
-  if (doc?.fw_packages === undefined || !Array.isArray(doc.packages)) return "fw packages --json printed something else";
+  if (doc?.fw_packages === undefined || !Array.isArray(doc.packages))
+    return "fw packages --json printed something else";
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   const num = (v: unknown) => (typeof v === "number" ? v : 0);
   const packages: InstalledPackage[] = [];
@@ -242,7 +245,12 @@ export function readInstalledPackages(stdout: string): { packages: InstalledPack
       prefix: typeof raw.prefix === "string" ? raw.prefix : "",
       abiStatus: typeof raw.abi_status === "string" ? raw.abi_status : "",
       abiDetail: typeof raw.abi_detail === "string" ? raw.abi_detail : null,
-      counts: { blocks: num(counts.blocks), types: num(counts.types), subgraphs: num(counts.subgraphs), trees: num(counts.trees) },
+      counts: {
+        blocks: num(counts.blocks),
+        types: num(counts.types),
+        subgraphs: num(counts.subgraphs),
+        trees: num(counts.trees),
+      },
       subgraphs: strings(raw.subgraphs),
       trees: strings(raw.trees),
       docsIndex: typeof raw.docs_index === "string" ? raw.docs_index : null,

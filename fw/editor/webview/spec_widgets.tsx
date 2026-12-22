@@ -17,13 +17,7 @@ import {
   UNIT_NS,
 } from "../shared/spec_model";
 import type { DurationUnit, SchemaFieldDescriptor } from "../shared/spec_model";
-import type {
-  SpecKind,
-  SpecProblem,
-  SpecSchema,
-  SpecServiceRow,
-  SpecTypeRow,
-} from "../shared/spec_protocol";
+import type { SpecKind, SpecProblem, SpecSchema, SpecServiceRow, SpecTypeRow } from "../shared/spec_protocol";
 
 // ---- Inline JSX SVG pin icons (no innerHTML / external assets) ----
 
@@ -73,7 +67,13 @@ export function OutputPinIcon({ device }: { device?: boolean }) {
   return (
     <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
       <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <polygon points="10,2.5 17,7 10,11.5" fill={device ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <polygon
+        points="10,2.5 17,7 10,11.5"
+        fill={device ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -197,15 +197,7 @@ export function SearchableSelect({
     return value;
   }, [value, options, groups, footerActions, placeholder, emptyLabel]);
 
-  const tokens = useMemo(
-    () =>
-      query
-        .trim()
-        .toLowerCase()
-        .split(/\s+/)
-        .filter(Boolean),
-    [query],
-  );
+  const tokens = useMemo(() => query.trim().toLowerCase().split(/\s+/).filter(Boolean), [query]);
 
   const matchesOption = useCallback(
     (opt: SearchableSelectOption, groupLabel = ""): boolean => {
@@ -216,10 +208,7 @@ export function SearchableSelect({
     [tokens],
   );
 
-  const filteredFlat = useMemo(
-    () => (options ?? []).filter((o) => matchesOption(o)),
-    [options, matchesOption],
-  );
+  const filteredFlat = useMemo(() => (options ?? []).filter((o) => matchesOption(o)), [options, matchesOption]);
 
   const filteredGroups = useMemo(() => {
     if (!groups) return [];
@@ -383,13 +372,7 @@ export function SearchableSelect({
   let flatCursor = 0;
 
   return (
-    <div
-      ref={rootRef}
-      className="se-combo"
-      data-testid={testId}
-      data-searchable-select="true"
-      data-value={value}
-    >
+    <div ref={rootRef} className="se-combo" data-testid={testId} data-searchable-select="true" data-value={value}>
       <button
         ref={triggerRef}
         type="button"
@@ -412,130 +395,129 @@ export function SearchableSelect({
         }}
       >
         <span className="se-combo-label">{selectedLabel}</span>
-        <span className="se-combo-caret"><Icon name="chevronDown" size={12} /></span>
+        <span className="se-combo-caret">
+          <Icon name="chevronDown" size={12} />
+        </span>
       </button>
 
       {open &&
         createPortal(
-          <div
-            ref={menuRef}
-            className="se-combo-menu"
-            style={menuStyle}
-            role="listbox"
-            onKeyDown={handleKeyDown}
-          >
-          {showSearch && (
-            <div className="se-combo-search-wrap">
-              <Icon name="search" size={13} className="se-combo-search-icon" />
-              <input
-                ref={searchRef}
-                type="text"
-                className="se-combo-search"
-                aria-label={searchPlaceholder}
-                placeholder={searchPlaceholder}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              {query && (
-                <button
-                  type="button"
-                  className="se-combo-search-clear"
-                  aria-label="Clear search"
-                  onClick={() => {
-                    setQuery("");
-                    searchRef.current?.focus();
-                  }}
-                >
-                  <Icon name="x" size={12} />
-                </button>
-              )}
-            </div>
-          )}
+          <div ref={menuRef} className="se-combo-menu" style={menuStyle} role="listbox" onKeyDown={handleKeyDown}>
+            {showSearch && (
+              <div className="se-combo-search-wrap">
+                <Icon name="search" size={13} className="se-combo-search-icon" />
+                <input
+                  ref={searchRef}
+                  type="text"
+                  className="se-combo-search"
+                  aria-label={searchPlaceholder}
+                  placeholder={searchPlaceholder}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    className="se-combo-search-clear"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setQuery("");
+                      searchRef.current?.focus();
+                    }}
+                  >
+                    <Icon name="x" size={12} />
+                  </button>
+                )}
+              </div>
+            )}
 
-          <div className="se-combo-list">
-            {emptyLabel && includeEmptyOption && tokens.length === 0 && (() => {
-              const idx = flatCursor++;
-              return (
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={value === ""}
-                  className={`se-combo-opt ${value === "" ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
-                  onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={() => selectValue("")}
-                >
-                  {emptyLabel}
-                </button>
-              );
-            })()}
-
-            {filteredFlat.map((opt) => {
-              const idx = flatCursor++;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="option"
-                  data-value={opt.value}
-                  aria-selected={value === opt.value}
-                  className={`se-combo-opt ${value === opt.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
-                  onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={() => selectValue(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-
-            {filteredGroups.map((g) => (
-              <div key={g.label} className="se-combo-group">
-                <div className="se-combo-group-label">{g.label}</div>
-                {g.options.map((opt) => {
+            <div className="se-combo-list">
+              {emptyLabel &&
+                includeEmptyOption &&
+                tokens.length === 0 &&
+                (() => {
                   const idx = flatCursor++;
                   return (
                     <button
-                      key={`${g.label}:${opt.value}`}
                       type="button"
                       role="option"
-                      data-value={opt.value}
-                      aria-selected={value === opt.value}
-                      className={`se-combo-opt ${value === opt.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
+                      aria-selected={value === ""}
+                      className={`se-combo-opt ${value === "" ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
                       onMouseEnter={() => setActiveIdx(idx)}
-                      onClick={() => selectValue(opt.value)}
+                      onClick={() => selectValue("")}
                     >
-                      {opt.label}
+                      {emptyLabel}
+                    </button>
+                  );
+                })()}
+
+              {filteredFlat.map((opt) => {
+                const idx = flatCursor++;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    data-value={opt.value}
+                    aria-selected={value === opt.value}
+                    className={`se-combo-opt ${value === opt.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => selectValue(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+
+              {filteredGroups.map((g) => (
+                <div key={g.label} className="se-combo-group">
+                  <div className="se-combo-group-label">{g.label}</div>
+                  {g.options.map((opt) => {
+                    const idx = flatCursor++;
+                    return (
+                      <button
+                        key={`${g.label}:${opt.value}`}
+                        type="button"
+                        role="option"
+                        data-value={opt.value}
+                        aria-selected={value === opt.value}
+                        className={`se-combo-opt ${value === opt.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
+                        onMouseEnter={() => setActiveIdx(idx)}
+                        onClick={() => selectValue(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+
+              {filteredFlat.length === 0 && filteredGroups.length === 0 && tokens.length > 0 && (
+                <div className="se-combo-empty">No matching options</div>
+              )}
+            </div>
+
+            {footerActions && footerActions.length > 0 && (
+              <div className="se-combo-footer">
+                {footerActions.map((act) => {
+                  const idx = flatCursor++;
+                  return (
+                    <button
+                      key={act.value}
+                      type="button"
+                      role="option"
+                      aria-selected={value === act.value}
+                      className={`se-combo-opt se-combo-opt-action ${value === act.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
+                      onMouseEnter={() => setActiveIdx(idx)}
+                      onClick={() => selectValue(act.value)}
+                    >
+                      {act.label}
                     </button>
                   );
                 })}
               </div>
-            ))}
-
-            {filteredFlat.length === 0 && filteredGroups.length === 0 && tokens.length > 0 && (
-              <div className="se-combo-empty">No matching options</div>
             )}
-          </div>
-
-          {footerActions && footerActions.length > 0 && (
-            <div className="se-combo-footer">
-              {footerActions.map((act) => {
-                const idx = flatCursor++;
-                return (
-                  <button
-                    key={act.value}
-                    type="button"
-                    role="option"
-                    aria-selected={value === act.value}
-                    className={`se-combo-opt se-combo-opt-action ${value === act.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
-                    onMouseEnter={() => setActiveIdx(idx)}
-                    onClick={() => selectValue(act.value)}
-                  >
-                    {act.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>,
+          </div>,
           document.body,
         )}
     </div>
@@ -597,7 +579,9 @@ export function TypeValueEditor({
 
   const currentId = obj.id ?? "";
   const allKnownIds = useMemo(() => new Set(groups.flatMap(([, items]) => items.map((x) => x.value))), [groups]);
-  const [customIdMode, setCustomIdMode] = useState(Boolean(currentId && allKnownIds.size > 0 && !allKnownIds.has(currentId)));
+  const [customIdMode, setCustomIdMode] = useState(
+    Boolean(currentId && allKnownIds.size > 0 && !allKnownIds.has(currentId)),
+  );
 
   useEffect(() => {
     if (currentId && allKnownIds.size > 0 && !allKnownIds.has(currentId)) setCustomIdMode(true);
@@ -785,9 +769,7 @@ function DurationEditor({
             </select>
           </>
         )}
-        {mode === "unbounded" && (
-          <span className="se-pill">fw::unbounded</span>
-        )}
+        {mode === "unbounded" && <span className="se-pill">fw::unbounded</span>}
         {mode === "cpp" && (
           <input
             type="text"
@@ -832,9 +814,7 @@ function DurationEditor({
           {"{cpp}"}
         </button>
       </div>
-      {mode === "cpp" && (
-        <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
-      )}
+      {mode === "cpp" && <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>}
     </div>
   );
 }
@@ -895,9 +875,7 @@ function ScalarValueEditor({
           {"{cpp}"}
         </button>
       </div>
-      {cppMode && (
-        <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
-      )}
+      {cppMode && <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>}
     </div>
   );
 }
@@ -1105,9 +1083,7 @@ function FieldValueEditor({
           {"{cpp}"}
         </button>
       </div>
-      {cppMode && (
-        <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
-      )}
+      {cppMode && <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>}
     </div>
   );
 }
@@ -1375,12 +1351,7 @@ export function SchemaFieldControl({
   if (field.widget === "duration") {
     return (
       <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <DurationEditor
-          value={value}
-          onChange={onChange}
-          allowUnbounded={field.name === "max_wait"}
-          testId={testId}
-        />
+        <DurationEditor value={value} onChange={onChange} allowUnbounded={field.name === "max_wait"} testId={testId} />
       </FieldShell>
     );
   }

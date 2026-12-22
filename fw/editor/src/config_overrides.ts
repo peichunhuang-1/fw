@@ -3,9 +3,9 @@
 // value (and its key) overrides it; what stays commented keeps the default. Still a valid, empty overrides file.
 
 export interface OverridesSource {
-  key: string;           // in the overrides file: orb_tracking.yaml, d/drive.yaml
-  defaultPath: string;   // where its defaults are
-  text: string | null;   // their text; null when it could not be read
+  key: string; // in the overrides file: orb_tracking.yaml, d/drive.yaml
+  defaultPath: string; // where its defaults are
+  text: string | null; // their text; null when it could not be read
 }
 
 export function overridesTemplate(instance: string, subgraph: string, files: OverridesSource[]): string {
@@ -21,7 +21,8 @@ export function overridesTemplate(instance: string, subgraph: string, files: Ove
       lines.push("#   (the defaults could not be read)");
       continue;
     }
-    for (const l of f.text.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n")) lines.push(l.trim() === "" ? "#" : `#   ${l}`);
+    for (const l of f.text.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n"))
+      lines.push(l.trim() === "" ? "#" : `#   ${l}`);
   }
   return lines.join("\n") + "\n";
 }

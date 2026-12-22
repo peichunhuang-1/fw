@@ -1,11 +1,6 @@
 // Schema-driven Property Panel for Symbol Editor & Type Editor.
 // Security: 100% React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
-import {
-  cloneJson,
-  materializeHandlers,
-  problemsAtPath,
-  schemaFieldsFor,
-} from "../shared/spec_model";
+import { cloneJson, materializeHandlers, problemsAtPath, schemaFieldsFor } from "../shared/spec_model";
 import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
 import type {
   SourcePos,
@@ -21,7 +16,13 @@ import { SchemaFieldControl } from "./spec_widgets";
 
 // Target on the Symbol Editor spec to backfill when the inline "New type…" sub-view completes.
 export type SubViewTarget =
-  | { scope: "array"; arrayKey: "inputs" | "outputs" | "resources" | "calls" | "serves"; index: number; propKey: "type" | "srv"; label: string }
+  | {
+      scope: "array";
+      arrayKey: "inputs" | "outputs" | "resources" | "calls" | "serves";
+      index: number;
+      propKey: "type" | "srv";
+      label: string;
+    }
   | { scope: "block"; propKey: "params" | "srv"; label: string };
 
 const BLOCK_TOP_HANDLED_KEYS = new Set([
@@ -86,7 +87,11 @@ export interface SpecPropertyPanelProps {
   onJumpToSource?: (pos: SourcePos) => void;
   onSelect: (sel: SpecSelection) => void;
   onUpdateSpec: (updater: (prev: Record<string, unknown>) => Record<string, unknown>) => void;
-  onUpdateArrayItem: (key: string, index: number, updater: (item: Record<string, unknown>) => Record<string, unknown>) => void;
+  onUpdateArrayItem: (
+    key: string,
+    index: number,
+    updater: (item: Record<string, unknown>) => Record<string, unknown>,
+  ) => void;
   onOpenSubViewForPin: (target: SubViewTarget, initialTypeKind: SpecKind) => void;
 }
 
@@ -130,7 +135,10 @@ export function SpecPropertyPanel({
     const selKind = activeSelection.kind as keyof typeof SELECTION_ARRAY_META;
     const selIndex = activeSelection.index;
     const meta = SELECTION_ARRAY_META[selKind];
-    const list = (Array.isArray(activeSpec[meta.arrayKey]) ? activeSpec[meta.arrayKey] : []) as Record<string, unknown>[];
+    const list = (Array.isArray(activeSpec[meta.arrayKey]) ? activeSpec[meta.arrayKey] : []) as Record<
+      string,
+      unknown
+    >[];
     const item = list[selIndex];
     if (!item) return <div className="se-props-empty">Select an element to edit its properties</div>;
     const fields = schemaFieldsFor(schema, meta.defName, kind);

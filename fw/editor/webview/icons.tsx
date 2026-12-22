@@ -21,7 +21,9 @@ function renderShape(s: IconShape, key: number) {
     case "circle":
       return <circle key={key} cx={s.cx} cy={s.cy} r={s.r} fill={s.fill} stroke={s.stroke} />;
     case "rect":
-      return <rect key={key} x={s.x} y={s.y} width={s.width} height={s.height} rx={s.rx} fill={s.fill} stroke={s.stroke} />;
+      return (
+        <rect key={key} x={s.x} y={s.y} width={s.width} height={s.height} rx={s.rx} fill={s.fill} stroke={s.stroke} />
+      );
   }
 }
 

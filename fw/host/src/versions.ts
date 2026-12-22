@@ -4,18 +4,18 @@ export const DEFAULT_IMAGE_REPO = "ghcr.io/peichunhuang-1/fw-humble";
 const LOCAL_IMAGE_REPO = "fw-humble";
 
 export interface LocalImage {
-  image: string;  // full repo:tag
+  image: string; // full repo:tag
   repo: string;
   tag: string;
   size: string;
   created: string;
-  localBuild: boolean;  // true for local `fw-humble:<tag>`, false for registry `<imageRepo>:<tag>`
+  localBuild: boolean; // true for local `fw-humble:<tag>`, false for registry `<imageRepo>:<tag>`
 }
 
 export interface RemoteRelease {
-  tag: string;         // git tag, e.g. "v0.3.0"
-  version: string;     // image tag, e.g. "0.3.0" or "0.3.0-rc.1"
-  image: string;       // `<imageRepo>:<version>`
+  tag: string; // git tag, e.g. "v0.3.0"
+  version: string; // image tag, e.g. "0.3.0" or "0.3.0-rc.1"
+  image: string; // `<imageRepo>:<version>`
   prerelease: boolean;
   publishedAt: string;
   url: string;
@@ -117,11 +117,14 @@ interface ParsedSemver {
   major: number;
   minor: number;
   patch: number;
-  rc: number | null;  // null means final release (sorts AFTER any -rc.N)
+  rc: number | null; // null means final release (sorts AFTER any -rc.N)
 }
 
 function parseSemver(raw: string): ParsedSemver | null {
-  const m = raw.trim().replace(/^v/, "").match(/^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/);
+  const m = raw
+    .trim()
+    .replace(/^v/, "")
+    .match(/^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/);
   if (!m) return null;
   return {
     major: Number(m[1]),

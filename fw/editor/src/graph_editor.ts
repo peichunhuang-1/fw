@@ -10,7 +10,15 @@ import { CanvasSession } from "./canvas_session";
 import type { BoxInfo } from "./agent_client";
 import type { CrashRecord } from "../shared/protocol";
 import { forTarget, runCheck, runGraphCheckFiles, runningPorts, runTreeCheck } from "./check";
-import type { CheckDiagnostic, HardwareInfo, InstanceConfig, InstancePorts, RobotInfo, SimInfo, SubFile } from "./check";
+import type {
+  CheckDiagnostic,
+  HardwareInfo,
+  InstanceConfig,
+  InstancePorts,
+  RobotInfo,
+  SimInfo,
+  SubFile,
+} from "./check";
 import { overridesTemplate } from "./config_overrides";
 import type { TreeInfo } from "../shared/tree_info";
 import { replaceCandidates, scaffoldSpec } from "./block_ports";
@@ -20,19 +28,69 @@ import { buildProject, waitFor } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
 import { periodProblem, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, setBoxKey, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, recordersOf, setRobot, replaceRobot, setInstance, setSimKey, tapsOf, addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide, nodeOf, addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe, PROBE_NAME } from "./graph_edits";
+import {
+  addBlock,
+  addBox,
+  addEdge,
+  addGroup,
+  setBoxKey,
+  addResource,
+  addSimBlock,
+  boxNames,
+  declaredNames,
+  emptyGraphText,
+  freshName,
+  moveToBox,
+  remove,
+  rename,
+  renameBox,
+  replaceBlock,
+  rosBoundOf,
+  setGroupBlocks,
+  setGroupKey,
+  setOnError,
+  setResourceKey,
+  setRosKey,
+  setSimBinding,
+  setHardwareMap,
+  setTargets,
+  setTap,
+  recordersOf,
+  setRobot,
+  replaceRobot,
+  setInstance,
+  setSimKey,
+  tapsOf,
+  addSubgraphPort,
+  dropSubgraphPortEnds,
+  renameSubgraphPortEnds,
+  subgraphPortSide,
+  nodeOf,
+  addProbeEntries,
+  dropProbeEntries,
+  probesOf,
+  removeProbe,
+  renameProbe,
+  PROBE_NAME,
+} from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import { durationProblem } from "./tree_header";
 import type { EditResult, OnError } from "./graph_edits";
 
-type RosKey = { map: "topics" | "service"; key: string };  // a binding of a ROS boundary block: topics.<port>, service.name
+type RosKey = { map: "topics" | "service"; key: string }; // a binding of a ROS boundary block: topics.<port>, service.name
 import { parseGraph, PORT_SCHEME, positionsOf } from "./graph_model";
 import { GraphRun, projectRoot } from "./graph_run";
 import type { Exposed } from "./layout";
 import type { Routes } from "./layout";
 import type { Positions } from "../shared/protocol";
 import { amentPrefixes, FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
-import { graphSubgraphs, installedPackageOf, listSubgraphRefs, subgraphInstanceName, subgraphPaletteItems } from "./subgraph_files";
+import {
+  graphSubgraphs,
+  installedPackageOf,
+  listSubgraphRefs,
+  subgraphInstanceName,
+  subgraphPaletteItems,
+} from "./subgraph_files";
 import { extractSubgraph } from "./subgraph_extract";
 import { graphToSubgraph, isSubgraphFile, SUBGRAPH_BOX, subgraphToGraph } from "./subgraph_view";
 import type { SubgraphInfo } from "../shared/subgraph_info";
@@ -46,7 +104,22 @@ import { configTarget, paramsFileText } from "./params_template";
 import type { ParamsUse } from "./params_template";
 import { ProjectEnv } from "./project_env";
 import { HOST_ASSETS_REL, resolveRobotsRootDir, ROBOTS_ROOT } from "./robots_root";
-import type { Elsewhere, FileTap, FileTapKind, FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../shared/protocol";
+import type {
+  Elsewhere,
+  FileTap,
+  FileTapKind,
+  FromWebview,
+  GraphUri,
+  GraphView,
+  PaletteItem,
+  Probe,
+  Problem,
+  Target,
+  TapKind,
+  ThreadBudget,
+  ToWebview,
+  WorldLive,
+} from "../shared/protocol";
 import { HARDWARE_HANDLE } from "../shared/protocol";
 import { readWorldProbe } from "./sim_world";
 import { graphSha, runView } from "./run_state";
@@ -63,23 +136,32 @@ import { treeRelative } from "./tree_editor";
 import { blockTrees, tapRequest, treeInstances } from "../shared/tree_live";
 import type { TreeInstance } from "../shared/tree_live";
 import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
-import { TREE_SUFFIX, installedTreePath, listInstalledTrees, listTreeFiles, treeBlockName, treePaletteItems } from "./tree_files";
+import {
+  TREE_SUFFIX,
+  installedTreePath,
+  listInstalledTrees,
+  listTreeFiles,
+  treeBlockName,
+  treePaletteItems,
+} from "./tree_files";
 import { parse as parseYaml } from "yaml";
 
 const CHECK_DEBOUNCE_MS = 300;
 const MANIFEST_POLL_MS = 1000;
-const PARAMS_REFRESH_MS = 250;  // an algorithm can propose on every frame
-const TREE_CHECKS_AT_ONCE = 4;  // Replace reads every tree file's interface
-const WORLD_PROBE_MS = 15_000;  // how often the world node looks at the running world again
+const PARAMS_REFRESH_MS = 250; // an algorithm can propose on every frame
+const TREE_CHECKS_AT_ONCE = 4; // Replace reads every tree file's interface
+const WORLD_PROBE_MS = 15_000; // how often the world node looks at the running world again
 type WorldLiveMessage = Extract<ToWebview, { type: "worldLive" }>;
-const CHECK_WAIT_MS = 30_000;  // New block from the world, for a robot just added: how long its fw check may take
+const CHECK_WAIT_MS = 30_000; // New block from the world, for a robot just added: how long its fw check may take
 const FROM_WORLD = "from the world (sim only)";
 // What a sub-graph leaves to the graph that places it (fw check's subgraph_parent_key)
-const SUBGRAPH_NO_ROBOT = "A sub-graph drives no robot of its own: the graph that places it names the robot, binds the "
-  + "sub-graph's sim ports on the instance (sim:) and connects robot://<robot>/hardware to one of its inputs.";
-const SUBGRAPH_NO_ROS = "A ROS boundary belongs to the graph that places the sub-graph: its topic and service names are "
-  + "the graph's, and every instance would share them. Expose the port here (Expose as Sub-graph Port…) and place the "
-  + "ROS block in that graph.";  // New block: a block only in the world, bound to one of its sensors
+const SUBGRAPH_NO_ROBOT =
+  "A sub-graph drives no robot of its own: the graph that places it names the robot, binds the " +
+  "sub-graph's sim ports on the instance (sim:) and connects robot://<robot>/hardware to one of its inputs.";
+const SUBGRAPH_NO_ROS =
+  "A ROS boundary belongs to the graph that places the sub-graph: its topic and service names are " +
+  "the graph's, and every instance would share them. Expose the port here (Expose as Sub-graph Port…) and place the " +
+  "ROS block in that graph."; // New block: a block only in the world, bound to one of its sensors
 export const VIEW_TYPE = "fw.graph";
 
 // doc: the file the diagnostic is placed in, when it is open here (a tree file's may not be: the line is kept as is)
@@ -92,9 +174,12 @@ export function toVscodeDiagnostic(d: CheckDiagnostic, doc: vscode.TextDocument 
     const start = Math.min(Math.max(d.column - 1, line.firstNonWhitespaceCharacterIndex), line.range.end.character);
     range = new vscode.Range(d.line - 1, start, d.line - 1, line.range.end.character);
   }
-  const severity = d.severity === "error" ? vscode.DiagnosticSeverity.Error
-                 : d.severity === "warning" ? vscode.DiagnosticSeverity.Warning
-                 : vscode.DiagnosticSeverity.Information;
+  const severity =
+    d.severity === "error"
+      ? vscode.DiagnosticSeverity.Error
+      : d.severity === "warning"
+        ? vscode.DiagnosticSeverity.Warning
+        : vscode.DiagnosticSeverity.Information;
   const out = new vscode.Diagnostic(range, d.message, severity);
   out.source = "fw check";
   if (d.code) out.code = d.code;
@@ -112,36 +197,36 @@ function realPath(file: string): string {
 
 // One document, however many tabs show it
 export class GraphSession extends CanvasSession<ToWebview> {
-  private groupPanels = new Map<string, vscode.WebviewPanel>();  // a group's own tab, by group; also in panels
+  private groupPanels = new Map<string, vscode.WebviewPanel>(); // a group's own tab, by group; also in panels
   private problems: ToWebview = { type: "problems", problems: [], budget: null };
   private pendingLines: PendingLine[] = [];
   private paramsFailure: string | null = null;
   private paramsTimer: NodeJS.Timeout | undefined;
   private watcher: vscode.FileSystemWatcher | undefined;
   private watching = "";
-  private treeUris = new Set<string>();  // tree files this graph's check placed diagnostics in
-  private checked: Problem[] | null = null;  // the last check's diagnostics under the target; null: it has not run
+  private treeUris = new Set<string>(); // tree files this graph's check placed diagnostics in
+  private checked: Problem[] | null = null; // the last check's diagnostics under the target; null: it has not run
   // All the last check found, under every target it checked; null: it has not run
   private allChecked: { diagnostics: Problem[]; targetsChecked: string[]; budget: ThreadBudget | null } | null = null;
-  private treeInfos: TreeInfo[] = [];        // and the tree files it read
-  private prefixes: string[] = [];           // AMENT_PREFIX_PATH but the project's install: pkg:// sub-graphs, installed packages
-  private subgraphInfos: SubgraphInfo[] = [];  // the sub-graphs the graph places, as last read
+  private treeInfos: TreeInfo[] = []; // and the tree files it read
+  private prefixes: string[] = []; // AMENT_PREFIX_PATH but the project's install: pkg:// sub-graphs, installed packages
+  private subgraphInfos: SubgraphInfo[] = []; // the sub-graphs the graph places, as last read
   // A *.subgraph.yaml: shown and edited as a graph of one box (subgraph_view.ts); fw check and Run take the graphs that
   // place it, not the file itself
   readonly subgraphMode: boolean;
-  private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers
-  private robotInfos: RobotInfo[] = [];      // the graph's robots and their hardware, as fw check read them
-  private instanceConfigs: InstanceConfig[] = [];  // the instances' config pins, as fw check read them
+  private simInfo: SimInfo | null = null; // and the world its robot.yaml offers
+  private robotInfos: RobotInfo[] = []; // the graph's robots and their hardware, as fw check read them
+  private instanceConfigs: InstanceConfig[] = []; // the instances' config pins, as fw check read them
   private subFiles: SubFile[] = [];
-  private instancePorts: InstancePorts[] = [];  // the instances' ports in flattened names, as fw check last read them  // the sub-graph files the box's sha256 takes, as fw check last read them
-  private hardwareInfos: HardwareInfo[] = [];  // how the robot fills each FW_HARDWARE input, as fw check read it
-  private target: Target = "real";           // what the canvas shows and Run runs
-  private worldLive: WorldLiveMessage = { type: "worldLive", live: null, failure: null, looking: false };  // the running world, under sim
+  private instancePorts: InstancePorts[] = []; // the instances' ports in flattened names, as fw check last read them  // the sub-graph files the box's sha256 takes, as fw check last read them
+  private hardwareInfos: HardwareInfo[] = []; // how the robot fills each FW_HARDWARE input, as fw check read it
+  private target: Target = "real"; // what the canvas shows and Run runs
+  private worldLive: WorldLiveMessage = { type: "worldLive", live: null, failure: null, looking: false }; // the running world, under sim
   private worldTimer: NodeJS.Timeout | undefined;
   private probing: AbortController | undefined;
-  private treeFiles: string[];                // every tree file of the project, for the palette
+  private treeFiles: string[]; // every tree file of the project, for the palette
   private treeWatcher: vscode.FileSystemWatcher;
-  private subgraphWatcher: vscode.FileSystemWatcher;  // the project's sub-graph files: the palette, and placed ones' ports
+  private subgraphWatcher: vscode.FileSystemWatcher; // the project's sub-graph files: the palette, and placed ones' ports
   private shown: ToWebview = { type: "graph", graph: null, parseError: null, routes: {}, exposed: {} };
   private lastGraph: GraphView | null = null;
   private stopFollowing: vscode.Disposable;
@@ -149,36 +234,49 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // A sub-graph's file opened from an instance of it: the graph that places it, the instance and its box.
   // What runs shows by the sub-graph's own names, and its taps are the parent's taps: <instance>/<block>..., which an
   // installed (read-only) sub-graph can have too: they are written in the placing project's file, not the package's.
-  private instanceView: { parentFile: string; instance: string; box: string } | null = null;  // by pid: the last of each box, for a page that comes back
+  private instanceView: { parentFile: string; instance: string; box: string } | null = null; // by pid: the last of each box, for a page that comes back
   private refused = new Map<string, TapRefused & { pid: number }>();
-  private periods = new Map<string, number>();  // a resource tap's, by pid and name: the statistics do not say it
+  private periods = new Map<string, number>(); // a resource tap's, by pid and name: the statistics do not say it
   // Tests answer in place of the input box
   ask = (prompt: string, placeHolder: string, problem?: (value: string) => string | null, value?: string) =>
-    vscode.window.showInputBox({ prompt, placeHolder: exampleHint(placeHolder), value,
-                                 validateInput: problem ? (v) => problem(v) ?? undefined : undefined });
+    vscode.window.showInputBox({
+      prompt,
+      placeHolder: exampleHint(placeHolder),
+      value,
+      validateInput: problem ? (v) => problem(v) ?? undefined : undefined,
+    });
   // A choice shown at once with what is known now; what comes later (the running world, asked for seconds) is added
   // below it as it comes, the list busy till then. The rows shown do not move and the highlighted one stays highlighted:
   // put first, the late rows took the Enter or the click meant for the row the user was on.
   // Tests answer in place of it.
-  pickSoon = async <T extends string>(title: string, now: Choice<T>[], later: Promise<Choice<T>[]>): Promise<T | undefined> => {
+  pickSoon = async <T extends string>(
+    title: string,
+    now: Choice<T>[],
+    later: Promise<Choice<T>[]>,
+  ): Promise<T | undefined> => {
     type Item = vscode.QuickPickItem & { value: T };
     const qp = vscode.window.createQuickPick<Item>();
     qp.title = title;
     qp.items = now.map((c) => ({ ...c }));
     qp.busy = true;
     let open = true;
-    void later.then((more) => {
-      if (!open || more.length === 0) return;
-      const on = qp.activeItems[0];
-      qp.items = [...qp.items, ...more.map((c) => ({ ...c }))];
-      if (on) qp.activeItems = [on];
-    }, () => undefined).finally(() => {
-      if (open) qp.busy = false;
-    });
+    void later
+      .then(
+        (more) => {
+          if (!open || more.length === 0) return;
+          const on = qp.activeItems[0];
+          qp.items = [...qp.items, ...more.map((c) => ({ ...c }))];
+          if (on) qp.activeItems = [on];
+        },
+        () => undefined,
+      )
+      .finally(() => {
+        if (open) qp.busy = false;
+      });
     return new Promise<T | undefined>((resolve) => {
       qp.onDidAccept(() => {
         const v = qp.selectedItems[0]?.value;
-        if (v === undefined) return;  // Enter on nothing: the list stays, as a quick pick's does
+        if (v === undefined) return; // Enter on nothing: the list stays, as a quick pick's does
         open = false;
         resolve(v);
         qp.dispose();
@@ -192,21 +290,35 @@ export class GraphSession extends CanvasSession<ToWebview> {
     });
   };
   // Tests answer in place of the file dialog: the robot.yaml picked, or undefined
-  pickRobot = async (from: string): Promise<string | undefined> => (await vscode.window.showOpenDialog({
-    title: "The robot's description (robot.yaml)", defaultUri: vscode.Uri.file(from), canSelectMany: false,
-    filters: { "Robot description": ["yaml"] },
-  }))?.[0]?.fsPath;
+  pickRobot = async (from: string): Promise<string | undefined> =>
+    (
+      await vscode.window.showOpenDialog({
+        title: "The robot's description (robot.yaml)",
+        defaultUri: vscode.Uri.file(from),
+        canSelectMany: false,
+        filters: { "Robot description": ["yaml"] },
+      })
+    )?.[0]?.fsPath;
   warn = async (message: string, actions: string[]) => vscode.window.showWarningMessage(message, ...actions);
-  confirmSave = async (action = "Save and run") => (await vscode.window.showWarningMessage("This graph has unsaved changes, and fw launch reads the file.", { modal: true }, action)) === action;
+  confirmSave = async (action = "Save and run") =>
+    (await vscode.window.showWarningMessage(
+      "This graph has unsaved changes, and fw launch reads the file.",
+      { modal: true },
+      action,
+    )) === action;
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
   // undefined: cancelled; NEW_ONE: not one of these
   pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
   // files: config files not on the graph yet, offered after its own URIs
-  pickUri = (title: string, uris: string[], files: string[] = []) => pickOrNew(title, uris, "New URI…", files, "a file of the project, not on the graph yet");
-  confirmCreate = async (message: string, action: string) => (await vscode.window.showInformationMessage(message, action)) === action;
+  pickUri = (title: string, uris: string[], files: string[] = []) =>
+    pickOrNew(title, uris, "New URI…", files, "a file of the project, not on the graph yet");
+  confirmCreate = async (message: string, action: string) =>
+    (await vscode.window.showInformationMessage(message, action)) === action;
   // more: kinds only some graphs offer (a block from the world's resources, under sim:)
-  pickKind = (more: string[] = []) => vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type", "hardware", ...more],
-    { title: "What kind of block" });
+  pickKind = (more: string[] = []) =>
+    vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type", "hardware", ...more], {
+      title: "What kind of block",
+    });
   openFile = async (file: string, line?: number) => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
     const editor = await vscode.window.showTextDocument(doc, { viewColumn: this.besideColumn() });
@@ -222,11 +334,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.subgraphMode = isSubgraphFile(doc.uri.fsPath);
     const pkg = installedPackageOf(doc.uri.fsPath);
     if (pkg !== null)
-      this.viewOnly = `From the installed package ${pkg} (read-only). To change its parameters, connect a config overrides ` +
+      this.viewOnly =
+        `From the installed package ${pkg} (read-only). To change its parameters, connect a config overrides ` +
         "file to the instance's config pin in the graph that places it.";
     const graphs = path.join(projectRoot(doc.uri.fsPath), "graphs");
     this.treeFiles = listTreeFiles(graphs);
-    this.treeWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.tree.yaml"));
+    this.treeWatcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.tree.yaml"),
+    );
     const relist = () => {
       const now = listTreeFiles(graphs);
       if (now.join("\n") === this.treeFiles.join("\n")) return;
@@ -235,7 +350,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     };
     this.treeWatcher.onDidCreate(relist);
     this.treeWatcher.onDidDelete(relist);
-    this.subgraphWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.subgraph.yaml"));
+    this.subgraphWatcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.subgraph.yaml"),
+    );
     const subgraphsChanged = () => {
       this.post(this.paletteMessage());
       this.reparse();
@@ -270,7 +387,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const open = this.groupPanels.get(group);
     if (open) return open.reveal();
     if (!this.lastGraph?.groups.some((g) => g.id === group)) return;
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, `${group} · ${path.basename(this.doc.uri.fsPath)}`, this.besideColumn(), {});
+    const panel = vscode.window.createWebviewPanel(
+      VIEW_TYPE,
+      `${group} · ${path.basename(this.doc.uri.fsPath)}`,
+      this.besideColumn(),
+      {},
+    );
     this.groupPanels.set(group, panel);
     this.editor.showPage(panel, group);
     this.attach(panel);
@@ -289,13 +411,18 @@ export class GraphSession extends CanvasSession<ToWebview> {
         case "ready":
           // Also after the tab comes back: a hidden webview is thrown away
           void panel.webview.postMessage(this.shown);
-          void panel.webview.postMessage({ type: "status", message: this.status, build: this.statusBuild } satisfies ToWebview);
+          void panel.webview.postMessage({
+            type: "status",
+            message: this.status,
+            build: this.statusBuild,
+          } satisfies ToWebview);
           void panel.webview.postMessage(this.problems);
           void panel.webview.postMessage(this.paletteMessage());
           void panel.webview.postMessage(this.runMessage());
           void panel.webview.postMessage({ type: "target", target: this.target } satisfies ToWebview);
           void panel.webview.postMessage(this.worldLive);
-          for (const sample of this.live.values()) void panel.webview.postMessage({ type: "live", sample } satisfies ToWebview);
+          for (const sample of this.live.values())
+            void panel.webview.postMessage({ type: "live", sample } satisfies ToWebview);
           void panel.webview.postMessage(this.tapsMessage(null));
           void panel.webview.postMessage(this.fileTapsMessage());
           void panel.webview.postMessage(this.paramsMessage());
@@ -316,11 +443,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
           void this.addFromPalette(m.item, m.box, m.x, m.y);
           break;
         case "connect":
-          if (this.subgraphMode && (m.from.startsWith(PORT_SCHEME) || m.to.startsWith(PORT_SCHEME))) void this.connectPort(m.from, m.to);
+          if (this.subgraphMode && (m.from.startsWith(PORT_SCHEME) || m.to.startsWith(PORT_SCHEME)))
+            void this.connectPort(m.from, m.to);
           else void this.edit((text) => addEdge(text, m.from, m.to));
           break;
         case "remove":
-          void this.edit((text) => this.removeFrom(text, { nodes: m.nodes, edges: m.edges, boxes: m.boxes, groups: m.groups }));
+          void this.edit((text) =>
+            this.removeFrom(text, { nodes: m.nodes, edges: m.edges, boxes: m.boxes, groups: m.groups }),
+          );
           break;
         case "newGroup":
           void this.newGroup(m.nodes);
@@ -381,7 +511,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         case "setTarget":
           this.setTarget(m.target);
           break;
-        case "bind":  // a block only in the world goes with its last binding (setSimBinding)
+        case "bind": // a block only in the world goes with its last binding (setSimBinding)
           void this.edit((text) => setSimBinding(text, m.node, m.port, m.resource));
           break;
         case "mapHardware":
@@ -472,7 +602,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
       this.panels.delete(panel);
       for (const [g, p] of this.groupPanels) if (p === panel) this.groupPanels.delete(g);
       // The groups' tabs go with the graph's last tab
-      if (this.panels.size > 0 && this.panels.size === this.groupPanels.size) for (const p of [...this.groupPanels.values()]) p.dispose();
+      if (this.panels.size > 0 && this.panels.size === this.groupPanels.size)
+        for (const p of [...this.groupPanels.values()]) p.dispose();
       if (this.panels.size === 0) this.editor.close(this);
     });
   }
@@ -493,7 +624,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // The instances of behavior blocks in this graph, SubTrees included; those inside its sub-graph instances
   // too, by the names they run under (slam__tracking), as fw check last read them
   get treeInstances(): TreeInstance[] {
-    const inner = this.instancePorts.flatMap((i) => Object.entries(i.trees ?? {}).map(([block, tree]) => ({ block, tree })));
+    const inner = this.instancePorts.flatMap((i) =>
+      Object.entries(i.trees ?? {}).map(([block, tree]) => ({ block, tree })),
+    );
     return treeInstances([...blockTrees(this.viewText()), ...inner], this.treeInfos);
   }
 
@@ -507,7 +640,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return this.treeInfos;
   }
 
-    // What the last check said of a tree file (relative to graphs/), load-time checks included; null: it has not run
+  // What the last check said of a tree file (relative to graphs/), load-time checks included; null: it has not run
   treeProblems(rel: string): Problem[] | null {
     return this.checked === null ? null : this.checked.filter((d) => d.file === rel);
   }
@@ -525,7 +658,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // ---- A sub-graph file's ports: its boundary, drawn as port:// nodes ----
 
   // What goes, and in a sub-graph the ports' ends that named it: a port:// node is the port, an edge to one is an end
-  private removeFrom(text: string, what: { nodes: string[]; edges: { from: string; to: string }[]; boxes?: string[]; groups?: string[] }): EditResult {
+  private removeFrom(
+    text: string,
+    what: { nodes: string[]; edges: { from: string; to: string }[]; boxes?: string[]; groups?: string[] },
+  ): EditResult {
     if (!this.subgraphMode) return remove(text, what);
     const isPort = (n: string) => n.startsWith(PORT_SCHEME);
     const portName = (n: string) => n.slice(PORT_SCHEME.length);
@@ -535,11 +671,17 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const rest = remove(text, { ...what, nodes, edges: what.edges.filter((e) => !portEdges.includes(e)) });
     if ("error" in rest) return rest;
     const going = new Set(nodes);
-    const ends = dropSubgraphPortEnds(rest.text, (_side, name, end) =>
-      ports.has(name) || going.has(nodeOf(end)) ||
-      portEdges.some((e) => (portName(e.from) === name && e.to === end) || (portName(e.to) === name && e.from === end)));
+    const ends = dropSubgraphPortEnds(
+      rest.text,
+      (_side, name, end) =>
+        ports.has(name) ||
+        going.has(nodeOf(end)) ||
+        portEdges.some(
+          (e) => (portName(e.from) === name && e.to === end) || (portName(e.to) === name && e.from === end),
+        ),
+    );
     if ("error" in ends) return ends;
-    return dropProbeEntries(ends.text, (entry) => going.has(entry.split(".")[0]));  // a probe's taps go with their block
+    return dropProbeEntries(ends.text, (entry) => going.has(entry.split(".")[0])); // a probe's taps go with their block
   }
 
   // A line drawn from a port:// node to an inner port: one more block that input feeds (an output names one)
@@ -551,7 +693,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
       const side = subgraphPortSide(text, name);
       if (side === null) return { error: `the sub-graph has no port '${name}'` };
       if (fromPort !== ["inputs", "resources", "serves"].includes(side))
-        return { error: `port '${name}' is one of the sub-graph's ${side}: ${fromPort ? "it takes data out of a block, it does not give any" : "it feeds blocks, nothing feeds it"}` };
+        return {
+          error: `port '${name}' is one of the sub-graph's ${side}: ${fromPort ? "it takes data out of a block, it does not give any" : "it feeds blocks, nothing feeds it"}`,
+        };
       if (!fromPort) return { error: `an output port names one inner port: '${name}' has one already` };
       return addSubgraphPort(text, side, name, end);
     });
@@ -559,15 +703,33 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   // Expose: an inner block's port becomes one of the sub-graph's (its name asked for, the port's own offered)
   async exposePort(node: string, port: string, side: "in" | "out") {
-    if (!this.subgraphMode) return this.tell("Expose is for a sub-graph file (*.subgraph.yaml): its ports are what the graph that places it connects.");
+    if (!this.subgraphMode)
+      return this.tell(
+        "Expose is for a sub-graph file (*.subgraph.yaml): its ports are what the graph that places it connects.",
+      );
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     const p = [...(block?.inputs ?? []), ...(block?.outputs ?? [])].find((x) => x.name === port);
-    const portSide = p?.role === "resource" ? "resources" : p?.role === "call" ? "calls" : p?.role === "serve" ? "serves" : side === "in" ? "inputs" : "outputs";
+    const portSide =
+      p?.role === "resource"
+        ? "resources"
+        : p?.role === "call"
+          ? "calls"
+          : p?.role === "serve"
+            ? "serves"
+            : side === "in"
+              ? "inputs"
+              : "outputs";
     const taken = (n: string) => subgraphPortSide(this.viewText(), n) !== null;
     let suggestion = taken(port) ? `${node}_${port}` : port;
     for (let i = 2; taken(suggestion); i++) suggestion = `${node}_${port}_${i}`;
-    const name = (await this.ask(`The sub-graph's ${portSide.slice(0, -1)} port for ${node}.${port}`, port,
-      (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v) ? null : "letters, digits and _, not starting with a digit"), suggestion))?.trim();
+    const name = (
+      await this.ask(
+        `The sub-graph's ${portSide.slice(0, -1)} port for ${node}.${port}`,
+        port,
+        (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v) ? null : "letters, digits and _, not starting with a digit"),
+        suggestion,
+      )
+    )?.trim();
     if (!name) return;
     await this.edit((text) => addSubgraphPort(text, portSide, name, `${node}.${port}`));
   }
@@ -580,15 +742,26 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const uris = this.lastGraph?.uris ?? [];
     const fits = (u: GraphUri) => side === "out" || !u.id.startsWith("out://");
     const used = (u: GraphUri) => (side === "in" ? u.outgoing : u.incoming);
-    const there = [...uris.filter((u) => fits(u) && used(u)), ...uris.filter((u) => fits(u) && !used(u))].map((u) => u.id);
+    const there = [...uris.filter((u) => fits(u) && used(u)), ...uris.filter((u) => fits(u) && !used(u))].map(
+      (u) => u.id,
+    );
     // An input also reads a file that is there but on no line of the graph (its last reader was taken away)
     const files = side === "in" ? this.fileUris().filter((f) => !there.includes(f)) : [];
     const chosen = there.length + files.length > 0 ? await this.pickUri(title, there, files) : NEW_ONE;
     if (chosen === undefined) return;
-    const uri = chosen === NEW_ONE ? await this.ask(title, side === "in" ? "config://cam.yaml" : "out://logs/run.mcap", undefined, side === "in" ? "config://" : undefined) : chosen;
+    const uri =
+      chosen === NEW_ONE
+        ? await this.ask(
+            title,
+            side === "in" ? "config://cam.yaml" : "out://logs/run.mcap",
+            undefined,
+            side === "in" ? "config://" : undefined,
+          )
+        : chosen;
     if (!uri) return;
     const uriText = uri.trim();
-    if (!uriText.includes("://")) return this.post({ type: "editResult", error: `'${uriText}' is not a URI: it is written scheme://path` });
+    if (!uriText.includes("://"))
+      return this.post({ type: "editResult", error: `'${uriText}' is not a URI: it is written scheme://path` });
     const ours = `${node}.${port}`;
     await this.edit((text) => (side === "in" ? addEdge(text, uriText, ours) : addEdge(text, ours, uriText)));
   }
@@ -629,7 +802,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     } catch {
       return null;
     }
-    const obj = (v: unknown) => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+    const obj = (v: unknown) =>
+      v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
     for (const box of Object.values(obj(obj(doc).boxes))) {
       const tree = obj(obj(obj(box).blocks)[node]).tree;
       if (typeof tree === "string") return tree;
@@ -642,18 +816,31 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // instance reads with its defaults, all commented out, and connected
   async configOverrides(node: string) {
     if (this.viewOnly !== null) return this.tell(this.viewOnly);
-    const connected = this.lastGraph?.edges.find((e) => e.target === node && e.targetPort === "config" && e.source.startsWith("config://"));
+    const connected = this.lastGraph?.edges.find(
+      (e) => e.target === node && e.targetPort === "config" && e.source.startsWith("config://"),
+    );
     if (connected) return this.openNode(connected.source);
     const config = this.instanceConfigs.find((c) => c.name === node);
-    if (!config) return this.tell(`fw check has not told which config files '${node}' reads yet; save the graph and try again.`);
+    if (!config)
+      return this.tell(`fw check has not told which config files '${node}' reads yet; save the graph and try again.`);
     const root = projectRoot(this.doc.uri.fsPath);
     const fileOf = (rel: string) => path.join(root, "config", ...rel.split("/"));
     let rel = `${node}.yaml`;
     if (fs.existsSync(fileOf(rel))) {
-      const valid = (v: string) => (!/^[A-Za-z0-9_][A-Za-z0-9_./-]*\.ya?ml$/.test(v) || v.includes("..") ? "a path under config/, ending in .yaml"
-        : fs.existsSync(fileOf(v)) ? `config/${v} is there already` : null);
-      const asked = (await this.ask(`config/${rel} is there already. The overrides file of '${node}' (under config/)`, `${node}_overrides.yaml`,
-                                    valid, `${node}_overrides.yaml`))?.trim();
+      const valid = (v: string) =>
+        !/^[A-Za-z0-9_][A-Za-z0-9_./-]*\.ya?ml$/.test(v) || v.includes("..")
+          ? "a path under config/, ending in .yaml"
+          : fs.existsSync(fileOf(v))
+            ? `config/${v} is there already`
+            : null;
+      const asked = (
+        await this.ask(
+          `config/${rel} is there already. The overrides file of '${node}' (under config/)`,
+          `${node}_overrides.yaml`,
+          valid,
+          `${node}_overrides.yaml`,
+        )
+      )?.trim();
       if (!asked) return;
       rel = asked;
     }
@@ -665,7 +852,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
         return null;
       }
     };
-    const text = overridesTemplate(node, block?.type ?? "", config.files.map((f) => ({ key: f.key, defaultPath: f.default_path, text: read(f.default_path) })));
+    const text = overridesTemplate(
+      node,
+      block?.type ?? "",
+      config.files.map((f) => ({ key: f.key, defaultPath: f.default_path, text: read(f.default_path) })),
+    );
     fs.mkdirSync(path.dirname(fileOf(rel)), { recursive: true });
     try {
       fs.writeFileSync(fileOf(rel), text, { flag: "wx" });
@@ -682,12 +873,16 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const pkgOfView = installedPackageOf(this.doc.uri.fsPath);
     if (tree !== null && pkgOfView !== null && !tree.startsWith("pkg://"))
       tree = `pkg://${pkgOfView}/${tree.startsWith("trees/") ? tree.slice("trees/".length) : tree}`;
-    if (tree !== null && tree.startsWith("pkg://")) {  // an installed package's tree: in the tree editor, read-only
+    if (tree !== null && tree.startsWith("pkg://")) {
+      // an installed package's tree: in the tree editor, read-only
       const rest = tree.slice("pkg://".length);
       const pkg = rest.slice(0, rest.indexOf("/"));
       // This view's own package is the folder it was opened from (its prefixes may not be known yet: it is outside the
       // workspace); another package, the first prefix that has it
-      const ownShare = pkg === pkgOfView ? this.doc.uri.fsPath.slice(0, this.doc.uri.fsPath.lastIndexOf(`${path.sep}subgraphs${path.sep}`)) : null;
+      const ownShare =
+        pkg === pkgOfView
+          ? this.doc.uri.fsPath.slice(0, this.doc.uri.fsPath.lastIndexOf(`${path.sep}subgraphs${path.sep}`))
+          : null;
       const prefix = this.prefixes.find((p) => fs.existsSync(path.join(p, "share", pkg)));
       const share = ownShare ?? (prefix ? path.join(prefix, "share", pkg) : null);
       const file = share ? path.join(share, "trees", ...rest.slice(pkg.length + 1).split("/")) : null;
@@ -695,32 +890,51 @@ export class GraphSession extends CanvasSession<ToWebview> {
       await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
       // What runs it: this graph's block, or, in a view of an instance, that block of the instance in its parent
       const iv = this.instanceView;
-      if (iv) this.editor.trees?.session(vscode.Uri.file(file))?.bind({ graph: iv.parentFile, instance: `${iv.instance}__${node}` });
-      else if (pkgOfView === null) this.editor.trees?.session(vscode.Uri.file(file))?.bind({ graph: this.doc.uri.fsPath, instance: node });
+      if (iv)
+        this.editor.trees
+          ?.session(vscode.Uri.file(file))
+          ?.bind({ graph: iv.parentFile, instance: `${iv.instance}__${node}` });
+      else if (pkgOfView === null)
+        this.editor.trees?.session(vscode.Uri.file(file))?.bind({ graph: this.doc.uri.fsPath, instance: node });
       return;
     }
-    if (tree !== null) {  // a behavior block opens its tree file in the tree editor
+    if (tree !== null) {
+      // a behavior block opens its tree file in the tree editor
       const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", tree);
       if (!fs.existsSync(file)) return this.tell(`Tree file not found: ${file}`);
       await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
-      const iv = this.instanceView;  // in a view of an instance: that block of the instance, in its parent
-      this.editor.trees?.session(vscode.Uri.file(file))?.bind(iv ? { graph: iv.parentFile, instance: `${iv.instance}__${node}` }
-                                                                  : { graph: this.doc.uri.fsPath, instance: node });
+      const iv = this.instanceView; // in a view of an instance: that block of the instance, in its parent
+      this.editor.trees
+        ?.session(vscode.Uri.file(file))
+        ?.bind(
+          iv
+            ? { graph: iv.parentFile, instance: `${iv.instance}__${node}` }
+            : { graph: this.doc.uri.fsPath, instance: node },
+        );
       return;
     }
     const block = this.lastGraph?.blocks.find((candidate) => candidate.id === node);
-    if (block?.kind === "subgraph") {  // a placed sub-graph opens its file; an installed one is read-only
+    if (block?.kind === "subgraph") {
+      // a placed sub-graph opens its file; an installed one is read-only
       const info = this.subgraphInfos.find((s) => s.ref === block.type);
       if (!info?.file) return this.tell(info?.problem ?? `Sub-graph file not found: ${block.type}`);
       // an installed one opens read-only; it shows what this instance runs
-      await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(info.file), VIEW_TYPE, this.besideColumn());
+      await vscode.commands.executeCommand(
+        "vscode.openWith",
+        vscode.Uri.file(info.file),
+        VIEW_TYPE,
+        this.besideColumn(),
+      );
       this.editor.session(vscode.Uri.file(info.file))?.bindInstance(this.doc.uri.fsPath, node, block.box);
       return;
     }
-    if (block?.kind === "ros" && this.rosMissing(node).length > 0) return this.bindRos(node);  // code changed: bind what is new
+    if (block?.kind === "ros" && this.rosMissing(node).length > 0) return this.bindRos(node); // code changed: bind what is new
     if (block) {
       const source = block.source;
-      if (!source?.file) return this.tell(`No source location is available for ${block.type}; build the package and refresh its manifest.`);
+      if (!source?.file)
+        return this.tell(
+          `No source location is available for ${block.type}; build the package and refresh its manifest.`,
+        );
       const file = await this.editor.sourceFile(this.doc.uri.fsPath, source.file, source.package);
       if (!fs.existsSync(file)) return this.tell(`Source file not found in this workspace: ${file}`);
       return this.openFile(file, source.line);
@@ -755,7 +969,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
       return false;
     }
     const types = [...new Set(uses.map((u) => u.type))].join(", ");
-    if (!(await this.confirmCreate(`config/${rel} is not there yet. Write it with the defaults of ${types}?`, "Create"))) return false;
+    if (
+      !(await this.confirmCreate(`config/${rel} is not there yet. Write it with the defaults of ${types}?`, "Create"))
+    )
+      return false;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, text, { flag: "wx" });
@@ -781,7 +998,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   // Tests look at the page through this; see webview/test_probe.ts. A page still loading misses the question: null.
   probe(probe: Probe, group?: string): Promise<unknown> {
-    const panel = group === undefined ? [...this.panels].find((p) => ![...this.groupPanels.values()].includes(p))! : this.groupPanels.get(group);
+    const panel =
+      group === undefined
+        ? [...this.panels].find((p) => ![...this.groupPanels.values()].includes(p))!
+        : this.groupPanels.get(group);
     if (!panel) return Promise.resolve(null);
     return this.probePage(panel, probe);
   }
@@ -798,18 +1018,41 @@ export class GraphSession extends CanvasSession<ToWebview> {
   protected reparse() {
     const text = this.viewText();
     // A sub-graph's own relative references are looked for next to it first, as fw does
-    this.subgraphInfos = graphSubgraphs(text, path.join(projectRoot(this.doc.uri.fsPath), "graphs"), this.prefixes, this.manifest,
-                                        this.subgraphMode ? path.dirname(this.doc.uri.fsPath) : null);
-    const parsed = parseGraph(text, this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos, this.hardwareInfos,
-                              this.subgraphInfos, this.subgraphMode);
+    this.subgraphInfos = graphSubgraphs(
+      text,
+      path.join(projectRoot(this.doc.uri.fsPath), "graphs"),
+      this.prefixes,
+      this.manifest,
+      this.subgraphMode ? path.dirname(this.doc.uri.fsPath) : null,
+    );
+    const parsed = parseGraph(
+      text,
+      this.manifest,
+      this.layout,
+      this.treeInfos,
+      this.worldNow(),
+      this.robotInfos,
+      this.hardwareInfos,
+      this.subgraphInfos,
+      this.subgraphMode,
+    );
     if (parsed.graph) {
       if (this.viewOnly !== null) parsed.graph.readOnly = this.viewOnly;
       if (this.subgraphMode) parsed.graph.probes = probesOf(text);
-      for (const b of parsed.graph.blocks) {  // an instance's config, as fw check last read it
+      for (const b of parsed.graph.blocks) {
+        // an instance's config, as fw check last read it
         const c = b.subgraph ? this.instanceConfigs.find((x) => x.name === b.id) : undefined;
         if (b.subgraph && c)
-          b.subgraph.config = { overrides: c.overrides, files: c.files.map((f) => ({ key: f.key, uri: f.uri, defaultPath: f.default_path,
-                                                                                     readOnly: f.read_only, overridden: f.overridden_keys })) };
+          b.subgraph.config = {
+            overrides: c.overrides,
+            files: c.files.map((f) => ({
+              key: f.key,
+              uri: f.uri,
+              defaultPath: f.default_path,
+              readOnly: f.read_only,
+              overridden: f.overridden_keys,
+            })),
+          };
         const ports = b.subgraph ? runningPorts(this.instancePorts, b.id) : null;
         if (b.subgraph && ports) b.subgraph.ports = ports;
         const probes = b.subgraph ? this.instancePorts.find((i) => i.name === b.id)?.probes : undefined;
@@ -818,13 +1061,20 @@ export class GraphSession extends CanvasSession<ToWebview> {
       this.markUnmounted(parsed.graph);
       this.lastGraph = parsed.graph;
     }
-    this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes, exposed: this.exposed };
+    this.shown = {
+      type: "graph",
+      graph: parsed.graph,
+      parseError: parsed.error,
+      routes: this.routes,
+      exposed: this.exposed,
+    };
     this.post(this.shown);
     if (parsed.graph) this.post(this.fileTapsMessage());
-    if (parsed.graph) for (const v of this.instanceViews()) v.refreshFileTaps();  // their taps are in this file
+    if (parsed.graph) for (const v of this.instanceViews()) v.refreshFileTaps(); // their taps are in this file
     // A group that is gone takes its tab with it
-    for (const [g, p] of this.groupPanels) if (parsed.graph && !parsed.graph.groups.some((x) => x.id === g)) p.dispose();
-    this.post(this.paramsMessage());  // which files this graph reads may be different now
+    for (const [g, p] of this.groupPanels)
+      if (parsed.graph && !parsed.graph.groups.some((x) => x.id === g)) p.dispose();
+    this.post(this.paramsMessage()); // which files this graph reads may be different now
   }
 
   private runMessage(): ToWebview {
@@ -928,7 +1178,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   private async askParams() {
-    if (!this.editor.agent.connected) return;  // connecting asks again; what it said last stays
+    if (!this.editor.agent.connected) return; // connecting asks again; what it said last stays
     try {
       const reply = await this.editor.agent.request({ op: "diff", root: this.paramsRoot });
       this.paramsFailure = typeof reply.error === "string" ? reply.error : null;
@@ -955,7 +1205,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       result.error = (e as Error).message;
     }
     this.post({ type: "paramsResult", result });
-    this.refreshParams();  // a refusal changes nothing, so nothing else tells that the file has changed
+    this.refreshParams(); // a refusal changes nothing, so nothing else tells that the file has changed
   }
 
   private async clearCrashes() {
@@ -983,7 +1233,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const prefix = `${iv.instance}/`;
     return {
       type: "fileTaps",
-      taps: all.taps.filter((t) => (t.kind === "output" || t.kind === "trace") && t.ref.startsWith(prefix)).map((t) => ({ ...t, ref: t.ref.slice(prefix.length) })),
+      taps: all.taps
+        .filter((t) => (t.kind === "output" || t.kind === "trace") && t.ref.startsWith(prefix))
+        .map((t) => ({ ...t, ref: t.ref.slice(prefix.length) })),
       recording: all.recording.includes(iv.box) ? [SUBGRAPH_BOX] : [],
     };
   }
@@ -998,25 +1250,47 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const NEW = "\u0000new";
     const have = Object.keys(probesOf(this.viewText()));
     const what = entries.length === 1 ? entries[0] : `${entries.length} taps`;
-    const picked = have.length === 0 ? NEW
-      : await this.pick(`Add ${what} to a probe`, [...have.map((n) => ({ value: n, label: n })), { value: NEW, label: "New probe…" }]);
+    const picked =
+      have.length === 0
+        ? NEW
+        : await this.pick(`Add ${what} to a probe`, [
+            ...have.map((n) => ({ value: n, label: n })),
+            { value: NEW, label: "New probe…" },
+          ]);
     if (!picked) return;
-    const name = picked === NEW
-      ? (await this.ask(`A name for the probe of ${what}`, "tracking",
-          (v) => (!PROBE_NAME.test(v.trim()) ? "letters, digits and _, not starting with a digit" : have.includes(v.trim()) ? `there is a probe '${v.trim()}' already` : null)))?.trim()
-      : picked;
+    const name =
+      picked === NEW
+        ? (
+            await this.ask(`A name for the probe of ${what}`, "tracking", (v) =>
+              !PROBE_NAME.test(v.trim())
+                ? "letters, digits and _, not starting with a digit"
+                : have.includes(v.trim())
+                  ? `there is a probe '${v.trim()}' already`
+                  : null,
+            )
+          )?.trim()
+        : picked;
     if (!name) return;
     await this.edit((text) => addProbeEntries(text, name, entries));
   }
 
   async dropFromProbe(probe: string, entry: string | null) {
     if (this.viewOnly !== null) return this.tell(this.viewOnly);
-    await this.edit((text) => (entry === null ? removeProbe(text, probe) : dropProbeEntries(text, (e) => e === entry, probe)));
+    await this.edit((text) =>
+      entry === null ? removeProbe(text, probe) : dropProbeEntries(text, (e) => e === entry, probe),
+    );
   }
 
   async renameProbeAsked(probe: string) {
     if (this.viewOnly !== null) return this.tell(this.viewOnly);
-    const to = (await this.ask(`Rename the probe ${probe}`, probe, (v) => (PROBE_NAME.test(v.trim()) ? null : "letters, digits and _, not starting with a digit"), probe))?.trim();
+    const to = (
+      await this.ask(
+        `Rename the probe ${probe}`,
+        probe,
+        (v) => (PROBE_NAME.test(v.trim()) ? null : "letters, digits and _, not starting with a digit"),
+        probe,
+      )
+    )?.trim();
     if (!to || to === probe) return;
     await this.edit((text) => renameProbe(text, probe, to));
   }
@@ -1037,15 +1311,24 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   // The views of sub-graphs opened from this graph's instances
   private instanceViews(): GraphSession[] {
-    return this.editor.openSessions().filter((s) => s !== this && s.instanceView !== null && realPath(s.instanceView.parentFile) === realPath(this.doc.uri.fsPath));
+    return this.editor
+      .openSessions()
+      .filter(
+        (s) =>
+          s !== this &&
+          s.instanceView !== null &&
+          realPath(s.instanceView.parentFile) === realPath(this.doc.uri.fsPath),
+      );
   }
 
   // A tap written in taps:, so every run has it. A new resource tap asks how often; Esc writes nothing.
   async setFileTap(kind: FileTapKind, ref: string, which: TapSwitch, on: boolean): Promise<boolean> {
     const iv = this.instanceView;
-    if (iv) {  // written in the parent's taps:, as <instance>/<block>.<port>, <instance>/<block> or <instance>/<block>/<key>
+    if (iv) {
+      // written in the parent's taps:, as <instance>/<block>.<port>, <instance>/<block> or <instance>/<block>/<key>
       const parent = this.editor.session(vscode.Uri.file(iv.parentFile));
-      if (kind === "resource" || kind === "probe") this.tell(`A ${kind} inside a sub-graph instance is tapped from the graph that places it`);
+      if (kind === "resource" || kind === "probe")
+        this.tell(`A ${kind} inside a sub-graph instance is tapped from the graph that places it`);
       else if (!parent) this.tell(`Open ${path.basename(iv.parentFile)} to write this instance's taps in it`);
       else await parent.setFileTap(kind, `${iv.instance}/${ref}`, which, on);
       this.refreshFileTaps();
@@ -1055,7 +1338,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (kind === "resource" && on && !tapsOf(this.viewText()).taps.some((t) => t.kind === kind && t.ref === ref)) {
       period = (await this.ask(`How often to sample ${ref} (period)`, "1s", periodProblem, "1s"))?.trim() ?? null;
       if (!period || periodProblem(period)) {
-        this.post(this.fileTapsMessage());  // the switch goes back
+        this.post(this.fileTapsMessage()); // the switch goes back
         return false;
       }
     }
@@ -1082,20 +1365,34 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (!name || groupNameProblem(name, taken)) return;
     const period = (await this.ask(`How often ${name} runs a cycle`, "2ms", periodProblem))?.trim();
     if (!period || periodProblem(period)) return;
-    const jitter = (await this.ask("Warn when a cycle starts later than this part of the period (empty: 10%)", "20%",
-      (v) => (v.trim() === "" ? null : jitterProblem(v))))?.trim();
+    const jitter = (
+      await this.ask("Warn when a cycle starts later than this part of the period (empty: 10%)", "20%", (v) =>
+        v.trim() === "" ? null : jitterProblem(v),
+      )
+    )?.trim();
     if (jitter === undefined || (jitter !== "" && jitterProblem(jitter))) return;
-    const rt = (await this.ask("Its thread's realtime priority, SCHED_FIFO 1 to 99 (empty: normal scheduling)", "80",
-      (v) => (v.trim() === "" ? null : intProblem(v, 1, 99))))?.trim();
+    const rt = (
+      await this.ask("Its thread's realtime priority, SCHED_FIFO 1 to 99 (empty: normal scheduling)", "80", (v) =>
+        v.trim() === "" ? null : intProblem(v, 1, 99),
+      )
+    )?.trim();
     if (rt === undefined || (rt !== "" && intProblem(rt, 1, 99))) return;
-    const cpu = (await this.ask("The CPU its thread is pinned to (empty: any)", "3",
-      (v) => (v.trim() === "" ? null : intProblem(v, 0, null))))?.trim();
+    const cpu = (
+      await this.ask("The CPU its thread is pinned to (empty: any)", "3", (v) =>
+        v.trim() === "" ? null : intProblem(v, 0, null),
+      )
+    )?.trim();
     if (cpu === undefined || (cpu !== "" && intProblem(cpu, 0, null))) return;
     // In the order of the file, which is the order the canvas lists them in; a cycle's own order comes from the connections
     const ordered = graph.blocks.map((b) => b.id).filter((id) => nodes.includes(id));
-    await this.edit((text) => addGroup(text, name, ordered, {
-      period, jitterWarn: jitter === "" ? null : jitter, rtPriority: rt === "" ? null : Number(rt), cpu: cpu === "" ? null : Number(cpu),
-    }));
+    await this.edit((text) =>
+      addGroup(text, name, ordered, {
+        period,
+        jitterWarn: jitter === "" ? null : jitter,
+        rtPriority: rt === "" ? null : Number(rt),
+        cpu: cpu === "" ? null : Number(cpu),
+      }),
+    );
   }
 
   // Extract to Subgraph…: the chosen blocks of one box go into graphs/subgraphs/<name>.subgraph.yaml,
@@ -1103,16 +1400,29 @@ export class GraphSession extends CanvasSession<ToWebview> {
   async extractSubgraph(nodes: string[]) {
     const graph = this.lastGraph;
     if (!graph) return;
-    const blocks = graph.blocks.filter((b) => nodes.includes(b.id)).map((b) => b.id);  // in the file's order
-    if (blocks.length === 0) return this.post({ type: "editResult", error: "Extract to Subgraph: choose blocks, not resources or URIs" });
+    const blocks = graph.blocks.filter((b) => nodes.includes(b.id)).map((b) => b.id); // in the file's order
+    if (blocks.length === 0)
+      return this.post({ type: "editResult", error: "Extract to Subgraph: choose blocks, not resources or URIs" });
     const dir = path.join(projectRoot(this.doc.uri.fsPath), "graphs", "subgraphs");
     const fileOf = (name: string) => path.join(dir, `${name}.subgraph.yaml`);
-    const nameProblem = (v: string) => (!/^[a-z_][a-z0-9_]*$/.test(v) ? "lower-case letters, digits and _"
-      : fs.existsSync(fileOf(v)) ? `graphs/subgraphs/${v}.subgraph.yaml is there already` : null);
-    const name = (await this.ask("The sub-graph's name (its file: graphs/subgraphs/<name>.subgraph.yaml)", "drive_loop",
-      (v) => nameProblem(v.trim()), blocks.length === 1 ? blocks[0] : undefined))?.trim();
+    const nameProblem = (v: string) =>
+      !/^[a-z_][a-z0-9_]*$/.test(v)
+        ? "lower-case letters, digits and _"
+        : fs.existsSync(fileOf(v))
+          ? `graphs/subgraphs/${v}.subgraph.yaml is there already`
+          : null;
+    const name = (
+      await this.ask(
+        "The sub-graph's name (its file: graphs/subgraphs/<name>.subgraph.yaml)",
+        "drive_loop",
+        (v) => nameProblem(v.trim()),
+        blocks.length === 1 ? blocks[0] : undefined,
+      )
+    )?.trim();
     if (!name || nameProblem(name)) return;
-    const description = (await this.ask("What it does, in a line (empty: none)", "the wheels' speed loop", () => null))?.trim();
+    const description = (
+      await this.ask("What it does, in a line (empty: none)", "the wheels' speed loop", () => null)
+    )?.trim();
     if (description === undefined) return;
     const ref = `subgraphs/${name}.subgraph.yaml`;
     const taken = declaredNames(this.viewText());
@@ -1129,10 +1439,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(file, out.subgraph, { flag: "wx" });
     } catch (e) {
-      return this.post({ type: "editResult", error: `Extract to Subgraph: cannot write ${file}: ${e instanceof Error ? e.message : String(e)}` });
+      return this.post({
+        type: "editResult",
+        error: `Extract to Subgraph: cannot write ${file}: ${e instanceof Error ? e.message : String(e)}`,
+      });
     }
     if (!(await this.edit(() => ({ text: out.graph })))) {
-      fs.rmSync(file, { force: true });  // the graph did not change: nothing refers to the file
+      fs.rmSync(file, { force: true }); // the graph did not change: nothing refers to the file
       return;
     }
     this.post(this.paletteMessage());
@@ -1148,14 +1461,23 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (group !== null && !target) return;
     if (target) {
       const after = [...target.blocks, ...nodes.filter((n) => !target.blocks.includes(n))];
-      const others = { ...graph, groups: graph.groups.map((g) => (leaving.includes(g) ? { ...g, blocks: g.blocks.filter((b) => !nodes.includes(b)) } : g)) };
+      const others = {
+        ...graph,
+        groups: graph.groups.map((g) =>
+          leaving.includes(g) ? { ...g, blocks: g.blocks.filter((b) => !nodes.includes(b)) } : g,
+        ),
+      };
       const problem = groupProblem(others, after, target.id);
       if (problem) return this.post({ type: "editResult", error: `Not in ${target.id}: ${problem}` });
     }
     await this.edit((text) => {
       let now = text;
       for (const g of leaving) {
-        const r = setGroupBlocks(now, g.id, g.blocks.filter((b) => !nodes.includes(b)));
+        const r = setGroupBlocks(
+          now,
+          g.id,
+          g.blocks.filter((b) => !nodes.includes(b)),
+        );
         if ("error" in r) return r;
         now = r.text;
       }
@@ -1168,12 +1490,43 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const g = this.lastGraph?.groups.find((x) => x.id === group);
     if (!g) return;
     const ask = {
-      period: { prompt: `How often ${group} runs a cycle`, hint: "2ms", now: g.period, problem: periodProblem, optional: false },
-      jitter_warn: { prompt: "Warn when a cycle starts later than this part of the period (empty: 10%)", hint: "20%", now: g.jitterWarn, problem: jitterProblem, optional: true },
-      rt_priority: { prompt: "Its thread's realtime priority, SCHED_FIFO 1 to 99 (empty: normal scheduling)", hint: "80", now: g.rtPriority === null ? null : String(g.rtPriority), problem: (v: string) => intProblem(v, 1, 99), optional: true },
-      cpu: { prompt: "The CPU its thread is pinned to (empty: any)", hint: "3", now: g.cpu === null ? null : String(g.cpu), problem: (v: string) => intProblem(v, 0, null), optional: true },
+      period: {
+        prompt: `How often ${group} runs a cycle`,
+        hint: "2ms",
+        now: g.period,
+        problem: periodProblem,
+        optional: false,
+      },
+      jitter_warn: {
+        prompt: "Warn when a cycle starts later than this part of the period (empty: 10%)",
+        hint: "20%",
+        now: g.jitterWarn,
+        problem: jitterProblem,
+        optional: true,
+      },
+      rt_priority: {
+        prompt: "Its thread's realtime priority, SCHED_FIFO 1 to 99 (empty: normal scheduling)",
+        hint: "80",
+        now: g.rtPriority === null ? null : String(g.rtPriority),
+        problem: (v: string) => intProblem(v, 1, 99),
+        optional: true,
+      },
+      cpu: {
+        prompt: "The CPU its thread is pinned to (empty: any)",
+        hint: "3",
+        now: g.cpu === null ? null : String(g.cpu),
+        problem: (v: string) => intProblem(v, 0, null),
+        optional: true,
+      },
     }[key];
-    const v = (await this.ask(ask.prompt, ask.hint, (x) => (ask.optional && x.trim() === "" ? null : ask.problem(x)), ask.now ?? undefined))?.trim();
+    const v = (
+      await this.ask(
+        ask.prompt,
+        ask.hint,
+        (x) => (ask.optional && x.trim() === "" ? null : ask.problem(x)),
+        ask.now ?? undefined,
+      )
+    )?.trim();
     if (v === undefined || (v === "" && !ask.optional) || (v !== "" && ask.problem(v))) return;
     await this.edit((text) => setGroupKey(text, group, key, v === "" ? null : v));
   }
@@ -1185,7 +1538,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
       const root = parseYaml(this.viewText()) as { boxes?: Record<string, { workers?: unknown } | null> } | null;
       const w = root?.boxes?.[box]?.workers;
       if (typeof w === "number" || typeof w === "string") now = String(w);
-    } catch { /* the text does not parse: asked with no value */ }
+    } catch {
+      /* the text does not parse: asked with no value */
+    }
     const problem = (x: string) => (x.trim() === "" ? null : intProblem(x, 1, null));
     const v = (await this.ask(`The threads that run ${box}'s handlers (workers; empty: 2)`, "4", problem, now))?.trim();
     if (v === undefined || problem(v)) return;
@@ -1196,8 +1551,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
   async setStepTimeout() {
     const now = this.lastGraph?.world.stepTimeout ?? undefined;
     const problem = (x: string) => (x.trim() === "" ? null : durationProblem(x));
-    const v = (await this.ask("In lockstep, how long a box waits for a step's data before it goes on without them (empty: 2s)",
-                              "2s", problem, now))?.trim();
+    const v = (
+      await this.ask(
+        "In lockstep, how long a box waits for a step's data before it goes on without them (empty: 2s)",
+        "2s",
+        problem,
+        now,
+      )
+    )?.trim();
     if (v === undefined || problem(v)) return;
     await this.edit((text) => setSimKey(text, "step_timeout", v === "" ? null : v));
   }
@@ -1210,18 +1571,31 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if ("error" in moved) return moved;
       let now = moved.text;
       for (const g of leaving) {
-        const r = setGroupBlocks(now, g.id, g.blocks.filter((b) => !nodes.includes(b)));
+        const r = setGroupBlocks(
+          now,
+          g.id,
+          g.blocks.filter((b) => !nodes.includes(b)),
+        );
         if ("error" in r) return r;
         now = r.text;
       }
       return { text: now };
     });
-    if (leaving.length > 0) this.tell(`Moved to ${box}, so out of ${leaving.map((g) => g.id).join(", ")}: a group runs in one box.`);
+    if (leaving.length > 0)
+      this.tell(`Moved to ${box}, so out of ${leaving.map((g) => g.id).join(", ")}: a group runs in one box.`);
   }
 
   async setOnError(node: string, value: OnError, backoff: string | null) {
     if (value === "restart") {
-      backoff = (await this.ask(`How long ${node} waits before each restart (restart_backoff)`, "1s", periodProblem, backoff ?? "1s"))?.trim() ?? null;
+      backoff =
+        (
+          await this.ask(
+            `How long ${node} waits before each restart (restart_backoff)`,
+            "1s",
+            periodProblem,
+            backoff ?? "1s",
+          )
+        )?.trim() ?? null;
       if (!backoff || periodProblem(backoff)) return;
     }
     await this.edit((text) => setOnError(text, node, value, backoff));
@@ -1235,33 +1609,52 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (!r) return this.post({ type: "editResult", error: `there is no resource '${name}' any more` });
     const now = r.options?.[key] ?? null;
     const sets: [string, string | null][] = [];
-    const yes = async (title: string) => this.pick(title, [
-      { value: "true", label: "true", description: now === "true" ? "as it is" : "" },
-      { value: "", label: "not written", description: `false${now === null ? ": as it is" : ""}` },
-    ]);
+    const yes = async (title: string) =>
+      this.pick(title, [
+        { value: "true", label: "true", description: now === "true" ? "as it is" : "" },
+        { value: "", label: "not written", description: `false${now === null ? ": as it is" : ""}` },
+      ]);
     const count = async (prompt: string, value: string | null) =>
       this.ask(prompt, "empty: not written", (v) => (v.trim() === "" ? null : intProblem(v, 1, null)), value ?? "");
     if (key === "policy") {
       const v = await this.pick(`How ${name} is shared (policy)`, [
         { value: "", label: "writer_pref", description: "not written: a reader waits while it is written" },
-        { value: "versioned", label: "versioned", description: "a reader gets the version of now and waits for no writer (a copy-on-write type)" },
+        {
+          value: "versioned",
+          label: "versioned",
+          description: "a reader gets the version of now and waits for no writer (a copy-on-write type)",
+        },
       ]);
       if (v === undefined) return;
       sets.push(["policy", v || null]);
-      if (!v) sets.push(["max_retained_tiles", null]);  // applies to versioned only
+      if (!v) sets.push(["max_retained_tiles", null]); // applies to versioned only
     } else if (key === "max_retained_tiles") {
-      if (r.options?.policy !== "versioned") return this.post({ type: "editResult", error: "max_retained_tiles applies to policy: versioned: set that first" });
+      if (r.options?.policy !== "versioned")
+        return this.post({
+          type: "editResult",
+          error: "max_retained_tiles applies to policy: versioned: set that first",
+        });
       const v = await count(`How many old tiles ${name} keeps for readers (max_retained_tiles)`, now);
       if (v === undefined) return;
       sets.push([key, v.trim() || null]);
     } else if (key === "store") {
-      const v = await this.ask(`Where ${name} is loaded from at start and saved at a clean stop (store)`, "data://graph/graph.txt",
-        (x) => (x.trim() === "" || x.trim().startsWith("data://") ? null : "a data:// URI (the project's data/ folder), or empty: not stored"), now ?? "data://");
+      const v = await this.ask(
+        `Where ${name} is loaded from at start and saved at a clean stop (store)`,
+        "data://graph/graph.txt",
+        (x) =>
+          x.trim() === "" || x.trim().startsWith("data://")
+            ? null
+            : "a data:// URI (the project's data/ folder), or empty: not stored",
+        now ?? "data://",
+      );
       if (v === undefined) return;
       sets.push([key, v.trim() || null]);
     } else if (key === "create_if_missing" || key === "backup_on_open") {
-      const v = await yes(key === "create_if_missing" ? `When ${name}'s file is not there: start from the type's default (create_if_missing)`
-        : `Back ${name}'s file up before it is opened (backup_on_open)`);
+      const v = await yes(
+        key === "create_if_missing"
+          ? `When ${name}'s file is not there: start from the type's default (create_if_missing)`
+          : `Back ${name}'s file up before it is opened (backup_on_open)`,
+      );
       if (v === undefined) return;
       sets.push([key, v || null]);
       if (key === "backup_on_open" && v && !r.options?.keep) {
@@ -1272,7 +1665,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     } else if (key === "keep") {
       const v = await count(`How many backups of ${name} are kept (keep)`, now);
       if (v === undefined) return;
-      if (!v.trim() && r.options?.backup_on_open === "true") return this.post({ type: "editResult", error: "backup_on_open needs keep: take backup_on_open out first" });
+      if (!v.trim() && r.options?.backup_on_open === "true")
+        return this.post({ type: "editResult", error: "backup_on_open needs keep: take backup_on_open out first" });
       sets.push([key, v.trim() || null]);
     } else if (key === "after_crash") {
       const v = await this.pick(`What ${name} uses after a run that did not close it (after_crash)`, [
@@ -1282,7 +1676,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (v === undefined) return;
       sets.push([key, v || null]);
     } else {
-      return this.post({ type: "editResult", error: `'${key}' is not an option the canvas sets: change it in the text` });
+      return this.post({
+        type: "editResult",
+        error: `'${key}' is not an option the canvas sets: change it in the text`,
+      });
     }
     await this.edit((text) => {
       let out: EditResult = { text };
@@ -1292,12 +1689,23 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   private tapsMessage(failed: string | null): ToWebview {
-    return { type: "taps", refused: [...this.refused.values()].map(({ target, which, why }) => ({ target, which, why })), failed };
+    return {
+      type: "taps",
+      refused: [...this.refused.values()].map(({ target, which, why }) => ({ target, which, why })),
+      failed,
+    };
   }
 
   // Only what runs changes, not the file; a refused switch stays off until the box next starts. A tree tab asks
   // through here too, so the refusals are one list. ok: it was done; error: why it could not be asked.
-  async tap(m: { pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }): Promise<{ ok: boolean; error: string | null }> {
+  async tap(m: {
+    pid: number;
+    kind: TapKind;
+    target: string;
+    which: TapSwitch;
+    record: boolean;
+    publish: boolean;
+  }): Promise<{ ok: boolean; error: string | null }> {
     const failed = (why: string | null) => {
       this.post(this.tapsMessage(m.target));
       this.editor.trees?.tapsChanged(this);
@@ -1307,11 +1715,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
     let period: number | undefined;
     if (m.kind === "resource" && (m.record || m.publish)) {
       period = this.periods.get(periodKey);
-      if (period === undefined) {  // not guessed: how often to sample is whoever asks for it
+      if (period === undefined) {
+        // not guessed: how often to sample is whoever asks for it
         const text = await this.ask(`How often to sample ${m.target}, in seconds`, "1.0");
         if (!text) return failed(null);
         period = Number(text.trim());
-        if (!Number.isFinite(period) || period <= 0) return failed(`'${text}' is not a period: a number of seconds above 0`);
+        if (!Number.isFinite(period) || period <= 0)
+          return failed(`'${text}' is not a period: a number of seconds above 0`);
       }
     }
     let reply: Record<string, unknown>;
@@ -1328,7 +1738,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
       return failed(`could not change the tap: ${(e as Error).message}`);
     }
     if (reply.ok !== true) {
-      this.refused.set(`${periodKey}\0${m.which}`, { pid: m.pid, target: m.target, which: m.which, why: String(reply.error) });
+      this.refused.set(`${periodKey}\0${m.which}`, {
+        pid: m.pid,
+        target: m.target,
+        which: m.which,
+        why: String(reply.error),
+      });
       return failed(null);
     }
     if (period !== undefined) this.periods.set(periodKey, period);
@@ -1371,7 +1786,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.post({ type: "target", target });
     this.showTitleTarget();
     if (!changed) return;
-    this.publishChecked();  // Problems and the canvas show this target's
+    this.publishChecked(); // Problems and the canvas show this target's
     this.editor.trees?.graphChanged(this);
     // Under sim the world node says how the running world is, looked at again every so often
     clearInterval(this.worldTimer);
@@ -1394,14 +1809,21 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const mine = live.instances.filter((i) => i.robot === robot);
     const inst = live.instances.find((i) => i.ns === live.instance) ?? (mine.length === 1 ? mine[0] : undefined);
     if (!inst) return base;
-    return { robot: base?.robot ?? "", name: inst.robot, instance: inst.ns, mode: base?.mode ?? live.mode, resources: inst.resources, ports: base?.ports ?? {} };
+    return {
+      robot: base?.robot ?? "",
+      name: inst.robot,
+      instance: inst.ns,
+      mode: base?.mode ?? live.mode,
+      resources: inst.resources,
+      ports: base?.ports ?? {},
+    };
   }
 
   // fw sim world on the saved graph: the world as a box of it would find it, without starting one
   // again: a look that was running started before a change, so it is dropped for a new one
   private async probeWorld(again = false) {
     if (again) this.probing?.abort();
-    else if (this.probing) return;  // one at a time; the next round looks again
+    else if (this.probing) return; // one at a time; the next round looks again
     const probing = (this.probing = new AbortController());
     const send = (m: Partial<WorldLiveMessage>) => {
       this.worldLive = { ...this.worldLive, ...m };
@@ -1414,8 +1836,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (typeof env === "string") return send({ failure: env, looking: false });
       // The instance as the graph is now, saved or not (fw sim world reads the saved file)
       const instance = this.lastGraph?.world.instance;
-      const look = (graph: string[]) => runFw(["sim", "world", ...graph, "--json", "--timeout", "3", ...(instance ? ["--instance", instance] : [])],
-                                              { cwd: path.dirname(this.doc.uri.fsPath), env, signal: probing.signal, timeoutMs: 20_000 });
+      const look = (graph: string[]) =>
+        runFw(["sim", "world", ...graph, "--json", "--timeout", "3", ...(instance ? ["--instance", instance] : [])], {
+          cwd: path.dirname(this.doc.uri.fsPath),
+          env,
+          signal: probing.signal,
+          timeoutMs: 20_000,
+        });
       let run = await look([this.doc.uri.fsPath]);
       let graphless = false;
       if (probing.signal.aborted) return;
@@ -1439,7 +1866,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       }
       const before = JSON.stringify(this.worldNow());
       send({ live, failure: null, looking: false });
-      if (JSON.stringify(this.worldNow()) !== before) this.reparse();  // the world node lists what the world built
+      if (JSON.stringify(this.worldNow()) !== before) this.reparse(); // the world node lists what the world built
     } finally {
       if (this.probing === probing) this.probing = undefined;
     }
@@ -1468,11 +1895,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   // Older dev container without the fixed /robots mount: the robot node says so, with a one-time warning to update
   // .devcontainer/devcontainer.json and Rebuild Container
-  unmountedWarned = false;  // public for the tests
+  unmountedWarned = false; // public for the tests
   private markUnmounted(graph: GraphView) {
     const w = graph.world!;
     const root = path.resolve(ROBOTS_ROOT);
-    const under = w.robot !== "" && path.isAbsolute(w.robot) && (path.resolve(w.robot) + path.sep).startsWith(root + path.sep);
+    const under =
+      w.robot !== "" && path.isAbsolute(w.robot) && (path.resolve(w.robot) + path.sep).startsWith(root + path.sep);
     const named = w.robot === "" && graph.edges.some((e) => e.sourcePort === HARDWARE_HANDLE);
     let mounted = true;
     try {
@@ -1488,9 +1916,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (this.unmountedWarned) return;
     this.unmountedWarned = true;
     const update = "Update .devcontainer…";
-    void this.warn(`${root} is not mounted in this container, so the robot '${w.robotName ?? w.name ?? "?"}' has no hardware and no ` +
-                   `resources here. Update .devcontainer/devcontainer.json to mount ~/${HOST_ASSETS_REL}/robots read-only at ${root}, then Rebuild Container.`,
-                   [update]).then((a) => (a === update ? this.migrateRobotsRoot() : undefined));
+    void this.warn(
+      `${root} is not mounted in this container, so the robot '${w.robotName ?? w.name ?? "?"}' has no hardware and no ` +
+        `resources here. Update .devcontainer/devcontainer.json to mount ~/${HOST_ASSETS_REL}/robots read-only at ${root}, then Rebuild Container.`,
+      [update],
+    ).then((a) => (a === update ? this.migrateRobotsRoot() : undefined));
   }
 
   // Add robot… (Change robot… once the graph has one): the one robot the graph runs on, written into robots:.
@@ -1518,19 +1948,29 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const asking = this.liveWorld(dir).then((l) => {
       live = l;
       // Counted as fw sim world lists them: a camera's camera_info is a row of its own on the node, not a resource more
-      return (l?.instances ?? []).map((i) => ({ label: `${i.ns} (${i.robot})`,
-        description: `in the running world: ${i.resources.filter((r) => r.kind !== "camera_info").length} resources`, value: `world:${i.ns}` }));
+      return (l?.instances ?? []).map((i) => ({
+        label: `${i.ns} (${i.robot})`,
+        description: `in the running world: ${i.resources.filter((r) => r.kind !== "camera_info").length} resources`,
+        value: `world:${i.ns}`,
+      }));
     });
     const under = this.robotsUnderRoot();
     const FILE = "\0file";
-    const chosen = await this.pickSoon(has ? "The robot this graph runs on, in place of its own" : "The robot this graph runs on", [
-      ...under.map((r) => ({ label: r.name, description: r.graphDir, value: `root:${r.name}` })),
-      { label: "A robot.yaml…",
-        description: under.length === 0
-          ? `pick a local robot.yaml (shared robots under ${ROBOTS_ROOT} are managed in fw sim)`
-          : `a robot in a folder outside ${ROBOTS_ROOT}`,
-        value: FILE },
-    ], asking);
+    const chosen = await this.pickSoon(
+      has ? "The robot this graph runs on, in place of its own" : "The robot this graph runs on",
+      [
+        ...under.map((r) => ({ label: r.name, description: r.graphDir, value: `root:${r.name}` })),
+        {
+          label: "A robot.yaml…",
+          description:
+            under.length === 0
+              ? `pick a local robot.yaml (shared robots under ${ROBOTS_ROOT} are managed in fw sim)`
+              : `a robot in a folder outside ${ROBOTS_ROOT}`,
+          value: FILE,
+        },
+      ],
+      asking,
+    );
     if (chosen === undefined) return false;
     let robot: { kind: string; dir: string | null; instance: string | null; mode: string | null } | null = null;
     if (chosen === FILE) {
@@ -1541,27 +1981,47 @@ export class GraphSession extends CanvasSession<ToWebview> {
       const folder = path.basename(picked) === "robot.yaml" ? path.dirname(picked) : picked;
       const kind = robotYamlName(folder);
       if (!kind) {
-        this.post({ type: "editResult", error: `${path.join(folder, "robot.yaml")} has no name: (fw_robot: 1, name: <robot>)` });
+        this.post({
+          type: "editResult",
+          error: `${path.join(folder, "robot.yaml")} has no name: (fw_robot: 1, name: <robot>)`,
+        });
         return false;
       }
       const rel = path.relative(dir, folder).split(path.sep).join("/");
       const inRoot = path.isAbsolute(folder) && folder.startsWith(this.robotsRoot + path.sep);
-      const graphPath = inRoot ? path.posix.join(this.robotsRoot === resolveRobotsRootDir() ? ROBOTS_ROOT : this.robotsRoot, path.basename(folder)) : (rel || ".");
+      const graphPath = inRoot
+        ? path.posix.join(
+            this.robotsRoot === resolveRobotsRootDir() ? ROBOTS_ROOT : this.robotsRoot,
+            path.basename(folder),
+          )
+        : rel || ".";
       robot = { kind, dir: graphPath, instance: null, mode: null };
     } else if (chosen.startsWith("root:")) {
       const r = under.find((x) => `root:${x.name}` === chosen)!;
       robot = { kind: r.name, dir: r.graphDir, instance: null, mode: null };
     } else {
-      const world = live as WorldLive | null;  // a world entry is only offered once it answered
+      const world = live as WorldLive | null; // a world entry is only offered once it answered
       const inst = world!.instances.find((i) => `world:${i.ns}` === chosen)!;
       const underDir = inst.robotDir ? path.join(this.robotsRoot, path.basename(inst.robotDir)) : "";
-      const dirHere = inst.robotDir && (fs.existsSync(path.join(inst.robotDir, "robot.yaml")) || fs.existsSync(path.join(underDir, "robot.yaml"))) ? inst.robotDir : null;
+      const dirHere =
+        inst.robotDir &&
+        (fs.existsSync(path.join(inst.robotDir, "robot.yaml")) || fs.existsSync(path.join(underDir, "robot.yaml")))
+          ? inst.robotDir
+          : null;
       const several = world!.instances.filter((i) => i.robot === inst.robot).length > 1;
-      robot = { kind: inst.robot, dir: dirHere, instance: several || inst.ns !== inst.robot ? inst.ns : null, mode: world!.mode || "realtime" };
+      robot = {
+        kind: inst.robot,
+        dir: dirHere,
+        instance: several || inst.ns !== inst.robot ? inst.ns : null,
+        mode: world!.mode || "realtime",
+      };
     }
     const r = robot;
-    const done = await this.edit((text) => (has ? replaceRobot(text, r.kind, r.dir, r.instance)
-      : setRobot(text, r.instance ?? r.kind, r.kind, r.dir, r.instance, r.mode)));
+    const done = await this.edit((text) =>
+      has
+        ? replaceRobot(text, r.kind, r.dir, r.instance)
+        : setRobot(text, r.instance ?? r.kind, r.kind, r.dir, r.instance, r.mode),
+    );
     if (done && chosen.startsWith("world:")) this.setTarget("sim");
     return Boolean(done);
   }
@@ -1570,7 +2030,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private async liveWorld(dir: string): Promise<WorldLive | null> {
     const env = await this.fwEnv();
     if (typeof env === "string") return null;
-    const run = await runFw(["sim", "world", "--json", "--timeout", "3"], { cwd: dir, env, signal: new AbortController().signal, timeoutMs: 20_000 });
+    const run = await runFw(["sim", "world", "--json", "--timeout", "3"], {
+      cwd: dir,
+      env,
+      signal: new AbortController().signal,
+      timeoutMs: 20_000,
+    });
     const live = run.kind === "ended" && run.stdout.trim().startsWith("{") ? readWorldProbe(run.stdout) : null;
     return live && typeof live !== "string" && live.found ? live : null;
   }
@@ -1585,7 +2050,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (out === null) return;
       const rebuild = "Rebuild Container";
       // Every line: after "updated …" migrate may add notes (a host folder no longer mounted, a kept initializeCommand)
-      const said = out.trim().split(/\r?\n/).map((l) => l.replace(/^fw robots migrate: /, "")).join(" ");
+      const said = out
+        .trim()
+        .split(/\r?\n/)
+        .map((l) => l.replace(/^fw robots migrate: /, ""))
+        .join(" ");
       if ((await this.confirmBuild(`fw robots migrate: ${said}`, [rebuild])) === rebuild) {
         try {
           await this.runCommand("remote-containers.rebuildContainer");
@@ -1683,7 +2152,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
 
     // Fallback for hand-written headers (e.g. structs with methods) where `fw spec show` is read-only
-    const out = await this.runFwHere(["scaffold", portType, "--kind", "adapter", "--to", msg], "The TypeAdapter was not written");
+    const out = await this.runFwHere(
+      ["scaffold", portType, "--kind", "adapter", "--to", msg],
+      "The TypeAdapter was not written",
+    );
     const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
     if (!file) return;
     const registered = out!.match(/^fw scaffold: (.+?) includes it now/m)?.[1];
@@ -1692,17 +2164,24 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (header) await this.openFile(path.join(root, header));
     await this.openFile(file);
     const added = scaffoldAdded(out!);
-    const where = header ? `; in ${header}, before its FW_REGISTER_TYPE (after the namespace closes): ${lines.join("  and  ")}`
-      : registered ? ` (${registered} includes it and registers ${portType} with ${msg})` : "";
-    this.tell(`Fill in its two conversions${where}.` + (added.length > 0 ? ` ${added.join("; ")}.` : "") +
-      ` Build, then draw the binding again: ${portType} crosses as ${msg} then.`);
+    const where = header
+      ? `; in ${header}, before its FW_REGISTER_TYPE (after the namespace closes): ${lines.join("  and  ")}`
+      : registered
+        ? ` (${registered} includes it and registers ${portType} with ${msg})`
+        : "";
+    this.tell(
+      `Fill in its two conversions${where}.` +
+        (added.length > 0 ? ` ${added.join("; ")}.` : "") +
+        ` Build, then draw the binding again: ${portType} crosses as ${msg} then.`,
+    );
   }
 
   private async newSimBlock(resource: string, at: { x: number; y: number; box: string | null }) {
     let box = at.box;
     if (box === null) {
       const boxes = boxNames(this.viewText());
-      if (boxes.length === 0) return this.post({ type: "editResult", error: "The graph has no box to put the block in: make one first" });
+      if (boxes.length === 0)
+        return this.post({ type: "editResult", error: "The graph has no box to put the block in: make one first" });
       const chosen = boxes.length === 1 ? boxes[0] : await this.pickBox(boxes);
       if (chosen === undefined || chosen === NEW_ONE) return;
       box = chosen;
@@ -1710,8 +2189,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const last = resource.split("/").pop() ?? resource;
     const suggested = /^[A-Za-z_][A-Za-z0-9_]*$/.test(last) ? last : `r_${last.replace(/[^A-Za-z0-9_]/g, "_")}`;
     // Its ports are its bindings: the output's name is the user's (what taps and lines name), the resource's the default
-    const port = (await this.ask(`The name of the block's output bound to ${resource}`, suggested,
-      (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "letters, digits and _, not starting with a digit"), suggested))?.trim();
+    const port = (
+      await this.ask(
+        `The name of the block's output bound to ${resource}`,
+        suggested,
+        (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "letters, digits and _, not starting with a digit"),
+        suggested,
+      )
+    )?.trim();
     if (!port) return;
     const name = freshName(last, declaredNames(this.viewText()));
     this.placeNew(name, at.x, at.y);
@@ -1719,10 +2204,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
     // From the running world, into a graph with no robots: yet: the robot comes along
     const live = this.worldLive.live;
     const robot = live?.found ? this.robotFromWorld(live.instance) : null;
-    if (await this.edit((text) => {
-      const r = addSimBlock(text, inBox, name, port, resource);
-      return "error" in r || !robot ? r : setRobot(r.text, robot.name, robot.kind, robot.dir, live!.instance);
-    })) this.post({ type: "renameNow", node: name });
+    if (
+      await this.edit((text) => {
+        const r = addSimBlock(text, inBox, name, port, resource);
+        return "error" in r || !robot ? r : setRobot(r.text, robot.name, robot.kind, robot.dir, live!.instance);
+      })
+    )
+      this.post({ type: "renameNow", node: name });
   }
 
   // What to run fw with, or why it cannot run
@@ -1741,7 +2229,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
     };
     const env = await this.fwEnv();
     if (typeof env === "string") return fail(env);
-    const run = await runFw(args, { cwd: path.dirname(this.doc.uri.fsPath), env, signal: new AbortController().signal });
+    const run = await runFw(args, {
+      cwd: path.dirname(this.doc.uri.fsPath),
+      env,
+      signal: new AbortController().signal,
+    });
     const why = fwRunProblem(args, run);
     if (why !== null || run.kind !== "ended") return fail(why ?? "");
     return run.stdout;
@@ -1759,11 +2251,16 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   async replaceNode(node: string) {
     const graph = this.lastGraph;
-    if (!this.manifest) return this.post({ type: "editResult", error: `There is nothing to replace it with: ${this.manifestFailure ?? "fw manifest has not run"}` });
+    if (!this.manifest)
+      return this.post({
+        type: "editResult",
+        error: `There is nothing to replace it with: ${this.manifestFailure ?? "fw manifest has not run"}`,
+      });
     if (!graph) return;
     const manifest = this.manifest;
     const trees = await this.treeCandidates();
-    if (typeof trees === "string") return this.post({ type: "editResult", error: `The tree files were not read: ${trees}` });
+    if (typeof trees === "string")
+      return this.post({ type: "editResult", error: `The tree files were not read: ${trees}` });
     const chosen = await this.pickBlock(`Replace ${node}`, replaceCandidates(graph, manifest, node, trees));
     if (chosen && chosen.why === null) await this.edit((text) => replaceBlock(text, node, chosen.key, chosen.name));
   }
@@ -1782,11 +2279,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (outcome.diagnostics === null) return { path: rel, info: null, failure: outcome.failure };
       const info = outcome.trees.find((t) => t.path === rel) ?? null;
       const error = outcome.diagnostics.find((d) => d.severity === "error" && (d.file ?? "") === rel)?.message;
-      return { path: rel, info, failure: info ? null : error ?? "it did not parse" };
+      return { path: rel, info, failure: info ? null : (error ?? "it did not parse") };
     };
     const out: TreeCandidate[] = [];
     for (let i = 0; i < this.treeFiles.length; i += TREE_CHECKS_AT_ONCE)
-      out.push(...await Promise.all(this.treeFiles.slice(i, i + TREE_CHECKS_AT_ONCE).map(one)));
+      out.push(...(await Promise.all(this.treeFiles.slice(i, i + TREE_CHECKS_AT_ONCE).map(one))));
     return out;
   }
 
@@ -1805,7 +2302,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     if (!block) return;
     if (!["algorithm", "driver", "device"].includes(block.kind))
-      return this.post({ type: "editResult", error: `'${node}' is a ${block.kind || "block of no kind"}: only an algorithm, a driver or a device has a source file of its own` });
+      return this.post({
+        type: "editResult",
+        error: `'${node}' is a ${block.kind || "block of no kind"}: only an algorithm, a driver or a device has a source file of its own`,
+      });
     const root = projectRoot(this.doc.uri.fsPath);
     const initialSpec = scaffoldSpec(this.lastGraph!, block);
     const specSession = this.editor.specEditor?.openNewBlock(root, {
@@ -1873,7 +2373,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const env = envRes.env ?? process.env;
     const snap = snapshotOpenProjectDocs(root);
     const listed = await this.editor.specClient.list(root, env, snap.unsaved, new AbortController().signal);
-    const hit = listed.ok ? listed.data.items.find((it) => it.name === block.type && isUnderProjectRoot(root, it.file)) : undefined;
+    const hit = listed.ok
+      ? listed.data.items.find((it) => it.name === block.type && isUnderProjectRoot(root, it.file))
+      : undefined;
     if (hit) {
       const s = specEditor.openEditTarget(root, `${hit.file}#${hit.name}`, {
         fallbackManifest: mblock,
@@ -1916,14 +2418,20 @@ export class GraphSession extends CanvasSession<ToWebview> {
       }
       const sensors = (this.worldNow()?.resources ?? []).filter((r) => !r.actuator);
       if (sensors.length === 0)
-        return this.post({ type: "editResult", error: "The robot's sensors are not known: fw check has not read its robot.yaml (see Problems)" });
-      const resource = await this.pick("The world's resource it sends (a block only in the simulated world)",
-        sensors.map((r) => ({ value: r.name, label: r.name, description: `${r.kind} · ${r.type}` })));
+        return this.post({
+          type: "editResult",
+          error: "The robot's sensors are not known: fw check has not read its robot.yaml (see Problems)",
+        });
+      const resource = await this.pick(
+        "The world's resource it sends (a block only in the simulated world)",
+        sensors.map((r) => ({ value: r.name, label: r.name, description: `${r.kind} · ${r.type}` })),
+      );
       if (resource) await this.newSimBlock(resource, at ?? { x: 0, y: 0, box: null });
       return;
     }
     if (kind === "tree") return this.newTree();
-    if (kind === "parameters" || kind === "type" || kind === "hardware") return this.newStruct(kind === "parameters" ? "params" : kind);
+    if (kind === "parameters" || kind === "type" || kind === "hardware")
+      return this.newStruct(kind === "parameters" ? "params" : kind);
     const root = projectRoot(this.doc.uri.fsPath);
     const specSession = this.editor.specEditor?.openNewBlock(root, {
       initialKind: kind as GraphKind,
@@ -1938,7 +2446,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
         void this.loadProject();
         await waitFor(() => this.manifest?.blocks.has(name) ?? false);
         const item = this.manifest?.palette.find((i) => i.name === name && i.key === createdKind);
-        if (!item) return this.tell(`${name}'s package is built, but its manifest has no ${name}: see Output (fw build).`);
+        if (!item)
+          return this.tell(`${name}'s package is built, but its manifest has no ${name}: see Output (fw build).`);
         if (at) await this.addFromPalette(item, at.box, at.x, at.y);
       },
     });
@@ -1984,19 +2493,24 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   // What runs, in the fw viewer: its trees and taps as they come. The viewer is another extension, and may not be there.
-  runCommand = (command: string, ...args: unknown[]): Thenable<unknown> => vscode.commands.executeCommand(command, ...args);
+  runCommand = (command: string, ...args: unknown[]): Thenable<unknown> =>
+    vscode.commands.executeCommand(command, ...args);
   async openLive() {
     try {
       await this.runCommand("fw.viewer.openLive", realPath(this.doc.uri.fsPath));
       this.post({ type: "editResult", error: null });
     } catch (e) {
-      this.post({ type: "editResult", error: `The live window did not open: is the fw viewer installed? (${(e as Error).message})` });
+      this.post({
+        type: "editResult",
+        error: `The live window did not open: is the fw viewer installed? (${(e as Error).message})`,
+      });
     }
   }
 
   // A project never built has no install/setup.bash to start from: ROS's own, of the distro this window was started
   // in. Nothing is looked for elsewhere: without ROS_DISTRO the first build is a terminal's.
-  rosSetupScript = (): string | null => (process.env.ROS_DISTRO ? `/opt/ros/${process.env.ROS_DISTRO}/setup.bash` : null);
+  rosSetupScript = (): string | null =>
+    process.env.ROS_DISTRO ? `/opt/ros/${process.env.ROS_DISTRO}/setup.bash` : null;
   private async firstBuildEnv(): Promise<NodeJS.ProcessEnv | string> {
     const script = this.rosSetupScript();
     if (script === null)
@@ -2042,11 +2556,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const name = (await this.ask("The new tree's name: its file is graphs/trees/<name>.tree.yaml", "my_tree"))?.trim();
     if (!name) return;
     if (!/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name))
-      return this.post({ type: "editResult", error: `'${name}' cannot be a tree file's name: letters, digits, _ and -` });
+      return this.post({
+        type: "editResult",
+        error: `'${name}' cannot be a tree file's name: letters, digits, _ and -`,
+      });
     const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", "trees", name + TREE_SUFFIX);
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, "version: 1\n", { flag: "wx" });  // its root comes from the palette
+      fs.writeFileSync(file, "version: 1\n", { flag: "wx" }); // its root comes from the palette
     } catch (e) {
       const why = (e as NodeJS.ErrnoException).code === "EEXIST" ? "it exists" : (e as Error).message;
       return this.post({ type: "editResult", error: `The tree file ${file} was not written: ${why}` });
@@ -2058,16 +2575,31 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private paletteMessage(): ToWebview {
     const root = projectRoot(this.doc.uri.fsPath);
     // A sub-graph cannot place itself
-    const own = this.subgraphMode ? path.relative(path.join(root, "graphs"), this.doc.uri.fsPath).split(path.sep).join("/") : null;
-    const subgraphs = subgraphPaletteItems(listSubgraphRefs(path.join(root, "graphs"), this.prefixes, readPackageName(root)).filter((r) => r.ref !== own));
+    const own = this.subgraphMode
+      ? path.relative(path.join(root, "graphs"), this.doc.uri.fsPath).split(path.sep).join("/")
+      : null;
+    const subgraphs = subgraphPaletteItems(
+      listSubgraphRefs(path.join(root, "graphs"), this.prefixes, readPackageName(root)).filter((r) => r.ref !== own),
+    );
     // Nor can it hold a ROS boundary: its topics are the graph's (fw check refuses one)
     const ownItems = (this.manifest?.palette ?? []).filter((i) => !(this.subgraphMode && i.key === "ros"));
     // Before the first build fw manifest cannot run: the palette says so, not nothing
-    const hint = this.projectLoaded && this.manifest === null && this.manifestFailure === null
-      ? "No blocks yet: the palette lists the project's blocks once it is built." : null;
-    return { type: "palette", items: [...ownItems, ...treePaletteItems([...this.treeFiles, ...listInstalledTrees(this.prefixes, readPackageName(root))]), ...subgraphs], failure: this.manifestFailure, hint };
+    const hint =
+      this.projectLoaded && this.manifest === null && this.manifestFailure === null
+        ? "No blocks yet: the palette lists the project's blocks once it is built."
+        : null;
+    return {
+      type: "palette",
+      items: [
+        ...ownItems,
+        ...treePaletteItems([...this.treeFiles, ...listInstalledTrees(this.prefixes, readPackageName(root))]),
+        ...subgraphs,
+      ],
+      failure: this.manifestFailure,
+      hint,
+    };
   }
-  private projectLoaded = false;  // loadProject has ended once: no manifest then is not "not read yet"
+  private projectLoaded = false; // loadProject has ended once: no manifest then is not "not read yet"
 
   private async newBox() {
     const name = (await this.ask("The name of the new box", "sensing"))?.trim();
@@ -2084,30 +2616,38 @@ export class GraphSession extends CanvasSession<ToWebview> {
       const boxes = boxNames(this.viewText());
       const chosen = boxes.length === 0 ? "main" : await this.pickBox(boxes);
       if (chosen === undefined) return;
-      box = chosen === NEW_ONE ? (await this.ask("Dropped outside the boxes: the name of a new box for it", "sensing"))?.trim() ?? "" : chosen;
+      box =
+        chosen === NEW_ONE
+          ? ((await this.ask("Dropped outside the boxes: the name of a new box for it", "sensing"))?.trim() ?? "")
+          : chosen;
       if (!box) return;
       newBox = boxes.length === 0 || chosen === NEW_ONE;
     }
     const taken = declaredNames(this.viewText());
-    const name = item.key === "tree"
-      ? treeBlockName(item.name, taken) ?? freshName(path.posix.basename(item.name, ".tree.yaml"), taken)
-      : item.key === "subgraph" ? subgraphInstanceName(item.name, taken)  // drive_loop, drive_loop_2, ...
-      : freshName(item.name, taken);
+    const name =
+      item.key === "tree"
+        ? (treeBlockName(item.name, taken) ?? freshName(path.posix.basename(item.name, ".tree.yaml"), taken))
+        : item.key === "subgraph"
+          ? subgraphInstanceName(item.name, taken) // drive_loop, drive_loop_2, ...
+          : freshName(item.name, taken);
     if (item.key !== "resource") {
       const bind = item.key === "ros" ? await this.askRosBinding(item.name, name) : null;
       if (bind === undefined) return;
       this.placeNew(name, x, y);
-      if (await this.edit((text) => addBlock(text, box, name, item.key, item.name, newBox, bind))) this.post({ type: "renameNow", node: name });
+      if (await this.edit((text) => addBlock(text, box, name, item.key, item.name, newBox, bind)))
+        this.post({ type: "renameNow", node: name });
       return;
     }
     let value = `type: ${item.name}`;
-    if (item.name === FILE_RESOURCE) {  // a file is declared by where it is
+    if (item.name === FILE_RESOURCE) {
+      // a file is declared by where it is
       const uri = await this.ask("The file this resource opens", "data://maps/site.db");
       if (!uri) return;
       value = `plugin: ${JSON.stringify(uri.trim())}`;
     }
     this.placeNew(name, x, y);
-    if (await this.edit((text) => addResource(text, box, name, value, newBox))) this.post({ type: "renameNow", node: name });
+    if (await this.edit((text) => addResource(text, box, name, value, newBox)))
+      this.post({ type: "renameNow", node: name });
   }
 
   // A ROS boundary block is nothing until it is bound: asked as it is dropped, like a file resource's URI, so that it
@@ -2120,8 +2660,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
       const service = (await this.ask(`The ROS service of ${name}`, "/nav/reset", rosName, `/${name}`))?.trim();
       if (!service || rosName(service)) return undefined;
       bind.service = { name: service, timeout: null };
-      if (needs.service === "in") {  // the framework chooses no timeout for external clients
-        const timeout = (await this.ask(`How long a call of ${service} may take (service.timeout)`, "2s", periodProblem))?.trim();
+      if (needs.service === "in") {
+        // the framework chooses no timeout for external clients
+        const timeout = (
+          await this.ask(`How long a call of ${service} may take (service.timeout)`, "2s", periodProblem)
+        )?.trim();
         if (!timeout || periodProblem(timeout)) return undefined;
         bind.service.timeout = timeout;
       }
@@ -2152,7 +2695,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
   async bindRos(node: string, only: RosKey | null = null) {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     if (block?.kind !== "ros") return this.post({ type: "editResult", error: `'${node}' is not a ROS boundary block` });
-    if (!this.manifest) return this.post({ type: "editResult", error: `What it needs is not known: ${this.manifestFailure ?? "fw manifest has not run"}` });
+    if (!this.manifest)
+      return this.post({
+        type: "editResult",
+        error: `What it needs is not known: ${this.manifestFailure ?? "fw manifest has not run"}`,
+      });
     const bound = rosBoundOf(this.viewText(), node);
     if (!bound) return this.post({ type: "editResult", error: `'${node}' was not found in the file` });
     let keys = only ? [{ map: only.map, key: only.key }] : this.rosMissing(node);
@@ -2164,26 +2711,41 @@ export class GraphSession extends CanvasSession<ToWebview> {
         ...needs.topics.map((port): RosKey => ({ map: "topics", key: port })),
       ];
       if (all.length === 0) return this.tell(`${node} has nothing to bind: its code gives every topic`);
-      const chosen = await vscode.window.showQuickPick(all.map((k) => ({
-        label: k.map === "topics" ? k.key : `service.${k.key}`,
-        description: (k.map === "topics" ? bound.topics.get(k.key) : k.key === "name" ? bound.service?.name : bound.service?.timeout) ?? "",
-        k,
-      })), { title: `Which binding of ${node} to change` });
+      const chosen = await vscode.window.showQuickPick(
+        all.map((k) => ({
+          label: k.map === "topics" ? k.key : `service.${k.key}`,
+          description:
+            (k.map === "topics"
+              ? bound.topics.get(k.key)
+              : k.key === "name"
+                ? bound.service?.name
+                : bound.service?.timeout) ?? "",
+          k,
+        })),
+        { title: `Which binding of ${node} to change` },
+      );
       if (!chosen) return;
       keys = [chosen.k];
     }
     const rosName = (v: string) => (/^\S+$/.test(v.trim()) ? null : "a ROS name, without spaces");
     const values: [RosKey, string][] = [];
     for (const k of keys) {
-      const now = k.map === "topics" ? bound.topics.get(k.key) : k.key === "name" ? bound.service?.name : bound.service?.timeout;
+      const now =
+        k.map === "topics" ? bound.topics.get(k.key) : k.key === "name" ? bound.service?.name : bound.service?.timeout;
       const service = values.find(([x]) => x.map === "service" && x.key === "name")?.[1] ?? bound.service?.name ?? "";
-      const v = k.map === "topics"
-        ? await this.ask(`The ROS topic of ${node}.${k.key}`, "/scan", rosName, now ?? `/${k.key}`)
-        : k.key === "name"
-          ? await this.ask(`The ROS service of ${node}`, "/nav/reset", rosName, now ?? `/${node}`)
-          : await this.ask(`How long a call of ${service} may take (service.timeout)`, "2s", periodProblem, now ?? undefined);
+      const v =
+        k.map === "topics"
+          ? await this.ask(`The ROS topic of ${node}.${k.key}`, "/scan", rosName, now ?? `/${k.key}`)
+          : k.key === "name"
+            ? await this.ask(`The ROS service of ${node}`, "/nav/reset", rosName, now ?? `/${node}`)
+            : await this.ask(
+                `How long a call of ${service} may take (service.timeout)`,
+                "2s",
+                periodProblem,
+                now ?? undefined,
+              );
       const problem = k.key === "timeout" && k.map === "service" ? periodProblem : rosName;
-      if (!v?.trim() || problem(v)) return;  // a cancel: nothing is written
+      if (!v?.trim() || problem(v)) return; // a cancel: nothing is written
       values.push([k, v.trim()]);
     }
     await this.edit((text) => {
@@ -2268,7 +2830,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
     for (const u of this.treeUris) if (!trees.has(u)) this.editor.diagnostics.delete(vscode.Uri.parse(u));
     for (const [u, list] of trees) this.editor.diagnostics.set(vscode.Uri.parse(u), list);
     this.treeUris = new Set(trees.keys());
-    this.editor.diagnostics.set(this.doc.uri, shown.filter((d) => !d.file).map((d) => toVscodeDiagnostic(d, this.doc)));
+    this.editor.diagnostics.set(
+      this.doc.uri,
+      shown.filter((d) => !d.file).map((d) => toVscodeDiagnostic(d, this.doc)),
+    );
     this.setProblems(shown, this.allChecked.budget, elsewhere);
     this.checked = shown;
   }
@@ -2278,7 +2843,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.watcher?.dispose();
     this.watching = script;
     this.watcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(vscode.Uri.file(path.dirname(script)), path.basename(script)));
+      new vscode.RelativePattern(vscode.Uri.file(path.dirname(script)), path.basename(script)),
+    );
     const again = () => this.setupChanged();
     this.watcher.onDidCreate(again);
     this.watcher.onDidChange(again);
@@ -2294,7 +2860,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (this.watching !== script) return;
       prefixes = amentPrefixes(r.env ?? undefined, install);
       last = manifestStamp(install, prefixes);
-      if (prefixes.join(":") !== this.prefixes.join(":")) {  // pkg:// sub-graphs can be found now
+      if (prefixes.join(":") !== this.prefixes.join(":")) {
+        // pkg:// sub-graphs can be found now
         this.prefixes = prefixes;
         this.reparse();
         this.post(this.paletteMessage());
@@ -2359,7 +2926,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
     const running = (this.running = new AbortController());
     const fail = (why: string, build = false) => {
-      this.editor.diagnostics.delete(this.doc.uri);  // what an earlier run said may no longer hold
+      this.editor.diagnostics.delete(this.doc.uri); // what an earlier run said may no longer hold
       this.checked = null;
       this.allChecked = null;
       this.editor.trees?.graphChanged(this);
@@ -2373,7 +2940,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const version = this.doc.version;
     const env = await this.editor.env.get(script);
     if (running.signal.aborted) return;
-    if (env.env === null) return fail(env.failure, !fs.existsSync(script));  // not built yet: the banner offers Build
+    if (env.env === null) return fail(env.failure, !fs.existsSync(script)); // not built yet: the banner offers Build
     // The open tree files of this project, saved or not: fw reads those texts in place of the disk's
     const unsaved: Record<string, string> = {};
     const read: [vscode.TextDocument, number][] = [];
@@ -2381,25 +2948,38 @@ export class GraphSession extends CanvasSession<ToWebview> {
       unsaved[treeRelative(t.uri.fsPath)!] = t.getText();
       read.push([t, t.version]);
     }
-    const outcome = read.length === 0
-      ? await runCheck(this.doc.uri.fsPath, this.doc.getText(), env.env, running.signal)
-      : await runGraphCheckFiles(this.doc.uri.fsPath, this.doc.getText(), unsaved, env.env, running.signal);
+    const outcome =
+      read.length === 0
+        ? await runCheck(this.doc.uri.fsPath, this.doc.getText(), env.env, running.signal)
+        : await runGraphCheckFiles(this.doc.uri.fsPath, this.doc.getText(), unsaved, env.env, running.signal);
     if (running.signal.aborted || version !== this.doc.version) return;
-    if (read.some(([t, v]) => t.version !== v)) return;  // a tree file changed meanwhile: that change runs it again
+    if (read.some(([t, v]) => t.version !== v)) return; // a tree file changed meanwhile: that change runs it again
     if (outcome.diagnostics === null) return fail(outcome.failure);
-    this.allChecked = { diagnostics: outcome.diagnostics, targetsChecked: outcome.targetsChecked, budget: outcome.budget };
+    this.allChecked = {
+      diagnostics: outcome.diagnostics,
+      targetsChecked: outcome.targetsChecked,
+      budget: outcome.budget,
+    };
     this.publishChecked();
     this.setStatus(null);
     // A graph file with an error in it is not read: fw says nothing of its world, robot or instances then, and the
     // canvas keeps what the last check that read it said (the robot node stays as it was while the error is fixed)
     if (!outcome.graphRead)
-      Object.assign(outcome, { sim: this.simInfo, robots: this.robotInfos, hardware: this.hardwareInfos, subgraphs: this.instanceConfigs,
-                               subFiles: this.subFiles, instancePorts: this.instancePorts });
+      Object.assign(outcome, {
+        sim: this.simInfo,
+        robots: this.robotInfos,
+        hardware: this.hardwareInfos,
+        subgraphs: this.instanceConfigs,
+        subFiles: this.subFiles,
+        instancePorts: this.instancePorts,
+      });
     const subFilesChanged = JSON.stringify(outcome.subFiles) !== JSON.stringify(this.subFiles);
     this.subFiles = outcome.subFiles;
-    if (subFilesChanged) this.publishRun();  // what runs may be this text now, or no longer
-    const portsChanged = JSON.stringify(outcome.trees) !== JSON.stringify(this.treeInfos) ||
-      JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo) || JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos) ||
+    if (subFilesChanged) this.publishRun(); // what runs may be this text now, or no longer
+    const portsChanged =
+      JSON.stringify(outcome.trees) !== JSON.stringify(this.treeInfos) ||
+      JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo) ||
+      JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos) ||
       JSON.stringify(outcome.hardware) !== JSON.stringify(this.hardwareInfos) ||
       JSON.stringify(outcome.subgraphs) !== JSON.stringify(this.instanceConfigs) ||
       JSON.stringify(outcome.instancePorts) !== JSON.stringify(this.instancePorts);
@@ -2428,9 +3008,21 @@ function robotYamlName(dir: string): string | null {
 
 // One of these, or the last row: something that is not there yet
 export const NEW_ONE = "\0new";
-async function pickOrNew(title: string, items: string[], other: string, more: string[] = [], moreText = ""): Promise<string | undefined> {
-  const chosen = await vscode.window.showQuickPick([...items.map((label) => ({ label })),
-    ...more.map((label) => ({ label, description: moreText })), { label: other, alwaysShow: true }], { title });
+async function pickOrNew(
+  title: string,
+  items: string[],
+  other: string,
+  more: string[] = [],
+  moreText = "",
+): Promise<string | undefined> {
+  const chosen = await vscode.window.showQuickPick(
+    [
+      ...items.map((label) => ({ label })),
+      ...more.map((label) => ({ label, description: moreText })),
+      { label: other, alwaysShow: true },
+    ],
+    { title },
+  );
   return chosen === undefined ? undefined : chosen.label === other ? NEW_ONE : chosen.label;
 }
 
@@ -2478,11 +3070,11 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
   }
   readonly env = new ProjectEnv();
   readonly specClient = new SpecClient();
-  newProject?: NewProject;  // here so that tests reach it
-  trees?: TreeEditor;  // the tree files' editor, here so that tests reach it
-  btXml?: BtXml;  // BehaviorTree.CPP XML in and out, here so that tests reach it
-  library?: LibraryView;  // sidebar fw Library TreeView
-  specEditor?: SpecEditorManager;  // Symbol & Type Editor WebviewPanel manager
+  newProject?: NewProject; // here so that tests reach it
+  trees?: TreeEditor; // the tree files' editor, here so that tests reach it
+  btXml?: BtXml; // BehaviorTree.CPP XML in and out, here so that tests reach it
+  library?: LibraryView; // sidebar fw Library TreeView
+  specEditor?: SpecEditorManager; // Symbol & Type Editor WebviewPanel manager
   onLibraryAdd?: (group: LibraryGroupId, root: string) => void | Promise<void>;
   onLibraryOpen?: (item: LibraryEntry) => void | Promise<void>;
   readonly agent: AgentClient;
@@ -2510,7 +3102,13 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
         }
         if (m.op !== "stats") return;
         const graph = this.agent.box(m.pid as number)?.graph;
-        const sample: LiveSample = { box: m.box as string, pid: m.pid as number, state: m.state as string, at: Date.now(), stats: m.stats as LiveSample["stats"] };
+        const sample: LiveSample = {
+          box: m.box as string,
+          pid: m.pid as number,
+          state: m.state as string,
+          at: Date.now(),
+          stats: m.stats as LiveSample["stats"],
+        };
         for (const s of this.sessions.values()) if (realPath(s.liveFile) === graph) s.liveSample(sample);
       },
       (line) => this.log.appendLine(line),
@@ -2521,10 +3119,14 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
       this.runEvents,
       { dispose: () => this.agent.close() },
       { dispose: () => this.buildChannel?.dispose() },
-      { dispose: () => { for (const r of this.runs.values()) r.dispose(); } },
+      {
+        dispose: () => {
+          for (const r of this.runs.values()) r.dispose();
+        },
+      },
       vscode.workspace.onDidChangeTextDocument((e) => {
         this.sessions.get(e.document.uri.toString())?.documentChanged();
-        if (!e.document.fileName.endsWith(".tree.yaml")) return;  // the graphs of its project check it again
+        if (!e.document.fileName.endsWith(".tree.yaml")) return; // the graphs of its project check it again
         const root = projectRoot(e.document.uri.fsPath);
         for (const s of this.sessions.values()) if (projectRoot(s.doc.uri.fsPath) === root) s.treeTextChanged();
       }),
@@ -2538,7 +3140,11 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
         for (const s of this.sessions.values()) s.setupChanged();
         this.library?.refresh();
       }),
-      { dispose: () => { for (const s of this.sessions.values()) s.dispose(); } },
+      {
+        dispose: () => {
+          for (const s of this.sessions.values()) s.dispose();
+        },
+      },
     );
   }
 
@@ -2567,7 +3173,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
   close(session: GraphSession) {
     this.sessions.delete(session.doc.uri.toString());
     session.dispose();
-    this.trees?.graphChanged(session);  // a tab bound to it shows nothing that runs any more
+    this.trees?.graphChanged(session); // a tab bound to it shows nothing that runs any more
     if (this.sessions.size === 0) this.agent.close();
   }
 
@@ -2584,8 +3190,10 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
   // The tree files open in this window, saved or not, under the graphs/ folder of this graph's project
   openTrees(graph: string): vscode.TextDocument[] {
     const root = projectRoot(graph);
-    return vscode.workspace.textDocuments.filter((t) =>
-      t.fileName.endsWith(".tree.yaml") && projectRoot(t.uri.fsPath) === root && treeRelative(t.uri.fsPath) !== null);
+    return vscode.workspace.textDocuments.filter(
+      (t) =>
+        t.fileName.endsWith(".tree.yaml") && projectRoot(t.uri.fsPath) === root && treeRelative(t.uri.fsPath) !== null,
+    );
   }
 
   // The open graph sessions, for the tree tabs
@@ -2638,8 +3246,12 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     return folder ? path.join(folder.uri.fsPath, setting) : null;
   }
 
-  askGraphName = (problem: (value: string) => string | null) => vscode.window.showInputBox({
-    prompt: "The new graph's name: its file is graphs/<name>.graph.yaml", placeHolder: exampleHint("nav"), validateInput: (v) => problem(v) ?? undefined });
+  askGraphName = (problem: (value: string) => string | null) =>
+    vscode.window.showInputBox({
+      prompt: "The new graph's name: its file is graphs/<name>.graph.yaml",
+      placeHolder: exampleHint("nav"),
+      validateInput: (v) => problem(v) ?? undefined,
+    });
 
   async newGraph() {
     const folders = vscode.workspace.workspaceFolders ?? [];
@@ -2652,12 +3264,20 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     const defaultUri = vscode.Uri.file(path.join(folder.uri.fsPath, "graphs", "untitled.graph.yaml"));
     const setup = this.setupScript(defaultUri);
     const configured = setup ? await this.env.get(setup) : null;
-    const distro = configured?.env?.ROS_DISTRO ?? process.env.ROS_DISTRO ??
-      await vscode.window.showInputBox({ prompt: "ROS distribution for this graph", placeHolder: exampleHint("humble") });
+    const distro =
+      configured?.env?.ROS_DISTRO ??
+      process.env.ROS_DISTRO ??
+      (await vscode.window.showInputBox({
+        prompt: "ROS distribution for this graph",
+        placeHolder: exampleHint("humble"),
+      }));
     if (!distro?.trim()) return;
     // Only its name is asked, as a new tree's is: a save dialog adds the two-part ending a second time
     const active = vscode.window.activeTextEditor?.document.uri;
-    const from = active?.scheme === "file" && vscode.workspace.getWorkspaceFolder(active) === folder ? active.fsPath : defaultUri.fsPath;
+    const from =
+      active?.scheme === "file" && vscode.workspace.getWorkspaceFolder(active) === folder
+        ? active.fsPath
+        : defaultUri.fsPath;
     const root = fs.existsSync(path.join(projectRoot(from), "package.xml")) ? projectRoot(from) : folder.uri.fsPath;
     if (!fs.existsSync(path.join(root, "package.xml"))) {
       void vscode.window.showWarningMessage("A graph is in a ROS package: this folder has no package.xml.");
@@ -2716,4 +3336,3 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
 </html>`;
   }
 }
-

@@ -19,8 +19,7 @@ export { renameLayoutText };
 export type { ProjectDocSnapshot };
 
 export type ApplyWorkspaceOutcome =
-  | { ok: true; created: string[]; edited: string[] }
-  | { ok: false; stale: boolean; error: string };
+  { ok: true; created: string[]; edited: string[] } | { ok: false; stale: boolean; error: string };
 
 export function snapshotOpenProjectDocs(root: string): ProjectDocSnapshot {
   return snapshotProjectDocs(root, vscode.workspace.textDocuments);

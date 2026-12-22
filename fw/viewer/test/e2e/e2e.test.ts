@@ -38,7 +38,11 @@ async function api(): Promise<ViewerApi & { __test: TestHooks }> {
   return vscode.extensions.getExtension<ViewerApi & { __test: TestHooks }>("fw.fw-recording-viewer")!.activate();
 }
 
-async function until<T>(what: string, f: () => T | undefined | false | Promise<T | undefined | false>, wait = 60_000): Promise<T> {
+async function until<T>(
+  what: string,
+  f: () => T | undefined | false | Promise<T | undefined | false>,
+  wait = 60_000,
+): Promise<T> {
   const end = Date.now() + wait;
   for (;;) {
     const v = await f();
@@ -65,13 +69,16 @@ suite("the viewer on the real fw", () => {
     const view = v.__test.recordings;
     const top = await view.getChildren();
     const live = top.find((i) => view.getTreeItem(i).label === "Live")!;
-    await view.getChildren(live);  // expanded: it connects once fw_agent is there
+    await view.getChildren(live); // expanded: it connects once fw_agent is there
 
     launch = spawn("fw", ["launch", graph], { cwd: root, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
     launch.stdout!.on("data", (d) => (log += d));
     launch.stderr!.on("data", (d) => (log += d));
     const box = await until(`the box in the Live view (fw launch: ${log.slice(-2000)})`, () =>
-      v.__test.stream.boxes().find((b) => [graph, fs.realpathSync(graph)].includes(b.graph) && b.tappable.some((t) => t.kind === "trace")));
+      v.__test.stream
+        .boxes()
+        .find((b) => [graph, fs.realpathSync(graph)].includes(b.graph) && b.tappable.some((t) => t.kind === "trace")),
+    );
     const graphs = (await view.getChildren(live)).map((i) => view.getTreeItem(i));
     const item = graphs.find((g) => g.label === "live.graph.yaml")!;
     assert.ok(item, `listed: ${JSON.stringify(graphs.map((g) => g.label))}`);
@@ -82,7 +89,11 @@ suite("the viewer on the real fw", () => {
 
     // The tree's lane: its trace was streamed as the window opened, from its tree info and checkpoint on
     await until("the tree's lane", () => r.blocks.some((b) => b.id === "front/nav"));
-    const lane = v.replays().find((x) => x.live)!.blocks().find((b) => b.id === "front/nav")!;
+    const lane = v
+      .replays()
+      .find((x) => x.live)!
+      .blocks()
+      .find((b) => b.id === "front/nav")!;
     assert.ok(lane.tree.endsWith("live.tree.yaml"), lane.tree);
     assert.equal(p.follow, true);
 
@@ -102,7 +113,7 @@ suite("the viewer on the real fw", () => {
     v.__test.recordings.liveCollapsed();
     await until("the connection closed", () => !v.__test.stream.connected);
     const files = await until("the session's recording", async () => {
-      const sessions = (await view.getChildren()).filter((i) => i.kind === "recSession");  // listed by fw rec
+      const sessions = (await view.getChildren()).filter((i) => i.kind === "recSession"); // listed by fw rec
       for (const s of sessions) {
         const f = (await view.getChildren(s)).map((i) => view.getTreeItem(i));
         if (f.some((x) => String(x.label).endsWith(".mcap"))) return f;
@@ -114,10 +125,10 @@ suite("the viewer on the real fw", () => {
     await vscode.commands.executeCommand(rec.command!.command, ...(rec.command!.arguments ?? []));
     const h = await until("the replay", () => v.replays().find((x) => !x.live && x.files[0]?.includes("front-")));
     assert.ok(h.blocks().some((b) => b.id === "front/nav" && b.tree.endsWith("live.tree.yaml")));
-    const last = await h.readChannel(topic, h.end);  // the last pose; at the cursor (the start) there is none yet
+    const last = await h.readChannel(topic, h.end); // the last pose; at the cursor (the start) there is none yet
     assert.ok(last, "the pose output was recorded");
     const x = (last.value as { pose: { position: { x: number } } }).pose.position.x;
-    assert.ok(Number.isInteger(x) && x >= 1 && x <= 80, `the last pose decoded: x = ${x}`);  // stopped wherever it was
+    assert.ok(Number.isInteger(x) && x >= 1 && x <= 80, `the last pose decoded: x = ${x}`); // stopped wherever it was
     assert.equal(launch.exitCode === 0 || launch.signalCode === null, true, `fw launch: ${log.slice(-2000)}`);
   });
 
@@ -128,25 +139,39 @@ suite("the viewer on the real fw", () => {
     view.refresh();
     const top = await view.getChildren();
     const first = top.find((i) => i.kind === "recSession");
-    assert.ok(first && first.kind === "recSession", `fw rec lists the session: ${JSON.stringify(top.map((i) => i.kind))}`);
+    assert.ok(
+      first && first.kind === "recSession",
+      `fw rec lists the session: ${JSON.stringify(top.map((i) => i.kind))}`,
+    );
     assert.equal(first.rec.location_kind, "project");
     assert.equal(view.getTreeItem(first).contextValue, "fw.session.managed");
     const told: string[] = [];
     view.tell = (m) => void told.push(m);
-    const fwList = () => JSON.parse(require("node:child_process").execFileSync("fw", ["rec", "list", "--json", "--root", root], { encoding: "utf8" })) as
-      { sessions: { session: string; note: string }[] };
+    const fwList = () =>
+      JSON.parse(
+        require("node:child_process").execFileSync("fw", ["rec", "list", "--json", "--root", root], {
+          encoding: "utf8",
+        }),
+      ) as { sessions: { session: string; note: string }[] };
 
     view.ask = async () => "renamed_live";
     await view.rename(first);
     assert.deepEqual(told, []);
     const renamed = await until("the new name", async () =>
-      (await view.getChildren()).find((i) => i.kind === "recSession" && i.rec.session === "renamed_live"));
-    assert.ok(fwList().sessions.some((s) => s.session === "renamed_live"), "fw rec list has it too");
+      (await view.getChildren()).find((i) => i.kind === "recSession" && i.rec.session === "renamed_live"),
+    );
+    assert.ok(
+      fwList().sessions.some((s) => s.session === "renamed_live"),
+      "fw rec list has it too",
+    );
 
     view.ask = async () => "the live run";
     await view.note(renamed);
     await until("its note", async () =>
-      (await view.getChildren()).find((i) => i.kind === "recSession" && i.rec.session === "renamed_live" && i.rec.note === "the live run"));
+      (await view.getChildren()).find(
+        (i) => i.kind === "recSession" && i.rec.session === "renamed_live" && i.rec.note === "the live run",
+      ),
+    );
 
     let asked = "";
     view.confirm = async (m) => ((asked = m), false);
@@ -157,7 +182,10 @@ suite("the viewer on the real fw", () => {
     await view.delete([renamed]);
     assert.deepEqual(told, []);
     assert.ok(!fs.existsSync(path.join(root, "out/runs/renamed_live")));
-    await until("gone from the view", async () => !(await view.getChildren()).some((i) => i.kind === "recSession" && i.rec.session === "renamed_live"));
+    await until(
+      "gone from the view",
+      async () => !(await view.getChildren()).some((i) => i.kind === "recSession" && i.rec.session === "renamed_live"),
+    );
     assert.ok(!fwList().sessions.some((s) => s.session === "renamed_live"));
   });
 });

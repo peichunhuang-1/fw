@@ -17,7 +17,7 @@ export interface ChannelInfo {
   schemaEncoding: string;
   schemaData: string;
   count: number;
-  start?: bigint;  // logTime of the first and last message
+  start?: bigint; // logTime of the first and last message
   end?: bigint;
 }
 
@@ -25,7 +25,7 @@ export interface AttachmentInfo {
   name: string;
   mediaType: string;
   logTime: bigint;
-  offset: bigint;  // of the Attachment record
+  offset: bigint; // of the Attachment record
   length: bigint;
 }
 
@@ -48,15 +48,18 @@ interface Blob {
 class ChannelIndex {
   logTime: BigInt64Array;
   blob: Int32Array;
-  at: Uint32Array;  // offset in the blob's records
-  byTime: Uint32Array | undefined;  // positions sorted by logTime when the file order is not
+  at: Uint32Array; // offset in the blob's records
+  byTime: Uint32Array | undefined; // positions sorted by logTime when the file order is not
   constructor(times: bigint[], blobs: number[], ats: number[]) {
     this.logTime = BigInt64Array.from(times);
     this.blob = Int32Array.from(blobs);
     this.at = Uint32Array.from(ats);
     let sorted = true;
     for (let i = 1; i < times.length && sorted; i++) if (times[i] < times[i - 1]) sorted = false;
-    if (!sorted) this.byTime = Uint32Array.from(times.map((_, i) => i).sort((a, b) => (times[a] < times[b] ? -1 : times[a] > times[b] ? 1 : a - b)));
+    if (!sorted)
+      this.byTime = Uint32Array.from(
+        times.map((_, i) => i).sort((a, b) => (times[a] < times[b] ? -1 : times[a] > times[b] ? 1 : a - b)),
+      );
   }
   get length(): number {
     return this.logTime.length;
@@ -67,7 +70,8 @@ class ChannelIndex {
   // The position (file order) of the last message with logTime <= t, or -1
   lastAtOrBefore(t: bigint): number {
     const key = (k: number) => this.logTime[this.byTime ? this.byTime[k] : k];
-    let lo = 0, hi = this.length;
+    let lo = 0,
+      hi = this.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       if (key(mid) <= t) lo = mid + 1;
@@ -79,7 +83,7 @@ class ChannelIndex {
 }
 
 export interface OpenOptions {
-  cacheBytes?: number;  // decompressed chunks kept (default 64 MB)
+  cacheBytes?: number; // decompressed chunks kept (default 64 MB)
   progress?: (done: number, total: number) => void;
 }
 
@@ -88,9 +92,9 @@ const SCAN_STEP = 4 << 20;
 export class McapFile {
   readonly path: string;
   size = 0;
-  summary = false;  // the file has a summary section (false: scanned)
-  truncated = false;  // the scan stopped at a damaged or cut-off tail
-  error = "";  // why the scan stopped there
+  summary = false; // the file has a summary section (false: scanned)
+  truncated = false; // the scan stopped at a damaged or cut-off tail
+  error = ""; // why the scan stopped there
   channels = new Map<number, ChannelInfo>();
   index = new Map<number, ChannelIndex>();
   metadata = new Map<string, Record<string, string>>();
@@ -149,11 +153,11 @@ export class McapFile {
     try {
       reader = await McapIndexedReader.Initialize({ readable });
     } catch {
-      return false;  // no summary: a cut-off file
+      return false; // no summary: a cut-off file
     }
     const chunks = [...reader.chunkIndexes].sort((a, b) => (a.chunkStartOffset < b.chunkStartOffset ? -1 : 1));
     const counted = reader.statistics ? Number(reader.statistics.messageCount) : -1;
-    if (chunks.length === 0 && counted !== 0) return false;  // messages outside chunks: scan
+    if (chunks.length === 0 && counted !== 0) return false; // messages outside chunks: scan
     // A chunk without message indexes (a writer that left them out): scan
     if (chunks.some((c) => c.messageIndexLength === 0n && c.uncompressedSize > 0n)) return false;
     this.summary = true;
@@ -161,15 +165,22 @@ export class McapFile {
     for (const c of reader.channelsById.values()) this.#addChannel(c);
     for await (const m of reader.readMetadata()) this.metadata.set(m.name, Object.fromEntries(m.metadata));
     for (const a of reader.attachmentIndexes)
-      this.attachments.push({ name: a.name, mediaType: a.mediaType, logTime: a.logTime, offset: a.offset, length: a.length });
+      this.attachments.push({
+        name: a.name,
+        mediaType: a.mediaType,
+        logTime: a.logTime,
+        offset: a.offset,
+        length: a.length,
+      });
     const acc = new Map<number, { t: bigint[]; b: number[]; a: number[] }>();
     for (let k = 0; k < chunks.length; k++) {
       const c = chunks[k];
-      const blob = this.#blobs.push({ offset: Number(c.chunkStartOffset), length: Number(c.chunkLength), chunk: true }) - 1;
+      const blob =
+        this.#blobs.push({ offset: Number(c.chunkStartOffset), length: Number(c.chunkLength), chunk: true }) - 1;
       if (c.messageIndexLength > 0n) {
         const bytes = await this.#read(Number(c.chunkStartOffset + c.chunkLength), Number(c.messageIndexLength));
         const r = new McapByteReader(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-        for (let rec; (rec = parseRecord(r, false)); ) {
+        for (let rec; (rec = parseRecord(r, false));) {
           if (rec.type !== "MessageIndex") continue;
           let e = acc.get(rec.channelId);
           if (!e) acc.set(rec.channelId, (e = { t: [], b: [], a: [] }));
@@ -221,7 +232,7 @@ export class McapFile {
       else if (rec.type === "Channel") this.#addChannel(rec);
       else if (rec.type === "Message") push(rec.channelId, rec.logTime, blob, at);
     };
-    let base = 0;  // file offset of buf[0]
+    let base = 0; // file offset of buf[0]
     let buf = await this.#read(0, Math.min(SCAN_STEP, this.size));
     let reader = new McapByteReader(new DataView(buf.buffer, buf.byteOffset, buf.byteLength));
     if (!parseMagic(reader)) {
@@ -303,11 +314,17 @@ export class McapFile {
           this.metadata.set(rec.name, Object.fromEntries(rec.metadata));
           break;
         case "Attachment":
-          this.attachments.push({ name: rec.name, mediaType: rec.mediaType, logTime: rec.logTime, offset: BigInt(start), length: BigInt(length) });
+          this.attachments.push({
+            name: rec.name,
+            mediaType: rec.mediaType,
+            logTime: rec.logTime,
+            offset: BigInt(start),
+            length: BigInt(length),
+          });
           break;
         case "DataEnd":
         case "Footer":
-          done = true;  // a summary that the indexed open could not use: what the data section held is enough
+          done = true; // a summary that the indexed open could not use: what the data section held is enough
           break;
         default:
           inner(rec, -1, 0);
@@ -335,7 +352,7 @@ export class McapFile {
   async #records(blob: number): Promise<Uint8Array> {
     const hit = this.#cache.get(blob);
     if (hit) {
-      this.#cache.delete(blob);  // most recently used last
+      this.#cache.delete(blob); // most recently used last
       this.#cache.set(blob, hit);
       return hit;
     }
@@ -372,12 +389,20 @@ export class McapFile {
   // The message at a position of a channel's index
   async message(channel: number, position: number): Promise<Message> {
     const ix = this.index.get(channel);
-    if (!ix || position < 0 || position >= ix.length) throw new Error(`${this.path}: no message ${position} on channel ${channel}`);
+    if (!ix || position < 0 || position >= ix.length)
+      throw new Error(`${this.path}: no message ${position} on channel ${channel}`);
     const records = await this.#records(ix.blob[position]);
     const r = new McapByteReader(new DataView(records.buffer, records.byteOffset, records.byteLength), ix.at[position]);
     const rec = parseRecord(r, false);
-    if (!rec || rec.type !== "Message") throw new Error(`${this.path}: no message record where the index points (channel ${channel})`);
-    return { channel: rec.channelId, sequence: rec.sequence, logTime: rec.logTime, publishTime: rec.publishTime, data: rec.data };
+    if (!rec || rec.type !== "Message")
+      throw new Error(`${this.path}: no message record where the index points (channel ${channel})`);
+    return {
+      channel: rec.channelId,
+      sequence: rec.sequence,
+      logTime: rec.logTime,
+      publishTime: rec.publishTime,
+      data: rec.data,
+    };
   }
 
   // The file-order key of a message: comparing two keys compares where the messages are in the file

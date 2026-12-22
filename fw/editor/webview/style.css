@@ -4,7 +4,9 @@
   box-sizing: border-box;
 }
 
-html, body, #root {
+html,
+body,
+#root {
   height: 100%;
   margin: 0;
   padding: 0;
@@ -66,7 +68,8 @@ html, body, #root {
 .react-flow__controls-button {
   width: 28px;
   height: 28px;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
 
@@ -160,8 +163,13 @@ html, body, #root {
   padding: var(--sp-3) var(--sp-1);
   color: var(--ui-fg-muted);
 }
-.palette-build { display: block; margin-top: var(--sp-2); }
-.banner-action { margin-left: var(--sp-2); }
+.palette-build {
+  display: block;
+  margin-top: var(--sp-2);
+}
+.banner-action {
+  margin-left: var(--sp-2);
+}
 
 .palette details {
   margin-bottom: var(--sp-3);
@@ -202,7 +210,8 @@ html, body, #root {
   font-size: var(--text-sm);
   cursor: grab;
   overflow-wrap: anywhere;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
@@ -234,7 +243,8 @@ html, body, #root {
   border-radius: var(--r-md);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
@@ -273,7 +283,8 @@ html, body, #root {
 }
 
 /* ---- Canvas Nodes (Blocks, Resources, URIs) ---- */
-.block, .uri {
+.block,
+.uri {
   position: relative;
   color: var(--ui-fg);
   background: var(--ui-surface);
@@ -363,17 +374,39 @@ html, body, #root {
 }
 
 /* Signature 2px hardware schematic rail per category (4 calibrated families, muted so signal state leads) */
-.block-kind-algorithm { --kind: color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 78%, var(--ui-surface)); }
-.block-kind-driver { --kind: color-mix(in srgb, var(--vscode-charts-orange, #d29922) 78%, var(--ui-surface)); }
-.block-kind-device { --kind: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 78%, var(--ui-surface)); }
-.block-kind-algorithm.block-actuator { --kind: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 88%, var(--ui-surface)); }
-.block-kind-ros { --kind: color-mix(in srgb, var(--vscode-charts-yellow, #bf8700) 76%, var(--ui-surface)); }
-.block-kind-transport { --kind: var(--ui-border-strong); }
-.block-kind-tree { --kind: color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 68%, var(--ui-fg-muted)); }
-.block-kind-subgraph { --kind: color-mix(in srgb, var(--ui-ok) 76%, var(--ui-surface)); }
-.resource { --kind: color-mix(in srgb, var(--ui-ok) 72%, var(--ui-surface)); }
-.uri { --kind: var(--ui-border-strong); }
-.uri.uri-config { --kind: color-mix(in srgb, var(--ui-error) 76%, var(--ui-surface)); }
+.block-kind-algorithm {
+  --kind: color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 78%, var(--ui-surface));
+}
+.block-kind-driver {
+  --kind: color-mix(in srgb, var(--vscode-charts-orange, #d29922) 78%, var(--ui-surface));
+}
+.block-kind-device {
+  --kind: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 78%, var(--ui-surface));
+}
+.block-kind-algorithm.block-actuator {
+  --kind: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 88%, var(--ui-surface));
+}
+.block-kind-ros {
+  --kind: color-mix(in srgb, var(--vscode-charts-yellow, #bf8700) 76%, var(--ui-surface));
+}
+.block-kind-transport {
+  --kind: var(--ui-border-strong);
+}
+.block-kind-tree {
+  --kind: color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 68%, var(--ui-fg-muted));
+}
+.block-kind-subgraph {
+  --kind: color-mix(in srgb, var(--ui-ok) 76%, var(--ui-surface));
+}
+.resource {
+  --kind: color-mix(in srgb, var(--ui-ok) 72%, var(--ui-surface));
+}
+.uri {
+  --kind: var(--ui-border-strong);
+}
+.uri.uri-config {
+  --kind: color-mix(in srgb, var(--ui-error) 76%, var(--ui-surface));
+}
 
 .block.mark-error,
 .block.mark-warning,
@@ -415,7 +448,9 @@ html, body, #root {
 .react-flow__node.selected > .block,
 .react-flow__node.selected > .uri {
   border-color: var(--ui-accent);
-  box-shadow: 0 0 0 1px var(--ui-accent), var(--ui-shadow-sm);
+  box-shadow:
+    0 0 0 1px var(--ui-accent),
+    var(--ui-shadow-sm);
 }
 
 /* ---- Wire & Edge Hints ---- */
@@ -614,8 +649,12 @@ html, body, #root {
   position: static;
 }
 
-.mark-error { --mark: var(--ui-error); }
-.mark-warning { --mark: var(--ui-warn); }
+.mark-error {
+  --mark: var(--ui-error);
+}
+.mark-warning {
+  --mark: var(--ui-warn);
+}
 
 .block.mark-error,
 .block.mark-warning,
@@ -777,7 +816,8 @@ html, body, #root {
   border: 1px solid color-mix(in srgb, var(--notice-fg) 28%, transparent);
   border-radius: var(--r-md);
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out);
 }
 
@@ -786,9 +826,15 @@ html, body, #root {
   border-color: color-mix(in srgb, var(--notice-fg) 42%, transparent);
 }
 
-.notice-error { --notice-fg: var(--ui-error); }
-.notice-warning { --notice-fg: var(--ui-warn); }
-.notice-info { --notice-fg: var(--ui-info); }
+.notice-error {
+  --notice-fg: var(--ui-error);
+}
+.notice-warning {
+  --notice-fg: var(--ui-warn);
+}
+.notice-info {
+  --notice-fg: var(--ui-info);
+}
 
 .params-done {
   display: inline-flex;
@@ -820,8 +866,13 @@ html, body, #root {
 }
 
 @keyframes outcome-going {
-  0%, 75% { opacity: 1; }
-  100% { opacity: 0; }
+  0%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
 .params-result-error {
@@ -872,8 +923,12 @@ html, body, #root {
   font-weight: var(--weight-medium);
 }
 
-.tool-error { color: var(--ui-error); }
-.tool-warning { color: var(--ui-warn); }
+.tool-error {
+  color: var(--ui-error);
+}
+.tool-warning {
+  color: var(--ui-warn);
+}
 
 /* ---- Dropdown Lists (Problems, Crashes, Params) ---- */
 .problem-list {
@@ -937,10 +992,20 @@ html, body, #root {
   overflow-wrap: anywhere;
 }
 
-.params-key { color: var(--ui-fg-muted); }
-.params-old { text-decoration: line-through; color: var(--ui-fg-muted); }
-.params-absent { color: var(--ui-fg-muted); }
-.params-new { font-weight: var(--weight-medium); color: var(--ui-fg); }
+.params-key {
+  color: var(--ui-fg-muted);
+}
+.params-old {
+  text-decoration: line-through;
+  color: var(--ui-fg-muted);
+}
+.params-absent {
+  color: var(--ui-fg-muted);
+}
+.params-new {
+  font-weight: var(--weight-medium);
+  color: var(--ui-fg);
+}
 
 .params-tag {
   padding: 0 var(--sp-1);
@@ -963,8 +1028,12 @@ html, body, #root {
   color: var(--ui-fg-muted);
 }
 
-.params-result .problem { cursor: default; }
-.params-result .problem:hover { background: none; }
+.params-result .problem {
+  cursor: default;
+}
+.params-result .problem:hover {
+  background: none;
+}
 
 .crash {
   display: flex;
@@ -1008,8 +1077,12 @@ html, body, #root {
   background: var(--ui-surface-hover);
 }
 
-.problem-error { border-left-color: var(--ui-error); }
-.problem-warning { border-left-color: var(--ui-warn); }
+.problem-error {
+  border-left-color: var(--ui-error);
+}
+.problem-warning {
+  border-left-color: var(--ui-warn);
+}
 
 .problem-fix {
   display: inline-flex;
@@ -1049,7 +1122,8 @@ html, body, #root {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
 
@@ -1188,9 +1262,15 @@ html, body, #root {
   border-radius: 50%;
 }
 
-.health-ok { background: var(--ui-ok); }
-.health-degraded { background: var(--ui-warn); }
-.health-error { background: var(--ui-error); }
+.health-ok {
+  background: var(--ui-ok);
+}
+.health-degraded {
+  background: var(--ui-warn);
+}
+.health-error {
+  background: var(--ui-error);
+}
 
 .box-state {
   color: var(--ui-fg-muted);
@@ -1199,9 +1279,13 @@ html, body, #root {
   white-space: nowrap;
 }
 
-.box-state-active { color: var(--ui-ok); }
+.box-state-active {
+  color: var(--ui-ok);
+}
 .box-state-needs_restart,
-.box-state-finalized { color: var(--ui-error); }
+.box-state-finalized {
+  color: var(--ui-error);
+}
 
 .details-live {
   margin-top: var(--sp-2);
@@ -1218,8 +1302,12 @@ html, body, #root {
   font-size: var(--text-xs);
 }
 
-.health-text-degraded { color: var(--ui-warn); }
-.health-text-error { color: var(--ui-error); }
+.health-text-degraded {
+  color: var(--ui-warn);
+}
+.health-text-error {
+  color: var(--ui-error);
+}
 
 .stat-row {
   padding: 2px 0;
@@ -1325,12 +1413,25 @@ html, body, #root {
   color: var(--ui-fg-muted);
 }
 
-.block.block-live { border-width: 2px; }
-.block-live-running { border-color: var(--ui-warn); }
-.block-live-success { border-color: var(--ui-ok); }
-.block-live-failure { border-color: var(--ui-error); }
-.block-live-idle { border-color: var(--ui-border-strong); }
-.block-live-skipped { border-color: var(--ui-info); border-style: dashed; }
+.block.block-live {
+  border-width: 2px;
+}
+.block-live-running {
+  border-color: var(--ui-warn);
+}
+.block-live-success {
+  border-color: var(--ui-ok);
+}
+.block-live-failure {
+  border-color: var(--ui-error);
+}
+.block-live-idle {
+  border-color: var(--ui-border-strong);
+}
+.block-live-skipped {
+  border-color: var(--ui-info);
+  border-style: dashed;
+}
 
 .block-running {
   color: var(--ui-warn);
@@ -1348,11 +1449,21 @@ html, body, #root {
   margin-left: auto;
 }
 
-.root-dot-running { background: var(--ui-warn); }
-.root-dot-success { background: var(--ui-ok); }
-.root-dot-failure { background: var(--ui-error); }
-.root-dot-idle { background: var(--ui-fg-muted); }
-.root-dot-skipped { background: var(--ui-info); }
+.root-dot-running {
+  background: var(--ui-warn);
+}
+.root-dot-success {
+  background: var(--ui-ok);
+}
+.root-dot-failure {
+  background: var(--ui-error);
+}
+.root-dot-idle {
+  background: var(--ui-fg-muted);
+}
+.root-dot-skipped {
+  background: var(--ui-info);
+}
 
 /* ---- Precision Optical Loupe (replaces jelly glass lens; zero bounce, zero distortion) ---- */
 .glass-lens {
@@ -1472,8 +1583,12 @@ html, body, #root {
   pointer-events: all;
 }
 
-.group-pin-in { left: 0; }
-.group-pin-out { right: 0; }
+.group-pin-in {
+  left: 0;
+}
+.group-pin-out {
+  right: 0;
+}
 
 .group-pin-name {
   position: absolute;
@@ -1483,10 +1598,19 @@ html, body, #root {
   color: var(--ui-fg-secondary);
 }
 
-.group-pin-in .group-pin-name { right: 8px; }
-.group-pin-out .group-pin-name { left: 8px; }
-.group-pin-add .group-pin-name { color: var(--ui-fg-muted); font-weight: var(--weight-medium); }
-.group-pin-locked .group-pin-name { color: var(--ui-fg-muted); }
+.group-pin-in .group-pin-name {
+  right: 8px;
+}
+.group-pin-out .group-pin-name {
+  left: 8px;
+}
+.group-pin-add .group-pin-name {
+  color: var(--ui-fg-muted);
+  font-weight: var(--weight-medium);
+}
+.group-pin-locked .group-pin-name {
+  color: var(--ui-fg-muted);
+}
 
 /* ---- Robot & Simulated World Node ---- */
 .world {
@@ -1507,9 +1631,14 @@ html, body, #root {
   background: var(--kind);
 }
 
-.world-row { justify-content: space-between; position: relative; }
+.world-row {
+  justify-content: space-between;
+  position: relative;
+}
 /* The whole row starts a binding (and takes one): its handle covers it, drawing the dot at its left end */
-.world-row .port-in { position: static; }
+.world-row .port-in {
+  position: static;
+}
 .world-row .react-flow__handle.world-grip {
   top: 0;
   left: 0;
@@ -1534,19 +1663,62 @@ html, body, #root {
   background: var(--xy-handle-background-color);
   box-sizing: border-box;
 }
-.world-row:hover { background: var(--ui-surface-hover); }
-.world-row .react-flow__handle.world-grip.connectingto:not(.valid) { background: transparent; }
-.world-row .world-grip.connectingto:not(.valid)::after { background: var(--ui-error); }
-.world-row .world-topic { position: relative; z-index: 1; }
-.world-row .port-in { padding-left: var(--sp-3); }
-.world-actuator .port-in { color: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 88%, var(--ui-fg)); }
-.world-kind { color: var(--ui-fg-muted); font-size: var(--text-xs); padding-right: var(--sp-2); }
-.world-note { padding: var(--sp-1) var(--sp-3) var(--sp-2); color: var(--ui-fg-muted); font-size: var(--text-xs); max-width: 240px; }
-.world-unmounted { padding: var(--sp-1) var(--sp-3); font-size: var(--text-xs); max-width: 240px; border-left: 2px solid var(--ui-warn); }
-.world-robot { margin-top: var(--sp-1); font-size: var(--text-xs); height: var(--ctl-h-sm); }
-.world-tools { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
-.world-tools .world-robot { max-width: 224px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.world-none { border-style: dashed; }
+.world-row:hover {
+  background: var(--ui-surface-hover);
+}
+.world-row .react-flow__handle.world-grip.connectingto:not(.valid) {
+  background: transparent;
+}
+.world-row .world-grip.connectingto:not(.valid)::after {
+  background: var(--ui-error);
+}
+.world-row .world-topic {
+  position: relative;
+  z-index: 1;
+}
+.world-row .port-in {
+  padding-left: var(--sp-3);
+}
+.world-actuator .port-in {
+  color: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 88%, var(--ui-fg));
+}
+.world-kind {
+  color: var(--ui-fg-muted);
+  font-size: var(--text-xs);
+  padding-right: var(--sp-2);
+}
+.world-note {
+  padding: var(--sp-1) var(--sp-3) var(--sp-2);
+  color: var(--ui-fg-muted);
+  font-size: var(--text-xs);
+  max-width: 240px;
+}
+.world-unmounted {
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--text-xs);
+  max-width: 240px;
+  border-left: 2px solid var(--ui-warn);
+}
+.world-robot {
+  margin-top: var(--sp-1);
+  font-size: var(--text-xs);
+  height: var(--ctl-h-sm);
+}
+.world-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
+}
+.world-tools .world-robot {
+  max-width: 224px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.world-none {
+  border-style: dashed;
+}
 
 /* ---- Real | Sim Segmented Switch ---- */
 .target-switch {
@@ -1569,7 +1741,8 @@ html, body, #root {
   font-size: var(--text-sm);
   color: var(--ui-fg-secondary);
   background: transparent;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
 
@@ -1599,12 +1772,18 @@ html, body, #root {
   border: 1px solid color-mix(in srgb, var(--ui-ok) 32%, transparent);
 }
 
-.block.block-elsewhere { border-style: dashed; }
+.block.block-elsewhere {
+  border-style: dashed;
+}
 .block-elsewhere .block-title,
 .block-elsewhere .block-type-text,
 .block-elsewhere .port-row,
-.block-elsewhere .block-running { opacity: 0.4; }
-.block-bound { border-color: color-mix(in srgb, var(--ui-ok) 65%, var(--ui-border-strong)); }
+.block-elsewhere .block-running {
+  opacity: 0.4;
+}
+.block-bound {
+  border-color: color-mix(in srgb, var(--ui-ok) 65%, var(--ui-border-strong));
+}
 
 .react-flow__edge.edge-sim .react-flow__edge-path,
 .react-flow__edge.lit-edge-sim .react-flow__edge-path {
@@ -1623,16 +1802,43 @@ html, body, #root {
   white-space: normal;
 }
 
-.world-live .tool { margin-left: var(--sp-1); }
-.world-instance { margin-top: var(--sp-1); font-size: var(--text-xs); }
-.world-mode { margin-top: var(--sp-1); font-size: var(--text-xs); }
-.world-mode .tool { margin-left: var(--sp-1); }
-.world-mode-note { margin-top: 2px; color: var(--ui-fg-muted); max-width: 248px; white-space: normal; }
-.world.world-ok { --kind: var(--ui-ok); }
-.world.world-bad { --kind: var(--ui-warn); }
-.world-topic { display: inline-flex; align-items: center; margin-left: var(--sp-1); }
-.world-topic.world-up { color: var(--ui-ok); }
-.world-topic.world-down { color: var(--ui-error); }
+.world-live .tool {
+  margin-left: var(--sp-1);
+}
+.world-instance {
+  margin-top: var(--sp-1);
+  font-size: var(--text-xs);
+}
+.world-mode {
+  margin-top: var(--sp-1);
+  font-size: var(--text-xs);
+}
+.world-mode .tool {
+  margin-left: var(--sp-1);
+}
+.world-mode-note {
+  margin-top: 2px;
+  color: var(--ui-fg-muted);
+  max-width: 248px;
+  white-space: normal;
+}
+.world.world-ok {
+  --kind: var(--ui-ok);
+}
+.world.world-bad {
+  --kind: var(--ui-warn);
+}
+.world-topic {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--sp-1);
+}
+.world-topic.world-up {
+  color: var(--ui-ok);
+}
+.world-topic.world-down {
+  color: var(--ui-error);
+}
 
 /* Targets toggle chip on block subtitle */
 .targets-toggle {
@@ -1647,7 +1853,9 @@ html, body, #root {
   border-radius: var(--r-sm);
   cursor: pointer;
   pointer-events: all;
-  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
 }
 
 .targets-toggle:hover {
@@ -1669,7 +1877,9 @@ html, body, #root {
   border-top: 1px solid var(--ui-border);
 }
 
-.world-hardware .port-out { position: relative; }
+.world-hardware .port-out {
+  position: relative;
+}
 
 .world-hardware-entry {
   padding: 2px var(--sp-3);
@@ -1679,7 +1889,9 @@ html, body, #root {
   color: var(--ui-fg-muted);
 }
 
-.world-real { min-width: 180px; }
+.world-real {
+  min-width: 180px;
+}
 
 .target-elsewhere {
   display: inline-flex;
@@ -1691,9 +1903,15 @@ html, body, #root {
   font-weight: var(--weight-medium);
 }
 
-.target-elsewhere-error { color: var(--ui-error); }
-.target-elsewhere-warning { color: var(--ui-warn); }
-.target-switch-one.target-on .target-elsewhere { color: inherit; }
+.target-elsewhere-error {
+  color: var(--ui-error);
+}
+.target-elsewhere-warning {
+  color: var(--ui-warn);
+}
+.target-switch-one.target-on .target-elsewhere {
+  color: inherit;
+}
 
 .tool.run-recording {
   color: var(--ui-error);
@@ -1702,4 +1920,6 @@ html, body, #root {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tool.run-recording-off { color: var(--ui-fg-muted); }
+.tool.run-recording-off {
+  color: var(--ui-fg-muted);
+}

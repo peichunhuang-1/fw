@@ -3,26 +3,96 @@
 import type { GraphBlock, GraphEdge, GraphView, Target } from "./protocol";
 import type { TreeStatsJson } from "./tree_live";
 
-interface Latency { count: number; mean_ns: number; p95_ns: number; max_ns: number }
+interface Latency {
+  count: number;
+  mean_ns: number;
+  p95_ns: number;
+  max_ns: number;
+}
 
 // The fields of src/stats_json.cpp that the page uses
 export interface BoxStatsJson {
-  ports: { block: string; port: string; received: number; dropped: number; coalesced: number; discarded: number; sync_unmatched: number }[];
+  ports: {
+    block: string;
+    port: string;
+    received: number;
+    dropped: number;
+    coalesced: number;
+    discarded: number;
+    sync_unmatched: number;
+  }[];
   remote_in: { topic: string; received: number; lost: number }[];
   remote_out: { block: string; port: string; sent: number; failed: number }[];
   outputs: { block: string; port: string; sent: number; age: Latency }[];
-  handlers: { block: string; handler: string; calls: number; exceptions: number; exec_total_ns: number; exec_max_ns: number }[];
-  calls: { block: string; port: string; sent: number; ok: number; failed: number; timeouts: number; unavailable: number }[];
-  health: { block: string; health: string; message: string; sources: { source: string; health: string; message: string }[]; restarts: number }[];
+  handlers: {
+    block: string;
+    handler: string;
+    calls: number;
+    exceptions: number;
+    exec_total_ns: number;
+    exec_max_ns: number;
+  }[];
+  calls: {
+    block: string;
+    port: string;
+    sent: number;
+    ok: number;
+    failed: number;
+    timeouts: number;
+    unavailable: number;
+  }[];
+  health: {
+    block: string;
+    health: string;
+    message: string;
+    sources: { source: string; health: string; message: string }[];
+    restarts: number;
+  }[];
   taps: { block: string; port: string; record: boolean; publish: boolean }[];
   resources: { name: string; reads: number; writes: number; version: number; wait: Latency; hold: Latency }[];
-  trees: TreeStatsJson[];  // behavior blocks
-  actuators: { block: string; latched: boolean; safe_stops: Record<string, number>; latched_commands: number; watchdog_trips: number }[];  // safe_stops by StopReason
-  devices: { block: string; drives: boolean; writes: number; write_errors: number; reads: number; read_errors: number; suppressed: number }[];
+  trees: TreeStatsJson[]; // behavior blocks
+  actuators: {
+    block: string;
+    latched: boolean;
+    safe_stops: Record<string, number>;
+    latched_commands: number;
+    watchdog_trips: number;
+  }[]; // safe_stops by StopReason
+  devices: {
+    block: string;
+    drives: boolean;
+    writes: number;
+    write_errors: number;
+    reads: number;
+    read_errors: number;
+    suppressed: number;
+  }[];
   // control-loop groups
-  groups: { name: string; period_ns: number; cycles: number; late_starts: number; overruns: number; skipped: number; aborted: number; start_delay: Latency; cycle_time: Latency; longest_gap_ns?: number }[];
+  groups: {
+    name: string;
+    period_ns: number;
+    cycles: number;
+    late_starts: number;
+    overruns: number;
+    skipped: number;
+    aborted: number;
+    start_delay: Latency;
+    cycle_time: Latency;
+    longest_gap_ns?: number;
+  }[];
   // ROS boundary blocks and sim bridges
-  ros_in: { block: string; port: string; topic: string; received: number; zero_stamp: number; not_active: number; malformed: number; qos_incompatible: number; dropped: number; old_epoch: number }[];
+  ros_in: {
+    block: string;
+    port: string;
+    topic: string;
+    received: number;
+    zero_stamp: number;
+    not_active: number;
+    malformed: number;
+    qos_incompatible: number;
+    dropped: number;
+    old_epoch: number;
+  }[];
   ros_out: { block: string; port: string; topic: string; sent: number; failed: number; qos_incompatible: number }[];
   ros_services: { block: string; service: string; requests: number; unanswered: number; unavailable: number }[];
 }
@@ -30,8 +100,8 @@ export interface BoxStatsJson {
 export interface LiveSample {
   box: string;
   pid: number;
-  state: string;  // the box's lifecycle state
-  at: number;     // ms, when the extension host got it: a page behind others would count late
+  state: string; // the box's lifecycle state
+  at: number; // ms, when the extension host got it: a page behind others would count late
   stats: BoxStatsJson;
 }
 
@@ -85,7 +155,10 @@ export function removeBox(live: Live, pid: number): Live {
 }
 
 // Per second between the two samples. Not known with one sample, or when the counter went back (a new configure).
-function perSecond(s: { now: LiveSample; before: LiveSample | null }, value: (stats: BoxStatsJson) => number | undefined): number | null {
+function perSecond(
+  s: { now: LiveSample; before: LiveSample | null },
+  value: (stats: BoxStatsJson) => number | undefined,
+): number | null {
   if (!s.before) return null;
   const now = value(s.now.stats);
   const before = value(s.before.stats);
@@ -96,10 +169,10 @@ function perSecond(s: { now: LiveSample; before: LiveSample | null }, value: (st
 
 export interface EdgeLive {
   rate: number | null;
-  dropped: number;    // the receiving port's queue was full
-  discarded: number;  // waiting at that port when the box drained
-  lost: number;       // on the way between boxes, of the whole subscription: every input of this output in that box
-  failed?: number;    // failed to publish on a ROS output
+  dropped: number; // the receiving port's queue was full
+  discarded: number; // waiting at that port when the box drained
+  lost: number; // on the way between boxes, of the whole subscription: every input of this output in that box
+  failed?: number; // failed to publish on a ROS output
 }
 
 export const dropsOf = (e: EdgeLive) => e.dropped + e.discarded + e.lost + (e.failed ?? 0);
@@ -108,15 +181,24 @@ export const dropsOf = (e: EdgeLive) => e.dropped + e.discarded + e.lost + (e.fa
 // a sub-graph instance's port is the inner block.port it stands for (an input may feed several), as fw check last
 // gave them; any other block's is its own
 type PortsOfInstance = NonNullable<NonNullable<GraphBlock["subgraph"]>["ports"]>;
-const atDot = (ref: string) => { const dot = ref.indexOf("."); return { block: ref.slice(0, dot), port: ref.slice(dot + 1) }; };
-function runningEnds(graph: GraphView, node: string, port: string, side: "in" | "out"): { block: string; port: string }[] {
+const atDot = (ref: string) => {
+  const dot = ref.indexOf(".");
+  return { block: ref.slice(0, dot), port: ref.slice(dot + 1) };
+};
+function runningEnds(
+  graph: GraphView,
+  node: string,
+  port: string,
+  side: "in" | "out",
+): { block: string; port: string }[] {
   if (node.startsWith("loop:") && !node.includes("://") && port.includes(".")) {
     const inner = atDot(port);
     return runningEnds(graph, inner.block, inner.port, side);
   }
   const ports = graph.blocks.find((b) => b.id === node)?.subgraph?.ports;
   if (!ports) return [{ block: node, port }];
-  const refs = side === "in" ? ports.inputs[port] ?? [] : ports.outputs[port] !== undefined ? [ports.outputs[port]] : [];
+  const refs =
+    side === "in" ? (ports.inputs[port] ?? []) : ports.outputs[port] !== undefined ? [ports.outputs[port]] : [];
   return refs.filter((r) => r.includes(".")).map(atDot);
 }
 
@@ -132,12 +214,16 @@ function splitUri(text: string): { uri: string; port: string | null } {
 }
 
 // The block name of a URI's instance in a box (expand_sources): the box joins it only when several boxes use the URI
-const isInstance = (block: string, uri: string, box: string | null) => block === uri || (box !== null && block === `${uri}@${box}`);
+const isInstance = (block: string, uri: string, box: string | null) =>
+  block === uri || (box !== null && block === `${uri}@${box}`);
 
 // A SERVES port's request queue is named "<port> (requests)" in BoxStats.ports (container_build.cpp)
 const portMatchesName = (statsPort: string, port: string) => statsPort === port || statsPort === `${port} (requests)`;
 
-function sentFrom(s: { now: LiveSample; before: LiveSample | null }, from: { block: string; port: string }): EdgeLive | null {
+function sentFrom(
+  s: { now: LiveSample; before: LiveSample | null },
+  from: { block: string; port: string },
+): EdgeLive | null {
   const sent = (x: BoxStatsJson) => x.outputs.find((o) => o.block === from.block && o.port === from.port)?.sent;
   if (sent(s.now.stats) !== undefined) return { rate: perSecond(s, sent), dropped: 0, discarded: 0, lost: 0 };
   const called = (x: BoxStatsJson) => x.calls.find((c) => c.block === from.block && c.port === from.port)?.sent;
@@ -165,9 +251,10 @@ export function edgeLive(graph: GraphView, edge: GraphEdge, live: Live): EdgeLiv
   if (!sample) return null;
   const end = isUri ? splitUri(edge.target) : null;
   const into = !isUri && edge.targetPort !== null ? runningEnds(graph, edge.target, edge.targetPort, "in") : [];
-  const matches = (p: { block: string; port: string }) => (end
-    ? isInstance(p.block, end.uri, targetBox) && (end.port === null || portMatchesName(p.port, end.port))
-    : into.some((e) => p.block === e.block && portMatchesName(p.port, e.port)));
+  const matches = (p: { block: string; port: string }) =>
+    end
+      ? isInstance(p.block, end.uri, targetBox) && (end.port === null || portMatchesName(p.port, end.port))
+      : into.some((e) => p.block === e.block && portMatchesName(p.port, e.port));
   const from = edge.sourcePort === null ? undefined : runningEnds(graph, edge.source, edge.sourcePort, "out")[0];
 
   // A service call connection (CALLS -> SERVES, ros_service_in -> SERVES, CALLS -> ros_service_out, or CALLS -> URI):
@@ -186,8 +273,10 @@ export function edgeLive(graph: GraphView, edge: GraphEdge, live: Live): EdgeLiv
     }
   }
 
-  const topic = sourceBox !== null && sourceBox !== targetBox && from ? `/fw/${sourceBox}/${from.block}/${from.port}` : null;
-  const lost = topic === null ? 0 : sample.now.stats.remote_in.filter((r) => r.topic === topic).reduce((n, r) => n + r.lost, 0);
+  const topic =
+    sourceBox !== null && sourceBox !== targetBox && from ? `/fw/${sourceBox}/${from.block}/${from.port}` : null;
+  const lost =
+    topic === null ? 0 : sample.now.stats.remote_in.filter((r) => r.topic === topic).reduce((n, r) => n + r.lost, 0);
 
   const ports = sample.now.stats.ports.filter(matches);
   if (ports.length > 0) {
@@ -205,7 +294,8 @@ export function edgeLive(graph: GraphView, edge: GraphEdge, live: Live): EdgeLiv
 
   // Into a ROS output / TF output block (ros_output): publishes directly on delivery, counted in stats.ros_out
   if (!isUri && into.length > 0) {
-    const matchRosOut = (r: { block: string; port: string }) => into.some((e) => r.block === e.block && r.port === e.port);
+    const matchRosOut = (r: { block: string; port: string }) =>
+      into.some((e) => r.block === e.block && r.port === e.port);
     const rosOuts = sample.now.stats.ros_out.filter(matchRosOut);
     if (rosOuts.length > 0) {
       const sum = (stats: BoxStatsJson) => {
@@ -236,7 +326,13 @@ export function edgeLive(graph: GraphView, edge: GraphEdge, live: Live): EdgeLiv
 
 // A pin edge in a control-loop group's own tab (pin:<block>.<port>): an input pin shows what arrives at that port
 // (from the incoming edge when wired, else the port's own queue); an output pin shows what the block sends
-export function pinEdgeLive(graph: GraphView, block: string, port: string, side: "in" | "out", live: Live): EdgeLive | null {
+export function pinEdgeLive(
+  graph: GraphView,
+  block: string,
+  port: string,
+  side: "in" | "out",
+  live: Live,
+): EdgeLive | null {
   const box = boxOf(graph, block);
   const s = box === null ? undefined : live.get(box);
   if (!s) return null;
@@ -247,7 +343,8 @@ export function pinEdgeLive(graph: GraphView, block: string, port: string, side:
   const incoming = graph.edges.find((e) => e.target === block && e.targetPort === port);
   if (incoming) return edgeLive(graph, incoming, live);
   const into = runningEnds(graph, block, port, "in");
-  const matches = (p: { block: string; port: string }) => into.some((e) => p.block === e.block && portMatchesName(p.port, e.port));
+  const matches = (p: { block: string; port: string }) =>
+    into.some((e) => p.block === e.block && portMatchesName(p.port, e.port));
   const ports = s.now.stats.ports.filter(matches);
   if (ports.length === 0) return null;
   const sum = (stats: BoxStatsJson) => {
@@ -264,7 +361,13 @@ export function pinEdgeLive(graph: GraphView, block: string, port: string, side:
 
 // A sim: binding edge to the @world node (sim:<block>.<port>): under sim, a bound sensor's output is fed through
 // ros_in (falling back to outputs), and a bound actuator's written input publishes through ros_out (falling back to ports)
-export function simEdgeLive(graph: GraphView, block: string, port: string, side: "in" | "out", live: Live): EdgeLive | null {
+export function simEdgeLive(
+  graph: GraphView,
+  block: string,
+  port: string,
+  side: "in" | "out",
+  live: Live,
+): EdgeLive | null {
   const box = boxOf(graph, block);
   const s = box === null ? undefined : live.get(box);
   if (!s) return null;
@@ -279,7 +382,13 @@ export function simEdgeLive(graph: GraphView, block: string, port: string, side:
   const ro = s.now.stats.ros_out.find((r) => r.block === block && r.port === port);
   if (ro) {
     const sent = (x: BoxStatsJson) => x.ros_out.find((r) => r.block === block && r.port === port)?.sent;
-    return { rate: perSecond(s, sent), dropped: 0, discarded: 0, lost: 0, ...(ro.failed > 0 ? { failed: ro.failed } : {}) };
+    return {
+      rate: perSecond(s, sent),
+      dropped: 0,
+      discarded: 0,
+      lost: 0,
+      ...(ro.failed > 0 ? { failed: ro.failed } : {}),
+    };
   }
   const p = s.now.stats.ports.find((x) => x.block === block && x.port === port);
   if (!p) return null;
@@ -337,7 +446,10 @@ export function edgeNote(graph: GraphView, edge: GraphEdge, target: Target): str
   const toBlock = graph.blocks.find((b) => b.id === dst.node);
   const toPort = dst.port !== null ? toBlock?.inputs.find((p) => p.name === dst.port) : undefined;
   if (toPort?.config) return "Config overrides (applied at load)";
-  if ((fromBlock?.targets && !fromBlock.targets.includes(target)) || (toBlock?.targets && !toBlock.targets.includes(target))) {
+  if (
+    (fromBlock?.targets && !fromBlock.targets.includes(target)) ||
+    (toBlock?.targets && !toBlock.targets.includes(target))
+  ) {
     return `Not active under ${target}`;
   }
   if (target === "sim" && toBlock && dst.port !== null && isSimRetiredInput(toBlock, dst.port)) {
@@ -347,7 +459,13 @@ export function edgeNote(graph: GraphView, edge: GraphEdge, target: Target): str
 }
 
 // Same explanation for a group tab's pin edge (pin:<block>.<port>) when pinEdgeLive has no runtime stats
-export function pinEdgeNote(graph: GraphView, block: string, port: string, side: "in" | "out", target: Target): string | null {
+export function pinEdgeNote(
+  graph: GraphView,
+  block: string,
+  port: string,
+  side: "in" | "out",
+  target: Target,
+): string | null {
   const b = graph.blocks.find((x) => x.id === block);
   if (!b) return null;
   if (side === "in" && b.inputs.find((p) => p.name === port)?.config) return "Config overrides (applied at load)";
@@ -358,7 +476,10 @@ export function pinEdgeNote(graph: GraphView, block: string, port: string, side:
   return null;
 }
 
-export interface NodeHealth { health: string; message: string }
+export interface NodeHealth {
+  health: string;
+  message: string;
+}
 
 const RANK: Record<string, number> = { ok: 0, degraded: 1, error: 2 };
 
@@ -370,7 +491,8 @@ export function healthOf(live: Live, node: string, instance = false): NodeHealth
   const uri = isUri ? splitUri(node).uri : node;
   for (const [box, s] of live) {
     for (const h of s.now.stats.health) {
-      if (!(isUri ? isInstance(h.block, uri, box) : h.block === node || (instance && h.block.startsWith(`${node}__`)))) continue;
+      if (!(isUri ? isInstance(h.block, uri, box) : h.block === node || (instance && h.block.startsWith(`${node}__`))))
+        continue;
       if (!worst || (RANK[h.health] ?? 3) > (RANK[worst.health] ?? 3)) worst = { health: h.health, message: h.message };
     }
   }
@@ -378,9 +500,29 @@ export function healthOf(live: Live, node: string, instance = false): NodeHealth
 }
 
 // tap: what a tap of an output is asked for by (block.port in what runs)
-export interface PortRow { port: string; rate: number | null; count: number; note: string; tap?: string }
-export interface HandlerRow { name: string; calls: number; rate: number | null; meanNs: number; maxNs: number; exceptions: number }
-export interface CallRow { port: string; sent: number; ok: number; failed: number; timeouts: number; unavailable: number }
+export interface PortRow {
+  port: string;
+  rate: number | null;
+  count: number;
+  note: string;
+  tap?: string;
+}
+export interface HandlerRow {
+  name: string;
+  calls: number;
+  rate: number | null;
+  meanNs: number;
+  maxNs: number;
+  exceptions: number;
+}
+export interface CallRow {
+  port: string;
+  sent: number;
+  ok: number;
+  failed: number;
+  timeouts: number;
+  unavailable: number;
+}
 export interface BlockLive {
   state: string;
   pid: number;
@@ -390,9 +532,18 @@ export interface BlockLive {
   handlers: HandlerRow[];
   calls: CallRow[];
 }
-export interface BlockHealthText { health: string; message: string; sources: string[]; restarts: number }
+export interface BlockHealthText {
+  health: string;
+  message: string;
+  sources: string[];
+  restarts: number;
+}
 
-const notes = (items: [string, number][]) => items.filter(([, n]) => n > 0).map(([what, n]) => `${what} ${n}`).join(", ");
+const notes = (items: [string, number][]) =>
+  items
+    .filter(([, n]) => n > 0)
+    .map(([what, n]) => `${what} ${n}`)
+    .join(", ");
 
 export function blockLive(live: Live, block: string, box: string, ports?: PortsOfInstance): BlockLive | null {
   const s = live.get(box);
@@ -403,106 +554,156 @@ export function blockLive(live: Live, block: string, box: string, ports?: PortsO
   return {
     state: s.now.state,
     pid: s.now.pid,
-    health: health ? {
-      health: health.health,
-      message: health.message,
-      sources: health.sources.filter((x) => x.health !== "ok").map((x) => `${x.source}: ${x.health}${x.message ? `, ${x.message}` : ""}`),
-      restarts: health.restarts,
-    } : null,
+    health: health
+      ? {
+          health: health.health,
+          message: health.message,
+          sources: health.sources
+            .filter((x) => x.health !== "ok")
+            .map((x) => `${x.source}: ${x.health}${x.message ? `, ${x.message}` : ""}`),
+          restarts: health.restarts,
+        }
+      : null,
     inputs: (() => {
-      const portInputs: PortRow[] = stats.ports.filter((p) => p.block === block).map((p) => {
-        const ro = stats.ros_out.find((r) => r.block === block && r.port === p.port);
-        return {
-          port: p.port,
-          rate: perSecond(s, (x) => x.ports.find((o) => o.block === block && o.port === p.port)?.received),
-          count: p.received,
-          note: notes([
-            ["dropped", p.dropped],
-            ["coalesced", p.coalesced],
-            ["discarded", p.discarded],
-            ["unpaired", p.sync_unmatched],
-            ["failed to send", ro?.failed ?? 0],
-            ["QoS mismatch", ro?.qos_incompatible ?? 0],
-          ]),
-        };
-      });
+      const portInputs: PortRow[] = stats.ports
+        .filter((p) => p.block === block)
+        .map((p) => {
+          const ro = stats.ros_out.find((r) => r.block === block && r.port === p.port);
+          return {
+            port: p.port,
+            rate: perSecond(s, (x) => x.ports.find((o) => o.block === block && o.port === p.port)?.received),
+            count: p.received,
+            note: notes([
+              ["dropped", p.dropped],
+              ["coalesced", p.coalesced],
+              ["discarded", p.discarded],
+              ["unpaired", p.sync_unmatched],
+              ["failed to send", ro?.failed ?? 0],
+              ["QoS mismatch", ro?.qos_incompatible ?? 0],
+            ]),
+          };
+        });
       const seen = new Set(portInputs.map((p) => p.port));
-      const rosInputs: PortRow[] = stats.ros_out.filter((r) => r.block === block && !seen.has(r.port)).map((r) => ({
-        port: r.port,
-        rate: perSecond(s, (x) => x.ros_out.find((y) => y.block === block && y.port === r.port)?.sent),
-        count: r.sent,
-        note: notes([["failed to send", r.failed], ["QoS mismatch", r.qos_incompatible]]),
-      }));
+      const rosInputs: PortRow[] = stats.ros_out
+        .filter((r) => r.block === block && !seen.has(r.port))
+        .map((r) => ({
+          port: r.port,
+          rate: perSecond(s, (x) => x.ros_out.find((y) => y.block === block && y.port === r.port)?.sent),
+          count: r.sent,
+          note: notes([
+            ["failed to send", r.failed],
+            ["QoS mismatch", r.qos_incompatible],
+          ]),
+        }));
       const hasCalls = stats.calls.some((c) => c.block === block);
       const rosSvcInputs: PortRow[] = hasCalls
         ? []
-        : stats.ros_services.filter((r) => r.block === block).map((r) => ({
-            port: "serve",
-            rate: perSecond(s, (x) => x.ros_services.find((y) => y.block === block && y.service === r.service)?.requests),
-            count: r.requests,
-            note: notes([["unavailable", r.unavailable]]),
-          }));
+        : stats.ros_services
+            .filter((r) => r.block === block)
+            .map((r) => ({
+              port: "serve",
+              rate: perSecond(
+                s,
+                (x) => x.ros_services.find((y) => y.block === block && y.service === r.service)?.requests,
+              ),
+              count: r.requests,
+              note: notes([["unavailable", r.unavailable]]),
+            }));
       return [...portInputs, ...rosInputs, ...rosSvcInputs];
     })(),
-    outputs: stats.outputs.filter((o) => o.block === block).map((o) => {
-      const remote = stats.remote_out.find((r) => r.block === block && r.port === o.port);
-      const ri = stats.ros_in.find((r) => r.block === block && r.port === o.port);
-      return {
-        port: o.port,
-        rate: perSecond(s, (x) => x.outputs.find((y) => y.block === block && y.port === o.port)?.sent),
-        count: o.sent,
-        note: [
-          o.age.count > 0 ? `age p95 ${formatNs(o.age.p95_ns)}` : "",
-          notes([
-            ["failed to send", remote?.failed ?? 0],
-            ["dropped", ri?.dropped ?? 0],
-            ["malformed", ri?.malformed ?? 0],
-            ["zero stamp", ri?.zero_stamp ?? 0],
-            ["QoS mismatch", ri?.qos_incompatible ?? 0],
-          ]),
-        ].filter(Boolean).join(", "),
-      };
-    }),
-    handlers: stats.handlers.filter((h) => h.block === block).map((h) => ({
-      name: h.handler,
-      calls: h.calls,
-      rate: perSecond(s, (x) => x.handlers.find((y) => y.block === block && y.handler === h.handler)?.calls),
-      meanNs: h.calls > 0 ? Math.round(h.exec_total_ns / h.calls) : 0,
-      maxNs: h.exec_max_ns,
-      exceptions: h.exceptions,
-    })),
-    calls: stats.calls.filter((c) => c.block === block).map((c) => ({ port: c.port, sent: c.sent, ok: c.ok, failed: c.failed, timeouts: c.timeouts, unavailable: c.unavailable })),
+    outputs: stats.outputs
+      .filter((o) => o.block === block)
+      .map((o) => {
+        const remote = stats.remote_out.find((r) => r.block === block && r.port === o.port);
+        const ri = stats.ros_in.find((r) => r.block === block && r.port === o.port);
+        return {
+          port: o.port,
+          rate: perSecond(s, (x) => x.outputs.find((y) => y.block === block && y.port === o.port)?.sent),
+          count: o.sent,
+          note: [
+            o.age.count > 0 ? `age p95 ${formatNs(o.age.p95_ns)}` : "",
+            notes([
+              ["failed to send", remote?.failed ?? 0],
+              ["dropped", ri?.dropped ?? 0],
+              ["malformed", ri?.malformed ?? 0],
+              ["zero stamp", ri?.zero_stamp ?? 0],
+              ["QoS mismatch", ri?.qos_incompatible ?? 0],
+            ]),
+          ]
+            .filter(Boolean)
+            .join(", "),
+        };
+      }),
+    handlers: stats.handlers
+      .filter((h) => h.block === block)
+      .map((h) => ({
+        name: h.handler,
+        calls: h.calls,
+        rate: perSecond(s, (x) => x.handlers.find((y) => y.block === block && y.handler === h.handler)?.calls),
+        meanNs: h.calls > 0 ? Math.round(h.exec_total_ns / h.calls) : 0,
+        maxNs: h.exec_max_ns,
+        exceptions: h.exceptions,
+      })),
+    calls: stats.calls
+      .filter((c) => c.block === block)
+      .map((c) => ({
+        port: c.port,
+        sent: c.sent,
+        ok: c.ok,
+        failed: c.failed,
+        timeouts: c.timeouts,
+        unavailable: c.unavailable,
+      })),
   };
 }
 
 // A sub-graph instance's numbers by its own ports: an input's are those of the inner ports it feeds, an output's the inner
 // one's; its health the worst of its blocks (<instance>__<block>). Its handlers and calls are its blocks'.
-function instanceLive(s: { now: LiveSample; before: LiveSample | null }, block: string, ports: PortsOfInstance): BlockLive {
+function instanceLive(
+  s: { now: LiveSample; before: LiveSample | null },
+  block: string,
+  ports: PortsOfInstance,
+): BlockLive {
   const { stats } = s.now;
   const inner = stats.health.filter((h) => h.block.startsWith(`${block}__`));
-  const worst = inner.reduce<(typeof inner)[number] | null>((w, h) => (!w || (RANK[h.health] ?? 3) > (RANK[w.health] ?? 3) ? h : w), null);
+  const worst = inner.reduce<(typeof inner)[number] | null>(
+    (w, h) => (!w || (RANK[h.health] ?? 3) > (RANK[w.health] ?? 3) ? h : w),
+    null,
+  );
   const sum = (found: number[]) => (found.length === 0 ? undefined : found.reduce((n, x) => n + x, 0));
   return {
     state: s.now.state,
     pid: s.now.pid,
-    health: worst ? {
-      health: worst.health,
-      message: worst.message ? `${worst.block.slice(block.length + 2)}: ${worst.message}` : "",
-      sources: worst.sources.filter((x) => x.health !== "ok").map((x) => `${x.source}: ${x.health}${x.message ? `, ${x.message}` : ""}`),
-      restarts: inner.reduce((n, h) => n + h.restarts, 0),
-    } : null,
+    health: worst
+      ? {
+          health: worst.health,
+          message: worst.message ? `${worst.block.slice(block.length + 2)}: ${worst.message}` : "",
+          sources: worst.sources
+            .filter((x) => x.health !== "ok")
+            .map((x) => `${x.source}: ${x.health}${x.message ? `, ${x.message}` : ""}`),
+          restarts: inner.reduce((n, h) => n + h.restarts, 0),
+        }
+      : null,
     inputs: Object.entries(ports.inputs).flatMap(([port, refs]) => {
       const ends = refs.filter((r) => r.includes(".")).map(atDot);
       const at = (x: BoxStatsJson) => x.ports.filter((p) => ends.some((e) => e.block === p.block && e.port === p.port));
       const found = at(stats);
       if (found.length === 0) return [];
-      const total = (k: "dropped" | "coalesced" | "discarded" | "sync_unmatched") => found.reduce((n, p) => n + p[k], 0);
-      return [{
-        port,
-        rate: perSecond(s, (x) => sum(at(x).map((p) => p.received))),
-        count: found.reduce((n, p) => n + p.received, 0),
-        note: notes([["dropped", total("dropped")], ["coalesced", total("coalesced")], ["discarded", total("discarded")], ["unpaired", total("sync_unmatched")]]),
-      }];
+      const total = (k: "dropped" | "coalesced" | "discarded" | "sync_unmatched") =>
+        found.reduce((n, p) => n + p[k], 0);
+      return [
+        {
+          port,
+          rate: perSecond(s, (x) => sum(at(x).map((p) => p.received))),
+          count: found.reduce((n, p) => n + p.received, 0),
+          note: notes([
+            ["dropped", total("dropped")],
+            ["coalesced", total("coalesced")],
+            ["discarded", total("discarded")],
+            ["unpaired", total("sync_unmatched")],
+          ]),
+        },
+      ];
     }),
     outputs: Object.entries(ports.outputs).flatMap(([port, ref]) => {
       if (!ref.includes(".")) return [];
@@ -510,13 +711,20 @@ function instanceLive(s: { now: LiveSample; before: LiveSample | null }, block: 
       const o = stats.outputs.find((y) => y.block === end.block && y.port === end.port);
       if (!o) return [];
       const remote = stats.remote_out.find((r) => r.block === end.block && r.port === end.port);
-      return [{
-        port,
-        rate: perSecond(s, (x) => x.outputs.find((y) => y.block === end.block && y.port === end.port)?.sent),
-        count: o.sent,
-        note: [o.age.count > 0 ? `age p95 ${formatNs(o.age.p95_ns)}` : "", notes([["failed to send", remote?.failed ?? 0]])].filter(Boolean).join(", "),
-        tap: ref,
-      }];
+      return [
+        {
+          port,
+          rate: perSecond(s, (x) => x.outputs.find((y) => y.block === end.block && y.port === end.port)?.sent),
+          count: o.sent,
+          note: [
+            o.age.count > 0 ? `age p95 ${formatNs(o.age.p95_ns)}` : "",
+            notes([["failed to send", remote?.failed ?? 0]]),
+          ]
+            .filter(Boolean)
+            .join(", "),
+          tap: ref,
+        },
+      ];
     }),
     handlers: [],
     calls: [],
@@ -535,8 +743,15 @@ export function resourceLive(live: Live, name: string) {
 // ---- Taps ----
 
 export type TapSwitch = "record" | "publish";
-export interface TapState { record: boolean; publish: boolean }
-export interface TapRefused { target: string; which: TapSwitch; why: string }
+export interface TapState {
+  record: boolean;
+  publish: boolean;
+}
+export interface TapRefused {
+  target: string;
+  which: TapSwitch;
+  why: string;
+}
 
 // target: block.port, or a resource's name. No entry is an output nobody tapped.
 export function tapOf(live: Live, target: string): TapState {

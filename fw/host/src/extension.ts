@@ -44,7 +44,9 @@ function readSettings(): HostSettings {
   const cfg = vscode.workspace.getConfiguration("fwHost");
   return {
     imageRepo: (cfg.get<string>("imageRepo", DEFAULT_IMAGE_REPO) || DEFAULT_IMAGE_REPO).trim(),
-    releasesApi: cfg.get<string>("releasesApi", "https://api.github.com/repos/peichunhuang-1/fw/releases?per_page=30").trim(),
+    releasesApi: cfg
+      .get<string>("releasesApi", "https://api.github.com/repos/peichunhuang-1/fw/releases?per_page=30")
+      .trim(),
     includePrereleases: cfg.get<boolean>("includePrereleases", false),
     checkSelfUpdates: cfg.get<boolean>("checkSelfUpdates", true),
   };
@@ -88,7 +90,9 @@ async function pickVersion(title: string, settings: HostSettings): Promise<strin
     () => discoverVersions(settings),
   );
   if (discovered.dockerMissing) {
-    void vscode.window.showErrorMessage("fw: Docker was not found on PATH. Install Docker to create or run fw projects.");
+    void vscode.window.showErrorMessage(
+      "fw: Docker was not found on PATH. Install Docker to create or run fw projects.",
+    );
     return undefined;
   }
   const choices = mergeVersionChoices(discovered.local, discovered.remote, settings.imageRepo);

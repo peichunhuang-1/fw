@@ -92,12 +92,7 @@ function FieldTable({
         <span>
           {title} ({fields.length})
         </span>
-        <button
-          type="button"
-          className="se-btn se-btn-xs"
-          data-testid={`add-${listKey}`}
-          onClick={addField}
-        >
+        <button type="button" className="se-btn se-btn-xs" data-testid={`add-${listKey}`} onClick={addField}>
           + Field
         </button>
       </div>
@@ -164,7 +159,9 @@ function FieldTable({
                             value={formatFieldValueInput(f.default)}
                             onChange={(e) =>
                               updateRow(idx, {
-                                default: isCppExpr(f.default) ? { cpp: e.target.value } : parseFieldValueInput(e.target.value),
+                                default: isCppExpr(f.default)
+                                  ? { cpp: e.target.value }
+                                  : parseFieldValueInput(e.target.value),
                               })
                             }
                           />
@@ -187,7 +184,9 @@ function FieldTable({
                             value={formatFieldValueInput(f.init)}
                             onChange={(e) =>
                               updateRow(idx, {
-                                init: isCppExpr(f.init) ? { cpp: e.target.value } : parseFieldValueInput(e.target.value),
+                                init: isCppExpr(f.init)
+                                  ? { cpp: e.target.value }
+                                  : parseFieldValueInput(e.target.value),
                               })
                             }
                           />
@@ -812,7 +811,9 @@ export function TypeEditorStage({
                               const next = cloneJson(constants);
                               next[idx] = {
                                 ...next[idx],
-                                value: isCppExpr(c.value) ? { cpp: e.target.value } : parseFieldValueInput(e.target.value),
+                                value: isCppExpr(c.value)
+                                  ? { cpp: e.target.value }
+                                  : parseFieldValueInput(e.target.value),
                               };
                               onUpdateSpec((prev) => ({ ...prev, constants: next }));
                             }}

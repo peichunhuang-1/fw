@@ -29,7 +29,12 @@ export function Palette({ items, hint = null }: { items: PaletteItem[]; hint?: s
   const groups = useMemo(() => {
     const out = new Map<string, Map<string, PaletteItem[]>>();
     for (const item of items) {
-      if (q && !item.name.toLowerCase().includes(q) && !item.section.toLowerCase().includes(q) && !item.group.toLowerCase().includes(q)) {
+      if (
+        q &&
+        !item.name.toLowerCase().includes(q) &&
+        !item.section.toLowerCase().includes(q) &&
+        !item.group.toLowerCase().includes(q)
+      ) {
         continue;
       }
       const sections = out.get(item.group) ?? new Map<string, PaletteItem[]>();
@@ -40,7 +45,12 @@ export function Palette({ items, hint = null }: { items: PaletteItem[]; hint?: s
   }, [items, q]);
   return (
     <div className="palette" id="palette">
-      <button id="new-block" className="tool palette-new" title="Create a new block source file" onClick={() => host.postMessage({ type: "newBlock", at: canvasMiddle() })}>
+      <button
+        id="new-block"
+        className="tool palette-new"
+        title="Create a new block source file"
+        onClick={() => host.postMessage({ type: "newBlock", at: canvasMiddle() })}
+      >
         <Icon name="plus" size={14} />
         <span>New block…</span>
       </button>
@@ -76,7 +86,9 @@ export function Palette({ items, hint = null }: { items: PaletteItem[]; hint?: s
       {hint && !q && (
         <div className="palette-empty" id="palette-hint">
           {hint}
-          <button className="tool palette-build" onClick={() => host.postMessage({ type: "build" })}>Build</button>
+          <button className="tool palette-build" onClick={() => host.postMessage({ type: "build" })}>
+            Build
+          </button>
         </div>
       )}
       {groups.length === 0 && q ? (
@@ -88,7 +100,9 @@ export function Palette({ items, hint = null }: { items: PaletteItem[]; hint?: s
             {[...sections].map(([section, list]) => (
               <div key={section}>
                 <div className="palette-section">{section}</div>
-                {list.map((item) => <PaletteEntry key={item.name} item={item} />)}
+                {list.map((item) => (
+                  <PaletteEntry key={item.name} item={item} />
+                ))}
               </div>
             ))}
           </details>

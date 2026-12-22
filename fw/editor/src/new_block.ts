@@ -5,7 +5,7 @@ export type TypeRow = {
   id: string;
   source: string;
   group: string;
-  wire: string | null;     // null: it cannot cross boxes
+  wire: string | null; // null: it cannot cross boxes
   cpp: string | null;
   header: string | null;
   enum: string[] | null;
@@ -18,7 +18,8 @@ export function readTypes(stdout: string): TypeRow[] | string {
   } catch {
     return "fw types gave no result";
   }
-  if (doc.fw_types !== 1 || !Array.isArray(doc.types)) return "fw types speaks another format than 1: update the editor or fw";
+  if (doc.fw_types !== 1 || !Array.isArray(doc.types))
+    return "fw types speaks another format than 1: update the editor or fw";
   return doc.types;
 }
 
@@ -34,7 +35,7 @@ export function typeIdProblem(v: string): string | null {
 }
 
 export type GraphKind = "algorithm" | "driver" | "device";
-export type LeafKind = "bt_action" | "bt_stateful" | "bt_condition";  // a BT leaf: it runs in tree files only
+export type LeafKind = "bt_action" | "bt_stateful" | "bt_condition"; // a BT leaf: it runs in tree files only
 
 export type Choice<T extends string> = { value: T; label: string; description?: string };
 
@@ -53,12 +54,23 @@ export function periodProblem(v: string): string | null {
 
 // The units of FW_HARDWARE (fw/units.hpp): src/units.cpp has the table, and a unit test holds this one to it
 export const UNITS: { name: string; dimension: string }[] = [
-  { name: "m", dimension: "length" }, { name: "cm", dimension: "length" }, { name: "mm", dimension: "length" },
-  { name: "rad", dimension: "angle" }, { name: "deg", dimension: "angle" }, { name: "s", dimension: "time" },
-  { name: "ms", dimension: "time" }, { name: "kg", dimension: "mass" }, { name: "m/s", dimension: "speed" },
-  { name: "rad/s", dimension: "angular speed" }, { name: "rpm", dimension: "angular speed" }, { name: "N", dimension: "force" },
-  { name: "N*m", dimension: "torque" }, { name: "A", dimension: "current" }, { name: "V", dimension: "voltage" },
-  { name: "Hz", dimension: "frequency" }, { name: "1", dimension: "no unit" },
+  { name: "m", dimension: "length" },
+  { name: "cm", dimension: "length" },
+  { name: "mm", dimension: "length" },
+  { name: "rad", dimension: "angle" },
+  { name: "deg", dimension: "angle" },
+  { name: "s", dimension: "time" },
+  { name: "ms", dimension: "time" },
+  { name: "kg", dimension: "mass" },
+  { name: "m/s", dimension: "speed" },
+  { name: "rad/s", dimension: "angular speed" },
+  { name: "rpm", dimension: "angular speed" },
+  { name: "N", dimension: "force" },
+  { name: "N*m", dimension: "torque" },
+  { name: "A", dimension: "current" },
+  { name: "V", dimension: "voltage" },
+  { name: "Hz", dimension: "frequency" },
+  { name: "1", dimension: "no unit" },
 ];
 
 // What the written file still needs before it builds: TODO_ names to fill in, and the CMake / package.xml lines

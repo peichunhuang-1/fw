@@ -2,13 +2,7 @@
 // Zero Node or VS Code imports; imports only ./spec_protocol so folder architecture rules stay intact.
 import { filterSpecBySchema, SPEC_VERSION } from "./spec_protocol";
 import { stripOriginKeys } from "./spec_edit_model";
-import type {
-  RobotHardwareCandidate,
-  SchemaProperty,
-  SpecKind,
-  SpecProblem,
-  SpecSchema,
-} from "./spec_protocol";
+import type { RobotHardwareCandidate, SchemaProperty, SpecKind, SpecProblem, SpecSchema } from "./spec_protocol";
 
 export const TYPE_EDITOR_KINDS: readonly SpecKind[] = [
   "type",
@@ -168,7 +162,9 @@ export const UNIT_NS: Record<DurationUnit, number> = {
 };
 
 export function isCppExpr(v: unknown): v is { cpp: string } {
-  return typeof v === "object" && v !== null && !Array.isArray(v) && typeof (v as Record<string, unknown>).cpp === "string";
+  return (
+    typeof v === "object" && v !== null && !Array.isArray(v) && typeof (v as Record<string, unknown>).cpp === "string"
+  );
 }
 
 // Parses human duration strings like "20ms", "1.5s", "500us", "100", or "unbounded" (when allowed) into integer ns.
@@ -409,25 +405,55 @@ export function defaultSpecForKind(kind: SpecKind, packageName = ""): Record<str
     case "mcap_driver":
       return { ...base, name: "MyMcapDriver", outputs: [{ name: "out", type: { id: "sensor_msgs/msg/Imu" } }] };
     case "fs_plugin":
-      return { ...base, name: "MyPlugin", prefix: "my_data", inputs: [], outputs: [{ name: "out", type: { id: "fw/float64" } }] };
+      return {
+        ...base,
+        name: "MyPlugin",
+        prefix: "my_data",
+        inputs: [],
+        outputs: [{ name: "out", type: { id: "fw/float64" } }],
+      };
     case "ros_input":
       return { ...base, name: "MyRosInput", outputs: [{ name: "out", type: { id: "sensor_msgs/msg/Imu" } }] };
     case "ros_output":
       return { ...base, name: "MyRosOutput", inputs: [{ name: "in", type: { id: "sensor_msgs/msg/Imu" } }] };
     case "tf_output":
-      return { ...base, name: "MyTfOutput", inputs: [{ name: "in", type: { id: "geometry_msgs/msg/TransformStamped" } }] };
+      return {
+        ...base,
+        name: "MyTfOutput",
+        inputs: [{ name: "in", type: { id: "geometry_msgs/msg/TransformStamped" } }],
+      };
     case "ros_service_in":
       return { ...base, name: "MyServiceIn", srv: { id: "std_srvs/srv/Trigger" }, on_error: "on_my_service_error" };
     case "ros_service_out":
       return { ...base, name: "MyServiceOut", srv: { id: "std_srvs/srv/Trigger" } };
     case "params":
-      return { ...base, name: "MyParams", ...(packageName ? { namespace: packageName } : {}), fields: [{ name: "gain", type: "float64", default: 1.0 }] };
+      return {
+        ...base,
+        name: "MyParams",
+        ...(packageName ? { namespace: packageName } : {}),
+        fields: [{ name: "gain", type: "float64", default: 1.0 }],
+      };
     case "hardware":
-      return { ...base, name: "MyHardware", ...(packageName ? { namespace: packageName } : {}), fields: [{ name: "wheel_radius", type: "float64", unit: "m" }] };
+      return {
+        ...base,
+        name: "MyHardware",
+        ...(packageName ? { namespace: packageName } : {}),
+        fields: [{ name: "wheel_radius", type: "float64", unit: "m" }],
+      };
     case "type":
-      return { ...base, name: "MyType", ...(packageName ? { namespace: packageName } : {}), fields: [{ name: "value", type: "float64" }] };
+      return {
+        ...base,
+        name: "MyType",
+        ...(packageName ? { namespace: packageName } : {}),
+        fields: [{ name: "value", type: "float64" }],
+      };
     case "enum":
-      return { ...base, name: "MyEnum", ...(packageName ? { namespace: packageName } : {}), values: ["Idle", "Active"] };
+      return {
+        ...base,
+        name: "MyEnum",
+        ...(packageName ? { namespace: packageName } : {}),
+        values: ["Idle", "Active"],
+      };
     case "msg":
       return { ...base, name: "MyMsg", fields: [{ name: "value", type: "float64" }] };
     case "service":
@@ -587,7 +613,9 @@ export function toggleHandlerMatrix(
 // ---- Spec cleanup before sending to `fw spec check` / `fw scaffold --spec` ----
 
 function isEmptyRecord(v: unknown): boolean {
-  return typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v as Record<string, unknown>).length === 0;
+  return (
+    typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v as Record<string, unknown>).length === 0
+  );
 }
 
 export function cleanupSpecForSend(spec: Record<string, unknown>, schema: SpecSchema): Record<string, unknown> {
@@ -659,7 +687,12 @@ export function hardwareFieldFromRobotEntry(entry: RobotHardwareCandidate): Reco
   const isList = entry.isList || (raw.startsWith("[") && raw.endsWith("]"));
   if (isList) {
     const inner = raw.startsWith("[") && raw.endsWith("]") ? raw.slice(1, -1).trim() : "";
-    const parts = inner ? inner.split(",").map((p) => p.trim()).filter(Boolean) : [];
+    const parts = inner
+      ? inner
+          .split(",")
+          .map((p) => p.trim())
+          .filter(Boolean)
+      : [];
     const allBool = parts.length > 0 && parts.every((p) => p === "true" || p === "false");
     const allNum = parts.length === 0 || parts.every((p) => /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(p));
     if (allBool) return { name: entry.key, type: "bool[]" };

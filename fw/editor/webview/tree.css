@@ -65,15 +65,28 @@
 }
 
 /* Signature 2px top schematic rail (calibrated, muted saturation) */
-.tree-control { border-top: 2px solid color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 80%, var(--ui-surface)); }
-.tree-decorator { border-top: 2px solid color-mix(in srgb, var(--vscode-charts-orange, #d29922) 78%, var(--ui-surface)); }
-.tree-subtree { border-top: 2px solid color-mix(in srgb, var(--ui-ok) 80%, var(--ui-surface)); border-style: solid solid dashed solid; }
-.tree-leaf { border-top: 2px solid var(--ui-border-strong); }
-.tree-marked { border-color: var(--mark); }
+.tree-control {
+  border-top: 2px solid color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 80%, var(--ui-surface));
+}
+.tree-decorator {
+  border-top: 2px solid color-mix(in srgb, var(--vscode-charts-orange, #d29922) 78%, var(--ui-surface));
+}
+.tree-subtree {
+  border-top: 2px solid color-mix(in srgb, var(--ui-ok) 80%, var(--ui-surface));
+  border-style: solid solid dashed solid;
+}
+.tree-leaf {
+  border-top: 2px solid var(--ui-border-strong);
+}
+.tree-marked {
+  border-color: var(--mark);
+}
 
 .react-flow__node.selected .tree-card {
   border-color: var(--ui-accent);
-  box-shadow: 0 0 0 1px var(--ui-accent), var(--ui-shadow-sm);
+  box-shadow:
+    0 0 0 1px var(--ui-accent),
+    var(--ui-shadow-sm);
 }
 
 .tree-head {
@@ -345,7 +358,9 @@
 .react-flow__node.selected .data-key,
 .react-flow__node.selected .data-resource {
   border-color: var(--ui-accent);
-  box-shadow: 0 0 0 1px var(--ui-accent), var(--ui-shadow-sm);
+  box-shadow:
+    0 0 0 1px var(--ui-accent),
+    var(--ui-shadow-sm);
 }
 
 .data-edge-implied path,
@@ -354,13 +369,29 @@
 }
 
 /* ---- Live Execution & Replay State ---- */
-.tree-card.live { border-width: 2px; }
-.live-running { border-color: var(--ui-warn); }
-.live-success { border-color: var(--ui-ok); }
-.live-failure { border-color: var(--ui-error); }
-.live-idle { border-color: var(--ui-border-strong); }
-.live-skipped { border-color: var(--ui-info); border-style: dashed; opacity: 0.8; }
-.live-faded { opacity: 0.44; }
+.tree-card.live {
+  border-width: 2px;
+}
+.live-running {
+  border-color: var(--ui-warn);
+}
+.live-success {
+  border-color: var(--ui-ok);
+}
+.live-failure {
+  border-color: var(--ui-error);
+}
+.live-idle {
+  border-color: var(--ui-border-strong);
+}
+.live-skipped {
+  border-color: var(--ui-info);
+  border-style: dashed;
+  opacity: 0.8;
+}
+.live-faded {
+  opacity: 0.44;
+}
 
 /* Signature 6px live telemetry dot */
 .live-dot {
@@ -373,11 +404,21 @@
   z-index: 1;
 }
 
-.live-dot-running { background: var(--ui-warn); }
-.live-dot-success { background: var(--ui-ok); }
-.live-dot-failure { background: var(--ui-error); }
-.live-dot-idle { background: var(--ui-fg-muted); }
-.live-dot-skipped { background: var(--ui-info); }
+.live-dot-running {
+  background: var(--ui-warn);
+}
+.live-dot-success {
+  background: var(--ui-ok);
+}
+.live-dot-failure {
+  background: var(--ui-error);
+}
+.live-dot-idle {
+  background: var(--ui-fg-muted);
+}
+.live-dot-skipped {
+  background: var(--ui-info);
+}
 
 .tree-card .badge {
   margin-right: var(--sp-3);

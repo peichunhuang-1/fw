@@ -36,7 +36,8 @@ async function open(v: ViewerApi & { __test: TestHooks }): Promise<ReplayPanel> 
 }
 
 const drawn = (p: ReplayPanel, id: string) => p.panels!.drawn.get(id);
-const shape = (p: ReplayPanel) => p.panels!.specs.map((s) => [s.kind, s.topic || s.series!.map((x) => x.field).join("+")]);
+const shape = (p: ReplayPanel) =>
+  p.panels!.specs.map((s) => [s.kind, s.topic || s.series!.map((x) => x.field).join("+")]);
 
 suite("fw viewer panels", () => {
   suiteSetup(() => fs.rmSync(project, { force: true }));
@@ -48,9 +49,13 @@ suite("fw viewer panels", () => {
     const v = await api();
     const p = await open(v);
     const h = (await until("the replay", () => v.replays().find((r) => r.files[0] === sensors)))!;
-    const rgb = h.openPanel("image", "/cam/rgb")!, depth = h.openPanel("image", "/cam/depth")!, png = h.openPanel("image", "/cam/png")!;
-    const cloud = h.openPanel("cloud", "/lidar/points")!, cloud64 = h.openPanel("cloud", "/lidar/points64")!;
-    const pose = h.openPanel("message", "/pose")!, stats = h.openPanel("message", "/stats")!;
+    const rgb = h.openPanel("image", "/cam/rgb")!,
+      depth = h.openPanel("image", "/cam/depth")!,
+      png = h.openPanel("image", "/cam/png")!;
+    const cloud = h.openPanel("cloud", "/lidar/points")!,
+      cloud64 = h.openPanel("cloud", "/lidar/points64")!;
+    const pose = h.openPanel("message", "/pose")!,
+      stats = h.openPanel("message", "/stats")!;
     const plot = h.openPanel("plot", "/pose", "pose.pose.position.x")!;
     assert.ok(rgb && depth && png && cloud && cloud64 && pose && stats && plot);
     assert.equal(h.openPanel("image", "/pose"), undefined);
@@ -78,7 +83,10 @@ suite("fw viewer panels", () => {
     p.receive({ op: "movePanel", id: plot, to: 0 });
     p.receive({ op: "panel", id: plot, height: 400 });
     p.receive({ op: "closePanel", id: stats });
-    assert.deepEqual(shape(p).slice(0, 2), [["plot", "pose.pose.position.x+pose.covariance[0]"], ["image", "/cam/rgb"]]);
+    assert.deepEqual(shape(p).slice(0, 2), [
+      ["plot", "pose.pose.position.x+pose.covariance[0]"],
+      ["image", "/cam/rgb"],
+    ]);
     assert.equal(p.panels!.specs[0].height, 400);
     assert.equal(p.panels!.specs.length, 7);
   });
@@ -96,7 +104,10 @@ suite("fw viewer panels", () => {
     await until("the project's file", () => fs.existsSync(project));
     const saved = JSON.parse(fs.readFileSync(project, "utf8"));
     assert.equal(saved.version, 1);
-    assert.deepEqual(saved.panels.map((x: { kind: string }) => x.kind), before.map((b) => b[0]));
+    assert.deepEqual(
+      saved.panels.map((x: { kind: string }) => x.kind),
+      before.map((b) => b[0]),
+    );
     assert.equal(saved.panels[0].id, undefined);
     await until("the project's", () => p.panels!.layoutView().source === "project");
     // Changed here, then back to the project's
@@ -112,7 +123,10 @@ suite("fw viewer panels", () => {
     const cloud = p.panels!.specs.find((s) => s.topic === "/lidar/points")!.id;
     await until("the cloud drawn", () => drawn(p, cloud)?.points === 10);
     // A topic this replay does not have: skipped, and kept in what is saved
-    fs.writeFileSync(project, JSON.stringify({ version: 1, panels: [...saved.panels, { kind: "message", topic: "/gone", height: 200 }] }));
+    fs.writeFileSync(
+      project,
+      JSON.stringify({ version: 1, panels: [...saved.panels, { kind: "message", topic: "/gone", height: 200 }] }),
+    );
     p.receive({ op: "restoreProject" });
     await until("skipped", () => p.panels!.layoutView().skipped === 1);
     assert.equal(p.panels!.specs.length, 7);

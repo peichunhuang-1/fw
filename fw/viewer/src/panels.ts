@@ -9,7 +9,7 @@ import type { Replay } from "./core/replay";
 import type { FromPage, LayoutView, PanelKind, PanelSpec, PanelView, Series, ToPage } from "./protocol";
 
 const DEFAULT_HEIGHT: Record<PanelKind, number> = { message: 260, image: 320, cloud: 380, plot: 240 };
-const STALE_MS = 3000;  // a frame the page has not said it drew by then: send the next anyway
+const STALE_MS = 3000; // a frame the page has not said it drew by then: send the next anyway
 const PROGRESS_MS = 200;
 
 // The layout as stored: panels by topic, without ids
@@ -23,29 +23,34 @@ interface FrameState {
   key?: string;
   busy: boolean;
   dirty: boolean;
-  sentAt: number;  // 0: none waiting for the page
+  sentAt: number; // 0: none waiting for the page
 }
 
 export class PanelHost {
   #specs: PanelSpec[] = [];
-  #hidden: Omit<PanelSpec, "id">[] = [];  // of topics this replay does not have: kept in what is stored
+  #hidden: Omit<PanelSpec, "id">[] = []; // of topics this replay does not have: kept in what is stored
   #state = new Map<string, FrameState>();
   #series = new Map<string, Series>();
-  #livePlots: LivePlots | undefined;  // a live window's curves, kept up as it moves
-  #sentCurves = new Map<string, { lines: string; curves: Map<string, SentCurve> }>();  // per plot: what its page has
-  #plotting = new Map<string, boolean>();  // a plot being sent (true: again once done)
-  #views = new Map<string, PanelView>();  // the size each image and cloud panel shows its frame at
+  #livePlots: LivePlots | undefined; // a live window's curves, kept up as it moves
+  #sentCurves = new Map<string, { lines: string; curves: Map<string, SentCurve> }>(); // per plot: what its page has
+  #plotting = new Map<string, boolean>(); // a plot being sent (true: again once done)
+  #views = new Map<string, PanelView>(); // the size each image and cloud panel shows its frame at
   #ids = 0;
   #source: LayoutView["source"] = "none";
   #project: string | null = null;
   #projectExists = false;
   #storeKey: string;
-  readonly drawn = new Map<string, Record<string, number | string>>();  // what the page last drew per panel (tests)
-  resyncs = 0;  // live curves' updates the page could not merge (tests: none)
+  readonly drawn = new Map<string, Record<string, number | string>>(); // what the page last drew per panel (tests)
+  resyncs = 0; // live curves' updates the page could not merge (tests: none)
 
   // live: a live window's graph (its layout is that graph's), and how a panel's topic gets streamed
-  constructor(private r: Replay, paths: string[], private post: (m: ToPage) => void, private store: vscode.Memento | undefined,
-              private live?: { graph: string; watch: (topic: string) => void; release?: (topic: string) => void }) {
+  constructor(
+    private r: Replay,
+    paths: string[],
+    private post: (m: ToPage) => void,
+    private store: vscode.Memento | undefined,
+    private live?: { graph: string; watch: (topic: string) => void; release?: (topic: string) => void },
+  ) {
     if (live) this.#livePlots = new LivePlots(r);
     const g = this.graphFile();
     this.#storeKey = `fw.viewer.layout/${g ? `graph:${g}` : `files:${paths.join("|")}`}`;
@@ -54,7 +59,8 @@ export class PanelHost {
   // The graph these recordings ran (the attachment graph/<file>)
   graphFile(): string | undefined {
     if (this.live) return path.basename(this.live.graph);
-    for (const f of this.r.files) for (const a of f.attachments) if (a.name.startsWith("graph/")) return a.name.slice(6);
+    for (const f of this.r.files)
+      for (const a of f.attachments) if (a.name.startsWith("graph/")) return a.name.slice(6);
     return undefined;
   }
 
@@ -62,9 +68,16 @@ export class PanelHost {
   async #findProject(): Promise<string | null> {
     const g = this.graphFile();
     if (!g || !vscode.workspace.workspaceFolders?.length) return null;
-    const hits = await vscode.workspace.findFiles(`**/graphs/**/${g}`, "**/{node_modules,.git,out,install,build}/**", 2);
+    const hits = await vscode.workspace.findFiles(
+      `**/graphs/**/${g}`,
+      "**/{node_modules,.git,out,install,build}/**",
+      2,
+    );
     if (!hits.length) return null;
-    return path.join(path.dirname(hits[0].fsPath), `${g.replace(/\.graph\.ya?ml$/, "").replace(/\.ya?ml$/, "")}.viewer.json`);
+    return path.join(
+      path.dirname(hits[0].fsPath),
+      `${g.replace(/\.graph\.ya?ml$/, "").replace(/\.ya?ml$/, "")}.viewer.json`,
+    );
   }
 
   async #readProject(): Promise<StoredLayout | undefined> {
@@ -118,7 +131,8 @@ export class PanelHost {
       const come = this.#hidden.filter((p) => PanelHost.topicsOf(p).some((t) => topics.has(t)));
       if (come.length) {
         this.#hidden = this.#hidden.filter((p) => !come.includes(p));
-        for (const p of come) this.#specs.push({ ...p, id: `p${++this.#ids}`, height: p.height || DEFAULT_HEIGHT[p.kind] });
+        for (const p of come)
+          this.#specs.push({ ...p, id: `p${++this.#ids}`, height: p.height || DEFAULT_HEIGHT[p.kind] });
         this.sendLayout();
       }
     }
@@ -126,7 +140,7 @@ export class PanelHost {
     else this.#series.clear();
     for (const s of this.#specs) {
       if (s.kind === "plot") void this.#plot(s);
-      else void this.#frame(s.id);  // live messages' keys do not repeat (LiveFile.keyOf)
+      else void this.#frame(s.id); // live messages' keys do not repeat (LiveFile.keyOf)
     }
   }
 
@@ -143,7 +157,12 @@ export class PanelHost {
         continue;
       }
       const series = p.kind === "plot" ? (p.series ?? []).filter((s) => topics.has(s.topic)) : undefined;
-      this.#specs.push({ ...p, id: `p${++this.#ids}`, ...(series ? { series } : {}), height: p.height || DEFAULT_HEIGHT[p.kind] });
+      this.#specs.push({
+        ...p,
+        id: `p${++this.#ids}`,
+        ...(series ? { series } : {}),
+        height: p.height || DEFAULT_HEIGHT[p.kind],
+      });
     }
     this.#source = source;
   }
@@ -163,7 +182,13 @@ export class PanelHost {
   }
 
   layoutView(): LayoutView {
-    return { panels: this.#specs, source: this.#source, project: this.#project, projectExists: this.#projectExists, skipped: this.#hidden.length };
+    return {
+      panels: this.#specs,
+      source: this.#source,
+      project: this.#project,
+      projectExists: this.#projectExists,
+      skipped: this.#hidden.length,
+    };
   }
 
   sendLayout() {
@@ -200,8 +225,13 @@ export class PanelHost {
         return target.id;
       }
     } else if (!kindsFor(type).includes(kind)) return undefined;
-    const spec: PanelSpec = { id: `p${++this.#ids}`, kind, topic: kind === "plot" ? "" : topic, height: DEFAULT_HEIGHT[kind],
-                              ...(kind === "plot" ? { series: [{ topic, field: field! }] } : {}) };
+    const spec: PanelSpec = {
+      id: `p${++this.#ids}`,
+      kind,
+      topic: kind === "plot" ? "" : topic,
+      height: DEFAULT_HEIGHT[kind],
+      ...(kind === "plot" ? { series: [{ topic, field: field! }] } : {}),
+    };
     this.#specs.push(spec);
     this.#changed();
     void this.#refresh(spec);
@@ -236,7 +266,12 @@ export class PanelHost {
       if (key !== st.key) {
         st.key = key;
         st.sentAt = Date.now();
-        this.post({ op: "frame", id, seq: ++st.seq, frame: frame.kind === "cloud" && frame.cloud ? { ...frame, cloud: packCloud(frame.cloud) } : frame });
+        this.post({
+          op: "frame",
+          id,
+          seq: ++st.seq,
+          frame: frame.kind === "cloud" && frame.cloud ? { ...frame, cloud: packCloud(frame.cloud) } : frame,
+        });
       }
     } finally {
       st.busy = false;
@@ -280,7 +315,12 @@ export class PanelHost {
       got.forEach((g, i) => this.#series.set(key(missing[i]), g));
     }
     if (!this.#specs.includes(s)) return;
-    this.post({ op: "frame", id: s.id, seq: 0, frame: { kind: "plot", series: (s.series ?? []).map((w) => this.#series.get(key(w))!) } });
+    this.post({
+      op: "frame",
+      id: s.id,
+      seq: 0,
+      frame: { kind: "plot", series: (s.series ?? []).map((w) => this.#series.get(key(w))!) },
+    });
   }
 
   // Handles the page's panel messages; false: not one of them
@@ -319,11 +359,15 @@ export class PanelHost {
       }
       case "view": {
         const was = this.#views.get(m.id);
-        const v = { width: Math.max(1, Math.round(m.view.width)), height: Math.max(1, Math.round(m.view.height)), full: !!m.view.full };
+        const v = {
+          width: Math.max(1, Math.round(m.view.width)),
+          height: Math.max(1, Math.round(m.view.height)),
+          full: !!m.view.full,
+        };
         this.#views.set(m.id, v);
         if (was && was.width === v.width && was.height === v.height && was.full === v.full) return true;
         const st = this.#state.get(m.id);
-        if (st) st.sentAt = 0;  // the frame at the new size, not once the last one is drawn
+        if (st) st.sentAt = 0; // the frame at the new size, not once the last one is drawn
         void this.#frame(m.id);
         return true;
       }
@@ -378,11 +422,13 @@ export class PanelHost {
       await fs.rename(tmp, this.#project);
     } catch (e) {
       await fs.rm(tmp, { force: true }).catch(() => {});
-      void vscode.window.showErrorMessage(`fw viewer: cannot save the layout to ${this.#project}: ${(e as Error).message}`);
+      void vscode.window.showErrorMessage(
+        `fw viewer: cannot save the layout to ${this.#project}: ${(e as Error).message}`,
+      );
       return false;
     }
     this.#projectExists = true;
-    void this.store?.update(this.#storeKey, undefined);  // this machine follows the project's again
+    void this.store?.update(this.#storeKey, undefined); // this machine follows the project's again
     this.#source = "project";
     this.sendLayout();
     return true;

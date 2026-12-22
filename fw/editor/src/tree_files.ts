@@ -4,7 +4,7 @@ import * as path from "node:path";
 import type { PaletteItem } from "../shared/protocol";
 
 export const TREE_SUFFIX = ".tree.yaml";
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;  // a block's name, as graph_edits takes it
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/; // a block's name, as graph_edits takes it
 
 // Every *.tree.yaml under graphs/, relative to it with / between folders, sorted; a SubTree's file too, since any tree
 // can be a root. Folders starting with a dot are not looked in.
@@ -29,9 +29,11 @@ export function listTreeFiles(graphsDir: string): string[] {
 }
 
 export function treePaletteItems(files: string[]): PaletteItem[] {
-  return files.map((name) => (name.startsWith("pkg://")
-    ? { group: name.slice(6, name.indexOf("/", 6)), section: "tree", key: "tree", name }  // an installed one, under its package
-    : { group: "tree", section: "tree", key: "tree", name }));
+  return files.map((name) =>
+    name.startsWith("pkg://")
+      ? { group: name.slice(6, name.indexOf("/", 6)), section: "tree", key: "tree", name } // an installed one, under its package
+      : { group: "tree", section: "tree", key: "tree", name },
+  );
 }
 
 // The trees installed packages offer, as pkg://<pkg>/<rel>.tree.yaml: share/<pkg>/trees/ of each prefix

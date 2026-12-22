@@ -8,7 +8,7 @@ import { decoderFor } from "./ros";
 export interface ChannelIndexLike {
   readonly length: number;
   timeAt(position: number): bigint;
-  lastAtOrBefore(t: bigint): number;  // a position, -1: none
+  lastAtOrBefore(t: bigint): number; // a position, -1: none
 }
 
 export interface RecordingSource {
@@ -28,8 +28,8 @@ export interface RecordingSource {
   fileOrder(channel: number, position: number): [number, number];
   attachment(name: string): Promise<Uint8Array | undefined>;
   close(): Promise<void>;
-  value?(channel: number, position: number): unknown;  // already decoded, if it keeps that
-  keyOf?(channel: number, position: number): string;  // which message it is, while positions move
+  value?(channel: number, position: number): unknown; // already decoded, if it keeps that
+  keyOf?(channel: number, position: number): string; // which message it is, while positions move
   // Its arrival number, growing along a channel (a live window): what came since is told from what was there
   seqOf?(channel: number, position: number): number;
   // Messages per bin over [start, end], when the source can count them without reading each (a live window)
@@ -40,7 +40,7 @@ export interface RecordingSource {
 }
 
 export interface ReplayBlock {
-  id: string;  // box/block, with #2, #3 ... when another file has the same block (a restart)
+  id: string; // box/block, with #2, #3 ... when another file has the same block (a restart)
   file: RecordingSource;
   bt: BtBlock;
 }
@@ -53,7 +53,7 @@ export interface ReplayChannel {
 const SUFFIX: Record<string, BtEvent["kind"]> = { _trace: "trace", _checkpoint: "checkpoint", _tree_info: "info" };
 
 function blockOf(c: ChannelInfo): { box: string; block: string; port: string } {
-  const parts = c.topic.split("/");  // /fw/tap/<box>/<block>/<port>
+  const parts = c.topic.split("/"); // /fw/tap/<box>/<block>/<port>
   return {
     box: c.metadata.fw_box ?? parts[3] ?? "",
     block: c.metadata.fw_block ?? parts[parts.length - 2] ?? "",
@@ -89,7 +89,8 @@ async function loadBlocks(file: RecordingSource, kept: Map<string, BtBlock>): Pr
     const items: { order: [number, number]; kind: BtEvent["kind"]; channel: ChannelInfo; position: number }[] = [];
     for (const c of g.channels) {
       const n = file.index.get(c.id)?.length ?? 0;
-      for (let p = 0; p < n; p++) items.push({ order: file.fileOrder(c.id, p), kind: SUFFIX[blockOf(c).port], channel: c, position: p });
+      for (let p = 0; p < n; p++)
+        items.push({ order: file.fileOrder(c.id, p), kind: SUFFIX[blockOf(c).port], channel: c, position: p });
     }
     if (!items.some((x) => x.kind !== "info")) continue;
     items.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1]);
@@ -108,12 +109,12 @@ async function loadBlocks(file: RecordingSource, kept: Map<string, BtBlock>): Pr
 export class Replay {
   readonly files: RecordingSource[];
   readonly blocks: ReplayBlock[] = [];
-  readonly errors: string[] = [];  // per file: why it could not be read, or where its scan stopped
-  start = 0n;  // of all the files' messages
+  readonly errors: string[] = []; // per file: why it could not be read, or where its scan stopped
+  start = 0n; // of all the files' messages
   end = 0n;
   #cursor = 0n;
   #listeners = new Set<(t: bigint) => void>();
-  #kept = new Map<RecordingSource, Map<string, BtBlock>>();  // see loadBlocks
+  #kept = new Map<RecordingSource, Map<string, BtBlock>>(); // see loadBlocks
 
   private constructor(files: RecordingSource[]) {
     this.files = files;
@@ -176,8 +177,7 @@ export class Replay {
       if (f.end !== undefined) times.push(f.end);
     }
     // A tree's stamps may lie outside the logTimes of other channels: the axis covers both
-    for (const b of r.blocks)
-      for (const s of b.bt.segments) times.push(s.start, s.end);
+    for (const b of r.blocks) for (const s of b.bt.segments) times.push(s.start, s.end);
     if (times.length) {
       r.start = times.reduce((a, b) => (b < a ? b : a));
       r.end = times.reduce((a, b) => (b > a ? b : a));
@@ -229,13 +229,21 @@ export class Replay {
   }
 
   // The last message on a topic at or before a time, over every file, decoded; none: not recorded then
-  async readChannel(topic: string, t: bigint): Promise<{ logTime: bigint; publishTime: bigint; value: unknown; file: string } | undefined> {
+  async readChannel(
+    topic: string,
+    t: bigint,
+  ): Promise<{ logTime: bigint; publishTime: bigint; value: unknown; file: string } | undefined> {
     const m = await this.messageAt(topic, t);
     return m && { logTime: m.logTime, publishTime: m.publishTime, value: m.value, file: m.file };
   }
 
   // The same, with which message it is (key: the same message, the same key) and its channel's type
-  async messageAt(topic: string, t: bigint): Promise<{ key: string; logTime: bigint; publishTime: bigint; value: unknown; file: string; type: string } | undefined> {
+  async messageAt(
+    topic: string,
+    t: bigint,
+  ): Promise<
+    { key: string; logTime: bigint; publishTime: bigint; value: unknown; file: string; type: string } | undefined
+  > {
     let best: { f: RecordingSource; c: ChannelInfo; p: number; time: bigint } | undefined;
     for (const f of this.files)
       for (const c of f.channels.values()) {
@@ -247,8 +255,14 @@ export class Replay {
     if (!best) return undefined;
     const m = await best.f.message(best.c.id, best.p);
     const key = best.f.keyOf?.(best.c.id, best.p) ?? `${best.c.id}:${best.p}`;
-    return { key: `${this.files.indexOf(best.f)}:${key}`, logTime: m.logTime, publishTime: m.publishTime,
-             value: best.f.value?.(best.c.id, best.p) ?? decoderFor(best.c)(m.data), file: best.f.path, type: best.c.schemaName };
+    return {
+      key: `${this.files.indexOf(best.f)}:${key}`,
+      logTime: m.logTime,
+      publishTime: m.publishTime,
+      value: best.f.value?.(best.c.id, best.p) ?? decoderFor(best.c)(m.data),
+      file: best.f.path,
+      type: best.c.schemaName,
+    };
   }
 
   // The type of a topic's channel (the first file's that has it); undefined: not recorded
@@ -259,7 +273,11 @@ export class Replay {
 
   // Every message on a topic over all the files, in logTime order (a curve's whole channel); a decoder's error
   // is thrown before the first message. progress: messages done, of all.
-  async eachMessage(topic: string, fn: (logTime: bigint, value: unknown) => void, progress?: (done: number, total: number) => void): Promise<void> {
+  async eachMessage(
+    topic: string,
+    fn: (logTime: bigint, value: unknown) => void,
+    progress?: (done: number, total: number) => void,
+  ): Promise<void> {
     const all: { time: bigint; f: RecordingSource; c: ChannelInfo; p: number }[] = [];
     for (const f of this.files)
       for (const c of f.channels.values()) {

@@ -5,15 +5,9 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import {
-  buildEditPlanDiffs,
-  manifestBlockToSpec,
-} from "../shared/spec_edit_model";
+import { buildEditPlanDiffs, manifestBlockToSpec } from "../shared/spec_edit_model";
 import { defaultSpecForKind } from "../shared/spec_model";
-import {
-  filterSpecBySchema,
-  isBlockKind,
-} from "../shared/spec_protocol";
+import { filterSpecBySchema, isBlockKind } from "../shared/spec_protocol";
 import type {
   FromSpecWebview,
   LibraryGroupId,
@@ -106,9 +100,16 @@ export class SpecEditorSession {
 
   // Test overrides (same pattern as CanvasSession)
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
-  confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
+  confirmBuild = async (message: string, actions: string[]) =>
+    vscode.window.showInformationMessage(message, ...actions);
   build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
-    runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
+    runFw(["build", "--packages-select", pkg], {
+      cwd: workspace,
+      env,
+      signal,
+      program: "colcon",
+      timeoutMs: BUILD_TIMEOUT_MS,
+    });
   openFile = async (absPath: string, line?: number, col?: number): Promise<void> => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absPath));
     const ln = Math.max(0, (line ?? 1) - 1);
@@ -444,7 +445,8 @@ export class SpecEditorSession {
     if (this.disposed || ac.signal.aborted) return;
 
     const unsaved = this.unsavedFiles();
-    const cachedTypes = Object.keys(unsaved).length === 0 ? this.editor.specClient.cachedTypes(this.options.root, env) : null;
+    const cachedTypes =
+      Object.keys(unsaved).length === 0 ? this.editor.specClient.cachedTypes(this.options.root, env) : null;
     const schemaPromise = this.editor.specClient.schema(this.options.root, env, ac.signal);
     const typesPromise = this.editor.specClient.types(this.options.root, env, unsaved, ac.signal);
 
@@ -486,7 +488,9 @@ export class SpecEditorSession {
     if (!cachedTypes) {
       const raced = await Promise.race([
         typesPromise.then((res) => ({ kind: "done" as const, res })),
-        new Promise<{ kind: "timeout" }>((resolve) => setTimeout(() => resolve({ kind: "timeout" }), INIT_TYPES_WAIT_MS)),
+        new Promise<{ kind: "timeout" }>((resolve) =>
+          setTimeout(() => resolve({ kind: "timeout" }), INIT_TYPES_WAIT_MS),
+        ),
       ]);
       if (this.disposed || ac.signal.aborted) return;
       if (raced.kind === "done") {
@@ -501,7 +505,9 @@ export class SpecEditorSession {
     const pkg = readPackageName(this.options.root);
     const defaultKind: SpecKind = this.options.initialKind ?? (this.options.mode === "symbol" ? "algorithm" : "type");
     const effectiveMode: SpecEditorMode = loadedEdit ? loadedEdit.mode : this.options.mode;
-    const initialSpec = loadedEdit ? loadedEdit.spec : (this.options.initialSpec ?? defaultSpecForKind(defaultKind, pkg));
+    const initialSpec = loadedEdit
+      ? loadedEdit.spec
+      : (this.options.initialSpec ?? defaultSpecForKind(defaultKind, pkg));
 
     if (loadedEdit && !this.options.title) {
       const nm = typeof initialSpec.name === "string" && initialSpec.name ? initialSpec.name : "Block";
@@ -554,7 +560,8 @@ export class SpecEditorSession {
     const { env } = await this.resolveEnv();
     const spec = filterSpecBySchema(rawSpec, this.schema);
     const unsaved = this.unsavedFiles();
-    const editArg = this.options.editTarget && !subView ? { target: this.options.editTarget, renames: renames ?? [] } : undefined;
+    const editArg =
+      this.options.editTarget && !subView ? { target: this.options.editTarget, renames: renames ?? [] } : undefined;
     const res = await this.editor.specClient.check(this.options.root, env, spec, unsaved, ac.signal, editArg);
     if (ac.signal.aborted || this.disposed) return;
     if (res.ok) {
@@ -564,7 +571,11 @@ export class SpecEditorSession {
     }
   }
 
-  private async runPreviewApply(seq: number, rawSpec: Record<string, unknown>, renames: SpecRenamePair[]): Promise<void> {
+  private async runPreviewApply(
+    seq: number,
+    rawSpec: Record<string, unknown>,
+    renames: SpecRenamePair[],
+  ): Promise<void> {
     if (!this.schema || !this.options.editTarget) return;
     this.previewing?.abort();
     const ac = new AbortController();
@@ -614,7 +625,11 @@ export class SpecEditorSession {
     this.post({ type: "applyPreview", seq, plan: res.data, diffs, error: null });
   }
 
-  private async runApply(rawSpec: Record<string, unknown>, renames: SpecRenamePair[], buildAfter: boolean): Promise<void> {
+  private async runApply(
+    rawSpec: Record<string, unknown>,
+    renames: SpecRenamePair[],
+    buildAfter: boolean,
+  ): Promise<void> {
     if (!this.schema || !this.options.editTarget) {
       this.post({ type: "error", message: "Edit target is not loaded." });
       return;

@@ -9,7 +9,17 @@ import type { Point } from "../ortho_route";
 import { foldedInto, isLoopId, loopGroup } from "../group_view";
 import type { Pin } from "../group_view";
 import { BOX_ID, EMPTY_BOX, GROUP_ID, GROUP_MARGIN, GROUP_TITLE, MARGIN, PIN_ROOM, TITLE, isGroupId } from "./model";
-import type { AnyNode, BlockNode, BoxNode, GroupNode, LoopNode, ResourceNode, Routes, UriNode, WorldNode } from "./model";
+import type {
+  AnyNode,
+  BlockNode,
+  BoxNode,
+  GroupNode,
+  LoopNode,
+  ResourceNode,
+  Routes,
+  UriNode,
+  WorldNode,
+} from "./model";
 import { edgeKey, markClass } from "./contexts";
 import type { ProblemIndex } from "./contexts";
 
@@ -21,8 +31,12 @@ export function toPinEdges(group: string, pins: { inputs: Pin[]; outputs: Pin[] 
   const edge = (p: Pin, out: boolean): Edge => {
     const [block, port] = at(p.port.name);
     return {
-      id: PIN_EDGE + p.port.name, type: "ortho", className: `edge-pin${p.locked ? " edge-pin-locked" : ""}`, deletable: !p.locked,
-      ...(out ? { source: block, sourceHandle: port, target: GROUP_ID + group, targetHandle: `out:${p.port.name}` }
+      id: PIN_EDGE + p.port.name,
+      type: "ortho",
+      className: `edge-pin${p.locked ? " edge-pin-locked" : ""}`,
+      deletable: !p.locked,
+      ...(out
+        ? { source: block, sourceHandle: port, target: GROUP_ID + group, targetHandle: `out:${p.port.name}` }
         : { source: GROUP_ID + group, sourceHandle: `in:${p.port.name}`, target: block, targetHandle: port }),
       data: { port: p.port.name },
     };
@@ -35,13 +49,29 @@ export function toPinEdges(group: string, pins: { inputs: Pin[]; outputs: Pin[] 
 export function toNodes(graph: GraphView, group: string | null): AnyNode[] {
   return [
     ...graph.uris.map((u): UriNode => ({ id: u.id, type: "uri", position: { x: u.x, y: u.y }, data: { uri: u } })),
-    ...graph.resources.map((r): ResourceNode => ({ id: r.id, type: "resource", position: { x: r.x, y: r.y }, data: { resource: r } })),
-    ...graph.blocks.map((b): BlockNode | LoopNode => (b.kind === "loop"
-      ? { id: b.id, type: "loop", position: { x: b.x, y: b.y }, data: { block: b } }
-      : { id: b.id, type: "block", position: { x: b.x, y: b.y }, data: { block: b } })),
+    ...graph.resources.map((r): ResourceNode => ({
+      id: r.id,
+      type: "resource",
+      position: { x: r.x, y: r.y },
+      data: { resource: r },
+    })),
+    ...graph.blocks.map((b): BlockNode | LoopNode =>
+      b.kind === "loop"
+        ? { id: b.id, type: "loop", position: { x: b.x, y: b.y }, data: { block: b } }
+        : { id: b.id, type: "block", position: { x: b.x, y: b.y }, data: { block: b } },
+    ),
     // last: the graph's own nodes come first in the page
     ...(group === null && !graph.subgraph
-      ? [{ id: WORLD_ID, type: "world", position: { x: graph.world.x, y: graph.world.y }, data: { world: graph.world }, deletable: false } as WorldNode] : []),
+      ? [
+          {
+            id: WORLD_ID,
+            type: "world",
+            position: { x: graph.world.x, y: graph.world.y },
+            data: { world: graph.world },
+            deletable: false,
+          } as WorldNode,
+        ]
+      : []),
   ];
 }
 
@@ -55,8 +85,14 @@ type Rect = { x: number; y: number; width: number; height: number };
 // with nothing in it sits below the others.
 // side: how far a group's outline is from its blocks at the left and the right. lines: by box, the lines from one of its
 // nodes to another: the frame holds them too, so that a line going round its blocks is not drawn on the frame.
-function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set(), side = GROUP_MARGIN, pinHeight = 0,
-                  lines: Map<string, Point[][]> = new Map()): Map<string, Rect | null> {
+function boxRects(
+  graph: GraphView,
+  nodes: AnyNode[],
+  leaveOut: Set<string> = new Set(),
+  side = GROUP_MARGIN,
+  pinHeight = 0,
+  lines: Map<string, Point[][]> = new Map(),
+): Map<string, Rect | null> {
   const out = new Map<string, Rect | null>();
   for (const box of graph.boxes) {
     const members = nodes.filter((n) => n.type !== "uri" && boxOfNode(graph, n.id) === box && !leaveOut.has(n.id));
@@ -83,18 +119,42 @@ function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = ne
       right = Math.max(right, p.x);
       bottom = Math.max(bottom, p.y);
     }
-    out.set(box, { x: left - MARGIN, y: top - MARGIN - TITLE, width: right - left + 2 * MARGIN, height: bottom - top + 2 * MARGIN + TITLE });
+    out.set(box, {
+      x: left - MARGIN,
+      y: top - MARGIN - TITLE,
+      width: right - left + 2 * MARGIN,
+      height: bottom - top + 2 * MARGIN + TITLE,
+    });
   }
   return out;
 }
 
-export function toFrames(graph: GraphView, nodes: AnyNode[], budget: ThreadBudget | null, target: string | null, selected: Set<string>, side = GROUP_MARGIN, pinHeight = 0,
-                  lines: Map<string, Point[][]> = new Map()): BoxNode[] {
+export function toFrames(
+  graph: GraphView,
+  nodes: AnyNode[],
+  budget: ThreadBudget | null,
+  target: string | null,
+  selected: Set<string>,
+  side = GROUP_MARGIN,
+  pinHeight = 0,
+  lines: Map<string, Point[][]> = new Map(),
+): BoxNode[] {
   const rects = boxRects(graph, nodes, new Set(), side, pinHeight, lines);
   // An empty box goes below what is placed, the robot node too: in a new graph both would be at the corner
   const world = nodes.find((n) => n.type === "world");
-  const placed = [...[...rects.values()].filter((r): r is Rect => r !== null),
-    ...(world ? [{ x: world.position.x, y: world.position.y, width: world.measured?.width ?? 190, height: world.measured?.height ?? 120 }] : [])];
+  const placed = [
+    ...[...rects.values()].filter((r): r is Rect => r !== null),
+    ...(world
+      ? [
+          {
+            x: world.position.x,
+            y: world.position.y,
+            width: world.measured?.width ?? 190,
+            height: world.measured?.height ?? 120,
+          },
+        ]
+      : []),
+  ];
   const emptyY = placed.length > 0 ? Math.max(...placed.map((r) => r.y + r.height)) + MARGIN * 2 : 0;
   let emptyX = placed.length > 0 ? Math.min(...placed.map((r) => r.x)) : 0;
   const frames: BoxNode[] = [];
@@ -112,13 +172,23 @@ export function toFrames(graph: GraphView, nodes: AnyNode[], budget: ThreadBudge
       dragHandle: ".box-head",
       connectable: false,
       selected: selected.has(id),
-      data: { box, threads: budget?.boxes.find((b) => b.name === box)?.threads ?? null, empty: !rect, target: target === box },
+      data: {
+        box,
+        threads: budget?.boxes.find((b) => b.name === box)?.threads ?? null,
+        empty: !rect,
+        target: target === box,
+      },
     });
   }
   return frames;
 }
 
-export function boxAt(graph: GraphView, nodes: AnyNode[], at: { x: number; y: number }, leaveOut: Set<string> = new Set()): string | null {
+export function boxAt(
+  graph: GraphView,
+  nodes: AnyNode[],
+  at: { x: number; y: number },
+  leaveOut: Set<string> = new Set(),
+): string | null {
   const rects = boxRects(graph, nodes, leaveOut);
   const frames = toFrames(graph, nodes, null, null, new Set());
   for (const box of graph.boxes) {
@@ -127,14 +197,21 @@ export function boxAt(graph: GraphView, nodes: AnyNode[], at: { x: number; y: nu
     const r = rects.get(box);
     const empty = frames.find((f) => f.data.box === box && f.data.empty);
     const shape = r ?? (empty ? { ...empty.position, width: empty.width!, height: empty.height! } : null);
-    if (shape && at.x >= shape.x && at.x <= shape.x + shape.width && at.y >= shape.y && at.y <= shape.y + shape.height) return box;
+    if (shape && at.x >= shape.x && at.x <= shape.x + shape.width && at.y >= shape.y && at.y <= shape.y + shape.height)
+      return box;
   }
   return null;
 }
 
 // A group's outline is its blocks, with a margin and its title, as a box's frame is
 // pinHeight: in a group's tab, how tall its pins make it (pinNeed): the outline holds them, with room below the last
-function groupRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set(), side = GROUP_MARGIN, pinHeight = 0): Map<string, Rect | null> {
+function groupRects(
+  graph: GraphView,
+  nodes: AnyNode[],
+  leaveOut: Set<string> = new Set(),
+  side = GROUP_MARGIN,
+  pinHeight = 0,
+): Map<string, Rect | null> {
   const out = new Map<string, Rect | null>();
   for (const g of graph.groups) {
     const members = nodes.filter((n) => g.blocks.includes(n.id) && !leaveOut.has(n.id));
@@ -152,7 +229,14 @@ function groupRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = 
   return out;
 }
 
-export function toGroupFrames(graph: GraphView, nodes: AnyNode[], target: string | null, selected: Set<string>, pins: { inputs: Pin[]; outputs: Pin[] } | null = null, pinHeight = 0): GroupNode[] {
+export function toGroupFrames(
+  graph: GraphView,
+  nodes: AnyNode[],
+  target: string | null,
+  selected: Set<string>,
+  pins: { inputs: Pin[]; outputs: Pin[] } | null = null,
+  pinHeight = 0,
+): GroupNode[] {
   const frames: GroupNode[] = [];
   for (const [id, r] of groupRects(graph, nodes, new Set(), pins ? PIN_ROOM : GROUP_MARGIN, pinHeight)) {
     if (!r) continue;
@@ -164,10 +248,15 @@ export function toGroupFrames(graph: GraphView, nodes: AnyNode[], target: string
       width: r.width,
       height: r.height,
       zIndex: -1,
-      dragHandle: ".group-head",  // as a box's: its title carries its blocks
+      dragHandle: ".group-head", // as a box's: its title carries its blocks
       connectable: false,
       selected: selected.has(GROUP_ID + id),
-      data: { group, box: graph.blocks.find((b) => b.id === group.blocks[0])?.box ?? null, target: target === id, pins },
+      data: {
+        group,
+        box: graph.blocks.find((b) => b.id === group.blocks[0])?.box ?? null,
+        target: target === id,
+        pins,
+      },
     });
   }
   return frames;
@@ -175,12 +264,29 @@ export function toGroupFrames(graph: GraphView, nodes: AnyNode[], target: string
 
 // What a drag changes of the groups, as with boxes: the blocks dropped on a group's node go in it; dropped anywhere
 // else they only move. A block leaves its group from its details, in the group's tab.
-export function groupMoves(graph: GraphView, nodes: AnyNode[], at: { x: number; y: number }, dragged: string[]): { nodes: string[]; group: string } | null {
-  const under = nodes.find((n) => n.type === "loop" && !dragged.includes(n.id) && at.x >= n.position.x && at.x <= n.position.x + (n.measured?.width ?? 180)
-    && at.y >= n.position.y && at.y <= n.position.y + (n.measured?.height ?? 80));
+export function groupMoves(
+  graph: GraphView,
+  nodes: AnyNode[],
+  at: { x: number; y: number },
+  dragged: string[],
+): { nodes: string[]; group: string } | null {
+  const under = nodes.find(
+    (n) =>
+      n.type === "loop" &&
+      !dragged.includes(n.id) &&
+      at.x >= n.position.x &&
+      at.x <= n.position.x + (n.measured?.width ?? 180) &&
+      at.y >= n.position.y &&
+      at.y <= n.position.y + (n.measured?.height ?? 80),
+  );
   if (!under) return null;
   const group = loopGroup(under.id);
-  const going = dragged.filter((id) => !isLoopId(id) && graph.blocks.some((b) => b.id === id) && !graph.groups.some((g) => g.id === group && g.blocks.includes(id)));
+  const going = dragged.filter(
+    (id) =>
+      !isLoopId(id) &&
+      graph.blocks.some((b) => b.id === id) &&
+      !graph.groups.some((g) => g.id === group && g.blocks.includes(id)),
+  );
   return going.length > 0 ? { nodes: going, group } : null;
 }
 
@@ -189,13 +295,24 @@ export function toEdges(graph: GraphView, problems: ProblemIndex, dropping: Set<
   const lanes = new Map<string, number>();
   return graph.edges.map((e) => ({
     type: "ortho",
-    className: [e.crossesBoxes ? "edge-cross" : "", markClass(problems.edges.get(edgeKey(e.from, e.to))).trim(), dropping.has(e.id) ? "edge-dropping" : ""].filter(Boolean).join(" "),
+    className: [
+      e.crossesBoxes ? "edge-cross" : "",
+      markClass(problems.edges.get(edgeKey(e.from, e.to))).trim(),
+      dropping.has(e.id) ? "edge-dropping" : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
     id: e.id,
     source: e.source,
     sourceHandle: e.sourcePort,
     target: e.target,
     targetHandle: e.targetPort,
-    data: { from: e.from, to: e.to, route: routes[e.id], lane: lanes.set(e.source, (lanes.get(e.source) ?? -1) + 1).get(e.source)! },
+    data: {
+      from: e.from,
+      to: e.to,
+      route: routes[e.id],
+      lane: lanes.set(e.source, (lanes.get(e.source) ?? -1) + 1).get(e.source)!,
+    },
   }));
 }
 
@@ -217,9 +334,12 @@ export function toBindingEdges(full: GraphView, graph: GraphView, target: Target
       const input = node.inputs.some((p) => p.name === handle);
       if (!r || (!input && !node.outputs.some((p) => p.name === handle))) continue;
       out.push({
-        id: `${SIM_EDGE}${b.id}.${port}`, type: "ortho", className: "edge-sim",
-        ...(input ? { source: WORLD_ID, sourceHandle: res, target: node.id, targetHandle: handle }
-                  : { source: node.id, sourceHandle: handle, target: WORLD_ID, targetHandle: res }),
+        id: `${SIM_EDGE}${b.id}.${port}`,
+        type: "ortho",
+        className: "edge-sim",
+        ...(input
+          ? { source: WORLD_ID, sourceHandle: res, target: node.id, targetHandle: handle }
+          : { source: node.id, sourceHandle: handle, target: WORLD_ID, targetHandle: res }),
         data: { bind: { node: b.id, port } },
       });
     }
@@ -231,7 +351,8 @@ export function sameRoutes(a: Record<string, Point[]>, b: Record<string, Point[]
   const ka = Object.keys(a);
   if (ka.length !== Object.keys(b).length) return false;
   return ka.every((k) => {
-    const p = a[k], q = b[k];
+    const p = a[k],
+      q = b[k];
     return q !== undefined && p.length === q.length && p.every((pt, i) => pt.x === q[i].x && pt.y === q[i].y);
   });
 }
@@ -245,7 +366,11 @@ export function withRoutes(edges: Edge[], auto: Record<string, Point[]>): Edge[]
 }
 
 // Where React Flow puts an edge's end at a handle: the middle of its outer side
-export function handleEnd(n: InternalNode | undefined, type: "source" | "target", handle: string | null | undefined): Point | null {
+export function handleEnd(
+  n: InternalNode | undefined,
+  type: "source" | "target",
+  handle: string | null | undefined,
+): Point | null {
   const all = n?.internals.handleBounds?.[type];
   if (!n || !all || all.length === 0) return null;
   const h = handle ? all.find((x) => x.id === handle) : all[0];
@@ -261,12 +386,22 @@ export function keepState(previous: AnyNode[], next: AnyNode[]): AnyNode[] {
   return next.map((n) => {
     const old = before.get(n.id);
     if (!old) return n;
-    return { ...n, selected: old.selected, measured: old.measured, dragging: old.dragging, position: old.dragging ? old.position : n.position } as AnyNode;
+    return {
+      ...n,
+      selected: old.selected,
+      measured: old.measured,
+      dragging: old.dragging,
+      position: old.dragging ? old.position : n.position,
+    } as AnyNode;
   });
 }
 
 // A folded group's node is not a block: its pin is its block's port, named block.port, which full has
-function inner(full: GraphView, node: string, handle: string | null): [GraphView["blocks"][number] | undefined, string | null] {
+function inner(
+  full: GraphView,
+  node: string,
+  handle: string | null,
+): [GraphView["blocks"][number] | undefined, string | null] {
   if (!isLoopId(node) || !handle?.includes(".")) return [undefined, handle];
   const dot = handle.indexOf(".");
   return [full.blocks.find((x) => x.id === handle.slice(0, dot)), handle.slice(dot + 1)];
@@ -280,7 +415,8 @@ function outType(full: GraphView, graph: GraphView, node: string, handle: string
   const b = graph.blocks.find((x) => x.id === node);
   if (b) return b.outputs.find((p) => p.name === handle) ?? null;
   const r = graph.resources.find((x) => x.id === node);
-  if (r && handle === null) return { name: r.id, role: "output", type: r.type || null, trigger: null, generic: false, unknown: false };
+  if (r && handle === null)
+    return { name: r.id, role: "output", type: r.type || null, trigger: null, generic: false, unknown: false };
   return null;
 }
 
@@ -288,11 +424,16 @@ function outType(full: GraphView, graph: GraphView, node: string, handle: string
 // other rule is fw check's. graph: what the canvas shows, whose ports the line joins; full: the graph's blocks,
 // those a group folds too. A binding to the world names its block's port, and a folded group's node is not its
 // blocks, so the world's rules read full.
-export function wireProblem(full: GraphView, graph: GraphView, c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): string | null {
+export function wireProblem(
+  full: GraphView,
+  graph: GraphView,
+  c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null },
+): string | null {
   if (!c.source || !c.target) return null;
   // To the outline's side in a group's tab: no line, the port is shown on the group's node, where its lines are drawn
   if (isGroupId(c.source) || isGroupId(c.target)) return null;
-  if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE)  // the robot's hardware
+  if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE)
+    // the robot's hardware
     return c.targetHandle ? hardwareProblem(full, c.target, c.targetHandle, true) : null;
   if (c.source !== WORLD_ID && c.target !== WORLD_ID && c.targetHandle) {
     const p = hardwareProblem(full, c.target, c.targetHandle, false);
@@ -300,29 +441,36 @@ export function wireProblem(full: GraphView, graph: GraphView, c: { source: stri
   }
   if (c.source === WORLD_ID || c.target === WORLD_ID) {
     if (c.source === c.target) return "the world is not bound to itself";
-    const [node, port, res] = c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
+    const [node, port, res] =
+      c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
     return port && res ? bindProblem(full, node, port, res) : null;
   }
   const from = outType(full, graph, c.source, c.sourceHandle ?? null);
-  const [into, port] = isLoopId(c.target) ? inner(full, c.target, c.targetHandle ?? null)
+  const [into, port] = isLoopId(c.target)
+    ? inner(full, c.target, c.targetHandle ?? null)
     : [graph.blocks.find((x) => x.id === c.target), c.targetHandle ?? null];
   const to = into?.inputs.find((p) => p.name === port);
   if (!from?.type || !to?.type || from.generic || to.generic || from.type === to.type) return null;
-  if (from.decodes?.includes(to.type)) return null;  // the world's message, decoded into the input's type (fw check's sim)
+  if (from.decodes?.includes(to.type)) return null; // the world's message, decoded into the input's type (fw check's sim)
   return `${endpointText(c.source, c.sourceHandle)} is ${from.type}, ${endpointText(c.target, c.targetHandle)} is ${to.type}`;
 }
 
 // A refused wire, held for a while under the canvas; a binding refused for a missing TypeAdapter offers to write it
 export type Held = { text: string; adapter: { portType: string; msg: string } | null };
-export function heldOf(full: GraphView, graph: GraphView, c: { source: string; sourceHandle: string | null; target: string; targetHandle: string | null }): Held | null {
+export function heldOf(
+  full: GraphView,
+  graph: GraphView,
+  c: { source: string; sourceHandle: string | null; target: string; targetHandle: string | null },
+): Held | null {
   const text = wireProblem(full, graph, c);
   if (text === null) return null;
   const world = (c.source === WORLD_ID || c.target === WORLD_ID) && c.sourceHandle !== HARDWARE_HANDLE;
-  const [node, port, res] = c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
+  const [node, port, res] =
+    c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
   return { text, adapter: world && port && res ? missingAdapter(full, node, port, res) : null };
 }
 
 export function endpointText(node: string, handle: string | null | undefined): string {
-  if (isLoopId(node) && handle) return handle;  // a folded group's port is its block's
+  if (isLoopId(node) && handle) return handle; // a folded group's port is its block's
   return handle ? `${node}.${handle}` : node;
 }

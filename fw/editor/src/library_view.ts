@@ -63,7 +63,7 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
 
   private cache = new Map<string, Promise<ProjectData>>();
   private stamps = new Map<string, string>();
-  private prefixes = new Map<string, string[]>();  // per workspace folder: its AMENT_PREFIX_PATH, once known
+  private prefixes = new Map<string, string[]>(); // per workspace folder: its AMENT_PREFIX_PATH, once known
   private disposables: vscode.Disposable[] = [];
   private debounceTimer: NodeJS.Timeout | undefined;
   private pollTimer: NodeJS.Timeout | undefined;
@@ -138,11 +138,19 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     const env = await this.resolveEnv(root);
     for (const f of vscode.workspace.workspaceFolders ?? []) {
       const folder = f.uri.fsPath;
-      if (root === folder || root.startsWith(folder + path.sep)) this.prefixes.set(folder, amentPrefixes(env, path.join(folder, "install")));
+      if (root === folder || root.startsWith(folder + path.sep))
+        this.prefixes.set(folder, amentPrefixes(env, path.join(folder, "install")));
     }
     const own = readPackageName(root);
     const { subgraphs, trees } = projectAssets(root, own);
-    const failed = (error: string): ProjectData => ({ groups: [], subgraphs, trees, installed: [], installedError: null, error });
+    const failed = (error: string): ProjectData => ({
+      groups: [],
+      subgraphs,
+      trees,
+      installed: [],
+      installedError: null,
+      error,
+    });
     const ac = new AbortController();
     // Check fw_spec schema compatibility first
     const schemaRes = await this.host.specClient.schema(root, env, ac.signal);
@@ -209,12 +217,15 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     }
     if (element.nodeKind === "installed") {
       if (element.error) return [{ nodeKind: "message", text: element.error }];
-      if (element.packages.length === 0) return [{ nodeKind: "message", text: "No other fw packages on AMENT_PREFIX_PATH" }];
+      if (element.packages.length === 0)
+        return [{ nodeKind: "message", text: "No other fw packages on AMENT_PREFIX_PATH" }];
       return element.packages.map((pkg) => ({ nodeKind: "package", root: element.root, pkg }));
     }
     if (element.nodeKind === "package") {
       const assets: LibraryNode[] = installedAssets(element.pkg).map((asset) => ({ nodeKind: "asset", asset }));
-      const types: LibraryNode[] = element.pkg.docsIndex ? [{ nodeKind: "types", root: element.root, pkg: element.pkg }] : [];
+      const types: LibraryNode[] = element.pkg.docsIndex
+        ? [{ nodeKind: "types", root: element.root, pkg: element.pkg }]
+        : [];
       if (assets.length + types.length === 0) return [{ nodeKind: "message", text: "No types, sub-graphs or trees" }];
       return [...types, ...assets];
     }
@@ -249,7 +260,13 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
       t.description = String(g.items.length);
       t.contextValue = `fw.library.group.${g.id}`;
       t.iconPath = new vscode.ThemeIcon(
-        g.id === "blocks" ? "symbol-module" : g.id === "types" ? "symbol-struct" : g.id === "params" ? "settings-gear" : "circuit-board",
+        g.id === "blocks"
+          ? "symbol-module"
+          : g.id === "types"
+            ? "symbol-struct"
+            : g.id === "params"
+              ? "settings-gear"
+              : "circuit-board",
       );
       return t;
     }
@@ -260,7 +277,13 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
       t.tooltip = it.why ? `${it.file}:${it.line}\n${it.why}` : `${it.file}:${it.line} (${it.kind})`;
       t.contextValue = `fw.library.item.${it.group}`;
       t.iconPath = new vscode.ThemeIcon(
-        !it.readable ? "lock" : it.group === "blocks" ? (it.built ? "symbol-class" : "circle-outline") : "symbol-interface",
+        !it.readable
+          ? "lock"
+          : it.group === "blocks"
+            ? it.built
+              ? "symbol-class"
+              : "circle-outline"
+            : "symbol-interface",
       );
       t.command = {
         command: "fw.library.openItem",
@@ -315,7 +338,10 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     if (element.nodeKind === "package") {
       const p = element.pkg;
       const t = new vscode.TreeItem(p.package, vscode.TreeItemCollapsibleState.Collapsed);
-      const flags = [p.abiStatus !== "ok" ? `ABI ${p.abiStatus}` : "", p.shadowed.length > 0 ? `hides ${p.shadowed.length}` : ""].filter(Boolean);
+      const flags = [
+        p.abiStatus !== "ok" ? `ABI ${p.abiStatus}` : "",
+        p.shadowed.length > 0 ? `hides ${p.shadowed.length}` : "",
+      ].filter(Boolean);
       t.description = [p.version ?? "", ...flags].filter(Boolean).join(" · ");
       t.tooltip = packageTooltip(p);
       t.contextValue = "fw.library.package";
@@ -347,7 +373,8 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
   // An installed sub-graph or tree, copied into the project (graphs/subgraphs/ or graphs/trees/) to be changed there,
   // and opened in its editor. Placing the copy means writing its path, not pkg://: the two are different files.
   async copyToProject(asset: AssetEntry, root?: string): Promise<void> {
-    const project = root ?? discoverProjectRoots((vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath))[0]?.root;
+    const project =
+      root ?? discoverProjectRoots((vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath))[0]?.root;
     if (!project) {
       void vscode.window.showWarningMessage("Open a ROS package folder (package.xml) to copy it into.");
       return;
@@ -355,7 +382,9 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     const dir = path.join(project, "graphs", asset.kind === "subgraph" ? "subgraphs" : "trees");
     const target = path.join(dir, path.basename(asset.file));
     if (fs.existsSync(target)) {
-      void vscode.window.showWarningMessage(`${path.relative(project, target)} is there already: rename or remove it first.`);
+      void vscode.window.showWarningMessage(
+        `${path.relative(project, target)} is there already: rename or remove it first.`,
+      );
       return;
     }
     try {
@@ -366,7 +395,13 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
       return;
     }
     this.refresh();
-    await this.openAsset({ ...asset, file: target, ref: path.relative(path.join(project, "graphs"), target).split(path.sep).join("/"), package: readPackageName(project), readOnly: false });
+    await this.openAsset({
+      ...asset,
+      file: target,
+      ref: path.relative(path.join(project, "graphs"), target).split(path.sep).join("/"),
+      package: readPackageName(project),
+      readOnly: false,
+    });
   }
 
   async openSource(item: LibraryEntry): Promise<void> {

@@ -13,7 +13,7 @@ import type { PortRole } from "../shared/protocol";
 export type PortRoleOf = (block: string, port: string) => PortRole | null;
 
 export interface ExtractPorts {
-  inputs: Record<string, string[]>;     // port -> inner block.port
+  inputs: Record<string, string[]>; // port -> inner block.port
   outputs: Record<string, string>;
   resources: Record<string, string[]>;
   calls: Record<string, string>;
@@ -48,10 +48,17 @@ function edgePairs(edges: unknown): { from: string; to: string }[] {
 const nodeOf = (end: string) => (end.includes("://") ? end : end.split(".")[0]);
 const portOf = (end: string) => (end.includes("://") || !end.includes(".") ? "" : end.slice(end.indexOf(".") + 1));
 
-export function extractSubgraph(text: string, names: readonly string[], instance: string, ref: string, roleOf: PortRoleOf,
-                                description = ""): Extracted {
+export function extractSubgraph(
+  text: string,
+  names: readonly string[],
+  instance: string,
+  ref: string,
+  roleOf: PortRoleOf,
+  description = "",
+): Extracted {
   if (names.length === 0) return { error: "choose the blocks to extract" };
-  if (!NAME.test(instance)) return { error: `'${instance}' cannot be an instance's name: lower-case letters, digits and _` };
+  if (!NAME.test(instance))
+    return { error: `'${instance}' cannot be an instance's name: lower-case letters, digits and _` };
   let root: unknown;
   try {
     root = parseYaml(text);
@@ -68,14 +75,19 @@ export function extractSubgraph(text: string, names: readonly string[], instance
     if (!isMap(spec)) continue;
     for (const [name, entry] of Object.entries(isMap(spec.blocks) ? spec.blocks : {})) {
       if (!chosen.has(name)) continue;
-      if (box !== null && box !== b) return { error: `the blocks are in different boxes ('${box}' and '${b}'): a sub-graph runs in one` };
+      if (box !== null && box !== b)
+        return { error: `the blocks are in different boxes ('${box}' and '${b}'): a sub-graph runs in one` };
       box = b;
       if (!isMap(entry)) return { error: `'${name}' is not written as a block` };
       if ("ros" in entry)
-        return { error: `'${name}' is a ROS boundary: its topic and service names are the graph's, so it stays in the graph; extract the blocks around it` };
+        return {
+          error: `'${name}' is a ROS boundary: its topic and service names are the graph's, so it stays in the graph; extract the blocks around it`,
+        };
       const parentKeys = PARENT_KEYS.filter((k) => k in entry);
       if (parentKeys.length > 0)
-        return { error: `'${name}' has ${parentKeys.join(", ")}: a block in a sub-graph cannot; the instance writes them, so take them off first` };
+        return {
+          error: `'${name}' has ${parentKeys.join(", ")}: a block in a sub-graph cannot; the instance writes them, so take them off first`,
+        };
       blocks[name] = entry;
     }
     if (box === b) for (const r of Object.keys(isMap(spec.resources) ? spec.resources : {})) boxResources.add(r);
@@ -86,22 +98,26 @@ export function extractSubgraph(text: string, names: readonly string[], instance
   // Groups: one made only of chosen blocks moves; one with some of them would be split, which is the user's to decide
   const groups: Record<string, unknown> = {};
   for (const [g, spec] of Object.entries(isMap(root.groups) ? root.groups : {})) {
-    const members = isMap(spec) && Array.isArray(spec.blocks) ? spec.blocks.filter((x): x is string => typeof x === "string") : [];
+    const members =
+      isMap(spec) && Array.isArray(spec.blocks) ? spec.blocks.filter((x): x is string => typeof x === "string") : [];
     const inside = members.filter((m) => chosen.has(m));
     if (inside.length === 0) continue;
     if (inside.length < members.length)
-      return { error: `group '${g}' has blocks inside and outside the selection: choose all of ${members.join(", ")}, or none` };
+      return {
+        error: `group '${g}' has blocks inside and outside the selection: choose all of ${members.join(", ")}, or none`,
+      };
     groups[g] = spec;
   }
 
   // Ports, and the parent's edges to the instance
   const ports: ExtractPorts = { inputs: {}, outputs: {}, resources: {}, calls: {}, serves: {} };
   const taken = new Set<string>();
-  const byInner = new Map<string, string>();  // kind + inner end (or resource) -> port
+  const byInner = new Map<string, string>(); // kind + inner end (or resource) -> port
   const portFor = (kind: keyof ExtractPorts, key: string, block: string, port: string): string => {
     const known = byInner.get(`${kind}\0${key}`);
     if (known) return known;
-    let name = NAME.test(port) && !taken.has(port) ? port : `${block}_${port}`.replace(/[^a-z0-9_]/gi, "_").toLowerCase();
+    let name =
+      NAME.test(port) && !taken.has(port) ? port : `${block}_${port}`.replace(/[^a-z0-9_]/gi, "_").toLowerCase();
     for (let i = 2; taken.has(name); i++) name = `${block}_${port}_${i}`;
     taken.add(name);
     byInner.set(`${kind}\0${key}`, name);
@@ -144,7 +160,9 @@ export function extractSubgraph(text: string, names: readonly string[], instance
   // The file
   const portsOut: Record<string, unknown> = {};
   const flowMap = (m: Record<string, string | string[]>, key: "to" | "from") =>
-    Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { [key]: Array.isArray(v) && v.length === 1 ? v[0] : v }]));
+    Object.fromEntries(
+      Object.entries(m).map(([k, v]) => [k, { [key]: Array.isArray(v) && v.length === 1 ? v[0] : v }]),
+    );
   if (Object.keys(ports.inputs).length) portsOut.inputs = flowMap(ports.inputs, "to");
   if (Object.keys(ports.outputs).length) portsOut.outputs = flowMap(ports.outputs, "from");
   if (Object.keys(ports.resources).length) portsOut.resources = flowMap(ports.resources, "to");
@@ -163,7 +181,8 @@ export function extractSubgraph(text: string, names: readonly string[], instance
     for (const item of node?.items ?? []) {
       if (depth === 0 && item.value && typeof item.value === "object") item.value.flow = true;
       else if (depth === 1 && item.value && typeof item.value === "object")
-        for (const sub of (item.value as { items?: { value?: { flow?: boolean } }[] }).items ?? []) if (sub.value && typeof sub.value === "object") sub.value.flow = true;
+        for (const sub of (item.value as { items?: { value?: { flow?: boolean } }[] }).items ?? [])
+          if (sub.value && typeof sub.value === "object") sub.value.flow = true;
     }
   };
   flowAt(["blocks"], 0);

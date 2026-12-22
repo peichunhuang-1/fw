@@ -7,9 +7,9 @@ import type { TreeState } from "./core/bt";
 export const API_VERSION = 1;
 
 export interface ReplayHandle {
-  readonly id: string;  // this replay's, while it is open
-  readonly files: readonly string[];  // a live window: ["live:<graph>"]
-  readonly start: bigint;  // a live window's move as it runs
+  readonly id: string; // this replay's, while it is open
+  readonly files: readonly string[]; // a live window: ["live:<graph>"]
+  readonly start: bigint; // a live window's move as it runs
   readonly end: bigint;
   // A running graph's live window: its history in memory, the cursor at the newest unless moved
   readonly live?: boolean;
@@ -19,7 +19,15 @@ export interface ReplayHandle {
   onCursor(listener: (t: bigint) => void): vscode.Disposable;
   // The behavior blocks: id is box/block (#2 ... when two files have the same block)
   // completions: how many of the root's there are
-  blocks(): { id: string; box: string; block: string; file: string; tree: string; tree_sha256: string; completions: number }[];
+  blocks(): {
+    id: string;
+    box: string;
+    block: string;
+    file: string;
+    tree: string;
+    tree_sha256: string;
+    completions: number;
+  }[];
   // The state at a time (default: the cursor); undefined: no such block
   treeState(block: string, t?: bigint): TreeState | undefined;
   // The next (dir 1, the default) or previous (-1) trace from a time (default: the cursor) changing a node's status
@@ -37,7 +45,10 @@ export interface ReplayHandle {
   topics(): string[];
   onDidClose: vscode.Event<void>;
   // The last message on a topic at or before a time, decoded; undefined: not recorded by then
-  readChannel(topic: string, t?: bigint): Promise<{ logTime: bigint; publishTime: bigint; value: unknown; file: string } | undefined>;
+  readChannel(
+    topic: string,
+    t?: bigint,
+  ): Promise<{ logTime: bigint; publishTime: bigint; value: unknown; file: string } | undefined>;
   // A panel of a topic under the timeline: message, image (Image, CompressedImage), cloud (PointCloud2), or
   // plot of a field (pose.position.x); its id, undefined: not recorded or not of such a type
   openPanel(kind: "message" | "image" | "cloud" | "plot", topic: string, field?: string): string | undefined;

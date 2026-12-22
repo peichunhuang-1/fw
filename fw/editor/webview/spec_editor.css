@@ -6,7 +6,9 @@
   box-sizing: border-box;
 }
 
-html, body, #root {
+html,
+body,
+#root {
   height: 100%;
   margin: 0;
   padding: 0;
@@ -17,7 +19,10 @@ html, body, #root {
   line-height: var(--lh-base);
 }
 
-button, input, select, textarea {
+button,
+input,
+select,
+textarea {
   color: inherit;
   font: inherit;
 }
@@ -186,7 +191,8 @@ button, input, select, textarea {
   font-weight: var(--weight-normal);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
@@ -260,7 +266,8 @@ button, input, select, textarea {
   padding: 0 var(--sp-3);
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
 
@@ -335,8 +342,12 @@ button, input, select, textarea {
   flex-shrink: 0;
 }
 
-.se-dot-error { background: var(--ui-error); }
-.se-dot-warning { background: var(--ui-warn); }
+.se-dot-error {
+  background: var(--ui-error);
+}
+.se-dot-warning {
+  background: var(--ui-warn);
+}
 
 /* ---- Main 2-column Workspace ---- */
 .se-main {
@@ -387,7 +398,9 @@ button, input, select, textarea {
 
 .se-symbol-box.selected {
   border-color: var(--ui-accent);
-  box-shadow: 0 0 0 1px var(--ui-accent), var(--ui-shadow-sm);
+  box-shadow:
+    0 0 0 1px var(--ui-accent),
+    var(--ui-shadow-sm);
 }
 
 .se-symbol-header {
@@ -482,7 +495,8 @@ button, input, select, textarea {
   color: var(--ui-fg);
   max-width: 100%;
   min-width: 0;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out);
 }
 
@@ -526,12 +540,24 @@ button, input, select, textarea {
 }
 
 /* Calibrated muted tag rails (hardware, params, message, type, enum, value) */
-.se-tag-hardware { --se-tag-color: color-mix(in srgb, var(--vscode-charts-orange, #d29922) 82%, var(--ui-surface)); }
-.se-tag-params { --se-tag-color: color-mix(in srgb, var(--vscode-charts-purple, #986ee2) 78%, var(--ui-surface)); }
-.se-tag-message { --se-tag-color: color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 80%, var(--ui-surface)); }
-.se-tag-type { --se-tag-color: color-mix(in srgb, var(--ui-ok) 80%, var(--ui-surface)); }
-.se-tag-enum { --se-tag-color: color-mix(in srgb, var(--vscode-charts-yellow, #bf8700) 80%, var(--ui-surface)); }
-.se-tag-value { --se-tag-color: var(--ui-border-strong); }
+.se-tag-hardware {
+  --se-tag-color: color-mix(in srgb, var(--vscode-charts-orange, #d29922) 82%, var(--ui-surface));
+}
+.se-tag-params {
+  --se-tag-color: color-mix(in srgb, var(--vscode-charts-purple, #986ee2) 78%, var(--ui-surface));
+}
+.se-tag-message {
+  --se-tag-color: color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 80%, var(--ui-surface));
+}
+.se-tag-type {
+  --se-tag-color: color-mix(in srgb, var(--ui-ok) 80%, var(--ui-surface));
+}
+.se-tag-enum {
+  --se-tag-color: color-mix(in srgb, var(--vscode-charts-yellow, #bf8700) 80%, var(--ui-surface));
+}
+.se-tag-value {
+  --se-tag-color: var(--ui-border-strong);
+}
 
 .se-pin-row.se-tagged {
   box-shadow: inset 2px 0 0 var(--se-tag-color);
@@ -567,7 +593,8 @@ button, input, select, textarea {
   border-radius: var(--r-md);
   border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out);
 }
 
@@ -676,7 +703,8 @@ button, input, select, textarea {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out);
 }
 
@@ -1013,7 +1041,8 @@ button, input, select, textarea {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  transition: color var(--dur-fast) var(--ease-out),
+  transition:
+    color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out);
 }
 

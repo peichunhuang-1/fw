@@ -15,7 +15,7 @@ import { isFwLaunch } from "./run_state";
 const FOLLOW_MS = 200;
 const WATCH_MS = 500;
 const KEEP_RECENT = 16 * 1024;
-const KEEP_LOGS = 5;  // earlier runs' output, beside the newest
+const KEEP_LOGS = 5; // earlier runs' output, beside the newest
 
 export function projectRoot(file: string): string {
   let dir = path.dirname(file);
@@ -28,7 +28,9 @@ export function projectRoot(file: string): string {
 }
 
 function commandOf(pid: number): Promise<string> {
-  return new Promise((resolve) => execFile("ps", ["-o", "command=", "-p", String(pid)], (_, out) => resolve(out?.trim() ?? "")));
+  return new Promise((resolve) =>
+    execFile("ps", ["-o", "command=", "-p", String(pid)], (_, out) => resolve(out?.trim() ?? "")),
+  );
 }
 
 export class GraphRun {
@@ -36,11 +38,11 @@ export class GraphRun {
   stopping = false;
   exit: string | null = null;
   failure: string | null = null;
-  recent = "";  // the end of what the terminal shows, for tests
+  recent = ""; // the end of what the terminal shows, for tests
   private log = new LaunchLog();
   private logOffset = 0;
   private logDecoder = new StringDecoder("utf8");
-  private watcher: NodeJS.Timeout | undefined;  // reads for log, with or without a terminal
+  private watcher: NodeJS.Timeout | undefined; // reads for log, with or without a terminal
   private boxes: BoxInfo[] = [];
   private terminal: vscode.Terminal | null = null;
   private writer = new vscode.EventEmitter<string>();
@@ -52,7 +54,10 @@ export class GraphRun {
   private logFile: string;
   private pidFile: string;
 
-  constructor(readonly file: string, private changed: () => void) {
+  constructor(
+    readonly file: string,
+    private changed: () => void,
+  ) {
     const dir = path.join(projectRoot(file), ".fw", "launch");
     const name = `${path.basename(file)}-${crypto.createHash("sha256").update(file).digest("hex").slice(0, 8)}`;
     this.logFile = path.join(dir, `${name}.log`);
@@ -83,11 +88,19 @@ export class GraphRun {
       this.failure = `could not write ${this.logFile}: ${(e as Error).message}`;
       return this.changed();
     }
-    const child = spawn("fw", ["launch", this.file, ...args], { cwd: path.dirname(this.file), env, detached: true, stdio: ["ignore", fd, fd] });
+    const child = spawn("fw", ["launch", this.file, ...args], {
+      cwd: path.dirname(this.file),
+      env,
+      detached: true,
+      stdio: ["ignore", fd, fd],
+    });
     fs.closeSync(fd);
     child.once("error", (e: NodeJS.ErrnoException) => {
       this.child = null;
-      this.failure = e.code === "ENOENT" ? "fw is not on the PATH after sourcing the setup script" : `could not run fw launch: ${e.message}`;
+      this.failure =
+        e.code === "ENOENT"
+          ? "fw is not on the PATH after sourcing the setup script"
+          : `could not run fw launch: ${e.message}`;
       this.changed();
     });
     if (child.pid === undefined) return;
@@ -96,7 +109,8 @@ export class GraphRun {
     child.once("exit", (code, signal) => {
       const stopped = this.stopping;
       this.child = null;
-      if (!stopped && (signal || code !== 0)) this.exit = signal ? `fw launch ended with ${signal}` : `fw launch ended with exit code ${code}`;
+      if (!stopped && (signal || code !== 0))
+        this.exit = signal ? `fw launch ended with ${signal}` : `fw launch ended with exit code ${code}`;
       this.endWatching();
       this.endFollowing(`[fw launch ended: ${signal ?? `exit code ${code}`}]`);
       this.changed();
@@ -131,7 +145,7 @@ export class GraphRun {
   }
 
   async stop(boxes: BoxInfo[]) {
-    if (this.stopping) return;  // one signal: its own flow takes it from there
+    if (this.stopping) return; // one signal: its own flow takes it from there
     this.failure = null;
     if (this.child) {
       this.stopping = true;

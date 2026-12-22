@@ -17,7 +17,7 @@ export function useClickWait(onlyId: string | null, opens: (id: string) => boole
   opensNow.current = opens;
   useEffect(() => {
     const down = (e: MouseEvent) => {
-      if (e.button === 0) setHeld(null);  // a press asks again
+      if (e.button === 0) setHeld(null); // a press asks again
     };
     const double = (e: MouseEvent) => {
       const at = e.target as Element | null;
@@ -32,6 +32,6 @@ export function useClickWait(onlyId: string | null, opens: (id: string) => boole
       window.removeEventListener("dblclick", double, true);
     };
   }, []);
-  useEffect(() => setHeld((h) => (h === onlyId ? h : null)), [onlyId]);  // what is held goes with its selection
+  useEffect(() => setHeld((h) => (h === onlyId ? h : null)), [onlyId]); // what is held goes with its selection
   return onlyId !== null && onlyId !== held ? onlyId : null;
 }

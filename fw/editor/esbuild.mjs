@@ -9,14 +9,22 @@ const host = node("node18", ["mocha"]);
 
 const shipped = [
   await esbuild.build({ ...host, metafile: true, entryPoints: ["src/extension.ts"], outfile: "dist/extension.js" }),
-  await esbuild.build(page("webview/main.tsx", "dist/webview.js")),  // the graph editor's
+  await esbuild.build(page("webview/main.tsx", "dist/webview.js")), // the graph editor's
   await esbuild.build(page("webview/tree.tsx", "dist/tree.js")),
   await esbuild.build(page("webview/spec_editor.tsx", "dist/spec_editor.js")),
 ];
 await esbuild.build({
   ...host,
-  entryPoints: ["test/run.ts", ...globSync("test/unit*.ts"), ...globSync("test/suite/*.ts"), ...globSync("test/e2e/*.ts")],
+  entryPoints: [
+    "test/run.ts",
+    ...globSync("test/unit*.ts"),
+    ...globSync("test/suite/*.ts"),
+    ...globSync("test/e2e/*.ts"),
+  ],
   outdir: "dist/test",
   outbase: "test",
 });
-writeNotices(shipped.map((r) => r.metafile), "dist/THIRD_PARTY_NOTICES.txt");
+writeNotices(
+  shipped.map((r) => r.metafile),
+  "dist/THIRD_PARTY_NOTICES.txt",
+);

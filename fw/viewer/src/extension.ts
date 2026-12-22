@@ -39,8 +39,15 @@ function handle(p: ReplayPanel): ReplayHandle | undefined {
     blocks: () =>
       r.blocks.map((b) => {
         const s = b.bt.stateAt(undefined);
-        return { id: b.id, box: b.bt.box, block: b.bt.block, file: b.file.path, tree: s.tree, tree_sha256: s.tree_sha256,
-                 completions: b.bt.completions.length };
+        return {
+          id: b.id,
+          box: b.bt.box,
+          block: b.bt.block,
+          file: b.file.path,
+          tree: s.tree,
+          tree_sha256: s.tree_sha256,
+          completions: b.bt.completions.length,
+        };
       }),
     treeState: (id, t) => block(id)?.bt.stateAt(t ?? r.cursor),
     nextChange: (id, node, t, dir) => block(id)?.bt.nextChange(node, t ?? r.cursor, dir ?? 1),
@@ -70,7 +77,7 @@ function handle(p: ReplayPanel): ReplayHandle | undefined {
   };
 }
 
-let log: vscode.OutputChannel | undefined;  // what went wrong in a page
+let log: vscode.OutputChannel | undefined; // what went wrong in a page
 
 // The fw editor shows a block's tree, by its command fw.tree.openReplay; nothing of it is imported here
 const editorThere = () => vscode.extensions.getExtension("fw.fw-graph-editor") !== undefined;
@@ -89,7 +96,9 @@ function untrack(p: ReplayPanel) {
 }
 
 function openPanel(context: vscode.ExtensionContext, files: string[], title: string): ReplayPanel {
-  const panel = vscode.window.createWebviewPanel("fw.replay", title, vscode.ViewColumn.Active, { retainContextWhenHidden: true });
+  const panel = vscode.window.createWebviewPanel("fw.replay", title, vscode.ViewColumn.Active, {
+    retainContextWhenHidden: true,
+  });
   const p: ReplayPanel = new ReplayPanel(panel, context.extensionUri, files, () => untrack(p));
   track(p, context);
   return p;
@@ -123,8 +132,16 @@ function openLive(context: vscode.ExtensionContext, stream: AgentStream, graph: 
     return had;
   }
   const cfg = vscode.workspace.getConfiguration("fw.viewer.live");
-  const budgets = { channel: Math.max(1, cfg.get<number>("channelBudgetMB", 16)) * MB, total: Math.max(1, cfg.get<number>("totalBudgetMB", 256)) * MB };
-  const panel = vscode.window.createWebviewPanel("fw.replay", `live · ${path.basename(graph)}`, vscode.ViewColumn.Active, { retainContextWhenHidden: true });
+  const budgets = {
+    channel: Math.max(1, cfg.get<number>("channelBudgetMB", 16)) * MB,
+    total: Math.max(1, cfg.get<number>("totalBudgetMB", 256)) * MB,
+  };
+  const panel = vscode.window.createWebviewPanel(
+    "fw.replay",
+    `live · ${path.basename(graph)}`,
+    vscode.ViewColumn.Active,
+    { retainContextWhenHidden: true },
+  );
   const session = new LiveSession(stream, graph, budgets);
   const p: ReplayPanel = new ReplayPanel(panel, context.extensionUri, [session.file.path], () => untrack(p), session);
   track(p, context);
@@ -135,7 +152,7 @@ export interface TestHooks {
   panels(): ReplayPanel[];
   recordings: RecordingsView;
   stream: AgentStream;
-  link: typeof emulateLink;  // a slow link between host and page (test/suite/remote.bench.ts)
+  link: typeof emulateLink; // a slow link between host and page (test/suite/remote.bench.ts)
 }
 
 export function activate(context: vscode.ExtensionContext): ViewerApi & { __test: TestHooks } {
@@ -156,7 +173,8 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
     // The recordings' context menu; Delete takes what is selected with the item
     vscode.commands.registerCommand("fw.viewer.renameRecording", (item?: Item) => item && view.rename(item)),
     vscode.commands.registerCommand("fw.viewer.deleteRecording", (item?: Item, selected?: Item[]) =>
-      view.delete(selected?.length ? selected : item ? [item] : [])),
+      view.delete(selected?.length ? selected : item ? [item] : []),
+    ),
     vscode.commands.registerCommand("fw.viewer.noteRecording", (item?: Item) => item && view.note(item)),
     vscode.commands.registerCommand("fw.viewer.recoverRecording", (item?: Item) => item && view.recover(item)),
     vscode.commands.registerCommand("fw.viewer.revealRecording", (item?: Item) => {
@@ -169,12 +187,18 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
     }),
     vscode.commands.registerCommand("fw.viewer.openLive", async (graph?: string) => {
       if (graph === undefined) {
-        stream.want("command", true);  // a moment to hear of the running graphs
+        stream.want("command", true); // a moment to hear of the running graphs
         await new Promise((r) => setTimeout(r, stream.connected ? 0 : 500));
         const g = view.liveGraphs();
         stream.want("command", false);
-        if (!g.length) return void vscode.window.showInformationMessage("fw viewer: no graph is running (or fw_agent is not)");
-        const pick = g.length === 1 ? g[0] : await vscode.window.showQuickPick(g.map((x) => ({ label: path.basename(x.graph), description: x.graph, x })));
+        if (!g.length)
+          return void vscode.window.showInformationMessage("fw viewer: no graph is running (or fw_agent is not)");
+        const pick =
+          g.length === 1
+            ? g[0]
+            : await vscode.window.showQuickPick(
+                g.map((x) => ({ label: path.basename(x.graph), description: x.graph, x })),
+              );
         if (!pick) return;
         graph = "x" in pick ? pick.x.graph : pick.graph;
       }
@@ -198,10 +222,10 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
   // A recording being written changes on every flush: its growing size is brought up to date every few seconds, not
   // at each change (each refresh lists every recording and reads every summary). A new or removed one shows at once.
   let pending: NodeJS.Timeout | undefined;
-  let pendingAt = 0;  // when the scheduled refresh runs
+  let pendingAt = 0; // when the scheduled refresh runs
   const refreshIn = (ms: number) => {
     const at = Date.now() + ms;
-    if (pending && pendingAt <= at) return;  // one sooner is already coming
+    if (pending && pendingAt <= at) return; // one sooner is already coming
     if (pending) clearTimeout(pending);
     pendingAt = at;
     pending = setTimeout(() => {
@@ -210,12 +234,21 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
     }, ms);
   };
   const later = () => refreshIn(500);
-  context.subscriptions.push(watcher, watcher.onDidCreate(later), watcher.onDidDelete(later), watcher.onDidChange(() => refreshIn(5000)),
-    { dispose: () => pending && clearTimeout(pending) });
+  context.subscriptions.push(
+    watcher,
+    watcher.onDidCreate(later),
+    watcher.onDidDelete(later),
+    watcher.onDidChange(() => refreshIn(5000)),
+    { dispose: () => pending && clearTimeout(pending) },
+  );
   return {
     apiVersion: API_VERSION,
     openReplay: async (files) => {
-      const p = openPanel(context, files, files.length === 1 ? path.basename(files[0]) : path.basename(path.dirname(files[0])));
+      const p = openPanel(
+        context,
+        files,
+        files.length === 1 ? path.basename(files[0]) : path.basename(path.dirname(files[0])),
+      );
       await p.ready;
       return handle(p);
     },

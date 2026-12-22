@@ -3,10 +3,10 @@
 import type { TreeNodeView, TreeView } from "../shared/tree_protocol";
 
 const CARD_WIDTH = 208;
-const GAP = 28;      // between siblings' subtrees
-const ROW_GAP = 56;  // between rows
-const HEAD = 44;     // a card's kind and name
-const LINE = 20;     // each port or setting under them
+const GAP = 28; // between siblings' subtrees
+const ROW_GAP = 56; // between rows
+const HEAD = 44; // a card's kind and name
+const LINE = 20; // each port or setting under them
 
 export interface Box {
   x: number;
@@ -16,10 +16,10 @@ export interface Box {
 }
 
 export interface Slot {
-  parent: number[] | null;  // null: the root, for a file without one
+  parent: number[] | null; // null: the root, for a file without one
   index: number;
-  x: number;  // its middle
-  y: number;  // its top
+  x: number; // its middle
+  y: number; // its top
   height: number;
 }
 
@@ -33,16 +33,20 @@ export interface TreeLayout {
 export function cardLines(n: TreeNodeView): string[] {
   if (n.ports.length > 0) {
     const arrow = { in: "←", out: "→", inout: "↔", resource: "◇" } as const;
-    return n.ports.filter((p) => p.value !== null)
-      .map((p) => (/^["']?\{.*\}["']?$/.test(p.value!) || p.dir !== "in" ? `${p.name} ${arrow[p.dir]} ${p.value}` : `${p.name} = ${p.value}`));
+    return n.ports
+      .filter((p) => p.value !== null)
+      .map((p) =>
+        /^["']?\{.*\}["']?$/.test(p.value!) || p.dir !== "in"
+          ? `${p.name} ${arrow[p.dir]} ${p.value}`
+          : `${p.name} = ${p.value}`,
+      );
   }
   return n.settings.map((s) => `${s.key}: ${s.text}`);
 }
 
 export const cardHeight = (n: TreeNodeView) => HEAD + LINE * cardLines(n).length;
 
-const takesChild = (n: TreeNodeView) =>
-  n.cls === "control" || (n.cls === "decorator" && n.children.length === 0);
+const takesChild = (n: TreeNodeView) => n.cls === "control" || (n.cls === "decorator" && n.children.length === 0);
 
 export function layoutTree(tree: TreeView): TreeLayout {
   const byId = new Map(tree.nodes.map((n) => [n.id, n]));
@@ -96,8 +100,12 @@ export function layoutTree(tree: TreeView): TreeLayout {
     }
     const kids = n.children.map((c) => boxes.get(c)!);
     for (let i = 0; i <= kids.length; i++) {
-      const x = i === 0 ? kids[0].x - GAP / 2 : i === kids.length ? kids[i - 1].x + CARD_WIDTH + GAP / 2
-        : (kids[i - 1].x + CARD_WIDTH + kids[i].x) / 2;
+      const x =
+        i === 0
+          ? kids[0].x - GAP / 2
+          : i === kids.length
+            ? kids[i - 1].x + CARD_WIDTH + GAP / 2
+            : (kids[i - 1].x + CARD_WIDTH + kids[i].x) / 2;
       slots.push({ parent: n.path, index: i, x, y: top, height: rows[d + 1] ?? HEAD });
     }
   }
@@ -108,7 +116,12 @@ const within = (path: number[], of: number[]) => path.length >= of.length && of.
 
 // The nearest place to drop at (flow coordinates), within reach; for a node being moved, none inside it and none that
 // leaves it where it is
-export function nearestSlot(layout: TreeLayout, at: { x: number; y: number }, moving: number[] | null, reach = 160): Slot | null {
+export function nearestSlot(
+  layout: TreeLayout,
+  at: { x: number; y: number },
+  moving: number[] | null,
+  reach = 160,
+): Slot | null {
   // A tree with no root has one place, and whatever is dropped becomes the root wherever it is let go: the canvas says
   // "drag a node here" in its middle, and the place itself is at the origin, which need not be in view
   if (!moving && layout.slots.length === 1 && layout.slots[0].parent === null) return layout.slots[0];
@@ -119,7 +132,8 @@ export function nearestSlot(layout: TreeLayout, at: { x: number; y: number }, mo
     if (moving && s.parent && moving.length > 0) {
       const parent = moving.slice(0, -1);
       const i = moving[moving.length - 1];
-      if (parent.length === s.parent.length && within(s.parent, parent) && (s.index === i || s.index === i + 1)) continue;
+      if (parent.length === s.parent.length && within(s.parent, parent) && (s.index === i || s.index === i + 1))
+        continue;
     }
     if (moving && s.parent === null) continue;
     const dy = at.y < s.y ? s.y - at.y : at.y > s.y + s.height ? at.y - (s.y + s.height) : 0;

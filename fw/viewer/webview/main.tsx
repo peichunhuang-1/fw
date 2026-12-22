@@ -2,7 +2,16 @@
 // controls, the panels, each block's state at the cursor as fw bt trace prints it, and what the files hold
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { BlockView, ChannelView, FromPage, LayoutView, LiveView, PanelFrame, StateView, ToPage } from "../src/protocol";
+import type {
+  BlockView,
+  ChannelView,
+  FromPage,
+  LayoutView,
+  LiveView,
+  PanelFrame,
+  StateView,
+  ToPage,
+} from "../src/protocol";
 import { unpackCloud } from "../src/core/cloud";
 import { pixelsToRgba } from "../src/core/image";
 import { kindsFor } from "../src/core/kinds";
@@ -23,7 +32,7 @@ type Cursor = Extract<ToPage, { op: "cursor" }>;
 const LABEL = 200;
 const LANE = 28;
 const AXIS_H = 24;
-const DRAW_MS = 30;  // while playing, the cursor is drawn at most this often
+const DRAW_MS = 30; // while playing, the cursor is drawn at most this often
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 const seconds = (ns: number) => (ns / 1e9).toFixed(3);
@@ -38,8 +47,10 @@ function shownErrors(errors: string[]): string[] {
   const cut = errors.map((e) => CUT_OFF.exec(e)).filter((m): m is RegExpExecArray => m !== null);
   if (cut.length < 2) return errors;
   const reasons = [...new Set(cut.map((m) => m[2]))].join("; ");
-  return [...errors.filter((e) => !CUT_OFF.test(e)),
-          `${cut.length} files read up to cutoff (${reasons}): ${cut.map((m) => fileName(m[1])).join(", ")}`];
+  return [
+    ...errors.filter((e) => !CUT_OFF.test(e)),
+    `${cut.length} files read up to cutoff (${reasons}): ${cut.map((m) => fileName(m[1])).join(", ")}`,
+  ];
 }
 const fileName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
@@ -94,7 +105,8 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
   // (600 bars, up to 5000 completions) cost the page more than the data does
   const bars = (density: number[], y: number, cls: string) => {
     const max = Math.max(1, ...density);
-    const w = plot / density.length, bw = Math.max(1, w - 0.5);
+    const w = plot / density.length,
+      bw = Math.max(1, w - 0.5);
     let d = "";
     density.forEach((n, i) => {
       if (!n) return;
@@ -112,33 +124,66 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
           <rect className={isTarget ? "lane-bg-target" : "lane-bg-alt"} x={0} y={y} width={width} height={LANE} />
         )}
         <line className="lane-rule" x1={0} x2={width} y1={y + LANE} y2={y + LANE} />
-        <text className={`lane-label${isTarget ? " lane-label-target" : ""}`} x={12} y={y + LANE / 2 + 4} clipPath="url(#lane-names)">
-          {b.id}<title>{b.id}</title>
+        <text
+          className={`lane-label${isTarget ? " lane-label-target" : ""}`}
+          x={12}
+          y={y + LANE / 2 + 4}
+          clipPath="url(#lane-names)"
+        >
+          {b.id}
+          <title>{b.id}</title>
         </text>
         {b.segments.map((s) => (
-          <rect key={s.index} className={`segment s${s.index % 2}`} x={x(s.start)} y={y + 4} width={Math.max(2, x(s.end) - x(s.start))} height={LANE - 8} rx={2}>
-            <title>Activate {s.index} of {b.segments.length}</title>
+          <rect
+            key={s.index}
+            className={`segment s${s.index % 2}`}
+            x={x(s.start)}
+            y={y + 4}
+            width={Math.max(2, x(s.end) - x(s.start))}
+            height={LANE - 8}
+            rx={2}
+          >
+            <title>
+              Activate {s.index} of {b.segments.length}
+            </title>
           </rect>
         ))}
-        {b.segments.slice(1).map((s) => <line key={`b${s.index}`} className="break" x1={x(s.start)} x2={x(s.start)} y1={y + 2} y2={y + LANE - 2} />)}
+        {b.segments.slice(1).map((s) => (
+          <line key={`b${s.index}`} className="break" x1={x(s.start)} x2={x(s.start)} y1={y + 2} y2={y + LANE - 2} />
+        ))}
         {bars(b.density, y, "tick")}
         {b.gaps.map((g, i) => (
-          <rect key={`g${i}`} className="gap" x={x(g.from)} y={y + 4} width={Math.max(2, x(g.to ?? span) - x(g.from))} height={LANE - 8}>
+          <rect
+            key={`g${i}`}
+            className="gap"
+            x={x(g.from)}
+            y={y + 4}
+            width={Math.max(2, x(g.to ?? span) - x(g.from))}
+            height={LANE - 8}
+          >
             <title>Data missing after tick {g.after}: state unknown until next checkpoint</title>
           </rect>
         ))}
         {b.clockBack.length > 0 && (
-          <path className="clock-back" d={b.clockBack.map((t) => `M${x(t).toFixed(1)},${y + 2}V${y + LANE - 2}`).join("")}>
+          <path
+            className="clock-back"
+            d={b.clockBack.map((t) => `M${x(t).toFixed(1)},${y + 2}V${y + LANE - 2}`).join("")}
+          >
             <title>Clock inconsistent: tick timestamp went backward</title>
           </path>
         )}
         {(["SUCCESS", "FAILURE"] as const).map((result) => {
           const marks = b.completions.filter((c) => (c.result === "SUCCESS") === (result === "SUCCESS"));
-          return marks.length > 0 && (
-            <path key={result} className={result === "SUCCESS" ? "done-ok" : "done-fail"}
-                  d={marks.map((c) => `M${(x(c.t) - 3).toFixed(1)},${y + 3}l6,0l-3,5z`).join("")}>
-              <title>{`Root ${result} (${marks.length})`}</title>
-            </path>
+          return (
+            marks.length > 0 && (
+              <path
+                key={result}
+                className={result === "SUCCESS" ? "done-ok" : "done-fail"}
+                d={marks.map((c) => `M${(x(c.t) - 3).toFixed(1)},${y + 3}l6,0l-3,5z`).join("")}
+              >
+                <title>{`Root ${result} (${marks.length})`}</title>
+              </path>
+            )
           );
         })}
       </g>
@@ -150,8 +195,14 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
       <g key={`${c.file}:${c.topic}`}>
         {k % 2 === 1 && <rect className="lane-bg-alt" x={0} y={y} width={width} height={LANE} />}
         <line className="lane-rule" x1={0} x2={width} y1={y + LANE} y2={y + LANE} />
-        <text className="lane-label channel" x={12} y={y + LANE / 2 + 4} clipPath="url(#lane-names)" data-open={c.topic}
-              onClick={() => kindsFor(c.type)[0] && post({ op: "addPanel", kind: kindsFor(c.type)[0], topic: c.topic })}>
+        <text
+          className="lane-label channel"
+          x={12}
+          y={y + LANE / 2 + 4}
+          clipPath="url(#lane-names)"
+          data-open={c.topic}
+          onClick={() => kindsFor(c.type)[0] && post({ op: "addPanel", kind: kindsFor(c.type)[0], topic: c.topic })}
+        >
           {c.topic.replace(/^\/fw\/tap\//, "")}
           {init.files.length > 1 ? ` · ${fileName(init.files[c.file].path)}` : ""}
           <title>{`${c.topic} (${c.type}, ${c.count} messages) in ${init.files[c.file].path}\nClick to open panel`}</title>
@@ -162,7 +213,15 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
   };
   // Drawn again only when the window, target, or width changed: a cursor that moves moves only its line
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const lanes = useMemo(() => <>{init.blocks.map(blockLane)}{others.map((c, k) => channelLane(c, init.blocks.length + k))}</>, [init, plot, target, width]);
+  const lanes = useMemo(
+    () => (
+      <>
+        {init.blocks.map(blockLane)}
+        {others.map((c, k) => channelLane(c, init.blocks.length + k))}
+      </>
+    ),
+    [init, plot, target, width],
+  );
   const midTick = span / 2;
   return (
     <div className="timeline" ref={ref}>
@@ -170,7 +229,7 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
         width={width}
         height={height}
         onPointerDown={(e) => {
-          if (e.clientX - e.currentTarget.getBoundingClientRect().left < LABEL) return;  // a lane's name: not a time
+          if (e.clientX - e.currentTarget.getBoundingClientRect().left < LABEL) return; // a lane's name: not a time
           dragging.current = true;
           (e.target as Element).setPointerCapture?.(e.pointerId);
           seek(e);
@@ -178,16 +237,32 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
         onPointerMove={(e) => dragging.current && seek(e)}
         onPointerUp={() => (dragging.current = false)}
       >
-        <clipPath id="lane-names"><rect x={0} y={0} width={LABEL - 8} height={height} /></clipPath>
+        <clipPath id="lane-names">
+          <rect x={0} y={0} width={LABEL - 8} height={height} />
+        </clipPath>
         {lanes}
         {init.blocks.length > 0 && others.length > 0 && (
-          <line className="lane-divider" x1={0} x2={width} y1={init.blocks.length * LANE} y2={init.blocks.length * LANE} />
+          <line
+            className="lane-divider"
+            x1={0}
+            x2={width}
+            y1={init.blocks.length * LANE}
+            y2={init.blocks.length * LANE}
+          />
         )}
         <line className="lane-rule" x1={LABEL - 1} x2={LABEL - 1} y1={0} y2={plotBottom} />
         <rect className="axis-bar" x={0} y={plotBottom} width={width} height={AXIS_H} />
-        <text className="axis" x={LABEL} y={plotBottom + 16}>+0.000 s</text>
-        {plot > 260 && <text className="axis" x={LABEL + plot / 2} y={plotBottom + 16} textAnchor="middle">+{seconds(midTick)} s</text>}
-        <text className="axis" x={LABEL + plot} y={plotBottom + 16} textAnchor="end">+{seconds(span)} s</text>
+        <text className="axis" x={LABEL} y={plotBottom + 16}>
+          +0.000 s
+        </text>
+        {plot > 260 && (
+          <text className="axis" x={LABEL + plot / 2} y={plotBottom + 16} textAnchor="middle">
+            +{seconds(midTick)} s
+          </text>
+        )}
+        <text className="axis" x={LABEL + plot} y={plotBottom + 16} textAnchor="end">
+          +{seconds(span)} s
+        </text>
         {cursor && (
           <>
             <line className="cursor" x1={x(cursor.t)} x2={x(cursor.t)} y1={0} y2={plotBottom} />
@@ -215,8 +290,12 @@ function StateTable({ s, canOpenTree }: { s: StateView; canOpenTree: boolean }) 
           {s.tree ? ` · ${s.tree}` : ""}
         </span>
         {canOpenTree && s.tree && (
-          <button className="open-tree" data-act="open-tree" title="Open this tree in fw editor following this replay"
-                  onClick={() => post({ op: "openTree", block: s.id })}>
+          <button
+            className="open-tree"
+            data-act="open-tree"
+            title="Open this tree in fw editor following this replay"
+            onClick={() => post({ op: "openTree", block: s.id })}
+          >
             Open tree
             <Icon name="externalLink" size={12} />
           </button>
@@ -251,7 +330,9 @@ function StateTable({ s, canOpenTree }: { s: StateView; canOpenTree: boolean }) 
             <tbody>
               {s.nodes.map((n, i) => (
                 <tr key={i} className={s.known ? "" : "stale"}>
-                  <td style={{ paddingLeft: 12 + 16 * depth(i) }}>{n.path ? n.path.slice(n.path.lastIndexOf("/") + 1) : `#${i}`}</td>
+                  <td style={{ paddingLeft: 12 + 16 * depth(i) }}>
+                    {n.path ? n.path.slice(n.path.lastIndexOf("/") + 1) : `#${i}`}
+                  </td>
                   <td className="dim">{n.kind}</td>
                   <td>
                     <span className={`st ${n.status}`}>
@@ -260,9 +341,7 @@ function StateTable({ s, canOpenTree }: { s: StateView; canOpenTree: boolean }) 
                     </span>
                   </td>
                   <td>
-                    <span className={`st ${n.last_tick ? n.result : ""}`}>
-                      {n.last_tick ? n.result : "—"}
-                    </span>
+                    <span className={`st ${n.last_tick ? n.result : ""}`}>{n.last_tick ? n.result : "—"}</span>
                   </td>
                   <td className="col-num">{n.last_tick || "—"}</td>
                   <td>{n.ticked ? <span className="tick-mark" title="Ticked on this step" /> : null}</td>
@@ -284,49 +363,68 @@ function LiveBar({ live }: { live: LiveView }) {
       <div className="liveline">
         <span className={`dot ${live.connected && live.boxes.length ? "on" : "off"}`} />
         <span className="live-boxes">
-          {!live.connected ? "fw_agent is not running" : live.boxes.length ? live.boxes.map((b) => `${b.box} (${b.pid})`).join(", ") : "Graph is not running"}
+          {!live.connected
+            ? "fw_agent is not running"
+            : live.boxes.length
+              ? live.boxes.map((b) => `${b.box} (${b.pid})`).join(", ")
+              : "Graph is not running"}
         </span>
-        <button className={live.follow ? "btn-compact" : "btn-compact btn-primary"} data-act="follow" disabled={live.follow}
-                onClick={() => post({ op: "follow", on: true })}
-                title="Keep cursor locked to newest message">
+        <button
+          className={live.follow ? "btn-compact" : "btn-compact btn-primary"}
+          data-act="follow"
+          disabled={live.follow}
+          onClick={() => post({ op: "follow", on: true })}
+          title="Keep cursor locked to newest message"
+        >
           {live.follow ? "Following" : "Jump to live"}
         </button>
         <span className="live-spacer" />
-        <span className="abs ui-num">{size(live.bytes)} buffered{live.dropped ? ` · ${live.dropped} dropped` : ""}</span>
+        <span className="abs ui-num">
+          {size(live.bytes)} buffered{live.dropped ? ` · ${live.dropped} dropped` : ""}
+        </span>
       </div>
       {live.connected && live.boxes.length > 0 && live.tappables.length === 0 ? (
         // A running graph with nothing to stream: "0 of 0" read as "no data". Only outputs of a
         // message type, or a type with a VIEW, are tapped; the numbers of the others are in the editor's statistics
         <p className="streams-none" id="streams-none">
-          Nothing in this graph can be streamed here: only outputs of a message type (or a type with a VIEW) can be,
-          and basic types such as int cannot. To see their numbers, select a block on the graph editor's canvas while
-          it runs.
+          Nothing in this graph can be streamed here: only outputs of a message type (or a type with a VIEW) can be, and
+          basic types such as int cannot. To see their numbers, select a block on the graph editor's canvas while it
+          runs.
         </p>
       ) : (
-      <details className="streams">
-        <summary className="ui-num">{watched} of {live.tappables.length} streams active</summary>
-        <table>
-          <tbody>
-            {live.tappables.map((t) => {
-              const off = t.kind === "resource" && !t.period;
-              return (
-                <tr key={`${t.pid}:${t.kind}:${t.name}`}>
-                  <td>
-                    <input type="checkbox" checked={t.watched} disabled={off} data-stream={`${t.kind}:${t.name}`}
-                           title={off ? "Resource streams require a tap period in the graph" : "Stream to this window"}
-                           onChange={(e) => post({ op: "watch", pid: t.pid, kind: t.kind, name: t.name, on: e.target.checked })} />
-                  </td>
-                  <td className="dim">{t.kind}</td>
-                  <td>{t.name}</td>
-                  <td className="dim">{t.type}</td>
-                  <td className="dim">{live.boxes.length > 1 ? t.box : ""}</td>
-                  <td className="err">{t.error ?? ""}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </details>
+        <details className="streams">
+          <summary className="ui-num">
+            {watched} of {live.tappables.length} streams active
+          </summary>
+          <table>
+            <tbody>
+              {live.tappables.map((t) => {
+                const off = t.kind === "resource" && !t.period;
+                return (
+                  <tr key={`${t.pid}:${t.kind}:${t.name}`}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={t.watched}
+                        disabled={off}
+                        data-stream={`${t.kind}:${t.name}`}
+                        title={off ? "Resource streams require a tap period in the graph" : "Stream to this window"}
+                        onChange={(e) =>
+                          post({ op: "watch", pid: t.pid, kind: t.kind, name: t.name, on: e.target.checked })
+                        }
+                      />
+                    </td>
+                    <td className="dim">{t.kind}</td>
+                    <td>{t.name}</td>
+                    <td className="dim">{t.type}</td>
+                    <td className="dim">{live.boxes.length > 1 ? t.box : ""}</td>
+                    <td className="err">{t.error ?? ""}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </details>
       )}
     </section>
   );
@@ -335,7 +433,9 @@ function LiveBar({ live }: { live: LiveView }) {
 function Files({ init }: { init: Init }) {
   return (
     <details className="files">
-      <summary className="ui-num">{init.files.length} file{init.files.length === 1 ? "" : "s"} · {init.channels.length} channels</summary>
+      <summary className="ui-num">
+        {init.files.length} file{init.files.length === 1 ? "" : "s"} · {init.channels.length} channels
+      </summary>
       {init.files.map((f, i) => (
         <div key={i} className="file">
           <div className="file-head">
@@ -345,7 +445,13 @@ function Files({ init }: { init: Init }) {
           </div>
           {f.run && (
             <div className="run">
-              {Object.entries(f.run).filter(([, v]) => v).map(([k, v]) => <span key={k}>{k}: {v}</span>)}
+              {Object.entries(f.run)
+                .filter(([, v]) => v)
+                .map(([k, v]) => (
+                  <span key={k}>
+                    {k}: {v}
+                  </span>
+                ))}
             </div>
           )}
           {f.attachments.length > 0 && <div className="run">attachments: {f.attachments.join(", ")}</div>}
@@ -361,16 +467,18 @@ function Files({ init }: { init: Init }) {
               </tr>
             </thead>
             <tbody>
-              {init.channels.filter((c) => c.file === i).map((c) => (
-                <tr key={c.topic}>
-                  <td>{c.topic}</td>
-                  <td className="dim">{c.type}</td>
-                  <td className="col-num">{c.count}</td>
-                  <td className="col-num">{c.start === null ? "—" : `+${seconds(c.start)}`}</td>
-                  <td className="col-num">{c.end === null ? "—" : `+${seconds(c.end)}`}</td>
-                  <td>{c.bt ? "" : <AddButtons topic={c.topic} type={c.type} />}</td>
-                </tr>
-              ))}
+              {init.channels
+                .filter((c) => c.file === i)
+                .map((c) => (
+                  <tr key={c.topic}>
+                    <td>{c.topic}</td>
+                    <td className="dim">{c.type}</td>
+                    <td className="col-num">{c.count}</td>
+                    <td className="col-num">{c.start === null ? "—" : `+${seconds(c.start)}`}</td>
+                    <td className="col-num">{c.end === null ? "—" : `+${seconds(c.end)}`}</td>
+                    <td>{c.bt ? "" : <AddButtons topic={c.topic} type={c.type} />}</td>
+                  </tr>
+                ))}
             </tbody>
           </table>
         </div>
@@ -392,7 +500,7 @@ function received(prev: PanelFrame | undefined, next: PanelFrame): PanelFrame | 
 
 function App() {
   const [init, setInit] = useState<Init>();
-  const [cursor, setCursor] = useState<Cursor>();  // t: as drawn, while playing by the page's own clock
+  const [cursor, setCursor] = useState<Cursor>(); // t: as drawn, while playing by the page's own clock
   const clock = useRef(new PlayClock());
   const newest = useRef<Cursor>(undefined);
   const [loading, setLoading] = useState("Reading…");
@@ -413,17 +521,18 @@ function App() {
         // While playing the newest message is drawn with the next frame, where the clock is by then
         if (!m.playing || !newest.current?.playing) setCursor(m);
         newest.current = m;
-      }
-      else if (m.op === "loading") setLoading(m.text);
+      } else if (m.op === "loading") setLoading(m.text);
       else if (m.op === "layout") setLayout(m.layout);
-      else if (m.op === "frame") setFrames((f) => {
-        const frame = received(f.get(m.id)?.frame, m.frame);
-        if (!frame) {  // an update of a curve this page does not have as the host thinks
-          post({ op: "resync", id: m.id });
-          return f;
-        }
-        return new Map(f).set(m.id, { seq: m.seq, frame });
-      });
+      else if (m.op === "frame")
+        setFrames((f) => {
+          const frame = received(f.get(m.id)?.frame, m.frame);
+          if (!frame) {
+            // an update of a curve this page does not have as the host thinks
+            post({ op: "resync", id: m.id });
+            return f;
+          }
+          return new Map(f).set(m.id, { seq: m.seq, frame });
+        });
       else if (m.op === "live") setLive(m.live);
     };
     window.addEventListener("message", on);
@@ -433,10 +542,12 @@ function App() {
   useEffect(() => {
     if (init) post({ op: "rendered", blocks: init.blocks.length, channels: init.channels.length });
   }, [init]);
-  const playing = !!cursor?.playing, end = init?.end ?? 0;
+  const playing = !!cursor?.playing,
+    end = init?.end ?? 0;
   useEffect(() => {
     if (!playing) return;
-    let id = 0, drawn = 0;
+    let id = 0,
+      drawn = 0;
     const draw = (now: number) => {
       id = requestAnimationFrame(draw);
       const m = newest.current;
@@ -463,7 +574,8 @@ function App() {
   // When each topic's first message is, for a panel that has nothing by the cursor yet
   const firstAt = useMemo(() => {
     const out = new Map<string, number>();
-    for (const c of init?.channels ?? []) if (c.start !== null && c.start < (out.get(c.topic) ?? Infinity)) out.set(c.topic, c.start);
+    for (const c of init?.channels ?? [])
+      if (c.start !== null && c.start < (out.get(c.topic) ?? Infinity)) out.set(c.topic, c.start);
     return out;
   }, [init]);
   if (!init) return <div className="loading">{loading}</div>;
@@ -492,58 +604,118 @@ function App() {
       <section className="timeline-card">
         <div className="controls">
           {init.blocks.length > 0 && (
-            <select value={target} onChange={(e) => setTarget(e.target.value)} title="Behavior block followed by step controls">
-              {init.blocks.map((b) => <option key={b.id} value={b.id}>{b.id}</option>)}
+            <select
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              title="Behavior block followed by step controls"
+            >
+              {init.blocks.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.id}
+                </option>
+              ))}
             </select>
           )}
           <div className="transport-group">
-            <button disabled={rootOff} onClick={() => block && post({ op: "root", block: block.id, dir: -1 })}
-                    title={rootOff ? "No root completion recorded" : "Previous root completion"} data-act="root-prev">
+            <button
+              disabled={rootOff}
+              onClick={() => block && post({ op: "root", block: block.id, dir: -1 })}
+              title={rootOff ? "No root completion recorded" : "Previous root completion"}
+              data-act="root-prev"
+            >
               <Icon name="skipBack" size={14} />
               <span>Root</span>
             </button>
-            <button disabled={!block} onClick={() => block && post({ op: "step", block: block.id, dir: -1 })}
-                    title="Previous tick (←)" data-act="prev">
+            <button
+              disabled={!block}
+              onClick={() => block && post({ op: "step", block: block.id, dir: -1 })}
+              title="Previous tick (←)"
+              data-act="prev"
+            >
               <Icon name="chevronLeft" size={14} />
               <span>Tick</span>
             </button>
-            <button className={cursor?.playing ? "playing" : undefined}
-                    onClick={() => post(cursor?.playing ? { op: "pause" } : { op: "play", speed })}
-                    title="Play / pause (Space)" aria-label={cursor?.playing ? "Pause" : "Play"} data-act="play">
+            <button
+              className={cursor?.playing ? "playing" : undefined}
+              onClick={() => post(cursor?.playing ? { op: "pause" } : { op: "play", speed })}
+              title="Play / pause (Space)"
+              aria-label={cursor?.playing ? "Pause" : "Play"}
+              data-act="play"
+            >
               <Icon name={cursor?.playing ? "pause" : "play"} size={14} />
             </button>
-            <button disabled={!block} onClick={() => block && post({ op: "step", block: block.id, dir: 1 })}
-                    title="Next tick (→)" data-act="next">
+            <button
+              disabled={!block}
+              onClick={() => block && post({ op: "step", block: block.id, dir: 1 })}
+              title="Next tick (→)"
+              data-act="next"
+            >
               <span>Tick</span>
               <Icon name="chevronRight" size={14} />
             </button>
-            <button onClick={() => block && post({ op: "root", block: block.id, dir: 1 })} data-act="root-next" disabled={rootOff}
-                    title={rootOff ? "No root completion recorded" : "Next root completion"}>
+            <button
+              onClick={() => block && post({ op: "root", block: block.id, dir: 1 })}
+              data-act="root-next"
+              disabled={rootOff}
+              title={rootOff ? "No root completion recorded" : "Next root completion"}
+            >
               <span>Root</span>
               <Icon name="skipForward" size={14} />
             </button>
           </div>
-          <select value={speed} onChange={(e) => {
-            const v = Number(e.target.value);
-            setSpeed(v);
-            if (cursor?.playing) post({ op: "play", speed: v });
-          }} title="Playback speed" className="ui-num">
-            {SPEEDS.map((s) => <option key={s} value={s}>{s}×</option>)}
+          <select
+            value={speed}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setSpeed(v);
+              if (cursor?.playing) post({ op: "play", speed: v });
+            }}
+            title="Playback speed"
+            className="ui-num"
+          >
+            {SPEEDS.map((s) => (
+              <option key={s} value={s}>
+                {s}×
+              </option>
+            ))}
           </select>
           {block && (
             <span className="transport-hints" aria-hidden="true">
-              <span className="transport-hint-pair"><kbd className="ui-kbd">←</kbd><kbd className="ui-kbd">→</kbd> step</span>
-              <span className="transport-hint-pair"><kbd className="ui-kbd">Space</kbd> play</span>
+              <span className="transport-hint-pair">
+                <kbd className="ui-kbd">←</kbd>
+                <kbd className="ui-kbd">→</kbd> step
+              </span>
+              <span className="transport-hint-pair">
+                <kbd className="ui-kbd">Space</kbd> play
+              </span>
             </span>
           )}
         </div>
         <Timeline init={init} cursor={cursor} target={target} />
       </section>
-      <Env.Provider value={{ post, cursor: cursor?.t ?? 0, end: init.end, firstAt, plots: layout?.panels.filter((p) => p.kind === "plot") ?? [], xRange, setXRange }}>
+      <Env.Provider
+        value={{
+          post,
+          cursor: cursor?.t ?? 0,
+          end: init.end,
+          firstAt,
+          plots: layout?.panels.filter((p) => p.kind === "plot") ?? [],
+          xRange,
+          setXRange,
+        }}
+      >
         <PanelArea layout={layout} frames={frames} channels={init.channels} />
-        {init.blocks.length === 0 && <div className="note">{live ? "No behavior tree trace streamed yet" : "No behavior tree trace in these files"}</div>}
+        {init.blocks.length === 0 && (
+          <div className="note">
+            {live ? "No behavior tree trace streamed yet" : "No behavior tree trace in these files"}
+          </div>
+        )}
         {cursor && cursor.states.length > 0 && (
-          <div className="states">{cursor.states.map((s) => <StateTable key={s.id} s={s} canOpenTree={!!init.canOpenTree} />)}</div>
+          <div className="states">
+            {cursor.states.map((s) => (
+              <StateTable key={s.id} s={s} canOpenTree={!!init.canOpenTree} />
+            ))}
+          </div>
         )}
         <Files init={init} />
       </Env.Provider>
@@ -555,4 +727,8 @@ tellPageErrors(post);
 window.addEventListener("message", (e: MessageEvent<ToPage>) => {
   if (e.data.op === "redraw") document.getElementById("page-retry")?.click();
 });
-createRoot(document.getElementById("root")!).render(<PageGuard tell={post}><App /></PageGuard>);
+createRoot(document.getElementById("root")!).render(
+  <PageGuard tell={post}>
+    <App />
+  </PageGuard>,
+);

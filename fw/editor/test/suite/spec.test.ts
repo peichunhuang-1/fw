@@ -12,7 +12,12 @@ import { applySpecPlan, snapshotOpenProjectDocs } from "../../src/spec_workspace
 const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
 const setupScript = path.join(root, "install/setup.bash");
 
-async function until<T>(what: string, get: () => T | Promise<T>, ok: (v: T) => boolean = Boolean, ms = 15_000): Promise<T> {
+async function until<T>(
+  what: string,
+  get: () => T | Promise<T>,
+  ok: (v: T) => boolean = Boolean,
+  ms = 15_000,
+): Promise<T> {
   const end = Date.now() + ms;
   let last = await get();
   while (!ok(last)) {
@@ -45,7 +50,7 @@ suite("fw Library & spec_client (2a.2)", () => {
     writeSetup();
     const pkgPath = path.join(root, "package.xml");
     if (fs.existsSync(pkgPath)) origPackageXml = fs.readFileSync(pkgPath, "utf8");
-    fs.writeFileSync(pkgPath, "<package format=\"3\"><name>ws_pkg</name></package>\n");
+    fs.writeFileSync(pkgPath, '<package format="3"><name>ws_pkg</name></package>\n');
     const files: Record<string, string> = {
       "algorithms/LibAlg/LibAlg.cpp": `#include "fw/fw.hpp"
 namespace { void LibAlg(const double& a, double& o) { o = a; } }
@@ -102,8 +107,10 @@ FW_HARDWARE(ws_pkg::LibHw, FIELD(wheel, UNIT("m")))
 
     // The four of the project's source, then its Sub-graphs and Trees, then the Installed Packages (library_view.ts)
     const top = await api.library.getChildren();
-    assert.deepEqual(top.map((n) => (n.nodeKind === "group" ? n.group.id : n.nodeKind === "assets" ? n.label : n.nodeKind)),
-                     ["blocks", "types", "params", "hardware", "Sub-graphs", "Trees", "installed"]);
+    assert.deepEqual(
+      top.map((n) => (n.nodeKind === "group" ? n.group.id : n.nodeKind === "assets" ? n.label : n.nodeKind)),
+      ["blocks", "types", "params", "hardware", "Sub-graphs", "Trees", "installed"],
+    );
     const byId = new Map<string, Extract<LibraryNode, { nodeKind: "group" }>>();
     for (const g of top) if (g.nodeKind === "group") byId.set(g.group.id, g);
 
@@ -115,13 +122,22 @@ FW_HARDWARE(ws_pkg::LibHw, FIELD(wheel, UNIT("m")))
 
     const typeNodes = await api.library.getChildren(byId.get("types")!);
     const typeNames = typeNodes.filter((n) => n.nodeKind === "item").map((n) => n.item.name);
-    assert.ok(typeNames.includes("LibPose") && typeNames.includes("LibSrv"), `Types lists struct and service: ${typeNames}`);
+    assert.ok(
+      typeNames.includes("LibPose") && typeNames.includes("LibSrv"),
+      `Types lists struct and service: ${typeNames}`,
+    );
 
     const paramNodes = await api.library.getChildren(byId.get("params")!);
-    assert.ok(paramNodes.some((n) => n.nodeKind === "item" && n.item.name === "LibParams"), "Parameters lists LibParams");
+    assert.ok(
+      paramNodes.some((n) => n.nodeKind === "item" && n.item.name === "LibParams"),
+      "Parameters lists LibParams",
+    );
 
     const hwNodes = await api.library.getChildren(byId.get("hardware")!);
-    assert.ok(hwNodes.some((n) => n.nodeKind === "item" && n.item.name === "LibHw"), "Hardware lists LibHw");
+    assert.ok(
+      hwNodes.some((n) => n.nodeKind === "item" && n.item.name === "LibHw"),
+      "Hardware lists LibHw",
+    );
 
     // Clicking an item opens it in the Block Editor, and `fw.library.openSource` jumps straight to source
     await vscode.commands.executeCommand("fw.library.openItem", libAlg.item);
@@ -218,7 +234,11 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
 
       // Click Create -> writes algorithms/GainFilter/GainFilter.cpp on disk
       await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
-      await until("created banner shown", () => session.probe({ action: "count", selector: '[data-testid="created-banner"]' }), (n) => n === 1);
+      await until(
+        "created banner shown",
+        () => session.probe({ action: "count", selector: '[data-testid="created-banner"]' }),
+        (n) => n === 1,
+      );
 
       const written = path.join(root, "algorithms/GainFilter/GainFilter.cpp");
       createdFiles.push(path.join(root, "algorithms/GainFilter"));
@@ -281,7 +301,11 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
 
       // Create writes actuator file
       await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
-      await until("created banner shown", () => session.probe({ action: "count", selector: '[data-testid="created-banner"]' }), (n) => n === 1);
+      await until(
+        "created banner shown",
+        () => session.probe({ action: "count", selector: '[data-testid="created-banner"]' }),
+        (n) => n === 1,
+      );
       const written = path.join(root, "algorithms/MotorAct/MotorAct.cpp");
       createdFiles.push(path.join(root, "algorithms/MotorAct"));
       assert.ok(fs.existsSync(written));
@@ -328,8 +352,16 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
 
       await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "WarnAlg" });
       await session.probe({ action: "click", selector: '[data-testid="add-input"]' });
-      await session.probe({ action: "select", selector: '[data-testid="prop-input-type-select"]', value: "__custom__" });
-      await session.probe({ action: "input", selector: '[data-testid="prop-input-type-custom-id"]', value: "ghost_pkg/msg/UnknownMsg" });
+      await session.probe({
+        action: "select",
+        selector: '[data-testid="prop-input-type-select"]',
+        value: "__custom__",
+      });
+      await session.probe({
+        action: "input",
+        selector: '[data-testid="prop-input-type-custom-id"]',
+        value: "ghost_pkg/msg/UnknownMsg",
+      });
 
       await until(
         "warning reported with 0 errors and Create remains enabled",
@@ -435,7 +467,11 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
     session.tell = () => {};
     try {
       await until("type editor ready", () => session.isReady);
-      await until("kind select ready", () => session.probe({ action: "count", selector: '[data-testid="kind-select"]' }), (n) => n === 1);
+      await until(
+        "kind select ready",
+        () => session.probe({ action: "count", selector: '[data-testid="kind-select"]' }),
+        (n) => n === 1,
+      );
 
       const waitReadyCreate = async (expectedSubstring: string) => {
         await until(
@@ -455,7 +491,11 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       await session.probe({ action: "input", selector: '[data-testid="prop-field-group"]', value: "tuning" });
       await waitReadyCreate('GROUP("tuning"');
       await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
-      await until("params created", () => session.probe({ action: "count", selector: '[data-testid="btn-create-params-yaml"]' }), (n) => n === 1);
+      await until(
+        "params created",
+        () => session.probe({ action: "count", selector: '[data-testid="btn-create-params-yaml"]' }),
+        (n) => n === 1,
+      );
       createdFiles.push(path.join(root, "params/filter_params.hpp"));
       assert.ok(fs.existsSync(path.join(root, "params/filter_params.hpp")));
 
@@ -467,7 +507,11 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       // 2) hardware + robot.yaml one-click import including numeric list
       await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: "hardware" });
       await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "BotGeom" });
-      await until("robot hardware import bar shown", () => session.probe({ action: "count", selector: '[data-testid="import-all-robot-hw"]' }), (n) => n === 1);
+      await until(
+        "robot hardware import bar shown",
+        () => session.probe({ action: "count", selector: '[data-testid="import-all-robot-hw"]' }),
+        (n) => n === 1,
+      );
       await session.probe({ action: "click", selector: '[data-testid="import-all-robot-hw"]' });
       await waitReadyCreate("std::vector<double> imu_rpy");
       await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
@@ -489,7 +533,12 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       await session.probe({ action: "click", selector: '[data-testid="type-store"]' });
       await waitReadyCreate("FW_COW_TYPE(ws_pkg::TrackState");
       await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
-      await until("type hpp & cpp written", () => fs.existsSync(path.join(root, "types/track_state.hpp")) && fs.existsSync(path.join(root, "types/track_state.cpp")));
+      await until(
+        "type hpp & cpp written",
+        () =>
+          fs.existsSync(path.join(root, "types/track_state.hpp")) &&
+          fs.existsSync(path.join(root, "types/track_state.cpp")),
+      );
       createdFiles.push(path.join(root, "types/track_state.hpp"), path.join(root, "types/track_state.cpp"));
 
       // 5) msg with constant
@@ -508,7 +557,10 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
       await until("service written", () => fs.existsSync(path.join(root, "types/compute_path.hpp")));
       createdFiles.push(path.join(root, "types/compute_path.hpp"));
-      assert.match(fs.readFileSync(path.join(root, "types/compute_path.hpp"), "utf8"), /FW_REGISTER_TYPE\(ws_pkg::ComputePath::Response/);
+      assert.match(
+        fs.readFileSync(path.join(root, "types/compute_path.hpp"), "utf8"),
+        /FW_REGISTER_TYPE\(ws_pkg::ComputePath::Response/,
+      );
 
       // 7) file_validator
       await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: "file_validator" });
@@ -532,15 +584,27 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
     session.tell = () => {};
     try {
       await until("symbol editor ready", () => session.isReady);
-      await until("name input ready", () => session.probe({ action: "count", selector: '[data-testid="name-input"]' }), (n) => n === 1);
+      await until(
+        "name input ready",
+        () => session.probe({ action: "count", selector: '[data-testid="name-input"]' }),
+        (n) => n === 1,
+      );
 
       await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "PoseFilter" });
       await session.probe({ action: "click", selector: '[data-testid="add-input"]' });
-      await until("input type picker ready", () => session.probe({ action: "count", selector: '[data-testid="prop-input-type-select"]' }), (n) => n === 1);
+      await until(
+        "input type picker ready",
+        () => session.probe({ action: "count", selector: '[data-testid="prop-input-type-select"]' }),
+        (n) => n === 1,
+      );
 
       // Pick "+ New type…" -> enters inline sub-view in the same panel!
       await session.probe({ action: "select", selector: '[data-testid="prop-input-type-select"]', value: "__new__" });
-      await until("inline sub-view active", () => session.probe({ action: "count", selector: '[data-testid="subview-bar"]' }), (n) => n === 1);
+      await until(
+        "inline sub-view active",
+        () => session.probe({ action: "count", selector: '[data-testid="subview-bar"]' }),
+        (n) => n === 1,
+      );
 
       await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "NavPose" });
       await until(
@@ -549,12 +613,19 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
           preview: await session.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
           disabled: await session.probe({ action: "disabled", selector: '[data-testid="btn-subview-create"]' }),
         }),
-        (s) => typeof s.preview === "string" && s.preview.includes("FW_REGISTER_TYPE(ws_pkg::NavPose") && s.disabled === false,
+        (s) =>
+          typeof s.preview === "string" &&
+          s.preview.includes("FW_REGISTER_TYPE(ws_pkg::NavPose") &&
+          s.disabled === false,
       );
 
       // Click "Create & Use" -> writes types/nav_pose.hpp, pops back, and backfills PoseFilter's input pin!
       await session.probe({ action: "click", selector: '[data-testid="btn-subview-create"]' });
-      await until("returned from sub-view to Symbol Editor", () => session.probe({ action: "count", selector: '[data-testid="subview-bar"]' }), (n) => n === 0);
+      await until(
+        "returned from sub-view to Symbol Editor",
+        () => session.probe({ action: "count", selector: '[data-testid="subview-bar"]' }),
+        (n) => n === 0,
+      );
 
       createdFiles.push(path.join(root, "types/nav_pose.hpp"));
       assert.ok(fs.existsSync(path.join(root, "types/nav_pose.hpp")));
@@ -562,7 +633,11 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       await until(
         "parent Symbol Editor backfilled ws_pkg/NavPose into pin and updated preview",
         () => session.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
-        (t) => typeof t === "string" && t.includes("PoseFilter") && t.includes("ws_pkg::NavPose") && t.includes('#include "types/nav_pose.hpp"'),
+        (t) =>
+          typeof t === "string" &&
+          t.includes("PoseFilter") &&
+          t.includes("ws_pkg::NavPose") &&
+          t.includes('#include "types/nav_pose.hpp"'),
       );
       assert.equal(session.cspViolations.length, 0);
     } finally {
@@ -606,7 +681,13 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       const envRes = await api.env.get(setupScript);
       assert.ok(envRes.env, envRes.failure ?? "env failed");
       const snap = snapshotOpenProjectDocs(root);
-      const showRes = await api.specClient.show(root, envRes.env!, "params/cjk_params.hpp#CjkParams", snap.unsaved, new AbortController().signal);
+      const showRes = await api.specClient.show(
+        root,
+        envRes.env!,
+        "params/cjk_params.hpp#CjkParams",
+        snap.unsaved,
+        new AbortController().signal,
+      );
       assert.equal(showRes.ok, true);
       if (!showRes.ok) return;
       const spec = structuredClone(showRes.data.items[0].spec!);
@@ -693,7 +774,7 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       fs.writeFileSync(
         algoFile,
         '#include <fw/fw.hpp>\n#include "types/ren_vec.hpp"\n' +
-          'void RenAlgo(const ws_pkg::RenVec& in_sig, ws_pkg::RenVec& out_sig) { out_sig = in_sig; }\n' +
+          "void RenAlgo(const ws_pkg::RenVec& in_sig, ws_pkg::RenVec& out_sig) { out_sig = in_sig; }\n" +
           'FW_REGISTER_ALGORITHM(RenAlgo, INPUTS(("in_sig", ws_pkg::RenVec, trigger)), OUTPUTS(("out_sig", ws_pkg::RenVec)));\n',
         "utf8",
       );
@@ -711,8 +792,14 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
             nodes: { r1: { x: 10, y: 20 }, other: { x: 100, y: 20 } },
             exposed: { g1: ["other.in_sig", "r1.in_sig", "r1.out_sig"] },
             edges: {
-              "other.out_sig -> r1.in_sig": [[10, 20], [100, 20]],
-              "r1.out_sig -> other.in_sig": [[20, 30], [110, 30]],
+              "other.out_sig -> r1.in_sig": [
+                [10, 20],
+                [100, 20],
+              ],
+              "r1.out_sig -> other.in_sig": [
+                [20, 30],
+                [110, 30],
+              ],
             },
           },
           null,
@@ -724,7 +811,13 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       const envRes = await api.env.get(setupScript);
       assert.ok(envRes.env, envRes.failure ?? "env failed");
       const snap = snapshotOpenProjectDocs(proj);
-      const showRes = await api.specClient.show(proj, envRes.env!, "algorithms/ren_algo.cpp#RenAlgo", snap.unsaved, new AbortController().signal);
+      const showRes = await api.specClient.show(
+        proj,
+        envRes.env!,
+        "algorithms/ren_algo.cpp#RenAlgo",
+        snap.unsaved,
+        new AbortController().signal,
+      );
       assert.equal(showRes.ok, true);
       if (!showRes.ok) return;
 
@@ -930,7 +1023,9 @@ suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
     try {
       await until("unreadable session ready", () => roSession.isReady);
       assert.equal(await roSession.probe({ action: "attr", selector: ".se-root", name: "data-readonly" }), "true");
-      const banner = String(await roSession.probe({ action: "text", selector: '[data-testid="readonly-banner"]' }) ?? "");
+      const banner = String(
+        (await roSession.probe({ action: "text", selector: '[data-testid="readonly-banner"]' })) ?? "",
+      );
       assert.match(banner, /Read-only/i);
       assert.match(banner, /MY_PORTS|macro/i);
       assert.equal(await roSession.probe({ action: "count", selector: '[data-testid="btn-apply"]' }), 0);
@@ -956,7 +1051,9 @@ suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
     try {
       await until("external manifest session ready", () => extSession.isReady);
       assert.equal(await extSession.probe({ action: "attr", selector: ".se-root", name: "data-readonly" }), "true");
-      const banner = String(await extSession.probe({ action: "text", selector: '[data-testid="readonly-banner"]' }) ?? "");
+      const banner = String(
+        (await extSession.probe({ action: "text", selector: '[data-testid="readonly-banner"]' })) ?? "",
+      );
       assert.match(banner, /from manifest/i);
       assert.match(banner, /other_pkg/);
       assert.equal(await extSession.probe({ action: "count", selector: '[data-testid^="pin-in-"]' }), 1);

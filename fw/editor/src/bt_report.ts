@@ -15,10 +15,10 @@ export interface BtReport {
   errors: Note[];
   warnings: Note[];
   dropped: Note[];
-  written: string[];  // import: relative to graphs/; export: the XML file
+  written: string[]; // import: relative to graphs/; export: the XML file
   scaffold: string[];
   candidates: { tree: string; keys: string[] }[];
-  exist: string[];  // import: tree files in the way, not overwritten
+  exist: string[]; // import: tree files in the way, not overwritten
 }
 
 export function readBtReport(stdout: string): BtReport | string {
@@ -64,7 +64,9 @@ export function graphsFolders(graphsDir: string): string[] {
     } catch {
       return;
     }
-    for (const e of entries.filter((x) => x.isDirectory() && !x.name.startsWith(".")).sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const e of entries
+      .filter((x) => x.isDirectory() && !x.name.startsWith("."))
+      .sort((a, b) => a.name.localeCompare(b.name))) {
       out.push(`${rel}/${e.name}`);
       walk(path.join(dir, e.name), `${rel}/${e.name}`);
     }

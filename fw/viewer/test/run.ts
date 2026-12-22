@@ -10,7 +10,9 @@ import * as path from "node:path";
 async function main() {
   const viewer = path.resolve(__dirname, "../..");
   const e2e = process.argv.includes("--e2e");
-  const vsix = process.argv.includes("--vsix") ? path.resolve(process.argv[process.argv.indexOf("--vsix") + 1]) : undefined;
+  const vsix = process.argv.includes("--vsix")
+    ? path.resolve(process.argv[process.argv.indexOf("--vsix") + 1])
+    : undefined;
   const fixtures = path.join(viewer, "test/fixtures");
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fw-viewer-"));
   const workspace = path.join(scratch, "workspace");
@@ -26,16 +28,25 @@ async function main() {
   fs.mkdirSync(sensors, { recursive: true });
   fs.copyFileSync(path.join(fixtures, "sensors.mcap"), path.join(sensors, "sense-12345678.mcap"));
   fs.mkdirSync(path.join(workspace, "graphs"), { recursive: true });
-  fs.writeFileSync(path.join(workspace, "graphs/sensors.graph.yaml"), "version: 1\nboxes:\n  sense: { blocks: [cam, lidar] }\n");
+  fs.writeFileSync(
+    path.join(workspace, "graphs/sensors.graph.yaml"),
+    "version: 1\nboxes:\n  sense: { blocks: [cam, lidar] }\n",
+  );
   // The fake fw_agent of the live test, or the real one of the e2e (a socket's path has a short limit)
   const runtime = e2e ? fs.mkdtempSync(path.join("/tmp", "fw-rt-")) : path.join(scratch, "run");
   // It must exist: VS Code itself gets it too, and on Linux one that is not there stops it at start (no window ever)
   fs.mkdirSync(runtime, { recursive: true, mode: 0o700 });
-  const env: Record<string, string> = { FW_TEST_WORKSPACE: workspace, FW_TEST_GREP: process.env.FW_TEST_GREP ?? "", FW_TEST_REMOTE: process.env.FW_TEST_REMOTE ?? "", XDG_RUNTIME_DIR: runtime };
+  const env: Record<string, string> = {
+    FW_TEST_WORKSPACE: workspace,
+    FW_TEST_GREP: process.env.FW_TEST_GREP ?? "",
+    FW_TEST_REMOTE: process.env.FW_TEST_REMOTE ?? "",
+    XDG_RUNTIME_DIR: runtime,
+  };
   if (e2e) {
     const bin = path.resolve(process.env.FW_BIN_DIR ?? path.join(viewer, "../build"));
-    if (!fs.existsSync(path.join(bin, "fw_container"))) throw new Error(`no fw_container in ${bin}: build fw with ROS, or set FW_BIN_DIR`);
-    const sample = path.join(scratch, "sample");  // the sample package's blocks (pose_drip, pose_ok)
+    if (!fs.existsSync(path.join(bin, "fw_container")))
+      throw new Error(`no fw_container in ${bin}: build fw with ROS, or set FW_BIN_DIR`);
+    const sample = path.join(scratch, "sample"); // the sample package's blocks (pose_drip, pose_ok)
     execFileSync("cmake", ["--install", bin, "--component", "fw_sample_ros", "--prefix", sample], { stdio: "ignore" });
     env.PATH = `${bin}:${process.env.PATH}`;
     env.AMENT_PREFIX_PATH = `${sample}:${process.env.AMENT_PREFIX_PATH ?? ""}`;
@@ -52,8 +63,16 @@ async function main() {
       extensionDevelopmentPath: extension,
       extensionTestsPath: path.join(viewer, `dist/test/${e2e ? "e2e" : "suite"}/index.js`),
       extensionTestsEnv: env,
-      launchArgs: [workspace, ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), "--disable-extensions", "--user-data-dir", path.join(scratch, "ud"),
-                   "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling"],
+      launchArgs: [
+        workspace,
+        ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
+        "--disable-extensions",
+        "--user-data-dir",
+        path.join(scratch, "ud"),
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-background-timer-throttling",
+      ],
     });
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });

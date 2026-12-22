@@ -117,7 +117,8 @@ input[type="number"] {
   height: var(--ctl-h);
   padding: 0 var(--sp-2);
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out),
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
@@ -708,7 +709,8 @@ button.close:hover:not(:disabled) {
   margin-left: auto;
   opacity: 0;
   background: var(--ui-surface-raised);
-  transition: opacity var(--dur-fast) var(--ease-out),
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out);
 }
 

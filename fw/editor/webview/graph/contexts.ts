@@ -9,7 +9,7 @@ import type { Live, TapRefused, TapState, TapSwitch } from "../../shared/live_st
 
 export type Marks = { errors: number; warnings: number; messages: string[] };
 export interface ProblemIndex {
-  blocks: Map<string, Marks>;  // blocks and resources share names
+  blocks: Map<string, Marks>; // blocks and resources share names
   ports: Map<string, Marks>;
   edges: Map<string, Marks>;
   boxes: Map<string, Marks>;
@@ -49,8 +49,8 @@ export const TargetContext = createContext<Target>("real");
 // What only the other target's check found: counted on its side of the Real | Sim switch
 export const ElsewhereContext = createContext<Elsewhere | null>(null);
 export type WorldLiveState = { live: WorldLive | null; failure: string | null; looking: boolean };
-export const WorldLiveContext = createContext<WorldLiveState>({ live: null, failure: null, looking: false });  // what the canvas shows: the robot, or the simulated world
-export const SelectionContext = createContext<string[]>([]);  // the selected blocks
+export const WorldLiveContext = createContext<WorldLiveState>({ live: null, failure: null, looking: false }); // what the canvas shows: the robot, or the simulated world
+export const SelectionContext = createContext<string[]>([]); // the selected blocks
 
 export interface TapControl {
   asked: ReadonlyMap<string, TapState>;
@@ -60,5 +60,8 @@ export interface TapControl {
 export const TapContext = createContext<TapControl>({ asked: new Map(), refused: [], press: () => {} });
 
 // The taps the file writes: set before a run, each run starts with them
-export interface FileTaps { taps: FileTap[]; recording: string[] }
+export interface FileTaps {
+  taps: FileTap[];
+  recording: string[];
+}
 export const FileTapContext = createContext<FileTaps>({ taps: [], recording: [] });

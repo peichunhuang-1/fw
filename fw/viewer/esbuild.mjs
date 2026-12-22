@@ -13,7 +13,12 @@ const shipped = [
 ];
 await esbuild.build({
   ...host,
-  entryPoints: ["test/run.ts", ...globSync("test/unit*.ts"), ...globSync("test/suite/*.ts"), ...globSync("test/e2e/*.ts")],
+  entryPoints: [
+    "test/run.ts",
+    ...globSync("test/unit*.ts"),
+    ...globSync("test/suite/*.ts"),
+    ...globSync("test/e2e/*.ts"),
+  ],
   outdir: "dist/test",
   outbase: "test",
 });
@@ -22,5 +27,8 @@ for (const dir of ["dist", "dist/test", "dist/test/suite", "dist/test/e2e"]) {
   copyFileSync("node_modules/@foxglove/wasm-zstd/dist/wasm-zstd.wasm", `${dir}/wasm-zstd.wasm`);
   copyFileSync("node_modules/@foxglove/wasm-lz4/dist/wasm-lz4.wasm", `${dir}/wasm-lz4.wasm`);
 }
-writeNotices(shipped.map((r) => r.metafile), "dist/THIRD_PARTY_NOTICES.txt",
-  ["node_modules/@foxglove/wasm-zstd", "node_modules/@foxglove/wasm-lz4"]);
+writeNotices(
+  shipped.map((r) => r.metafile),
+  "dist/THIRD_PARTY_NOTICES.txt",
+  ["node_modules/@foxglove/wasm-zstd", "node_modules/@foxglove/wasm-lz4"],
+);

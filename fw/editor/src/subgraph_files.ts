@@ -32,14 +32,19 @@ export function blockSubgraphs(text: string): { block: string; ref: string }[] {
       if (isMap(b) && typeof b.subgraph === "string") out.push({ block: name, ref: b.subgraph });
   };
   for (const box of Object.values(isMap(root.boxes) ? root.boxes : {})) if (isMap(box)) read(box.blocks);
-  read(root.blocks);  // a sub-graph file's own
+  read(root.blocks); // a sub-graph file's own
   return out;
 }
 
 // The file a reference names, as fw resolves it (fw/subgraph_file.hpp resolve_subgraph_path): pkg://<pkg>/<rel> in
 // share/<pkg>/subgraphs/ of the first prefix that has the package; a relative one next to the sub-graph that places it
 // (includingDir), then under graphs/, then graphs/subgraphs/. null when there is none, or the reference is malformed.
-export function resolveSubgraphRef(ref: string, graphsDir: string, includingDir: string | null, prefixes: readonly string[]): { file: string; package: string | null } | null {
+export function resolveSubgraphRef(
+  ref: string,
+  graphsDir: string,
+  includingDir: string | null,
+  prefixes: readonly string[],
+): { file: string; package: string | null } | null {
   if (!ref.endsWith(EXT)) return null;
   const parts = (rel: string) => rel.split("/");
   if (ref.startsWith("pkg://")) {
@@ -50,7 +55,7 @@ export function resolveSubgraphRef(ref: string, graphsDir: string, includingDir:
     const rel = rest.slice(slash + 1);
     if (!rel || parts(rel).includes("..")) return null;
     for (const prefix of prefixes) {
-      if (!fs.existsSync(path.join(prefix, "share", pkg))) continue;  // the first prefix with the package wins
+      if (!fs.existsSync(path.join(prefix, "share", pkg))) continue; // the first prefix with the package wins
       const file = path.join(prefix, "share", pkg, "subgraphs", ...parts(rel));
       return fs.existsSync(file) ? { file, package: pkg } : null;
     }
@@ -69,14 +74,31 @@ const list = (v: unknown): string[] =>
   typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 
 const empty = (ref: string, file: string | null, pkg: string | null, problem: string): SubgraphInfo => ({
-  ref, file, package: pkg, description: "", blocks: 0, inputs: [], outputs: [], resources: [], calls: [], serves: [], sim: [], problem,
+  ref,
+  file,
+  package: pkg,
+  description: "",
+  blocks: 0,
+  inputs: [],
+  outputs: [],
+  resources: [],
+  calls: [],
+  serves: [],
+  sim: [],
+  problem,
 });
 
 // What a sub-graph file offers its parent: its ports, each with the type of the inner port it names. Inner blocks
 // are looked up in the manifest by the type their kind names; a nested sub-graph by reading its own file (a cycle
 // stops there: fw check reports it).
-export function readSubgraphInfo(ref: string, graphsDir: string, includingDir: string | null, prefixes: readonly string[],
-                                 manifest: Manifest | null, seen: ReadonlySet<string> = new Set()): SubgraphInfo {
+export function readSubgraphInfo(
+  ref: string,
+  graphsDir: string,
+  includingDir: string | null,
+  prefixes: readonly string[],
+  manifest: Manifest | null,
+  seen: ReadonlySet<string> = new Set(),
+): SubgraphInfo {
   const where = resolveSubgraphRef(ref, graphsDir, includingDir, prefixes);
   if (!where) return empty(ref, null, null, `sub-graph file not found: ${ref}`);
   if (seen.has(where.file)) return empty(ref, where.file, where.package, `${ref} places itself`);
@@ -84,7 +106,12 @@ export function readSubgraphInfo(ref: string, graphsDir: string, includingDir: s
   try {
     root = parse(fs.readFileSync(where.file, "utf8"));
   } catch (e) {
-    return empty(ref, where.file, where.package, `${ref} cannot be read: ${e instanceof Error ? e.message : String(e)}`);
+    return empty(
+      ref,
+      where.file,
+      where.package,
+      `${ref} cannot be read: ${e instanceof Error ? e.message : String(e)}`,
+    );
   }
   if (!isMap(root)) return empty(ref, where.file, where.package, `${ref} is not a sub-graph file`);
   const inner = new Map<string, { kind: string; type: string }>();
@@ -97,7 +124,17 @@ export function readSubgraphInfo(ref: string, graphsDir: string, includingDir: s
     const b = inner.get(block);
     if (!b || b.kind !== "subgraph") return null;
     if (!nested.has(block))
-      nested.set(block, readSubgraphInfo(b.type, graphsDir, path.dirname(where.file), prefixes, manifest, new Set([...seen, where.file])));
+      nested.set(
+        block,
+        readSubgraphInfo(
+          b.type,
+          graphsDir,
+          path.dirname(where.file),
+          prefixes,
+          manifest,
+          new Set([...seen, where.file]),
+        ),
+      );
     return nested.get(block)!;
   };
   // The type of an inner block.port, by what kind of port it is
@@ -116,13 +153,19 @@ export function readSubgraphInfo(ref: string, graphsDir: string, includingDir: s
     const b = inner.get(block);
     const m = b ? manifest?.blocks.get(b.type) : undefined;
     if (!m) return null;
-    const call = (c: { request: string; response: string } | undefined) => (c ? typed({ type: `${c.request} -> ${c.response}` }) : null);
+    const call = (c: { request: string; response: string } | undefined) =>
+      c ? typed({ type: `${c.request} -> ${c.response}` }) : null;
     switch (side) {
-      case "inputs": return typed(m.inputs.find((p) => p.name === port));
-      case "outputs": return typed(m.outputs.find((p) => p.name === port));
-      case "resources": return typed(m.resources.find((p) => p.name === port));
-      case "calls": return call(m.calls.find((p) => p.name === port));
-      case "serves": return call(m.serves.find((p) => p.name === port));
+      case "inputs":
+        return typed(m.inputs.find((p) => p.name === port));
+      case "outputs":
+        return typed(m.outputs.find((p) => p.name === port));
+      case "resources":
+        return typed(m.resources.find((p) => p.name === port));
+      case "calls":
+        return call(m.calls.find((p) => p.name === port));
+      case "serves":
+        return call(m.serves.find((p) => p.name === port));
     }
   };
   const ports = isMap(root.ports) ? root.ports : {};
@@ -153,8 +196,13 @@ export function readSubgraphInfo(ref: string, graphsDir: string, includingDir: s
 
 // Every sub-graph a graph places, read once per reference. includingDir: the folder of the sub-graph file whose blocks
 // these are (a relative reference is looked for there first); null for a graph
-export function graphSubgraphs(graphText: string, graphsDir: string, prefixes: readonly string[], manifest: Manifest | null,
-                               includingDir: string | null = null): SubgraphInfo[] {
+export function graphSubgraphs(
+  graphText: string,
+  graphsDir: string,
+  prefixes: readonly string[],
+  manifest: Manifest | null,
+  includingDir: string | null = null,
+): SubgraphInfo[] {
   const refs = [...new Set(blockSubgraphs(graphText).map((s) => s.ref))];
   return refs.map((ref) => readSubgraphInfo(ref, graphsDir, includingDir, prefixes, manifest));
 }
@@ -162,7 +210,11 @@ export function graphSubgraphs(graphText: string, graphsDir: string, prefixes: r
 // Every sub-graph a graph can place: the project's own under graphs/ (written relative to it), then
 // those of the packages installed in the prefixes (pkg://<pkg>/<rel>; the first prefix with a package wins, as fw
 // resolves it), but the project's own package
-export function listSubgraphRefs(graphsDir: string, prefixes: readonly string[], ownPackage: string): { ref: string; package: string | null }[] {
+export function listSubgraphRefs(
+  graphsDir: string,
+  prefixes: readonly string[],
+  ownPackage: string,
+): { ref: string; package: string | null }[] {
   const walk = (dir: string, rel: string, out: string[], depth = 0) => {
     if (depth > 8) return;
     let entries: fs.Dirent[];
@@ -202,14 +254,24 @@ export function listSubgraphRefs(graphsDir: string, prefixes: readonly string[],
 
 // The palette's sub-graphs: the project's under "sub-graphs", an installed package's under its name
 export function subgraphPaletteItems(refs: readonly { ref: string; package: string | null }[]): PaletteItem[] {
-  return refs.map(({ ref, package: pkg }) => ({ group: pkg ?? "sub-graphs", section: "subgraph", key: "subgraph", name: ref }));
+  return refs.map(({ ref, package: pkg }) => ({
+    group: pkg ?? "sub-graphs",
+    section: "subgraph",
+    key: "subgraph",
+    name: ref,
+  }));
 }
 
 const NAME = /^[a-z_][a-z0-9_]*$/;
 
 // A new instance's name: the file's name when it is free (drive_loop), then drive_loop_2, _3, ...
 export function subgraphInstanceName(ref: string, taken: ReadonlySet<string>): string {
-  const stem = ref.split("/").pop()!.slice(0, -EXT.length).replace(/[^A-Za-z0-9_]/g, "_").toLowerCase();
+  const stem = ref
+    .split("/")
+    .pop()!
+    .slice(0, -EXT.length)
+    .replace(/[^A-Za-z0-9_]/g, "_")
+    .toLowerCase();
   const base = NAME.test(stem) ? stem : `sub_${stem}`;
   if (!taken.has(base)) return base;
   for (let i = 2; ; i++) if (!taken.has(`${base}_${i}`)) return `${base}_${i}`;
@@ -221,8 +283,11 @@ export function installedPackageOf(file: string): string | null {
   for (let dir = path.dirname(file); path.dirname(dir) !== dir; dir = path.dirname(dir)) {
     if (path.basename(dir) !== "subgraphs") continue;
     const share = path.dirname(dir);
-    if (path.basename(path.dirname(share)) === "share" && fs.existsSync(path.join(share, "fw_manifest.json")) &&
-        !fs.existsSync(path.join(share, "CMakeLists.txt")))
+    if (
+      path.basename(path.dirname(share)) === "share" &&
+      fs.existsSync(path.join(share, "fw_manifest.json")) &&
+      !fs.existsSync(path.join(share, "CMakeLists.txt"))
+    )
       return path.basename(share);
   }
   return null;

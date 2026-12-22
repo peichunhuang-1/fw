@@ -43,7 +43,10 @@ export class ProjectEnv {
       stat = fs.statSync(script);
     } catch {
       this.cached.delete(script);
-      return Promise.resolve({ env: null, failure: `${script} does not exist: build the project first (Build on the canvas, or fw: Build), or set fw.setupScript` });
+      return Promise.resolve({
+        env: null,
+        failure: `${script} does not exist: build the project first (Build on the canvas, or fw: Build), or set fw.setupScript`,
+      });
     }
     const stamp = `${stat.mtimeMs}:${stat.size}`;
     const hit = this.cached.get(script);

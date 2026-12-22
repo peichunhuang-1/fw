@@ -2,12 +2,24 @@
 
 // Code that Node runs: the extension host's, and the tests'
 export const node = (target, external = []) => ({
-  bundle: true, platform: "node", format: "cjs", target, external: ["vscode", ...external], sourcemap: true,
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  target,
+  external: ["vscode", ...external],
+  sourcemap: true,
 });
 
 // A page in a webview; the CSS it imports lands next to it, under the same name
 export const page = (entry, outfile) => ({
-  bundle: true, platform: "browser", format: "iife", target: "es2022", jsx: "automatic", minify: true, metafile: true,
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  target: "es2022",
+  jsx: "automatic",
+  minify: true,
+  metafile: true,
   define: { "process.env.NODE_ENV": '"production"' },
-  entryPoints: [entry], outfile,
+  entryPoints: [entry],
+  outfile,
 });

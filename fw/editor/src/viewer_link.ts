@@ -15,7 +15,7 @@ export interface ReplayBlock {
   file: string;
   tree: string;
   tree_sha256: string;
-  completions: number;  // of the root
+  completions: number; // of the root
 }
 
 export interface ReplayHandle {
@@ -23,7 +23,7 @@ export interface ReplayHandle {
   readonly files: readonly string[];
   readonly start: bigint;
   readonly end: bigint;
-  readonly live?: boolean;  // a running graph's live window
+  readonly live?: boolean; // a running graph's live window
   readonly graph?: string;
   cursor(): bigint;
   setCursor(t: bigint): void;
@@ -39,7 +39,10 @@ export interface ReplayHandle {
   onPlaying(listener: (p: { playing: boolean; speed: number }) => void): vscode.Disposable;
   topics(): string[];
   onDidClose: vscode.Event<void>;
-  readChannel(topic: string, t?: bigint): Promise<{ logTime: bigint; publishTime: bigint; value: unknown; file: string } | undefined>;
+  readChannel(
+    topic: string,
+    t?: bigint,
+  ): Promise<{ logTime: bigint; publishTime: bigint; value: unknown; file: string } | undefined>;
   attachments(): Promise<{ file: string; name: string; mediaType: string; data: Uint8Array }[]>;
 }
 
@@ -85,7 +88,9 @@ export class ViewerLink {
       return this.log(`fw viewer did not start: ${(e as Error).message}; no replays in tree tabs`);
     }
     if (api?.apiVersion !== VIEWER_API_VERSION)
-      return this.log(`fw viewer's API is version ${api?.apiVersion}, this editor knows ${VIEWER_API_VERSION}: no replays in tree tabs`);
+      return this.log(
+        `fw viewer's API is version ${api?.apiVersion}, this editor knows ${VIEWER_API_VERSION}: no replays in tree tabs`,
+      );
     this.api = api;
     this.disposables.push(api.onDidChangeReplays(() => this.replaysChanged()));
     this.replaysChanged();
@@ -122,17 +127,24 @@ export class ViewerLink {
     if (got) return Promise.resolve(got);
     let p = this.loading.get(h.id);
     if (!p) {
-      p = h.attachments().then((all) => {
-        const m = new Map<string, string>();
-        for (const a of all)
-          if (a.name.startsWith("trees/") && !m.has(a.name.slice(6))) m.set(a.name.slice(6), new TextDecoder().decode(a.data));
-        return m;
-      }, () => new Map<string, string>()).then((m) => {
-        this.loading.delete(h.id);
-        this.trees.set(h.id, m);
-        this.changed.fire();
-        return m;
-      });
+      p = h
+        .attachments()
+        .then(
+          (all) => {
+            const m = new Map<string, string>();
+            for (const a of all)
+              if (a.name.startsWith("trees/") && !m.has(a.name.slice(6)))
+                m.set(a.name.slice(6), new TextDecoder().decode(a.data));
+            return m;
+          },
+          () => new Map<string, string>(),
+        )
+        .then((m) => {
+          this.loading.delete(h.id);
+          this.trees.set(h.id, m);
+          this.changed.fire();
+          return m;
+        });
       this.loading.set(h.id, p);
     }
     return p;

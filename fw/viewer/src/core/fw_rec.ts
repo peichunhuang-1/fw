@@ -11,9 +11,9 @@ const TIMEOUT_MS = 30_000;
 export interface RecSession {
   session: string;
   dir: string;
-  location: string;  // the runtime folder it is in
+  location: string; // the runtime folder it is in
   location_kind: "project" | "env" | "installed" | "given";
-  start: string;  // ISO, local
+  start: string; // ISO, local
   graph: string;
   boxes: Record<string, number>;
   length_s: number;
@@ -21,7 +21,7 @@ export interface RecSession {
   git: string;
   state: "done" | "recording" | "interrupted";
   changed: boolean;
-  note: string;  // the first line of its notes
+  note: string; // the first line of its notes
 }
 
 export interface RecList {
@@ -50,7 +50,10 @@ export function fwOnPath(env: NodeJS.ProcessEnv): string | null {
 // The window's environment with the setup script on top, when it is there
 function sourced(script: string): Promise<NodeJS.ProcessEnv | null> {
   return new Promise((resolve) => {
-    const child = spawn("bash", ["-c", 'source "$0" >&2 && exec env -0', script], { timeout: TIMEOUT_MS, killSignal: "SIGKILL" });
+    const child = spawn("bash", ["-c", 'source "$0" >&2 && exec env -0', script], {
+      timeout: TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    });
     let out = "";
     child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
     child.stderr.resume();
@@ -106,18 +109,34 @@ export async function recList(fw: Fw, root: string): Promise<RecList | string> {
 }
 
 // One action on a session, in its own place: mv <new>, rm, note <text>, recover
-export async function recAction(fw: Fw, s: RecSession, root: string, op: "mv" | "rm" | "note" | "recover", arg?: string): Promise<string | null> {
-  const args = ["rec", op, s.session, ...(arg !== undefined ? [arg] : []), ...(op === "rm" ? ["--yes"] : []), "--runtime-dir", s.location, "--root", root];
+export async function recAction(
+  fw: Fw,
+  s: RecSession,
+  root: string,
+  op: "mv" | "rm" | "note" | "recover",
+  arg?: string,
+): Promise<string | null> {
+  const args = [
+    "rec",
+    op,
+    s.session,
+    ...(arg !== undefined ? [arg] : []),
+    ...(op === "rm" ? ["--yes"] : []),
+    "--runtime-dir",
+    s.location,
+    "--root",
+    root,
+  ];
   const r = await runFw(fw, args, root);
-  return r.code === 0 ? null : (r.stderr.trim() || r.stdout.trim() || `fw rec ${op} ended with ${r.code}`);
+  return r.code === 0 ? null : r.stderr.trim() || r.stdout.trim() || `fw rec ${op} ended with ${r.code}`;
 }
 
 // A place's recordings, for the view: the project's of each workspace folder, then the others that have any
 export interface Place {
   location: string;
   kind: RecSession["location_kind"];
-  folder: string | null;  // the workspace folder whose project it is
-  root: string;  // the project fw rec ran in (for its actions)
+  folder: string | null; // the workspace folder whose project it is
+  root: string; // the project fw rec ran in (for its actions)
   sessions: RecSession[];
   unsessioned: RecList["unsessioned"];
 }
@@ -126,7 +145,15 @@ export function placesOf(lists: { folder: string; list: RecList }[]): Place[] {
   const by = new Map<string, Place>();
   for (const { folder, list } of lists) {
     for (const l of list.locations) {
-      if (!by.has(l.path)) by.set(l.path, { location: l.path, kind: l.kind, folder: l.kind === "project" ? folder : null, root: folder, sessions: [], unsessioned: [] });
+      if (!by.has(l.path))
+        by.set(l.path, {
+          location: l.path,
+          kind: l.kind,
+          folder: l.kind === "project" ? folder : null,
+          root: folder,
+          sessions: [],
+          unsessioned: [],
+        });
     }
     for (const s of list.sessions) {
       const p = by.get(s.location);

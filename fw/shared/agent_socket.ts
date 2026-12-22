@@ -22,8 +22,10 @@ export function agentDirProblem(socket: string, create: boolean, uid: number = m
     if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const st = fs.lstatSync(dir);
     if (!st.isDirectory() || st.uid !== uid) {
-      return `${dir} is not a folder of this user (another user may have made it): fw_agent's socket is not used there.` +
-        " Remove it, or set XDG_RUNTIME_DIR to a folder of your own";
+      return (
+        `${dir} is not a folder of this user (another user may have made it): fw_agent's socket is not used there.` +
+        " Remove it, or set XDG_RUNTIME_DIR to a folder of your own"
+      );
     }
     if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
     return undefined;

@@ -81,7 +81,13 @@ class FakeAgent {
   #serve(s: net.Socket) {
     this.#socket = s;
     const p = new FrameParser();
-    s.on("data", (d: Buffer) => p.push(d, (line) => this.#request(JSON.parse(line)), () => {}));
+    s.on("data", (d: Buffer) =>
+      p.push(
+        d,
+        (line) => this.#request(JSON.parse(line)),
+        () => {},
+      ),
+    );
     s.on("error", () => {});
   }
 
@@ -90,14 +96,30 @@ class FakeAgent {
     if (m.op === "subscribe") {
       const tappable = [
         { kind: "trace", name: "nav", topic: "/fw/tap/front/nav/_trace", type: "fw_msgs/msg/BtTrace" },
-        { kind: "output", name: "odom.out", topic: "/fw/tap/front/odom/out", type: this.#infos.get("/fw/tap/front/odom/out")!.type },
+        {
+          kind: "output",
+          name: "odom.out",
+          topic: "/fw/tap/front/odom/out",
+          type: this.#infos.get("/fw/tap/front/odom/out")!.type,
+        },
       ];
-      this.#send({ ok: true, boxes: [{ box: "front", pid: PID, graph, sha256: "", launch_pid: null, tappable }], crashes: [] });
+      this.#send({
+        ok: true,
+        boxes: [{ box: "front", pid: PID, graph, sha256: "", launch_pid: null, tappable }],
+        crashes: [],
+      });
     } else if (m.op === "stream") {
       this.#send({ ok: true });
       const key = `${m.kind}:${m.name}`;
       if (!m.on) this.#streams.delete(key);
-      else this.#streams.set(key, { topics: m.kind === "trace" ? ["_tree_info", "_checkpoint", "_trace"].map((x) => `/fw/tap/front/nav/${x}`) : ["/fw/tap/front/odom/out"], sent: 0 });
+      else
+        this.#streams.set(key, {
+          topics:
+            m.kind === "trace"
+              ? ["_tree_info", "_checkpoint", "_trace"].map((x) => `/fw/tap/front/nav/${x}`)
+              : ["/fw/tap/front/odom/out"],
+          sent: 0,
+        });
       if (m.on) this.more(key, 0.5);
     } else this.#send({ ok: true });
   }
@@ -113,8 +135,20 @@ class FakeAgent {
       if (id === undefined) {
         this.#ids.set(x.topic, (id = this.#ids.size + 1));
         const port = x.topic.split("/").pop()!;
-        this.#send({ op: "channel", id, box: "front", pid: PID, kind: key.split(":")[0], name: key.slice(key.indexOf(":") + 1), trace: port.startsWith("_"),
-                     block: x.topic.split("/")[4], port, topic: x.topic, ...this.#infos.get(x.topic)!, encoding: "cdr" });
+        this.#send({
+          op: "channel",
+          id,
+          box: "front",
+          pid: PID,
+          kind: key.split(":")[0],
+          name: key.slice(key.indexOf(":") + 1),
+          trace: port.startsWith("_"),
+          block: x.topic.split("/")[4],
+          port,
+          topic: x.topic,
+          ...this.#infos.get(x.topic)!,
+          encoding: "cdr",
+        });
       }
       this.#socket?.write(frame(id, x.logTime, x.data));
     }
@@ -141,13 +175,16 @@ suite("live", () => {
 
   test("a running graph is watched live: its trace at once, the cursor at the newest until moved, a panel's topic", async () => {
     const v = await api();
-    assert.equal(v.__test.stream.connected, false);  // nobody needs it yet: fw_agent may end when idle
+    assert.equal(v.__test.stream.connected, false); // nobody needs it yet: fw_agent may end when idle
     const top = await v.__test.recordings.getChildren();
     const live = top.find((i) => v.__test.recordings.getTreeItem(i).label === "Live")!;
-    await v.__test.recordings.getChildren(live);  // expanded
+    await v.__test.recordings.getChildren(live); // expanded
     await until("the agent", () => v.__test.stream.connected && v.__test.stream.boxes().length === 1);
     const graphs = (await v.__test.recordings.getChildren(live)).map((i) => v.__test.recordings.getTreeItem(i));
-    assert.deepEqual(graphs.map((g) => g.label), ["front.graph.yaml"]);
+    assert.deepEqual(
+      graphs.map((g) => g.label),
+      ["front.graph.yaml"],
+    );
     await vscode.commands.executeCommand(graphs[0].command!.command, ...(graphs[0].command!.arguments ?? []));
     const p: ReplayPanel = await until("the live panel", () => v.__test.panels().find((x) => x.live?.graph === graph));
     await p.ready;
@@ -186,25 +223,34 @@ suite("live", () => {
     await until("its first half drawn", () => p.panels!.drawn.get(plot)?.kept === half.x.length);
     agent.more("output:odom.out", 1);
     const all = agent.count("/fw/tap/front/odom/out");
-    await until("the rest streamed", () => r.channels().some((c) => c.info.topic === "/fw/tap/front/odom/out" && c.info.count === all));
+    await until("the rest streamed", () =>
+      r.channels().some((c) => c.info.topic === "/fw/tap/front/odom/out" && c.info.count === all),
+    );
     const w = (await plotSeries(r, [{ topic: "/fw/tap/front/odom/out", field: "data" }]))[0];
     await until("the rest drawn", () => p.panels!.drawn.get(plot)?.kept === w.x.length);
     const d = p.panels!.drawn.get(plot)!;
     assert.ok(w.x.length > half.x.length);
-    assert.ok(Math.abs(Number(d.x0) - w.x[0]) < 1e-9 && Math.abs(Number(d.x1) - w.x[w.x.length - 1]) < 1e-9, JSON.stringify(d));
+    assert.ok(
+      Math.abs(Number(d.x0) - w.x[0]) < 1e-9 && Math.abs(Number(d.x1) - w.x[w.x.length - 1]) < 1e-9,
+      JSON.stringify(d),
+    );
     assert.equal(p.panels!.resyncs, 0);
 
     // Streamed by hand: kept while its panels close; streamed for its panels: it ends with the last of them
-    const offs = () => agent.requests.filter((m) => m.op === "stream" && m.name === "odom.out" && m.on === false).length;
+    const offs = () =>
+      agent.requests.filter((m) => m.op === "stream" && m.name === "odom.out" && m.on === false).length;
     p.receive({ op: "closePanel", id: plot });
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(offs(), 0, "checked by hand: still streamed");
     p.receive({ op: "watch", pid: PID, kind: "output", name: "odom.out", on: false });
     await until("unchecked", () => offs() === 1);
     p.receive({ op: "addPanel", kind: "plot", topic: "/fw/tap/front/odom/out", field: "data" });
-    await until("streamed again for the new plot", () => agent.requests.filter((m) => m.op === "stream" && m.name === "odom.out" && m.on === true).length === 2);
+    await until(
+      "streamed again for the new plot",
+      () => agent.requests.filter((m) => m.op === "stream" && m.name === "odom.out" && m.on === true).length === 2,
+    );
     const plot2 = await until("the plot", () => p.panels!.specs.find((s) => s.kind === "plot")?.id);
-    p.receive({ op: "closePanel", id: id });  // the message panel: the plot still shows it
+    p.receive({ op: "closePanel", id: id }); // the message panel: the plot still shows it
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(offs(), 1, "a panel of it is still open");
     p.receive({ op: "closePanel", id: plot2 });
@@ -212,7 +258,10 @@ suite("live", () => {
 
     // Closed: nobody watches; the Live node collapsed too: the connection goes
     p.dispose();
-    await until("the streams off", () => agent.requests.filter((m) => m.op === "stream" && m.on === false).length === 3);  // and the trace's
+    await until(
+      "the streams off",
+      () => agent.requests.filter((m) => m.op === "stream" && m.on === false).length === 3,
+    ); // and the trace's
     v.__test.recordings.liveCollapsed();
     await until("the connection closed", () => !v.__test.stream.connected);
   });

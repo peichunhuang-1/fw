@@ -5,4 +5,5 @@ declare function acquireVsCodeApi(): { postMessage(message: FromWebview): void }
 export const host = acquireVsCodeApi();
 
 document.addEventListener("securitypolicyviolation", (e) =>
-  host.postMessage({ type: "csp", directive: e.effectiveDirective, blocked: e.blockedURI }));
+  host.postMessage({ type: "csp", directive: e.effectiveDirective, blocked: e.blockedURI }),
+);

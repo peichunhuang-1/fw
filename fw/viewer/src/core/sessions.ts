@@ -13,16 +13,16 @@ export interface RecordingFile extends FileSummary {
 export interface Session {
   id: string;
   dir: string;
-  start: number;  // epoch ms: from its name, else the folder's mtime
+  start: number; // epoch ms: from its name, else the folder's mtime
   graph: string;
-  files: RecordingFile[];  // the recordings with fw_run, by path
-  size: number;  // every file in the folder
-  notes: string;  // the first line of notes.md
+  files: RecordingFile[]; // the recordings with fw_run, by path
+  size: number; // every file in the folder
+  notes: string; // the first line of notes.md
 }
 
 export interface Recordings {
-  sessions: Session[];  // newest first
-  unsessioned: RecordingFile[];  // elsewhere under out/, or in runs/ without fw_run
+  sessions: Session[]; // newest first
+  unsessioned: RecordingFile[]; // elsewhere under out/, or in runs/ without fw_run
 }
 
 const isMcap = (n: string) => n.endsWith(".mcap") || n.endsWith(".mcap.partial");
@@ -67,7 +67,7 @@ function graphName(file: string): string {
 
 function firstLine(notes: string): string {
   for (let l of notes.split("\n")) {
-    if (l.startsWith("- ")) l = l.length > 19 ? l.slice(19) : l.slice(2);  // - YYYY-mm-dd HH:MM <text>
+    if (l.startsWith("- ")) l = l.length > 19 ? l.slice(19) : l.slice(2); // - YYYY-mm-dd HH:MM <text>
     if (l) return l;
   }
   return "";
@@ -101,7 +101,7 @@ export async function listRecordings(root: string): Promise<Recordings> {
       continue;
     }
     const inside = await entries(p);
-    if (inside.length === 0) continue;  // a launch that recorded nothing
+    if (inside.length === 0) continue; // a launch that recorded nothing
     const s: Session = { id: e.name, dir: p, start: 0, graph: "", files: [], size: await folderSize(p), notes: "" };
     let graphFile = "";
     for (const x of inside) {

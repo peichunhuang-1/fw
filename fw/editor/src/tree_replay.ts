@@ -6,7 +6,7 @@ import type { KeyLive, LiveStatus, NodeLive, TreeLive } from "../shared/tree_liv
 export interface ReplayTreeState {
   box: string;
   block: string;
-  path: string[];  // instance paths, BtTreeInfo's order
+  path: string[]; // instance paths, BtTreeInfo's order
   tick_seq: bigint;
   stamp: bigint;
   segment: number;
@@ -63,8 +63,11 @@ export function messageText(v: unknown): string {
 }
 
 // The tab's numbers from the state. Counts and times are not recorded: zero, and the page says so.
-export function replayLive(state: ReplayTreeState, instance: string,
-                           keys: Record<string, ReplayKeyValue & { slot: string; type: string }>): TreeLive {
+export function replayLive(
+  state: ReplayTreeState,
+  instance: string,
+  keys: Record<string, ReplayKeyValue & { slot: string; type: string }>,
+): TreeLive {
   const prefix = instancePrefix(instance);
   const nodes: Record<string, NodeLive> = {};
   if (state.known)
@@ -78,23 +81,48 @@ export function replayLive(state: ReplayTreeState, instance: string,
         last: last === 0n ? null : statusOf(state.result[i]),
         current: !!state.ticked[i],
         lastTick: Number(last),
-        ticks: 0, rate: null, success: 0, failure: 0, running: 0, skipped: 0, missingInput: 0, badStatus: 0, exceptions: 0,
-        meanNs: 0, maxNs: 0,
+        ticks: 0,
+        rate: null,
+        success: 0,
+        failure: 0,
+        running: 0,
+        skipped: 0,
+        missingInput: 0,
+        badStatus: 0,
+        exceptions: 0,
+        meanNs: 0,
+        maxNs: 0,
       };
     });
   const out: Record<string, KeyLive> = {};
   for (const [name, k] of Object.entries(keys))
     out[name] = {
-      slot: k.slot, type: k.type, writes: 0, hasValue: k.recorded && k.stamp !== undefined,
-      stamp: k.stamp === undefined ? 0 : Number(k.stamp), value: k.recorded && k.stamp !== undefined ? messageText(k.value) : "",
-      tap: { record: false, publish: false }, recorded: k.recorded,
+      slot: k.slot,
+      type: k.type,
+      writes: 0,
+      hasValue: k.recorded && k.stamp !== undefined,
+      stamp: k.stamp === undefined ? 0 : Number(k.stamp),
+      value: k.recorded && k.stamp !== undefined ? messageText(k.value) : "",
+      tap: { record: false, publish: false },
+      recorded: k.recorded,
     };
   return {
-    pid: 0, box: state.box, block: state.block, state: "replay", snapshotTick: Number(state.tick_seq), stale: false, nodes, keys: out,
+    pid: 0,
+    box: state.box,
+    block: state.block,
+    state: "replay",
+    snapshotTick: Number(state.tick_seq),
+    stale: false,
+    nodes,
+    keys: out,
     refused: [],
     replay: {
-      known: state.known, gapAfter: Number(state.gap_after), tick: Number(state.tick_seq), segment: state.segment,
-      segments: state.segments, rootSince: Number(state.root_since),
+      known: state.known,
+      gapAfter: Number(state.gap_after),
+      tick: Number(state.tick_seq),
+      segment: state.segment,
+      segments: state.segments,
+      rootSince: Number(state.root_since),
     },
   };
 }

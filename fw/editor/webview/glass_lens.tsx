@@ -10,7 +10,7 @@ import { clampScale, flatness, lensOffset, lensShown, lensZoom, shownZoom } from
 
 const W = 320;
 const H = 168;
-const GAP = 20;  // Background dot spacing in flow units
+const GAP = 20; // Background dot spacing in flow units
 
 function Lens({ on }: { on: boolean }) {
   const store = useStoreApi();
@@ -34,13 +34,15 @@ function Lens({ on }: { on: boolean }) {
     if (!domNode) return;
     const l = live.current;
     const kick = () => {
-      if (l.frame === 0) l.frame = requestAnimationFrame(() => {
-        l.frame = 0;
-        l.paint();
-      });
+      if (l.frame === 0)
+        l.frame = requestAnimationFrame(() => {
+          l.frame = 0;
+          l.paint();
+        });
     };
     const onMove = (e: PointerEvent) => {
-      const overPanel = e.target instanceof Element && e.target.closest(".react-flow__panel, .react-flow__minimap") !== null;
+      const overPanel =
+        e.target instanceof Element && e.target.closest(".react-flow__panel, .react-flow__minimap") !== null;
       const r = domNode.getBoundingClientRect();
       const p = { x: e.clientX - r.left, y: e.clientY - r.top };
       l.pointer = overPanel ? null : p;
@@ -167,9 +169,11 @@ export function GlassControls({ fit }: { fit?: FitViewOptions } = {}) {
       <Controls showInteractive={false} fitViewOptions={fit}>
         <ControlButton
           className={`glass-lens-toggle${pinned ? " on" : ""}`}
-          title={readable
-            ? "Loupe: active when zoomed out (Alt to peek)"
-            : "Loupe: hold Alt to peek or click to pin; Alt + wheel adjusts magnification"}
+          title={
+            readable
+              ? "Loupe: active when zoomed out (Alt to peek)"
+              : "Loupe: hold Alt to peek or click to pin; Alt + wheel adjusts magnification"
+          }
           aria-label="Magnifier"
           aria-pressed={pinned}
           onClick={() => setPinned((p) => !p)}

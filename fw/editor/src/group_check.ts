@@ -9,7 +9,8 @@ export function groupProblem(graph: GraphView, members: string[], own: string | 
   const notBlock = members.find((_, i) => !blocks[i]);
   if (notBlock !== undefined) return `'${notBlock}' is not a block: a group runs blocks`;
   const boxes = new Set(blocks.map((b) => b!.box));
-  if (boxes.size > 1) return `the blocks are in ${[...boxes].map((b) => `'${b}'`).join(" and ")}: a group runs in one box, on one thread`;
+  if (boxes.size > 1)
+    return `the blocks are in ${[...boxes].map((b) => `'${b}'`).join(" and ")}: a group runs in one box, on one thread`;
   for (const b of blocks.map((x) => x!)) {
     const other = graph.groups.find((g) => g.id !== own && g.blocks.includes(b.id));
     if (other) return `'${b.id}' is in group '${other.id}': a block runs in one group`;
@@ -20,7 +21,8 @@ export function groupProblem(graph: GraphView, members: string[], own: string | 
     for (const h of b.handlers) {
       const sync = h.kind === "data" && h.triggers.some((t) => b.inputs.find((p) => p.name === t)?.trigger === "sync");
       const why = h.kind === "reply" ? "CALLS" : h.kind === "serve" ? "SERVES" : sync ? "ON_SYNC" : null;
-      if (why) return `'${b.id}' has ${why}, which keeps its own timing; a group's blocks run when the cycle reaches them`;
+      if (why)
+        return `'${b.id}' has ${why}, which keeps its own timing; a group's blocks run when the cycle reaches them`;
     }
   }
   // A cycle starts with its devices' reads and its members' PERIOD handlers (once a cycle): without either, none would run
@@ -51,7 +53,9 @@ export function groupNameProblem(name: string, taken: string[]): string | null {
 export function jitterProblem(v: string): string | null {
   const t = v.trim().replace(/%$/, "");
   const n = Number(t);
-  return t !== "" && Number.isFinite(n) && n > 0 && n <= 100 ? null : "a part of the period, more than 0% and at most 100%, as 10%";
+  return t !== "" && Number.isFinite(n) && n > 0 && n <= 100
+    ? null
+    : "a part of the period, more than 0% and at most 100%, as 10%";
 }
 
 export function intProblem(v: string, min: number, max: number | null): string | null {

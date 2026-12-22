@@ -46,7 +46,10 @@ export function asNumber(v: unknown): number | undefined {
 // bigints exact. Plain JSON, so that it goes to the page as it is.
 const ARRAY_ITEMS = 50;
 export type Shown =
-  | null | boolean | number | string
+  | null
+  | boolean
+  | number
+  | string
   | { $big: string }
   | { $bytes: number }
   | { $array: Shown[]; $more: number; $typed?: string }
@@ -79,13 +82,16 @@ export function downsample(xs: Float64Array, ys: Float64Array, max: number): { x
   const n = xs.length;
   if (n <= max) return { x: xs, y: ys };
   const buckets = Math.max(1, Math.floor(max / 4));
-  const x0 = xs[0], span = xs[n - 1] - x0 || 1;
-  const ox: number[] = [], oy: number[] = [];
+  const x0 = xs[0],
+    span = xs[n - 1] - x0 || 1;
+  const ox: number[] = [],
+    oy: number[] = [];
   let i = 0;
   for (let b = 0; b < buckets && i < n; b++) {
     const end = b === buckets - 1 ? Infinity : x0 + ((b + 1) * span) / buckets;
     const first = i;
-    let lo = i, hi = i;
+    let lo = i,
+      hi = i;
     while (i < n && xs[i] < end) {
       if (ys[i] < ys[lo]) lo = i;
       if (ys[i] > ys[hi]) hi = i;

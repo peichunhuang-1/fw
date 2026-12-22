@@ -20,8 +20,16 @@ export interface Cloud {
 }
 
 export type CloudFrame =
-  | { kind: "points"; xyz: Float32Array; color?: Float32Array; colorField: string; fields: string[]; count: number; total: number;
-      range?: [number, number] }
+  | {
+      kind: "points";
+      xyz: Float32Array;
+      color?: Float32Array;
+      colorField: string;
+      fields: string[];
+      count: number;
+      total: number;
+      range?: [number, number];
+    }
   | { kind: "error"; error: string }
   | PackedCloud;
 
@@ -30,7 +38,7 @@ export type CloudFrame =
 // Points with a position that is not a finite number are left out (they are not drawn).
 export interface PackedCloud {
   kind: "packed";
-  q?: Int16Array;  // x y z per point, set unless xyz is
+  q?: Int16Array; // x y z per point, set unless xyz is
   xyz?: Float32Array;
   lo: [number, number, number];
   step: [number, number, number];
@@ -45,7 +53,7 @@ export interface PackedCloud {
 }
 
 const PACK_STEPS = 65535;
-const PACK_MAX_STEP = 0.01;  // m: a box wider than 655 m keeps its positions as Float32
+const PACK_MAX_STEP = 0.01; // m: a box wider than 655 m keeps its positions as Float32
 
 export const MAX_POINTS = 2_000_000;
 
@@ -71,14 +79,25 @@ export function cloudPoints(c: Cloud, colorField?: string, max = MAX_POINTS): Cl
   const field = (n: string) => c.fields.find((f) => f.name === n);
   const axes = ["x", "y", "z"].map(field);
   const missing = ["x", "y", "z"].filter((_, i) => !axes[i]);
-  if (missing.length) return { kind: "error", error: `no ${missing.join(", ")} field (fields: ${c.fields.map((f) => f.name).join(", ") || "none"})` };
-  for (const f of axes) if (f!.datatype !== 7 && f!.datatype !== 8)
-    return { kind: "error", error: `${f!.name} is ${TYPES[f!.datatype]?.name ?? `type ${f!.datatype}`}: only FLOAT32 and FLOAT64 positions are shown` };
+  if (missing.length)
+    return {
+      kind: "error",
+      error: `no ${missing.join(", ")} field (fields: ${c.fields.map((f) => f.name).join(", ") || "none"})`,
+    };
+  for (const f of axes)
+    if (f!.datatype !== 7 && f!.datatype !== 8)
+      return {
+        kind: "error",
+        error: `${f!.name} is ${TYPES[f!.datatype]?.name ?? `type ${f!.datatype}`}: only FLOAT32 and FLOAT64 positions are shown`,
+      };
   const others = colorFields(c);
-  const pick = colorField ?? (others.includes("intensity") ? "intensity" : others.find((f) => !["x", "y", "z"].includes(f)) ?? "z");
+  const pick =
+    colorField ??
+    (others.includes("intensity") ? "intensity" : (others.find((f) => !["x", "y", "z"].includes(f)) ?? "z"));
   const cf = pick ? field(pick) : undefined;
   if (pick && !cf) return { kind: "error", error: `no field '${pick}' to colour by` };
-  if (cf && !TYPES[cf.datatype]) return { kind: "error", error: `${cf.name} is of type ${cf.datatype}, which is not known` };
+  if (cf && !TYPES[cf.datatype])
+    return { kind: "error", error: `${cf.name} is of type ${cf.datatype}, which is not known` };
   const total = c.width * c.height;
   const step = c.point_step;
   // A field must lie within its point: read past it, the last points run off the data (a RangeError, not a frame)
@@ -86,17 +105,23 @@ export function cloudPoints(c: Cloud, colorField?: string, max = MAX_POINTS): Cl
     if (f!.offset + TYPES[f!.datatype].size > step)
       return { kind: "error", error: `${f!.name} at byte ${f!.offset} does not fit in a point of ${step} bytes` };
   const need = (c.height - 1) * c.row_step + c.width * step;
-  if (total > 0 && c.data.length < need) return { kind: "error", error: `${c.data.length} bytes do not hold ${c.width}×${c.height} points of ${step} bytes` };
+  if (total > 0 && c.data.length < need)
+    return {
+      kind: "error",
+      error: `${c.data.length} bytes do not hold ${c.width}×${c.height} points of ${step} bytes`,
+    };
   const count = Math.min(total, max);
   const xyz = new Float32Array(count * 3);
   const color = cf ? new Float32Array(count) : undefined;
   const v = new DataView(c.data.buffer, c.data.byteOffset, c.data.byteLength);
   const getters = axes.map((f) => [TYPES[f!.datatype].get, f!.offset] as const);
-  const cg = cf ? [TYPES[cf.datatype].get, cf.offset] as const : undefined;
-  let lo = Infinity, hi = -Infinity;
+  const cg = cf ? ([TYPES[cf.datatype].get, cf.offset] as const) : undefined;
+  let lo = Infinity,
+    hi = -Infinity;
   for (let i = 0; i < count; i++) {
     const k = count === total ? i : Math.floor((i * total) / count);
-    const row = Math.floor(k / c.width), col = k % c.width;
+    const row = Math.floor(k / c.width),
+      col = k % c.width;
     const o = row * c.row_step + col * step;
     for (let a = 0; a < 3; a++) xyz[i * 3 + a] = getters[a][0](v, o + getters[a][1]);
     if (cg) {
@@ -108,19 +133,38 @@ export function cloudPoints(c: Cloud, colorField?: string, max = MAX_POINTS): Cl
       }
     }
   }
-  return { kind: "points", xyz, color, colorField: cf?.name ?? "", fields: others, count, total, ...(color && lo <= hi ? { range: [lo, hi] as [number, number] } : {}) };
+  return {
+    kind: "points",
+    xyz,
+    color,
+    colorField: cf?.name ?? "",
+    fields: others,
+    count,
+    total,
+    ...(color && lo <= hi ? { range: [lo, hi] as [number, number] } : {}),
+  };
 }
 
 // The points in half the bytes or less (16 per point as Float32, 8 packed): over a slow link a cloud is that much
 // sooner on the page
 export function packCloud(c: CloudFrame): CloudFrame {
   if (c.kind !== "points") return c;
-  const n = c.count, p = c.xyz;
-  let m = 0, all = true;
-  let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+  const n = c.count,
+    p = c.xyz;
+  let m = 0,
+    all = true;
+  let lx = Infinity,
+    ly = Infinity,
+    lz = Infinity,
+    hx = -Infinity,
+    hy = -Infinity,
+    hz = -Infinity;
   for (let i = 0; i < n * 3; i += 3) {
-    const x = p[i], y = p[i + 1], z = p[i + 2];
-    if (x - x !== 0 || y - y !== 0 || z - z !== 0) {  // NaN or infinite
+    const x = p[i],
+      y = p[i + 1],
+      z = p[i + 2];
+    if (x - x !== 0 || y - y !== 0 || z - z !== 0) {
+      // NaN or infinite
       all = false;
       continue;
     }
@@ -141,7 +185,9 @@ export function packCloud(c: CloudFrame): CloudFrame {
   if (keep) {
     let j = 0;
     for (let i = 0; i < n; i++) {
-      const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2];
+      const x = p[i * 3],
+        y = p[i * 3 + 1],
+        z = p[i * 3 + 2];
       if (!(x - x !== 0 || y - y !== 0 || z - z !== 0)) keep[j++] = i;
     }
   }
@@ -153,10 +199,13 @@ export function packCloud(c: CloudFrame): CloudFrame {
     } else xyz = p;
   } else {
     q = new Int16Array(m * 3);
-    const ix = 1 / step[0], iy = 1 / step[1], iz = 1 / step[2];
+    const ix = 1 / step[0],
+      iy = 1 / step[1],
+      iz = 1 / step[2];
     for (let j = 0; j < m; j++) {
-      const i = (keep ? keep[j] : j) * 3, o = j * 3;
-      q[o] = (((p[i] - lx) * ix + 0.5) | 0) - 32768;  // | 0 of what is not negative: its floor
+      const i = (keep ? keep[j] : j) * 3,
+        o = j * 3;
+      q[o] = (((p[i] - lx) * ix + 0.5) | 0) - 32768; // | 0 of what is not negative: its floor
       q[o + 1] = (((p[i + 1] - ly) * iy + 0.5) | 0) - 32768;
       q[o + 2] = (((p[i + 2] - lz) * iz + 0.5) | 0) - 32768;
     }
@@ -172,8 +221,20 @@ export function packCloud(c: CloudFrame): CloudFrame {
       color[j] = v - v === 0 ? (v - clo) * inv + 0.5 : 0;
     }
   }
-  return { kind: "packed", ...(q ? { q } : { xyz }), lo: wide ? [0, 0, 0] : lo, step: wide ? [1, 1, 1] : step, ...(color ? { color } : {}),
-           colorLo: clo, colorStep, colorField: c.colorField, fields: c.fields, count: m, total: c.total, ...(c.range ? { range: c.range } : {}) };
+  return {
+    kind: "packed",
+    ...(q ? { q } : { xyz }),
+    lo: wide ? [0, 0, 0] : lo,
+    step: wide ? [1, 1, 1] : step,
+    ...(color ? { color } : {}),
+    colorLo: clo,
+    colorStep,
+    colorField: c.colorField,
+    fields: c.fields,
+    count: m,
+    total: c.total,
+    ...(c.range ? { range: c.range } : {}),
+  };
 }
 
 // The points again, on the page
@@ -194,6 +255,14 @@ export function unpackCloud(c: CloudFrame): CloudFrame {
     color = new Float32Array(n);
     for (let i = 0; i < n; i++) color[i] = c.colorLo + c.color[i] * c.colorStep;
   }
-  return { kind: "points", xyz, ...(color ? { color } : {}), colorField: c.colorField, fields: c.fields, count: n, total: c.total,
-           ...(c.range ? { range: c.range } : {}) };
+  return {
+    kind: "points",
+    xyz,
+    ...(color ? { color } : {}),
+    colorField: c.colorField,
+    fields: c.fields,
+    count: n,
+    total: c.total,
+    ...(c.range ? { range: c.range } : {}),
+  };
 }

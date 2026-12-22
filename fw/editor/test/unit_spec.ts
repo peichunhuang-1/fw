@@ -261,13 +261,25 @@ test("SpecClient caches schema, disables on major mismatch, and guards unsaved p
   if (!bad.ok) assert.match(bad.error, /fw_spec 1\.x/);
 
   // check parses exit code 1 with structured problems
-  const chk = await client.check("/ws/p", {}, { fw_spec: "1.3", kind: "algorithm", name: "9Bad" }, undefined, ac.signal);
+  const chk = await client.check(
+    "/ws/p",
+    {},
+    { fw_spec: "1.3", kind: "algorithm", name: "9Bad" },
+    undefined,
+    ac.signal,
+  );
   assert.equal(chk.ok, true);
   if (chk.ok) assert.equal(chk.data.problems[0].path, "/name");
 
   // Traversal in unsaved files rejected before spawning fw
   const beforeCalls = calls.length;
-  const esc = await client.check("/ws/p", {}, { fw_spec: "1.3", kind: "algorithm", name: "A" }, { "../p2/a.hpp": "" }, ac.signal);
+  const esc = await client.check(
+    "/ws/p",
+    {},
+    { fw_spec: "1.3", kind: "algorithm", name: "A" },
+    { "../p2/a.hpp": "" },
+    ac.signal,
+  );
   assert.equal(esc.ok, false);
   assert.equal(calls.length, beforeCalls, "fw must not be spawned for escaping unsaved path");
 
@@ -290,7 +302,17 @@ test("JSON parsers handle valid and malformed outputs", () => {
     JSON.stringify({
       fw_types: 1,
       types: [{ id: "fw/int32", source: "fw", group: "fw", wire: null, cpp: "std::int32_t", header: null, enum: null }],
-      services: [{ id: "std_srvs/srv/Trigger", source: "ros", group: "std_srvs", cpp: "std_srvs::srv::Trigger", header: "std_srvs/srv/trigger.hpp", request: "std_srvs/srv/Trigger_Request", response: "std_srvs/srv/Trigger_Response" }],
+      services: [
+        {
+          id: "std_srvs/srv/Trigger",
+          source: "ros",
+          group: "std_srvs",
+          cpp: "std_srvs::srv::Trigger",
+          header: "std_srvs/srv/trigger.hpp",
+          request: "std_srvs/srv/Trigger_Request",
+          response: "std_srvs/srv/Trigger_Response",
+        },
+      ],
       errors: [],
     }),
   );
@@ -300,16 +322,59 @@ test("JSON parsers handle valid and malformed outputs", () => {
 
 test("buildLibraryGroups merges spec list and manifest without duplicates and labels badges", () => {
   const specItems: SpecListItem[] = [
-    { kind: "algorithm", name: "Ekf", file: "algorithms/Ekf/Ekf.cpp", line: 42, col: 1, readable: true, why: null, built: true },
-    { kind: "device", name: "WheelBus", file: "devices/WheelBus/WheelBus.cpp", line: 10, col: 1, readable: true, why: null, built: false },
-    { kind: "algorithm", name: "MacroAlg", file: "algorithms/MacroAlg/MacroAlg.cpp", line: 5, col: 1, readable: false, why: "custom macro", built: false },
+    {
+      kind: "algorithm",
+      name: "Ekf",
+      file: "algorithms/Ekf/Ekf.cpp",
+      line: 42,
+      col: 1,
+      readable: true,
+      why: null,
+      built: true,
+    },
+    {
+      kind: "device",
+      name: "WheelBus",
+      file: "devices/WheelBus/WheelBus.cpp",
+      line: 10,
+      col: 1,
+      readable: true,
+      why: null,
+      built: false,
+    },
+    {
+      kind: "algorithm",
+      name: "MacroAlg",
+      file: "algorithms/MacroAlg/MacroAlg.cpp",
+      line: 5,
+      col: 1,
+      readable: false,
+      why: "custom macro",
+      built: false,
+    },
     { kind: "type", name: "Pose", file: "types/pose.hpp", line: 12, col: 1, readable: true, why: null },
     { kind: "service", name: "AddSrv", file: "types/add_srv.hpp", line: 18, col: 1, readable: true, why: null },
     { kind: "msg", name: "EkfStatus", file: "msg/EkfStatus.msg", line: 1, col: 1, readable: true, why: null },
     { kind: "enum", name: "Mode", file: "types/mode.hpp", line: 6, col: 1, readable: false, why: "explicit values" },
-    { kind: "file_validator", name: "sqlite", file: "types/sqlite_validator.cpp", line: 9, col: 1, readable: true, why: null },
+    {
+      kind: "file_validator",
+      name: "sqlite",
+      file: "types/sqlite_validator.cpp",
+      line: 9,
+      col: 1,
+      readable: true,
+      why: null,
+    },
     { kind: "params", name: "EkfParams", file: "params/ekf_params.hpp", line: 20, col: 1, readable: true, why: null },
-    { kind: "hardware", name: "DriveGeometry", file: "params/drive_geometry.hpp", line: 15, col: 1, readable: true, why: null },
+    {
+      kind: "hardware",
+      name: "DriveGeometry",
+      file: "params/drive_geometry.hpp",
+      line: 15,
+      col: 1,
+      readable: true,
+      why: null,
+    },
   ];
   const mkBlock = (name: string, pkg: string, kind = "algorithm", bt_kind = "none"): ManifestBlock => ({
     name,
@@ -324,18 +389,24 @@ test("buildLibraryGroups merges spec list and manifest without duplicates and la
     source: { file: `algorithms/${name}/${name}.cpp`, line: 7 },
   });
   const manifestBlocks: ManifestBlock[] = [
-    mkBlock("Ekf", "ekf_nav"),                  // duplicate with spec list -> deduplicated
-    mkBlock("WheelBus", "ekf_nav", "device"),   // manifest proves it is built -> overrides built:false
+    mkBlock("Ekf", "ekf_nav"), // duplicate with spec list -> deduplicated
+    mkBlock("WheelBus", "ekf_nav", "device"), // manifest proves it is built -> overrides built:false
     mkBlock("HiddenGen", "ekf_nav", "algorithm", "action"), // only in manifest -> read-only bt_action
-    mkBlock("OtherPkgBlock", "other_pkg"),      // external package -> excluded from own project library
-    mkBlock("fw/Not", "built-in"),              // built-in -> excluded from own project library
+    mkBlock("OtherPkgBlock", "other_pkg"), // external package -> excluded from own project library
+    mkBlock("fw/Not", "built-in"), // built-in -> excluded from own project library
   ];
 
   const groups = buildLibraryGroups(specItems, manifestBlocks, "ekf_nav", "/ws/ekf_nav");
-  assert.deepEqual(groups.map((g) => g.id), ["blocks", "types", "params", "hardware"]);
+  assert.deepEqual(
+    groups.map((g) => g.id),
+    ["blocks", "types", "params", "hardware"],
+  );
 
   const blocks = groups[0].items;
-  assert.deepEqual(blocks.map((b) => b.name), ["Ekf", "HiddenGen", "MacroAlg", "WheelBus"]);
+  assert.deepEqual(
+    blocks.map((b) => b.name),
+    ["Ekf", "HiddenGen", "MacroAlg", "WheelBus"],
+  );
   assert.equal(blocks[0].description, "algorithm");
   assert.equal(blocks[0].built, true);
   assert.equal(blocks[1].description, "bt_action (read-only)");
@@ -346,15 +417,24 @@ test("buildLibraryGroups merges spec list and manifest without duplicates and la
   assert.equal(blocks[3].built, true);
 
   const types = groups[1].items;
-  assert.deepEqual(types.map((t) => [t.name, t.kind, t.description]), [
-    ["AddSrv", "service", "service"],
-    ["EkfStatus", "msg", "msg"],
-    ["Mode", "enum", "enum (read-only)"],
-    ["Pose", "type", "type"],
-    ["sqlite", "file_validator", "file_validator"],
-  ]);
-  assert.deepEqual(groups[2].items.map((p) => p.name), ["EkfParams"]);
-  assert.deepEqual(groups[3].items.map((h) => h.name), ["DriveGeometry"]);
+  assert.deepEqual(
+    types.map((t) => [t.name, t.kind, t.description]),
+    [
+      ["AddSrv", "service", "service"],
+      ["EkfStatus", "msg", "msg"],
+      ["Mode", "enum", "enum (read-only)"],
+      ["Pose", "type", "type"],
+      ["sqlite", "file_validator", "file_validator"],
+    ],
+  );
+  assert.deepEqual(
+    groups[2].items.map((p) => p.name),
+    ["EkfParams"],
+  );
+  assert.deepEqual(
+    groups[3].items.map((h) => h.name),
+    ["DriveGeometry"],
+  );
   assert.equal(isBlockKind("fs_plugin"), true);
   assert.equal(isBlockKind("service"), false);
   assert.equal(groupOfKind("service"), "types");
@@ -373,7 +453,9 @@ test("discoverProjectRoots finds single package and src/ subpackages", () => {
     fs.mkdirSync(path.join(ws, "src", "p2"), { recursive: true });
     fs.writeFileSync(path.join(ws, "src", "p1", "package.xml"), "<package><name>p1</name></package>");
     fs.writeFileSync(path.join(ws, "src", "p2", "package.xml"), "<package><name>p2</name></package>");
-    const found = discoverProjectRoots([ws]).map((x) => x.name).sort();
+    const found = discoverProjectRoots([ws])
+      .map((x) => x.name)
+      .sort();
     assert.deepEqual(found, ["p1", "p2"]);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -445,7 +527,10 @@ test("schemaFieldsFor maps schema definitions to widgets and surfaces newer-mino
     new Set(["fw_spec", "kind", "name", "inputs", "outputs", "fields", "future_opt"]),
     "algorithm",
   );
-  assert.deepEqual(unknown.map((f) => [f.name, f.widget]), [["future_flag", "boolean"]]);
+  assert.deepEqual(
+    unknown.map((f) => [f.name, f.widget]),
+    [["future_flag", "boolean"]],
+  );
 });
 
 test("JSON pointer navigation maps problem paths to selection and prefix matches child errors", () => {
@@ -525,7 +610,10 @@ test("Handler Matrix helpers materialize checked handlers and toggle uses/option
 
   assert.deepEqual(moveItem(["a", "b", "c"], 1, -1), ["b", "a", "c"]);
   assert.equal(nextPortName("in", ["in", "in1"]), "in2");
-  const cleaned = cleanupSpecForSend({ fw_spec: "1.3", kind: "algorithm", name: "X", inputs: [], derived: { bad: 1 } }, sampleSchema("1.3"));
+  const cleaned = cleanupSpecForSend(
+    { fw_spec: "1.3", kind: "algorithm", name: "X", inputs: [], derived: { bad: 1 } },
+    sampleSchema("1.3"),
+  );
   assert.equal(cleaned.inputs, undefined);
   assert.equal(cleaned.derived, undefined);
 });
@@ -562,26 +650,27 @@ test("security: spec editor webview sources contain zero unsafe DOM sinks or nat
 // ---- 2a.4 Type Editor & Pin Sub-View unit tests ----
 
 test("hardwareFieldFromRobotEntry converts scalars, units, and numeric/bool lists from robot.yaml", () => {
-  assert.deepEqual(
-    hardwareFieldFromRobotEntry({ key: "wheel_radius", value: "0.08", unit: "m" }),
-    { name: "wheel_radius", type: "float64", unit: "m" },
-  );
+  assert.deepEqual(hardwareFieldFromRobotEntry({ key: "wheel_radius", value: "0.08", unit: "m" }), {
+    name: "wheel_radius",
+    type: "float64",
+    unit: "m",
+  });
   assert.deepEqual(
     hardwareFieldFromRobotEntry({ key: "imu_rpy", value: "[0.0, 0.0, 1.57]", unit: "rad", isList: true }),
     { name: "imu_rpy", type: "float64[]", unit: "rad" },
   );
-  assert.deepEqual(
-    hardwareFieldFromRobotEntry({ key: "flags", value: "[true, false]" }),
-    { name: "flags", type: "bool[]" },
-  );
-  assert.deepEqual(
-    hardwareFieldFromRobotEntry({ key: "has_lidar", value: "true" }),
-    { name: "has_lidar", type: "bool" },
-  );
-  assert.deepEqual(
-    hardwareFieldFromRobotEntry({ key: "frame_id", value: "base_link" }),
-    { name: "frame_id", type: "string" },
-  );
+  assert.deepEqual(hardwareFieldFromRobotEntry({ key: "flags", value: "[true, false]" }), {
+    name: "flags",
+    type: "bool[]",
+  });
+  assert.deepEqual(hardwareFieldFromRobotEntry({ key: "has_lidar", value: "true" }), {
+    name: "has_lidar",
+    type: "bool",
+  });
+  assert.deepEqual(hardwareFieldFromRobotEntry({ key: "frame_id", value: "base_link" }), {
+    name: "frame_id",
+    type: "string",
+  });
 });
 
 test("createdTypeRef computes exact backfill references for all 6 instantiable non-block kinds (D3)", () => {
@@ -589,7 +678,9 @@ test("createdTypeRef computes exact backfill references for all 6 instantiable n
   assert.deepEqual(createdTypeRef({ kind: "type", name: "Pose", id: "custom/Pose" }, "ekf_nav"), { id: "custom/Pose" });
   assert.deepEqual(createdTypeRef({ kind: "enum", name: "Mode" }, "ekf_nav"), { id: "ekf_nav/Mode" });
   assert.deepEqual(createdTypeRef({ kind: "params", name: "EkfParams" }, "ekf_nav"), { id: "ekf_nav::EkfParams" });
-  assert.deepEqual(createdTypeRef({ kind: "hardware", name: "DriveGeom", namespace: "bot" }, "ekf_nav"), { id: "bot::DriveGeom" });
+  assert.deepEqual(createdTypeRef({ kind: "hardware", name: "DriveGeom", namespace: "bot" }, "ekf_nav"), {
+    id: "bot::DriveGeom",
+  });
   assert.deepEqual(createdTypeRef({ kind: "msg", name: "Status" }, "ekf_nav"), { id: "ekf_nav/msg/Status" });
   assert.deepEqual(createdTypeRef({ kind: "service", name: "Compute" }, "ekf_nav"), { cpp: "ekf_nav::Compute" });
   assert.equal(createdTypeRef({ kind: "file_validator", name: "sqlite" }, "ekf_nav"), null);
@@ -597,7 +688,10 @@ test("createdTypeRef computes exact backfill references for all 6 instantiable n
 
 test("field_value parsing/formatting and D2 paramsConfigYamlFromSpec generate valid config YAML", () => {
   assert.deepEqual(parseFieldValueInput("[1, 0, 0]"), [1, 0, 0]);
-  assert.deepEqual(parseFieldValueInput("[[1, 0], [0, 1]]"), [[1, 0], [0, 1]]);
+  assert.deepEqual(parseFieldValueInput("[[1, 0], [0, 1]]"), [
+    [1, 0],
+    [0, 1],
+  ]);
   assert.equal(parseFieldValueInput("true"), true);
   assert.equal(parseFieldValueInput("2.5"), 2.5);
   assert.equal(formatFieldValueInput([1, 2]), "[1,2]");
@@ -648,10 +742,22 @@ test("schemaFieldsFor filters sub-object fields by x-fw-kinds (guaranteed/coales
       },
     },
   };
-  assert.deepEqual(schemaFieldsFor(subSchema, "output", "algorithm").map((f) => f.name), ["name", "device"]);
-  assert.deepEqual(schemaFieldsFor(subSchema, "output", "fs_plugin").map((f) => f.name), ["name", "guaranteed"]);
-  assert.deepEqual(schemaFieldsFor(subSchema, "input", "algorithm").map((f) => f.name), ["name"]);
-  assert.deepEqual(schemaFieldsFor(subSchema, "input", "fs_plugin").map((f) => f.name), ["name", "coalesce"]);
+  assert.deepEqual(
+    schemaFieldsFor(subSchema, "output", "algorithm").map((f) => f.name),
+    ["name", "device"],
+  );
+  assert.deepEqual(
+    schemaFieldsFor(subSchema, "output", "fs_plugin").map((f) => f.name),
+    ["name", "guaranteed"],
+  );
+  assert.deepEqual(
+    schemaFieldsFor(subSchema, "input", "algorithm").map((f) => f.name),
+    ["name"],
+  );
+  assert.deepEqual(
+    schemaFieldsFor(subSchema, "input", "fs_plugin").map((f) => f.name),
+    ["name", "coalesce"],
+  );
 });
 
 test("fieldTypeCandidatesForKind excludes fw/* and ROS message types for params and hardware", () => {
@@ -755,21 +861,49 @@ test("validatePlanPaths rejects escaping paths and verifyDocumentVersions catche
   );
 
   // Version check: matching versions pass; bumped version or newly opened doc fails
-  const exp = new Map([["types/pose.hpp", 3], ["CMakeLists.txt", 1]]);
-  const curOk = new Map([["types/pose.hpp", 3], ["CMakeLists.txt", 1]]);
+  const exp = new Map([
+    ["types/pose.hpp", 3],
+    ["CMakeLists.txt", 1],
+  ]);
+  const curOk = new Map([
+    ["types/pose.hpp", 3],
+    ["CMakeLists.txt", 1],
+  ]);
   assert.equal(verifyDocumentVersions(["types/pose.hpp", "CMakeLists.txt"], exp, curOk), null);
-  const curBumped = new Map([["types/pose.hpp", 4], ["CMakeLists.txt", 1]]);
+  const curBumped = new Map([
+    ["types/pose.hpp", 4],
+    ["CMakeLists.txt", 1],
+  ]);
   assert.match(verifyDocumentVersions(["types/pose.hpp"], exp, curBumped) ?? "", /changed while computing edits/);
-  const curOpened = new Map([["types/pose.hpp", 3], ["CMakeLists.txt", 1], ["package.xml", 1]]);
+  const curOpened = new Map([
+    ["types/pose.hpp", 3],
+    ["CMakeLists.txt", 1],
+    ["package.xml", 1],
+  ]);
   assert.match(verifyDocumentVersions(["package.xml"], exp, curOpened) ?? "", /was opened/);
 });
 
 test("snapshotProjectDocs captures dirty CMakeLists.txt and package.xml alongside source files (BE5)", () => {
   const snap = snapshotProjectDocs("/ws/pkg", [
-    { uri: { scheme: "file", fsPath: "/ws/pkg/CMakeLists.txt" }, version: 2, isDirty: true, getText: () => "# dirty cmake" },
+    {
+      uri: { scheme: "file", fsPath: "/ws/pkg/CMakeLists.txt" },
+      version: 2,
+      isDirty: true,
+      getText: () => "# dirty cmake",
+    },
     { uri: { scheme: "file", fsPath: "/ws/pkg/package.xml" }, version: 5, isDirty: false, getText: () => "<package/>" },
-    { uri: { scheme: "file", fsPath: "/ws/pkg/types/pose.hpp" }, version: 7, isDirty: true, getText: () => "struct Pose {};" },
-    { uri: { scheme: "file", fsPath: "/ws/pkg-other/types/evil.hpp" }, version: 1, isDirty: true, getText: () => "nope" },
+    {
+      uri: { scheme: "file", fsPath: "/ws/pkg/types/pose.hpp" },
+      version: 7,
+      isDirty: true,
+      getText: () => "struct Pose {};",
+    },
+    {
+      uri: { scheme: "file", fsPath: "/ws/pkg-other/types/evil.hpp" },
+      version: 1,
+      isDirty: true,
+      getText: () => "nope",
+    },
   ]);
   assert.deepEqual(snap.unsaved, {
     "CMakeLists.txt": "# dirty cmake",
@@ -822,7 +956,16 @@ test("parseApplyOutput and SpecClient.apply / scaffoldEdits enforce root bounds 
     new AbortController().signal,
   );
   assert.equal(okApply.ok, true);
-  assert.deepEqual(calls[0].args, ["spec", "apply", "types/p.hpp#P", "--edits", "--json", "--stdin-files", "--root", "/ws/pkg"]);
+  assert.deepEqual(calls[0].args, [
+    "spec",
+    "apply",
+    "types/p.hpp#P",
+    "--edits",
+    "--json",
+    "--stdin-files",
+    "--root",
+    "/ws/pkg",
+  ]);
 
   const okScaff = await client.scaffoldEdits(
     "/ws/pkg",
@@ -832,41 +975,70 @@ test("parseApplyOutput and SpecClient.apply / scaffoldEdits enforce root bounds 
     new AbortController().signal,
   );
   assert.equal(okScaff.ok, true);
-  assert.deepEqual(calls[1].args, ["scaffold", "--spec", "-", "--edits", "--json", "--stdin-files", "--root", "/ws/pkg"]);
+  assert.deepEqual(calls[1].args, [
+    "scaffold",
+    "--spec",
+    "-",
+    "--edits",
+    "--json",
+    "--stdin-files",
+    "--root",
+    "/ws/pkg",
+  ]);
 });
 
 test("renameLayoutText updates edges and exposed pins only for matching instances and fs_plugin prefix", () => {
   const layout = writeLayoutText(
     { proc: { x: 100, y: 200 }, other: { x: 300, y: 400 } },
     {
-      "src.pose -> proc.imu": [[10, 20], [30, 40]],
-      "proc.pose -> sink.in": [[50, 60], [70, 80]],
-      "src.pose -> other.imu": [[1, 2], [3, 4]],
-      "other.pose -> sink.in": [[5, 6], [7, 8]],
+      "src.pose -> proc.imu": [
+        [10, 20],
+        [30, 40],
+      ],
+      "proc.pose -> sink.in": [
+        [50, 60],
+        [70, 80],
+      ],
+      "src.pose -> other.imu": [
+        [1, 2],
+        [3, 4],
+      ],
+      "other.pose -> sink.in": [
+        [5, 6],
+        [7, 8],
+      ],
     },
     {
       nav_group: ["proc.imu", "proc.pose", "other.imu", "other.pose"],
     },
   );
 
-  const updated = renameLayoutText(
-    layout,
-    new Set(["proc"]),
-    [
-      { from: "imu", to: "imu_raw" },
-      { from: "pose", to: "pose_est" },
-    ],
-  );
+  const updated = renameLayoutText(layout, new Set(["proc"]), [
+    { from: "imu", to: "imu_raw" },
+    { from: "pose", to: "pose_est" },
+  ]);
   assert.notEqual(updated, null);
   assert.deepEqual(readLayoutText(updated!), { proc: { x: 100, y: 200 }, other: { x: 300, y: 400 } });
   const routes = readLayoutRoutes(updated!);
-  assert.deepEqual(routes["src.pose -> proc.imu_raw"], [[10, 20], [30, 40]]);
-  assert.deepEqual(routes["proc.pose_est -> sink.in"], [[50, 60], [70, 80]]);
+  assert.deepEqual(routes["src.pose -> proc.imu_raw"], [
+    [10, 20],
+    [30, 40],
+  ]);
+  assert.deepEqual(routes["proc.pose_est -> sink.in"], [
+    [50, 60],
+    [70, 80],
+  ]);
   assert.equal(routes["src.pose -> proc.imu"], undefined);
   assert.equal(routes["proc.pose -> sink.in"], undefined);
   // Same-named ports on unrelated instance `other` MUST stay untouched!
-  assert.deepEqual(routes["src.pose -> other.imu"], [[1, 2], [3, 4]]);
-  assert.deepEqual(routes["other.pose -> sink.in"], [[5, 6], [7, 8]]);
+  assert.deepEqual(routes["src.pose -> other.imu"], [
+    [1, 2],
+    [3, 4],
+  ]);
+  assert.deepEqual(routes["other.pose -> sink.in"], [
+    [5, 6],
+    [7, 8],
+  ]);
 
   const exposed = readLayoutExposed(updated!);
   assert.deepEqual(exposed.nav_group, ["other.imu", "other.pose", "proc.imu_raw", "proc.pose_est"]);
@@ -875,9 +1047,18 @@ test("renameLayoutText updates edges and exposed pins only for matching instance
   const fsLayout = writeLayoutText(
     { a: { x: 10, y: 20 } },
     {
-      "map://site.db:snapshot -> a.in": [[0, 0], [10, 10]],
-      "a.out -> map://site.db#/layer:tile": [[10, 10], [20, 20]],
-      "other://site.db:snapshot -> a.other": [[1, 1], [2, 2]],
+      "map://site.db:snapshot -> a.in": [
+        [0, 0],
+        [10, 10],
+      ],
+      "a.out -> map://site.db#/layer:tile": [
+        [10, 10],
+        [20, 20],
+      ],
+      "other://site.db:snapshot -> a.other": [
+        [1, 1],
+        [2, 2],
+      ],
     },
   );
   const fsUpdated = renameLayoutText(
@@ -891,31 +1072,42 @@ test("renameLayoutText updates edges and exposed pins only for matching instance
   );
   assert.notEqual(fsUpdated, null);
   const fsRoutes = readLayoutRoutes(fsUpdated!);
-  assert.deepEqual(fsRoutes["map://site.db:full_map -> a.in"], [[0, 0], [10, 10]]);
-  assert.deepEqual(fsRoutes["a.out -> map://site.db#/layer:patch"], [[10, 10], [20, 20]]);
-  assert.deepEqual(fsRoutes["other://site.db:snapshot -> a.other"], [[1, 1], [2, 2]]);
+  assert.deepEqual(fsRoutes["map://site.db:full_map -> a.in"], [
+    [0, 0],
+    [10, 10],
+  ]);
+  assert.deepEqual(fsRoutes["a.out -> map://site.db#/layer:patch"], [
+    [10, 10],
+    [20, 20],
+  ]);
+  assert.deepEqual(fsRoutes["other://site.db:snapshot -> a.other"], [
+    [1, 1],
+    [2, 2],
+  ]);
 
   // No-op when nothing matches or invalid JSON
   assert.equal(renameLayoutText(layout, new Set(["nobody"]), [{ from: "imu", to: "imu_raw" }]), null);
   assert.equal(renameLayoutText("{not json", new Set(["proc"]), [{ from: "imu", to: "imu_raw" }]), null);
 
   // parseApplyOutput retains instances and prefix metadata from fw spec apply
-  const parsed = parseApplyOutput(JSON.stringify({
-    fw_spec_apply: 1,
-    level: "auto",
-    edits: [],
-    creates: [],
-    renames: {
-      ports: [{ from: "imu", to: "imu_raw" }],
-      fields: [],
-      instances: { "graphs/nav.graph.yaml": ["proc"] },
-      prefix: "map",
-    },
-    todo: [],
-    added: [],
-    unmodified_notes: [],
-    problems: [],
-  }));
+  const parsed = parseApplyOutput(
+    JSON.stringify({
+      fw_spec_apply: 1,
+      level: "auto",
+      edits: [],
+      creates: [],
+      renames: {
+        ports: [{ from: "imu", to: "imu_raw" }],
+        fields: [],
+        instances: { "graphs/nav.graph.yaml": ["proc"] },
+        prefix: "map",
+      },
+      todo: [],
+      added: [],
+      unmodified_notes: [],
+      problems: [],
+    }),
+  );
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
     assert.deepEqual(parsed.data.renames.instances, { "graphs/nav.graph.yaml": ["proc"] });
@@ -985,11 +1177,11 @@ test("2b.5 findRegistrationMacros finds registrations cleanly while skipping com
   const src = [
     "// FW_REGISTER_ALGORITHM(CommentedOut, INPUTS())",
     "/* FW_PARAMS(BlockCommented, FIELD(x)) */",
-    '#define MY_MACRO FW_REGISTER_ALGORITHM(InDefine, INPUTS())',
+    "#define MY_MACRO FW_REGISTER_ALGORITHM(InDefine, INPUTS())",
     'const char* s = "FW_REGISTER_ALGORITHM(InString, INPUTS())";',
     "FW_PARAMS(ekf_nav::EkfParams, FIELD(gain))",
     "FW_HARDWARE(ekf_nav::DriveGeom, FIELD(radius))",
-    "FW_ENUM(ekf_nav::Mode, \"ekf_nav/Mode\", Idle, Run)",
+    'FW_ENUM(ekf_nav::Mode, "ekf_nav/Mode", Idle, Run)',
     "FW_REGISTER_ALGORITHM_CLASS(Ekf,",
     '  INPUTS(("imu", double, trigger)));',
     'FW_REGISTER_TYPE(ekf_nav::Reset::Request, "ekf_nav/Reset_Request")',
@@ -1034,7 +1226,9 @@ test("2b.5 manifestBlockToSpec and buildEditPlanDiffs handle manifest fallback a
     {
       fw_spec_apply: 1,
       level: "auto",
-      edits: [{ file: "params/p.hpp", start: { line: 2, col: byteCol }, end: { line: 2, col: byteCol + 4 }, text: "k_gain" }],
+      edits: [
+        { file: "params/p.hpp", start: { line: 2, col: byteCol }, end: { line: 2, col: byteCol + 4 }, text: "k_gain" },
+      ],
       creates: [{ file: "types/new.hpp", text: "#pragma once\nstruct N {};\n" }],
       renames: { ports: [], fields: [] },
       todo: [],
@@ -1043,7 +1237,7 @@ test("2b.5 manifestBlockToSpec and buildEditPlanDiffs handle manifest fallback a
       problems: [],
     },
     (rel) => (rel === "params/p.hpp" ? orig : null),
-    new Map([["graphs/g.graph.layout.json", { before: "{\n  \"a\": 1\n}\n", after: "{\n  \"b\": 1\n}\n" }]]),
+    new Map([["graphs/g.graph.layout.json", { before: '{\n  "a": 1\n}\n', after: '{\n  "b": 1\n}\n' }]]),
   );
   assert.equal(diffs.length, 3);
   assert.equal(diffs[0].file, "types/new.hpp");
@@ -1063,15 +1257,32 @@ const PACKAGES_JSON = JSON.stringify({
   prefixes: ["/ws/install", "/opt/ros/humble"],
   packages: [
     {
-      package: "ekf_nav", version: "0.1.0", manifest_version: 2, prefix: "/ws/install", manifest: "m", abi_status: "ok",
-      abi_detail: null, counts: { blocks: 5, types: 2, subgraphs: 0, trees: 1, graphs: 2, docs: 0 },
-      subgraphs: [], trees: ["mission.tree.yaml"], graphs: [], docs_index: null, shadowed: [],
+      package: "ekf_nav",
+      version: "0.1.0",
+      manifest_version: 2,
+      prefix: "/ws/install",
+      manifest: "m",
+      abi_status: "ok",
+      abi_detail: null,
+      counts: { blocks: 5, types: 2, subgraphs: 0, trees: 1, graphs: 2, docs: 0 },
+      subgraphs: [],
+      trees: ["mission.tree.yaml"],
+      graphs: [],
+      docs_index: null,
+      shadowed: [],
     },
     {
-      package: "pkg_provider", version: "0.2.0", manifest_version: 2, prefix: "/opt/ros/humble", manifest: "m",
-      abi_status: "mismatch", abi_detail: "abi 11, this fw 12",
+      package: "pkg_provider",
+      version: "0.2.0",
+      manifest_version: 2,
+      prefix: "/opt/ros/humble",
+      manifest: "m",
+      abi_status: "mismatch",
+      abi_detail: "abi 11, this fw 12",
       counts: { blocks: 3, types: 1, subgraphs: 2, trees: 1, graphs: 0, docs: 1 },
-      subgraphs: ["drive/loop.subgraph.yaml", "arm.subgraph.yaml"], trees: ["patrol.tree.yaml"], graphs: [],
+      subgraphs: ["drive/loop.subgraph.yaml", "arm.subgraph.yaml"],
+      trees: ["patrol.tree.yaml"],
+      graphs: [],
       docs_index: "/opt/ros/humble/share/pkg_provider/docs/docs_index.json",
       shadowed: [{ prefix: "/opt/fw", version: "0.1.0", abi_status: "ok", manifest: "m" }],
     },
@@ -1092,21 +1303,30 @@ test("readInstalledPackages reads fw packages --json and refuses anything else",
   assert.equal(p.docsIndex, "/opt/ros/humble/share/pkg_provider/docs/docs_index.json");
   assert.equal(read.packages[0].docsIndex, null);
   assert.equal(typeof readInstalledPackages("not json"), "string");
-  assert.equal(typeof readInstalledPackages("{\"packages\":[]}"), "string");
+  assert.equal(typeof readInstalledPackages('{"packages":[]}'), "string");
 });
 
 test("otherPackages leaves out the project's own; installedAssets gives pkg:// references and files", () => {
   const read = readInstalledPackages(PACKAGES_JSON);
   assert.ok(typeof read !== "string");
   const others = otherPackages(read.packages, "ekf_nav");
-  assert.deepEqual(others.map((p) => p.package), ["pkg_provider"]);
+  assert.deepEqual(
+    others.map((p) => p.package),
+    ["pkg_provider"],
+  );
   const assets = installedAssets(others[0]);
-  assert.deepEqual(assets.map((a) => [a.kind, a.name, a.ref]), [
-    ["subgraph", "arm", "pkg://pkg_provider/arm.subgraph.yaml"],
-    ["subgraph", "loop", "pkg://pkg_provider/drive/loop.subgraph.yaml"],
-    ["tree", "patrol", "pkg://pkg_provider/patrol.tree.yaml"],
-  ]);
-  assert.equal(assets[1].file, path.join("/opt/ros/humble", "share", "pkg_provider", "subgraphs", "drive", "loop.subgraph.yaml"));
+  assert.deepEqual(
+    assets.map((a) => [a.kind, a.name, a.ref]),
+    [
+      ["subgraph", "arm", "pkg://pkg_provider/arm.subgraph.yaml"],
+      ["subgraph", "loop", "pkg://pkg_provider/drive/loop.subgraph.yaml"],
+      ["tree", "patrol", "pkg://pkg_provider/patrol.tree.yaml"],
+    ],
+  );
+  assert.equal(
+    assets[1].file,
+    path.join("/opt/ros/humble", "share", "pkg_provider", "subgraphs", "drive", "loop.subgraph.yaml"),
+  );
   assert.ok(assets.every((a) => a.readOnly && a.package === "pkg_provider"));
   const tip = packageTooltip(others[0]);
   assert.match(tip, /from \/opt\/ros\/humble/);
@@ -1123,10 +1343,16 @@ test("projectAssets finds the project's sub-graphs and trees under graphs/", () 
     fs.writeFileSync(path.join(root, "graphs", "mission.tree.yaml"), "root: {}\n");
     fs.writeFileSync(path.join(root, "graphs", "nav.graph.yaml"), "boxes: {}\n");
     fs.writeFileSync(path.join(root, "graphs", ".hidden", "x.subgraph.yaml"), "\n");
-    fs.writeFileSync(path.join(root, "top.subgraph.yaml"), "\n");  // outside graphs/: not listed
+    fs.writeFileSync(path.join(root, "top.subgraph.yaml"), "\n"); // outside graphs/: not listed
     const { subgraphs, trees } = projectAssets(root, "ekf_nav");
-    assert.deepEqual(subgraphs.map((a) => [a.name, a.ref, a.readOnly]), [["double_scale", "graphs/subgraphs/double_scale.subgraph.yaml", false]]);
-    assert.deepEqual(trees.map((a) => a.ref), ["graphs/mission.tree.yaml"]);
+    assert.deepEqual(
+      subgraphs.map((a) => [a.name, a.ref, a.readOnly]),
+      [["double_scale", "graphs/subgraphs/double_scale.subgraph.yaml", false]],
+    );
+    assert.deepEqual(
+      trees.map((a) => a.ref),
+      ["graphs/mission.tree.yaml"],
+    );
     assert.equal(trees[0].package, "ekf_nav");
     assert.deepEqual(projectAssets(path.join(root, "missing"), ""), { subgraphs: [], trees: [] });
   } finally {
@@ -1141,18 +1367,21 @@ test("manifestStamp also sees packages installed in other prefixes; amentPrefixe
     const opt = path.join(dir, "opt", "ros");
     fs.mkdirSync(path.join(install, "share", "ekf_nav"), { recursive: true });
     fs.writeFileSync(path.join(install, "share", "ekf_nav", "fw_manifest.json"), "{}");
-    fs.mkdirSync(path.join(opt, "share", "rclcpp"), { recursive: true });  // not an fw package
-    const prefixes = amentPrefixes({ AMENT_PREFIX_PATH: [install, path.join(install, "ekf_nav"), opt, opt, ""].join(":") }, install);
+    fs.mkdirSync(path.join(opt, "share", "rclcpp"), { recursive: true }); // not an fw package
+    const prefixes = amentPrefixes(
+      { AMENT_PREFIX_PATH: [install, path.join(install, "ekf_nav"), opt, opt, ""].join(":") },
+      install,
+    );
     assert.deepEqual(prefixes, [opt]);
     assert.deepEqual(amentPrefixes({}), []);
     const before = manifestStamp(install, prefixes);
-    assert.equal(before, manifestStamp(install));  // nothing of fw's under opt yet
+    assert.equal(before, manifestStamp(install)); // nothing of fw's under opt yet
     fs.mkdirSync(path.join(opt, "share", "pkg_provider"), { recursive: true });
-    fs.writeFileSync(path.join(opt, "share", "pkg_provider", "fw_manifest.json"), "{}");  // apt-get install
+    fs.writeFileSync(path.join(opt, "share", "pkg_provider", "fw_manifest.json"), "{}"); // apt-get install
     const after = manifestStamp(install, prefixes);
     assert.notEqual(after, before);
-    assert.equal(manifestStamp(install), before);  // without the prefixes, as before
-    fs.rmSync(path.join(opt, "share", "pkg_provider"), { recursive: true });  // apt-get remove
+    assert.equal(manifestStamp(install), before); // without the prefixes, as before
+    fs.rmSync(path.join(opt, "share", "pkg_provider"), { recursive: true }); // apt-get remove
     assert.equal(manifestStamp(install, prefixes), before);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1160,9 +1389,14 @@ test("manifestStamp also sees packages installed in other prefixes; amentPrefixe
 });
 
 test("Export Package runs fw pack for the project, in its environment once it has been built", () => {
-  assert.equal(packCommand("/ws/src/ekf_nav", "/ws/install/setup.bash", true),
-    "source '/ws/install/setup.bash' && fw pack --root '/ws/src/ekf_nav' -o '/ws/src/ekf_nav/dist' --verify");
-  assert.equal(packCommand("/ws/it's", "/ws/install/setup.bash", false), "fw pack --root '/ws/it'\\''s' -o '/ws/it'\\''s/dist' --verify");
+  assert.equal(
+    packCommand("/ws/src/ekf_nav", "/ws/install/setup.bash", true),
+    "source '/ws/install/setup.bash' && fw pack --root '/ws/src/ekf_nav' -o '/ws/src/ekf_nav/dist' --verify",
+  );
+  assert.equal(
+    packCommand("/ws/it's", "/ws/install/setup.bash", false),
+    "fw pack --root '/ws/it'\\''s' -o '/ws/it'\\''s/dist' --verify",
+  );
   assert.equal(packCommand("/p", null, false), "fw pack --root '/p' -o '/p/dist' --verify");
 });
 
@@ -1171,15 +1405,65 @@ test("typeDocMarkdown lays out fw docs show --json as a card, and says why there
   const pose = {
     fw_docs: 1,
     type: {
-      id: "fw/Pose2D", name: "Pose2D", package: "fw", group: "geometry", kind: "message", cpp: "fw::Pose2D",
-      header: "fw/ros/msgs/geometry.hpp", cmake_target: "fw::ros", ros_package: "geometry_msgs", wire: "geometry_msgs/msg/Pose2D",
-      view: null, stamped: false, cross_box: true, cow: false, tile: false, description: "A pose | in the plane.",
+      id: "fw/Pose2D",
+      name: "Pose2D",
+      package: "fw",
+      group: "geometry",
+      kind: "message",
+      cpp: "fw::Pose2D",
+      header: "fw/ros/msgs/geometry.hpp",
+      cmake_target: "fw::ros",
+      ros_package: "geometry_msgs",
+      wire: "geometry_msgs/msg/Pose2D",
+      view: null,
+      stamped: false,
+      cross_box: true,
+      cow: false,
+      tile: false,
+      description: "A pose | in the plane.",
       fields: [
-        { name: "x", cpp_type: "double", default: "0", ref_cpp: null, description: "", unit: "m", range: null, key: null, group: null, persist: null, apply_immediate: false },
-        { name: "theta", cpp_type: "double", default: null, ref_cpp: null, description: "heading,\ncounter-clockwise", unit: null, range: ["-3.14", "3.14"], key: null, group: null, persist: null, apply_immediate: false },
+        {
+          name: "x",
+          cpp_type: "double",
+          default: "0",
+          ref_cpp: null,
+          description: "",
+          unit: "m",
+          range: null,
+          key: null,
+          group: null,
+          persist: null,
+          apply_immediate: false,
+        },
+        {
+          name: "theta",
+          cpp_type: "double",
+          default: null,
+          ref_cpp: null,
+          description: "heading,\ncounter-clockwise",
+          unit: null,
+          range: ["-3.14", "3.14"],
+          key: null,
+          group: null,
+          persist: null,
+          apply_immediate: false,
+        },
       ],
-      nested_enums: [{ name: "Frame", cpp: "fw::Pose2D::Frame", underlying_type: "uint8_t", strong: true, description: "", values: [{ name: "kMap", value: "0", description: "the map" }] }],
-      nested_types: [], methods: [], param_groups: [], enum_values: [], used_by: ["nav/Planner"],
+      nested_enums: [
+        {
+          name: "Frame",
+          cpp: "fw::Pose2D::Frame",
+          underlying_type: "uint8_t",
+          strong: true,
+          description: "",
+          values: [{ name: "kMap", value: "0", description: "the map" }],
+        },
+      ],
+      nested_types: [],
+      methods: [],
+      param_groups: [],
+      enum_values: [],
+      used_by: ["nav/Planner"],
     },
     compact: "double x = 0\ndouble theta\n",
     expanded: "double x = 0\ndouble theta\n",
@@ -1190,7 +1474,7 @@ test("typeDocMarkdown lays out fw docs show --json as a card, and says why there
   assert.equal(card.id, "fw/Pose2D");
   const md = card.markdown;
   assert.ok(md.startsWith("# `fw/Pose2D`\n\nA pose | in the plane.\n"));
-  assert.ok(md.includes("| **Header** | `#include \"fw/ros/msgs/geometry.hpp\"` |"));
+  assert.ok(md.includes('| **Header** | `#include "fw/ros/msgs/geometry.hpp"` |'));
   assert.ok(md.includes("| **ROS wire** | `geometry_msgs/msg/Pose2D` |"));
   assert.ok(md.includes("| **Cross-box** | yes |"));
   // A unit or range on any field adds their columns; a cell stays on one line, its | escaped
@@ -1209,11 +1493,15 @@ test("typeDocMarkdown lays out fw docs show --json as a card, and says why there
 });
 
 test("readTypeList reads fw docs list --types --json", () => {
-  const out = JSON.stringify({ fw_docs: 1, package: "", types: [
-    { id: "fw/Pose2D", kind: "message", package: "fw", wire: "geometry_msgs/msg/Pose2D", description: "pose" },
-    { id: "fw/int32", kind: "primitive", package: "fw", wire: null, description: "" },
-    { kind: "broken" },
-  ] });
+  const out = JSON.stringify({
+    fw_docs: 1,
+    package: "",
+    types: [
+      { id: "fw/Pose2D", kind: "message", package: "fw", wire: "geometry_msgs/msg/Pose2D", description: "pose" },
+      { id: "fw/int32", kind: "primitive", package: "fw", wire: null, description: "" },
+      { kind: "broken" },
+    ],
+  });
   assert.deepEqual(readTypeList(out), [
     { id: "fw/Pose2D", kind: "message", package: "fw", wire: "geometry_msgs/msg/Pose2D", description: "pose" },
     { id: "fw/int32", kind: "primitive", package: "fw", wire: null, description: "" },
@@ -1227,12 +1515,28 @@ test("installedTypes lists an installed package's documented types, sorted, and 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-types-"));
   try {
     const index = path.join(dir, "docs_index.json");
-    fs.writeFileSync(index, JSON.stringify({ fw_docs: 1, package: "pkg_provider", types: [
-      { id: "pkg_provider/Wheel", kind: "struct", package: "pkg_provider", wire: null, description: "a wheel" },
-      { id: "pkg_provider/Arm", kind: "message", package: "pkg_provider", wire: "pkg_provider/msg/Arm", description: "" },
-    ] }));
+    fs.writeFileSync(
+      index,
+      JSON.stringify({
+        fw_docs: 1,
+        package: "pkg_provider",
+        types: [
+          { id: "pkg_provider/Wheel", kind: "struct", package: "pkg_provider", wire: null, description: "a wheel" },
+          {
+            id: "pkg_provider/Arm",
+            kind: "message",
+            package: "pkg_provider",
+            wire: "pkg_provider/msg/Arm",
+            description: "",
+          },
+        ],
+      }),
+    );
     const pkg = { ...read.packages[1], docsIndex: index };
-    assert.deepEqual((installedTypes(pkg) as { id: string }[]).map((t) => t.id), ["pkg_provider/Arm", "pkg_provider/Wheel"]);
+    assert.deepEqual(
+      (installedTypes(pkg) as { id: string }[]).map((t) => t.id),
+      ["pkg_provider/Arm", "pkg_provider/Wheel"],
+    );
     assert.equal(installedTypes(read.packages[0]), "No type docs installed");
     assert.match(installedTypes({ ...pkg, docsIndex: path.join(dir, "missing.json") }) as string, /^Cannot read /);
   } finally {
@@ -1242,22 +1546,43 @@ test("installedTypes lists an installed package's documented types, sorted, and 
 
 // The Symbol Editor colours a pin by its type's kind; the port takes them alike, and fw types does not say which
 test("typeTag: hardware and params from their header, messages, enums, built-in values and registered types", () => {
-  const row = (r: Partial<SpecTypeRow> & { id: string }): SpecTypeRow =>
-    ({ source: "package", group: "pkg", wire: null, cpp: null, header: null, enum: null, ...r });
-  const header = "#pragma once\nFW_HARDWARE(pkg::Wheels,\n  FW_FIELD(radius, \"m\"))\nFW_PARAMS( pkg::Gains, FW_FIELD(kp))\n  FW_PARAMS(pkg::Indented)\n";
+  const row = (r: Partial<SpecTypeRow> & { id: string }): SpecTypeRow => ({
+    source: "package",
+    group: "pkg",
+    wire: null,
+    cpp: null,
+    header: null,
+    enum: null,
+    ...r,
+  });
+  const header =
+    '#pragma once\nFW_HARDWARE(pkg::Wheels,\n  FW_FIELD(radius, "m"))\nFW_PARAMS( pkg::Gains, FW_FIELD(kp))\n  FW_PARAMS(pkg::Indented)\n';
   const declared = declaredParams(header);
-  assert.deepEqual([...declared], [["pkg::Wheels", "hardware"], ["pkg::Gains", "params"]]);
-  assert.equal(typeTag(row({ id: "pkg::Wheels", cpp: "pkg::Wheels", header: "params/robot.hpp" }), declared), "hardware");
+  assert.deepEqual(
+    [...declared],
+    [
+      ["pkg::Wheels", "hardware"],
+      ["pkg::Gains", "params"],
+    ],
+  );
+  assert.equal(
+    typeTag(row({ id: "pkg::Wheels", cpp: "pkg::Wheels", header: "params/robot.hpp" }), declared),
+    "hardware",
+  );
   assert.equal(typeTag(row({ id: "pkg::Gains", cpp: "pkg::Gains" }), declared), "params");
-  assert.equal(typeTag(row({ id: "other::Limits", cpp: "other::Limits" }), declared), "params");  // another package's
+  assert.equal(typeTag(row({ id: "other::Limits", cpp: "other::Limits" }), declared), "params"); // another package's
   assert.equal(typeTag(row({ id: "pkg/Pose", wire: "pkg/msg/Pose" }), declared), "message");
   assert.equal(typeTag(row({ id: "geometry_msgs/msg/Twist", source: "ros" }), declared), "message");
   assert.equal(typeTag(row({ id: "pkg/Mode", enum: ["idle", "run"] }), declared), "enum");
   assert.equal(typeTag(row({ id: "fw/float64", source: "fw", wire: "", cpp: "double" }), declared), "value");
   assert.equal(typeTag(row({ id: "pkg/Grid" }), declared), "type");
   // Only the project's own headers are read, and only one there to read is a file to open
-  const rows = [row({ id: "pkg::Gains", cpp: "pkg::Gains", header: "params/gains.hpp" }), row({ id: "a", header: "/abs/x.hpp" }),
-                row({ id: "b", header: "../up.hpp" }), row({ id: "c", header: "pkg/msg/c.hpp" })];
+  const rows = [
+    row({ id: "pkg::Gains", cpp: "pkg::Gains", header: "params/gains.hpp" }),
+    row({ id: "a", header: "/abs/x.hpp" }),
+    row({ id: "b", header: "../up.hpp" }),
+    row({ id: "c", header: "pkg/msg/c.hpp" }),
+  ];
   assert.deepEqual(ownHeaders(rows), ["params/gains.hpp", "pkg/msg/c.hpp"]);
   const tagged = tagTypes(rows, declared, new Set(["params/gains.hpp"]));
   assert.equal(tagged[0].file, "params/gains.hpp");

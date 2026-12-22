@@ -12,11 +12,26 @@ import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 
 export class BtXml {
   // Tests answer in place of the dialogs
-  pickXml = async () => (await vscode.window.showOpenDialog({ canSelectMany: false, filters: { "BehaviorTree.CPP XML": ["xml"] }, title: "The BehaviorTree.CPP XML to import" }))?.[0]?.fsPath;
+  pickXml = async () =>
+    (
+      await vscode.window.showOpenDialog({
+        canSelectMany: false,
+        filters: { "BehaviorTree.CPP XML": ["xml"] },
+        title: "The BehaviorTree.CPP XML to import",
+      })
+    )?.[0]?.fsPath;
   pickFolder = (folders: string[]) => vscode.window.showQuickPick(folders, { title: "Where the tree files go" });
-  pickProject = async () => (await vscode.window.showWorkspaceFolderPick({ placeHolder: "The project to import into" }))?.uri.fsPath;
-  pickSave = async (defaultPath: string) => (await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(defaultPath), filters: { "BehaviorTree.CPP XML": ["xml"] } }))?.fsPath;
-  confirm = async (message: string, action: string) => (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
+  pickProject = async () =>
+    (await vscode.window.showWorkspaceFolderPick({ placeHolder: "The project to import into" }))?.uri.fsPath;
+  pickSave = async (defaultPath: string) =>
+    (
+      await vscode.window.showSaveDialog({
+        defaultUri: vscode.Uri.file(defaultPath),
+        filters: { "BehaviorTree.CPP XML": ["xml"] },
+      })
+    )?.fsPath;
+  confirm = async (message: string, action: string) =>
+    (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
   notify = (message: string, ...actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
   fail = async (message: string) => {
     if ((await vscode.window.showErrorMessage(message, "Show Output")) === "Show Output") this.editor.log.show(true);
@@ -27,9 +42,11 @@ export class BtXml {
   // The project of the fw tab in front, or of the workspace folder; a folder that is no project gives no graphs/ to use
   private async project(): Promise<string | undefined> {
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-    if (tab instanceof vscode.TabInputCustom && (tab.viewType === TREE_VIEW_TYPE || tab.viewType === "fw.graph")) return projectRoot(tab.uri.fsPath);
+    if (tab instanceof vscode.TabInputCustom && (tab.viewType === TREE_VIEW_TYPE || tab.viewType === "fw.graph"))
+      return projectRoot(tab.uri.fsPath);
     const folders = vscode.workspace.workspaceFolders ?? [];
-    const folder = folders.length === 1 ? folders[0].uri.fsPath : folders.length > 1 ? await this.pickProject() : undefined;
+    const folder =
+      folders.length === 1 ? folders[0].uri.fsPath : folders.length > 1 ? await this.pickProject() : undefined;
     if (!folder) return undefined;
     const root = projectRoot(path.join(folder, "graphs", "x"));
     return fs.existsSync(path.join(root, "package.xml")) ? root : undefined;
@@ -41,11 +58,18 @@ export class BtXml {
     if (script === null) return "fw.setupScript is relative and this file is outside the workspace folders";
     const env = await this.editor.env.get(script);
     if (env.env === null) return env.failure;
-    const run = await runFw(["bt", ...args, "--json"], { cwd: where, env: env.env, signal: new AbortController().signal });
+    const run = await runFw(["bt", ...args, "--json"], {
+      cwd: where,
+      env: env.env,
+      signal: new AbortController().signal,
+    });
     switch (run.kind) {
-      case "timeout": return "fw bt did not finish in time";
-      case "not_found": return "fw is not on the PATH after sourcing the setup script";
-      case "failed": return `could not run fw bt: ${run.message}`;
+      case "timeout":
+        return "fw bt did not finish in time";
+      case "not_found":
+        return "fw is not on the PATH after sourcing the setup script";
+      case "failed":
+        return `could not run fw bt: ${run.message}`;
     }
     const read = readBtReport(run.stdout);
     return typeof read === "string" ? `${read}: ${run.stderr.trim().split("\n").pop() ?? ""}` : read;
@@ -70,7 +94,13 @@ export class BtXml {
     if (typeof r !== "string" && r.exist.length > 0) {
       this.log(`fw bt import ${xml}: tree files in the way`, r);
       const list = r.exist.join(", ");
-      if (!(await this.confirm(`Overwrite ${r.exist.length === 1 ? "this tree file" : `these ${r.exist.length} tree files`}? ${list}`, "Overwrite"))) return;
+      if (
+        !(await this.confirm(
+          `Overwrite ${r.exist.length === 1 ? "this tree file" : `these ${r.exist.length} tree files`}? ${list}`,
+          "Overwrite",
+        ))
+      )
+        return;
       r = await this.run(["import", xml, dir, "--force"], root);
     }
     if (typeof r === "string") {
@@ -78,21 +108,35 @@ export class BtXml {
       return void this.fail(`The XML was not imported: ${r}`);
     }
     this.log(`fw bt import ${xml} into ${folder}:`, r);
-    if (!r.ok) return void this.fail(`The XML was not imported: ${r.errors[0]?.message ?? "fw bt failed"}${r.errors.length > 1 ? ` (and ${r.errors.length - 1} more: see Output)` : ""}`);
-    const more = r.warnings.length + r.dropped.length + r.scaffold.length > 0 ? " Some of it needs a look: see Output." : "";
+    if (!r.ok)
+      return void this.fail(
+        `The XML was not imported: ${r.errors[0]?.message ?? "fw bt failed"}${r.errors.length > 1 ? ` (and ${r.errors.length - 1} more: see Output)` : ""}`,
+      );
+    const more =
+      r.warnings.length + r.dropped.length + r.scaffold.length > 0 ? " Some of it needs a look: see Output." : "";
     const n = r.written.length;
     const chosen = await this.notify(`Imported ${n} tree file${n === 1 ? "" : "s"} into ${folder}.${more}`, "Open");
-    if (chosen === "Open" && n > 0) await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(path.join(graphs, r.written[0])), TREE_VIEW_TYPE);
+    if (chosen === "Open" && n > 0)
+      await vscode.commands.executeCommand(
+        "vscode.openWith",
+        vscode.Uri.file(path.join(graphs, r.written[0])),
+        TREE_VIEW_TYPE,
+      );
   }
 
   // The tree tab in front, or the file given; fw reads the file on disk, so unsaved changes are saved first
   async exportXml(uri?: vscode.Uri) {
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-    const target = uri ?? (tab instanceof vscode.TabInputCustom && tab.viewType === TREE_VIEW_TYPE ? tab.uri : undefined);
+    const target =
+      uri ?? (tab instanceof vscode.TabInputCustom && tab.viewType === TREE_VIEW_TYPE ? tab.uri : undefined);
     if (!target) return;
     const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === target.toString());
     if (doc?.isDirty) {
-      if (!(await this.confirm("This tree has unsaved changes, and fw bt export reads the file.", "Save and export")) || !(await doc.save())) return;
+      if (
+        !(await this.confirm("This tree has unsaved changes, and fw bt export reads the file.", "Save and export")) ||
+        !(await doc.save())
+      )
+        return;
     }
     const tree = target.fsPath;
     const out = await this.pickSave(path.join(path.dirname(tree), `${path.basename(tree, ".tree.yaml")}.xml`));
@@ -103,7 +147,10 @@ export class BtXml {
       return void this.fail(`The XML was not written: ${r}`);
     }
     this.log(`fw bt export ${tree}:`, r);
-    if (!r.ok) return void this.fail(`The XML was not written: ${r.errors[0]?.message ?? "fw bt failed"}${r.errors.length > 1 ? ` (and ${r.errors.length - 1} more: see Output)` : ""}`);
+    if (!r.ok)
+      return void this.fail(
+        `The XML was not written: ${r.errors[0]?.message ?? "fw bt failed"}${r.errors.length > 1 ? ` (and ${r.errors.length - 1} more: see Output)` : ""}`,
+      );
     const more = r.warnings.length + r.dropped.length > 0 ? " Some of it was not carried over: see Output." : "";
     void this.notify(`Wrote ${out}.${more}`);
   }

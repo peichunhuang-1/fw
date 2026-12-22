@@ -1,12 +1,7 @@
 // Pure edit-mode helpers for Block Editor 2b.5 (explicit rename tracking, manifest fallback view,
 // C++ registration CodeLens locator, and cross-file unified diff preview).
 // Zero VS Code / Node-only imports so both extension host and React webview can share it cleanly.
-import type {
-  SourcePos,
-  SpecApplyResult,
-  SpecRenamePair,
-  SpecTextEdit,
-} from "./spec_protocol";
+import type { SourcePos, SpecApplyResult, SpecRenamePair, SpecTextEdit } from "./spec_protocol";
 
 export const ORIGIN_KEY = "__fwOrigin";
 
@@ -18,7 +13,13 @@ export interface ManifestBlockLike {
   kind: string;
   bt_kind?: string;
   package?: string;
-  inputs: { name: string; type: string; trigger?: "trigger" | "latest" | "sync"; inout?: boolean; watchdog_ns?: number | null }[];
+  inputs: {
+    name: string;
+    type: string;
+    trigger?: "trigger" | "latest" | "sync";
+    inout?: boolean;
+    watchdog_ns?: number | null;
+  }[];
   outputs: { name: string; type: string }[];
   calls: { name: string; request: string; response: string }[];
   serves: { name: string; request: string; response: string }[];
@@ -70,9 +71,7 @@ export function stripOriginKeys(spec: Record<string, unknown>): Record<string, u
     if (k === ORIGIN_KEY) continue;
     if (Array.isArray(v)) {
       out[k] = v.map((el) =>
-        el && typeof el === "object" && !Array.isArray(el)
-          ? stripOriginKeys(el as Record<string, unknown>)
-          : el,
+        el && typeof el === "object" && !Array.isArray(el) ? stripOriginKeys(el as Record<string, unknown>) : el,
       );
     } else if (v && typeof v === "object") {
       out[k] = stripOriginKeys(v as Record<string, unknown>);
@@ -145,10 +144,7 @@ export function syncHandlersOnPortRename(
 
 // When a user removes a port in the UI, prune stale references from `handlers` (`triggers`, `uses`, `emits`, `call`,
 // `serve`) so the removed port cannot strand an un-uncheckable dangling reference in the Handler Matrix.
-export function pruneHandlersOnPortRemove(
-  spec: Record<string, unknown>,
-  removedName: string,
-): Record<string, unknown> {
+export function pruneHandlersOnPortRemove(spec: Record<string, unknown>, removedName: string): Record<string, unknown> {
   if (!removedName || !Array.isArray(spec.handlers)) return spec;
   const nextHandlers: Record<string, unknown>[] = [];
   for (const h of spec.handlers as Record<string, unknown>[]) {
@@ -403,7 +399,11 @@ export function applyTextEditsInMemory(orig: string, edits: readonly SpecTextEdi
 }
 
 // Compact LCS line diff with context lines around changes.
-function computeUnifiedDiffLines(before: string, after: string, context = 3): { added: number; removed: number; lines: DiffLine[] } {
+function computeUnifiedDiffLines(
+  before: string,
+  after: string,
+  context = 3,
+): { added: number; removed: number; lines: DiffLine[] } {
   const a = before.length === 0 ? [] : before.replace(/\r\n/g, "\n").split("\n");
   const b = after.length === 0 ? [] : after.replace(/\r\n/g, "\n").split("\n");
   // Trim shared trailing empty split element when both end with '\n'
@@ -449,11 +449,17 @@ function computeUnifiedDiffLines(before: string, after: string, context = 3): { 
     }
   } else {
     for (let i = 0; i < aMid.length; i++) ops.push({ kind: "del", text: aMid[i], aLine: pre + i + 1, bLine: pre + 1 });
-    for (let j = 0; j < bMid.length; j++) ops.push({ kind: "add", text: bMid[j], aLine: pre + aMid.length + 1, bLine: pre + j + 1 });
+    for (let j = 0; j < bMid.length; j++)
+      ops.push({ kind: "add", text: bMid[j], aLine: pre + aMid.length + 1, bLine: pre + j + 1 });
   }
 
   for (let i = 0; i < suf; i++) {
-    ops.push({ kind: "ctx", text: a[a.length - suf + i], aLine: a.length - suf + i + 1, bLine: b.length - suf + i + 1 });
+    ops.push({
+      kind: "ctx",
+      text: a[a.length - suf + i],
+      aLine: a.length - suf + i + 1,
+      bLine: b.length - suf + i + 1,
+    });
   }
 
   // Group into hunks with `context` lines

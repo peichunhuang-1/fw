@@ -30,15 +30,7 @@ export interface SchemaData {
   version: Extract<VersionCheck, { ok: true }>;
 }
 
-const PROJECT_SOURCE_DIRS = [
-  "drivers/",
-  "algorithms/",
-  "devices/",
-  "types/",
-  "params/",
-  "filesystem/plugins/",
-  "msg/",
-];
+const PROJECT_SOURCE_DIRS = ["drivers/", "algorithms/", "devices/", "types/", "params/", "filesystem/plugins/", "msg/"];
 
 // Validates that `rel` is a safe relative path strictly inside `root` (with trailing path separator check to prevent
 // sibling prefix bypasses like `/ws/pkg-other` vs `/ws/pkg`).
@@ -93,7 +85,12 @@ export function parseSchemaOutput(stdout: string): Outcome<SchemaData> {
   }
   if (!doc || typeof doc !== "object") return { ok: false, error: "fw spec schema returned a non-object" };
   const s = doc as Partial<SpecSchema>;
-  if (typeof s["x-fw-version"] !== "string" || !Array.isArray(s["x-fw-kinds"]) || !s.$defs || typeof s.$defs !== "object") {
+  if (
+    typeof s["x-fw-version"] !== "string" ||
+    !Array.isArray(s["x-fw-kinds"]) ||
+    !s.$defs ||
+    typeof s.$defs !== "object"
+  ) {
     return { ok: false, error: "fw spec schema output is missing required fields (x-fw-version, x-fw-kinds, $defs)" };
   }
   const version = checkSpecVersion(s["x-fw-version"]);

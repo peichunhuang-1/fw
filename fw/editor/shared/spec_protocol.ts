@@ -83,8 +83,7 @@ export interface SpecSchema {
 }
 
 export type VersionCheck =
-  | { ok: true; major: number; minor: number; newerMinor: boolean }
-  | { ok: false; message: string };
+  { ok: true; major: number; minor: number; newerMinor: boolean } | { ok: false; message: string };
 
 export function parseSpecVersion(version: string): { major: number; minor: number } | null {
   const m = /^(\d+)\.(\d+)$/.exec(version.trim());
@@ -257,7 +256,7 @@ export interface SpecTypeRow {
   // What kind of type it is, for the editor to colour it only (shared/type_tags.ts): the extension adds it, fw types
   // does not say it, and a port takes every kind alike
   tag?: TypeTag;
-  file?: string;  // its header, relative to the project, when it is there to open (the extension adds it)
+  file?: string; // its header, relative to the project, when it is there to open (the extension adds it)
 }
 
 export type TypeTag = "hardware" | "params" | "message" | "type" | "enum" | "value";

@@ -17,11 +17,14 @@ export function depthProblem(v: string): string | null {
   return /^[1-9][0-9]*$/.test(v.trim()) ? null : "a whole number, 1 or more: how many items may wait for their tick";
 }
 
-export const queueText = (depth: string, policy: string | null) => `{ depth: ${depth.trim()}${policy ? `, policy: ${policy}` : ""} }`;
+export const queueText = (depth: string, policy: string | null) =>
+  `{ depth: ${depth.trim()}${policy ? `, policy: ${policy}` : ""} }`;
 
 // A trigger or wake input's queue, as written
 export async function askQueue(name: string, asker: Asker): Promise<string | undefined> {
-  const depth = (await asker.ask(`How many of ${name}'s items may wait for their tick (its queue's depth)`, "4", depthProblem))?.trim();
+  const depth = (
+    await asker.ask(`How many of ${name}'s items may wait for their tick (its queue's depth)`, "4", depthProblem)
+  )?.trim();
   if (!depth) return undefined;
   const policy = await asker.pick(`When ${name}'s queue is full`, POLICIES);
   return policy ? queueText(depth, policy) : undefined;
@@ -29,15 +32,26 @@ export async function askQueue(name: string, asker: Asker): Promise<string | und
 
 // An input's or output's fields as written ({ type: ..., mode: ..., queue: ... }): the type when not known, and for an
 // input its mode, a trigger or wake input's queue, a latest input's init (asked, unless one is given: a key's own)
-export async function askPortFields(section: "inputs" | "outputs", name: string, type: string | null, asker: Asker,
-                                    init: string | null = null): Promise<{ fields: string; mode: InputMode | null } | undefined> {
+export async function askPortFields(
+  section: "inputs" | "outputs",
+  name: string,
+  type: string | null,
+  asker: Asker,
+  init: string | null = null,
+): Promise<{ fields: string; mode: InputMode | null } | undefined> {
   const t = type ?? (await asker.pickType(`The type of ${name}`));
   if (!t) return undefined;
   if (section === "outputs") return { fields: `{ type: ${t} }`, mode: null };
   // A tree used as a SubTree is ticked by its parent: a mode would have no effect there (fw check notes one), so its
   // inputs are written without one
-  const chosen = await asker.pick(`What ${name} arriving does`, [...INPUT_MODES,
-    { value: "none", label: "none: a SubTree's input", description: "this tree is used as a SubTree: its parent ticks it, so no mode is written" }]);
+  const chosen = await asker.pick(`What ${name} arriving does`, [
+    ...INPUT_MODES,
+    {
+      value: "none",
+      label: "none: a SubTree's input",
+      description: "this tree is used as a SubTree: its parent ticks it, so no mode is written",
+    },
+  ]);
   if (!chosen) return undefined;
   if (chosen === "none") return { fields: `{ type: ${t} }`, mode: null };
   const mode = chosen;
@@ -66,7 +80,9 @@ export async function askSync(asker: Asker): Promise<[string, string] | undefine
   ]);
   if (how === "exact") return ["exact", "true"];
   if (how !== "slop") return undefined;
-  const slop = (await asker.ask("The slop: how far apart the stamps of one set may be", "10ms", durationProblem))?.trim();
+  const slop = (
+    await asker.ask("The slop: how far apart the stamps of one set may be", "10ms", durationProblem)
+  )?.trim();
   return slop ? ["slop", slop] : undefined;
 }
 
