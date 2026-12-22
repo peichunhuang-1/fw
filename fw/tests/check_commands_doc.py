@@ -25,7 +25,7 @@ from pathlib import Path
 UNITS = {
     "manifest": ["manifest"],
     "packages": ["packages"],
-    "pack": ["pack"],
+    "pack": ["read_pack_options"],
     "check": ["check"],
     "explain": ["explain"],
     "launch": ["launch"],

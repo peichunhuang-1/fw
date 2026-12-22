@@ -12,9 +12,9 @@
 
 #include <algorithm>
 #include <cctype>
-#include <atomic>
 #include <cstdlib>
 #include <ctime>
+#include <memory>
 #include <thread>
 
 extern char** environ;
@@ -249,31 +249,22 @@ bool is_elf_file(const fs::path& p) {
     return in.gcount() == 4 && magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F';
 }
 
+// A folder of this run's own, removed with it; path empty when none could be made
 struct TempWorkspace {
     fs::path path;
+    TempWorkspace() {
+        std::error_code ec;
+        const fs::path base = fs::temp_directory_path(ec);
+        std::string made = ((ec ? fs::path("/tmp") : base) / "fw_pack_XXXXXX").string();
+        if (mkdtemp(made.data())) path = made;
+    }
     ~TempWorkspace() {
-        if (!path.empty()) {
-            std::error_code ec;
-            fs::remove_all(path, ec);
-        }
+        std::error_code ec;
+        if (!path.empty()) fs::remove_all(path, ec);
     }
+    TempWorkspace(const TempWorkspace&) = delete;
+    TempWorkspace& operator=(const TempWorkspace&) = delete;
 };
-
-TempWorkspace make_pack_temp() {
-    static std::atomic<unsigned long> seq{0};
-    TempWorkspace tw;
-    std::error_code ec;
-    const fs::path base = fs::temp_directory_path(ec);
-    const fs::path root = ec ? fs::path("/tmp") : base;
-    for (int i = 0; i < 100; ++i) {
-        fs::path cand = root / ("fw_pack_" + std::to_string(getpid()) + "_" + std::to_string(seq.fetch_add(1)));
-        if (fs::create_directories(cand, ec) && !ec) {
-            tw.path = cand;
-            return tw;
-        }
-    }
-    return tw;
-}
 
 // why: rosdep's first line when it gives no apt name (not installed, not initialized, the key unknown)
 std::string resolve_rosdep_apt(const std::string& dep, const std::string& distro, std::string& why) {
@@ -401,96 +392,135 @@ std::string pin_text(const std::string& distro, const FwPin& p) {
     return s;
 }
 
-int pack(int argc, char** argv) {
-    std::string root, out_dir, prefix, version_override;
+namespace {
+struct PackOptions {
+    std::string root, out_dir, prefix, version;  // --version: in place of package.xml's
     bool no_build = false, allow_todo = false, verify = false;
+};
+
+bool read_pack_options(int argc, char** argv, PackOptions& o) {
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else if (a == "-o" && i + 1 < argc) out_dir = argv[++i];
-        else if (a == "--prefix" && i + 1 < argc) prefix = argv[++i];
-        else if (a == "--version" && i + 1 < argc) version_override = argv[++i];
-        else if (a == "--no-build") no_build = true;
-        else if (a == "--allow-todo") allow_todo = true;
-        else if (a == "--verify") verify = true;
+        if (a == "--root" && i + 1 < argc) o.root = argv[++i];
+        else if (a == "-o" && i + 1 < argc) o.out_dir = argv[++i];
+        else if (a == "--prefix" && i + 1 < argc) o.prefix = argv[++i];
+        else if (a == "--version" && i + 1 < argc) o.version = argv[++i];
+        else if (a == "--no-build") o.no_build = true;
+        else if (a == "--allow-todo") o.allow_todo = true;
+        else if (a == "--verify") o.verify = true;
         else {
             std::fprintf(stderr, "fw pack: unknown option '%s'\n", a.c_str());
-            return usage();
+            return false;
         }
     }
-    if (root.empty()) root = project_root_from(fs::current_path());
-    else root = fs::absolute(root).lexically_normal().string();
-    if (root.empty()) {
-        std::fprintf(stderr, "fw pack: not inside an fw project (no package.xml above here; pass --root <project>)\n");
-        return 1;
+    o.root = o.root.empty() ? project_root_from(fs::current_path()) : fs::absolute(o.root).lexically_normal().string();
+    return true;
+}
+
+// One run of the command: from the project to its .deb, a step per method. A step that cannot be done says why on
+// stderr and returns false.
+class Pack : PackOptions {
+public:
+    explicit Pack(PackOptions options) : PackOptions(std::move(options)) {}
+
+    bool run() {
+        if (!read_package() || !uses_declared() || !choose_names() || !name_dependencies()) return false;
+        // A clean Release build, installed into a temporary directory
+        tmp = std::make_unique<TempWorkspace>();
+        if (tmp->path.empty()) {
+            std::fprintf(stderr, "fw pack: cannot create temporary staging directory\n");
+            return false;
+        }
+        stage = tmp->path / "stage";
+        std::error_code ec;
+        fs::create_directories(stage, ec);
+        if (!(no_build ? find_build() : build()) || !install() || !check_staged()) return false;
+        collect_depends();
+        if (!write_deb() || (verify && !verify_deb())) return false;
+        std::printf("package: %s\n", deb_path.c_str());
+        std::printf("Depends: %s\n", depends().c_str());
+        return true;
     }
 
-    // 1. Read & validate package.xml metadata
-    PackageMeta meta;
-    std::string err;
-    if (!parse_package_xml(fs::path(root) / "package.xml", meta, err)) {
-        std::fprintf(stderr, "fw pack: %s\n", err.c_str());
-        return 1;
-    }
-    if (!version_override.empty()) meta.version = version_override;
-    if (!allow_todo) {
-        std::vector<std::string> todos;
-        if (meta.maintainer.empty() || contains_todo(meta.maintainer) || contains_todo(meta.maintainer_email))
-            todos.push_back("<maintainer> still contains placeholder/TODO");
-        if (meta.license.empty() || contains_todo(meta.license))
-            todos.push_back("<license> still contains placeholder/TODO");
-        if (!todos.empty()) {
-            for (const auto& t : todos) std::fprintf(stderr, "fw pack: package.xml: %s\n", t.c_str());
-            std::fprintf(
-                stderr,
-                "fw pack: fill in package.xml metadata before packaging (or pass --allow-todo for local testing)\n");
-            return 1;
+private:
+    // package.xml: what the .deb says about itself must be filled in
+    bool read_package() {
+        if (root.empty()) {
+            std::fprintf(stderr,
+                         "fw pack: not inside an fw project (no package.xml above here; pass --root <project>)\n");
+            return false;
         }
+        std::string err;
+        if (!parse_package_xml(fs::path(root) / "package.xml", meta, err)) {
+            std::fprintf(stderr, "fw pack: %s\n", err.c_str());
+            return false;
+        }
+        if (!version.empty()) meta.version = version;
+        if (!allow_todo) {
+            std::vector<std::string> todos;
+            if (meta.maintainer.empty() || contains_todo(meta.maintainer) || contains_todo(meta.maintainer_email))
+                todos.push_back("<maintainer> still contains placeholder/TODO");
+            if (meta.license.empty() || contains_todo(meta.license))
+                todos.push_back("<license> still contains placeholder/TODO");
+            if (!todos.empty()) {
+                for (const auto& t : todos) std::fprintf(stderr, "fw pack: package.xml: %s\n", t.c_str());
+                std::fprintf(
+                    stderr,
+                    "fw pack: fill in package.xml metadata before packaging (or pass --allow-todo for local testing)\n");
+                return false;
+            }
+        }
+        return true;
     }
 
     // The installed fw packages the graph, sub-graph and tree files under graphs/ use must be package.xml dependencies:
     // a pkg:// sub-graph or a block type written only in YAML is linked by nothing, so the build would not tell
-    if (const auto undeclared = undeclared_in_project(root); !undeclared.empty()) {
-        std::fprintf(stderr,
-                     "fw pack: package.xml does not name these installed packages, which the project uses; the .deb "
-                     "would install without them:\n%s(add <exec_depend>..</exec_depend> for each, <depend> when the "
-                     "project also builds against it; fw explain package_depend)\n",
-                     undeclared.c_str());
-        return 1;
+    bool uses_declared() const {
+        if (const auto undeclared = undeclared_in_project(root); !undeclared.empty()) {
+            std::fprintf(
+                stderr,
+                "fw pack: package.xml does not name these installed packages, which the project uses; the .deb "
+                "would install without them:\n%s(add <exec_depend>..</exec_depend> for each, <depend> when the "
+                "project also builds against it; fw explain package_depend)\n",
+                undeclared.c_str());
+            return false;
+        }
+        return true;
     }
 
-    std::string distro = "humble";
-    if (const char* d = std::getenv("ROS_DISTRO"); d && *d) distro = d;
+    // Where it installs, for which distribution and architecture, and so the .deb's name
+    bool choose_names() {
+        if (const char* d = std::getenv("ROS_DISTRO"); d && *d) distro = d;
 #ifdef FW_ROS_DISTRO
-    else if (std::strlen(FW_ROS_DISTRO) > 0) distro = FW_ROS_DISTRO;
+        else if (std::strlen(FW_ROS_DISTRO) > 0) distro = FW_ROS_DISTRO;
 #endif
-    if (prefix.empty()) prefix = "/opt/ros/" + distro;
-    while (prefix.size() > 1 && prefix.back() == '/') prefix.pop_back();
-    if (prefix.empty() || prefix[0] != '/') {
-        std::fprintf(stderr, "fw pack: --prefix must be an absolute path (got '%s')\n", prefix.c_str());
-        return 1;
-    }
+        if (prefix.empty()) prefix = "/opt/ros/" + distro;
+        while (prefix.size() > 1 && prefix.back() == '/') prefix.pop_back();
+        if (prefix.empty() || prefix[0] != '/') {
+            std::fprintf(stderr, "fw pack: --prefix must be an absolute path (got '%s')\n", prefix.c_str());
+            return false;
+        }
 
-    const auto arch_r = run_cmd({"dpkg", "--print-architecture"});
-    if (arch_r.code != 0 || trim_ws(arch_r.out).empty()) {
-        std::fprintf(stderr, "fw pack: cannot determine dpkg architecture (is dpkg installed?): %s\n",
-                     arch_r.err.c_str());
-        return 1;
+        const auto arch_r = run_cmd({"dpkg", "--print-architecture"});
+        if (arch_r.code != 0 || trim_ws(arch_r.out).empty()) {
+            std::fprintf(stderr, "fw pack: cannot determine dpkg architecture (is dpkg installed?): %s\n",
+                         arch_r.err.c_str());
+            return false;
+        }
+        arch = trim_ws(arch_r.out);
+        deb_pkg = "ros-" + distro + "-" + to_kebab(meta.name);
+        const fs::path dir = fs::absolute(out_dir.empty() ? root : out_dir).lexically_normal();
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        deb_path = dir / (deb_pkg + "_" + meta.version + "_" + arch + ".deb");
+        return true;
     }
-    const std::string arch = trim_ws(arch_r.out);
-    const std::string deb_pkg = "ros-" + distro + "-" + to_kebab(meta.name);
-    if (out_dir.empty()) out_dir = root;
-    fs::path out_dir_p = fs::absolute(out_dir).lexically_normal();
-    std::error_code ec;
-    fs::create_directories(out_dir_p, ec);
-    const fs::path deb_path = out_dir_p / (deb_pkg + "_" + meta.version + "_" + arch + ".deb");
 
     // package.xml dependencies as Debian packages, before the build: one that cannot be named stops here, not after
     // ten minutes of building, and never as a guessed name the .deb could not be installed with
-    static const std::set<std::string> kSkipXmlDeps = {"fw", "ament_cmake", "rosidl_default_generators",
-                                                       "ament_lint_auto", "ament_lint_common"};
-    std::vector<std::string> xml_debs;
-    {
+    bool name_dependencies() {
+        static const std::set<std::string> kSkipXmlDeps = {"fw", "ament_cmake", "rosidl_default_generators",
+                                                           "ament_lint_auto", "ament_lint_common"};
         std::string unresolved;
         for (const auto& d : meta.deps) {
             if (d == meta.name || kSkipXmlDeps.count(d)) continue;
@@ -509,40 +539,40 @@ int pack(int argc, char** argv) {
                          "packages installed here:%s\nrosdep names them: run 'rosdep update' (and 'sudo rosdep init' "
                          "once on this machine), then pack again.\n",
                          unresolved.c_str());
-            return 1;
+            return false;
         }
+        return true;
     }
 
-    // 2. Clean Release build & staged install into temporary directory
-    const TempWorkspace tmp = make_pack_temp();
-    if (tmp.path.empty()) {
-        std::fprintf(stderr, "fw pack: cannot create temporary staging directory\n");
-        return 1;
-    }
-    const fs::path stage = tmp.path / "stage";
-    fs::create_directories(stage, ec);
-
-    fs::path build_dir;
-    if (no_build) {
+    // --no-build: the project's own build folder, colcon's or a plain one
+    bool find_build() {
+        std::error_code ec;
         const fs::path colcon_b = fs::path(root) / "build" / meta.name;
         const fs::path plain_b = fs::path(root) / "build";
-        if (fs::is_regular_file(colcon_b / "CMakeCache.txt", ec)) build_dir = colcon_b;
-        else if (fs::is_regular_file(plain_b / "CMakeCache.txt", ec)) build_dir = plain_b;
-        else {
-            std::fprintf(stderr, "fw pack: --no-build given, but no CMakeCache.txt found in %s or %s\n",
-                         colcon_b.c_str(), plain_b.c_str());
-            return 1;
-        }
-    } else {
-        build_dir = tmp.path / "build";
+        for (const auto& dir : {colcon_b, plain_b})
+            if (build_dir.empty() && fs::is_regular_file(dir / "CMakeCache.txt", ec)) build_dir = dir;
+        if (!build_dir.empty()) return true;
+        std::fprintf(stderr, "fw pack: --no-build given, but no CMakeCache.txt found in %s or %s\n", colcon_b.c_str(),
+                     plain_b.c_str());
+        return false;
+    }
+
+    // Whether a program did its work; what it printed when it did not
+    static bool ran(const std::string& what, const ProcOut& r) {
+        if (r.code != 0)
+            std::fprintf(stderr, "fw pack: %s failed:\n%s\n%s\n", what.c_str(), r.out.c_str(), r.err.c_str());
+        return r.code == 0;
+    }
+
+    bool build() {
+        std::error_code ec;
+        build_dir = tmp->path / "build";
         fs::create_directories(build_dir, ec);
         std::printf("fw pack: configuring %s (Release, prefix=%s)...\n", meta.name.c_str(), prefix.c_str());
-        const auto cfg = run_cmd({"cmake", "-S", root, "-B", build_dir.string(), "-DCMAKE_BUILD_TYPE=Release",
-                                  "-DCMAKE_INSTALL_PREFIX=" + prefix, "-DBUILD_TESTING=OFF"});
-        if (cfg.code != 0) {
-            std::fprintf(stderr, "fw pack: cmake configure failed:\n%s\n%s\n", cfg.out.c_str(), cfg.err.c_str());
-            return 1;
-        }
+        if (!ran("cmake configure",
+                 run_cmd({"cmake", "-S", root, "-B", build_dir.string(), "-DCMAKE_BUILD_TYPE=Release",
+                          "-DCMAKE_INSTALL_PREFIX=" + prefix, "-DBUILD_TESTING=OFF"})))
+            return false;
         std::printf("fw pack: building %s...\n", meta.name.c_str());
         // As many jobs as cores (colcon's default): a bare --parallel is make -j, no limit, and a package with
         // many Release translation units runs the machine out of memory. CMAKE_BUILD_PARALLEL_LEVEL overrides it.
@@ -550,111 +580,95 @@ int pack(int argc, char** argv) {
         if (const char* level = std::getenv("CMAKE_BUILD_PARALLEL_LEVEL"); !level || !*level)
             build_cmd.insert(build_cmd.end(),
                              {"--parallel", std::to_string(std::max(1u, std::thread::hardware_concurrency()))});
-        const auto bld = run_cmd(build_cmd);
-        if (bld.code != 0) {
-            std::fprintf(stderr, "fw pack: cmake build failed:\n%s\n%s\n", bld.out.c_str(), bld.err.c_str());
-            return 1;
+        return ran("cmake build", run_cmd(build_cmd));
+    }
+
+    bool install() {
+        std::error_code ec;
+        std::printf("fw pack: staging install to %s...\n", prefix.c_str());
+        if (!ran("cmake --install", run_cmd({"cmake", "--install", build_dir.string(), "--prefix", prefix}, {},
+                                            {{"DESTDIR", stage.string()}})))
+            return false;
+
+        staged_prefix = stage / prefix.substr(1);
+        staged_share = staged_prefix / "share" / meta.name;
+        // Remove any accidental .fw/ directory from staged tree
+        fs::remove_all(staged_share / ".fw", ec);
+        // Ensure package.xml is present in share/<pkg>/ (ament_cmake installs it, plain CMake may not)
+        if (!fs::is_regular_file(staged_share / "package.xml", ec)) {
+            fs::create_directories(staged_share, ec);
+            fs::copy_file(fs::path(root) / "package.xml", staged_share / "package.xml",
+                          fs::copy_options::overwrite_existing, ec);
         }
-    }
 
-    std::printf("fw pack: staging install to %s...\n", prefix.c_str());
-    const auto inst = run_cmd({"cmake", "--install", build_dir.string(), "--prefix", prefix}, {},
-                              {{"DESTDIR", stage.string()}});
-    if (inst.code != 0) {
-        std::fprintf(stderr, "fw pack: cmake --install failed:\n%s\n%s\n", inst.out.c_str(), inst.err.c_str());
-        return 1;
-    }
-
-    const fs::path staged_prefix = stage / prefix.substr(1);
-    const fs::path staged_share = staged_prefix / "share" / meta.name;
-    // Remove any accidental .fw/ directory from staged tree
-    fs::remove_all(staged_share / ".fw", ec);
-    // Ensure package.xml is present in share/<pkg>/ (ament_cmake installs it, plain CMake may not)
-    if (!fs::is_regular_file(staged_share / "package.xml", ec)) {
-        fs::create_directories(staged_share, ec);
-        fs::copy_file(fs::path(root) / "package.xml", staged_share / "package.xml",
-                      fs::copy_options::overwrite_existing, ec);
-    }
-
-    const fs::path staged_manifest = staged_share / "fw_manifest.json";
-    const fs::path staged_marker = staged_prefix / "share" / "ament_index" / "resource_index" / "fw_blocks" / meta.name;
-    if (!fs::is_regular_file(staged_manifest, ec) || !fs::is_regular_file(staged_marker, ec)) {
-        std::fprintf(stderr,
-                     "fw pack: staged install is missing fw_manifest.json or fw_blocks ament marker "
-                     "(does CMakeLists.txt call fw_add_blocks()?)\n");
-        return 1;
-    }
-
-    // 3. Pre-pack validation of staged graphs & trees
-    const std::string fw_exe = self_exe();
-    const char* cur_ament = std::getenv("AMENT_PREFIX_PATH");
-    const char* cur_ld = std::getenv("LD_LIBRARY_PATH");
-    const std::string check_ament = staged_prefix.string() +
-                                    (cur_ament && *cur_ament ? (std::string(":") + cur_ament) : "");
-    const std::string check_ld = (staged_prefix / "lib").string() + ":" + (staged_prefix / "lib" / meta.name).string() +
-                                 (cur_ld && *cur_ld ? (std::string(":") + cur_ld) : "");
-    const std::map<std::string, std::string> check_env = {{"AMENT_PREFIX_PATH", check_ament},
-                                                          {"LD_LIBRARY_PATH", check_ld}};
-
-    if (fs::is_directory(staged_share / "trees", ec)) {
-        for (const auto& e : fs::recursive_directory_iterator(staged_share / "trees", ec)) {
-            if (!e.is_regular_file(ec)) continue;
-            const std::string fn = e.path().filename().string();
-            if (fn.size() > 10 && fn.compare(fn.size() - 10, 10, ".tree.yaml") == 0) {
-                const auto chk = run_cmd({fw_exe, "check", "--json", "--tree", e.path().string()}, {}, check_env);
-                if (chk.code != 0) {
-                    std::fprintf(stderr, "fw pack: pre-pack check failed for tree %s:\n%s\n%s\n", e.path().c_str(),
-                                 chk.out.c_str(), chk.err.c_str());
-                    return 1;
-                }
-            }
+        const fs::path staged_manifest = staged_share / "fw_manifest.json";
+        const fs::path staged_marker = staged_prefix / "share" / "ament_index" / "resource_index" / "fw_blocks" /
+                                       meta.name;
+        if (!fs::is_regular_file(staged_manifest, ec) || !fs::is_regular_file(staged_marker, ec)) {
+            std::fprintf(stderr,
+                         "fw pack: staged install is missing fw_manifest.json or fw_blocks ament marker "
+                         "(does CMakeLists.txt call fw_add_blocks()?)\n");
+            return false;
         }
-    }
-    if (fs::is_directory(staged_share / "graphs", ec)) {
-        for (const auto& e : fs::directory_iterator(staged_share / "graphs", ec)) {
-            if (!e.is_regular_file(ec)) continue;
-            const std::string fn = e.path().filename().string();
-            if (fn.size() > 11 && fn.compare(fn.size() - 11, 11, ".graph.yaml") == 0) {
-                const auto chk = run_cmd({fw_exe, "check", e.path().string()}, {}, check_env);
-                if (chk.code != 0) {
-                    std::fprintf(stderr, "fw pack: pre-pack check failed for graph %s:\n%s\n%s\n", e.path().c_str(),
-                                 chk.out.c_str(), chk.err.c_str());
-                    return 1;
-                }
-            }
-        }
+        return true;
     }
 
-    // 4. Derive Debian Depends: ABI pin + dpkg-shlibdeps + package.xml deps + ldd/dpkg -S cross-check
-    std::vector<std::string> elfs;
-    for (const auto& e : fs::recursive_directory_iterator(staged_prefix, ec)) {
-        if (e.is_regular_file(ec) && !e.is_symlink(ec) && is_elf_file(e.path()))
-            elfs.push_back(fs::relative(e.path(), stage, ec).string());
+    // The staged graphs and trees pass fw check as the installed ones will be read
+    bool check_staged() {
+        const auto with = [](const char* name, const std::string& first) {
+            const char* now = std::getenv(name);
+            return now && *now ? first + ":" + now : first;
+        };
+        libraries["LD_LIBRARY_PATH"] = with(
+            "LD_LIBRARY_PATH", (staged_prefix / "lib").string() + ":" + (staged_prefix / "lib" / meta.name).string());
+        auto env = libraries;
+        env["AMENT_PREFIX_PATH"] = with("AMENT_PREFIX_PATH", staged_prefix.string());
+        const std::string fw_exe = self_exe();
+        const auto passes = [&](const char* what, std::vector<std::string> check, const fs::path& file) {
+            check.insert(check.begin(), fw_exe);
+            check.push_back(file.string());
+            return ran("pre-pack check of " + std::string(what) + " " + file.string(), run_cmd(check, {}, env));
+        };
+        std::error_code ec;
+        if (fs::is_directory(staged_share / "trees", ec))
+            for (const auto& e : fs::recursive_directory_iterator(staged_share / "trees", ec))
+                if (e.is_regular_file(ec) && ends_with(e.path().filename().string(), ".tree.yaml") &&
+                    !passes("tree", {"check", "--json", "--tree"}, e.path()))
+                    return false;
+        if (fs::is_directory(staged_share / "graphs", ec))
+            for (const auto& e : fs::directory_iterator(staged_share / "graphs", ec))
+                if (e.is_regular_file(ec) && ends_with(e.path().filename().string(), ".graph.yaml") &&
+                    !passes("graph", {"check"}, e.path()))
+                    return false;
+        return true;
     }
 
-    std::set<std::string> dep_set;
-    std::set<std::string> dep_names_bare;  // bare deb names (without version constraint) for deduplication
-    auto add_dep = [&](const std::string& raw_dep) {
-        const std::string d = trim_ws(raw_dep);
-        if (d.empty()) return;
+    // ---- Depends: the ABI pin, package.xml's, dpkg-shlibdeps', and those ldd finds ----
+    void add_dep(const std::string& item) {
+        const std::string d = trim_ws(item);
         const std::string bare = trim_ws(d.substr(0, d.find_first_of(" (|")));
-        if (bare.empty() || bare == deb_pkg) return;
-        if (dep_names_bare.insert(bare).second) dep_set.insert(d);
-    };
-
-    // 4a. Framework pin: this fw up to the next minor version (fw_pin). Both bounds in one item, so they stay in this
-    // order and the name is in dep_names_bare once
-    add_dep(pin_text(distro, fw_pin(distro)));
-
-    // 4b. package.xml dependencies
-    std::set<std::string> xml_deb_names;
-    for (const auto& deb : xml_debs) {  // resolved before the build
-        xml_deb_names.insert(deb);
-        add_dep(deb);
+        if (!bare.empty() && bare != deb_pkg && dep_names.insert(bare).second) deps.insert(d);
     }
 
-    // 4c. dpkg-shlibdeps on staged ELF files
-    if (!elfs.empty()) {
+    std::string depends() const { return joined({deps.begin(), deps.end()}, ", "); }
+
+    void collect_depends() {
+        // This fw up to the next minor version (fw_pin). Both bounds in one item, so they stay in this order and the
+        // name is in dep_names once
+        add_dep(pin_text(distro, fw_pin(distro)));
+        for (const auto& deb : xml_debs) add_dep(deb);
+        std::vector<std::string> elfs;  // relative to the stage
+        std::error_code ec;
+        for (const auto& e : fs::recursive_directory_iterator(staged_prefix, ec))
+            if (e.is_regular_file(ec) && !e.is_symlink(ec) && is_elf_file(e.path()))
+                elfs.push_back(fs::relative(e.path(), stage, ec).string());
+        if (elfs.empty()) return;
+        shlib_depends(elfs);
+        ros_library_depends(elfs);
+    }
+
+    void shlib_depends(const std::vector<std::string>& elfs) {
+        std::error_code ec;
         fs::create_directories(stage / "debian", ec);
         {
             std::ofstream ctl(stage / "debian" / "control");
@@ -663,7 +677,7 @@ int pack(int argc, char** argv) {
         std::vector<std::string> sh_args = {"dpkg-shlibdeps", "-O", "-l" + (staged_prefix / "lib").string(),
                                             "--ignore-missing-info"};
         for (const auto& e : elfs) sh_args.push_back(e);
-        const auto sh = run_cmd(sh_args, stage, {{"LD_LIBRARY_PATH", check_ld}});
+        const auto sh = run_cmd(sh_args, stage, libraries);
         fs::remove_all(stage / "debian", ec);
         if (sh.code == 0) {
             std::istringstream in(sh.out);
@@ -674,12 +688,15 @@ int pack(int argc, char** argv) {
                 }
             }
         }
+    }
 
-        // 4d. ldd + dpkg -S cross-check for /opt/ros/<distro> and /opt/fw libraries
+    // The libraries under /opt/ros/<distro> that dpkg-shlibdeps has no information about: ldd names the file, dpkg -S
+    // its package
+    void ros_library_depends(const std::vector<std::string>& elfs) {
         std::set<std::string> ros_sos;
         const std::string ros_pfx = "/opt/ros/" + distro + "/";
         for (const auto& e : elfs) {
-            const auto ld = run_cmd({"ldd", (stage / e).string()}, {}, {{"LD_LIBRARY_PATH", check_ld}});
+            const auto ld = run_cmd({"ldd", (stage / e).string()}, {}, libraries);
             std::istringstream in(ld.out);
             for (std::string line; std::getline(in, line);) {
                 const auto arrow = line.find("=> ");
@@ -714,7 +731,7 @@ int pack(int argc, char** argv) {
                 const std::string pkg = trim_ws(line.substr(0, colon));
                 if (pkg.empty() || pkg == "ros-" + distro + "-ros-base" || pkg == "fw-" + distro || pkg == deb_pkg)
                     continue;
-                if (!xml_deb_names.count(pkg) && !dep_names_bare.count(pkg) && !fw_deps.count(pkg)) {
+                if (!dep_names.count(pkg) && !fw_deps.count(pkg)) {
                     std::fprintf(
                         stderr,
                         "fw pack: warning: implicit runtime dependency '%s' found via ldd (not listed in package.xml)\n",
@@ -725,55 +742,52 @@ int pack(int argc, char** argv) {
         }
     }
 
-    // 5. Write DEBIAN/control and build reproducible .deb
-    std::string depends_str;
-    for (const auto& d : dep_set) depends_str += (depends_str.empty() ? "" : ", ") + d;
+    // DEBIAN/control, and the .deb; reproducible with SOURCE_DATE_EPOCH
+    bool write_deb() {
+        std::error_code ec;
+        fs::create_directories(stage / "DEBIAN", ec);
+        {
+            std::ofstream ctl(stage / "DEBIAN" / "control", std::ios::binary | std::ios::trunc);
+            const std::string maint = meta.maintainer.empty()
+                                          ? "fw user <noreply@example.com>"
+                                          : (meta.maintainer_email.empty()
+                                                 ? meta.maintainer
+                                                 : (meta.maintainer + " <" + meta.maintainer_email + ">"));
+            const std::string desc = meta.description.empty() ? ("fw robotics package " + meta.name) : meta.description;
+            ctl << "Package: " << deb_pkg << "\n"
+                << "Version: " << meta.version << "\n"
+                << "Architecture: " << arch << "\n"
+                << "Maintainer: " << maint << "\n"
+                << "Depends: " << depends() << "\n"
+                << "Section: devel\n"
+                << "Priority: optional\n"
+                << "Description: " << desc << "\n"
+                << " Exported by fw pack (fw " << FW_VERSION << ", install prefix " << prefix << ").\n";
+        }
 
-    fs::create_directories(stage / "DEBIAN", ec);
-    {
-        std::ofstream ctl(stage / "DEBIAN" / "control", std::ios::binary | std::ios::trunc);
-        const std::string maint = meta.maintainer.empty()
-                                      ? "fw user <noreply@example.com>"
-                                      : (meta.maintainer_email.empty()
-                                             ? meta.maintainer
-                                             : (meta.maintainer + " <" + meta.maintainer_email + ">"));
-        const std::string desc = meta.description.empty() ? ("fw robotics package " + meta.name) : meta.description;
-        ctl << "Package: " << deb_pkg << "\n"
-            << "Version: " << meta.version << "\n"
-            << "Architecture: " << arch << "\n"
-            << "Maintainer: " << maint << "\n"
-            << "Depends: " << depends_str << "\n"
-            << "Section: devel\n"
-            << "Priority: optional\n"
-            << "Description: " << desc << "\n"
-            << " Exported by fw pack (fw " << FW_VERSION << ", install prefix " << prefix << ").\n";
+        if (const char* sde = std::getenv("SOURCE_DATE_EPOCH"); sde && *sde) {
+            const std::time_t epoch = static_cast<std::time_t>(std::strtoll(sde, nullptr, 10));
+            if (epoch > 0) normalize_mtimes(stage, epoch);
+        }
+
+        return ran("dpkg-deb",
+                   run_cmd({"dpkg-deb", "--build", "--root-owner-group", stage.string(), deb_path.string()}));
     }
 
-    if (const char* sde = std::getenv("SOURCE_DATE_EPOCH"); sde && *sde) {
-        const std::time_t epoch = static_cast<std::time_t>(std::strtoll(sde, nullptr, 10));
-        if (epoch > 0) normalize_mtimes(stage, epoch);
-    }
-
-    const auto deb = run_cmd({"dpkg-deb", "--build", "--root-owner-group", stage.string(), deb_path.string()});
-    if (deb.code != 0) {
-        std::fprintf(stderr, "fw pack: dpkg-deb failed:\n%s\n%s\n", deb.out.c_str(), deb.err.c_str());
-        return 1;
-    }
-
-    // 6. Optional --verify
-    if (verify) {
+    // --verify: the .deb holds what makes it an fw package, and pins fw
+    bool verify_deb() const {
         const auto info = run_cmd({"dpkg-deb", "--info", deb_path.string()});
         const auto contents = run_cmd({"dpkg-deb", "--contents", deb_path.string()});
         if (info.code != 0 || contents.code != 0) {
             std::fprintf(stderr, "fw pack: --verify failed reading %s\n", deb_path.c_str());
-            return 1;
+            return false;
         }
         const std::string want_mf = "share/" + meta.name + "/fw_manifest.json";
         const std::string want_mk = "share/ament_index/resource_index/fw_blocks/" + meta.name;
         if (contents.out.find(want_mf) == std::string::npos || contents.out.find(want_mk) == std::string::npos) {
             std::fprintf(stderr, "fw pack: --verify failed: missing %s or %s in %s\n", want_mf.c_str(), want_mk.c_str(),
                          deb_path.c_str());
-            return 1;
+            return false;
         }
         const FwPin pin = fw_pin(distro);
         const std::string lower = "fw-" + distro + " (>= " + pin.lower + ")";
@@ -782,14 +796,28 @@ int pack(int argc, char** argv) {
             (!pin.upper.empty() && info.out.find(upper) == std::string::npos)) {
             std::fprintf(stderr, "fw pack: --verify failed: the control file does not pin fw to %s\n",
                          pin_text(distro, pin).c_str());
-            return 1;
+            return false;
         }
         std::printf("fw pack: verified %s\n", deb_path.c_str());
+        return true;
     }
 
-    std::printf("package: %s\n", deb_path.c_str());
-    std::printf("Depends: %s\n", depends_str.c_str());
-    return 0;
+    PackageMeta meta;
+    std::string distro = "humble", arch, deb_pkg;
+    fs::path deb_path;
+    std::vector<std::string> xml_debs;  // package.xml's dependencies as Debian packages
+
+    std::unique_ptr<TempWorkspace> tmp;
+    fs::path stage, build_dir, staged_prefix, staged_share;
+    std::map<std::string, std::string> libraries;  // the environment that finds the staged libraries
+    std::set<std::string> deps, dep_names;         // each item with its version constraint; the names alone
+};
+}  // namespace
+
+int pack(int argc, char** argv) {
+    PackOptions options;
+    if (!read_pack_options(argc, argv, options)) return usage();
+    return Pack(std::move(options)).run() ? 0 : 1;
 }
 
 }  // namespace fw_cli
