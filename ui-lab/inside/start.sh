@@ -100,7 +100,9 @@ PS1='\u@lab:\w\$ '
 RC
 chown "$LAB_UID:$LAB_GID" /lab/home/.bashrc
 # The docs a user has (fw docs --path), where the MCP server can hand them to the tester
-rm -rf /lab/docs/* && cp -r "$(fw docs --path)/." /lab/docs/ && chown -R "$LAB_UID:$LAB_GID" /lab/docs
+# An fw that does not run gives no path, and "/." is the whole container with /proc in it: it filled the host's disk
+docs=$(fw docs --path) && [ -f "$docs/README.md" ] || { log "fw does not run in this image (built before Cyclone DDS? build it again: ../README.md)"; exit 1; }
+rm -rf /lab/docs/* && cp -r "$docs/." /lab/docs/ && chown -R "$LAB_UID:$LAB_GID" /lab/docs
 
 PROFILE=/lab/state/profile
 if [ "${LAB_FRESH:-1}" = 1 ]; then
