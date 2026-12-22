@@ -30,16 +30,15 @@ void Container::Core::build_groups() {
         }
         // Kahn's order over the trigger connections inside the group (they form no cycle)
         auto in_group = [&](const BlockRt* b) { return b->group == gr.get(); };
-        auto orders = [&](const internal::PortRef& t) {  // a trigger connection in the group, not into a device
-            const BlockRt* to = blocks[t.block].get();
-            return in_group(to) && !to->dev && to->desc->inputs[t.port].trigger != Trigger::latest;
+        auto orders = [&](const TargetRt& t) {  // a trigger connection in the group, not into a device
+            return in_group(t.b) && !t.b->dev && t.b->desc->inputs[t.port].trigger != Trigger::latest;
         };
         std::map<const BlockRt*, int> preds;
         for (BlockRt* m : members) preds[m] = 0;
         for (BlockRt* m : members)
             for (const auto& tl : m->targets)
                 for (const auto& t : tl)
-                    if (orders(t)) ++preds[blocks[t.block].get()];
+                    if (orders(t)) ++preds[t.b];
         std::deque<BlockRt*> ready;
         for (BlockRt* m : members)
             if (m->desc->device_reads()) ready.push_back(m);
@@ -50,10 +49,8 @@ void Container::Core::build_groups() {
             ready.pop_front();
             gr->order.push_back(m);
             for (const auto& tl : m->targets)
-                for (const auto& t : tl) {
-                    BlockRt* to = blocks[t.block].get();
-                    if (orders(t) && --preds[to] == 0 && !to->desc->device_reads()) ready.push_back(to);
-                }
+                for (const auto& t : tl)
+                    if (orders(t) && --preds[t.b] == 0 && !t.b->desc->device_reads()) ready.push_back(t.b);
         }
         groups.push_back(std::move(gr));
     }
@@ -231,7 +228,7 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
             auto& hr = sp->h[k];
             if (hr.tick_pending) hr.coalesced.add();  // the last one never ran (its resource was held)
             hr.tick_pending = true;
-            hr.tick_seq = seq++;
+            hr.tick_seq = sp->seq++;
             hr.tick_stamp = stamp;
             if (ready(*sp, k)) hr.tick_runnable = Steady::now();
         }
@@ -243,11 +240,12 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
             // Whether it waits is decided under the claim's own lock. Decided after it, a write from elsewhere that
             // ended in between would leave the device's read pending: the cycle would go on without it, its time would
             // count as seen (a lockstep step done without the reading) and the next cycle would coalesce it.
-            std::optional<Work> w;
+            WorkPtr w;
             bool waits = false;
             {
                 std::lock_guard<std::mutex> lk(b.mu);
-                w = claim_inner(b);
+                w = claim_inner(b, Steady::now());
+                if (w) outstanding.fetch_add(1);
                 // a resource held elsewhere, or a device busy with a write from elsewhere (a block outside the group,
                 // an emergency stop)
                 if (!w) waits = b.waiting_on != nullptr || (b.dev && b.running > 0 && b.h[0].tick_pending);
@@ -263,7 +261,7 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
                 continue;
             }
             const bool stop_work = w->stop.has_value();
-            const bool ok = run_in_group(std::move(*w), ended);
+            const bool ok = run_in_group(std::move(w), ended);
             if (ok || stop_work) continue;
             // A member threw: the rest of this cycle does not run, and the group's actuators stop
             gr.aborted.add();
@@ -285,7 +283,7 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
                     pending = e->actuator->pending.has_value();
                 }
                 if (pending)  // claim takes it before any command
-                    if (auto sw = claim(*e)) run_in_group(std::move(*sw), ended);
+                    if (auto sw = claim(*e)) run_in_group(std::move(sw), ended);
             }
             if (ended) gr.ended = true;
             return;
@@ -294,49 +292,18 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
     if (ended) gr.ended = true;
 }
 
-// One work of a member on the group's thread (run(), without going on to downstream): what it sends to the group
-// waits in their queues for their turn in this cycle; what it sends elsewhere is dispatched as usual. False: it threw.
-bool Container::Core::run_in_group(Work w, bool& ended) {
-    BlockRt& b = *w.b;
-    auto outs = execute(w);
-    release_resources(w);
-    std::vector<BlockRt*> affected;
-    for (std::size_t j = 0; j < outs.size(); ++j) {
-        if (!outs[j]) continue;
-        check_not_ended(b, j);
-        record_output(b, j, *outs[j]);
-        send_remote(b, j, *outs[j]);
-        for (const auto& ref : b.targets[j]) {
-            BlockRt* t = deliver(ref, *outs[j]);
-            if (t && t->group != b.group && std::find(affected.begin(), affected.end(), t) == affected.end())
-                affected.push_back(t);
-        }
-    }
-    if (w.sample_eos) {  // a device's data ended: this cycle finishes, then no more
-        ended = true;
-        driver_ended(b);
-    }
-    bool restart_now = false;
-    EosFlux flux(*this);
-    {
-        std::lock_guard<std::mutex> lk(b.mu);
-        --b.running;
-        if (b.h_running[w.h] > 0) --b.h_running[w.h];
-        if (b.running == 0) b.running_h = -1;
-        if (b.running == 0 && b.restart == BlockRt::Restart::idle) {
-            b.restart = BlockRt::Restart::running;
-            ++b.running;
-            restart_now = true;
-        }
-    }
-    if (restart_now) post_restart(b);
-    for (BlockRt* t : affected)
-        if (auto nw = claim(*t)) post(std::move(*nw));
-    if (eos_may_move(b)) eos_eval_at({&b});
-    if (eos_check) eos_check_now("a handler finished", &b, 1);
-    flux.end();
-    finished_one();
-    return w.ok;
+// One work of a member on the group's thread: what it sends to the group waits in their queues for their turn in this
+// cycle; what it sends elsewhere is dispatched as usual. False: it threw.
+bool Container::Core::run_in_group(WorkPtr w, bool& ended) {
+    execute(*w);
+    const bool ok = w->ok;
+    ended = ended || w->sample_eos;  // a device's data ended: this cycle finishes, then no more
+    Claims next;
+    next.place = true;
+    finish(std::move(w), next);
+    for (std::size_t i = 0; i < next.list.size(); ++i)
+        if (next.list[i].w) post(std::move(next.list[i].w));
+    return ok;
 }
 
 void Container::Core::start_drivers() {

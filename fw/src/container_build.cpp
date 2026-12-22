@@ -113,11 +113,39 @@ void Container::Core::build_device(BlockRt& b, const GraphSpec::Block* spec) {
                              "; what is sent to it is counted, not written. actuate: true opens it");
 }
 
+TargetRt Container::Core::target(const internal::PortRef& to) const {
+    BlockRt& b = *blocks[to.block];
+    const bool written = b.dev && to.port < b.n_in && b.in[to.port].trigger != Trigger::latest;
+    return {&b, to.port, b.is_ros_output() || written, false};
+}
+
+// Where the outputs, and what comes from other boxes, go. Once the blocks have their ports and resources
+void Container::Core::build_targets() {
+    // lists: what one run may send to together
+    auto fill = [this](const std::vector<internal::PortRef>* from, std::size_t n) {
+        std::vector<std::vector<TargetRt>> to(n);
+        std::map<const BlockRt*, int> times;
+        std::size_t all = 0;
+        for (std::size_t j = 0; j < n; ++j)
+            for (const auto& ref : from[j]) {
+                to[j].push_back(target(ref));
+                ++times[to[j].back().b];
+                ++all;
+            }
+        for (auto& tl : to)
+            for (auto& t : tl) t.last = times[t.b] > 1 || (all > 1 && !t.b->res.empty());
+        return to;
+    };
+    for (auto& bp : blocks) bp->targets = fill(model.targets[bp->index].data(), model.targets[bp->index].size());
+    remote_targets.clear();
+    for (const auto& refs : model.remote_in_targets) remote_targets.push_back(std::move(fill(&refs, 1)[0]));
+}
+
 void Container::Core::build_device_writers() {
     for (auto& bp : blocks)
         for (const auto& tl : bp->targets)
             for (const auto& t : tl) {
-                BlockRt& to = *blocks[t.block];
+                BlockRt& to = *t.b;
                 if (to.dev && t.port < to.dev->writers.size() &&
                     std::find(to.dev->writers[t.port].begin(), to.dev->writers[t.port].end(), bp.get()) ==
                         to.dev->writers[t.port].end())
@@ -140,7 +168,6 @@ void Container::Core::build() {
         b->index = bi;
         b->name = model.names[bi];
         b->desc = model.desc[bi];
-        b->targets = model.targets[bi];
         b->remote = model.remote_of[bi];
         b->ros_out = model.ros_out_of[bi];
         b->out = std::vector<OutputRt>(b->desc->outputs.size());
@@ -177,6 +204,7 @@ void Container::Core::build() {
                 b->writer = std::make_unique<WorkerPool>();
             }
             b->reentrant = d.options.reentrant;
+            b->alone = !b->reentrant && !writes;
             b->n_in = d.inputs.size();
             b->in = std::vector<InputRt>(d.inputs.size() + d.calls.size() + d.serves.size());
             b->calls = std::vector<CallRt>(d.calls.size());
@@ -316,6 +344,16 @@ void Container::Core::build() {
             }
         }
     }
+    for (auto& bp : blocks) {
+        for (const auto& in : bp->in) bp->detect = bp->detect || in.track;
+        for (auto& hr : bp->h) {
+            for (auto k : hr.d->resources)
+                if (ResourceRt* r = bp->res[k]; r && !r->file) hr.locks.push_back(r);
+            std::sort(hr.locks.begin(), hr.locks.end());
+            hr.locks.erase(std::unique(hr.locks.begin(), hr.locks.end()), hr.locks.end());
+        }
+    }
+    build_targets();
     build_eos();
     build_device_writers();
     build_groups();
@@ -370,7 +408,8 @@ void Container::Core::build() {
     for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
         if (blocks[bi]->is_driver() || blocks[bi]->desc->kind == BlockKind::ros_input) continue;
         const auto& ins = blocks[bi]->desc->inputs;
-        for (std::size_t i = 0; i < ins.size(); ++i) inputs_by_name[blocks[bi]->name + "." + ins[i].name] = {bi, i};
+        for (std::size_t i = 0; i < ins.size(); ++i)
+            inputs_by_name[blocks[bi]->name + "." + ins[i].name] = target({bi, i});
     }
 }
 

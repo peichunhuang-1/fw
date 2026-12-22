@@ -11,3 +11,6 @@ race:libspdlog.so
 mutex:libspdlog.so
 # The executor frees a message that a worker thread of fw has let go of: the count in between is an atomic in rclcpp
 race:rclcpp::Executor::execute_subscription
+# One of its threads frees a subscription, and with it fw's callback, that another one called last: the same kind of
+# count. A callback called after it is gone is for the address sanitizer to find
+race:_M_destroy

@@ -481,6 +481,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_threads PRIVATE fw_core)
   add_test(NAME threads COMMAND test_threads)
 
+  add_executable(test_containers tests/test_containers.cpp)
+  target_link_libraries(test_containers PRIVATE fw_core)
+  add_test(NAME containers COMMAND test_containers)
+
   add_executable(test_bench_common tests/test_bench_common.cpp)  # the benchmark suite's instruments (bench/bench_common.hpp)
   target_link_libraries(test_bench_common PRIVATE fw_core)
   add_test(NAME bench_common COMMAND test_bench_common)

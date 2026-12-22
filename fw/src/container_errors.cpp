@@ -130,9 +130,7 @@ std::optional<SteadyTime> Container::Core::next_restart_event() {
 }
 
 void Container::Core::post_restart(BlockRt& b) {
-    auto self = shared_from_this();
-    BlockRt* pb = &b;
-    pool.post([self, pb] { self->restart_instance(*pb); });
+    pool.post([this, &b] { restart_instance(b); });
 }
 
 // Runs one block's lifecycle callbacks of a kind (restart); false and why when one threw
@@ -142,12 +140,12 @@ bool Container::Core::lifecycle_one(BlockRt& b, HandlerKind kind, std::string* w
     if (!b.inst) return false;
     for (std::size_t k = 0; k < b.h.size(); ++k) {
         if (b.h[k].d->kind != kind) continue;
-        Invocation inv;
-        inv.stamp = clock->now();
-        std::string error;
-        if (call_held(b, k, inv, true, error)) continue;
+        Work w;
+        w.h = k;
+        w.stamp = clock->now();
+        if (call_held(b, w, true)) continue;
         ok = false;
-        if (why && why->empty()) *why = b.h[k].d->name + " threw: " + error;
+        if (why && why->empty()) *why = b.h[k].d->name + " threw: " + w.error;
     }
     return ok;
 }
@@ -235,23 +233,17 @@ void Container::Core::restart_instance(BlockRt& b) {
         const SteadyTime now = Steady::now();
         for (auto& in : b.in)
             for (auto& it : in.items)
-                if (it.runnable_since) {
-                    it.runnable_since = now;
-                    if (in.track) it.busy_snapshot = busy_now(b, now);
-                }
+                if (it.runnable_since) start_waiting(b, in, it, now);
         if (b.sync)
             for (auto* q : {&b.sync->ready, &b.sync->timed})
                 for (auto& g : *q)
-                    if (g.it.runnable_since) {
-                        g.it.runnable_since = now;
-                        if (b.in[b.sync->ports[0]].track) g.it.busy_snapshot = busy_now(b, now);
-                    }
+                    if (g.it.runnable_since) start_waiting(b, b.in[b.sync->ports[0]], g.it, now);
         for (auto& hr : b.h)
             if (hr.tick_runnable) hr.tick_runnable = now;
         b.restart = BlockRt::Restart::none;
         --b.running;
     }
-    if (auto w = claim(b)) post(std::move(*w));
+    if (auto w = claim(b)) post(std::move(w));
     if (eos_any) eos_eval();  // with nothing queued no handler runs after it: its EOS may be due now
     flux.end();
     finished_one();  // after the claim, so the box never looks quiescent in between
@@ -261,18 +253,10 @@ void Container::Core::restart_instance(BlockRt& b) {
 void Container::Core::drop_orphaned_replies(BlockRt& b) {
     std::lock_guard<std::mutex> lk(b.mu);
     const auto gen = b.inst_gen.load();
-    for (std::size_t k = 0; k < b.calls.size(); ++k) {
-        auto& q = b.in[b.n_in + k].items;
-        for (auto it = q.begin(); it != q.end();) {
-            const auto* r = static_cast<const detail::ReplyAny*>(it->msg.data.get());
-            if (r->caller_gen != gen) {
-                b.calls[k].orphaned.add();
-                it = q.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
+    for (std::size_t k = 0; k < b.calls.size(); ++k)
+        b.calls[k].orphaned.add(b.in[b.n_in + k].items.remove_if([gen](const Item& it) {
+            return static_cast<const detail::ReplyAny*>(it.msg.data.get())->caller_gen != gen;
+        }));
 }
 
 void Container::Core::restart_driver(BlockRt& b) {

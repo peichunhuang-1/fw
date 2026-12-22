@@ -25,7 +25,7 @@ void Container::Core::end_output(BlockRt& b, std::size_t j, EosNotes& n) {
     if (b.out_ended[j]) return;
     b.out_ended[j] = 1;
     for (const auto& t : b.targets[j]) {
-        BlockRt& tb = *blocks[t.block];
+        BlockRt& tb = *t.b;
         if (t.port < tb.in_ended.size()) tb.in_ended[t.port] = 1;
         tb.eos_touched = true;  // latest ones too: blocked items may now be given up
         if (t.port < tb.in.size()) mark_upstream_ended(tb.in[t.port]);
@@ -81,7 +81,7 @@ void Container::Core::eos_dispatch(EosNotes& n) {
         finish_call(r, CallStatus::abandoned, {}, "the request was still blocked when the provider ended (EOS)");
     for (auto& w : n.posts) post(std::move(w));
     for (auto* b : n.kicks)
-        if (auto w = claim(*b)) post(std::move(*w));
+        if (auto w = claim(*b)) post(std::move(w));
     if (n.done) {
         emit(Severity::info, "box '" + box_name + "': every block has ended (EOS)");
         if (eos_done_cb) eos_done_cb();
@@ -185,7 +185,7 @@ void Container::Core::begin_finish(BlockRt& b, EosNotes& n) {
     std::size_t he = b.h.size();
     for (std::size_t k = 0; k < b.h.size(); ++k)
         if (b.h[k].d->kind == HandlerKind::eos) he = k;
-    std::optional<Work> w;
+    WorkPtr w;
     std::string why;
     {
         std::lock_guard<std::mutex> lk(b.mu);
@@ -206,27 +206,19 @@ void Container::Core::begin_finish(BlockRt& b, EosNotes& n) {
                     if (!u.optional && !b.in[u.input].latest)
                         why = "ON_EOS not called: latest input '" + b.in[u.input].name + "' has no value";
             } else {
-                Work x;
-                x.b = &b;
-                x.h = he;
-                x.eos_finish = true;
-                x.stop = stop;
+                w = hold(b, he);
+                w->eos_finish = true;
+                w->stop = stop;
                 // The current ROS time; in a lossless replay the last replayed data's
-                x.stamp = replay_lossless ? Time{replay_last_ns.load()} : clock->now();
-                if (stop) x.stamp = stop_stamp(b, x.stamp);  // SAFE_STOP: not before its last command
-                x.latest.resize(b.in.size());
-                for (const auto& u : b.h[he].d->uses)
-                    if (b.in[u.input].latest) x.latest[u.input] = b.in[u.input].latest;
-                ++b.running;
-                b.running_h = -1;
-                b.run_start = Steady::now();
-                w = std::move(x);
+                w->stamp = replay_lossless ? Time{replay_last_ns.load()} : clock->now();
+                if (stop) w->stamp = stop_stamp(b, w->stamp);  // SAFE_STOP: not before its last command
+                take_latest(b, *w);
             }
         }
     }
     if (w) {
         outstanding.fetch_add(1);
-        n.posts.push_back(std::move(*w));
+        n.posts.push_back(std::move(w));
         return;
     }
     if (!why.empty()) n.errors.push_back({&b, why});
@@ -249,15 +241,10 @@ void Container::Core::eos_block_done(BlockRt& b, bool ok, const std::string& err
 // as a tick does. It does not wait for what the tree reads (its halted handlers may see
 // old values): only the block's end does.
 void Container::Core::begin_tree_halt(BlockRt& b, EosNotes& n) {
-    Work x;
-    x.b = &b;
-    x.h = b.bt->fw_h;
-    x.tree_eos_halt = true;
-    ++b.running;
-    b.running_h = -1;
-    b.run_start = Steady::now();
+    WorkPtr w = hold(b, b.bt->fw_h);
+    w->tree_eos_halt = true;
     outstanding.fetch_add(1);
-    n.posts.push_back(std::move(x));
+    n.posts.push_back(std::move(w));
 }
 
 // After that halt (run(), what it sent delivered): the outputs it could send end; the block ends once what it
@@ -568,16 +555,15 @@ void Container::Core::eos_check_now(const char* where, const BlockRt* at, int ow
 void Container::Core::post_eos_quiescent() {
     if (!sources_on || eos_task.exchange(true)) return;
     outstanding.fetch_add(1);
-    auto self = shared_from_this();
-    pool.post([self] {
-        self->eos_task = false;
-        self->eos_quiescence = false;
-        const bool global = self->outstanding.load() == 1 && self->trigger_sources_ended();
-        if (global) self->eos_eval(true);
-        else self->eos_quiescence = self->trigger_sources_ended();  // try again at the next quiescence
-        if (self->outstanding.fetch_sub(1) == 1) {
-            self->idle_cv.notify_all();
-            if (self->eos_quiescence) self->post_eos_quiescent();  // other work ended while this ran
+    pool.post([this] {
+        eos_task = false;
+        eos_quiescence = false;
+        const bool global = outstanding.load() == 1 && trigger_sources_ended();
+        if (global) eos_eval(true);
+        else eos_quiescence = trigger_sources_ended();  // try again at the next quiescence
+        if (outstanding.fetch_sub(1) == 1) {
+            idle_cv.notify_all();
+            if (eos_quiescence) post_eos_quiescent();  // other work ended while this ran
         }
     });
 }
@@ -619,7 +605,7 @@ void Container::Core::build_eos() {
     for (auto& bp : blocks)  // in-box upstreams
         for (std::size_t j = 0; j < bp->targets.size(); ++j)
             for (const auto& t : bp->targets[j]) {
-                BlockRt& tb = *blocks[t.block];
+                BlockRt& tb = *t.b;
                 if (t.port >= tb.in_connected.size()) continue;
                 tb.in_connected[t.port] = 1;
                 tb.in_upstream[t.port] = internal::PortRef{bp->index, j};
@@ -647,7 +633,7 @@ void Container::Core::build_eos() {
         if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver || d.device_reads() || d.source_plugin()) {
             for (const auto& tl : b.targets)
                 for (const auto& t : tl)
-                    if (blocks[t.block]->desc->inputs[t.port].trigger != Trigger::latest) source = true;
+                    if (t.b->desc->inputs[t.port].trigger != Trigger::latest) source = true;
             for (const auto& r : b.remote)
                 if (r && model.remote_out[*r].feeds_trigger) source = true;
         }

@@ -37,6 +37,7 @@
 #include "fw/tiled_map.hpp"
 #include "fw/tree_file.hpp"
 #include "bt_exec.hpp"
+#include "containers.hpp"
 #include "file_watch.hpp"
 #include "model.hpp"
 #include "recording.hpp"
@@ -48,6 +49,7 @@
 #include "threads.hpp"
 #include "tree_eos.hpp"
 #include "wake.hpp"
+#include "worker_pool.hpp"
 
 namespace fw {
 namespace detail {
@@ -90,180 +92,16 @@ inline bool wait_counter_zero(const std::atomic<std::size_t>& n, std::mutex& mu,
     return true;
 }
 
-class WorkerPool {
-public:
-    WorkerPool() = default;
-    WorkerPool(const WorkerPool&) = delete;
-    WorkerPool& operator=(const WorkerPool&) = delete;
-    ~WorkerPool() {
-        if (!threads_.empty()) stop();
-    }
-    // init runs first on each worker (the box priority). stand_ins: a worker that has to wait for something
-    // another task holds gets a stand-in (below); not for a pool whose tasks must stay on one thread.
-    // name: the threads' name, "<name>-<i>" (set_thread_name; the benchmarks tell the framework's threads apart by it)
-    void start(std::size_t n, std::function<void()> init = {}, bool stand_ins = false, std::string name = "fw:worker") {
-        std::lock_guard<std::mutex> lk(mu_);
-        stop_ = false;
-        init_ = init;
-        stand_ins_allowed_ = stand_ins;
-        name_ = name;
-        for (std::size_t i = 0; i < std::max<std::size_t>(n, 1); ++i)
-            threads_.emplace_back([this, init, tn = name + "-" + std::to_string(threads_.size())] {
-                internal::set_thread_name(tn);
-                if (init) init();
-                loop();
-            });
-    }
-    bool waiting() {
-        std::lock_guard<std::mutex> lk(mu_);
-        return !tasks_.empty();
-    }
-    // A worker of a pool is about to sleep until another task gives something up (a resource). That task
-    // may be waiting in this pool, and with every worker asleep like this it would never run: for as long as the
-    // returned object lives, another thread takes the worker's place. Null when the caller is not such a worker.
-    struct StandIn {
-        WorkerPool& pool;
-        // Shared with the stand-in's thread, which never holds this object: its destructor takes the pool's lock,
-        // and the thread looks at the flag with that lock held
-        std::shared_ptr<std::atomic<bool>> over = std::make_shared<std::atomic<bool>>(false);
-        explicit StandIn(WorkerPool& p) : pool(p) {}
-        ~StandIn() {
-            std::lock_guard<std::mutex> lk(pool.mu_);  // with the lock: the stand-in is waiting or has not looked yet
-            *over = true;
-            pool.cv_.notify_all();
-        }
-    };
-    static std::shared_ptr<StandIn> stand_in() {
-        WorkerPool* p = current();
-        if (!p) return nullptr;
-        auto s = std::make_shared<StandIn>(*p);
-        std::lock_guard<std::mutex> lk(p->mu_);
-        if (!p->stand_ins_allowed_ || p->stop_) return nullptr;
-        p->reap_stand_ins();
-        auto gone = std::make_shared<std::atomic<bool>>(false);
-        ++p->stand_ins_started_;  // before its thread exists
-        p->stand_in_threads_.emplace_back(
-            std::thread([p, over = s->over, gone, init = p->init_, tn = p->name_ + "-si"] {
-                internal::set_thread_name(tn);
-                if (init) init();
-                p->loop([&] { return over->load(); });
-                *gone = true;  // joined later (reap_stand_ins): the thread is not gone yet
-            }),
-            gone);
-        return s;
-    }
-    // The process's threads as count() reads them, without the stand-ins: those are the framework's own, not a
-    // block's (the thread budget check). A stand-in may start or end while count() reads, so every one alive
-    // at any moment of the reading is left out: those started by its end, less those joined before its start. One is
-    // started before its thread exists and joined after its thread ended (join() returns once the kernel marked it
-    // exiting, and process_threads() skips such a thread), so a stand-in count() saw is always left out; one it did
-    // not see may be left out too, which only counts fewer.
-    std::int64_t without_stand_ins(const std::function<std::int64_t()>& count) {
-        std::uint64_t joined = 0;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            reap_stand_ins();  // those over: joined, so not left out again
-            joined = stand_ins_joined_;
-        }
-        const std::int64_t threads = count();
-        std::lock_guard<std::mutex> lk(mu_);
-        return threads - static_cast<std::int64_t>(stand_ins_started_ - joined);
-    }
-    void post(std::function<void()> task) {
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            tasks_.push_back(std::move(task));
-        }
-        cv_.notify_one();
-    }
-    void stop() {
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            stop_ = true;
-        }
-        cv_.notify_all();
-        for (auto& t : threads_) t.join();
-        threads_.clear();
-        decltype(stand_in_threads_) leaving;
-        {
-            std::lock_guard<std::mutex> lk(mu_);  // not held while joining: a stand-in still waiting needs it to leave
-            leaving.swap(stand_in_threads_);
-        }
-        for (auto& t : leaving) t.first.join();
-        std::lock_guard<std::mutex> lk(mu_);
-        stand_ins_joined_ += leaving.size();  // stopped: no new ones
-    }
-    void detach() {
-        for (auto& t : threads_) t.detach();
-        threads_.clear();
-        std::lock_guard<std::mutex> lk(mu_);
-        for (auto& t : stand_in_threads_) t.first.detach();
-        stand_in_threads_.clear();
-        stand_ins_joined_ = stand_ins_started_;  // no longer this pool's to count
-    }
-
-private:
-    // Joins the stand-ins that are over, with mu_ held (a leaving stand-in no longer takes it)
-    void reap_stand_ins() {
-        for (auto it = stand_in_threads_.begin(); it != stand_in_threads_.end();)
-            if (it->second->load()) {
-                it->first.join();
-                it = stand_in_threads_.erase(it);
-                ++stand_ins_joined_;
-            } else {
-                ++it;
-            }
-    }
-    static WorkerPool*& current() {
-        thread_local WorkerPool* p = nullptr;
-        return p;
-    }
-    // over: a stand-in leaves once the worker it stands in for is back (after the task it is running)
-    void loop(const std::function<bool()>& over = {}) {
-        current() = this;
-        for (;;) {
-            std::function<void()> task;
-            {
-                std::unique_lock<std::mutex> lk(mu_);
-                cv_.wait(lk, [&] { return stop_ || !tasks_.empty() || (over && over()); });
-                if (over && over()) return;
-                if (tasks_.empty()) return;
-                task = std::move(tasks_.front());
-                tasks_.pop_front();
-            }
-            task();
-        }
-    }
-
-    std::mutex mu_;
-    std::condition_variable cv_;
-    std::deque<std::function<void()>> tasks_;
-    std::vector<std::thread> threads_;
-    std::string name_ = "fw:worker";
-    std::vector<std::pair<std::thread, std::shared_ptr<std::atomic<bool>>>> stand_in_threads_;
-    std::function<void()> init_;
-    bool stand_ins_allowed_ = false;
-    std::uint64_t stand_ins_started_ = 0, stand_ins_joined_ = 0;  // stand-in threads so far; with mu_
-    bool stop_ = false;
-};
-
 // fw::parallel_for: set on every thread while it runs a parallel body (nested calls run sequentially)
 inline thread_local bool in_parallel = false;
 
-// One waiting item's contribution to cross-handler blocking detection
-struct Sample {
-    SteadyTime at;
-    std::int64_t wait_ns;               // time spent runnable before starting
-    std::vector<std::int64_t> busy_ns;  // per handler: time the block ran that handler during the wait
-};
-
 struct Item {
     AnyMsg msg;
-    std::uint64_t seq;
+    std::uint64_t seq = 0;  // the order within its block (BlockRt::seq)
     SteadyTime arrived;
     std::optional<SteadyTime> runnable_since;  // unset while blocked
-    std::vector<std::int64_t> busy_snapshot;
-    std::int64_t arrived_ros = 0;  // sync ports with SYNC_TIMEOUT: arrival on the ROS clock
+    internal::Few<std::int64_t, 4> busy;       // tracked ports: how long the block had run each handler then
+    std::int64_t arrived_ros = 0;              // sync ports with SYNC_TIMEOUT: arrival on the ROS clock
 };
 
 // A group taken out of the sync ports, waiting to run. It.msg stays empty; msgs has one per sync port,
@@ -284,7 +122,7 @@ struct InputRt {
     internal::Counter coalesced;
     std::optional<MaxWait> max_wait;
     int handler = -1;  // trigger ports: the handler they trigger
-    std::deque<Item> items;
+    internal::Fifo<Item> items;
     std::optional<AnyMsg> latest;
     internal::Counter received;
     internal::Counter dropped;
@@ -297,12 +135,13 @@ struct InputRt {
     // Cross-handler blocking detection records only on ports where it applies: trigger ports of non-reentrant
     // blocks with two or more data handlers, unless MAX_WAIT(fw::unbounded). Bounded by one stats window.
     bool track = false;
+    std::vector<std::int64_t> waits;   // the items taken since the last judgement: the time each spent runnable
+    std::vector<std::int64_t> others;  // per handler: for how much of those waits the block ran it instead
     // Arrivals since the last judgement: count and first / last time are enough for the mean interval
     std::uint64_t arrivals = 0;
     SteadyTime first_arrival;
     SteadyTime last_arrival;
     SteadyTime samples_since;  // start of the span the held samples cover
-    std::deque<Sample> samples;
     // input_timeout, ROS clock, guarded by BlockRt::mu
     std::optional<std::int64_t> timeout_ns;
     std::int64_t last_seen_ns = 0;  // ROS time of the last arrival (activate counts as one)
@@ -331,17 +170,21 @@ struct SyncRt {
     std::optional<std::int64_t> timeout_ns;
     std::optional<std::int64_t> slop_ns;
     bool exact = false;
-    std::size_t depth = 1;        // of each queue below: the smallest depth of the sync ports
-    std::deque<SyncGroup> ready;  // aligned, for ON_SYNC
-    std::deque<SyncGroup> timed;  // incomplete, for SYNC_TIMEOUT
+    std::size_t depth = 1;            // of each queue below: the smallest depth of the sync ports
+    internal::Fifo<SyncGroup> ready;  // aligned, for ON_SYNC
+    internal::Fifo<SyncGroup> timed;  // incomplete, for SYNC_TIMEOUT
     internal::Counter groups;
     internal::Counter timeouts;
     internal::Counter ready_dropped;
     internal::Histogram span;
 };
 
+struct ResourceRt;
+struct BehaviorRt;
+
 struct HandlerRt {
     const HandlerDesc* d = nullptr;
+    std::vector<ResourceRt*> locks;  // the resources it locks, each once, in the order every block takes them
     bool tick_pending = false;
     std::uint64_t tick_seq = 0;
     Time tick_stamp;
@@ -355,9 +198,6 @@ struct HandlerRt {
     internal::Counter exec_total_ns;
     internal::MaxNs exec_max_ns;
 };
-
-struct ResourceRt;
-struct BehaviorRt;
 
 // A tapped output, or a tapped resource
 struct TapRt {
@@ -449,7 +289,7 @@ struct ResourceRt {
         BlockRt* b;
         bool write;
     };
-    std::deque<Waiter> queue;
+    std::vector<Waiter> queue;
     std::uint64_t version = 0;
     // Every write (lifecycle callbacks too) and the trigger stamp of the last one (0 for a lifecycle callback): a
     // resource tap samples only what changed
@@ -551,6 +391,7 @@ struct ActuatorRt {
 struct DeviceRt {
     bool drive = true;  // false: a replay or a job without actuate: true (fixed when built): it is never opened
     std::vector<std::vector<BlockRt*>> writers;  // per input: the actuators that write it
+    std::condition_variable free;                // with BlockRt::mu: a write waits for its read, or another write
     internal::Counter writes, write_errors, reads, read_errors, suppressed;
 };
 
@@ -594,6 +435,19 @@ struct GroupRt {
     }
 };
 
+// Where a message of an output goes
+struct TargetRt {
+    BlockRt* b = nullptr;
+    std::size_t port = 0;
+    bool here = false;  // on the sender's thread: a ROS output publishes it, a device writes it
+    // The block is claimed once every message of this run is delivered, not with this one: it may get another one,
+    // or it locks resources, which it would hold while the others are delivered
+    bool last = false;
+};
+
+struct Work;
+using WorkPtr = std::unique_ptr<Work>;
+
 struct BlockRt {
     std::size_t index = 0;
     GroupRt* group = nullptr;      // the group it runs in: only the group's thread runs its data
@@ -631,16 +485,22 @@ struct BlockRt {
     std::vector<InputRt> in;
     std::vector<HandlerRt> h;
     std::vector<OutputRt> out;
-    std::vector<std::vector<internal::PortRef>> targets;
+    std::vector<std::vector<TargetRt>> targets;       // per output
     std::vector<std::optional<std::size_t>> remote;   // per output: its cross-box publisher (index into remote_out)
     std::vector<std::optional<std::size_t>> ros_out;  // ROS output blocks, per input: index into ros_out
     bool reentrant = false;
+    bool alone = false;   // its outputs are sent by one thread at a time: whoever runs it
+    bool detect = false;  // blocking detection: it has tracked ports
 
     std::mutex mu;
+    std::uint64_t seq = 0;  // of what waits to be run
     int running = 0;
-    int running_h = -1;
+    int running_h = -1;  // this and the next two: for blocking detection
     SteadyTime run_start;
     std::vector<std::int64_t> busy_ns;  // per handler, cumulative
+    // Works that finished, for its next runs: one is enough, but for a reentrant block
+    static constexpr std::size_t kSpareWorks = 4;
+    std::vector<WorkPtr> spare;
 
     std::vector<CallRt> calls;
 
@@ -691,7 +551,7 @@ struct BlockRt {
     SteadyTime restart_due;
     SteadyTime restart_idle_since;
     bool restart_off = false;  // gave up: max_restarts reached, or a handler never returned
-    std::deque<SteadyTime> restart_times;
+    internal::Fifo<SteadyTime> restart_times;
     std::atomic<std::uint64_t> inst_gen{1};  // the instance; calls remember it (CallRecord::caller_gen)
     internal::Counter restarts, restart_ns;
 
@@ -726,6 +586,8 @@ struct BlockRt {
     internal::Counter srv_requests, srv_unanswered, srv_unavailable;
 };
 
+// A claimed handler and what it runs on. The block uses it again for its next runs (BlockRt::spare): what its lists
+// hold goes with each run, their memory stays.
 struct Work {
     BlockRt* b = nullptr;
     std::size_t h = 0;
@@ -734,25 +596,44 @@ struct Work {
     bool tree_eos_halt = false;      // a behavior block's halt at EOS: its halted outputs end after it
     bool snapshot_tree = false;      // only a behavior block's statistics snapshot, no tick
     std::optional<StopReason> stop;  // an actuator's SAFE_STOP, and why
-    bool sample_eos = false;         // a device's read called ctx.eos(), set by execute
-    bool ok = true;                  // set by execute
-    std::string error;
     std::optional<std::size_t> port;
     AnyMsg trig;
-    std::vector<AnyMsg> group;  // a sync group: one per sync port, empty where it has nothing
-    std::vector<std::optional<AnyMsg>> latest;
+    std::vector<AnyMsg> group;                  // a sync group: one per sync port, empty where it has nothing
+    std::vector<std::optional<AnyMsg>> latest;  // one per USES of the handler
     Time stamp;
-    // Resources taken for it: one pointer per resource port (null: not used, or NONBLOCKING not taken), the
-    // locks with their mode (versioned: the pinned version, or the writer's copy), and when they were taken
+    // Resources taken for it: the locks with their mode (versioned: the pinned version, or the writer's copy), and
+    // when they were taken. inv.resources has one pointer per resource port (null: not used, or NONBLOCKING not taken)
     struct ResLock {
         ResourceRt* r;
         bool write;
         std::shared_ptr<void> obj;
         bool per_leaf = false;  // a behavior block's versioned write: its leaves publish, not the release
     };
-    std::vector<void*> res;
     std::vector<ResLock> locks;
     SteadyTime locked_at;
+    // The call: what is above, as the handler gets it (Core::fill_invocation), and what it sends
+    Invocation inv;
+    // Set by execute
+    SteadyTime done_at;
+    bool ok = true;
+    std::string error;
+    bool sample_eos = false;  // a device's read called ctx.eos()
+
+    // Not for ON_EOS and a tree's halts, which end more than a run
+    bool claimed() const { return !eos_finish && !halt_tree && !tree_eos_halt && !snapshot_tree; }
+    void clear() {  // no lock held: a message's end may run a user's destructor
+        stop.reset();
+        port.reset();
+        trig = {};
+        group.clear();
+        latest.clear();
+        for (auto& o : inv.outputs) o.reset();
+        inv.trigger = nullptr;
+        inv.stop = inv.eos = false;
+        ok = true;
+        error.clear();
+        sample_eos = false;
+    }
 };
 
 }  // namespace internal::rt
@@ -827,7 +708,6 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::mutex lifecycle_mu;
 
     WorkerPool pool;
-    std::atomic<std::uint64_t> seq{0};
     std::atomic<bool> dispatch{false};    // claiming allowed: active, and while draining
     std::atomic<bool> sources_on{false};  // drivers' ok(), timers ticking
 
@@ -934,6 +814,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         std::atomic<bool> said{false};  // the first message after the end was said (once per round)
     };
     std::vector<RemoteGate> remote_gates;
+    std::vector<std::vector<TargetRt>> remote_targets;  // per model.remote_in
     // per block, per serve port: the (caller block, call port) pairs calling it
     std::vector<std::vector<std::vector<std::pair<std::size_t, std::size_t>>>> callers;
     std::vector<BlockRt*> trigger_sources;     // drivers, ROS inputs feeding trigger / sync inputs, ros_service_in
@@ -963,7 +844,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // for the few pushes already past the first check (a reader-preferring rwlock, as on Linux, would
     // otherwise let a steady stream of pushes keep it out). configure / cleanup take it to rebuild the blocks.
     std::shared_timed_mutex ingress_mu;
-    std::map<std::string, internal::PortRef> inputs_by_name;  // "block.input"
+    std::map<std::string, TargetRt> inputs_by_name;  // "block.input"
 
     void emit(Severity s, const std::string& msg) const;
     bool about_this_box(const Where& w) const;
@@ -971,32 +852,53 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     // ---- scheduling ---- container_schedule.cpp
     static bool ready(const BlockRt& b, std::size_t h);
-    static std::vector<std::int64_t> busy_now(const BlockRt& b, SteadyTime now);
+    static std::int64_t busy_for(const BlockRt& b, std::size_t h, SteadyTime now);
+    static void start_waiting(const BlockRt& b, const InputRt& in, Item& it, SteadyTime now);
+    static void note_wait(const BlockRt& b, InputRt& in, std::size_t h, const Item& it, SteadyTime now);
     static void mark_runnable(BlockRt& b, std::size_t h, SteadyTime now);
     static void purge_expired(InputRt& in);
-    std::optional<Work> claim(BlockRt& b);
+    WorkPtr claim(BlockRt& b);
     static bool emergency_queued(const BlockRt& b);
     static GroupRt*& current_group();
-    std::optional<Work> claim_inner(BlockRt& b);
+    WorkPtr claim_inner(BlockRt& b, SteadyTime now);
+
+    // The works claimed for the blocks that got a message, in the order they got it
+    struct Claims {
+        struct Claim {
+            BlockRt* waits = nullptr;  // not claimed yet (TargetRt::last)
+            WorkPtr w;
+        };
+        internal::Few<Claim, 4> list;
+        // The caller's own place in `outstanding`, which the first claim takes over; without one each is counted
+        bool place = false;
+    };
+    void claim_into(BlockRt& b, SteadyTime now, Claims& claims);
+    void claim_waiting(Claims& claims);
 
     // ---- shared resources ---- container_schedule.cpp
     std::mutex wake_mu;
     std::vector<ResourceRt*> to_wake;  // resources whose waiters try again (drain_wakes, without block locks)
+    std::atomic<bool> any_to_wake{false};
 
     void wake_later(ResourceRt* r);
     void drain_wakes();
     void leave_queue(BlockRt& b);
-    bool take_resources(BlockRt& b, std::size_t h, Work& w);
-    void release_resources(Work& w, bool versions = true);
-    void take_resources_waiting(BlockRt& b, std::size_t h, Work& w);
-    std::optional<Work> claim_locked(BlockRt& b);
-    std::optional<Work> claim_safe_stop(BlockRt& b);
+    static WorkPtr new_work(BlockRt& b, std::size_t h);
+    static WorkPtr hold(BlockRt& b, std::size_t h);
+    static void take_latest(const BlockRt& b, Work& w);
+    bool take_resources(BlockRt& b, Work& w, SteadyTime now);
+    void give_back(Work& w, SteadyTime now, bool versions);
+    void release_resources(Work& w, SteadyTime now, bool versions = true);
+    void send_version(ResourceRt& r, std::uint64_t version, Time stamp);
+    void take_resources_waiting(BlockRt& b, Work& w);
+    WorkPtr claim_locked(BlockRt& b, SteadyTime now);
+    WorkPtr claim_safe_stop(BlockRt& b, SteadyTime now);
     static bool want_safe_stop(BlockRt& b, StopReason why);
     void post_safe_stop(BlockRt& b, StopReason why);
     void safe_stop_now(BlockRt& b, StopReason why);
-    bool call_held(BlockRt& b, std::size_t k, Invocation& inv, bool versions, std::string& error);
+    bool call_held(BlockRt& b, Work& w, bool versions);
     static Time stop_stamp(const BlockRt& b, Time now);  // b.mu held
-    void device_write(BlockRt& t, std::size_t port, const AnyMsg& msg);
+    void device_write(BlockRt& t, std::size_t port, AnyMsg msg);
     void wake_group_of(BlockRt& t);
     void safe_stop_done(BlockRt& b, StopReason why, bool ok, const std::string& error);
     void finished_one();
@@ -1043,8 +945,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         Time stamp_;
     };
 
-    bool call(BlockRt& b, std::size_t h, Invocation& inv, InvCtx& ctx, std::string* error = nullptr);
-    std::vector<std::optional<AnyMsg>> execute(Work& w);
+    static void fill_invocation(Work& w);
+    bool call(Work& w, InvCtx& ctx);
+    static void count_run(BlockRt& b, std::size_t h, std::int64_t took_ns);
+    bool command_due(Work& w);
+    void execute_tree(Work& w);
+    void execute(Work& w);
 
     // ---- behavior blocks ---- container_trees.cpp
     // What a tree's executor asks of the box. Set up for one tick, halt or lifecycle pass at a time (the block is
@@ -1084,9 +990,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         Time now() override { return c_.clock->now(); }
         void emit(std::size_t j, const AnyMsg& m) override {  // a leaf returned: sent now
             c_.check_not_ended(b_, j);
-            c_.record_output(b_, j, m);
-            c_.send_remote(b_, j, m);
-            c_.deliver_and_post(b_.targets[j], m);
+            c_.emit_source(b_, j, m);
         }
         void status(bt::Status result, std::uint64_t tick_seq, std::uint64_t root_ticks) override {
             auto s = std::make_shared<BtStatus>(BtStatus{result, tick_seq, root_ticks});
@@ -1096,7 +1000,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             ResourceRt* r = k < b_.res.size() ? b_.res[k] : nullptr;
             if (!r || !w_) return nullptr;
             if (r->file) return r->value.get();
-            if (!r->versioned) return k < w_->res.size() ? w_->res[k] : nullptr;
+            if (!r->versioned) return k < w_->inv.resources.size() ? w_->inv.resources[k] : nullptr;
             if (!write) return cur_[k].get();
             if (!open_[k]) open_[k] = r->cow->copy(cur_[k].get());  // this leaf's copy
             return open_[k].get();
@@ -1148,10 +1052,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 }
                 cur_[k] = std::move(copy);
                 old.reset();
-                if (v && r->node && c_.dispatch)  // lifecycle writes send no version
-                    c_.emit_source(*r->node, 0,
-                                   AnyMsg{type_id<ResourceVersion>(), stamp_, nullptr,
-                                          std::make_shared<ResourceVersion>(ResourceVersion{v})});
+                if (v) c_.send_version(*r, v, stamp_);  // lifecycle writes send none
             }
         }
         void key_written(std::size_t slot, const AnyMsg& v) override {
@@ -1201,7 +1102,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // What an evaluation found, done once eos_mu is released
     struct EosNotes {
         std::vector<std::size_t> remote_outs;                       // cross-box outputs that ended
-        std::vector<Work> posts;                                    // ON_EOS executions
+        std::vector<WorkPtr> posts;                                 // ON_EOS executions, a tree's halt
         std::vector<std::shared_ptr<detail::CallRecord>> abandon;   // blocked requests of ending blocks
         std::vector<std::pair<BlockRt*, std::string>> errors;       // ON_EOS not called
         std::vector<std::pair<BlockRt*, std::uint64_t>> discarded;  // blocked items dropped by ending blocks
@@ -1263,7 +1164,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::optional<SteadyTime> check_watchdogs();
 
     // ---- sync groups ---- container_sync.cpp
-    void push_group(BlockRt& b, std::deque<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs, Time stamp,
+    void push_group(BlockRt& b, internal::Fifo<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs, Time stamp,
                     SteadyTime now);
     void emit_sync_group(BlockRt& b, SteadyTime now);
     void sync_match(BlockRt& b, std::optional<std::int64_t> arrived, bool final);
@@ -1273,16 +1174,21 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     bool sync_flush(BlockRt& b);
     bool sync_after_eos(BlockRt& b);
     static void sync_reset(BlockRt& b);
-    BlockRt* deliver_sync(BlockRt& t, std::size_t port, const AnyMsg& msg, SteadyTime now,
-                          std::unique_lock<std::mutex>& lk);
+    bool take_in_sync(BlockRt& t, std::size_t port, AnyMsg msg, SteadyTime now, std::unique_lock<std::mutex>& lk);
     std::optional<SteadyTime> check_sync_timeouts();
-    BlockRt* deliver(const internal::PortRef& ref, const AnyMsg& msg);
+    void feed_watchdog(BlockRt& t, InputRt& in, std::unique_lock<std::mutex>& lk);
+    bool take_in(BlockRt& t, std::size_t port, AnyMsg msg, SteadyTime now, std::unique_lock<std::mutex>& lk);
     void write_dropped(BlockRt& t, std::size_t port, std::unique_lock<std::mutex>& lk);
-    void post(Work w);
-    void run(Work w);
-    void send_remote(const BlockRt& b, std::size_t j, const AnyMsg& msg);
+    void deliver(const TargetRt& to, AnyMsg msg, SteadyTime& now, Claims& claims);
+    void deliver_and_post(const std::vector<TargetRt>& to, AnyMsg msg);
+    void deliver_and_post(const TargetRt& to, AnyMsg msg);
+    void post(WorkPtr w);
+    void run(WorkPtr w);
+    void send_outputs(Work& w, SteadyTime& now, Claims& claims);
+    void finish(WorkPtr w, Claims& claims);
+    bool send_remote(const BlockRt& b, std::size_t j, const AnyMsg& msg);
     void send_ros(const BlockRt& b, std::size_t i, const AnyMsg& msg);
-    void emit_source(BlockRt& b, std::size_t j, const AnyMsg& msg);
+    void emit_source(BlockRt& b, std::size_t j, AnyMsg msg);
     void record_output(BlockRt& b, std::size_t j, const AnyMsg& msg);
     void apply_box_priority(const std::string& thread);
 
@@ -1353,7 +1259,6 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     ResourceTiles tiles_of(ResourceRt& r);
     void check_retained();
     void check_threads();
-    void deliver_and_post(const std::vector<internal::PortRef>& refs, const AnyMsg& msg);
     bool wait_quiescent_until(SteadyTime deadline);
 
     // ---- timers and blocking detection ---- container_threads.cpp
@@ -1455,7 +1360,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (b_->eos_called) throw std::logic_error("fw: driver '" + b_->name + "' emitted after ctx.eos()");
             if (!core_->dispatch) return;                                     // the box is no longer active
             if (b_->desc->mcap_player) core_->replay_last_ns = msg.stamp.ns;  // ON_EOS of a lossless replay
-            core_->emit_source(*b_, output, msg);
+            core_->emit_source(*b_, output, std::move(msg));
         }
 
     private:
@@ -1476,7 +1381,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         const BlockDescriptor& descriptor() const override { return *b_->desc; }
         const InputPortDesc& target() const override {
             for (const auto& tl : b_->targets)
-                for (const auto& t : tl) return core_->blocks[t.block]->desc->inputs[t.port];
+                for (const auto& t : tl) return t.b->desc->inputs[t.port];
             throw std::logic_error("fw: plugin '" + b_->name +
                                    "' feeds no input");  // every instance comes from a connection
         }
@@ -1543,7 +1448,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void group_warn(GroupRt& gr, SteadyTime& last, SteadyTime now, const std::string& what);
     void group_loop(GroupRt& gr);
     void run_cycle(GroupRt& gr, Time stamp);
-    bool run_in_group(Work w, bool& ended);
+    bool run_in_group(WorkPtr w, bool& ended);
     void start_drivers();
     void start_driver(BlockRt& block);
     bool join_drivers_until(SteadyTime deadline);
@@ -1552,6 +1457,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void build_tree(BlockRt& b, const GraphSpec::Block& spec);
     void build_actuator(BlockRt& b, const GraphSpec::Block* spec);
     void build_device(BlockRt& b, const GraphSpec::Block* spec);
+    TargetRt target(const internal::PortRef& to) const;
+    void build_targets();
     void build_device_writers();
     const GraphSpec::Group* in_group(const std::string& block) const;
     void build();

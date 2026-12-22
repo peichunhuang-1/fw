@@ -23,7 +23,7 @@ void Container::Core::request_framework(BlockRt& b) {
     auto& hr = b.h[b.bt->fw_h];
     if (hr.tick_pending) return;
     hr.tick_pending = true;
-    hr.tick_seq = seq++;
+    hr.tick_seq = b.seq++;
     hr.tick_runnable = Steady::now();
 }
 
@@ -107,23 +107,16 @@ void Container::Core::ask_snapshot(BlockRt& b) {
 void Container::Core::ask_tree(BlockRt& b) {
     auto& bt = *b.bt;
     outstanding.fetch_add(1);
-    bool idle = false;
+    WorkPtr w;
     if (sources_on) {
         std::lock_guard<std::mutex> lk(b.mu);
         // Not while its EOS halt is posted or running (finishing until it ended); exec read under mu (set_exec)
-        if (b.running == 0 && b.restart == BlockRt::Restart::none && (!b.finishing || b.ended) && bt.exec) {
-            ++b.running;
-            b.running_h = -1;
-            b.run_start = Steady::now();
-            idle = true;
-        }
+        if (b.running == 0 && b.restart == BlockRt::Restart::none && (!b.finishing || b.ended) && bt.exec)
+            w = hold(b, bt.fw_h);
     }
-    if (!idle) return finished_one();
-    Work x;
-    x.b = &b;
-    x.h = bt.fw_h;
-    x.snapshot_tree = true;
-    post(std::move(x));
+    if (!w) return finished_one();
+    w->snapshot_tree = true;
+    post(std::move(w));
 }
 
 // The statistics' snapshot, by the thread running the tree
@@ -292,7 +285,7 @@ bool Container::Core::tree_lifecycle(BlockRt& b, HandlerKind kind, std::string* 
     locks.b = &b;
     locks.h = bt.fw_h;
     locks.stamp = clock->now();
-    take_resources_waiting(b, bt.fw_h, locks);
+    take_resources_waiting(b, locks);
     InvCtx ctx(*this, b, bt.fw_h, locks.stamp);
     auto& host = static_cast<TreeHostImpl&>(*bt.host);
     host.begin(locks, ctx, locks.stamp, true);
@@ -328,7 +321,7 @@ bool Container::Core::tree_lifecycle(BlockRt& b, HandlerKind kind, std::string* 
     (void)bt.exec->take_trace();
     (void)bt.exec->take_ticked();
     locks.ok = error.empty();
-    release_resources(locks, false);
+    release_resources(locks, Steady::now(), false);
     if (!error.empty()) {
         emit(Severity::error, "block '" + b.name + "': " + error);
         if (why && why->empty()) *why = error;
@@ -363,20 +356,16 @@ bool Container::Core::halt_running_trees() {
     for (auto& bp : blocks) {
         BlockRt& b = *bp;
         if (!b.bt) continue;
-        Work x;
-        x.b = &b;
-        x.h = b.bt->fw_h;
-        x.halt_tree = true;
+        WorkPtr w;
         {
             std::lock_guard<std::mutex> lk(b.mu);  // exec is read once nothing holds the block (set_exec)
             if (b.running > 0 || b.restart != BlockRt::Restart::none || !b.bt->exec) continue;
             if (static_cast<bt::Status>(b.bt->exec->stats(0).status.load()) != bt::Status::RUNNING) continue;
-            ++b.running;
-            b.running_h = -1;
-            b.run_start = Steady::now();
+            w = hold(b, b.bt->fw_h);
         }
+        w->halt_tree = true;
         outstanding.fetch_add(1);
-        post(std::move(x));
+        post(std::move(w));
         posted = true;
     }
     return posted;
