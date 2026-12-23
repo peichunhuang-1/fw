@@ -301,6 +301,14 @@ TEST_CASE(external_topics_end_to_end) {
         std::lock_guard<std::mutex> lk(ext.mu);
         CHECK(ext.ints.size() == 1 && ext.ints[0] == 5);
     }
+    // The box counts a message after it has handed it on: what came of it may be here before the count is
+    CHECK(wait_until([&] {
+        const auto now = box->box().stats();
+        std::uint64_t out = 0;
+        for (const auto& o : now.ros_out) out += o.sent;
+        const auto* in = ros_in(now, "pose");
+        return in && in->received == 1 && in->zero_stamp == 1 && out == 3;
+    }));
     const auto s = box->box().stats();
     const auto* rp = ros_in(s, "pose");
     CHECK(rp && rp->topic == "/e2e/pose" && rp->received == 1 && rp->zero_stamp == 1);

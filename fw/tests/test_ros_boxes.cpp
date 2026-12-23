@@ -246,6 +246,16 @@ const fw::RemoteInStats* rin(const fw::BoxStats& s, const std::string& topic) {
     return nullptr;
 }
 
+// Whether the box comes to count n messages from the topic. The thread that delivers a message counts it after it has
+// posted its work: a handler may have run, and the test have seen that, before the count says so.
+bool counted(const Node& box, const std::string& topic, std::uint64_t n) {
+    return wait_until([&] {
+        const auto s = box->box().stats();
+        const auto* r = rin(s, topic);
+        return r && r->received >= n;
+    });
+}
+
 fw::GraphSpec chain_graph() {
     // a.r1 -> b.r2 -> c.s ; a.r1 -> c.s2 (one output to two boxes)
     fw::GraphSpec g;
@@ -590,9 +600,11 @@ TEST_CASE(three_boxes_in_one_process) {
         ordered = s[i].value == int(i) + 2 && s[i].stamp == 1000 + int(i) && s2[i].value == int(i) + 1 &&
                   s2[i].stamp == 1000 + int(i);
     CHECK(ordered);  // STREAM: reliable, every item, in order, the envelope stamp preserved over two boxes
+    CHECK(counted(c, "/fw/b/r2/y", 50) && counted(c, "/fw/a/r1/y", 50));
     const auto cs = c->box().stats();
     CHECK(rin(cs, "/fw/b/r2/y") && rin(cs, "/fw/b/r2/y")->received == 50 && rin(cs, "/fw/b/r2/y")->lost == 0);
     CHECK(rin(cs, "/fw/a/r1/y") && rin(cs, "/fw/a/r1/y")->received == 50);
+    CHECK(a->box().wait_quiescent(1s));  // the sender, too, counts after it has sent
     const auto as = a->box().stats();
     CHECK(as.remote_out.size() == 1 && as.remote_out[0].sent == 50);  // one publisher for two boxes
     down(nodes);
@@ -704,6 +716,7 @@ TEST_CASE(large_messages_stream_without_loss) {
     CHECK(wait_until([] { return got_of("big").size() == n; }, 10000ms));
     const auto r = got_of("big");
     CHECK(std::all_of(r.begin(), r.end(), [](const Got& x) { return x.value == 1920 * 1080 * 3; }));
+    CHECK(counted(b, "/fw/a/f/out", n));
     const auto bs = b->box().stats();
     CHECK(bs.remote_in.size() == 1 && bs.remote_in[0].lost == 0 && bs.remote_in[0].received == std::uint64_t(n));
     down(nodes);
@@ -801,6 +814,7 @@ TEST_CASE(receiver_lifecycle) {
     }
     const auto r = got_of("collect");
     CHECK(r.size() >= 3 && r[0].value == 2 && r[1].value == 21 && r[2].value >= 31);
+    CHECK(counted(b, "/fw/la/r/y", 1));
     const auto st = b->box().stats();  // stats start again at configure; the sender's sequence went on: no loss
     CHECK(!st.remote_in.empty() && st.remote_in[0].received >= 1 && st.remote_in[0].lost == 0);
     down(nodes);
@@ -843,11 +857,11 @@ TEST_CASE(latest_reaches_late_receivers) {
     CHECK(b->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
     CHECK(ping_until(109));  // picked up again on activate
     CHECK(got_of("collect").empty());
-    const auto st = b->box().stats();
-    bool latest_seen = false;
-    for (const auto& r : st.remote_in)
-        if (r.latest) latest_seen = r.received >= 1 && r.lost == 0;
-    CHECK(latest_seen);
+    CHECK(wait_until([&] {  // counted after the value is there, as counted() says
+        for (const auto& r : b->box().stats().remote_in)
+            if (r.latest) return r.received >= 1 && r.lost == 0;
+        return false;
+    }));
     down({a, b});
 }
 
@@ -1000,6 +1014,7 @@ TEST_CASE(prod_sends_over_the_ring_only) {
         CHECK(r.size() == 20 && r.front().value == 1 && r.front().stamp == 100 && r.back().value == 20);
         // The data topic has a DDS publisher only when the connection is pinned to ros
         CHECK((b->count_publishers("/fw/ma/r/y") > 0) == pinned);
+        CHECK(counted(b, "/fw/ma/r/y", 20));
         const auto st = b->box().stats();
         CHECK(st.remote_in.size() == 1 && st.remote_in[0].lost == 0 && st.remote_in[0].received == 20);
         down(nodes);
