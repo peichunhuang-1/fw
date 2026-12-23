@@ -126,6 +126,8 @@ inline Time join_stamp(std::int32_t sec, std::uint32_t nanosec) {
 template <class W>
 const CdrFormat* cdr_format() {
     static const CdrFormat* const format = []() -> const CdrFormat* {  // never freed: threads may use it until the end
+        const char* const wire = rmw_get_serialization_format();
+        if (!wire || std::strcmp(wire, "cdr") != 0) return nullptr;  // an RMW that sends something else
         const auto* ts = get_message_typesupport_handle(rosidl_typesupport_cpp::get_message_type_support_handle<W>(),
                                                         rosidl_typesupport_introspection_cpp::typesupport_identifier);
         if (ts) return CdrFormat::of(*static_cast<const CdrFormat::Members*>(ts->data)).release();
