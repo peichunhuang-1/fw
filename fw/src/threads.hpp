@@ -4,6 +4,7 @@
 // moment precisely.
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -46,6 +47,18 @@ inline void spin_pause() {
 #endif
 }
 
+// Waits awake until then. False: another thread had this one's CPU for a while
+inline bool wait_awake(std::chrono::steady_clock::time_point until) {
+    bool kept = true;
+    for (auto last = std::chrono::steady_clock::now(); last < until;) {
+        spin_pause();
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last > std::chrono::microseconds(50)) kept = false;  // longer than an interrupt takes
+        last = now;
+    }
+    return kept;
+}
+
 // Locks m, held elsewhere for well under a microsecond at a time: waits awake that long before it sleeps for it
 inline std::unique_lock<std::mutex> lock_soon(std::mutex& m) {
     for (int i = 0; i < 100; ++i) {
@@ -70,14 +83,22 @@ Scheduling realtime(int priority);  // SCHED_FIFO
 class WakeMargin {
 public:
     explicit WakeMargin(std::int64_t most_ns) : most_(most_ns), ns_(most_ns) {}
-    std::int64_t ns() const { return ns_; }
+    std::int64_t ns() const { return asleep_ > 0 ? 0 : ns_; }
     void woke(std::int64_t late_ns) {
+        if (asleep_ > 0) {
+            --asleep_;
+            return;
+        }
         constexpr std::int64_t least = 5000;
         ns_ = std::min(std::max({late_ns + late_ns / 4, ns_ - ns_ / 64, least}), most_);
     }
+    // A normal thread lost its CPU while it waited awake: others need it, and the scheduler counts that waiting as time
+    // the thread has had, for which it stops it in the middle of its work. For 1000 waits it now sleeps to the deadline
+    void lost_cpu() { asleep_ = 1000; }
 
 private:
     std::int64_t most_, ns_;
+    int asleep_ = 0;
 };
 
 }  // namespace fw::internal

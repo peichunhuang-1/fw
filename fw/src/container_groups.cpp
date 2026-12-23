@@ -167,6 +167,7 @@ void Container::Core::group_loop(GroupRt& gr) {
     const std::int64_t p = gr.period_ns;
     // A declared group starts its cycles on time: it wakes early and waits the rest awake, for up to 5% of its period
     internal::WakeMargin margin(gr.implicit ? 0 : p / 20);
+    const bool realtime = internal::scheduling().priority > 0;
     std::int64_t next = 0, last_start = 0;
     std::unique_lock<std::mutex> lk(gr.mu);
     while (!gr.stop && !gr.ended) {
@@ -197,8 +198,8 @@ void Container::Core::group_loop(GroupRt& gr) {
                 margin.woke(ns(Steady::now() - until));
             } else {  // on the steady clock: the other one may be set back meanwhile
                 lk.unlock();
-                for (const auto due = Steady::now() + std::chrono::nanoseconds(left); Steady::now() < due;)
-                    internal::spin_pause();
+                const bool kept = internal::wait_awake(Steady::now() + std::chrono::nanoseconds(left));
+                if (!kept && !realtime) margin.lost_cpu();
                 lk.lock();
             }
             continue;

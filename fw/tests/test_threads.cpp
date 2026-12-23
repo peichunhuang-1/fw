@@ -378,9 +378,38 @@ TEST_CASE(how_early_a_thread_wakes_follows_from_how_late_it_did) {
     CHECK(m.ns() == 50000);  // never earlier than allowed
     for (int i = 0; i < 1000; ++i) m.woke(0);
     CHECK(m.ns() == 5000);
+    m.lost_cpu();  // others need its CPU: for a while it sleeps to the deadline
+    CHECK(m.ns() == 0);
+    for (int i = 0; i < 999; ++i) m.woke(100000);
+    CHECK(m.ns() == 0);
+    m.woke(100000);
+    CHECK(m.ns() == 5000);  // then it tries again, as before
     m = fw::internal::WakeMargin(0);
     m.woke(8000);
     CHECK(m.ns() == 0);  // a group of one device waits asleep, up to its time
 }
+
+#if defined(__linux__)
+TEST_CASE(a_thread_that_waits_awake_notices_who_needs_its_cpu) {
+    using fw::internal::wait_awake;
+    using Steady = std::chrono::steady_clock;
+    bool kept = false;  // an interrupt may take long now and then, not every time
+    for (int i = 0; i < 1000 && !kept; ++i) kept = wait_awake(Steady::now() + 20us);
+    CHECK(kept);
+    cpu_set_t was, one;
+    CPU_ZERO(&one);
+    CPU_SET(sched_getcpu(), &one);
+    CHECK(sched_getaffinity(0, sizeof(was), &was) == 0 && sched_setaffinity(0, sizeof(one), &one) == 0);
+    std::atomic<bool> stop{false};
+    std::thread other([&] {  // on the same CPU, as a thread starts where its parent may run
+        while (!stop) fw::internal::spin_pause();
+    });
+    const auto until = Steady::now() + 200ms;
+    CHECK(!wait_awake(until) && Steady::now() >= until);
+    stop = true;
+    other.join();
+    CHECK(sched_setaffinity(0, sizeof(was), &was) == 0);
+}
+#endif
 
 int main() { return fwtest::run_all(); }
