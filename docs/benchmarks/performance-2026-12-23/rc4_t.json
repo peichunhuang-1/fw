@@ -1,0 +1,247 @@
+{
+ "schema": "fw-bench-report/1",
+ "created": "2026-12-23T05:00:27+00:00",
+ "profile": "standard",
+ "release": true,
+ "env": {
+  "host_id": "6ff0b5e075fe",
+  "os": "Linux",
+  "arch": "x86_64",
+  "cpu_model": "AMD Ryzen 9 9950X3D 16-Core Processor",
+  "cpu_count": 32,
+  "cpu_governors": [
+   "powersave"
+  ],
+  "kernel": "7.0.0-44-generic",
+  "kernel_version": "#44~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov 10 20:33:11 UTC 2",
+  "preempt_rt": false,
+  "isolcpus": null,
+  "nohz_full": null,
+  "mem_total_kb": 63157800,
+  "compiler": "/usr/bin/c++",
+  "compiler_version": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+  "glibc": "2.35",
+  "build_type": "Release",
+  "build_dir": "/cache/b",
+  "ros_distro": "humble",
+  "fw_commit": "",
+  "fw_dirty": false,
+  "fw_abi_version": 13,
+  "container": true,
+  "cap_sys_nice": true,
+  "cap_ipc_lock": false,
+  "rlimit_memlock": {
+   "soft": null,
+   "hard": null
+  },
+  "rlimit_rtprio": {
+   "soft": 99,
+   "hard": 99
+  },
+  "python": "3.10.12"
+ },
+ "benches": [
+  {
+   "name": "calibrate",
+   "program": "bench_calibrate",
+   "args": [
+    "--seconds",
+    "10"
+   ],
+   "exit_code": 0,
+   "stderr_tail": "",
+   "wall_s": 20.399,
+   "result": {
+    "bench": "bench_calibrate",
+    "release": true,
+    "notes": [
+     "calibration passed"
+    ],
+    "cases": [
+     {
+      "name": "os_baseline",
+      "group": "calibration",
+      "metrics": {
+       "period_ns": 1000000,
+       "start_delay": {
+        "count": 10000,
+        "min_ns": 2521,
+        "mean_ns": 51633.4,
+        "stddev_ns": 1391.4,
+        "p50_ns": 51711,
+        "p95_ns": 52223,
+        "p99_ns": 53759,
+        "p99_9_ns": 66559,
+        "p99_99_ns": 72703,
+        "max_ns": 122756
+       },
+       "cycle_time": {
+        "count": 10000,
+        "min_ns": 20,
+        "mean_ns": 37.989,
+        "stddev_ns": 22.6942,
+        "p50_ns": 30,
+        "p95_ns": 90,
+        "p99_ns": 120,
+        "p99_9_ns": 191,
+        "p99_99_ns": 340,
+        "max_ns": 340
+       },
+       "inter_cycle_gap": {
+        "count": 9999,
+        "min_ns": 932737,
+        "mean_ns": 1000000.0,
+        "stddev_ns": 1669.14,
+        "p50_ns": 1007615,
+        "p95_ns": 1007615,
+        "p99_ns": 1007615,
+        "p99_9_ns": 1023999,
+        "p99_99_ns": 1071136,
+        "max_ns": 1071136
+       },
+       "overruns": 0,
+       "late_starts": 1,
+       "minflt": 3,
+       "majflt": 0,
+       "nivcsw": 0
+      }
+     },
+     {
+      "name": "inject_2ms",
+      "group": "calibration",
+      "metrics": {
+       "loop": {
+        "period_ns": 1000000,
+        "start_delay": {
+         "count": 10000,
+         "min_ns": 3079,
+         "mean_ns": 51177.7,
+         "stddev_ns": 1995.77,
+         "p50_ns": 51711,
+         "p95_ns": 52223,
+         "p99_ns": 55295,
+         "p99_9_ns": 66559,
+         "p99_99_ns": 69631,
+         "max_ns": 70701
+        },
+        "cycle_time": {
+         "count": 10000,
+         "min_ns": 19,
+         "mean_ns": 4034.92,
+         "stddev_ns": 89361,
+         "p50_ns": 30,
+         "p95_ns": 90,
+         "p99_ns": 120,
+         "p99_9_ns": 2002253,
+         "p99_99_ns": 2002253,
+         "max_ns": 2002253
+        },
+        "inter_cycle_gap": {
+         "count": 9999,
+         "min_ns": 951887,
+         "mean_ns": 1003900.0,
+         "stddev_ns": 89512,
+         "p50_ns": 1007615,
+         "p95_ns": 1007615,
+         "p99_ns": 1007615,
+         "p99_9_ns": 3066009,
+         "p99_99_ns": 3066009,
+         "max_ns": 3066009
+        },
+        "overruns": 20,
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 12
+       },
+       "injected": 20,
+       "max_error_pct": 0.11265,
+       "pass": true
+      }
+     },
+     {
+      "name": "burst",
+      "group": "calibration",
+      "metrics": {
+       "burned_ns": 5000000,
+       "found_ns": 4494689,
+       "first_after_ns": 4454134,
+       "monitor": {
+        "window_ns": 5000000,
+        "abs_threshold_ns": 1000000,
+        "sigma": 5,
+        "windows": 71,
+        "monitor_lateness": {
+         "count": 71,
+         "min_ns": 52554,
+         "mean_ns": 64084.9,
+         "stddev_ns": 4252.31,
+         "p50_ns": 61951,
+         "p95_ns": 74751,
+         "p99_ns": 78348,
+         "p99_9_ns": 78348,
+         "p99_99_ns": 78348,
+         "max_ns": 78348
+        },
+        "role_cpu_ns": {
+         "fw:calib": 5497338
+        },
+        "events": [
+         {
+          "t_ns": 1012336999502718,
+          "window_ns": 5000000,
+          "tid": 33,
+          "thread": "fw:calib",
+          "cpu_ns": 4494689,
+          "wait_ns": 4450,
+          "nivcsw": 2,
+          "minflt": 0,
+          "majflt": 0,
+          "label": "calib:5ms"
+         }
+        ]
+       },
+       "pass": true
+      }
+     }
+    ]
+   },
+   "stdout": "os_baseline   1000 Hz  start_delay n 10000  p50 51.7us  p99 53.8us  p99.9 66.6us  p99.99 72.7us  max 122.8us\ninject_2ms    cycle_time max 2.002 ms (error 0.11%), overruns 20 of 20 injected: ok\nburst         fw:calib 5.0 ms burned, 4.49 ms found in events, first 4.5 ms after: ok",
+   "suite": "calibration"
+  },
+  {
+   "name": "hot",
+   "program": "bench_hot",
+   "args": [],
+   "exit_code": 0,
+   "stderr_tail": "",
+   "wall_s": 183.713,
+   "stdout": "allocs (per message through N blocks; the slope is per handler call)\n  hop           N=2:  18.8 allocs   2997 ns   N=10:  68.8 allocs   5862 ns   per call: 6.25 allocs   358 ns\n  hop_latest    N=2:  18.8 allocs   4125 ns   N=10:  68.8 allocs   6601 ns   per call: 6.25 allocs   310 ns\n  hop_resource  N=2:  32.8 allocs   3362 ns   N=10: 138.8 allocs   7969 ns   per call: 13.25 allocs   576 ns\neos (4 drivers each into a chain of 5 blocks, 4 workers; messages per second, best of 5)\n  plain chains, another driver ended               none ended:    929237 /s   ended:    972227 /s   (105 %)\n  block 2 a fusion block, its other input ended    none ended:    853208 /s   ended:    724221 /s   (85 %)\n  block 2 with a resource, another driver ended    none ended:    850521 /s   ended:    881606 /s   (104 %)\n  block 2 calls a service, another driver ended    none ended:    383193 /s   ended:    335215 /s   (87 %)\n  fusion block with 5 inputs, 1 other ended        none ended:    807636 /s   ended:    755225 /s   (94 %)\n  fusion block with 5 inputs, 4 others ended       none ended:    747119 /s   ended:    932609 /s   (125 %)\n  block 2 calls a service, 8 other drivers ended   none ended:    358468 /s   ended:    339823 /s   (95 %)\neos rounds (one box, 10 rounds of activate / deactivate; messages per second in rounds 1, 2, 5, 10)\n  fuse  none ended      809935     732734     817310     856948   (round 10 / round 1: 106 %)\n  fuse  one ended       808402     651696     811779     571599   (round 10 / round 1: 71 %)\n  call  none ended      253450     329579     371658     404059   (round 10 / round 1: 159 %)\n  call  one ended       364913     366425     340719     293373   (round 10 / round 1: 80 %)\nidle (one box, nothing happens, 5 s)\n  wake-ups: 1 /s   CPU: 0.20 ms per second (0.020 % of a core)",
+   "suite": "text"
+  },
+  {
+   "name": "tap",
+   "program": "bench_tap",
+   "args": [],
+   "exit_code": 0,
+   "stderr_tail": "",
+   "wall_s": 58.797,
+   "stdout": "\n200 Hz \u00d7 200 B (0.0 MB/s)\n  off     box    14.9 ms/s (  1.5 %)   agent     0.0 ms/s (  0.0 %)   sent    200 /s   watcher got    0.00 MB/s\n  publish box    20.6 ms/s (  2.1 %)   agent     0.0 ms/s (  0.0 %)   sent    200 /s   watcher got    0.00 MB/s\n  stream  box    25.8 ms/s (  2.6 %)   agent     5.0 ms/s (  0.5 %)   sent    200 /s   watcher got    0.05 MB/s\n\n1000 Hz \u00d7 1000 B (1.0 MB/s)\n  off     box    11.3 ms/s (  1.1 %)   agent     0.0 ms/s (  0.0 %)   sent   1000 /s   watcher got    0.00 MB/s\n  publish box    13.9 ms/s (  1.4 %)   agent     0.0 ms/s (  0.0 %)   sent   1000 /s   watcher got    0.00 MB/s\n  stream  box    16.1 ms/s (  1.6 %)   agent     0.0 ms/s (  0.0 %)   sent   1000 /s   watcher got    1.02 MB/s\n\n30 Hz \u00d7 1048576 B (31.5 MB/s)\n  off     box     3.5 ms/s (  0.4 %)   agent     0.0 ms/s (  0.0 %)   sent     30 /s   watcher got    0.00 MB/s\n  publish box     6.2 ms/s (  0.6 %)   agent     0.0 ms/s (  0.0 %)   sent     30 /s   watcher got    0.00 MB/s\n  stream  box    13.2 ms/s (  1.3 %)   agent     7.5 ms/s (  0.8 %)   sent     30 /s   watcher got   31.46 MB/s",
+   "suite": "text"
+  },
+  {
+   "name": "fusion",
+   "program": "bench_fusion",
+   "args": [],
+   "exit_code": 0,
+   "stderr_tail": "[fw:box] [warn] input 'b0.x' is not connected; its handler is never triggered by it\n[fw:box] [warn] input 'b0.x' is not connected; its handler is never triggered by it\n[fw:box] [warn] input 'b0.x' is not connected; its handler is never triggered by it\n[fw:box] [warn] input 'b0.x' is not connected; its handler is never triggered by it\n[fw:box] [warn] input 'b0.x' is not connected; its handler is never triggered by it\n[fw:box] [warn] input 'b0.x' is not connected; its handler is never triggered by it\n[fw:box] [warn] input 'src.x' is not connected; its handler is never triggered by it\n",
+   "wall_s": 16.088,
+   "stdout": "rounds 20000, 32 hardware threads; times in ns\nchain/1                p50      4410  p90      4900  p99      6230  max      38890\nchain/2                p50      4900  p90      5570  p99      6820  max      42590\nchain/4                p50      3230  p90      3950  p99      5780  max      41160\nchain/8                p50      5040  p90      5350  p99      8450  max      36810\nchain/16               p50      8270  p90     17290  p99     19320  max     102369\nchain/32               p50     14990  p90     15810  p99     30830  max      56800\nfit: per edge 356 ns, push->first worker 3066 ns\nfanout first           p50      3880  p90      5070  p99      7549  max      35789\nfanout second          p50      4200  p90      5440  p99      7910  max      36009\nbase ptr+alloc/1       p50        50  p90        60  p99        60  max        390\nbase inline/1          p50        40  p90        40  p99        40  max       2560\nbase ptr+alloc/8       p50       140  p90       140  p99       140  max       8869\nbase inline/8          p50        40  p90        40  p99        40  max       2500\nbase ptr+alloc/32      p50       440  p90       440  p99       440  max       4040\nbase inline/32         p50        40  p90        40  p99        40  max       2750\nperiod: 5000 ticks in 5 s\nperiod jitter          p50       796  p90      5093  p99     14824  max      41824\nperiod tick->sink(4)   p50      6290  p90      8619  p99     13190  max      27909\nos cv jitter           p50       236  p90       586  p99      3966  max      38117\nos cv lateness         p50     51638  p90     51945  p99     55685  max      85115\nos sleep jitter        p50       226  p90       514  p99      1643  max      42234\nos sleep lateness      p50     51457  p90     51753  p99     52406  max      70881",
+   "suite": "text"
+  }
+ ],
+ "calibration": {
+  "ok": true,
+  "why": null
+ }
+}

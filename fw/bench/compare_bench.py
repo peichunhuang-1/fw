@@ -125,7 +125,10 @@ def main():
     b, a2 = reports
 
     env_diff = []
+    in_containers = all(r.get("env", {}).get("container") for r in reports)
     for k in ENV_KEYS:
+        if k == "host_id" and in_containers:  # every container has a name of its own: the rest tells hosts apart
+            continue
         x, y = b.get("env", {}).get(k), a2.get("env", {}).get(k)
         if x != y:
             env_diff.append((k, x, y))
