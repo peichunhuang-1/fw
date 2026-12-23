@@ -1,4 +1,4 @@
-// The messages as fw writes them (fw/detail/cdr.hpp) against those of the RMW: every message type installed here and
+// The messages as fw writes and reads them (fw/detail/cdr.hpp) against the RMW: every message type installed here and
 // every kind of field there is (fw_test_msgs), filled at random. Built only with ROS 2 and fw_test_msgs.
 
 #include <cstring>
@@ -12,13 +12,15 @@
 #include <ament_index_cpp/get_resources.hpp>
 #include <rclcpp/typesupport_helpers.hpp>
 #include <rmw/rmw.h>
+#include <std_msgs/msg/int64.hpp>
+#include <std_msgs/msg/u_int8_multi_array.hpp>
 
 #include "check.hpp"
 #include "fw/detail/cdr.hpp"
 #include "fw/detail/wire_codec.hpp"
 
 namespace introspection = rosidl_typesupport_introspection_cpp;
-using fw::detail::CdrWriter;
+using fw::detail::CdrFormat;
 using Members = introspection::MessageMembers;
 using Member = introspection::MessageMember;
 using Bytes = std::vector<std::uint8_t>;
@@ -120,9 +122,9 @@ struct Message {
     Message& operator=(const Message&) = delete;
 };
 
-Bytes written(const CdrWriter& writer, const void* msg) {
-    Bytes b(writer.size(msg) + 8, 0x55);
-    writer.write(msg, b.data());
+Bytes written(const CdrFormat& format, const void* msg) {
+    Bytes b(format.size(msg) + 8, 0x55);
+    format.write(msg, b.data());
     for (std::size_t i = b.size() - 8; i < b.size(); ++i) CHECK(b[i] == 0x55);  // nothing behind its size
     b.resize(b.size() - 8);
     return b;
@@ -139,30 +141,59 @@ bool read_by_rmw(Bytes& bytes, const rosidl_message_type_support_t* ts, void* to
     m.buffer = bytes.data();
     m.buffer_length = m.buffer_capacity = bytes.size();
     m.allocator = rcutils_get_default_allocator();
-    return rmw_deserialize(&m, ts, to) == RMW_RET_OK;
+    const bool ok = rmw_deserialize(&m, ts, to) == RMW_RET_OK;
+    rmw_reset_error();
+    return ok;
 }
 
 // Cyclone DDS writes zeros into the padding, as fw does. Fast DDS leaves what was there, and the size it gives is the
 // most the message can take
 bool comparable() { return std::string(rmw_get_implementation_identifier()) == "rmw_cyclonedds_cpp"; }
 
-// What is wrong with the way fw writes this message; empty: nothing
-std::string difference(const CdrWriter& writer, const void* msg, const Members& type,
+// What is wrong with the way fw writes and reads this message; empty: nothing
+std::string difference(const CdrFormat& format, const void* msg, const Members& type,
                        const rosidl_message_type_support_t* ts) {
-    Bytes ours = written(writer, msg);
+    Bytes ours = written(format, msg);
     const Bytes theirs = from_rmw(msg, ts);
     if (comparable() ? ours.size() != theirs.size() : ours.size() > theirs.size())
         return std::to_string(ours.size()) + " bytes, not " + std::to_string(theirs.size());
     if (comparable() && ours != theirs) return "other bytes than the RMW's";
     Message back(type);
     if (!read_by_rmw(ours, ts, back.at)) return "the RMW cannot read it";
-    if (written(writer, back.at) != ours) return "the RMW reads something else";
+    if (written(format, back.at) != ours) return "the RMW reads something else";
+    Message read(type);
+    if (!format.read(ours.data(), ours.size(), read.at)) return "fw cannot read it";
+    if (written(format, read.at) != ours) return "fw reads something else";
     for (std::uint32_t i = 0; i < type.member_count_; ++i) {
         const Member& m = type.members_[i];
         if (m.is_array_ || !width(m.type_id_)) continue;
         const auto* in_message = static_cast<const std::uint8_t*>(msg) + m.offset_;
-        if (std::memcmp(ours.data() + writer.position(msg, m.offset_), in_message, width(m.type_id_)) != 0)
+        if (std::memcmp(ours.data() + format.position(msg, m.offset_), in_message, width(m.type_id_)) != 0)
             return std::string("position() is wrong for ") + m.name_;
+    }
+    return {};
+}
+
+// What is wrong with the way fw reads the bytes of this message when some are missing or changed. Each time they are
+// in a buffer of their own size: the sanitizers see what is read behind it
+std::string misread(const CdrFormat& format, const void* msg, const Members& type,
+                    const rosidl_message_type_support_t* ts) {
+    const Bytes whole = written(format, msg);
+    for (std::size_t n = 0; n < whole.size(); ++n) {
+        const Bytes cut(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(n));
+        Message read(type);
+        if (format.read(cut.data(), cut.size(), read.at))
+            return "fw reads it from its first " + std::to_string(n) + " bytes";
+    }
+    for (std::size_t round = 0; round < 2 * whole.size(); ++round) {  // one more: each length and count is wrong once
+        Bytes changed = whole;
+        std::uint8_t& byte = changed[round % whole.size()];
+        byte = static_cast<std::uint8_t>(round < whole.size() ? byte + 1u : rng() % 256);
+        Message read(type), back(type);
+        if (!format.read(changed.data(), changed.size(), read.at)) continue;  // the RMW is asked then
+        if (!comparable()) continue;  // a bool of 2 is true to Cyclone DDS and to fw, false or an error to Fast DDS
+        if (!read_by_rmw(changed, ts, back.at)) return "fw reads what the RMW does not";
+        if (written(format, read.at) != written(format, back.at)) return "fw and the RMW read different messages";
     }
     return {};
 }
@@ -185,7 +216,7 @@ std::vector<std::string> installed_types() {
 
 }  // namespace
 
-TEST_CASE(every_installed_message_is_written_as_the_rmw_writes_it) {
+TEST_CASE(every_installed_message_is_written_and_read_as_by_the_rmw) {
     std::size_t compared = 0, left_to_the_rmw = 0;
     bool kinds = false;
     for (const std::string& type : installed_types()) {
@@ -194,8 +225,8 @@ TEST_CASE(every_installed_message_is_written_as_the_rmw_writes_it) {
         const char* const id = introspection::typesupport_identifier;
         const auto described = rclcpp::get_typesupport_library(type, id);
         const Members& members = members_of(rclcpp::get_typesupport_handle(type, id, *described));
-        const auto writer = CdrWriter::of(members);
-        if (!writer) {
+        const auto format = CdrFormat::of(members);
+        if (!format) {
             CHECK(has_wide_text(members));
             ++left_to_the_rmw;
             continue;
@@ -204,7 +235,8 @@ TEST_CASE(every_installed_message_is_written_as_the_rmw_writes_it) {
         for (int round = 0; round < 50 && wrong.empty(); ++round) {
             Message msg(members);
             if (round) fill(msg.at, members);  // the first one: as a new message is
-            wrong = difference(*writer, msg.at, members, ts);
+            wrong = difference(*format, msg.at, members, ts);
+            if (wrong.empty() && round < 5) wrong = misread(*format, msg.at, members, ts);
         }
         if (!wrong.empty()) std::printf("  %s: %s\n", type.c_str(), wrong.c_str());
         CHECK(wrong.empty());
@@ -214,6 +246,32 @@ TEST_CASE(every_installed_message_is_written_as_the_rmw_writes_it) {
     std::printf("  %zu types compared, %zu left to %s\n", compared, left_to_the_rmw,
                 rmw_get_implementation_identifier());
     CHECK(kinds && compared > 100 && left_to_the_rmw == 1);  // fw_test_msgs/msg/WideText
+}
+
+TEST_CASE(a_large_list_that_is_copied_in_pieces_arrives_whole) {
+    std_msgs::msg::UInt8MultiArray large;
+    large.data.resize(1234567);
+    for (std::uint8_t& b : large.data) b = static_cast<std::uint8_t>(rng());
+    const fw::WireCodec& codec = fw::detail::Codec<std_msgs::msg::UInt8MultiArray>::value;
+    const Bytes ours = fw::to_cdr(codec, &large);
+    const auto* ts = rosidl_typesupport_cpp::get_message_type_support_handle<std_msgs::msg::UInt8MultiArray>();
+    if (comparable()) CHECK(ours == from_rmw(&large, ts));
+    const auto back = codec.from_cdr(ours.data(), ours.size(), nullptr);
+    CHECK(*static_cast<const std_msgs::msg::UInt8MultiArray*>(back.get()) == large);
+}
+
+TEST_CASE(what_fw_does_not_read_itself_the_rmw_reads_or_refuses) {
+    const fw::WireCodec& codec = fw::detail::Codec<std_msgs::msg::Int64>::value;
+    const auto value = [&](const Bytes& b) {
+        return static_cast<const std_msgs::msg::Int64*>(codec.from_cdr(b.data(), b.size(), nullptr).get())->data;
+    };
+    CHECK(value({0, 1, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0}) == 7);
+    CHECK(value({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7}) == 7);  // big endian
+    std::string error;
+    try {
+        value({0, 1, 0, 0, 7, 0, 0});
+    } catch (const std::exception& e) { error = e.what(); }
+    CHECK(error.find("fw: cannot deserialize std_msgs/msg/Int64: ") == 0);
 }
 
 int main() { return fwtest::run_all(); }

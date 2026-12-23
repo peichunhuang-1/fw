@@ -92,15 +92,11 @@ void image_to_ros(const Image& src, sensor_msgs::msg::Image& dst) {
     dst.encoding = src.encoding;
     dst.is_bigendian = is_big_endian() ? 1 : 0;
     dst.step = static_cast<std::uint32_t>(row_bytes);
-    dst.data.resize(total_bytes);
-    if (total_bytes > 0) {
-        if (src.mat.isContinuous()) {
-            std::memcpy(dst.data.data(), src.mat.data, total_bytes);
-        } else {
-            for (std::size_t r = 0; r < rows; ++r) {
-                std::memcpy(dst.data.data() + r * row_bytes, src.mat.ptr(static_cast<int>(r)), row_bytes);
-            }
-        }
+    dst.data.clear();
+    dst.data.reserve(total_bytes);  // not resize(), which would fill it with zeros first
+    for (std::size_t r = 0; row_bytes > 0 && r < rows; ++r) {
+        const std::uint8_t* const row = src.mat.ptr(static_cast<int>(r));
+        dst.data.insert(dst.data.end(), row, row + row_bytes);
     }
 }
 
@@ -129,13 +125,8 @@ void image_from_ros(const sensor_msgs::msg::Image& src, Image& dst) {
         if (src_step > std::numeric_limits<std::size_t>::max() / rows || src.data.size() < rows * src_step)
             throw std::invalid_argument("fw::Image: cannot convert a sensor_msgs/Image (" + src.encoding +
                                         "): data buffer is too small");
-        if (src_step == min_step && out.isContinuous()) {
-            std::memcpy(out.data, src.data.data(), rows * min_step);
-        } else {
-            for (std::size_t r = 0; r < rows; ++r) {
-                std::memcpy(out.ptr(static_cast<int>(r)), src.data.data() + r * src_step, min_step);
-            }
-        }
+        for (std::size_t r = 0; r < rows; ++r)
+            std::memcpy(out.ptr(static_cast<int>(r)), src.data.data() + r * src_step, min_step);
         const std::size_t ch_bytes = CV_ELEM_SIZE1(cv_type);
         if (ch_bytes > 1 && (src.is_bigendian != 0) != is_big_endian()) {
             const std::size_t total_bytes = rows * min_step;

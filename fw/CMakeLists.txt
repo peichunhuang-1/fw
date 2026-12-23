@@ -887,7 +887,9 @@ if(BUILD_TESTING)
 
       # The messages as fw writes them against each RMW there is
       add_executable(test_ros_cdr tests/test_ros_cdr.cpp)
-      fw_link_unique(test_ros_cdr PRIVATE fw_ros ament_index_cpp::ament_index_cpp ${fw_test_msgs_LIBRARIES})
+      target_include_directories(test_ros_cdr PRIVATE ${FW_TEST_MSG_INCLUDES})
+      fw_link_unique(test_ros_cdr PRIVATE fw_ros ament_index_cpp::ament_index_cpp ${FW_TEST_MSG_LIBS}
+                            ${fw_test_msgs_LIBRARIES})
       foreach(rmw cyclonedds fastrtps)
         find_package(rmw_${rmw}_cpp QUIET)
         if(rmw_${rmw}_cpp_FOUND)

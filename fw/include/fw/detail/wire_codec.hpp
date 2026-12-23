@@ -1,8 +1,8 @@
 #pragma once
 
-// WireCodec for a port type: CDR of the type's .msg form, written by fw (cdr.hpp) and read by the RMW, with the
-// TypeAdapter conversion for types registered with a .msg form. Generated only in translation units that see ROS 2;
-// elsewhere codec_for<T>() is null and the port cannot cross boxes (a load-time error says so).
+// WireCodec for a port type: CDR of the type's .msg form, written and read by fw (cdr.hpp) or, what fw does not take
+// on, by the RMW, with the TypeAdapter conversion for types registered with a .msg form. Generated only in translation
+// units that see ROS 2; elsewhere codec_for<T>() is null and the port cannot cross boxes (a load-time error says so).
 
 #include <atomic>
 #include <cstdint>
@@ -122,17 +122,17 @@ inline Time join_stamp(std::int32_t sec, std::uint32_t nanosec) {
     return Time{static_cast<std::int64_t>(sec) * 1000000000 + static_cast<std::int64_t>(nanosec)};
 }
 
-// What writes a W; null when that is left to the RMW
+// What writes and reads a W; null when that is left to the RMW
 template <class W>
-const CdrWriter* cdr_writer() {
-    static const CdrWriter* const writer = []() -> const CdrWriter* {  // never freed: threads may use it until the end
+const CdrFormat* cdr_format() {
+    static const CdrFormat* const format = []() -> const CdrFormat* {  // never freed: threads may use it until the end
         const auto* ts = get_message_typesupport_handle(rosidl_typesupport_cpp::get_message_type_support_handle<W>(),
                                                         rosidl_typesupport_introspection_cpp::typesupport_identifier);
-        if (ts) return CdrWriter::of(*static_cast<const CdrWriter::Members*>(ts->data)).release();
+        if (ts) return CdrFormat::of(*static_cast<const CdrFormat::Members*>(ts->data)).release();
         rcutils_reset_error();
         return nullptr;
     }();
-    return writer;
+    return format;
 }
 
 template <class T>
@@ -140,9 +140,9 @@ struct Codec {
     using W = typename TypeName<T>::wire_type;
 
     static std::size_t serialize(const W& w, WireCodec::Place place, void* ctx) {
-        if (const CdrWriter* writer = cdr_writer<W>()) {
-            const std::size_t n = writer->size(&w);
-            writer->write(&w, place(ctx, n));
+        if (const CdrFormat* format = cdr_format<W>()) {
+            const std::size_t n = format->size(&w);
+            format->write(&w, place(ctx, n));
             return n;
         }
         SerializedBuffer b;
@@ -157,18 +157,18 @@ struct Codec {
         std::int32_t sec;
         std::uint32_t nanosec;
         split_stamp(stamp, sec, nanosec);
-        const CdrWriter* writer = cdr_writer<W>();
-        if (!writer) {
+        const CdrFormat* format = cdr_format<W>();
+        if (!format) {
             W c = w;
             c.header.stamp.sec = sec;
             c.header.stamp.nanosec = nanosec;
             return serialize(c, place, ctx);
         }
-        const std::size_t n = writer->size(&w);
+        const std::size_t n = format->size(&w);
         std::uint8_t* const to = place(ctx, n);
-        writer->write(&w, to);
+        format->write(&w, to);
         const auto in_message = reinterpret_cast<const char*>(&w.header.stamp.sec) - reinterpret_cast<const char*>(&w);
-        std::uint8_t* const at = to + writer->position(&w, static_cast<std::size_t>(in_message));
+        std::uint8_t* const at = to + format->position(&w, static_cast<std::size_t>(in_message));
         std::memcpy(at, &sec, sizeof sec);
         std::memcpy(at + sizeof sec, &nanosec, sizeof nanosec);  // the field behind it
         return n;
@@ -192,17 +192,25 @@ struct Codec {
         }
     }
 
-    static std::shared_ptr<void> from_cdr(const std::uint8_t* data, std::size_t size, Time* header_stamp) {
+    static std::shared_ptr<W> deserialize(const std::uint8_t* data, std::size_t size) {
+        auto w = std::make_shared<W>();
+        if (const CdrFormat* format = cdr_format<W>()) {
+            if (format->read(data, size, w.get())) return w;
+            w = std::make_shared<W>();  // the RMW reads them, or says what is wrong with them
+        }
         rmw_serialized_message_t m = rmw_get_zero_initialized_serialized_message();
         m.buffer = const_cast<std::uint8_t*>(data);  // read only: rmw_deserialize does not write it
         m.buffer_length = size;
         m.buffer_capacity = size;
         m.allocator = rcutils_get_default_allocator();
-        auto w = std::make_shared<W>();
-        const auto* ts = wire_type_support<W>();
-        if (rmw_deserialize(&m, ts, w.get()) != RMW_RET_OK)
+        if (rmw_deserialize(&m, wire_type_support<W>(), w.get()) != RMW_RET_OK)
             throw std::runtime_error(rmw_error("deserialize", type_id<W>()));
         rmw_reset_error();
+        return w;
+    }
+
+    static std::shared_ptr<void> from_cdr(const std::uint8_t* data, std::size_t size, Time* header_stamp) {
+        auto w = deserialize(data, size);
         if constexpr (has_header_stamp<W>::value) {
             if (header_stamp) *header_stamp = join_stamp(w->header.stamp.sec, w->header.stamp.nanosec);
         }
