@@ -295,11 +295,11 @@ groups:
 - 成員只由自己 group 的執行緒執行；例外是致動者待執行的 `SAFE_STOP`（watchdog 等）與緊急停止埠的資料，在哪裡都可以先執行，不等下一個週期（§4.7；仍與它的其他處理函式互斥）；它送出的停止值當場寫進 device。device 因此可能正忙於這樣的寫入，group 讀它時等它空閒
 - 成員送到 group 內的資料，在同一週期輪到下游時處理；送到 group 外的照一般方式分派，不影響週期；latest 輸入可來自任何地方
 - 週期用 ROS 時鐘；落後超過一個週期時跳過錯過的週期，計入 `skipped`。模擬時間下由 `/clock` 推進（`Container::clock_changed` 喚醒）
-- **資源鎖**：成員取不到鎖時，group 在自己的執行緒上等，等待時間算進這週期，由抖動與超時呈現
+- **資源鎖**：成員取不到鎖時，group 在自己的執行緒上等，等待時間算進這週期，由抖動與超時呈現。group 有 `rt_priority` 時，等待期間框的 worker 以 `rt_priority - 1` 執行（`WorkerPool::Raised`，週期結束時還原；`rt_priority: 1` 沒有更低的可用，不提升）：持有鎖的工作可能在執行、被搶占或還在佇列裡，提升全部 worker 就都涵蓋，也不必知道是哪一條。低一級，是為了 group 拿到鎖就能立刻接手。2026-12-23 以 `bench_group_rt` 的 G6 量測（滿載、1 kHz，一般 block 每次持有 300 µs）：最長的週期由 4.8 ms 降為 0.36 ms，超時由 20 秒三百多次降為 0。先讀喚醒計數再看一次鎖：反過來時，在兩者之間歸還的鎖要等 1 ms 的輪詢才被發現（0.3.0-rc.4 以前如此）
 - **例外**：成員（含 device 的讀）拋例外時，這週期之後的成員不跑（它們這週期收到的資料丟棄，計入 `discarded`），group 內的致動者立即 `SAFE_STOP(error)`，停止值在同一週期寫入；該成員之後依自己的 `on_error`。計入 `aborted`
 - **EOS**：group 內任一 device 的讀呼叫 `ctx.eos()` 時，group 跑完這個週期即停止，其他會讀的 device 一起結束
 - **抖動與超時**：起始延遲超過 `jitter_warn × period`（`late_starts`）、整個週期超過 `period`（`overruns`）各自警示，同一種每秒最多一則，不改變健康狀態；模擬時間下不量測
-- **即時排程**：`rt_priority`、`cpu` 只套用到 group 的執行緒（在框的 `priority` 之後）；沒有權限時警示一次，以一般排程繼續
+- **即時排程**：`rt_priority`、`cpu` 只套用到 group 的執行緒（在框的 `priority` 之後）；沒有權限時警示一次，以一般排程繼續。框裡有這樣的 group 時，它的執行緒會取的排程鎖（block、資源、group、worker pool、EOS、計時器）都支援優先權繼承（`internal::inherit_priority`，§5「優先權繼承」）
 - **deactivate**：先停 group、等進行中的週期跑完（不超過 `stop_timeout`，超過則需重啟行程），成員還沒處理的 trigger 資料丟棄，group 內的致動者 `SAFE_STOP(deactivate)`（停止值寫入 device），然後照一般排空與 `ON_DEACTIVATE`
 - **載入錯誤**：成員不存在、在兩個 group、跨框；成員不是 device / algorithm（driver 有說明：它讀的東西應寫成 device）；成員有 `CALLS`、`SERVES`、`ON_SYNC`、`SYNC_TIMEOUT`；group 沒有每週期都會執行的成員（會讀的 device 或 `PERIOD`）；成員的 trigger 輸入來自 group 外（致動者的緊急停止埠除外；group 內的 device 因此只由 group 寫入）；會讀的 device 在 group 內又寫了 `period:`；group 名稱不是 ROS 名稱片段；`period`、`blocks` 必填，`jitter_warn` 介於 0%（不含）與 100%
 - **統計**（`groups`）：`period`、`cycles`、`late_starts`、`overruns`、`skipped`、`aborted`、`start_delay`、`cycle_time`

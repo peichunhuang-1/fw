@@ -19,7 +19,7 @@ docker run --cap-add SYS_NICE --ulimit rtprio=99 --ulimit memlock=-1 --shm-size=
 
 | Option | Needed for |
 |---|---|
-| `--cap-add SYS_NICE --ulimit rtprio=99` | SCHED_FIFO and negative nice values (`bench_group_rt` G3–G6, the control loop in `bench_cpu_burst`) |
+| `--cap-add SYS_NICE --ulimit rtprio=99` | SCHED_FIFO and negative nice values (`bench_group_rt` G3–G7, the control loop in `bench_cpu_burst`) |
 | `--ulimit memlock=-1` | `lock_memory` (`mlockall`, G5) |
 | `--shm-size=1g` | The `link: shm` ring for multi-MB messages. 8 MB messages take 16–24 MB, and more than Docker's default of 64 MB when the receiver lags, so messages are lost |
 
@@ -99,13 +99,14 @@ If the `p50` of `os_baseline` is already several hundred µs (common with Docker
 
 ### Real time: `group_rt`
 
-Cases are named `G<n>_<rate>hz`. `G0`–`G6` form a matrix of priority settings:
+Cases are named `G<n>_<rate>hz`. `G0`–`G7` form a matrix of priority settings:
 - G0 is the OS baseline.
 - G1 and G2 use default scheduling.
 - G3 uses `nice`.
 - G4 uses `rt_priority`.
 - G5 adds CPU pinning and `lock_memory` to G4.
-- G6 has two groups sharing a resource.
+- G6 has two groups, and a resource shared with an ordinary block.
+- G7 has an ordinary thread on the same CPU that sends data to a member of the group without pause.
 
 | Metric | Meaning |
 |---|---|
@@ -115,7 +116,7 @@ Cases are named `G<n>_<rate>hz`. `G0`–`G6` form a matrix of priority settings:
 | `fw_stats` | The box's own `GroupStats`: `late_starts`, `overruns`, `skipped`, for comparison |
 | `minflt`, `majflt` | Page faults on the group's thread while measuring. They should be near 0 from G5 on (`lock_memory`) |
 
-Compare G4 with G0 first. If their `start_delay` `p99` values are close, the framework adds little latency beyond the host's. The difference between G2 and G4 is what `rt_priority` buys under load. A group does not make up periods it missed (`skipped`). When the host's wake-up latency approaches one period, the loop runs at half its rate, and `skipped` is about equal to `cycles`.
+Compare G4 with G0 first. If their `start_delay` `p99` values are close, the framework adds little latency beyond the host's. The difference between G2 and G4 is what `rt_priority` buys under load. G6 and G7 show how long the group waits when it needs something an ordinary thread holds: the largest `cycle_time` in `fw_stats` should be close to the time that block holds the resource (G6, 300 µs) and to G4's value (G7), with no `overruns`. A group does not make up periods it missed (`skipped`). When the host's wake-up latency approaches one period, the loop runs at half its rate, and `skipped` is about equal to `cycles`.
 
 ### Latency inside and between boxes: `intrabox`, `crossbox`
 
@@ -201,7 +202,7 @@ If `B0` itself skips more than 5% of its periods, the report says so in `notes`.
 | Symptom | Cause and remedy |
 |---|---|
 | Every tail latency is several hundred µs or more | Virtualization, or a kernel without PREEMPT_RT. Check `os_baseline` under `calibrate`. Firm real-time conclusions need a physical machine |
-| G3–G6 are all `skipped` | The container lacks the `SYS_NICE`, `rtprio` or `memlock` permissions |
+| G3–G7 are all `skipped` | The container lacks the `SYS_NICE`, `rtprio` or `memlock` permissions |
 | `link: shm` loses large messages | `/dev/shm` is too small; see [Requirements](#requirements) |
 | Two `quick` runs differ widely | Other load on the host, or CPU frequency scaling. Compare `standard` runs, or several runs |
 | A thread that does only tens of µs of work (for example `fw:grp-<g>`) shows bursts of several ms, or more CPU in one window than the window is long | In a virtual machine, time the host takes from a vCPU is charged to the guest thread that was running (steal), and the burst monitor cannot tell it apart. Confirm on a physical machine |

@@ -38,11 +38,11 @@ edges:
 - What a member sends inside the group is handled in the same cycle; what it sends outside (taps, recording, other blocks) is dispatched as usual and does not hold up the cycle
 - A member's latest inputs may come from anywhere (a goal, parameters); its trigger inputs come from the same group only, so a device in a group is written by its group only. An actuator's emergency input is the exception: it may come from anywhere, and is handled as soon as it comes, not at the next cycle; its stop value is written to the device at once
 - The period is on the ROS clock; when it falls more than a period behind, missed periods are skipped, not caught up
-- When a resource a member uses is held elsewhere, the group waits on its own thread, and the wait counts in the cycle's time
+- When a resource a member uses is held elsewhere, the group waits on its own thread, and the wait counts in the cycle's time. With `rt_priority`, the box's workers run just below the group's priority during that wait, so however busy the machine is, it lasts only until the handler that holds the resource is done. How long that is depends on the handler: keep those that hold a shared resource short
 - A member that throws: the rest of the cycle does not run, and the group's actuators `SAFE_STOP(error)` at once; their stop values are written in the same cycle ([SAFE_STOP](device.md#safe_stop))
 - A device that calls `eos()` in its read: the group finishes the cycle and stops; its members end by the usual rules
 - Stopping stops the groups first, after their running cycle; the commands members had not handled are dropped, and the group's actuators `SAFE_STOP(deactivate)`
-- `rt_priority` and `cpu` apply to the group's thread only; without the permission it warns once and runs with normal scheduling (for the permission, see [Priority and crash handling](boxes-ros.md#priority-and-crash-handling))
+- `rt_priority` and `cpu` apply to the group's thread only (another thread gets the group's priority just for the moment in which the group waits for it); without the permission it warns once and runs with normal scheduling (for the permission, see [Priority and crash handling](boxes-ros.md#priority-and-crash-handling))
 
 **What members may be** (`fw check` errors): in one box, each block in one group; devices or algorithms (a driver runs its own loop, so a group cannot call it once per cycle: what it reads belongs in a device); without timing of their own other than `PERIOD`: no `CALLS`, `SERVES`, `ON_SYNC` or `SYNC_TIMEOUT`; at least one member that runs every cycle (a device that reads, or a `PERIOD` handler), or none of them would ever run.
 

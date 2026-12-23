@@ -180,6 +180,10 @@ Container::Container(GraphSpec graph, Options options) : core_(std::make_shared<
     c.box_name = internal::choose_box(c.g, options.box, c.box_report);
     if (c.box_name.empty()) c.box_name = options.box.empty() ? std::string(kDefaultBox) : options.box;  // for messages
     if (auto it = c.g.boxes.find(c.box_name); it != c.g.boxes.end()) c.box = it->second;
+    if (c.has_realtime()) {  // the locks that live as long as the core; those of the blocks: build_groups
+        for (std::mutex* m : {&c.wake_mu, &c.eos_mu, &c.calls_mu, &c.timer_mu}) internal::inherit_priority(*m);
+        c.pool.inherit_priority();
+    }
 }
 
 Container::~Container() {

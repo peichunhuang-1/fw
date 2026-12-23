@@ -6,6 +6,18 @@ namespace fw {
 
 // ---- control-loop groups ----
 
+// Whether this box has threads of real-time priority: all of its own, or a group's. They take the scheduler's locks as
+// the others do (statistics, a driver), so in such a box a lock passes their priority on to who holds it
+bool Container::Core::has_realtime() const {
+    if (box.priority.realtime) return true;
+    return std::any_of(g.groups.begin(), g.groups.end(), [this](const GraphSpec::Group& gr) {
+        return gr.rt_priority && std::any_of(g.blocks.begin(), g.blocks.end(), [&](const GraphSpec::Block& b) {
+                   return internal::box_of(b) == box_name &&
+                          std::find(gr.blocks.begin(), gr.blocks.end(), b.name) != gr.blocks.end();
+               });
+    });
+}
+
 // This box's groups: their members, devices that read first, then in the order of the group's trigger connections.
 // What a member sends a device is written at once (device_write): it does not order the cycle. A member's PERIOD
 // handlers are called by the cycle, not the box's timer.
@@ -70,6 +82,13 @@ void Container::Core::build_groups() {
         gr->order = gr->devices = {bp.get()};
         bp->group = gr.get();
         groups.push_back(std::move(gr));
+    }
+    if (!has_realtime()) return;
+    for (auto& gp : groups) internal::inherit_priority(gp->mu);
+    for (auto& bp : blocks) {
+        internal::inherit_priority(bp->mu);
+        internal::inherit_priority(bp->health_write_mu);
+        if (bp->resource) internal::inherit_priority(bp->resource->mu);
     }
 }
 
@@ -136,11 +155,15 @@ void Container::Core::group_warn(GroupRt& gr, SteadyTime& last, SteadyTime now, 
 void Container::Core::group_loop(GroupRt& gr) {
     current_group() = &gr;
     apply_box_priority((gr.implicit ? "device '" : "group '") + gr.name + "'");
-    if (gr.priority.set())
-        if (auto why = apply_priority(gr.priority); !why.empty() && !gr.priority_warned) {
+    gr.raise_workers = 0;
+    if (gr.priority.set()) {
+        const std::string why = apply_priority(gr.priority);
+        if (why.empty()) gr.raise_workers = gr.priority.realtime.value_or(1) - 1;
+        if (!why.empty() && !gr.priority_warned) {
             gr.priority_warned = true;
             emit(Severity::warning, "group '" + gr.name + "': " + why + "; it runs with normal scheduling");
         }
+    }
     const std::int64_t p = gr.period_ns;
     // A declared group starts its cycles on time: it wakes early and waits the rest awake, for up to 5% of its period
     internal::WakeMargin margin(gr.implicit ? 0 : p / 20);
@@ -244,8 +267,11 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
         }
     }
     bool ended = false;
+    std::optional<WorkerPool::Raised> raised;  // to the cycle's end, once it had to wait for a worker
     for (std::size_t k = 0; k < gr.order.size(); ++k) {
         BlockRt& b = *gr.order[k];
+        bool looked = false;  // it has to wait, and gr.wakes was `seen` before it looked again
+        std::uint64_t seen = 0;
         for (;;) {
             // Whether it waits is decided under the claim's own lock. Decided after it, a write from elsewhere that
             // ended in between would leave the device's read pending: the cycle would go on without it, its time would
@@ -263,13 +289,18 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
             drain_wakes();  // as claim() does: resources whose waiters may go on now
             if (!w) {
                 if (!waits) break;
-                // The group waits for it, which shows as this cycle's time
+                // The group waits for it, which shows as this cycle's time. On a busy machine the worker that holds it
+                // might not get a CPU for milliseconds, so it runs before everything but the group
+                if (gr.raise_workers > 0 && !raised) raised.emplace(pool, gr.raise_workers);
                 std::unique_lock<std::mutex> gl(gr.mu);
-                const auto seen = gr.wakes;
-                gr.cv.wait_for(gl, std::chrono::milliseconds(1), [&] { return gr.stop || gr.wakes != seen; });
+                if (looked)
+                    gr.cv.wait_for(gl, std::chrono::milliseconds(1), [&] { return gr.stop || gr.wakes != seen; });
                 if (gr.stop) return;
+                seen = gr.wakes;  // then it looks once more: what it waits for may have been given back before this
+                looked = true;
                 continue;
             }
+            looked = false;
             const bool stop_work = w->stop.has_value();
             const bool ok = run_in_group(std::move(w), ended);
             if (ok || stop_work) continue;

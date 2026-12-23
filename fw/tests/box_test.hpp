@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "fw/container.hpp"
+#include "fw/priority.hpp"
 
 namespace fwtest {
 
@@ -28,6 +29,17 @@ bool wait_until(F&& f, std::chrono::milliseconds limit = std::chrono::seconds(10
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     return true;
+}
+
+// Whether this process may use real-time scheduling (docker/test.sh says how it is let)
+inline bool realtime_permitted() {
+    std::string why = "Linux only";
+#if defined(__linux__)
+    fw::BoxPriority p;
+    p.realtime = 10;
+    std::thread([&] { why = fw::apply_priority(p); }).join();
+#endif
+    return why.empty();
 }
 
 // What a box logs, kept: Options::log = logs.sink()

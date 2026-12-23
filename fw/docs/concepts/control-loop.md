@@ -38,11 +38,11 @@ edges:
 - 成員送到 group 內的資料在同一週期內處理；送到 group 外的（tap、記錄、其他 block）照一般方式分派，不影響週期
 - 成員的 latest 輸入可以來自任何地方（目標點、參數）；trigger 輸入只能來自同一 group，所以 group 內的 device 只由 group 寫入。致動者的緊急停止輸入例外：它可以來自任何地方，而且一到就處理，不等下一個週期，停止值也當場寫進 device
 - 週期用 ROS 時鐘；落後超過一個週期時跳過，不追趕
-- 成員要用的資源被別人持有時，group 在自己的執行緒上等，等待時間算進這個週期
+- 成員要用的資源被別人持有時，group 在自己的執行緒上等，等待時間算進這個週期。設了 `rt_priority` 時，框的 worker 在這段等待期間以僅次於 group 的優先權執行，所以機器再忙，也只等到持有資源的處理函式做完為止；這段時間有多長由那個處理函式決定，持有共用資源的處理函式要短
 - 成員拋出例外：這個週期剩下的成員不跑，group 內的致動者立即 `SAFE_STOP(error)`，停止值在同一個週期內寫入（[SAFE_STOP](device.md#safe_stop)）
 - device 的讀取呼叫 `eos()`：group 跑完這個週期後停止，所有成員依一般規則結束
 - 停止時先停 group，等進行中的週期跑完；成員還沒處理的命令丟棄，group 內的致動者 `SAFE_STOP(deactivate)`
-- `rt_priority`、`cpu` 只套用到 group 的執行緒；沒有權限時警示一次，以一般排程繼續（權限的設定見[優先權與崩潰處理](boxes-ros.md#優先權與崩潰處理)）
+- `rt_priority`、`cpu` 只套用到 group 的執行緒（其他執行緒只有在 group 正等著它的那一刻，才暫時得到 group 的優先權）；沒有權限時警示一次，以一般排程繼續（權限的設定見[優先權與崩潰處理](boxes-ros.md#優先權與崩潰處理)）
 
 **成員的限制**（`fw check` 的錯誤）：同一框、每個 block 只在一個 group；成員是 device 或 algorithm（driver 自己跑迴圈，group 無法每週期呼叫它，它讀的東西應該寫成 device）；除了 `PERIOD` 之外不能有自己的時序：`CALLS`、`SERVES`、`ON_SYNC`、`SYNC_TIMEOUT`；至少一個每週期都會執行的成員（會讀的 device，或有 `PERIOD` 的成員），否則沒有任何成員會被執行。
 

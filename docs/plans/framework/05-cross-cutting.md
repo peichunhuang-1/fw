@@ -101,7 +101,8 @@
   - `realtime: n`（SCHED_FIFO，1–99）：執行緒可執行時立即搶占所有一般程式，只有更高優先權的即時執行緒與硬體中斷能插隊（軟即時）；與 `nice` 擇一。選填 `cpus: [..]`（綁定核心，搭配開機參數 `isolcpus`，系統設定由文件說明）、`lock_memory: true`（`mlockall`，避免換頁）
   - 套用於 worker、driver、計時器與 executor 執行緒（executor 在已設定的執行緒上啟動，其執行緒繼承）；`fw::parallel_for` 池與 block 自開的執行緒自動繼承。tap、統計、控制通道與 DDS 內部執行緒維持一般排程
   - 沒有權限（無 `CAP_SYS_NICE` 或 rtprio 限額）時為載入錯誤，訊息說明開啟方式（`limits.conf` 的 `rtprio`、Docker 的 `--cap-add SYS_NICE --ulimit rtprio=99`）；不默默降級。macOS 不支援 `realtime`、`cpus`、`lock_memory`（載入錯誤），`nice` 可用
-  - 框架不保證延遲上限（硬即時）：需 PREEMPT_RT 核心、處理路徑不配置記憶體、支援優先權繼承的鎖，與 DDS 延遲無關於框架；文件說明
+  - 框架不保證延遲上限（硬即時）：需 PREEMPT_RT 核心、處理路徑不配置記憶體，且 malloc 與 DDS 內部的鎖不在框架手上；文件說明
+  - **優先權繼承**（2026-12-23）：框有 `priority: { realtime }`，或框裡有設了 `rt_priority` 的 group 時，即時執行緒會取的框架鎖改用 `PTHREAD_PRIO_INHERIT`（Linux）。一般執行緒（driver、worker、接收執行緒）把資料交給 group 的成員時要取該成員的鎖，正好在這時被搶走 CPU 的話，group 要等它再輪到執行，滿載的機器上是數毫秒；繼承後它立刻以 group 的優先權跑完臨界區。`bench_group_rt` 的 G7（同一顆 CPU 上的 driver 不停送資料、滿載、1 kHz）：20 秒內錯過的週期由 27–63 個降為 0，最長的週期由 3.9 ms 降為 0.05 ms。代價是競爭時每次上鎖都進核心：worker pool 的鎖先醒著等不到一微秒（`internal::lock_soon`），滿載時的吞吐量因此與沒有 group 的框相同（不這樣做時只剩八分之一）。其他的框用一般的鎖
   - **框架內 worker 不等待一般執行緒**：tap 佇列無鎖（§4.10）；閒置計數（靜止判定、tap 佇列）以 atomic 計數，歸零的一方不取鎖即通知，等待端以 2 ms 短逾時重新檢查補償漏接的通知；健康狀態由框內執行緒寫入（彼此互斥），統計讀取不取鎖（不可變快照，無讀取者時才釋放舊快照）。其餘共用的鎖只在生命週期轉換時取用
   - **框架改不了的影響**（文件說明；都不影響結果正確性，只影響延遲，或在 CPU 被占滿時影響其他執行緒）：
     - DDS：即時 worker 送出（跨框、ROS 輸出）時與 DDS 內部執行緒（一般排程）共用 DDS 的鎖，送出可能延遲。即時執行緒占滿 CPU 時，同一行程的 DDS 接收、tap、控制通道執行緒拿不到 CPU：外部輸入晚到，best_effort 連線可能丟資料（計入傳輸遺失），tap 佇列滿而丟棄（計數），統計推送延遲。建議以 `cpus` 把框綁在部分核心、留核心給其他執行緒；即時處理函式不可忙等。Linux 預設保留 5% CPU 給一般執行緒（RT throttling），關閉它時忙等的即時執行緒可能卡住整台機器。DDS 執行緒的優先權依 RMW 設定（Cyclone DDS 可設定；Humble 的 Fast DDS 2.6 不支援）

@@ -8,6 +8,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -41,13 +43,19 @@ public:
             threads_.emplace_back([this, init, tn = name + "-" + std::to_string(threads_.size())] {
                 set_thread_name(tn);
                 if (init) init();
+                note_scheduling();
                 loop();
             });
+    }
+    // A real-time thread takes the pool's lock (threads.hpp); before start
+    void inherit_priority() {
+        internal::inherit_priority(mu_);
+        internal::inherit_priority(raise_mu_);
     }
     void post(Task task) {
         Sleeper* s = nullptr;
         {
-            std::lock_guard<std::mutex> lk(mu_);
+            const auto lk = lock_soon(mu_);
             tasks_.push_back(std::move(task));
             s = call_one();
         }
@@ -57,6 +65,20 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         return !tasks_.empty();
     }
+    // While it lives, the workers run with at least the real-time priority `level` (Linux; 0: as they are): a thread of
+    // a higher one waits for something that one of them holds, or that a task in the queue does. Not while the pool
+    // starts or its threads are joined
+    class Raised {
+    public:
+        Raised(WorkerPool& pool, int level) : pool_(pool), level_(level) { pool_.raise(level_, true); }
+        ~Raised() { pool_.raise(level_, false); }
+        Raised(const Raised&) = delete;
+        Raised& operator=(const Raised&) = delete;
+
+    private:
+        WorkerPool& pool_;
+        const int level_;
+    };
     // A worker of a pool is about to sleep until another task gives something up (a resource). That task
     // may be waiting in this pool, and with every worker asleep like this it would never run: for as long as the
     // returned object lives, another thread takes the worker's place. Null when the caller is not such a worker.
@@ -115,7 +137,12 @@ public:
             call_all();
         }
         for (auto& t : threads_) t.join();
-        threads_.clear();
+        {
+            std::lock_guard<std::mutex> lk(raise_mu_);
+            threads_.clear();
+            own_.reset();
+            raised_ = 0;
+        }
         decltype(stand_in_threads_) leaving;
         {
             std::lock_guard<std::mutex> lk(mu_);  // not held while joining: a stand-in still waiting needs it to leave
@@ -126,8 +153,11 @@ public:
         stand_ins_joined_ += leaving.size();  // stopped: no new ones
     }
     void detach() {
-        for (auto& t : threads_) t.detach();
-        threads_.clear();
+        {
+            std::lock_guard<std::mutex> lk(raise_mu_);  // a group that did not stop in time may still raise them
+            for (auto& t : threads_) t.detach();
+            threads_.clear();
+        }
         std::lock_guard<std::mutex> lk(mu_);
         for (auto& t : stand_in_threads_) t.first.detach();
         stand_in_threads_.clear();
@@ -135,6 +165,20 @@ public:
     }
 
 private:
+    // The workers are all scheduled alike: as the first of them finds itself, before anything raised it
+    void note_scheduling() {
+        std::lock_guard<std::mutex> lk(raise_mu_);
+        if (!own_) own_ = scheduling();
+    }
+    void raise(int level, bool on) {
+        std::lock_guard<std::mutex> lk(raise_mu_);
+        if (on) levels_.insert(level);
+        else levels_.erase(levels_.find(level));
+        const int highest = levels_.empty() ? 0 : *levels_.rbegin();
+        if (!own_ || highest == raised_) return;  // no worker runs yet: none holds anything
+        raised_ = highest;
+        for (auto& t : threads_) set_scheduling(t, highest > own_->priority ? realtime(highest) : *own_);
+    }
     // Where a worker sleeps. The pool keeps them all for as long as it lives: one is notified after the lock was
     // released, when the worker it woke may have left already
     struct Sleeper {
@@ -186,7 +230,7 @@ private:
                 lk.unlock();
                 task();
                 task = {};  // what it holds goes without the lock
-                lk.lock();
+                lk = lock_soon(mu_);
             } else if (stop_) {
                 break;
             } else {
@@ -212,6 +256,10 @@ private:
     bool stand_ins_allowed_ = false;
     std::uint64_t stand_ins_started_ = 0, stand_ins_joined_ = 0;  // stand-in threads so far
     bool stop_ = false;
+    std::mutex raise_mu_;  // guards what follows
+    std::optional<Scheduling> own_;
+    std::multiset<int> levels_;  // of every Raised alive
+    int raised_ = 0;             // the highest of them, as the workers have it
 };
 
 }  // namespace fw::internal::rt

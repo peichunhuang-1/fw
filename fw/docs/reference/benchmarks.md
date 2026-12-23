@@ -19,7 +19,7 @@ docker run --cap-add SYS_NICE --ulimit rtprio=99 --ulimit memlock=-1 --shm-size=
 
 | 參數 | 用途 |
 |---|---|
-| `--cap-add SYS_NICE --ulimit rtprio=99` | SCHED_FIFO 與負的 nice 值（`bench_group_rt` 的 G3–G6、`bench_cpu_burst` 的控制迴路） |
+| `--cap-add SYS_NICE --ulimit rtprio=99` | SCHED_FIFO 與負的 nice 值（`bench_group_rt` 的 G3–G7、`bench_cpu_burst` 的控制迴路） |
 | `--ulimit memlock=-1` | `lock_memory`（`mlockall`，G5） |
 | `--shm-size=1g` | `link: shm` 傳送數 MB 訊息時的環。8 MB 的訊息占 16–24 MB；接收端落後時超過 Docker 預設的 64 MB，訊息會遺失 |
 
@@ -99,7 +99,7 @@ python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only R
 
 ### 即時性：`group_rt`
 
-案例名稱為 `G<n>_<頻率>hz`，`G0`–`G6` 是優先權設定的矩陣（G0 為 OS 基線，G1–G2 為預設排程，G3 為 `nice`，G4 為 `rt_priority`，G5 再加上 CPU 綁定與 `lock_memory`，G6 為兩個 group 與共用資源）。
+案例名稱為 `G<n>_<頻率>hz`，`G0`–`G7` 是優先權設定的矩陣（G0 為 OS 基線，G1–G2 為預設排程，G3 為 `nice`，G4 為 `rt_priority`，G5 再加上 CPU 綁定與 `lock_memory`，G6 為兩個 group 與一般 block 共用的資源，G7 為同一顆 CPU 上的一般執行緒不停地送資料給 group 的成員）。
 
 | 指標 | 意義 |
 |---|---|
@@ -109,7 +109,7 @@ python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only R
 | `fw_stats` | 框自身的 `GroupStats`：`late_starts`、`overruns`、`skipped`，用於對照 |
 | `minflt`、`majflt` | group 執行緒在量測期間的分頁錯誤。G5（`lock_memory`）之後應接近 0 |
 
-判讀時先比較 G4 與 G0：兩者 `start_delay` 的 `p99` 相近，表示框架沒有在主機之上增加可觀的延遲。G2 與 G4 的差距是 `rt_priority` 在負載下的效果。group 錯過的週期不會補做（`skipped`）；主機的喚醒延遲接近一個週期時，迴路的實際頻率會降為一半，這時 `skipped` 約等於 `cycles`。
+判讀時先比較 G4 與 G0：兩者 `start_delay` 的 `p99` 相近，表示框架沒有在主機之上增加可觀的延遲。G2 與 G4 的差距是 `rt_priority` 在負載下的效果。G6 與 G7 看 group 要等一般執行緒時會等多久：`fw_stats` 的 `cycle_time` 最大值應接近那個一般 block 持有資源的時間（G6，300 µs）與 G4 的值（G7），`overruns` 應為 0。group 錯過的週期不會補做（`skipped`）；主機的喚醒延遲接近一個週期時，迴路的實際頻率會降為一半，這時 `skipped` 約等於 `cycles`。
 
 ### 框內與跨框的延遲：`intrabox`、`crossbox`
 
@@ -191,7 +191,7 @@ python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only R
 | 現象 | 原因與處理 |
 |---|---|
 | 所有尾端延遲都在數百 µs 以上 | 虛擬化或未打 PREEMPT_RT 的核心。看 `calibrate` 的 `os_baseline`；正式的即時性結論需在實體機上量測 |
-| G3–G6 全為 `skipped` | 容器沒有 `SYS_NICE`、`rtprio` 或 `memlock` 的權限 |
+| G3–G7 全為 `skipped` | 容器沒有 `SYS_NICE`、`rtprio` 或 `memlock` 的權限 |
 | `link: shm` 的大訊息遺失 | `/dev/shm` 太小，見[前提](#前提) |
 | 兩次 `quick` 的結果差距很大 | 主機的其他負載、CPU 的頻率調整。以 `standard` 或多跑幾次再比較 |
 | 只做數十 µs 工作的執行緒（例如 `fw:grp-<g>`）出現數 ms 的 burst，或單一視窗的 CPU 超過視窗長度 | 虛擬機中，主機搶走 vCPU 的時間會計入客體執行緒的 CPU（steal），Burst 偵測器無法區分。以實體機確認 |

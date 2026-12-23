@@ -522,6 +522,9 @@ if(BUILD_TESTING)
   add_executable(test_eos_fuzz tests/test_eos_fuzz.cpp)  # random graphs
   target_link_libraries(test_eos_fuzz PRIVATE fw_graph)  # fw_graph: tree files
   add_test(NAME eos_fuzz COMMAND test_eos_fuzz)
+  add_executable(test_group_rt tests/test_group_rt.cpp)
+  target_link_libraries(test_group_rt PRIVATE fw_core)
+  add_test(NAME group_rt COMMAND test_group_rt)
   add_executable(test_group tests/test_group.cpp)
   target_link_libraries(test_group PRIVATE fw_core)
   add_test(NAME group COMMAND test_group)

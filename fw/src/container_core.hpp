@@ -403,7 +403,10 @@ struct GroupRt {
     // A device that reads, outside a group: the same thread and loop, for it alone; no jitter is measured or warned
     // (that is what declaring a group asks for), and it is not in the statistics' groups
     bool implicit = false;
-    BoxPriority priority;         // its rt_priority / cpu
+    BoxPriority priority;  // its rt_priority / cpu
+    // The real-time priority of the box's workers while the group waits for what one of them holds: just below its
+    // own, so that it goes on at once when it has it. 0: the group has none (its thread only)
+    int raise_workers = 0;
     std::vector<BlockRt*> order;  // devices that read, then the others in the order of the group's trigger connections
     std::vector<BlockRt*> devices;  // its devices that read (and are opened)
     std::vector<BlockRt*> actuators;
@@ -1451,6 +1454,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void file_changed(const std::string& path);
 
     // ---- control-loop groups ---- container_groups.cpp
+    bool has_realtime() const;
     void build_groups();
     void start_groups();
     bool stop_groups_until(SteadyTime deadline);
