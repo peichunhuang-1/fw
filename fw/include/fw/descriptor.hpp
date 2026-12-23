@@ -96,6 +96,7 @@ struct WireCodec {
     std::shared_ptr<void> (*from_cdr)(const std::uint8_t* data, std::size_t size, Time* header_stamp);
     // YAML of the payload's .msg form (block style, as ros2 topic echo); null for a view
     std::string (*to_yaml)(const void* payload) = nullptr;
+    bool user_code = true;  // to_cdr and from_cdr run the user's (a TypeAdapter)
 };
 
 // Puts a message whose bytes are there already where `place` says; returns its size

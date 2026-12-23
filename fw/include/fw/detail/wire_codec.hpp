@@ -226,7 +226,7 @@ struct Codec {
         }
     }
 
-    static inline const WireCodec value{&to_cdr, &from_cdr, &Codec::yaml};
+    static inline const WireCodec value{&to_cdr, &from_cdr, &Codec::yaml, !std::is_same_v<T, W>};
 };
 #endif
 

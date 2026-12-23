@@ -730,6 +730,25 @@ public:
         return true;
     }
 
+    bool enter() {
+        auto& c = *core_;
+        if (!c.sources_on) return false;
+        std::lock_guard<std::mutex> lk(mu_);
+        if (running_) return false;
+        c.outstanding.fetch_add(1);
+        running_ = true;
+        return true;
+    }
+    void leave() {
+        auto& c = *core_;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            running_ = !q_.empty();
+            if (running_) c.pool.post([self = shared_from_this()] { self->run(); });
+        }
+        c.finished_one();
+    }
+
 private:
     static constexpr int kIngressRun = 16;
     struct Item {
@@ -764,7 +783,7 @@ private:
     const std::size_t depth_;
     std::mutex mu_;
     internal::Fifo<Item> q_;
-    bool running_ = false;  // a task of this lane is in the pool or running
+    bool running_ = false;  // a task of this lane is in the pool or running, or a thread entered it
 };
 
 std::shared_ptr<IngressLane> Container::ingress_lane(std::size_t depth) {
@@ -774,6 +793,9 @@ std::shared_ptr<IngressLane> Container::ingress_lane(std::size_t depth) {
 bool Container::post_ingress(IngressLane& lane, std::function<void()> work, std::function<void()> dropped) {
     return lane.post(std::move(work), std::move(dropped));
 }
+
+bool Container::enter_ingress(IngressLane& lane) { return lane.enter(); }
+void Container::leave_ingress(IngressLane& lane) { lane.leave(); }
 
 Time Container::now() const { return core_->clock->now(); }
 

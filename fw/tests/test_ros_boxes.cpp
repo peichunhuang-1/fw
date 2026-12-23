@@ -598,6 +598,36 @@ TEST_CASE(three_boxes_in_one_process) {
     down(nodes);
 }
 
+// A small message is delivered where it was received, a large one on a worker, later than that: neither overtakes the
+// other
+TEST_CASE(small_and_large_messages_stay_in_order) {
+    clear_got();
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.add("f", "big_fwd", "a").add("s", "big_sink", "b").connect("f.out", "s.img");
+    auto a = make_box(g, "a");
+    auto b = make_box(g, "b");
+    const std::vector<Node> nodes{a, b};
+    Spinner spin(nodes);
+    CHECK(up(nodes));
+    CHECK(matched(nodes));
+    std::vector<int> sizes;
+    for (int round = 0; round < 10; ++round) {
+        for (int i = 0; i < 8; ++i) {  // what the queues hold
+            RosImage img;
+            img.data.resize(static_cast<std::size_t>(sizes.size() + (i % 4 ? 0 : 2 << 20)));
+            sizes.push_back(static_cast<int>(img.data.size()));
+            a->box().push("f.img", msg(std::move(img)));
+        }
+        CHECK(wait_until([&] { return got_of("big").size() == sizes.size(); }));
+    }
+    std::vector<int> came;
+    for (const auto& r : got_of("big")) came.push_back(r.value);
+    CHECK(came == sizes);
+    down(nodes);
+}
+
 TEST_CASE(a_gate_crosses_boxes) {  // its T brings the wire form and the codec, its STREAM the reliable connection
     clear_got();
     fw::GraphSpec g;

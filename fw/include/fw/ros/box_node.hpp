@@ -108,7 +108,7 @@ private:
         RemoteEndpoint ep;
         std::size_t index = 0;
         std::shared_ptr<rclcpp::GenericSubscription> sub;
-        // Deserialized and delivered on the box's workers, in order
+        // Deserialized and delivered on the box's workers, in order; a small one where it was received
         std::shared_ptr<IngressLane> lane;
         bool type_logged = false;
         struct Seen {  // a message's place: its sender's run and its number in it
@@ -141,7 +141,8 @@ private:
         RosEndpoint ep;
         std::size_t index = 0;
         std::shared_ptr<rclcpp::GenericSubscription> sub;
-        // Deserialized on the box's workers, in order: a large message does not hold up other topics
+        // Deserialized on the box's workers, in order: a large message does not hold up other topics. A small one
+        // where it was received
         std::shared_ptr<IngressLane> lane;
     };
 
@@ -174,7 +175,11 @@ private:
     // On the data executor thread (a ring's: the shm thread): the envelope's header and loss; the rest goes to the
     // input's lane. last: the message before it on the same subscription or attachment
     void receive(const std::shared_ptr<In>& in, In::Seen& last, shm::Message m);
-    // On a worker (or inline when the box is not active): deserialize, deliver, note it seen (EOS)
+    // Delivers a small message of an input (RosIn, In) on this thread, which takes less than waking a worker for it.
+    // false: it did not, since the type's TypeAdapter would run here, or messages of the input before it wait
+    template <class Input, class Deliver>
+    bool deliver_here(const Input& in, std::size_t size, Deliver&& deliver);
+    // On a worker (or inline, deliver_here or when the box is not active): deserialize, deliver, note it seen (EOS)
     void deliver(In& in, const shm::Message& m);
     void send_ros(std::size_t i, const AnyMsg& msg);
     // At configure, or for a transient_local input at activate (its publishers' last messages come then)

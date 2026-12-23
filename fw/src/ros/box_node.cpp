@@ -812,9 +812,22 @@ void BoxNode::send_ros(std::size_t i, const AnyMsg& msg) {
     o.pub->publish(out);
 }
 
-// The data executor thread: the bytes go to the input's lane; stamp: receive is taken here
+template <class Input, class Deliver>
+bool BoxNode::deliver_here(const Input& in, std::size_t size, Deliver&& deliver) {
+    constexpr std::size_t small = 16 << 10;
+    if (size > small || in.ep.codec->user_code || !box_.enter_ingress(*in.lane)) return false;
+    try {
+        deliver();
+    } catch (...) {  // as on the lane: it reports its own failures
+    }
+    box_.leave_ingress(*in.lane);
+    return true;
+}
+
+// The data executor thread; stamp: receive is taken here. The bytes go to the input's lane
 void BoxNode::receive_ros(const std::shared_ptr<RosIn>& in, std::shared_ptr<rclcpp::SerializedMessage> m) {
     const Time received = box_.now();
+    if (deliver_here(*in, m->size(), [&] { deliver_ros(*in, *m, received); })) return;
     auto work = [this, in, m, received] { deliver_ros(*in, *m, received); };
     auto dropped = [this, in] { box_.note_ros_in(in->index, RosEvent::dropped); };
     if (!box_.post_ingress(*in->lane, std::move(work), std::move(dropped))) deliver_ros(*in, *m, received);  // counted
@@ -995,7 +1008,7 @@ std::size_t BoxNode::send(std::size_t i, const AnyMsg& msg) {
     return out.size;
 }
 
-// The data executor thread: the envelope's header and loss here, the rest on the input's lane
+// The data executor thread, or the ring's: the envelope's header and loss here, the rest on the input's lane
 void BoxNode::receive(const std::shared_ptr<In>& in, In::Seen& last, shm::Message m) {
     EnvelopeView v;
     if (!decode_envelope(m.data, m.size, v)) {
@@ -1007,6 +1020,7 @@ void BoxNode::receive(const std::shared_ptr<In>& in, In::Seen& last, shm::Messag
     if (!in->ep.latest && last.seq && last.run == v.run && v.seq > last.seq + 1)
         box_.note_remote(in->index, RemoteEvent::lost, v.seq - last.seq - 1);
     last = {v.run, v.seq};
+    if (deliver_here(*in, m.size, [&] { deliver(*in, m); })) return;
     auto work = [this, in, m] { deliver(*in, m); };
     // Given up for a newer one of the same input: that one is noted seen after it is delivered (the highest number
     // counts), so the end still waits for it

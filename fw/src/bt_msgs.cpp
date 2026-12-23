@@ -281,10 +281,10 @@ std::string info_yaml(const void* p) {
     return s.str();
 }
 
-const WireCodec kStatus{&status_to, &status_from, &status_yaml};
-const WireCodec kTrace{&trace_to, &trace_from, &trace_yaml};
-const WireCodec kInfo{&info_to, &info_from, &info_yaml};
-const WireCodec kCheckpoint{&checkpoint_to, &checkpoint_from, &checkpoint_yaml};
+const WireCodec kStatus{&status_to, &status_from, &status_yaml, false};
+const WireCodec kTrace{&trace_to, &trace_from, &trace_yaml, false};
+const WireCodec kInfo{&info_to, &info_from, &info_yaml, false};
+const WireCodec kCheckpoint{&checkpoint_to, &checkpoint_from, &checkpoint_yaml, false};
 
 }  // namespace
 
