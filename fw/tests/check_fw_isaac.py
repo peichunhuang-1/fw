@@ -105,6 +105,11 @@ a.add_argument(
     help=f"how long the box runs (wall seconds; s5: at most, it runs {12.0:g} s of the world's time)",
 )
 a.add_argument("--mock", action="store_true", help="start the mock world instead of using a running one")
+a.add_argument(
+    "--reset-unseen",
+    action="store_true",
+    help="s7 with --mock: the reset reaches the box before the last step's truth, which then has no answer",
+)
 args = a.parse_args()
 
 # s1-s3 each keep the stages before them; s5 is a graph of its own (its controller is the wheels' only writer)
@@ -194,15 +199,16 @@ def epoch_parts(cmds):
 
 def lockstep_pairs(eps, cmds):
     """s7: each step's truth got exactly one command, GoAhead's answer to it; and the two epochs alike"""
-    split = epoch_parts(cmds)
+    parts = epoch_parts(cmds)
+    split = [[m for m in part if m.header.frame_id != "stop"] for part in parts]  # the answers to the truth
     check(len(split) >= 2, f"s7: commands in {len(split)} epoch(s)")
     if len(split) != len(eps):  # where the commands' stamps went back, as they arrived (stamp: speeds)
         k, cuts = 0, []
-        for part in split[:-1]:
+        for part in parts[:-1]:
             k = next(j for j in range(k, len(cmds)) if cmds[j] is part[-1]) + 1
             cuts.append(k)
         print(
-            f"s7: {len(split)} parts of the commands for {len(eps)} epochs: {[f'{len(p)} ({stamp(p[0]):.3f}..{stamp(p[-1]):.3f})' for p in split]}; about each cut: {[[f'{stamp(m):.3f}: {[round(v, 3) for v in m.velocity][:2]}' for m in cmds[max(0, c - 3) : c + 3]] for c in cuts]}",
+            f"s7: {len(split)} parts of the commands for {len(eps)} epochs: {[f'{len(p)} ({stamp(p[0]):.3f}..{stamp(p[-1]):.3f})' for p in parts]}; about each cut: {[[f'{stamp(m):.3f}: {[round(v, 3) for v in m.velocity][:2]}' for m in cmds[max(0, c - 3) : c + 3]] for c in cuts]}",
             flush=True,
         )
     for i, (truth, mine) in enumerate(zip(eps, split)):
@@ -210,18 +216,24 @@ def lockstep_pairs(eps, cmds):
         for m in mine:
             by.setdefault(round(stamp(m), 6), []).append(m)
         steps = [round(stamp(m), 6) for m in truth]
-        last = i == len(eps) - 1
-        missing = [t for t in (steps[:-1] if last else steps) if t not in by]  # the box is stopped after the last step
+        # An epoch's last step may have no answer: the box stops there, and what reaches it after it stopped is dropped
+        # (docs/plans/issues/2026-12-23-isaac-s7-last-step-unanswered.md)
+        missing = [t for t in steps[:-1] if t not in by]
         twice = [t for t, v in by.items() if len(v) > 1]
-        # The stop value at the reset (rule 9): one more command, of 0, after the first epoch's last step's; stamped with
-        # that step, or with the one before it: the box's clock (epoch_parts)
-        stop = [t for t in twice if i == 0 and t in steps[-2:] and all(not any(m.velocity) for m in by[t][1:])]
         check(
-            not missing and not [t for t in twice if t not in stop],
-            f"s7: epoch {i}: one command per truth step ({len(steps)} steps; {len(missing)} without one, {missing[:3]}; {len(twice) - len(stop)} with several)",
+            not missing and not twice,
+            f"s7: epoch {i}: one command per truth step ({len(steps)} steps; {len(missing)} without one, {missing[:3]}; {len(twice)} with several, {twice[:3]})",
         )
         if i == 0:
-            check(bool(stop), "s7: the stop value at the reset arrives in the first epoch, at its end (rule 9)")
+            if args.reset_unseen:
+                check(steps[-1] not in by, f"s7: the last step before the reset ({steps[-1]:.3f}) has no answer")
+            # One, of 0, after every answer; stamped with the last step or the one before it: the box's clock (epoch_parts)
+            stops = [k for k, m in enumerate(parts[0]) if m.header.frame_id == "stop"]
+            at_end = parts[0][-1]
+            check(
+                stops == [len(parts[0]) - 1] and not any(at_end.velocity) and round(stamp(at_end), 6) in steps[-2:],
+                f"s7: the stop value at the reset arrives in the first epoch, once, at its end (rule 9) ({len(stops)}; the last command is of {stamp(at_end):.3f})",
+            )
         want = go_ahead(truth)
         off = [
             (t, list(by[t][0].velocity), w)
@@ -371,7 +383,8 @@ try:
             epochs[-1].append(m)
 
         deep = QoSProfile(depth=10000, reliability=ReliabilityPolicy.RELIABLE)
-        node.create_subscription(Odometry, f"/{ns}/truth/base_link", on_truth, deep)
+        truth_topic = f"/{ns}/truth/base_link"
+        node.create_subscription(Odometry, truth_topic, on_truth, deep)
         node.create_subscription(JointState, f"/{ns}/wheels/cmd", lambda m: cmds.append(m), deep)
 
     def sim_seconds():
@@ -380,7 +393,7 @@ try:
 
     def reset_world():
         if world:
-            world.stdin.write("reset\n")
+            world.stdin.write(f"late {truth_topic} 0.3\nreset unseen\n" if args.reset_unseen else "reset\n")
             world.stdin.flush()
             return "the mock: reset"
         import json
@@ -399,8 +412,13 @@ try:
             return f"FAILED: {e}"
 
     asked = 0  # resets asked for
+    late = args.reset_unseen  # till the new epoch begins
     while time.monotonic() < end and box.poll() is None:
         rclpy.spin_once(node, timeout_sec=0.05)
+        if late and len(epochs) > 1:
+            late = False
+            world.stdin.write(f"late {truth_topic} 0\n")
+            world.stdin.flush()
         if (
             LOOP
             and len(epochs) > asked

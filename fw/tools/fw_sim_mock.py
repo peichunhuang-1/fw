@@ -284,8 +284,9 @@ class Instance:
                 continue  # --drop: counted as sent, never published (a lost message, for tests)
             self.world.publish_data(topic, pub, self.make(n, e, stamp))
         for link, pub in self.truth.items():
-            pub.publish(self.odometry(stamp, "world", link))
-            self.world.count_sent(f"/{self.ns}/truth/{link}")
+            topic = f"/{self.ns}/truth/{link}"
+            self.world.count_sent(topic)
+            self.world.publish_data(topic, pub, self.odometry(stamp, "world", link))
 
     def header(self, m, stamp, frame):
         m.header.stamp = stamp

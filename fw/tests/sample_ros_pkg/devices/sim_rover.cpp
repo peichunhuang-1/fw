@@ -84,7 +84,10 @@ struct GoAhead {
         out = wheels((v - w * hw.track / 2) / hw.wheel_radius, (v + w * hw.track / 2) / hw.wheel_radius);
         out->header.stamp = m.header.stamp;  // the truth it answers (check_fw_isaac.py s7 pairs them); a stop has 0
     }
-    void safe_stop(fw::StopReason, fw::Optional<JointState>& out) { out = wheels(0, 0); }
+    void safe_stop(fw::StopReason, fw::Optional<JointState>& out) {
+        out = wheels(0, 0);
+        out->header.frame_id = "stop";  // told from an answer of 0 (check_fw_isaac.py s7)
+    }
 };
 
 // A command that only depends on how many periods passed: under lockstep the whole loop (this, the actuator, the

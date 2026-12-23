@@ -968,7 +968,8 @@ if(BUILD_TESTING)
                 ${CMAKE_CURRENT_BINARY_DIR}/sim_mock_reset_scratch ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(sim_mock_reset PROPERTIES TIMEOUT 120)
       # The stages fw runs against fw_sim's Isaac world (docker/isaac_smoke.sh), against the mock world
-      foreach(stage s1 s2 s3 s5 s6 s7)
+      # (s7_unseen: s7 with the reset ahead of the last step's truth)
+      foreach(stage s1 s2 s3 s5 s6 s7 s7_unseen)
         add_test(NAME fw_isaac_mock.${stage}
           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_isaac_mock.py $<TARGET_FILE:fw>
                   $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR}

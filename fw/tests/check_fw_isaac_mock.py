@@ -3,6 +3,7 @@ the mock world, so that ctest runs every stage: s1 stood broken for three weeks,
 read against a real world only. Installs the sample blocks into the scratch folder, as tests/check_fw_sim.py does.
 
 usage: check_fw_isaac_mock.py <fw> <fw_container> <build dir> <scratch dir> <source dir> <stage>
+stage: one of check_fw_isaac.py's, or s7_unseen: s7 with --reset-unseen
 """
 
 import os
@@ -31,7 +32,8 @@ sys.exit(
             sys.executable,
             os.path.join(source, "tests", "check_fw_isaac.py"),
             "--stage",
-            stage,
+            stage.removesuffix("_unseen"),
+            *(["--reset-unseen"] if stage.endswith("_unseen") else []),
             "--mock",
             "--fw",
             fw,
