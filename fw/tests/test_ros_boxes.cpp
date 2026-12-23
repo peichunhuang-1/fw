@@ -42,14 +42,9 @@
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
 #include "fw/ros/envelope.hpp"
+#include "ros_test.hpp"
 
 extern char** environ;
-
-#ifdef __SANITIZE_THREAD__
-// These tests spin their boxes with several threads. rclcpp runs an input's callbacks one after the other all the same
-// (its group is MutuallyExclusive), but by an atomic that ThreadSanitizer does not see in a library not built with it
-extern "C" const char* __tsan_default_suppressions() { return "race:fw::ros::BoxNode::receive("; }
-#endif
 
 using namespace std::chrono_literals;
 using Int32 = std_msgs::msg::Int32;
@@ -58,6 +53,9 @@ using RosImage = sensor_msgs::msg::Image;
 
 namespace {
 
+using fwtest::Node;
+using fwtest::Spinner;
+using fwtest::up;
 using fwtest::wait_until;
 
 struct Got {
@@ -196,30 +194,6 @@ Int32 i32(int v) {
     Int32 m;
     m.data = v;
     return m;
-}
-
-using Node = std::shared_ptr<fw::ros::BoxNode>;
-
-// Spins the nodes in a background executor for the life of the object
-struct Spinner {
-    rclcpp::executors::MultiThreadedExecutor exec{rclcpp::ExecutorOptions(), 4};
-    std::thread th;
-    explicit Spinner(const std::vector<Node>& nodes) {
-        for (const auto& n : nodes) exec.add_node(n->get_node_base_interface());
-        th = std::thread([this] { exec.spin(); });
-    }
-    ~Spinner() {
-        exec.cancel();
-        th.join();
-    }
-};
-
-bool up(const std::vector<Node>& nodes) {
-    for (const auto& n : nodes)
-        if (n->configure().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) return false;
-    for (const auto& n : nodes)
-        if (n->activate().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) return false;
-    return true;
 }
 
 void down(const std::vector<Node>& nodes) {

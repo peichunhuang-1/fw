@@ -34,6 +34,7 @@
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
+#include "ros_test.hpp"
 
 using namespace std::chrono_literals;
 using Int32 = std_msgs::msg::Int32;
@@ -44,6 +45,9 @@ using WideText = fw_test_msgs::msg::WideText;
 
 namespace {
 
+using fwtest::Node;
+using fwtest::Spinner;
+using fwtest::up;
 using fwtest::wait_until;
 
 // Zeroes header.stamp on purpose (content): stamp: envelope restores the envelope stamp on the way out
@@ -115,30 +119,6 @@ W from_bytes(const std::vector<std::uint8_t>& b) {
 template <class W>
 bool stamp_is(const W& w, std::int32_t sec, std::uint32_t nanosec) {
     return w.header.stamp.sec == sec && w.header.stamp.nanosec == nanosec;
-}
-
-using Node = std::shared_ptr<fw::ros::BoxNode>;
-
-struct Spinner {
-    rclcpp::executors::MultiThreadedExecutor exec{rclcpp::ExecutorOptions(), 4};
-    std::thread th;
-    Spinner(const std::vector<Node>& nodes, const std::vector<rclcpp::Node::SharedPtr>& others) {
-        for (const auto& n : nodes) exec.add_node(n->get_node_base_interface());
-        for (const auto& n : others) exec.add_node(n);
-        th = std::thread([this] { exec.spin(); });
-    }
-    ~Spinner() {
-        exec.cancel();
-        th.join();
-    }
-};
-
-bool up(const std::vector<Node>& nodes) {
-    for (const auto& n : nodes)
-        if (n->configure().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) return false;
-    for (const auto& n : nodes)
-        if (n->activate().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) return false;
-    return true;
 }
 
 // The external side of a test: publishers to the box's ROS inputs, subscriptions to its ROS outputs

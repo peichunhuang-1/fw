@@ -20,6 +20,7 @@
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
 #include "fw/ros/service.hpp"
+#include "ros_test.hpp"
 
 using namespace std::chrono_literals;
 using Trigger = std_srvs::srv::Trigger;
@@ -27,6 +28,9 @@ using Int32 = std_msgs::msg::Int32;
 
 namespace {
 
+using fwtest::Node;
+using fwtest::Spinner;
+using fwtest::up;
 using fwtest::wait_until;
 
 // Answers "done #n"; every third request fails
@@ -66,27 +70,6 @@ FW_REGISTER_ROS_SERVICE_IN(trigger_in_bare, Trigger);
 FW_REGISTER_ROS_SERVICE_OUT(trigger_out, Trigger);
 
 namespace {
-
-using Node = std::shared_ptr<fw::ros::BoxNode>;
-
-struct Spinner {
-    rclcpp::executors::MultiThreadedExecutor exec{rclcpp::ExecutorOptions(), 4};
-    std::thread th;
-    Spinner(const std::vector<Node>& nodes, const std::vector<rclcpp::Node::SharedPtr>& others) {
-        for (const auto& n : nodes) exec.add_node(n->get_node_base_interface());
-        for (const auto& n : others) exec.add_node(n);
-        th = std::thread([this] { exec.spin(); });
-    }
-    ~Spinner() {
-        exec.cancel();
-        th.join();
-    }
-};
-
-bool up(const Node& n) {
-    return n->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE &&
-           n->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE;
-}
 
 // Calls and waits; empty optional: no response within the time
 std::optional<Trigger::Response> ask(const rclcpp::Client<Trigger>::SharedPtr& cl,
