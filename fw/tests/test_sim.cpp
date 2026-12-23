@@ -748,16 +748,42 @@ TEST_CASE(robot_file) {
           res.at("truth/base_link").topic == "truth/base_link");
 
     const auto bad = fw::parse_robot_text(
-        "fw_robot: 2\nname: r\nsensors:\n  Cam: { kind: camera }\n  x: { kind: radar }\n"
-        "  y: { kind: custom }\nactuators:\n  imu: { kind: imu }\n",
+        "fw_robot: 3\nname: r\nsensors:\n  Cam: { kind: camera }\n"
+        "  y: { kind: custom }\n  z: { rate: 5 }\n",
         "robot.yaml");
     CHECK(!bad.robot);
-    CHECK(has(bad.errors, "robot.yaml:1:11: fw_robot 2 is not supported; this fw reads fw_robot 1"));
+    CHECK(has(bad.errors, "robot.yaml:1:11: fw_robot 3 is not supported; this fw reads fw_robot 1 to 2"));
     CHECK(has(bad.errors, "sensors 'Cam': a name uses only a-z, 0-9 and _"));
-    CHECK(has(bad.errors, "sensors 'x': unknown sensor kind 'radar'"));
     CHECK(has(bad.errors, "sensors 'y': a custom sensor names its message type (type: pkg/msg/Name)"));
-    CHECK(has(bad.errors, "actuators 'imu': unknown actuator kind 'imu'"));
+    CHECK(has(bad.errors, "sensors 'z' needs a kind"));
+    CHECK(!fw::parse_robot_text("fw_robot: 0\nname: r\n", "robot.yaml").robot);
     CHECK(has(fw::parse_robot_text("name: r\n", "robot.yaml").errors, "fw_robot is required (fw_robot: 1)"));
+
+    // A kind of a newer fw: that entry is skipped with a warning, in a file of either version; the rest is read
+    for (const char* version : {"1", "2"}) {
+        const auto newer = fw::parse_robot_text(
+            std::string("fw_robot: ") + version +
+                "\nname: r\nsensors:\n  pad: { kind: gamepad }\n"
+                "  imu: { kind: imu }\nactuators:\n  rumble: { kind: gamepad_feedback }\n",
+            "robot.yaml");
+        CHECK(newer.errors.empty() && newer.robot);
+        if (!newer.robot) return;
+        CHECK(newer.robot->resources.size() == 1 && newer.robot->resources.count("imu"));
+        CHECK(newer.diagnostics.size() == 2);
+        for (const auto& d : newer.diagnostics) CHECK(d.severity == fw::Severity::warning && d.file == "robot.yaml");
+        if (newer.diagnostics.size() != 2) return;
+        CHECK(newer.diagnostics[0].line == 4 &&
+              newer.diagnostics[0].message.find(
+                  "robot.yaml:4:16: sensors 'pad' is skipped: this fw does not know the sensor kind 'gamepad' (imu,") ==
+                  0);
+        CHECK(newer.diagnostics[1].message.find("actuators 'rumble' is skipped: this fw does not know the actuator") !=
+              std::string::npos);
+    }
+    // Its name is taken all the same, before it or after it
+    for (const char* text : {"sensors:\n  a: { kind: radar }\nactuators:\n  a: { kind: base_twist }\n",
+                             "sensors:\n  a: { kind: imu }\nactuators:\n  a: { kind: winch }\n"})
+        CHECK(has(fw::parse_robot_text(std::string("fw_robot: 2\nname: r\n") + text, "robot.yaml").errors,
+                  "'a' is named twice"));
 }
 
 // An actuator takes one writer: two blocks bound to it fight over the joints, in one box or two, written by hand or
@@ -886,15 +912,30 @@ boxes:
                   "(robots: <name>: { kind, path })"));
     }
     {
-        p.robot("fw_robot: 1\nname: rover\nsensors:\n  x: { kind: radar }\n");
+        p.robot("fw_robot: 1\nname: rover\nsensors:\n  x: { kind: custom }\n");
         const auto r = p.graph(
             "robots:\n  rover: { kind: rover, path: ../../rover }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
         CHECK(has(r.errors, "robot.yaml has errors; they are reported in that file"));
-        CHECK(has(r.errors, "sensors 'x': unknown sensor kind 'radar'"));
+        CHECK(has(r.errors, "sensors 'x': a custom sensor names its message type"));
         CHECK(!r.diagnostics.empty() &&
               std::any_of(r.diagnostics.begin(), r.diagnostics.end(), [&](const fw::Diagnostic& d) {
                   return d.file == (p.root / "rover" / "robot.yaml").string() && d.line == 4;
               }));
+    }
+    {
+        // A sensor of a kind this fw does not know: a warning in its file, and an error only where the graph uses it
+        p.robot("fw_robot: 2\nname: rover\nsensors:\n  x: { kind: radar }\n  imu: { kind: imu }\n");
+        const std::string head = "robots:\n  rover: { kind: rover, path: ../../rover }\nboxes:\n  b:\n    blocks:\n";
+        const auto unused = p.graph(head + "      a: { algorithm: A }\n");
+        CHECK(unused.errors.empty());
+        CHECK(has(unused.warnings, "sensors 'x' is skipped: this fw does not know the sensor kind 'radar'"));
+        CHECK(std::any_of(unused.diagnostics.begin(), unused.diagnostics.end(), [&](const fw::Diagnostic& d) {
+            return d.severity == fw::Severity::warning && d.line == 4 &&
+                   d.file == (p.root / "rover" / "robot.yaml").string();
+        }));
+        const auto used = p.graph(head + "      a: { driver: RadarSerial, sim: { out: x } }\n");
+        CHECK(has(used.errors, "the robot 'rover' has no 'x' (it has imu)"));
+        CHECK(has(used.warnings, "sensors 'x' is skipped"));
     }
     {
         const auto r = p.graph("sim: { mode: lockstep }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");

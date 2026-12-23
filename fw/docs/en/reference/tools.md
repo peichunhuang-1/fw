@@ -76,7 +76,7 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Building | **Build** in the toolbar, or `fw: Build` in the command palette: `colcon build` of the project's package, its output in Output, fw build. A good build says so in a notification that stays until closed. Before the first build the bar above the canvas and the palette offer it too |
 | Exporting the launch file | `fw: Export the launch file` in the command palette |
 
-The canvas and the text are two views of one file; the layout is stored separately in `<graph>.layout.json`, which is best version-controlled. Changes to a running graph do not take effect; the canvas indicates that what is running is not this content, and Run must be pressed again. Ports cannot be added to or removed from an existing block on the canvas, because that means changing C++ source.
+The canvas and the text are two views of one file; the layout is stored separately in `<graph>.layout.json`, one arrangement for Real and one for Sim (Sim's is the `sim` section, left out while it is the same as Real's), and is best version-controlled. Changes to a running graph do not take effect; the canvas indicates that what is running is not this content, and Run must be pressed again. Ports cannot be added to or removed from an existing block on the canvas, because that means changing C++ source.
 
 A `*.tree.yaml` opens in a tree tab with two views sharing selection and undo: the **control view** shows the node hierarchy, where nodes can be dragged in from the palette and reordered by dragging; the **data view** shows the wiring between keys and ports. A tree's interface can be edited entirely here:
 

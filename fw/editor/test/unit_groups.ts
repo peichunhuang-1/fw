@@ -1,6 +1,7 @@
 // Control-loop groups: their settings, rules and folded nodes
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { GraphView } from "../shared/protocol";
 import { WORLD_ID } from "../shared/protocol";
 import type { EditResult } from "../src/graph_edits";
 import { addGroup, groupNames, remove, rename, setGroupBlocks, setGroupKey } from "../src/graph_edits";
@@ -398,6 +399,7 @@ test("a group folds into one node with the ports chosen for it and those joined 
       { id: "x", x: 5, y: 5 },
     ]),
     [
+      { id: "loop:loop", x: 110, y: 60 }, // its own place too, for the layout file
       { id: "e", x: 110, y: 70 },
       { id: "a", x: 310, y: 60 },
       { id: "x", x: 5, y: 5 },
@@ -420,6 +422,23 @@ test("a group folds into one node with the ports chosen for it and those joined 
   };
   const moved = foldGroups(hidden).blocks.find((b) => b.id === "loop:loop")!;
   assert.deepEqual([moved.x, moved.y], [400, 40]);
+  // Asked for the same place again and again (Auto layout pressed twice), the node and its blocks stay
+  let now: GraphView = hidden;
+  const places = [1, 2, 3].map(() => {
+    const at = new Map(
+      unfoldMoves(now, foldGroups(now), [{ id: "loop:loop", x: 700, y: 20 }]).map((m) => [m.id, { x: m.x, y: m.y }]),
+    );
+    now = {
+      ...now,
+      blocks: now.blocks.map((b) => ({ ...b, ...at.get(b.id) })),
+      groups: now.groups.map((g) => ({ ...g, at: at.get("loop:" + g.id) })),
+    };
+    const node = foldGroups(now).blocks.find((b) => b.id === "loop:loop")!;
+    return [node.x, node.y, ...now.blocks.flatMap((b) => [b.x, b.y])];
+  });
+  assert.deepEqual(places[0].slice(0, 2), [700, 20], "where it was asked to be");
+  assert.deepEqual(places[1], places[0]);
+  assert.deepEqual(places[2], places[0]);
 });
 
 test("a group's pins sit at their ports' heights, in their order, never closer than a step, the unmeasured last", () => {

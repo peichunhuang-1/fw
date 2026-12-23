@@ -1784,6 +1784,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private setTarget(target: Target) {
     const changed = target !== this.target;
     this.target = target;
+    this.showLayoutOf(target);
     this.post({ type: "target", target });
     this.showTitleTarget();
     if (!changed) return;
@@ -2762,9 +2763,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
       const renamed = rename(text, from, to);
       return this.subgraphMode && !("error" in renamed) ? renameSubgraphPortEnds(renamed.text, from, to) : renamed;
     });
-    // The old name stays until the graph is saved, for an undo
     if (done && moved && from !== to) {
-      this.layout[to] = moved;
+      this.renamePlace(from, to, moved);
       this.keepLayout();
       this.reparse();
     }

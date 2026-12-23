@@ -299,6 +299,25 @@ export function wrongMachine(runsHere: boolean, remoteName: string | undefined):
   );
 }
 
+// Dev Containers finds a project's container by the folder's path (this label). When the folder was deleted and made
+// again, the container of the deleted one still has that one mounted: the new project opens in it with no files.
+export const containersOfArgs = (folder: string): string[] => [
+  "ps",
+  "--all",
+  "--filter",
+  `label=devcontainer.local_folder=${folder}`,
+  "--format",
+  "{{.ID}}\t{{.Names}}\t{{.State}}",
+];
+
+export function parseContainers(stdout: string): { id: string; name: string; running: boolean }[] {
+  return stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim().split("\t"))
+    .filter((c) => c.length === 3)
+    .map(([id, name, state]) => ({ id, name, running: state === "running" }));
+}
+
 /** Whether an old fw editor beside fw-host is a leftover: not in a container (its editor is the project's), and not
  *  where fw itself is installed (the .deb: a machine without Docker works with that editor). */
 export function oldEditorIsLeftover(runsHere: boolean, remoteName: string | undefined, nativeFw: boolean): boolean {

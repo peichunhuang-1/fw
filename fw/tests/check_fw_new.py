@@ -262,7 +262,7 @@ assert jsonc(dc.read_text())["mounts"] == [FIXED]
 assets_tmp = scratch / "assets_env"
 (assets_tmp / "robots" / "rover").mkdir(parents=True)
 (assets_tmp / "robots" / "rover" / "robot.yaml").write_text(
-    "fw_robot: 1\nname: rover\nsensors:\n  imu: { kind: imu, rate: 100 }\nactuators:\n  wheels: { kind: base_twist }\n"
+    "fw_robot: 1\nname: rover\nsensors:\n  imu: { kind: imu, rate: 100 }\n  x: { kind: radar }\nactuators:\n  wheels: { kind: base_twist }\n"
     "hardware:\n  wheel_radius: { value: 60, unit: mm }\n"
 )
 (assets_tmp / "robots" / "bad_name").mkdir(parents=True)
@@ -273,6 +273,7 @@ ldata = json.loads(listed.stdout)
 assert ldata["fw_robots_list"] == 1 and ldata["status"] == "env" and len(ldata["robots"]) == 2, ldata
 by_name = {r["name"]: r for r in ldata["robots"]}
 assert by_name["rover"]["valid"] is True and by_name["rover"]["sensors"] == 1 and by_name["rover"]["hardware"] == 1
+assert len(by_name["rover"]["warnings"]) == 1 and "'x' is skipped" in by_name["rover"]["warnings"][0], by_name["rover"]
 assert by_name["bad_name"]["valid"] is False and by_name["bad_name"]["errors"]
 # Restore the clean fw new devcontainer for any further checks
 dc.write_text(text)

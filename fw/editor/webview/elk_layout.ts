@@ -2,6 +2,7 @@
 // what is in it inside, every port where the page drew it, and the edges' lines in right angles round the nodes. It
 // works from what the canvas measured, so it runs in the page and not in the extension host.
 import type { InternalNode } from "@xyflow/react";
+import { Position } from "@xyflow/react";
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode, ElkPort } from "elkjs/lib/elk-api";
 import type { GraphView } from "../shared/protocol";
@@ -11,8 +12,11 @@ import { WORLD_ID } from "../shared/protocol";
 // A group with an id is a node edges can end on too: ports, each on its side, in the order that crosses fewest lines
 // (a group's outline in its tab, with its pins)
 export type LayoutPort = { handle: string; type: "source" | "target"; side: "WEST" | "EAST" };
+// column: a node with the first column to itself, never between the boxes (the robot)
 export type LayoutItem =
-  string | { members: string[]; padding: { top: number; side: number }; id?: string; ports?: LayoutPort[] };
+  | string
+  | { column: string }
+  | { members: string[]; padding: { top: number; side: number }; id?: string; ports?: LayoutPort[] };
 export type LayoutEdge = {
   id: string;
   source: string;
@@ -23,6 +27,8 @@ export type LayoutEdge = {
 export type Layout = { nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]> };
 
 const DEFAULT_SIZE = { width: 180, height: 80 }; // a node the canvas has not measured yet
+
+const COLUMN_GROWS = 60; // the rows the robot node gets while a world runs
 
 // The spacing, on the graph and again on each group: ELK takes a group's own, not the graph's
 const SPACING = {
@@ -68,7 +74,7 @@ export function autoLayout(
     })),
     ...graph.resources.filter((r) => outside(r.box)).map((r) => r.id),
     ...graph.blocks.filter((b) => outside(b.box)).map((b) => b.id),
-    ...(graph.world && internal(WORLD_ID) ? [WORLD_ID] : []),
+    ...(graph.world && internal(WORLD_ID) ? [graph.world.none ? WORLD_ID : { column: WORLD_ID }] : []),
   ];
   const edges = [
     ...graph.edges.map((e) => ({
@@ -109,15 +115,17 @@ export async function elkLayout(
         const portId = `${elkId}p${ports.length}`;
         // Where React Flow puts an edge's end is the middle of the handle's outer side, which sticks out of the node;
         // ELK keeps a port on the side, so the line is drawn out to the end afterwards
-        const side = type === "source" ? width : 0;
-        beyond.set(portId, (type === "source" ? h.x + h.width : h.x) - side);
+        // By where the handle is drawn, not by what it is: the robot's actuators send from the left
+        const east = h.position === Position.Right;
+        const side = east ? width : 0;
+        beyond.set(portId, (east ? h.x + h.width : h.x) - side);
         ports.push({
           id: portId,
           x: side,
           y: h.y + h.height / 2,
           width: 0,
           height: 0,
-          layoutOptions: { "elk.port.side": type === "source" ? "EAST" : "WEST" },
+          layoutOptions: { "elk.port.side": east ? "EAST" : "WEST" },
         });
         // An edge that names no handle has the first one, as React Flow draws it
         if (h.id) portIds.set(portKey(id, type, h.id), portId);
@@ -129,9 +137,15 @@ export async function elkLayout(
 
   const children: ElkNode[] = [];
   const compound = new Set<string>(); // groups edges can end on
+  const first = new Set<string>(); // ELK ids of the first column
   items.forEach((item, i) => {
     if (typeof item === "string") children.push(leaf(item));
-    else if (item.members.length > 0) {
+    else if ("column" in item) {
+      const node = leaf(item.column);
+      node.height! += COLUMN_GROWS;
+      first.add(node.id);
+      children.push(node);
+    } else if (item.members.length > 0) {
       const { top, side } = item.padding;
       const ports: ElkPort[] = (item.ports ?? []).map((p, k) => {
         const portId = `g${i}q${k}`;
@@ -152,6 +166,12 @@ export async function elkLayout(
     }
   });
 
+  const inColumns = (c: ElkNode) => {
+    c.layoutOptions = { ...c.layoutOptions, "elk.partitioning.partition": first.has(c.id) ? "0" : "1" };
+    c.children?.forEach(inColumns);
+  };
+  if (first.size > 0) children.forEach(inColumns);
+
   const known = new Set([...nodeOf.values(), ...compound]);
   const elkIdOf = new Map([...nodeOf].map(([e, n]) => [n, e]));
   const edgeOf = new Map<string, string>();
@@ -167,7 +187,12 @@ export async function elkLayout(
     });
   }
 
-  const out = await elk.layout({ id: "root", layoutOptions: OPTIONS, children, edges });
+  const out = await elk.layout({
+    id: "root",
+    layoutOptions: first.size > 0 ? { ...OPTIONS, "elk.partitioning.activate": "true" } : OPTIONS,
+    children,
+    edges,
+  });
   const nodes: Layout["nodes"] = [];
   const walk = (n: ElkNode) => {
     const id = nodeOf.get(n.id);

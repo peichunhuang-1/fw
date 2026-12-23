@@ -940,15 +940,22 @@ suite("the simulated world on the canvas", () => {
       (v) => v[0] === 1 && v[1] === 1,
     );
     // The canvas fits the world into view a render after the pins come (fitView is queued): a drag before that ends
-    // where the sensor was, off a narrow canvas, and finds no handle there
+    // where the sensor was, and finds no handle there. So: in view, and where it was at the last look.
+    const sensor = '[data-resource="imu"] .react-flow__handle';
+    let last = "";
     await until(
-      "the world in view",
-      () => session.probe({ action: "onCanvas", selector: '[data-resource="imu"] .react-flow__handle' }),
+      "the world in view, at rest",
+      async () => {
+        await new Promise((r) => setTimeout(r, 200));
+        const was = last;
+        last = JSON.stringify(await session.probe({ action: "rect", selector: sensor }));
+        return last === was && (await session.probe({ action: "onCanvas", selector: sensor }));
+      },
       (v) => v === true,
     );
     // To a sensor of another type: refused from the node as from the block, with why (the rules read the group's block)
     const before = doc();
-    await session.probe({ action: "drag", from: pin("speeds"), to: '[data-resource="imu"] .react-flow__handle' });
+    await session.probe({ action: "drag", from: pin("speeds"), to: sensor });
     const hint = await until(
       "why not",
       () => session.probe({ action: "text", selector: ".wire-hint" }),

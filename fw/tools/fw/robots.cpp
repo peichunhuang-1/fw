@@ -119,6 +119,7 @@ int robots_list_cmd(bool json) {
         std::string path;
         bool valid = false;
         std::vector<std::string> errors;
+        std::vector<std::string> warnings;
         std::size_t sensors = 0;
         std::size_t actuators = 0;
         std::size_t truth = 0;
@@ -155,6 +156,7 @@ int robots_list_cmd(bool json) {
                     } else {
                         e.valid = true;
                     }
+                    for (const auto& d : rf.diagnostics) e.warnings.push_back(d.message);
                     for (const auto& [rname, res] : rf.robot->resources) {
                         (void)rname;
                         if (res.actuator) ++e.actuators;
@@ -179,8 +181,8 @@ int robots_list_cmd(bool json) {
             if (i) out << ",";
             out << "{\"name\":" << fw::json_string(e.name) << ",\"path\":" << fw::json_string(e.path)
                 << ",\"valid\":" << (e.valid ? "true" : "false") << ",\"errors\":" << strings_json(e.errors)
-                << ",\"sensors\":" << e.sensors << ",\"actuators\":" << e.actuators << ",\"truth\":" << e.truth
-                << ",\"hardware\":" << e.hardware
+                << ",\"warnings\":" << strings_json(e.warnings) << ",\"sensors\":" << e.sensors
+                << ",\"actuators\":" << e.actuators << ",\"truth\":" << e.truth << ",\"hardware\":" << e.hardware
                 << ",\"git_commit\":" << (e.git_commit.empty() ? "null" : fw::json_string(e.git_commit))
                 << ",\"git_dirty\":" << (e.git_dirty ? "true" : "false") << "}";
         }
@@ -207,6 +209,7 @@ int robots_list_cmd(bool json) {
         if (e.valid) {
             std::printf("%-20s  %-10s  %zu sensor(s), %zu actuator(s), %zu hardware\n", e.name.c_str(), sha.c_str(),
                         e.sensors, e.actuators, e.hardware);
+            for (const auto& w : e.warnings) std::printf("  warning: %s\n", w.c_str());
         } else {
             std::printf("%-20s  %-10s  INVALID: %s\n", e.name.c_str(), sha.c_str(),
                         e.errors.empty() ? "invalid robot.yaml" : e.errors[0].c_str());

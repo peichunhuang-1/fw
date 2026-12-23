@@ -6,6 +6,7 @@ import { dockerNewArgs, packageNameProblem } from "../../shared/new_project";
 import { redirectTarget } from "../src/docker";
 import {
   compareSemver,
+  containersOfArgs,
   DEFAULT_IMAGE_REPO,
   dockerMigrateArgs,
   imageTag,
@@ -15,6 +16,7 @@ import {
   mergeVersionChoices,
   needsRobotsMigrate,
   oldEditorIsLeftover,
+  parseContainers,
   parseGitHubReleases,
   parseLocalImages,
   readDockerfileFwImage,
@@ -219,4 +221,14 @@ test("the old editor is offered for removal where it is a leftover", () => {
   assert.equal(oldEditorIsLeftover(false, "ssh-remote", true), false); // a robot with fw's .deb works with it
   assert.equal(oldEditorIsLeftover(false, "dev-container", false), false);
   assert.equal(oldEditorIsLeftover(true, "ssh-remote", false), false);
+});
+
+test("the dev containers a deleted project left at a new one's path are found by its label", () => {
+  assert.ok(containersOfArgs("/home/u/my project").includes("label=devcontainer.local_folder=/home/u/my project"));
+  assert.ok(containersOfArgs("/p").includes("--all"), "a stopped one is started again by Dev Containers");
+  assert.deepEqual(parseContainers("ab12\tcalm_cohen\trunning\ncd34\told\texited\n"), [
+    { id: "ab12", name: "calm_cohen", running: true },
+    { id: "cd34", name: "old", running: false },
+  ]);
+  assert.deepEqual(parseContainers(""), []);
 });

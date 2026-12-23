@@ -3,7 +3,8 @@
 // document version guards, and project-root path boundary checks directly.
 import * as path from "node:path";
 import type { SpecApplyResult, SpecRenamePair } from "../shared/spec_protocol";
-import { readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "./layout";
+import type { Routes } from "./layout";
+import { readLayoutExposed, readLayoutRoutes, readLayoutSim, readLayoutText, writeLayoutText } from "./layout";
 import { isUnderProjectRoot, normalizeProjectRel } from "./spec_client";
 
 // Convert a 1-based UTF-8 byte column (emitted by C++ `fw spec apply`) on `lineText` into a
@@ -167,25 +168,30 @@ export function renameLayoutText(
   if (renameMap.size === 0) return null;
 
   const nodes = readLayoutText(layoutText);
-  const routes = readLayoutRoutes(layoutText);
+  const sim = readLayoutSim(layoutText);
   const exposed = readLayoutExposed(layoutText);
   let changed = false;
 
-  const nextRoutes: typeof routes = {};
-  for (const [edgeKey, pts] of Object.entries(routes)) {
-    const arrow = edgeKey.indexOf(" -> ");
-    if (arrow < 0) {
-      nextRoutes[edgeKey] = pts;
-      continue;
+  const renamed = (routes: Routes): Routes => {
+    const next: Routes = {};
+    for (const [edgeKey, pts] of Object.entries(routes)) {
+      const arrow = edgeKey.indexOf(" -> ");
+      if (arrow < 0) {
+        next[edgeKey] = pts;
+        continue;
+      }
+      const lhs = edgeKey.slice(0, arrow);
+      const rhs = edgeKey.slice(arrow + 4);
+      const nextLhs = rewriteLayoutEndpoint(lhs, instances, renameMap, pluginPrefix);
+      const nextRhs = rewriteLayoutEndpoint(rhs, instances, renameMap, pluginPrefix);
+      const nextKey = `${nextLhs} -> ${nextRhs}`;
+      if (nextKey !== edgeKey) changed = true;
+      next[nextKey] = pts;
     }
-    const lhs = edgeKey.slice(0, arrow);
-    const rhs = edgeKey.slice(arrow + 4);
-    const nextLhs = rewriteLayoutEndpoint(lhs, instances, renameMap, pluginPrefix);
-    const nextRhs = rewriteLayoutEndpoint(rhs, instances, renameMap, pluginPrefix);
-    const nextKey = `${nextLhs} -> ${nextRhs}`;
-    if (nextKey !== edgeKey) changed = true;
-    nextRoutes[nextKey] = pts;
-  }
+    return next;
+  };
+  const nextRoutes = renamed(readLayoutRoutes(layoutText));
+  const nextSim = sim && { nodes: sim.nodes, edges: renamed(sim.edges) };
 
   const nextExposed: typeof exposed = {};
   for (const [group, pins] of Object.entries(exposed)) {
@@ -197,5 +203,5 @@ export function renameLayoutText(
   }
 
   if (!changed) return null;
-  return writeLayoutText(nodes, nextRoutes, nextExposed);
+  return writeLayoutText(nodes, nextRoutes, nextExposed, nextSim);
 }

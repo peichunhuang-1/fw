@@ -18,7 +18,7 @@ demo/
 ├── filesystem/plugins/            自訂的檔案 plugin
 ├── config/  bags/  data/          config://、bags://、data:// 對應的資料夾
 ├── graphs/*.graph.yaml            圖檔
-├── graphs/*.graph.layout.json     畫布上各節點的位置（圖編輯器寫出；不影響執行）
+├── graphs/*.graph.layout.json     畫布上各節點的位置，Real 與 Sim 各一份（圖編輯器寫出；不影響執行）
 ├── graphs/trees/*.tree.yaml       行為樹的樹檔
 ├── systems/*.graph.yaml           組合其他 package 子圖的系統圖（不安裝，見下）
 ├── out/runs/                      執行的錄製檔，每個 session 一個資料夾（Run 與 fw launch 寫出；見錄製）

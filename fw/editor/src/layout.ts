@@ -11,10 +11,37 @@ export type Exposed = Record<string, string[]>;
 
 export const layoutPath = (graphFile: string) => graphFile.replace(/\.yaml$/, "") + ".layout.json";
 
-// Sorted and whole numbers, so that a move is one line in a diff; an edge's line on one line of its own
-export function writeLayoutText(nodes: Positions, edges: Routes = {}, exposed: Exposed = {}): string {
-  const sorted: Positions = {};
-  for (const id of Object.keys(nodes).sort()) sorted[id] = { x: Math.round(nodes[id].x), y: Math.round(nodes[id].y) };
+// Where one target's canvas has the nodes, and the lines of its last automatic layout
+export interface Placed {
+  nodes: Positions;
+  edges: Routes;
+}
+
+const sortedNodes = (nodes: Positions): Positions =>
+  Object.fromEntries(
+    Object.keys(nodes)
+      .sort()
+      .map((id) => [id, { x: Math.round(nodes[id].x), y: Math.round(nodes[id].y) }]),
+  );
+
+// Sorted and whole numbers, so that a move is one line in a diff; an edge's line on one line of its own.
+// sim: the sim target's own places, when they are not the real target's; without them it has the same.
+export function writeLayoutText(
+  nodes: Positions,
+  edges: Routes = {},
+  exposed: Exposed = {},
+  sim: Placed | null = null,
+): string {
+  const own = layoutText(nodes, edges, exposed);
+  if (!sim) return own;
+  const simText = layoutText(sim.nodes, sim.edges, {});
+  if (simText === layoutText(nodes, edges, {})) return own;
+  const inside = simText.replace('  "version": 1,\n', "").trimEnd().replace(/\n/g, "\n  ");
+  return `${own.slice(0, -3)},\n  "sim": ${inside}\n}\n`;
+}
+
+function layoutText(nodes: Positions, edges: Routes, exposed: Exposed): string {
+  const sorted = sortedNodes(nodes);
   const groups: Exposed = {};
   for (const g of Object.keys(exposed).sort()) if (exposed[g].length > 0) groups[g] = [...new Set(exposed[g])].sort();
   const text = JSON.stringify(
@@ -81,14 +108,34 @@ export function readLayoutExposed(text: string): Exposed {
   return out;
 }
 
-export function readLayoutFile(file: string): { text: string; nodes: Positions; edges: Routes; exposed: Exposed } {
+// The sim target's own places; null: it has the real target's
+export function readLayoutSim(text: string): Placed | null {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const { version, sim } = (doc ?? {}) as { version?: unknown; sim?: unknown };
+  if (version !== 1 || typeof sim !== "object" || sim === null) return null;
+  const own = JSON.stringify({ ...sim, version });
+  return { nodes: readLayoutText(own), edges: readLayoutRoutes(own) };
+}
+
+export function readLayoutFile(file: string): Placed & { text: string; exposed: Exposed; sim: Placed | null } {
   let text = "";
   try {
     text = fs.readFileSync(file, "utf8");
   } catch {
-    return { text, nodes: {}, edges: {}, exposed: {} };
+    return { text, nodes: {}, edges: {}, exposed: {}, sim: null };
   }
-  return { text, nodes: readLayoutText(text), edges: readLayoutRoutes(text), exposed: readLayoutExposed(text) };
+  return {
+    text,
+    nodes: readLayoutText(text),
+    edges: readLayoutRoutes(text),
+    exposed: readLayoutExposed(text),
+    sim: readLayoutSim(text),
+  };
 }
 
 // One write at a time, the last one wins; a rename makes it whole for anyone reading

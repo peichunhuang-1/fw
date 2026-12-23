@@ -10,6 +10,7 @@ import { dockerNewArgs, packageNameProblem } from "../../shared/new_project";
 import { fetchText, lastLine, runDocker } from "./docker";
 import type { LocalImage, RemoteRelease, SelfUpdateInfo, VersionChoice } from "./versions";
 import {
+  containersOfArgs,
   DEFAULT_IMAGE_REPO,
   dockerMigrateArgs,
   EDITOR_ID,
@@ -19,6 +20,7 @@ import {
   mergeVersionChoices,
   needsRobotsMigrate,
   oldEditorIsLeftover,
+  parseContainers,
   parseGitHubReleases,
   parseLocalImages,
   readDockerfileFwImage,
@@ -148,6 +150,8 @@ async function newProjectCommand(runsHere: boolean): Promise<void> {
   });
   if (!name) return;
 
+  const folder = path.join(parent, name);
+  const isNew = !fs.existsSync(folder);
   const ids = process.getuid && process.getgid ? { uid: process.getuid(), gid: process.getgid() } : null;
   const res = await vscode.window.withProgress(
     {
@@ -167,7 +171,7 @@ async function newProjectCommand(runsHere: boolean): Promise<void> {
     return;
   }
 
-  const folder = path.join(parent, name);
+  if (isNew) await offerOldContainersRemoval(folder);
   const uri = vscode.Uri.file(folder);
   const openContainer = "Open in Container";
   const openLocal = "Open Folder";
@@ -181,6 +185,29 @@ async function newProjectCommand(runsHere: boolean): Promise<void> {
   } else if (action === openLocal) {
     await vscode.commands.executeCommand("vscode.openFolder", uri);
   }
+}
+
+/** The dev containers of a deleted project whose path the new one has: they show that one's folder, which is empty now. */
+async function offerOldContainersRemoval(folder: string): Promise<void> {
+  const res = await runDocker(containersOfArgs(folder));
+  const old = res.ok ? parseContainers(res.stdout) : [];
+  if (old.length === 0) return;
+  const list = old.map((c) => c.name + (c.running ? " (running)" : "")).join(", ");
+  const remove = "Remove Old Container";
+  const pick = await vscode.window.showWarningMessage(
+    `An earlier project in ${folder} was deleted, and its dev container is still there: ${list}.`,
+    {
+      modal: true,
+      detail:
+        "The new project would open in that container and show no files. Removing it also removes what was installed " +
+        "or saved only inside it. If you keep it, run Dev Containers: Rebuild Container after opening the project.",
+    },
+    remove,
+  );
+  if (pick !== remove) return;
+  const removed = await runDocker(["rm", "--force", ...old.map((c) => c.id)]);
+  if (!removed.ok)
+    void vscode.window.showErrorMessage(`fw: The old container was not removed: ${lastLine(removed.stderr)}`);
 }
 
 /** Opens the project in its dev container. Without the Dev Containers extension it offers to install it: opened on

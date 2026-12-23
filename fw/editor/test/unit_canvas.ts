@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { InternalNode } from "@xyflow/react";
 import { parseGraph } from "../src/graph_model";
-import { layoutPath, readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
+import {
+  layoutPath,
+  readLayoutExposed,
+  readLayoutRoutes,
+  readLayoutSim,
+  readLayoutText,
+  writeLayoutText,
+} from "../src/layout";
 import type { EdgeFocus } from "../webview/edge_focus";
 import { edgesInFocus, focusOf } from "../webview/edge_focus";
 import { autoLayout } from "../webview/elk_layout";
@@ -174,6 +181,34 @@ test("the layout file keeps the edges' lines, each on a line of its own", () => 
     },
   );
   assert.deepEqual(readLayoutRoutes(writeLayoutText({ a: { x: 0, y: 0 } })), {});
+});
+
+test("the layout file keeps the sim target's own places in a section of their own, only when they differ", () => {
+  const nodes = { a: { x: 0, y: 0 }, b: { x: 5, y: 6 } };
+  const edges: Record<string, [number, number][]> = {
+    "a->b": [
+      [1, 2],
+      [3, 2],
+    ],
+  };
+  const exposed = { loop: ["a.joint"] };
+  const real = writeLayoutText(nodes, edges, exposed);
+  assert.equal(readLayoutSim(real), null, "a file from before: the sim target has the real one's");
+  assert.equal(writeLayoutText(nodes, edges, exposed, { nodes, edges }), real, "the same places are not written twice");
+  const sim = { nodes: { a: { x: 9, y: 9 }, "@world": { x: -400, y: 0 } }, edges: {} };
+  for (const e of [edges, {}])
+    for (const x of [exposed, {}]) {
+      const both = writeLayoutText(nodes, e, x, sim);
+      assert.ok(both.startsWith(writeLayoutText(nodes, e, x).slice(0, -3)), "what the real target has is as it was");
+      assert.deepEqual(readLayoutText(both), nodes);
+      assert.deepEqual(readLayoutRoutes(both), e);
+      assert.deepEqual(readLayoutExposed(both), x);
+      assert.deepEqual(readLayoutSim(both), sim);
+    }
+  const routed = writeLayoutText(nodes, edges, {}, { nodes: sim.nodes, edges });
+  assert.deepEqual(readLayoutSim(routed)!.edges, edges);
+  for (const bad of ["", "{", '{"version":2,"sim":{"nodes":{}}}', '{"version":1,"nodes":{},"sim":3}'])
+    assert.equal(readLayoutSim(bad), null, bad);
 });
 
 // Whether a line in right angles stays out of a node, its two ends aside
@@ -429,6 +464,12 @@ test("auto layout: the robot's node with the rest, and room between the blocks o
     `the layers of a box as far apart as the graph's: ${JSON.stringify(laid.nodes)}`,
   );
   assert.equal(Object.keys(laid.routes).length, 2, "the line from the robot too, across the box's side");
+  // The first column is the robot's, whatever comes before the blocks it feeds
+  assert.ok(
+    laid.nodes.every((n) => n.id === "@world" || n.x >= at.get("@world")!.x + 180),
+    JSON.stringify(laid.nodes),
+  );
+  assert.deepEqual(await autoLayout(parsed.graph, internal, { margin: 18, title: 30 }), laid, "the same again");
 });
 
 test("the magnifier draws at a zoom where text reads, and comes up only where it does not already", () => {
