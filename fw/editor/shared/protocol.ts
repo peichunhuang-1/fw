@@ -286,7 +286,11 @@ export interface GraphGroup {
   jitterWarn: string | null;
   rtPriority: number | null;
   cpu: number | null;
+  at?: { x: number; y: number }; // where its folded node is, once the layout file says; else its blocks' corner
 }
+
+// A group's folded node, by its group: also its name in the layout file. A block's name has no colon.
+export const LOOP_ID = "loop:";
 
 export interface PaletteItem {
   group: string; // a package, built-in, or tree

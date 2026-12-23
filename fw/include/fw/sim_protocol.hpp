@@ -9,8 +9,11 @@
 
 namespace fw::sim_protocol {
 
-inline constexpr int proto = 1;     // "proto" in every control message
-inline constexpr int fw_robot = 1;  // the format of a robot description (robot.yaml's fw_robot:)
+inline constexpr int proto = 1;  // "proto" in every control message
+// The format of a robot description (robot.yaml's fw_robot:): the newest, and the oldest that is read too. From 2 on a
+// reader skips an entry whose kind it does not know, with a warning, so a new kind does not raise it.
+inline constexpr int fw_robot = 2;
+inline constexpr int fw_robot_oldest = 1;
 
 // A topic of the protocol. All are reliable; a latched one is transient_local, the others volatile.
 struct Topic {

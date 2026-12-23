@@ -116,9 +116,9 @@ test("sim: the world node, the blocks' bindings and targets, and a block only in
   const before = parseGraph(SIM_GRAPH).graph!;
   assert.equal(before.world!.resources, null);
   assert.equal(before.blocks.find((x) => x.id === "truth")!.outputs[0].type, null);
-  // Not placed: right of everything
+  // Not placed: left of everything, and as high as the highest: nothing is under it
   const auto = parseGraph(SIM_GRAPH, null, {}, [], SIM).graph!;
-  assert.ok(auto.world!.x > Math.max(...auto.blocks.map((x) => x.x)));
+  assert.ok(auto.world!.x + 300 < Math.min(...auto.blocks.map((x) => x.x)));
   // A graph with no robot has one not chosen yet, for both targets
   const bare = parseGraph(HEAD + "      a: { algorithm: fw/Not }\n").graph!.world;
   assert.equal(bare.none, true);

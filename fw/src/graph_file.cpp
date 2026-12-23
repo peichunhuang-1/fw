@@ -1291,6 +1291,10 @@ private:
                     errors_.insert(errors_.end(), rf.errors.begin(), rf.errors.end());
                     diagnostics_.insert(diagnostics_.end(), rf.diagnostics.begin(), rf.diagnostics.end());
                 } else {
+                    for (auto& d : rf.diagnostics) {  // what it skipped
+                        warnings_.push_back(d.message);
+                        diagnostics_.push_back(std::move(d));
+                    }
                     if (!r.kind.empty() && rf.robot->name != r.kind)
                         error(x, what + ": kind is " + r.kind + ", and " + (actual_rp / "robot.yaml").string() +
                                      " is the robot " + rf.robot->name);

@@ -10,7 +10,7 @@ Each of the two contracts carries a version:
 
 | Contract | Version | On a mismatch |
 |---|---|---|
-| Robot description `robot.yaml` | `fw_robot: 1` | The reader refuses the file and names both versions |
+| Robot description `robot.yaml` | `fw_robot: 2` (`fw_robot: 1` is read too) | The reader refuses the file and names both versions |
 | Control messages (this page) | `proto: 1` | The fw box fails to start and names both versions |
 
 A version goes up only for an incompatible change. A new optional field keeps the version; a reader ignores fields it does not know.
@@ -43,6 +43,12 @@ truth: [base_link]                 # links that give ground truth
 - `frame` is the messages' `header.frame_id`, and the link it belongs to in the simulator. How the world maps it to an object in the simulator (a USD prim, say) is the world's business; an entry may carry fields of its own for that (`prim:`, say), which fw ignores.
 - `rate` is in Hz. A `joint_state` without a `rate` is published at every physics step.
 - Every other key (assets other than `model`, meshes) belongs to the world; fw does not read them.
+
+### Versions and kinds a reader does not know
+
+- A reader that meets a sensor or actuator `kind` it does not know skips that entry with a warning, and uses the rest of the file. A graph that binds to a skipped entry gets the usual error (the robot has no such entry). A new kind therefore no longer raises `fw_robot`.
+- `fw_robot: 2` has the same format as `1`, and means that the file may have kinds an older version does not know. An older version that reads only `1` (fw 0.2, fw_sim 0.1) refuses the whole file over a kind it does not know; with `2` it says that the versions differ. A file with only the kinds in the tables below can stay at `1`, which old and new versions read.
+- In `/fw_sim/world`'s `instances`, `fw_robot` is the version written in that robot's file.
 
 ### Kinds and message types
 

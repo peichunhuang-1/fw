@@ -15,7 +15,7 @@ import type {
   RosName,
   Target,
 } from "../shared/protocol";
-import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
+import { HARDWARE_HANDLE, LOOP_ID, WORLD_ID } from "../shared/protocol";
 import type { SubgraphInfo, SubgraphPortInfo } from "../shared/subgraph_info";
 import type { TreeInfo } from "../shared/tree_info";
 import type { HardwareInfo, RobotInfo, SimInfo } from "./check";
@@ -25,6 +25,7 @@ import { FILE_RESOURCE, rosNeeds } from "./manifest";
 const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree", "subgraph"];
 const TREE_STATUS = "fw/BtStatus"; // what a behavior block's built-in status output carries
 const COLUMN = 300;
+const WORLD_COLUMN = 400; // the robot node is wider than a block, and a box's frame stands out from its blocks
 const ROW_GAP = 40;
 const BAND_GAP = 110; // enough for two frames' margins and a title
 const NODE_HEAD = 56;
@@ -455,6 +456,7 @@ export function parseGraph(
       jitterWarn: asText(g.jitter_warn),
       rtPriority: int(g.rt_priority),
       cpu: int(g.cpu),
+      ...(layout[LOOP_ID + id] ? { at: { ...layout[LOOP_ID + id] } } : {}),
     });
   }
 
@@ -476,10 +478,12 @@ export function parseGraph(
 export function positionsOf(graph: GraphView): Positions {
   const out: Positions = {};
   for (const n of [...graph.blocks, ...graph.resources, ...graph.uris, graph.world]) out[n.id] = { x: n.x, y: n.y };
+  for (const g of graph.groups) if (g.at) out[LOOP_ID + g.id] = { ...g.at };
   return out;
 }
 
-// The world node: where the layout file has it, else a column right of everything, at the top. No robot yet: below
+// The world node: where the layout file has it, else a column left of everything, at the top: nothing is under it, however
+// tall it gets, and its hardware goes out to the right. No robot yet: below
 // everything, at the left, out of the way of what flows left to right (and the graph no wider for it).
 function placeWorld(graph: GraphView, layout: Positions) {
   const w = graph.world;
@@ -496,7 +500,7 @@ function placeWorld(graph: GraphView, layout: Positions) {
     w.y = all.length > 0 ? Math.max(...all.map((n) => n.y + NODE_HEAD + PORT_ROW * ports(n))) + BAND_GAP : 0;
     return;
   }
-  w.x = all.length > 0 ? Math.max(...all.map((n) => n.x)) + COLUMN : 0;
+  w.x = all.length > 0 ? Math.min(...all.map((n) => n.x)) - WORLD_COLUMN : 0;
   w.y = all.length > 0 ? Math.min(...all.map((n) => n.y)) : 0;
 }
 

@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <regex>
+#include <set>
 #include <sstream>
 
 #include <yaml-cpp/yaml.h>
@@ -50,12 +51,13 @@ public:
             error(root, "robot.yaml is a YAML mapping (fw_robot, name, model, sensors, actuators, truth)");
             return finish(std::move(r), std::nullopt);
         }
-        const std::string version = std::to_string(sim_protocol::fw_robot);
+        const std::string oldest = std::to_string(sim_protocol::fw_robot_oldest);
         if (!root["fw_robot"]) {
-            error(root, "fw_robot is required (fw_robot: " + version + ")");
-        } else if (auto v = integer(root["fw_robot"], "fw_robot"); v && *v != sim_protocol::fw_robot) {
-            error(root["fw_robot"],
-                  "fw_robot " + std::to_string(*v) + " is not supported; this fw reads fw_robot " + version);
+            error(root, "fw_robot is required (fw_robot: " + oldest + ")");
+        } else if (auto v = integer(root["fw_robot"], "fw_robot");
+                   v && (*v < sim_protocol::fw_robot_oldest || *v > sim_protocol::fw_robot)) {
+            error(root["fw_robot"], "fw_robot " + std::to_string(*v) + " is not supported; this fw reads fw_robot " +
+                                        oldest + " to " + std::to_string(sim_protocol::fw_robot));
         }
         if (!root["name"]) {
             error(root, "name is required: the robot's kind, e.g. name: rover");
@@ -82,8 +84,10 @@ public:
     }
 
 private:
+    std::set<std::string> skipped_;  // entries of a kind not known here: their names are taken all the same
+
     void add(const YAML::Node& at, RobotDescription& s, const std::string& name, RobotDescription::Resource res) {
-        if (!s.resources.emplace(name, std::move(res)).second)
+        if (skipped_.count(name) || !s.resources.emplace(name, std::move(res)).second)
             error(at,
                   "'" + name + "' is named twice; the names of sensors, actuators and truth are unique in the file");
     }
@@ -207,11 +211,17 @@ private:
                 if (e["scan"]) scan = boolean(e["scan"], w + " scan").value_or(false);
                 type = robot_kind_type(*kind, actuator, scan);
                 if (type.empty()) {
-                    error(e["kind"],
-                          w + ": unknown " + (actuator ? "actuator" : "sensor") + " kind '" + *kind + "' (" +
-                              (actuator ? "joint_position, joint_velocity, joint_effort, base_twist or custom"
-                                        : "imu, camera, depth, lidar, joint_state, odometry, gps or custom") +
-                              ")");
+                    // A robot written for a newer fw still drives what this one knows (sim-protocol.md, fw_robot 2)
+                    warning(e["kind"],
+                            w + " is skipped: this fw does not know the " + (actuator ? "actuator" : "sensor") +
+                                " kind '" + *kind + "' (" +
+                                (actuator ? "joint_position, joint_velocity, joint_effort, base_twist or custom"
+                                          : "imu, camera, depth, lidar, joint_state, odometry, gps or custom") +
+                                ")");
+                    if (s.resources.count(name) || !skipped_.insert(name).second)
+                        error(kv.first, "'" + name +
+                                            "' is named twice; the names of sensors, actuators and truth are "
+                                            "unique in the file");
                     continue;
                 }
             }

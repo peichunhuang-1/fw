@@ -35,7 +35,8 @@ import threading
 import time
 
 PROTO = 1
-FW_ROBOT = 1
+FW_ROBOT = 2  # the newest; every version from FW_ROBOT_OLDEST on is read
+FW_ROBOT_OLDEST = 1
 # The protocol's topics (sim-protocol.md, control messages): name -> (latched, depth). All are reliable, and a latched
 # one is transient_local. include/fw/sim_protocol.hpp has the same table; tests/check_sim_protocol.py compares them.
 TOPICS = {
@@ -78,7 +79,8 @@ class RobotError(Exception):
 
 
 def load_robot(path):
-    """Read and check a robot.yaml (fw_robot: 1). Raises RobotError with the reason."""
+    """Read and check a robot.yaml. Raises RobotError with the reason; an entry of a kind this world does not know is
+    skipped, with a warning on stderr."""
     import yaml
 
     try:
@@ -90,8 +92,9 @@ def load_robot(path):
         raise RobotError(f"{path}: not YAML: {e}") from e
     if not isinstance(doc, dict):
         raise RobotError(f"{path}: expected a map at the top")
-    if doc.get("fw_robot") != FW_ROBOT:
-        raise RobotError(f"{path}: fw_robot is {doc.get('fw_robot')!r}, this world reads fw_robot: {FW_ROBOT}")
+    version = doc.get("fw_robot")
+    if type(version) is not int or not FW_ROBOT_OLDEST <= version <= FW_ROBOT:
+        raise RobotError(f"{path}: fw_robot is {version!r}, this world reads fw_robot: {FW_ROBOT_OLDEST} to {FW_ROBOT}")
     name = doc.get("name")
     if not isinstance(name, str) or not NAME.match(name):
         raise RobotError(f"{path}: name must be [a-z0-9_]+, got {name!r}")
@@ -106,8 +109,11 @@ def load_robot(path):
             if n in seen:
                 raise RobotError(f"{where}: the name is used twice")
             seen.add(n)
-            if not isinstance(e, dict) or e.get("kind") not in kinds:
+            if not isinstance(e, dict) or not isinstance(e.get("kind"), str):
                 raise RobotError(f"{where}: kind must be one of {', '.join(kinds)}")
+            if e["kind"] not in kinds:
+                print(f"{where} is skipped: this world does not know the kind {e['kind']!r}", file=sys.stderr)
+                continue
             if e["kind"] == "custom" and not e.get("type"):
                 raise RobotError(f"{where}: a custom entry needs type:")
             if e["kind"].startswith("joint") and not e.get("joints"):
@@ -123,6 +129,7 @@ def load_robot(path):
         raise RobotError(f"{path}: hardware is a map: name -> {{value, unit, doc}}")
     return {
         "name": name,
+        "fw_robot": version,
         "path": os.path.abspath(path),
         "sensors": sensors,
         "actuators": actuators,
@@ -369,7 +376,7 @@ class Instance:
         return {
             "ns": self.ns,
             "robot": r["name"],
-            "fw_robot": FW_ROBOT,
+            "fw_robot": r["fw_robot"],
             "sensors": {
                 n: {
                     "kind": e["kind"],

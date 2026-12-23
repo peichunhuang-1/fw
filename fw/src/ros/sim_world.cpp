@@ -119,9 +119,11 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
         for (const auto& i : w["instances"])
             if (str(i["ns"]) == robot.instance) chosen.reset(i);
     }
-    if (str(chosen["fw_robot"]) != std::to_string(sim_protocol::fw_robot))
+    const auto version = chosen["fw_robot"].as<int>(0);
+    if (version < sim_protocol::fw_robot_oldest || version > sim_protocol::fw_robot)
         return "the world's '" + robot.instance + "' is described with fw_robot " + str(chosen["fw_robot"]) +
-               "; this fw reads fw_robot " + std::to_string(sim_protocol::fw_robot);
+               "; this fw reads fw_robot " + std::to_string(sim_protocol::fw_robot_oldest) + " to " +
+               std::to_string(sim_protocol::fw_robot);
     // Its hardware: as its robot.yaml writes it; none and {} are the same. Read as robot.yaml is.
     {
         YAML::Emitter out;

@@ -6,14 +6,15 @@
 // overrides; the subclass's constructor reads the document (reparse) and starts what it loads.
 import * as path from "node:path";
 import * as vscode from "vscode";
-import type { CanvasToPage, Positions, Probe } from "../shared/protocol";
+import type { CanvasToPage, Positions, Probe, Target } from "../shared/protocol";
+import { WORLD_ID } from "../shared/protocol";
 import { BUILD_TIMEOUT_MS, pickTypeRow } from "./block_ui";
 import type { FwRun } from "./fw_process";
 import { runFw } from "./fw_process";
 import type { GraphEditor } from "./graph_editor";
 import type { EditResult } from "./graph_edits";
 import { minimalChange } from "./graph_edits";
-import type { Exposed, Routes } from "./layout";
+import type { Exposed, Placed, Routes } from "./layout";
 import { layoutPath, LayoutWriter, readLayoutFile, writeLayoutText } from "./layout";
 import type { Manifest } from "./manifest";
 import type { Choice, TypeRow } from "./new_block";
@@ -68,6 +69,11 @@ export abstract class CanvasSession<ToPage> {
   protected viewOnly: string | null = null;
   protected layout: Positions;
   protected routes: Routes;
+  // A graph's canvas has a layout for each target: layout and routes are those of the one it shows. other: the other
+  // one's; null: the sim target has none of its own, and goes where the real one's nodes go
+  private shows: Target = "real";
+  private other: Placed | null = null;
+  private followed = ""; // the sim target's places as they were taken from the real one's: as long as they are the same, it follows
   protected exposed: Exposed = {};
   protected layoutText: string;
   private layoutWriter: LayoutWriter;
@@ -84,6 +90,7 @@ export abstract class CanvasSession<ToPage> {
     const read = readLayoutFile(this.layoutFile);
     this.layout = read.nodes;
     this.routes = read.edges;
+    this.other = read.sim;
     if (exposedPorts) this.exposed = read.exposed;
     this.layoutText = read.text;
     this.layoutWriter = new LayoutWriter(this.layoutFile, (m) => editor.log.appendLine(m));
@@ -233,6 +240,7 @@ export abstract class CanvasSession<ToPage> {
   protected placeNew(id: string, x: number, y: number) {
     this.fixPositions();
     this.layout[id] = { x, y };
+    if (this.other) this.other.nodes[id] = { x, y }; // new under both targets
     this.keepLayout();
   }
 
@@ -263,9 +271,43 @@ export abstract class CanvasSession<ToPage> {
     this.keepLayout();
   }
 
+  // The sim target's places while it has none of its own: the real one's, but for the robot node, which is much taller
+  // there and would cover what is under it. It goes where a graph without a layout has it.
+  private follow(real: Placed): Placed {
+    const sim = structuredClone(real);
+    delete sim.nodes[WORLD_ID];
+    this.followed = writeLayoutText(sim.nodes, sim.edges);
+    return sim;
+  }
+  private follows(sim: Placed): boolean {
+    return writeLayoutText(sim.nodes, sim.edges) === this.followed;
+  }
+
+  // The canvas shows the other target: its places
+  protected showLayoutOf(target: Target) {
+    if (target === this.shows) return;
+    const left = { nodes: this.layout, edges: this.routes };
+    const next = this.other ?? this.follow(left);
+    this.shows = target;
+    this.other = target === "real" && this.follows(left) ? null : left;
+    this.layout = next.nodes;
+    this.routes = next.edges;
+    this.reparse();
+  }
+
+  // A node's place under a new name, under both targets; the old name stays until the file is saved, for an undo
+  protected renamePlace(from: string, to: string, at: { x: number; y: number }) {
+    this.layout[to] = at;
+    const there = this.other?.nodes[from];
+    if (there) this.other!.nodes[to] = there;
+  }
+
   protected keepLayout() {
     if (this.viewOnly !== null) return; // where the nodes are stays in this view: the package's folder is not ours
-    const text = writeLayoutText(this.layout, this.routes, this.exposed);
+    const shown = { nodes: this.layout, edges: this.routes };
+    const [real, sim] =
+      this.shows === "real" ? [shown, this.other] : [this.other ?? shown, this.follows(shown) ? null : shown];
+    const text = writeLayoutText(real.nodes, real.edges, this.exposed, sim);
     if (text === this.layoutText) return;
     this.layoutText = text;
     void this.layoutWriter.write(text);
@@ -275,13 +317,15 @@ export abstract class CanvasSession<ToPage> {
   private pruneLayout() {
     const here = this.positionsNow();
     if (!here) return;
-    const kept: Positions = {};
-    for (const id of Object.keys(this.layout)) if (id in here) kept[id] = this.layout[id];
-    this.layout = kept;
     const edges = new Set(this.edgesNow().map((e) => e.id));
-    for (const id of Object.keys(this.routes)) if (!edges.has(id)) delete this.routes[id];
+    const prune = ({ nodes, edges: routes }: Placed): Placed => ({
+      nodes: Object.fromEntries(Object.entries(nodes).filter(([id]) => id in here)),
+      edges: Object.fromEntries(Object.entries(routes).filter(([id]) => edges.has(id))),
+    });
+    ({ nodes: this.layout, edges: this.routes } = prune({ nodes: this.layout, edges: this.routes }));
+    if (this.other) this.other = prune(this.other);
     this.pruneExposed();
-    if (Object.keys(kept).length > 0 || this.layoutText !== "") this.keepLayout();
+    if (Object.keys(this.layout).length > 0 || this.layoutText !== "") this.keepLayout();
   }
 
   // The ports shown on groups' folded nodes that no longer stand (a graph's)
@@ -292,8 +336,11 @@ export abstract class CanvasSession<ToPage> {
     if (read.text === this.layoutText) return;
     // During a write of ours the file may hold what we wrote before; the last write puts it right
     this.layoutText = read.text;
-    this.layout = read.nodes;
-    this.routes = read.edges;
+    const real = { nodes: read.nodes, edges: read.edges };
+    const shown = this.shows === "sim" ? (read.sim ?? this.follow(real)) : real;
+    this.layout = shown.nodes;
+    this.routes = shown.edges;
+    this.other = this.shows === "sim" ? real : read.sim;
     if (this.exposedPorts) this.exposed = read.exposed;
     this.reparse();
   }

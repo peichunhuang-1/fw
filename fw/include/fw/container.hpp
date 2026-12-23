@@ -129,7 +129,7 @@ struct HardwareEntry {
 };
 using Hardware = std::map<std::string, HardwareEntry>;
 
-// What a robot offers a graph (sim-protocol.md): its robot.yaml (fw_robot: 1), or the world's description of one of
+// What a robot offers a graph (sim-protocol.md): its robot.yaml, or the world's description of one of
 // its instances
 struct RobotDescription {
     // A sensor, actuator or ground truth of the robot, by the name a block's sim: binds a port to

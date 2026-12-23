@@ -54,7 +54,7 @@ import {
   SPEC_MINOR,
 } from "../shared/spec_protocol";
 import { declaredParams, ownHeaders, tagTypes, typeTag } from "../shared/type_tags";
-import { readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
+import { readLayoutExposed, readLayoutRoutes, readLayoutSim, readLayoutText, writeLayoutText } from "../src/layout";
 import {
   buildLibraryGroups,
   discoverProjectRoots,
@@ -1084,6 +1084,15 @@ test("renameLayoutText updates edges and exposed pins only for matching instance
     [1, 1],
     [2, 2],
   ]);
+
+  // The sim target's own lines are renamed too, also when only they have the port
+  const line: [number, number][] = [
+    [0, 0],
+    [10, 10],
+  ];
+  const simOnly = writeLayoutText({ a: { x: 1, y: 2 } }, {}, {}, { nodes: {}, edges: { "proc.imu -> a.in": line } });
+  const simUpdated = renameLayoutText(simOnly, new Set(["proc"]), [{ from: "imu", to: "imu_raw" }]);
+  assert.deepEqual(readLayoutSim(simUpdated!)!.edges, { "proc.imu_raw -> a.in": line });
 
   // No-op when nothing matches or invalid JSON
   assert.equal(renameLayoutText(layout, new Set(["nobody"]), [{ from: "imu", to: "imu_raw" }]), null);

@@ -1,8 +1,9 @@
 // What a tab shows of the graph. The graph's tab draws each control-loop group as one node, its
 // blocks folded into it; a group's own tab shows its blocks and the lines between them. The file stays as it is.
 import type { GraphBlock, GraphEdge, GraphPort, GraphView, Target } from "../shared/protocol";
+import { LOOP_ID } from "../shared/protocol";
 
-export const LOOP_ID = "loop:"; // a block's name has no colon
+export { LOOP_ID };
 export const isLoopId = (id: string) => id.startsWith(LOOP_ID) && !id.includes("://");
 export const loopGroup = (id: string) => id.slice(LOOP_ID.length);
 
@@ -98,7 +99,7 @@ function foldedAt(members: GraphBlock[], inputs: number, outputs: number, others
 }
 
 // The graph with each group folded into one node, showing its pins; what only joins its blocks to each other is in its
-// own tab. It is where its blocks' corner is, unless a node that is not one of them is there (the corner of the
+// own tab. It is where the layout file has it; not there yet, where its blocks' corner is, unless a node that is not one of them is there (the corner of the
 // members' box can be another block's place); then where one of its
 // blocks is, the first that leaves every other node clear.
 export function foldGroups(
@@ -141,7 +142,7 @@ export function foldGroups(
       sim: {},
       targets: null,
       simPorts: null,
-      ...foldedAt(members, pins.inputs.length, pins.outputs.length, others),
+      ...(g.at ?? foldedAt(members, pins.inputs.length, pins.outputs.length, others)),
     });
     others.push(blockRect(folded[folded.length - 1]));
   }
@@ -176,7 +177,8 @@ export function groupOnly(graph: GraphView, group: string): GraphView | null {
   };
 }
 
-// Where a folded node goes, its blocks go with it, each as far
+// Where a folded node goes, its blocks go with it, their corner to where it is: the same place asked for twice gives the
+// same places twice
 export function unfoldMoves(
   graph: GraphView,
   folded: GraphView,
@@ -185,11 +187,11 @@ export function unfoldMoves(
   const owner = foldedInto(graph);
   return moves.flatMap((m) => {
     if (!isLoopId(m.id)) return [m];
-    const was = folded.blocks.find((b) => b.id === m.id);
-    if (!was) return [];
-    return graph.blocks
-      .filter((b) => owner.get(b.id) === m.id)
-      .map((b) => ({ id: b.id, x: b.x + m.x - was.x, y: b.y + m.y - was.y }));
+    if (!folded.blocks.some((b) => b.id === m.id)) return [];
+    const members = graph.blocks.filter((b) => owner.get(b.id) === m.id);
+    const dx = m.x - Math.min(...members.map((b) => b.x));
+    const dy = m.y - Math.min(...members.map((b) => b.y));
+    return [m, ...members.map((b) => ({ id: b.id, x: b.x + dx, y: b.y + dy }))];
   });
 }
 

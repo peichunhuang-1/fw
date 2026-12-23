@@ -22,6 +22,7 @@
 | 樹沒有輸出 | 葉節點必要的輸入是否一直沒有值；統計中的 `missing_input` |
 | 樹的根節點停在 RUNNING | 是否有新的資料引發 tick（[樹檔](../concepts/behavior-tree.md#樹檔)） |
 | 圖、樹或錄製檔的分頁一直停在「Loading…」，或說畫不出來（could not be drawn） | 關掉分頁再打開，或按 **Draw again**；檔案沒有被改動。如果又發生，Output 面板有錯誤內容：`fw` 頻道，錄製檔則是 `fw viewer` 頻道 |
+| 刪掉專案、在同一路徑重新建立後，VS Code 在 container 裡看不到任何檔案 | 開到的是舊專案的 container，它掛載的是已刪除的資料夾；檔案都還在主機上。在那個視窗執行 **Dev Containers: Rebuild Container**。fw-host 的 `fw: New project…` 建立專案時會找出這種舊 container，並詢問是否移除 |
 | 編輯器本身異常 | Output 面板的 `fw` 頻道；`Developer: Toggle Developer Tools` 的 Console |
 
 ## handler 一直不執行

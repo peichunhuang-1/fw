@@ -1,6 +1,7 @@
 #pragma once
 
-// The robot description robot.yaml (sim-protocol.md, fw_robot: 1): what a robot offers a graph under the sim target.
+// The robot description robot.yaml (sim-protocol.md, fw_robot: 1 and 2): what a robot offers a graph under the sim
+// target.
 //
 // The file belongs to the robot's repository and to the world as much as to fw, so keys fw does not read (a world's
 // prim:, assets, meshes) are not errors; only what fw reads is checked.
@@ -16,7 +17,9 @@ struct RobotFileResult {
     // Set when there are no errors
     std::optional<RobotDescription> robot;
     std::vector<std::string> errors;
-    std::vector<Diagnostic> diagnostics;  // Diagnostic::file is the path as given
+    // The errors, and as warnings the sensors and actuators skipped for a kind this fw does not know. Diagnostic::file
+    // is the path as given.
+    std::vector<Diagnostic> diagnostics;
 };
 
 // Reads robot.yaml at path; messages name the path as given
