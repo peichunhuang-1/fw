@@ -95,9 +95,9 @@ private:
 // sim: (g, not null) whether it may run in it and the robot it would drive, and whether the world publishes each sensor
 // topic the graph binds and subscribes to each command topic; whether /clock moves, and how fast against the wall.
 struct WorldProbe {
-    std::string world;    // its /fw_sim/world (JSON); empty: none within the timeout
-    std::string problem;  // why the graph may not run in it; empty: it may (or no graph)
-    std::string instance; // the robot the graph would drive
+    std::string world;       // its /fw_sim/world (JSON); empty: none within the timeout
+    std::string problem;     // why the graph may not run in it; empty: it may (or no graph)
+    std::string instance;    // the robot the graph would drive
     std::size_t clocks = 0;  // /clock messages while watched
     double clock_rate = 0;   // of them, per second
     double rtf = 0;          // simulated seconds per wall second while watched

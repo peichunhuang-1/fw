@@ -1,6 +1,6 @@
 #pragma once
 
-// Filesystem plugins (§4.8): a URI prefix x:// is the project folder <root>/x/; the plugin turns what is there into
+// Filesystem plugins: a URI prefix x:// is the project folder <root>/x/; the plugin turns what is there into
 // typed outputs that the graph connects to blocks (vocab://ORBvoc.bin -> tracking.vocab). One instance per
 // (URI, box). Its callbacks take a PluginContext and send with ctx.emit, in configure or later (its own threads).
 //
@@ -23,7 +23,7 @@
 // The PluginContext& of a callback is valid during that callback; a thread of the plugin's own sends through
 // ctx.keep(), valid until the plugin's ON_CLEANUP returned (the plugin stops its threads before that).
 //
-// Write ports (§4.8): a plugin that writes declares trigger inputs with ON, an optional ON_EOS and write confirmation
+// Write ports: a plugin that writes declares trigger inputs with ON, an optional ON_EOS and write confirmation
 // with SERVES; its handlers take fw::PluginContext& first and have no USES / EMITS. They run on the plugin's own
 // writer thread (never a worker), in arrival order across ports, and never at the same time as its other callbacks.
 // A write port must declare its QUEUE (the graph may override it on the connection); any drop makes it degraded.
@@ -56,7 +56,7 @@ class PluginContext {
 public:
     virtual ~PluginContext() = default;
 
-    virtual const std::string& uri() const = 0;       // as the graph writes it, e.g. config://cam.yaml#/left
+    virtual const std::string& uri() const = 0;  // as the graph writes it, e.g. config://cam.yaml#/left
     // The file it names: <project root>/<prefix>/<path>, with {box} (the box's name) and {start} (the system time of
     // this configure, YYYYmmdd-HHMMSS) filled in
     virtual const std::string& path() const = 0;
@@ -65,12 +65,12 @@ public:
     // The input this instance feeds (a factory-made plugin such as config:// decodes for its parameter type)
     virtual const InputPortDesc& target() const = 0;
 
-    virtual const std::string& root() const = 0;      // the project root (§5)
+    virtual const std::string& root() const = 0;  // the project root
 
-    // Reports the plugin's health (§5); writes a warning to the box's log. A write that failed reports degraded or
-    // error with the reason (it is the plugin's last error in the statistics, §4.8)
+    // Reports the plugin's health; writes a warning to the box's log. A write that failed reports degraded or
+    // error with the reason (it is the plugin's last error in the statistics)
     virtual void report(Health h, std::string message) = 0;
-    // A write handler wrote this many bytes (the plugin's write statistics, §4.8)
+    // A write handler wrote this many bytes (the plugin's write statistics)
     virtual void wrote(std::size_t bytes) = 0;
     // What feeds a write port: "block.port" and its output (type, .msg form, serialization); port null when
     // nothing is connected
@@ -83,18 +83,19 @@ public:
     virtual void warn(const std::string& message) = 0;
     // The same context for the plugin's own threads, valid until its ON_CLEANUP returned
     virtual std::shared_ptr<PluginContext> keep() const = 0;
-    // config:// in a sub-graph instance whose config pin is connected: its overrides (plan 2026-12-07 §1.3 B); null
+    // config:// in a sub-graph instance whose config pin is connected: its overrides; null
     // when none
     virtual const ConfigOverrides* overrides() const { return nullptr; }
 
-    // The current value of the PARAMS port (§4.8)
+    // The current value of the PARAMS port
     template <class T>
     Msg<T> params() const {
         for (const auto& in : descriptor().inputs)
             if (in.name == "params" && in.params) {
                 if (in.type != type_id<T>())
-                    throw std::invalid_argument("fw: plugin '" + descriptor().name + "' declares PARAMS(" + std::string(in.type) +
-                                                "), not PARAMS(" + std::string(type_id<T>()) + ")");
+                    throw std::invalid_argument("fw: plugin '" + descriptor().name + "' declares PARAMS(" +
+                                                std::string(in.type) + "), not PARAMS(" + std::string(type_id<T>()) +
+                                                ")");
                 return Msg<T>::from_any(params_any());
             }
         throw std::invalid_argument("fw: plugin '" + descriptor().name + "' declares no PARAMS");
@@ -120,7 +121,8 @@ private:
             if (outs[i].name == port) {
                 if (outs[i].type != type)
                     throw std::invalid_argument("fw: plugin '" + descriptor().name + "' emits " + std::string(type) +
-                                                " on '" + std::string(port) + "', declared as " + std::string(outs[i].type));
+                                                " on '" + std::string(port) + "', declared as " +
+                                                std::string(outs[i].type));
                 return i;
             }
         throw std::invalid_argument("fw: plugin '" + descriptor().name + "' has no output '" + std::string(port) + "'");
@@ -137,7 +139,10 @@ public:
         : hooks_(std::move(hooks)), thunks_(std::move(thunks)) {}
     void invoke(std::size_t handler, Invocation& inv) override { (*thunks_)[handler](&obj_, inv); }
     void call(HandlerKind kind, PluginContext& ctx) override {
-        const int i = kind == HandlerKind::configure ? 0 : kind == HandlerKind::activate ? 1 : kind == HandlerKind::deactivate ? 2 : 3;
+        const int i = kind == HandlerKind::configure    ? 0
+                      : kind == HandlerKind::activate   ? 1
+                      : kind == HandlerKind::deactivate ? 2
+                                                        : 3;
         if (const Hook h = (*hooks_)[i]) (obj_.*h)(ctx);
     }
     void file_changed(PluginContext& ctx) override {
@@ -150,14 +155,31 @@ private:
     std::shared_ptr<const std::vector<Thunk>> thunks_;  // its write handlers
 };
 
-template <class C> struct ue_of { using U = Uses<>; using E = Emits<>; };
-template <class P, class F, class U_, class E_> struct ue_of<OnClause<P, F, U_, E_>> { using U = U_; using E = E_; };
-template <class F, class U_, class E_> struct ue_of<OnEosClause<F, U_, E_>> { using U = U_; using E = E_; };
-template <class P, class F, class U_, class E_> struct ue_of<ServesClause<P, F, U_, E_>> { using U = U_; using E = E_; };
-template <class C> struct uses_of { static constexpr bool empty = std::is_same_v<typename ue_of<C>::U, Uses<>>; };
-template <class C> struct emits_of { static constexpr bool empty = std::is_same_v<typename ue_of<C>::E, Emits<>>; };
+template <class C> struct ue_of {
+    using U = Uses<>;
+    using E = Emits<>;
+};
+template <class P, class F, class U_, class E_> struct ue_of<OnClause<P, F, U_, E_>> {
+    using U = U_;
+    using E = E_;
+};
+template <class F, class U_, class E_> struct ue_of<OnEosClause<F, U_, E_>> {
+    using U = U_;
+    using E = E_;
+};
+template <class P, class F, class U_, class E_> struct ue_of<ServesClause<P, F, U_, E_>> {
+    using U = U_;
+    using E = E_;
+};
+template <class C> struct uses_of {
+    static constexpr bool empty = std::is_same_v<typename ue_of<C>::U, Uses<>>;
+};
+template <class C> struct emits_of {
+    static constexpr bool empty = std::is_same_v<typename ue_of<C>::E, Emits<>>;
+};
 
-template <class C> struct is_write_clause : std::bool_constant<is_on<C>::value || is_on_eos<C>::value || is_serves<C>::value> {};
+template <class C> struct is_write_clause
+    : std::bool_constant<is_on<C>::value || is_on_eos<C>::value || is_serves<C>::value> {};
 
 // A write handler: fw::PluginContext& first, no USES / EMITS; a write port declares its QUEUE
 template <class C>
@@ -166,8 +188,7 @@ constexpr bool check_write_clause() {
         using Fn = decltype(std::declval<C>().fn);
         static_assert(strip_ctx<typename fn_sig<Fn>::params>::plugin,
                       "fw: a plugin's ON / ON_EOS / SERVES handler takes fw::PluginContext& as its first parameter");
-        static_assert(uses_of<C>::empty && emits_of<C>::empty,
-                      "fw: a plugin's write handlers have no USES / EMITS");
+        static_assert(uses_of<C>::empty && emits_of<C>::empty, "fw: a plugin's write handlers have no USES / EMITS");
         if constexpr (is_on<C>::value)
             static_assert(decltype(std::declval<C>().port)::has_queue,
                           "fw: a plugin's write port declares its QUEUE(depth, policy): dropped data is missing from "
@@ -196,7 +217,8 @@ void add_plugin_clause(BlockDescriptor& d, std::array<void (Cls::*)(PluginContex
     } else if constexpr (is_inst<ParamsClause, C>::value) {
         for (const auto& in : d.inputs)
             if (in.name == "params")
-                Registry::instance().add_error("filesystem plugin '" + d.name + "': a write port is named 'params', "
+                Registry::instance().add_error("filesystem plugin '" + d.name +
+                                               "': a write port is named 'params', "
                                                "the name of its PARAMS port");
         add_params_port(d, c);
     } else if constexpr (is_inst<FileChangedClause, C>::value) {
@@ -218,12 +240,16 @@ void add_plugin_clause(BlockDescriptor& d, std::array<void (Cls::*)(PluginContex
                       "void Cls::fn(fw::PluginContext&), without USES / EMITS (it sends with ctx.emit)");
         if constexpr (std::is_same_v<decltype(c.fn), void (Cls::*)(PluginContext&)>) {
             constexpr HandlerKind k = lifecycle_kind_of<C>::value;
-            hooks[k == HandlerKind::configure ? 0 : k == HandlerKind::activate ? 1 : k == HandlerKind::deactivate ? 2 : 3] = c.fn;
+            hooks[k == HandlerKind::configure    ? 0
+                  : k == HandlerKind::activate   ? 1
+                  : k == HandlerKind::deactivate ? 2
+                                                 : 3] = c.fn;
         }
     } else {
-        static_assert(always_false<C>,
-                      "fw: a filesystem plugin takes PREFIX, ONE_INSTANCE, PARAMS, OUTPUTS, ON (write ports), ON_EOS, SERVES, "
-                      "ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP and ON_FILE_CHANGED");
+        static_assert(
+            always_false<C>,
+            "fw: a filesystem plugin takes PREFIX, ONE_INSTANCE, PARAMS, OUTPUTS, ON (write ports), ON_EOS, SERVES, "
+            "ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP and ON_FILE_CHANGED");
     }
 }
 
@@ -239,12 +265,14 @@ BlockDescriptor build_plugin(const char* name, const Cs&... cs) {
                   "fw: a filesystem plugin declares PARAMS and ONE_INSTANCE at most once");
     static_assert((check_write_clause<Cs>() && ...));
     constexpr bool writes = count_if<is_on, Cs...> + count_if<is_serves, Cs...> > 0;
-    static_assert(writes || count_if<is_on_eos, Cs...> == 0, "fw: a plugin's ON_EOS goes with its write ports (ON / SERVES)");
+    static_assert(writes || count_if<is_on_eos, Cs...> == 0,
+                  "fw: a plugin's ON_EOS goes with its write ports (ON / SERVES)");
     BlockDescriptor d;
     std::shared_ptr<const std::vector<Thunk>> thunks = std::make_shared<const std::vector<Thunk>>();
     if constexpr (writes) {
         auto wc = std::tuple_cat(write_clause_tuple(cs)...);
-        BlockDescriptor w = build_write_part<Cls>(name, wc, std::make_index_sequence<std::tuple_size_v<decltype(wc)>>{});
+        BlockDescriptor w = build_write_part<Cls>(name, wc,
+                                                  std::make_index_sequence<std::tuple_size_v<decltype(wc)>>{});
         d.inputs = std::move(w.inputs);
         d.serves = std::move(w.serves);
         d.handlers = std::move(w.handlers);
@@ -259,7 +287,9 @@ BlockDescriptor build_plugin(const char* name, const Cs&... cs) {
     if (d.outputs.empty() && d.inputs.empty() && d.serves.empty())
         Registry::instance().add_error("filesystem plugin '" + d.name + "' has no output and no write port");
     auto shared = std::make_shared<const std::array<void (Cls::*)(PluginContext&), 5>>(hooks);
-    d.create_plugin = [shared, thunks] { return std::unique_ptr<PluginInstance>(new PluginBlock<Cls>(shared, thunks)); };
+    d.create_plugin = [shared, thunks] {
+        return std::unique_ptr<PluginInstance>(new PluginBlock<Cls>(shared, thunks));
+    };
     return d;
 }
 

@@ -1,4 +1,4 @@
-"""Phase 1 E2E verification: FwBlocks.cmake (split types lib, headers, assets, launch, docs), Manifest v2,
+"""fw pack and what it packs, end to end: FwBlocks.cmake (split types lib, headers, assets, launch, docs), Manifest v2,
 fw packages (overlay shadowing + ABI status), pkg:// trees, cross-package fw types/scaffold/build,
 RO/RW FW_RUNTIME_DIR separation, and fw pack (.deb) lifecycle.
 
@@ -7,20 +7,16 @@ usage: check_fw_pack.py <fw> <fw_container> <build_dir> <scratch_dir>
 
 import json
 import os
+import pathlib
 import re
 import shutil
 import stat
 import subprocess
 import sys
 
+from checks import check, finish
+
 fw_bin, fw_container_bin, build_dir, scratch = sys.argv[1:5]
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 def run(cmd, cwd=None, env=None, timeout=180):
@@ -32,7 +28,13 @@ def make_readonly_tree(path):
         for fn in files:
             p = os.path.join(root_d, fn)
             if not os.path.islink(p):
-                os.chmod(p, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH | (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH if os.access(p, os.X_OK) else 0))
+                os.chmod(
+                    p,
+                    stat.S_IRUSR
+                    | stat.S_IRGRP
+                    | stat.S_IROTH
+                    | (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH if os.access(p, os.X_OK) else 0),
+                )
         for dn in dirs:
             os.chmod(os.path.join(root_d, dn), 0o555)
     os.chmod(path, 0o555)
@@ -226,22 +228,30 @@ with open(os.path.join(prov, "package.xml"), "w") as f:
 """
     )
 r = run([fw_bin, "pack", "--root", prov, "-o", deb_out], env=base_env)
-check(r.returncode == 1 and "no_such_dep_fw_pack (" in r.stderr and "rosdep update" in r.stderr
-      and "std_msgs" not in r.stderr and "building" not in r.stdout + r.stderr,
-      f"fw pack should refuse an unknown dependency before building: rc={r.returncode}\n{r.stdout}\n{r.stderr}")
+check(
+    r.returncode == 1
+    and "no_such_dep_fw_pack (" in r.stderr
+    and "rosdep update" in r.stderr
+    and "std_msgs" not in r.stderr
+    and "building" not in r.stdout + r.stderr,
+    f"fw pack should refuse an unknown dependency before building: rc={r.returncode}\n{r.stdout}\n{r.stderr}",
+)
 
 # 2b. Fix metadata and run `fw pack --verify`
 with open(os.path.join(prov, "package.xml"), "w") as f:
     f.write(
         """<?xml version="1.0"?>
+<!-- <version>9.9.9</version> what is commented out does not count -->
 <package format="3">
   <name>pkg_provider</name>
   <version>0.1.0</version>
-  <description>Provider package for Phase 1 E2E test</description>
+  <description>Provider &amp; package for Phase 1 E2E test</description>
   <maintainer email="dev@example.com">fw dev</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>fw</depend>
+  <!-- <depend>no_such_dep_fw_pack</depend> -->
+  <exec_depend>std_msgs</exec_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>
 """
@@ -279,9 +289,16 @@ if deb_v1:
     if m:
         check((m[3], int(m[4])) == (m[1], int(m[2]) + 1), f"the pin's upper bound is not the next minor:\n{info}")
     check("fw-humble (= " not in info, f"an exact fw-humble pin is left in control:\n{info}")
+    check(
+        re.search(r"Depends:.*\bros-humble-std-msgs\b", info) and "Provider & package" in info and "9.9.9" not in info,
+        f"control from package.xml: an exec_depend, an &amp;, nothing of a comment:\n{info}",
+    )
 
 # 2c. Pack v0.2.0 override check
-r = run([fw_bin, "pack", "--root", prov, "-o", deb_out, "--prefix", "/opt/ros/humble", "--version", "0.2.0", "--verify"], env=base_env)
+r = run(
+    [fw_bin, "pack", "--root", prov, "-o", deb_out, "--prefix", "/opt/ros/humble", "--version", "0.2.0", "--verify"],
+    env=base_env,
+)
 check(r.returncode == 0 and any("0.2.0" in f for f in os.listdir(deb_out)), f"fw pack 0.2.0 failed: {r.stderr}")
 
 # ---------------------------------------------------------------------------
@@ -294,8 +311,11 @@ ro_prefix = os.path.join(ro_root, "opt", "ros", "humble")
 shutil.rmtree(prov)  # Provider source is GONE!
 
 # Verify generated launch file has installed relative paths & runtime_dir launch arg (no scratch absolute path)
-launch_txt = open(os.path.join(ro_prefix, "share", "pkg_provider", "launch", "run.launch.py")).read()
-check("'../graphs/run.graph.yaml'" in launch_txt and "PROJECT_ROOT" in launch_txt and "runtime_dir" in launch_txt, launch_txt)
+launch_txt = pathlib.Path(ro_prefix, "share", "pkg_provider", "launch", "run.launch.py").read_text()
+check(
+    "'../graphs/run.graph.yaml'" in launch_txt and "PROJECT_ROOT" in launch_txt and "runtime_dir" in launch_txt,
+    launch_txt,
+)
 check(scratch not in launch_txt, f"launch file leaked build path:\n{launch_txt}")
 
 # Make the extracted prefix strictly READ-ONLY to verify zero writes to installed prefix
@@ -312,9 +332,15 @@ check(r.returncode == 0, f"fw packages failed: {r.stderr}")
 pkgs_j = json.loads(r.stdout)
 by_pkg = {p["package"]: p for p in pkgs_j["packages"]}
 pp = by_pkg.get("pkg_provider")
-check(pp is not None and pp["version"] == "0.1.0" and pp["abi_status"] == "ok" and pp["counts"]["trees"] == 1
-      and pp["counts"]["docs"] == 1 and pp["cmake"]["types_target"] == "pkg_provider::types",
-      f"fw packages pkg_provider: {pp}")
+check(
+    pp is not None
+    and pp["version"] == "0.1.0"
+    and pp["abi_status"] == "ok"
+    and pp["counts"]["trees"] == 1
+    and pp["counts"]["docs"] == 1
+    and pp["cmake"]["types_target"] == "pkg_provider::types",
+    f"fw packages pkg_provider: {pp}",
+)
 
 # Create a higher-priority overlay prefix with a shadowed/mismatched manifest to test shadowing + ABI reporting
 ov_prefix = os.path.join(scratch, "overlay_prefix")
@@ -322,21 +348,47 @@ os.makedirs(os.path.join(ov_prefix, "share", "pkg_provider"), exist_ok=True)
 os.makedirs(os.path.join(ov_prefix, "share", "ament_index", "resource_index", "fw_blocks"), exist_ok=True)
 open(os.path.join(ov_prefix, "share", "ament_index", "resource_index", "fw_blocks", "pkg_provider"), "w").close()
 with open(os.path.join(ov_prefix, "share", "pkg_provider", "fw_manifest.json"), "w") as f:
-    json.dump({"fw_manifest": 2, "package": "pkg_provider", "version": "9.9.9",
-               "abi": {"version": 999, "arch": "amd64", "compiler": "gcc99"},
-               "libraries": [], "types": [], "blocks": [], "params": []}, f)
+    json.dump(
+        {
+            "fw_manifest": 2,
+            "package": "pkg_provider",
+            "version": "9.9.9",
+            "abi": {"version": 999, "arch": "amd64", "compiler": "gcc99"},
+            "libraries": [],
+            "types": [],
+            "blocks": [],
+            "params": [],
+        },
+        f,
+    )
 ov_env = installed_env.copy()
 ov_env["AMENT_PREFIX_PATH"] = ov_prefix + ":" + installed_env["AMENT_PREFIX_PATH"]
 r = run([fw_bin, "packages", "--json"], env=ov_env)
 check(r.returncode == 0, f"fw packages overlay failed: {r.stderr}")
 ov_pp = {p["package"]: p for p in json.loads(r.stdout)["packages"]}.get("pkg_provider")
-check(ov_pp is not None and ov_pp["version"] == "9.9.9" and ov_pp["abi_status"] == "mismatch"
-      and len(ov_pp["shadowed"]) == 1 and ov_pp["shadowed"][0]["version"] == "0.1.0",
-      f"overlay/shadowing wrong: {ov_pp}")
+check(
+    ov_pp is not None
+    and ov_pp["version"] == "9.9.9"
+    and ov_pp["abi_status"] == "mismatch"
+    and len(ov_pp["shadowed"]) == 1
+    and ov_pp["shadowed"][0]["version"] == "0.1.0",
+    f"overlay/shadowing wrong: {ov_pp}",
+)
 
 # 3b. fw docs show from installed .deb (without provider source)
 r = run([fw_bin, "docs", "show", "pkg_provider/SensorSample", "--json"], env=installed_env)
-check(r.returncode == 0 and json.loads(r.stdout)["type"]["package"] == "pkg_provider", f"docs show installed type: {r.stdout} {r.stderr}")
+check(
+    r.returncode == 0 and json.loads(r.stdout)["type"]["package"] == "pkg_provider",
+    f"docs show installed type: {r.stdout} {r.stderr}",
+)
+r = run([fw_bin, "docs", "list", "--trees", "--package", "pkg_provider"], env=installed_env)
+check(
+    r.returncode == 0 and r.stdout.split() == ["pkg://pkg_provider/check.tree.yaml"],
+    f"docs list --trees of an installed package: {r.stdout} {r.stderr}",
+)
+r = run([fw_bin, "docs", "list", "--trees", "--subgraphs", "--package", "no_such_pkg", "--json"], env=installed_env)
+listed = json.loads(r.stdout)
+check(listed["trees"] == [] and listed["subgraphs"] == [], f"docs list of a package that is not there: {listed}")
 
 # 3c. fw check on read-only installed graph (zero writes to RO prefix)
 rw_dir = os.path.join(scratch, "runtime_rw")
@@ -379,26 +431,48 @@ ament_package()
     )
 
 # Scaffold a block using the installed provider's type!
-r = run([fw_bin, "scaffold", "use_sample", "--kind", "algorithm",
-         "--input", "s=pkg_provider/SensorSample", "--output", "y=fw/float64", "--root", cons], env=installed_env)
+r = run(
+    [
+        fw_bin,
+        "scaffold",
+        "use_sample",
+        "--kind",
+        "algorithm",
+        "--input",
+        "s=pkg_provider/SensorSample",
+        "--output",
+        "y=fw/float64",
+        "--root",
+        cons,
+    ],
+    env=installed_env,
+)
 check(r.returncode == 0, f"fw scaffold cross-pkg failed: {r.stdout} {r.stderr}")
 cpp_path = os.path.join(cons, "algorithms", "use_sample", "use_sample.cpp")
-cpp_txt = open(cpp_path).read() if os.path.isfile(cpp_path) else ""
+cpp_txt = pathlib.Path(cpp_path).read_text() if os.path.isfile(cpp_path) else ""
 check('#include "pkg_provider/types/sensor_sample.hpp"' in cpp_txt, f"missing cross-pkg include:\n{cpp_txt}")
 # Call SensorSample::norm() (defined in libpkg_provider_fw_types.so) to prove actual shared library linkage!
-cpp_txt = cpp_txt.replace("void use_sample(const pkg_provider::SensorSample& s, double& y) {",
-                          "void use_sample(const pkg_provider::SensorSample& s, double& y) {\n    y = s.norm();")
-open(cpp_path, "w").write(cpp_txt)
+cpp_txt = cpp_txt.replace(
+    "void use_sample(const pkg_provider::SensorSample& s, double& y) {",
+    "void use_sample(const pkg_provider::SensorSample& s, double& y) {\n    y = s.norm();",
+)
+pathlib.Path(cpp_path).write_text(cpp_txt)
 
-cmake_txt = open(os.path.join(cons, "CMakeLists.txt")).read()
-xml_txt = open(os.path.join(cons, "package.xml")).read()
-check("find_package(pkg_provider REQUIRED)" in cmake_txt and "pkg_provider::types" in cmake_txt, f"consumer CMakeLists:\n{cmake_txt}")
+cmake_txt = pathlib.Path(cons, "CMakeLists.txt").read_text()
+xml_txt = pathlib.Path(cons, "package.xml").read_text()
+check(
+    "find_package(pkg_provider REQUIRED)" in cmake_txt and "pkg_provider::types" in cmake_txt,
+    f"consumer CMakeLists:\n{cmake_txt}",
+)
 check("<depend>pkg_provider</depend>" in xml_txt, f"consumer package.xml:\n{xml_txt}")
 
 # Build consumer cleanly against the installed RO .deb prefix!
 cons_b = os.path.join(scratch, "cons_build")
 cons_i = os.path.join(scratch, "cons_install")
-r = run(["cmake", "-S", cons, "-B", cons_b, "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={cons_i}"], env=installed_env)
+r = run(
+    ["cmake", "-S", cons, "-B", cons_b, "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={cons_i}"],
+    env=installed_env,
+)
 check(r.returncode == 0, f"consumer cmake configure failed:\n{r.stdout}\n{r.stderr}")
 r = run(["cmake", "--build", cons_b, "--parallel"], env=installed_env)
 check(r.returncode == 0, f"consumer cmake build failed:\n{r.stdout}\n{r.stderr}")
@@ -428,18 +502,28 @@ check("package.xml does not name" not in r.stderr, f"a named dependency warned:\
 # 4b. An installed package used only in YAML (here a pkg:// tree; a sub-graph or a block type alike) must be a
 # package.xml dependency: nothing links it, so the .deb would install without it. fw check warns, fw pack refuses.
 xml_path = os.path.join(cons, "package.xml")
-open(xml_path, "w").write(xml_txt.replace("<depend>pkg_provider</depend>", ""))
+pathlib.Path(xml_path).write_text(xml_txt.replace("<depend>pkg_provider</depend>", ""))
 r = run([fw_bin, "check", cons_graph], env=cons_env)
-check(r.returncode == 0 and "package.xml does not name pkg_provider, which this graph uses: "
-      "pkg://pkg_provider/check.tree.yaml (remote_bt)" in r.stderr, f"fw check without the depend:\n{r.stderr}")
+check(
+    r.returncode == 0
+    and "package.xml does not name pkg_provider, which this graph uses: pkg://pkg_provider/check.tree.yaml (remote_bt)"
+    in r.stderr,
+    f"fw check without the depend:\n{r.stderr}",
+)
 r = run([fw_bin, "check", "--json", cons_graph], env=cons_env)
 diags = json.loads(r.stdout)["diagnostics"] if r.stdout.strip() else []
 dep = [d for d in diags if d.get("code") == "package_depend"]
-check(len(dep) == 1 and dep[0]["severity"] == "warning" and dep[0]["blocks"] == ["remote_bt"] and dep[0]["line"] == 6,
-      f"fw check --json without the depend: {r.stdout}")
+check(
+    len(dep) == 1 and dep[0]["severity"] == "warning" and dep[0]["blocks"] == ["remote_bt"] and dep[0]["line"] == 6,
+    f"fw check --json without the depend: {r.stdout}",
+)
 r = run([fw_bin, "pack", "--root", cons, "--allow-todo", "-o", os.path.join(scratch, "cons_deb")], env=cons_env)
-check(r.returncode != 0 and "pkg_provider: graphs/main.graph.yaml: pkg://pkg_provider/check.tree.yaml (remote_bt)" in r.stderr
-      and not os.path.isdir(os.path.join(scratch, "cons_deb")), f"fw pack without the depend:\n{r.stdout}\n{r.stderr}")
+check(
+    r.returncode != 0
+    and "pkg_provider: graphs/main.graph.yaml: pkg://pkg_provider/check.tree.yaml (remote_bt)" in r.stderr
+    and not os.path.isdir(os.path.join(scratch, "cons_deb")),
+    f"fw pack without the depend:\n{r.stdout}\n{r.stderr}",
+)
 # A graph under systems/ is not installed: it may use packages the project does not depend on
 os.makedirs(os.path.join(cons, "systems"), exist_ok=True)
 sys_graph = os.path.join(cons, "systems", "main.graph.yaml")
@@ -447,13 +531,12 @@ shutil.copy(cons_graph, sys_graph)
 r = run([fw_bin, "check", sys_graph], env=cons_env)
 check(r.returncode == 0 and "package.xml does not name" not in r.stderr, f"a systems/ graph warned:\n{r.stderr}")
 os.remove(sys_graph)
-open(xml_path, "w").write(xml_txt.replace("<depend>pkg_provider</depend>", "<exec_depend>pkg_provider</exec_depend>"))
+pathlib.Path(xml_path).write_text(
+    xml_txt.replace("<depend>pkg_provider</depend>", "<exec_depend>pkg_provider</exec_depend>")
+)
 r = run([fw_bin, "check", cons_graph], env=cons_env)
 check(r.returncode == 0 and "package.xml does not name" not in r.stderr, f"an exec_depend still warned:\n{r.stderr}")
-open(xml_path, "w").write(xml_txt)
+pathlib.Path(xml_path).write_text(xml_txt)
 
 make_writable_tree(scratch)
-if failures:
-    print(f"{len(failures)} failure(s)", file=sys.stderr)
-    sys.exit(1)
-print("OK: check_fw_pack passed")
+finish()

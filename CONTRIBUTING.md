@@ -19,7 +19,8 @@ says the same. A change that touches several rows runs what each needs.
 
 | The change touches | Pull request | Push to `main` |
 |---|---|---|
-| `docs/`, `ui-lab/`, `.claude/`, `*.md` at the top, `.gitignore`, `.mcp.json`, `fw/.editorconfig`, `.github/dependabot.yml`, `.github/workflows/release.yml` | nothing | nothing |
+| `docs/`, `ui-lab/`, `.claude/`, `*.md` at the top, `LICENSE`, `.gitignore`, `.mcp.json`, `.editorconfig`, `.github/dependabot.yml`, `.github/workflows/release.yml` | nothing | nothing |
+| Code of any kind, wherever it is (`*.cpp`, `*.hpp`, `*.ts`, `*.tsx`, `*.mjs`, `*.css`, `*.py`, `*.sh`), and the style's rules (`lint/`, `fw/.clang-format`, `.prettierrc.json`, `ruff.toml`, `.shellcheckrc`) | style, besides what its row says | the same |
 | `fw/docs/`, `fw/examples/tutorial.yaml` | C++, the docs' tests only | the same |
 | `fw/editor/`, `fw/viewer/`, `fw/host/`, `fw/shared/` | editor | the same |
 | `fw/viewer/test/fixtures/` | C++, editor | the same |
@@ -31,6 +32,7 @@ says the same. A change that touches several rows runs what each needs.
 | Job | What it checks | Minutes (December 2026) |
 |---|---|---|
 | what the change needs | the table above, and that every shell script is executable | under 1, on every run |
+| style | `lint/lint.sh`: the layout and the simple rules of C++, TypeScript, Python and shell (["Style"](#style)); `lint/test_scripts.py`: that the scripts behind this table, the version numbers and the ABI check do what they say | under 1 |
 | C++ (amd64; arm64 on `main`) | the build in `fw-dev` (a compiler warning fails it), then ctest: every test, or the 6 with the label `docs` | 11–15 each, most of it the tests |
 | `.deb` | the package, installed and run in a plain ROS 2 Humble (`accept.sh`); its ABI against the first release of the minor version the source is on (`abi_check.sh`) | 4–12 |
 | editor | the editor's and the viewer's typecheck, unit tests and `.vsix` | 1 |
@@ -50,7 +52,8 @@ Why the table is as it is:
 - A submodule's commit is checked in its own repository's CI. On `main`, the examples job checks the pair on this fw.
 - `release.yml` is not something `ci.yml` can try: a dry run does (next section).
 - A path no rule names runs everything, so a new directory is checked until a rule says otherwise. When you add
-  one, add it to `kind()` in `.github/ci_changes.sh` and to the table here.
+  one, add it to `kind()` in `.github/ci_changes.sh` and to the table here; `lint/test_scripts.py` fails until
+  every file has a rule.
 
 What a change would run: `git diff --no-renames --name-only origin/main... | .github/ci_changes.sh pull_request`
 prints the jobs, and on stderr which files decided it.
@@ -77,6 +80,40 @@ prints the jobs, and on stderr which files decided it.
 
 Dependabot proposes the actions' updates in one pull request a month. It touches `ci.yml`, so everything runs on it.
 
+## Style
+
+`lint/lint.sh` checks it, `lint/lint.sh --fix` writes what the tools can. It takes `cpp`, `ts`, `py` or `sh` for one kind
+only. The first run installs the tools, at the versions pinned in `lint/`, into `lint/.venv` and `lint/node_modules`
+(it needs `python3` with venv, and `npm`).
+
+| Code | Layout | Rules |
+|---|---|---|
+| C++ | clang-format (`fw/.clang-format`) | the compiler's warnings, which fail the build |
+| TypeScript, JavaScript, CSS | prettier (`.prettierrc.json`) | eslint (`lint/eslint.config.mjs`), and `tsc` in each extension's `npm run typecheck` |
+| Python | ruff format (`ruff.toml`) | ruff |
+| Shell | shfmt | shellcheck (`.shellcheckrc`) |
+
+- 120 columns everywhere; 4 spaces in C++, Python and shell, 2 in the rest.
+- `fw/third_party/` and `fw/tests/fixtures/` stay as they are: other projects' code, and projects as users write them,
+  which `fw spec` and `fw rename` must be able to edit whatever their style.
+- A rule turned off for one line says why beside it.
+- The commits that only changed the layout are in `.git-blame-ignore-revs`: `git config blame.ignoreRevsFile
+  .git-blame-ignore-revs` makes `git blame` look past them (GitHub does by itself).
+
+## Comments
+
+A comment says what the code cannot: the contract of a function or a field (units, ranges, what an empty value means),
+an invariant another place relies on (which mutex guards it, what must have happened first), or why it is done this
+way when a simpler way looks possible.
+
+- It describes the code as it is. What it was before, what changed and when is in git.
+- It does not cite the plans: no section numbers, milestones, dates or findings of a review. Which design rules a part
+  of the code follows is in the table of [docs/plans/framework/README.md](docs/plans/framework/README.md) §0.3. One
+  exception: a test or a fix that is there because of a failure names its note in `docs/plans/issues/`.
+- It does not repeat the line beside it.
+- The same goes for what fw prints and what it writes into a user's files: an error says what is wrong and what to write
+  instead, never where the plans say so.
+
 ## Before a pull request
 
 CI runs each test once, on runners with 2 CPUs (amd64, and arm64 on `main`). A race that fails one run in twenty
@@ -89,6 +126,26 @@ before a release. So run the tests that can race on this machine first, the way 
 - For what a change is about, take fewer tests and more runs: `fw/docker/stress.sh 50 -R '^fw_sim'`.
 - Run it for a change to `fw/src/`, `fw/include/`, `fw/tools/`, or to a test that runs boxes. A test that fails
   there is handled as one that failed on CI (next section): CI would have met it some day.
+- For a change to threads, locks or who owns what (`fw/src/container*`, `fw/src/ros/`), also
+  `fw/docker/sanitize.sh thread` and `fw/docker/sanitize.sh address`: every test in a build with the compiler's
+  run-time checks, which name a race or a use after free even when nothing went wrong. Each takes a few minutes, and
+  the first time as long as a build of everything. A report about a library that is not fw's goes into
+  `fw/tests/tsan.supp`, with why it is no race; one about fw's code is fixed.
+- For a change of the simulator protocol, or of either side of it (`fw/src/ros/sim_world.cpp`,
+  `fw/tools/fw_sim_mock.py`): change its model first (`fw/tests/model/lockstep.tla`), then `fw/docker/check_model.sh`,
+  which tries every order in which the world and the boxes can act (seconds). It has found what no test had met.
+- For a change of the editor's pages or of what is behind them (`fw/editor/webview/`, `fw/editor/src/*editor*.ts`,
+  `*_edits.ts`), also Bombadil: it clicks, types and drops at random on the real pages, with the real extension and the
+  real `fw` behind them, and checks after each step that the page is drawn, shows every block, and that no edit
+  leaves a file that is no YAML. A few minutes; another `--seed` tries other things:
+
+  ```bash
+  docker run --rm --shm-size=1g -v fw-editor-cache:/cache -v "$PWD/fw:/src:ro" fw-dev-editor:humble \
+      bash /src/docker/test_editor.sh --explore --seconds 60 --seed 1
+  ```
+
+  What it finds gets a unit test like any other bug (`fw/editor/test/unit_*.ts`). It is no check of CI: a random run
+  that fails says nothing about the change it ran on.
 - The label `timing` is on every test but the docs' and those `fw_untimed_tests` names in `fw/CMakeLists.txt`
   (compile checks, `fw spec`, data only): the tests that run threads, clocks, processes or DDS. A new test has it
   until it is named there; name it there only if it runs no box.

@@ -1,9 +1,9 @@
 #pragma once
 
-// A behavior block's EOS summary (§4.13 "After EOS"): which of its outputs a halt can send. Only a stateful leaf
+// A behavior block's EOS summary: which of its outputs a halt can send. Only a stateful leaf
 // that is RUNNING calls ON_HALTED, and what that sends is its EMITS and its InOut ports, through their keys, when
 // the key is an output of the root tree. `status` is sent only when a tick completes, never by a halt. Both the
-// load-time check (validate.cpp, R6) and the container (container.cpp) read it, so `fw check` and the run agree.
+// load-time check (validate.cpp) and the container (container.cpp) read it, so `fw check` and the run agree.
 
 #include <cstddef>
 #include <vector>

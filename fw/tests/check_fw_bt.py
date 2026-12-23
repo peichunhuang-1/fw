@@ -1,24 +1,21 @@
-"""fw bt import / export and fw scaffold's BT leaves (§4.13, M8 S5), through the command line.
+"""fw bt import / export and fw scaffold's BT leaves, through the command line.
 
 usage: check_fw_bt.py <fw> <scratch dir> <c++ compiler> <fw include dir>
 """
 
 import json
 import os
+import pathlib
 import shlex
 import shutil
 import subprocess
 import sys
 
+from checks import check, finish
+from checks import compiles as compiled
+
 fw, scratch, cxx, include = sys.argv[1:5]
-failures = []
 env = dict(os.environ, AMENT_PREFIX_PATH="")  # no installed manifests: every leaf is a placeholder
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 def run(*args, cwd=None):
@@ -26,9 +23,7 @@ def run(*args, cwd=None):
 
 
 def compiles(path):
-    r = subprocess.run([cxx, "-std=c++17", "-fsyntax-only", "-Wno-c++20-extensions", "-I", include, path],
-                       capture_output=True, text=True, timeout=120)
-    return r.returncode == 0, r.stderr
+    return compiled(cxx, path, include)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
@@ -54,65 +49,92 @@ XML = """<?xml version="1.0"?>
 </root>
 """
 xml = os.path.join(scratch, "nav.xml")
-open(xml, "w").write(XML)
+pathlib.Path(xml).write_text(XML)
 trees = os.path.join(graphs, "trees")
 
 # Import: the files, the placeholder's scaffold command, the root's candidate inputs
 r = run("bt", "import", xml, trees)
 nav = os.path.join(trees, "nav.tree.yaml")
-check(r.returncode == 0 and os.path.exists(nav) and os.path.exists(os.path.join(trees, "approach.tree.yaml")),
-      "import writes one file per BehaviorTree: %s %s" % (r.stdout, r.stderr))
-check("fw scaffold Dock --kind bt_action --input station=fw/int32 --output ok=fw/bool --inout tries=fw/float64" in r.stderr,
-      "the scaffold command: %s" % r.stderr)
-check("keys read and never written" in r.stderr and "goal" in r.stderr, "the root's candidates: %s" % r.stderr)
-text = open(nav).read()
+check(
+    r.returncode == 0 and os.path.exists(nav) and os.path.exists(os.path.join(trees, "approach.tree.yaml")),
+    f"import writes one file per BehaviorTree: {r.stdout} {r.stderr}",
+)
+check(
+    "fw scaffold Dock --kind bt_action --input station=fw/int32 --output ok=fw/bool --inout tries=fw/float64"
+    in r.stderr,
+    f"the scaffold command: {r.stderr}",
+)
+check("keys read and never written" in r.stderr and "goal" in r.stderr, f"the root's candidates: {r.stderr}")
+text = pathlib.Path(nav).read_text()
 check("duration: 250ms" in text and "tree: trees/approach.tree.yaml" in text, text)
-check("goal: { type: geometry_msgs/msg/PoseStamped }" in open(os.path.join(trees, "approach.tree.yaml")).read(),
-      "the SubTree's interface from the model")
+check(
+    "goal: { type: geometry_msgs/msg/PoseStamped }" in pathlib.Path(trees, "approach.tree.yaml").read_text(),
+    "the SubTree's interface from the model",
+)
 
 # The files exist: nothing is written, then --force
-open(nav, "w").write("mine\n")
+pathlib.Path(nav).write_text("mine\n")
 r = run("bt", "import", xml, trees)
-check(r.returncode == 1 and "--force" in r.stderr and open(nav).read() == "mine\n", "existing files stay: %s" % r.stderr)
+check(
+    r.returncode == 1 and "--force" in r.stderr and pathlib.Path(nav).read_text() == "mine\n",
+    f"existing files stay: {r.stderr}",
+)
 r = run("bt", "import", xml, trees, "--json")
 doc = json.loads(r.stdout)
-check(r.returncode == 1 and sorted(doc["exist"]) == ["trees/approach.tree.yaml", "trees/nav.tree.yaml"] and not doc["written"],
-      "--json names the files that exist: %s" % r.stdout)
+check(
+    r.returncode == 1
+    and sorted(doc["exist"]) == ["trees/approach.tree.yaml", "trees/nav.tree.yaml"]
+    and not doc["written"],
+    f"--json names the files that exist: {r.stdout}",
+)
 r = run("bt", "import", xml, trees, "--force", "--json")
 doc = json.loads(r.stdout)
-check(r.returncode == 0 and doc["ok"] and sorted(doc["written"]) == ["trees/approach.tree.yaml", "trees/nav.tree.yaml"],
-      "--force --json: %s" % r.stdout)
-check(doc["exist"] == [], "--force: none left in the way: %s" % doc)
-check(doc["scaffold"] and doc["candidates"] == [{"tree": "trees/nav.tree.yaml", "keys": ["goal"]}], "json report: %s" % doc)
+check(
+    r.returncode == 0 and doc["ok"] and sorted(doc["written"]) == ["trees/approach.tree.yaml", "trees/nav.tree.yaml"],
+    f"--force --json: {r.stdout}",
+)
+check(doc["exist"] == [], f"--force: none left in the way: {doc}")
+check(
+    doc["scaffold"] and doc["candidates"] == [{"tree": "trees/nav.tree.yaml", "keys": ["goal"]}], f"json report: {doc}"
+)
 
 # Relative to the current folder, into graphs/ itself
 r = run("bt", "import", "../../nav.xml", ".", cwd=graphs)
-check(r.returncode == 0 and os.path.exists(os.path.join(graphs, "nav.tree.yaml")), "into graphs/: %s" % r.stderr)
+check(r.returncode == 0 and os.path.exists(os.path.join(graphs, "nav.tree.yaml")), f"into graphs/: {r.stderr}")
 
 # Outside graphs/, or outside a project
 r = run("bt", "import", xml, os.path.join(project, "elsewhere"))
-check(r.returncode == 1 and "graphs/ folder" in r.stderr and not os.path.exists(os.path.join(project, "elsewhere")),
-      "a folder outside graphs/: %s" % r.stderr)
+check(
+    r.returncode == 1 and "graphs/ folder" in r.stderr and not os.path.exists(os.path.join(project, "elsewhere")),
+    f"a folder outside graphs/: {r.stderr}",
+)
 r = run("bt", "import", xml, os.path.join(scratch, "noproject"))
-check(r.returncode == 1 and "package.xml" in r.stderr, "outside a project: %s" % r.stderr)
+check(r.returncode == 1 and "package.xml" in r.stderr, f"outside a project: {r.stderr}")
 
 # Errors: all listed with their lines, nothing written
 bad = os.path.join(scratch, "bad.xml")
-open(bad, "w").write('<root BTCPP_format="4"><BehaviorTree ID="b">\n<Sequence>\n<Precondition if="x"><AlwaysSuccess/></Precondition>\n'
-                     '<AlwaysSuccess _while="y"/>\n</Sequence></BehaviorTree></root>\n')
+pathlib.Path(bad).write_text(
+    '<root BTCPP_format="4"><BehaviorTree ID="b">\n<Sequence>\n<Precondition if="x"><AlwaysSuccess/></Precondition>\n'
+    '<AlwaysSuccess _while="y"/>\n</Sequence></BehaviorTree></root>\n'
+)
 r = run("bt", "import", bad, trees)
-check(r.returncode == 1 and "bad.xml:3: fw has no <Precondition>" in r.stderr and "bad.xml:4:" in r.stderr
-      and not os.path.exists(os.path.join(trees, "b.tree.yaml")), "errors: %s" % r.stderr)
+check(
+    r.returncode == 1
+    and "bad.xml:3: fw has no <Precondition>" in r.stderr
+    and "bad.xml:4:" in r.stderr
+    and not os.path.exists(os.path.join(trees, "b.tree.yaml")),
+    f"errors: {r.stderr}",
+)
 
 # The scaffold command from the report writes a leaf that compiles
 r = run(*shlex.split(doc["scaffold"][0])[1:], cwd=project)
 dock = os.path.join(project, "algorithms", "Dock", "Dock.cpp")
-check(r.returncode == 0 and os.path.exists(dock), "the scaffold command runs: %s" % r.stderr)
+check(r.returncode == 0 and os.path.exists(dock), f"the scaffold command runs: {r.stderr}")
 ok, err = compiles(dock)
 check(ok, "the imported leaf's skeleton compiles: " + err)
 
 # Export: stdout, -o, --json
-open(nav, "w").write("""version: 1
+pathlib.Path(nav).write_text("""version: 1
 inputs:
   goal: { type: geometry_msgs/msg/PoseStamped, mode: trigger, queue: { depth: 2, policy: drop_oldest } }
 root:
@@ -121,30 +143,46 @@ root:
       - Delay: { delay: 1s, child: { SubTree: { tree: trees/approach.tree.yaml, goal: "{goal}" } } }
 """)
 r = run("bt", "export", nav)
-check(r.returncode == 0 and '<root BTCPP_format="4" main_tree_to_execute="nav">' in r.stdout
-      and 'delay_msec="1000"' in r.stdout and "mode: trigger" in r.stdout, "export to stdout: %s %s" % (r.stdout, r.stderr))
+check(
+    r.returncode == 0
+    and '<root BTCPP_format="4" main_tree_to_execute="nav">' in r.stdout
+    and 'delay_msec="1000"' in r.stdout
+    and "mode: trigger" in r.stdout,
+    f"export to stdout: {r.stdout} {r.stderr}",
+)
 out = os.path.join(scratch, "out.xml")
 r = run("bt", "export", "trees/nav.tree.yaml", "-o", out, cwd=graphs)
-check(r.returncode == 0 and r.stdout == "" and open(out).read().count("<BehaviorTree ") == 2, "export -o: %s" % r.stderr)
+check(
+    r.returncode == 0 and r.stdout == "" and pathlib.Path(out).read_text().count("<BehaviorTree ") == 2,
+    f"export -o: {r.stderr}",
+)
 r = run("bt", "export", nav, "--json")
 doc = json.loads(r.stdout)
-check(doc["ok"] and doc["xml"].startswith("<?xml") and doc["written"] == [], "export --json: %s" % r.stdout[:200])
+check(doc["ok"] and doc["xml"].startswith("<?xml") and doc["written"] == [], f"export --json: {r.stdout[:200]}")
 # ... and back: the fw: comment restores inputs
 r = run("bt", "import", out, os.path.join(graphs, "back"))
-back = open(os.path.join(graphs, "back", "nav.tree.yaml")).read()
-check(r.returncode == 0 and "mode: trigger, queue: { depth: 2, policy: drop_oldest }" in back
-      and "tree: back/approach.tree.yaml" in back, "export -> import: %s %s" % (back, r.stderr))
-open(os.path.join(trees, "broken.tree.yaml"), "w").write("version: 1\nroot: { Nope: { child: {} } }\n")
+back = pathlib.Path(graphs, "back", "nav.tree.yaml").read_text()
+check(
+    r.returncode == 0
+    and "mode: trigger, queue: { depth: 2, policy: drop_oldest }" in back
+    and "tree: back/approach.tree.yaml" in back,
+    f"export -> import: {back} {r.stderr}",
+)
+pathlib.Path(trees, "broken.tree.yaml").write_text("version: 1\nroot: { Nope: { child: {} } }\n")
 r = run("bt", "export", os.path.join(trees, "broken.tree.yaml"))
-check(r.returncode == 1 and "broken.tree.yaml:2" in r.stderr and r.stdout == "", "a tree with errors: %s" % r.stderr)
+check(r.returncode == 1 and "broken.tree.yaml:2" in r.stderr and r.stdout == "", f"a tree with errors: {r.stderr}")
+
 
 # fw scaffold's BT kinds
 def scaffold(*args):
     return run("scaffold", *args, "--root", project)
 
-r = scaffold("Grab", "--kind", "bt_action", "--input", "x=fw/int32", "--inout", "n=fw/float64", "--output", "y=fw/string")
+
+r = scaffold(
+    "Grab", "--kind", "bt_action", "--input", "x=fw/int32", "--inout", "n=fw/float64", "--output", "y=fw/string"
+)
 path = os.path.join(project, "algorithms", "Grab", "Grab.cpp")
-text = open(path).read() if os.path.exists(path) else ""
+text = pathlib.Path(path).read_text() if os.path.exists(path) else ""
 check(r.returncode == 0 and "FW_REGISTER_BT_ACTION(Grab" in text and '("n", double, inout)' in text, text)
 check("fw::bt::Status Grab(const std::int32_t& x, fw::InOut<double>& n, std::string& y)" in text, text)
 ok, err = compiles(path)
@@ -153,17 +191,35 @@ check(ok, "bt_action compiles: " + err)
 r = scaffold("GrabC", "--kind", "bt_action", "--class", "--input", "x=fw/int32", "--output", "y=fw/bool")
 path = os.path.join(project, "algorithms", "GrabC", "GrabC.cpp")
 ok, err = compiles(path)
-check(r.returncode == 0 and "ON_TICK(&GrabC::tick" in open(path).read() and ok, "bt_action --class: " + err)
+check(
+    r.returncode == 0 and "ON_TICK(&GrabC::tick" in pathlib.Path(path).read_text() and ok, "bt_action --class: " + err
+)
 
-r = scaffold("Walk", "--kind", "bt_stateful", "--input", "goal=geometry_msgs/msg/PoseStamped", "--inout", "k=fw/int64",
-             "--output", "cmd=fw/float32")
+r = scaffold(
+    "Walk",
+    "--kind",
+    "bt_stateful",
+    "--input",
+    "goal=geometry_msgs/msg/PoseStamped",
+    "--inout",
+    "k=fw/int64",
+    "--output",
+    "cmd=fw/float32",
+)
 path = os.path.join(project, "algorithms", "Walk", "Walk.cpp")
-text = open(path).read()
-check(r.returncode == 0 and "ON_START(&Walk::start" in text and "ON_HALTED(&Walk::halted" in text
-      and "fw::Optional<const geometry_msgs::msg::PoseStamped&> goal" in text, text)
+text = pathlib.Path(path).read_text()
+check(
+    r.returncode == 0
+    and "ON_START(&Walk::start" in text
+    and "ON_HALTED(&Walk::halted" in text
+    and "fw::Optional<const geometry_msgs::msg::PoseStamped&> goal" in text,
+    text,
+)
 check("#include <geometry_msgs/msg/pose_stamped.hpp>" in text, "a ROS type's header")
 # A ROS header needs ROS; the same without it compiles here
-r = scaffold("Walk2", "--kind", "bt_stateful", "--input", "goal=fw/int32", "--inout", "k=fw/int64", "--output", "cmd=fw/float32")
+r = scaffold(
+    "Walk2", "--kind", "bt_stateful", "--input", "goal=fw/int32", "--inout", "k=fw/int64", "--output", "cmd=fw/float32"
+)
 ok, err = compiles(os.path.join(project, "algorithms", "Walk2", "Walk2.cpp"))
 check(r.returncode == 0 and ok, "bt_stateful compiles: " + err)
 
@@ -173,15 +229,14 @@ for args, cls in ((["--input", "a=fw/bool"], False), (["--class", "--input", "a=
     path = os.path.join(project, "algorithms", name, name + ".cpp")
     ok, err = compiles(path)
     reg = "FW_REGISTER_BT_CONDITION_CLASS(" if cls else "FW_REGISTER_BT_CONDITION("
-    check(r.returncode == 0 and reg + name in open(path).read() and ok, "bt_condition %s: %s" % (args, err))
+    check(r.returncode == 0 and reg + name in pathlib.Path(path).read_text() and ok, f"bt_condition {args}: {err}")
 
 r = scaffold("Bad", "--kind", "bt_condition", "--output", "y=fw/bool")
-check(r.returncode == 1 and "writes nothing" in r.stderr, "a condition with an output: %s" % r.stderr)
+check(r.returncode == 1 and "writes nothing" in r.stderr, f"a condition with an output: {r.stderr}")
 r = scaffold("Bad", "--kind", "algorithm", "--inout", "y=fw/bool")
-check(r.returncode == 1 and "--inout is a BT leaf's port" in r.stderr, "--inout on an algorithm: %s" % r.stderr)
+check(r.returncode == 1 and "--inout is a BT leaf's port" in r.stderr, f"--inout on an algorithm: {r.stderr}")
 r = scaffold("Bad", "--kind", "bt_action", "--input", "children=fw/bool")
-check(r.returncode == 1 and "reserved" in r.stderr, "a reserved port name: %s" % r.stderr)
+check(r.returncode == 1 and "reserved" in r.stderr, f"a reserved port name: {r.stderr}")
 check(not os.path.exists(os.path.join(project, "algorithms", "Bad")), "nothing written for the errors")
 
-print("%d failure(s)" % len(failures))
-sys.exit(1 if failures else 0)
+finish()

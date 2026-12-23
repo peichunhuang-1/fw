@@ -1,11 +1,11 @@
-// Changes to a tree file from the canvas (§4.13, K7). As with graph files (graph_edits.ts), the syntax tree only finds
+// Changes to a tree file from the canvas. As with graph files (graph_edits.ts), the syntax tree only finds
 // the place and the change is made to those lines of text. A node written in flow style ({ Sequence: { ... } }) that
 // gets a child added or taken away is first written out over several lines; its children keep their text.
-import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import type { Pair, YAMLMap, YAMLSeq } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 
 export type EditResult = { text: string } | { error: string };
-export type TreePath = number[];  // child indices from the root: [] is the root
+export type TreePath = number[]; // child indices from the root: [] is the root
 
 type R = [number, number, number];
 const range = (n: unknown) => (n as { range: R }).range;
@@ -92,10 +92,21 @@ function parse(text: string): { root: YAMLMap } | { error: string } {
 // ---- Text of a node, from column 0 ----
 
 function dedent(text: string, column: number): string {
-  return text.split("\n").map((l, i) => (i === 0 ? l : l.slice(Math.min(column, l.length - l.trimStart().length)))).join("\n");
+  return text
+    .split("\n")
+    .map((l, i) => (i === 0 ? l : l.slice(Math.min(column, l.length - l.trimStart().length))))
+    .join("\n");
 }
-const indentRest = (text: string, by: number) => text.split("\n").map((l, i) => (i === 0 || l === "" ? l : " ".repeat(by) + l)).join("\n");
-const indentAll = (text: string, by: number) => text.split("\n").map((l) => (l === "" ? l : " ".repeat(by) + l)).join("\n");
+const indentRest = (text: string, by: number) =>
+  text
+    .split("\n")
+    .map((l, i) => (i === 0 || l === "" ? l : " ".repeat(by) + l))
+    .join("\n");
+const indentAll = (text: string, by: number) =>
+  text
+    .split("\n")
+    .map((l) => (l === "" ? l : " ".repeat(by) + l))
+    .join("\n");
 
 function sourceOf(text: string, n: unknown): string {
   const [start] = range(n);
@@ -154,8 +165,12 @@ function unflow(text: string, path: TreePath): EditResult {
     const target = depth === path.length;
     const children = pairOf(at.body, "children");
     const flowBody = isFlow(at.body) || (target && isMap(at.body) && at.body.items.length === 0);
-    if (at.item.flow || flowBody || (children && isFlow(children.value)) ||
-        (!target && pairOf(at.body, "child") && isFlow(pairOf(at.body, "child")!.value))) {
+    if (
+      at.item.flow ||
+      flowBody ||
+      (children && isFlow(children.value)) ||
+      (!target && pairOf(at.body, "child") && isFlow(pairOf(at.body, "child")!.value))
+    ) {
       return { text: replaceNode(text, at, blockText(text, at, path.slice(depth))) };
     }
   }
@@ -172,7 +187,13 @@ function addLines(text: string, after: number, lines: string): string {
 }
 
 // Inserts the node text (from column 0) as child `index` of the node at `parent` (block style by now)
-function insertBlock(text: string, parent: TreePath, index: number, node: string, cls: "control" | "decorator"): EditResult {
+function insertBlock(
+  text: string,
+  parent: TreePath,
+  index: number,
+  node: string,
+  cls: "control" | "decorator",
+): EditResult {
   const parsed = parse(text);
   if ("error" in parsed) return parsed;
   const at = find(parsed.root, parent);
@@ -203,14 +224,20 @@ function classOf(kind: string, classes: ReadonlyMap<string, string>): string {
 }
 
 // A node of `kind` from the palette goes in as child `index` of `parent`, or as the root when parent is null and the
-// file has none. Its name is written (K6): the kind, numbered past the names taken.
-export function insertNode(text: string, parent: TreePath | null, index: number, node: string,
-                           classes: ReadonlyMap<string, string>): EditResult {
+// file has none. Its name is written: the kind, numbered past the names taken.
+export function insertNode(
+  text: string,
+  parent: TreePath | null,
+  index: number,
+  node: string,
+  classes: ReadonlyMap<string, string>,
+): EditResult {
   const parsed = parse(text);
   if ("error" in parsed) return parsed;
   if (parent === null) {
     const rootPair = pairOf(parsed.root, "root");
-    if (rootPair && !isNull(rootPair.value)) return { error: "the tree has its root; drop the node into a control or decorator node" };
+    if (rootPair && !isNull(rootPair.value))
+      return { error: "the tree has its root; drop the node into a control or decorator node" };
     if (rootPair) return { text: addLines(text, pairEnd(text, rootPair), indentAll(node, 2)) };
     return { text: addLines(text, contentEnd(parsed.root), "root:\n" + indentAll(node, 2)) };
   }
@@ -264,10 +291,16 @@ function nodeSource(text: string, path: TreePath): string | null {
 }
 
 // Moves the node at `from` to be child `index` of `parent`; both paths as the file is now
-export function moveNode(text: string, from: TreePath, parent: TreePath, index: number,
-                         classes: ReadonlyMap<string, string>): EditResult {
+export function moveNode(
+  text: string,
+  from: TreePath,
+  parent: TreePath,
+  index: number,
+  classes: ReadonlyMap<string, string>,
+): EditResult {
   if (from.length === 0) return { error: "the root stays the root" };
-  if (parent.length >= from.length && from.every((v, i) => parent[i] === v)) return { error: "a node cannot go inside itself" };
+  if (parent.length >= from.length && from.every((v, i) => parent[i] === v))
+    return { error: "a node cannot go inside itself" };
   const node = nodeSource(text, from);
   if (node === null) return { error: "that node is no longer in the file" };
   const fromParent = from.slice(0, -1);
@@ -279,25 +312,34 @@ export function moveNode(text: string, from: TreePath, parent: TreePath, index: 
   // Where the parent and the place are once the node is gone
   const target = [...parent];
   const level = fromParent.length;
-  if (target.length > level && fromParent.every((v, i) => target[i] === v) && target[level] > fromIndex) target[level]--;
+  if (target.length > level && fromParent.every((v, i) => target[i] === v) && target[level] > fromIndex)
+    target[level]--;
   const at = same && index > fromIndex ? index - 1 : index;
   return insertNode(removed.text, target, at, node, classes);
 }
 
 // ---- Settings of a node ----
 
+// Text typed to be the value of a key in { ... }, as YAML reads it there: a comma, a bracket or a comment ends it.
+// null: it is not one value
+function readInFlow(typed: string): unknown {
+  const { contents, errors } = parseDocument(`{ v: ${typed} }`);
+  return errors.length === 0 && isMap(contents) && contents.items.length === 1 ? contents.items[0].value : null;
+}
+
 // A value as the user typed it: written as it is when YAML reads it back as that same plain value, quoted otherwise
 // ({goal} would be a map; "{goal}" is a key)
 export function valueText(typed: string): string {
   const t = typed.trim();
-  if (t === "") return '""';
-  try {
-    const doc = parseDocument(t);
-    if (doc.errors.length === 0 && isScalar(doc.contents) && stringify(doc.contents.value).trim() === t) return t;
-  } catch {
-    // quoted below
-  }
-  return JSON.stringify(t);
+  const v = readInFlow(t);
+  return isScalar(v) && t !== "" && stringify(v.value).trim() === t ? t : JSON.stringify(t);
+}
+
+// What is wrong with a value typed as YAML that is to stand in { ... }; null: nothing
+export function flowValueProblem(typed: string): string | null {
+  return readInFlow(typed) !== null
+    ? null
+    : 'not one YAML value: text with : , # [ ] { } or a quote in it goes in quotes, e.g. "a: b"';
 }
 
 // Sets (value: text as typed) or removes (value: null) one of the node's settings: a parameter, a port's value, name
@@ -318,7 +360,12 @@ function setInBody(text: string, body: unknown, owner: Pair, key: string, v: str
   const eol = eolOf(text);
   const pair = pairOf(body, key);
   if (pair && v !== null) {
-    if (pair.value && (pair.value as { range?: R }).range && !isNull(pair.value) && (isScalar(pair.value) || isFlow(pair.value)))
+    if (
+      pair.value &&
+      (pair.value as { range?: R }).range &&
+      !isNull(pair.value) &&
+      (isScalar(pair.value) || isFlow(pair.value))
+    )
       return { text: apply(text, range(pair.value)[0], contentEnd(pair.value), v) };
     const colon = text.indexOf(":", range(pair.key)[1]) + 1;
     return { text: apply(text, colon, pairEnd(text, pair), " " + v) };
@@ -326,7 +373,9 @@ function setInBody(text: string, body: unknown, owner: Pair, key: string, v: str
   if (!pair && v === null) return { text };
   if (isFlow(body) || (isMap(body) && body.items.length === 0)) {
     // { a: 1, b: 2 }: written again from its pairs' text
-    const pairs = (body as YAMLMap).items.filter((p) => keyOf(p) !== key).map((p) => pairSource(text, p).replace(/\n\s*/g, " "));
+    const pairs = (body as YAMLMap).items
+      .filter((p) => keyOf(p) !== key)
+      .map((p) => pairSource(text, p).replace(/\n\s*/g, " "));
     if (v !== null) pairs.push(`${key}: ${v}`);
     return { text: apply(text, range(body)[0], contentEnd(body), pairs.length ? `{ ${pairs.join(", ")} }` : "{}") };
   }
@@ -344,7 +393,7 @@ function setInBody(text: string, body: unknown, owner: Pair, key: string, v: str
   return { text: apply(text, colon, pairEnd(text, owner), ` { ${key}: ${v} }`.replace(/\n/g, eol)) };
 }
 
-// The text of a new node from the palette (K6: its name is written)
+// The text of a new node from the palette (its name is written)
 export function newNodeText(kind: string, name: string, extra: [string, string][] = []): string {
   const settings = [["name", name], ...extra].map(([k, v]) => `${k}: ${v}`).join(", ");
   return `${kind}: { ${settings} }`;
@@ -356,7 +405,7 @@ export function freeName(kind: string, taken: ReadonlySet<string>): string {
   for (let i = 2; ; i++) if (!taken.has(`${kind}_${i}`)) return `${kind}_${i}`;
 }
 
-// ---- Keys and the header (the data view, S6c) ----
+// ---- Keys and the header (the data view) ----
 
 export type Section = "inputs" | "outputs" | "blackboard" | "resources";
 export type PortRef = { path: TreePath; port: string };
@@ -389,7 +438,8 @@ function eachSetting(root: YAMLMap, visit: (path: TreePath, kind: string, pair: 
 
 const scalarString = (v: unknown) => (isScalar(v) && v.value !== null ? String(v.value) : null);
 const samePath = (a: TreePath, b: TreePath) => a.length === b.length && a.every((v, i) => b[i] === v);
-const skipped = (skip: readonly PortRef[], path: TreePath, port: string) => skip.some((r) => r.port === port && samePath(r.path, path));
+const skipped = (skip: readonly PortRef[], path: TreePath, port: string) =>
+  skip.some((r) => r.port === port && samePath(r.path, path));
 
 // The settings naming the key: "{key}" anywhere, the bare name in a built-in parameter of form key. skip: ports that
 // name a resource, not a key (a resource is written "{map}" too)
@@ -401,7 +451,8 @@ function keyRefs(root: YAMLMap, name: string, params: KeyParams, skip: readonly 
     const v = scalarString(pair.value);
     const param = params.get(kind)?.get(port);
     const bare = param?.form === "key";
-    if (v === (bare ? name : `{${name}}`)) out.push({ path, kind, pair, bare, builtin: param ? { required: param.required } : null });
+    if (v === (bare ? name : `{${name}}`))
+      out.push({ path, kind, pair, bare, builtin: param ? { required: param.required } : null });
   });
   return out;
 }
@@ -412,10 +463,17 @@ function entryOf(root: YAMLMap, section: Section, name: string): { section: Pair
   return s && e ? { section: s, entry: e } : null;
 }
 
-// Renames a key in this file (D6): its declaration, every "{from}" and the bare name in entry / variable / output_key
-export function renameKey(text: string, from: string, to: string, params: KeyParams, skip: readonly PortRef[] = []): EditResult {
+// Renames a key in this file: its declaration, every "{from}" and the bare name in entry / variable / output_key
+export function renameKey(
+  text: string,
+  from: string,
+  to: string,
+  params: KeyParams,
+  skip: readonly PortRef[] = [],
+): EditResult {
   if (!NAME.test(to)) return { error: `'${to}' is not a key name: letters, digits and _, starting with a letter` };
-  if (to === "status") return { error: "status is the behavior block's built-in output (the root's result); choose another name" };
+  if (to === "status")
+    return { error: "status is the behavior block's built-in output (the root's result); choose another name" };
   const parsed = parse(text);
   if ("error" in parsed) return parsed;
   const changes: [number, number, string][] = [];
@@ -431,7 +489,7 @@ export function renameKey(text: string, from: string, to: string, params: KeyPar
 }
 
 // Removes an entry of a header section; the last one leaves the section an empty map, which fw check reads
-export function removeEntry(text: string, section: Section, name: string): EditResult {
+function removeEntry(text: string, section: Section, name: string): EditResult {
   const parsed = parse(text);
   if ("error" in parsed) return parsed;
   const e = entryOf(parsed.root, section, name);
@@ -445,15 +503,19 @@ export function removeEntry(text: string, section: Section, name: string): EditR
   return { text: apply(text, lineStart(text, range(e.entry.key)[0]), nextLine(text, pairEnd(text, e.entry)), "") };
 }
 
-// Removes a key (D7): its declaration and what connects to it; refused while a built-in node needs it
+// Removes a key: its declaration and what connects to it; refused while a built-in node needs it
 export function removeKey(text: string, name: string, params: KeyParams, skip: readonly PortRef[] = []): EditResult {
   const parsed = parse(text);
   if ("error" in parsed) return parsed;
   const refs = keyRefs(parsed.root, name, params, skip);
   const needed = refs.filter((r) => r.builtin?.required);
   if (needed.length > 0) {
-    const where = needed.map((r) => `${r.kind}.${keyOf(r.pair)} (line ${lineOf(text, range(r.pair.key)[0])})`).join(", ");
-    return { error: `key '${name}' is what ${where} names; connect ${needed.length > 1 ? "them" : "it"} to another key first` };
+    const where = needed
+      .map((r) => `${r.kind}.${keyOf(r.pair)} (line ${lineOf(text, range(r.pair.key)[0])})`)
+      .join(", ");
+    return {
+      error: `key '${name}' is what ${where} names; connect ${needed.length > 1 ? "them" : "it"} to another key first`,
+    };
   }
   for (const r of refs) {
     const out = setNodeKey(text, r.path, keyOf(r.pair), null);
@@ -511,7 +573,13 @@ export function addEntry(text: string, section: Section, name: string, fields: s
 }
 
 // Sets or removes (null) a field of a header entry (a blackboard key's type or init), the value as typed
-export function setEntryField(text: string, section: Section, name: string, field: string, value: string | null): EditResult {
+export function setEntryField(
+  text: string,
+  section: Section,
+  name: string,
+  field: string,
+  value: string | null,
+): EditResult {
   const parsed = parse(text);
   if ("error" in parsed) return parsed;
   const e = entryOf(parsed.root, section, name);
@@ -520,7 +588,13 @@ export function setEntryField(text: string, section: Section, name: string, fiel
 }
 
 // Sets or removes (null) a field of a header entry, the text written as it is (a queue's { depth: 4, policy: ... })
-export function setEntryText(text: string, section: Section, name: string, field: string, v: string | null): EditResult {
+export function setEntryText(
+  text: string,
+  section: Section,
+  name: string,
+  field: string,
+  v: string | null,
+): EditResult {
   const parsed = parse(text);
   if ("error" in parsed) return parsed;
   const e = entryOf(parsed.root, section, name);
@@ -528,18 +602,29 @@ export function setEntryText(text: string, section: Section, name: string, field
   return setInBody(text, e.entry.value, e.entry, field, v);
 }
 
-// A key moved from one header section to another (C3), its fields written anew; from null: an implicit key, to null:
+// A key moved from one header section to another, its fields written anew; from null: an implicit key, to null:
 // the key stays only as what names it. What names it is not changed: the key's name stays.
-export function moveEntry(text: string, name: string, from: Section | null, to: Section | null, fields: string): EditResult {
+export function moveEntry(
+  text: string,
+  name: string,
+  from: Section | null,
+  to: Section | null,
+  fields: string,
+): EditResult {
   if (from === to) return { text };
   const removed = from === null ? { text } : removeEntry(text, from, name);
   if ("error" in removed || to === null) return removed;
   return addEntry(removed.text, to, name, fields);
 }
 
-// Sets or removes (null) a field of the tree's tick: or sync: (C5), the text written as it is. A setting left with no
+// Sets or removes (null) a field of the tree's tick: or sync:, the text written as it is. A setting left with no
 // field goes; a new one goes before root:. field null: the setting goes, with all its fields.
-export function setTreeSetting(text: string, setting: "tick" | "sync", field: string | null, v: string | null): EditResult {
+export function setTreeSetting(
+  text: string,
+  setting: "tick" | "sync",
+  field: string | null,
+  v: string | null,
+): EditResult {
   if (field === null && v !== null) return { error: "a setting is written field by field" };
   const parsed = parse(text);
   if ("error" in parsed) return parsed;

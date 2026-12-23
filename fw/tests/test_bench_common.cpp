@@ -1,4 +1,4 @@
-// The benchmark suite's own instruments (plan 2026-12-03 benchmark §6.1): the latency histogram's percentiles, the
+// The benchmark suite's own instruments: the latency histogram's percentiles, the
 // report's JSON, fw's thread names as /proc and the Mach thread list show them, and a known CPU burst on a named
 // thread found by the burst monitor with that name.
 
@@ -29,7 +29,9 @@ namespace {
 
 bool within(std::int64_t got, std::int64_t want, double rel) {
     const double e = std::abs(double(got - want)) / double(std::max<std::int64_t>(want, 1));
-    if (e > rel) std::printf("  %lld vs %lld: %.2f%% off (at most %.2f%%)\n", (long long)got, (long long)want, e * 100, rel * 100);
+    if (e > rel)
+        std::printf("  %lld vs %lld: %.2f%% off (at most %.2f%%)\n", (long long)got, (long long)want, e * 100,
+                    rel * 100);
     return e <= rel;
 }
 
@@ -181,7 +183,7 @@ TEST_CASE(memory_probe_reads_this_process) {
     CHECK(m.fds > 0);
 #endif
 #if defined(__linux__)
-    // Touched pages are private dirty memory; an untouched allocation is not (the zero-page trap, plan §3.1)
+    // Touched pages are private dirty memory; an untouched allocation is not (the zero-page trap)
     const auto before = fb::probe_memory();
     std::vector<unsigned char> buf(64u << 20);
     for (std::size_t i = 0; i < buf.size(); i += 4096) buf[i] = static_cast<unsigned char>(i >> 12 | 1);

@@ -1,4 +1,4 @@
-// A sub-graph file on the graph canvas (UX plan §2.4): the canvas and every edit it makes know a graph, whose blocks
+// A sub-graph file on the graph canvas: the canvas and every edit it makes know a graph, whose blocks
 // are in boxes; a *.subgraph.yaml has its blocks and resources at the top, as the one box that places it will run them.
 // So the canvas is given the file with those two sections moved, text and all, under one box, and an edit made there
 // is given back to the file by moving them out again. Only indentation changes, both ways (four spaces in, the same
@@ -9,7 +9,7 @@ export const SUBGRAPH_BOX = "subgraph";
 const MOVED = ["blocks", "resources"];
 const INDENT = "    ";
 
-type Section = { key: string | null; lines: string[] };  // key null: what comes before the first top-level key
+type Section = { key: string | null; lines: string[] }; // key null: what comes before the first top-level key
 
 // The file's lines by top-level section: a line at column 0 that is a key starts one; the lines after it (comments and
 // blank lines too) are in it till the next
@@ -33,7 +33,10 @@ export function subgraphToGraph(text: string): string {
   const ss = sections(text);
   if (ss.some((s) => s.key === "boxes")) return text;
   const inner = ss.filter(moved).flatMap((s) => s.lines.map((l) => (l.trim() === "" ? l : INDENT + l)));
-  const box: Section = { key: "boxes", lines: ["boxes:", `  ${SUBGRAPH_BOX}:`, ...(inner.length ? inner : [`${INDENT}blocks: {}`])] };
+  const box: Section = {
+    key: "boxes",
+    lines: ["boxes:", `  ${SUBGRAPH_BOX}:`, ...(inner.length ? inner : [`${INDENT}blocks: {}`])],
+  };
   const at = ss.findIndex(moved);
   if (at < 0) {
     const body = text.endsWith("\n") || text === "" ? text : text + "\n";
@@ -49,7 +52,8 @@ export function graphToSubgraph(text: string): string | { error: string } {
   const i = ss.findIndex((s) => s.key === "boxes");
   if (i < 0) return text;
   const [head, ...lines] = ss[i].lines;
-  if (!/^boxes\s*:\s*(#.*)?$/.test(head)) return { error: "a sub-graph keeps its blocks at its top, not in a box written in one line" };
+  if (!/^boxes\s*:\s*(#.*)?$/.test(head))
+    return { error: "a sub-graph keeps its blocks at its top, not in a box written in one line" };
   const out: string[] = [];
   let boxes = 0;
   for (const line of lines) {
@@ -57,12 +61,14 @@ export function graphToSubgraph(text: string): string | { error: string } {
     const comment = /^\s*#/.test(line);
     if (line.trim() !== "" && !comment && indent <= 2) {
       const name = /^ {1,2}([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(#.*)?$/.exec(line)?.[1];
-      if (name !== SUBGRAPH_BOX || ++boxes > 1) return { error: `a sub-graph runs in the one box that places it: '${line.trim()}' cannot be added` };
+      if (name !== SUBGRAPH_BOX || ++boxes > 1)
+        return { error: `a sub-graph runs in the one box that places it: '${line.trim()}' cannot be added` };
       continue;
     }
     if (line.trim() !== "" && !comment && indent === 4) {
       const key = /^ {4}([A-Za-z_][A-Za-z0-9_]*)\s*:/.exec(line)?.[1];
-      if (!key || !MOVED.includes(key)) return { error: `a sub-graph's box has only blocks and resources: '${line.trim()}' cannot be in it` };
+      if (!key || !MOVED.includes(key))
+        return { error: `a sub-graph's box has only blocks and resources: '${line.trim()}' cannot be in it` };
     }
     out.push(line.replace(/^ {1,4}/, ""));
   }

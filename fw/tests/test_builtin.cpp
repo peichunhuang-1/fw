@@ -1,4 +1,4 @@
-// Built-in blocks (§4.6): Gate, Switch, Select, Merge; the basic operations and fw/Compare; their type variable, init:,
+// Built-in blocks: Gate, Switch, Select, Merge; the basic operations and fw/Compare; their type variable, init:,
 // op:, STREAM through them, the manifest.
 
 #include <unistd.h>
@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/manifest.hpp"
@@ -91,13 +92,30 @@ void keep_f64(const fw::Msg<double>& x) { keep(x); }
 void keep_bool(const fw::Msg<bool>& x) { keep(x); }
 
 template <class T> struct Names;
-template <> struct Names<std::int32_t> { static constexpr const char* relay = "relay_int"; static constexpr const char* keeper = "keep_i32"; };
-template <> struct Names<std::int64_t> { static constexpr const char* relay = "relay_i64"; static constexpr const char* keeper = "keep_i64"; };
-template <> struct Names<float> { static constexpr const char* relay = "relay_f32"; static constexpr const char* keeper = "keep_f32"; };
-template <> struct Names<double> { static constexpr const char* relay = "relay_f64"; static constexpr const char* keeper = "keep_f64"; };
-template <> struct Names<bool> { static constexpr const char* relay = "relay_bool"; static constexpr const char* keeper = "keep_bool"; };
+template <> struct Names<std::int32_t> {
+    static constexpr const char* relay = "relay_int";
+    static constexpr const char* keeper = "keep_i32";
+};
+template <> struct Names<std::int64_t> {
+    static constexpr const char* relay = "relay_i64";
+    static constexpr const char* keeper = "keep_i64";
+};
+template <> struct Names<float> {
+    static constexpr const char* relay = "relay_f32";
+    static constexpr const char* keeper = "keep_f32";
+};
+template <> struct Names<double> {
+    static constexpr const char* relay = "relay_f64";
+    static constexpr const char* keeper = "keep_f64";
+};
+template <> struct Names<bool> {
+    static constexpr const char* relay = "relay_bool";
+    static constexpr const char* keeper = "keep_bool";
+};
 
-fw::Container::Options quiet() { return fw::Container::Options{nullptr, [](fw::Severity, const std::string&) {}}; }
+fw::Container::Options quiet() {
+    return fw::Container::Options{nullptr, [](fw::Severity, const std::string&) {}};
+}
 
 // Block `type` named p, each input fed by a relay r_<port>
 struct Box {
@@ -158,16 +176,9 @@ void check_comparisons() {
 }
 
 // A project root with config/limit.yaml
-struct Project {
-    std::filesystem::path root;
-    explicit Project(const std::string& text) {
-        root = std::filesystem::temp_directory_path() / ("fw_builtin_" + std::to_string(::getpid()));
-        std::filesystem::remove_all(root);
-        std::filesystem::create_directories(root / "config");
-        write(text);
-    }
-    ~Project() { std::filesystem::remove_all(root); }
-    void write(const std::string& text) const { std::ofstream(root / "config" / "limit.yaml") << text; }
+struct Project : fwtest::TempFolder {
+    explicit Project(const std::string& text) : TempFolder("builtin") { write(text); }
+    void write(const std::string& text) const { TempFolder::write("config/limit.yaml", text); }
 };
 
 fw::GraphSpec compared(const Project& p, const std::string& relay, const std::string& op) {
@@ -244,7 +255,8 @@ FW_REGISTER_ALGORITHM(sink, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))))
 FW_REGISTER_ALGORITHM(sink2, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))));
 FW_REGISTER_ALGORITHM(float_sink, INPUTS(("x", float, trigger)));
 FW_REGISTER_ALGORITHM(no_init, INPUTS(("x", int, trigger), ("when", bool, latest)));
-FW_REGISTER_ALGORITHM(relay_i64, INPUTS(("x", std::int64_t, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", std::int64_t)));
+FW_REGISTER_ALGORITHM(relay_i64, INPUTS(("x", std::int64_t, trigger, QUEUE(16, drop_oldest))),
+                      OUTPUTS(("y", std::int64_t)));
 FW_REGISTER_ALGORITHM(relay_f32, INPUTS(("x", float, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", float)));
 FW_REGISTER_ALGORITHM(relay_f64, INPUTS(("x", double, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", double)));
 FW_REGISTER_ALGORITHM(relay_text, INPUTS(("x", std::string, trigger)), OUTPUTS(("y", std::string)));
@@ -254,7 +266,8 @@ FW_REGISTER_ALGORITHM(keep_f32, INPUTS(("x", float, trigger, QUEUE(16, drop_olde
 FW_REGISTER_ALGORITHM(keep_f64, INPUTS(("x", double, trigger, QUEUE(16, drop_oldest))));
 FW_REGISTER_ALGORITHM(keep_bool, INPUTS(("x", bool, trigger, QUEUE(16, drop_oldest))));
 FW_REGISTER_DRIVER(two_ends, OUTPUTS(("a", int), ("b", int)));
-FW_REGISTER_ALGORITHM_CLASS(EosSink, ON(("x", int, trigger, QUEUE(16, drop_oldest)), &EosSink::on_x), ON_EOS(&EosSink::on_eos));
+FW_REGISTER_ALGORITHM_CLASS(EosSink, ON(("x", int, trigger, QUEUE(16, drop_oldest)), &EosSink::on_x),
+                            ON_EOS(&EosSink::on_eos));
 
 // ---- routing ----
 
@@ -265,14 +278,14 @@ TEST_CASE(gate_forwards_only_while_when_is_true) {
     CHECK(b.start());
     b.value("r", 1, 100);  // no value yet: blocked, the general rule
     CHECK(take("sink").empty());
-    b.flag("w", true);     // that resolves the blocked item
+    b.flag("w", true);  // that resolves the blocked item
     CHECK((take("sink") == Got{{1, 100, nullptr}}));
     b.value("r", 2, 200);
     CHECK((take("sink") == Got{{2, 200, nullptr}}));
     b.flag("w", false);
     b.value("r", 3, 300);  // no message at all
     CHECK(take("sink").empty());
-    b.flag("w", true);     // and that one is gone: only a blocked item waits
+    b.flag("w", true);  // and that one is gone: only a blocked item waits
     CHECK(take("sink").empty());
     b.c->shutdown();
 }
@@ -346,7 +359,7 @@ TEST_CASE(select_always_outputs_the_chosen_value) {
     Box b(g);
     CHECK(b.start());
     b.value("ra", 1, 100);
-    b.flag("w", true);    // b has no value yet: blocked, though a is chosen
+    b.flag("w", true);  // b has no value yet: blocked, though a is chosen
     CHECK(take("sink").empty());
     b.value("rb", 2, 200);
     CHECK((take("sink") == Got{{1, 100, nullptr}}));
@@ -354,7 +367,7 @@ TEST_CASE(select_always_outputs_the_chosen_value) {
     CHECK((take("sink") == Got{{2, 200, nullptr}}));
     b.flag("w", false, 901);  // the same value again, with its own stamp: every when gives an output
     CHECK((take("sink") == Got{{2, 200, nullptr}}));
-    b.value("ra", 3, 300);    // a latest input does not trigger
+    b.value("ra", 3, 300);  // a latest input does not trigger
     CHECK(take("sink").empty());
     b.flag("w", true, 902);
     CHECK((take("sink") == Got{{3, 300, nullptr}}));
@@ -529,7 +542,8 @@ TEST_CASE(cross_box_checks_see_the_resolved_type) {
     auto o = quiet();
     o.box = "a";
     bool named = false;
-    for (const auto& e : fw::Container(g, o).validate().errors) named = named || e.find("fw/int32") != std::string::npos;
+    for (const auto& e : fw::Container(g, o).validate().errors)
+        named = named || e.find("fw/int32") != std::string::npos;
     CHECK(named);
 }
 
@@ -570,7 +584,11 @@ TEST_CASE(stream_of_a_merge_is_the_sum) {
 TEST_CASE(stream_of_select_comes_from_when_only) {
     fw::GraphSpec g;
     g.add("p", "fw/Select").add("u", "stream_int").add("w", "relay_bool").add("x", "no_init");
-    g.connect("u.y", "p.a").connect("u.y", "p.b").connect("w.y", "p.when").connect("p.out", "x.x").connect("w.y", "x.when");
+    g.connect("u.y", "p.a")
+        .connect("u.y", "p.b")
+        .connect("w.y", "p.when")
+        .connect("p.out", "x.x")
+        .connect("w.y", "x.when");
     CHECK(!stream_of(model(g), "p"));  // a latest input keeps one value whatever its upstream declares
 }
 
@@ -680,7 +698,12 @@ TEST_CASE(the_output_takes_the_stamp_of_a) {
 
 TEST_CASE(a_comparison_drives_a_gate) {
     fw::GraphSpec g;
-    g.add("lt", "fw/Lt").add("gate", "fw/Gate").add("c", "relay_int").add("limit", "relay_int").add("x", "relay_int").add("s", "sink");
+    g.add("lt", "fw/Lt")
+        .add("gate", "fw/Gate")
+        .add("c", "relay_int")
+        .add("limit", "relay_int")
+        .add("x", "relay_int")
+        .add("s", "sink");
     g.connect("c.y", "lt.a").connect("limit.y", "lt.b").connect("lt.out", "gate.when");
     g.connect("x.y", "gate.in").connect("gate.out", "s.x");
     Box box(g);
@@ -722,7 +745,8 @@ TEST_CASE(numeric_operations_check_their_type_at_load) {
         g.connect("ra.y", "p.a").connect("rb.y", "p.b");
         return g;
     };
-    for (const char* type : {"fw/Add", "fw/Sub", "fw/Mul", "fw/Div", "fw/Eq", "fw/Ne", "fw/Lt", "fw/Le", "fw/Gt", "fw/Ge"}) {
+    for (const char* type :
+         {"fw/Add", "fw/Sub", "fw/Mul", "fw/Div", "fw/Eq", "fw/Ne", "fw/Lt", "fw/Le", "fw/Gt", "fw/Ge"}) {
         CHECK(load_error(with(type, "relay_text"), "its type T is fw/string"));
         CHECK(load_error(with(type, "relay_bool"), "its type T is fw/bool"));
     }
@@ -748,7 +772,12 @@ TEST_CASE(numeric_operations_check_their_type_at_load) {
 
 TEST_CASE(stream_passes_through_the_operations) {
     fw::GraphSpec g;
-    g.add("add", "fw/Add").add("u", "stream_int").add("v", "relay_int").add("lt", "fw/Lt").add("no", "fw/Not").add("s", "keep_bool");
+    g.add("add", "fw/Add")
+        .add("u", "stream_int")
+        .add("v", "relay_int")
+        .add("lt", "fw/Lt")
+        .add("no", "fw/Not")
+        .add("s", "keep_bool");
     g.connect("u.y", "add.a").connect("v.y", "add.b").connect("add.out", "lt.a").connect("v.y", "lt.b");
     g.connect("lt.out", "no.a").connect("no.out", "s.x");
     const auto m = model(g);
@@ -843,8 +872,9 @@ TEST_CASE(compare_needs_its_value) {
 
 TEST_CASE(the_manifest_shows_t) {
     const std::string j = fw::builtin_manifest_json();
-    for (const char* n : {"fw/Gate", "fw/Merge", "fw/Select", "fw/Switch", "fw/Add", "fw/Sub", "fw/Mul", "fw/Div", "fw/Eq", "fw/Ne",
-                          "fw/Lt", "fw/Le", "fw/Gt", "fw/Ge", "fw/And", "fw/Or", "fw/Not", "fw/Compare"})
+    for (const char* n :
+         {"fw/Gate", "fw/Merge", "fw/Select", "fw/Switch", "fw/Add", "fw/Sub", "fw/Mul", "fw/Div", "fw/Eq", "fw/Ne",
+          "fw/Lt", "fw/Le", "fw/Gt", "fw/Ge", "fw/And", "fw/Or", "fw/Not", "fw/Compare"})
         CHECK(j.find(n) != std::string::npos);
     CHECK(j.find("fw::CompareParams") != std::string::npos);
     CHECK(j.find("\"type\": \"T\"") != std::string::npos);
@@ -853,6 +883,6 @@ TEST_CASE(the_manifest_shows_t) {
 }
 
 int main() {
-    fw::register_config_source();  // the graphs here are built in code (§4.8)
+    fw::register_config_source();  // the graphs here are built in code
     return fwtest::run_all();
 }

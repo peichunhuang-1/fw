@@ -11,6 +11,7 @@ amd64 or arm64. The file is checked against the release's SHA256SUMS, and kept: 
 The repositories are public: no token is needed. One is used when there is one (GH_TOKEN, GITHUB_TOKEN or
 `gh auth token`), for GitHub's higher rate limit. GITHUB_API_URL points elsewhere (the tests' fake GitHub).
 """
+
 import hashlib
 import json
 import os
@@ -60,8 +61,10 @@ def pinned_tag(project):
         fail(f"{sub} is not checked out (git submodule update --init), or name a version: {project}@<version>")
     tags = [t for t in tags.split() if re.fullmatch(r"v\d+\.\d+\.\d+(-rc\.\d+)?", t)]
     if not tags:
-        fail(f"fw records {project} at {sha[:7]}, which is no release (git -C {sub} fetch --tags?): "
-             f"name one, {project}@<version>")
+        fail(
+            f"fw records {project} at {sha[:7]}, which is no release (git -C {sub} fetch --tags?): "
+            f"name one, {project}@<version>"
+        )
     return sorted(tags, key=lambda t: ("-" not in t, t))[-1]  # a release before its pre-releases
 
 
@@ -99,8 +102,14 @@ def get(url, tok, accept="application/vnd.github+json"):
         if e.code == 404:
             return None
         if e.code in (401, 403):
-            fail(f"GitHub refused the request ({e.code}): " + ("the token in GH_TOKEN/GITHUB_TOKEN/gh may be expired; "
-                 "unset it and try again" if tok else "rate limit? set GH_TOKEN, or try again later"))
+            fail(
+                f"GitHub refused the request ({e.code}): "
+                + (
+                    "the token in GH_TOKEN/GITHUB_TOKEN/gh may be expired; unset it and try again"
+                    if tok
+                    else "rate limit? set GH_TOKEN, or try again later"
+                )
+            )
         fail(f"GitHub answered {e.code} for {url}")
     except urllib.error.URLError as e:
         fail(f"cannot reach {url}: {e.reason}")
@@ -142,7 +151,7 @@ def main():
     if "SHA256SUMS" not in assets:
         fail(f"{repo} {tag} has no SHA256SUMS")
     sums = get(assets["SHA256SUMS"]["url"], tok, "application/octet-stream").decode()
-    want = {name: digest for digest, _, name in (l.partition("  ") for l in sums.splitlines()) if name}
+    want = {name: digest for digest, _, name in (line.partition("  ") for line in sums.splitlines()) if name}
     name = debs[0]
     if name not in want:
         fail(f"{repo} {tag}: SHA256SUMS does not list {name}")

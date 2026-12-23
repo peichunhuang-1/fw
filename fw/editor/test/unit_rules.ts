@@ -1,4 +1,4 @@
-// The editor's group and binding rules decide as fw check does (refactor plan phase 4): the cases of
+// The editor's group and binding rules decide as fw check does: the cases of
 // tests/fixtures/rules (README.md there), on each graph as the canvas has it from what fw says of it (fw.json, which the
 // ctest rules keeps current). fw check's side of the same cases is tests/check_rules.py.
 import assert from "node:assert/strict";
@@ -29,7 +29,10 @@ const said = JSON.parse(fs.readFileSync(path.join(dir, "fw.json"), "utf8")) as {
   fixtures: Record<string, { sim: SimInfo | null; robots: RobotInfo[] }>;
 };
 const manifest = readManifest(JSON.stringify(said.manifest));
-const files = fs.readdirSync(dir).filter((f) => f.endsWith(".yaml")).sort();
+const files = fs
+  .readdirSync(dir)
+  .filter((f) => f.endsWith(".yaml"))
+  .sort();
 
 test("the rule fixtures: fw.json has the blocks and every graph", () => {
   assert.ok(typeof manifest !== "string" && manifest.blocks.size > 0, `fw.json's manifest: ${String(manifest)}`);
@@ -49,18 +52,29 @@ for (const file of files) {
       const what = `${file}: ${c.case}`;
       let problem: string | null;
       if (c.group) {
-        problem = c.own !== undefined ? groupProblem(graph, c.group, c.own)
-          : groupNameProblem(c.name ?? "cycle", graph.groups.map((g) => g.id)) ?? groupProblem(graph, c.group);
+        problem =
+          c.own !== undefined
+            ? groupProblem(graph, c.group, c.own)
+            : (groupNameProblem(
+                c.name ?? "cycle",
+                graph.groups.map((g) => g.id),
+              ) ?? groupProblem(graph, c.group));
       } else if (c.bind) {
         const { block, sim: bindings } = c.bind;
-        problem = Object.entries(bindings).map(([port, res]) => bindProblem(graph, block, port, res)).find((p) => p !== null) ?? null;
+        problem =
+          Object.entries(bindings)
+            .map(([port, res]) => bindProblem(graph, block, port, res))
+            .find((p) => p !== null) ?? null;
       } else {
         return assert.fail(`${what}: a case is a group or a bind`);
       }
       if (c.expect === "ok") assert.equal(problem, null, what);
       else {
         assert.equal(c.expect, "refused", what);
-        assert.ok(c.editor && problem?.includes(c.editor), `${what}: the editor says ${JSON.stringify(problem)}, not '${c.editor}'`);
+        assert.ok(
+          c.editor && problem?.includes(c.editor),
+          `${what}: the editor says ${JSON.stringify(problem)}, not '${c.editor}'`,
+        );
       }
     }
   });

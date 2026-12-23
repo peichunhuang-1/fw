@@ -1,6 +1,6 @@
 // The real thing, where it exists: a build with ROS (docker/test_editor.sh). The other suite has stand-ins for it.
-import Mocha from "mocha";
 import * as path from "node:path";
+import Mocha from "mocha";
 
 export function run(): Promise<void> {
   const mocha = new Mocha({ ui: "tdd", timeout: 120_000, color: false, grep: process.env.FW_TEST_GREP });

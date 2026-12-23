@@ -1,6 +1,6 @@
 #pragma once
 
-// Call connections (§4.3) and the handler context (§4.1).
+// Call connections and the handler context.
 //
 //   FW_REGISTER_ALGORITHM_CLASS(PoseInit,
 //       ON(("gnss", NavSatFix, trigger), &PoseInit::on_gnss, USES("align")),   // ctx.call("align", req)
@@ -39,7 +39,7 @@ namespace detail {
 
 struct CallRecord;
 
-// Implemented by the container: completes a call exactly once (§4.3)
+// Implemented by the container: completes a call exactly once
 class CallSink {
 public:
     virtual ~CallSink() = default;
@@ -49,14 +49,14 @@ public:
 struct CallRecord {
     AnyMsg request;
     std::weak_ptr<CallSink> sink;
-    // queued -> held (the provider took the request: in progress, §4.3) -> done. One atomic, so a timeout and
+    // queued -> held (the provider took the request: in progress) -> done. One atomic, so a timeout and
     // the provider taking the request at the same moment agree on who releases the quiescence hold.
     enum class State { queued, held, done };
     std::atomic<State> state{State::queued};
     std::size_t caller_block = 0;
     std::size_t call_port = 0;
-    std::uint64_t caller_gen = 0;  // the calling block's instance (§5 restart): a later instance does not get the reply
-    std::size_t provider_block = 0;  // the provider (block, serve port): requests it holds delay its EOS (§4.3)
+    std::uint64_t caller_gen = 0;    // the calling block's instance: a later instance does not get the reply
+    std::size_t provider_block = 0;  // the provider (block, serve port): requests it holds delay its EOS
     std::size_t serve_port = 0;
     std::uint64_t generation = 0;
     std::chrono::steady_clock::time_point deadline;
@@ -78,7 +78,7 @@ struct ReplyAny {
     AnyMsg response;
     CallStatus status = CallStatus::ok;
     std::string error;
-    std::uint64_t caller_gen = 0;  // the instance that made the call (§5 restart)
+    std::uint64_t caller_gen = 0;  // the instance that made the call
 };
 
 struct RequestAny {
@@ -111,7 +111,7 @@ private:
 };
 
 // Answers one request; reply now, or keep it (move it into a member) and reply later. Dropping it without
-// replying answers abandoned. Replies made inside a handler are sent when the handler returns (R4).
+// replying answers abandoned. Replies made inside a handler are sent when the handler returns.
 template <class Srv>
 class Responder {
 public:
@@ -147,27 +147,29 @@ private:
         return std::move(r_);
     }
     void abandon() {
-        if (r_) detail::complete(std::move(r_), CallStatus::abandoned, {}, "the provider dropped the request without replying");
+        if (r_)
+            detail::complete(std::move(r_), CallStatus::abandoned, {},
+                             "the provider dropped the request without replying");
     }
 
     std::shared_ptr<detail::CallRecord> r_;
 };
 
-// Runtime interface of a handler (§4.1): declare `fw::Context& ctx` as its first parameter to use it.
+// Runtime interface of a handler: declare `fw::Context& ctx` as its first parameter to use it.
 class Context {
 public:
     virtual ~Context() = default;
 
-    // Sends a request on a CALLS port listed in this handler's USES; it leaves when the handler returns (R4).
+    // Sends a request on a CALLS port listed in this handler's USES; it leaves when the handler returns.
     template <class Req>
     void call(std::string_view port, Req request) {
         call_any(port, type_id<Req>(), std::make_shared<Req>(std::move(request)));
     }
 
-    // Reports the block's health (§5)
+    // Reports the block's health
     virtual void report(Health h, std::string message) = 0;
 
-    // The block's thread budget (THREADS, §4.3), for OpenMP / TBB and fw::parallel_for
+    // The block's thread budget (THREADS), for OpenMP / TBB and fw::parallel_for
     virtual std::size_t threads() const = 0;
 
     // fw::parallel_for's implementation: runs chunk(lo, hi) over [begin, end) on the block's pool and this thread
@@ -179,7 +181,7 @@ protected:
 };
 
 // Runs fn(i) for every i in [begin, end), on the block's THREADS budget: a pool of THREADS - 1 threads made on first
-// use, and the calling thread (§4.3). Returns when all are done; the first exception is rethrown here. Nested calls
+// use, and the calling thread. Returns when all are done; the first exception is rethrown here. Nested calls
 // run sequentially. The body must not use ctx (call, report) or reply: those belong to the handler's own thread.
 template <class F>
 void parallel_for(Context& ctx, std::size_t begin, std::size_t end, F&& fn, std::size_t grain = 0) {

@@ -5,12 +5,22 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Installed as a package under /opt/fw (§5): its own libraries next to it, ROS 2's where they were linked from
+# Installed as a package under /opt/fw: its own libraries next to it, ROS 2's where they were linked from
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
   set(CMAKE_INSTALL_PREFIX /opt/fw CACHE PATH "fw install prefix" FORCE)
 endif()
 set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib;$ORIGIN")
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
+
+# -DFW_SANITIZE=address,undefined or =thread: the whole build, the tests too, with GCC's or Clang's run-time checks
+set(FW_SANITIZE "" CACHE STRING "Sanitizers to build with (address,undefined or thread)")
+if(FW_SANITIZE)
+  add_compile_options(-fsanitize=${FW_SANITIZE} -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+  add_link_options(-fsanitize=${FW_SANITIZE})
+  if(FW_SANITIZE STREQUAL "thread")
+    add_compile_options(-include ${CMAKE_CURRENT_SOURCE_DIR}/tests/tsan_waits.hpp)
+  endif()
+endif()
 
 # The core (descriptors, registry, scheduler) does not depend on ROS 2 and builds and tests anywhere.
 # The ROS boundary (LifecycleNode, clock, pub/sub) is a separate target, built only when rclcpp is found.
@@ -18,6 +28,8 @@ find_package(Threads REQUIRED)
 
 add_library(fw_core SHARED
   src/registry.cpp
+  src/resolve.cpp
+  src/handler_graph.cpp
   src/validate.cpp
   src/container.cpp
   src/container_schedule.cpp
@@ -54,7 +66,7 @@ add_library(fw_core SHARED
   src/recording.cpp
 )
 target_link_libraries(fw_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
-target_compile_definitions(fw_core PRIVATE FW_VERSION="${PROJECT_VERSION}")  # recordings' fw_run (§6 M9 R4)
+target_compile_definitions(fw_core PRIVATE FW_VERSION="${PROJECT_VERSION}")  # recordings' fw_run
 target_include_directories(fw_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
@@ -72,8 +84,8 @@ target_compile_options(fw_core PUBLIC ${FW_WARNING_FLAGS})
 add_library(fw::core ALIAS fw_core)
 set_target_properties(fw_core PROPERTIES EXPORT_NAME core)
 
-# The fw command line tool (§5) and fw_add_blocks() (§5 project structure)
-# Graph files and the package index (appendix B, §5): yaml-cpp, kept out of fw_core (block libraries link fw_core)
+# The fw command line tool and fw_add_blocks()
+# Graph files and the package index: yaml-cpp, kept out of fw_core (block libraries link fw_core)
 find_package(yaml-cpp REQUIRED)
 if(TARGET yaml-cpp::yaml-cpp)
   set(FW_YAML_TARGET yaml-cpp::yaml-cpp)
@@ -83,7 +95,7 @@ endif()
 add_library(fw_graph SHARED src/graph_file.cpp src/subgraph_file.cpp src/robot_file.cpp src/tree_file.cpp src/package_index.cpp src/package_deps.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/robot_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
 target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
 
-# BT.CPP XML import / export (§4.13, M8 S5): tinyxml2 (Humble's tinyxml2_vendor depends on libtinyxml2-dev; macOS:
+# BT.CPP XML import / export: tinyxml2 (Humble's tinyxml2_vendor depends on libtinyxml2-dev; macOS:
 # brew), only in the fw tool, so fw_graph, fw_container and block libraries do not need it
 find_path(FW_TINYXML2_INCLUDE_DIR tinyxml2.h)
 find_library(FW_TINYXML2_LIBRARY tinyxml2)
@@ -136,7 +148,7 @@ add_custom_command(
 )
 add_custom_target(fw_builtin_docs DEPENDS "${FW_GENERATED_API_DOCS_DIR}/docs_index.json")
 
-# Recordings (§6 M9 S1b-1): fw rec and fw bt trace read mcap files; with ROS 2 through mcap_vendor, without it
+# Recordings: fw rec and fw bt trace read mcap files; with ROS 2 through mcap_vendor, without it
 # through the same upstream version in third_party/mcap (zstd and lz4 from the system)
 find_package(mcap_vendor QUIET)
 if(mcap_vendor_FOUND)
@@ -163,19 +175,27 @@ target_link_libraries(fw_rec PUBLIC fw_core PRIVATE ${FW_MCAP_TARGET})
 # One file per command (tools/fw/<command>.cpp); cli.hpp has what they share
 add_executable(fw
   tools/fw/main.cpp
+  tools/fw/commands.cpp
   tools/fw/cli.cpp
   tools/fw/check.cpp
   tools/fw/launch.cpp
   tools/fw/manifest.cpp
   tools/fw/new.cpp
   tools/fw/scaffold.cpp
+  tools/fw/scaffold_block.cpp
+  tools/fw/block_text.cpp
   tools/fw/scaffold_build.cpp
   tools/fw/scaffold_struct.cpp
   tools/fw/scaffold_adapter.cpp
   tools/fw/spec.cpp
   tools/fw/spec_show.cpp
   tools/fw/spec_apply.cpp
+  tools/fw/spec_apply_block.cpp
+  tools/fw/spec_apply_struct.cpp
+  tools/fw/cpp_scan.cpp
   tools/fw/spec_rename.cpp
+  tools/fw/source_text.cpp
+  tools/fw/registrations.cpp
   tools/fw/types.cpp
   tools/fw/bt.cpp
   tools/fw/data.cpp
@@ -192,7 +212,7 @@ add_executable(fw::fw ALIAS fw)
 add_dependencies(fw fw_builtin_docs)
 target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec fw_doc_engine ${FW_YAML_TARGET})
 target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")
-# The base image fw new names (§4.9): the release of this fw on the registry. FW_IMAGE_TAG is the version's tag
+# The base image fw new names: the release of this fw on the registry. FW_IMAGE_TAG is the version's tag
 # (docker/package.sh sets it for a pre-release, 0.2.0-rc.1); not a cached default, so a new version is not left behind
 set(FW_IMAGE_REPO "ghcr.io/peichunhuang-1/fw-humble" CACHE STRING "Registry repository of fw's base image")
 if(NOT FW_IMAGE_TAG)
@@ -222,7 +242,7 @@ foreach(t package.xml CMakeLists.txt gitignore Dockerfile devcontainer.json exam
   fw_embed(${CMAKE_CURRENT_SOURCE_DIR}/tools/templates/new/${t}.in ${n})
 endforeach()
 target_include_directories(fw PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/fw_generated)
-# fw_agent (§4.11): the parameter files' only writer; started by whoever needs it
+# fw_agent: the parameter files' only writer; started by whoever needs it
 add_executable(fw_agent tools/fw_agent.cpp)
 target_link_libraries(fw_agent PRIVATE fw_graph ${FW_YAML_TARGET})
 if(DEFINED ENV{ROS_DISTRO})
@@ -230,24 +250,24 @@ if(DEFINED ENV{ROS_DISTRO})
 endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/FwBlocks.cmake)
 
-add_executable(m1_pipeline examples/m1_pipeline.cpp examples/m1_blocks.cpp)
-target_link_libraries(m1_pipeline PRIVATE fw_core)
+add_executable(imu_pipeline examples/imu_pipeline.cpp examples/imu_blocks.cpp)
+target_link_libraries(imu_pipeline PRIVATE fw_core)
 
 # ROS boundary: built only when ROS 2 is available
 find_package(rclcpp_lifecycle QUIET)
 if(rclcpp_lifecycle_FOUND)
   find_package(rclcpp REQUIRED)
-  # WireCodec finds the header.stamp position through rosidl introspection (§4.12)
+  # WireCodec finds the header.stamp position through rosidl introspection
   find_package(rosidl_typesupport_introspection_cpp REQUIRED)
   find_package(builtin_interfaces REQUIRED)
-  # tf_out publishes TFMessage (§4.12)
+  # tf_out publishes TFMessage
   find_package(tf2_msgs REQUIRED)
   find_package(geometry_msgs REQUIRED)
   find_package(std_msgs REQUIRED)
   find_package(nav_msgs REQUIRED)
-  # Block health on /diagnostics (§5)
+  # Block health on /diagnostics
   find_package(diagnostic_msgs REQUIRED)
-  # Tap recording (§4.10): the mcap library of mcap_vendor, .msg definitions from the ament index
+  # Tap recording: the mcap library of mcap_vendor, .msg definitions from the ament index
   find_package(mcap_vendor REQUIRED)
   find_package(ament_index_cpp REQUIRED)
   find_package(sensor_msgs REQUIRED)
@@ -264,11 +284,11 @@ if(rclcpp_lifecycle_FOUND)
   target_include_directories(fw_ros PRIVATE ${sensor_msgs_INCLUDE_DIRS} ${nav_msgs_INCLUDE_DIRS})
   fw_link_unique(fw_ros PRIVATE ${sensor_msgs_LIBRARIES} ${nav_msgs_LIBRARIES})
   target_compile_definitions(fw_ros PRIVATE FW_VERSION="${PROJECT_VERSION}" FW_ROS_DISTRO="$ENV{ROS_DISTRO}")  # hello (sim_world.cpp)
-  # TF (§4.7): fw::TfBuffer, tf_in and tf_buffer
+  # TF: fw::TfBuffer, tf_in and tf_buffer
   add_library(fw_tf SHARED src/ros/tf.cpp)
   target_link_libraries(fw_tf PUBLIC fw_ros)
   add_library(fw::ros ALIAS fw_ros)
-  # fw check / fw launch see the built-in writers out:// and state:// (§4.8), which live with ROS 2
+  # fw check / fw launch see the built-in writers out:// and state://, which live with ROS 2
   target_link_libraries(fw PRIVATE fw_ros)
   target_compile_definitions(fw PRIVATE FW_WITH_ROS_WRITERS)
   add_library(fw::tf ALIAS fw_tf)
@@ -284,15 +304,15 @@ if(rclcpp_lifecycle_FOUND)
     BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json
     COMMENT "fw: manifest of the built-in blocks"
     VERBATIM)
-  # fw_container (§5): one box of a graph file; the built-in blocks (fw_tf) are linked in, others are loaded
+  # fw_container: one box of a graph file; the built-in blocks (fw_tf) are linked in, others are loaded
   add_executable(fw_container tools/fw_container.cpp)
   target_link_libraries(fw_container PRIVATE fw_graph fw_tf)
   target_compile_definitions(fw_container PRIVATE FW_ROS_DISTRO="$ENV{ROS_DISTRO}")
-  add_executable(ros_box_demo examples/ros_box_demo.cpp examples/m1_blocks.cpp)
+  add_executable(ros_box_demo examples/ros_box_demo.cpp examples/imu_blocks.cpp)
   target_link_libraries(ros_box_demo PRIVATE fw_ros)
   message(STATUS "fw: building the ROS 2 boundary (fw_ros)")
 
-  # fw::Image and its TypeAdapter to sensor_msgs/Image (§4.5): needs only OpenCV core (libopencv-core-dev on Ubuntu,
+  # fw::Image and its TypeAdapter to sensor_msgs/Image: needs only OpenCV core (libopencv-core-dev on Ubuntu,
   # which does not ship OpenCVConfig.cmake; fall back to header + library lookup so we do not pull libopencv-dev)
   find_package(sensor_msgs REQUIRED)
   find_package(OpenCV QUIET COMPONENTS core)
@@ -321,7 +341,7 @@ if(rclcpp_lifecycle_FOUND)
   endif()
 endif()
 
-# ---- Install (§5): /opt/fw is an ament prefix; find_package(fw) gives fw::core, fw::ros, fw::tf, fw::image, fw::fw
+# ---- Install: /opt/fw is an ament prefix; find_package(fw) gives fw::core, fw::ros, fw::tf, fw::image, fw::fw
 # (the CLI) and fw_add_blocks() ----
 include(CMakePackageConfigHelpers)
 set(FW_INSTALL_TARGETS fw_core fw_graph fw fw_agent)
@@ -355,19 +375,19 @@ install(DIRECTORY docs/ DESTINATION share/fw/docs)
 install(DIRECTORY ${FW_GENERATED_API_DOCS_DIR}/ DESTINATION share/fw/docs/api)
 # The test world (a simulator protocol world without a simulator): projects' tests run their robots in it
 install(PROGRAMS tools/fw_sim_mock.py DESTINATION bin RENAME fw_sim_mock)
-install(PROGRAMS tools/project_ci.sh DESTINATION share/fw)  # a project's checks in CI (§5)
+install(PROGRAMS tools/project_ci.sh DESTINATION share/fw)  # a project's checks in CI
 install(FILES docker/setup.bash DESTINATION .)
 install(FILES docker/setup.bash DESTINATION . RENAME local_setup.bash)  # colcon looks for local_setup.* in each AMENT_PREFIX_PATH entry
 
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(bench_fusion bench/bench_fusion.cpp)  # M7 S0, not a ctest: run in a Release build
+  add_executable(bench_fusion bench/bench_fusion.cpp)  # not a ctest: run in a Release build
   target_link_libraries(bench_fusion PRIVATE fw_core)
-  add_executable(bench_hot bench/bench_hot.cpp)  # review 2026-11-13 E7, E9, E10; not a ctest: run in a Release build
+  add_executable(bench_hot bench/bench_hot.cpp)  # not a ctest: run in a Release build
   target_link_libraries(bench_hot PRIVATE fw_core)
   add_executable(bench_tap bench/bench_tap.cpp)  # what a tap costs the box and fw_agent; not a ctest: run in a Release build
   target_link_libraries(bench_tap PRIVATE fw_graph)
-  # The benchmark suite (plan 2026-12-03 benchmark): bench/run_bench.py runs them; not ctests (their numbers are the
+  # The benchmark suite: bench/run_bench.py runs them; not ctests (their numbers are the
   # machine's). bench_calibrate checks the instruments of bench/bench_common.hpp on this machine first.
   add_executable(bench_calibrate bench/bench_calibrate.cpp)
   target_link_libraries(bench_calibrate PRIVATE Threads::Threads)
@@ -438,10 +458,10 @@ if(BUILD_TESTING)
   add_executable(test_behavior tests/test_behavior.cpp)
   target_link_libraries(test_behavior PRIVATE fw_graph fw_rec ${FW_MCAP_TARGET})
   add_test(NAME behavior COMMAND test_behavior)
-  add_executable(test_rec tests/test_rec.cpp)  # §6 M9 S1b
+  add_executable(test_rec tests/test_rec.cpp)
   target_link_libraries(test_rec PRIVATE fw_rec ${FW_MCAP_TARGET})
   add_test(NAME rec COMMAND test_rec)
-  # The viewer's fixture (§6 M9 S2-11): gen_viewer_fixture <msg dir> <out dir> rewrites it; the test checks that the
+  # The viewer's fixture: gen_viewer_fixture <msg dir> <out dir> rewrites it; the test checks that the
   # committed expected.json is still what fw bt trace says of the committed recording
   add_executable(gen_viewer_fixture tests/gen_viewer_fixture.cpp)
   target_link_libraries(gen_viewer_fixture PRIVATE fw_rec ${FW_MCAP_TARGET})
@@ -450,6 +470,9 @@ if(BUILD_TESTING)
   add_executable(test_container tests/test_container.cpp)
   target_link_libraries(test_container PRIVATE fw_core)
   add_test(NAME container COMMAND test_container)
+  add_executable(test_lifecycle tests/test_lifecycle.cpp)
+  target_link_libraries(test_lifecycle PRIVATE fw_core)
+  add_test(NAME lifecycle COMMAND test_lifecycle)
   add_executable(test_boxes tests/test_boxes.cpp)
   target_link_libraries(test_boxes PRIVATE fw_core)
   add_test(NAME boxes COMMAND test_boxes)
@@ -492,13 +515,13 @@ if(BUILD_TESTING)
   add_executable(test_eos tests/test_eos.cpp)
   target_link_libraries(test_eos PRIVATE fw_core)
   add_test(NAME eos COMMAND test_eos)
-  add_executable(test_eos_fuzz tests/test_eos_fuzz.cpp)  # random graphs (EOS audit of 2026-11-13)
+  add_executable(test_eos_fuzz tests/test_eos_fuzz.cpp)  # random graphs
   target_link_libraries(test_eos_fuzz PRIVATE fw_graph)  # fw_graph: tree files
   add_test(NAME eos_fuzz COMMAND test_eos_fuzz)
-  add_executable(test_group tests/test_group.cpp)  # §4.3 groups
+  add_executable(test_group tests/test_group.cpp)
   target_link_libraries(test_group PRIVATE fw_core)
   add_test(NAME group COMMAND test_group)
-  add_executable(test_device tests/test_device.cpp)  # §4.7
+  add_executable(test_device tests/test_device.cpp)
   target_link_libraries(test_device PRIVATE fw_graph)  # fw_graph: config:// (its parameters)
   add_test(NAME device COMMAND test_device)
   add_executable(test_sim tests/test_sim.cpp)  # sim-protocol.md: the sim target and its bridges
@@ -521,7 +544,7 @@ if(BUILD_TESTING)
   add_executable(test_graph_file tests/test_graph_file.cpp)
   target_link_libraries(test_graph_file PRIVATE fw_graph)
   add_test(NAME graph_file COMMAND test_graph_file)
-  add_executable(test_subgraph tests/test_subgraph.cpp)  # sub-graphs (plan 2026-12-03 UX §2, Phase 2A)
+  add_executable(test_subgraph tests/test_subgraph.cpp)  # sub-graphs
   target_link_libraries(test_subgraph PRIVATE fw_graph)
   add_test(NAME subgraph COMMAND test_subgraph)
   add_executable(test_params tests/test_params.cpp)
@@ -533,9 +556,18 @@ if(BUILD_TESTING)
   add_executable(test_reload tests/test_reload.cpp)
   target_link_libraries(test_reload PRIVATE fw_graph)
   add_test(NAME reload COMMAND test_reload)
+  add_executable(test_text tests/test_text.cpp)
+  target_link_libraries(test_text PRIVATE fw_graph)
+  add_test(NAME text COMMAND test_text)
+  add_executable(test_runtime_dir tests/test_runtime_dir.cpp)
+  target_link_libraries(test_runtime_dir PRIVATE fw_graph)
+  add_test(NAME runtime_dir COMMAND test_runtime_dir)
   add_executable(test_yaml_edit tests/test_yaml_edit.cpp)
   target_link_libraries(test_yaml_edit PRIVATE fw_graph)
   add_test(NAME yaml_edit COMMAND test_yaml_edit)
+  add_executable(test_damaged_files tests/test_damaged_files.cpp)
+  target_link_libraries(test_damaged_files PRIVATE fw_graph fw_bt_xml fw_rec ${FW_MCAP_TARGET})
+  add_test(NAME damaged_files COMMAND test_damaged_files ${CMAKE_CURRENT_SOURCE_DIR})
   add_executable(test_pending tests/test_pending.cpp)
   target_link_libraries(test_pending PRIVATE fw_graph)
   add_test(NAME pending COMMAND test_pending)
@@ -570,79 +602,87 @@ if(BUILD_TESTING)
   target_link_libraries(test_resource_taps PRIVATE fw_core)
   add_test(NAME resource_taps COMMAND test_resource_taps)
 
-  # Manifest and fw_add_blocks() (§4.9, §5): a sample user package and a library with another ABI
+  # Manifest and fw_add_blocks(): a sample user package and a library with another ABI
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_subdirectory(tests/sample_pkg)
   add_library(test_bad_abi_blocks MODULE tests/bad_abi_blocks.cpp)
   target_link_libraries(test_bad_abi_blocks PRIVATE fw_core)
+  # Scratch folder of about half of the Python tests: a project may well be in a path like this one
+  set(fw_odd_scratch "${CMAKE_CURRENT_BINARY_DIR}/my robots é 專案")
   add_test(NAME fw_check_json
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_check_json.py $<TARGET_FILE:fw>
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_check_json.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_check_json_scratch)
   set_tests_properties(fw_check_json PROPERTIES TIMEOUT 120)
   add_test(NAME fw_explain
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_explain.py $<TARGET_FILE:fw> ${CMAKE_CURRENT_SOURCE_DIR})
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_explain.py $<TARGET_FILE:fw> ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(fw_explain PROPERTIES TIMEOUT 60)
   add_test(NAME fw_new
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_new.py $<TARGET_FILE:fw>
-            ${CMAKE_CURRENT_BINARY_DIR}/fw_new_scratch ${PROJECT_VERSION})
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_new.py $<TARGET_FILE:fw>
+            "${fw_odd_scratch}/fw_new" ${PROJECT_VERSION})
   set_tests_properties(fw_new PROPERTIES TIMEOUT 60)
   add_test(NAME fw_docs
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_docs.py $<TARGET_FILE:fw>
-            $<TARGET_FILE:fw_docgen> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_docs_scratch
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_docs.py $<TARGET_FILE:fw>
+            $<TARGET_FILE:fw_docgen> ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/fw_docs"
             ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(fw_docs PROPERTIES TIMEOUT 120)
   add_test(NAME fw_scaffold
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_scaffold.py $<TARGET_FILE:fw>
-            ${CMAKE_CURRENT_BINARY_DIR}/fw_scaffold_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_scaffold.py $<TARGET_FILE:fw>
+            "${fw_odd_scratch}/fw_scaffold" ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
   set_tests_properties(fw_scaffold PROPERTIES TIMEOUT 300)
-  # fw spec and fw scaffold --spec (block editor plan 1.2): strict reading, the flags' rules at their paths, the same files
+  # fw spec and fw scaffold --spec: strict reading, the flags' rules at their paths, the same files
   add_test(NAME fw_spec
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec.py $<TARGET_FILE:fw>
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_scratch)
   set_tests_properties(fw_spec PROPERTIES TIMEOUT 300)
-  # Every command and option fw reads is in its usage and in commands.md, zh and en (refactor plan phase 3);
+  # Every command and option fw reads is in its usage and in commands.md, zh and en;
   # fw_container's usage too, where it is built
   set(fw_container_usage "")
   if(TARGET fw_container)
     set(fw_container_usage $<TARGET_FILE:fw_container>)
   endif()
   add_test(NAME commands_doc
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_commands_doc.py $<TARGET_FILE:fw>
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_commands_doc.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_SOURCE_DIR} ${fw_container_usage})
   set_tests_properties(commands_doc PROPERTIES TIMEOUT 60)
-  # The spec reference page has every kind and key of fw spec schema, zh and en (block editor plan 1.9)
+  # What fw says about a wrong argument or a missing project, for every command; bash's completion
+  add_test(NAME cli_arguments
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_arguments.py $<TARGET_FILE:fw>
+            "${fw_odd_scratch}/cli_arguments")
+  set_tests_properties(cli_arguments PROPERTIES TIMEOUT 120)
+  # The spec reference page has every kind and key of fw spec schema, zh and en
+  add_test(NAME stats_json
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_stats_json.py ${CMAKE_CURRENT_SOURCE_DIR})
   add_test(NAME spec_doc
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_spec_doc.py $<TARGET_FILE:fw> ${CMAKE_CURRENT_SOURCE_DIR})
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_spec_doc.py $<TARGET_FILE:fw> ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(spec_doc PROPERTIES TIMEOUT 60)
   # The tutorial's listings are its answers' files, the commits examples/tutorial.yaml names; the example projects'
   # main is the last chapter's but for the files listed beyond it
   add_test(NAME tutorial
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_tutorial.py ${CMAKE_CURRENT_SOURCE_DIR})
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_tutorial.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(tutorial PROPERTIES TIMEOUT 120)
-  # The simulator protocol's constants: sim_protocol.hpp, the mock world and sim-protocol.md, zh and en (refactor
-  # plan phase 2)
+  # The simulator protocol's constants: sim_protocol.hpp, the mock world and sim-protocol.md, zh and en
   add_test(NAME sim_protocol
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_protocol.py ${CMAKE_CURRENT_SOURCE_DIR})
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_protocol.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(sim_protocol PROPERTIES TIMEOUT 60)
   # The tests that read docs/ and examples/tutorial.yaml (fw_new: the pages the skill names): all that CI runs for a
   # change to those (.github/ci_changes.sh, ctest -L docs). A new test that reads them gets the label too
   set_tests_properties(fw_new fw_docs commands_doc spec_doc tutorial sim_protocol PROPERTIES LABELS docs)
-  # The mock world's motors and encoders (examples plan E2): no ROS
+  # The mock world's motors and encoders: no ROS
   add_test(NAME sim_mock_motor
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_motor.py ${CMAKE_CURRENT_SOURCE_DIR})
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_motor.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(sim_mock_motor PROPERTIES TIMEOUT 60)
   add_test(NAME fw_bt
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_bt.py $<TARGET_FILE:fw>
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_bt.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_bt_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
   set_tests_properties(fw_bt PROPERTIES TIMEOUT 300)
-  # BehaviorTree.CPP 4 itself reads fw bt export's XML, and fw bt import reads BT.CPP's examples (§4.13 Z2), when
+  # BehaviorTree.CPP 4 itself reads fw bt export's XML, and fw bt import reads BT.CPP's examples, when
   # it is installed (Linux: ros-humble-behaviortree-cpp, in docker/Dockerfile)
   find_package(behaviortree_cpp QUIET)
   if(behaviortree_cpp_FOUND)
     add_executable(bt_cpp_load tests/bt_cpp_load.cpp)
     target_link_libraries(bt_cpp_load PRIVATE behaviortree_cpp::behaviortree_cpp)
     add_test(NAME bt_cpp_interop
-      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_bt_cpp_interop.py $<TARGET_FILE:fw>
+      COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_bt_cpp_interop.py $<TARGET_FILE:fw>
               $<TARGET_FILE:bt_cpp_load> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/bt_cpp_interop_scratch
               ${CMAKE_CURRENT_SOURCE_DIR}/tests/bt_cpp_examples)
     set_tests_properties(bt_cpp_interop PROPERTIES TIMEOUT 300)
@@ -650,7 +690,7 @@ if(BUILD_TESTING)
     message(STATUS "behaviortree_cpp not found: the BT.CPP interop test (bt_cpp_interop) is skipped")
   endif()
   add_test(NAME manifest
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_manifest.py $<TARGET_FILE:fw>
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_manifest.py $<TARGET_FILE:fw>
             $<TARGET_FILE:fw_sample_fw_blocks> ${CMAKE_CURRENT_BINARY_DIR}/tests/sample_pkg/fw_manifest.json
             $<TARGET_FILE:test_bad_abi_blocks> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/manifest_scratch)
 
@@ -712,7 +752,7 @@ if(BUILD_TESTING)
   fw_compile_fail(tile_undeclared "a tile must have value semantics")
   fw_compile_fail(tile_member_missing "FW_TILE_TYPE must list every member of the type, in declaration order")
   fw_compile_fail(tile_raw_pointer "a tile must have value semantics")
-  # BT algorithms (§4.13, M8 S1)
+  # BT algorithms
   fw_compile_fail(bt_trigger_input "the inputs of a BT algorithm are latest or inout")
   fw_compile_fail(bt_on_clause "ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, PERIOD, ON_EOS, CALLS and SERVES are not for tree leaves")
   fw_compile_fail(bt_period "ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, PERIOD, ON_EOS, CALLS and SERVES are not for tree leaves")
@@ -762,7 +802,7 @@ if(BUILD_TESTING)
   fw_compile_fail(hardware_group "FW_HARDWARE takes FIELDs only")
   fw_compile_fail(hardware_unit_on_bool "UNIT applies to numbers")
 
-  # .msg types (§4.5): built only with ROS 2
+  # .msg types: built only with ROS 2
   if(rclcpp_lifecycle_FOUND)
     find_package(std_msgs REQUIRED)
     find_package(std_srvs REQUIRED)
@@ -780,17 +820,17 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME ros_types COMMAND test_ros_types)
 
-    # The shared memory link between boxes (§4.3 同機快速連線)
+    # The shared memory link between boxes
     add_executable(test_shm_ring tests/test_shm_ring.cpp)
     target_link_libraries(test_shm_ring PRIVATE fw_ros)
     add_test(NAME shm_ring COMMAND test_shm_ring)
     set_tests_properties(shm_ring PROPERTIES TIMEOUT 60)
 
-    # Cross-box connections over DDS (§4.3): needs fw_msgs built and sourced (fw/docker/test.sh does both)
+    # Cross-box connections over DDS: needs fw_msgs built and sourced (fw/docker/test.sh does both)
     find_package(fw_msgs QUIET)
     find_package(geometry_msgs QUIET)
     if(fw_msgs_FOUND AND geometry_msgs_FOUND)
-      # Suite 1C (plan 2026-12-03 benchmark): boxes in processes of their own, shm vs ros vs plain rclcpp; not a ctest
+      # The cross-box benchmark: boxes in processes of their own, shm vs ros vs plain rclcpp; not a ctest
       add_executable(bench_crossbox bench/bench_crossbox.cpp)
       target_include_directories(bench_crossbox PRIVATE ${sensor_msgs_INCLUDE_DIRS})
       fw_link_unique(bench_crossbox PRIVATE fw_ros ${sensor_msgs_LIBRARIES})
@@ -805,7 +845,7 @@ if(BUILD_TESTING)
       endif()
       add_test(NAME ros_boxes COMMAND test_ros_boxes)
       set_tests_properties(ros_boxes PROPERTIES TIMEOUT 180)
-      # The same cases over the shared memory link (§4.3 同機快速連線)
+      # The same cases over the shared memory link
       add_test(NAME ros_boxes_shm COMMAND test_ros_boxes)
       set_tests_properties(ros_boxes_shm PROPERTIES TIMEOUT 180 ENVIRONMENT "FW_TEST_PROFILE=prod")
       add_executable(test_ros_eos_fuzz tests/test_ros_eos_fuzz.cpp)  # random graphs over several boxes
@@ -819,10 +859,10 @@ if(BUILD_TESTING)
       message(STATUS "fw: fw_msgs not found, skipping test_ros_boxes (build and source fw/fw_msgs)")
     endif()
 
-    # ROS boundary blocks against external nodes (§4.7 §4.12): also needs the test-only fw_test_msgs
+    # ROS boundary blocks against external nodes: also needs the test-only fw_test_msgs
     find_package(fw_test_msgs QUIET)
     if(fw_msgs_FOUND AND geometry_msgs_FOUND AND fw_test_msgs_FOUND)
-      add_executable(bench_send bench/bench_send.cpp)  # review 2026-11-13 E8; not a ctest: run in a Release build
+      add_executable(bench_send bench/bench_send.cpp)  # not a ctest: run in a Release build
       fw_link_unique(bench_send PRIVATE fw_ros)
       add_executable(test_ros_boundary tests/test_ros_boundary.cpp)
       target_include_directories(test_ros_boundary PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS}
@@ -866,107 +906,123 @@ if(BUILD_TESTING)
       add_test(NAME ros_services COMMAND test_ros_services)
       set_tests_properties(ros_services PROPERTIES TIMEOUT 180)
 
-      # Manifest of ROS boundary blocks and the built-in blocks (§4.9)
+      # Manifest of ROS boundary blocks and the built-in blocks
       add_subdirectory(tests/sample_ros_pkg)
       add_test(NAME manifest_ros
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_manifest_ros.py
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_manifest_ros.py
                 ${CMAKE_CURRENT_BINARY_DIR}/tests/sample_ros_pkg/fw_manifest.json
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json)
-      # fw_container and fw check on a graph file, two boxes in two processes (§5)
+      # fw_container and fw check on a graph file, two boxes in two processes
       add_test(NAME fw_container
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_container.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_container.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_container_scratch)
       set_tests_properties(fw_container PROPERTIES TIMEOUT 180)
-      # fw_container's outer process: on_crash, signals, process restarts; fw params end to end (§5, §4.8)
+      # fw_container's outer process: on_crash, signals, process restarts; fw params end to end
       add_test(NAME fw_supervise
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_supervise.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_supervise.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_supervise_scratch)
       set_tests_properties(fw_supervise PROPERTIES TIMEOUT 300)
       # The sim target end to end with the mock world (sim-protocol.md)
       add_test(NAME fw_sim
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_sim.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_sim.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_sim_scratch
                 ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(fw_sim PROPERTIES TIMEOUT 240)
       add_test(NAME fw_sim_lockstep
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_sim_lockstep.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_sim_lockstep.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_sim_lockstep_scratch
                 ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(fw_sim_lockstep PROPERTIES TIMEOUT 400)
-      # The stages fw runs against fw_sim's Isaac world (docker/isaac_smoke.sh), against the mock world: each in a
-      # DDS domain of its own, 63 to 68 (fw_sim 61, fw_sim_lockstep 62)
-      set(fw_isaac_domain 63)
+      add_test(NAME sim_mock_reset
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_reset.py
+                ${CMAKE_CURRENT_BINARY_DIR}/sim_mock_reset_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(sim_mock_reset PROPERTIES TIMEOUT 120)
+      # The stages fw runs against fw_sim's Isaac world (docker/isaac_smoke.sh), against the mock world
       foreach(stage s1 s2 s3 s5 s6 s7)
         add_test(NAME fw_isaac_mock.${stage}
-          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_isaac_mock.py $<TARGET_FILE:fw>
+          COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_isaac_mock.py $<TARGET_FILE:fw>
                   $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR}
-                  ${CMAKE_CURRENT_BINARY_DIR}/fw_isaac_mock_${stage}_scratch ${CMAKE_CURRENT_SOURCE_DIR} ${stage}
-                  ${fw_isaac_domain})
+                  ${CMAKE_CURRENT_BINARY_DIR}/fw_isaac_mock_${stage}_scratch ${CMAKE_CURRENT_SOURCE_DIR} ${stage})
         set_tests_properties(fw_isaac_mock.${stage} PROPERTIES TIMEOUT 300)
-        math(EXPR fw_isaac_domain "${fw_isaac_domain} + 1")
       endforeach()
-      # The editor's group and binding rules decide as fw check does (refactor plan phase 4): the cases of
+      # The editor's group and binding rules decide as fw check does: the cases of
       # tests/fixtures/rules, on the blocks of tests/rules_pkg; the editor's unit test runs the same cases
       add_subdirectory(tests/rules_pkg)
-      # fw spec show (block editor plan 1.3): what fw scaffold --spec writes reads back as fw spec check gave it
-      # (oracle 2), and the rules package's sources as its built manifest has them (oracle 3)
+      # fw spec show: what fw scaffold --spec writes reads back as fw spec check gave it, and the rules package's
+      # sources as its built manifest has them
       add_test(NAME fw_spec_show
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_show.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_show.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_show_scratch ${CMAKE_CURRENT_SOURCE_DIR}
                 ${CMAKE_CURRENT_BINARY_DIR}/tests/rules_pkg/fw_manifest.json ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include
                 ${CMAKE_CURRENT_BINARY_DIR}/tests/sample_ros_pkg/fw_manifest.json)
       set_tests_properties(fw_spec_show PROPERTIES TIMEOUT 600)
       # Every clause, option and keyword of include/fw is written by fw scaffold --spec for a spec of the corpus
-      # (tests/spec_cases.py), or is a listed default fw spec show reads (BE10, block editor plan 1.8a)
+      # (tests/spec_cases.py), or is a listed default fw spec show reads
       add_test(NAME fw_spec_complete
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_complete.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_complete.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_complete_scratch ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(fw_spec_complete PROPERTIES TIMEOUT 120)
-      # Oracle 1 (block editor plan 1.8b): the corpus written into one project, built once with colcon against fw
+      # The corpus written into one project, built once with colcon against fw
       # installed from this build, loaded; each block's manifest entry is fw spec check's derived.manifest
       add_test(NAME fw_spec_build
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_build.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_build.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_build_scratch ${CMAKE_CURRENT_BINARY_DIR})
       set_tests_properties(fw_spec_build PROPERTIES TIMEOUT 1200)
-      # The difference test (BE12, block editor plan 1.8c): fw spec check decides as building and loading do; what
+      # The difference test: fw spec check decides as building and loading do; what
       # compiles (fw's tests, the test packages, ekf_nav) it takes, what compile_fail has it refuses
       add_test(NAME fw_spec_diff
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_diff.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_diff.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_diff_scratch ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CXX_COMPILER}
                 ${CMAKE_CURRENT_SOURCE_DIR}/include)
       set_tests_properties(fw_spec_diff PROPERTIES TIMEOUT 600)
 
       add_test(NAME fw_spec_apply
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_apply.py $<TARGET_FILE:fw>
-                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_apply_scratch ${CMAKE_CURRENT_SOURCE_DIR}
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_apply.py $<TARGET_FILE:fw>
+                "${fw_odd_scratch}/fw_spec_apply" ${CMAKE_CURRENT_SOURCE_DIR}
                 ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
       set_tests_properties(fw_spec_apply PROPERTIES TIMEOUT 300)
       add_test(NAME fw_spec_rename
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_rename.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_rename.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_rename_scratch ${CMAKE_CURRENT_SOURCE_DIR}
                 ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
       set_tests_properties(fw_spec_rename PROPERTIES TIMEOUT 300)
+      # What apply writes into a block compiles, for every kind of block
+      add_test(NAME fw_spec_stubs
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_stubs.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_stubs_scratch ${CMAKE_CXX_COMPILER}
+                ${CMAKE_CURRENT_SOURCE_DIR}/include)
+      set_tests_properties(fw_spec_stubs PROPERTIES TIMEOUT 600)
+      # A project saved with \r\n line ends or a byte order mark reads the same, and edits keep its line ends
+      add_test(NAME line_ends
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_line_ends.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/line_ends_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(line_ends PROPERTIES TIMEOUT 300)
+      # On a full disk a command says so, and the files it was to change stay as they were
+      add_test(NAME full_disk
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_full_disk.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/full_disk" ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(full_disk PROPERTIES TIMEOUT 120)
       add_test(NAME rules
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
-                ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rules_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/rules" ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(rules PROPERTIES TIMEOUT 180)
       add_test(NAME fw_launch
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_launch.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_launch.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_launch_scratch)
       set_tests_properties(fw_launch PROPERTIES TIMEOUT 180)
       add_test(NAME fw_pack
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_pack.py $<TARGET_FILE:fw>
-                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_pack_scratch)
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_pack.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/fw_pack")
       set_tests_properties(fw_pack PROPERTIES TIMEOUT 300)
       add_test(NAME fw_job
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_job.py $<TARGET_FILE:fw>
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_job.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_job_scratch)
       set_tests_properties(fw_job PROPERTIES TIMEOUT 300)
-      # The same over the shared memory link (§4.3 同機快速連線): boxes in processes of their own, restarts, cleanup
+      # The same over the shared memory link: boxes in processes of their own, restarts, cleanup
       foreach(t fw_container fw_supervise fw_launch fw_job)
         add_test(NAME ${t}_shm
-          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_${t}.py $<TARGET_FILE:fw>
-                  $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/${t}_shm_scratch)
+          COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_${t}.py $<TARGET_FILE:fw>
+                  $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/${t}_shm")
         get_test_property(${t} TIMEOUT fw_t_timeout)
         set_tests_properties(${t}_shm PROPERTIES TIMEOUT ${fw_t_timeout} ENVIRONMENT "FW_TEST_PROFILE=prod")
       endforeach()
@@ -994,23 +1050,35 @@ if(BUILD_TESTING)
   endif()
 endif()
 
-# Each test runs in its own DDS domain: ctest -j runs tests side by side, and topics such as /clock (an mcap replay
-# publishes it) would otherwise reach another test's boxes. Child processes (fw launch, the ros_boxes child) inherit it.
+# Each test that runs a box has a DDS domain of its own: ctest -j runs tests side by side, and topics such as /clock (an
+# mcap replay publishes it) or the simulated world's would otherwise reach another test's boxes. Child processes
+# (fw launch, the ros_boxes child) inherit it. The others share domain 1.
 # The label timing: the tests whose result can depend on timing (threads, clocks, processes, DDS), which
 # docker/stress.sh runs again and again on 2 CPUs (CONTRIBUTING.md, "Before a pull request"). Every test has it but
 # the docs' and these, which run no box: a new test has it until it is named here.
 set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
-manifest_ros|rules|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
-graph_file|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
+manifest_ros|rules|line_ends|full_disk|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
+graph_file|runtime_dir|stats_json|text|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
   set(fw_domain 1)
   foreach(t IN LISTS fw_all_tests)
+    if(t MATCHES "${fw_untimed_tests}")
+      set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "ROS_DOMAIN_ID=1")
+      continue()
+    endif()
+    math(EXPR fw_domain "${fw_domain} + 1")
+    if(fw_domain GREATER 101)
+      message(FATAL_ERROR "more tests that run a box than DDS domains with safe ports (2 to 101): ${t} would share one")
+    endif()
     set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "ROS_DOMAIN_ID=${fw_domain}")
-    math(EXPR fw_domain "${fw_domain} % 101 + 1")  # 1..101: the range safe for DDS ports
     get_test_property(${t} LABELS fw_labels)
-    if(NOT t MATCHES "${fw_untimed_tests}" AND NOT "docs" IN_LIST fw_labels)
+    if(NOT "docs" IN_LIST fw_labels)
       set_property(TEST ${t} APPEND PROPERTY LABELS timing)
+      # And an fw_agent of its own: the boxes of one test are not listed to another
+      file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/run/${t}")
+      set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/run/${t}"
+                                                         "FW_AGENT_BIN=${CMAKE_CURRENT_BINARY_DIR}/fw_agent")
     endif()
   endforeach()
 endif()

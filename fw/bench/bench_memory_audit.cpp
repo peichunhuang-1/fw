@@ -1,4 +1,4 @@
-// Suite 2A (plan 2026-12-03 benchmark §3.1, §3.2): what fw's own handling of large data costs in memory, inside one
+// Suite 2A: what fw's own handling of large data costs in memory, inside one
 // box. Not a ctest (its numbers are the machine's); bench/run_bench.py runs it. The cross-box side (PSS of every
 // process plus /dev/shm per transport, and the shared memory ring's segments) is in bench_crossbox.
 //
@@ -474,7 +474,9 @@ int main(int argc, char** argv) {
     for (bool s : {true, false}) cases.push_back(resources(s));
     for (bool s : {true, false}) cases.push_back(versioned(s));
     for (std::size_t q : {std::size_t(8), std::size_t(32)}) cases.push_back(tap(q));
-    auto wanted = [&](const std::string& n) { return only.empty() || std::find(only.begin(), only.end(), n) != only.end(); };
+    auto wanted = [&](const std::string& n) {
+        return only.empty() || std::find(only.begin(), only.end(), n) != only.end();
+    };
     int failed = 0;
     std::map<std::string, double> fan;  // fanout_<payload>_<n> -> delta in frames
     for (auto& c : cases) {

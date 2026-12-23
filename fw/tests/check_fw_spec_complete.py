@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every registration macro and keyword of fw's headers has its place in fw_spec (BE10, block editor plan 1.8a).
+"""Every registration macro and keyword of fw's headers has its place in fw_spec.
   check_fw_spec_complete.py <fw> <scratch dir> <fw's source folder>
 - the keywords are read from include/fw, family by family: the clauses; the port, block, call, handler and period
   options; the trigger policies; a resource's access and NONBLOCKING; QUEUE's policies; MAX_WAIT's fw::unbounded;
@@ -8,13 +8,14 @@
   and the macros' own helpers (FW_DETAIL_*, FW_PP*, FW_IS_*, FW_CLAUSE_*, the options' expansions, FW_CSTR), the ABI
   stamp (FW_ABI_*) and feature tests (FW_HAS_*);
 - each is written by fw scaffold --spec, in a registration, for some spec of the corpus (spec_cases.py): fw_spec says
-  it, and oracle 2 (check_fw_spec_show.py) reads it back. A default fw does not spell is listed with its key, and fw
+  it, and check_fw_spec_show.py reads it back. A default fw does not spell is listed with its key, and fw
   spec show reads it as a file spells it;
 - so a clause or an option the framework gains fails here until fw_spec, fw scaffold and fw spec show have it, as
   commands_doc does for a command.
-Function bodies are all fw_spec leaves out (Q2): a handler's, fw_save / fw_load, a validator's, a TypeAdapter's
+Function bodies are all fw_spec leaves out: a handler's, fw_save / fw_load, a validator's, a TypeAdapter's
 conversions. fw writes them as // TODO: stubs, and none of them is a macro or a keyword.
 """
+
 import json
 import re
 import shutil
@@ -22,17 +23,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # spec_cases.py is imported from the source tree: no __pycache__ there
-from spec_cases import FILES, SPECS  # noqa: E402
+from checks import check, finish
+from spec_cases import FILES, SPECS
 
 FW, SCRATCH, SOURCE = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what)
 
 
 def run(*args, cwd=None, stdin=None):
@@ -40,7 +34,9 @@ def run(*args, cwd=None, stdin=None):
 
 
 # ---- The keywords, family by family ----
-headers = [h for h in sorted((SOURCE / "include" / "fw").rglob("*.hpp")) if "detail" not in h.parts and h.name != "detail.hpp"]
+headers = [
+    h for h in sorted((SOURCE / "include" / "fw").rglob("*.hpp")) if "detail" not in h.parts and h.name != "detail.hpp"
+]
 text = "\n".join(h.read_text() for h in headers)
 
 
@@ -49,7 +45,9 @@ def enum_values(name):
     return [v.split("=")[0].strip() for v in m.group(1).split(",")] if m else []
 
 
-HELPERS = re.compile(r"FW_(DETAIL|PP\d?|IS|CLAUSE|PORT_OPT|BLOCK_OPT|CALL_OPT|HOPT|PERIOD_OPT|POLICY|PARAM_ITEM|PARAM_FIELD|PARAM_GROUP|PARAM_APPLY|ABI|HAS)_|FW_CSTR$")
+HELPERS = re.compile(
+    r"FW_(DETAIL|PP\d?|IS|CLAUSE|PORT_OPT|BLOCK_OPT|CALL_OPT|HOPT|PERIOD_OPT|POLICY|PARAM_ITEM|PARAM_FIELD|PARAM_GROUP|PARAM_APPLY|ABI|HAS)_|FW_CSTR$"
+)
 FAMILIES = {
     "clause": re.findall(r"#\s*define\s+FW_IS_CLAUSE_(\w+)", text),
     "port option": re.findall(r"#\s*define\s+FW_IS_PORT_OPT_(\w+)", text),
@@ -73,7 +71,10 @@ FAMILIES = {
 for family, words in FAMILIES.items():
     FAMILIES[family] = sorted(set(words))
     check(words, f"include/fw has its {family}s (a family read as none: its pattern no longer matches the headers)")
-check("FW_REGISTER_ALGORITHM" in FAMILIES["macro"] and "FW_PARAMS" in FAMILIES["macro"], f"the macros a project writes: {FAMILIES['macro']}")
+check(
+    "FW_REGISTER_ALGORITHM" in FAMILIES["macro"] and "FW_PARAMS" in FAMILIES["macro"],
+    f"the macros a project writes: {FAMILIES['macro']}",
+)
 
 # A default fw writes as nothing: the spec's key and value, and a file that spells it, which fw spec show reads
 DEFAULTS = {
@@ -97,7 +98,7 @@ def registrations(source):
                 depth += {"(": 1, ")": -1}.get(source[end], 0)
                 if depth == 0:
                     break
-            out.append(source[m.start():end + 1])
+            out.append(source[m.start() : end + 1])
         else:
             out.append(m.group(0))
     return out
@@ -129,11 +130,20 @@ for family, words in FAMILIES.items():
     for word in words:
         total += 1
         if (family, word) in DEFAULTS:
-            check(word not in written, f"{family} {word} is written now ({sorted(written.get(word, []))}): take it out of DEFAULTS")
+            check(
+                word not in written,
+                f"{family} {word} is written now ({sorted(written.get(word, []))}): take it out of DEFAULTS",
+            )
             continue
-        check(word in written, f"{family} {word}: no spec of spec_cases.py makes fw scaffold --spec write it: give fw_spec a key for it, "
-                               "fw scaffold and fw spec show the clause, and spec_cases.py a spec (BE10)")
-check(set(DEFAULTS) <= {(f, w) for f, ws in FAMILIES.items() for w in ws}, f"each default is a keyword of the headers: {sorted(DEFAULTS)}")
+        check(
+            word in written,
+            f"{family} {word}: no spec of spec_cases.py makes fw scaffold --spec write it: give fw_spec a key for it, "
+            "fw scaffold and fw spec show the clause, and spec_cases.py a spec",
+        )
+check(
+    set(DEFAULTS) <= {(f, w) for f, ws in FAMILIES.items() for w in ws},
+    f"each default is a keyword of the headers: {sorted(DEFAULTS)}",
+)
 
 # PERSIST(ask) as a file spells it: fw spec show reads it as the group's persist
 tuned = p / "params" / "tuned.hpp"
@@ -143,8 +153,9 @@ if tuned.exists():
     r = run("spec", "show", "params/tuned.hpp", "--json", cwd=p)
     items = json.loads(r.stdout)["items"] if r.returncode == 0 else []
     groups = items[0]["spec"].get("groups") if items and items[0]["readable"] else None
-    check(groups and groups[0]["persist"] == "ask", f"fw spec show reads PERSIST(ask) as persist ask: {groups} {r.stderr}")
+    check(
+        groups and groups[0]["persist"] == "ask", f"fw spec show reads PERSIST(ask) as persist ask: {groups} {r.stderr}"
+    )
 
 print(f"{total} keywords in {len(FAMILIES)} families; {len(SPECS)} specs")
-print(f"{len(failures)} failure(s)" if failures else "ok")
-sys.exit(1 if failures else 0)
+finish()

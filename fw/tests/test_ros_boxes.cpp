@@ -1,4 +1,4 @@
-// Cross-box connections over ROS 2 (§4.3): BoxNodes in one process (through DDS) and in two processes.
+// Cross-box connections over ROS 2: BoxNodes in one process (through DDS) and in two processes.
 // Built only with ROS 2 and fw_msgs; run with fw_msgs sourced.
 
 #include <spawn.h>
@@ -37,6 +37,7 @@
 #include "fw/ros/msgs/image.hpp"
 #endif
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -44,12 +45,20 @@
 
 extern char** environ;
 
+#ifdef __SANITIZE_THREAD__
+// These tests spin their boxes with several threads. rclcpp runs an input's callbacks one after the other all the same
+// (its group is MutuallyExclusive), but by an atomic that ThreadSanitizer does not see in a library not built with it
+extern "C" const char* __tsan_default_suppressions() { return "race:fw::ros::BoxNode::receive("; }
+#endif
+
 using namespace std::chrono_literals;
 using Int32 = std_msgs::msg::Int32;
 using PoseStamped = geometry_msgs::msg::PoseStamped;
 using RosImage = sensor_msgs::msg::Image;
 
 namespace {
+
+using fwtest::wait_until;
 
 struct Got {
     std::string sink;
@@ -93,7 +102,7 @@ void ping(const Int32& tick, const Int32& fb, Int32& out) { out.data = tick.data
 void pong(const Int32& x, Int32& y) { y.data = x.data * 10; }
 void ping_sink(fw::Msg<Int32> x) { record("ping", x->data, x.stamp().ns); }
 
-// EOS across boxes (§4.3)
+// EOS across boxes
 std::atomic<bool> eos_gate{true};  // eos_five waits for it
 void eos_five(fw::DriverContext& ctx) {
     while (!eos_gate && ctx.ok()) std::this_thread::sleep_for(1ms);
@@ -112,7 +121,7 @@ void live_feed(fw::DriverContext& ctx) {  // a live source: never ends
         ctx.emit("out", m, fw::Time{k});
     }
 }
-struct TickEos {  // only PERIOD: ends with its box's trigger sources (§4.3)
+struct TickEos {  // only PERIOD: ends with its box's trigger sources
     void on_tick() {}
     void on_eos() { record("tick_eos", 1, 0); }
 };
@@ -142,9 +151,11 @@ FW_REGISTER_ALGORITHM(collect, INPUTS(("x", Int32, trigger, QUEUE(256, drop_olde
 FW_REGISTER_ALGORITHM(collect2, INPUTS(("x", Int32, trigger, QUEUE(256, drop_oldest))));
 FW_REGISTER_ALGORITHM(pose_fwd, INPUTS(("p", PoseStamped, trigger)), OUTPUTS(("out", PoseStamped, STREAM(4))));
 FW_REGISTER_ALGORITHM(pose_sink, INPUTS(("p", PoseStamped, trigger, QUEUE(4, drop_oldest))));
-FW_REGISTER_ALGORITHM(big_fwd, INPUTS(("img", RosImage, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", RosImage, STREAM(8))));
+FW_REGISTER_ALGORITHM(big_fwd, INPUTS(("img", RosImage, trigger, QUEUE(8, drop_oldest))),
+                      OUTPUTS(("out", RosImage, STREAM(8))));
 FW_REGISTER_ALGORITHM(big_sink, INPUTS(("img", RosImage, trigger, QUEUE(8, drop_oldest))));
-FW_REGISTER_ALGORITHM(ping, INPUTS(("tick", Int32, trigger, QUEUE(16, drop_oldest)), ("fb", Int32, latest, INIT(Int32()))),
+FW_REGISTER_ALGORITHM(ping,
+                      INPUTS(("tick", Int32, trigger, QUEUE(16, drop_oldest)), ("fb", Int32, latest, INIT(Int32()))),
                       OUTPUTS(("out", Int32, STREAM(16))));
 FW_REGISTER_ALGORITHM(pong, INPUTS(("x", Int32, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", Int32)));
 FW_REGISTER_ALGORITHM(ping_sink, INPUTS(("x", Int32, trigger, QUEUE(64, drop_oldest))));
@@ -160,12 +171,13 @@ FW_REGISTER_ALGORITHM(img_sink, INPUTS(("img", fw::Image, trigger, QUEUE(2, drop
 
 namespace {
 
-// FW_TEST_PROFILE=prod runs every case over the shared memory link (§4.3 同機快速連線; ctest ros_boxes_shm), except
+// FW_TEST_PROFILE=prod runs every case over the shared memory link (ctest ros_boxes_shm), except
 // those whose sender is a raw DDS publisher of the test (dds_box)
 fw::Profile test_profile() {
     const char* p = std::getenv("FW_TEST_PROFILE");
     return p && std::string(p) == "prod" ? fw::Profile::prod : fw::Profile::dev;
 }
+bool over_shm() { return test_profile() == fw::Profile::prod; }
 std::shared_ptr<fw::ros::BoxNode> make_box(fw::GraphSpec g, const std::string& box) {
     g.profile = test_profile();
     return std::make_shared<fw::ros::BoxNode>(std::move(g), box);
@@ -176,21 +188,14 @@ std::shared_ptr<fw::ros::BoxNode> dds_box(fw::GraphSpec g, const std::string& bo
 }
 
 template <class T>
-fw::Msg<T> msg(T v, std::int64_t stamp = 0) { return fw::make_msg(std::move(v), fw::Time{stamp}); }
+fw::Msg<T> msg(T v, std::int64_t stamp = 0) {
+    return fw::make_msg(std::move(v), fw::Time{stamp});
+}
 
 Int32 i32(int v) {
     Int32 m;
     m.data = v;
     return m;
-}
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 5000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return pred();
 }
 
 using Node = std::shared_ptr<fw::ros::BoxNode>;
@@ -275,7 +280,8 @@ TEST_CASE(envelope_layout_matches_rosidl) {
 }
 
 TEST_CASE(flow_layout_matches_rosidl) {
-    std::vector<fw::ros::FlowOutputState> outs = {{"/fw/a/b/c", true, 5, 9, true, ""}, {"/fw/a/bb/cc", false, 0, 9, true, ""}, {"/x", true, 77, 1, true, ""}};
+    std::vector<fw::ros::FlowOutputState> outs = {
+        {"/fw/a/b/c", true, 5, 9, true, ""}, {"/fw/a/bb/cc", false, 0, 9, true, ""}, {"/x", true, 77, 1, true, ""}};
     rclcpp::SerializedMessage m;
     fw::ros::encode_flow(m, "box1", outs);
     fw_msgs::msg::Flow f;
@@ -292,13 +298,17 @@ TEST_CASE(flow_layout_matches_rosidl) {
           got[2].run == 1 && got[0].run == 9);
 }
 
-// fw's own CDR of the behavior messages (§4.13) is what rmw writes and reads
+// fw's own CDR of the behavior messages is what rmw writes and reads
 namespace {
 template <class Fw, class Ros>
 bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
     std::vector<std::uint8_t> ours;
-    codec->to_cdr(&value, nullptr, [](void* c, const std::uint8_t* d, std::size_t n) {
-        static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); }, &ours);
+    codec->to_cdr(
+        &value, nullptr,
+        [](void* c, const std::uint8_t* d, std::size_t n) {
+            static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
+        },
+        &ours);
     rclcpp::SerializedMessage m(ours.size());
     std::memcpy(m.get_rcl_serialized_message().buffer, ours.data(), ours.size());
     m.get_rcl_serialized_message().buffer_length = ours.size();
@@ -310,14 +320,19 @@ bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
     std::vector<std::uint8_t> again;
     if (b.buffer_length == ours.size()) {
         auto v = codec->from_cdr(b.buffer, b.buffer_length, nullptr);
-        codec->to_cdr(v.get(), nullptr, [](void* c, const std::uint8_t* d, std::size_t n) {
-            static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); }, &again);
+        codec->to_cdr(
+            v.get(), nullptr,
+            [](void* c, const std::uint8_t* d, std::size_t n) {
+                static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
+            },
+            &again);
     }
     const bool same = again == ours;
     if (!same) {
         std::printf("    %zu bytes from fw, %zu from rmw\n", ours.size(), b.buffer_length);
         for (std::size_t i = 0; i < ours.size() && i < b.buffer_length; ++i)
-            if (i < again.size() && ours[i] != again[i]) std::printf("    byte %zu: fw %u, read back %u\n", i, unsigned{ours[i]}, unsigned{again[i]});
+            if (i < again.size() && ours[i] != again[i])
+                std::printf("    byte %zu: fw %u, read back %u\n", i, unsigned{ours[i]}, unsigned{again[i]});
     }
     return same;
 }
@@ -337,7 +352,7 @@ TEST_CASE(behavior_messages_match_rosidl) {
     CHECK(same_bytes(t, fw::detail::bt_trace_codec(), rt));
     CHECK(rt.tick_seq == 9 && rt.stamp == -5 && (rt.node == std::vector<std::uint32_t>{0, 4, 2}) &&
           (rt.status == std::vector<std::uint8_t>{1, 4, 0}) && (rt.ticked == std::vector<std::uint32_t>{0, 4}));
-    fw::BtCheckpoint cp;  // §6 M9 C2
+    fw::BtCheckpoint cp;
     cp.tick_seq = 12;
     cp.stamp = fw::Time{77};
     cp.reason = fw::BtCheckpoint::Reason::resync;
@@ -365,8 +380,8 @@ TEST_CASE(behavior_messages_match_rosidl) {
     i.parent = {-1, 0, 0};
     fw_msgs::msg::BtTreeInfo ri;
     CHECK(same_bytes(i, fw::detail::bt_tree_info_codec(), ri));
-    CHECK(ri.block == "nav" && ri.path.size() == 3 && ri.path[1] == "approach/MoveTo" && ri.kind[2] == "AlwaysSuccess" &&
-          (ri.parent == std::vector<std::int32_t>{-1, 0, 0}));
+    CHECK(ri.block == "nav" && ri.path.size() == 3 && ri.path[1] == "approach/MoveTo" &&
+          ri.kind[2] == "AlwaysSuccess" && (ri.parent == std::vector<std::int32_t>{-1, 0, 0}));
 }
 
 namespace {
@@ -448,7 +463,7 @@ TEST_CASE(eos_no_stale_state_from_an_earlier_round) {
 
 TEST_CASE(eos_after_the_sender_restarted) {
     // The sender's process restarted (a new run id, numbers from 1 again) and reports its end before this round's
-    // data arrived, at exactly the number seen of the earlier process: that must not end the input (§4.3), nor the
+    // data arrived, at exactly the number seen of the earlier process: that must not end the input, nor the
     // earlier process's late messages. Only the new run's last message does
     clear_got();
     fw::GraphSpec g;
@@ -499,9 +514,53 @@ TEST_CASE(eos_after_the_sender_restarted) {
     b->shutdown();
 }
 
+// The data executor reads the box's inputs while a transition takes them away
+// (docs/plans/issues/2026-12-23-cleanup-while-senders-speak.md)
+TEST_CASE(a_box_is_cleaned_up_while_its_senders_speak) {
+    constexpr int kInputs = 40;
+    fw::GraphSpec g;
+    g.box("ua");
+    g.box("ub");
+    for (int i = 0; i < kInputs; ++i) {
+        const std::string k = std::to_string(i);
+        g.add("r" + k, "relay", "ua").add("k" + k, "collect", "ub").connect("r" + k + ".y", "k" + k + ".x");
+    }
+    auto raw = rclcpp::Node::make_shared("speaking_sender");
+    rclcpp::QoS q{rclcpp::KeepLast(1)};
+    q.reliable().transient_local();
+    auto flow = raw->create_generic_publisher("/fw/ua/flow", fw::ros::kFlowType, q);
+    std::atomic<bool> stop{false};
+    std::thread speaker([&] {  // every output ended after 3 messages that never come, each time in a new run
+        for (std::uint64_t run = 1; !stop; ++run) {
+            const std::string ring = over_shm() ? "/fw_no_ring_" + std::to_string(run) : "";
+            std::vector<fw::ros::FlowOutputState> outs;
+            for (int i = 0; i < kInputs; ++i)
+                outs.push_back({"/fw/ua/r" + std::to_string(i) + "/y", true, 3, run, true, ring});
+            rclcpp::SerializedMessage m;
+            fw::ros::encode_flow(m, "ua", outs);
+            flow->publish(m);
+            std::this_thread::sleep_for(200us);
+        }
+    });
+    for (int round = 0; round < 10; ++round) {
+        auto b = make_box(g, "ub");
+        Spinner spin({b});
+        CHECK(up({b}));
+        CHECK(wait_until([&] { return flow->get_subscription_count() == 1; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5 + 7 * round));
+        if (round % 2 == 0) {
+            CHECK(b->deactivate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+            CHECK(b->cleanup().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED);
+        }
+        CHECK(b->shutdown().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_FINALIZED);
+    }
+    stop = true;
+    speaker.join();
+}
+
 TEST_CASE(eos_source_into_another_box_latest_only) {
     // A never-ending source that feeds only latest inputs of another box is not a trigger source of its own box,
-    // as inside a box (§4.3): the box ends with its other sources, and nothing warns
+    // as inside a box: the box ends with its other sources, and nothing warns
     clear_got();
     eos_gate = true;
     fw::GraphSpec g;
@@ -541,7 +600,8 @@ TEST_CASE(three_boxes_in_one_process) {
     const auto s = got_of("collect"), s2 = got_of("collect2");
     bool ordered = s.size() == 50 && s2.size() == 50;
     for (std::size_t i = 0; ordered && i < 50; ++i)
-        ordered = s[i].value == int(i) + 2 && s[i].stamp == 1000 + int(i) && s2[i].value == int(i) + 1 && s2[i].stamp == 1000 + int(i);
+        ordered = s[i].value == int(i) + 2 && s[i].stamp == 1000 + int(i) && s2[i].value == int(i) + 1 &&
+                  s2[i].stamp == 1000 + int(i);
     CHECK(ordered);  // STREAM: reliable, every item, in order, the envelope stamp preserved over two boxes
     const auto cs = c->box().stats();
     CHECK(rin(cs, "/fw/b/r2/y") && rin(cs, "/fw/b/r2/y")->received == 50 && rin(cs, "/fw/b/r2/y")->lost == 0);
@@ -551,7 +611,7 @@ TEST_CASE(three_boxes_in_one_process) {
     down(nodes);
 }
 
-TEST_CASE(a_gate_crosses_boxes) {  // its T brings the wire form and the codec, its STREAM the reliable connection (§4.6)
+TEST_CASE(a_gate_crosses_boxes) {  // its T brings the wire form and the codec, its STREAM the reliable connection
     clear_got();
     fw::GraphSpec g;
     g.box("a");
@@ -732,7 +792,7 @@ TEST_CASE(receiver_lifecycle) {
 TEST_CASE(latest_reaches_late_receivers) {
     // A cross-box latest input gets the source's last message even when its box starts later, and again after
     // deactivate / activate (transient_local, subscribed while active). The same output also feeds a trigger input
-    // there: that subscription is volatile, so the old message never triggers it (§4.3).
+    // there: that subscription is volatile, so the old message never triggers it.
     clear_got();
     fw::GraphSpec g;
     g.box("xa");
@@ -775,8 +835,8 @@ TEST_CASE(latest_reaches_late_receivers) {
 }
 
 TEST_CASE(latest_skips_are_not_loss) {
-    // A burst into a latest input while its box does not take messages: the depth-1 reader keeps only the newest,
-    // and the skipped ones are not counted as loss (§4.3)
+    // A burst into a latest input whose box's executor is stopped: the depth-1 DDS reader keeps only the newest, and
+    // the skipped ones are not counted as loss. Over shared memory the box's own thread reads: it may skip none
     clear_got();
     fw::GraphSpec g;
     g.box("ya");
@@ -802,7 +862,6 @@ TEST_CASE(latest_skips_are_not_loss) {
         a->box().push("r.x", msg(i32(0)));  // 1
         CHECK(ping_until(1001));
     }
-    // yb's executor is stopped: the burst waits in the DDS reader, which keeps the last one
     for (int k = 1; k < 100; ++k) a->box().push("r.x", msg(i32(k)));  // 2 .. 100
     CHECK(a->box().wait_quiescent(2s));
     std::this_thread::sleep_for(300ms);
@@ -811,8 +870,11 @@ TEST_CASE(latest_skips_are_not_loss) {
         CHECK(ping_until(1100));
         const auto st = b->box().stats();
         bool seen = false;
-        for (const auto& r : st.remote_in)
-            if (r.latest) seen = r.received >= 2 && r.received < 100 && r.lost == 0;
+        for (const auto& r : st.remote_in) {
+            if (!r.latest) continue;
+            seen = r.received >= 2 && (r.received < 100 || over_shm()) && r.lost == 0;
+            if (!seen) std::printf("    received %zu, lost %zu\n", std::size_t(r.received), std::size_t(r.lost));
+        }
         CHECK(seen);
         down({a, b});
     }
@@ -846,8 +908,8 @@ TEST_CASE(sequence_gaps_types_and_garbage) {
     };
     send(1, "std_msgs/msg/Int32");
     send(2, "std_msgs/msg/Int32");
-    send(5, "std_msgs/msg/Int32");  // 3 and 4 lost
-    send(1, "std_msgs/msg/Int32");  // the sender restarted: no loss
+    send(5, "std_msgs/msg/Int32");    // 3 and 4 lost
+    send(1, "std_msgs/msg/Int32");    // the sender restarted: no loss
     send(2, "std_msgs/msg/Float64");  // a different block version
     rclcpp::SerializedMessage garbage(8);
     garbage.get_rcl_serialized_message().buffer_length = 3;
@@ -889,7 +951,7 @@ int run_child() {
 
 char** g_argv = nullptr;
 
-// §4.3 同機快速連線: prod sends over the shared memory ring only (no DDS publisher), a link: ros connection stays
+// prod sends over the shared memory ring only (no DDS publisher), a link: ros connection stays
 // on DDS, and boxes of different profiles put the receiving block in error instead of silently getting nothing
 std::shared_ptr<fw::ros::BoxNode> box_in(fw::GraphSpec g, const std::string& box, fw::Profile profile) {
     g.profile = profile;
@@ -937,7 +999,8 @@ TEST_CASE(boxes_of_different_profiles_are_an_error) {
         CHECK(up(nodes));
         CHECK(wait_until([&] {
             for (const auto& h : b->box().stats().health)
-                if (h.block == "s" && h.health == fw::Health::error && h.message.find("different profiles") != std::string::npos)
+                if (h.block == "s" && h.health == fw::Health::error &&
+                    h.message.find("different profiles") != std::string::npos)
                     return true;
             return false;
         }));
@@ -958,11 +1021,13 @@ TEST_CASE(two_processes) {
     CHECK(matched(nodes));  // includes the child's publisher and subscription
     // The child's topics exist from its configure, but it accepts data only once active: warm up until one message
     // made it through all three boxes
-    CHECK(wait_until([&] {
-        a->box().push("x1.x", msg(i32(-100), 1));
-        std::this_thread::sleep_for(20ms);
-        return !got_of("collect").empty();
-    }, 10000ms));
+    CHECK(wait_until(
+        [&] {
+            a->box().push("x1.x", msg(i32(-100), 1));
+            std::this_thread::sleep_for(20ms);
+            return !got_of("collect").empty();
+        },
+        10000ms));
     std::this_thread::sleep_for(100ms);
     clear_got();
     for (int i = 0; i < 10; ++i) a->box().push("x1.x", msg(i32(i), 500 + i));

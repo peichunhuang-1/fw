@@ -1,33 +1,34 @@
-// fw_agent (§4.11, M4 S3): one per machine and user. The only writer of parameter files and the pending layer
-// (§4.8). Boxes (fw_container) keep a connection while they run; fw params sends requests.
+// fw_agent: one per machine and user. The only writer of parameter files and the pending layer. Boxes (fw_container)
+// keep a connection while they run; fw params sends requests.
 //
 //   fw_agent [--detach] [--idle <seconds>]
 //
 // --detach: the first process returns at once, the agent runs on in its own session (nobody's child). It ends when
 // it has had no connection and nothing to do for --idle seconds (default 60, or FW_AGENT_IDLE): a new connection
 // stops the count. It closes its socket and lock before it exits, so one that cannot connect then starts a new one.
-// A box whose connection closes without "bye" ended abnormally (a crash); M4 S8 restarts it. The latest crashes stay in
-// crashes.jsonl next to the socket (§4.9): with nobody connected the agent leaves, and what it only held would be lost.
+// A box whose connection closes without "bye" ended abnormally (a crash). The latest crashes stay in
+// crashes.jsonl next to the socket: with nobody connected the agent leaves, and what it only held would be lost.
 //
 // Messages, one JSON object per line. From a box: hello {box, pid, files: [{path, root, overlay: [[key, value]]}]},
 // files {files}, checked {id, held, errors, scope, group, persist, base}, stats {box, pid, state, stats}, tapped {id,
-// error}, bye; its hello also has graph, sha256, launch_pid, session (the folder it records to). To a box: check {id, path, key, value}, overlay {path,
-// entries}, stats_on, stats_off, tap {id, output | resource, record, publish, period_s}. Requests (fw params, the
-// editor): set {root, path, key, value} (or {root, instance, file, key, value}: a sub-graph instance's config://
-// file, set in its overrides file; a box's hello and files also have overrides: [{instance, file, path, pointer}]), diff / commit / discard {root, file, scope, group} or {root, units: [{file,
+// error}, bye; its hello also has graph, sha256, launch_pid, session (the folder it records to). To a box: check {id,
+// path, key, value}, overlay {path, entries}, stats_on, stats_off, tap {id, output | resource, record, publish,
+// period_s}. Requests (fw params, the editor): set {root, path, key, value} (or {root, instance, file, key, value}: a
+// sub-graph instance's config:// file, set in its overrides file; a box's hello and files also have overrides:
+// [{instance, file, path, pointer}]), diff / commit / discard {root, file, scope, group} or {root, units: [{file,
 // scope, group}]} (exactly those groups; the other form takes an empty field as all), tap {pid, output |
-// resource, record, publish, period_s}, subscribe, unsubscribe, clear_crashes {graph}; each gets one reply {ok, ...}, in order; subscribe's
-// has boxes: [{box, pid, graph, sha256, session, launch_pid}] and crashes: [{box, pid, graph, time}], oldest first, time in
-// seconds since the epoch, when the agent saw it. Pushed to subscribers, and told from replies by their op: stats from
-// the boxes as they sent it, box_up {info}, box_down {box, pid, crashed, crash} (crash: only when crashed),
-// crashes_cleared {graph}, pending_changed {root} (what diff says is different now).
+// resource, record, publish, period_s}, subscribe, unsubscribe, clear_crashes {graph}; each gets one reply {ok, ...},
+// in order; subscribe's has boxes: [{box, pid, graph, sha256, session, launch_pid}] and crashes: [{box, pid, graph,
+// time}], oldest first, time in seconds since the epoch, when the agent saw it. Pushed to subscribers, and told from
+// replies by their op: stats from the boxes as they sent it, box_up {info}, box_down {box, pid, crashed, crash} (crash:
+// only when crashed), crashes_cleared {graph}, pending_changed {root} (what diff says is different now).
 //
-// Streams (§6 M9 S5): a box tells what it can stream, tappable {items: [{kind, name, topic, type, period?}]} (also
+// Streams: a box tells what it can stream, tappable {items: [{kind, name, topic, type, period?}]} (also
 // in box_json, pushed as tappable {box, pid, items}). A viewer asks stream {pid, kind, name, on}; the box streams
 // while anybody watches (to it: stream {id, kind, name, on}, answered tapped {id, error}; resend {kind, name} for a
 // new watcher, or a trace that lost frames). The box announces channel {tap, kind, name, trace, block, port, topic,
 // type, schema, encoding} and sends binary frames (fw/detail/stream_queue.hpp); each watcher gets channel {id, box,
-// pid, ...} once and the frames renumbered, through a queue with a budget per channel (L4, S5-6).
+// pid, ...} once and the frames renumbered, through a queue with a budget per channel.
 
 #include <algorithm>
 #include <cerrno>
@@ -84,12 +85,12 @@ std::string canon(const std::string& p) {
     return ec ? fs::path(p).lexically_normal().string() : c.string();
 }
 
-// One thread serves every client (§4.11): nothing here may wait for one of them. A client's unsent output waits in
+// One thread serves every client: nothing here may wait for one of them. A client's unsent output waits in
 // its own buffer; one that stops reading is disconnected at this size, as is one sending a longer line.
 constexpr std::size_t kClientBufferLimit = 16 * 1024 * 1024;
 constexpr int kSocketBuffer = 1 << 20;  // SO_SNDBUF / SO_RCVBUF of each connection (the system may give less)
 constexpr auto kCheckTimeout = std::chrono::seconds(3);
-// Statistics are the first to go (§4.11): a client this far behind skips them, the next ones say the same and more.
+// Statistics are the first to go: a client this far behind skips them, the next ones say the same and more.
 // What it cannot do without counts toward the limit above.
 constexpr std::size_t kStatsBacklogLimit = 1024 * 1024;
 
@@ -97,15 +98,15 @@ struct Client {
     int fd = -1;
     std::string buf;
     std::size_t buf_off = 0;  // read so far by handle_lines, erased when it returns
-    std::string out;   // written as the socket takes it
+    std::string out;          // written as the socket takes it
     std::size_t out_off = 0;  // of out, written already (dropped from the front now and then, not at every write)
     std::size_t out_left() const { return out.size() - out_off; }
     bool busy = false;  // its `set` waits for the boxes: its next requests wait too, so answers keep their order
-    std::string role;  // "box" after its hello; otherwise a request
+    std::string role;   // "box" after its hello; otherwise a request
     std::string box;
     long pid = 0;
     std::string graph, sha256;
-    std::string session;  // the folder its recordings go to (plan 2026-12-07 §1.3 C); empty: not told
+    std::string session;  // the folder its recordings go to; empty: not told
     long launch_pid = 0;  // 0: not started by fw launch
     bool subscribed = false;
     bool bye = false;
@@ -113,11 +114,11 @@ struct Client {
     std::map<std::string, std::string> roots;                           // canonical file -> project root
     std::map<std::string, std::map<std::string, std::string>> applied;  // canonical file -> key -> value it applied
     std::map<std::string, std::string> path_as_sent;                    // canonical file -> the box's own spelling
-    std::set<std::string> data;                                         // data files it holds (§4.4), canonical
-    // Sub-graph instances' config overrides (plan 2026-12-07 §1.3 B): (instance, inner file URI) -> (path, pointer)
+    std::set<std::string> data;                                         // data files it holds, canonical
+    // Sub-graph instances' config overrides: (instance, inner file URI) -> (path, pointer)
     std::map<std::pair<std::string, std::string>, std::pair<std::string, std::string>> overrides;
-    // Streams (§6 M9 S5). A box: what it can stream, and the channels it announced (by its tap index). A viewer:
-    // what it watches (box pid, kind, name), its channel ids, and its frames, each channel within its budget (L4)
+    // Streams. A box: what it can stream, and the channels it announced (by its tap index). A viewer:
+    // what it watches (box pid, kind, name), its channel ids, and its frames, each channel within its budget
     struct Channel {
         std::string kind, name;
         bool trace = false;
@@ -129,7 +130,7 @@ struct Client {
     std::map<std::pair<long, std::uint32_t>, std::uint32_t> channel_ids;  // (box pid, box channel) -> this client's
     std::uint32_t next_channel = 0;
     fw::detail::StreamQueue frames;
-    std::string writing;  // the frame being written: whole frames only, between the lines
+    std::string writing;          // the frame being written: whole frames only, between the lines
     std::size_t writing_off = 0;  // of writing, written already
 };
 
@@ -156,8 +157,7 @@ public:
                 const YAML::Node m = YAML::Load(line);
                 graph = m["graph"].as<std::string>();
                 read = crash_json(m["box"].as<std::string>(), m["pid"].as<long>(), graph, m["time"].as<long>());
-            } catch (const std::exception&) {
-            }
+            } catch (const std::exception&) {}
             as_read = as_read && read == line;
             if (read.empty()) continue;
             lines_.push_back({graph, read});
@@ -196,7 +196,7 @@ public:
     }
 
 private:
-    static constexpr std::size_t kLimit = 50;  // §4.9
+    static constexpr std::size_t kLimit = 50;
     struct Line {
         std::string graph, json;
     };
@@ -206,7 +206,8 @@ private:
         std::ofstream f(partial, std::ios::trunc);
         for (const auto& l : lines_) f << l.json << '\n';
         f.close();
-        if (!f || ::rename(partial.c_str(), path_.c_str()) != 0) log("could not write " + path_ + ": the crashes in it are not up to date");
+        if (!f || ::rename(partial.c_str(), path_.c_str()) != 0)
+            log("could not write " + path_ + ": the crashes in it are not up to date");
     }
 
     std::string path_;
@@ -215,14 +216,18 @@ private:
 
 class Agent {
 public:
-    explicit Agent(int listen_fd, double idle_s) : listen_(listen_fd), idle_s_(idle_s), crashes_(fw::agent_dir() + "/crashes.jsonl") {}
+    explicit Agent(int listen_fd, double idle_s)
+        : listen_(listen_fd), idle_s_(idle_s), crashes_(fw::agent_dir() + "/crashes.jsonl") {}
 
     void run() {
         auto idle_since = std::chrono::steady_clock::now();
         for (;;) {
             std::vector<pollfd> fds{{listen_, POLLIN, 0}};
             for (const auto& c : clients_)
-                fds.push_back({c->fd, static_cast<short>(POLLIN | (c->out.empty() && c->writing.empty() && c->frames.empty() ? 0 : POLLOUT)), 0});
+                fds.push_back({c->fd,
+                               static_cast<short>(
+                                   POLLIN | (c->out.empty() && c->writing.empty() && c->frames.empty() ? 0 : POLLOUT)),
+                               0});
             const int r = ::poll(fds.data(), fds.size(), poll_timeout_ms());
             if (r < 0 && errno != EINTR) break;
             if (r > 0 && (fds[0].revents & POLLIN)) accept_one();
@@ -236,9 +241,10 @@ public:
             // Ends after idle_s with no connection and nothing to do; a connection stops the count
             if (!clients_.empty()) {
                 idle_since = std::chrono::steady_clock::now();
-            } else if (std::chrono::duration<double>(std::chrono::steady_clock::now() - idle_since).count() >= idle_s_) {
+            } else if (std::chrono::duration<double>(std::chrono::steady_clock::now() - idle_since).count() >=
+                       idle_s_) {
                 // One that connected since the poll waits in the backlog, and would be dropped when the socket
-                // closes: it is taken and served instead (review P10). What connects after this check, until
+                // closes: it is taken and served instead. What connects after this check, until
                 // main closes the socket, is still lost: its client tries again (fw's agent_request).
                 pollfd l{listen_, POLLIN, 0};
                 if (::poll(&l, 1, 0) > 0 && (l.revents & POLLIN)) {
@@ -290,12 +296,13 @@ private:
         }
         c->buf.append(b, static_cast<std::size_t>(n));
         handle_lines(*c);
-        // A box's stream frame is whole only once read, up to its budget (§6 M9 L4)
+        // A box's stream frame is whole only once read, up to its budget
         const std::size_t limit = c->role == "box" && !c->buf.empty() && c->buf[0] == '\0'
                                       ? kClientBufferLimit + fw::detail::kStreamBudget + fw::detail::kStreamHeader
                                       : kClientBufferLimit;
         if (c->fd >= 0 && c->buf.size() > limit) {
-            log("a client sent more than " + std::to_string(kClientBufferLimit) + " bytes without taking its answers: disconnected");
+            log("a client sent more than " + std::to_string(kClientBufferLimit) +
+                " bytes without taking its answers: disconnected");
             c->hung_up = true;
             close_client(*c);
         }
@@ -327,7 +334,8 @@ private:
             handle(c, line);
         }
         if (msg.broken && c.fd >= 0) {
-            log((c.role == "box" ? "box '" + c.box + "' (pid " + std::to_string(c.pid) + ")" : std::string("a client")) +
+            log((c.role == "box" ? "box '" + c.box + "' (pid " + std::to_string(c.pid) + ")"
+                                 : std::string("a client")) +
                 " sent a frame of a length that cannot be: disconnected");
             c.hung_up = true;
             close_client(c);
@@ -338,11 +346,12 @@ private:
         if (c.fd < 0) return;
         const bool crashed = c.role == "box" && !c.bye && !c.hung_up;
         if (crashed)
-            log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") ended without saying so: it crashed or was killed");
+            log("box '" + c.box + "' (pid " + std::to_string(c.pid) +
+                ") ended without saying so: it crashed or was killed");
         else if (c.role == "box" && c.hung_up)
-            log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") was disconnected by the agent, which says nothing of how it runs");
-        else if (c.role == "box")
-            log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") stopped");
+            log("box '" + c.box + "' (pid " + std::to_string(c.pid) +
+                ") was disconnected by the agent, which says nothing of how it runs");
+        else if (c.role == "box") log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") stopped");
         ::close(c.fd);
         c.fd = -1;
         c.out.clear();
@@ -361,8 +370,8 @@ private:
         client_gone(c);
         update_stats_wanted();
         if (c.role == "box") {
-            std::string down = "{\"op\":\"box_down\",\"box\":" + json_string(c.box) + ",\"pid\":" + std::to_string(c.pid) +
-                               ",\"crashed\":" + (crashed ? "true" : "false");
+            std::string down = "{\"op\":\"box_down\",\"box\":" + json_string(c.box) +
+                               ",\"pid\":" + std::to_string(c.pid) + ",\"crashed\":" + (crashed ? "true" : "false");
             if (crashed) {
                 const std::string crash = crash_json(c.box, c.pid, c.graph, static_cast<long>(std::time(nullptr)));
                 crashes_.add(c.graph, crash);
@@ -381,7 +390,8 @@ private:
     }
 
     void drop_closed() {
-        clients_.erase(std::remove_if(clients_.begin(), clients_.end(), [](const auto& c) { return c->fd < 0; }), clients_.end());
+        clients_.erase(std::remove_if(clients_.begin(), clients_.end(), [](const auto& c) { return c->fd < 0; }),
+                       clients_.end());
     }
 
     // Queues one message and writes what the socket takes now; never waits
@@ -398,13 +408,14 @@ private:
     }
 
     static std::string box_json(const Client& b) {
-        return "{\"box\":" + json_string(b.box) + ",\"pid\":" + std::to_string(b.pid) + ",\"graph\":" + json_string(b.graph) +
-               ",\"sha256\":" + json_string(b.sha256) + ",\"session\":" + json_string(b.session) +
+        return "{\"box\":" + json_string(b.box) + ",\"pid\":" + std::to_string(b.pid) +
+               ",\"graph\":" + json_string(b.graph) + ",\"sha256\":" + json_string(b.sha256) +
+               ",\"session\":" + json_string(b.session) +
                ",\"launch_pid\":" + (b.launch_pid ? std::to_string(b.launch_pid) : "null") +
                ",\"tappable\":" + b.tappable + "}";
     }
 
-    // ---- streams (§6 M9 S5) ----
+    // ---- streams ----
     using StreamKey = std::tuple<long, std::string, std::string>;  // box pid, kind, name
 
     Client* box_of(long pid) {
@@ -414,12 +425,14 @@ private:
     }
 
     bool watched_by_others(const StreamKey& k, const Client* but) const {
-        return std::any_of(clients_.begin(), clients_.end(), [&](const auto& s) { return s.get() != but && s->fd >= 0 && s->watching.count(k); });
+        return std::any_of(clients_.begin(), clients_.end(),
+                           [&](const auto& s) { return s.get() != but && s->fd >= 0 && s->watching.count(k); });
     }
 
     static std::string stream_line(const char* op, const StreamKey& k, long id, bool on) {
-        return std::string("{\"op\":\"") + op + "\",\"id\":" + std::to_string(id) + ",\"kind\":" + json_string(std::get<1>(k)) +
-               ",\"name\":" + json_string(std::get<2>(k)) + ",\"on\":" + (on ? "true" : "false") + "}";
+        return std::string("{\"op\":\"") + op + "\",\"id\":" + std::to_string(id) +
+               ",\"kind\":" + json_string(std::get<1>(k)) + ",\"name\":" + json_string(std::get<2>(k)) +
+               ",\"on\":" + (on ? "true" : "false") + "}";
     }
 
     // stream {pid, kind, name, on}: a viewer starts or stops watching; the box streams while anybody watches
@@ -433,7 +446,8 @@ private:
             return;
         }
         if (!b) {
-            send(c, "{\"ok\":false,\"error\":" + json_string("no running box has pid " + std::to_string(std::get<0>(k))) + "}");
+            send(c, "{\"ok\":false,\"error\":" +
+                        json_string("no running box has pid " + std::to_string(std::get<0>(k))) + "}");
             return;
         }
         if (c.watching.count(k)) {
@@ -458,8 +472,12 @@ private:
         ch.kind = m["kind"].as<std::string>();
         ch.name = m["name"].as<std::string>();
         ch.trace = m["trace"].as<bool>();
-        for (auto [f, v] : {std::pair{"block", &ch.block}, {"port", &ch.port}, {"topic", &ch.topic}, {"type", &ch.type},
-                            {"schema", &ch.schema}, {"encoding", &ch.encoding}})
+        for (auto [f, v] : {std::pair{"block", &ch.block},
+                            {"port", &ch.port},
+                            {"topic", &ch.topic},
+                            {"type", &ch.type},
+                            {"schema", &ch.schema},
+                            {"encoding", &ch.encoding}})
             *v = m[f] ? m[f].as<std::string>() : "";
         box.channels[m["tap"].as<std::uint32_t>()] = std::move(ch);
     }
@@ -481,14 +499,17 @@ private:
             if (fresh) {
                 it->second = ++s->next_channel;
                 const auto& c = ch->second;
-                send(*s, "{\"op\":\"channel\",\"id\":" + std::to_string(it->second) + ",\"box\":" + json_string(box.box) +
-                             ",\"pid\":" + std::to_string(box.pid) + ",\"kind\":" + json_string(c.kind) + ",\"name\":" +
-                             json_string(c.name) + ",\"trace\":" + (c.trace ? "true" : "false") + ",\"block\":" + json_string(c.block) +
-                             ",\"port\":" + json_string(c.port) + ",\"topic\":" + json_string(c.topic) + ",\"type\":" +
-                             json_string(c.type) + ",\"schema\":" + json_string(c.schema) + ",\"encoding\":" + json_string(c.encoding) + "}");
+                send(*s, "{\"op\":\"channel\",\"id\":" + std::to_string(it->second) +
+                             ",\"box\":" + json_string(box.box) + ",\"pid\":" + std::to_string(box.pid) +
+                             ",\"kind\":" + json_string(c.kind) + ",\"name\":" + json_string(c.name) +
+                             ",\"trace\":" + (c.trace ? "true" : "false") + ",\"block\":" + json_string(c.block) +
+                             ",\"port\":" + json_string(c.port) + ",\"topic\":" + json_string(c.topic) +
+                             ",\"type\":" + json_string(c.type) + ",\"schema\":" + json_string(c.schema) +
+                             ",\"encoding\":" + json_string(c.encoding) + "}");
                 if (s->fd < 0) continue;
             }
-            const std::string group = ch->second.trace ? "t" + ch->second.name + "@" + std::to_string(box.pid) : "c" + std::to_string(it->second);
+            const std::string group = ch->second.trace ? "t" + ch->second.name + "@" + std::to_string(box.pid)
+                                                       : "c" + std::to_string(it->second);
             std::string frame;
             if (s.get() == last) {
                 frame = std::move(msg.raw);
@@ -499,7 +520,7 @@ private:
             if (s->frames.push(group, ch->second.trace, std::move(frame))) resend = true;
             flush(*s);
         }
-        // A trace that lost frames on the way to a viewer goes on from a new checkpoint (S5-6)
+        // A trace that lost frames on the way to a viewer goes on from a new checkpoint
         if (resend && box.fd >= 0) send(box, stream_line("resend", k, 0, true));
     }
 
@@ -508,12 +529,14 @@ private:
         const auto was = std::move(c.watching);
         c.watching.clear();
         for (const auto& k : was)
-            if (Client* b = box_of(std::get<0>(k)); b && !watched_by_others(k, &c)) send(*b, stream_line("stream", k, 0, false));
+            if (Client* b = box_of(std::get<0>(k)); b && !watched_by_others(k, &c))
+                send(*b, stream_line("stream", k, 0, false));
     }
 
-    // Boxes push statistics only while someone subscribes (§4.11)
+    // Boxes push statistics only while someone subscribes
     void update_stats_wanted() {
-        const bool wanted = std::any_of(clients_.begin(), clients_.end(), [](const auto& s) { return s->subscribed && s->fd >= 0; });
+        const bool wanted = std::any_of(clients_.begin(), clients_.end(),
+                                        [](const auto& s) { return s->subscribed && s->fd >= 0; });
         if (wanted == stats_wanted_) return;
         stats_wanted_ = wanted;
         for (auto& b : clients_)
@@ -583,15 +606,17 @@ private:
         for (const auto& p : data) c.data.insert(canon(p.as<std::string>()));
     }
 
-    // fw data restore (§4.4): only while no box holds the file (a running box's file belongs to its plugin)
+    // fw data restore: only while no box holds the file (a running box's file belongs to its plugin)
     void data_restore(Client& c, const YAML::Node& m) {
         std::string path = m["path"].as<std::string>();
         std::string key = canon(path);
         if (key.size() > 1 && key.back() == '/') key.pop_back();
         for (const auto& o : clients_)
             if (o->role == "box" && o->fd >= 0 && o->data.count(key)) {
-                send(c, "{\"ok\":false,\"error\":" + json_string("box '" + o->box + "' (pid " + std::to_string(o->pid) +
-                                                                  ") uses " + key + "; stop it first") + "}");
+                send(c, "{\"ok\":false,\"error\":" +
+                            json_string("box '" + o->box + "' (pid " + std::to_string(o->pid) + ") uses " + key +
+                                        "; stop it first") +
+                            "}");
                 return;
             }
         std::string note;
@@ -624,7 +649,8 @@ private:
         }
         entries += "]";
         if (box.applied[file].empty()) box.applied.erase(file);
-        send(box, "{\"op\":\"overlay\",\"path\":" + json_string(box.path_as_sent[file]) + ",\"entries\":" + entries + "}");
+        send(box,
+             "{\"op\":\"overlay\",\"path\":" + json_string(box.path_as_sent[file]) + ",\"entries\":" + entries + "}");
     }
 
     void pending_changed(const std::string& root) {
@@ -637,7 +663,8 @@ private:
         const auto rel = fs::path(canon(path)).lexically_relative(fs::path(canon(root)) / "config");
         const std::string r = rel.generic_string();
         if (r.empty() || r == "." || r == ".." || r.rfind("../", 0) == 0)
-            throw std::runtime_error(path + " is not under " + root + "/config: only the project's config files have a pending layer");
+            throw std::runtime_error(path + " is not under " + root +
+                                     "/config: only the project's config files have a pending layer");
         return r;
     }
 
@@ -649,15 +676,17 @@ private:
         if (m["units"]) {
             f.only.emplace();
             for (const auto& u : m["units"])
-                f.only->insert({u["file"].as<std::string>(), u["scope"].as<std::string>(), u["group"].as<std::string>()});
+                f.only->insert(
+                    {u["file"].as<std::string>(), u["scope"].as<std::string>(), u["group"].as<std::string>()});
         }
         return f;
     }
 
     static std::string line_json(const fw::PendingLine& l) {
-        return "{\"file\":" + json_string(l.file) + ",\"key\":" + json_string(l.entry.key) + ",\"value\":" + json_string(l.entry.value) +
-               ",\"now\":" + (l.now ? json_string(*l.now) : "null") + ",\"scope\":" + json_string(l.entry.scope) +
-               ",\"group\":" + json_string(l.entry.group) + ",\"persist\":" + (l.entry.persist ? "true" : "false") +
+        return "{\"file\":" + json_string(l.file) + ",\"key\":" + json_string(l.entry.key) +
+               ",\"value\":" + json_string(l.entry.value) + ",\"now\":" + (l.now ? json_string(*l.now) : "null") +
+               ",\"scope\":" + json_string(l.entry.scope) + ",\"group\":" + json_string(l.entry.group) +
+               ",\"persist\":" + (l.entry.persist ? "true" : "false") +
                ",\"applied\":" + (l.entry.applied ? "true" : "false") +
                ",\"conflict\":" + (l.conflict ? "true" : "false") + "}";
     }
@@ -692,12 +721,10 @@ private:
         }
         try {
             (this->*it->second.run)(c, m);
-        } catch (const std::exception& e) {
-            send(c, "{\"ok\":false,\"error\":" + json_string(e.what()) + "}");
-        }
+        } catch (const std::exception& e) { send(c, "{\"ok\":false,\"error\":" + json_string(e.what()) + "}"); }
     }
 
-    // Every request and what a box says, by its op: the protocol's one list on this side (§4.11)
+    // Every request and what a box says, by its op: the protocol's one list on this side
     struct Op {
         void (Agent::*run)(Client&, const YAML::Node&);
         bool box_only = false;  // from anything else it is an unknown request
@@ -755,8 +782,8 @@ private:
         c.overrides.clear();
         if (list)
             for (const auto& o : list)
-                c.overrides[{o["instance"].as<std::string>(), o["file"].as<std::string>()}] = {o["path"].as<std::string>(),
-                                                                                                o["pointer"].as<std::string>()};
+                c.overrides[{o["instance"].as<std::string>(), o["file"].as<std::string>()}] = {
+                    o["path"].as<std::string>(), o["pointer"].as<std::string>()};
     }
 
     void bye(Client& c, const YAML::Node&) { c.bye = true; }
@@ -828,7 +855,7 @@ private:
              ",\"items\":" + c.tappable + "}");
     }
 
-    // An algorithm's proposal (§4.8), from a box: its keys go to the pending layer; those that apply now (APPLY(immediate),
+    // An algorithm's proposal, from a box: its keys go to the pending layer; those that apply now (APPLY(immediate),
     // PERSIST(never)) reach every box reading the file, the others take effect once committed
     void propose(Client& c, const YAML::Node& m) {
         const std::string id = m["id"].as<std::string>();
@@ -894,16 +921,20 @@ private:
         s->root = m["root"].as<std::string>();
         s->path = m["path"].as<std::string>();
         s->key = m["key"].as<std::string>();
-        if (m["instance"]) {  // instance:config://<file>#/key: the key in that instance's overrides file (§1.3 B)
+        if (m["instance"]) {  // instance:config://<file>#/key: the key in that instance's overrides file
             const std::string inst = m["instance"].as<std::string>(), file = m["file"].as<std::string>();
             const Client* box = nullptr;
             for (const auto& b : clients_)
                 if (b->role == "box" && b->fd >= 0 && b->overrides.count({inst, file})) box = b.get();
             if (!box) {
-                send(c, "{\"ok\":false,\"error\":" + json_string("no running box has sub-graph instance '" + inst + "' reading " + file +
-                                                                  " with a config overrides file; connect one to its config pin "
-                                                                  "(config://<file>.yaml -> " + inst + ".config): an installed "
-                                                                  "sub-graph's defaults are read-only") + "}");
+                send(c, "{\"ok\":false,\"error\":" +
+                            json_string("no running box has sub-graph instance '" + inst + "' reading " + file +
+                                        " with a config overrides file; connect one to its config pin "
+                                        "(config://<file>.yaml -> " +
+                                        inst +
+                                        ".config): an installed "
+                                        "sub-graph's defaults are read-only") +
+                            "}");
                 return;
             }
             const auto& [path, pointer] = box->overrides.at({inst, file});
@@ -922,7 +953,8 @@ private:
                 s->holders.push_back(std::move(h));
             }
         if (s->holders.empty()) {
-            send(c, "{\"ok\":false,\"error\":" + json_string("no running box reads " + s->path + "; edit the file") + "}");
+            send(c,
+                 "{\"ok\":false,\"error\":" + json_string("no running box reads " + s->path + "; edit the file") + "}");
             return;
         }
         c.busy = true;
@@ -933,9 +965,9 @@ private:
         finishing_ = true;
         for (const auto& h : raw->holders)
             if (h.box)
-                send(*h.box, "{\"op\":\"check\",\"id\":" + std::to_string(h.id) + ",\"path\":" +
-                                 json_string(h.box->path_as_sent[raw->file]) + ",\"key\":" + json_string(raw->key) +
-                                 ",\"value\":" + json_string(raw->value) + "}");
+                send(*h.box, "{\"op\":\"check\",\"id\":" + std::to_string(h.id) +
+                                 ",\"path\":" + json_string(h.box->path_as_sent[raw->file]) +
+                                 ",\"key\":" + json_string(raw->key) + ",\"value\":" + json_string(raw->value) + "}");
         finishing_ = false;
         finish_ready_sets();
     }
@@ -953,7 +985,7 @@ private:
                 }
     }
 
-    // A tap switch (§4.10), by the box's pid (box names repeat across projects). The box says yes or why not; the
+    // A tap switch, by the box's pid (box names repeat across projects). The box says yes or why not; the
     // client's next requests wait, as behind a set.
     struct TapRequest {
         Client* requester;
@@ -969,7 +1001,8 @@ private:
         std::string out = "[";
         for (const auto& t : items) {
             out += std::string(out.size() > 1 ? "," : "") + "{\"kind\":" + json_string(t["kind"].as<std::string>()) +
-                   ",\"name\":" + json_string(t["name"].as<std::string>()) + ",\"topic\":" + json_string(t["topic"].as<std::string>()) +
+                   ",\"name\":" + json_string(t["name"].as<std::string>()) +
+                   ",\"topic\":" + json_string(t["topic"].as<std::string>()) +
                    ",\"type\":" + json_string(t["type"].as<std::string>());
             if (t["period"]) out += std::string(",\"period\":") + (t["period"].as<bool>() ? "true" : "false");
             out += "}";
@@ -979,18 +1012,21 @@ private:
 
     void tap(Client& c, const YAML::Node& m) {
         const long pid = m["pid"].as<long>();
-        const auto it = std::find_if(clients_.begin(), clients_.end(), [&](const auto& b) { return b->role == "box" && b->fd >= 0 && b->pid == pid; });
+        const auto it = std::find_if(clients_.begin(), clients_.end(),
+                                     [&](const auto& b) { return b->role == "box" && b->fd >= 0 && b->pid == pid; });
         if (it == clients_.end()) {
             send(c, "{\"ok\":false,\"error\":" + json_string("no running box has pid " + std::to_string(pid)) + "}");
             return;
         }
-        if (static_cast<int>(static_cast<bool>(m["output"])) + static_cast<bool>(m["resource"]) + static_cast<bool>(m["trace"]) +
-                static_cast<bool>(m["key"]) != 1) {
+        if (static_cast<int>(static_cast<bool>(m["output"])) + static_cast<bool>(m["resource"]) +
+                static_cast<bool>(m["trace"]) + static_cast<bool>(m["key"]) !=
+            1) {
             send(c, "{\"ok\":false,\"error\":\"a tap names one of an output, a resource, a trace or a key\"}");
             return;
         }
         const long id = ++next_id_;
-        std::string line = "{\"op\":\"tap\",\"id\":" + std::to_string(id) + ",\"record\":" + (m["record"].as<bool>() ? "true" : "false") +
+        std::string line = "{\"op\":\"tap\",\"id\":" + std::to_string(id) +
+                           ",\"record\":" + (m["record"].as<bool>() ? "true" : "false") +
                            ",\"publish\":" + (m["publish"].as<bool>() ? "true" : "false");
         for (const char* k : {"output", "resource", "trace", "key"})
             if (m[k]) line += std::string(",\"") + k + "\":" + json_string(m[k].as<std::string>());
@@ -1003,22 +1039,25 @@ private:
     void tapped(Client& box, const YAML::Node& m) {
         const long id = m["id"].as<long>();
         const std::string why = m["error"].as<std::string>();
-        end_taps([&](const TapRequest& t) { return t.id == id && t.box == &box; }, [&](const TapRequest& t) {
-            if (t.stream && why.empty() && t.requester) {
-                // Another viewer that started watching meanwhile has had the box's beginning already: it gets one too
-                const bool others = watched_by_others(t.key, t.requester);
-                t.requester->watching.insert(t.key);
-                if (others) send(box, stream_line("resend", t.key, 0, true));
-            }
-            return why.empty() ? std::string("{\"ok\":true}") : "{\"ok\":false,\"error\":" + json_string(why) + "}";
-        });
+        end_taps([&](const TapRequest& t) { return t.id == id && t.box == &box; },
+                 [&](const TapRequest& t) {
+                     if (t.stream && why.empty() && t.requester) {
+                         // Another viewer that started watching meanwhile has the box's beginning: it gets one too
+                         const bool others = watched_by_others(t.key, t.requester);
+                         t.requester->watching.insert(t.key);
+                         if (others) send(box, stream_line("resend", t.key, 0, true));
+                     }
+                     return why.empty() ? std::string("{\"ok\":true}")
+                                        : "{\"ok\":false,\"error\":" + json_string(why) + "}";
+                 });
     }
 
     // Answers the taps that match; taken out first: an answer can lose a client, which comes back here
     template <typename Match, typename Answer>
     void end_taps(Match match, Answer answer) {
         std::vector<TapRequest> ended;
-        const auto keep = std::stable_partition(taps_.begin(), taps_.end(), [&](const TapRequest& t) { return !match(t); });
+        const auto keep = std::stable_partition(taps_.begin(), taps_.end(),
+                                                [&](const TapRequest& t) { return !match(t); });
         ended.assign(keep, taps_.end());
         taps_.erase(keep, taps_.end());
         for (const auto& t : ended) answer_waiting(t.requester, answer(t));
@@ -1034,10 +1073,13 @@ private:
 
     void client_gone(Client& c) {
         // Its switch still happens in the box; nobody is left to tell
-        taps_.erase(std::remove_if(taps_.begin(), taps_.end(), [&](const TapRequest& t) { return t.requester == &c; }), taps_.end());
-        end_taps([&](const TapRequest& t) { return t.box == &c; }, [&](const TapRequest&) {
-            return "{\"ok\":false,\"error\":" + json_string("box '" + c.box + "' ended before it answered") + "}";
-        });
+        taps_.erase(std::remove_if(taps_.begin(), taps_.end(), [&](const TapRequest& t) { return t.requester == &c; }),
+                    taps_.end());
+        end_taps([&](const TapRequest& t) { return t.box == &c; },
+                 [&](const TapRequest&) {
+                     return "{\"ok\":false,\"error\":" + json_string("box '" + c.box + "' ended before it answered") +
+                            "}";
+                 });
         for (auto& s : sets_) {
             if (s->requester == &c) s->requester = nullptr;
             for (auto& h : s->holders)
@@ -1052,9 +1094,13 @@ private:
 
     void expire_sets() {
         const auto now = std::chrono::steady_clock::now();
-        end_taps([&](const TapRequest& t) { return now >= t.deadline; }, [](const TapRequest& t) {
-            return "{\"ok\":false,\"error\":" + json_string("box '" + t.box->box + "' did not answer; its statistics show the tap's state") + "}";
-        });
+        end_taps(
+            [&](const TapRequest& t) { return now >= t.deadline; },
+            [](const TapRequest& t) {
+                return "{\"ok\":false,\"error\":" +
+                       json_string("box '" + t.box->box + "' did not answer; its statistics show the tap's state") +
+                       "}";
+            });
         for (auto& s : sets_)
             if (now >= s->deadline)
                 for (auto& h : s->holders)
@@ -1081,7 +1127,8 @@ private:
         for (bool again = true; again;) {
             again = false;
             for (auto it = sets_.begin(); it != sets_.end(); ++it) {
-                const bool ready = std::all_of((*it)->holders.begin(), (*it)->holders.end(), [](const auto& h) { return h.answered; });
+                const bool ready = std::all_of((*it)->holders.begin(), (*it)->holders.end(),
+                                               [](const auto& h) { return h.answered; });
                 if (!ready) continue;
                 const auto s = std::move(*it);
                 sets_.erase(it);
@@ -1107,7 +1154,8 @@ private:
                 if (!h.answer["held"].as<bool>()) continue;
                 if (!held) first = h.answer;
                 held = true;
-                for (const auto& e : h.answer["errors"]) errors.push_back("box '" + h.name + "': " + e.as<std::string>());
+                for (const auto& e : h.answer["errors"])
+                    errors.push_back("box '" + h.name + "': " + e.as<std::string>());
             }
             if (!held && errors.empty()) errors.push_back("no running box reads " + s.key + " of " + s.path);
             if (!errors.empty()) {
@@ -1137,11 +1185,10 @@ private:
                 h.box->applied[s.file][s.key] = s.value;
                 send_overlay(*h.box, s.file);
             }
-            reply("{\"ok\":true,\"group\":" + json_string(e.group) + ",\"persist\":" + (e.persist ? "true" : "false") + "}");
+            reply("{\"ok\":true,\"group\":" + json_string(e.group) + ",\"persist\":" + (e.persist ? "true" : "false") +
+                  "}");
             pending_changed(s.root);
-        } catch (const std::exception& e) {
-            reply("{\"ok\":false,\"error\":" + json_string(e.what()) + "}");
-        }
+        } catch (const std::exception& e) { reply("{\"ok\":false,\"error\":" + json_string(e.what()) + "}"); }
     }
 
     int listen_;
@@ -1204,19 +1251,21 @@ int main(int argc, char** argv) {
     a.sun_family = AF_UNIX;
     std::strncpy(a.sun_path, path.c_str(), sizeof a.sun_path - 1);
     ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-    if (::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::chmod(path.c_str(), 0600) != 0 || ::listen(fd, 16) != 0) {
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::chmod(path.c_str(), 0600) != 0 ||
+        ::listen(fd, 16) != 0) {
         log(std::string("cannot listen on ") + path + ": " + std::strerror(errno));
         return 1;
     }
-    struct stat mine {};
+    struct stat mine{};
     ::stat(path.c_str(), &mine);
     log("fw_agent (pid " + std::to_string(::getpid()) + ") listens on " + path);
     Agent(fd, idle).run();
     // Socket and lock go first: whoever cannot connect from now on starts a new agent. Only our own socket: when the
     // folder was removed and made again (a logout clears XDG_RUNTIME_DIR), the path may be a newer agent's
     ::close(fd);
-    struct stat now {};
-    if (::stat(path.c_str(), &now) == 0 && now.st_dev == mine.st_dev && now.st_ino == mine.st_ino) ::unlink(path.c_str());
+    struct stat now{};
+    if (::stat(path.c_str(), &now) == 0 && now.st_dev == mine.st_dev && now.st_ino == mine.st_ino)
+        ::unlink(path.c_str());
     ::close(lock);
     return 0;
 }

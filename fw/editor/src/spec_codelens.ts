@@ -1,5 +1,5 @@
-// Source CodeLens provider above FW_REGISTER_* / FW_PARAMS / FW_HARDWARE / FW_ENUM and msg/*.msg (block editor plan 2b.5).
-// Placement uses lightweight macro-line matching; all semantic parsing is done by `fw spec show` (BE1).
+// Source CodeLens provider above FW_REGISTER_* / FW_PARAMS / FW_HARDWARE / FW_ENUM and msg/*.msg.
+// Placement uses lightweight macro-line matching; all semantic parsing is done by `fw spec show`.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";

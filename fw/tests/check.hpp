@@ -43,7 +43,7 @@ inline int run_all() {
     return failures() == 0 ? 0 : 1;
 }
 
-// For binaries whose cases leave a box needing a restart (stop_timeout exceeded, §5): its threads cannot be joined
+// For binaries whose cases leave a box needing a restart (stop_timeout exceeded): its threads cannot be joined
 // and may still run handlers, so the process leaves without running static destructors, as fw_container does
 [[noreturn]] inline void exit_leaving_threads(int code) {
     std::fflush(nullptr);
@@ -52,15 +52,15 @@ inline int run_all() {
 
 }  // namespace fwtest
 
-#define TEST_CASE(name)                                       \
-    static void name();                                       \
-    static ::fwtest::Register name##_reg(#name, &name);       \
+#define TEST_CASE(name)                                 \
+    static void name();                                 \
+    static ::fwtest::Register name##_reg(#name, &name); \
     static void name()
 
-#define CHECK(cond)                                                                  \
-    do {                                                                             \
-        if (!(cond)) {                                                               \
-            ++::fwtest::failures();                                                  \
-            std::printf("  %s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond);   \
-        }                                                                            \
+#define CHECK(cond)                                                                \
+    do {                                                                           \
+        if (!(cond)) {                                                             \
+            ++::fwtest::failures();                                                \
+            std::printf("  %s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); \
+        }                                                                          \
     } while (0)

@@ -1,8 +1,8 @@
 #pragma once
 
-// fw::Image (§4.5): a cv::Mat with the fields sensor_msgs/Image needs. Inside a box it is passed as is
+// fw::Image: a cv::Mat with the fields sensor_msgs/Image needs. Inside a box it is passed as is
 // (zero copy); across boxes it travels as sensor_msgs/msg/Image through a rclcpp::TypeAdapter (REP 2007).
-// The envelope stamp goes into header.stamp when sent (§4.3), not stored here.
+// The envelope stamp goes into header.stamp when sent, not stored here.
 
 #include <string>
 #include <type_traits>
@@ -34,8 +34,12 @@ struct rclcpp::TypeAdapter<fw::Image, sensor_msgs::msg::Image> {
     using is_specialized = std::true_type;
     using custom_type = fw::Image;
     using ros_message_type = sensor_msgs::msg::Image;
-    static void convert_to_ros_message(const custom_type& src, ros_message_type& dst) { fw::detail::image_to_ros(src, dst); }
-    static void convert_to_custom(const ros_message_type& src, custom_type& dst) { fw::detail::image_from_ros(src, dst); }
+    static void convert_to_ros_message(const custom_type& src, ros_message_type& dst) {
+        fw::detail::image_to_ros(src, dst);
+    }
+    static void convert_to_custom(const ros_message_type& src, custom_type& dst) {
+        fw::detail::image_from_ros(src, dst);
+    }
 };
 
 FW_REGISTER_TYPE(fw::Image, "fw/Image", sensor_msgs::msg::Image)

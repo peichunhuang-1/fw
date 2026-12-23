@@ -1,6 +1,6 @@
 #pragma once
 
-// Watching files for hot reload (§4.8 M4 S2): one thread per box. A file counts as changed once its writing is
+// Watching files for hot reload: one thread per box. A file counts as changed once its writing is
 // done: on Linux when the writer closes it (IN_CLOSE_WRITE) or a finished file is renamed into place (IN_MOVED_TO);
 // its folder is watched, since an editor's save replaces the file. Removal counts too (the reader then reports it).
 // Elsewhere (macOS, development only) the files are polled every 500 ms and count as changed once size and

@@ -1,4 +1,4 @@
-// data:// files (§4.4 fw::File, M4 S7): open / close around the users, backups and their rotation, the clean mark,
+// data:// files: open / close around the users, backups and their rotation, the clean mark,
 // restore, copies, validators
 #include "fw/data_file.hpp"
 
@@ -134,9 +134,10 @@ std::string read_state(const std::string& sidecar) {
 }
 
 std::string write_state(const std::string& sidecar, const std::string& state, const std::string& box) {
-    return atomic_write(sidecar + "/state.json", "{\"state\":" + internal::json_string(state) + ",\"box\":" + internal::json_string(box) +
-                                                     ",\"pid\":" + std::to_string(::getpid()) + ",\"since\":" +
-                                                     internal::json_string(time_text("%Y-%m-%dT%H:%M:%S")) + "}\n");
+    return atomic_write(sidecar + "/state.json",
+                        "{\"state\":" + internal::json_string(state) + ",\"box\":" + internal::json_string(box) +
+                            ",\"pid\":" + std::to_string(::getpid()) +
+                            ",\"since\":" + internal::json_string(time_text("%Y-%m-%dT%H:%M:%S")) + "}\n");
 }
 
 // <YYYYmmdd-HHMMSS>-<clean|after_crash>[-n]<ext>
@@ -185,7 +186,7 @@ std::vector<Listed> listed(const std::string& path) {
     return out;
 }
 
-// Keeps the newest `keep`, and the newest clean one besides (§4.4: crashes in a row never rotate the good one out)
+// Keeps the newest `keep`, and the newest clean one besides (crashes in a row never rotate the good one out)
 void rotate(const std::string& path, std::size_t keep) {
     bool clean_kept = false;
     std::size_t i = 0;
@@ -208,7 +209,8 @@ std::string make_backup(const std::string& path, bool clean, std::size_t keep, s
     int seq = 0;
     for (const auto& l : listed(path))
         if (l.n.stamp == stamp) seq = std::max(seq, l.n.seq);
-    name = stamp + (clean ? "-clean" : "-after_crash") + (seq ? "-" + std::to_string(seq + 1) : std::string()) + ext_of(path);
+    name = stamp + (clean ? "-clean" : "-after_crash") + (seq ? "-" + std::to_string(seq + 1) : std::string()) +
+           ext_of(path);
     if (auto why = copy_into(strip(path), sidecar + "/" + name); !why.empty()) return why;
     rotate(path, keep);
     return {};
@@ -236,8 +238,8 @@ bool file_validator_known(const std::string& name) {
     return validators().count(name) > 0;
 }
 
-DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool writer, bool store, const std::string& box,
-                        const std::string& start) {
+DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool writer, bool store,
+                        const std::string& box, const std::string& start) {
     DataOpen r;
     const std::string target = strip(path);
     const bool folder = is_folder(path);
@@ -245,11 +247,12 @@ DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool 
     std::error_code ec;
     const bool exists = fs::exists(target, ec);
     if (exists && folder != fs::is_directory(target, ec)) {
-        r.error = target + (folder ? " is a file, the URI names a folder (it ends in '/')" : " is a folder, the URI names a file");
+        r.error = target + (folder ? " is a file, the URI names a folder (it ends in '/')"
+                                   : " is a folder, the URI names a file");
         return r;
     }
     const std::string sidecar = sidecar_of(path);
-    if (spec.copy_on_open) {  // the users get a copy; the file is only read (§4.4)
+    if (spec.copy_on_open) {  // the users get a copy; the file is only read
         if (!exists) {
             r.error = target + " does not exist; copy_on_open copies an existing file";
             return r;
@@ -265,7 +268,8 @@ DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool 
             if (name.size() > prefix.size() && name[prefix.size()] == 'p') {
                 char* stop = nullptr;
                 const long pid = std::strtol(name.c_str() + prefix.size() + 1, &stop, 10);
-                if (stop && *stop == '-' && pid > 0 && pid != ::getpid() && !(::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH))
+                if (stop && *stop == '-' && pid > 0 && pid != ::getpid() &&
+                    !(::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH))
                     continue;  // a live process's copy
             }
             std::error_code e2;
@@ -280,7 +284,9 @@ DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool 
         return r;
     }
     if (!writer) {
-        if (!exists) r.error = target + " does not exist; a read user does not create it (the read_write user's create_if_missing does)";
+        if (!exists)
+            r.error = target +
+                      " does not exist; a read user does not create it (the read_write user's create_if_missing does)";
         return r;
     }
     fs::create_directories(sidecar, ec);
@@ -293,7 +299,9 @@ DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool 
     if (!exists) {
         if (!spec.create_if_missing) {
             r.error = target + " does not exist (set create_if_missing: true to start with " +
-                      (store ? "the type's default value)" : folder ? "an empty folder)" : "an empty file)");
+                      (store    ? "the type's default value)"
+                       : folder ? "an empty folder)"
+                                : "an empty file)");
             return r;
         }
         if (crashed) r.notes.push_back(target + " was not closed cleanly and is gone; starting anew");
@@ -333,9 +341,7 @@ DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool 
                     std::string why;
                     try {
                         why = check(fs::path(l.b.path));
-                    } catch (const std::exception& e) {
-                        why = std::string("threw: ") + e.what();
-                    }
+                    } catch (const std::exception& e) { why = std::string("threw: ") + e.what(); }
                     if (!why.empty()) {
                         r.notes.push_back("backup " + l.b.name + " fails validate: " + spec.validate + ": " + why);
                         continue;
@@ -345,19 +351,21 @@ DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool 
                 break;
             }
             if (!chosen) {
-                r.error = "the last run did not close " + target + " cleanly, and no clean backup" +
-                          (check ? " passes validate: " + spec.validate : std::string()) +
-                          " is there to restore (after_crash: restore_last_clean); restore one with fw data restore, or "
-                          "set after_crash: use_as_is";
+                r.error =
+                    "the last run did not close " + target + " cleanly, and no clean backup" +
+                    (check ? " passes validate: " + spec.validate : std::string()) +
+                    " is there to restore (after_crash: restore_last_clean); restore one with fw data restore, or "
+                    "set after_crash: use_as_is";
                 return r;
             }
             if (auto why = copy_into(chosen->path, target); !why.empty()) {
                 r.error = "restoring " + chosen->name + ": " + why;
                 return r;
             }
-            r.notes.push_back("the last run did not close " + target + " cleanly: restored the clean backup " + chosen->name +
-                              (all.empty() || all.front().b.clean ? std::string()
-                                                                  : "; the file the crash left is backup " + all.front().b.name));
+            r.notes.push_back(
+                "the last run did not close " + target + " cleanly: restored the clean backup " + chosen->name +
+                (all.empty() || all.front().b.clean ? std::string()
+                                                    : "; the file the crash left is backup " + all.front().b.name));
         } else {
             r.degraded = "the last run did not close " + target + " cleanly; it is used as is (after_crash: use_as_is)";
         }
@@ -388,12 +396,14 @@ std::vector<Backup> list_backups(const std::string& path) {
 std::string restore_backup(const std::string& path, std::size_t n, std::string& note) {
     const auto all = list_backups(path);
     if (n >= all.size())
-        return "there is no backup " + std::to_string(n) + " of " + strip(path) + " (" + std::to_string(all.size()) + " backups)";
+        return "there is no backup " + std::to_string(n) + " of " + strip(path) + " (" + std::to_string(all.size()) +
+               " backups)";
     const Backup chosen = all[n];
     std::error_code ec;
     if (fs::exists(strip(path), ec)) {
         std::string name;
-        if (auto why = make_backup(path, read_state(sidecar_of(path)) != "open", std::numeric_limits<std::size_t>::max(), name);
+        if (auto why = make_backup(path, read_state(sidecar_of(path)) != "open",
+                                   std::numeric_limits<std::size_t>::max(), name);
             !why.empty())
             return "backup of the current file: " + why;
         note = "the current file is backup " + name + "; ";

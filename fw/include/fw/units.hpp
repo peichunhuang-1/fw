@@ -1,6 +1,6 @@
 #pragma once
 
-// Units of a robot's hardware parameters (plan isaac-sim D10): robot.yaml's hardware: names a unit for each number,
+// Units of a robot's hardware parameters: robot.yaml's hardware: names a unit for each number,
 // FW_HARDWARE's FIELD(..., UNIT("m")) the unit the algorithm wants, and fw converts between units of one dimension.
 //
 //   length m cm mm · angle rad deg · time s ms · mass kg · speed m/s · angular speed rad/s rpm · force N

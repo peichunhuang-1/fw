@@ -1,5 +1,5 @@
-// Sync groups (§4.3): the approximate rule, exact, SYNC_SLOP, stamps that do not increase, groups waiting for a latest
-// input, SYNC_TIMEOUT on the ROS clock, the drain and EOS; R3 and the other load checks.
+// Sync groups: the approximate rule, exact, SYNC_SLOP, stamps that do not increase, groups waiting for a latest
+// input, SYNC_TIMEOUT on the ROS clock, the drain and EOS; the load checks (R3: a sync port on a cycle).
 
 #include <atomic>
 #include <chrono>
@@ -8,6 +8,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "../src/sync_match.hpp"
@@ -15,6 +16,8 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::Logs;
 
 std::mutex mu;
 std::vector<std::string> events;
@@ -62,7 +65,9 @@ struct Three {
 void shorthand(const fw::Msg<int>& a, const fw::Msg<int>& b) { ev("S " + st(a) + " " + st(b)); }
 
 struct WithLatest {
-    void on_pair(fw::Msg<int> a, fw::Msg<int> b, const int& k) { ev("P " + st(a) + " " + st(b) + " k" + std::to_string(k)); }
+    void on_pair(fw::Msg<int> a, fw::Msg<int> b, const int& k) {
+        ev("P " + st(a) + " " + st(b) + " k" + std::to_string(k));
+    }
 };
 
 struct Timed {
@@ -111,7 +116,7 @@ void leftover_script(fw::DriverContext& ctx) {
 }
 void relay_int(const int& x, int& y) { y = x; }
 
-// Cycles for R3
+// A sync port on a cycle (R3)
 struct CycleSync {
     void on_pair(const int&, const int&, int& out) { out = 0; }
 };
@@ -124,23 +129,6 @@ struct SyncOnly {
 };
 
 fw::Msg<int> at(int t) { return fw::make_msg(t, fw::Time{t}); }
-
-struct Logs {
-    std::mutex m;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& s) {
-            std::lock_guard<std::mutex> lk(m);
-            lines.push_back(s);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(m);
-        int n = 0;
-        for (const auto& l : lines) n += l.find(part) != std::string::npos;
-        return n;
-    }
-};
 
 struct Box {
     std::shared_ptr<TestClock> clock = std::make_shared<TestClock>();
@@ -206,7 +194,8 @@ bool load_error(const fw::GraphSpec& g, const std::string& part) {
 FW_REGISTER_ALGORITHM_CLASS(Pair, OUTPUTS(("out", int)),
                             ON_SYNC((("a", int), ("b", int)), &Pair::on_pair, EMITS("out")));
 FW_REGISTER_ALGORITHM(stamp_sink, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))));
-FW_REGISTER_ALGORITHM_CLASS(Slop, ON_SYNC((("a", int), ("b", int)), &Slop::on_pair), OPTIONS(SYNC_SLOP(std::chrono::nanoseconds(50))));
+FW_REGISTER_ALGORITHM_CLASS(Slop, ON_SYNC((("a", int), ("b", int)), &Slop::on_pair),
+                            OPTIONS(SYNC_SLOP(std::chrono::nanoseconds(50))));
 FW_REGISTER_ALGORITHM_CLASS(Exact, ON_SYNC((("a", int), ("b", int)), &Exact::on_pair), OPTIONS(SYNC_EXACT));
 FW_REGISTER_ALGORITHM_CLASS(Three, ON_SYNC((("a", int), ("b", int), ("c", int)), &Three::on_group));
 FW_REGISTER_ALGORITHM(shorthand, INPUTS(("a", int, sync), ("b", int, sync)));
@@ -240,7 +229,8 @@ namespace {
 fw::internal::SyncStep step(const std::vector<std::vector<std::int64_t>>& q, std::optional<std::int64_t> slop = {},
                             const std::vector<bool>& ended = {}) {
     return fw::internal::approximate_step(
-        q.size(), slop, [&](std::size_t p) { return q[p].size(); }, [&](std::size_t p, std::size_t i) { return q[p][i]; },
+        q.size(), slop, [&](std::size_t p) { return q[p].size(); },
+        [&](std::size_t p, std::size_t i) { return q[p][i]; },
         [&](std::size_t p) { return !ended.empty() && ended[p]; });
 }
 }  // namespace
@@ -249,18 +239,18 @@ TEST_CASE(the_distance_growing_settles_the_group) {
     using S = fw::internal::SyncStep;
     CHECK(step({{}, {}}).kind == S::Kind::wait);
     CHECK(step({{5}, {}}).kind == S::Kind::wait);
-    CHECK(step({{99}, {100}}).kind == S::Kind::wait);                                   // no next item on the oldest port
-    CHECK(step({{99, 132}, {100}}).kind == S::Kind::emit);                              // farther: this is the best
-    auto s = step({{66, 99}, {100}});                                             // closer: skip the oldest
+    CHECK(step({{99}, {100}}).kind == S::Kind::wait);       // no next item on the oldest port
+    CHECK(step({{99, 132}, {100}}).kind == S::Kind::emit);  // farther: this is the best
+    auto s = step({{66, 99}, {100}});                       // closer: skip the oldest
     CHECK(s.kind == S::Kind::skip && s.port == 0);
     s = step({{100}, {66, 99}});
     CHECK(s.kind == S::Kind::skip && s.port == 1);
-    CHECK(step({{7}, {7}}).kind == S::Kind::emit);                                      // no span: nothing can be better
-    CHECK(step({{99}, {100}}, {}, {true, false}).kind == S::Kind::emit);                // an ended port has no next item
-    CHECK(step({{99}, {100}}, {}, {false, true}).kind == S::Kind::wait);                // only the oldest port's next matters
-    CHECK(step({{0}, {100}}, 50).kind == S::Kind::skip);                                // beyond the slop
-    CHECK(step({{0}, {}, {100}}, 50).kind == S::Kind::skip);                            // even with a port still empty
-    CHECK(step({{0, 40}, {30}}, 50).kind == S::Kind::skip);                             // 30 -> 10
+    CHECK(step({{7}, {7}}).kind == S::Kind::emit);                        // no span: nothing can be better
+    CHECK(step({{99}, {100}}, {}, {true, false}).kind == S::Kind::emit);  // an ended port has no next item
+    CHECK(step({{99}, {100}}, {}, {false, true}).kind == S::Kind::wait);  // only the oldest port's next matters
+    CHECK(step({{0}, {100}}, 50).kind == S::Kind::skip);                  // beyond the slop
+    CHECK(step({{0}, {}, {100}}, 50).kind == S::Kind::skip);              // even with a port still empty
+    CHECK(step({{0, 40}, {30}}, 50).kind == S::Kind::skip);               // 30 -> 10
     CHECK(step({{10, 40}, {11}}, 50).kind == S::Kind::emit);
 }
 
@@ -350,7 +340,7 @@ TEST_CASE(exact_takes_equal_stamps_and_drops_older_ones) {
 
 TEST_CASE(losing_items_before_any_group_warns_once) {
     constexpr const char* kWarning = "no group has formed yet";
-    {   // Exact: stamps that never meet overflow the queues
+    {  // Exact: stamps that never meet overflow the queues
         Box b(fed("Exact"));
         CHECK(b.start());
         for (int i = 1; i <= 15; ++i) {
@@ -361,7 +351,7 @@ TEST_CASE(losing_items_before_any_group_warns_once) {
         CHECK(b.logs.count(kWarning) == 1);
         b.c->shutdown();
     }
-    {   // SYNC_SLOP: items too far apart are unmatched at once
+    {  // SYNC_SLOP: items too far apart are unmatched at once
         Box b(fed("Slop"));
         CHECK(b.start());
         b.in("a", 1000);
@@ -371,7 +361,7 @@ TEST_CASE(losing_items_before_any_group_warns_once) {
         CHECK(b.logs.count(kWarning) == 1);
         b.c->shutdown();
     }
-    {   // Different rates: items are skipped, but groups form first
+    {  // Different rates: items are skipped, but groups form first
         Box b(fed("Exact"));
         CHECK(b.start());
         b.in("a", 1);
@@ -382,7 +372,7 @@ TEST_CASE(losing_items_before_any_group_warns_once) {
         CHECK(b.logs.count(kWarning) == 0);
         b.c->shutdown();
     }
-    {   // SYNC_TIMEOUT takes what does not pair
+    {  // SYNC_TIMEOUT takes what does not pair
         Box b(fed("TimedExact"));
         CHECK(b.start());
         for (int i = 1; i <= 15; ++i) {
@@ -625,7 +615,7 @@ TEST_CASE(r3_rejects_sync_on_a_cycle) {
     g.add("p", "CycleSync").add("r", "loop_back").add("rb", "relay_int");
     g.connect("p.out", "r.x").connect("r.y", "p.a").connect("rb.y", "p.b");
     CHECK(load_error(g, "R3: sync input 'p.a'"));
-    // What it marks on the graph (§4.9): the port and the cycle's connections, not the other input's
+    // What it marks on the graph: the port and the cycle's connections, not the other input's
     const auto report = fw::Container(g).validate();
     for (const auto& d : report.diagnostics) {
         if (d.where.rule != "R3") continue;

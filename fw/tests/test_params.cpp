@@ -1,12 +1,21 @@
-// FW_PARAMS (§4.8): decoding YAML into a structure, every error with its position, the schema the manifest shows,
+// FW_PARAMS: decoding YAML into a structure, every error with its position, the schema the manifest shows,
 // URI fragments (JSON Pointer) and the canonical text that tells a change
 #include <array>
+#include <chrono>
+#include <clocale>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
+#include "fw/graph_file.hpp"
 #include "fw/param_file.hpp"
 #include "fw/params.hpp"
 
@@ -34,8 +43,8 @@ FW_PARAMS(test::Camera,
                 FIELD(lens)),
           GROUP("debug", PERSIST(never), APPLY(immediate), FIELD(draw, DEFAULT(false))),
           FIELD(width, KEY("image_width")), FIELD(binning, DEFAULT(2)), FIELD(gain, DEFAULT(1.5)),
-          FIELD(t, DEFAULT({0, 0, 0.25}), RANGE(-10, 10)), FIELD(topics, DEFAULT({"a", "b"})), FIELD(frame, DEFAULT("cam")),
-          FIELD(extra, DEFAULT({})))
+          FIELD(t, DEFAULT({0, 0, 0.25}), RANGE(-10, 10)), FIELD(topics, DEFAULT({"a", "b"})),
+          FIELD(frame, DEFAULT("cam")), FIELD(extra, DEFAULT({})))
 
 namespace {
 
@@ -74,7 +83,7 @@ TEST_CASE(decodes_with_defaults) {
     CHECK(v);
     if (!v) return;
     CHECK(v->fx == 612.5 && v->fy == 610 && v->width == 1280);
-    CHECK(v->lens.k1 == -0.1 && v->lens.k2 == 0.0);  // nested, its DEFAULT
+    CHECK(v->lens.k1 == -0.1 && v->lens.k2 == 0.0);                              // nested, its DEFAULT
     CHECK(v->binning == 2 && v->gain == 1.5f && !v->draw && v->frame == "cam");  // DEFAULTs
     CHECK((v->t == std::array<double, 3>{0.1, -0.2, 0.3}));
     CHECK((v->topics == std::vector<std::string>{"/cam/left"}));
@@ -94,7 +103,8 @@ t: [1, 2]
 topics: /a
 draw: yes
 fx: 1
-)", &e));
+)",
+                  &e));
     CHECK(has(e, "cam.yaml:2:5: /fx: 6000 is outside RANGE(0, 5000)"));
     CHECK(has(e, "cam.yaml:3:5: /fy: expected float64, got the string \"610\" (remove the quotes)"));
     CHECK(has(e, "cam.yaml:4:13: /lens/k1: expected float64, got 'x'"));
@@ -125,9 +135,7 @@ TEST_CASE(empty_and_wrong_documents) {
     bool threw = false;
     try {
         fw::parse_param_yaml("fx: [1, 2", "bad.yaml");
-    } catch (const std::runtime_error& x) {
-        threw = std::string(x.what()).rfind("bad.yaml:", 0) == 0;
-    }
+    } catch (const std::runtime_error& x) { threw = std::string(x.what()).rfind("bad.yaml:", 0) == 0; }
     CHECK(threw);
 }
 
@@ -153,8 +161,10 @@ TEST_CASE(schema_for_the_manifest) {
     CHECK(field("topics") && field("topics")->default_text == std::string("[\"a\", \"b\"]"));
     CHECK(field("frame") && field("frame")->default_text == std::string("\"cam\""));
     CHECK(field("draw") && field("draw")->group == "debug" && field("draw")->default_text == std::string("false"));
-    CHECK(field("lens") && field("lens")->nested == &fw::params_schema<test::Lens>() && field("lens")->type == "test::Lens");
-    CHECK(field("extra") && field("extra")->type == "test::Lens[]" && field("extra")->default_text == std::string("[]"));
+    CHECK(field("lens") && field("lens")->nested == &fw::params_schema<test::Lens>() &&
+          field("lens")->type == "test::Lens");
+    CHECK(field("extra") && field("extra")->type == "test::Lens[]" &&
+          field("extra")->default_text == std::string("[]"));
     CHECK(fw::detail::to_param_text(test::Lens{1.5, -2}) == "{k1: 1.5, k2: -2}");
 }
 
@@ -179,8 +189,32 @@ TEST_CASE(canonical_text_ignores_layout) {
     CHECK(fw::param_canonical(a) != fw::param_canonical(c));
 }
 
+// A value written on one line, as fw params commit and fw param do, is the same value when it is read again
+TEST_CASE(flow_text_reads_back) {
+    for (const std::string text : {"a: -5",        "a: -.inf",
+                                   "a: true",      "a: 'true'",
+                                   "a: '5'",       "a: null",
+                                   "a: ''",        "a: base/link é",
+                                   "a: \"x\\ny\"", "a: |\n  two\n  lines\n",
+                                   "a: x, y",      "a: http://host:80/#top",
+                                   "a: '?'",       "a: ---",
+                                   "a: ...",       "a: '- b'",
+                                   "a: ' b '",     "a: 'it''s \"so\"'",
+                                   "'b, c': 1",    "'b: c': {d: [1, 'e]', 'f}']}",
+                                   "'': 1",        "a: [[], {}, [{x: '-'}]]"}) {
+        const auto n = fw::parse_param_yaml(text, "f.yaml");
+        const std::string flow = fw::param_flow(n);
+        CHECK(flow.find('\n') == std::string::npos);
+        CHECK(fw::param_canonical(fw::parse_param_yaml(flow, "flow")) == fw::param_canonical(n));
+        for (const auto& item : n.items)
+            CHECK(fw::param_canonical(fw::parse_param_yaml(fw::param_flow(item), "flow")) == fw::param_canonical(item));
+    }
+    const auto n = fw::parse_param_yaml("{gain: 0.5, frame: base_link, dock: a b, on: true, text: '1'}", "f.yaml");
+    CHECK(fw::param_flow(n) == "{gain: 0.5, frame: base_link, dock: a b, on: true, text: \"1\"}");
+}
+
 TEST_CASE(number_text) {
-    CHECK(fw::detail::param_text(0.1) == "0.1" && fw::detail::param_text(5) == "5" &&
+    CHECK(fw::detail::param_text(0.1) == "0.1" && fw::detail::param_text(5.0) == "5" &&
           fw::detail::param_text(-1.0 / 0.0) == "-.inf" && fw::detail::param_text(std::nan("")) == ".nan");
     double d = 0;
     CHECK(fw::detail::parse_param(".inf", d) && std::isinf(d) && !fw::detail::parse_param("0x10", d) &&
@@ -188,6 +222,96 @@ TEST_CASE(number_text) {
     std::int64_t i = 0;
     CHECK(fw::detail::parse_param("+42", i) && i == 42 && !fw::detail::parse_param("4.0", i) &&
           !fw::detail::parse_param("", i) && !fw::detail::parse_param("99999999999999999999", i));
+    for (const auto& [v, text] : std::vector<std::pair<double, std::string>>{{-0.25, "-0.25"},
+                                                                             {5000, "5000"},
+                                                                             {1234567.5, "1234567.5"},
+                                                                             {0.0001, "0.0001"},
+                                                                             {0.00001, "1e-05"},
+                                                                             {999999999999999.0, "999999999999999"},
+                                                                             {1e15, "1e+15"},
+                                                                             {1234567890123456.0, "1234567890123456"},
+                                                                             {1.5e300, "1.5e+300"},
+                                                                             {5e-324, "5e-324"}})
+        CHECK(fw::detail::param_text(v) == text);
+    // A float's own digits, not those of the double it converts to
+    CHECK(fw::detail::to_param_text(0.1f) == "0.1" && fw::detail::to_param_text(-2.5e-7f) == "-2.5e-07" &&
+          fw::detail::to_param_text(16777216.0f) == "16777216");
+}
+
+// Any value reads back as itself, and has as few digits as printf needs for that
+TEST_CASE(numbers_read_back) {
+    std::mt19937_64 rng(7);
+    int doubles = 0, floats = 0, longer = 0;
+    for (int k = 0; k < 200000; ++k) {
+        const std::uint64_t bits = rng();
+        double d, back = 0;
+        std::memcpy(&d, &bits, sizeof d);
+        if (k % 2) d = static_cast<double>(static_cast<std::int64_t>(bits >> 40)) / 1000.0;  // as people write them
+        float f;
+        const auto half = static_cast<std::uint32_t>(bits >> 7);
+        std::memcpy(&f, &half, sizeof f);
+        if (std::isfinite(d)) {
+            const std::string t = fw::detail::param_text(d);
+            doubles += !fw::detail::parse_param(t, back) || back != d;
+            char buf[40];
+            for (int p = 1; p <= 17; ++p) {
+                std::snprintf(buf, sizeof buf, "%.*g", p, d);
+                if (std::strtod(buf, nullptr) == d) break;
+            }
+            longer += t.size() > std::string(buf).size() && d != std::trunc(d);
+        }
+        if (std::isfinite(f))
+            floats += !fw::detail::parse_param(fw::detail::param_text(f), back) || static_cast<float>(back) != f;
+    }
+    CHECK(doubles == 0 && floats == 0 && longer == 0);
+}
+
+// A library in a block may switch the process to the user's locale (Qt and GTK do): in many the decimal point is a
+// comma, and strtod("0.5") is 0. The test makes such a locale: an image has none
+TEST_CASE(numbers_do_not_follow_the_locale) {
+    const fwtest::TempFolder dir("locale");
+    std::string map = "<code_set_name> ANSI_X3.4-1968\n<comment_char> %\n<escape_char> /\nCHARMAP\n";
+    for (int c = 0; c < 128; ++c) {
+        char line[32];
+        std::snprintf(line, sizeof line, "<U%04X> /x%02x x\n", static_cast<unsigned>(c), static_cast<unsigned>(c));
+        map += line;
+    }
+    dir.write("ascii", map + "END CHARMAP\n");
+    dir.write("source",
+              "comment_char %\nescape_char /\nLC_NUMERIC\ndecimal_point \",\"\nthousands_sep \".\"\ngrouping 3;3\n"
+              "END LC_NUMERIC\n");
+    const std::string make = "localedef -c -f '" + dir.path("ascii") + "' -i '" + dir.path("source") + "' '" +
+                             dir.path("comma") + "' > '" + dir.path("log") + "' 2>&1";
+    // It exits 1 for the categories the source leaves out, and writes the locale all the same (-c)
+    if (std::system(make.c_str()) == -1) CHECK(!"cannot run localedef");
+    ::setenv("LOCPATH", dir.root.c_str(), 1);
+    if (!std::setlocale(LC_NUMERIC, "comma")) {
+#if defined(__GLIBC__)
+        CHECK(!"localedef made no locale");
+        std::printf("%s\n", dir.read("log").c_str());
+#endif
+        return;
+    }
+    char point[8];
+    std::snprintf(point, sizeof point, "%.1f", 0.5);
+    double d = 0;
+    const bool read = fw::detail::parse_param("0.5", d);
+    const std::string written = fw::detail::param_text(0.25) + " " + fw::detail::param_text(1e-7);
+    const auto period = fw::parse_duration("2.5ms");
+    dir.write("package.xml", "<package/>");
+    const auto graph = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes: { b: { blocks: { a: { device: Encoder } } } }
+groups: { servo: { period: 2.5ms, blocks: [a], jitter_warn: 12.5% } }
+)",
+                                            dir.path("g.graph.yaml"));
+    std::setlocale(LC_NUMERIC, "C");
+    CHECK(std::string(point) == "0,5");  // printf does follow it
+    CHECK(read && d == 0.5);
+    CHECK(written == "0.25 1e-07");
+    CHECK(period == std::chrono::microseconds(2500));
+    CHECK(graph.graph && graph.graph->spec.groups.at(0).jitter_warn == 0.125);
+    for (const auto& e : graph.errors) std::printf("    %s\n", e.c_str());
 }
 
 int main() { return fwtest::run_all(); }

@@ -31,13 +31,14 @@ std::int64_t process_threads() {
         if (e->d_name[0] == '.') continue;
         std::ifstream f(std::string("/proc/self/task/") + e->d_name + "/stat");
         std::string stat;
-        if (!std::getline(f, stat)) continue;  // gone meanwhile
+        if (!std::getline(f, stat)) continue;   // gone meanwhile
         const auto name_end = stat.rfind(')');  // the name may hold spaces and parentheses
         if (name_end == std::string::npos || name_end + 2 > stat.size()) continue;
         std::istringstream fields(stat.substr(name_end + 2));
         std::string state, skip;
         unsigned long flags = 0;
-        fields >> state >> skip >> skip >> skip >> skip >> skip >> flags;  // state, ppid, pgrp, session, tty, tpgid, flags
+        fields >> state >> skip >> skip >> skip >> skip >> skip >>
+            flags;  // state, ppid, pgrp, session, tty, tpgid, flags
         constexpr unsigned long pf_exiting = 0x4;
         if (state == "Z" || state == "X" || (flags & pf_exiting)) continue;
         ++n;

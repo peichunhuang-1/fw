@@ -1,6 +1,6 @@
 #pragma once
 
-// Fixed robots root resolution (plan 2026-12-20):
+// Where the robots of this machine are:
 //   Host fixed root:      ~/<host_assets_rel>/robots  (managed by fw_sim; read-only in fw)
 //   Container mountpoint: <robots_root> (/robots)
 // Single source of truth for graph_file.cpp, fw robots, and fw doctor.
@@ -19,7 +19,7 @@ struct RobotsRootInfo {
     std::filesystem::path dir;  // effective directory on this filesystem
     std::string status;         // "env", "mounted_ro", "mounted_rw", "mounted", "unmounted", "host_native"
     bool in_container = false;
-    bool available = false;     // dir exists as a directory
+    bool available = false;  // dir exists as a directory
 };
 
 inline bool running_in_container() {
@@ -50,17 +50,13 @@ inline std::string mountinfo_status(const std::string& target) {
     return found;
 }
 
-inline std::string fixed_host_robots_display() {
-    return std::string("~/") + sim_protocol::host_robots_rel;
-}
+inline std::string fixed_host_robots_display() { return std::string("~/") + sim_protocol::host_robots_rel; }
 
-inline std::string fixed_host_worlds_display() {
-    return std::string("~/") + sim_protocol::host_worlds_rel;
-}
+inline std::string fixed_host_worlds_display() { return std::string("~/") + sim_protocol::host_worlds_rel; }
 
 inline std::string fixed_devcontainer_mount() {
-    return std::string("source=${localEnv:HOME}/") + sim_protocol::host_robots_rel + ",target=" +
-           sim_protocol::robots_root + ",type=bind,readonly";
+    return std::string("source=${localEnv:HOME}/") + sim_protocol::host_robots_rel +
+           ",target=" + sim_protocol::robots_root + ",type=bind,readonly";
 }
 
 inline std::string fixed_devcontainer_init_command() {

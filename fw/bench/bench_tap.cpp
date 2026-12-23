@@ -50,7 +50,8 @@ void src(fw::DriverContext& ctx) {
         const int burst = std::max(1, hz / 1000);
         for (int k = 0; k < burst; ++k) ctx.emit("out", ++i, fw::Time{std::int64_t(i) * 1000});
         sent.fetch_add(burst);
-        if (!ctx.sleep_period(std::chrono::duration_cast<fw::Duration>(std::chrono::duration<double>(double(burst) / hz))))
+        if (!ctx.sleep_period(
+                std::chrono::duration_cast<fw::Duration>(std::chrono::duration<double>(double(burst) / hz))))
             break;
     }
 }
@@ -192,8 +193,9 @@ void run(int hz, std::size_t size) {
         w.end();
         c.cleanup();
         const double box = (s1 - s0 - (w1 - w0)) / seconds, agent = (a1 - a0) / seconds;
-        std::printf("  %-7s box %7.1f ms/s (%5.1f %%)   agent %7.1f ms/s (%5.1f %%)   sent %6.0f /s   watcher got %7.2f MB/s\n",
-                    mode, box, box / 10, agent, agent / 10, double(n1 - n0) / seconds, double(b1 - b0) / 1e6 / seconds);
+        std::printf(
+            "  %-7s box %7.1f ms/s (%5.1f %%)   agent %7.1f ms/s (%5.1f %%)   sent %6.0f /s   watcher got %7.2f MB/s\n",
+            mode, box, box / 10, agent, agent / 10, double(n1 - n0) / seconds, double(b1 - b0) / 1e6 / seconds);
         std::fflush(stdout);
     }
 }
@@ -208,7 +210,8 @@ int main(int argc, char** argv) {
     ::setenv("XDG_RUNTIME_DIR", run_dir.c_str(), 1);
     ::setenv("FW_AGENT_BIN", (self / "fw_agent").c_str(), 1);
     std::vector<std::pair<int, std::size_t>> cases;
-    for (int i = 1; i + 1 < argc; i += 2) cases.emplace_back(std::atoi(argv[i]), std::strtoull(argv[i + 1], nullptr, 10));
+    for (int i = 1; i + 1 < argc; i += 2)
+        cases.emplace_back(std::atoi(argv[i]), std::strtoull(argv[i + 1], nullptr, 10));
     if (cases.empty()) cases = {{200, 200}, {1000, 1000}, {30, 1 << 20}};
     for (auto [hz, size] : cases) run(hz, size);
     return 0;

@@ -1,4 +1,4 @@
-// Chunk compressions (§6 M9 V3): none, lz4 and zstd; fw records with zstd, lz4 is for files other tools wrote
+// Chunk compressions: none, lz4 and zstd; fw records with zstd, lz4 is for files other tools wrote
 import lz4 from "@foxglove/wasm-lz4";
 import * as zstd from "@foxglove/wasm-zstd";
 

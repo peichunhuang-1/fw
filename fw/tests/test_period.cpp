@@ -1,4 +1,4 @@
-// PERIOD on the ROS clock (§4.3): simulated time that runs, pauses, jumps forward (once, or every tick with catchup,
+// PERIOD on the ROS clock: simulated time that runs, pauses, jumps forward (once, or every tick with catchup,
 // at its own time) and back (starts again); no ticks before the clock has a time; the warning without /clock.
 
 #include <atomic>
@@ -8,6 +8,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
@@ -15,12 +16,20 @@ using namespace std::chrono_literals;
 
 namespace {
 
+using fwtest::Logs;
+using fwtest::wait_until;
+
 // A simulated clock the test moves by hand
 class TestClock final : public fw::Clock {
 public:
-    fw::Time now() const override { return fw::Time{t.load()}; }
+    fw::Time now() const override {
+        if (std::this_thread::get_id() != test) ++looks;
+        return fw::Time{t.load()};
+    }
     bool simulated() const override { return true; }
     std::atomic<std::int64_t> t{0};
+    mutable std::atomic<int> looks{0};  // of the box's own threads
+    const std::thread::id test = std::this_thread::get_id();
 };
 
 std::mutex mu;
@@ -39,23 +48,6 @@ struct SlowTick {  // takes long: later ticks are coalesced
     void on_tick() { std::this_thread::sleep_for(30ms); }
 };
 
-struct Logs {
-    std::mutex m;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& s) {
-            std::lock_guard<std::mutex> lk(m);
-            lines.push_back(s);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(m);
-        int n = 0;
-        for (const auto& l : lines) n += l.find(part) != std::string::npos;
-        return n;
-    }
-};
-
 std::vector<std::int64_t> got(const std::vector<std::int64_t>& v) {
     std::lock_guard<std::mutex> lk(mu);
     return v;
@@ -67,17 +59,6 @@ void clear() {
 }
 
 constexpr std::int64_t ms_ns = 1000000;
-
-template <class F>
-bool wait_until(F f, std::chrono::milliseconds limit) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (!f()) {
-        if (std::chrono::steady_clock::now() > end) return false;
-        std::this_thread::sleep_for(1ms);
-    }
-    return true;
-}
-
 
 // Wall time: what a 200 Hz loop really gives
 std::atomic<int> rate_n{0}, wall_n{0};
@@ -92,8 +73,7 @@ void stall_drv(fw::DriverContext& ctx) {  // 10 ms periods; one iteration takes 
     for (int k = 0; k < 3; ++k)
         if (!ctx.sleep_period(10ms)) return;
     after_stall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - a).count();
-    while (ctx.sleep_for(5ms)) {
-    }
+    while (ctx.sleep_for(5ms)) {}
 }
 void wall_tick() { ++wall_n; }
 
@@ -113,7 +93,9 @@ struct Box {
     std::shared_ptr<TestClock> clock = std::make_shared<TestClock>();
     Logs logs;
     std::unique_ptr<fw::Container> c;
-    explicit Box(const fw::GraphSpec& g) { c = std::make_unique<fw::Container>(g, fw::Container::Options{clock, logs.sink()}); }
+    explicit Box(const fw::GraphSpec& g) {
+        c = std::make_unique<fw::Container>(g, fw::Container::Options{clock, logs.sink()});
+    }
     // Moves simulated time and tells the box, as BoxNode does on /clock
     void set(std::int64_t ns) {
         clock->t = ns;
@@ -157,7 +139,7 @@ TEST_CASE(simulated_time_runs_and_pauses) {
     b.settle();
     const auto p = got(plain);
     CHECK(p.size() == 10);  // a 10 ms PERIOD
-    // A tick's stamp is the clock when the timer thread looks (§4.3): the step that made it due, or a later one
+    // A tick's stamp is the clock when the timer thread looks: the step that made it due, or a later one
     // of its period when the clock went on before the thread ran (it is not waited for here)
     for (std::size_t i = 0; i < p.size(); ++i) {
         const std::int64_t due = t0 + static_cast<std::int64_t>(i + 1) * 10 * ms_ns;
@@ -183,7 +165,7 @@ TEST_CASE(forward_jump_ticks_once_or_catches_up) {
     b.c->wait_quiescent(2s);
     const auto p = got(plain), k = got(caught);
     CHECK(p.size() == 1 && p[0] == t0 + 1000 * ms_ns);  // once, now, the missed ones skipped
-    CHECK(k.size() == 10);                               // catchup: every missed tick
+    CHECK(k.size() == 10);                              // catchup: every missed tick
     for (std::size_t i = 0; i < k.size(); ++i) CHECK(k[i] == t0 + static_cast<std::int64_t>(i + 1) * 100 * ms_ns);
     // and on from there: the next plain tick 10 ms after the jump
     b.set(t0 + 1010 * ms_ns);
@@ -229,14 +211,17 @@ TEST_CASE(settled_after_a_reset_waits_for_the_new_time) {
     b.c->clock_changed();
     CHECK(wait_until([&] { return b.c->settled(fw::Time{old_t}); }, 2000ms));  // the timer saw the old time
     clear();
-    b.clock->t = 0;  // the new epoch's step 0, not yet told to the box
-    CHECK(!b.c->settled(fw::Time{0}));
+    const int looks = b.clock->looks;
+    b.clock->t = 0;  // the new epoch's step 0, not yet told to the box: settled only if the timer looked by itself
+    CHECK(!b.c->settled(fw::Time{0}) || b.clock->looks > looks);
     for (std::int64_t t = 0; t <= 12 * ms_ns; t += 2 * ms_ns) {  // as the lockstep loop steps
         b.set(t);
-        CHECK(wait_until([&] {
-            b.c->clock_changed();
-            return b.c->settled(fw::Time{t});
-        }, 2000ms));
+        CHECK(wait_until(
+            [&] {
+                b.c->clock_changed();
+                return b.c->settled(fw::Time{t});
+            },
+            2000ms));
     }
     b.settle();
     const auto p = got(plain);

@@ -1,4 +1,4 @@
-// fw rec and fw bt trace (§6 M9 S1b): fixture recordings written as the recorder writes them
+// fw rec and fw bt trace: fixture recordings written as the recorder writes them
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -29,12 +29,13 @@ namespace {
 template <class T>
 std::vector<std::uint8_t> cdr(const fw::WireCodec* codec, const T& v) {
     std::vector<std::uint8_t> out;
-    codec->to_cdr(&v, nullptr,
-                  [](void* ctx, const std::uint8_t* d, std::size_t n) {
-                      auto* o = static_cast<std::vector<std::uint8_t>*>(ctx);
-                      o->insert(o->end(), d, d + n);
-                  },
-                  &out);
+    codec->to_cdr(
+        &v, nullptr,
+        [](void* ctx, const std::uint8_t* d, std::size_t n) {
+            auto* o = static_cast<std::vector<std::uint8_t>*>(ctx);
+            o->insert(o->end(), d, d + n);
+        },
+        &out);
     return out;
 }
 
@@ -164,7 +165,7 @@ void write(const fs::path& p, const std::string& text) {
 
 }  // namespace
 
-// The executor's rules on a ticked node's result, a missing trace (C5), and checkpoints compared on the way
+// The executor's rules on a ticked node's result, a missing trace, and checkpoints compared on the way
 TEST_CASE(rebuilds_from_checkpoints_and_traces) {
     fs::create_directories(scratch());
     const std::string path = (scratch() / "rules.mcap").string();
@@ -175,8 +176,8 @@ TEST_CASE(rebuilds_from_checkpoints_and_traces) {
         f.trace(1, 100 * kS, {{0, RUN}, {1, OK}, {2, RUN}}, {0, 1, 2});
         // 2 completes, then the root, then the reset: the last non-IDLE status set is what each returned
         f.trace(2, 101 * kS, {{2, OK}, {0, OK}, {0, I}, {1, I}, {2, I}}, {0, 2});
-        // Ticked with no change while IDLE: SKIPPED
-        f.trace(3, 102 * kS, {}, {0, 1});
+        // All skipped: the root set itself RUNNING before ticking its child, and is reset when the round is over
+        f.trace(3, 102 * kS, {{0, RUN}, {1, SK}, {0, SK}, {0, I}}, {0, 1});
         f.checkpoint(R::period, 3, 102 * kS, {I, I, I}, {SK, SK, OK}, {3, 3, 2}, 0);
         // A RUNNING node ticked again, with no change: RUNNING
         f.trace(4, 103 * kS, {{0, RUN}, {1, RUN}}, {0, 1});
@@ -241,7 +242,8 @@ TEST_CASE(rebuilds_from_checkpoints_and_traces) {
     argv.clear();
     for (auto& a : args) argv.push_back(a.data());
     const std::string json = captured([&] { return fw::rec::bt_trace_command(4, argv.data()); }, &code);
-    CHECK(code == 0 && has(json, "\"known\":false") && has(json, "\"gap_after\":5") && has(json, "\"path\":\"main/a\""));
+    CHECK(code == 0 && has(json, "\"known\":false") && has(json, "\"gap_after\":5") &&
+          has(json, "\"path\":\"main/a\""));
     // A trace before any checkpoint (a tap opened while running): unknown until the tap-on checkpoint
     const std::string late = (scratch() / "late.mcap").string();
     {
@@ -301,7 +303,8 @@ TEST_CASE(files_partials_locks_and_recover) {
     }
     fi = fw::rec::read_file(partial, false);
     CHECK(fi.error.empty() && fi.partial && !fi.summary && !fi.recording && fi.run.at("run_id") == "0123abcd00000000");
-    CHECK(fi.attachments.size() == 2 && fi.attachments[1].name == "trees/t.tree.yaml" && fi.attachments[1].data.empty());
+    CHECK(fi.attachments.size() == 2 && fi.attachments[1].name == "trees/t.tree.yaml" &&
+          fi.attachments[1].data.empty());
     // A writer holds it
     const int fd = ::open(partial.c_str(), O_RDONLY);
     CHECK(fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0);
@@ -321,7 +324,7 @@ TEST_CASE(files_partials_locks_and_recover) {
     CHECK(has(fw::rec::recover(r.out).error, "not a .partial"));
 }
 
-// fw rec list / show / note / rm / prune / recover on a project (R5–R7, R9, S1b-4–S1b-10)
+// fw rec list / show / note / rm / prune / recover on a project
 TEST_CASE(sessions_on_a_project) {
     const fs::path root = scratch() / "project";
     fs::remove_all(root);
@@ -334,7 +337,11 @@ TEST_CASE(sessions_on_a_project) {
         const fs::path p = runs / id / name;
         fs::create_directories(p.parent_path());
         Fixture f(p.string(),
-                  {{"run_id", "ab"}, {"box", box}, {"session", id}, {"git_commit", "0123456789abcdef"}, {"git_dirty", "true"}},
+                  {{"run_id", "ab"},
+                   {"box", box},
+                   {"session", id},
+                   {"git_commit", "0123456789abcdef"},
+                   {"git_dirty", "true"}},
                   {{"graph/g.graph.yaml", graph}, {"trees/trees/t.tree.yaml", tree}});
         f.info();
         for (int k = 1; k <= 100; ++k) f.trace(k, k * kS, {}, {0});
@@ -362,12 +369,14 @@ TEST_CASE(sessions_on_a_project) {
     out = captured([&] { return rec(root.string(), {"list", "--since", "2026-11-11", "--json"}); });
     CHECK(has(out, "\"session\":\"20261111-090000_g\"") && out.find("20261110-080000_g") == std::string::npos &&
           has(out, "\"state\":\"interrupted\""));
-    CHECK(captured([&] { return rec(root.string(), {"list", "--graph", "other"}); }).find("20261110") == std::string::npos);
+    CHECK(captured([&] { return rec(root.string(), {"list", "--graph", "other"}); }).find("20261110") ==
+          std::string::npos);
     // show: by a unique prefix; an ambiguous one lists the candidates
     out = captured([&] { return rec(root.string(), {"show", "20261110"}); }, &code);
     CHECK(code == 0 && has(out, "session  20261110-080000_g") && has(out, "front-aa-2.mcap") &&
-          has(out, "graph/g.graph.yaml") && has(out, "same") && has(out, "graphs/trees/t.tree.yaml") && !has(out, "trees/trees/") && has(out, "changed") &&
-          has(out, "/fw/tap/box/nav/_trace") && has(out, "with uncommitted changes"));
+          has(out, "graph/g.graph.yaml") && has(out, "same") && has(out, "graphs/trees/t.tree.yaml") &&
+          !has(out, "trees/trees/") && has(out, "changed") && has(out, "/fw/tap/box/nav/_trace") &&
+          has(out, "with uncommitted changes"));
     CHECK(rec(root.string(), {"show", "2026111"}) == 1);
     CHECK(rec(root.string(), {"show", "nothing"}) == 1);
     // note: appended
@@ -391,7 +400,8 @@ TEST_CASE(sessions_on_a_project) {
     CHECK(code == 0 && has(out, "would remove") && has(out, "20261109-080000_g") && has(out, "add --yes") &&
           fs::exists(runs / "20261109-080000_g"));
     out = captured([&] { return rec(root.string(), {"recover", "20261111"}); }, &code);
-    CHECK(code == 0 && has(out, "recovered") && !fs::exists(cut) && fs::exists(runs / "20261111-090000_g" / "front-cc.mcap"));
+    CHECK(code == 0 && has(out, "recovered") && !fs::exists(cut) &&
+          fs::exists(runs / "20261111-090000_g" / "front-cc.mcap"));
     out = captured([&] { return rec(root.string(), {"rm", "20261109", "--yes"}); }, &code);
     CHECK(code == 0 && has(out, "front-dd.mcap") && !fs::exists(runs / "20261109-080000_g"));
     CHECK(rec(root.string(), {"prune"}) == 2 && rec("", {"list"}) == 2);

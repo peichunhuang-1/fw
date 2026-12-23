@@ -1,20 +1,32 @@
 // The graph file as the canvas shows it. This is not a second parser: anything fw check would reject is shown as
-// far as it makes sense or left out, and fw check says what is wrong (§4.9).
+// far as it makes sense or left out, and fw check says what is wrong.
 import { parseDocument } from "yaml";
-import type { HardwareInfo, RobotInfo, SimInfo } from "./check";
-import type { Positions } from "../shared/protocol";
-import type { TreeInfo } from "../shared/tree_info";
-import type { SubgraphInfo, SubgraphPortInfo } from "../shared/subgraph_info";
-import { FILE_RESOURCE, rosNeeds } from "./manifest";
-import type { Manifest, ManifestBlock } from "./manifest";
+import type {
+  GraphBlock,
+  GraphEdge,
+  GraphGroup,
+  GraphPort,
+  GraphResource,
+  GraphUri,
+  GraphView,
+  GraphWorld,
+  PortRole,
+  Positions,
+  RosName,
+  Target,
+} from "../shared/protocol";
 import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
-import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PortRole, RosName, Target } from "../shared/protocol";
+import type { SubgraphInfo, SubgraphPortInfo } from "../shared/subgraph_info";
+import type { TreeInfo } from "../shared/tree_info";
+import type { HardwareInfo, RobotInfo, SimInfo } from "./check";
+import type { Manifest, ManifestBlock } from "./manifest";
+import { FILE_RESOURCE, rosNeeds } from "./manifest";
 
 const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree", "subgraph"];
-export const TREE_STATUS = "fw/BtStatus";  // what a behavior block's built-in status output carries (§4.13)
+const TREE_STATUS = "fw/BtStatus"; // what a behavior block's built-in status output carries
 const COLUMN = 300;
 const ROW_GAP = 40;
-const BAND_GAP = 110;  // enough for two frames' margins and a title
+const BAND_GAP = 110; // enough for two frames' margins and a title
 const NODE_HEAD = 56;
 const PORT_ROW = 22;
 const ORDER_SWEEPS = 4;
@@ -42,14 +54,19 @@ function edgeEnds(e: unknown): { from: string; to: string[] } | null {
 function endpoint(text: string): { node: string; port: string | null } | null {
   if (text.includes("://")) return { node: text, port: null };
   const dot = text.indexOf(".");
-  if (dot < 0) return text ? { node: text, port: null } : null;  // a resource, if the file has one by that name
+  if (dot < 0) return text ? { node: text, port: null } : null; // a resource, if the file has one by that name
   return dot > 0 && dot < text.length - 1 ? { node: text.slice(0, dot), port: text.slice(dot + 1) } : null;
 }
 
 export function portsOf(block: ManifestBlock | undefined): { inputs: GraphPort[]; outputs: GraphPort[] } {
   if (!block) return { inputs: [], outputs: [] };
-  const port = (name: string, role: PortRole, type: string, generic = false, trigger: GraphPort["trigger"] = null): GraphPort =>
-    ({ name, role, type, trigger, generic, unknown: false });
+  const port = (
+    name: string,
+    role: PortRole,
+    type: string,
+    generic = false,
+    trigger: GraphPort["trigger"] = null,
+  ): GraphPort => ({ name, role, type, trigger, generic, unknown: false });
   const call = (c: { request: string; response: string }) => `${c.request} -> ${c.response}`;
   return {
     inputs: [
@@ -64,12 +81,18 @@ export function portsOf(block: ManifestBlock | undefined): { inputs: GraphPort[]
   };
 }
 
-// A behavior block's ports, from its tree file's interface as fw check read it (§4.13, K10): a type it could not tell
+// A behavior block's ports, from its tree file's interface as fw check read it: a type it could not tell
 // ("") is not known, and the built-in status comes last, as the box has it
 export function treePortsOf(info: TreeInfo | undefined): { inputs: GraphPort[]; outputs: GraphPort[] } {
   if (!info) return { inputs: [], outputs: [] };
-  const port = (name: string, role: PortRole, type: string, trigger: GraphPort["trigger"] = null): GraphPort =>
-    ({ name, role, type: type || null, trigger, generic: false, unknown: false });
+  const port = (name: string, role: PortRole, type: string, trigger: GraphPort["trigger"] = null): GraphPort => ({
+    name,
+    role,
+    type: type || null,
+    trigger,
+    generic: false,
+    unknown: false,
+  });
   return {
     inputs: [
       ...info.inputs.map((p) => port(p.name, "input", p.type, p.mode ?? null)),
@@ -79,16 +102,17 @@ export function treePortsOf(info: TreeInfo | undefined): { inputs: GraphPort[]; 
   };
 }
 
-// An actuator's watchdogs (§4.7): the registered WATCHDOGs, as the graph's watchdog: overrides or adds them
+// An actuator's watchdogs: the registered WATCHDOGs, as the graph's watchdog: overrides or adds them
 function watchdogsOf(m: ManifestBlock | undefined, graph: unknown): { port: string; time: string }[] {
   const out = new Map<string, string>();
   for (const p of m?.inputs ?? [])
-    if (typeof p.watchdog_ns === "number") out.set(p.name, p.watchdog_ns % 1_000_000 === 0 ? `${p.watchdog_ns / 1_000_000}ms` : `${p.watchdog_ns}ns`);
+    if (typeof p.watchdog_ns === "number")
+      out.set(p.name, p.watchdog_ns % 1_000_000 === 0 ? `${p.watchdog_ns / 1_000_000}ms` : `${p.watchdog_ns}ns`);
   for (const [port, t] of Object.entries(isMap(graph) ? graph : {})) out.set(port, String(t));
   return [...out].map(([port, time]) => ({ port, time }));
 }
 
-// A block's sim: as the file writes it: port -> resource (plan isaac-sim D9)
+// A block's sim: as the file writes it: port -> resource
 function simOf(b: unknown): Record<string, string> {
   const m = isMap(b) && isMap(b.sim) ? b.sim : {};
   return Object.fromEntries(Object.entries(m).flatMap(([k, v]) => (typeof v === "string" ? [[k, v]] : [])));
@@ -99,9 +123,9 @@ function targetsOf(b: unknown): Target[] | null {
   return b.targets.filter((t): t is Target => t === "real" || t === "sim");
 }
 
-// The graph's robot (robots:, plan isaac-sim D10) and what fw check read of it. Every graph has one, for both targets:
+// The graph's robot (robots:) and what fw check read of it. Every graph has one, for both targets:
 // without robots:, it is a robot not chosen yet (none), and the sim target has nothing to run in. sim: holds the world's
-// settings only; its old robot and instance keys are fw check's errors, and Add robot… takes them out.
+// settings.
 function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: RobotInfo[]): GraphWorld {
   const s = isMap(root.sim) ? root.sim : null;
   const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
@@ -127,19 +151,29 @@ function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: Rob
 }
 
 // robot://<robot>/hardware: the robot node's hardware port
-export function robotHardwareUri(text: string): string | null {
+function robotHardwareUri(text: string): string | null {
   const m = /^robot:\/\/([^/#:]+)\/hardware$/.exec(text);
   return m ? m[1] : null;
 }
 
-// A placed sub-graph's ports, from its file's ports: (UX plan §2.4): drawn on its folded node as a block's. A top-level
-// instance (configPin) also has its built-in config pin first (plan 2026-12-07 §1.3 B): it takes a config overrides file
-export function subgraphPortsOf(info: SubgraphInfo | undefined, configPin = false): { inputs: GraphPort[]; outputs: GraphPort[] } {
+// A placed sub-graph's ports, from its file's ports:: drawn on its folded node as a block's. A top-level
+// instance (configPin) also has its built-in config pin first: it takes a config overrides file
+function subgraphPortsOf(
+  info: SubgraphInfo | undefined,
+  configPin = false,
+): { inputs: GraphPort[]; outputs: GraphPort[] } {
   const config: GraphPort[] = configPin
-    ? [{ name: "config", role: "input", type: null, trigger: null, generic: false, unknown: false, config: true }] : [];
+    ? [{ name: "config", role: "input", type: null, trigger: null, generic: false, unknown: false, config: true }]
+    : [];
   if (!info) return { inputs: config, outputs: [] };
-  const port = (p: SubgraphPortInfo, role: PortRole): GraphPort =>
-    ({ name: p.name, role, type: p.type, trigger: null, generic: p.generic === true, unknown: false });
+  const port = (p: SubgraphPortInfo, role: PortRole): GraphPort => ({
+    name: p.name,
+    role,
+    type: p.type,
+    trigger: null,
+    generic: p.generic === true,
+    unknown: false,
+  });
   return {
     inputs: [
       ...config,
@@ -151,13 +185,21 @@ export function subgraphPortsOf(info: SubgraphInfo | undefined, configPin = fals
   };
 }
 
-// trees: the tree files fw check read (K5); a behavior block whose file is not among them has no ports yet
+// trees: the tree files fw check read; a behavior block whose file is not among them has no ports yet
 // sim: what fw check read of the world (its robot.yaml) and of the ports a binding may name
 // hardware: how the robot fills each FW_HARDWARE input, field by field, as fw check read it
 // subgraphs: the sub-graph files the instances place, as the extension read them (subgraph_files.ts)
-export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}, trees: TreeInfo[] = [],
-                           sim: SimInfo | null = null, robots: RobotInfo[] = [], hardware: HardwareInfo[] = [],
-                           subgraphs: SubgraphInfo[] = [], subgraphPorts = false): ParsedGraph {
+export function parseGraph(
+  text: string,
+  manifest: Manifest | null = null,
+  layout: Positions = {},
+  trees: TreeInfo[] = [],
+  sim: SimInfo | null = null,
+  robots: RobotInfo[] = [],
+  hardware: HardwareInfo[] = [],
+  subgraphs: SubgraphInfo[] = [],
+  subgraphPorts = false,
+): ParsedGraph {
   const doc = parseDocument(text);
   if (doc.errors.length > 0) return { graph: null, error: doc.errors[0].message };
   let root: unknown;
@@ -176,8 +218,13 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       if (resources.has(name)) continue;
       const file = isMap(r) && typeof r.plugin === "string";
       const type = file ? FILE_RESOURCE : isMap(r) && typeof r.type === "string" ? r.type : "";
-      const options = isMap(r) ? Object.fromEntries(Object.entries(r).flatMap(([k, v]) =>
-        (k === "type" || k === "plugin" || v === null || typeof v === "object" ? [] : [[k, String(v)]]))) : {};
+      const options = isMap(r)
+        ? Object.fromEntries(
+            Object.entries(r).flatMap(([k, v]) =>
+              k === "type" || k === "plugin" || v === null || typeof v === "object" ? [] : [[k, String(v)]],
+            ),
+          )
+        : {};
       resources.set(name, { id: name, box, type, version: !file, options, x: 0, y: 0 });
     }
   };
@@ -196,14 +243,30 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       const set = isMap(b) && typeof b.threads === "number" ? b.threads : null;
       const bindings = simOf(b);
       // A block only in the world names no kind: its ports are its bindings, with the world's types
-      const simOnly = kind === undefined && Object.keys(bindings).length > 0 ? {
-        inputs: [],
-        outputs: Object.entries(bindings).map(([port, res]): GraphPort => {
-          const world = sim?.resources.find((r) => r.name === res)?.type ?? null;
-          const decodes = world ? [...(manifest?.wires ?? [])].filter(([, w]) => w === world).map(([t]) => t).filter((t) => t !== world) : [];
-          return { name: port, role: "output", type: world, trigger: null, generic: false, unknown: false, ...(decodes.length > 0 ? { decodes } : {}) };
-        }),
-      } : null;
+      const simOnly =
+        kind === undefined && Object.keys(bindings).length > 0
+          ? {
+              inputs: [],
+              outputs: Object.entries(bindings).map(([port, res]): GraphPort => {
+                const world = sim?.resources.find((r) => r.name === res)?.type ?? null;
+                const decodes = world
+                  ? [...(manifest?.wires ?? [])]
+                      .filter(([, w]) => w === world)
+                      .map(([t]) => t)
+                      .filter((t) => t !== world)
+                  : [];
+                return {
+                  name: port,
+                  role: "output",
+                  type: world,
+                  trigger: null,
+                  generic: false,
+                  unknown: false,
+                  ...(decodes.length > 0 ? { decodes } : {}),
+                };
+              }),
+            }
+          : null;
       blocks.set(name, {
         id: name,
         label: name,
@@ -213,26 +276,56 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         source: inManifest?.source ? { ...inManifest.source, package: inManifest.package } : null,
         // Transports and trees are not blocks a package registers, and with no manifest nothing can be said
         // A sub-graph: when its file is not there (or cannot be read)
-        missing: kind === "subgraph" ? sub === undefined || sub.problem !== null
-          : manifest !== null && kind !== undefined && kind !== "transport" && kind !== "tree" && !inManifest,
-        ...(simOnly ?? (kind === "tree" ? treePortsOf(tree) : kind === "subgraph" ? subgraphPortsOf(sub, !subgraphPorts) : portsOf(inManifest))),
-        ...(sub ? { subgraph: { package: sub.package, description: sub.description, blocks: sub.blocks, problem: sub.problem } } : {}),
+        missing:
+          kind === "subgraph"
+            ? sub === undefined || sub.problem !== null
+            : manifest !== null && kind !== undefined && kind !== "transport" && kind !== "tree" && !inManifest,
+        ...(simOnly ??
+          (kind === "tree"
+            ? treePortsOf(tree)
+            : kind === "subgraph"
+              ? subgraphPortsOf(sub, !subgraphPorts)
+              : portsOf(inManifest))),
+        ...(sub
+          ? {
+              subgraph: {
+                package: sub.package,
+                description: sub.description,
+                blocks: sub.blocks,
+                problem: sub.problem,
+              },
+            }
+          : {}),
         handlers: (inManifest?.handlers ?? []).map((h) => ({
-          name: h.name, kind: h.kind, triggers: h.triggers, uses: h.uses, emits: h.emits, calls: h.calls, resources: h.resources,
+          name: h.name,
+          kind: h.kind,
+          triggers: h.triggers,
+          uses: h.uses,
+          emits: h.emits,
+          calls: h.calls,
+          resources: h.resources,
           emergency: h.emergency === true,
         })),
         threads: set ?? inManifest?.options?.threads ?? null,
         reentrant: inManifest?.options?.reentrant === true,
         onError: isMap(b) && b.on_error != null ? String(b.on_error) : null,
         restartBackoff: isMap(b) && b.restart_backoff != null ? String(b.restart_backoff) : null,
-        canRestart: (kind === "algorithm" || kind === "driver" || kind === "device" || kind === "tree") &&
+        canRestart:
+          (kind === "algorithm" || kind === "driver" || kind === "device" || kind === "tree") &&
           inManifest?.options?.restart_process !== true,
         actuator: kind === "algorithm" && (inManifest?.handlers ?? []).some((h) => h.kind === "safe_stop"),
-        watchdogs: kind === "algorithm" && (inManifest?.handlers ?? []).some((h) => h.kind === "safe_stop")
-          ? watchdogsOf(inManifest, isMap(b) ? b.watchdog : undefined) : [],
+        watchdogs:
+          kind === "algorithm" && (inManifest?.handlers ?? []).some((h) => h.kind === "safe_stop")
+            ? watchdogsOf(inManifest, isMap(b) ? b.watchdog : undefined)
+            : [],
         actuate: isMap(b) && typeof b.actuate === "boolean" ? b.actuate : null,
         sim: bindings,
-        hardware: isMap(b) && isMap(b.hardware) ? Object.fromEntries(Object.entries(b.hardware).flatMap(([k, v]) => (typeof v === "string" ? [[k, v]] : []))) : {},
+        hardware:
+          isMap(b) && isMap(b.hardware)
+            ? Object.fromEntries(
+                Object.entries(b.hardware).flatMap(([k, v]) => (typeof v === "string" ? [[k, v]] : [])),
+              )
+            : {},
         targets: targetsOf(b),
         simPorts: sim?.ports[name] ?? null,
         ros: kind === "ros" ? rosNamesOf(inManifest, b) : [],
@@ -244,8 +337,8 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
   readResources(null, topResources);
 
   const world = worldOf(root as Record<string, unknown>, sim, robots);
-  // FW_HARDWARE inputs (plan isaac-sim D10): their fields, from the manifest's structures, and how the robot fills each
-  // as fw check read it (plan sim-usability A2)
+  // FW_HARDWARE inputs: their fields, from the manifest's structures, and how the robot fills each
+  // as fw check read it
   for (const b of blocks.values())
     for (const p of b.inputs) {
       const name = manifest?.blocks.get(b.type)?.inputs.find((x) => x.name === p.name)?.params;
@@ -254,22 +347,39 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       const read = hardware.find((h) => h.block === b.id && h.port === p.name);
       p.hardware = schema.fields.map((f) => {
         const r = read?.fields.find((x) => x.field === f.key);
-        return { key: f.key, unit: f.unit ?? "",
-                 ...(r ? { filled: { entry: r.entry, mapped: r.mapped, value: r.value, problem: r.problem, closest: r.closest, fits: r.fits } } : {}) };
+        return {
+          key: f.key,
+          unit: f.unit ?? "",
+          ...(r
+            ? {
+                filled: {
+                  entry: r.entry,
+                  mapped: r.mapped,
+                  value: r.value,
+                  problem: r.problem,
+                  closest: r.closest,
+                  fits: r.fits,
+                },
+              }
+            : {}),
+        };
       });
     }
   // The robot's hardware is drawn from the robot node, not as a URI of its own
   // (a sub-graph has no robot node: a robot:// there is drawn as the URI it is, which fw check refuses)
-  const robotPort = (text: string) => !subgraphPorts && world !== null && world.robotName !== null && robotHardwareUri(text) === world.robotName;
+  const robotPort = (text: string) =>
+    !subgraphPorts && world !== null && world.robotName !== null && robotHardwareUri(text) === world.robotName;
   const uris = new Map<string, GraphUri>();
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
   // An edge to a block that is not in the file has nothing to attach to; fw check reports it
   const knownSource = (e: { node: string; port: string | null }) =>
-    e.node.includes("://") || (e.port !== null && blocks.has(e.node)) ||
+    e.node.includes("://") ||
+    (e.port !== null && blocks.has(e.node)) ||
     (resources.has(e.node) && (e.port === null || (e.port === "version" && resources.get(e.node)!.version)));
-  const knownTarget = (e: { node: string; port: string | null }) => e.node.includes("://") || (e.port !== null && blocks.has(e.node));
-  // A sub-graph file's own ports (UX plan §2.4), drawn as its boundary: each a port:// node, joined to the inner ports it
+  const knownTarget = (e: { node: string; port: string | null }) =>
+    e.node.includes("://") || (e.port !== null && blocks.has(e.node));
+  // A sub-graph file's own ports, drawn as its boundary: each a port:// node, joined to the inner ports it
   // names by edges that are not in edges: (the session keeps them out of edits: they are the file's ports:)
   const portEdges = subgraphPorts ? portRail((root as Record<string, unknown>).ports) : [];
   for (const e of [...(Array.isArray(edgeList) ? edgeList : []), ...portEdges]) {
@@ -285,14 +395,27 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         const toBlock = blocks.get(to.node);
         if (!toBlock || to.port === null) continue;
         addPort(toBlock.inputs, to.port, "input", manifest !== null && !toBlock.missing);
-        edges.push({ id, from: ends.from, to: t, source: WORLD_ID, sourcePort: HARDWARE_HANDLE, target: to.node, targetPort: to.port, crossesBoxes: false });
+        edges.push({
+          id,
+          from: ends.from,
+          to: t,
+          source: WORLD_ID,
+          sourcePort: HARDWARE_HANDLE,
+          target: to.node,
+          targetPort: to.port,
+          crossesBoxes: false,
+        });
         continue;
       }
       for (const u of [from, to])
-        if (u.node.includes("://") && !uris.has(u.node)) uris.set(u.node, { id: u.node, incoming: false, outgoing: false, x: 0, y: 0 });
+        if (u.node.includes("://") && !uris.has(u.node))
+          uris.set(u.node, { id: u.node, incoming: false, outgoing: false, x: 0, y: 0 });
       const fromBlock = blocks.get(from.node);
       // Whether something says what ports the block has: the manifest, or for a tree what fw check read of its file
-      const knows = (b: GraphBlock) => (b.kind === "tree" ? trees.some((t) => t.path === b.type) : manifest !== null && b.kind !== "transport" && !b.missing);
+      const knows = (b: GraphBlock) =>
+        b.kind === "tree"
+          ? trees.some((t) => t.path === b.type)
+          : manifest !== null && b.kind !== "transport" && !b.missing;
       if (fromBlock && from.port !== null) addPort(fromBlock.outputs, from.port, "output", knows(fromBlock));
       if (uris.has(from.node)) uris.get(from.node)!.outgoing = true;
       const toBlock = blocks.get(to.node);
@@ -301,25 +424,50 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       // A resource has one handle for the resource itself, and its version port by name
       const boxOf = (n: string) => blocks.get(n)?.box ?? resources.get(n)?.box ?? null;
       const [a, b] = [boxOf(from.node), boxOf(to.node)];
-      edges.push({ id, from: ends.from, to: t, source: from.node, sourcePort: from.port, target: to.node, targetPort: to.port, crossesBoxes: a !== null && b !== null && a !== b });
+      edges.push({
+        id,
+        from: ends.from,
+        to: t,
+        source: from.node,
+        sourcePort: from.port,
+        target: to.node,
+        targetPort: to.port,
+        crossesBoxes: a !== null && b !== null && a !== b,
+      });
     }
   }
 
-  // Groups (§4.3 groups): what fw check would refuse is shown as far as it makes sense; it says what is wrong
+  // Groups: what fw check would refuse is shown as far as it makes sense; it says what is wrong
   const groups: GraphGroup[] = [];
   const asText = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : null);
   const int = (v: unknown) => (typeof v === "number" && Number.isInteger(v) ? v : null);
   const grouped = new Set<string>();
   for (const [id, g] of Object.entries(isMap(groupMap) ? groupMap : {})) {
     if (!isMap(g)) continue;
-    const members = (Array.isArray(g.blocks) ? g.blocks : []).filter((b): b is string =>
-      typeof b === "string" && blocks.has(b) && !grouped.has(b));
+    const members = (Array.isArray(g.blocks) ? g.blocks : []).filter(
+      (b): b is string => typeof b === "string" && blocks.has(b) && !grouped.has(b),
+    );
     members.forEach((b) => grouped.add(b));
-    groups.push({ id, period: asText(g.period), blocks: members, jitterWarn: asText(g.jitter_warn), rtPriority: int(g.rt_priority), cpu: int(g.cpu) });
+    groups.push({
+      id,
+      period: asText(g.period),
+      blocks: members,
+      jitterWarn: asText(g.jitter_warn),
+      rtPriority: int(g.rt_priority),
+      cpu: int(g.cpu),
+    });
   }
 
-  const graph: GraphView = { boxes: boxNames, blocks: [...blocks.values()], resources: [...resources.values()], uris: [...uris.values()], edges, groups,
-                             world, ...(subgraphPorts ? { subgraph: true } : {}) };
+  const graph: GraphView = {
+    boxes: boxNames,
+    blocks: [...blocks.values()],
+    resources: [...resources.values()],
+    uris: [...uris.values()],
+    edges,
+    groups,
+    world,
+    ...(subgraphPorts ? { subgraph: true } : {}),
+  };
   placeNodes(graph, layout);
   placeWorld(graph, layout);
   return { graph, error: null };
@@ -342,7 +490,8 @@ function placeWorld(graph: GraphView, layout: Positions) {
   }
   const all = [...graph.blocks, ...graph.resources, ...graph.uris];
   if (w.none) {
-    const ports = (n: object) => ("inputs" in n && "outputs" in n ? Math.max((n.inputs as unknown[]).length, (n.outputs as unknown[]).length) : 0);
+    const ports = (n: object) =>
+      "inputs" in n && "outputs" in n ? Math.max((n.inputs as unknown[]).length, (n.outputs as unknown[]).length) : 0;
     w.x = all.length > 0 ? Math.min(...all.map((n) => n.x)) : 0;
     w.y = all.length > 0 ? Math.max(...all.map((n) => n.y + NODE_HEAD + PORT_ROW * ports(n))) + BAND_GAP : 0;
     return;
@@ -351,7 +500,7 @@ function placeWorld(graph: GraphView, layout: Positions) {
   w.y = all.length > 0 ? Math.min(...all.map((n) => n.y)) : 0;
 }
 
-// What a ROS boundary block names in the graph (§4.7): what its code leaves to the graph, with what the file gives
+// What a ROS boundary block names in the graph: what its code leaves to the graph, with what the file gives
 function rosNamesOf(m: ManifestBlock | undefined, b: unknown): RosName[] {
   if (!m) return [];
   const needs = rosNeeds(m);
@@ -362,13 +511,16 @@ function rosNamesOf(m: ManifestBlock | undefined, b: unknown): RosName[] {
   // A topic written in full ({ topic: /x, stamp: ... }) shows its topic
   const topicOf = (v: unknown) => (isMap(v) ? text(v.topic) : text(v));
   const out: RosName[] = needs.topics.map((port) => ({ map: "topics", key: port, value: topicOf(topics[port]) }));
-  if (needs.service) out.push({ map: "service", key: "name", value: isMap(service) ? text(service.name) : text(service) });
-  if (needs.service === "in") out.push({ map: "service", key: "timeout", value: isMap(service) ? text(service.timeout) : null });
+  if (needs.service)
+    out.push({ map: "service", key: "name", value: isMap(service) ? text(service.name) : text(service) });
+  if (needs.service === "in")
+    out.push({ map: "service", key: "timeout", value: isMap(service) ? text(service.timeout) : null });
   return out;
 }
 
 function addPort(ports: GraphPort[], name: string, role: PortRole, manifestKnowsBlock: boolean) {
-  if (!ports.some((p) => p.name === name)) ports.push({ name, role, type: null, trigger: null, generic: false, unknown: manifestKnowsBlock });
+  if (!ports.some((p) => p.name === name))
+    ports.push({ name, role, type: null, trigger: null, generic: false, unknown: manifestKnowsBlock });
 }
 
 // Left to right by the longest path from a source for what the layout file does not place; below what it does. Edges
@@ -378,10 +530,10 @@ function addPort(ports: GraphPort[], name: string, role: PortRole, manifestKnows
 function placeNodes(graph: GraphView, layout: Positions) {
   const nodes = [...graph.uris.map((u) => u.id), ...graph.resources.map((r) => r.id), ...graph.blocks.map((b) => b.id)];
   const next = new Map<string, string[]>(nodes.map((n) => [n, []]));
-  for (const e of graph.edges) next.get(e.source)?.push(e.target);  // the robot node (its hardware port) is placed on its own
+  for (const e of graph.edges) next.get(e.source)?.push(e.target); // the robot node (its hardware port) is placed on its own
 
   const state = new Map<string, "open" | "done">();
-  const order: string[] = [];  // reverse post-order: every forward edge goes from earlier to later
+  const order: string[] = []; // reverse post-order: every forward edge goes from earlier to later
   const closing = new Set<string>();
   const visit = (n: string) => {
     state.set(n, "open");
@@ -410,7 +562,10 @@ function placeNodes(graph: GraphView, layout: Positions) {
   type Placed = { id: string; x: number; y: number };
   const bands: Placed[][] = [
     [...graph.uris],
-    ...graph.boxes.map((box) => [...graph.resources.filter((r) => r.box === box), ...graph.blocks.filter((b) => b.box === box)]),
+    ...graph.boxes.map((box) => [
+      ...graph.resources.filter((r) => r.box === box),
+      ...graph.blocks.filter((b) => b.box === box),
+    ]),
     graph.resources.filter((r) => r.box === null || !graph.boxes.includes(r.box)),
   ];
   const bottomOf = (n: Placed) => n.y + heightOf(n.id);
@@ -421,12 +576,12 @@ function placeNodes(graph: GraphView, layout: Positions) {
   }
   // A band with nodes in place grows from them; one with none starts below everything so far. A new node also goes
   // below any node already in its column, of its own band or another's: bands with nodes in place can lie side by
-  // side, and it was put on a node of the other one (ui-lab 07 F5, controller over io's tf)
+  // side, and it was put on a node of the other one (controller over io's tf)
   const place = () => {
     let bottom: number | null = fixed.length > 0 ? Math.max(...fixed.map(bottomOf)) : null;
     const taken: Placed[] = [...fixed];
     const clearOf = (n: Placed) => {
-      for (let moved = true; moved; ) {
+      for (let moved = true; moved;) {
         moved = false;
         for (const m of taken)
           if (Math.abs(m.x - n.x) < COLUMN && m.y < bottomOf(n) + ROW_GAP && n.y < bottomOf(m) + ROW_GAP) {
@@ -459,7 +614,9 @@ function placeNodes(graph: GraphView, layout: Positions) {
   place();
   if (bands.some((band) => band.some((n) => !layout[n.id]))) {
     // Not the robot node's lines (robot://<robot>/hardware): that node is placed on its own, so has no column here
-    const forward = graph.edges.filter((e) => next.has(e.source) && next.has(e.target) && !closing.has(e.source + "\0" + e.target));
+    const forward = graph.edges.filter(
+      (e) => next.has(e.source) && next.has(e.target) && !closing.has(e.source + "\0" + e.target),
+    );
     orderColumns(graph, bands, forward, column, (n) => !layout[n.id], place);
   }
 }
@@ -467,7 +624,11 @@ function placeNodes(graph: GraphView, layout: Positions) {
 // Where an edge's end is, below the top of its node
 function portOffset(graph: GraphView, node: string, port: string | null, side: "in" | "out"): number {
   const block = graph.blocks.find((b) => b.id === node);
-  const row = block ? (side === "in" ? block.inputs : block.outputs).findIndex((p) => p.name === port) : port === "version" ? 0 : -1;
+  const row = block
+    ? (side === "in" ? block.inputs : block.outputs).findIndex((p) => p.name === port)
+    : port === "version"
+      ? 0
+      : -1;
   return row < 0 ? NODE_HEAD / 2 : NODE_HEAD + (row + 0.5) * PORT_ROW;
 }
 
@@ -497,10 +658,12 @@ function orderColumns(
   const crossings = () => {
     let total = 0;
     for (let gap = 0; gap < lastColumn; gap++) {
-      const here = ends.filter((e) => e.from <= gap && e.to > gap).map((e) => {
-        const at = (c: number) => startY(e) + ((endY(e) - startY(e)) * (c - e.from)) / (e.to - e.from);
-        return [at(gap), at(gap + 1)];
-      });
+      const here = ends
+        .filter((e) => e.from <= gap && e.to > gap)
+        .map((e) => {
+          const at = (c: number) => startY(e) + ((endY(e) - startY(e)) * (c - e.from)) / (e.to - e.from);
+          return [at(gap), at(gap + 1)];
+        });
       for (let i = 0; i < here.length; i++)
         for (let j = i + 1; j < here.length; j++)
           if ((here[i][0] - here[j][0]) * (here[i][1] - here[j][1]) < 0) total++;
@@ -511,15 +674,20 @@ function orderColumns(
   const sortColumn = (c: number, towards: "left" | "right") => {
     for (const band of bands) {
       const slots = band.flatMap((n, i) => (column.get(n.id) === c && movable(n) ? [i] : []));
-      const key = new Map(slots.map((i) => {
-        const n = band[i];
-        const wanted = towards === "left"
-          ? ends.filter((e) => e.edge.target === n.id).map((e) => startY(e) - e.in)
-          : ends.filter((e) => e.edge.source === n.id).map((e) => endY(e) - e.out);
-        return [n.id, wanted.length > 0 ? wanted.reduce((a, b) => a + b) / wanted.length : n.y];
-      }));
+      const key = new Map(
+        slots.map((i) => {
+          const n = band[i];
+          const wanted =
+            towards === "left"
+              ? ends.filter((e) => e.edge.target === n.id).map((e) => startY(e) - e.in)
+              : ends.filter((e) => e.edge.source === n.id).map((e) => endY(e) - e.out);
+          return [n.id, wanted.length > 0 ? wanted.reduce((a, b) => a + b) / wanted.length : n.y];
+        }),
+      );
       const sorted = slots.map((i) => band[i]).sort((a, b) => key.get(a.id)! - key.get(b.id)!);
-      slots.forEach((slot, i) => { band[slot] = sorted[i]; });
+      slots.forEach((slot, i) => {
+        band[slot] = sorted[i];
+      });
     }
     place();
   };
@@ -536,25 +704,28 @@ function orderColumns(
       }
     }
   }
-  best.forEach((band, i) => { bands[i] = band; });
+  best.forEach((band, i) => {
+    bands[i] = band;
+  });
   place();
 }
 
 export const PORT_SCHEME = "port://";
 // The sides of a sub-graph's ports, and which way their data goes: into the sub-graph (to inner ports) or out of it
-export const PORT_SIDES = { inputs: "to", resources: "to", serves: "to", outputs: "from", calls: "from" } as const;
-export type PortSide = keyof typeof PORT_SIDES;
+const PORT_SIDES = { inputs: "to", resources: "to", serves: "to", outputs: "from", calls: "from" } as const;
 
 // A sub-graph's ports: as edges between port://<name> and the inner block.port(s) each names
-export function portRail(ports: unknown): string[] {
+function portRail(ports: unknown): string[] {
   const out: string[] = [];
   if (!isMap(ports)) return out;
   for (const [side, key] of Object.entries(PORT_SIDES)) {
     const entries = ports[side];
     for (const [name, spec] of Object.entries(isMap(entries) ? entries : {})) {
       const v = isMap(spec) ? spec[key] : spec;
-      const ends = typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-      for (const end of ends) out.push(key === "to" ? `${PORT_SCHEME}${name} -> ${end}` : `${end} -> ${PORT_SCHEME}${name}`);
+      const ends =
+        typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+      for (const end of ends)
+        out.push(key === "to" ? `${PORT_SCHEME}${name} -> ${end}` : `${end} -> ${PORT_SCHEME}${name}`);
     }
   }
   return out;

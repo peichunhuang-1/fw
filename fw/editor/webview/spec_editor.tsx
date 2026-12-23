@@ -1,15 +1,16 @@
-// Symbol Editor & Type Editor Webview (block editor plan 2a.3 / 2a.4).
+// Symbol Editor & Type Editor Webview.
 // Pure React JSX auto-escaping, strict CSP, zero unsafe DOM sinks, zero native browser popups.
-import "./spec_editor.css";
-import { Component, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ErrorInfo, ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Icon } from "../../shared/icons";
+import { PageGuard, tellPageErrors } from "../../shared/page_guard";
 import {
   computeExplicitRenames,
   pruneHandlersOnPortRemove,
   stampOriginalNames,
   syncHandlersOnPortRename,
 } from "../shared/spec_edit_model";
+import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
 import {
   cleanupSpecForSend,
   cloneJson,
@@ -29,7 +30,6 @@ import {
   toggleHandlerMatrix,
   TYPE_EDITOR_KINDS,
 } from "../shared/spec_model";
-import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
 import type {
   FileDiffPreviewMsg,
   FromSpecWebview,
@@ -48,15 +48,11 @@ import type {
   ToSpecWebview,
 } from "../shared/spec_protocol";
 import { TYPE_TAG_LABEL } from "../shared/type_tags";
-import { Icon } from "./icons";
-import { SpecPropertyPanel } from "./spec_property_panel";
 import type { SubViewTarget } from "./spec_property_panel";
+import { SpecPropertyPanel } from "./spec_property_panel";
 import { TypeEditorStage } from "./spec_type_view";
-import {
-  InputPinIcon,
-  OutputPinIcon,
-  SearchableSelect,
-} from "./spec_widgets";
+import { InputPinIcon, OutputPinIcon, SearchableSelect } from "./spec_widgets";
+import "./spec_editor.css";
 
 interface VsCodeApi {
   postMessage(msg: FromSpecWebview): void;
@@ -168,16 +164,37 @@ function tagClass(row: SpecTypeRow | undefined): string {
 
 // One of the block's settings in the middle of the symbol. One whose type is in the project opens its header on a
 // double-click, as a file on the canvas does.
-function CoreCard({ label, value, row, onOpen }: { label: string; value: string; row?: SpecTypeRow; onOpen?: () => void }) {
+function CoreCard({
+  label,
+  value,
+  row,
+  onOpen,
+}: {
+  label: string;
+  value: string;
+  row?: SpecTypeRow;
+  onOpen?: () => void;
+}) {
   return (
     <div
       className={`se-core-item${tagClass(row)}${onOpen ? " se-core-link" : ""}`}
       title={onOpen ? `${value}\nDouble-click to open ${row?.file ?? "its file"}` : value}
-      onDoubleClick={onOpen ? (e) => { e.stopPropagation(); onOpen(); } : undefined}
+      onDoubleClick={
+        onOpen
+          ? (e) => {
+              e.stopPropagation();
+              onOpen();
+            }
+          : undefined
+      }
     >
       <span className="se-core-key">{label}</span>
       <span className="se-core-value">{value}</span>
-      {onOpen && <span className="se-core-open"><Icon name="externalLink" size={12} /></span>}
+      {onOpen && (
+        <span className="se-core-open">
+          <Icon name="externalLink" size={12} />
+        </span>
+      )}
     </div>
   );
 }
@@ -193,7 +210,14 @@ function shortTypeLabel(t: unknown): string {
 function defaultHandlerMethod(kind: string, specKind: string): string {
   if (specKind === "device" && kind === "configure") return "open";
   if (specKind === "device" && kind === "cleanup") return "close";
-  if (kind === "safe_stop" || kind === "read" || kind === "tick" || kind === "start" || kind === "running" || kind === "halted") {
+  if (
+    kind === "safe_stop" ||
+    kind === "read" ||
+    kind === "tick" ||
+    kind === "start" ||
+    kind === "running" ||
+    kind === "halted"
+  ) {
     return kind;
   }
   return `on_${kind}`;
@@ -240,7 +264,7 @@ function App() {
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Edit mode & read-only fallback state (2b.5)
+  // Edit mode & read-only fallback state
   const [editMode, setEditMode] = useState(false);
   const [editTarget, setEditTarget] = useState<string | null>(null);
   const [sourceFile, setSourceFile] = useState<string | null>(null);
@@ -254,10 +278,12 @@ function App() {
   const [applyDiffs, setApplyDiffs] = useState<FileDiffPreviewMsg[]>([]);
   const [applyPreviewError, setApplyPreviewError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
-  const [appliedInfo, setAppliedInfo] = useState<{ edited: string[]; created: string[]; plan: SpecApplyResult } | null>(null);
+  const [appliedInfo, setAppliedInfo] = useState<{ edited: string[]; created: string[]; plan: SpecApplyResult } | null>(
+    null,
+  );
   const [activeDiffFile, setActiveDiffFile] = useState<string>("");
 
-  // Inline "New type…" sub-view pushed from a Symbol Editor pin (D3)
+  // Inline "New type…" sub-view pushed from a Symbol Editor pin
   const [subViewTarget, setSubViewTarget] = useState<SubViewTarget | null>(null);
   const [subViewSpec, setSubViewSpec] = useState<Record<string, unknown> | null>(null);
   const [subViewSelection, setSubViewSelection] = useState<SpecSelection>({ kind: "block" });
@@ -531,7 +557,8 @@ function App() {
     [editMode, inSubView, spec],
   );
   const hasErrors = errors.length > 0 || checkError !== null || effectiveLevel === "refused";
-  const hasEditChanges = applyDiffs.length > 0 || (applyPlan ? applyPlan.edits.length + applyPlan.creates.length > 0 : false);
+  const hasEditChanges =
+    applyDiffs.length > 0 || (applyPlan ? applyPlan.edits.length + applyPlan.creates.length > 0 : false);
 
   const previewFiles = useMemo(() => Object.entries(derived?.files ?? {}), [derived]);
   useEffect(() => {
@@ -603,7 +630,11 @@ function App() {
   const handlerKindEnum = schema.$defs?.handler?.properties?.kind?.enum ?? [];
 
   // ---- List mutators ----
-  const updateArrayItem = (key: string, index: number, mutator: (item: Record<string, unknown>) => Record<string, unknown>) => {
+  const updateArrayItem = (
+    key: string,
+    index: number,
+    mutator: (item: Record<string, unknown>) => Record<string, unknown>,
+  ) => {
     updateActiveSpec((prev) => {
       const list = Array.isArray(prev[key]) ? cloneJson(prev[key] as Record<string, unknown>[]) : [];
       if (!list[index]) return prev;
@@ -626,7 +657,11 @@ function App() {
   const addInput = () => {
     const existing = inputs.map((p) => String(p.name ?? ""));
     const newName = nextPortName("in", existing);
-    const defaultRole = kind.startsWith("bt_") ? "latest" : kind === "ros_output" || kind === "tf_output" ? undefined : "trigger";
+    const defaultRole = kind.startsWith("bt_")
+      ? "latest"
+      : kind === "ros_output" || kind === "tf_output"
+        ? undefined
+        : "trigger";
     const entry: Record<string, unknown> = {
       name: newName,
       type: { id: "fw/float64" },
@@ -661,7 +696,10 @@ function App() {
     const nextIdx = resources.length;
     updateActiveSpec((prev) => ({
       ...prev,
-      resources: [...(Array.isArray(prev.resources) ? prev.resources : []), { name: newName, type: { id: "fw/float64" }, access: "read" }],
+      resources: [
+        ...(Array.isArray(prev.resources) ? prev.resources : []),
+        { name: newName, type: { id: "fw/float64" }, access: "read" },
+      ],
     }));
     setActiveSelection({ kind: "resource", index: nextIdx });
   };
@@ -701,9 +739,10 @@ function App() {
         removed &&
         typeof removed === "object"
       ) {
-        const removedName = typeof (removed as Record<string, unknown>).name === "string"
-          ? ((removed as Record<string, unknown>).name as string)
-          : "";
+        const removedName =
+          typeof (removed as Record<string, unknown>).name === "string"
+            ? ((removed as Record<string, unknown>).name as string)
+            : "";
         if (removedName) next = pruneHandlersOnPortRemove(next, removedName);
       }
       return next;
@@ -740,7 +779,8 @@ function App() {
     if (hKind === "sync_timeout") newHandler.timeout = 100_000_000;
     if (hKind === "reply" && calls.length > 0) {
       const bound = new Set(effectiveHandlers.filter((h) => h.kind === "reply" && h.call).map((h) => h.call));
-      const target = calls.map((c) => String(c.name ?? "")).find((n) => n && !bound.has(n)) ?? String(calls[0].name ?? "");
+      const target =
+        calls.map((c) => String(c.name ?? "")).find((n) => n && !bound.has(n)) ?? String(calls[0].name ?? "");
       if (target) {
         newHandler.call = target;
         newHandler.method = `on_${target}_reply`;
@@ -748,7 +788,8 @@ function App() {
     }
     if (hKind === "serve" && serves.length > 0) {
       const bound = new Set(effectiveHandlers.filter((h) => h.kind === "serve" && h.serve).map((h) => h.serve));
-      const target = serves.map((s) => String(s.name ?? "")).find((n) => n && !bound.has(n)) ?? String(serves[0].name ?? "");
+      const target =
+        serves.map((s) => String(s.name ?? "")).find((n) => n && !bound.has(n)) ?? String(serves[0].name ?? "");
       if (target) {
         newHandler.serve = target;
         newHandler.method = `on_${target}`;
@@ -794,7 +835,9 @@ function App() {
   };
 
   const selectedWherePos: SourcePos | null =
-    editMode && !inSubView && sourceFile ? (whereMap[selectionToPointer(activeSelection)] ?? whereMap[""] ?? null) : null;
+    editMode && !inSubView && sourceFile
+      ? (whereMap[selectionToPointer(activeSelection)] ?? whereMap[""] ?? null)
+      : null;
 
   const jumpToSourcePos = (pos: SourcePos) => {
     if (!sourceFile) return;
@@ -816,12 +859,7 @@ function App() {
     >
       {inSubView && subViewTarget && (
         <div className="se-subview-bar" data-testid="subview-bar">
-          <button
-            type="button"
-            className="se-btn se-btn-xs"
-            data-testid="btn-subview-back"
-            onClick={cancelSubView}
-          >
+          <button type="button" className="se-btn se-btn-xs" data-testid="btn-subview-back" onClick={cancelSubView}>
             <Icon name="arrowLeft" size={13} />
             <span>Back to {String(spec?.name ?? "Block")}</span>
           </button>
@@ -884,7 +922,9 @@ function App() {
                   type="button"
                   className="se-link-btn"
                   data-testid={`todo-jump-${i}`}
-                  onClick={() => vscodeApi.postMessage({ type: "openFile", file: t.file, line: Math.max(1, t.line), col: 1 })}
+                  onClick={() =>
+                    vscodeApi.postMessage({ type: "openFile", file: t.file, line: Math.max(1, t.line), col: 1 })
+                  }
                 >
                   {t.file}:{Math.max(1, t.line)}
                 </button>
@@ -912,7 +952,9 @@ function App() {
                   <button
                     type="button"
                     className="se-link-btn"
-                    onClick={() => vscodeApi.postMessage({ type: "openFile", file: t.file, line: Math.max(1, t.line), col: 1 })}
+                    onClick={() =>
+                      vscodeApi.postMessage({ type: "openFile", file: t.file, line: Math.max(1, t.line), col: 1 })
+                    }
                   >
                     {t.file}:{Math.max(1, t.line)}
                   </button>
@@ -926,7 +968,8 @@ function App() {
       {newerMinor && (
         <div className="se-banner se-banner-info" data-testid="newer-minor-banner">
           <span>
-            fw speaks fw_spec {schema["x-fw-version"]} (newer minor): extra optional fields are editable in the property panel.
+            fw speaks fw_spec {schema["x-fw-version"]} (newer minor): extra optional fields are editable in the property
+            panel.
           </span>
         </div>
       )}
@@ -979,11 +1022,7 @@ function App() {
                   }))
                 : undefined
             }
-            options={
-              activeMode === "type"
-                ? TYPE_EDITOR_KINDS.map((k) => ({ value: k, label: k }))
-                : undefined
-            }
+            options={activeMode === "type" ? TYPE_EDITOR_KINDS.map((k) => ({ value: k, label: k })) : undefined}
             onChange={(nextVal) => {
               const nextKind = nextVal as SpecKind;
               setActiveSelection({ kind: "block" });
@@ -1204,8 +1243,8 @@ function App() {
                               inp.watchdog !== undefined ? "wd" : "",
                               inp.queue !== undefined ? "q" : "",
                               inp.init !== undefined ? "init" : "",
-                              Boolean(inp.optional) ? "opt" : "",
-                              Boolean(inp.coalesce) ? "coal" : "",
+                              inp.optional ? "opt" : "",
+                              inp.coalesce ? "coal" : "",
                             ].filter(Boolean);
                             return (
                               <div
@@ -1267,20 +1306,24 @@ function App() {
                       {/* Center Core */}
                       <div className="se-symbol-core" onClick={() => setActiveSelection({ kind: "block" })}>
                         {typeof activeSpec.period === "object" && activeSpec.period !== null && (
-                          <CoreCard label="period" value={formatDurationValue((activeSpec.period as Record<string, unknown>).period)} />
+                          <CoreCard
+                            label="period"
+                            value={formatDurationValue((activeSpec.period as Record<string, unknown>).period)}
+                          />
                         )}
-                        {activeSpec.params !== undefined && (() => {
-                          const row = typeRowOf(activeSpec.params, types);
-                          const file = row?.file;
-                          return (
-                            <CoreCard
-                              label="params"
-                              value={shortTypeLabel(activeSpec.params)}
-                              row={row}
-                              onOpen={file ? () => vscodeApi.postMessage({ type: "openFile", file }) : undefined}
-                            />
-                          );
-                        })()}
+                        {activeSpec.params !== undefined &&
+                          (() => {
+                            const row = typeRowOf(activeSpec.params, types);
+                            const file = row?.file;
+                            return (
+                              <CoreCard
+                                label="params"
+                                value={shortTypeLabel(activeSpec.params)}
+                                row={row}
+                                onOpen={file ? () => vscodeApi.postMessage({ type: "openFile", file }) : undefined}
+                              />
+                            );
+                          })()}
                         {typeof activeSpec.prefix === "string" && activeSpec.prefix && (
                           <CoreCard label="prefix" value={`${activeSpec.prefix}://`} />
                         )}
@@ -1321,9 +1364,9 @@ function App() {
                             const isSel = activeSelection.kind === "output" && activeSelection.index === idx;
                             const row = typeRowOf(out.type, types);
                             const mods = [
-                              Boolean(out.device) ? "dev" : "",
+                              out.device ? "dev" : "",
                               out.stream !== undefined ? `stream:${String(out.stream)}` : "",
-                              Boolean(out.guaranteed) ? "guar" : "",
+                              out.guaranteed ? "guar" : "",
                             ].filter(Boolean);
                             return (
                               <div
@@ -1457,12 +1500,7 @@ function App() {
                                 </span>
                               );
                             })}
-                            <button
-                              type="button"
-                              className="se-btn se-btn-xs"
-                              data-testid="add-call"
-                              onClick={addCall}
-                            >
+                            <button type="button" className="se-btn se-btn-xs" data-testid="add-call" onClick={addCall}>
                               + Call
                             </button>
                           </div>
@@ -1528,7 +1566,7 @@ function App() {
                   </div>
                 )}
 
-                {/* ---- Class Handler Matrix (BE6: 100% driven by derived.matrix) ---- */}
+                {/* ---- Class Handler Matrix (100% driven by derived.matrix) ---- */}
                 {showMatrix && (
                   <div className="se-section" data-testid="handler-matrix">
                     <div className="se-section-head">
@@ -1678,7 +1716,10 @@ function App() {
                 onClick={() => setBottomTab("problems")}
               >
                 <span>Problems</span>
-                <span className={`se-tab-count${errors.length > 0 ? " se-tab-count-err" : ""}`} data-testid="problems-count">
+                <span
+                  className={`se-tab-count${errors.length > 0 ? " se-tab-count-err" : ""}`}
+                  data-testid="problems-count"
+                >
                   {errors.length}E / {warnings.length}W
                 </span>
               </button>
@@ -1777,7 +1818,13 @@ function App() {
                       <pre className="se-code se-diff-code" data-testid="diff-code">
                         {(applyDiffs.find((d) => d.file === activeDiffFile) ?? applyDiffs[0])?.lines.map((ln, idx) => (
                           <div key={idx} className={`se-diff-line se-diff-${ln.kind}`}>
-                            {ln.kind === "add" ? `+ ${ln.text}` : ln.kind === "del" ? `- ${ln.text}` : ln.kind === "hunk" ? ln.text : `  ${ln.text}`}
+                            {ln.kind === "add"
+                              ? `+ ${ln.text}`
+                              : ln.kind === "del"
+                                ? `- ${ln.text}`
+                                : ln.kind === "hunk"
+                                  ? ln.text
+                                  : `  ${ln.text}`}
                           </div>
                         ))}
                       </pre>
@@ -1884,43 +1931,16 @@ function App() {
   );
 }
 
-class SpecErrorBoundary extends Component<
-  { children: ReactNode },
-  { error: Error | null }
-> {
-  state: { error: Error | null } = { error: null };
-
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
-    // Error is rendered in the fallback banner below.
-  }
-
-  render() {
-    if (this.state.error) {
-      return (
-        <div className="se-root">
-          <div className="se-banner se-banner-error" data-testid="render-error">
-            <span>Spec Editor crashed: {this.state.error.message || String(this.state.error)}</span>
-            <button
-              type="button"
-              className="se-btn se-btn-xs"
-              onClick={() => this.setState({ error: null })}
-            >
-              Retry
-            </button>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
-
+const tellError = (message: string, stack: string) => vscodeApi.postMessage({ type: "pageError", message, stack });
+tellPageErrors(tellError);
+// The tests' questions while the page says it could not be drawn: App, which answers them, is gone then
+if (document.body.hasAttribute("data-probe"))
+  window.addEventListener("message", ({ data }: MessageEvent<ToSpecWebview>) => {
+    if (data.type === "probe" && document.getElementById("page-error"))
+      void runSpecProbe(data.probe).then((value) => vscodeApi.postMessage({ type: "answer", id: data.id, value }));
+  });
 createRoot(document.getElementById("root")!).render(
-  <SpecErrorBoundary>
+  <PageGuard tell={tellError} safe="No file was changed" log="fw">
     <App />
-  </SpecErrorBoundary>,
+  </PageGuard>,
 );

@@ -1,6 +1,6 @@
 #pragma once
 
-// Behavior tree leaves (§4.13): the status a BT algorithm returns, and fw::InOut<T>, its read-modify-write port.
+// Behavior tree leaves: the status a BT algorithm returns, and fw::InOut<T>, its read-modify-write port.
 // Registration: FW_REGISTER_BT_ACTION / FW_REGISTER_BT_ACTION_CLASS / FW_REGISTER_BT_CONDITION(_CLASS) (register.hpp).
 
 #include <cstdint>
@@ -17,7 +17,7 @@ struct InOutAccess;
 namespace bt {
 
 // Same values as BT.CPP's NodeStatus. A leaf returns RUNNING, SUCCESS or FAILURE; IDLE and SKIPPED are set by the
-// framework only (a leaf returning one, or a condition returning RUNNING, counts as FAILURE, §4.13).
+// framework only (a leaf returning one, or a condition returning RUNNING, counts as FAILURE).
 enum class Status : std::uint8_t { IDLE = 0, RUNNING = 1, SUCCESS = 2, FAILURE = 3, SKIPPED = 4 };
 
 inline const char* to_string(Status s) {
@@ -33,7 +33,7 @@ inline const char* to_string(Status s) {
 
 }  // namespace bt
 
-// A read-modify-write port of a BT algorithm (INPUTS((name, T, inout)), §4.13), bound to one blackboard key. The
+// A read-modify-write port of a BT algorithm (INPUTS((name, T, inout))), bound to one blackboard key. The
 // handler is called whether the key has a value or not. On return: has_value() writes the value back to the key (its
 // write count goes up by one, even when unchanged); after reset() the key is cleared. When the handler throws,
 // nothing is written back. The value is modified in place when the key is its only holder, otherwise the handler gets

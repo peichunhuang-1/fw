@@ -1,4 +1,4 @@
-# A block's ports bound to the simulated world's resources (sim-protocol.md, plan isaac-sim D9): what the editor's
+# A block's ports bound to the simulated world's resources (sim-protocol.md): what the editor's
 # bindProblem (editor/webview/sim_bind.ts) says of each binding as a line is drawn, and what fw check (the sim target,
 # src/sim_target.cpp) decides of the file with them. A case gives the block's whole sim:, every port the world serves,
 # as fw check requires. README.md says how the cases are run.

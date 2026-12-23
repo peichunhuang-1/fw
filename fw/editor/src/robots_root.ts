@@ -1,11 +1,11 @@
-// Fixed robots root constants and helpers (plan 2026-12-20):
+// Fixed robots root constants and helpers:
 // Shared robot repositories live on the host at ~/<HOST_ASSETS_REL>/robots (managed by fw_sim) and are mounted
 // read-only at ROBOTS_ROOT (/robots) in fw's dev container.
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-// As include/fw/sim_protocol.hpp has them (unit.ts compares both)
+// As include/fw/sim_protocol.hpp has them (test/unit_programs.ts compares both)
 export const ROBOTS_ROOT = "/robots";
 export const HOST_ASSETS_REL = ".local/share/fw/assets";
 

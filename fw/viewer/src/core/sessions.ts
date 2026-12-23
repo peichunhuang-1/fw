@@ -1,8 +1,8 @@
-// A project's recordings (§6 M9 R8, S2-4): the sessions under out/runs/ and the files outside them, from the files
+// A project's recordings: the sessions under out/runs/ and the files outside them, from the files
 // alone, as fw rec list finds them (fw/src/rec.cpp sessions()); the viewer never runs fw
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { readSummary, type FileSummary } from "./mcap";
+import { type FileSummary, readSummary } from "./mcap";
 
 export interface RecordingFile extends FileSummary {
   // complete: has its summary; unfinished: a .partial, still being written or cut off (only fw rec show can tell:
@@ -13,16 +13,16 @@ export interface RecordingFile extends FileSummary {
 export interface Session {
   id: string;
   dir: string;
-  start: number;  // epoch ms: from its name, else the folder's mtime
+  start: number; // epoch ms: from its name, else the folder's mtime
   graph: string;
-  files: RecordingFile[];  // the recordings with fw_run, by path
-  size: number;  // every file in the folder
-  notes: string;  // the first line of notes.md
+  files: RecordingFile[]; // the recordings with fw_run, by path
+  size: number; // every file in the folder
+  notes: string; // the first line of notes.md
 }
 
 export interface Recordings {
-  sessions: Session[];  // newest first
-  unsessioned: RecordingFile[];  // elsewhere under out/, or in runs/ without fw_run
+  sessions: Session[]; // newest first
+  unsessioned: RecordingFile[]; // elsewhere under out/, or in runs/ without fw_run
 }
 
 const isMcap = (n: string) => n.endsWith(".mcap") || n.endsWith(".mcap.partial");
@@ -67,7 +67,7 @@ function graphName(file: string): string {
 
 function firstLine(notes: string): string {
   for (let l of notes.split("\n")) {
-    if (l.startsWith("- ")) l = l.length > 19 ? l.slice(19) : l.slice(2);  // - YYYY-mm-dd HH:MM <text>
+    if (l.startsWith("- ")) l = l.length > 19 ? l.slice(19) : l.slice(2); // - YYYY-mm-dd HH:MM <text>
     if (l) return l;
   }
   return "";
@@ -101,7 +101,7 @@ export async function listRecordings(root: string): Promise<Recordings> {
       continue;
     }
     const inside = await entries(p);
-    if (inside.length === 0) continue;  // a launch that recorded nothing (S1-10)
+    if (inside.length === 0) continue; // a launch that recorded nothing
     const s: Session = { id: e.name, dir: p, start: 0, graph: "", files: [], size: await folderSize(p), notes: "" };
     let graphFile = "";
     for (const x of inside) {
@@ -118,7 +118,7 @@ export async function listRecordings(root: string): Promise<Recordings> {
     s.start = sessionTime(s.id) ?? (await fs.stat(p)).mtimeMs;
     const u = s.id.indexOf("_");
     s.graph = graphFile ? graphName(graphFile) : u >= 0 ? s.id.slice(u + 1) : "";
-    // What fw rec mv kept of its first name (plan 2026-12-07 §4.2), before the recordings and the name
+    // What fw rec mv kept of its first name, before the recordings and the name
     const kept = await fs.readFile(path.join(p, "session.yaml"), "utf8").catch(() => "");
     const keptGraph = /^graph: (.+)$/m.exec(kept)?.[1];
     const keptStart = /^start: (\d+)$/m.exec(kept)?.[1];

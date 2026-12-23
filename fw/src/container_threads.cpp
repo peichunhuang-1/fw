@@ -1,10 +1,10 @@
 // Container::Core: worker threads and parallel_for, the timer thread, and blocking detection. Its methods in the
-// sections "threads (§4.3)" and "timers and blocking detection", which container_core.hpp declares in this order.
+// sections "threads" and "timers and blocking detection", which container_core.hpp declares in this order.
 #include "container_core.hpp"
 
 namespace fw {
 
-// ---- threads (§4.3) ----
+// ---- threads ----
 
 void Container::Core::parallel(BlockRt& b, std::size_t begin, std::size_t end, std::size_t grain,
                                const std::function<void(std::size_t, std::size_t)>& chunk) {
@@ -95,7 +95,7 @@ Container::Core::ResourceTiles Container::Core::tiles_of(ResourceRt& r) {
     return t;
 }
 
-// Once per stats window: versioned resources against their max_retained_tiles (§4.4); once each time it is
+// Once per stats window: versioned resources against their max_retained_tiles; once each time it is
 // crossed
 void Container::Core::check_retained() {
     for (auto& bp : blocks) {
@@ -108,21 +108,23 @@ void Container::Core::check_retained() {
                                         std::to_string(t.retained_tiles) + " tile(s) alive (about " +
                                         std::to_string(t.retained_bytes) + " bytes), more than max_retained_tiles " +
                                         std::to_string(*r.max_retained) + "; the current version has " +
-                                        std::to_string(t.tiles) + ". Something holds old versions: a copy kept by a "
+                                        std::to_string(t.tiles) +
+                                        ". Something holds old versions: a copy kept by a "
                                         "reader, snapshots waiting in queues, or a reader that runs long");
         r.retained_over = over;
     }
 }
 
-// Once per stats window: the process's threads against the box's budget (§4.3)
+// Once per stats window: the process's threads against the box's budget
 void Container::Core::check_threads() {
     std::lock_guard<std::mutex> lk(thread_mu);
     if (thread_baseline < 0) return;
     if (internal::active_boxes() > 1) {
         if (!thread_check_off_logged) {
             thread_check_off_logged = true;
-            emit(Severity::info, "box '" + box_name + "': several boxes run in this process, so the thread checks "
-                                 "cannot tell them apart and are off");
+            emit(Severity::info, "box '" + box_name +
+                                     "': several boxes run in this process, so the thread checks "
+                                     "cannot tell them apart and are off");
         }
         return;
     }
@@ -152,13 +154,15 @@ void Container::Core::deliver_and_post(const std::vector<internal::PortRef>& ref
         if (auto w = claim(*t)) post(std::move(*w));
 }
 
-bool Container::Core::wait_quiescent_until(SteadyTime deadline) { return wait_counter_zero(outstanding, idle_mu, idle_cv, deadline); }
+bool Container::Core::wait_quiescent_until(SteadyTime deadline) {
+    return wait_counter_zero(outstanding, idle_mu, idle_cv, deadline);
+}
 
 // ---- timers and blocking detection ----
 
 void Container::Core::timer_loop() {
     SteadyTime next_stats = Steady::now() + box.stats_window;
-    // Restarts and input timeouts (§5): computed without timer_mu, since they take block locks and a delivery
+    // Restarts and input timeouts: computed without timer_mu, since they take block locks and a delivery
     // holding a block lock may kick the timer
     auto health_due = [this] {
         auto a = next_restart_event();
@@ -200,7 +204,7 @@ void Container::Core::timer_loop() {
     }
 }
 
-// PERIOD / ON_PERIOD on the ROS clock (§4.3). Returns when to look again on a real-time clock; a simulated one
+// PERIOD / ON_PERIOD on the ROS clock. Returns when to look again on a real-time clock; a simulated one
 // kicks the timer whenever it moves (clock_changed). Timer thread only.
 std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
     if (!sources_on) return std::nullopt;  // PERIOD stops with the sources; call timeouts go on while draining
@@ -231,8 +235,8 @@ std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
         bool ticked = false;
         {
             std::lock_guard<std::mutex> blk(b.mu);
-            if (b.ended || b.finishing) continue;  // PERIOD stops with the block's end (§4.3)
-            if (b.bt && b.bt->exec && !b.bt->ending) {  // a tree's Delay / Sleep / Timeout (§4.13)
+            if (b.ended || b.finishing) continue;       // PERIOD stops with the block's end
+            if (b.bt && b.bt->exec && !b.bt->ending) {  // a tree's Delay / Sleep / Timeout
                 auto& bt = *b.bt;
                 if (back && bt.deadline_ns) {  // they start over from now, in the next tick
                     bt.clock_back = true;
@@ -286,7 +290,7 @@ std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
     return now + std::chrono::nanoseconds(std::max<std::int64_t>(*next_ns - now_ros, 0));
 }
 
-// use_sim_time without /clock: PERIOD never ticks; say so once (§4.3)
+// use_sim_time without /clock: PERIOD never ticks; say so once
 void Container::Core::check_clock(SteadyTime now) {
     if (clock_warned || !sources_on || !clock->simulated() || now < activated_at + std::chrono::seconds(5)) return;
     if (clock->now().ns > 0) {
@@ -294,11 +298,12 @@ void Container::Core::check_clock(SteadyTime now) {
         return;
     }
     clock_warned = true;
-    emit(Severity::warning, "box '" + box_name + "': use_sim_time is on but /clock has not been received for 5 s; "
-                            "PERIOD does not tick and time-based checks do not advance until it is");
+    emit(Severity::warning, "box '" + box_name +
+                                "': use_sim_time is on but /clock has not been received for 5 s; "
+                                "PERIOD does not tick and time-based checks do not advance until it is");
 }
 
-// Cross-handler blocking detection (§4.3), evaluated once per stats window. With the default allowed wait
+// Cross-handler blocking detection, evaluated once per stats window. With the default allowed wait
 // (mean arrival interval) a port is judged only once it has detection_min_samples samples, accumulated
 // over as many windows as needed; with an explicit MAX_WAIT the user set the threshold, so any sample counts.
 void Container::Core::detect_blocking(SteadyTime now) {
@@ -358,7 +363,9 @@ void Container::Core::detect_blocking(SteadyTime now) {
                 in.blocking_warnings.add();
                 const auto& dh = b.h[dom];
                 const std::uint64_t dcalls = dh.calls.get();
-                const double mean_exec = dcalls ? static_cast<double>(dh.exec_total_ns.get()) / static_cast<double>(dcalls) : 0.0;
+                const double mean_exec = dcalls
+                                             ? static_cast<double>(dh.exec_total_ns.get()) / static_cast<double>(dcalls)
+                                             : 0.0;
                 std::ostringstream span;
                 span.setf(std::ios::fixed);
                 span.precision(1);
@@ -379,7 +386,7 @@ void Container::Core::start_timer() {
     const SteadyTime now = Steady::now();
     for (auto& bp : blocks) {
         for (auto& hr : bp->h)
-            if (hr.d->kind == HandlerKind::period) hr.next_tick_ns = 0;  // from the clock's first time (§4.3)
+            if (hr.d->kind == HandlerKind::period) hr.next_tick_ns = 0;  // from the clock's first time
         for (auto& in : bp->in) in.samples_since = now;
     }
     last_ros_ns = 0;

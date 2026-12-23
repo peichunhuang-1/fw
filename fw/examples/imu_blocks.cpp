@@ -1,6 +1,4 @@
-// Blocks of the M1 example; see m1_blocks.hpp.
-
-#include "m1_blocks.hpp"
+#include "imu_blocks.hpp"
 
 #include <cstdio>
 
@@ -19,7 +17,7 @@ namespace {
 void fake_imu(fw::DriverContext& ctx) {
     fw::SystemClock clock;
     while (ctx.sleep_period(std::chrono::milliseconds(5))) {  // 200 Hz until deactivate
-        ctx.emit("imu", ImuSample{1.0}, clock.now());     // constant 1 m/s^2
+        ctx.emit("imu", ImuSample{1.0}, clock.now());         // constant 1 m/s^2
     }
 }
 
@@ -33,7 +31,7 @@ public:
     void on_publish(fw::Optional<Velocity>& out) {
         if (samples_) out = Velocity{vx_, samples_};
     }
-    void on_activate() { last_ = fw::Time{}; }  // avoid a huge dt after a pause (§5)
+    void on_activate() { last_ = fw::Time{}; }  // avoid a huge dt after a pause
 
 private:
     double vx_ = 0;
@@ -49,14 +47,13 @@ void printer(Msg<Velocity> v) {
 }  // namespace
 
 FW_REGISTER_DRIVER(fake_imu, OUTPUTS(("imu", ImuSample, STREAM(400))));
-FW_REGISTER_ALGORITHM_CLASS(Integrator,
-    OUTPUTS(("velocity", Velocity)),
-    ON(("imu", ImuSample, trigger), &Integrator::on_imu),
-    ON_PERIOD(100ms, &Integrator::on_publish, EMITS("velocity")),
-    ON_ACTIVATE(&Integrator::on_activate));
+FW_REGISTER_ALGORITHM_CLASS(Integrator, OUTPUTS(("velocity", Velocity)),
+                            ON(("imu", ImuSample, trigger), &Integrator::on_imu),
+                            ON_PERIOD(100ms, &Integrator::on_publish, EMITS("velocity")),
+                            ON_ACTIVATE(&Integrator::on_activate));
 FW_REGISTER_ALGORITHM(printer, INPUTS(("velocity", Velocity, trigger)));
 
-fw::GraphSpec m1_graph() {
+fw::GraphSpec imu_graph() {
     fw::GraphSpec g;
     g.box("demo");
     g.add("imu", "fake_imu", "demo").add("integrator", "Integrator", "demo").add("printer", "printer", "demo");

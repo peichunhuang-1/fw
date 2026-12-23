@@ -123,8 +123,8 @@ void image_from_ros(const sensor_msgs::msg::Image& src, Image& dst) {
     if (rows > 0 && cols > 0) {
         const std::size_t src_step = src.step;
         if (src_step < min_step)
-            throw std::invalid_argument("fw::Image: cannot convert a sensor_msgs/Image (" + src.encoding +
-                                        "): step " + std::to_string(src_step) + " is smaller than row bytes " +
+            throw std::invalid_argument("fw::Image: cannot convert a sensor_msgs/Image (" + src.encoding + "): step " +
+                                        std::to_string(src_step) + " is smaller than row bytes " +
                                         std::to_string(min_step));
         if (src_step > std::numeric_limits<std::size_t>::max() / rows || src.data.size() < rows * src_step)
             throw std::invalid_argument("fw::Image: cannot convert a sensor_msgs/Image (" + src.encoding +
@@ -140,9 +140,7 @@ void image_from_ros(const sensor_msgs::msg::Image& src, Image& dst) {
         if (ch_bytes > 1 && (src.is_bigendian != 0) != is_big_endian()) {
             const std::size_t total_bytes = rows * min_step;
             std::uint8_t* p = out.data;
-            for (std::size_t i = 0; i < total_bytes; i += ch_bytes) {
-                std::reverse(p + i, p + i + ch_bytes);
-            }
+            for (std::size_t i = 0; i < total_bytes; i += ch_bytes) { std::reverse(p + i, p + i + ch_bytes); }
         }
     }
 

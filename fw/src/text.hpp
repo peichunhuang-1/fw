@@ -3,12 +3,15 @@
 // Small text helpers the libraries and the tools share: header-only, so that each of them has these without a
 // dependency on another library.
 
+#include <cctype>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fw::internal {
@@ -23,8 +26,24 @@ inline bool read_text(const std::filesystem::path& file, std::string& out) {
     return true;
 }
 
-inline bool ends_with(const std::string& s, const std::string& suffix) {
-    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+inline bool starts_with(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
+inline bool ends_with(std::string_view s, std::string_view suffix) {
+    return s.size() >= suffix.size() && s.substr(s.size() - suffix.size()) == suffix;
+}
+
+// Without the spaces, tabs and line ends around it
+inline std::string trim(std::string_view s) {
+    const auto first = s.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos) return {};
+    return std::string(s.substr(first, s.find_last_not_of(" \t\r\n") - first + 1));
+}
+
+// A name in a graph or a tree (a block's, a port's), and a segment of a ROS name: a letter, then letters, digits and _
+inline bool plain_name(std::string_view s) {
+    if (s.empty() || !std::isalpha(static_cast<unsigned char>(s[0]))) return false;
+    for (const char c : s)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') return false;
+    return true;
 }
 
 inline std::string joined(const std::vector<std::string>& parts, const std::string& by) {
@@ -33,8 +52,53 @@ inline std::string joined(const std::vector<std::string>& parts, const std::stri
     return out;
 }
 
+// The parts of s between the separators, empty ones too: "a,,b" has three, "" has one
+inline std::vector<std::string> split(std::string_view s, char separator) {
+    std::vector<std::string> out;
+    for (std::size_t from = 0;;) {
+        const auto to = s.find(separator, from);
+        out.emplace_back(s.substr(from, to == std::string_view::npos ? to : to - from));
+        if (to == std::string_view::npos) return out;
+        from = to + 1;
+    }
+}
+
+// Every line of the text ends with \r\n, as Windows editors write
+inline bool windows_line_ends(std::string_view text) {
+    bool any = false;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '\n') continue;
+        if (i == 0 || text[i - 1] != '\r') return false;
+        any = true;
+    }
+    return any;
+}
+
+// The text with \r\n for each \n
+inline std::string with_windows_line_ends(std::string_view text) {
+    std::string out;
+    out.reserve(text.size() + text.size() / 16);
+    for (const char c : text) {
+        if (c == '\n' && (out.empty() || out.back() != '\r')) out += '\r';
+        out += c;
+    }
+    return out;
+}
+
+// The byte order mark some Windows editors put before a UTF-8 text
+inline constexpr std::string_view kByteOrderMark = "\xEF\xBB\xBF";
+
+// The folders of AMENT_PREFIX_PATH, in its order
+inline std::vector<std::string> ament_prefixes() {
+    const char* env = std::getenv("AMENT_PREFIX_PATH");
+    std::vector<std::string> out;
+    for (auto& p : split(env ? env : "", ':'))
+        if (!p.empty()) out.push_back(std::move(p));
+    return out;
+}
+
 // A JSON string literal, quotes included
-inline std::string json_string(const std::string& s) {
+inline std::string json_string(std::string_view s) {
     std::string q = "\"";
     for (const unsigned char c : s) {
         switch (c) {

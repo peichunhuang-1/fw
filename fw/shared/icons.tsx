@@ -1,7 +1,7 @@
 // React SVG renderer for shared fw icon geometry (strict CSP safe, uniform 1.5px stroke).
 import type { SVGProps } from "react";
-import { ICON_SHAPES } from "../../shared/ui_icons";
-import type { IconName, IconShape } from "../../shared/ui_icons";
+import type { IconName, IconShape } from "./ui_icons";
+import { ICON_SHAPES } from "./ui_icons";
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, "width" | "height"> {
   name: IconName;
@@ -21,7 +21,9 @@ function renderShape(s: IconShape, key: number) {
     case "circle":
       return <circle key={key} cx={s.cx} cy={s.cy} r={s.r} fill={s.fill} stroke={s.stroke} />;
     case "rect":
-      return <rect key={key} x={s.x} y={s.y} width={s.width} height={s.height} rx={s.rx} fill={s.fill} stroke={s.stroke} />;
+      return (
+        <rect key={key} x={s.x} y={s.y} width={s.width} height={s.height} rx={s.rx} fill={s.fill} stroke={s.stroke} />
+      );
   }
 }
 

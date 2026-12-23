@@ -1,12 +1,12 @@
 // Where the nodes are on the canvas. It is kept out of the graph file; a file missing or not matching just means the
-// nodes it does not place are placed automatically (§4.9).
+// nodes it does not place are placed automatically.
 import * as fs from "node:fs";
 import type { Positions } from "../shared/protocol";
 
 // An edge's line as the last automatic layout drew it, ends included; it stands only while its ends are still there
 export type Routes = Record<string, [number, number][]>;
 
-// The ports of a group's blocks its folded node shows, by group (§4.3 groups): chosen in the group's tab
+// The ports of a group's blocks its folded node shows, by group: chosen in the group's tab
 export type Exposed = Record<string, string[]>;
 
 export const layoutPath = (graphFile: string) => graphFile.replace(/\.yaml$/, "") + ".layout.json";
@@ -17,10 +17,16 @@ export function writeLayoutText(nodes: Positions, edges: Routes = {}, exposed: E
   for (const id of Object.keys(nodes).sort()) sorted[id] = { x: Math.round(nodes[id].x), y: Math.round(nodes[id].y) };
   const groups: Exposed = {};
   for (const g of Object.keys(exposed).sort()) if (exposed[g].length > 0) groups[g] = [...new Set(exposed[g])].sort();
-  const text = JSON.stringify({ version: 1, nodes: sorted, ...(Object.keys(groups).length > 0 ? { exposed: groups } : {}) }, null, 2);
+  const text = JSON.stringify(
+    { version: 1, nodes: sorted, ...(Object.keys(groups).length > 0 ? { exposed: groups } : {}) },
+    null,
+    2,
+  );
   const ids = Object.keys(edges).sort();
   if (ids.length === 0) return text + "\n";
-  const lines = ids.map((id) => `    ${JSON.stringify(id)}: ${JSON.stringify(edges[id].map(([x, y]) => [Math.round(x), Math.round(y)]))}`);
+  const lines = ids.map(
+    (id) => `    ${JSON.stringify(id)}: ${JSON.stringify(edges[id].map(([x, y]) => [Math.round(x), Math.round(y)]))}`,
+  );
   return `${text.slice(0, -2)},\n  "edges": {\n${lines.join(",\n")}\n  }\n}\n`;
 }
 
@@ -66,10 +72,12 @@ export function readLayoutExposed(text: string): Exposed {
     return {};
   }
   const exposed = (doc as { exposed?: unknown } | null)?.exposed;
-  if ((doc as { version?: unknown } | null)?.version !== 1 || typeof exposed !== "object" || exposed === null) return {};
+  if ((doc as { version?: unknown } | null)?.version !== 1 || typeof exposed !== "object" || exposed === null)
+    return {};
   const out: Exposed = {};
   for (const [g, ports] of Object.entries(exposed))
-    if (Array.isArray(ports)) out[g] = ports.filter((p): p is string => typeof p === "string" && /^[^.]+\.[^.]+$/.test(p));
+    if (Array.isArray(ports))
+      out[g] = ports.filter((p): p is string => typeof p === "string" && /^[^.]+\.[^.]+$/.test(p));
   return out;
 }
 
@@ -87,7 +95,10 @@ export function readLayoutFile(file: string): { text: string; nodes: Positions; 
 export class LayoutWriter {
   private writing: Promise<void> = Promise.resolve();
 
-  constructor(private file: string, private onError: (message: string) => void) {}
+  constructor(
+    private file: string,
+    private onError: (message: string) => void,
+  ) {}
 
   write(text: string): Promise<void> {
     this.writing = this.writing.then(async () => {

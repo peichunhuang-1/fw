@@ -1,6 +1,6 @@
 #pragma once
 
-// The bridges of the sim target (sim-protocol.md, plan isaac-sim D5), made when the container is created
+// The bridges of the sim target (sim-protocol.md), made when the container is created
 // (expand_target): a block bound to the world (its graph sim:) is replaced by one with the same ports.
 //
 //   fw/sim/Source: a driver whose outputs are the world's sensor topics (instead of a driver, or a block that exists

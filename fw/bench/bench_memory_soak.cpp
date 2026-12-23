@@ -1,4 +1,4 @@
-// Suite 2B (plan 2026-12-03 benchmark §3.3): a long run under a mixed load, sampled once a second, to tell an
+// Suite 2B: a long run under a mixed load, sampled once a second, to tell an
 // allocator's plateau from memory that keeps growing. Not a ctest; bench/run_bench.py runs it in the soak profile.
 //
 // The load, in one box of this process:
@@ -28,9 +28,9 @@
 // What it can see depends on the run's length: frames in flight move the heap by 6 MB at a time, so a leak shows once
 // it outgrows that. In 45 s a clean run's slopes still wander by a few hundred MB/h; an hour, about 10 MB/h.
 //
-// Before the soak, a self-check (plan §6.1) in a forked child process: 45 s of the same load with a leak injected (one
-// fresh 1 MB block kept every 100 frames by each of the 4 holders, about 4 GB/h) must be reported a leak, and 45 s without must not. The report
-// says whether it passed (calibration_ok); --no-self-check skips it.
+// Before the soak, a self-check in a forked child process: 45 s of the same load with a leak injected (one
+// fresh 1 MB block kept every 100 frames by each of the 4 holders, about 4 GB/h) must be reported a leak, and 45 s
+// without must not. The report says whether it passed (calibration_ok); --no-self-check skips it.
 //
 //   bench_memory_soak [--hours H | --minutes M] [--cycle S] [--inject-leak MB_PER_100_FRAMES] [--no-self-check]
 //                     [--series-every S]
@@ -396,13 +396,19 @@ Verdict judge(const Run& run, double warm_s, double bucket_s = 10, double min_mb
         v.fds_grew = r.samples.back().fds - first->fds;
     }
     if (v.heap.n) v.leak = leaking(v.heap, min_mb) || leaking(v.outside, min_mb);
-    else v.leak = v.pss.n ? leaking(v.pss, min_mb) : leaking(v.rss, min_mb);  // no mallinfo2 here: the process's memory decides
+    else
+        v.leak = v.pss.n ? leaking(v.pss, min_mb)
+                         : leaking(v.rss, min_mb);  // no mallinfo2 here: the process's memory decides
     v.leak = v.leak || v.threads_grew > 0 || v.fds_grew > 0;
     return v;
 }
 
 std::string fit_json(const Fit& f) {
-    return fb::Json::Object().add("slope_mb_per_h", f.slope_per_h).add("r2", f.r2).add("samples", std::uint64_t(f.n)).str();
+    return fb::Json::Object()
+        .add("slope_mb_per_h", f.slope_per_h)
+        .add("r2", f.r2)
+        .add("samples", std::uint64_t(f.n))
+        .str();
 }
 std::string verdict_json(const Verdict& v) {
     return fb::Json::Object()
@@ -429,10 +435,11 @@ bool self_check_run(double mb_per_100, double seconds, bool& leak_seen) {
         const Run r = soak(seconds, 1e9, true);
         const Verdict v = judge(r, 10, 3, 5);
         const char c = !r.error.empty() ? 'E' : v.leak ? 'L' : 'N';
-        std::printf("self-check run, %.1f MB leaked per 100 frames: heap %+.1f MB/h (R^2 %.2f), outside the heap %+.1f "
-                    "MB/h (R^2 %.2f): %s\n",
-                    mb_per_100, v.heap.slope_per_h, v.heap.r2, v.outside.slope_per_h, v.outside.r2,
-                    v.leak ? "leak" : "no leak");
+        std::printf(
+            "self-check run, %.1f MB leaked per 100 frames: heap %+.1f MB/h (R^2 %.2f), outside the heap %+.1f "
+            "MB/h (R^2 %.2f): %s\n",
+            mb_per_100, v.heap.slope_per_h, v.heap.r2, v.outside.slope_per_h, v.outside.r2,
+            v.leak ? "leak" : "no leak");
         std::fflush(stdout);
         (void)!write(fd[1], &c, 1);
         _exit(0);
@@ -538,10 +545,11 @@ int main(int argc, char** argv) {
                      .raw("series", fb::Json::array(series))
                      .str(),
                  "memory_soak");
-    std::printf("soak: heap in use %+.1f MB/h (R^2 %.2f), outside the heap %+.1f MB/h (R^2 %.2f), PSS %+.1f MB/h "
-                "(R^2 %.2f), threads %+lld, fds %+lld: %s\n",
-                v.heap.slope_per_h, v.heap.r2, v.outside.slope_per_h, v.outside.r2, v.pss.slope_per_h, v.pss.r2,
-                (long long)v.threads_grew, (long long)v.fds_grew, v.leak ? "LEAK" : "no leak");
+    std::printf(
+        "soak: heap in use %+.1f MB/h (R^2 %.2f), outside the heap %+.1f MB/h (R^2 %.2f), PSS %+.1f MB/h "
+        "(R^2 %.2f), threads %+lld, fds %+lld: %s\n",
+        v.heap.slope_per_h, v.heap.r2, v.outside.slope_per_h, v.outside.r2, v.pss.slope_per_h, v.pss.r2,
+        (long long)v.threads_grew, (long long)v.fds_grew, v.leak ? "LEAK" : "no leak");
     rep.emit();
     return failed ? 1 : (v.leak ? 3 : 0);
 }

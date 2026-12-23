@@ -1,4 +1,4 @@
-// An example algorithm (§4.1): doubles its input and prints it; ON_EOS prints how many it saw.
+// An example algorithm: doubles its input and prints it; ON_EOS prints how many it saw.
 #include <cstdio>
 
 #include "fw/fw.hpp"

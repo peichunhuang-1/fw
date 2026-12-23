@@ -37,8 +37,8 @@ std::string apply_priority(const BoxPriority& p) {
         sched_param sp{};
         sp.sched_priority = *p.realtime;
         if (const int e = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp); e != 0)
-            return "cannot use realtime scheduling (SCHED_FIFO " + std::to_string(*p.realtime) + "): " +
-                   std::strerror(e) + "; " + kHowToGrant;
+            return "cannot use realtime scheduling (SCHED_FIFO " + std::to_string(*p.realtime) +
+                   "): " + std::strerror(e) + "; " + kHowToGrant;
     }
     if (!p.cpus.empty()) {
         cpu_set_t set;

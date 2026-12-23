@@ -1,4 +1,4 @@
-// Review 2026-11-13 E8: what the second copy of a cross-box message costs. BoxNode::send serializes the content
+// What the second copy of a cross-box message costs. BoxNode::send serializes the content
 // (the codec's to_cdr) and then encode_envelope copies that CDR into the envelope. Measured here per payload size:
 // the envelope step alone (its allocation and its copy: what writing the CDR straight into the envelope would
 // save) and the publish that follows (one subscription in this process). Not a ctest: run in a Release build.
@@ -26,7 +26,8 @@ int main(int argc, char** argv) {
     using Clock = std::chrono::steady_clock;
     const auto ns = [](Clock::duration d) { return std::chrono::duration<double, std::micro>(d).count(); };
     std::printf("send (per message, microseconds; best of 5 rounds)\n");
-    for (const std::size_t size : {std::size_t{1} << 10, std::size_t{64} << 10, std::size_t{1} << 20, std::size_t{8} << 20}) {
+    for (const std::size_t size :
+         {std::size_t{1} << 10, std::size_t{64} << 10, std::size_t{1} << 20, std::size_t{8} << 20}) {
         std::vector<std::uint8_t> cdr(size);
         for (std::size_t i = 0; i < size; ++i) cdr[i] = static_cast<std::uint8_t>(i * 31);
         const int n = size >= (std::size_t{1} << 20) ? 40 : 400;
@@ -47,8 +48,8 @@ int main(int argc, char** argv) {
             best_env = std::min(best_env, ns(env) / n);
             best_pub = std::min(best_pub, ns(publish) / n);
         }
-        std::printf("  %8zu bytes: envelope %9.1f   publish %9.1f   envelope is %4.1f %% of the two\n", size, best_env, best_pub,
-                    100 * best_env / (best_env + best_pub));
+        std::printf("  %8zu bytes: envelope %9.1f   publish %9.1f   envelope is %4.1f %% of the two\n", size, best_env,
+                    best_pub, 100 * best_env / (best_env + best_pub));
     }
     std::printf("  (%zu received)\n", got);
     rclcpp::shutdown();

@@ -2,19 +2,16 @@
 
 #include <functional>
 
-// A process box as a ROS 2 LifecycleNode (§4.10 A, §5): the standard lifecycle services drive the box,
-// and the box's clock is the node's ROS clock (use_sim_time supported).
+// A process box as a ROS 2 LifecycleNode: the standard lifecycle services drive the box, and the box's clock is the
+// node's ROS clock (use_sim_time supported).
 //
-// Cross-box connections (§4.3) become ROS 2 topics /fw/<source box>/<block>/<port> of type
-// fw_msgs/msg/Envelope: one publisher per output that feeds other boxes, one subscription per (source
-// output, this box; latest inputs get their own transient_local one while active). A connection over the shared
-// memory link (§4.3 同機快速連線) carries the same envelopes in the output's ring instead; the receiving box
-// attaches to the ring its sender names in its flow state, and one thread of the box takes from its rings. ROS boundary blocks (§4.7 §4.12) get a subscription per ROS input port and a publisher per
-// ROS output port, of the port's .msg type; tf_out ports share /tf and /tf_static. ROS service blocks get a
-// service server (ros_service_in) or client (ros_service_out). All are created at configure and released at
-// cleanup.
-//
-// M1 builds the graph in code; from M3 fw_container builds it from the graph file.
+// Cross-box connections become ROS 2 topics /fw/<source box>/<block>/<port> of type fw_msgs/msg/Envelope: one publisher
+// per output that feeds other boxes, one subscription per (source output, this box); latest inputs get their own
+// transient_local one while active. A connection over the shared memory link carries the same envelopes in the
+// output's ring instead; the receiving box attaches to the ring its sender names in its flow state, and one thread of
+// the box takes from its rings. ROS boundary blocks get a subscription per ROS input port and a publisher per ROS
+// output port, of the port's .msg type; tf_out ports share /tf and /tf_static. ROS service blocks get a service server
+// (ros_service_in) or client (ros_service_out). All are created at configure and released at cleanup.
 
 #include <atomic>
 #include <chrono>
@@ -47,7 +44,7 @@ class Reader;
 class Writer;
 }  // namespace shm
 
-// The shared memory segments (§4.3 同機快速連線) the process pid made for box; fw_container's outer process calls
+// The shared memory segments the process pid made for box; fw_container's outer process calls
 // it once its inner process ended
 void remove_shm_segments(const std::string& box, int pid);
 
@@ -69,14 +66,14 @@ public:
     CallbackReturn on_error(const rclcpp_lifecycle::State&) override;
 
     Container& box() { return box_; }
-    // The current tap recording (§4.10); empty before the first recorded message
+    // The current tap recording; empty before the first recorded message
     std::string tap_file() const;
-    // RESTART_PROCESS (§5): once a box with such a block was cleaned up, this process cannot configure it cleanly
+    // RESTART_PROCESS: once a box with such a block was cleaned up, this process cannot configure it cleanly
     // again. True from then on; configure fails, and fw_container restarts the process
     bool process_restart_needed() const { return restart_needed_; }
-    // A job waiting for its receivers (§4.3) gives up as soon as this says so; set before the first activate
+    // A job waiting for its receivers gives up as soon as this says so; set before the first activate
     void set_stop_check(std::function<bool()> stop) { stop_check_ = std::move(stop); }
-    // Every cross-box input that takes messages over the shared memory link now (§4.3 同機快速連線) is attached
+    // Every cross-box input that takes messages over the shared memory link now is attached
     // to its sender's ring: what the sender writes from here on arrives (DDS connections: see count_publishers)
     bool links_attached();
 
@@ -104,35 +101,31 @@ private:
         bool ring_failed = false;                       // a write failed (logged once), under mu
         std::mutex mu;  // seq and publish together, so the sequence follows the publish order
         std::uint64_t seq = 0;
-        bool ended = false;  // EOS (§4.3), guarded by flow_mu_
+        bool ended = false;  // EOS, guarded by flow_mu_
     };
     struct In {
         RemoteEndpoint ep;
         std::size_t index = 0;
         std::shared_ptr<rclcpp::GenericSubscription> sub;
-        // Deserialized and delivered on the box's workers, in order (§8 ROS 邊界的執行緒)
+        // Deserialized and delivered on the box's workers, in order
         std::shared_ptr<IngressLane> lane;
-        std::uint64_t last_seq = 0;  // the subscription's callback only (one data executor thread)
-        std::uint64_t last_run = 0;
         bool type_logged = false;
-        // The shared memory link (§4.3 同機快速連線): wanted while a DDS subscription would exist; the ring it reads
-        // (shm_mu_, gen counts attachments); taken_gen: the shm thread's, so the sequence starts over per attachment
+        struct Seen {  // a message's place: its sender's run and its number in it
+            std::uint64_t run = 0, seq = 0;
+        };
+        // The shared memory link: wanted while a DDS subscription would exist; the ring it reads
+        // (shm_mu_, gen counts attachments). taken_gen, taken: the shm thread's, the last message of that attachment
         bool shm_wanted = false;
         std::shared_ptr<shm::Reader> reader;
         std::uint64_t shm_gen = 0, taken_gen = 0;
+        Seen taken;
         std::string ring_failed;  // the ring an attachment failed for (logged once), under shm_mu_
         bool link_bad = false;    // its sender uses another transport (the data executor thread only)
-        // EOS (§4.3): the sender's (run id, last sequence number) once it ended; the input ends when that message
+        // EOS: the sender's (run id, last sequence number) once it ended; the input ends when that message
         // was seen, or at the deadline (eos_timeout). Guarded by flow_mu_. The highest number seen is kept for the
         // two newest runs, so late messages of a restarted sender's earlier process do not hide the new one's
-        struct RunSeen {
-            std::uint64_t run = 0, seq = 0;
-        };
-        RunSeen seen[2];
-        struct Target {
-            std::uint64_t run = 0, seq = 0;
-        };
-        std::optional<Target> eos_target;
+        Seen seen[2];
+        std::optional<Seen> eos_target;
         void note_seen(std::uint64_t run, std::uint64_t seq);
         std::uint64_t seen_of(std::uint64_t run) const;
         std::chrono::steady_clock::time_point eos_deadline;
@@ -147,7 +140,7 @@ private:
         RosEndpoint ep;
         std::size_t index = 0;
         std::shared_ptr<rclcpp::GenericSubscription> sub;
-        // Deserialized on the box's workers, in order: a large message does not hold up other topics (§8)
+        // Deserialized on the box's workers, in order: a large message does not hold up other topics
         std::shared_ptr<IngressLane> lane;
     };
 
@@ -167,7 +160,7 @@ private:
     std::size_t send(std::size_t i, const AnyMsg& msg);
     void subscribe(const std::shared_ptr<In>& in);
     void unsubscribe(In& in);
-    // The shared memory link (§4.3 同機快速連線): an input attaches to the ring its sender's flow names; the box's
+    // The shared memory link: an input attaches to the ring its sender's flow names; the box's
     // shm thread takes every ring's messages into receive(), as the data executor does for a subscription
     void attach_shm(const std::shared_ptr<In>& in);
     void check_links(const std::string& source);
@@ -177,8 +170,9 @@ private:
     std::atomic<bool> shm_stop_{false};
     std::mutex shm_mu_;
     void stop_shm();
-    // On the data executor thread: the envelope's header and loss; the rest goes to the input's lane
-    void receive(const std::shared_ptr<In>& in, std::shared_ptr<rclcpp::SerializedMessage> m);
+    // On the data executor thread (a ring's: the shm thread): the envelope's header and loss; the rest goes to the
+    // input's lane. last: the message before it on the same subscription or attachment
+    void receive(const std::shared_ptr<In>& in, In::Seen& last, std::shared_ptr<rclcpp::SerializedMessage> m);
     // On a worker (or inline when the box is not active): deserialize, deliver, note it seen (EOS)
     void deliver(In& in, const rclcpp::SerializedMessage& m);
     void send_ros(std::size_t i, const AnyMsg& msg);
@@ -190,11 +184,12 @@ private:
     std::vector<std::unique_ptr<Out>> outs_;
     std::vector<std::shared_ptr<In>> ins_;
     std::vector<std::unique_ptr<RosOut>> ros_outs_;
-    std::vector<std::shared_ptr<RosIn>> ros_ins_;  // their subs: guarded by a mutex in box_node.cpp (ros_input_publishers)
-    // tf_out ports (§4.12): one /tf and one /tf_static publisher per box; /tf_static resends the full set
+    std::vector<std::shared_ptr<RosIn>>
+        ros_ins_;  // their subs: guarded by a mutex in box_node.cpp (ros_input_publishers)
+    // tf_out ports: one /tf and one /tf_static publisher per box; /tf_static resends the full set
     void send_tf(const RosOut& o, const AnyMsg& msg);
     rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_pub_, tf_static_pub_;
-    // The data executor's one callback group (§8 ROS 邊界的執行緒): subscriptions, services, clients, the flow
+    // The data executor's one callback group: subscriptions, services, clients, the flow
     // and the timers. That executor has one thread, so groups of their own would run nothing in parallel and only
     // make every wait longer. Created in the constructor, before the node joins an executor, and kept while the
     // node lives: Humble's executor does not reliably pick up groups created while it spins, and keeps raw
@@ -205,21 +200,21 @@ private:
     std::map<std::string, geometry_msgs::msg::TransformStamped> tf_static_;  // by child frame
     std::vector<SrvIn> srv_ins_;
     std::vector<SrvOut> srv_outs_;
-    // Taps (§4.10), used on the box's tap thread only (and closed after it stopped)
+    // Taps, used on the box's tap thread only (and closed after it stopped)
     void tap(std::size_t i, const TapEndpoint& ep, const AnyMsg& msg, const std::uint8_t* data, std::size_t size);
     std::unique_ptr<TapRecorder> recorder_;
     std::map<std::size_t, std::shared_ptr<rclcpp::GenericPublisher>> tap_pubs_;
     mutable std::mutex tap_file_mu_;
     std::string tap_file_;
-    // Health (§5): /diagnostics on every change and once a second (a plain publisher: also while inactive, e.g.
+    // Health: /diagnostics on every change and once a second (a plain publisher: also while inactive, e.g.
     // after a stop_box stop); stop_box runs the lifecycle deactivate on a thread of its own
     void publish_diagnostics();
-    // EOS across boxes (§4.3): our outputs' state on /fw/<box>/flow, the senders' states we receive
+    // EOS across boxes: our outputs' state on /fw/<box>/flow, the senders' states we receive
     void publish_flow();
     void on_flow(const std::string& source, const rclcpp::SerializedMessage& m);
-    // mode: job (§4.3): subscribes, then waits for the boxes that receive from this one; false: do not start
+    // mode: job: subscribes, then waits for the boxes that receive from this one; false: do not start
     bool before_start();
-    void wait_acknowledged();         // what was sent is received, before the publishers close
+    void wait_acknowledged();  // what was sent is received, before the publishers close
     std::function<bool()> stop_check_;
     // flow_mu_ held; the inputs that ended are reported after it is released (that may end our outputs)
     void apply_flow(const std::string& source, std::vector<std::size_t>& ended);
@@ -233,8 +228,8 @@ private:
     // cancelled otherwise; arm_eos_timer() (flow_mu_ held) starts it when a target is set
     rclcpp::TimerBase::SharedPtr flow_timer_;
     void arm_eos_timer();
-    rclcpp::JumpHandler::SharedPtr clock_jump_;  // simulated time: PERIOD follows /clock (§4.3)
-    void publish_clock(Time t);                  // an mcap driver's time (§4.7)
+    rclcpp::JumpHandler::SharedPtr clock_jump_;  // simulated time: PERIOD follows /clock
+    void publish_clock(Time t);                  // an mcap driver's time
     std::mutex clock_mu_;
     std::shared_ptr<rclcpp::Publisher<rosgraph_msgs::msg::Clock>> clock_pub_;
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub_;

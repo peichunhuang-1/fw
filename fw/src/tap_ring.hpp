@@ -8,7 +8,7 @@
 
 namespace fw::internal {
 
-// Bounded multi-producer, single-consumer ring for the tap queue (§4.10). Senders claim a slot with a CAS and
+// Bounded multi-producer, single-consumer ring for the tap queue. Senders claim a slot with a CAS and
 // never wait: a full ring refuses the item. Each slot's sequence number says whether it is free for position pos
 // (2 pos) or written (2 pos + 1), after D. Vyukov's bounded queue; doubling keeps the two states apart even with
 // one slot. A sender preempted between claiming and writing its slot holds up only the consumer, which waits for

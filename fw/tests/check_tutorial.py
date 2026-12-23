@@ -12,6 +12,7 @@ For each project of examples/tutorial.yaml (a submodule under examples/):
 A submodule that is not checked out is skipped. Commits the clone does not have are fetched from its origin once
 (`git fetch origin tutorial`); still missing, they fail the check.
 """
+
 import re
 import subprocess
 import sys
@@ -50,7 +51,7 @@ def listings(md):
             k = j + 1
             while k < len(lines) and not lines[k].startswith("```"):
                 k += 1
-            out[m.group(1)] = "\n".join(lines[j + 1:k]) + "\n"
+            out[m.group(1)] = "\n".join(lines[j + 1 : k]) + "\n"
             i = k
         i += 1
     return out
@@ -67,7 +68,9 @@ for project, p in spec.items():
         git(repo, "fetch", "-q", "origin", "tutorial", check=False)
     missing = [k for k, c in commits.items() if git(repo, "cat-file", "-e", c + "^{commit}", check=False).returncode]
     if missing:
-        fail(f"{project}: the clone has no commit for {', '.join(missing)} (git -C examples/{project} fetch origin tutorial)")
+        fail(
+            f"{project}: the clone has no commit for {', '.join(missing)} (git -C examples/{project} fetch origin tutorial)"
+        )
         continue
 
     order = list(commits)
@@ -86,8 +89,10 @@ for project, p in spec.items():
                 if r.returncode:
                     fail(f"{mds[0].relative_to(root)}: shows {path}, which {ch}'s commit does not have")
                 elif r.stdout != text:
-                    fail(f"{mds[0].relative_to(root)}: {path} is not {ch}'s commit's "
-                         f"(git -C examples/{project} show {commits[ch][:7]}:{path})")
+                    fail(
+                        f"{mds[0].relative_to(root)}: {path} is not {ch}'s commit's "
+                        f"(git -C examples/{project} show {commits[ch][:7]}:{path})"
+                    )
                 else:
                     print(f"ok:   {mds[0].relative_to(root)}: {path}")
 
@@ -97,8 +102,10 @@ for project, p in spec.items():
     beyond = set(p.get("beyond") or [])
     extra = [f for f in changed if f not in beyond]
     if extra:
-        fail(f"{project}: main ({head[:7]}) differs from {chapters[-1]}'s commit in files not under beyond: "
-             + ", ".join(extra))
+        fail(
+            f"{project}: main ({head[:7]}) differs from {chapters[-1]}'s commit in files not under beyond: "
+            + ", ".join(extra)
+        )
     else:
         print(f"ok:   {project}: main ({head[:7]}) is {chapters[-1]} but for beyond ({len(changed)} file(s))")
 

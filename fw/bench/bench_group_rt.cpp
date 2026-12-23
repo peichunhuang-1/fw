@@ -1,4 +1,4 @@
-// Suite 1A (plan 2026-12-03 benchmark §2.1): how steadily a control-loop group runs, and what its priority settings
+// Suite 1A: how steadily a control-loop group runs, and what its priority settings
 // buy under load. Not a ctest (its numbers are the machine's); bench/run_bench.py runs it.
 //
 // The loop is the shape of a real one: a device reads (ON_READ) -> an algorithm (the PID) -> an actuator (ON +
@@ -40,7 +40,7 @@
 //                  [--cycles N] [--work-us U]
 //
 // quick: 3 s per case (21 cases, about 1.5 min); standard: 40 s per case (about 15 min). --cycles N runs N cycles
-// per case instead (the plan's 100,000 for a p99.99 that means something: about 100 s per case at 1 kHz).
+// per case instead (100,000 for a p99.99 that means something: about 100 s per case at 1 kHz).
 
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -78,9 +78,9 @@ struct Slot {
     std::atomic<bool> measuring{false};
     std::atomic<std::uint64_t> measured{0};
     std::int64_t period_ns = 0;
-    std::int64_t base_ns = 0;        // the first measured cycle's start on the group's clock
-    std::int64_t read_mono = 0;      // this cycle's read, steady clock
-    std::int64_t last_start = 0;     // the previous cycle's start on the group's clock
+    std::int64_t base_ns = 0;     // the first measured cycle's start on the group's clock
+    std::int64_t read_mono = 0;   // this cycle's read, steady clock
+    std::int64_t last_start = 0;  // the previous cycle's start on the group's clock
     fb::LatencyHistogram start_delay, chain, gap;
     fb::RusageProbe first_ru, last_ru;
     std::vector<std::int64_t> starts, ends;  // each measured cycle's start and end (start + chain), reserved before
@@ -141,8 +141,7 @@ std::atomic<std::int64_t> work_ns{20'000};
 
 void spin_wall(std::int64_t ns) {
     const std::int64_t end = fb::mono_ns() + ns;
-    while (fb::mono_ns() < end) {
-    }
+    while (fb::mono_ns() < end) {}
 }
 
 template <int K>
@@ -563,8 +562,9 @@ int main(int argc, char** argv) {
     fb::name_thread("bench:main");
     fb::Report rep("bench_group_rt");
     if (!fb::release_build()) rep.note("not a Release build: numbers are not comparable");
-    rep.note("start_delay is measured against the group's schedule from its first measured cycle; fw_stats is the "
-             "box's own GroupStats (mean / p95 / max)");
+    rep.note(
+        "start_delay is measured against the group's schedule from its first measured cycle; fw_stats is the "
+        "box's own GroupStats (mean / p95 / max)");
     int failed = 0;
     Noise noise;
     for (int hz : o.rates) {

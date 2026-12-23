@@ -1,4 +1,4 @@
-// The disk–RAM working set (§4.8, M4 S9): fw::WorkingSetLoader in a plugin loads the tiles its focus asks for in
+// The disk–RAM working set: fw::WorkingSetLoader in a plugin loads the tiles its focus asks for in
 // the background, marks what is not in memory, keeps max_tiles (LRU of the tiles not wanted), writes changed tiles
 // back (.partial, rename) and flushes at cleanup; snapshots keep evicted tiles alive. A plugin's PARAMS port is fed
 // from config:// (URI -> URI), and ONE_INSTANCE allows one instance per file in the graph.
@@ -14,6 +14,7 @@
 
 #include <unistd.h>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/param_file.hpp"
@@ -37,6 +38,8 @@ using MapWS = fw::WorkingSet<int, int>;
 FW_REGISTER_TYPE(MapWS, "test/MapWS");
 
 namespace {
+
+using fwtest::wait_until;
 
 std::atomic<int> want_n{3};  // the focus k wants k, k+1, ... (want_n keys)
 std::atomic<int> param_max{-1};
@@ -114,13 +117,14 @@ void take(const int&) {}
 }  // namespace
 
 FW_REGISTER_FS_PLUGIN(MapPlugin, PREFIX("maps"), ONE_INSTANCE, PARAMS(WsParams),
-    ON(("focus", int, trigger, QUEUE(1, drop_oldest), COALESCE), &MapPlugin::on_focus),
-    ON(("edits", Edit, trigger, QUEUE(64, drop_newest)), &MapPlugin::on_edit),
-    ON_EOS(&MapPlugin::on_eos), OUTPUTS(("map", MapWS)),
-    ON_CONFIGURE(&MapPlugin::on_configure), ON_CLEANUP(&MapPlugin::on_cleanup));
+                      ON(("focus", int, trigger, QUEUE(1, drop_oldest), COALESCE), &MapPlugin::on_focus),
+                      ON(("edits", Edit, trigger, QUEUE(64, drop_newest)), &MapPlugin::on_edit),
+                      ON_EOS(&MapPlugin::on_eos), OUTPUTS(("map", MapWS)), ON_CONFIGURE(&MapPlugin::on_configure),
+                      ON_CLEANUP(&MapPlugin::on_cleanup));
 FW_REGISTER_FS_PLUGIN(Vocab, PREFIX("vocab"), ONE_INSTANCE, PARAMS(Plain), OUTPUTS(("v", int, GUARANTEED)),
-    ON_CONFIGURE(&Vocab::on_configure));
-FW_REGISTER_FS_PLUGIN(NoParams, PREFIX("plain"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&NoParams::on_configure));
+                      ON_CONFIGURE(&Vocab::on_configure));
+FW_REGISTER_FS_PLUGIN(NoParams, PREFIX("plain"), OUTPUTS(("v", int, GUARANTEED)),
+                      ON_CONFIGURE(&NoParams::on_configure));
 FW_REGISTER_ALGORITHM(fwd, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(fwd_edit, INPUTS(("x", Edit, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("y", Edit)));
 FW_REGISTER_ALGORITHM(look, INPUTS(("m", MapWS, trigger, QUEUE(256, drop_oldest))), OUTPUTS());
@@ -130,31 +134,16 @@ namespace {
 
 namespace fs = std::filesystem;
 
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_ws_test_" + std::to_string(getpid()));
-    Project(int max_tiles = 3) {
-        fs::create_directories(root / "maps" / "w" / "t");
-        fs::create_directories(root / "config");
-        std::ofstream(root / "config" / "ws.yaml") << "max_tiles: " << max_tiles << "\nbatch: 1\n";
-        for (int k : {1, 2, 3, 4, 5, 6}) std::ofstream(root / "maps" / "w" / "t" / (std::to_string(k) + ".tile")) << k * 10;
+struct Project : fwtest::TempFolder {
+    explicit Project(int max_tiles = 3) : TempFolder("ws_test") {
+        write("config/ws.yaml", "max_tiles: " + std::to_string(max_tiles) + "\nbatch: 1\n");
+        for (int k : {1, 2, 3, 4, 5, 6}) write(file(k), std::to_string(k * 10));
     }
-    ~Project() { fs::remove_all(root); }
-    std::string tile(int k) const {
-        std::ifstream is(root / "maps" / "w" / "t" / (std::to_string(k) + ".tile"));
-        std::string s;
-        std::getline(is, s);
-        return s;
-    }
-};
+    std::string tile(int k) const { return read(file(k)); }
 
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return f();
-}
+private:
+    static std::string file(int k) { return "maps/w/t/" + std::to_string(k) + ".tile"; }
+};
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)
@@ -206,7 +195,7 @@ void reset() {
 TEST_CASE(wanted_tiles_load_in_the_background_with_their_states) {
     reset();
     Project p(4);
-    fs::remove(p.root / "maps" / "w" / "t" / "3.tile");  // absent on disk
+    fs::remove(p.root / "maps" / "w" / "t" / "3.tile");                  // absent on disk
     std::ofstream(p.root / "maps" / "w" / "t" / "2.tile") << "garbage";  // cannot be read
     fw::GraphSpec g;
     map_graph(g, p);
@@ -225,7 +214,8 @@ TEST_CASE(wanted_tiles_load_in_the_background_with_their_states) {
     CHECK(m.find(1) && *m.find(1) == 10 && !m.find(2) && !m.find(3) && m.size() == 1);
     CHECK(m.state(4) == fw::TileState::outside);
     std::string why;
-    CHECK(health_of(c, "maps://w/", &why) == fw::Health::degraded && why.find("cannot read tile file") != std::string::npos);
+    CHECK(health_of(c, "maps://w/", &why) == fw::Health::degraded &&
+          why.find("cannot read tile file") != std::string::npos);
     c.shutdown();
 }
 
@@ -273,13 +263,14 @@ TEST_CASE(edits_are_written_back_and_flushed_at_cleanup) {
     want_n = 2;
     c.push("f.x", fw::make_msg(1, fw::Time{1}));  // 1 2
     CHECK(snap_is([](const MapWS& m) { return m.size() == 2; }));
-    c.push("e.x", fw::make_msg(Edit{1, 11}, fw::Time{2}));    // in memory: replaced whole
-    c.push("e.x", fw::make_msg(Edit{9, 99}, fw::Time{3}));    // a new tile, not wanted
+    c.push("e.x", fw::make_msg(Edit{1, 11}, fw::Time{2}));       // in memory: replaced whole
+    c.push("e.x", fw::make_msg(Edit{9, 99}, fw::Time{3}));       // a new tile, not wanted
     c.push("e.x", fw::make_msg(Edit{2, 0, true}, fw::Time{4}));  // erased: its file goes
     CHECK(snap_is([](const MapWS& m) {
         return m.find(1) && *m.find(1) == 11 && !m.find(2) && m.state(2) == fw::TileState::absent;
     }));
-    CHECK(wait_until([&] { return p.tile(1) == "11" && p.tile(9) == "99" && !fs::exists(p.root / "maps/w/t/2.tile"); }));
+    CHECK(
+        wait_until([&] { return p.tile(1) == "11" && p.tile(9) == "99" && !fs::exists(p.root / "maps/w/t/2.tile"); }));
     // Evicting a changed tile writes it first
     c.push("e.x", fw::make_msg(Edit{9, 98}, fw::Time{5}));
     c.push("f.x", fw::make_msg(4, fw::Time{6}));  // 4 5: 1 and 9 go
@@ -290,7 +281,8 @@ TEST_CASE(edits_are_written_back_and_flushed_at_cleanup) {
     CHECK(c.deactivate() == fw::Result::ok && c.cleanup() == fw::Result::ok);  // stop() flushes
     CHECK(p.tile(4) == "44");
     bool partial = false;
-    for (const auto& e : fs::directory_iterator(p.root / "maps/w/t")) partial = partial || e.path().extension() == ".partial";
+    for (const auto& e : fs::directory_iterator(p.root / "maps/w/t"))
+        partial = partial || e.path().extension() == ".partial";
     CHECK(!partial);
     {
         std::lock_guard<std::mutex> lk(mu);
@@ -392,6 +384,6 @@ TEST_CASE(plugin_params_connections_and_one_instance) {
 }
 
 int main() {
-    fw::register_config_source();  // the graphs here are built in code (§4.8)
+    fw::register_config_source();  // the graphs here are built in code
     return fwtest::run_all();
 }

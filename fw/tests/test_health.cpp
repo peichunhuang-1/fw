@@ -1,4 +1,4 @@
-// Block health and on_error (§5): sources kept apart, exceptions, input_timeout, driver and algorithm restarts
+// Block health and on_error: sources kept apart, exceptions, input_timeout, driver and algorithm restarts
 // (backoff, limits, failures, a stuck handler, deactivate during the backoff, calls of the old instance), stop_box,
 // and the load-time checks.
 
@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
@@ -17,38 +18,8 @@ using namespace std::chrono_literals;
 
 namespace {
 
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(mu);
-        int n = 0;
-        for (const auto& l : lines) n += l.find(part) != std::string::npos;
-        return n;
-    }
-    bool has(const std::string& part) {
-        if (count(part) > 0) return true;
-        std::lock_guard<std::mutex> lk(mu);
-        std::printf("  missing log: %s\n", part.c_str());
-        for (const auto& l : lines) std::printf("    have: %s\n", l.c_str());
-        return false;
-    }
-};
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 5000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
+using fwtest::Logs;
+using fwtest::wait_until;
 
 const fw::BlockHealth* health(const fw::BoxStats& s, const std::string& block) {
     for (const auto& h : s.health)
@@ -168,16 +139,14 @@ struct Global {
 
 }  // namespace
 
-// input_timeout after EOS (§5): a driver that ends once let go, one that runs until the box stops
+// input_timeout after EOS: a driver that ends once let go, one that runs until the box stops
 std::atomic<bool> end_gate{false};
 void gated_end(fw::DriverContext& ctx) {
-    while (!end_gate && ctx.sleep_for(std::chrono::milliseconds(5))) {
-    }
+    while (!end_gate && ctx.sleep_for(std::chrono::milliseconds(5))) {}
     if (ctx.ok()) ctx.eos();
 }
 void forever(fw::DriverContext& ctx) {
-    while (ctx.sleep_for(std::chrono::milliseconds(50))) {
-    }
+    while (ctx.sleep_for(std::chrono::milliseconds(50))) {}
 }
 struct Two {
     void on_x(const int&) {}
@@ -338,7 +307,8 @@ TEST_CASE(stuck_handler_gives_up_the_restart) {
     fw::Container c(g, {nullptr, logs.sink()});
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     c.push("w.x", fw::make_msg(-2, fw::Time{1}));  // reports error, then hangs 400 ms
-    CHECK(wait_until([&] { return logs.count("restart given up: a handler did not return within stop_timeout") == 1; }));
+    CHECK(
+        wait_until([&] { return logs.count("restart given up: a handler did not return within stop_timeout") == 1; }));
     CHECK(c.wait_quiescent(2s));
     c.push("w.x", fw::make_msg(7, fw::Time{2}));  // the old instance goes on
     CHECK(c.wait_quiescent(2s));
@@ -473,10 +443,12 @@ TEST_CASE(input_timeout_stops_with_eos) {
         g.block("t").input_timeout["y"] = 50ms;
         fw::Container c(g, {nullptr, logs.sink()});
         CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
-        CHECK(wait_until([&] {
-            const auto m = message(c, "t");
-            return m.find("'x'") != std::string::npos && m.find("'y'") != std::string::npos;
-        }, 2000ms));
+        CHECK(wait_until(
+            [&] {
+                const auto m = message(c, "t");
+                return m.find("'x'") != std::string::npos && m.find("'y'") != std::string::npos;
+            },
+            2000ms));
         end_gate = true;
         CHECK(wait_until([&] { return message(c, "t") == "no data on 'y' for more than 50.0 ms"; }, 2000ms));
         std::this_thread::sleep_for(200ms);  // and x does not come back
@@ -523,7 +495,7 @@ TEST_CASE(on_error_load_checks) {
     CHECK(has(e, "block 'gl': on_error: restart cannot rebuild a block that declares RESTART_PROCESS"));
     CHECK(has(e, "block 'm': restart_backoff, max_restarts and restart_window apply with on_error: restart"));
     CHECK(has(e, "block 'm': input_timeout on 'y', which is not a trigger or sync input"));
-    fw::GraphSpec c;  // on_crash (§5): the box's backoff is the user's to choose, as for on_error
+    fw::GraphSpec c;  // on_crash: the box's backoff is the user's to choose, as for on_error
     c.box("b").restart_on_crash = true;
     c.add("w", "Worker", "b");
     CHECK(has(errors(c), "box 'b': on_crash: restart needs restart_backoff"));

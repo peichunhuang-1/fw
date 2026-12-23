@@ -1,30 +1,47 @@
 // A parameter file's first text, from the structure that reads it: every field with its default, and what it is in a
-// comment. The manifest has the structures (§4.8); nothing here is guessed, so a field without a default has no value.
+// comment. The manifest has the structures; nothing here is guessed, so a field without a default has no value.
+import { snakeCase } from "../shared/spec_model";
+
 export interface ParamsField {
   key: string;
   group: string;
-  type: string;  // a nested structure's is that structure's name
-  default: string | null;  // as YAML writes it
+  type: string; // a nested structure's is that structure's name
+  default: string | null; // as YAML writes it
   min: number | null;
   max: number | null;
   desc: string;
-  unit?: string;  // FW_HARDWARE (plan isaac-sim D10)
+  unit?: string; // FW_HARDWARE
 }
 export interface ParamsSchema {
   type: string;
-  hardware?: boolean;  // FW_HARDWARE: its values are the robot's (robot://)
+  hardware?: boolean; // FW_HARDWARE: its values are the robot's (robot://)
   fields: ParamsField[];
 }
 
-function fieldLines(schema: ParamsSchema, schemas: ReadonlyMap<string, ParamsSchema>, indent: string, seen: ReadonlySet<string>): string[] {
+function fieldLines(
+  schema: ParamsSchema,
+  schemas: ReadonlyMap<string, ParamsSchema>,
+  indent: string,
+  seen: ReadonlySet<string>,
+): string[] {
   const out: string[] = [];
   for (const f of schema.fields) {
     const nested = schemas.get(f.type);
     if (nested && !seen.has(f.type)) {
-      out.push(`${indent}${f.key}:${f.desc ? `  # ${f.desc}` : ""}`, ...fieldLines(nested, schemas, indent + "  ", new Set([...seen, f.type])));
+      out.push(
+        `${indent}${f.key}:${f.desc ? `  # ${f.desc}` : ""}`,
+        ...fieldLines(nested, schemas, indent + "  ", new Set([...seen, f.type])),
+      );
       continue;
     }
-    const range = f.min !== null && f.max !== null ? `, ${f.min} .. ${f.max}` : f.min !== null ? `, from ${f.min}` : f.max !== null ? `, up to ${f.max}` : "";
+    const range =
+      f.min !== null && f.max !== null
+        ? `, ${f.min} .. ${f.max}`
+        : f.min !== null
+          ? `, from ${f.min}`
+          : f.max !== null
+            ? `, up to ${f.max}`
+            : "";
     const what = `${f.default === null ? "required: " : ""}${f.type}${range}${f.desc ? `: ${f.desc}` : ""}`;
     out.push(`${indent}${f.key}:${f.default === null ? "" : ` ${f.default}`}  # ${what}`);
   }
@@ -79,21 +96,7 @@ function yamlDefaultText(v: unknown): string | null {
   return null;
 }
 
-function toSnakeName(name: string): string {
-  let out = "";
-  for (let i = 0; i < name.length; i++) {
-    const c = name[i];
-    if (c >= "A" && c <= "Z") {
-      if (i > 0 && name[i - 1] !== "_" && !(name[i - 1] >= "A" && name[i - 1] <= "Z")) out += "_";
-      out += c.toLowerCase();
-    } else {
-      out += c;
-    }
-  }
-  return out;
-}
-
-// Builds a starter `config/<snake>.yaml` for a newly created FW_PARAMS spec (block editor plan 2a.4, D2).
+// Builds a starter `config/<snake>.yaml` for a newly created FW_PARAMS spec.
 export function paramsConfigYamlFromSpec(
   spec: Record<string, unknown>,
   packageName: string,
@@ -128,5 +131,5 @@ export function paramsConfigYamlFromSpec(
   const schema: ParamsSchema = { type: typeId, fields };
   const text = paramsFileText([{ scope: "", type: typeId }], new Map([[typeId, schema]]));
   if (text === null) return null;
-  return { rel: `config/${toSnakeName(name)}.yaml`, text };
+  return { rel: `config/${snakeCase(name)}.yaml`, text };
 }

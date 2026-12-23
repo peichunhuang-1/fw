@@ -1,4 +1,4 @@
-// ROS boundary blocks over ROS 2 (§4.7 §4.12): the header.stamp position probe of stamp: envelope, and
+// ROS boundary blocks over ROS 2: the header.stamp position probe of stamp: envelope, and
 // ROS inputs / outputs against an external rclcpp node. Built only with ROS 2, fw_msgs and fw_test_msgs.
 
 #include <algorithm>
@@ -29,6 +29,7 @@
 #include "fw/ros/msgs/image.hpp"
 #endif
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -41,7 +42,9 @@ using FixedHeader = fw_test_msgs::msg::FixedHeader;
 
 namespace {
 
-// Zeroes header.stamp on purpose (content, §4.3): stamp: envelope restores the envelope stamp on the way out
+using fwtest::wait_until;
+
+// Zeroes header.stamp on purpose (content): stamp: envelope restores the envelope stamp on the way out
 void pose_zero(const PoseStamped& p, PoseStamped& out) {
     out = p;
     out.header.stamp.sec = 0;
@@ -85,25 +88,21 @@ FW_REGISTER_ALGORITHM(slow_sink, INPUTS(("x", SlowInt, trigger)));
 FW_REGISTER_ALGORITHM(fast_sink, INPUTS(("x", Int32, trigger, QUEUE(16, drop_oldest))));
 
 FW_REGISTER_ROS_INPUT(pose_in, OUTPUTS(("pose", PoseStamped), ("plain", Int32)));
-FW_REGISTER_ROS_OUTPUT(pose_out, INPUTS(("env", PoseStamped, trigger), ("msg", PoseStamped, trigger), ("plain", Int32, trigger)));
-FW_REGISTER_ALGORITHM(pose_zero, INPUTS(("p", PoseStamped, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", PoseStamped)));
+FW_REGISTER_ROS_OUTPUT(pose_out,
+                       INPUTS(("env", PoseStamped, trigger), ("msg", PoseStamped, trigger), ("plain", Int32, trigger)));
+FW_REGISTER_ALGORITHM(pose_zero, INPUTS(("p", PoseStamped, trigger, QUEUE(8, drop_oldest))),
+                      OUTPUTS(("out", PoseStamped)));
 
 namespace {
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 10000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return pred();
-}
 
 template <class W>
 std::vector<std::uint8_t> to_bytes(const W& v, const fw::Time* stamp) {
     std::vector<std::uint8_t> b;
     fw::detail::codec_for<W>()->to_cdr(
-        &v, stamp, [](void* c, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); },
+        &v, stamp,
+        [](void* c, const std::uint8_t* d, std::size_t n) {
+            static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
+        },
         &b);
     return b;
 }
@@ -258,9 +257,7 @@ TEST_CASE(envelope_stamp_on_the_serialized_form) {
     try {
         const fw::Time neg{-1};
         to_bytes(pose(1, 2, 3), &neg);
-    } catch (const std::runtime_error& e) {
-        threw = std::string(e.what()).find("negative stamp") != std::string::npos;
-    }
+    } catch (const std::runtime_error& e) { threw = std::string(e.what()).find("negative stamp") != std::string::npos; }
     CHECK(threw);
 #ifdef FW_TEST_IMAGE
     {  // TypeAdapter types: written on the converted message
@@ -279,7 +276,10 @@ TEST_CASE(external_topics_end_to_end) {
     bind(g, "out", "env", "/e2e/env");
     bind(g, "out", "msg", "/e2e/msg", fw::RosStamp::message);
     bind(g, "out", "plain", "/e2e/plain_out");
-    g.connect("in.pose", "z.p").connect("z.out", "out.env").connect("z.out", "out.msg").connect("in.plain", "out.plain");
+    g.connect("in.pose", "z.p")
+        .connect("z.out", "out.env")
+        .connect("z.out", "out.msg")
+        .connect("in.plain", "out.plain");
     auto box = std::make_shared<fw::ros::BoxNode>(g, "", rclcpp::NodeOptions());
     External ext("e2e_ext");
     ext.listen_pose("/e2e/env");
@@ -305,7 +305,8 @@ TEST_CASE(external_topics_end_to_end) {
         return ext.ints.size() == 1;
     }));
     const auto env = ext.poses_on("/e2e/env"), msg = ext.poses_on("/e2e/msg");
-    CHECK(env.size() == 1 && stamp_is(env[0], 7, 500) && env[0].pose.position.x == 2.0 && env[0].header.frame_id == "map");
+    CHECK(env.size() == 1 && stamp_is(env[0], 7, 500) && env[0].pose.position.x == 2.0 &&
+          env[0].header.frame_id == "map");
     CHECK(msg.size() == 1 && stamp_is(msg[0], 0, 0) && msg[0].pose.position.x == 2.0);  // as the handler wrote it
     {
         std::lock_guard<std::mutex> lk(ext.mu);
@@ -324,7 +325,7 @@ TEST_CASE(external_topics_end_to_end) {
     CHECK(wait_until([&] { return pub->get_subscription_count() == 0 && ipub->get_subscription_count() == 0; }));
 }
 
-// The ROS boundary's ingress (§8 ROS 邊界的執行緒): with one executor thread, as fw_container's data thread, a
+// The ROS boundary's ingress: with one executor thread, as fw_container's data thread, a
 // message slow to deserialize does not hold up another topic of the box: the callback hands the bytes to a worker
 TEST_CASE(a_slow_message_does_not_hold_up_other_topics) {
     fw::GraphSpec g;
@@ -422,7 +423,7 @@ void health_flip(fw::Context& ctx, const int& x) {
 FW_REGISTER_ALGORITHM(health_flip, INPUTS(("x", int, trigger, QUEUE(4, drop_oldest))));
 
 TEST_CASE(health_on_diagnostics_and_stop_box) {
-    // Block health reaches /diagnostics; on_error: stop_box takes the lifecycle node to inactive (§5)
+    // Block health reaches /diagnostics; on_error: stop_box takes the lifecycle node to inactive
     fw::GraphSpec g;
     g.box("hb");
     g.add("r", "health_flip", "hb");
@@ -458,8 +459,10 @@ TEST_CASE(health_on_diagnostics_and_stop_box) {
         CHECK(has_source);
     }
     box->box().push("r.x", fw::make_msg(2, fw::Time{2}));
-    CHECK(wait_until([&] { return box->get_current_state().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE; }));
-    CHECK(saw("fw/hb", diagnostic_msgs::msg::DiagnosticStatus::ERROR, "stopped: block 'r' entered error (on_error: stop_box)"));
+    CHECK(wait_until(
+        [&] { return box->get_current_state().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE; }));
+    CHECK(saw("fw/hb", diagnostic_msgs::msg::DiagnosticStatus::ERROR,
+              "stopped: block 'r' entered error (on_error: stop_box)"));
     box->shutdown();
 }
 
@@ -480,7 +483,7 @@ FW_REGISTER_ALGORITHM(sim_tick, OUTPUTS(("out", int)), PERIOD(10ms));
 FW_REGISTER_ALGORITHM(sim_sink, INPUTS(("x", int, trigger, QUEUE(256, drop_oldest))));
 
 TEST_CASE(period_follows_clock) {
-    // use_sim_time: PERIOD ticks on /clock and stops while it pauses (§4.3)
+    // use_sim_time: PERIOD ticks on /clock and stops while it pauses
     fw::GraphSpec g;
     g.box("sim");
     g.add("t", "sim_tick", "sim").add("s", "sim_sink", "sim").connect("t.out", "s.x");

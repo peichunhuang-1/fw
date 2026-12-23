@@ -20,7 +20,7 @@ struct Actuator {
     void safe_stop(fw::StopReason, fw::Optional<int>& out) { out = 0; }
 };
 
-struct EstopActuator {  // its estop input is handled when it comes, not in a cycle (§4.7)
+struct EstopActuator {  // its estop input is handled when it comes, not in a cycle
     void on_cmd(const int& v, fw::Optional<int>& out) { out = v; }
     bool on_estop(const bool& e) { return e; }
     void safe_stop(fw::StopReason, fw::Optional<int>& out) { out = 0; }
@@ -48,7 +48,8 @@ FW_REGISTER_ALGORITHM(Sink, INPUTS(("x", int, trigger)));
 FW_REGISTER_ALGORITHM(Syncer, INPUTS(("a", int, sync), ("b", int, sync)));
 FW_REGISTER_ALGORITHM_CLASS(Actuator, OUTPUTS(("out", int)), ON(("cmd", int, trigger), &Actuator::on_cmd, EMITS("out")),
                             SAFE_STOP(&Actuator::safe_stop, EMITS("out")));
-FW_REGISTER_ALGORITHM_CLASS(EstopActuator, OUTPUTS(("out", int)), ON(("cmd", int, trigger), &EstopActuator::on_cmd, EMITS("out")),
+FW_REGISTER_ALGORITHM_CLASS(EstopActuator, OUTPUTS(("out", int)),
+                            ON(("cmd", int, trigger), &EstopActuator::on_cmd, EMITS("out")),
                             ON_EMERGENCY(("estop", bool, trigger), &EstopActuator::on_estop),
                             SAFE_STOP(&EstopActuator::safe_stop, EMITS("out")));
 FW_REGISTER_ALGORITHM_CLASS(JointActuator, OUTPUTS(("out", JointState)),

@@ -22,5 +22,5 @@
 #include "fw/type_id.hpp"
 #include "fw/working_set.hpp"
 
-// Msg<T> in port parameter signatures (§4.2)
+// Msg<T> in port parameter signatures
 using fw::Msg;

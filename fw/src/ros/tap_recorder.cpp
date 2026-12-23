@@ -24,9 +24,9 @@
 namespace fw::ros {
 namespace {
 
-const std::set<std::string> kPrimitives = {"bool",   "byte",   "char",   "float32", "float64", "int8",
-                                           "uint8",  "int16",  "uint16", "int32",   "uint32",  "int64",
-                                           "uint64", "string", "wstring", "time",   "duration"};
+const std::set<std::string> kPrimitives = {"bool",   "byte",   "char",    "float32", "float64", "int8",
+                                           "uint8",  "int16",  "uint16",  "int32",   "uint32",  "int64",
+                                           "uint64", "string", "wstring", "time",    "duration"};
 
 // The .msg text of "pkg/Type" (or "pkg/msg/Type"); empty when not found
 std::string load_msg(const std::string& pkg, const std::string& name) {
@@ -37,9 +37,7 @@ std::string load_msg(const std::string& pkg, const std::string& name) {
         std::stringstream ss;
         ss << f.rdbuf();
         return ss.str();
-    } catch (const std::exception&) {
-        return {};
-    }
+    } catch (const std::exception&) { return {}; }
 }
 
 // The non-primitive field types of a .msg text, as "pkg/Type"
@@ -150,8 +148,8 @@ struct TapRecorder::Impl {
     std::string path;
     mcap::McapWriter writer;
     bool open = false;
-    int lock_fd = -1;  // flock on the .partial while it is written
-    std::map<std::string, mcap::SchemaId> schemas;  // by type
+    int lock_fd = -1;                                 // flock on the .partial while it is written
+    std::map<std::string, mcap::SchemaId> schemas;    // by type
     std::map<std::size_t, mcap::ChannelId> channels;  // by tap index
     std::map<std::size_t, std::uint32_t> sequence;
     std::uint64_t bytes = 0;
@@ -160,7 +158,7 @@ struct TapRecorder::Impl {
     void ensure_open() {
         if (open) return;
         std::filesystem::create_directories(std::filesystem::path(path).parent_path());
-        // Held until the file has its final name: fw rec tells a recording from a cut-off one by it (§6 M9 S1b-5).
+        // Held until the file has its final name: fw rec tells a recording from a cut-off one by it.
         // Taken before the writer opens the file, so no moment shows an unlocked .partial of a live writer.
         lock_fd = ::open((path + ".partial").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
         if (lock_fd < 0) throw std::runtime_error("cannot create " + path + ".partial: " + std::strerror(errno));
@@ -183,11 +181,12 @@ struct TapRecorder::Impl {
         chunk_open = false;
         chunk_bytes = 0;
         if (!run) return;
-        // Self-describing (§6 M9 D1, D2, D4, R4): read back from the summary, no project needed
+        // Self-describing: read back from the summary, no project needed
         mcap::Metadata meta;
         meta.name = "fw_run";
         for (const auto& [k, v] : run->run) meta.metadata[k] = v;
-        if (const auto ms = writer.write(meta); !ms.ok()) throw std::runtime_error("cannot write " + path + ".partial: " + ms.message);
+        if (const auto ms = writer.write(meta); !ms.ok())
+            throw std::runtime_error("cannot write " + path + ".partial: " + ms.message);
         for (const auto& a : run->attachments) {
             mcap::Attachment at;
             at.name = a.name;
@@ -206,17 +205,20 @@ struct TapRecorder::Impl {
         if (s == schemas.end()) {
             const std::string def = message_definition(schema_type);
             if (def.empty() && warn)
-                warn("tap: no .msg definition found for " + schema_type + "; it is recorded, but tools such as Foxglove "
+                warn("tap: no .msg definition found for " + schema_type +
+                     "; it is recorded, but tools such as Foxglove "
                      "cannot decode it");
             mcap::Schema schema(schema_type, "ros2msg", def);
             writer.addSchema(schema);
             s = schemas.emplace(schema_type, schema.id).first;
         }
-        mcap::KeyValueMap meta{{"fw_tap", "1"},      {"fw_box", box},
-                               {"fw_block", ep.block}, {"fw_port", ep.port},
+        mcap::KeyValueMap meta{{"fw_tap", "1"},
+                               {"fw_box", box},
+                               {"fw_block", ep.block},
+                               {"fw_port", ep.port},
                                {"fw_type", std::string(ep.type)}};
         if (ep.view) meta["fw_view"] = "1";
-        if (ep.resource) meta["fw_resource"] = "1";  // a resource tap: sampled states (§4.10)
+        if (ep.resource) meta["fw_resource"] = "1";  // a resource tap: sampled states
         mcap::Channel ch(ep.topic, "cdr", s->second, meta);
         writer.addChannel(ch);
         channels[tap] = ch.id;
@@ -285,12 +287,14 @@ void TapRecorder::close() {
         impl_->writer.close();
     } catch (const std::exception& e) {
         complete = false;
-        if (impl_->warn) impl_->warn(std::string("tap: the recording is not complete, it stays a .partial: ") + e.what());
+        if (impl_->warn)
+            impl_->warn(std::string("tap: the recording is not complete, it stays a .partial: ") + e.what());
     }
     if (complete) {
         std::error_code ec;
         std::filesystem::rename(impl_->path + ".partial", impl_->path, ec);  // complete: under its name (out:// rules)
-        if (ec && impl_->warn) impl_->warn("tap: cannot rename " + impl_->path + ".partial to its name: " + ec.message());
+        if (ec && impl_->warn)
+            impl_->warn("tap: cannot rename " + impl_->path + ".partial to its name: " + ec.message());
     }
     if (impl_->lock_fd >= 0) ::close(impl_->lock_fd);  // after the rename: never an unlocked .partial of a live writer
     impl_->lock_fd = -1;

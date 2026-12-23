@@ -1,4 +1,4 @@
-// Compile-fail cases for .msg types (§4.5) and ROS boundary blocks (§4.7 §4.12); built only with ROS 2, each case as its own object target.
+// Compile-fail cases for .msg types and ROS boundary blocks; built only with ROS 2, each case as its own object target.
 
 #include <std_msgs/msg/header.hpp>
 #include <std_msgs/msg/int32.hpp>

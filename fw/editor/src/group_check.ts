@@ -1,4 +1,4 @@
-// What fw check would refuse of a control-loop group (§4.3 groups), said while the blocks are chosen, before anything is
+// What fw check would refuse of a control-loop group, said while the blocks are chosen, before anything is
 // written. The same rules as validate.cpp's check_groups, from what the canvas knows (the manifest's ports and handlers).
 import type { GraphView } from "../shared/protocol";
 
@@ -9,7 +9,8 @@ export function groupProblem(graph: GraphView, members: string[], own: string | 
   const notBlock = members.find((_, i) => !blocks[i]);
   if (notBlock !== undefined) return `'${notBlock}' is not a block: a group runs blocks`;
   const boxes = new Set(blocks.map((b) => b!.box));
-  if (boxes.size > 1) return `the blocks are in ${[...boxes].map((b) => `'${b}'`).join(" and ")}: a group runs in one box, on one thread`;
+  if (boxes.size > 1)
+    return `the blocks are in ${[...boxes].map((b) => `'${b}'`).join(" and ")}: a group runs in one box, on one thread`;
   for (const b of blocks.map((x) => x!)) {
     const other = graph.groups.find((g) => g.id !== own && g.blocks.includes(b.id));
     if (other) return `'${b.id}' is in group '${other.id}': a block runs in one group`;
@@ -20,7 +21,8 @@ export function groupProblem(graph: GraphView, members: string[], own: string | 
     for (const h of b.handlers) {
       const sync = h.kind === "data" && h.triggers.some((t) => b.inputs.find((p) => p.name === t)?.trigger === "sync");
       const why = h.kind === "reply" ? "CALLS" : h.kind === "serve" ? "SERVES" : sync ? "ON_SYNC" : null;
-      if (why) return `'${b.id}' has ${why}, which keeps its own timing; a group's blocks run when the cycle reaches them`;
+      if (why)
+        return `'${b.id}' has ${why}, which keeps its own timing; a group's blocks run when the cycle reaches them`;
     }
   }
   // A cycle starts with its devices' reads and its members' PERIOD handlers (once a cycle): without either, none would run
@@ -33,7 +35,7 @@ export function groupProblem(graph: GraphView, members: string[], own: string | 
     if (!graph.blocks.some((b) => b.id === e.source)) continue;
     const target = graph.blocks.find((b) => b.id === e.target);
     const port = target?.inputs.find((p) => p.name === e.targetPort && p.role === "input");
-    // An actuator's emergency input may come from anywhere: it is handled when it comes, not in a cycle (§4.7)
+    // An actuator's emergency input may come from anywhere: it is handled when it comes, not in a cycle
     if (target?.handlers.some((h) => h.emergency && h.triggers.includes(e.targetPort!))) continue;
     if (port && port.trigger !== "latest")
       return `'${e.target}.${e.targetPort}' is triggered by '${e.from}', outside the group: put '${e.source}' in it too, or make the input latest`;
@@ -51,7 +53,9 @@ export function groupNameProblem(name: string, taken: string[]): string | null {
 export function jitterProblem(v: string): string | null {
   const t = v.trim().replace(/%$/, "");
   const n = Number(t);
-  return t !== "" && Number.isFinite(n) && n > 0 && n <= 100 ? null : "a part of the period, more than 0% and at most 100%, as 10%";
+  return t !== "" && Number.isFinite(n) && n > 0 && n <= 100
+    ? null
+    : "a part of the period, more than 0% and at most 100%, as 10%";
 }
 
 export function intProblem(v: string, min: number, max: number | null): string | null {

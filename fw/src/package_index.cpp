@@ -22,9 +22,9 @@ namespace {
 
 namespace fs = std::filesystem;
 
-void check_manifest_abi(const YAML::Node& m, int mf_ver, std::string& status, std::string& detail) {
+void check_manifest_abi(const YAML::Node& m, std::string& status, std::string& detail) {
     if (!m["abi"] || !m["abi"].IsMap()) {
-        status = (mf_ver <= 1) ? "v1-legacy" : "unknown";
+        status = "unknown";
         return;
     }
     const auto abi = m["abi"];
@@ -32,7 +32,7 @@ void check_manifest_abi(const YAML::Node& m, int mf_ver, std::string& status, st
     const std::string arch = abi["arch"] ? abi["arch"].as<std::string>("") : "";
     const std::string comp = abi["compiler"] ? abi["compiler"].as<std::string>("") : "";
     if (ver == static_cast<long long>(kAbiTag.version) && arch == kAbiTag.arch && comp == kAbiTag.compiler) {
-        status = (mf_ver <= 1) ? "v1-legacy" : "ok";
+        status = "ok";
         return;
     }
     status = "mismatch";
@@ -44,16 +44,16 @@ void check_manifest_abi(const YAML::Node& m, int mf_ver, std::string& status, st
 
 PackageIndex read_package_index(const std::string* prefixes) {
     PackageIndex idx;
-    std::string list;
-    if (prefixes) list = *prefixes;
-    else if (const char* env = std::getenv("AMENT_PREFIX_PATH")) list = env;
-    std::stringstream ss(list);
-    for (std::string p; std::getline(ss, p, ':');)
-        if (!p.empty()) idx.prefixes.push_back(p);
+    if (!prefixes) {
+        idx.prefixes = internal::ament_prefixes();
+    } else {
+        for (auto& p : internal::split(*prefixes, ':'))
+            if (!p.empty()) idx.prefixes.push_back(std::move(p));
+    }
 
-    std::map<std::string, std::size_t> pkg_index;    // package -> index in idx.packages
-    std::map<std::string, std::string> block_owner;  // block -> package
-    std::map<std::string, std::string> prefix_owner; // filesystem plugin prefix -> package
+    std::map<std::string, std::size_t> pkg_index;     // package -> index in idx.packages
+    std::map<std::string, std::string> block_owner;   // block -> package
+    std::map<std::string, std::string> prefix_owner;  // filesystem plugin prefix -> package
     for (const auto& prefix : idx.prefixes) {
         const fs::path dir = fs::path(prefix) / "share" / "ament_index" / "resource_index" / "fw_blocks";
         std::error_code ec;
@@ -75,13 +75,11 @@ PackageIndex read_package_index(const std::string* prefixes) {
                     try {
                         const YAML::Node sm = YAML::Load(raw);
                         if (sm.IsMap()) {
-                            const int sv = sm["fw_manifest"] ? sm["fw_manifest"].as<int>(1) : 1;
                             if (sm["version"] && sm["version"].IsScalar()) sh.version = sm["version"].as<std::string>();
                             std::string detail;
-                            check_manifest_abi(sm, sv, sh.abi_status, detail);
+                            check_manifest_abi(sm, sh.abi_status, detail);
                         }
-                    } catch (const std::exception&) {
-                    }
+                    } catch (const std::exception&) {}
                 }
                 idx.packages[seen_it->second].shadowed.push_back(std::move(sh));
                 continue;
@@ -97,7 +95,7 @@ PackageIndex read_package_index(const std::string* prefixes) {
                     throw std::runtime_error("not an fw manifest");
                 pm.manifest_version = m["fw_manifest"] ? m["fw_manifest"].as<int>(1) : 1;
                 if (m["version"] && m["version"].IsScalar()) pm.version = m["version"].as<std::string>();
-                check_manifest_abi(m, pm.manifest_version, pm.abi_status, pm.abi_detail);
+                check_manifest_abi(m, pm.abi_status, pm.abi_detail);
                 if (m["cmake"] && m["cmake"].IsMap()) {
                     if (m["cmake"]["package"] && m["cmake"]["package"].IsScalar())
                         pm.cmake_package = m["cmake"]["package"].as<std::string>();
@@ -133,14 +131,18 @@ PackageIndex read_package_index(const std::string* prefixes) {
                 }
                 if (m["blocks"] && m["blocks"].IsSequence())
                     for (const auto& b : m["blocks"]) {
-                        if (!b["kind"] || b["kind"].as<std::string>() != "fs_plugin" || !b["prefix"] || !b["prefix"].IsScalar())
+                        if (!b["kind"] || b["kind"].as<std::string>() != "fs_plugin" || !b["prefix"] ||
+                            !b["prefix"].IsScalar())
                             continue;
-                        const std::string plug_prefix = b["prefix"].as<std::string>(), name = b["name"].as<std::string>();
-                        if (auto lib = pm.blocks.find(name); lib != pm.blocks.end()) pm.plugins[plug_prefix] = lib->second;
+                        const std::string plug_prefix = b["prefix"].as<std::string>(),
+                                          name = b["name"].as<std::string>();
+                        if (auto lib = pm.blocks.find(name); lib != pm.blocks.end())
+                            pm.plugins[plug_prefix] = lib->second;
                         auto [it, fresh] = prefix_owner.emplace(plug_prefix, pkg);
                         if (!fresh && it->second != pkg)
-                            idx.errors.push_back("filesystem plugin prefix " + plug_prefix + ":// is declared by two packages, '" +
-                                                 it->second + "' and '" + pkg + "'");
+                            idx.errors.push_back("filesystem plugin prefix " + plug_prefix +
+                                                 ":// is declared by two packages, '" + it->second + "' and '" + pkg +
+                                                 "'");
                     }
             } catch (const std::exception& e) {
                 idx.errors.push_back("package '" + pkg + "': cannot read its manifest " + pm.manifest_path + " (" +
@@ -197,7 +199,7 @@ std::optional<std::string> resolve_pkg_uri(const PackageIndex& index, const std:
 
 namespace {
 
-// The built-in tree nodes (§4.13), for the tree editor's palette and property panel. Names are identifiers: no
+// The built-in tree nodes, for the tree editor's palette and property panel. Names are identifiers: no
 // escaping needed.
 std::string bt_builtins_json() {
     std::string out = "[";
@@ -236,7 +238,8 @@ std::string merged_manifest(const PackageIndex& index) {
 
 std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, const GraphSpec& graph) {
     std::vector<Diagnostic> errors;
-    std::function<bool(const TreeNode&, const std::string&)> has_leaf = [&](const TreeNode& n, const std::string& type) {
+    std::function<bool(const TreeNode&, const std::string&)> has_leaf = [&](const TreeNode& n,
+                                                                            const std::string& type) {
         if (!n.builtin && n.kind == type) return true;
         if (n.subtree && has_leaf(n.subtree->root, type)) return true;
         for (const auto& c : n.children)
@@ -252,7 +255,7 @@ std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, 
     };
     std::map<std::string, std::vector<std::string>> by_library;  // library -> blocks the graph needs from it
     std::set<std::string> types;
-    // Behavior blocks (§4.13): the BT algorithms of their trees and SubTrees, not the tree file itself
+    // Behavior blocks: the BT algorithms of their trees and SubTrees, not the tree file itself
     std::function<void(const TreeNode&)> leaves = [&](const TreeNode& n) {
         if (!n.builtin && !n.kind.empty()) types.insert(n.kind);
         if (n.subtree) leaves(n.subtree->root);
@@ -262,10 +265,10 @@ std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, 
         if (b.tree) leaves(b.tree->root);
         else if (b.kind != "tree" && !b.type.empty()) types.insert(b.type);  // empty: only in the simulated world
     }
-    // URI connections (§4.8): the library of each prefix's plugin; an unknown prefix is reported with the graph
+    // URI connections: the library of each prefix's plugin; an unknown prefix is reported with the graph
     const auto known = Registry::instance().prefixes();
     for (const auto& e : graph.edges)
-        for (const std::string* end : {&e.from, &e.to}) {  // from: a source; to: a write (§4.8)
+        for (const std::string* end : {&e.from, &e.to}) {  // from: a source; to: a write
             const auto sep = end->find("://");
             if (sep == std::string::npos) continue;
             const std::string prefix = end->substr(0, sep);
@@ -282,7 +285,8 @@ std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, 
             std::string searched;
             for (const auto& p : index.packages) searched += (searched.empty() ? "" : ", ") + p.package;
             error("block type '" + type + "' is in no package's manifest (searched: " +
-                      (searched.empty() ? "no fw packages; source install/setup.bash" : searched) + ")", type);
+                      (searched.empty() ? "no fw packages; source install/setup.bash" : searched) + ")",
+                  type);
             continue;
         }
         by_library[lib].push_back(type);
@@ -293,8 +297,10 @@ std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, 
         if (!r.ok) continue;
         for (const auto& type : needed)
             if (!Registry::instance().find(type))
-                error("'" + lib + "' does not register block '" + type +
-                          "' although its package's manifest lists it; the manifest is out of date, rebuild the package", type);
+                error(
+                    "'" + lib + "' does not register block '" + type +
+                        "' although its package's manifest lists it; the manifest is out of date, rebuild the package",
+                    type);
     }
     return errors;
 }

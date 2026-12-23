@@ -1,4 +1,4 @@
-// The extension host's one connection to fw_agent (§4.11): one JSON message per line. Replies come in the order of the
+// The extension host's one connection to fw_agent: one JSON message per line. Replies come in the order of the
 // requests and have no op; what is pushed has one. Started when it does not answer, connected again when it goes away.
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
@@ -9,15 +9,15 @@ import type { CrashRecord } from "../shared/protocol";
 
 const RETRY_MS = 1000;
 const LISTEN_WAIT_MS = 3000;
-const CRASH_LIMIT = 50;  // as many as the agent keeps
+const CRASH_LIMIT = 50; // as many as the agent keeps
 
 export interface BoxInfo {
   box: string;
   pid: number;
-  graph: string;      // absolute
-  sha256: string;     // of its text when the box read it
-  launch_pid: number | null;  // the fw launch that started it; none when something else did
-  session?: string;  // the folder it records to (plan 2026-12-07 §1.3 C); none or empty: not told
+  graph: string; // absolute
+  sha256: string; // of its text when the box read it
+  launch_pid: number | null; // the fw launch that started it; none when something else did
+  session?: string; // the folder it records to; none or empty: not told
 }
 
 function connectTo(file: string): Promise<net.Socket | null> {
@@ -36,14 +36,23 @@ function startAgent(env: NodeJS.ProcessEnv, socket: string): Promise<string | nu
   return new Promise((resolve) => {
     let log: number;
     try {
-      log = fs.openSync(path.join(path.dirname(socket), "agent.log"), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW, 0o600);
+      log = fs.openSync(
+        path.join(path.dirname(socket), "agent.log"),
+        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW,
+        0o600,
+      );
     } catch (e) {
       return resolve(`could not write next to ${socket}: ${(e as Error).message}`);
     }
     const child = spawn("fw_agent", ["--detach"], { env, stdio: ["ignore", log, log] });
     fs.closeSync(log);
     child.once("error", (e: NodeJS.ErrnoException) =>
-      resolve(e.code === "ENOENT" ? "fw_agent is not on the PATH after sourcing the setup script" : `could not start fw_agent: ${e.message}`));
+      resolve(
+        e.code === "ENOENT"
+          ? "fw_agent is not on the PATH after sourcing the setup script"
+          : `could not start fw_agent: ${e.message}`,
+      ),
+    );
     child.once("close", () => resolve(null));
   });
 }
@@ -59,7 +68,12 @@ export class AgentClient {
   failure: string | null = null;
 
   // env: the environment to find and start fw_agent with; null when there is none yet (the check's banner says why)
-  constructor(private env: () => Promise<NodeJS.ProcessEnv | null>, private changed: () => void, private pushed: (message: Record<string, unknown>) => void = () => {}, private log: (line: string) => void = () => {}) {}
+  constructor(
+    private env: () => Promise<NodeJS.ProcessEnv | null>,
+    private changed: () => void,
+    private pushed: (message: Record<string, unknown>) => void = () => {},
+    private log: (line: string) => void = () => {},
+  ) {}
 
   // What it last said: kept while it is away, so a box that still runs does not look stopped. Replaced on connecting.
   get boxes(): BoxInfo[] {
@@ -85,7 +99,7 @@ export class AgentClient {
     void this.connect();
   }
 
-  // Nobody is looking: no statistics are sent for this connection any more (§4.11)
+  // Nobody is looking: no statistics are sent for this connection any more
   close() {
     this.wanted = false;
     clearTimeout(this.timer);
@@ -138,7 +152,7 @@ export class AgentClient {
           this.setFailure(why);
           return this.retry();
         }
-        for (const end = Date.now() + LISTEN_WAIT_MS; !socket && Date.now() < end; ) {
+        for (const end = Date.now() + LISTEN_WAIT_MS; !socket && Date.now() < end;) {
           socket = await connectTo(file);
           if (!socket) await new Promise((r) => setTimeout(r, 50));
         }
@@ -167,7 +181,7 @@ export class AgentClient {
         this.message(line);
       }
     });
-    socket.on("error", () => {});  // close follows
+    socket.on("error", () => {}); // close follows
     socket.on("close", () => {
       if (this.socket !== socket) return;
       this.socket = null;

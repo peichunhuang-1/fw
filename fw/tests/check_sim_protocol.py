@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The simulator protocol's constants in one form (refactor plan phase 2).
+"""The simulator protocol's constants in one form.
 
   check_sim_protocol.py <fw's source folder>
 
@@ -8,7 +8,9 @@ topics with their QoS, and robots root, and the table of control messages in doc
 docs/en/reference/sim-protocol.md must say the same QoS for each topic. (The editor's robots root is compared with
 the header by the editor's unit tests: the editor is not in this build's copy of the source.)
 """
+
 import ast
+import contextlib
 import re
 import sys
 from pathlib import Path
@@ -22,8 +24,10 @@ def header(text):
     for key in ("proto", "fw_robot"):
         m = re.search(rf"inline constexpr int {key} = (\d+);", text)
         out[key] = int(m.group(1)) if m else None
-    out["topics"] = {name: (latched == "true", int(depth)) for name, latched, depth in
-                     re.findall(r'inline constexpr Topic \w+\{"([^"]+)", (true|false), (\d+)\};', text)}
+    out["topics"] = {
+        name: (latched == "true", int(depth))
+        for name, latched, depth in re.findall(r'inline constexpr Topic \w+\{"([^"]+)", (true|false), (\d+)\};', text)
+    }
     m = re.search(r'robots_root = "([^"]+)";', text)
     out["robots_root"] = m.group(1) if m else None
     m = re.search(r'host_assets_rel = "([^"]+)";', text)
@@ -36,15 +40,16 @@ def mock(text):
     values = {}
     for node in ast.parse(text).body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            try:
+            with contextlib.suppress(ValueError):
                 values[node.targets[0].id] = ast.literal_eval(node.value)
-            except ValueError:
-                pass
     topics = values.get("TOPICS")
-    return {"proto": values.get("PROTO"), "fw_robot": values.get("FW_ROBOT"),
-            "topics": {k: tuple(v) for k, v in topics.items()} if isinstance(topics, dict) else {},
-            "robots_root": values.get("ROBOTS_ROOT"),
-            "host_assets_rel": values.get("HOST_ASSETS_REL")}
+    return {
+        "proto": values.get("PROTO"),
+        "fw_robot": values.get("FW_ROBOT"),
+        "topics": {k: tuple(v) for k, v in topics.items()} if isinstance(topics, dict) else {},
+        "robots_root": values.get("ROBOTS_ROOT"),
+        "host_assets_rel": values.get("HOST_ASSETS_REL"),
+    }
 
 
 def doc_topics(text):
@@ -63,8 +68,10 @@ def compare(label, got, want):
             problems.append(f"{label}: {key} is {got[key]!r}, and sim_protocol.hpp has {want[key]!r}")
     for name in sorted(set(got["topics"]) | set(want["topics"])):
         if got["topics"].get(name) != want["topics"].get(name):
-            problems.append(f"{label}: {name} is {got['topics'].get(name)} (latched, depth), and sim_protocol.hpp has "
-                            f"{want['topics'].get(name)}")
+            problems.append(
+                f"{label}: {name} is {got['topics'].get(name)} (latched, depth), and sim_protocol.hpp has "
+                f"{want['topics'].get(name)}"
+            )
 
 
 def main():
@@ -81,13 +88,15 @@ def main():
         topics = doc_topics(text)
         for name in sorted(set(topics) | set(want["topics"])):
             if topics.get(name) != want["topics"].get(name):
-                problems.append(f"{doc}: {name} is {topics.get(name)} (latched, depth; None: not reliable or no depth), "
-                                f"and sim_protocol.hpp has {want['topics'].get(name)}")
+                problems.append(
+                    f"{doc}: {name} is {topics.get(name)} (latched, depth; None: not reliable or no depth), "
+                    f"and sim_protocol.hpp has {want['topics'].get(name)}"
+                )
         if f'"proto": {want["proto"]}' not in text:
             problems.append(f'{doc}: does not say "proto": {want["proto"]}')
-        if f'`{want["robots_root"]}`' not in text:
+        if f"`{want['robots_root']}`" not in text:
             problems.append(f"{doc}: does not name the robots root `{want['robots_root']}`")
-        if f'`~/{want["host_assets_rel"]}' not in text:
+        if f"`~/{want['host_assets_rel']}" not in text:
             problems.append(f"{doc}: does not name the fixed host assets root `~/{want['host_assets_rel']}`")
     # fw's own code takes them from the header, not written again (tests may write them: they are what is expected)
     code = [*source.glob("src/**/*.[ch]pp"), *source.glob("include/**/*.hpp"), *source.glob("tools/*.cpp")]
@@ -96,11 +105,15 @@ def main():
             continue
         for n, line in enumerate(f.read_text().splitlines(), 1):
             if re.search(r'"/fw_sim/|"' + re.escape(want["robots_root"] or "/robots") + r'[/"]', line):
-                problems.append(f"{f.relative_to(source)}:{n}: writes the protocol's topic or robots root; sim_protocol.hpp has it")
+                problems.append(
+                    f"{f.relative_to(source)}:{n}: writes the protocol's topic or robots root; sim_protocol.hpp has it"
+                )
     for p in problems:
         print("FAIL", p)
-    print(f"sim_protocol: proto {want['proto']}, fw_robot {want['fw_robot']}, {len(want['topics'])} topics, robots root "
-          f"{want['robots_root']}; the mock and sim-protocol.md zh and en: {'ok' if not problems else f'{len(problems)} problem(s)'}")
+    print(
+        f"sim_protocol: proto {want['proto']}, fw_robot {want['fw_robot']}, {len(want['topics'])} topics, robots root "
+        f"{want['robots_root']}; the mock and sim-protocol.md zh and en: {'ok' if not problems else f'{len(problems)} problem(s)'}"
+    )
     return 1 if problems else 0
 
 

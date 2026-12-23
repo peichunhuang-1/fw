@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""fw's commands and their options, in the usage and in commands.md, zh and en (refactor plan phase 3).
+"""fw's commands and their options, in the usage and in commands.md, zh and en.
 
   check_commands_doc.py <fw> <fw's source folder> [<fw_container>]
 
 What fw reads comes from its source. UNITS names, for each command, the functions that read its arguments; in them,
 each comparison of an argument with an option ("--json", "-o") is an option the command reads, and each comparison
-of sub with a word ("set") is one of its subcommands. Then, in the usage (fw and fw rec without arguments, and
-fw_container's when it is given) and in the code block of docs/reference/commands.md and docs/en/reference/commands.md:
+of sub with a word ("set") is one of its subcommands. Then, in the usage (fw help <command>, and fw_container's when it
+is given) and in the code block of docs/reference/commands.md and docs/en/reference/commands.md:
 - each command has its lines, and each of its subcommands is on one of them;
 - each option a command reads is on one of its lines, and each option on its lines is one it reads.
---root may be in a note instead: the usage's "options: --root <project>", and the paragraph of commands.md with
-`--root <project>` that names the command.
+In commands.md, --root may be in a note instead: the paragraph with `--root <project>` that names the command.
 
-It fails too when main() runs a command that UNITS does not have, or when a function that UNITS does not list
+It fails too when fw help lists a command that UNITS does not have, or when a function that UNITS does not list
 compares an argument with an option: a new command, or a new function that reads options, is added to UNITS.
 """
+
 import re
 import subprocess
 import sys
@@ -24,7 +24,7 @@ from pathlib import Path
 UNITS = {
     "manifest": ["manifest"],
     "packages": ["packages"],
-    "pack": ["pack"],
+    "pack": ["read_pack_options"],
     "check": ["check"],
     "explain": ["explain"],
     "launch": ["launch"],
@@ -44,7 +44,7 @@ UNITS = {
     "bt": ["bt", "bt_trace_command"],
     "rec": ["rec_command"],
 }
-CONTAINER = "fw_container"  # its own program: tools/fw_container.cpp, main()
+CONTAINER = "fw_container"  # its own program: tools/fw_container.cpp, read_options()
 # Options a program reads that are not written for people: what fw itself passes
 INTERNAL = {
     CONTAINER: {
@@ -57,7 +57,7 @@ COMMON = "--root"
 
 # A function's first line, at the left margin: <type> <name>(
 SIGNATURE = re.compile(r"^(?:static\s+|inline\s+)?[A-Za-z_][\w:]*(?:<[^;{}()\n]*>)?[ *&]+(\w+)\([^;\n]*$", re.M)
-COMPARED = re.compile(r'(?:==\s*|strcmp\([^,()]*,\s*)"(--?[a-z][a-z0-9-]*)"')
+COMPARED = re.compile(r'(?:[=!]=\s*|strcmp\([^,()]*,\s*)"(--?[a-z][a-z0-9-]*)"')
 SUBCOMMAND = re.compile(r'\bsub\s*[!=]=\s*"(\w+)"')
 OPTION = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*|-[a-z])(?![\w-])")
 
@@ -85,7 +85,7 @@ def entries(lines):
     for line in lines:
         text = line.strip()
         if text.startswith("usage:"):
-            text = text[len("usage:"):].strip()
+            text = text[len("usage:") :].strip()
         if text.startswith(("fw ", CONTAINER + " ")) or text in ("fw", CONTAINER):
             current = [text]
             out.append(current)
@@ -108,7 +108,7 @@ def unit_of(entry):
 
 def subcommands_in(entry, unit):
     """The words after 'fw <unit>': 'diff | commit | discard' is three"""
-    rest = re.sub(r"\s*\|\s*", "|", entry).split()[1 + len(unit.split()):]
+    rest = re.sub(r"\s*\|\s*", "|", entry).split()[1 + len(unit.split()) :]
     return set(rest[0].split("|")) if rest else set()
 
 
@@ -136,11 +136,11 @@ def check(label, lines, units, reads, subcommands, root_noted):
     return by_unit
 
 
-def usage_of(*cmd):
+def output_of(code, *cmd):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    if r.returncode != 2:
-        problems.append(f"{' '.join(cmd)}: exit code {r.returncode}, not 2 (the usage)")
-    return r.stderr
+    if r.returncode != code:
+        problems.append(f"{' '.join(cmd)}: exit code {r.returncode}, not {code}")
+    return r.stdout + r.stderr
 
 
 def code_block(text):
@@ -171,24 +171,25 @@ def main():
     listed = {name for names in UNITS.values() for name in names}
     for name, text in funcs.items():
         if name not in listed and (m := COMPARED.search(text)):
-            problems.append(f"{name}() compares an argument with {m.group(1)}: UNITS does not say whose command it reads")
-    run = set(re.findall(r'strcmp\(argv\[1\],\s*"(\w+)"\)', funcs.get("main", "")))
-    for c in sorted(run - {u.split()[0] for u in UNITS}):
-        problems.append(f"fw {c}: main() runs it, and UNITS does not have it")
-    for c in sorted({u.split()[0] for u in UNITS} - run):
-        problems.append(f"UNITS: fw {c}: main() does not run it")
-    container_main = functions((source / "tools/fw_container.cpp").read_text()).get("main", "")
-    reads[CONTAINER] = set(COMPARED.findall(container_main))
+            problems.append(
+                f"{name}() compares an argument with {m.group(1)}: UNITS does not say whose command it reads"
+            )
+    run = re.findall(r"^  ([a-z]+) ", output_of(0, fw, "help"), re.M)
+    for c in sorted(set(run) - {u.split()[0] for u in UNITS}):
+        problems.append(f"fw {c}: fw help lists it, and UNITS does not have it")
+    for c in sorted({u.split()[0] for u in UNITS} - set(run)):
+        problems.append(f"UNITS: fw {c}: fw help does not list it")
+    options = functions((source / "tools/fw_container.cpp").read_text()).get("read_options", "")
+    reads[CONTAINER] = set(COMPARED.findall(options))
     if not reads[CONTAINER]:
-        problems.append("tools/fw_container.cpp: no main() that reads options")
+        problems.append("tools/fw_container.cpp: no read_options() that reads options")
 
-    usage = usage_of(fw) + usage_of(fw, "rec")
+    usage = "".join(output_of(0, fw, "help", c).split("\n\n")[0] + "\n" for c in run)
     units = list(UNITS)
     if container:
-        usage += usage_of(container)
+        usage += output_of(2, container)
         units.append(CONTAINER)
-    check("usage", usage.splitlines(), units, reads, subcommands,
-          lambda unit: "options: --root <project>" in usage)
+    check("usage", usage.splitlines(), units, reads, subcommands, lambda unit: False)
 
     for doc in ("docs/reference/commands.md", "docs/en/reference/commands.md"):
         text = (source / doc).read_text()
@@ -206,8 +207,10 @@ def main():
     for p in problems:
         print("FAIL", p)
     n = sum(len(v - set(INTERNAL.get(k, {}))) for k, v in reads.items())
-    print(f"commands_doc: {len(reads)} commands, {n} options; usage{' (with fw_container)' if container else ''}, "
-          f"commands.md zh and en: {'ok' if not problems else f'{len(problems)} problem(s)'}")
+    print(
+        f"commands_doc: {len(reads)} commands, {n} options; usage{' (with fw_container)' if container else ''}, "
+        f"commands.md zh and en: {'ok' if not problems else f'{len(problems)} problem(s)'}"
+    )
     return 1 if problems else 0
 
 

@@ -1,6 +1,6 @@
 #pragma once
 
-// File resources (§4.4 fw::File): a library that reads and writes its own file while it runs (RTAB-Map's sqlite
+// File resources: a library that reads and writes its own file while it runs (RTAB-Map's sqlite
 // database) gets the file from the data:// plugin; the block only hands the path to the library:
 //
 //   RESOURCES(("db", fw::File, read_write))   ->  fw::File&         (at most one read_write user per file)
@@ -33,7 +33,7 @@ private:
     std::string path_, uri_;
 };
 
-// A check of a file's content (§4.4), named in the graph (validate: sqlite): empty when it is fine, else why not.
+// A check of a file's content, named in the graph (validate: sqlite): empty when it is fine, else why not.
 // Used to pick the backup restore_last_clean restores.
 using FileValidator = std::string (*)(const std::filesystem::path&);
 void register_file_validator(const std::string& name, FileValidator fn);
@@ -45,6 +45,6 @@ FW_REGISTER_TYPE(fw::File, "fw/File")
 #define FW_DETAIL_VALIDATOR_CAT2(a, b) a##b
 #define FW_DETAIL_VALIDATOR_CAT(a, b) FW_DETAIL_VALIDATOR_CAT2(a, b)
 // At namespace scope in a block library: FW_REGISTER_FILE_VALIDATOR("sqlite", &sqlite_ok);
-#define FW_REGISTER_FILE_VALIDATOR(name, fn)                                                   \
-    static const bool FW_DETAIL_VALIDATOR_CAT(fw_file_validator_, __COUNTER__) [[maybe_unused]] = \
-        (::fw::register_file_validator(name, fn), true);
+#define FW_REGISTER_FILE_VALIDATOR(name, fn)                                   \
+    static const bool FW_DETAIL_VALIDATOR_CAT(fw_file_validator_, __COUNTER__) \
+        [[maybe_unused]] = (::fw::register_file_validator(name, fn), true);

@@ -11,7 +11,10 @@ IMAGE=${1:-fw-humble:$("$FW/docker/version.sh")}
 shift || true
 PROJECTS=("$@")
 [ ${#PROJECTS[@]} -gt 0 ] || PROJECTS=("$FW"/examples/*_fw)
-docker image inspect "$IMAGE" > /dev/null 2>&1 || { echo "ci_examples.sh: no image $IMAGE (docker/build_base.sh makes it)" >&2; exit 1; }
+docker image inspect "$IMAGE" > /dev/null 2>&1 || {
+    echo "ci_examples.sh: no image $IMAGE (docker/build_base.sh makes it)" >&2
+    exit 1
+}
 WORK=$(mktemp -d)
 # each project in its own folder: what the container writes there belongs to root, so the runner's user cannot
 # remove it; the container does, at the end
@@ -21,10 +24,14 @@ ICD=/usr/share/vulkan/icd.d/lvp_icd.$(docker run --rm "$IMAGE" uname -m).json
 
 for dir in "${PROJECTS[@]}"; do
     name=$(basename "$dir")
-    [ -f "$dir/package.xml" ] || { echo "ci_examples.sh: $dir has no package.xml (git submodule update --init?)" >&2; exit 1; }
+    [ -f "$dir/package.xml" ] || {
+        echo "ci_examples.sh: $dir has no package.xml (git submodule update --init?)" >&2
+        exit 1
+    }
     echo "=== $name on $IMAGE"
     mkdir "$WORK/$name"
     cp -a "$dir/." "$WORK/$name/"
+    # shellcheck disable=SC2016  # the Dockerfile's text
     grep -q '^FROM ${FW_IMAGE:-' "$dir/.devcontainer/Dockerfile" \
         || echo "warning: $name's .devcontainer/Dockerfile does not take FW_IMAGE; building on what it names" >&2
     # FW_GPU=none: orb_slam3_fw's Pi 5 Vulkan driver is not built (an unused argument elsewhere)

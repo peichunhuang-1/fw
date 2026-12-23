@@ -1,11 +1,11 @@
 // fw launch.
 //
 //   fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]
-//       --profile (default dev, §4.3 同機快速連線) is the launch file's default for its launch argument profile.
+//       --profile (default dev) is the launch file's default for its launch argument profile.
 //       Checks the graph as fw check does, writes its ROS 2 launch file and runs it with ros2 launch (--no-run: only
 //       writes it). Without -o a run's file is .fw/launch/<the graph's folder in the project>/<name>.launch.py of
-//       the project; with --no-run, or outside a project, it is <name>.launch.py next to the graph. Exits with the worst exit code of the boxes (0 when all
-//       are 0).
+//       the project; with --no-run, or outside a project, it is <name>.launch.py next to the graph. Exits with the
+//       worst exit code of the boxes.
 #include "cli.hpp"
 #include "ros_env.hpp"
 #include "fw/runtime_dir.hpp"
@@ -15,7 +15,7 @@ extern char** environ;
 namespace fw_cli {
 namespace {
 // ros2 launch as a child (its own process group: a terminal's Ctrl-C reaches it once, through us). Every box
-// writes its exit code to FW_LAUNCH_STATUS; we exit with the worst (ros2 launch itself exits 0, §5 fw launch).
+// writes its exit code to FW_LAUNCH_STATUS; we exit with the worst (ros2 launch itself exits 0).
 std::atomic<pid_t> launch_child{0};  // read by the signal handler
 
 // Every stop reaches ros2 launch as SIGINT: SIGTERM, and SIGHUP (the terminal closed, an ssh session lost) too.
@@ -33,7 +33,7 @@ int run_launch(const std::string& file) {
     }
     close(fd);
     setenv("FW_LAUNCH_STATUS", status_path, 1);
-    setenv("FW_LAUNCH_PID", std::to_string(getpid()).c_str(), 1);  // the boxes report it: the editor stops us by it (§4.9)
+    setenv("FW_LAUNCH_PID", std::to_string(getpid()).c_str(), 1);  // the boxes report it: the editor stops us by it
     // --noninteractive: at a terminal, ros2 launch takes a Ctrl-C as already delivered to its processes by the
     // terminal and sends them nothing until its timeout. Here they are in its group, not the terminal's, and the
     // SIGINT is the one we forward, so it has to pass it on.
@@ -66,13 +66,11 @@ int run_launch(const std::string& file) {
             close(report[1]);
             int err = 0;
             ssize_t n;
-            while ((n = read(report[0], &err, sizeof err)) < 0 && errno == EINTR) {
-            }
+            while ((n = read(report[0], &err, sizeof err)) < 0 && errno == EINTR) {}
             close(report[0]);
             if (n == static_cast<ssize_t>(sizeof err)) {
                 e = err;
-                while (waitpid(launch_child, nullptr, 0) < 0 && errno == EINTR) {
-                }
+                while (waitpid(launch_child, nullptr, 0) < 0 && errno == EINTR) {}
                 launch_child = 0;
             }
         }
@@ -94,8 +92,10 @@ int run_launch(const std::string& file) {
 #endif
     if (e != 0) {
         std::remove(status_path);
-        std::fprintf(stderr, "fw launch: cannot run ros2 launch (%s); source the ROS 2 setup, or run the file with "
-                             "ros2 launch yourself\n", std::strerror(e));
+        std::fprintf(stderr,
+                     "fw launch: cannot run ros2 launch (%s); source the ROS 2 setup, or run the file with "
+                     "ros2 launch yourself\n",
+                     std::strerror(e));
         return 1;
     }
     std::signal(SIGINT, forward_signal);
@@ -103,8 +103,7 @@ int run_launch(const std::string& file) {
     // Started with SIGHUP ignored (nohup): it stays ignored, the graph is meant to outlive the terminal
     if (std::signal(SIGHUP, forward_signal) == SIG_IGN) std::signal(SIGHUP, SIG_IGN);
     int st = 0;
-    while (waitpid(launch_child, &st, 0) < 0 && errno == EINTR) {
-    }
+    while (waitpid(launch_child, &st, 0) < 0 && errno == EINTR) {}
     int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
     std::ifstream f(status_path);
     std::string box;
@@ -114,7 +113,7 @@ int run_launch(const std::string& file) {
         // "fw_container_<box>-<n>" (launch numbers its processes) -> "<box>"
         if (box.rfind("fw_container_", 0) == 0) box = box.substr(13);
         if (auto dash = box.rfind('-'); dash != std::string::npos && dash + 1 < box.size() &&
-                                       box.find_first_not_of("0123456789", dash + 1) == std::string::npos)
+                                        box.find_first_not_of("0123456789", dash + 1) == std::string::npos)
             box.resize(dash);
         if (rc != 0) std::fprintf(stderr, "fw launch: box '%s' exited with %d\n", box.c_str(), rc);
         code = std::max(code, rc);
@@ -145,11 +144,12 @@ int launch(int argc, char** argv) {
         } else if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "--no-run") run = false;
         else if (!a.empty() && a[0] != '-' && graph.empty()) graph = a;
-        else return usage();
+        else return bad_argument("launch", a);
     }
-    if (graph.empty()) return usage();
+    if (graph.empty()) return bad_usage("launch", "name the graph file");
     if (run)  // a domain above 101 starts most times, and fails now and then: say it before it does
-        if (const auto d = fw::cli::domain_id_problem(); !d.empty()) std::fprintf(stderr, "fw launch: warning: %s\n", d.c_str());
+        if (const auto d = fw::cli::domain_id_problem(); !d.empty())
+            std::fprintf(stderr, "fw launch: warning: %s\n", d.c_str());
     if (!target.instance.empty() && target.target != fw::Target::sim) {
         std::fprintf(stderr, "fw launch: --instance names a robot in the simulated world; it goes with --target sim\n");
         return 2;
@@ -168,7 +168,8 @@ int launch(int argc, char** argv) {
     if (out.empty()) {
         std::string stem = std::filesystem::path(graph).filename().string();
         for (const char* ext : {".graph.yaml", ".yaml"})
-            if (stem.size() > std::strlen(ext) && stem.compare(stem.size() - std::strlen(ext), std::string::npos, ext) == 0) {
+            if (stem.size() > std::strlen(ext) &&
+                stem.compare(stem.size() - std::strlen(ext), std::string::npos, ext) == 0) {
                 stem.resize(stem.size() - std::strlen(ext));
                 break;
             }
@@ -198,17 +199,12 @@ int launch(int argc, char** argv) {
         }
         setenv("FW_RUNTIME_DIR", fs::absolute(runtime_dir).lexically_normal().c_str(), 1);
     }
-    {
-        const std::string layout_path =
-            for_install && !gf->project_root.empty()
-                ? (fs::path(gf->project_root) / "launch" / fs::path(out).filename()).string()
-                : out;
-        std::ofstream f(out, std::ios::binary | std::ios::trunc);
-        f << fw::launch_file(*gf, layout_path, profile, target);
-        if (!f) {
-            std::fprintf(stderr, "fw launch: cannot write '%s'\n", out.c_str());
-            return 1;
-        }
+    const std::string layout_path = for_install && !gf->project_root.empty()
+                                        ? (fs::path(gf->project_root) / "launch" / fs::path(out).filename()).string()
+                                        : out;
+    if (const auto why = write_text(out, fw::launch_file(*gf, layout_path, profile, target)); !why.empty()) {
+        std::fprintf(stderr, "fw launch: %s\n", why.c_str());
+        return 1;
     }
     std::printf("fw launch: wrote %s\n", out.c_str());
     if (!run) return 0;

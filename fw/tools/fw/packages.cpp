@@ -1,4 +1,4 @@
-// fw packages [--json]: inspect AMENT_PREFIX_PATH overlay order, discovered fw packages, shadowed prefixes, and ABI status.
+// fw packages [--json]: the overlay order of AMENT_PREFIX_PATH, the fw packages found, the shadowed ones, their ABI.
 #include "cli.hpp"
 
 namespace fw_cli {
@@ -8,10 +8,7 @@ int packages(int argc, char** argv) {
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--json") json = true;
-        else {
-            std::fprintf(stderr, "fw packages: unknown option '%s'\n", a.c_str());
-            return usage();
-        }
+        else return bad_argument("packages", a);
     }
 
     const auto idx = fw::read_package_index();
@@ -25,21 +22,17 @@ int packages(int argc, char** argv) {
             const auto& p = idx.packages[i];
             out << (i ? ",\n" : "\n") << "{\"package\":" << fw::json_string(p.package)
                 << ",\"version\":" << (p.version.empty() ? "null" : fw::json_string(p.version))
-                << ",\"manifest_version\":" << p.manifest_version
-                << ",\"prefix\":" << fw::json_string(p.prefix)
+                << ",\"manifest_version\":" << p.manifest_version << ",\"prefix\":" << fw::json_string(p.prefix)
                 << ",\"manifest\":" << fw::json_string(p.manifest_path)
                 << ",\"abi_status\":" << fw::json_string(p.abi_status)
                 << ",\"abi_detail\":" << (p.abi_detail.empty() ? "null" : fw::json_string(p.abi_detail))
                 << ",\"cmake\":{\"package\":" << (p.cmake_package.empty() ? "null" : fw::json_string(p.cmake_package))
-                << ",\"types_target\":" << (p.cmake_types_target.empty() ? "null" : fw::json_string(p.cmake_types_target)) << "}"
-                << ",\"counts\":{\"blocks\":" << p.blocks.size()
-                << ",\"types\":" << p.type_count
-                << ",\"subgraphs\":" << p.subgraphs.size()
-                << ",\"trees\":" << p.trees.size()
-                << ",\"graphs\":" << p.graphs.size()
-                << ",\"docs\":" << (p.docs_index.empty() ? 0 : 1) << "}"
-                << ",\"subgraphs\":" << strings_json(p.subgraphs)
-                << ",\"trees\":" << strings_json(p.trees)
+                << ",\"types_target\":"
+                << (p.cmake_types_target.empty() ? "null" : fw::json_string(p.cmake_types_target)) << "}"
+                << ",\"counts\":{\"blocks\":" << p.blocks.size() << ",\"types\":" << p.type_count
+                << ",\"subgraphs\":" << p.subgraphs.size() << ",\"trees\":" << p.trees.size()
+                << ",\"graphs\":" << p.graphs.size() << ",\"docs\":" << (p.docs_index.empty() ? 0 : 1) << "}"
+                << ",\"subgraphs\":" << strings_json(p.subgraphs) << ",\"trees\":" << strings_json(p.trees)
                 << ",\"graphs\":" << strings_json(p.graphs)
                 << ",\"docs_index\":" << (p.docs_index.empty() ? "null" : fw::json_string(p.docs_index))
                 << ",\"shadowed\":[";
@@ -59,8 +52,7 @@ int packages(int argc, char** argv) {
     }
 
     std::printf("AMENT_PREFIX_PATH search order (%zu prefixes, highest priority first):\n", idx.prefixes.size());
-    for (std::size_t i = 0; i < idx.prefixes.size(); ++i)
-        std::printf("  %zu. %s\n", i + 1, idx.prefixes[i].c_str());
+    for (std::size_t i = 0; i < idx.prefixes.size(); ++i) std::printf("  %zu. %s\n", i + 1, idx.prefixes[i].c_str());
 
     std::printf("\nDiscovered fw packages (%zu):\n", idx.packages.size());
     for (const auto& p : idx.packages) {

@@ -7,7 +7,7 @@
 
 本計畫是 fw 的設計規格、開發紀錄與交接文件，三者合一。規則以本計畫為準；與程式或教學不一致時，先視為本計畫或程式的錯誤來處理，不要默默擇一。各檔內的「本文件」指整份計畫。
 
-本檔是計畫的入口（原 §0 交接摘要）。章節編號沿用拆檔前的 §編號，程式的錯誤訊息（例如 `(§4.1)`、`(§4.7)`）引用的就是這些編號；章節與檔案的對應見 §0.2。
+本檔是計畫的入口（原 §0 交接摘要）。章節編號沿用拆檔前的 §編號；章節與檔案的對應見 §0.2。程式碼與它印出的訊息不引用這些編號（2026-12-23 起，見 [CONTRIBUTING.md](../../../CONTRIBUTING.md)「Comments」）：哪一塊程式由哪一節規定，查 §0.3 的表。
 
 ---
 
@@ -77,29 +77,39 @@
 
 ### 0.3 程式碼位置
 
-| 內容 | 位置 |
-|---|---|
-| 排程、佇列、EOS、資源、tap | `fw/src/container.cpp`（2026-11-30 改：這裡只剩 `Container` 本身；`Container::Core` 的型別與宣告在 `container_core.hpp`，方法依它的段落在 `container_<部分>.cpp`。refactor 計畫第 5 階段） |
-| 載入時檢查（R1–R6 等，附錄 C） | `fw/src/validate.cpp` |
-| 圖描述檔的解析 | `fw/src/graph_file.cpp` |
-| URI 與 plugin 的展開 | `fw/src/sources.cpp` |
-| 行為樹：樹檔、執行器、BT.CPP XML | `fw/src/tree_file.*`、`fw/src/tree_check.cpp`、`fw/src/bt_exec.*`、`fw/src/bt_xml.*` |
-| 跨框、ROS 邊界、Lifecycle | `fw/src/ros/box_node.cpp` |
-| 錄製與 session | `fw/src/ros/tap_recorder.cpp`、`fw/src/rec.cpp` |
-| 行程框的監看與重啟 | `fw/tools/fw_container.cpp` |
-| 參數暫存、崩潰紀錄、控制通道 | `fw/tools/fw_agent.cpp`、`fw/src/agent.cpp`、`fw/src/pending.cpp` |
-| 檔案的原子寫入、資料檔的備份與還原 | `fw/src/data_file.cpp`（`data::atomic_write` 是唯一的實作，`pending.cpp` 與 `ros/fs_writers.cpp` 都呼叫它） |
-| 參數檔與 plugin 檔案的監看 | `fw/src/file_watch.cpp` |
-| 各函式庫與工具共用的文字輔助（讀檔、JSON 字串） | `fw/src/text.hpp`（只有標頭，`fw::internal`） |
-| CLI、`fw new`、`fw scaffold` | `fw/tools/fw.cpp`（2026-11-30 改：一個指令一個檔，`fw/tools/fw/<指令>.cpp`，共用的在 `cli.hpp`；`fw new` 的範本是 `fw/tools/templates/new/*.in`，建置時嵌入。refactor 計畫第 5 階段） |
-| 註冊巨集與公開標頭 | `fw/include/fw/` |
-| 專案的建置（`fw_add_blocks`） | `fw/cmake/FwBlocks.cmake` |
-| 跨框信封等訊息 | `fw/fw_msgs/` |
-| 打包、映像、驗收 | `fw/docker/` |
-| 編輯器 | `fw/editor/`（主體 `src/graph_editor.ts`、`graph_run.ts`；畫布 `webview/main.tsx`、樹分頁 `webview/tree.tsx`）（2026-11-28 改：兩邊都用的在 `shared/`；畫布的各部分在 `webview/graph/`；圖與樹的分頁共用 `src/canvas_session.ts`。refactor 計畫第 4 階段） |
-| viewer | `fw/viewer/`（`src/core/` 下的 `replay.ts`、`live.ts`、`bt.ts`、`mcap.ts`、`agent_stream.ts`） |
-| 測試 | `fw/tests/`（`test_*.cpp` 為 ctest；`check_*.py` 為端對端；`fixtures/agent_messages.json` 是 `fw_agent` 送給 editor、viewer 的訊息欄位，三邊的測試都與它比對） |
-| 量測程式（Release，不是 ctest） | `fw/bench/`（`bench_fusion`、`bench_hot`、`bench_send`） |
+「設計」是規定這塊程式的章節，或 [docs/plans/](../) 下的計畫。
+
+| 內容 | 位置 | 設計 |
+|---|---|---|
+| 註冊巨集、block 的描述子、公開標頭 | `fw/include/fw/`（`register.hpp`、`descriptor.hpp`、`detail/`） | §4.1、附錄 A |
+| 訊息與所有權 | `fw/include/fw/msg.hpp`、`type_id.hpp`、`detail/wire_codec.hpp` | §4.2、§4.5 |
+| 排程、佇列、資源、呼叫、生命週期 | `fw/src/container.cpp` 是 `Container` 本身；`Container::Core` 的型別在 `container_core.hpp`，方法在 `container_<部分>.cpp` | §4.3、§5 |
+| EOS 與 job 模式 | `fw/src/container_eos.cpp`、`tree_eos.hpp` | §4.3「EOS」、[2026-11-20 樹的 EOS](../2026-11-20-gitnexus-plan-tree-eos-state-machine.md) |
+| group、致動者、device | `fw/src/container_groups.cpp`、`fw/include/fw/device.hpp` | §4.3「groups」、§4.7、[致動者與 group](../2026-11-25-plan-effector-and-group.md)、[device](../2026-11-26-plan-device.md) |
+| 共享狀態：資源、tiled map、working set | `fw/include/fw/resource.hpp`、`tiled_map.hpp`、`working_set.hpp`、`file.hpp` | §4.4 |
+| 載入時檢查（R1–R6 等） | `fw/src/validate.cpp` | 附錄 C |
+| 圖描述檔、子圖、樹檔的解析 | `fw/src/graph_file.cpp`、`subgraph_file.cpp`、`tree_file.cpp` | 附錄 B、§4.13、[子圖](../2026-12-07-plan-subgraph-followup.md) |
+| URI、filesystem plugin、檔案監看 | `fw/src/sources.cpp`、`plugin.hpp`、`file_watch.cpp` | §4.8 |
+| 參數與資料檔 | `fw/src/params.cpp`、`param_file.cpp`、`pending.cpp`；`data_file.cpp`（`data::atomic_write` 是唯一的原子寫入） | §4.8 |
+| 行為樹：執行器、檢查、BT.CPP XML | `fw/src/bt_exec.*`、`bt_plan.hpp`、`tree_check.cpp`、`container_trees.cpp`、`bt_xml.*` | §4.13 |
+| 跨框、ROS 邊界、Lifecycle、同機快速連線 | `fw/src/ros/box_node.cpp`、`envelope.cpp`、`shm_ring.*`；`fw/fw_msgs/` | §4.3「同機快速連線」、§4.12、§5 |
+| 模擬世界（sim target、lockstep） | `fw/include/fw/sim_protocol.hpp`、`fw/src/sim_target.cpp`、`sim_bridge.hpp`、`ros/sim_world.cpp`、`ros/sim_types.cpp` | [Isaac Sim](../2026-11-26-plan-isaac-sim.md)、`fw/docs/reference/sim-protocol.md` |
+| robot.yaml 與硬體 | `fw/src/robot_file.cpp`、`robot_plugin.cpp`、`robots_root.hpp` | [Isaac Sim](../2026-11-26-plan-isaac-sim.md)、[assets root](../2026-12-20-plan-assets-root.md) |
+| tap、錄製、session、行為樹的回放 | `fw/src/container_taps.cpp`、`tap_ring.hpp`、`ros/tap_recorder.cpp`、`recording.*`、`rec.*` | §4.10、§6 M9 |
+| 統計、`fw_agent`（暫存、崩潰紀錄、控制通道） | `fw/src/stats.hpp`、`stats_json.cpp`、`agent.cpp`；`fw/tools/fw_agent.cpp` | §4.11、§5 |
+| 行程框的監看與重啟 | `fw/tools/fw_container.cpp` | §5 |
+| 優先權與執行緒 | `fw/src/priority.cpp`、`threads.*` | §5 |
+| CLI：一個指令一個檔 | `fw/tools/fw/<指令>.cpp`，共用的在 `cli.hpp`；`fw new` 的範本 `fw/tools/templates/` 在建置時嵌入 | §5 |
+| 由 spec 產生與修改程式碼 | `fw/tools/fw/spec*.cpp`、`scaffold*.cpp` | [block 編輯器](../2026-11-30-plan-block-editor.md)、[spec](../2026-11-30-plan-block-editor-spec.md) |
+| manifest、套件、`fw pack` | `fw/src/manifest.cpp`、`package_index.cpp`、`package_deps.cpp`；`fw/tools/fw/pack.cpp`；`fw/cmake/FwBlocks.cmake` | §5、[UX 與打包](../2026-12-03-plan-ux-and-packaging.md) |
+| 型別文件 | `fw/src/doc_engine.*`、`fw/tools/fw/docs.cpp`、`fw/tools/fw_docgen.cpp` | [UX 與打包](../2026-12-03-plan-ux-and-packaging.md) |
+| 各函式庫與工具共用的文字輔助 | `fw/src/text.hpp`（只有標頭，`fw::internal`） | — |
+| 編輯器 | `fw/editor/`：`src/` 是 extension host（圖 `graph_editor.ts`、樹 `tree_editor.ts`、block 與型別 `spec_editor.ts`，前兩者共用 `canvas_session.ts`）；`webview/` 是頁面；兩邊都用的在 `shared/` | §4.9、附錄 F |
+| viewer | `fw/viewer/`（`src/core/` 不依賴 VS Code） | §6 M9、§4.9 |
+| 主機端啟動器 | `fw/host/` | [assets root](../2026-12-20-plan-assets-root.md) |
+| 打包、映像、驗收、CI 的腳本 | `fw/docker/`、`.github/` | [發行與 CI](../2026-12-15-plan-release-ci.md) |
+| 測試 | `fw/tests/`（`test_*.cpp` 是 ctest；`check_*.py` 是端對端；`fixtures/agent_messages.json` 是 `fw_agent` 送給 editor、viewer 的訊息欄位，三邊的測試都與它比對） | §0.4 |
+| 量測程式（Release，不是 ctest） | `fw/bench/`（`run_bench.py` 執行、`compare_bench.py` 比較） | [benchmark](../2026-12-03-plan-benchmark-and-performance.md)、`fw/docs/reference/benchmarks.md` |
 
 ### 0.4 建置與驗證
 
@@ -191,5 +201,5 @@ npx vsce show <publisher>.fw-editor        # 確認版本
 | 框架的 tick 時間 | 以系統時鐘標記；測試中供 `--at` 使用的資料時間戳記也要用系統時鐘 |
 | 新增範例 block | `fw/tests/check_manifest_ros.py` 的清單要一併更新 |
 | Humble 的 `ros2 launch` | 只有 SIGINT 會依序停止子行程；SIGTERM 會留下所有框（§5「`fw launch` 的停止」） |
-| GitNexus | `fw/tools/fw.cpp` 的多數符號 impact 分析回報 UNKNOWN，要再以文字搜尋確認。標頭只索引 `.hpp` / `.hh` / `.hxx`，`.inl` 不在索引內，所以 `container.cpp` 沒有拆成 `.inl`（2026-11-30：refactor 計畫第 5 階段拆成 `container_*.cpp`，`.cpp` 都在索引內） |
+| GitNexus | 索引過舊時 impact 的結果沒有檔名與種類（`type: ""`），風險一律偏高：先 `node .gitnexus/run.cjs analyze --index-only` 再看。`rename` 只在 MCP 有（CLI 沒有），C++ 只改得到定義，宣告與呼叫以文字搜尋補上。標頭只索引 `.hpp` / `.hh` / `.hxx`，`.inl` 不在索引內 |
 | macOS 的檔案系統不分大小寫 | 只改大小寫的改名（`ekf/` → `Ekf/`）git 不會察覺，索引留著舊名；Linux 上取出的就是舊名。改名要用 `git mv` 分兩步，或 `git rm --cached` 後重新 `git add` |

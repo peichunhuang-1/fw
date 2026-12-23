@@ -32,10 +32,10 @@ bool ensure_writable_runtime_dir(const std::string& dir, std::string& error);
 
 // Copy-on-write seed: if `runtime_root != package_root` and `<runtime_root>/<subdir>/<rel>` does not exist yet
 // while `<package_root>/<subdir>/<rel>` exists, copy the read-only default into `<runtime_root>/<subdir>/<rel>`.
-bool seed_runtime_file(const std::string& package_root, const std::string& runtime_root,
-                       const std::string& subdir, const std::string& rel_path, std::string& error);
+bool seed_runtime_file(const std::string& package_root, const std::string& runtime_root, const std::string& subdir,
+                       const std::string& rel_path, std::string& error);
 
-// Where a URI written inside a sub-graph instance resolves (plan 2026-12-07 §1.3 A, §6.1). Empty: the graph's own.
+// Where a URI written inside a sub-graph instance resolves. Empty: the graph's own.
 struct UriScope {
     // The instance, outermost first joined by '/' ("slam_left", "nav/left_ctrl"): out://, state:// and data:// of
     // a sub-graph are the instance's own, under <prefix>/<instance>/
@@ -43,7 +43,7 @@ struct UriScope {
     // An installed sub-graph's package (share/<package>), when it is not the placing project: config:// is read
     // there only; data:// and a plugin's files are read from the runtime directory first, then there
     std::string package_root;
-    // The outermost instance's config pin (plan 2026-12-07 §1.3 B): the overrides URI connected to it
+    // The outermost instance's config pin: the overrides URI connected to it
     // ("config://slam.yaml#/left"); empty: none. A config:// inside is then the instance's own.
     std::string overrides;
 };
@@ -60,9 +60,9 @@ std::string resolve_uri_path(const std::string& package_root, const std::string&
                              const std::string& prefix, const std::string& rel_path, bool for_write,
                              const UriScope& scope = {});
 
-// A data:// file or folder (rel without the prefix) a resource of a sub-graph instance opens: <rw>/data/<instance>/<rel>.
-// Before its first use it is seeded by a copy of the shared default: <rw>/data/<rel>, else the installed package's
-// data/<rel>, else <project_root>/data/<rel>. Returns the path; error set when the copy fails.
+// A data:// file or folder (rel without the prefix) a resource of a sub-graph instance opens:
+// <rw>/data/<instance>/<rel>. Before its first use it is seeded by a copy of the shared default: <rw>/data/<rel>, else
+// the installed package's data/<rel>, else <project_root>/data/<rel>. Returns the path; error set when the copy fails.
 std::string seed_instance_data(const std::string& project_root, const std::string& runtime_root, const std::string& rel,
                                const UriScope& scope, std::string& error);
 

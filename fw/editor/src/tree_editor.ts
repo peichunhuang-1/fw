@@ -1,42 +1,71 @@
-// A tree file (graphs/trees/*.tree.yaml) on a canvas of its own (§4.13, K1). As with graph files the text document is
+// A tree file (graphs/trees/*.tree.yaml) on a canvas of its own. As with graph files the text document is
 // the truth: undo, the unsaved mark and saving are VS Code's, so the control and data views share one history.
-import { exampleHint } from "./input_hint";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import type { LiveSample, TapSwitch } from "../shared/live_stats";
+import type { Positions, Probe, Problem } from "../shared/protocol";
+import { connectProblem, keyNameProblem, layoutIdOf, newKeyFor } from "../shared/tree_data";
+import type { TreeInfo } from "../shared/tree_info";
+import { isInputMode, queued } from "../shared/tree_inputs";
+import type { TreeLive } from "../shared/tree_live";
+import { installedTree, isInstalledTree, keyTapTarget, treeLive } from "../shared/tree_live";
+import type {
+  BindingOption,
+  BindTarget,
+  DataPort,
+  DataView,
+  FromTreeWebview,
+  KeyOrigin,
+  PortField,
+  ReplayBar,
+  ReplayOp,
+  ToTreeWebview,
+  TreeNodeView,
+  TreeView,
+} from "../shared/tree_protocol";
+import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
+import { waitFor } from "./block_ui";
+import { CanvasSession } from "./canvas_session";
 import { runTreeCheck } from "./check";
 import { fwRunProblem, runFw } from "./fw_process";
-import { waitFor } from "./block_ui";
-import { readTypes } from "./new_block";
-import type { Asker, LeafKind, TypeRow } from "./new_block";
-import { askPortFields, askQueue, askSync, depthProblem, durationProblem, keyKinds, queueText } from "./tree_header";
-import { isInputMode, queued } from "../shared/tree_inputs";
-import type { TreeInfo } from "../shared/tree_info";
 import type { GraphEditor, GraphSession } from "./graph_editor";
 import { toVscodeDiagnostic } from "./graph_editor";
-import { CanvasSession } from "./canvas_session";
 import { projectRoot } from "./graph_run";
-import type { Positions } from "../shared/protocol";
-import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
-import { installedTreePath, listInstalledTrees } from "./tree_files";
+import { exampleHint } from "./input_hint";
 import { readPackageName } from "./library_model";
-import type { LiveSample, TapSwitch } from "../shared/live_stats";
-import type { Probe, Problem } from "../shared/protocol";
-import { addEntry, chain, connectPort, dropStaleSync, freeName, insertNode, moveEntry, moveNode, newNodeText, removeKey, removeNodes,
-         removeResource, renameKey, setEntryField, setEntryText, setNodeKey, setTreeSetting } from "./tree_edits";
+import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
+import type { Asker, LeafKind, TypeRow } from "./new_block";
+import { readTypes } from "./new_block";
 import type { KeyParams, PortRef } from "./tree_edits";
-import { connectProblem, keyNameProblem, layoutIdOf, newKeyFor } from "../shared/tree_data";
+import {
+  addEntry,
+  chain,
+  connectPort,
+  dropStaleSync,
+  flowValueProblem,
+  freeName,
+  insertNode,
+  moveEntry,
+  moveNode,
+  newNodeText,
+  removeKey,
+  removeNodes,
+  removeResource,
+  renameKey,
+  setEntryField,
+  setEntryText,
+  setNodeKey,
+  setTreeSetting,
+} from "./tree_edits";
+import { installedTreePath, listInstalledTrees } from "./tree_files";
+import { askPortFields, askQueue, askSync, depthProblem, durationProblem, keyKinds, queueText } from "./tree_header";
 import { builtinViews, parseTree, takenNames, treeClasses, treePalette } from "./tree_model";
-import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
-import { installedTree, isInstalledTree, keyTapTarget, treeLive } from "../shared/tree_live";
-import type { TreeLive } from "../shared/tree_live";
-import type { BindTarget, BindingOption, DataPort, DataView, FromTreeWebview, KeyOrigin, PortField, ReplayBar, ReplayOp, ToTreeWebview,
-              TreeNodeView, TreeView } from "../shared/tree_protocol";
-import { keySlot, keyTopic, nodeIndex, replayLive } from "./tree_replay";
 import type { ReplayKeyValue } from "./tree_replay";
-import { RecordedTrees, REPLAY_SCHEME, ViewerLink, replayLabel, replayName, sha256 } from "./viewer_link";
+import { keySlot, keyTopic, nodeIndex, replayLive } from "./tree_replay";
 import type { ReplayHandle } from "./viewer_link";
+import { RecordedTrees, REPLAY_SCHEME, replayLabel, replayName, sha256, ViewerLink } from "./viewer_link";
 
 const CHECK_DEBOUNCE_MS = 300;
 const MANIFEST_POLL_MS = 1000;
@@ -50,25 +79,58 @@ export function treeRelative(file: string): string | null {
   return rel.split(path.sep).join("/");
 }
 
-
-// What a tab bound to a replay does not take (§6 M9 S3-4)
-const EDITS = new Set<FromTreeWebview["type"]>(["add", "move", "remove", "set", "connect", "disconnect", "newKey", "renameKey",
-  "removeKey", "removeResource", "declareKey", "setKey", "moved", "autoLayout", "newBlock", "tap", "addPort", "setPort", "changeRole", "setTree"]);
+// What a tab bound to a replay does not take
+const EDITS = new Set<FromTreeWebview["type"]>([
+  "add",
+  "move",
+  "remove",
+  "set",
+  "connect",
+  "disconnect",
+  "newKey",
+  "renameKey",
+  "removeKey",
+  "removeResource",
+  "declareKey",
+  "setKey",
+  "moved",
+  "autoLayout",
+  "newBlock",
+  "tap",
+  "addPort",
+  "setPort",
+  "changeRole",
+  "setTree",
+]);
 const READ_ONLY = "This tab shows a replay: it takes no edits (choose another binding to edit)";
-const INSTALLED = "This tree is installed with its package: it takes no edits here (change it in its own project). " +
+const INSTALLED =
+  "This tree is installed with its package: it takes no edits here (change it in its own project). " +
   "What it records is written in the graph that places it";
-// What a change to the tree's interface does not change (C3)
-const NOT_FOLLOWED = "The trees and graphs that connect to it are not changed; fw check will show where they no longer fit.";
+// What a change to the tree's interface does not change
+const NOT_FOLLOWED =
+  "The trees and graphs that connect to it are not changed; fw check will show where they no longer fit.";
 
 export interface ReplayContext {
   link: ViewerLink;
   recorded: RecordedTrees;
-  open: (h: ReplayHandle, block: string, instance: string, rel: string, aliases: Record<string, string>, from: string, recorded: boolean) => Promise<void>;
+  open: (
+    h: ReplayHandle,
+    block: string,
+    instance: string,
+    rel: string,
+    aliases: Record<string, string>,
+    from: string,
+    recorded: boolean,
+  ) => Promise<void>;
 }
 
 const LEAF_KINDS: (vscode.QuickPickItem & { scaffold: LeafKind })[] = [
   { label: "action", description: "returns SUCCESS or FAILURE on each tick", scaffold: "bt_action" },
-  { label: "stateful action", description: "start, then running until done; halted when no longer needed", scaffold: "bt_stateful" },
+  {
+    label: "stateful action",
+    description: "start, then running until done; halted when no longer needed",
+    scaffold: "bt_stateful",
+  },
   { label: "condition", description: "reads its inputs, writes nothing", scaffold: "bt_condition" },
 ];
 
@@ -77,28 +139,46 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   private problems: Problem[] = [];
   private last: TreeView | null = null;
   private shown: ToTreeWebview = { type: "tree", tree: null, parseError: null, file: "", routes: {} };
-  private polling = "";  // the install folder watched for builds
+  private polling = ""; // the install folder watched for builds
   // Tests answer in place of the pickers
-  pickTree = async (choices: string[]) => vscode.window.showQuickPick(choices, { title: "The tree file this SubTree runs" });
-  confirm = async (message: string, action: string) => (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
-  ask = (prompt: string, value: string) => vscode.window.showInputBox({ prompt, value });
-  pickLeafKind = async () => (await vscode.window.showQuickPick(LEAF_KINDS, { title: "What kind of BT algorithm" }))?.scaffold;
-  // New block's questions (B4), as the graph editor asks them
+  pickTree = async (choices: string[]) =>
+    vscode.window.showQuickPick(choices, { title: "The tree file this SubTree runs" });
+  confirm = async (message: string, action: string) =>
+    (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
+  pickLeafKind = async () =>
+    (await vscode.window.showQuickPick(LEAF_KINDS, { title: "What kind of BT algorithm" }))?.scaffold;
+  // Questions in an input box, as the graph editor asks them
   askChecked = (prompt: string, placeHolder: string, problem: (value: string) => string | null) =>
-    vscode.window.showInputBox({ prompt, placeHolder: exampleHint(placeHolder), validateInput: (v) => problem(v) ?? undefined });
-  openFile = async (file: string) => void await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)),
-    { viewColumn: this.besideColumn() });
-  // The instance whose numbers it shows (K2, S6d L1), and its box's last two samples (L2)
+    vscode.window.showInputBox({
+      prompt,
+      placeHolder: exampleHint(placeHolder),
+      validateInput: (v) => problem(v) ?? undefined,
+    });
+  openFile = async (file: string) =>
+    void (await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)), {
+      viewColumn: this.besideColumn(),
+    }));
+  // The instance whose numbers it shows, and its box's last two samples
   private binding: { graph: string; instance: string } | null = null;
   private liveNow: LiveSample | null = null;
   private liveBefore: LiveSample | null = null;
-  // A replay of the fw viewer, bound instead of an instance that runs (§6 M9 S3), and what it shows at its cursor
-  private replay: { handle: ReplayHandle; block: string; instance: string; aliases: Record<string, string>; subs: vscode.Disposable[] } | null = null;
+  // A replay of the fw viewer, bound instead of an instance that runs, and what it shows at its cursor
+  private replay: {
+    handle: ReplayHandle;
+    block: string;
+    instance: string;
+    aliases: Record<string, string>;
+    subs: vscode.Disposable[];
+  } | null = null;
   private replayShown: TreeLive | null = null;
   private replaySeq = 0;
 
-  // The data view's layout file (D9) is kept as the graph editor keeps its own (CanvasSession)
-  constructor(doc: vscode.TextDocument, editor: GraphEditor, private replays?: ReplayContext) {
+  // The data view's layout file is kept as the graph editor keeps its own (CanvasSession)
+  constructor(
+    doc: vscode.TextDocument,
+    editor: GraphEditor,
+    private replays?: ReplayContext,
+  ) {
     super(doc, editor, false);
     this.reparse();
     void this.loadProject();
@@ -114,7 +194,8 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     panel.webview.onDidReceiveMessage((m: FromTreeWebview) => {
       // An installed tree takes its key taps (only what runs changes); a replay has none
       if (this.readOnly && EDITS.has(m.type) && !(m.type === "tap" && !this.replay && !this.isRecorded)) {
-        if (m.type !== "moved" && m.type !== "autoLayout" && m.type !== "tap") this.refuse(this.installed ? INSTALLED : READ_ONLY);
+        if (m.type !== "moved" && m.type !== "autoLayout" && m.type !== "tap")
+          this.refuse(this.installed ? INSTALLED : READ_ONLY);
         return;
       }
       switch (m.type) {
@@ -130,7 +211,9 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
           break;
         case "csp":
           this.cspViolations.push(`${m.directive}: ${m.blocked}`);
-          this.editor.log.appendLine(`tree webview blocked by its content security policy: ${m.directive}: ${m.blocked}`);
+          this.editor.log.appendLine(
+            `tree webview blocked by its content security policy: ${m.directive}: ${m.blocked}`,
+          );
           break;
         case "pageError":
           this.pageErrors.push(m.message);
@@ -224,8 +307,8 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
 
   documentChanged() {
     this.reparse();
-    this.postLive();  // whether what runs is this text
-    if (this.replay) void this.refreshReplay();  // whether the recording ran this text
+    this.postLive(); // whether what runs is this text
+    if (this.replay) void this.refreshReplay(); // whether the recording ran this text
     clearTimeout(this.debounce);
     this.debounce = setTimeout(() => void this.check(), CHECK_DEBOUNCE_MS);
   }
@@ -245,18 +328,31 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   }
 
   private paletteMessage(): ToTreeWebview {
-    return { type: "palette", items: treePalette(this.manifest), builtins: builtinViews(this.manifest), failure: this.manifestFailure };
+    return {
+      type: "palette",
+      items: treePalette(this.manifest),
+      builtins: builtinViews(this.manifest),
+      failure: this.manifestFailure,
+    };
   }
 
   protected reparse() {
     const rel = this.rel;
     // Bound to a replay it has no graph: an open one that places this tree read the same file
-    const graph = this.installed ? this.boundGraph() ?? this.editor.graphSessions.find((g) => g.checkedTrees.some((t) => t.path === rel)) : null;
+    const graph = this.installed
+      ? (this.boundGraph() ?? this.editor.graphSessions.find((g) => g.checkedTrees.some((t) => t.path === rel)))
+      : null;
     const infos = graph?.checkedTrees ?? this.infos;
     const info = infos.find((t) => t.path === rel) ?? null;
     const parsed = parseTree(this.doc.getText(), info, infos, this.manifest, this.layout);
     if (parsed.tree) this.last = parsed.tree;
-    this.shown = { type: "tree", tree: parsed.tree ?? this.last, parseError: parsed.error, file: rel ?? "", routes: this.routes };
+    this.shown = {
+      type: "tree",
+      tree: parsed.tree ?? this.last,
+      parseError: parsed.error,
+      file: rel ?? "",
+      routes: this.routes,
+    };
     this.post(this.shown);
   }
 
@@ -268,7 +364,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   }
 
   // A build changes what is installed, maybe not the setup script: it counts once the manifests stop changing (as the
-  // graph editor does, §4.9)
+  // graph editor does)
   private pollBuilds() {
     const script = this.editor.setupScript(this.doc.uri);
     const install = script === null ? "" : path.dirname(script);
@@ -312,13 +408,13 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     this.reparse();
   }
 
-  // Parsed only (K4): without a graph it is not known whether this tree is a root or a SubTree
+  // Parsed only: without a graph it is not known whether this tree is a root or a SubTree
   private async check() {
     this.running?.abort();
     const running = (this.running = new AbortController());
     const rel = this.rel;
     if (rel === null) return this.setStatus("fw check did not run: a tree file is in the project's graphs/ folder");
-    // fw checks an installed tree with the graph that places it (its marks are that graph's, L1)
+    // fw checks an installed tree with the graph that places it (its marks are that graph's)
     if (isInstalledTree(rel)) return this.setStatus(null);
     const env = await this.env();
     if (running.signal.aborted) return;
@@ -336,7 +432,10 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     this.post(this.problemsMessage());
     // A graph that uses this tree says more (load-time checks); its diagnostics win
     if (!this.editor.treeClaimed(this.doc.uri) && !this.isRecorded)
-      this.editor.diagnostics.set(this.doc.uri, this.problems.map((d) => toVscodeDiagnostic(d, this.doc)));
+      this.editor.diagnostics.set(
+        this.doc.uri,
+        this.problems.map((d) => toVscodeDiagnostic(d, this.doc)),
+      );
     this.setStatus(null);
     this.reparse();
   }
@@ -345,7 +444,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     this.post({ type: "editResult", error });
   }
 
-  // ---- The data view (S6c) ----
+  // ---- The data view ----
 
   private get data(): DataView | null {
     return this.last?.data ?? null;
@@ -360,20 +459,29 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   private keyParams(): KeyParams {
     const out = new Map<string, Map<string, { form: string; required: boolean }>>();
     for (const b of builtinViews(this.manifest))
-      out.set(b.kind, new Map(b.params.filter((p) => ["key", "key_ref", "value"].includes(p.form)).map((p) => [p.name, p])));
+      out.set(
+        b.kind,
+        new Map(b.params.filter((p) => ["key", "key_ref", "value"].includes(p.form)).map((p) => [p.name, p])),
+      );
     return out;
   }
 
   // Ports that name a resource: a rename or removal of a key of the same name leaves them
   private resourcePorts(): PortRef[] {
-    return (this.data?.cards ?? []).flatMap((c) => c.ports.filter((p) => p.dir === "resource")
-      .map((p) => ({ path: c.id === "" ? [] : c.id.split(".").map(Number), port: p.name })));
+    return (this.data?.cards ?? []).flatMap((c) =>
+      c.ports
+        .filter((p) => p.dir === "resource")
+        .map((p) => ({ path: c.id === "" ? [] : c.id.split(".").map(Number), port: p.name })),
+    );
   }
 
   // The ports that name this resource as written ("{map}"); those using it by its name write nothing
   private portsOn(resource: string): PortRef[] {
-    return (this.data?.cards ?? []).flatMap((c) => c.ports.filter((p) => p.dir === "resource" && p.key === resource)
-      .map((p) => ({ path: c.id === "" ? [] : c.id.split(".").map(Number), port: p.name })));
+    return (this.data?.cards ?? []).flatMap((c) =>
+      c.ports
+        .filter((p) => p.dir === "resource" && p.key === resource)
+        .map((p) => ({ path: c.id === "" ? [] : c.id.split(".").map(Number), port: p.name })),
+    );
   }
 
   private async set(nodePath: number[], key: string, value: string | null) {
@@ -389,7 +497,8 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     if (!p || !data) return this.refuse("that port is no longer in the file");
     if (p.dir === "resource") {
       const r = data.resources.find((x) => x.name === key);
-      if (r && p.type && r.type && p.type !== r.type) return this.refuse(`${port} is ${p.type}, resource '${key}' is ${r.type}`);
+      if (r && p.type && r.type && p.type !== r.type)
+        return this.refuse(`${port} is ${p.type}, resource '${key}' is ${r.type}`);
     } else {
       const problem = connectProblem(data, nodePath.join("."), port, key);
       if (problem) return this.refuse(problem);
@@ -407,7 +516,8 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   // tree named as the output (no question: a key of this tree only, as {goal} between next_goal and GoTo), placed
   // between the two cards
   private async connectThrough(from: { path: number[]; port: string }, to: { path: number[]; port: string }) {
-    const out = this.portOf(from.path, from.port), inp = this.portOf(to.path, to.port);
+    const out = this.portOf(from.path, from.port),
+      inp = this.portOf(to.path, to.port);
     const data = this.data;
     if (!out || !inp || !data) return this.refuse("that port is no longer in the file");
     if (out.dir === "resource" || inp.dir === "resource") return this.refuse("a resource port connects to a resource");
@@ -419,25 +529,36 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       return this.refuse(`${from.port} is ${out.type}, ${to.port} is ${inp.type}`);
     }
     if (!choice.exists) {
-      const a = data.cards.find((c) => c.id === from.path.join(".")), b = data.cards.find((c) => c.id === to.path.join("."));
+      const a = data.cards.find((c) => c.id === from.path.join(".")),
+        b = data.cards.find((c) => c.id === to.path.join("."));
       if (a && b) this.placeNew(`key:${choice.name}`, (a.x + b.x) / 2, (a.y + b.y) / 2 + 60);
     }
-    await this.edit((text) => chain(text, [
-      (t) => (out.key !== null ? { text: t } : connectPort(t, from.path, from.port, choice.name, out.form)),
-      (t) => connectPort(t, to.path, to.port, choice.name, inp.form),
-    ]));
+    await this.edit((text) =>
+      chain(text, [
+        (t) => (out.key !== null ? { text: t } : connectPort(t, from.path, from.port, choice.name, out.form)),
+        (t) => connectPort(t, to.path, to.port, choice.name, inp.form),
+      ]),
+    );
   }
 
-  // A port dragged to empty space (D4): a key of its name, or a resource for a resource port
+  // A port dragged to empty space: a key of its name, or a resource for a resource port
   private async newKey(nodePath: number[], port: string, x: number, y: number) {
     const p = this.portOf(nodePath, port);
     const data = this.data;
     if (!p || !data) return this.refuse("that port is no longer in the file");
     if (p.dir === "resource") {
-      const asKeys = data.resources.map((r) => ({ id: r.id, name: r.name, origin: "blackboard" as const, type: r.type || null,
-                                                  inferred: false, init: null, line: r.line }));
+      const asKeys = data.resources.map((r) => ({
+        id: r.id,
+        name: r.name,
+        origin: "blackboard" as const,
+        type: r.type || null,
+        inferred: false,
+        init: null,
+        line: r.line,
+      }));
       const choice = newKeyFor(p, asKeys);
-      if (!choice.exists && !p.type) return this.refuse(`the type of ${port} is not known, so a resource for it cannot be declared`);
+      if (!choice.exists && !p.type)
+        return this.refuse(`the type of ${port} is not known, so a resource for it cannot be declared`);
       this.placeNew(`resource:${choice.name}`, x, y);
       return this.edit((text) => {
         const added = choice.exists ? { text } : addEntry(text, "resources", choice.name, `{ type: ${p.type} }`);
@@ -446,7 +567,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     }
     const choice = newKeyFor(p, data.keys);
     if (choice.exists) return void this.edit((text) => connectPort(text, nodePath, port, choice.name, p.form));
-    // C6: what kind of key it is
+    // What kind of key it is
     const kind = await this.pick(`The new key '${choice.name}' for ${port}`, keyKinds(p.dir));
     if (!kind) return;
     const asker = this.asker();
@@ -467,14 +588,16 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       fields = `{ type: ${type} }`;
     }
     this.placeNew(`key:${choice.name}`, x, y);
-    await this.edit((text) => chain(text, [
-      (t) => (kind === "implicit" ? { text: t } : addEntry(t, kind, choice.name, fields)),
-      (t) => connectPort(t, nodePath, port, choice.name, p.form),
-      (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : { text: t }),
-    ]));
+    await this.edit((text) =>
+      chain(text, [
+        (t) => (kind === "implicit" ? { text: t } : addEntry(t, kind, choice.name, fields)),
+        (t) => connectPort(t, nodePath, port, choice.name, p.form),
+        (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : { text: t }),
+      ]),
+    );
   }
 
-  // How the interface's questions are asked (as New block's, B1); fw types is read when a type is first asked for
+  // How the interface's questions are asked (as New block's); fw types is read when a type is first asked for
   private asker(): Asker {
     let types: TypeRow[] | null = null;
     return {
@@ -492,7 +615,11 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     const env = await this.env();
     if (typeof env === "string") return fail(env);
     const args = ["types", "--json"];
-    const run = await runFw(args, { cwd: path.dirname(this.doc.uri.fsPath), env, signal: new AbortController().signal });
+    const run = await runFw(args, {
+      cwd: path.dirname(this.doc.uri.fsPath),
+      env,
+      signal: new AbortController().signal,
+    });
     const why = fwRunProblem(args, run);
     if (why !== null || run.kind !== "ended") return fail(why ?? "");
     const types = readTypes(run.stdout);
@@ -521,37 +648,51 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     }
   }
 
-  // C1: a tree input or output, by its questions; or a key of the tree's own blackboard: (its type, and an init if any)
+  // A tree input or output, by its questions; or a key of the tree's own blackboard: (its type, and an init if any)
   private async addPort(section: "inputs" | "outputs" | "blackboard") {
     const data = this.data;
     if (!data) return this.refuse("this text is not a tree yet");
     if (section === "blackboard") {
-      const name = (await this.askChecked("The tree's new blackboard key: a variable of the tree, kept between ticks", "wp",
-        (v) => keyNameProblem(v.trim(), data.keys, null)))?.trim();
+      const name = (
+        await this.askChecked("The tree's new blackboard key: a variable of the tree, kept between ticks", "wp", (v) =>
+          keyNameProblem(v.trim(), data.keys, null),
+        )
+      )?.trim();
       if (!name) return;
       const type = await this.asker().pickType(`The type of key '${name}'`);
       if (!type) return;
-      const init = await this.ask(`Its value at the start (init), as YAML, e.g. 0; empty: the type's default`, "");
+      const init = (
+        await this.askChecked("Its value at the start (init), as YAML; empty: the type's default", "0", (v) =>
+          v.trim() === "" ? null : flowValueProblem(v.trim()),
+        )
+      )?.trim();
       if (init === undefined) return;
-      const fields = `{ type: ${type}${init.trim() ? `, init: ${init.trim()}` : ""} }`;
+      const fields = `{ type: ${type}${init ? `, init: ${init}` : ""} }`;
       await this.edit((text) => addEntry(text, "blackboard", name, fields));
       return;
     }
-    const name = (await this.askChecked(`The tree's new ${section === "inputs" ? "input" : "output"}: its name is its key's`,
-      section === "inputs" ? "goal" : "cmd", (v) => keyNameProblem(v.trim(), data.keys, null)))?.trim();
+    const name = (
+      await this.askChecked(
+        `The tree's new ${section === "inputs" ? "input" : "output"}: its name is its key's`,
+        section === "inputs" ? "goal" : "cmd",
+        (v) => keyNameProblem(v.trim(), data.keys, null),
+      )
+    )?.trim();
     if (!name) return;
     const asker = this.asker();
     const got = await askPortFields(section, name, null, asker);
     if (!got) return;
     const sync = got.mode === "sync" && !this.hasSync() ? await askSync(asker) : null;
     if (sync === undefined) return;
-    await this.edit((text) => chain(text, [
-      (t) => addEntry(t, section, name, got.fields),
-      (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : { text: t }),
-    ]));
+    await this.edit((text) =>
+      chain(text, [
+        (t) => addEntry(t, section, name, got.fields),
+        (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : { text: t }),
+      ]),
+    );
   }
 
-  // C2: an input's or output's fields from its panel. Its type is the tree's interface: asked first, as a rename is
+  // An input's or output's fields from its panel. Its type is the tree's interface: asked first, as a rename is
   private async setPort(name: string, field: PortField, value: string | null) {
     const key = this.headerKey(name);
     if (!key || (key.origin !== "inputs" && key.origin !== "outputs"))
@@ -560,7 +701,11 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     if (field === "type") {
       if (value === null) return this.refuse(`${name} needs a type`);
       if (value.trim() === key.type) return;
-      const ok = await this.confirmOnce(`type|${name}|${value.trim()}`, `'${name}' is one of this tree's ${section}: changing its type changes the tree's interface. ${NOT_FOLLOWED}`, "Change");
+      const ok = await this.confirmOnce(
+        `type|${name}|${value.trim()}`,
+        `'${name}' is one of this tree's ${section}: changing its type changes the tree's interface. ${NOT_FOLLOWED}`,
+        "Change",
+      );
       if (ok) await this.edit((text) => setEntryField(text, section, name, "type", value));
       return;
     }
@@ -575,12 +720,19 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       if (queue === undefined) return;
       const sync = to === "sync" && !this.hasSync() ? await askSync(asker) : null;
       if (sync === undefined) return;
-      await this.edit((text) => chain(text, [
-        (t) => setEntryText(t, "inputs", name, "mode", to),
-        (t) => (queued(to) ? (queue ? setEntryText(t, "inputs", name, "queue", queue) : { text: t }) : setEntryText(t, "inputs", name, "queue", null)),
-        (t) => (to === "latest" ? { text: t } : setEntryText(t, "inputs", name, "init", null)),
-        (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : dropStaleSync(t)),
-      ]));
+      await this.edit((text) =>
+        chain(text, [
+          (t) => setEntryText(t, "inputs", name, "mode", to),
+          (t) =>
+            queued(to)
+              ? queue
+                ? setEntryText(t, "inputs", name, "queue", queue)
+                : { text: t }
+              : setEntryText(t, "inputs", name, "queue", null),
+          (t) => (to === "latest" ? { text: t } : setEntryText(t, "inputs", name, "init", null)),
+          (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : dropStaleSync(t)),
+        ]),
+      );
       return;
     }
     if (field === "init") {
@@ -589,8 +741,8 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       return;
     }
     if (!queued(mode)) return this.refuse(`a queue applies to trigger and wake inputs; ${name} is ${mode}`);
-    const depth = field === "depth" ? value : key.queue?.depth ?? null;
-    const policy = field === "policy" ? value : key.queue?.policy ?? null;
+    const depth = field === "depth" ? value : (key.queue?.depth ?? null);
+    const policy = field === "policy" ? value : (key.queue?.policy ?? null);
     if (depth === null) return this.refuse(`${name} is ${mode}, so it needs a queue depth`);
     const problem = depthProblem(depth);
     if (problem) return this.refuse(`queue depth: ${problem}`);
@@ -599,7 +751,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     await this.edit((text) => setEntryText(text, "inputs", name, "queue", queueText(depth, policy)));
   }
 
-  // C3: a key's role. A change to or from the tree's interface is asked first; the new section's fields by questions.
+  // A key's role. A change to or from the tree's interface is asked first; the new section's fields by questions.
   private async changeRole(name: string, to: KeyOrigin) {
     const key = this.headerKey(name);
     if (!key) return this.refuse(`there is no key '${name}' any more`);
@@ -607,11 +759,17 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     if (from === to) return;
     const data = this.data!;
     if (to === "implicit" && !data.edges.some((e) => e.source === key.id || e.target === key.id))
-      return this.refuse(`nothing connects to '${name}': as a key of this tree only, it would be gone (Delete removes it)`);
+      return this.refuse(
+        `nothing connects to '${name}': as a key of this tree only, it would be gone (Delete removes it)`,
+      );
     const iface = (o: KeyOrigin) => o === "inputs" || o === "outputs";
     if (iface(from) || iface(to)) {
-      const ok = await this.confirmOnce(`role|${name}|${to}`, `'${name}' ${iface(from) ? `is one of this tree's ${from}` : `becomes one of this tree's ${to}`}: ` +
-        `this changes the tree's interface. ${NOT_FOLLOWED}`, "Change");
+      const ok = await this.confirmOnce(
+        `role|${name}|${to}`,
+        `'${name}' ${iface(from) ? `is one of this tree's ${from}` : `becomes one of this tree's ${to}`}: ` +
+          `this changes the tree's interface. ${NOT_FOLLOWED}`,
+        "Change",
+      );
       if (!ok) return;
     }
     const asker = this.asker();
@@ -631,40 +789,52 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       if (!type) return;
       fields = `{ type: ${type}${key.init !== null ? `, init: ${key.init}` : ""} }`;
     }
-    await this.edit((text) => chain(text, [
-      (t) => moveEntry(t, name, from === "implicit" ? null : from, to === "implicit" ? null : to, fields),
-      (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : dropStaleSync(t)),
-    ]));
+    await this.edit((text) =>
+      chain(text, [
+        (t) => moveEntry(t, name, from === "implicit" ? null : from, to === "implicit" ? null : to, fields),
+        (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : dropStaleSync(t)),
+      ]),
+    );
   }
 
-  // C4: an input or output goes when asked, as a rename is; sync: with the last sync input
+  // An input or output goes when asked, as a rename is; sync: with the last sync input
   private async removeKey(name: string) {
     const key = this.headerKey(name);
     if (key && (key.origin === "inputs" || key.origin === "outputs")) {
-      const ok = await this.confirmOnce(`remove|${name}`, `'${name}' is one of this tree's ${key.origin}: removing it changes the tree's interface. ${NOT_FOLLOWED}`, "Remove");
+      const ok = await this.confirmOnce(
+        `remove|${name}`,
+        `'${name}' is one of this tree's ${key.origin}: removing it changes the tree's interface. ${NOT_FOLLOWED}`,
+        "Remove",
+      );
       if (!ok) return;
     }
-    await this.edit((text) => chain(text, [(t) => removeKey(t, name, this.keyParams(), this.resourcePorts()), dropStaleSync]));
+    await this.edit((text) =>
+      chain(text, [(t) => removeKey(t, name, this.keyParams(), this.resourcePorts()), dropStaleSync]),
+    );
   }
 
-  // C5: the tree's tick: and sync:
+  // The tree's tick: and sync:
   private async setTree(field: "tick" | "slop" | "exact", value: string | null) {
     const v = value?.trim() ?? null;
     if (field === "exact") {
       if (v !== null && v !== "true") return this.refuse("sync exact is true or not written");
-      await this.edit((text) => chain(text, [
-        (t) => setTreeSetting(t, "sync", "exact", v),
-        (t) => (v === null ? { text: t } : setTreeSetting(t, "sync", "slop", null)),
-      ]));
+      await this.edit((text) =>
+        chain(text, [
+          (t) => setTreeSetting(t, "sync", "exact", v),
+          (t) => (v === null ? { text: t } : setTreeSetting(t, "sync", "slop", null)),
+        ]),
+      );
       return;
     }
     const problem = v === null ? null : durationProblem(v);
     if (problem) return this.refuse(`${field === "tick" ? "tick period" : "sync slop"}: ${problem}`);
     if (field === "tick") return void this.edit((text) => setTreeSetting(text, "tick", "period", v));
-    await this.edit((text) => chain(text, [
-      (t) => setTreeSetting(t, "sync", "slop", v),
-      (t) => (v === null ? { text: t } : setTreeSetting(t, "sync", "exact", null)),
-    ]));
+    await this.edit((text) =>
+      chain(text, [
+        (t) => setTreeSetting(t, "sync", "slop", v),
+        (t) => (v === null ? { text: t } : setTreeSetting(t, "sync", "exact", null)),
+      ]),
+    );
   }
 
   private async renameKey(from: string, to: string) {
@@ -675,19 +845,23 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     if (problem) return this.refuse(problem);
     if (from === to) return;
     if (key.origin === "inputs" || key.origin === "outputs") {
-      const ok = await this.confirmOnce(`rename|${from}|${to}`, `'${from}' is one of this tree's ${key.origin}: renaming it changes the tree's interface. ` +
-        "The trees and graphs that connect to it are not changed; fw check will show where they no longer fit.", "Rename");
+      const ok = await this.confirmOnce(
+        `rename|${from}|${to}`,
+        `'${from}' is one of this tree's ${key.origin}: renaming it changes the tree's interface. ` +
+          "The trees and graphs that connect to it are not changed; fw check will show where they no longer fit.",
+        "Rename",
+      );
       if (!ok) return;
     }
     const done = await this.edit((text) => renameKey(text, from, to, this.keyParams(), this.resourcePorts()));
     if (done) this.moveLayoutEntry(`key:${from}`, `key:${to}`);
   }
 
-  // An implicit key written into blackboard: (D5), its type the one inferred, or asked for
+  // An implicit key written into blackboard:, its type the one inferred, or asked for
   private async declareKey(name: string) {
     const key = this.data?.keys.find((k) => k.name === name);
     if (!key) return this.refuse(`there is no key '${name}' any more`);
-    const type = key.type ?? (await this.ask(`The type of key '${name}' (a type ID, as fw manifest lists it)`, ""))?.trim();
+    const type = key.type ?? (await this.asker().pickType(`The type of key '${name}'`));
     if (!type) return;
     await this.edit((text) => addEntry(text, "blackboard", name, `{ type: ${type} }`));
   }
@@ -721,16 +895,19 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   private moveLayoutEntry(from: string, to: string) {
     const at = this.layout[from] ?? this.positionsNow()[from];
     if (!at) return;
-    this.layout[to] = at;  // the old one stays until the tree is saved, for an undo
+    this.layout[to] = at; // the old one stays until the tree is saved, for an undo
     this.keepLayout();
     this.reparse();
   }
 
-  // A node from the palette, with its name written (K6)
+  // A node from the palette, with its name written
   async add(kind: string, parent: number[] | null, index: number) {
     const tree = this.last;
     if (tree && tree.nodes.some((n) => n.name === null))
-      return this.post({ type: "editResult", error: "fw check has not named this tree's nodes yet, so a new name could clash; try again in a moment" });
+      return this.post({
+        type: "editResult",
+        error: "fw check has not named this tree's nodes yet, so a new name could clash; try again in a moment",
+      });
     const name = freeName(kind, takenNames(tree));
     const extra: [string, string][] = [];
     if (kind === "SubTree") {
@@ -738,18 +915,31 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       if (!file) return;
       extra.push(["tree", file]);
     }
-    await this.edit((text) => insertNode(text, parent, index, newNodeText(kind, name, extra), treeClasses(this.manifest)));
+    await this.edit((text) =>
+      insertNode(text, parent, index, newNodeText(kind, name, extra), treeClasses(this.manifest)),
+    );
   }
 
   private async pickSubtree(): Promise<string | undefined> {
     const root = projectRoot(this.doc.uri.fsPath);
     const graphs = path.join(root, "graphs");
-    const found = await vscode.workspace.findFiles(new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.tree.yaml"));
-    // Then the installed packages' trees (UX plan §4.4), by pkg://, once the setup script's environment is known
+    const found = await vscode.workspace.findFiles(
+      new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.tree.yaml"),
+    );
+    // Then the installed packages' trees, by pkg://, once the setup script's environment is known
     const script = this.editor.setupScript(this.doc.uri);
     const env = await this.env();
-    const installed = typeof env === "string" ? [] : listInstalledTrees(amentPrefixes(env, script === null ? "" : path.dirname(script)), readPackageName(root));
-    const choices = [...found.map((u) => path.relative(graphs, u.fsPath).split(path.sep).join("/")).filter((r) => r !== this.rel).sort(), ...installed];
+    const installed =
+      typeof env === "string"
+        ? []
+        : listInstalledTrees(amentPrefixes(env, script === null ? "" : path.dirname(script)), readPackageName(root));
+    const choices = [
+      ...found
+        .map((u) => path.relative(graphs, u.fsPath).split(path.sep).join("/"))
+        .filter((r) => r !== this.rel)
+        .sort(),
+      ...installed,
+    ];
     if (choices.length === 0) {
       this.tell("There is no other tree file under graphs/, or in an installed package, for a SubTree to run.");
       return undefined;
@@ -757,7 +947,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     return this.pickTree(choices);
   }
 
-  // ---- What runs (K2, K3, K11, K12; S6d) ----
+  // ---- What runs ----
 
   get bound(): { graph: string; instance: string } | null {
     return this.binding;
@@ -775,16 +965,27 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     return b ? this.editor.graphSessions.find((s) => s.doc.uri.fsPath === b.graph) : undefined;
   }
 
-  // The instances of the open graphs that run this file; the bound one stays listed when it is no longer there (L1)
+  // The instances of the open graphs that run this file; the bound one stays listed when it is no longer there
   bindingOptions(): BindingOption[] {
     const rel = this.rel;
     const out: BindingOption[] = [];
     for (const s of this.editor.graphSessions)
       for (const i of s.treeInstances)
-        if (i.tree === rel) out.push({ graph: s.doc.uri.fsPath, instance: i.instance, label: `${path.basename(s.doc.uri.fsPath)} · ${i.instance}`, missing: false });
+        if (i.tree === rel)
+          out.push({
+            graph: s.doc.uri.fsPath,
+            instance: i.instance,
+            label: `${path.basename(s.doc.uri.fsPath)} · ${i.instance}`,
+            missing: false,
+          });
     const b = this.binding;
     if (b && !out.some((o) => o.graph === b.graph && o.instance === b.instance))
-      out.push({ graph: b.graph, instance: b.instance, label: `${path.basename(b.graph)} · ${b.instance} (no longer in the graph)`, missing: true });
+      out.push({
+        graph: b.graph,
+        instance: b.instance,
+        label: `${path.basename(b.graph)} · ${b.instance} (no longer in the graph)`,
+        missing: true,
+      });
     return [...out, ...this.replayOptions()];
   }
 
@@ -792,8 +993,11 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     const options = this.bindingOptions();
     const b = this.binding;
     const r = this.replay;
-    const at = r ? options.findIndex((o) => o.replay === r.handle.id && o.block === r.block && o.instance === r.instance)
-      : b ? options.findIndex((o) => !o.replay && o.graph === b.graph && o.instance === b.instance) : -1;
+    const at = r
+      ? options.findIndex((o) => o.replay === r.handle.id && o.block === r.block && o.instance === r.instance)
+      : b
+        ? options.findIndex((o) => !o.replay && o.graph === b.graph && o.instance === b.instance)
+        : -1;
     return { type: "binding", options, current: at < 0 ? null : at };
   }
 
@@ -801,10 +1005,10 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     return this.bindingOptions().some((o) => o.missing);
   }
 
-  // Bound: the marks are the bound graph's, load-time checks included; else this file's own check (L1)
+  // Bound: the marks are the bound graph's, load-time checks included; else this file's own check
   private problemsMessage(): ToTreeWebview {
     const rel = this.rel;
-    const graph = this.bindingMissing || rel === null ? null : this.boundGraph()?.treeProblems(rel) ?? null;
+    const graph = this.bindingMissing || rel === null ? null : (this.boundGraph()?.treeProblems(rel) ?? null);
     return { type: "problems", problems: graph ?? this.problems };
   }
 
@@ -833,9 +1037,9 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     const block = to?.instance.split("/")[0];
     // What its box sent last, if it runs: no waiting a second for the next
     for (const sample of this.boundGraph()?.liveBoxes ?? [])
-      if (sample.stats.trees?.some((t) => t.block === block)) this.liveNow = sample;
+      if (sample.stats.trees.some((t) => t.block === block)) this.liveNow = sample;
     for (const p of this.panels) p.title = this.title;
-    if (this.installed) this.reparse();  // its ports and SubTrees are as the graph's check read them
+    if (this.installed) this.reparse(); // its ports and SubTrees are as the graph's check read them
     this.post(this.bindingMessage());
     this.post(this.problemsMessage());
     this.postLive();
@@ -843,7 +1047,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   }
 
   // The bound graph checked, changed, or closed: the instances and its marks may be others now. Closed, what it sent
-  // goes: opened again, it would show as if it still ran (L7)
+  // goes: opened again, it would show as if it still ran
   graphChanged() {
     if (this.binding && !this.boundGraph()) this.liveNow = this.liveBefore = null;
     if (this.installed) this.reparse();
@@ -856,13 +1060,13 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   liveSample(graph: GraphSession, sample: LiveSample) {
     if (!this.binding || graph.doc.uri.fsPath !== this.binding.graph) return;
     const block = this.binding.instance.split("/")[0];
-    if (!sample.stats.trees?.some((t) => t.block === block)) return;
+    if (!sample.stats.trees.some((t) => t.block === block)) return;
     this.liveBefore = this.liveNow?.pid === sample.pid ? this.liveNow : null;
     this.liveNow = sample;
     this.postLive();
   }
 
-  // Its box ended, or the agent went away: nothing is shown that no longer runs (L7)
+  // Its box ended, or the agent went away: nothing is shown that no longer runs
   liveGone(graph: GraphSession, pid: number) {
     if (!this.binding || graph.doc.uri.fsPath !== this.binding.graph || this.liveNow?.pid !== pid) return;
     this.liveNow = this.liveBefore = null;
@@ -879,14 +1083,18 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     return this.binding.instance.split("/")[0].split("__").join("/");
   }
 
-  // The key taps written in the bound graph, of the bound block (L8): every run has them
+  // The key taps written in the bound graph, of the bound block: every run has them
   private fileKeyTapsMessage(): ToTreeWebview {
     const block = this.tapBlock;
     const graph = this.boundGraph();
     if (block === null || !graph || this.bindingMissing) return { type: "fileKeyTaps", taps: null };
     const prefix = `${block}/`;
-    return { type: "fileKeyTaps", taps: graph.fileTaps.filter((t) => t.kind === "key" && t.ref.startsWith(prefix))
-      .map((t) => ({ slot: t.ref.slice(prefix.length), record: t.record, publish: t.publish })) };
+    return {
+      type: "fileKeyTaps",
+      taps: graph.fileTaps
+        .filter((t) => t.kind === "key" && t.ref.startsWith(prefix))
+        .map((t) => ({ slot: t.ref.slice(prefix.length), record: t.record, publish: t.publish })),
+    };
   }
 
   private async fileKeyTap(slot: string, which: TapSwitch, on: boolean) {
@@ -903,24 +1111,38 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     const graph = this.boundGraph();
     if (!this.binding || !this.liveNow || !graph || rel === null || this.bindingMissing) return null;
     const sha = crypto.createHash("sha256").update(this.doc.getText(), "utf8").digest("hex");
-    return treeLive(this.liveNow, this.liveBefore, this.binding.instance, rel, sha, graph.tapsRefused.filter((r) => r.pid === this.liveNow!.pid));
+    return treeLive(
+      this.liveNow,
+      this.liveBefore,
+      this.binding.instance,
+      rel,
+      sha,
+      graph.tapsRefused.filter((r) => r.pid === this.liveNow!.pid),
+    );
   }
 
   private postLive() {
     this.post({ type: "live", live: this.liveView() });
   }
 
-  // A key's tap (L8): asked through the graph's session, which keeps the refusals
+  // A key's tap: asked through the graph's session, which keeps the refusals
   private async tap(slot: string, which: TapSwitch, record: boolean, publish: boolean) {
     const live = this.liveView();
     const graph = this.boundGraph();
     if (!live || !graph) return this.post({ type: "tapDone", slot, ok: false });
-    const r = await graph.tap({ pid: live.pid, kind: "key", target: keyTapTarget(live.block, slot), which, record, publish });
+    const r = await graph.tap({
+      pid: live.pid,
+      kind: "key",
+      target: keyTapTarget(live.block, slot),
+      which,
+      record,
+      publish,
+    });
     if (r.error) this.refuse(r.error);
     this.post({ type: "tapDone", slot, ok: r.ok });
   }
 
-  // ---- A replay (§6 M9 S3) ----
+  // ---- A replay ----
 
   get isRecorded(): boolean {
     return this.doc.uri.scheme === REPLAY_SCHEME;
@@ -939,7 +1161,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     return r ? { replay: r.handle.id, block: r.block, instance: r.instance } : null;
   }
 
-  // The replays' blocks that ran this file (S3-1); one that cannot be matched to this text is listed, not chosen (S3-3)
+  // The replays' blocks that ran this file; one that cannot be matched to this text is listed, not chosen
   private replayOptions(): BindingOption[] {
     const rel = this.rel;
     const link = this.replays?.link;
@@ -949,26 +1171,50 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       for (const b of h.blocks())
         if (b.tree === rel) {
           const why = this.unmatched(h, b.id, rel);
-          out.push({ graph: "", instance: b.block, replay: h.id, block: b.id, label: `${replayLabel(h)} · ${b.id}`, missing: false,
-                     disabled: why && why !== "pending" && !why.canOpen ? why.message : undefined });
+          out.push({
+            graph: "",
+            instance: b.block,
+            replay: h.id,
+            block: b.id,
+            label: `${replayLabel(h)} · ${b.id}`,
+            missing: false,
+            disabled: why && why !== "pending" && !why.canOpen ? why.message : undefined,
+          });
         }
     const r = this.replay;
     if (r && !out.some((o) => o.replay === r.handle.id && o.block === r.block && o.instance === r.instance))
-      out.push({ graph: "", instance: r.instance, replay: r.handle.id, block: r.block, label: `${replayLabel(r.handle)} · ${r.block} · ${r.instance}`, missing: false });
+      out.push({
+        graph: "",
+        instance: r.instance,
+        replay: r.handle.id,
+        block: r.block,
+        label: `${replayLabel(r.handle)} · ${r.block} · ${r.instance}`,
+        missing: false,
+      });
     return out;
   }
 
-  // Why the recording's tree is not this text (S3-3): null when it is; "pending" while the recording's files are read
-  private unmatched(h: ReplayHandle, block: string, rel: string): { message: string; canOpen: boolean } | "pending" | null {
+  // Why the recording's tree is not this text: null when it is; "pending" while the recording's files are read
+  private unmatched(
+    h: ReplayHandle,
+    block: string,
+    rel: string,
+  ): { message: string; canOpen: boolean } | "pending" | null {
     if (this.isRecorded) return null;
     const recorded = this.replays!.link.recordedTree(h, rel);
     if (recorded === undefined) return "pending";
     const mine = sha256(this.doc.getText());
     if (recorded !== null)
-      return sha256(recorded) === mine ? null : { message: "The tree file recorded differs from this one, so the replay is not shown on it", canOpen: true };
+      return sha256(recorded) === mine
+        ? null
+        : { message: "The tree file recorded differs from this one, so the replay is not shown on it", canOpen: true };
     const b = h.blocks().find((x) => x.id === block);
     if (b && b.tree === rel && b.tree_sha256 === mine) return null;
-    return { message: "The recording does not hold this tree file, and this file is not the one it ran: nothing is matched by name", canOpen: false };
+    return {
+      message:
+        "The recording does not hold this tree file, and this file is not the one it ran: nothing is matched by name",
+      canOpen: false,
+    };
   }
 
   bindReplay(h: ReplayHandle, block: string, instance: string, aliases: Record<string, string>) {
@@ -1004,7 +1250,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     if (r) void this.refreshReplay();
   }
 
-  // The state at the cursor and the keys' last recorded values (S3-6, S3-7)
+  // The state at the cursor and the keys' last recorded values
   private async refreshReplay() {
     const r = this.replay;
     const rel = this.rel;
@@ -1016,17 +1262,19 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     if (b && state && this.unmatched(r.handle, r.block, rel) === null) {
       const topics = new Set(r.handle.topics());
       const keys: Record<string, ReplayKeyValue & { slot: string; type: string }> = {};
-      await Promise.all((this.last?.data.keys ?? []).map(async (k) => {
-        const slot = keySlot(r.instance, k.name, r.aliases);
-        const topic = keyTopic(b.box, b.block, slot);
-        if (!topics.has(topic)) {
-          keys[k.name] = { recorded: false, slot, type: k.type ?? "" };
-          return;
-        }
-        const m = await r.handle.readChannel(topic).catch(() => undefined);
-        keys[k.name] = { recorded: true, stamp: m?.logTime, value: m?.value, slot, type: k.type ?? "" };
-      }));
-      shown = replayLive(state, r.instance, b.hasTicked, keys);
+      await Promise.all(
+        (this.last?.data.keys ?? []).map(async (k) => {
+          const slot = keySlot(r.instance, k.name, r.aliases);
+          const topic = keyTopic(b.box, b.block, slot);
+          if (!topics.has(topic)) {
+            keys[k.name] = { recorded: false, slot, type: k.type ?? "" };
+            return;
+          }
+          const m = await r.handle.readChannel(topic).catch(() => undefined);
+          keys[k.name] = { recorded: true, stamp: m?.logTime, value: m?.value, slot, type: k.type ?? "" };
+        }),
+      );
+      shown = replayLive(state, r.instance, keys);
     }
     if (seq !== this.replaySeq || this.replay !== r) return;
     this.replayShown = shown;
@@ -1051,8 +1299,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       time: parts.join(" · "),
       playing: play.playing,
       speed: play.speed,
-      rootOff: b?.completions === "none" ? "No root completions recorded: the traces have no ticked and the block's status output was not tapped" : null,
-      note: b && !b.hasTicked ? "This recording's traces do not say which nodes each tick ticked: what each tick changed is shown instead" : null,
+      rootOff: b?.completions === 0 ? "No root completion recorded" : null,
       mismatch: why === "pending" ? null : why,
     };
     return { type: "replay", bar, readOnly: this.readOnly };
@@ -1092,7 +1339,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     }
   }
 
-  // A SubTree's interface keys are the parent's keys they are remapped to (x: "{goal}"), in what runs (M8 SubTree
+  // A SubTree's interface keys are the parent's keys they are remapped to (x: "{goal}"), in what runs (SubTree
   // aliases): as the file writes them, so without waiting for fw check
   private subtreeAliases(node: TreeNodeView): Record<string, string> {
     const r = this.replay!;
@@ -1104,8 +1351,8 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     return out;
   }
 
-  // BE15: opens the Symbol Editor defaulted to the chosen BT leaf kind (bt_action / bt_stateful / bt_condition).
-  // Built when asked (BE14): once the manifest has it, it shows in the tree palette.
+  // Opens the Symbol Editor defaulted to the chosen BT leaf kind (bt_action / bt_stateful / bt_condition).
+  // Built when asked: once the manifest has it, it shows in the tree palette.
   private async newBlock() {
     const kind = await this.pickLeafKind();
     if (!kind) return;
@@ -1153,7 +1400,11 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     if (isInstalledTree(mine)) {
       const [pkg, ...rest] = mine!.slice("pkg://".length).split("/");
       const [want, ...wantRest] = tree.slice("pkg://".length).split("/");
-      if (want === pkg) return path.join(path.resolve(path.dirname(this.doc.uri.fsPath), ...rest.slice(1).map(() => "..")), ...wantRest);
+      if (want === pkg)
+        return path.join(
+          path.resolve(path.dirname(this.doc.uri.fsPath), ...rest.slice(1).map(() => "..")),
+          ...wantRest,
+        );
     }
     const graph = this.boundGraph() ?? this.editor.graphSessions[0];
     return graph?.installedTreeFile(tree) ?? null;
@@ -1164,22 +1415,34 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     if (!node) return;
     if (node.cls === "subtree") {
       if (!node.tree) return this.tell("This SubTree names no tree file (tree: <file>).");
-      // Bound to a replay, so is the SubTree's tab (S3-10)
+      // Bound to a replay, so is the SubTree's tab
       const r = this.replay;
       if (r && this.replays) {
         if (!node.name) return this.tell("fw check has not named this SubTree yet; try again in a moment.");
-        return this.replays.open(r.handle, r.block, `${r.instance}/${node.name}`, this.subtreeRel(node.tree), this.subtreeAliases(node), this.doc.uri.fsPath, false);
+        return this.replays.open(
+          r.handle,
+          r.block,
+          `${r.instance}/${node.name}`,
+          this.subtreeRel(node.tree),
+          this.subtreeAliases(node),
+          this.doc.uri.fsPath,
+          false,
+        );
       }
       const file = this.subtreeFile(node.tree);
       if (!file || !fs.existsSync(file)) return this.tell(`Tree file not found: ${file ?? node.tree}`);
       await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
-      // Bound here, so is the SubTree's tab: to this instance's SubTree (K2)
-      if (this.binding && node.name) this.editor.trees?.session(vscode.Uri.file(file))?.bind({ graph: this.binding.graph, instance: `${this.binding.instance}/${node.name}` });
+      // Bound here, so is the SubTree's tab: to this instance's SubTree
+      if (this.binding && node.name)
+        this.editor.trees
+          ?.session(vscode.Uri.file(file))
+          ?.bind({ graph: this.binding.graph, instance: `${this.binding.instance}/${node.name}` });
       return;
     }
     if (node.builtin) return;
     const block = this.manifest?.blocks.get(node.kind);
-    if (!block?.source?.file) return this.tell(`No source location is available for ${node.kind}; build the package and refresh its manifest.`);
+    if (!block?.source?.file)
+      return this.tell(`No source location is available for ${node.kind}; build the package and refresh its manifest.`);
     const file = await this.editor.sourceFile(this.doc.uri.fsPath, block.source.file, block.package);
     if (!fs.existsSync(file)) return this.tell(`Source file not found in this workspace: ${file}`);
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
@@ -1194,13 +1457,16 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
 
 export class TreeEditor implements vscode.CustomTextEditorProvider {
   private sessions = new Map<string, TreeSession>();
-  // The fw viewer's replays (§6 M9 S3), and the recorded tree files shown read-only
+  // The fw viewer's replays, and the recorded tree files shown read-only
   readonly viewer: ViewerLink;
   private recorded = new RecordedTrees();
   private replays: ReplayContext;
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
 
-  constructor(private context: vscode.ExtensionContext, private editor: GraphEditor) {
+  constructor(
+    private context: vscode.ExtensionContext,
+    private editor: GraphEditor,
+  ) {
     this.viewer = new ViewerLink((m) => editor.log.appendLine(m));
     this.replays = { link: this.viewer, recorded: this.recorded, open: (...a) => this.openReplayTree(...a) };
     context.subscriptions.push(
@@ -1209,19 +1475,23 @@ export class TreeEditor implements vscode.CustomTextEditorProvider {
         for (const s of this.sessions.values()) s.replaysChanged();
       }),
       vscode.workspace.registerTextDocumentContentProvider(REPLAY_SCHEME, this.recorded),
-      // From the viewer's panel (S3-1): a block's tree, following that replay
+      // From the viewer's panel: a block's tree, following that replay
       vscode.commands.registerCommand("fw.tree.openReplay", async (args?: { replay?: string; block?: string }) => {
         const h = args?.replay ? this.viewer.replay(args.replay) : undefined;
         const b = h?.blocks().find((x) => x.id === args?.block);
         if (!h || !b) return this.tell("That replay is no longer open.");
         if (!b.tree) return this.tell(`${b.id} recorded no tree file name.`);
-        await this.openReplayTree(h, b.id, b.block, b.tree, {}, h.live ? h.graph ?? "" : h.files[0], false);
+        await this.openReplayTree(h, b.id, b.block, b.tree, {}, h.live ? (h.graph ?? "") : h.files[0], false);
       }),
       vscode.workspace.onDidChangeTextDocument((e) => this.sessions.get(e.document.uri.toString())?.documentChanged()),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration("fw.setupScript")) for (const s of this.sessions.values()) s.setupChanged();
       }),
-      { dispose: () => { for (const s of this.sessions.values()) s.dispose(); } },
+      {
+        dispose: () => {
+          for (const s of this.sessions.values()) s.dispose();
+        },
+      },
     );
   }
 
@@ -1233,15 +1503,25 @@ export class TreeEditor implements vscode.CustomTextEditorProvider {
     return [...this.sessions.values()];
   }
 
-  // A tree file bound to a replay (S3-1, S3-3, S3-10): the project's file (from: a file in the project, whose project it
+  // A tree file bound to a replay: the project's file (from: a file in the project, whose project it
   // is), or the recorded one read-only when asked for or when the project has none
-  private async openReplayTree(h: ReplayHandle, block: string, instance: string, rel: string, aliases: Record<string, string>,
-                               from: string, recorded: boolean) {
+  private async openReplayTree(
+    h: ReplayHandle,
+    block: string,
+    instance: string,
+    rel: string,
+    aliases: Record<string, string>,
+    from: string,
+    recorded: boolean,
+  ) {
     const file = isInstalledTree(rel) ? await this.installedFile(h, rel) : path.join(projectRoot(from), "graphs", rel);
     let uri = vscode.Uri.file(file);
     if (recorded || !fs.existsSync(file)) {
       const text = (await this.viewer.recordedTrees(h)).get(rel);
-      if (text === undefined) return this.tell(`${rel} is neither ${isInstalledTree(rel) ? "installed" : "in this project"} nor in the recording.`);
+      if (text === undefined)
+        return this.tell(
+          `${rel} is neither ${isInstalledTree(rel) ? "installed" : "in this project"} nor in the recording.`,
+        );
       uri = this.recorded.uri(file, h.id);
       this.recorded.put(uri, text);
     }
@@ -1252,14 +1532,17 @@ export class TreeEditor implements vscode.CustomTextEditorProvider {
   // Where a replay's installed tree (pkg://<pkg>/<rel>) is, with the environment of the project it ran in. Not
   // installed here: the place it would have in the project's install/, so that a recorded copy keeps its pkg:// name
   private async installedFile(h: ReplayHandle, rel: string): Promise<string> {
-    const project = projectRoot(h.live ? h.graph ?? "" : h.files[0]);
+    const project = projectRoot(h.live ? (h.graph ?? "") : h.files[0]);
     const script = this.editor.setupScript(vscode.Uri.file(path.join(project, "package.xml")));
     const env = script === null ? null : await this.editor.env.get(script);
     const [pkg, ...rest] = rel.slice("pkg://".length).split("/");
-    return installedTreePath(amentPrefixes(env?.env ?? undefined), rel) ?? path.join(project, "install", "share", pkg, "trees", ...rest);
+    return (
+      installedTreePath(amentPrefixes(env?.env ?? undefined), rel) ??
+      path.join(project, "install", "share", pkg, "trees", ...rest)
+    );
   }
 
-  // From the graphs' sessions (S6d)
+  // From the graphs' sessions
   graphChanged(_graph: GraphSession) {
     for (const s of this.sessions.values()) s.graphChanged();
   }

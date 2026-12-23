@@ -3,6 +3,7 @@
 #include <filesystem>
 
 #include "fw/package_index.hpp"
+#include "text.hpp"
 
 namespace fw {
 
@@ -11,23 +12,21 @@ namespace fs = std::filesystem;
 namespace {
 const std::string kExt = ".subgraph.yaml";
 
-bool ends_with_ext(const std::string& p) {
-    return p.size() > kExt.size() && p.compare(p.size() - kExt.size(), kExt.size(), kExt) == 0;
-}
+bool ends_with_ext(const std::string& p) { return p.size() > kExt.size() && internal::ends_with(p, kExt); }
 }  // namespace
 
 std::string subgraph_path_problem(const std::string& ref) {
     if (ref.rfind("pkg://", 0) == 0) {
         const std::string rest = ref.substr(6);
         const auto slash = rest.find('/');
-        if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size() || rest.find("..") != std::string::npos ||
-            rest.find('\\') != std::string::npos)
+        if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size() ||
+            rest.find("..") != std::string::npos || rest.find('\\') != std::string::npos)
             return "a pkg:// sub-graph has the form pkg://<package>/<rel>.subgraph.yaml, without ..";
         if (!ends_with_ext(ref)) return "a sub-graph file's name ends with .subgraph.yaml";
         return {};
     }
-    if (ref.empty() || ref.front() == '/' || ref.find("..") != std::string::npos || ref.find('\\') != std::string::npos ||
-        ref.find("://") != std::string::npos)
+    if (ref.empty() || ref.front() == '/' || ref.find("..") != std::string::npos ||
+        ref.find('\\') != std::string::npos || ref.find("://") != std::string::npos)
         return "a sub-graph file is named relative to the project's graphs/ folder (subgraphs/drive.subgraph.yaml) or "
                "pkg://<package>/<rel>.subgraph.yaml, without .. or a leading /";
     if (!ends_with_ext(ref)) return "a sub-graph file's name ends with .subgraph.yaml";

@@ -1,0 +1,7 @@
+# Commits that only changed the layout of the code: git blame looks past them (CONTRIBUTING.md, "Style")
+# style(cpp): one format, clang-format's (fw/.clang-format)
+be9233dfdc4e09eb312d6b66b58ce6a77d1a4cde
+# style(editor, viewer, host, ui-lab): one format, prettier's (.prettierrc.json)
+3a366e58ac2ab9530c184206525a5118420846d1
+# style(python, shell): one format each, and what ruff and shellcheck found
+11235ab08a6b92ee4f750afc3010683cc8834788

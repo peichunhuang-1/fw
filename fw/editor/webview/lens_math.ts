@@ -31,8 +31,10 @@ export const shownZoom = (zoom: number, lens: number, flat: number) => lens + (z
  * Where the lens's inside maps to the canvas: screen = flow * z + offset, so the flow point under the pointer
  * (at, in flow coordinates) lies at the lens's centre (w/2, h/2).
  */
-export const lensOffset = (at: { x: number; y: number }, z: number, w: number, h: number) =>
-  ({ x: w / 2 - at.x * z, y: h / 2 - at.y * z });
+export const lensOffset = (at: { x: number; y: number }, z: number, w: number, h: number) => ({
+  x: w / 2 - at.x * z,
+  y: h / 2 - at.y * z,
+});
 
 /**
  * The refraction at a point of a rounded rectangle w by h, corner radius r, as the glass's edge bends it: a
@@ -44,8 +46,8 @@ export function bezel(x: number, y: number, w: number, h: number, r: number, wid
   const py = y - h / 2;
   const qx = Math.abs(px) - (w / 2 - r);
   const qy = Math.abs(py) - (h / 2 - r);
-  let inside: number;  // how far in from the edge
-  let nx: number;  // the outward normal
+  let inside: number; // how far in from the edge
+  let nx: number; // the outward normal
   let ny: number;
   if (qx > 0 && qy > 0) {
     const l = Math.hypot(qx, qy);
@@ -62,7 +64,7 @@ export function bezel(x: number, y: number, w: number, h: number, r: number, wid
     ny = 1;
   }
   if (inside < 0 || inside >= width) return { x: 0, y: 0 };
-  const f = (1 - inside / width) ** 3;  // soft inside, the bend kept close to the very edge
+  const f = (1 - inside / width) ** 3; // soft inside, the bend kept close to the very edge
   return { x: -Math.sign(px) * nx * f, y: -Math.sign(py) * ny * f };
 }
 
@@ -70,11 +72,16 @@ export function bezel(x: number, y: number, w: number, h: number, r: number, wid
  * The lens's jelly: moving, it stretches along the way it goes and draws in across it; stopping, a spring brings it
  * back past round and to rest, a wobble or two. d is the stretch (its length) along its direction, v how it changes.
  */
-export interface Jelly { x: number; y: number; vx: number; vy: number }
+export interface Jelly {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
 export const JELLY_MAX = 0.1;
-const JELLY_GAIN = 0.07;  // stretch per px/ms of pointer speed
+const JELLY_GAIN = 0.07; // stretch per px/ms of pointer speed
 const JELLY_HZ = 3.2;
-const JELLY_DAMPING = 0.3;  // below 1, so it overshoots: the bounce
+const JELLY_DAMPING = 0.3; // below 1, so it overshoots: the bounce
 
 export function jellyTarget(vx: number, vy: number): { x: number; y: number } {
   const x = vx * JELLY_GAIN;

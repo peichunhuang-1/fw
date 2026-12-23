@@ -1,9 +1,9 @@
 #pragma once
 
-// Devices (§4.7): a hardware connection, the only block that calls the hardware. A device is a class:
+// Devices: a hardware connection, the only block that calls the hardware. A device is a class:
 //   - each ON handler is what it writes: a trigger input whose value is sent to the hardware where it is emitted, at
 //     once (on the writer's thread, in the same cycle of a group); only an actuator (a block with SAFE_STOP) writes one
-//   - ON_READ is what it reads: it emits its OUTPUTS with ctx.emit, once a cycle in its group (§4.3 groups), outside one
+//   - ON_READ is what it reads: it emits its OUTPUTS with ctx.emit, once a cycle in its group, outside one
 //     on a thread of its own at the graph's period:, else its PERIOD
 //   - ON_CONFIGURE opens the connection (it may USES its latest params), ON_CLEANUP closes it
 // None of its calls overlap. While the graph replays or is a job it is not opened (no lifecycle, reads or writes),
@@ -57,7 +57,7 @@ public:
     // Its data ended (a simulated device, a file): what it emitted in this call is sent, then it is not read again
     void eos() { inv_.eos = true; }
 
-    // Health, as fw::Context::report (§5)
+    // Health, as fw::Context::report
     void report(Health h, std::string message) {
         if (inv_.ctx) inv_.ctx->report(h, std::move(message));
     }
@@ -69,13 +69,15 @@ private:
             if (outs[j].name != port) continue;
             if (outs[j].type != type)
                 throw std::invalid_argument("fw: device '" + inv_.block->name + "' emits " + std::string(type) +
-                                            " on port '" + std::string(port) + "', declared as " + std::string(outs[j].type));
+                                            " on port '" + std::string(port) + "', declared as " +
+                                            std::string(outs[j].type));
             if (inv_.outputs[j])
                 throw std::logic_error("fw: device '" + inv_.block->name + "' emits on '" + std::string(port) +
                                        "' twice in one read; it sends one value per output per read");
             return inv_.outputs[j];
         }
-        throw std::invalid_argument("fw: device '" + inv_.block->name + "' has no output port '" + std::string(port) + "'");
+        throw std::invalid_argument("fw: device '" + inv_.block->name + "' has no output port '" + std::string(port) +
+                                    "'");
     }
 
     Invocation& inv_;
@@ -87,7 +89,8 @@ template <class Fn, class... Os>
 auto make_read(Fn fn, const char* fn_name, Os...) {
     static_assert(count_inst<Emits, Os...> == 0, "fw: ON_READ emits with ctx.emit: it takes no EMITS");
     static_assert(count_inst<Uses, Os...> <= 1, "fw: USES may appear at most once per handler");
-    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0, "fw: ON_READ takes only USES");
+    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
+                  "fw: ON_READ takes only USES");
     return ReadClause<Fn, typename first_inst<Uses, Os...>::type>{fn, fn_name};
 }
 
@@ -98,8 +101,14 @@ const auto& read_clause(const C& c, const Rest&... rest) {
 }
 
 // The parameters after fw::ReadContext&
-template <class Params> struct strip_read { using type = Params; static constexpr bool ok = false; };
-template <class... A> struct strip_read<std::tuple<ReadContext&, A...>> { using type = std::tuple<A...>; static constexpr bool ok = true; };
+template <class Params> struct strip_read {
+    using type = Params;
+    static constexpr bool ok = false;
+};
+template <class... A> struct strip_read<std::tuple<ReadContext&, A...>> {
+    using type = std::tuple<A...>;
+    static constexpr bool ok = true;
+};
 
 template <class Fn> struct read_params {
     using sig = fn_sig<Fn>;
@@ -135,16 +144,17 @@ BlockDescriptor build_device(const char* name, const Cs&... cs) {
     static_assert(count_inst<InputsClause, Cs...> <= 1 && count_inst<OutputsClause, Cs...> <= 1 &&
                       count_inst<PeriodClause, Cs...> <= 1,
                   "fw: INPUTS, OUTPUTS and PERIOD may each appear at most once");
-    static_assert(count_if<is_on_sync, Cs...> + count_if<is_sync_timeout, Cs...> + count_if<is_on_period, Cs...> +
-                          count_if<is_on_eos, Cs...> + count_if<is_calls, Cs...> + count_if<is_serves, Cs...> +
-                          count_if<is_bt, Cs...> + count_if<is_safe_stop, Cs...> + count_if<is_emergency, Cs...> +
-                          count_if<is_watchdog, Cs...> + count_inst<ParamsClause, Cs...> + count_inst<OptionsClause, Cs...> +
-                          count_inst<ResourcesClause, Cs...> + count_same<PrefixClause, Cs...> +
-                          count_inst<FileChangedClause, Cs...> ==
-                      0,
-                  "fw: a device takes INPUTS (latest: its parameters), OUTPUTS and ON_READ (what it reads), ON (what it "
-                  "writes), PERIOD and ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP; SAFE_STOP, "
-                  "WATCHDOG and ON_EMERGENCY belong to the actuator that writes it");
+    static_assert(
+        count_if<is_on_sync, Cs...> + count_if<is_sync_timeout, Cs...> + count_if<is_on_period, Cs...> +
+                count_if<is_on_eos, Cs...> + count_if<is_calls, Cs...> + count_if<is_serves, Cs...> +
+                count_if<is_bt, Cs...> + count_if<is_safe_stop, Cs...> + count_if<is_emergency, Cs...> +
+                count_if<is_watchdog, Cs...> + count_inst<ParamsClause, Cs...> + count_inst<OptionsClause, Cs...> +
+                count_inst<ResourcesClause, Cs...> + count_same<PrefixClause, Cs...> +
+                count_inst<FileChangedClause, Cs...> ==
+            0,
+        "fw: a device takes INPUTS (latest: its parameters), OUTPUTS and ON_READ (what it reads), ON (what it "
+        "writes), PERIOD and ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP; SAFE_STOP, "
+        "WATCHDOG and ON_EMERGENCY belong to the actuator that writes it");
     static_assert(count_if<is_read, Cs...> <= 1, "fw: ON_READ may appear at most once");
     static_assert(count_if<is_read, Cs...> + count_if<is_on, Cs...> > 0,
                   "fw: a device reads (OUTPUTS and ON_READ), writes (ON), or both");
@@ -166,7 +176,8 @@ BlockDescriptor build_device(const char* name, const Cs&... cs) {
                   "fw: a device's INPUTS are latest (its parameters); what it writes is declared with ON");
     static_assert(count_policy<sync_t, OnPorts>::value == 0 && count_policy<latest_t, OnPorts>::value == 0,
                   "fw: what a device writes is a trigger port");
-    static_assert(count_inst<PeriodClause, Cs...> == 0 || reads, "fw: PERIOD is how often a device reads; it needs ON_READ");
+    static_assert(count_inst<PeriodClause, Cs...> == 0 || reads,
+                  "fw: PERIOD is how often a device reads; it needs ON_READ");
     static_assert(names_unique<typename tconcat<InputList, OutputList>::type>::value,
                   "fw: port names (inputs and outputs) must be unique within a block");
     static_assert(all_latest_used<DeclIns, Cs...>::value,
@@ -190,8 +201,9 @@ BlockDescriptor build_device(const char* name, const Cs&... cs) {
         if constexpr (count_inst<PeriodClause, Cs...> == 1) {
             h.period = get_clause<PeriodClause>(cs...).spec;
             if (h.period->catchup)
-                Registry::instance().add_error("device '" + std::string(name) +
-                                               "': PERIOD has no catchup: a reading is taken now, a missed one is gone");
+                Registry::instance().add_error(
+                    "device '" + std::string(name) +
+                    "': PERIOD has no catchup: a reading is taken now, a missed one is gone");
             if (h.period->period <= Duration::zero())
                 Registry::instance().add_error("device '" + std::string(name) + "': PERIOD must be greater than 0");
         }
@@ -204,14 +216,15 @@ BlockDescriptor build_device(const char* name, const Cs&... cs) {
         static_assert(std::is_same_v<typename fn_sig<decltype(rc.fn)>::cls, Cls>,
                       "fw: ON_READ takes a member function of the registered class");
         using Fn = decltype(rc.fn);
-        h.uses = use_list<typename RU::srcs>::template get<read_binder_t<InputList, OutputList, typename RU::srcs, Fn>>(0);
+        h.uses = use_list<typename RU::srcs>::template get<read_binder_t<InputList, OutputList, typename RU::srcs, Fn>>(
+            0);
         thunks->push_back(make_read_thunk<InputList, OutputList, typename RU::srcs>(rc.fn));
         h.name = short_name(rc.fn_name);
         d.handlers.push_back(std::move(h));
     }
     // ON (its writes) and lifecycle callbacks, after ON_READ
-    add_all_declared<Cls, InputList, OutputList, tlist<>, tlist<>, NI>(d, *thunks, std::forward_as_tuple(cs...),
-                                                                     std::index_sequence_for<Cs...>{}, tlist<Cs...>{});
+    add_all_declared<Cls, InputList, OutputList, tlist<>, tlist<>, NI>(
+        d, *thunks, std::forward_as_tuple(cs...), std::index_sequence_for<Cs...>{}, tlist<Cs...>{});
 
     std::shared_ptr<const std::vector<Thunk>> shared = thunks;
     d.thunks = shared;

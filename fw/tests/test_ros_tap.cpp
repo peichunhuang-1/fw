@@ -1,4 +1,4 @@
-// Taps over ROS 2 (§4.10): recording to mcap (schemas, metadata, publish_time = envelope stamp, content as is),
+// Taps over ROS 2: recording to mcap (schemas, metadata, publish_time = envelope stamp, content as is),
 // publishing on /fw/tap/..., views. Built only with ROS 2 and mcap_vendor.
 
 #include <unistd.h>
@@ -20,6 +20,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/serialization.hpp>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -44,7 +45,9 @@ FW_REGISTER_TYPE(test_tap::Pose2, "test/Pose2", VIEW(geometry_msgs::msg::Point, 
 
 namespace {
 
-// header.stamp 0 on purpose (content, §4.3): the recording keeps it, publish_time carries the envelope stamp
+using fwtest::wait_until;
+
+// header.stamp 0 on purpose (content): the recording keeps it, publish_time carries the envelope stamp
 void stamp_zero(const PoseStamped& in, PoseStamped& out) {
     out = in;
     out.header.stamp.sec = 0;
@@ -55,21 +58,14 @@ void move_to(const PoseStamped& in, fw::Write<test_tap::Pose2> p) { *p = {in.pos
 
 }  // namespace
 
-FW_REGISTER_ALGORITHM(stamp_zero, INPUTS(("in", PoseStamped, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", PoseStamped)));
-FW_REGISTER_ALGORITHM(to_pose2, INPUTS(("in", PoseStamped, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", test_tap::Pose2)));
+FW_REGISTER_ALGORITHM(stamp_zero, INPUTS(("in", PoseStamped, trigger, QUEUE(8, drop_oldest))),
+                      OUTPUTS(("out", PoseStamped)));
+FW_REGISTER_ALGORITHM(to_pose2, INPUTS(("in", PoseStamped, trigger, QUEUE(8, drop_oldest))),
+                      OUTPUTS(("out", test_tap::Pose2)));
 FW_REGISTER_ALGORITHM(move_to, INPUTS(("in", PoseStamped, trigger, QUEUE(8, drop_oldest))),
                       RESOURCES(("p", test_tap::Pose2, write)));
 
 namespace {
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 10000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return pred();
-}
 
 template <class W>
 W decode(const std::byte* data, std::size_t size) {
@@ -143,9 +139,10 @@ TEST_CASE(record_and_publish) {
         CHECK(!seen.empty() && seen.back().header.stamp.sec == 0 && seen.back().header.frame_id == "map");
     }
     const auto st = box->box().stats();
-    for (const auto& t : st.taps) CHECK(t.written == static_cast<std::uint64_t>(sent) && t.failed == 0 && t.dropped == 0);
+    for (const auto& t : st.taps)
+        CHECK(t.written == static_cast<std::uint64_t>(sent) && t.failed == 0 && t.dropped == 0);
     const std::string file = box->tap_file();
-    // out/runs/<session>/<box>-<run>.mcap (§6 M9 R2, S1-9): this process reserved the session
+    // out/runs/<session>/<box>-<run>.mcap: this process reserved the session
     char run_hex[17];
     std::snprintf(run_hex, sizeof run_hex, "%016llx", static_cast<unsigned long long>(fw::process_run_id()));
     const auto fp = std::filesystem::path(file);
@@ -174,8 +171,8 @@ TEST_CASE(record_and_publish) {
         }
     }
     CHECK(topic_of.size() == 2);
-    // Self-describing (§6 M9 D2, D4, R4): fw_run and the manifest fragment (a graph built in code has no file or trees)
-    {  // every record, the summary's indexes included (R3 reads them)
+    // Self-describing: fw_run and the manifest fragment (a graph built in code has no file or trees)
+    {  // every record, the summary's indexes included (fw rec reads them)
         std::map<std::string, std::string> run;
         std::vector<std::string> attachments;
         int metadata_index = 0, attachment_index = 0;
@@ -184,10 +181,11 @@ TEST_CASE(record_and_publish) {
             if (m.name == "fw_run") run.insert(m.metadata.begin(), m.metadata.end());
         };
         rr.onAttachment = [&](const mcap::Attachment& a, mcap::ByteOffset) { attachments.push_back(a.name); };
-        rr.onMetadataIndex = [&](const mcap::MetadataIndex& i, mcap::ByteOffset) { metadata_index += i.name == "fw_run"; };
+        rr.onMetadataIndex = [&](const mcap::MetadataIndex& i, mcap::ByteOffset) {
+            metadata_index += i.name == "fw_run";
+        };
         rr.onAttachmentIndex = [&](const mcap::AttachmentIndex&, mcap::ByteOffset) { ++attachment_index; };
-        while (rr.next()) {
-        }
+        while (rr.next()) {}
         CHECK(metadata_index == 1 && attachment_index == 1);
         CHECK((attachments == std::vector<std::string>{"manifest/tb.yaml"}));
         CHECK(run.count("box") && run.at("box") == "tb" && run.at("run_id") == std::string(run_hex) &&
@@ -202,7 +200,8 @@ TEST_CASE(record_and_publish) {
         CHECK(k >= 0 && k < sent && m.logTime > 0);
         if (topic_of[m.channelId] == "/fw/tap/tb/z/out") {
             const auto w = decode<PoseStamped>(m.data, m.dataSize);
-            CHECK(w.header.stamp.sec == 0 && w.pose.position.x == static_cast<double>(k) && m.sequence == static_cast<std::uint32_t>(z + 1));
+            CHECK(w.header.stamp.sec == 0 && w.pose.position.x == static_cast<double>(k) &&
+                  m.sequence == static_cast<std::uint32_t>(z + 1));
             ++z;
         } else {
             CHECK(decode<Point>(m.data, m.dataSize).x == static_cast<double>(k));
@@ -229,7 +228,7 @@ TEST_CASE(record_and_publish) {
     std::filesystem::remove_all(dir);
 }
 
-// A resource tap (§4.10, M4 S9): sampled states recorded through the view, marked fw_resource, stamped with the write
+// A resource tap: sampled states recorded through the view, marked fw_resource, stamped with the write
 TEST_CASE(resource_tap_records_sampled_states) {
     const std::string dir = "/tmp/fw_rtap_test_" + std::to_string(getpid());
     std::filesystem::remove_all(dir);
@@ -265,16 +264,17 @@ TEST_CASE(resource_tap_records_sampled_states) {
     CHECK(reader.readSummary(mcap::ReadSummaryMethod::NoFallbackScan).ok());
     CHECK(reader.channels().size() == 1);
     for (const auto& [id, ch] : reader.channels()) {
-        CHECK(ch->topic == "/fw/tap/tb/pt" && ch->metadata.at("fw_resource") == "1" && ch->metadata.at("fw_view") == "1" &&
-              ch->metadata.at("fw_type") == "test/Pose2" && ch->metadata.at("fw_block") == "pt");
+        CHECK(ch->topic == "/fw/tap/tb/pt" && ch->metadata.at("fw_resource") == "1" &&
+              ch->metadata.at("fw_view") == "1" && ch->metadata.at("fw_type") == "test/Pose2" &&
+              ch->metadata.at("fw_block") == "pt");
         CHECK(reader.schema(ch->schemaId)->name == "geometry_msgs/msg/Point");
     }
     int n = 0;
     for (const auto& view : reader.readMessages()) {
         ++n;
         const auto& m = view.message;
-        CHECK(decode<Point>(m.data, m.dataSize).x == static_cast<double>(n));  // each sample once: unchanged skipped
-        CHECK(m.publishTime == static_cast<std::uint64_t>(7'000'000'000 + n));     // the stamp of the write
+        CHECK(decode<Point>(m.data, m.dataSize).x == static_cast<double>(n));   // each sample once: unchanged skipped
+        CHECK(m.publishTime == static_cast<std::uint64_t>(7'000'000'000 + n));  // the stamp of the write
     }
     CHECK(n == 3);
     reader.close();

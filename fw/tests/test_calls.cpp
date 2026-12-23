@@ -1,5 +1,5 @@
-// Call connections (§4.3) and the handler context (§4.1): exactly one reply per call, R4 deferral,
-// MAX_INFLIGHT, real-time timeouts, draining, load-time checks.
+// Call connections and the handler context: exactly one reply per call, calls sent after the handler
+// returns, MAX_INFLIGHT, real-time timeouts, draining, load-time checks.
 
 #include <algorithm>
 #include <atomic>
@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
@@ -39,6 +40,8 @@ FW_REGISTER_TYPE(Other::Response, "test/Other_Response")
 
 namespace {
 
+using fwtest::Logs;
+
 struct Seen {
     std::mutex mu;
     std::vector<std::pair<int, fw::CallStatus>> replies;  // request x, status
@@ -56,23 +59,6 @@ struct Seen {
     }
 };
 Seen seen;
-
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    bool contains(const std::string& s) {
-        std::lock_guard<std::mutex> lk(mu);
-        for (const auto& l : lines)
-            if (l.find(s) != std::string::npos) return true;
-        return false;
-    }
-};
 
 // ---- caller ----
 struct Caller {
@@ -126,7 +112,7 @@ struct Provider {
         if (req.x == 0) held.push_back(std::move(res));  // answered later by on_release
         else if (req.x == -1) return;                    // dropped: abandoned
         else if (req.x == -2) res.fail("cannot align");
-        else if (req.x == -3) {                          // answered from another thread
+        else if (req.x == -3) {  // answered from another thread
             std::lock_guard<std::mutex> lk(held_mu);
             held_outside.emplace(std::move(res));
         } else res.reply({req.x * 10});
@@ -175,40 +161,31 @@ struct OtherProvider {
 
 }  // namespace
 
-FW_REGISTER_ALGORITHM_CLASS(Caller,
-    OUTPUTS(("result", int)),
-    ON(("go", int, trigger, QUEUE(8, drop_oldest)), &Caller::on_go, USES("align")),
-    ON(("rogue", int, trigger), &Caller::on_rogue),
-    CALLS(("align", Align, MAX_INFLIGHT(2), TIMEOUT(100ms)), &Caller::on_reply, EMITS("result")));
-FW_REGISTER_ALGORITHM_CLASS(SlowCaller,
-    ON(("go", int, trigger), &SlowCaller::on_go, USES("align")),
-    CALLS(("align", Align, TIMEOUT(2s)), &SlowCaller::on_reply));
-FW_REGISTER_ALGORITHM_CLASS(Notifier,
-    OUTPUTS(("done", int)),
-    ON(("go", int, trigger), &Notifier::on_go, USES("align")),
-    CALLS(("align", Align, TIMEOUT(2s)), &Notifier::on_reply, EMITS("done")));
+FW_REGISTER_ALGORITHM_CLASS(Caller, OUTPUTS(("result", int)),
+                            ON(("go", int, trigger, QUEUE(8, drop_oldest)), &Caller::on_go, USES("align")),
+                            ON(("rogue", int, trigger), &Caller::on_rogue),
+                            CALLS(("align", Align, MAX_INFLIGHT(2), TIMEOUT(100ms)), &Caller::on_reply,
+                                  EMITS("result")));
+FW_REGISTER_ALGORITHM_CLASS(SlowCaller, ON(("go", int, trigger), &SlowCaller::on_go, USES("align")),
+                            CALLS(("align", Align, TIMEOUT(2s)), &SlowCaller::on_reply));
+FW_REGISTER_ALGORITHM_CLASS(Notifier, OUTPUTS(("done", int)), ON(("go", int, trigger), &Notifier::on_go, USES("align")),
+                            CALLS(("align", Align, TIMEOUT(2s)), &Notifier::on_reply, EMITS("done")));
 FW_REGISTER_ALGORITHM(waiter, INPUTS(("job", int, trigger), ("done", int, latest)));
-FW_REGISTER_ALGORITHM_CLASS(Retrier,
-    ON(("go", int, trigger), &Retrier::on_go, USES("align")),
-    CALLS(("align", Align, TIMEOUT(2s)), &Retrier::on_reply, USES("align")));
-FW_REGISTER_ALGORITHM_CLASS(Provider,
-    SERVES(("align", Align), &Provider::serve),
-    ON(("release", int, trigger), &Provider::on_release));
-FW_REGISTER_ALGORITHM_CLASS(GatedProvider,
-    INPUTS(("gate", int, latest)),
-    SERVES(("align", Align), &GatedProvider::serve, USES("gate")));
+FW_REGISTER_ALGORITHM_CLASS(Retrier, ON(("go", int, trigger), &Retrier::on_go, USES("align")),
+                            CALLS(("align", Align, TIMEOUT(2s)), &Retrier::on_reply, USES("align")));
+FW_REGISTER_ALGORITHM_CLASS(Provider, SERVES(("align", Align), &Provider::serve),
+                            ON(("release", int, trigger), &Provider::on_release));
+FW_REGISTER_ALGORITHM_CLASS(GatedProvider, INPUTS(("gate", int, latest)),
+                            SERVES(("align", Align), &GatedProvider::serve, USES("gate")));
 FW_REGISTER_ALGORITHM(result_sink, INPUTS(("r", int, trigger, QUEUE(16, drop_oldest))));
 FW_REGISTER_ALGORITHM_CLASS(Reporter, INPUTS(("level", int, trigger)), OPTIONS(THREADS(3)));
-FW_REGISTER_ALGORITHM_CLASS(PingA,
-    ON(("x", int, trigger), &PingA::on_x, USES("call")),
-    SERVES(("svc", Align), &PingA::serve, USES("call")),
-    CALLS(("call", Align), &PingA::on_reply));
-FW_REGISTER_ALGORITHM_CLASS(PingB,
-    SERVES(("svc", Align), &PingB::serve, USES("call")),
-    CALLS(("call", Align), &PingB::on_reply));
-FW_REGISTER_ALGORITHM_CLASS(Middle,
-    SERVES(("in", Align), &Middle::serve, USES("out")),
-    CALLS(("out", Align, TIMEOUT(2s)), &Middle::on_reply));
+FW_REGISTER_ALGORITHM_CLASS(PingA, ON(("x", int, trigger), &PingA::on_x, USES("call")),
+                            SERVES(("svc", Align), &PingA::serve, USES("call")),
+                            CALLS(("call", Align), &PingA::on_reply));
+FW_REGISTER_ALGORITHM_CLASS(PingB, SERVES(("svc", Align), &PingB::serve, USES("call")),
+                            CALLS(("call", Align), &PingB::on_reply));
+FW_REGISTER_ALGORITHM_CLASS(Middle, SERVES(("in", Align), &Middle::serve, USES("out")),
+                            CALLS(("out", Align, TIMEOUT(2s)), &Middle::on_reply));
 FW_REGISTER_ALGORITHM_CLASS(OtherProvider, SERVES(("align", Other), &OtherProvider::serve));
 
 namespace {
@@ -221,7 +198,9 @@ fw::GraphSpec call_graph(const char* provider = "Provider") {
 }
 
 template <class T>
-fw::Msg<T> msg(T v, std::int64_t stamp = 0) { return fw::make_msg(std::move(v), fw::Time{stamp}); }
+fw::Msg<T> msg(T v, std::int64_t stamp = 0) {
+    return fw::make_msg(std::move(v), fw::Time{stamp});
+}
 
 const fw::PortStats* port_stats(const fw::BoxStats& s, const std::string& block, const std::string& port) {
     for (const auto& p : s.ports)
@@ -254,7 +233,8 @@ TEST_CASE(call_ok_and_stamps) {
     {
         std::lock_guard<std::mutex> lk(seen.mu);
         CHECK(seen.results == std::vector<int>{30});
-        CHECK(seen.stamps == std::vector<std::int64_t>{777});  // request inherits the trigger's stamp, reply the request's
+        CHECK(seen.stamps ==
+              std::vector<std::int64_t>{777});  // request inherits the trigger's stamp, reply the request's
     }
     const auto stats = c.stats();
     auto* st = call_stats(stats, "c", "align");
@@ -397,7 +377,7 @@ TEST_CASE(expired_requests_leave_the_queue) {
     c.push("c.go", msg(3));
     std::this_thread::sleep_for(150ms);  // 2 and 3 time out while still queued behind the closed gate
     c.push("c.go", msg(4));
-    c.push("c.go", msg(5));  // without the purge, this overflow would push out request 1
+    c.push("c.go", msg(5));       // without the purge, this overflow would push out request 1
     CHECK(c.wait_quiescent(1s));  // pushes are asynchronous: 4 and 5 must be queued before the gate opens
     c.push("p.gate", msg(100));
     CHECK(c.wait_quiescent(1s));
@@ -418,7 +398,7 @@ TEST_CASE(expired_requests_leave_the_queue) {
 
 TEST_CASE(abandoned_replies_drain_before_discarding) {
     // The abandoned reply makes the notifier emit 'done', which the waiter's blocked job waits for: the job
-    // must run, not be discarded together with the request (§4.3 drain, step 2 b before c).
+    // must run, not be discarded together with the request (draining runs what is queued before it drops requests).
     Logs logs;
     fw::GraphSpec g;
     g.add("n", "Notifier").add("p", "GatedProvider").add("w", "waiter");
@@ -426,8 +406,8 @@ TEST_CASE(abandoned_replies_drain_before_discarding) {
     fw::Container c(g, {nullptr, logs.sink()});
     CHECK(c.configure() == fw::Result::ok);
     CHECK(c.activate() == fw::Result::ok);
-    c.push("n.go", msg(4));  // blocked: the provider's gate never arrives
-    c.push("w.job", msg(7)); // blocked: 'done' has no value yet
+    c.push("n.go", msg(4));   // blocked: the provider's gate never arrives
+    c.push("w.job", msg(7));  // blocked: 'done' has no value yet
     CHECK(c.wait_quiescent(1s));
     CHECK(c.deactivate() == fw::Result::ok);
     {
@@ -481,10 +461,18 @@ TEST_CASE(call_load_checks) {
     }
     {  // self call, type mismatch, two providers, data edge into a SERVES port
         fw::GraphSpec g;
-        g.add("a", "PingA").add("p1", "Provider").add("p2", "Provider").add("o", "OtherProvider").add("c", "Caller")
-            .add("c2", "Caller").add("s", "result_sink");
-        g.connect("a.call", "a.svc").connect("c.align", "p1.align").connect("c.align", "p2.align")
-            .connect("c2.align", "o.align").connect("c.result", "p1.align");
+        g.add("a", "PingA")
+            .add("p1", "Provider")
+            .add("p2", "Provider")
+            .add("o", "OtherProvider")
+            .add("c", "Caller")
+            .add("c2", "Caller")
+            .add("s", "result_sink");
+        g.connect("a.call", "a.svc")
+            .connect("c.align", "p1.align")
+            .connect("c.align", "p2.align")
+            .connect("c2.align", "o.align")
+            .connect("c.result", "p1.align");
         auto r = fw::Container(g).validate();
         CHECK(has(r.errors, "a block cannot call itself"));
         CHECK(has(r.errors, "already has a provider"));
@@ -493,10 +481,14 @@ TEST_CASE(call_load_checks) {
     }
     {  // nested timeouts: outer 100 ms is not longer than inner 2 s
         fw::GraphSpec g;
-        g.add("c", "Caller").add("m", "Middle").add("p", "Provider").connect("c.align", "m.in").connect("m.out", "p.align");
+        g.add("c", "Caller")
+            .add("m", "Middle")
+            .add("p", "Provider")
+            .connect("c.align", "m.in")
+            .connect("m.out", "p.align");
         auto r = fw::Container(g).validate();
         CHECK(r.ok() && has(r.warnings, "call timeout chain: 'c.align' (100 ms)"));
-        for (const auto& d : r.diagnostics) {  // What it marks on the graph (§4.9): both connections
+        for (const auto& d : r.diagnostics) {  // What it marks on the graph: both connections
             if (d.where.rule != "call_chain") continue;
             const std::vector<std::pair<std::string, std::string>> edges{{"c.align", "m.in"}, {"m.out", "p.align"}};
             CHECK(d.where.edges == edges);

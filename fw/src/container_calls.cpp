@@ -1,12 +1,13 @@
 // Container::Core: call connections: sending, forwarding and finishing a call, and its timeout. Its methods in the
-// section "call connections (§4.3)", which container_core.hpp declares in this order.
+// section "call connections", which container_core.hpp declares in this order.
 #include "container_core.hpp"
 
 namespace fw {
 
-// ---- call connections (§4.3) ----
+// ---- call connections ----
 
-void Container::Core::complete(const std::shared_ptr<detail::CallRecord>& r, CallStatus s, AnyMsg response, std::string error) {
+void Container::Core::complete(const std::shared_ptr<detail::CallRecord>& r, CallStatus s, AnyMsg response,
+                               std::string error) {
     if (current) {
         current->replies.push_back({r, s, std::move(response), std::move(error)});
         return;
@@ -73,7 +74,7 @@ void Container::Core::send_call(BlockRt& b, std::size_t k, AnyMsg request, RosCa
     deliver_and_post({{p.index, p.n_in + p.desc->calls.size() + target->port}}, req);
 }
 
-// A call to a ros_service_out (§4.7): the external service holds it from now on, like a provider that took the
+// A call to a ros_service_out: the external service holds it from now on, like a provider that took the
 // request, so the box is not quiescent until it ends
 void Container::Core::forward_call(BlockRt& p, const std::shared_ptr<detail::CallRecord>& r) {
     r->state = detail::CallRecord::State::held;
@@ -102,7 +103,7 @@ void Container::Core::forward_call(BlockRt& p, const std::shared_ptr<detail::Cal
                 self->set_health(*pb, HealthSource::ros, Health::ok, {});
             }
         }
-        self->complete(r, s, std::move(response), std::move(error));  // deferred if inside a handler (R4)
+        self->complete(r, s, std::move(response), std::move(error));  // deferred if inside a handler
     };
     if (!ros_call) {
         done(CallStatus::unavailable, {}, "the box does not run through the ROS boundary");
@@ -119,8 +120,9 @@ void Container::Core::forward_call(BlockRt& p, const std::shared_ptr<detail::Cal
     if (ended && cancel) cancel();
 }
 
-// Completes a call exactly once (§4.3); a second completion is a late reply.
-void Container::Core::finish_call(const std::shared_ptr<detail::CallRecord>& r, CallStatus s, AnyMsg response, std::string error) {
+// Completes a call exactly once; a second completion is a late reply.
+void Container::Core::finish_call(const std::shared_ptr<detail::CallRecord>& r, CallStatus s, AnyMsg response,
+                                  std::string error) {
     if (r->generation != generation) return;  // a call of a previous run
     std::shared_lock<std::shared_timed_mutex> lk(blocks_mu);
     if (r->generation != generation) return;
@@ -162,7 +164,7 @@ void Container::Core::finish_call(const std::shared_ptr<detail::CallRecord>& r, 
         if (cancel) cancel();
     }
     if (r->external) r->external(s, std::move(response), std::move(error));
-    else if (r->caller_gen != b.inst_gen.load()) cr.orphaned.add();  // the caller was restarted (§5)
+    else if (r->caller_gen != b.inst_gen.load()) cr.orphaned.add();  // the caller was restarted
     else deliver_reply(b, r->call_port, {r->request, std::move(response), s, std::move(error), r->caller_gen});
     {
         std::lock_guard<std::mutex> blk(b.mu);
@@ -173,12 +175,13 @@ void Container::Core::finish_call(const std::shared_ptr<detail::CallRecord>& r, 
         std::lock_guard<std::mutex> plk(provider->mu);
         if (r->serve_port < provider->held.size() && provider->held[r->serve_port] > 0) --provider->held[r->serve_port];
     }
-    // The caller's and the provider's EOS may wait for this call (§4.3)
+    // The caller's and the provider's EOS may wait for this call
     if (provider) eos_eval_at({&b, provider});
     else eos_eval_at({&b});
     if (eos_check) eos_check_now("a call ended", &b, 1);
     flux.end();
-    if (was == detail::CallRecord::State::held) finished_one();  // releases the provider's hold, after the reply was claimed
+    if (was == detail::CallRecord::State::held)
+        finished_one();  // releases the provider's hold, after the reply was claimed
 }
 
 void Container::Core::expire_calls(SteadyTime now) {
@@ -190,11 +193,13 @@ void Container::Core::expire_calls(SteadyTime now) {
     for (auto& r : expired) {
         const auto& cd = blocks[r->caller_block]->desc->calls[r->call_port];
         finish_call(r, CallStatus::timeout, {},
-                    "no reply within " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(cd.timeout).count()) + " ms");
+                    "no reply within " +
+                        std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(cd.timeout).count()) +
+                        " ms");
     }
 }
 
-// One source of a block's health (§5); each source is set and cleared only by itself. Not with b.mu held: a
+// One source of a block's health; each source is set and cleared only by itself. Not with b.mu held: a
 // block entering error may schedule its restart, which takes it.
 void Container::Core::set_health(BlockRt& b, HealthSource src, Health h, std::string message) {
     Health before, after;
@@ -216,7 +221,9 @@ void Container::Core::set_health(BlockRt& b, HealthSource src, Health h, std::st
     }
     const auto snap = b.read_health();
     const auto& msg = snap.message[static_cast<std::size_t>(src)];
-    emit(h == Health::error ? Severity::error : h == Health::degraded ? Severity::warning : Severity::info,
+    emit(h == Health::error      ? Severity::error
+         : h == Health::degraded ? Severity::warning
+                                 : Severity::info,
          "block '" + b.name + "' reports " + to_string(h) +
              (src == HealthSource::report ? std::string() : std::string(" (") + to_string(src) + ")") +
              (msg.empty() ? "" : ": " + msg));

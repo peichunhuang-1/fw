@@ -1,4 +1,4 @@
-// Tree files (§4.13, M8 S2): parsing (appendix B), the load-time checks of behavior blocks (appendix C), SubTree
+// Tree files: parsing, the load-time checks of behavior blocks, SubTree
 // aliases and cycles, and the behavior block's descriptor in the graph.
 
 #include <unistd.h>
@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
@@ -72,15 +73,10 @@ FW_REGISTER_ALGORITHM(sink, INPUTS(("x", int, trigger)));
 namespace {
 
 // A project folder with a package.xml; graphs in graphs/, trees in graphs/trees/
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_bt_tree_test_" + std::to_string(getpid()));
-    Project() {
-        fs::create_directories(root / "graphs" / "trees");
-        std::ofstream(root / "package.xml") << "<package/>";
-    }
-    ~Project() { fs::remove_all(root); }
-    std::string graphs() const { return (root / "graphs").string(); }
-    void write(const std::string& rel, const std::string& text) const { std::ofstream(root / "graphs" / rel) << text; }
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("bt_tree_test") { TempFolder::write("package.xml", "<package/>"); }
+    std::string graphs() const { return path("graphs"); }
+    void write(const std::string& rel, const std::string& text) const { TempFolder::write("graphs/" + rel, text); }
 };
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
@@ -209,8 +205,9 @@ root:
     CHECK(has(r.errors, "input 'status': status is the behavior block's built-in output"));
     CHECK(has(r.errors, "input 'lat': queue applies to trigger and wake inputs"));
     CHECK(has(r.errors, "unknown key 'typ' in output 'cmd' (did you mean 'type'?)"));
-    CHECK(has(r.errors, "'Sequense' is not a built-in node, so it is a leaf (a BT algorithm), and a leaf has no "
-                        "children (did you mean 'Sequence'?)"));
+    CHECK(has(r.errors,
+              "'Sequense' is not a built-in node, so it is a leaf (a BT algorithm), and a leaf has no "
+              "children (did you mean 'Sequence'?)"));
     CHECK(has(r.errors, "node Inverter: child is one node"));
     CHECK(has(r.errors, "node Repeat needs num_cycles"));
     CHECK(has(r.errors, "node IfThenElse has 2 or 3 children"));
@@ -263,11 +260,13 @@ root: { AlwaysSuccess: }
 TEST_CASE(subtree_cycles_and_unreadable_files) {
     Project p;
     p.write("trees/a.tree.yaml", "version: 1\nroot: { SubTree: { tree: trees/b.tree.yaml } }\n");
-    p.write("trees/b.tree.yaml", "version: 1\nroot: { Sequence: { children: [ SubTree: { tree: trees/a.tree.yaml } ] } }\n");
+    p.write("trees/b.tree.yaml",
+            "version: 1\nroot: { Sequence: { children: [ SubTree: { tree: trees/a.tree.yaml } ] } }\n");
     auto r = fw::parse_tree_file(p.graphs(), "trees/a.tree.yaml");
     CHECK(!r.tree);
-    CHECK(has(r.errors, "SubTree 'trees/a.tree.yaml' refers back to a tree that contains it: trees/a.tree.yaml -> "
-                        "trees/b.tree.yaml -> trees/a.tree.yaml"));
+    CHECK(has(r.errors,
+              "SubTree 'trees/a.tree.yaml' refers back to a tree that contains it: trees/a.tree.yaml -> "
+              "trees/b.tree.yaml -> trees/a.tree.yaml"));
     const auto* d = find(r.diagnostics, "refers back");
     CHECK(d && d->file == "trees/b.tree.yaml" && d->line == 2);
     CHECK(find(r.diagnostics, "SubTree 'trees/b.tree.yaml' has errors; they are reported in that file") &&
@@ -291,10 +290,10 @@ TEST_CASE(minimal_tree_is_a_block_of_the_graph) {
     g.add_tree("nav", t.tree);
     fw::Container c(g);
     CHECK(c.validate().ok());
-    CHECK(c.configure() == fw::Result::ok);  // runs since S4 (test_behavior.cpp)
+    CHECK(c.configure() == fw::Result::ok);
     CHECK(c.cleanup() == fw::Result::ok);
     auto bad = check(p, kMinimal, {"nav.out -> nav.x"});
-    CHECK(has(bad.errors, "R1"));  // every trigger input reaches every output (§4.13 R1)
+    CHECK(has(bad.errors, "R1"));  // every trigger input reaches every output
 }
 
 TEST_CASE(leaves_ports_and_literals) {
@@ -364,8 +363,9 @@ root:
     CHECK(has(r.errors, "key 'x' is declared in inputs and in blackboard"));
     CHECK(has(r.errors, "blackboard 'weird': no registered type 'no/Such'"));
     CHECK(has(r.errors, "key 'out' is fw/float64 (outputs of trees/t.tree.yaml), but scale.out is fw/int32"));
-    CHECK(has(r.errors, "scale_2.x reads key 'xx', which nothing writes or declares, so every tick of it would fail; "
-                        "did you mean 'x'?"));
+    CHECK(has(r.errors,
+              "scale_2.x reads key 'xx', which nothing writes or declares, so every tick of it would fail; "
+              "did you mean 'x'?"));
     CHECK(!has(r.errors, "nobody"));  // an fw::Optional reader: a warning
     CHECK(has(r.warnings, "flag.f reads key 'nobody', which nothing writes or declares: it never has a value"));
     CHECK(has(r.errors, "w.out writes 'x', an input of trees/t.tree.yaml; a tree's inputs are read-only inside it"));
@@ -530,7 +530,8 @@ boxes:
       bad: { tree: trees/bad.tree.yaml, queue: { x: 1 } }
 edges:
   - src.y -> [nav.x, nav2.x]
-)", graph);
+)",
+                                  graph);
     CHECK(has(r.errors, "graphs/trees/bad.tree.yaml:2:7: node Sequence is a control node and needs children"));
     CHECK(has(r.errors, "block 'bad': a behavior block's input queues are set in its tree file"));
     const auto* d = find(r.diagnostics, "needs children");
@@ -548,7 +549,8 @@ boxes:
       nav2: { tree: trees/nav.tree.yaml }
 edges:
   - src.y -> [nav.x, nav2.x]
-)", graph);
+)",
+                                     graph);
     CHECK(good.graph.has_value());
     if (!good.graph) return;
     const auto& blocks = good.graph->spec.blocks;

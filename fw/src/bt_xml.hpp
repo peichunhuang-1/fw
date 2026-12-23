@@ -1,6 +1,6 @@
 #pragma once
 
-// BT.CPP XML (BTCPP_format="4") and tree files (§4.13, M8 S5): fw bt import / fw bt export. Only the fw tool and its
+// BT.CPP XML (BTCPP_format="4") and tree files: fw bt import / fw bt export. Only the fw tool and its
 // tests use it, so tinyxml2 stays out of fw_graph and fw_container.
 
 #include <map>
@@ -35,7 +35,7 @@ struct Note {
 
 struct Report {
     std::vector<Note> errors, warnings;
-    std::vector<Note> dropped;  // what was not carried over
+    std::vector<Note> dropped;          // what was not carried over
     std::vector<std::string> scaffold;  // fw scaffold commands for leaves that no manifest lists
     // Root trees: keys a node reads and no node writes, candidates for inputs: (BT.CPP trees have no interface)
     std::vector<std::pair<std::string, std::vector<std::string>>> candidates;

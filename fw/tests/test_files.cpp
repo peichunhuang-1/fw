@@ -1,4 +1,4 @@
-// File resources and data:// (§4.4, M4 S7): the file is created or must exist, the clean mark, backups and their
+// File resources and data://: the file is created or must exist, the clean mark, backups and their
 // rotation (the newest clean one kept besides), after_crash (use_as_is: degraded; restore_last_clean with a
 // validator), copy_on_open, folders, read users, a resource's store:, fw data restore, load-time checks.
 #include <chrono>
@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/data_file.hpp"
 #include "fw/fw.hpp"
@@ -24,6 +25,8 @@ using namespace std::chrono_literals;
 namespace fs = std::filesystem;
 
 namespace {
+
+using fwtest::wait_until;
 
 std::mutex mu;
 std::vector<std::string> events;
@@ -51,7 +54,7 @@ struct DbUser {
 
 void dbread(const int&, const fw::File& db) { note("read " + db.path()); }
 
-// store: (§4.4)
+// store:
 struct Counter {
     int n = 0;
 };
@@ -75,8 +78,10 @@ std::string never(const std::filesystem::path&) { return "never valid"; }
 
 }  // namespace
 
-FW_REGISTER_ALGORITHM_CLASS(DbUser, RESOURCES(("db", fw::File, read_write)), ON(("x", int, trigger), &DbUser::on_x, USES("db")),
-                            ON_CONFIGURE(&DbUser::on_configure, USES("db")), ON_CLEANUP(&DbUser::on_cleanup, USES("db")));
+FW_REGISTER_ALGORITHM_CLASS(DbUser, RESOURCES(("db", fw::File, read_write)),
+                            ON(("x", int, trigger), &DbUser::on_x, USES("db")),
+                            ON_CONFIGURE(&DbUser::on_configure, USES("db")),
+                            ON_CLEANUP(&DbUser::on_cleanup, USES("db")));
 FW_REGISTER_ALGORITHM(dbread, INPUTS(("x", int, trigger)), RESOURCES(("db", fw::File, read)));
 FW_REGISTER_TYPE(Counter, "test/Counter")
 FW_REGISTER_TYPE(Plain, "test/Plain")
@@ -116,18 +121,10 @@ bool seen(const std::string& part) {
     return false;
 }
 
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return f();
-}
-
 std::string fresh_root() {
     static int n = 0;
-    const fs::path p = fs::temp_directory_path() / ("fw_files_" + std::to_string(::getpid()) + "_" + std::to_string(n++));
+    const fs::path p = fs::temp_directory_path() /
+                       ("fw_files_" + std::to_string(::getpid()) + "_" + std::to_string(n++));
     fs::remove_all(p);
     fs::create_directories(p / "data");
     return p.string();
@@ -392,7 +389,8 @@ TEST_CASE(store_loads_and_saves) {
         o.log = log.sink();
         fw::Container c(g(false), o);
         CHECK(c.configure() == fw::Result::error);
-        CHECK(has(log.get(), "cnt.txt does not exist (set create_if_missing: true to start with the type's default value)"));
+        CHECK(has(log.get(),
+                  "cnt.txt does not exist (set create_if_missing: true to start with the type's default value)"));
     }
     for (int run = 1; run <= 2; ++run) {
         fw::Container c(g(true));
@@ -498,8 +496,10 @@ TEST_CASE(load_checks) {
     CHECK(has(e([](auto& s) { s.plugin = "data://site.db#/x"; }), "names a file or a folder: no #fragment or :port"));
     CHECK(has(e([](auto& s) { s.backup_on_open = true; }), "backup_on_open needs keep: N"));
     CHECK(has(e([](auto& s) { s.keep = 2; }), "keep applies with backup_on_open"));
-    CHECK(has(e([](auto& s) { s.after_crash = AC::restore_last_clean; }), "restore_last_clean restores a backup: it needs backup_on_open"));
-    CHECK(has(e([](auto& s) { s.copy_on_open = s.create_if_missing = true; }), "copy_on_open leaves the file as it is"));
+    CHECK(has(e([](auto& s) { s.after_crash = AC::restore_last_clean; }),
+              "restore_last_clean restores a backup: it needs backup_on_open"));
+    CHECK(
+        has(e([](auto& s) { s.copy_on_open = s.create_if_missing = true; }), "copy_on_open leaves the file as it is"));
     CHECK(has(e([](auto& s) {
                   s.backup_on_open = true;
                   s.keep = 1;
@@ -541,7 +541,7 @@ TEST_CASE(load_checks) {
         fw::Container::Options opts;
         opts.box = "a";
         bool marked = false;
-        for (const auto& d : fw::Container(g, opts).validate().diagnostics)  // both, on the graph (§4.9)
+        for (const auto& d : fw::Container(g, opts).validate().diagnostics)  // both, on the graph
             if (d.where.rule == "file_writer") marked = d.where.resources == std::vector<std::string>{"db1", "db2"};
         CHECK(marked);
         g.blocks[1].type = "dbread";  // a reader in the other box is fine

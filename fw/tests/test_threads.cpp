@@ -1,4 +1,4 @@
-// Block threads (§4.3): THREADS and the graph's override, fw::parallel_for, the budget check at load, the
+// Block threads: THREADS and the graph's override, fw::parallel_for, the budget check at load, the
 // configure-time detection and the process check.
 
 #include <algorithm>
@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "../src/container_core.hpp"  // WorkerPool, for the stand-in that leaves while the threads are read
@@ -21,9 +22,11 @@ using namespace std::chrono_literals;
 
 namespace {
 
+using fwtest::Logs;
+
 std::mutex mu;
-std::vector<std::size_t> budgets;          // ctx.threads() seen
-std::set<std::thread::id> ids;             // threads that ran parallel bodies
+std::vector<std::size_t> budgets;  // ctx.threads() seen
+std::set<std::thread::id> ids;     // threads that ran parallel bodies
 std::atomic<long long> sum{0};
 std::atomic<int> nested_same{0};
 
@@ -115,34 +118,20 @@ void one(fw::DriverContext& ctx) {
 
 FW_REGISTER_TYPE(NoSvc::Request, "test/NoSvc_Request")
 FW_REGISTER_TYPE(NoSvc::Response, "test/NoSvc_Response")
-FW_REGISTER_ALGORITHM_CLASS(Par, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OPTIONS(THREADS(4), FW_REENTRANT));
+FW_REGISTER_ALGORITHM_CLASS(Par, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))),
+                            OPTIONS(THREADS(4), FW_REENTRANT));
 FW_REGISTER_ALGORITHM_CLASS(ParCall, ON(("x", int, trigger), &ParCall::on_x, USES("svc")),
                             CALLS(("svc", NoSvc), &ParCall::on_reply), OPTIONS(THREADS(2)));
 FW_REGISTER_ALGORITHM_CLASS(Eager2, ON(("x", int, trigger), &Eager2::on_x));
 FW_REGISTER_ALGORITHM_CLASS(Lazy3, ON(("x", int, trigger), &Lazy3::on_x), OPTIONS(THREADS(2)));
 FW_REGISTER_TYPE(Pad, "test/Pad")
-FW_REGISTER_ALGORITHM_CLASS(SlowRead, RESOURCES(("pad", Pad, read)), ON(("x", int, trigger), &SlowRead::on_x, USES("pad")));
+FW_REGISTER_ALGORITHM_CLASS(SlowRead, RESOURCES(("pad", Pad, read)),
+                            ON(("x", int, trigger), &SlowRead::on_x, USES("pad")));
 FW_REGISTER_ALGORITHM_CLASS(LastWrite, RESOURCES(("pad", Pad, write)), ON(("x", int, trigger), &LastWrite::on_x),
                             ON_EOS(&LastWrite::on_eos, USES("pad")));
 FW_REGISTER_DRIVER(one, OUTPUTS(("n", int)));
 
 namespace {
-
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(mu);
-        return static_cast<int>(std::count_if(lines.begin(), lines.end(),
-                                               [&](const std::string& l) { return l.find(part) != std::string::npos; }));
-    }
-};
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)
@@ -230,7 +219,9 @@ TEST_CASE(thread_budget_at_load) {
     g.box("b").workers = 2;
     g.add("p", "Par", "a").add("q", "Lazy3", "b");
     const auto r = report(g);
-    CHECK(has(r.warnings, "box 'a' needs 7 threads (workers + THREADS - 1 of its blocks + one per group and per reading device outside one), more than the 6 cores of the target machine"));
+    CHECK(has(
+        r.warnings,
+        "box 'a' needs 7 threads (workers + THREADS - 1 of its blocks + one per group and per reading device outside one), more than the 6 cores of the target machine"));
     CHECK(has(r.warnings, "the boxes need 10 threads together, more than the 6 cores of the target machine"));
     g.cores = 16;
     for (const auto& w : report(g).warnings) CHECK(w.find("cores") == std::string::npos);
@@ -246,7 +237,10 @@ TEST_CASE(threads_created_at_configure_are_named) {
     g.add("e", "Eager2");
     fw::Container c(g, {nullptr, logs.sink()});
     CHECK(c.configure() == fw::Result::ok);
-    CHECK(logs.count("block 'e' created 2 thread(s) in its constructor / ON_CONFIGURE / ON_ACTIVATE but declares THREADS(1)") == 1);
+    CHECK(
+        logs.count(
+            "block 'e' created 2 thread(s) in its constructor / ON_CONFIGURE / ON_ACTIVATE but declares THREADS(1)") ==
+        1);
     const auto s = c.stats();
     const auto* t = thread_stats(s, "e");
     CHECK(t && t->configure_created == 2);
@@ -288,7 +282,8 @@ TEST_CASE(process_check_catches_later_threads) {
           s.process_threads.current - s.process_threads.baseline == 3);
     if (s.process_threads.current - s.process_threads.baseline != 3)
         std::fprintf(stderr, "  process threads: baseline %lld, current %lld, allowed %lld\n",
-                     static_cast<long long>(s.process_threads.baseline), static_cast<long long>(s.process_threads.current),
+                     static_cast<long long>(s.process_threads.baseline),
+                     static_cast<long long>(s.process_threads.current),
                      static_cast<long long>(s.process_threads.allowed));
     c.shutdown();
 }
@@ -315,9 +310,8 @@ TEST_CASE(a_stand_in_is_not_a_thread_over_the_budget) {
 }
 
 // The check's two readings, the process's threads and the stand-ins, with a stand-in that ends between them: the
-// threads were read while it was alive, then the pool joined it. It is still left out, step by step here what a
-// check on a busy machine meets now and then (CI, 2026-12-16 and -17: 'exceeds its thread budget' in the test above,
-// where both writers' stand-ins leave at almost the same moment)
+// threads were read while it was alive, then the pool joined it. It is still left out. Step by step here what a
+// check on a busy machine meets now and then
 TEST_CASE(a_stand_in_that_leaves_while_the_threads_are_read_is_left_out) {
     using fw::internal::process_threads;
     using fw::internal::rt::WorkerPool;

@@ -1,6 +1,6 @@
 #pragma once
 
-// Sub-graphs (plan 2026-12-03 UX §2, Phase 2A): a *.subgraph.yaml is a reusable piece of one box: blocks, private
+// Sub-graphs: a *.subgraph.yaml is a reusable piece of one box: blocks, private
 // resources, control-loop groups and edges, with ports: naming the inner ports its parent graph connects to. A
 // graph places it as a block entry of a box:
 //
@@ -32,7 +32,7 @@
 //
 // It runs in one process and drives no robot of its own: boxes, robots, sim, mode, cores, use_sim_time, ros_distro
 // and taps belong to the parent graph and are errors here, and so are an inner block's hardware, sim and robot. The
-// parent writes them on the instance (Phase 2B):
+// parent writes them on the instance:
 //
 //     left_ctrl:
 //       subgraph: subgraphs/drive_loop.subgraph.yaml
@@ -53,6 +53,12 @@ struct PackageIndex;
 
 // Between an instance's name and an inner name in the flattened graph: left_ctrl__speed
 inline constexpr const char* kSubgraphSeparator = "__";
+
+// The flattened name of an instance, or of a block inside one, given as a path: nav/left_ctrl -> nav__left_ctrl
+inline std::string flattened_name(std::string path) {
+    for (std::size_t i; (i = path.find('/')) != std::string::npos;) path.replace(i, 1, kSubgraphSeparator);
+    return path;
+}
 
 // Where a flattened block, group or resource was written
 struct SubgraphOrigin {
@@ -75,8 +81,8 @@ struct SubgraphInstance {
     std::map<std::string, std::string> outputs;                 // port -> inner block.port (flattened)
     std::map<std::string, std::vector<std::string>> resources;  // port -> inner block.port (flattened)
     std::map<std::string, std::string> calls;                   // port -> inner block.call port (flattened): a caller
-    std::map<std::string, std::string> serves;                  // port -> inner block.serve port (flattened): a provider
-    std::map<std::string, std::string> sim;                     // port -> inner device / driver block.port (flattened)
+    std::map<std::string, std::string> serves;  // port -> inner block.serve port (flattened): a provider
+    std::map<std::string, std::string> sim;     // port -> inner device / driver block.port (flattened)
     // Its probes: sets of taps its author offers (probes: in the sub-graph file), each an inner output block.port or a
     // behavior block's trace (block), flattened; a parent's taps: names one as { probe: <instance>/<name> }
     std::map<std::string, std::vector<std::string>> probes;
@@ -84,14 +90,15 @@ struct SubgraphInstance {
     // robot's hardware entry per FW_HARDWARE field of the inner blocks robot://<robot>/hardware reaches through it
     std::map<std::string, std::string> sim_bindings;
     std::map<std::string, std::string> hardware;
-    // Its built-in config pin (plan 2026-12-07 §1.3 B; a top-level instance only): the overrides URI connected to it
+    // Its built-in config pin (a top-level instance only): the overrides URI connected to it
     // ("config://slam.yaml#/left"), empty when not connected; and the config files it reads, as the keys of that
     // file ("orb_tracking.yaml", "d/drive.yaml" for a nested instance's)
     std::string config;
     struct ConfigFile {
-        std::string key;           // in the overrides file: orb_tracking.yaml, d/drive.yaml
-        std::string file;          // under config/: orb_tracking.yaml, drive.yaml
-        std::string package_root;  // an installed sub-graph's share/<package>, where its default is; empty: the project's
+        std::string key;   // in the overrides file: orb_tracking.yaml, d/drive.yaml
+        std::string file;  // under config/: orb_tracking.yaml, drive.yaml
+        std::string
+            package_root;  // an installed sub-graph's share/<package>, where its default is; empty: the project's
     };
     std::vector<ConfigFile> config_files;
 };

@@ -1,7 +1,7 @@
 #pragma once
 
-// Statistics primitives (§5). Updated with relaxed atomics, inside the scheduler's existing block lock where
-// there is one, so reading statistics never takes a scheduler lock and cannot delay scheduling (§4.11).
+// Statistics primitives. Updated with relaxed atomics, inside the scheduler's existing block lock where
+// there is one, so reading statistics never takes a scheduler lock and cannot delay scheduling.
 
 #include <array>
 #include <atomic>
@@ -24,8 +24,7 @@ class MaxNs {
 public:
     void update(std::int64_t x) {
         std::int64_t cur = v_.load(std::memory_order_relaxed);
-        while (x > cur && !v_.compare_exchange_weak(cur, x, std::memory_order_relaxed)) {
-        }
+        while (x > cur && !v_.compare_exchange_weak(cur, x, std::memory_order_relaxed)) {}
     }
     std::int64_t get() const { return v_.load(std::memory_order_relaxed); }
 

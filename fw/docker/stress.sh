@@ -14,7 +14,10 @@
 set -eo pipefail
 FW=$(cd "$(dirname "$0")/.." && pwd)
 REPEATS=10
-if [[ ${1:-} =~ ^[0-9]+$ ]]; then REPEATS=$1; shift; fi
+if [[ ${1:-} =~ ^[0-9]+$ ]]; then
+    REPEATS=$1
+    shift
+fi
 VOLUME=${FW_TEST_VOLUME:-fw-test-$(printf %s "$FW" | sha1sum | cut -c1-8)}
 CPUS=${FW_STRESS_CPUS:-2}
 JOBS=${FW_STRESS_JOBS:-2}
@@ -28,7 +31,7 @@ start=$(date +%s)
 status=0
 "${RUN[@]}" --cpuset-cpus "0-$((CPUS - 1))" "$DEV" \
     bash /src/docker/test.sh -L timing --repeat until-fail:"$REPEATS" -j "$JOBS" "$@" || status=$?
-mins=$(( ($(date +%s) - start) / 60 ))
+mins=$((($(date +%s) - start) / 60))
 if [ "$status" = 0 ]; then
     echo "== passed ($mins min)"
 else

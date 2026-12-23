@@ -1,5 +1,5 @@
 #pragma once
-// A wake-up that the sending side gives without a lock and without waiting (§4.10 the tap thread): the waiter
+// A wake-up that the sending side gives without a lock and without waiting (the tap thread): the waiter
 // marks itself asleep and looks at its condition once more before it sleeps; a sender that made the condition
 // true and then finds the mark posts a semaphore. A full fence on both sides (store then load, Dekker style)
 // makes sure one of them sees the other, so no wake-up is lost and the waiter needs no polling timeout.
@@ -66,22 +66,21 @@ private:
 #if defined(__APPLE__)
         dispatch_time_t t = DISPATCH_TIME_FOREVER;
         if (until) {
-            const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(*until - std::chrono::steady_clock::now());
+            const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(*until -
+                                                                                   std::chrono::steady_clock::now());
             if (left.count() <= 0) return;
             t = dispatch_time(DISPATCH_TIME_NOW, left.count());
         }
         dispatch_semaphore_wait(sem_, t);
 #else
         if (!until) {
-            while (sem_wait(&sem_) != 0 && errno == EINTR) {
-            }
+            while (sem_wait(&sem_) != 0 && errno == EINTR) {}
             return;
         }
         // CLOCK_MONOTONIC is std::chrono::steady_clock on Linux (libstdc++)
         const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(until->time_since_epoch()).count();
         timespec ts{static_cast<time_t>(ns / 1000000000), static_cast<long>(ns % 1000000000)};
-        while (sem_clockwait(&sem_, CLOCK_MONOTONIC, &ts) != 0 && errno == EINTR) {
-        }
+        while (sem_clockwait(&sem_, CLOCK_MONOTONIC, &ts) != 0 && errno == EINTR) {}
 #endif
     }
 

@@ -1,4 +1,4 @@
-// Resource taps (§4.10, M4 S9): a resource sampled every period on the ROS clock while active, on the tap thread;
+// Resource taps: a resource sampled every period on the ROS clock while active, on the tap thread;
 // unchanged ones skipped; the stamp of the write that made it; a final sample when the resource ends; versioned
 // pins without blocking, writer_pref takes a FIFO read lock (a COW type only for an O(1) copy); set_resource_tap;
 // the reasons a resource cannot be tapped. Runs without ROS: the .msg form and view codecs are faked.
@@ -16,6 +16,7 @@
 
 #include <unistd.h>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
@@ -33,6 +34,8 @@ struct Opaque {
 FW_REGISTER_TYPE(Opaque, "test/Opaque");
 
 namespace {
+
+using fwtest::wait_until;
 
 class TestClock final : public fw::Clock {
 public:
@@ -98,12 +101,13 @@ struct Sink {
     std::mutex mu;
     std::vector<std::tuple<fw::TapEndpoint, std::int64_t, int>> got;  // endpoint, stamp, value
     std::function<void(std::size_t, const fw::TapEndpoint&, const fw::AnyMsg&, const std::uint8_t*, std::size_t)> fn() {
-        return [this](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d, std::size_t n) {
-            int v = 0;
-            if (n == sizeof(int)) std::memcpy(&v, d, sizeof(int));
-            std::lock_guard<std::mutex> lk(mu);
-            got.emplace_back(ep, m.stamp.ns, v);
-        };
+        return
+            [this](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d, std::size_t n) {
+                int v = 0;
+                if (n == sizeof(int)) std::memcpy(&v, d, sizeof(int));
+                std::lock_guard<std::mutex> lk(mu);
+                got.emplace_back(ep, m.stamp.ns, v);
+            };
     }
     std::vector<int> values() {
         std::lock_guard<std::mutex> lk(mu);
@@ -127,15 +131,6 @@ struct Box {
         c->clock_changed();
     }
 };
-
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return f();
-}
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)
@@ -193,13 +188,13 @@ TEST_CASE(samples_on_the_ros_clock_skip_unchanged_and_carry_the_write_stamp) {
     b.set(27 * kMs);  // unchanged: skipped
     CHECK(wait_until([&] {
         const auto st = b.c->stats();
-            const auto* t = tap_stats(st, "cnt");
+        const auto* t = tap_stats(st, "cnt");
         return t && t->unchanged == 1;
     }));
     b.set(100 * kMs);  // missed samples are skipped: one more sample time, still unchanged
     CHECK(wait_until([&] {
         const auto st = b.c->stats();
-            const auto* t = tap_stats(st, "cnt");
+        const auto* t = tap_stats(st, "cnt");
         return t && t->unchanged == 2;
     }));
     b.c->push("u.x", fw::make_msg(4, fw::Time{333}));
@@ -207,7 +202,7 @@ TEST_CASE(samples_on_the_ros_clock_skip_unchanged_and_carry_the_write_stamp) {
     b.set(111 * kMs);
     CHECK(wait_until([&] { return b.sink.values().size() == 2; }));
     CHECK(b.sink.values().back() == 9);
-    b.set(50 * kMs);  // back in time: the schedule starts again, at 60 ms
+    b.set(50 * kMs);                     // back in time: the schedule starts again, at 60 ms
     std::this_thread::sleep_for(100ms);  // the timer sees 50 ms on its own (kicks close together are seen once)
     b.c->push("u.x", fw::make_msg(1, fw::Time{444}));
     CHECK(b.c->wait_quiescent(2s));
@@ -218,7 +213,8 @@ TEST_CASE(samples_on_the_ros_clock_skip_unchanged_and_carry_the_write_stamp) {
     CHECK(wait_until([&] { return b.sink.values().size() == 3; }));
     const auto s = b.c->stats();
     const auto* t = tap_stats(s, "cnt");
-    CHECK(t && t->sampled == 3 && t->unchanged == 2 && t->written == 3 && t->bytes == 3 * sizeof(int) && t->port.empty());
+    CHECK(t && t->sampled == 3 && t->unchanged == 2 && t->written == 3 && t->bytes == 3 * sizeof(int) &&
+          t->port.empty());
     // Not sampled while inactive
     CHECK(b.c->deactivate() == fw::Result::ok);
     b.c->push("u.x", fw::make_msg(1, fw::Time{555}));
@@ -273,8 +269,8 @@ TEST_CASE(versioned_and_cow_samples_do_not_hold_writers_others_do) {
         b.c->push(in, fw::make_msg(2, fw::Time{2}));
         CHECK(b.c->wait_quiescent(2s));
         const auto took = std::chrono::steady_clock::now() - t0;
-        if (mode < 2) CHECK(took < 150ms);   // the writer did not wait for the sample
-        else CHECK(took > 150ms);            // it waited for the read lock held through the conversion
+        if (mode < 2) CHECK(took < 150ms);  // the writer did not wait for the sample
+        else CHECK(took > 150ms);           // it waited for the read lock held through the conversion
         CHECK(wait_until([&] { return b.sink.values().size() == 1; }));
         slow_ms = 0;
         CHECK(b.sink.values() == std::vector<int>{1});  // the state when sampled
@@ -348,16 +344,14 @@ TEST_CASE(set_resource_tap_and_problems) {
         CHECK(has(errors(g), "it is the in-process type 'test/Opaque' (no .msg form); to tap it, declare a view"));
     }
     {
-        namespace fs = std::filesystem;
-        const fs::path root = fs::temp_directory_path() / ("fw_rtap_" + std::to_string(getpid()));
-        fs::create_directories(root / "data");
+        const fwtest::TempFolder project("rtap");
+        std::filesystem::create_directories(project.root / "data");
         auto g = counter_graph();
-        g.root = root.string();
+        g.root = project.root.string();
         g.box("b").resources["db"].plugin = "data://x.db";
         g.add("f", "use_file", "b").connect("db", "f.f");
         g.tap_resource("db", 1s, false, true);
         CHECK(has(errors(g), "tap on resource 'db': it is a fw::File"));
-        fs::remove_all(root);
     }
 }
 

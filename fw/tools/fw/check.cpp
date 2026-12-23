@@ -2,9 +2,9 @@
 //
 //   fw check <graph> [--profile dev|prod]
 //       Parses the graph file and runs the whole graph's load-time checks without starting anything. --profile:
-//       also lists each cross-box connection's transport under that profile (§4.3 同機快速連線).
+//       also lists each cross-box connection's transport under that profile.
 //       --json: the result for the editor; --stdin: the graph's text on stdin; --stdin-files: {"graph": text,
-//       "files": {path under graphs/: text}} on stdin; --tree <tree.yaml>: parse a tree file alone (§4.13)
+//       "files": {path under graphs/: text}} on stdin; --tree <tree.yaml>: parse a tree file alone
 #include "cli.hpp"
 #include "fw/package_deps.hpp"
 #include "fw/param_file.hpp"
@@ -13,28 +13,31 @@
 namespace fw_cli {
 namespace {
 // Parses the graph and runs the whole graph's checks (fw check, and fw launch before it writes anything)
-// The whole graph's checks (appendix C), as every box runs them at configure, under each target it runs in: the one
+// The whole graph's checks, as every box runs them at configure, under each target it runs in: the one
 // asked for, else real and, when the graph names a world (sim:), sim too (sim-protocol.md). What only the sim target
-// finds is marked so: in the message for the command line, else (fw check --json, plan 2026-12-07 §3) in only_in, one
+// finds is marked so: in the message for the command line, else (fw check --json) in only_in, one
 // entry per diagnostic of the report: "real", "sim", or "" when both found it.
-// A tap's message names the output by the name it runs under, slam__tracking.pose, which is nowhere in the user's file
-// (ui-lab 08 F2): said as the graph can write it, by the instance's output port (slam.pose) when it is one, else by the
+// A tap's message names the output by the name it runs under, slam__tracking.pose, which is nowhere in the user's file:
+// said as the graph can write it, by the instance's output port (slam.pose) when it is one, else by the
 // block inside the instance (slam/tracking.pose). Only tap messages: they are the ones about a name the user wrote.
 std::string tap_as_written(const fw::GraphFile& gf, std::string m) {
     if (gf.subgraphs.empty() || m.rfind("tap", 0) != 0) return m;
     auto replace_all = [&](const std::string& from, const std::string& to) {
-        for (auto at = m.find(from); at != std::string::npos; at = m.find(from, at + to.size())) m.replace(at, from.size(), to);
+        for (auto at = m.find(from); at != std::string::npos; at = m.find(from, at + to.size()))
+            m.replace(at, from.size(), to);
     };
     for (const auto& inst : gf.subgraphs)
         if (inst.instance_path.size() == 1)
-            for (const auto& [port, inner] : inst.outputs) replace_all("'" + inner + "'", "'" + inst.name + "." + port + "'");
+            for (const auto& [port, inner] : inst.outputs)
+                replace_all("'" + inner + "'", "'" + inst.name + "." + port + "'");
     const std::string sep = fw::kSubgraphSeparator;
     for (auto open = m.find('\''); open != std::string::npos;) {
         const auto close = m.find('\'', open + 1);
         if (close == std::string::npos) break;
         std::string name = m.substr(open + 1, close - open - 1);
         if (name.find(sep) != std::string::npos && name.find(' ') == std::string::npos) {
-            for (auto at = name.find(sep); at != std::string::npos; at = name.find(sep, at + 1)) name.replace(at, sep.size(), "/");
+            for (auto at = name.find(sep); at != std::string::npos; at = name.find(sep, at + 1))
+                name.replace(at, sep.size(), "/");
             m.replace(open + 1, close - open - 1, name);
         }
         open = m.find('\'', open + 1 + name.size() + 1);
@@ -84,10 +87,12 @@ fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target
 }
 
 // The installed packages the project's own files use that its package.xml does not name (code package_depend): the
-// graph file (graph_text), its sub-graphs that are the project's files, and its tree files (unsaved text in trees). Only
-// for a graph under the project's graphs/, which is installed with the package: one under systems/ is run from source
-// and may use packages the project does not depend on. Nothing when the graph is in no project with a package.xml.
-std::vector<fw::Diagnostic> package_depends(const fw::GraphFile& gf, const fw::PackageIndex& idx, const std::string& graph_text,
+// graph file (graph_text), its sub-graphs that are the project's files, and its tree files (unsaved text in trees).
+// Only for a graph under the project's graphs/, which is installed with the package: one under systems/ is run from
+// source and may use packages the project does not depend on. Nothing when the graph is in no project with a
+// package.xml.
+std::vector<fw::Diagnostic> package_depends(const fw::GraphFile& gf, const fw::PackageIndex& idx,
+                                            const std::string& graph_text,
                                             const std::map<std::string, std::shared_ptr<const fw::TreeSpec>>& trees,
                                             const fw::TreeTexts& unsaved = {}) {
     if (gf.project_root.empty()) return {};
@@ -112,8 +117,9 @@ std::vector<fw::Diagnostic> package_depends(const fw::GraphFile& gf, const fw::P
     for (const auto& [rel, _] : trees) {
         if (rel.rfind("pkg://", 0) == 0) continue;
         const auto it = unsaved.find(rel);
-        auto in_tree = fw::package_uses(it != unsaved.end() ? it->second : read(std::filesystem::path(gf.project_root) / "graphs" / rel),
-                                        true, idx);
+        auto in_tree = fw::package_uses(
+            it != unsaved.end() ? it->second : read(std::filesystem::path(gf.project_root) / "graphs" / rel), true,
+            idx);
         for (auto& u : in_tree) u.what += " in " + rel;
         uses.insert(uses.end(), in_tree.begin(), in_tree.end());
     }
@@ -139,8 +145,8 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optiona
     if (explain && !parsed.graph)
         for (const auto& d : parsed.diagnostics)
             if (const char* cause = explanation_cause(d.where.rule))
-                std::fprintf(stderr, "\n[%s] %s\n  why: %s\n  fix: %s\n", d.where.rule.c_str(), d.message.c_str(), cause,
-                             explanation_fix(d.where.rule));
+                std::fprintf(stderr, "\n[%s] %s\n  why: %s\n  fix: %s\n", d.where.rule.c_str(), d.message.c_str(),
+                             cause, explanation_fix(d.where.rule));
     for (const auto& d : parsed.diagnostics)
         if (d.severity == fw::Severity::info) std::fprintf(stderr, "note: %s\n", d.message.c_str());
     if (!parsed.graph) return std::nullopt;
@@ -166,12 +172,15 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optiona
         std::stringstream text;
         text << file.rdbuf();
         std::vector<std::string> undeclared;
-        for (const auto& d : package_depends(gf, idx, text.str(), parsed.trees)) undeclared.push_back(path + ": " + d.message);
+        for (const auto& d : package_depends(gf, idx, text.str(), parsed.trees))
+            undeclared.push_back(path + ": " + d.message);
         print_all("warning: ", undeclared);
     }
     if (target == fw::Target::sim && !gf.spec.sim) {
-        std::fprintf(stderr, "error: %s: --target sim: the graph has no sim target (sim:, or a block bound to the world; "
-                             "its robot in robots: <name>: { kind, path })\n", path.c_str());
+        std::fprintf(stderr,
+                     "error: %s: --target sim: the graph has no sim target (sim:, or a block bound to the world; "
+                     "its robot in robots: <name>: { kind, path })\n",
+                     path.c_str());
         return std::nullopt;
     }
     const auto report = checked_targets(gf, target);
@@ -188,38 +197,46 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optiona
                 for (const auto& p : o->instance_path) where += (where.empty() ? "" : "/") + p;
                 where = " (in sub-graph instance " + where + ", block '" + o->inner_name + "' of " + o->subgraph + ")";
             }
-            std::fprintf(stderr, "\n[%s] %s%s\n  why: %s\n", d.where.rule.c_str(), d.message.c_str(), where.c_str(), cause);
+            std::fprintf(stderr, "\n[%s] %s%s\n  why: %s\n", d.where.rule.c_str(), d.message.c_str(), where.c_str(),
+                         cause);
             if (told.insert(d.where.rule).second) std::fprintf(stderr, "  fix: %s\n", explanation_fix(d.where.rule));
         };
         for (const auto& d : parsed.diagnostics) tell(d);
         for (const auto& d : report.diagnostics) tell(d);
-        std::fprintf(stderr, "\nchecked target(s): %s\n", target ? (*target == fw::Target::sim ? "sim" : "real")
-                                                                    : gf.spec.sim ? "real, sim" : "real");
+        std::fprintf(stderr, "\nchecked target(s): %s\n",
+                     target        ? (*target == fw::Target::sim ? "sim" : "real")
+                     : gf.spec.sim ? "real, sim"
+                                   : "real");
     }
     if (!report.ok()) return std::nullopt;
     return parsed.graph;
 }
 namespace {
-// ---- fw check --json (§4.9): what the editor reads ----
+// ---- fw check --json: what the editor reads ----
 // gf: the graph, when it parsed: a diagnostic about a block of a sub-graph names its instance path and file
 // targets: the targets under which it was found (all checked ones unless only one found it)
 std::string diagnostic_json(const fw::Diagnostic& d, const fw::GraphFile* gf, const std::vector<std::string>& targets) {
     std::string origin;
     // The code's cause and a minimal fix (fw explain <code>): the same for every diagnostic of that code
     if (const char* cause = explanation_cause(d.where.rule))
-        origin = ",\"cause\":" + fw::json_string(cause) + ",\"suggestion\":" + fw::json_string(explanation_fix(d.where.rule));
+        origin = ",\"cause\":" + fw::json_string(cause) +
+                 ",\"suggestion\":" + fw::json_string(explanation_fix(d.where.rule));
     if (const fw::SubgraphOrigin* o = gf ? gf->origin_of(d) : nullptr)
-        origin += ",\"instance_path\":" + strings_json(o->instance_path) + ",\"subgraph\":" + fw::json_string(o->subgraph) +
-                 ",\"subgraph_file\":" + fw::json_string(o->subgraph_file) + ",\"inner_name\":" + fw::json_string(o->inner_name);
+        origin += ",\"instance_path\":" + strings_json(o->instance_path) +
+                  ",\"subgraph\":" + fw::json_string(o->subgraph) +
+                  ",\"subgraph_file\":" + fw::json_string(o->subgraph_file) +
+                  ",\"inner_name\":" + fw::json_string(o->inner_name);
     std::string edges = "[";
     for (std::size_t i = 0; i < d.where.edges.size(); ++i)
-        edges += (i ? ",{\"from\":" : "{\"from\":") + fw::json_string(d.where.edges[i].first) + ",\"to\":" +
-                 fw::json_string(d.where.edges[i].second) + "}";
-    const char* severity = d.severity == fw::Severity::error ? "error" : d.severity == fw::Severity::warning ? "warning" : "info";
-    return std::string("{\"severity\":\"") + severity +
-           "\",\"code\":" + fw::json_string(d.where.rule) + ",\"message\":" + fw::json_string(d.message) +
-           ",\"line\":" + std::to_string(d.line) + ",\"column\":" + std::to_string(d.column) +
-           ",\"blocks\":" + strings_json(d.where.blocks) + ",\"ports\":" + strings_json(d.where.ports) + ",\"edges\":" + edges + "]" +
+        edges += (i ? ",{\"from\":" : "{\"from\":") + fw::json_string(d.where.edges[i].first) +
+                 ",\"to\":" + fw::json_string(d.where.edges[i].second) + "}";
+    const char* severity = d.severity == fw::Severity::error     ? "error"
+                           : d.severity == fw::Severity::warning ? "warning"
+                                                                 : "info";
+    return std::string("{\"severity\":\"") + severity + "\",\"code\":" + fw::json_string(d.where.rule) +
+           ",\"message\":" + fw::json_string(d.message) + ",\"line\":" + std::to_string(d.line) +
+           ",\"column\":" + std::to_string(d.column) + ",\"blocks\":" + strings_json(d.where.blocks) +
+           ",\"ports\":" + strings_json(d.where.ports) + ",\"edges\":" + edges + "]" +
            ",\"boxes\":" + strings_json(d.where.boxes) + ",\"resources\":" + strings_json(d.where.resources) +
            ",\"file\":" + fw::json_string(d.file) + ",\"tree\":" + fw::json_string(d.where.tree) +
            ",\"nodes\":" + strings_json(d.where.nodes) + ",\"keys\":" + strings_json(d.where.keys) +
@@ -234,12 +251,13 @@ void leaf_keys(const fw::ParamNode& n, const std::string& at, std::vector<std::s
     }
     for (std::size_t i = 0; i < n.keys.size() && i < n.items.size(); ++i) {
         std::string k = n.keys[i].name;
-        for (std::size_t p = 0; (p = k.find_first_of("~/", p)) != std::string::npos; p += 2) k.replace(p, 1, k[p] == '~' ? "~0" : "~1");
+        for (std::size_t p = 0; (p = k.find_first_of("~/", p)) != std::string::npos; p += 2)
+            k.replace(p, 1, k[p] == '~' ? "~0" : "~1");
         leaf_keys(n.items[i], at + "/" + k, out);
     }
 }
 
-// An instance's config pin (plan 2026-12-07 §1.3 B): the overrides URI, and each config file it reads, where its
+// An instance's config pin: the overrides URI, and each config file it reads, where its
 // defaults are and which of its keys the overrides file sets
 std::string instance_config_json(const fw::GraphFile& gf, const fw::SubgraphInstance& s) {
     if (s.instance_path.size() != 1) return "null";
@@ -261,17 +279,19 @@ std::string instance_config_json(const fw::GraphFile& gf, const fw::SubgraphInst
         if (part && part->kind == fw::ParamNode::Kind::map)
             for (std::size_t i = 0; i < part->keys.size() && i < part->items.size(); ++i)
                 if (part->keys[i].name == f.key) leaf_keys(part->items[i], "", overridden);
-        const std::string default_path =
-            fw::resolve_uri_path(gf.project_root, gf.runtime_root, "config", f.file, false, fw::UriScope{"", f.package_root, ""});
-        files += (files.size() > 1 ? "," : "") + std::string("{\"key\":") + fw::json_string(f.key) + ",\"uri\":" +
-                 fw::json_string("config://" + f.file) + ",\"default_path\":" + fw::json_string(default_path) +
+        const std::string default_path = fw::resolve_uri_path(gf.project_root, gf.runtime_root, "config", f.file, false,
+                                                              fw::UriScope{"", f.package_root, ""});
+        files += (files.size() > 1 ? "," : "") + std::string("{\"key\":") + fw::json_string(f.key) +
+                 ",\"uri\":" + fw::json_string("config://" + f.file) +
+                 ",\"default_path\":" + fw::json_string(default_path) +
                  ",\"read_only\":" + (f.package_root.empty() ? "false" : "true") +
                  ",\"overridden_keys\":" + strings_json(overridden) + "}";
     }
-    return "{\"overrides\":" + (s.config.empty() ? std::string("null") : fw::json_string(s.config)) + ",\"files\":" + files + "]}";
+    return "{\"overrides\":" + (s.config.empty() ? std::string("null") : fw::json_string(s.config)) +
+           ",\"files\":" + files + "]}";
 }
 
-// The sub-graph instances the graph places (plan 2026-12-03 UX §2): name, path, file and ports in flattened names
+// The sub-graph instances the graph places: name, path, file and ports in flattened names
 std::string subgraphs_json(const fw::GraphFile& gf) {
     auto lists = [](const std::map<std::string, std::vector<std::string>>& m) {
         std::string o = "{";
@@ -281,21 +301,24 @@ std::string subgraphs_json(const fw::GraphFile& gf) {
     std::string out = "[";
     for (const auto& s : gf.subgraphs) {
         std::string outs = "{";
-        for (const auto& [k, v] : s.outputs) outs += (outs.size() > 1 ? "," : "") + fw::json_string(k) + ":" + fw::json_string(v);
+        for (const auto& [k, v] : s.outputs)
+            outs += (outs.size() > 1 ? "," : "") + fw::json_string(k) + ":" + fw::json_string(v);
         // Its own behavior blocks (flattened) and the tree file each runs, as the graph's trees name it: a tree view of
         // an installed sub-graph binds to one of them
         std::string trees = "{";
         const std::string prefix = s.name + fw::kSubgraphSeparator;
         for (const auto& b : gf.spec.blocks)
-            if (b.tree && b.name.rfind(prefix, 0) == 0 && b.name.find(fw::kSubgraphSeparator, prefix.size()) == std::string::npos)
+            if (b.tree && b.name.rfind(prefix, 0) == 0 &&
+                b.name.find(fw::kSubgraphSeparator, prefix.size()) == std::string::npos)
                 trees += (trees.size() > 1 ? "," : "") + fw::json_string(b.name) + ":" + fw::json_string(b.tree->path);
         trees += "}";
-        out += (out.size() > 1 ? "," : "") + std::string("{\"name\":") + fw::json_string(s.name) + ",\"instance_path\":" +
-               strings_json(s.instance_path) + ",\"box\":" + fw::json_string(s.box) + ",\"subgraph\":" + fw::json_string(s.subgraph) +
-               ",\"file\":" + fw::json_string(s.subgraph_file) + ",\"sha256\":" + fw::json_string(s.sha256) +
-               ",\"probes\":" + lists(s.probes) + ",\"trees\":" + trees +
-               ",\"description\":" + fw::json_string(s.description) + ",\"inputs\":" + lists(s.inputs) + ",\"outputs\":" + outs +
-               "},\"resources\":" + lists(s.resources) + ",\"config\":" + instance_config_json(gf, s) + "}";
+        out += (out.size() > 1 ? "," : "") + std::string("{\"name\":") + fw::json_string(s.name) +
+               ",\"instance_path\":" + strings_json(s.instance_path) + ",\"box\":" + fw::json_string(s.box) +
+               ",\"subgraph\":" + fw::json_string(s.subgraph) + ",\"file\":" + fw::json_string(s.subgraph_file) +
+               ",\"sha256\":" + fw::json_string(s.sha256) + ",\"probes\":" + lists(s.probes) + ",\"trees\":" + trees +
+               ",\"description\":" + fw::json_string(s.description) + ",\"inputs\":" + lists(s.inputs) +
+               ",\"outputs\":" + outs + "},\"resources\":" + lists(s.resources) +
+               ",\"config\":" + instance_config_json(gf, s) + "}";
     }
     return out + "]";
 }
@@ -304,7 +327,8 @@ std::string subgraphs_json(const fw::GraphFile& gf) {
 std::string sub_files_json(const fw::GraphFile& gf) {
     std::string out = "[";
     for (const auto& [file, sha] : gf.sub_files)
-        out += (out.size() > 1 ? "," : "") + std::string("{\"file\":") + fw::json_string(file) + ",\"sha256\":" + fw::json_string(sha) + "}";
+        out += (out.size() > 1 ? "," : "") + std::string("{\"file\":") + fw::json_string(file) +
+               ",\"sha256\":" + fw::json_string(sha) + "}";
     return out + "]";
 }
 
@@ -312,8 +336,8 @@ std::string budget_json(const std::optional<fw::ThreadBudget>& b) {
     if (!b) return "null";
     std::string boxes;
     for (const auto& box : b->boxes)
-        boxes += (boxes.empty() ? "" : ",") + ("{\"name\":" + fw::json_string(box.name)) + ",\"workers\":" + std::to_string(box.workers) +
-                 ",\"threads\":" + std::to_string(box.threads) + "}";
+        boxes += (boxes.empty() ? "" : ",") + ("{\"name\":" + fw::json_string(box.name)) +
+                 ",\"workers\":" + std::to_string(box.workers) + ",\"threads\":" + std::to_string(box.threads) + "}";
     return "{\"cores\":" + std::to_string(b->cores) + ",\"cores_declared\":" + (b->cores_declared ? "true" : "false") +
            ",\"total\":" + std::to_string(b->total) + ",\"boxes\":[" + boxes + "]}";
 }
@@ -328,7 +352,7 @@ const char* node_class_json(fw::TreeNodeClass c) {
     return "leaf";
 }
 
-// The tree files read, SubTrees included (§4.13, K5): each file's interface, its nodes in preorder (instance names as
+// The tree files read, SubTrees included: each file's interface, its nodes in preorder (instance names as
 // the parser settled them, with their place) and, once the load-time checks ran, its keys' types. The editor draws a
 // tree from these and never derives a name or a type itself.
 std::string trees_json(const std::map<std::string, std::shared_ptr<const fw::TreeSpec>>& roots,
@@ -346,8 +370,10 @@ std::string trees_json(const std::map<std::string, std::shared_ptr<const fw::Tre
             const auto& p = v[i];
             s += (i ? ",{\"name\":" : "{\"name\":") + fw::json_string(p.name) + ",\"type\":" + fw::json_string(p.type);
             if (modes) {
-                const char* m = p.mode == fw::TreeInputMode::trigger ? "trigger" : p.mode == fw::TreeInputMode::sync ? "sync"
-                              : p.mode == fw::TreeInputMode::wake ? "wake" : "latest";
+                const char* m = p.mode == fw::TreeInputMode::trigger ? "trigger"
+                                : p.mode == fw::TreeInputMode::sync  ? "sync"
+                                : p.mode == fw::TreeInputMode::wake  ? "wake"
+                                                                     : "latest";
                 s += std::string(",\"mode\":\"") + m + "\"";
             }
             s += ",\"line\":" + std::to_string(p.line) + ",\"column\":" + std::to_string(p.column) + "}";
@@ -361,11 +387,11 @@ std::string trees_json(const std::map<std::string, std::shared_ptr<const fw::Tre
         int count = 0;
         std::function<void(const fw::TreeNode&, int)> walk = [&](const fw::TreeNode& n, int parent) {
             const int me = count++;
-            nodes += (me == 0 ? "{\"name\":" : ",{\"name\":") + fw::json_string(n.name) + ",\"kind\":" +
-                     fw::json_string(n.kind) + ",\"class\":\"" + node_class_json(n.cls) + "\",\"builtin\":" +
-                     (n.builtin ? "true" : "false") + ",\"parent\":" + std::to_string(parent) + ",\"line\":" +
-                     std::to_string(n.line) + ",\"column\":" + std::to_string(n.column) + ",\"tree\":" +
-                     fw::json_string(n.tree_path) + "}";
+            nodes += (me == 0 ? "{\"name\":" : ",{\"name\":") + fw::json_string(n.name) +
+                     ",\"kind\":" + fw::json_string(n.kind) + ",\"class\":\"" + node_class_json(n.cls) +
+                     "\",\"builtin\":" + (n.builtin ? "true" : "false") + ",\"parent\":" + std::to_string(parent) +
+                     ",\"line\":" + std::to_string(n.line) + ",\"column\":" + std::to_string(n.column) +
+                     ",\"tree\":" + fw::json_string(n.tree_path) + "}";
             for (const auto& c : n.children) walk(c, me);
         };
         walk(t->root, -1);
@@ -377,16 +403,16 @@ std::string trees_json(const std::map<std::string, std::shared_ptr<const fw::Tre
                     keys += (keys.size() > 1 ? "," : "") + fw::json_string(k) + ":" + fw::json_string(type);
             keys += "}";
         }
-        out += (first ? "{\"path\":" : ",{\"path\":") + fw::json_string(path) + ",\"sha256\":" + fw::json_string(t->sha256) +
-               ",\"inputs\":" + ports(t->inputs, true) + ",\"outputs\":" + ports(t->outputs, false) +
-               ",\"resources\":" + ports(t->resources, false) + ",\"blackboard\":" + ports(t->blackboard, false) +
-               ",\"nodes\":[" + nodes + "],\"keys\":" + keys + "}";
+        out += (first ? "{\"path\":" : ",{\"path\":") + fw::json_string(path) +
+               ",\"sha256\":" + fw::json_string(t->sha256) + ",\"inputs\":" + ports(t->inputs, true) +
+               ",\"outputs\":" + ports(t->outputs, false) + ",\"resources\":" + ports(t->resources, false) +
+               ",\"blackboard\":" + ports(t->blackboard, false) + ",\"nodes\":[" + nodes + "],\"keys\":" + keys + "}";
         first = false;
     }
     return out + "]";
 }
 
-// The simulated world a graph with sim: connects to (sim-protocol.md, plan isaac-sim D9), for the editor's world
+// The simulated world a graph with sim: connects to (sim-protocol.md), for the editor's world
 // node: the robot's resources as its robot.yaml gives them, and the ports of each device and driver that a binding may
 // name, with their .msg form (empty: in-process). A graph with robots: and no sim: (nothing bound yet) has them too,
 // from its robot.yaml, for the editor's New block from the world. null when the graph has no robot, or its robot.yaml
@@ -399,12 +425,14 @@ std::string sim_json(const fw::GraphFile& gf) {
     const auto& s = robot ? *robot : none;
     const auto mode = gf.spec.sim ? gf.spec.sim->mode : fw::SimSpec::Mode::realtime;
     std::string out = "{\"robot\":" + fw::json_string(s.file) + ",\"name\":" + fw::json_string(s.kind) +
-                      ",\"instance\":" + fw::json_string(s.instance) + ",\"described\":" + (s.described ? "true" : "false") + ",\"mode\":\"" +
+                      ",\"instance\":" + fw::json_string(s.instance) +
+                      ",\"described\":" + (s.described ? "true" : "false") + ",\"mode\":\"" +
                       (mode == fw::SimSpec::Mode::lockstep ? "lockstep" : "realtime") + "\",\"resources\":[";
     bool first = true;
     for (const auto& [name, r] : s.resources) {
-        out += std::string(first ? "" : ",") + "{\"name\":" + fw::json_string(name) + ",\"kind\":" + fw::json_string(r.kind) +
-               ",\"type\":" + fw::json_string(r.type) + ",\"actuator\":" + (r.actuator ? "true" : "false") + "}";
+        out += std::string(first ? "" : ",") + "{\"name\":" + fw::json_string(name) +
+               ",\"kind\":" + fw::json_string(r.kind) + ",\"type\":" + fw::json_string(r.type) +
+               ",\"actuator\":" + (r.actuator ? "true" : "false") + "}";
         first = false;
     }
     out += "],\"ports\":{";
@@ -415,11 +443,12 @@ std::string sim_json(const fw::GraphFile& gf) {
         std::string ports;
         auto port = [&](const std::string& name, const char* dir, const std::string& type, const std::string& wire,
                         const std::string& cpp) {
-            ports += std::string(ports.empty() ? "" : ",") + "{\"port\":" + fw::json_string(name) + ",\"dir\":\"" + dir +
-                     "\",\"type\":" + fw::json_string(type) + ",\"wire\":" + fw::json_string(wire) + ",\"cpp\":" +
-                     fw::json_string(cpp) + "}";
+            ports += std::string(ports.empty() ? "" : ",") + "{\"port\":" + fw::json_string(name) + ",\"dir\":\"" +
+                     dir + "\",\"type\":" + fw::json_string(type) + ",\"wire\":" + fw::json_string(wire) +
+                     ",\"cpp\":" + fw::json_string(cpp) + "}";
         };
-        for (const auto& o : d->outputs) port(o.name, "output", std::string(o.type), std::string(o.wire), std::string(o.type_cpp));
+        for (const auto& o : d->outputs)
+            port(o.name, "output", std::string(o.type), std::string(o.wire), std::string(o.type_cpp));
         if (d->kind == fw::BlockKind::device)
             for (const auto& in : d->inputs)
                 if (in.trigger == fw::Trigger::trigger)
@@ -430,15 +459,16 @@ std::string sim_json(const fw::GraphFile& gf) {
     return out + "}}";
 }
 
-// The graph's robots (plan isaac-sim D10), for the editor's robot node: its name in the graph, its kind, file and
+// The graph's robots, for the editor's robot node: its name in the graph, its kind, file and
 // instance, and the hardware its robot.yaml gives (each entry's value as text, its unit and doc). A robot named only
 // has no file and no hardware here: the world says, when a box connects.
 std::string robots_json(const fw::GraphFile& gf) {
     std::string out = "[";
     for (std::size_t i = 0; i < gf.spec.robots.size(); ++i) {
         const auto& r = gf.spec.robots[i];
-        out += std::string(i ? "," : "") + "{\"name\":" + fw::json_string(r.name) + ",\"kind\":" + fw::json_string(r.kind) +
-               ",\"file\":" + fw::json_string(r.file) + ",\"instance\":" + fw::json_string(r.instance) + ",\"hardware\":";
+        out += std::string(i ? "," : "") + "{\"name\":" + fw::json_string(r.name) +
+               ",\"kind\":" + fw::json_string(r.kind) + ",\"file\":" + fw::json_string(r.file) +
+               ",\"instance\":" + fw::json_string(r.instance) + ",\"hardware\":";
         if (r.file.empty() || !r.described) {  // named only, or its robot.yaml has errors (reported)
             out += "null}";
             continue;
@@ -453,15 +483,16 @@ std::string robots_json(const fw::GraphFile& gf) {
                     value += (k ? ", " : "") + fw::detail::param_text(e.numbers[k]);
                 if (e.kind == fw::HardwareEntry::Kind::numbers) value = "[" + value + "]";
             }
-            hw += std::string(hw.empty() ? "" : ",") + "{\"name\":" + fw::json_string(name) + ",\"value\":" + fw::json_string(value) +
-                  ",\"unit\":" + fw::json_string(e.unit) + ",\"doc\":" + fw::json_string(e.doc) + "}";
+            hw += std::string(hw.empty() ? "" : ",") + "{\"name\":" + fw::json_string(name) +
+                  ",\"value\":" + fw::json_string(value) + ",\"unit\":" + fw::json_string(e.unit) +
+                  ",\"doc\":" + fw::json_string(e.doc) + "}";
         }
         out += "[" + hw + "]}";
     }
     return out + "]";
 }
 
-// Each block's FW_HARDWARE inputs, field by field as its robot fills them (plan sim-usability A2), for the editor's
+// Each block's FW_HARDWARE inputs, field by field as its robot fills them, for the editor's
 // mapping in a block's details: the entry each field reads and the value it gets, or why none, the nearest entry that
 // would fill it when the robot has no such name, and every entry that would. Only of a robot whose robot.yaml gives
 // its hardware: one named only gets it from the world, when a box connects.
@@ -479,21 +510,24 @@ std::string hardware_json(const fw::GraphFile& gf) {
             for (const auto& f : fw::hardware_fields(*in.params, robot->hardware, b.hardware)) {
                 std::string fits;
                 for (const auto& [entry, value] : f.fits)
-                    fits += std::string(fits.empty() ? "" : ",") + "{\"entry\":" + fw::json_string(entry) + ",\"value\":" + fw::json_string(value) + "}";
-                fields += std::string(fields.empty() ? "" : ",") + "{\"field\":" + fw::json_string(f.field) + ",\"unit\":" +
-                          fw::json_string(f.unit) + ",\"entry\":" + fw::json_string(f.entry) + ",\"mapped\":" + (f.mapped ? "true" : "false") +
-                          ",\"value\":" + fw::json_string(f.value) + ",\"problem\":" + fw::json_string(f.problem) + ",\"closest\":" +
-                          fw::json_string(f.closest) + ",\"fits\":[" + fits + "]}";
+                    fits += std::string(fits.empty() ? "" : ",") + "{\"entry\":" + fw::json_string(entry) +
+                            ",\"value\":" + fw::json_string(value) + "}";
+                fields += std::string(fields.empty() ? "" : ",") + "{\"field\":" + fw::json_string(f.field) +
+                          ",\"unit\":" + fw::json_string(f.unit) + ",\"entry\":" + fw::json_string(f.entry) +
+                          ",\"mapped\":" + (f.mapped ? "true" : "false") + ",\"value\":" + fw::json_string(f.value) +
+                          ",\"problem\":" + fw::json_string(f.problem) + ",\"closest\":" + fw::json_string(f.closest) +
+                          ",\"fits\":[" + fits + "]}";
             }
-            out += std::string(out.empty() ? "" : ",") + "{\"block\":" + fw::json_string(b.name) + ",\"port\":" + fw::json_string(in.name) +
-                   ",\"type\":" + fw::json_string(std::string(in.params->type)) + ",\"robot\":" + fw::json_string(robot->name) +
-                   ",\"fields\":[" + fields + "]}";
+            out += std::string(out.empty() ? "" : ",") + "{\"block\":" + fw::json_string(b.name) +
+                   ",\"port\":" + fw::json_string(in.name) +
+                   ",\"type\":" + fw::json_string(std::string(in.params->type)) +
+                   ",\"robot\":" + fw::json_string(robot->name) + ",\"fields\":[" + fields + "]}";
         }
     }
     return "[" + out + "]";
 }
 
-// What fw check --json reads besides the file: the editor's unsaved text of the graph and of tree files (§4.13, K4)
+// What fw check --json reads besides the file: the editor's unsaved text of the graph and of tree files
 struct CheckInput {
     std::optional<std::string> graph_text;
     fw::TreeTexts tree_texts;  // by path relative to graphs/
@@ -514,7 +548,7 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         }
         return true;
     };
-    const fw::GraphFile* graph = nullptr;  // set once the graph parsed
+    const fw::GraphFile* graph = nullptr;      // set once the graph parsed
     std::vector<std::string> targets_checked;  // set once the load-time checks ran
     std::vector<std::string> only_in;  // per diagnostic of all: the one target that found it, or "" (all checked)
     auto finish = [&](const std::string& sha, const std::vector<fw::Diagnostic>& all, const std::string& budget,
@@ -525,20 +559,23 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         for (std::size_t i = 0; i < all.size(); ++i) {
             ok = ok && all[i].severity != fw::Severity::error;
             const std::string one = i < only_in.size() ? only_in[i] : std::string();
-            out += (i ? "," : "") + diagnostic_json(all[i], graph, one.empty() ? targets_checked : std::vector<std::string>{one});
+            out += (i ? "," : "") +
+                   diagnostic_json(all[i], graph, one.empty() ? targets_checked : std::vector<std::string>{one});
         }
-        out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"sim\":" + sim + ",\"robots\":" + robots + ",\"hardware\":" + hardware +
-               ",\"subgraphs\":" + (graph ? subgraphs_json(*graph) : std::string("[]")) +
+        out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"sim\":" + sim + ",\"robots\":" + robots +
+               ",\"hardware\":" + hardware + ",\"subgraphs\":" + (graph ? subgraphs_json(*graph) : std::string("[]")) +
                ",\"sub_files\":" + (graph ? sub_files_json(*graph) : std::string("[]")) +
                ",\"targets_checked\":" + strings_json(targets_checked) +
                ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
         if (!emit(out)) return 1;
         return ok ? 0 : 1;
     };
-    if (in.tree_only) {  // no graph: syntax only, since a tree's load-time checks depend on whether it is a root (K4)
+    if (in.tree_only) {  // no graph: syntax only, since a tree's load-time checks depend on whether it is a root
         std::string graphs;
         const std::string rel = under_graphs(path, graphs, "a tree file", "fw check");
-        if (rel.empty()) return finish({}, {{fw::Severity::error, path + ": not a tree file under a project's graphs/", {}}}, "null", "[]");
+        if (rel.empty())
+            return finish({}, {{fw::Severity::error, path + ": not a tree file under a project's graphs/", {}}}, "null",
+                          "[]");
         auto r = fw::parse_tree_file(graphs, rel, in.tree_texts);
         std::map<std::string, std::shared_ptr<const fw::TreeSpec>> roots;
         if (r.tree) roots[rel] = r.tree;
@@ -560,7 +597,8 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         bool ready = true;
 #ifdef FW_ROS_DISTRO
         if (gf.ros_distro != FW_ROS_DISTRO) {
-            plain_errors({path + ": ros_distro '" + gf.ros_distro + "', but this fw is built for '" + FW_ROS_DISTRO + "'"});
+            plain_errors(
+                {path + ": ros_distro '" + gf.ros_distro + "', but this fw is built for '" + FW_ROS_DISTRO + "'"});
             ready = false;
         }
 #endif
@@ -593,7 +631,9 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
             only_in.resize(all.size());  // what came before: found before any target ran
             only_in.insert(only_in.end(), found_in.begin(), found_in.end());
             if (target) targets_checked = {*target == fw::Target::sim ? "sim" : "real"};
-            else targets_checked = gf.spec.sim ? std::vector<std::string>{"real", "sim"} : std::vector<std::string>{"real"};
+            else
+                targets_checked = gf.spec.sim ? std::vector<std::string>{"real", "sim"}
+                                              : std::vector<std::string>{"real"};
             budget = report.budget;
             for (auto& d : report.diagnostics) {
                 gf.locate(d);
@@ -614,9 +654,7 @@ std::optional<std::string> read_stdin_files(CheckInput& in) {
     YAML::Node doc;
     try {
         doc = YAML::Load(ss.str());
-    } catch (const YAML::Exception& e) {
-        return std::string("--stdin-files: stdin is not JSON: ") + e.what();
-    }
+    } catch (const YAML::Exception& e) { return std::string("--stdin-files: stdin is not JSON: ") + e.what(); }
     if (!doc.IsMap()) return "--stdin-files: stdin is a JSON object {\"graph\": ..., \"files\": {...}}";
     for (const auto& kv : doc) {
         const std::string k = kv.first.Scalar();
@@ -628,14 +666,15 @@ std::optional<std::string> read_stdin_files(CheckInput& in) {
                 in.tree_texts[f.first.Scalar()] = f.second.Scalar();
             }
         } else {
-            return "--stdin-files: unexpected '" + k + "' (graph: the graph's text, without --tree; files: path -> text)";
+            return "--stdin-files: unexpected '" + k +
+                   "' (graph: the graph's text, without --tree; files: path -> text)";
         }
     }
     return std::nullopt;
 }
 }  // namespace
 
-// --profile dev|prod (§4.3 同機快速連線); false on another value
+// --profile dev|prod; false on another value
 bool profile_arg(const char* v, fw::Profile& p) {
     const std::string s = v;
     if (s != "dev" && s != "prod") {
@@ -646,7 +685,7 @@ bool profile_arg(const char* v, fw::Profile& p) {
     return true;
 }
 namespace {
-// Each cross-box connection of the graph and how it travels under profile (§4.3 同機快速連線)
+// Each cross-box connection of the graph and how it travels under profile
 void print_links(const fw::GraphFile& gf, fw::Profile profile) {
     std::map<std::string, std::string> box_of;
     for (const auto& b : gf.spec.blocks) box_of[b.name] = b.box.empty() ? std::string(fw::kDefaultBox) : b.box;
@@ -692,11 +731,14 @@ int check(int argc, char** argv) {
         else if (a == "--stdin-files") stdin_files = true;
         else if (a == "--tree") in.tree_only = true;
         else if (!a.empty() && a[0] != '-' && path.empty()) path = a;
-        else return usage();
+        else return bad_argument("check", a);
     }
-    if (path.empty() || ((from_stdin || stdin_files || in.tree_only) && !json) || (from_stdin && (stdin_files || in.tree_only)) ||
-        (explain && json))
-        return usage();
+    if (path.empty()) return bad_usage("check", in.tree_only ? "name the tree file" : "name the graph file");
+    if ((from_stdin || stdin_files || in.tree_only) && !json)
+        return bad_usage("check", "--stdin, --stdin-files and --tree go with --json");
+    if (from_stdin && (stdin_files || in.tree_only))
+        return bad_usage("check", "--stdin is a graph's text alone: not with --stdin-files or --tree");
+    if (explain && json) return bad_usage("check", "--explain is for people: not with --json");
     if (json) {
         if (from_stdin) {
             std::stringstream ss;

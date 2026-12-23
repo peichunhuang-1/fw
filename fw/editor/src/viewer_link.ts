@@ -1,12 +1,12 @@
-// The fw viewer's replays, through the API it exports (§6 M9 V2, S3-2): its types are restated here, nothing of it is
+// The fw viewer's replays, through the API it exports: its types are restated here, nothing of it is
 // imported. Without the viewer, or with an API of another version, there are no replays and nothing else changes.
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { ReplayTreeState } from "./tree_replay";
 
-export const VIEWER_ID = "fw.fw-recording-viewer";
-export const VIEWER_API_VERSION = 1;
+const VIEWER_ID = "fw.fw-recording-viewer";
+const VIEWER_API_VERSION = 1;
 
 export interface ReplayBlock {
   id: string;
@@ -15,8 +15,7 @@ export interface ReplayBlock {
   file: string;
   tree: string;
   tree_sha256: string;
-  hasTicked: boolean;
-  completions: "ticked" | "status" | "none";
+  completions: number; // of the root
 }
 
 export interface ReplayHandle {
@@ -24,7 +23,7 @@ export interface ReplayHandle {
   readonly files: readonly string[];
   readonly start: bigint;
   readonly end: bigint;
-  readonly live?: boolean;  // a running graph's live window (§6 M9 S5-9)
+  readonly live?: boolean; // a running graph's live window
   readonly graph?: string;
   cursor(): bigint;
   setCursor(t: bigint): void;
@@ -40,7 +39,10 @@ export interface ReplayHandle {
   onPlaying(listener: (p: { playing: boolean; speed: number }) => void): vscode.Disposable;
   topics(): string[];
   onDidClose: vscode.Event<void>;
-  readChannel(topic: string, t?: bigint): Promise<{ logTime: bigint; publishTime: bigint; value: unknown; file: string } | undefined>;
+  readChannel(
+    topic: string,
+    t?: bigint,
+  ): Promise<{ logTime: bigint; publishTime: bigint; value: unknown; file: string } | undefined>;
   attachments(): Promise<{ file: string; name: string; mediaType: string; data: Uint8Array }[]>;
 }
 
@@ -67,7 +69,7 @@ export class ViewerLink {
   private api: ViewerApi | undefined;
   private changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
-  // The tree files in each replay's recordings (D1), by the name relative to graphs/: the first file's of a name
+  // The tree files in each replay's recordings, by the name relative to graphs/: the first file's of a name
   private trees = new Map<string, Map<string, string>>();
   private loading = new Map<string, Promise<Map<string, string>>>();
   private disposables: vscode.Disposable[] = [];
@@ -86,7 +88,9 @@ export class ViewerLink {
       return this.log(`fw viewer did not start: ${(e as Error).message}; no replays in tree tabs`);
     }
     if (api?.apiVersion !== VIEWER_API_VERSION)
-      return this.log(`fw viewer's API is version ${api?.apiVersion}, this editor knows ${VIEWER_API_VERSION}: no replays in tree tabs`);
+      return this.log(
+        `fw viewer's API is version ${api?.apiVersion}, this editor knows ${VIEWER_API_VERSION}: no replays in tree tabs`,
+      );
     this.api = api;
     this.disposables.push(api.onDidChangeReplays(() => this.replaysChanged()));
     this.replaysChanged();
@@ -123,17 +127,24 @@ export class ViewerLink {
     if (got) return Promise.resolve(got);
     let p = this.loading.get(h.id);
     if (!p) {
-      p = h.attachments().then((all) => {
-        const m = new Map<string, string>();
-        for (const a of all)
-          if (a.name.startsWith("trees/") && !m.has(a.name.slice(6))) m.set(a.name.slice(6), new TextDecoder().decode(a.data));
-        return m;
-      }, () => new Map<string, string>()).then((m) => {
-        this.loading.delete(h.id);
-        this.trees.set(h.id, m);
-        this.changed.fire();
-        return m;
-      });
+      p = h
+        .attachments()
+        .then(
+          (all) => {
+            const m = new Map<string, string>();
+            for (const a of all)
+              if (a.name.startsWith("trees/") && !m.has(a.name.slice(6)))
+                m.set(a.name.slice(6), new TextDecoder().decode(a.data));
+            return m;
+          },
+          () => new Map<string, string>(),
+        )
+        .then((m) => {
+          this.loading.delete(h.id);
+          this.trees.set(h.id, m);
+          this.changed.fire();
+          return m;
+        });
       this.loading.set(h.id, p);
     }
     return p;
@@ -145,7 +156,7 @@ export class ViewerLink {
   }
 }
 
-// The text of the tree a replay ran, shown read-only (S3-3): fw-replay:<the file's path in the project>?<replay id>
+// The text of the tree a replay ran, shown read-only: fw-replay:<the file's path in the project>?<replay id>
 export const REPLAY_SCHEME = "fw-replay";
 
 export class RecordedTrees implements vscode.TextDocumentContentProvider {

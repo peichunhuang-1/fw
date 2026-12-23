@@ -1,4 +1,4 @@
-// Taps in the core (§4.10): the tap queue and thread, the sink interface the ROS layer uses, idle vs quiescent,
+// Taps in the core: the tap queue and thread, the sink interface the ROS layer uses, idle vs quiescent,
 // deactivate, set_tap and the reasons an output cannot be tapped. Runs without ROS: the .msg form, view and
 // codecs of int ports are faked by copying registered descriptors.
 
@@ -12,6 +12,7 @@
 #include <tuple>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "../src/tap_ring.hpp"
@@ -20,12 +21,13 @@ using namespace std::chrono_literals;
 
 namespace {
 
+using fwtest::Logs;
+
 void relay(const int& x, int& y) { y = x + 1; }
 std::atomic<int> drv_n{0};
 void counter_drv(fw::DriverContext& ctx) {
     for (int i = 1; i <= drv_n && ctx.ok(); ++i) ctx.emit("out", i, fw::Time{i * 100});
-    while (ctx.sleep_for(5ms)) {
-    }
+    while (ctx.sleep_for(5ms)) {}
 }
 
 }  // namespace
@@ -71,22 +73,6 @@ struct Wired {
 };
 Wired wired;
 
-struct Logs {
-    std::mutex mu;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& m) {
-            std::lock_guard<std::mutex> lk(mu);
-            lines.push_back(m);
-        };
-    }
-    int count(const std::string& part) {
-        std::lock_guard<std::mutex> lk(mu);
-        return static_cast<int>(std::count_if(lines.begin(), lines.end(),
-                                               [&](const std::string& l) { return l.find(part) != std::string::npos; }));
-    }
-};
-
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)
         if (s.find(part) != std::string::npos) return true;
@@ -103,7 +89,8 @@ struct Sink {
     std::vector<std::tuple<std::size_t, fw::TapEndpoint, std::int64_t, int>> got;  // index, endpoint, stamp, value
     std::atomic<bool> fail{false};
     std::function<void(std::size_t, const fw::TapEndpoint&, const fw::AnyMsg&, const std::uint8_t*, std::size_t)> fn() {
-        return [this](std::size_t i, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d, std::size_t n) {
+        return [this](std::size_t i, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d,
+                      std::size_t n) {
             std::unique_lock<std::mutex> lk(mu);
             cv.wait(lk, [this] { return open; });
             if (fail) throw std::runtime_error("disk full");
@@ -149,7 +136,7 @@ const fw::TapStats* tap_stats(const fw::BoxStats& s, const std::string& block) {
 }  // namespace
 
 TEST_CASE(tap_ring_many_senders) {
-    // Lock-free tap queue (§4.10): every item arrives once, each sender's items in order
+    // Lock-free tap queue: every item arrives once, each sender's items in order
     constexpr int kSenders = 8, kEach = 20000;
     fw::internal::TapRing<std::pair<int, int>> ring;
     ring.reset(64);
@@ -232,7 +219,7 @@ TEST_CASE(graph_taps_record_and_publish_in_order) {
         for (int k = 0; k < 20; ++k) er.push_back(k + 1), es.push_back(1000 + k);
         for (int k = 0; k < 20; ++k)
             if (k + 2 != 13) ev.push_back(2 * (k + 2));  // the view of 13 throws
-        CHECK(r == er && rs == es);  // in execution order, with the envelope stamp
+        CHECK(r == er && rs == es);                      // in execution order, with the envelope stamp
         CHECK(v == ev);
     }
     const auto s = c.stats();
@@ -272,10 +259,15 @@ TEST_CASE(tap_problems) {
         fw::GraphSpec g;
         g.box("b");
         g.add("p", "relay", "b").add("n", "relay_n", "b").add("r", "relay_w", "b");
-        g.tap("p.y", false, true).tap("n.y", false, true).tap("r.y", true, false).tap("q.y", true, true).tap("bad", true, true);
+        g.tap("p.y", false, true)
+            .tap("n.y", false, true)
+            .tap("r.y", true, false)
+            .tap("q.y", true, true)
+            .tap("bad", true, true);
         const auto e = errors(g);
-        CHECK(has(e, "tap: output 'p.y' carries the in-process type 'fw/int32' (no .msg form); to tap it, declare a view: "
-                     "FW_REGISTER_TYPE(<the type>, \"fw/int32\", VIEW(SomeMsg, &to_msg))"));
+        CHECK(has(e,
+                  "tap: output 'p.y' carries the in-process type 'fw/int32' (no .msg form); to tap it, declare a view: "
+                  "FW_REGISTER_TYPE(<the type>, \"fw/int32\", VIEW(SomeMsg, &to_msg))"));
         CHECK(has(e, "tap: output 'n.y': block type 'relay_n' was built without ROS 2"));
         CHECK(has(e, "tap: output 'r.y': recording needs tap_record: true, and box 'b' does not set it"));
         CHECK(has(e, "tap 'q.y': unknown block 'q'"));

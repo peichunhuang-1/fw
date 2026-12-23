@@ -1,6 +1,6 @@
 #pragma once
 
-// The pending layer (§4.8): online parameter changes not yet written to the YAML file. One file per config file,
+// The pending layer: online parameter changes not yet written to the YAML file. One file per config file,
 // <root>/.fw/pending/<path under config/>.yaml. Each entry knows its group (a group is committed or discarded
 // whole) and the YAML value it was made against (a different value now is a conflict: someone edited the file).
 // fw_agent is the only writer; fw params reads it through fw_agent.
@@ -20,7 +20,7 @@ struct PendingEntry {
     std::string scope;                // the fragment of the structure it belongs to ("" or "/left")
     std::string group;                // its FW_PARAMS group ("" the default group)
     bool persist = true;              // PERSIST(never): applies, never written to the file
-    bool applied = true;              // false: an algorithm's proposal waiting for commit to take effect (§4.8)
+    bool applied = true;              // false: an algorithm's proposal waiting for commit to take effect
 };
 
 // What is committed or discarded whole: file, scope, group. "" is the file's root and the default group.
@@ -48,9 +48,9 @@ struct PendingLine {
 std::vector<PendingLine> diff_pending(const std::string& root, const PendingFilter& filter = {});
 
 struct CommitResult {
-    std::vector<PendingLine> written;   // committed into their files
-    std::vector<std::string> refused;   // groups not committed, and why (conflicts, edits that cannot be made)
-    std::vector<std::string> notes;     // e.g. a block list rewritten on one line
+    std::vector<PendingLine> written;  // committed into their files
+    std::vector<std::string> refused;  // groups not committed, and why (conflicts, edits that cannot be made)
+    std::vector<std::string> notes;    // e.g. a block list rewritten on one line
 };
 // Writes the selected groups (whole groups; PERSIST(never) ones are skipped) into their YAML files: backup in
 // <root>/.fw/history/, atomic replace, then the committed entries leave the pending layer

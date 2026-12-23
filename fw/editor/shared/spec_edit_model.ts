@@ -1,12 +1,7 @@
 // Pure edit-mode helpers for Block Editor 2b.5 (explicit rename tracking, manifest fallback view,
 // C++ registration CodeLens locator, and cross-file unified diff preview).
 // Zero VS Code / Node-only imports so both extension host and React webview can share it cleanly.
-import type {
-  SourcePos,
-  SpecApplyResult,
-  SpecRenamePair,
-  SpecTextEdit,
-} from "./spec_protocol";
+import type { SourcePos, SpecApplyResult, SpecRenamePair, SpecTextEdit } from "./spec_protocol";
 
 export const ORIGIN_KEY = "__fwOrigin";
 
@@ -18,7 +13,13 @@ export interface ManifestBlockLike {
   kind: string;
   bt_kind?: string;
   package?: string;
-  inputs: { name: string; type: string; trigger?: "trigger" | "latest" | "sync"; inout?: boolean; watchdog_ns?: number | null }[];
+  inputs: {
+    name: string;
+    type: string;
+    trigger?: "trigger" | "latest" | "sync";
+    inout?: boolean;
+    watchdog_ns?: number | null;
+  }[];
   outputs: { name: string; type: string }[];
   calls: { name: string; request: string; response: string }[];
   serves: { name: string; request: string; response: string }[];
@@ -38,7 +39,7 @@ export interface ManifestBlockLike {
   source?: { file: string; line: number } | null;
 }
 
-// ---- Explicit Rename Tracking (D5 / BE8: NEVER guess renames!) ----
+// ---- Renames: only those the user made, never guessed ----
 
 function clonePlain<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
@@ -70,9 +71,7 @@ export function stripOriginKeys(spec: Record<string, unknown>): Record<string, u
     if (k === ORIGIN_KEY) continue;
     if (Array.isArray(v)) {
       out[k] = v.map((el) =>
-        el && typeof el === "object" && !Array.isArray(el)
-          ? stripOriginKeys(el as Record<string, unknown>)
-          : el,
+        el && typeof el === "object" && !Array.isArray(el) ? stripOriginKeys(el as Record<string, unknown>) : el,
       );
     } else if (v && typeof v === "object") {
       out[k] = stripOriginKeys(v as Record<string, unknown>);
@@ -145,10 +144,7 @@ export function syncHandlersOnPortRename(
 
 // When a user removes a port in the UI, prune stale references from `handlers` (`triggers`, `uses`, `emits`, `call`,
 // `serve`) so the removed port cannot strand an un-uncheckable dangling reference in the Handler Matrix.
-export function pruneHandlersOnPortRemove(
-  spec: Record<string, unknown>,
-  removedName: string,
-): Record<string, unknown> {
+export function pruneHandlersOnPortRemove(spec: Record<string, unknown>, removedName: string): Record<string, unknown> {
   if (!removedName || !Array.isArray(spec.handlers)) return spec;
   const nextHandlers: Record<string, unknown>[] = [];
   for (const h of spec.handlers as Record<string, unknown>[]) {
@@ -182,7 +178,7 @@ export function pruneHandlersOnPortRemove(
   return out;
 }
 
-// ---- Manifest -> Read-Only SpecView Fallback (Plan 2b.5) ----
+// ---- Manifest -> Read-Only SpecView Fallback ----
 
 export function manifestBlockToSpec(block: ManifestBlockLike): Record<string, unknown> {
   let kind = block.kind;
@@ -246,7 +242,7 @@ export function manifestBlockToSpec(block: ManifestBlockLike): Record<string, un
   return spec;
 }
 
-// ---- Lightweight C++ Registration Macro Locator for CodeLens (Plan 2b.5) ----
+// ---- Lightweight C++ Registration Macro Locator for CodeLens ----
 
 export interface RegistrationLensHit {
   macro: string;
@@ -307,7 +303,7 @@ function bareCppName(raw: string): string {
 }
 
 // Find FW_REGISTER_*, FW_PARAMS, FW_HARDWARE, FW_ENUM declarations for VS Code CodeLens placement.
-// Note: actual semantic parsing is ALWAYS done by `fw spec show` (BE1).
+// Note: actual semantic parsing is ALWAYS done by `fw spec show`.
 export function findRegistrationMacros(text: string): RegistrationLensHit[] {
   const blanked = blankCppCommentsAndStrings(text);
   const lines = blanked.split("\n");
@@ -346,7 +342,7 @@ export function findRegistrationMacros(text: string): RegistrationLensHit[] {
   return out;
 }
 
-// ---- Cross-File Unified Diff Preview (Plan 2b.5, pure JSX-safe data) ----
+// ---- Cross-File Unified Diff Preview (pure JSX-safe data) ----
 
 export interface DiffLine {
   kind: "ctx" | "add" | "del" | "hunk";
@@ -364,7 +360,7 @@ export interface FileDiffPreview {
 // Convert 1-based UTF-8 byte column on `lineText` to UTF-16 char offset (browser & Node safe, zero Buffer dependency).
 const utf8Encoder = new TextEncoder();
 
-export function utf8ByteColToCharIndex(lineText: string, col1: number): number {
+function utf8ByteColToCharIndex(lineText: string, col1: number): number {
   const targetByte = Math.max(0, Math.floor(col1) - 1);
   if (targetByte === 0 || lineText.length === 0) return 0;
   let bytePos = 0;
@@ -403,7 +399,11 @@ export function applyTextEditsInMemory(orig: string, edits: readonly SpecTextEdi
 }
 
 // Compact LCS line diff with context lines around changes.
-export function computeUnifiedDiffLines(before: string, after: string, context = 3): { added: number; removed: number; lines: DiffLine[] } {
+function computeUnifiedDiffLines(
+  before: string,
+  after: string,
+  context = 3,
+): { added: number; removed: number; lines: DiffLine[] } {
   const a = before.length === 0 ? [] : before.replace(/\r\n/g, "\n").split("\n");
   const b = after.length === 0 ? [] : after.replace(/\r\n/g, "\n").split("\n");
   // Trim shared trailing empty split element when both end with '\n'
@@ -449,11 +449,17 @@ export function computeUnifiedDiffLines(before: string, after: string, context =
     }
   } else {
     for (let i = 0; i < aMid.length; i++) ops.push({ kind: "del", text: aMid[i], aLine: pre + i + 1, bLine: pre + 1 });
-    for (let j = 0; j < bMid.length; j++) ops.push({ kind: "add", text: bMid[j], aLine: pre + aMid.length + 1, bLine: pre + j + 1 });
+    for (let j = 0; j < bMid.length; j++)
+      ops.push({ kind: "add", text: bMid[j], aLine: pre + aMid.length + 1, bLine: pre + j + 1 });
   }
 
   for (let i = 0; i < suf; i++) {
-    ops.push({ kind: "ctx", text: a[a.length - suf + i], aLine: a.length - suf + i + 1, bLine: b.length - suf + i + 1 });
+    ops.push({
+      kind: "ctx",
+      text: a[a.length - suf + i],
+      aLine: a.length - suf + i + 1,
+      bLine: b.length - suf + i + 1,
+    });
   }
 
   // Group into hunks with `context` lines

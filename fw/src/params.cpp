@@ -3,12 +3,13 @@
 
 #include <algorithm>
 #include <charconv>
-#include <cstdio>
-#include <cstdlib>
+#include <cmath>
 #include <set>
 #include <stdexcept>
 
 #include "fw/registry.hpp"
+#include "number_text.hpp"
+#include "text.hpp"
 
 namespace fw {
 
@@ -78,7 +79,7 @@ bool parse_param(const std::string& s, std::uint64_t& v) { return parse_int(s, v
 bool parse_param(const std::string& s, double& v) {
     // YAML's special values, then a plain number (the whole text)
     static const std::pair<const char*, double> special[] = {
-        {".inf", HUGE_VAL}, {".Inf", HUGE_VAL}, {".INF", HUGE_VAL}, {"+.inf", HUGE_VAL}, {"+.Inf", HUGE_VAL},
+        {".inf", HUGE_VAL},  {".Inf", HUGE_VAL},   {".INF", HUGE_VAL},   {"+.inf", HUGE_VAL}, {"+.Inf", HUGE_VAL},
         {"+.INF", HUGE_VAL}, {"-.inf", -HUGE_VAL}, {"-.Inf", -HUGE_VAL}, {"-.INF", -HUGE_VAL}};
     for (const auto& [t, x] : special)
         if (s == t) {
@@ -89,32 +90,30 @@ bool parse_param(const std::string& s, double& v) {
         v = std::nan("");
         return true;
     }
-    if (s.empty() || s.find_first_not_of("0123456789+-.eE") != std::string::npos) return false;  // no hex, inf, nan text
-    char* end = nullptr;
-    v = std::strtod(s.c_str(), &end);
-    return end == s.c_str() + s.size();
+    const auto x = decimal(s);
+    if (x) v = *x;
+    return x.has_value();
 }
 
-std::string param_text(double v) {
+namespace {
+template <class F>
+std::string float_text(F v) {
     if (std::isnan(v)) return ".nan";
     if (std::isinf(v)) return v > 0 ? ".inf" : "-.inf";
-    char buf[32];
-    if (v == std::trunc(v) && std::fabs(v) < 1e15) {  // whole numbers as written: 5000, not 5e+03
-        std::snprintf(buf, sizeof(buf), "%.0f", v);
-        return buf;
-    }
-    for (int p = 1; p <= 17; ++p) {  // the shortest text that reads back as the same value
-        std::snprintf(buf, sizeof(buf), "%.*g", p, v);
-        if (std::strtod(buf, nullptr) == v) break;
-    }
-    return buf;
+    return decimal_text(v);
 }
+}  // namespace
+
+std::string quoted_text(const std::string& s) { return internal::json_string(s); }  // also a YAML string
+std::string param_text(double v) { return float_text(v); }
+std::string param_text(float v) { return float_text(v); }
 
 void check_params_def(const ParamsSchema& s) {
     std::set<std::string> keys, groups;
     for (const auto& g : s.groups)
         if (!groups.insert(g.name).second)
-            Registry::instance().add_error("FW_PARAMS(" + std::string(s.type) + "): group '" + g.name + "' appears twice");
+            Registry::instance().add_error("FW_PARAMS(" + std::string(s.type) + "): group '" + g.name +
+                                           "' appears twice");
     for (const auto& f : s.fields)
         if (!keys.insert(f.key).second)
             Registry::instance().add_error("FW_PARAMS(" + std::string(s.type) + "): key '" + f.key + "' appears twice");
@@ -123,8 +122,8 @@ void check_params_def(const ParamsSchema& s) {
 void check_hardware_def(const ParamsSchema& s) {
     for (const auto& f : s.fields)
         if (!f.unit.empty() && !find_unit(f.unit))
-            Registry::instance().add_error("FW_HARDWARE(" + std::string(s.type) + "): " + f.key + ": unknown UNIT(\"" + f.unit +
-                                           "\") (" + unit_names() + ")");
+            Registry::instance().add_error("FW_HARDWARE(" + std::string(s.type) + "): " + f.key + ": unknown UNIT(\"" +
+                                           f.unit + "\") (" + unit_names() + ")");
 }
 
 }  // namespace detail

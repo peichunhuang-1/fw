@@ -1,7 +1,7 @@
-// Built-in algorithms (§4.6), compiled into libfw_core: the graph writes `algorithm: fw/Gate`. Their ports are generic:
+// Built-in algorithms, compiled into libfw_core: the graph writes `algorithm: fw/Gate`. Their ports are generic:
 // the type is the variable T until the graph resolves it (internal::resolve), and only the envelope passes through, so
 // a forward is a pointer copy and keeps the original stamp. The basic operations read the data: their function is
-// chosen once T is known (BlockDescriptor::specialize), so a wrong type is a load error and a message costs no dispatch.
+// chosen once T is known (BlockDescriptor::specialize), so a wrong type is a load error and messages cost no dispatch.
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -61,7 +61,7 @@ OutputPortDesc bool_out(std::string name) {
 
 InputPortDesc when_port(Trigger trigger) {
     auto p = bool_in("when", trigger);
-    p.graph_init = trigger == Trigger::latest;  // init: { when: true } (§4.6): INIT applies to latest ports
+    p.graph_init = trigger == Trigger::latest;  // init: { when: true }: INIT applies to latest ports
     return p;
 }
 
@@ -90,7 +90,8 @@ BlockDescriptor block(std::string name, Invoke fn) {
     return d;
 }
 
-HandlerDesc data_handler(std::string name, std::size_t trigger, std::vector<std::size_t> uses, std::vector<std::size_t> emits) {
+HandlerDesc data_handler(std::string name, std::size_t trigger, std::vector<std::size_t> uses,
+                         std::vector<std::size_t> emits) {
     HandlerDesc h;
     h.name = std::move(name);
     h.trigger_ports = {trigger};
@@ -125,10 +126,18 @@ void send(Invocation& inv, R v) {
 template <class T>
 using Calc = typename std::conditional_t<std::is_integral_v<T>, std::make_unsigned<T>, std::common_type<T>>::type;
 
-template <class T> struct Add { T operator()(T a, T b) const { return static_cast<T>(static_cast<Calc<T>>(a) + static_cast<Calc<T>>(b)); } };
-template <class T> struct Sub { T operator()(T a, T b) const { return static_cast<T>(static_cast<Calc<T>>(a) - static_cast<Calc<T>>(b)); } };
-template <class T> struct Mul { T operator()(T a, T b) const { return static_cast<T>(static_cast<Calc<T>>(a) * static_cast<Calc<T>>(b)); } };
-template <class T> struct FloatDiv { T operator()(T a, T b) const { return a / b; } };
+template <class T> struct Add {
+    T operator()(T a, T b) const { return static_cast<T>(static_cast<Calc<T>>(a) + static_cast<Calc<T>>(b)); }
+};
+template <class T> struct Sub {
+    T operator()(T a, T b) const { return static_cast<T>(static_cast<Calc<T>>(a) - static_cast<Calc<T>>(b)); }
+};
+template <class T> struct Mul {
+    T operator()(T a, T b) const { return static_cast<T>(static_cast<Calc<T>>(a) * static_cast<Calc<T>>(b)); }
+};
+template <class T> struct FloatDiv {
+    T operator()(T a, T b) const { return a / b; }
+};
 
 template <class T, template <class> class Op>
 void binary(std::size_t, Invocation& inv) {
@@ -223,7 +232,8 @@ public:
     explicit Comparer(OrderTest test) : test_(test) {}
     void invoke(std::size_t, Invocation& inv) override {
         using Wide = std::conditional_t<std::is_integral_v<T>, std::int64_t, double>;
-        send<bool>(inv, test_(order(static_cast<Wide>(value<T>(inv.inputs[0])), value<CompareParams>(inv.inputs[1]).value)));
+        send<bool>(inv,
+                   test_(order(static_cast<Wide>(value<T>(inv.inputs[0])), value<CompareParams>(inv.inputs[1]).value)));
     }
 
 private:
@@ -237,7 +247,8 @@ std::function<std::unique_ptr<BlockInstance>()> comparer(OrderTest test) {
 
 std::string compare(BlockDescriptor& own, const std::string& op) {
     const auto test = order_test(op);
-    if (!test) return (op.empty() ? "needs op:" : "op: '" + op + "' is not") + std::string(" one of lt, le, gt, ge, eq, ne");
+    if (!test)
+        return (op.empty() ? "needs op:" : "op: '" + op + "' is not") + std::string(" one of lt, le, gt, ge, eq, ne");
     const auto t = own.inputs[0].type;
     if (t == type_id<std::int32_t>()) own.create = comparer<std::int32_t>(test);
     else if (t == type_id<std::int64_t>()) own.create = comparer<std::int64_t>(test);
@@ -253,7 +264,8 @@ void and_(std::size_t, Invocation& inv) { send<bool>(inv, value<bool>(inv.inputs
 void or_(std::size_t, Invocation& inv) { send<bool>(inv, value<bool>(inv.inputs[0]) || value<bool>(inv.inputs[1])); }
 void not_(std::size_t, Invocation& inv) { send<bool>(inv, !value<bool>(inv.inputs[0])); }
 
-void add_numeric(Registry& r, std::string name, OutputPortDesc out, std::string (*specialize)(BlockDescriptor&, const std::string&)) {
+void add_numeric(Registry& r, std::string name, OutputPortDesc out,
+                 std::string (*specialize)(BlockDescriptor&, const std::string&)) {
     BlockDescriptor d;
     d.name = std::move(name);
     d.builtin = true;

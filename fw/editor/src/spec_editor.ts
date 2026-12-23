@@ -1,19 +1,12 @@
-// Extension host manager for the Symbol Editor and Type Editor WebviewPanels (block editor plan 2a.3 / 2a.4 / 2b.5).
+// Extension host manager for the Symbol Editor and Type Editor WebviewPanels.
 // Security: strict per-render nonce CSP (no unsafe-inline/unsafe-eval/CDNs), all file paths verified against `<root> + sep`,
-// all fw invocations through SpecClient (no shell), and all outgoing specs filtered through BE11 schema allow-list.
+// all fw invocations through SpecClient (no shell), and all outgoing specs filtered to what fw's schema lists.
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import {
-  buildEditPlanDiffs,
-  manifestBlockToSpec,
-} from "../shared/spec_edit_model";
+import { buildEditPlanDiffs, manifestBlockToSpec } from "../shared/spec_edit_model";
 import { defaultSpecForKind } from "../shared/spec_model";
-import {
-  filterSpecBySchema,
-  isBlockKind,
-} from "../shared/spec_protocol";
 import type {
   FromSpecWebview,
   LibraryGroupId,
@@ -29,24 +22,25 @@ import type {
   SpecTypeRow,
   ToSpecWebview,
 } from "../shared/spec_protocol";
+import { filterSpecBySchema, isBlockKind } from "../shared/spec_protocol";
 import { declaredParams, ownHeaders, tagTypes } from "../shared/type_tags";
-import { BUILD_TIMEOUT_MS, buildProject, offerBuild } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
-import { runFw } from "./fw_process";
+import { BUILD_TIMEOUT_MS, buildProject, offerBuild } from "./block_ui";
 import type { FwRun } from "./fw_process";
+import { runFw } from "./fw_process";
 import type { GraphEditor } from "./graph_editor";
 import { layoutPath } from "./layout";
 import { readPackageName } from "./library_model";
 import type { LibraryEntry } from "./library_view";
-import { runManifest } from "./manifest";
 import type { ManifestBlock } from "./manifest";
+import { runManifest } from "./manifest";
 import { buildNeeds } from "./new_block";
 import { paramsConfigYamlFromSpec } from "./params_template";
 import { collectUnsavedProjectFiles, isUnderProjectRoot, normalizeProjectRel } from "./spec_client";
-import { applySpecPlan, renameLayoutText, snapshotOpenProjectDocs } from "./spec_workspace_edit";
 import { resolveSafeProjectPath } from "./spec_edits_pure";
+import { applySpecPlan, renameLayoutText, snapshotOpenProjectDocs } from "./spec_workspace_edit";
 
-export const SPEC_VIEW_TYPE = "fw.specEditor";
+const SPEC_VIEW_TYPE = "fw.specEditor";
 
 export interface OpenSpecOptions {
   root: string;
@@ -87,6 +81,7 @@ interface LoadedEditState {
 export class SpecEditorSession {
   readonly panel: vscode.WebviewPanel;
   readonly cspViolations: string[] = [];
+  readonly pageErrors: string[] = []; // what the page could not draw, or threw (fw/shared/page_guard.tsx)
   private disposed = false;
   private ready = false;
   private schema: SpecSchema | null = null;
@@ -96,7 +91,7 @@ export class SpecEditorSession {
   private probes = new Map<number, (value: unknown) => void>();
   private nextProbe = 1;
   private lastResult: SpecScaffoldResult | null = null;
-  // Edit-mode state (2b.5)
+  // Edit-mode state
   private editSourceFile: string | null = null;
   private editSourceLine = 1;
   private webviewDirty = false;
@@ -106,9 +101,16 @@ export class SpecEditorSession {
 
   // Test overrides (same pattern as CanvasSession)
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
-  confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
+  confirmBuild = async (message: string, actions: string[]) =>
+    vscode.window.showInformationMessage(message, ...actions);
   build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
-    runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
+    runFw(["build", "--packages-select", pkg], {
+      cwd: workspace,
+      env,
+      signal,
+      program: "colcon",
+      timeoutMs: BUILD_TIMEOUT_MS,
+    });
   openFile = async (absPath: string, line?: number, col?: number): Promise<void> => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absPath));
     const ln = Math.max(0, (line ?? 1) - 1);
@@ -273,6 +275,11 @@ export class SpecEditorSession {
     }
     if (msg.type === "cspViolation") {
       this.cspViolations.push(msg.detail);
+      return;
+    }
+    if (msg.type === "pageError") {
+      this.pageErrors.push(msg.message);
+      this.editor.log.appendLine(`${this.panel.title}: symbol editor page: ${msg.message}\n${msg.stack}`);
       return;
     }
     if (msg.type === "ready") {
@@ -444,7 +451,8 @@ export class SpecEditorSession {
     if (this.disposed || ac.signal.aborted) return;
 
     const unsaved = this.unsavedFiles();
-    const cachedTypes = Object.keys(unsaved).length === 0 ? this.editor.specClient.cachedTypes(this.options.root, env) : null;
+    const cachedTypes =
+      Object.keys(unsaved).length === 0 ? this.editor.specClient.cachedTypes(this.options.root, env) : null;
     const schemaPromise = this.editor.specClient.schema(this.options.root, env, ac.signal);
     const typesPromise = this.editor.specClient.types(this.options.root, env, unsaved, ac.signal);
 
@@ -486,7 +494,9 @@ export class SpecEditorSession {
     if (!cachedTypes) {
       const raced = await Promise.race([
         typesPromise.then((res) => ({ kind: "done" as const, res })),
-        new Promise<{ kind: "timeout" }>((resolve) => setTimeout(() => resolve({ kind: "timeout" }), INIT_TYPES_WAIT_MS)),
+        new Promise<{ kind: "timeout" }>((resolve) =>
+          setTimeout(() => resolve({ kind: "timeout" }), INIT_TYPES_WAIT_MS),
+        ),
       ]);
       if (this.disposed || ac.signal.aborted) return;
       if (raced.kind === "done") {
@@ -501,7 +511,9 @@ export class SpecEditorSession {
     const pkg = readPackageName(this.options.root);
     const defaultKind: SpecKind = this.options.initialKind ?? (this.options.mode === "symbol" ? "algorithm" : "type");
     const effectiveMode: SpecEditorMode = loadedEdit ? loadedEdit.mode : this.options.mode;
-    const initialSpec = loadedEdit ? loadedEdit.spec : (this.options.initialSpec ?? defaultSpecForKind(defaultKind, pkg));
+    const initialSpec = loadedEdit
+      ? loadedEdit.spec
+      : (this.options.initialSpec ?? defaultSpecForKind(defaultKind, pkg));
 
     if (loadedEdit && !this.options.title) {
       const nm = typeof initialSpec.name === "string" && initialSpec.name ? initialSpec.name : "Block";
@@ -554,7 +566,8 @@ export class SpecEditorSession {
     const { env } = await this.resolveEnv();
     const spec = filterSpecBySchema(rawSpec, this.schema);
     const unsaved = this.unsavedFiles();
-    const editArg = this.options.editTarget && !subView ? { target: this.options.editTarget, renames: renames ?? [] } : undefined;
+    const editArg =
+      this.options.editTarget && !subView ? { target: this.options.editTarget, renames: renames ?? [] } : undefined;
     const res = await this.editor.specClient.check(this.options.root, env, spec, unsaved, ac.signal, editArg);
     if (ac.signal.aborted || this.disposed) return;
     if (res.ok) {
@@ -564,7 +577,11 @@ export class SpecEditorSession {
     }
   }
 
-  private async runPreviewApply(seq: number, rawSpec: Record<string, unknown>, renames: SpecRenamePair[]): Promise<void> {
+  private async runPreviewApply(
+    seq: number,
+    rawSpec: Record<string, unknown>,
+    renames: SpecRenamePair[],
+  ): Promise<void> {
     if (!this.schema || !this.options.editTarget) return;
     this.previewing?.abort();
     const ac = new AbortController();
@@ -596,7 +613,7 @@ export class SpecEditorSession {
         return null;
       }
     };
-    // Also preview synchronized *.graph.layout.json diffs (BE8)
+    // Also preview synchronized *.graph.layout.json diffs
     const layoutReplacements = new Map<string, { before: string; after: string }>();
     if (res.data.renames.ports.length > 0 && res.data.renames.instances) {
       const prefix = res.data.renames.prefix ?? "";
@@ -614,7 +631,11 @@ export class SpecEditorSession {
     this.post({ type: "applyPreview", seq, plan: res.data, diffs, error: null });
   }
 
-  private async runApply(rawSpec: Record<string, unknown>, renames: SpecRenamePair[], buildAfter: boolean): Promise<void> {
+  private async runApply(
+    rawSpec: Record<string, unknown>,
+    renames: SpecRenamePair[],
+    buildAfter: boolean,
+  ): Promise<void> {
     if (!this.schema || !this.options.editTarget) {
       this.post({ type: "error", message: "Edit target is not loaded." });
       return;
@@ -738,7 +759,7 @@ export class SpecEditorSession {
     const spec = filterSpecBySchema(rawSpec, this.schema);
     const { env, setupScript } = await this.resolveEnv();
 
-    // BE5: compute cross-file creates + build edits (`CMakeLists.txt`, `package.xml`) against open docs and apply
+    // Compute cross-file creates + build edits (`CMakeLists.txt`, `package.xml`) against open docs and apply
     // atomically in ONE `vscode.WorkspaceEdit` (retrying once if a document version changed mid-flight).
     let appliedResult: SpecScaffoldResult | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {

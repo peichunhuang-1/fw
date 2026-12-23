@@ -1,6 +1,6 @@
-// EOS (§4.3): per output, through chains, branches, several triggers, PERIOD, latest, cycles and calls; data still
+// EOS: per output, through chains, branches, several triggers, PERIOD, latest, cycles and calls; data still
 // queued or blocked; ON_EOS without its latest or throwing; drivers that end badly; deactivate and a second round;
-// restarts; the R6 wait graph.
+// restarts; the wait graph of the EOS cycle check (R6).
 
 #include <atomic>
 #include <chrono>
@@ -9,13 +9,18 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
+#include "../src/handler_graph.hpp"
 #include "../src/model.hpp"
 
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::Logs;
+using fwtest::wait_until;
 
 std::mutex mu;
 std::vector<std::string> events;  // in order
@@ -45,34 +50,6 @@ void reset() {
     events.clear();
 }
 
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 5000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
-
-struct Logs {
-    std::mutex m;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& s) {
-            std::lock_guard<std::mutex> lk(m);
-            lines.push_back(s);
-        };
-    }
-    bool has(const std::string& part) {
-        std::lock_guard<std::mutex> lk(m);
-        for (const auto& l : lines)
-            if (l.find(part) != std::string::npos) return true;
-        std::printf("  missing log: %s\n", part.c_str());
-        for (const auto& l : lines) std::printf("    have: %s\n", l.c_str());
-        return false;
-    }
-};
-
 const fw::BlockHealth* health(const fw::BoxStats& s, const std::string& b) {
     for (const auto& h : s.health)
         if (h.block == b) return &h;
@@ -101,11 +78,11 @@ void forever(fw::DriverContext& ctx) {  // never ends
     for (int k = 0; ctx.sleep_for(5ms); ++k) ctx.emit("out", k, fw::Time{k});
 }
 std::atomic<bool> stop_stream{false};  // stream ends once it is set
-void stream(fw::DriverContext& ctx) {     // every 2 ms until stop_stream, then EOS
+void stream(fw::DriverContext& ctx) {  // every 2 ms until stop_stream, then EOS
     for (int k = 1000; !stop_stream && ctx.sleep_for(2ms); ++k) ctx.emit("out", k, fw::Time{k});
     if (ctx.ok()) ctx.eos();
 }
-void silent_end(fw::DriverContext& ctx) { ctx.eos(); }  // EOS without any data
+void silent_end(fw::DriverContext& ctx) { ctx.eos(); }                     // EOS without any data
 void bad_end(fw::DriverContext& ctx) { ctx.emit("out", 1, fw::Time{1}); }  // returns without EOS: an error
 void emit_after(fw::DriverContext& ctx) {
     ctx.eos();
@@ -362,7 +339,8 @@ FW_REGISTER_ALGORITHM_CLASS(Ticker, ON(("x", int, trigger, QUEUE(32, drop_oldest
                             ON_PERIOD(5ms, &Ticker::on_tick), ON_EOS(&Ticker::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(OnlyPeriod, ON_PERIOD(5ms, &OnlyPeriod::on_tick), ON_EOS(&OnlyPeriod::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(OnlyLatest, INPUTS(("l", int, latest)), PERIOD(5ms), ON_EOS(&OnlyLatest::on_eos));
-FW_REGISTER_ALGORITHM_CLASS(NeedsL, INPUTS(("l", int, latest)), ON(("x", int, trigger, QUEUE(32, drop_oldest)), &NeedsL::on_x, USES("l")),
+FW_REGISTER_ALGORITHM_CLASS(NeedsL, INPUTS(("l", int, latest)),
+                            ON(("x", int, trigger, QUEUE(32, drop_oldest)), &NeedsL::on_x, USES("l")),
                             ON_EOS(&NeedsL::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(EosNeedsL, INPUTS(("l", int, latest)), ON(("x", int, trigger), &EosNeedsL::on_x),
                             ON_EOS(&EosNeedsL::on_eos, USES("l")));
@@ -380,7 +358,8 @@ FW_REGISTER_ALGORITHM_CLASS(SlowProvider, SERVES(("svc", Svc), &SlowProvider::se
 FW_REGISTER_ALGORITHM_CLASS(HoldProvider, SERVES(("svc", Svc), &HoldProvider::serve),
                             ON(("release", int, trigger), &HoldProvider::on_release), ON_EOS(&HoldProvider::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(Retrier, ON(("x", int, trigger, QUEUE(8, drop_oldest)), &Retrier::on_x, USES("svc")),
-                            CALLS(("svc", Svc, MAX_INFLIGHT(8), TIMEOUT(30ms)), &Retrier::on_reply, USES("svc")), ON_EOS(&Retrier::on_eos));
+                            CALLS(("svc", Svc, MAX_INFLIGHT(8), TIMEOUT(30ms)), &Retrier::on_reply, USES("svc")),
+                            ON_EOS(&Retrier::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(Never, SERVES(("svc", Svc), &Never::serve));
 FW_REGISTER_ALGORITHM_CLASS(FlakyLast, ON(("x", int, trigger, QUEUE(32, drop_oldest)), &FlakyLast::on_x, EMITS("y")),
                             ON_EOS(&FlakyLast::on_eos), OUTPUTS(("y", int)));
@@ -389,27 +368,31 @@ FW_REGISTER_ALGORITHM_CLASS(Flaky, ON(("x", int, trigger, QUEUE(32, drop_oldest)
 FW_REGISTER_ALGORITHM_CLASS(NeedsLOut, INPUTS(("l", int, latest)),
                             ON(("x", int, trigger, QUEUE(32, drop_oldest)), &NeedsLOut::on_x, USES("l"), EMITS("y")),
                             ON_EOS(&NeedsLOut::on_eos), OUTPUTS(("y", int)));
-FW_REGISTER_ALGORITHM_CLASS(Once, ON(("x", int, trigger, QUEUE(32, drop_oldest)), &Once::on_x, EMITS("y")), ON_EOS(&Once::on_eos),
-                            OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM_CLASS(Once, ON(("x", int, trigger, QUEUE(32, drop_oldest)), &Once::on_x, EMITS("y")),
+                            ON_EOS(&Once::on_eos), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM_CLASS(QuickProvider, SERVES(("svc", Svc), &QuickProvider::serve));
 FW_REGISTER_ALGORITHM_CLASS(LateReply, INPUTS(("l", int, latest)),
                             ON(("x", int, trigger, QUEUE(32, drop_oldest)), &LateReply::on_x, USES("svc")),
-                            CALLS(("svc", Svc, MAX_INFLIGHT(8), TIMEOUT(2s)), &LateReply::on_reply, USES("l"), EMITS("y")),
+                            CALLS(("svc", Svc, MAX_INFLIGHT(8), TIMEOUT(2s)), &LateReply::on_reply, USES("l"),
+                                  EMITS("y")),
                             ON_EOS(&LateReply::on_eos), OUTPUTS(("y", int)));
-FW_REGISTER_ALGORITHM_CLASS(GatedProvider, INPUTS(("gate", int, latest)), SERVES(("svc", Svc), &GatedProvider::serve, USES("gate")),
-                            ON_EOS(&GatedProvider::on_eos));
+FW_REGISTER_ALGORITHM_CLASS(GatedProvider, INPUTS(("gate", int, latest)),
+                            SERVES(("svc", Svc), &GatedProvider::serve, USES("gate")), ON_EOS(&GatedProvider::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(LatePair, INPUTS(("k", int, latest)), OUTPUTS(("out", int)),
-                            ON_SYNC((("a", int), ("b", int)), &LatePair::on_pair, USES("k"), EMITS("out")), ON_EOS(&LatePair::on_eos));
+                            ON_SYNC((("a", int), ("b", int)), &LatePair::on_pair, USES("k"), EMITS("out")),
+                            ON_EOS(&LatePair::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(OnceProvider, SERVES(("svc", Svc), &OnceProvider::serve), ON_EOS(&OnceProvider::on_eos));
 FW_REGISTER_TYPE(EosMap, "test/EosMap")
 FW_REGISTER_DRIVER(after_hold, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(one, OUTPUTS(("out", int)));
 FW_REGISTER_ALGORITHM_CLASS(Holder, RESOURCES(("m", EosMap, write)),
-                            ON(("x", int, trigger, QUEUE(32, drop_oldest)), &Holder::on_x, USES("m")), ON_EOS(&Holder::on_eos));
-FW_REGISTER_ALGORITHM_CLASS(MapProvider, RESOURCES(("m", EosMap, write)), SERVES(("svc", Svc), &MapProvider::serve, USES("m")),
-                            ON_EOS(&MapProvider::on_eos));
+                            ON(("x", int, trigger, QUEUE(32, drop_oldest)), &Holder::on_x, USES("m")),
+                            ON_EOS(&Holder::on_eos));
+FW_REGISTER_ALGORITHM_CLASS(MapProvider, RESOURCES(("m", EosMap, write)),
+                            SERVES(("svc", Svc), &MapProvider::serve, USES("m")), ON_EOS(&MapProvider::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(Impatient, ON(("x", int, trigger, QUEUE(32, drop_oldest)), &Impatient::on_x, USES("svc")),
-                            CALLS(("svc", Svc, MAX_INFLIGHT(8), TIMEOUT(40ms)), &Impatient::on_reply), ON_EOS(&Impatient::on_eos));
+                            CALLS(("svc", Svc, MAX_INFLIGHT(8), TIMEOUT(40ms)), &Impatient::on_reply),
+                            ON_EOS(&Impatient::on_eos));
 
 namespace {
 
@@ -424,11 +407,13 @@ struct Run {
         c = std::make_unique<fw::Container>(g, o);
     }
     bool start() { return c->configure() == fw::Result::ok && c->activate() == fw::Result::ok; }
-    bool finish(std::chrono::milliseconds t = 5000ms) { return wait_until([&] { return c->eos_done(); }, t) && c->wait_idle(2s); }
+    bool finish(std::chrono::milliseconds t = 5000ms) {
+        return wait_until([&] { return c->eos_done(); }, t) && c->wait_idle(2s);
+    }
 };
 
 // A chain that never ends (forever -> relay -> quiet) beside the part under test: the box stays busy, so EOS is
-// evaluated after a partial end while other handlers keep finishing (§4.3; review E9)
+// evaluated after a partial end while other handlers keep finishing
 void add_live_chain(fw::GraphSpec& g) {
     g.add("lv", "forever").add("lr", "relay").add("lq", "quiet");
     g.connect("lv.out", "lr.x").connect("lr.y", "lq.x");
@@ -738,7 +723,7 @@ TEST_CASE(stats_and_service_mode_stay_active) {
     r.c->shutdown();
 }
 
-// ---- a partial end while the box keeps running (review E9) ----
+// ---- a partial end while the box keeps running ----
 
 TEST_CASE(partial_end_while_others_run) {
     // One chain ends; the live chain keeps the box from ending and keeps running
@@ -855,7 +840,7 @@ TEST_CASE(blocked_latest_ends_while_others_run) {
     r.c->shutdown();
 }
 
-// ---- ends that no finished handler brings about (EOS audit of 2026-11-13) ----
+// ---- ends that no finished handler brings about ----
 
 TEST_CASE(blocked_data_reaches_downstream_before_its_end) {
     // N's items are blocked until l comes, x has ended meanwhile: what N emits then still comes before C's end
@@ -888,7 +873,8 @@ TEST_CASE(blocked_replies_requests_and_groups_reach_downstream) {
         const char* first;  // what the downstream gets first and last
         const char* last;
     };
-    for (const Case& k : {Case{"reply", "C:101", "C:105"}, Case{"request", "C:101", "C:105"}, Case{"group", "C:102", "C:110"}}) {
+    for (const Case& k :
+         {Case{"reply", "C:101", "C:105"}, Case{"request", "C:101", "C:105"}, Case{"group", "C:102", "C:110"}}) {
         reset();
         go_late = false;
         const std::string what = k.what;
@@ -922,7 +908,7 @@ TEST_CASE(blocked_replies_requests_and_groups_reach_downstream) {
 
 TEST_CASE(restart_given_up_with_data_queued_still_ends) {
     // The restart fails and max_restarts is reached: no instance is left for the queued items, and the block ends
-    // without its ON_EOS; the box is not left waiting (§4.3, §5)
+    // without its ON_EOS; the box is not left waiting
     reset();
     once_made = 0;
     fw::GraphSpec g;
@@ -955,7 +941,8 @@ TEST_CASE(provider_without_an_instance_gives_its_requests_back) {
     CHECK(r.start());
     CHECK(r.finish());
     CHECK(std::chrono::steady_clock::now() - t0 < 1500ms);
-    CHECK(count("reply:ok") == 1 && count("reply:abandoned") == 4 && count("Caller.eos") == 1 && count("OnceProvider.eos") == 0);
+    CHECK(count("reply:ok") == 1 && count("reply:abandoned") == 4 && count("Caller.eos") == 1 &&
+          count("OnceProvider.eos") == 0);
     if (fwtest::failures()) {  // diagnostics
         std::printf("  events:");
         for (const auto& e : all()) std::printf(" %s", e.c_str());
@@ -991,7 +978,7 @@ TEST_CASE(r6_wait_graph) {
     g.connect("a.y", "b.x").connect("b.y", "a.z");
     const auto report = fw::Container(g, {nullptr, {}}).validate();
     const auto& e = report.errors;
-    for (const auto& d : report.diagnostics) {  // What it marks on the graph (§4.9)
+    for (const auto& d : report.diagnostics) {  // What it marks on the graph
         if (d.where.rule != "R6") continue;
         CHECK(d.where.blocks == (std::vector<std::string>{"a", "b"}));
         const std::vector<std::pair<std::string, std::string>> edges{{"a.y", "b.x"}, {"b.y", "a.z"}};
@@ -1008,7 +995,7 @@ TEST_CASE(r6_wait_graph) {
     w.waits[x].push_back(y);
     w.waits[y].push_back(z);
     CHECK(fw::internal::find_wait_cycle(w).empty());
-    w.waits[z].push_back(x);  // e.g. a resource wait added later (M4)
+    w.waits[z].push_back(x);
     CHECK(fw::internal::find_wait_cycle(w).size() == 3);
 }
 

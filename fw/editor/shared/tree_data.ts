@@ -1,28 +1,39 @@
-// The data view of a tree (§4.13, K8, S6c D1): the leaves and SubTrees, the built-in nodes that name keys, the keys and
+// The data view of a tree: the leaves and SubTrees, the built-in nodes that name keys, the keys and
 // the tree's resources, and what connects them: a port that writes a key, a key read by a port. Keys come from the
 // header (inputs, outputs, blackboard) and from every name connected; their types from the header, else from fw check.
-import { isMap, isScalar, parseDocument } from "yaml";
 import type { Pair, YAMLMap } from "yaml";
+import { isMap, isScalar, parseDocument } from "yaml";
 import type { Positions } from "./protocol";
-import type { BuiltinView, DataCard, DataEdge, DataKey, DataPort, DataResource, DataView, KeyOrigin, QueueText, TreeNodeView,
-              TreeSettings } from "./tree_protocol";
+import type {
+  BuiltinView,
+  DataCard,
+  DataEdge,
+  DataKey,
+  DataPort,
+  DataResource,
+  DataView,
+  KeyOrigin,
+  QueueText,
+  TreeNodeView,
+  TreeSettings,
+} from "./tree_protocol";
 
 type R = [number, number, number];
 const keyOf = (p: Pair) => (isScalar(p.key) ? String(p.key.value) : "");
-export const KEY_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+const KEY_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const KEY_REF = /^\{([A-Za-z][A-Za-z0-9_]*)\}$/;
 
-export const keyId = (name: string) => `key:${name}`;
-export const resourceId = (name: string) => `resource:${name}`;
+const keyId = (name: string) => `key:${name}`;
+const resourceId = (name: string) => `resource:${name}`;
 export const inHandle = (port: string) => `in:${port}`;
 export const outHandle = (port: string) => `out:${port}`;
 export const resHandle = (port: string) => `res:${port}`;
-export const KEY_IN = "w";   // a key's handle for what writes it
-export const KEY_OUT = "r";  // and for what reads it
+export const KEY_IN = "w"; // a key's handle for what writes it
+export const KEY_OUT = "r"; // and for what reads it
 export const RESOURCE_IN = "u";
 
 // What a value as written says: a key ("{goal}"), or a literal
-export function readValue(text: string | null): { key: string | null; literal: string | null } {
+function readValue(text: string | null): { key: string | null; literal: string | null } {
   if (text === null) return { key: null, literal: null };
   let v: unknown = text;
   try {
@@ -51,7 +62,7 @@ export interface HeaderEntry {
   name: string;
   type: string | null;
   init: string | null;
-  mode: string | null;  // an input's, as written (none: latest)
+  mode: string | null; // an input's, as written (none: latest)
   queue: QueueText | null;
   line: number;
 }
@@ -73,8 +84,13 @@ function fieldOf(map: unknown, k: string, text: string): string | null {
 export function readHeader(root: YAMLMap | null, text: string): Header {
   const lineAt = (at: number) => text.slice(0, at).split("\n").length;
   const top = (k: string) => root?.items.find((p) => keyOf(p) === k);
-  const out: Header = { inputs: [], outputs: [], blackboard: [], resources: [],
-                        settings: { tickPeriod: null, tickLine: 0, syncSlop: null, syncExact: null, syncLine: 0 } };
+  const out: Header = {
+    inputs: [],
+    outputs: [],
+    blackboard: [],
+    resources: [],
+    settings: { tickPeriod: null, tickLine: 0, syncSlop: null, syncExact: null, syncLine: 0 },
+  };
   for (const section of ["inputs", "outputs", "blackboard", "resources"] as const) {
     const pair = top(section);
     if (!pair || !isMap(pair.value)) continue;
@@ -86,11 +102,20 @@ export function readHeader(root: YAMLMap | null, text: string): Header {
       const mode = field("mode");
       // queue: a depth, or { depth, policy }
       const q = isMap(e.value) ? e.value.items.find((p) => keyOf(p) === "queue")?.value : undefined;
-      const queue: QueueText | null = q === undefined || q === null ? null
-        : isMap(q) ? { depth: fieldOf(q, "depth", text), policy: fieldOf(q, "policy", text) }
-        : { depth: fieldOf(e.value, "queue", text), policy: null };
-      out[section].push({ name, type: type === null ? null : unquoted(type), init: field("init"),
-                          mode: mode === null ? null : unquoted(mode), queue, line: lineAt((e.key as { range: R }).range[0]) });
+      const queue: QueueText | null =
+        q === undefined || q === null
+          ? null
+          : isMap(q)
+            ? { depth: fieldOf(q, "depth", text), policy: fieldOf(q, "policy", text) }
+            : { depth: fieldOf(e.value, "queue", text), policy: null };
+      out[section].push({
+        name,
+        type: type === null ? null : unquoted(type),
+        init: field("init"),
+        mode: mode === null ? null : unquoted(mode),
+        queue,
+        line: lineAt((e.key as { range: R }).range[0]),
+      });
     }
   }
   const tick = top("tick");
@@ -120,7 +145,15 @@ function cardPorts(n: TreeNodeView, builtins: ReadonlyMap<string, BuiltinView>):
   if ((n.cls === "leaf" && !n.builtin) || n.cls === "subtree") {
     return n.ports.map((p) => {
       const v = readValue(p.value);
-      return { name: p.name, dir: p.dir, type: p.type || null, key: v.key, literal: v.literal, form: null, required: false };
+      return {
+        name: p.name,
+        dir: p.dir,
+        type: p.type || null,
+        key: v.key,
+        literal: v.literal,
+        form: null,
+        required: false,
+      };
     });
   }
   const b = builtins.get(n.kind);
@@ -138,7 +171,15 @@ function cardPorts(n: TreeNodeView, builtins: ReadonlyMap<string, BuiltinView>):
     } else {
       ({ key, literal } = readValue(text));
     }
-    return { name: p.name, dir: writes(p.name) ? "out" : "in", type: null, key, literal, form: p.form as DataPort["form"], required: p.required };
+    return {
+      name: p.name,
+      dir: writes(p.name) ? "out" : "in",
+      type: null,
+      key,
+      literal,
+      form: p.form as DataPort["form"],
+      required: p.required,
+    };
   });
 }
 
@@ -149,19 +190,36 @@ export interface DataModel {
   edges: DataEdge[];
 }
 
-export function dataModel(nodes: TreeNodeView[], header: Header, inferred: Record<string, string> | null,
-                          builtins: ReadonlyMap<string, BuiltinView>): DataModel {
+export function dataModel(
+  nodes: TreeNodeView[],
+  header: Header,
+  inferred: Record<string, string> | null,
+  builtins: ReadonlyMap<string, BuiltinView>,
+): DataModel {
   const keys = new Map<string, DataKey>();
   const declare = (e: HeaderEntry, origin: KeyOrigin) => {
-    if (keys.has(e.name)) return;  // declared twice: fw check says so
+    if (keys.has(e.name)) return; // declared twice: fw check says so
     const fromCheck = inferred?.[e.name] || null;
-    keys.set(e.name, { id: keyId(e.name), name: e.name, origin, type: e.type ?? fromCheck, inferred: e.type === null && fromCheck !== null,
-                       init: e.init, line: e.line, ...(origin === "inputs" ? { mode: e.mode, queue: e.queue } : {}) });
+    keys.set(e.name, {
+      id: keyId(e.name),
+      name: e.name,
+      origin,
+      type: e.type ?? fromCheck,
+      inferred: e.type === null && fromCheck !== null,
+      init: e.init,
+      line: e.line,
+      ...(origin === "inputs" ? { mode: e.mode, queue: e.queue } : {}),
+    });
   };
   for (const e of header.inputs) declare(e, "inputs");
   for (const e of header.outputs) declare(e, "outputs");
   for (const e of header.blackboard) declare(e, "blackboard");
-  const resources: DataResource[] = header.resources.map((r) => ({ id: resourceId(r.name), name: r.name, type: r.type ?? "", line: r.line }));
+  const resources: DataResource[] = header.resources.map((r) => ({
+    id: resourceId(r.name),
+    name: r.name,
+    type: r.type ?? "",
+    line: r.line,
+  }));
   const resourceNames = new Set(resources.map((r) => r.name));
   const cards: Omit<DataCard, "x" | "y">[] = [];
   const edges: DataEdge[] = [];
@@ -173,42 +231,79 @@ export function dataModel(nodes: TreeNodeView[], header: Header, inferred: Recor
       if (p.dir === "resource") {
         const r = p.key ?? (p.literal === null && resourceNames.has(p.name) ? p.name : null);
         if (r !== null && resourceNames.has(r))
-          edges.push({ id: `${n.id}|${p.name}|res`, source: n.id, sourceHandle: resHandle(p.name), target: resourceId(r),
-                       targetHandle: RESOURCE_IN, card: n.id, port: p.name, implied: p.key === null });
+          edges.push({
+            id: `${n.id}|${p.name}|res`,
+            source: n.id,
+            sourceHandle: resHandle(p.name),
+            target: resourceId(r),
+            targetHandle: RESOURCE_IN,
+            card: n.id,
+            port: p.name,
+            implied: p.key === null,
+          });
         continue;
       }
       if (p.key === null) continue;
       if (!keys.has(p.key)) {
         const t = inferred?.[p.key] || null;
-        keys.set(p.key, { id: keyId(p.key), name: p.key, origin: "implicit", type: t, inferred: t !== null, init: null, line: 0 });
+        keys.set(p.key, {
+          id: keyId(p.key),
+          name: p.key,
+          origin: "implicit",
+          type: t,
+          inferred: t !== null,
+          init: null,
+          line: 0,
+        });
       }
       if (p.dir === "in" || p.dir === "inout")
-        edges.push({ id: `${n.id}|${p.name}|in`, source: keyId(p.key), sourceHandle: KEY_OUT, target: n.id, targetHandle: inHandle(p.name),
-                     card: n.id, port: p.name, implied: false });
+        edges.push({
+          id: `${n.id}|${p.name}|in`,
+          source: keyId(p.key),
+          sourceHandle: KEY_OUT,
+          target: n.id,
+          targetHandle: inHandle(p.name),
+          card: n.id,
+          port: p.name,
+          implied: false,
+        });
       if (p.dir === "out" || p.dir === "inout")
-        edges.push({ id: `${n.id}|${p.name}|out`, source: n.id, sourceHandle: outHandle(p.name), target: keyId(p.key), targetHandle: KEY_IN,
-                     card: n.id, port: p.name, implied: false });
+        edges.push({
+          id: `${n.id}|${p.name}|out`,
+          source: n.id,
+          sourceHandle: outHandle(p.name),
+          target: keyId(p.key),
+          targetHandle: KEY_IN,
+          card: n.id,
+          port: p.name,
+          implied: false,
+        });
     }
   }
   return { cards, keys: [...keys.values()], resources, edges };
 }
 
-// ---- Layout (D9) ----
+// ---- Layout ----
 
-export const DATA_COLUMN = 300;
-export const DATA_HEAD = 44;
-export const DATA_LINE = 20;
+const DATA_COLUMN = 300;
+const DATA_HEAD = 44;
+const DATA_LINE = 20;
 const DATA_ROW_GAP = 24;
 
 // Rows of a card: inputs on the left, outputs on the right (an inout on both), resources under them
-export function cardRows(c: { ports: DataPort[] }): { left: DataPort[]; right: DataPort[]; bottom: DataPort[]; rows: number } {
+export function cardRows(c: { ports: DataPort[] }): {
+  left: DataPort[];
+  right: DataPort[];
+  bottom: DataPort[];
+  rows: number;
+} {
   const left = c.ports.filter((p) => p.dir === "in" || p.dir === "inout");
   const right = c.ports.filter((p) => p.dir === "out" || p.dir === "inout");
   const bottom = c.ports.filter((p) => p.dir === "resource");
   return { left, right, bottom, rows: Math.max(left.length, right.length) + bottom.length };
 }
-export const dataCardHeight = (c: { ports: DataPort[] }) => DATA_HEAD + DATA_LINE * cardRows(c).rows;
-export const DATA_KEY_HEIGHT = 44;
+const dataCardHeight = (c: { ports: DataPort[] }) => DATA_HEAD + DATA_LINE * cardRows(c).rows;
+const DATA_KEY_HEIGHT = 44;
 
 // The id a node has in the layout file: a card by its instance name (none while fw check has not named it), keys and
 // resources by theirs
@@ -272,12 +367,16 @@ export function layoutData(model: DataModel, layout: Positions, nameOf: (cardId:
   };
 }
 
-// ---- Choosing (D3, D4) ----
+// ---- Choosing ----
 
-// What is wrong with connecting the card's port to the key (D3): the types, and SetBlackboard's value and output_key
+// What is wrong with connecting the card's port to the key: the types, and SetBlackboard's value and output_key
 // being of one type. Everything else is fw check's.
-export function connectProblem(data: { keys: readonly DataKey[]; cards: readonly Omit<DataCard, "x" | "y">[] },
-                               cardId: string, portName: string, keyName: string): string | null {
+export function connectProblem(
+  data: { keys: readonly DataKey[]; cards: readonly Omit<DataCard, "x" | "y">[] },
+  cardId: string,
+  portName: string,
+  keyName: string,
+): string | null {
   const card = data.cards.find((c) => c.id === cardId);
   const port = card?.ports.find((p) => p.name === portName);
   if (!card || !port) return null;
@@ -295,14 +394,20 @@ export function connectProblem(data: { keys: readonly DataKey[]; cards: readonly
 }
 
 // Only that the two types differ, both known; every other rule is fw check's
-export function typeProblem(port: { name: string; type: string | null }, key: { name: string; type: string | null }): string | null {
+function typeProblem(
+  port: { name: string; type: string | null },
+  key: { name: string; type: string | null },
+): string | null {
   if (!port.type || !key.type || port.type === key.type) return null;
   return `${port.name} is ${port.type}, key '${key.name}' is ${key.type}`;
 }
 
 // A new key for a port dragged to empty space: the port's name, or the key of that name when its type fits; past
 // what is taken otherwise (status is the behavior block's output)
-export function newKeyFor(port: { name: string; type: string | null }, keys: readonly DataKey[]): { name: string; exists: boolean } {
+export function newKeyFor(
+  port: { name: string; type: string | null },
+  keys: readonly DataKey[],
+): { name: string; exists: boolean } {
   const fits = (k: DataKey) => typeProblem(port, k) === null;
   const same = keys.find((k) => k.name === port.name);
   if (same && fits(same)) return { name: same.name, exists: true };
@@ -313,7 +418,9 @@ export function newKeyFor(port: { name: string; type: string | null }, keys: rea
 
 export function keyNameProblem(name: string, keys: readonly DataKey[], from: string | null): string | null {
   if (!KEY_NAME.test(name)) return `'${name}' is not a key name: letters, digits and _, starting with a letter`;
-  if (name === "status") return "status is the behavior block's built-in output (the root's result); choose another name";
-  if (name !== from && keys.some((k) => k.name === name)) return `there is a key '${name}' already: renaming to it would make the two one`;
+  if (name === "status")
+    return "status is the behavior block's built-in output (the root's result); choose another name";
+  if (name !== from && keys.some((k) => k.name === name))
+    return `there is a key '${name}' already: renaming to it would make the two one`;
   return null;
 }

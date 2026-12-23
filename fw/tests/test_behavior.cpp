@@ -1,4 +1,4 @@
-// Behavior blocks in the container (§4.13, M8 S4): ticks from trigger / sync / wake inputs, latest inputs, outputs
+// Behavior blocks in the container: ticks from trigger / sync / wake inputs, latest inputs, outputs
 // sent as leaves return, stamps, status; framework ticks and timers (real and simulated clocks, the clock jumping
 // back); resources per tick (versioned published per leaf, writer_pref locked for the whole tick); lifecycle,
 // deactivate's halt, EOS, restart, queue overflow; statistics, trace and key taps; the behavior messages' CDR.
@@ -19,6 +19,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
@@ -32,6 +33,9 @@ using namespace std::chrono_literals;
 using fw::bt::Status;
 
 namespace {
+
+using fwtest::Logs;
+using fwtest::wait_until;
 
 std::mutex mu;
 std::vector<std::string> events;
@@ -62,34 +66,7 @@ bool is(const std::string& prefix, const std::string& want) {
     std::printf("    %s*: '%s', want '%s'\n", prefix.c_str(), got.c_str(), want.c_str());
     return false;
 }
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 5000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
 std::size_t count(const std::string& prefix) { return all(prefix).size(); }
-
-struct Logs {
-    std::mutex m;
-    std::vector<std::string> lines;
-    fw::LogSink sink() {
-        return [this](fw::Severity, const std::string& s) {
-            std::lock_guard<std::mutex> lk(m);
-            lines.push_back(s);
-        };
-    }
-    bool has(const std::string& part) {
-        std::lock_guard<std::mutex> lk(m);
-        for (const auto& l : lines)
-            if (l.find(part) != std::string::npos) return true;
-        std::printf("  missing log: %s\n", part.c_str());
-        for (const auto& l : lines) std::printf("    have: %s\n", l.c_str());
-        return false;
-    }
-};
 
 std::string opt(fw::Optional<const int&> v) { return v ? std::to_string(*v) : std::string("-"); }
 
@@ -201,9 +178,8 @@ FW_REGISTER_BT_ACTION(boom);
 FW_REGISTER_BT_ACTION(mkstat, INPUTS(("x", int, latest)), OUTPUTS(("s", fw::BtStatus)));
 FW_REGISTER_BT_ACTION_CLASS(Hold, INPUTS(("done", bool, latest)), OUTPUTS(("cmd", int)), ON_START(&Hold::start),
                             ON_RUNNING(&Hold::running, USES("done")), ON_HALTED(&Hold::halted, EMITS("cmd")));
-FW_REGISTER_BT_ACTION_CLASS(Life, ON_TICK(&Life::tick), ON_CONFIGURE(&Life::configure),
-                            ON_ACTIVATE(&Life::activate), ON_DEACTIVATE(&Life::deactivate),
-                            ON_CLEANUP(&Life::cleanup));
+FW_REGISTER_BT_ACTION_CLASS(Life, ON_TICK(&Life::tick), ON_CONFIGURE(&Life::configure), ON_ACTIVATE(&Life::activate),
+                            ON_DEACTIVATE(&Life::deactivate), ON_CLEANUP(&Life::cleanup));
 FW_REGISTER_BT_ACTION(vwrite, RESOURCES(("map", VMap, write)));
 FW_REGISTER_BT_ACTION(vread, RESOURCES(("map", VMap, read)));
 FW_REGISTER_BT_ACTION(pwrite, RESOURCES(("map", PMap, write)));
@@ -253,7 +229,9 @@ struct Box {
         if (c->state() == fw::LifecycleState::inactive) c->cleanup();
     }
     void push(const std::string& port, int v, std::int64_t stamp) { c->push(port, fw::make_msg(v, fw::Time{stamp})); }
-    void push_bool(const std::string& port, bool v, std::int64_t stamp) { c->push(port, fw::make_msg(v, fw::Time{stamp})); }
+    void push_bool(const std::string& port, bool v, std::int64_t stamp) {
+        c->push(port, fw::make_msg(v, fw::Time{stamp}));
+    }
     bool idle() { return c->wait_idle(5s); }
 };
 
@@ -271,16 +249,18 @@ const fw::BlockHealth* health(const fw::BoxStats& s, const std::string& b) {
 }  // namespace
 
 TEST_CASE(trigger_ticks_send_outputs_with_the_data_stamp) {
-    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\n  c: { type: fw/int32 }\n"
-                  "outputs:\n  y: { type: fw/int32 }\n",
-                  "Sequence: { children: [ { see: { a: \"{a}\", c: \"{c}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } } ] }");
+    auto t = tree(
+        std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+            " }\n  c: { type: fw/int32 }\n"
+            "outputs:\n  y: { type: fw/int32 }\n",
+        "Sequence: { children: [ { see: { a: \"{a}\", c: \"{c}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } } ] }");
     Box b(graph(t));
     b.push("nav.c", 5, 1);  // latest: no tick
     b.push("nav.a", 1, 10);
     b.push("nav.a", 2, 20);
     CHECK(b.idle());
     CHECK(is("see", "see 1,-,5 see 2,-,5"));
-    CHECK(is("sink", "sink 2@10 sink 4@20"));          // the leaf's output: the triggering data's stamp
+    CHECK(is("sink", "sink 2@10 sink 4@20"));                // the leaf's output: the triggering data's stamp
     CHECK(is("status", "status 2:1:1@10 status 2:2:1@20"));  // SUCCESS once per round, tick 1 and 2
 }
 
@@ -304,8 +284,9 @@ TEST_CASE(latest_inputs_count_once_per_tick) {
 }
 
 TEST_CASE(sync_groups_tick_once) {
-    auto t = tree("inputs:\n  l: { type: fw/int32, mode: sync }\n  r: { type: fw/int32, mode: sync }\nsync: { exact: true }\n",
-                  "see: { a: \"{l}\", b: \"{r}\" }");
+    auto t = tree(
+        "inputs:\n  l: { type: fw/int32, mode: sync }\n  r: { type: fw/int32, mode: sync }\nsync: { exact: true }\n",
+        "see: { a: \"{l}\", b: \"{r}\" }");
     auto g = graph(t, false);
     g.add("pl", "pass").connect("pl.y", "nav.l");
     g.add("pr", "pass").connect("pr.y", "nav.r");
@@ -332,8 +313,10 @@ TEST_CASE(framework_ticks_and_wake_inputs) {
         CHECK(s.size() == 1 && s[0].compare(0, 13, "status 2:2:2@") == 0 && s[0] != "status 2:2:2@10");
     }
     {  // a wake input ticks the tree: the result of what the tree started
-        auto t = tree(std::string("inputs:\n  go: { type: fw/int32, mode: trigger, ") + kQ + " }\n"
-                      "  done: { type: fw/bool, mode: wake, " + kQ + " }\noutputs:\n  cmd: { type: fw/int32 }\n",
+        auto t = tree(std::string("inputs:\n  go: { type: fw/int32, mode: trigger, ") + kQ +
+                          " }\n"
+                          "  done: { type: fw/bool, mode: wake, " +
+                          kQ + " }\noutputs:\n  cmd: { type: fw/int32 }\n",
                       "Hold: { done: \"{done}\", cmd: \"{cmd}\" }");
         Box b(graph(t, false, true));
         b.push("nav.go", 1, 10);
@@ -397,9 +380,10 @@ TEST_CASE(timers_on_a_simulated_clock_and_the_clock_jumping_back) {
 }
 
 TEST_CASE(versioned_resources_are_published_per_leaf) {
-    auto t = tree("resources:\n  map: { type: bhv/VMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }\n",
-                  "Sequence: { children: [ { vread: {} }, { vwrite: {} }, { vread: { name: after } }, { vwrite: { name: w2 } }, "
-                  "{ vread: { name: last } } ] }");
+    auto t = tree(
+        "resources:\n  map: { type: bhv/VMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }\n",
+        "Sequence: { children: [ { vread: {} }, { vwrite: {} }, { vread: { name: after } }, { vwrite: { name: w2 } }, "
+        "{ vread: { name: last } } ] }");
     auto g = graph(t, false);
     g.box("box").resources["grid"].type = "bhv/VMap";
     g.box("box").resources["grid"].versioned = true;
@@ -413,8 +397,9 @@ TEST_CASE(versioned_resources_are_published_per_leaf) {
 }
 
 TEST_CASE(writer_pref_resources_are_locked_for_the_whole_tick) {
-    auto t = tree("resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }\n",
-                  "Sequence: { children: [ { pwrite: {} }, { slow: { x: \"{a}\" } }, { pwrite: { name: again } } ] }");
+    auto t = tree(
+        "resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }\n",
+        "Sequence: { children: [ { pwrite: {} }, { slow: { x: \"{a}\" } }, { pwrite: { name: again } } ] }");
     auto g = graph(t, false);
     g.box("box").resources["grid"].type = "bhv/PMap";
     g.connect("grid", "nav.map");
@@ -431,8 +416,9 @@ TEST_CASE(writer_pref_resources_are_locked_for_the_whole_tick) {
 }
 
 TEST_CASE(lifecycle_and_deactivate_halts_the_tree) {
-    auto t = tree(std::string("inputs:\n  go: { type: fw/int32, mode: trigger, ") + kQ + " }\n  c: { type: fw/int32 }\n"
-                  "outputs:\n  cmd: { type: fw/int32 }\n",
+    auto t = tree(std::string("inputs:\n  go: { type: fw/int32, mode: trigger, ") + kQ +
+                      " }\n  c: { type: fw/int32 }\n"
+                      "outputs:\n  cmd: { type: fw/int32 }\n",
                   "Sequence: { children: [ { Life: {} }, { see: { c: \"{c}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
     Box b(graph(t, false, true));
     CHECK(is("life", "life configure life activate"));
@@ -443,7 +429,8 @@ TEST_CASE(lifecycle_and_deactivate_halts_the_tree) {
     // halted's output reached its sink before the box stopped; then the leaves' ON_DEACTIVATE
     const auto e = all();
     std::string order;
-    for (const auto& x : e) order += (order.empty() ? "" : " ") + (x.compare(0, 8, "sink -1@") == 0 ? std::string("sink") : x);
+    for (const auto& x : e)
+        order += (order.empty() ? "" : " ") + (x.compare(0, 8, "sink -1@") == 0 ? std::string("sink") : x);
     CHECK(order == "life configure life activate life tick see -,-,4 start halted sink life deactivate");
     if (order != "life configure life activate life tick see -,-,4 start halted sink life deactivate")
         std::printf("    order: %s\n", order.c_str());
@@ -464,9 +451,11 @@ FW_REGISTER_DRIVER(three, OUTPUTS(("out", int)));
 
 TEST_CASE(eos_runs_queued_ticks_then_halts) {
     {
-        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n"
-                      "  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
-                      "Sequence: { children: [ { twice: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
+        auto t = tree(
+            std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+                " }\noutputs:\n"
+                "  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+            "Sequence: { children: [ { twice: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
         auto g = graph(t, true, true);
         g.add("src", "three").connect("src.out", "nav.a");
         std::atomic<bool> done{false};
@@ -474,7 +463,7 @@ TEST_CASE(eos_runs_queued_ticks_then_halts) {
         o.eos_done = [&] { done = true; };
         Box b(std::move(g), o);
         CHECK(wait_until([&] { return done.load(); }));
-        CHECK(count("twice") == 1);    // the Sequence waits on Hold: the later ticks resume it
+        CHECK(count("twice") == 1);  // the Sequence waits on Hold: the later ticks resume it
         CHECK(count("running") == 2);
         CHECK(is("halted", "halted"));
         CHECK(count("sink -1@") == 1);  // halted's output, before the end
@@ -504,8 +493,9 @@ TEST_CASE(eos_runs_queued_ticks_then_halts) {
         CHECK(count("see") >= 3);
     }
     {  // tick: period: never ends
-        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\ntick: { period: 20ms }\n",
-                      "see: { a: \"{a}\" }");
+        auto t = tree(
+            std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\ntick: { period: 20ms }\n",
+            "see: { a: \"{a}\" }");
         auto g = graph(t, false);
         g.add("src", "three").connect("src.out", "nav.a");
         std::atomic<bool> done{false};
@@ -519,7 +509,7 @@ TEST_CASE(eos_runs_queued_ticks_then_halts) {
 }
 
 namespace {
-// A leaf that reads the resource and forwards its input; algorithms that write it (docs/plans/issues/2026-11-20-tree-eos-reader-hang.md)
+// A leaf that reads the resource and forwards its input; algorithms that write it
 Status fwd_p(const int& x, fw::Read<PMap> m, int& y) {
     (void)m->writes;
     y = x;
@@ -544,12 +534,13 @@ FW_REGISTER_BT_ACTION(fwd_v, INPUTS(("x", int, latest)), RESOURCES(("map", VMap,
 FW_REGISTER_ALGORITHM(vacc, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", VMap, write)));
 FW_REGISTER_ALGORITHM(pacc, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", PMap, write)));
 
-// T1: a tree reads R and feeds R's writer through a trigger: the job still ends (docs/plans/issues/2026-11-20-tree-eos-reader-hang.md), the leaf still
-// declares read, writer_pref and versioned alike
+// A tree reads R and feeds R's writer through a trigger: the job still ends, the leaf still declares read, writer_pref
+// and versioned alike (docs/plans/issues/2026-11-20-tree-eos-reader-hang.md)
 TEST_CASE(eos_tree_reads_writer_downstream) {
     for (const bool versioned : {false, true}) {
         auto t = tree(std::string("resources:\n  map: { type: ") + (versioned ? "bhv/VMap" : "bhv/PMap") +
-                          " }\ninputs:\n  a: { type: fw/int32, mode: trigger, " + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+                          " }\ninputs:\n  a: { type: fw/int32, mode: trigger, " + kQ +
+                          " }\noutputs:\n  y: { type: fw/int32 }\n",
                       std::string(versioned ? "fwd_v" : "fwd_p") + ": { x: \"{a}\", y: \"{y}\" }");
         fw::GraphSpec g;
         g.box("box").workers = 4;
@@ -601,13 +592,15 @@ struct Quick {  // RUNNING once for x == 1; halted sends cmd = -1
 };
 }  // namespace
 FW_REGISTER_BT_ACTION(fwd_w, INPUTS(("x", int, latest)), RESOURCES(("map", PMap, write)), OUTPUTS(("y", int)));
-FW_REGISTER_ALGORITHM(rd, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", PMap, read)), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM(rd, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", PMap, read)),
+                      OUTPUTS(("y", int)));
 FW_REGISTER_BT_ACTION(slowy, INPUTS(("x", int, latest), ("w", int, latest)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(lag, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", int)));
-FW_REGISTER_BT_ACTION_CLASS(Quick, INPUTS(("x", int, latest)), OUTPUTS(("cmd", int)), ON_START(&Quick::start, USES("x")),
-                            ON_RUNNING(&Quick::running), ON_HALTED(&Quick::halted, EMITS("cmd")));
+FW_REGISTER_BT_ACTION_CLASS(Quick, INPUTS(("x", int, latest)), OUTPUTS(("cmd", int)),
+                            ON_START(&Quick::start, USES("x")), ON_RUNNING(&Quick::running),
+                            ON_HALTED(&Quick::halted, EMITS("cmd")));
 
-// T2: the issue's controls end as before: the leaf declaring write, an algorithm as the reader
+// Its controls: the leaf declaring write, an algorithm as the reader
 TEST_CASE(eos_tree_reader_controls) {
     for (const bool algorithm : {false, true}) {
         fw::GraphSpec g;
@@ -618,9 +611,10 @@ TEST_CASE(eos_tree_reader_controls) {
             g.add("nav", "rd");
             g.connect("src.out", "nav.x");
         } else {
-            auto t = tree(std::string("resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, ") +
-                              kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
-                          "fwd_w: { x: \"{a}\", y: \"{y}\" }");
+            auto t = tree(
+                std::string("resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, ") +
+                    kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+                "fwd_w: { x: \"{a}\", y: \"{y}\" }");
             g.add_tree("nav", t);
             g.connect("src.out", "nav.a");
         }
@@ -636,10 +630,10 @@ TEST_CASE(eos_tree_reader_controls) {
     }
 }
 
-// T3: a wake tick still runs when the trigger input ends: the output ends after it, so what it sent is before its end
+// A wake tick still runs when the trigger input ends: the output ends after it, so what it sent is before its end
 TEST_CASE(eos_waits_for_a_running_wake_tick) {
-    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\n  wk: { type: fw/int32, mode: wake, " +
-                      kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+                      " }\n  wk: { type: fw/int32, mode: wake, " + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
                   "slowy: { x: \"{a}\", w: \"{wk}\", y: \"{y}\" }");
     auto g = graph(t);
     g.add("src", "three").connect("src.out", "nav.a");
@@ -658,15 +652,17 @@ TEST_CASE(eos_waits_for_a_running_wake_tick) {
     CHECK(wait_until([&] { return done.load(); }, 3000ms));
     slow_ms = 0;
     CHECK(ticks_at_end.load() >= 3 && sinks_at_end.load() == ticks_at_end.load());  // every tick's y, before the end
-    CHECK(count("slowy") == ticks_at_end.load());                                    // and nothing after it
+    CHECK(count("slowy") == ticks_at_end.load());                                   // and nothing after it
 }
 
-// T4: the tree RUNNING at EOS halts; its halted output ends after the halt, without waiting for what the tree reads
+// The tree RUNNING at EOS halts; its halted output ends after the halt, without waiting for what the tree reads
 TEST_CASE(eos_halts_a_running_tree) {
     {  // (a) halted's cmd to a sink: it gets the value; the other outputs ended before
-        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n"
-                      "  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
-                      "Sequence: { children: [ { twice: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
+        auto t = tree(
+            std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+                " }\noutputs:\n"
+                "  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+            "Sequence: { children: [ { twice: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
         auto g = graph(t, true, true);
         g.add("src", "three").connect("src.out", "nav.a");
         std::atomic<bool> done{false};
@@ -678,9 +674,10 @@ TEST_CASE(eos_halts_a_running_tree) {
         CHECK(count("sink -1@") == 1);
     }
     {  // (b) cmd to the writer of a resource the tree reads: the halt does not wait for it, so all of it ends
-        auto t = tree(std::string("resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, ") +
-                          kQ + " }\noutputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
-                      "Sequence: { children: [ { fwd_p: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
+        auto t = tree(
+            std::string("resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+                " }\noutputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+            "Sequence: { children: [ { fwd_p: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
         fw::GraphSpec g;
         g.box("box").workers = 4;
         g.box("box").resources["grid"].type = "bhv/PMap";
@@ -698,7 +695,8 @@ TEST_CASE(eos_halts_a_running_tree) {
         CHECK(count("outside") == 1);  // the halted value, written before R ended
     }
     {  // (c) not RUNNING at EOS: no halt; every output ends with the draining, cmd too
-        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  cmd: { type: fw/int32 }\n",
+        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+                          " }\noutputs:\n  cmd: { type: fw/int32 }\n",
                       "Quick: { x: \"{a}\", cmd: \"{cmd}\" }");
         auto g = graph(t, false, true);
         g.add("src", "three").connect("src.out", "nav.a");
@@ -720,13 +718,14 @@ struct ELoop {  // ON_EOS sends y: it ends only with the block
 FW_REGISTER_ALGORITHM_CLASS(ELoop, ON(("z", int, trigger, QUEUE(16, drop_oldest)), &ELoop::on_z),
                             ON_EOS(&ELoop::on_eos, EMITS("y")), OUTPUTS(("y", int)));
 
-// T6: R6 reads the same summary. The issue's graph passes `fw check` with nothing to say; a real cycle through a
-// tree's halted output is still an error
+// The EOS cycle check (R6) knows what a halt can send: a tree that only reads passes `fw check` with nothing to say; a
+// real cycle through a tree's halted output is still an error
 TEST_CASE(r6_models_the_tree_halt) {
     {
-        auto t = tree(std::string("resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
-                          " }\noutputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
-                      "Sequence: { children: [ { fwd_p: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
+        auto t = tree(
+            std::string("resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+                " }\noutputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+            "Sequence: { children: [ { fwd_p: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
         fw::GraphSpec g;
         g.box("box").resources["grid"].type = "bhv/PMap";
         g.add_tree("nav", t);
@@ -740,7 +739,8 @@ TEST_CASE(r6_models_the_tree_halt) {
         CHECK(r.errors.empty() && r.warnings.empty());
     }
     {  // halted's cmd -> a block whose ON_EOS output is the tree's trigger: each waits for the other
-        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  cmd: { type: fw/int32 }\n",
+        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+                          " }\noutputs:\n  cmd: { type: fw/int32 }\n",
                       "Hold: { cmd: \"{cmd}\" }");
         fw::GraphSpec g;
         g.add_tree("nav", t);
@@ -748,7 +748,8 @@ TEST_CASE(r6_models_the_tree_halt) {
         const auto r = fw::Container(g).validate();
         bool found = false;
         for (const auto& e : r.errors)
-            if (e.find("R6: EOS could never complete: ") != std::string::npos && e.find("nav") != std::string::npos) found = true;
+            if (e.find("R6: EOS could never complete: ") != std::string::npos && e.find("nav") != std::string::npos)
+                found = true;
         if (!found)
             for (const auto& e : r.errors) std::printf("    error: %s\n", e.c_str());
         CHECK(found);
@@ -780,7 +781,8 @@ TEST_CASE(leaf_exceptions_and_restart) {
         b.push("nav.a", 1, 10);
         CHECK(wait_until([&] { return count("life activate") == 2; }));
         CHECK(b.idle());
-        CHECK(is("life", "life configure life activate life tick life deactivate life cleanup life configure life activate"));
+        CHECK(is("life",
+                 "life configure life activate life tick life deactivate life cleanup life configure life activate"));
         life_errors = 0;
     }
 }
@@ -798,17 +800,20 @@ TEST_CASE(queue_overflow_makes_the_block_degraded) {
     const auto* h = health(s, "nav");
     CHECK(h && h->health == fw::Health::degraded);
     CHECK(b.c->deactivate() == fw::Result::ok && b.c->activate() == fw::Result::ok);
-    const auto* h2 = health(b.c->stats(), "nav");
+    const auto after = b.c->stats();
+    const auto* h2 = health(after, "nav");
     CHECK(h2 && h2->health == fw::Health::ok);  // cleared at activate
 }
 
 TEST_CASE(statistics_trace_and_key_taps) {
-    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
-                  "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
-                  "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
+    auto t = tree(
+        std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+        "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
+        "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
     auto g = graph(t);
     g.taps.push_back({"", false, true, "", std::nullopt, "nav", "", std::nullopt});
-    g.taps.push_back({"", false, true, "", std::nullopt, "", "nav/s", std::nullopt});  // fw::BtStatus: encoded in any build
+    g.taps.push_back(
+        {"", false, true, "", std::nullopt, "", "nav/s", std::nullopt});  // fw::BtStatus: encoded in any build
     std::mutex tm;
     std::vector<std::pair<std::string, std::vector<std::uint8_t>>> tapped;
     fw::Container::Options o;
@@ -819,7 +824,7 @@ TEST_CASE(statistics_trace_and_key_taps) {
     Box b(std::move(g), o);
     CHECK(b.idle());
     {
-        std::lock_guard<std::mutex> lk(tm);  // BtTreeInfo and a checkpoint at activate (§6 M9 C3)
+        std::lock_guard<std::mutex> lk(tm);  // BtTreeInfo and a checkpoint at activate
         CHECK(tapped.size() == 2 && tapped[0].first == "/fw/tap/box/nav/_tree_info" &&
               tapped[1].first == "/fw/tap/box/nav/_checkpoint");
         if (!tapped.empty()) {
@@ -834,7 +839,7 @@ TEST_CASE(statistics_trace_and_key_taps) {
     }
     b.push("nav.a", 3, 10);
     CHECK(b.idle());
-    (void)b.c->stats();  // asks for a snapshot: the tree is idle, so a work item makes it (T2)
+    (void)b.c->stats();  // asks for a snapshot: the tree is idle, so a work item makes it
     CHECK(b.idle());
     const auto s = b.c->stats();
     const auto* ts = tree_stats(s, "nav");
@@ -853,7 +858,8 @@ TEST_CASE(statistics_trace_and_key_taps) {
         std::lock_guard<std::mutex> lk(tm);
         std::vector<std::string> topics;
         for (const auto& [topic, bytes] : tapped) topics.push_back(topic);
-        CHECK((topics == std::vector<std::string>{"/fw/tap/box/nav/_key/s", "/fw/tap/box/nav/_trace", "/fw/tap/box/nav/_trace"}));
+        CHECK((topics ==
+               std::vector<std::string>{"/fw/tap/box/nav/_key/s", "/fw/tap/box/nav/_trace", "/fw/tap/box/nav/_trace"}));
         if (topics.size() == 3) {
             auto tr = std::static_pointer_cast<fw::BtTrace>(
                 fw::detail::bt_trace_codec()->from_cdr(tapped[1].second.data(), tapped[1].second.size(), nullptr));
@@ -861,8 +867,9 @@ TEST_CASE(statistics_trace_and_key_taps) {
             // main RUNNING, its children SUCCESS, reset when it completes; main SUCCESS, then IDLE: the round ended
             CHECK((tr->node == std::vector<std::uint32_t>{0, 1, 2, 3, 1, 2, 3, 0, 0}));
             CHECK((tr->status == std::vector<Status>{Status::RUNNING, Status::SUCCESS, Status::SUCCESS, Status::SUCCESS,
-                                                     Status::IDLE, Status::IDLE, Status::IDLE, Status::SUCCESS, Status::IDLE}));
-            CHECK((tr->ticked == std::vector<std::uint32_t>{0, 1, 2, 3}));  // §6 M9 S1-1
+                                                     Status::IDLE, Status::IDLE, Status::IDLE, Status::SUCCESS,
+                                                     Status::IDLE}));
+            CHECK((tr->ticked == std::vector<std::uint32_t>{0, 1, 2, 3}));
             auto tr2 = std::static_pointer_cast<fw::BtTrace>(
                 fw::detail::bt_trace_codec()->from_cdr(tapped[2].second.data(), tapped[2].second.size(), nullptr));
             CHECK((tr2->ticked == std::vector<std::uint32_t>{0, 1}));  // nonzero failed: the Sequence stopped
@@ -879,12 +886,13 @@ TEST_CASE(statistics_trace_and_key_taps) {
     CHECK(b.c->set_trace_tap("nav", false, false).empty());
 }
 
-// §6 M9 S1: checkpoints at activate, by period (the clock going back starts it over), when the trace tap turns on and
+// Checkpoints at activate, by period (the clock going back starts it over), when the trace tap turns on and
 // after dropped data; key taps resend their value when turned on, stamped with the tick that wrote them
 TEST_CASE(checkpoints_and_key_resends) {
-    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
-                  "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
-                  "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
+    auto t = tree(
+        std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+        "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
+        "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
     auto g = graph(t);
     g.box("box").tap_queue = 2;
     g.taps.push_back({"", false, true, "", std::nullopt, "nav", "", std::chrono::nanoseconds(5)});
@@ -898,7 +906,8 @@ TEST_CASE(checkpoints_and_key_resends) {
     bool gate = true;  // false: the tap thread waits in the sink, so the queue fills
     std::vector<Item> tapped;
     fw::Container::Options o;
-    o.tap_sink = [&](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d, std::size_t n) {
+    o.tap_sink = [&](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d,
+                     std::size_t n) {
         std::unique_lock<std::mutex> lk(tm);
         gate_cv.wait(lk, [&] { return gate; });
         tapped.push_back({ep.port, m.stamp.ns, std::vector<std::uint8_t>(d, d + n)});
@@ -984,7 +993,7 @@ TEST_CASE(checkpoints_and_key_resends) {
     CHECK(b.idle());
     // The key tap goes off: a tick then sends its trace and the checkpoint it owes, which fit the queue of 2. With
     // the key's value as a third item the checkpoint was queued only when the tap thread took one in between, and
-    // 50 ticks were sometimes not enough (plan §8 P7).
+    // 50 ticks were sometimes not enough.
     CHECK(b.c->set_key_tap("nav/s", false, false).empty());
     CHECK(b.idle());
     // The next ticks owe a checkpoint until one is queued
@@ -999,12 +1008,13 @@ TEST_CASE(checkpoints_and_key_resends) {
     CHECK(resync);
 }
 
-// §6 M9 C3: activated on simulated time before the first /clock, the tree info, activate checkpoint and keys wait
+// Activated on simulated time before the first /clock, the tree info, activate checkpoint and keys wait
 // for the clock to have a time, so a recording does not begin the segment at log time 0
 TEST_CASE(activate_taps_wait_for_the_first_clock) {
-    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
-                  "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
-                  "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
+    auto t = tree(
+        std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+        "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
+        "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
     auto g = graph(t);
     g.taps.push_back({"", false, true, "", std::nullopt, "nav", "", std::chrono::nanoseconds(5)});
     std::mutex tm;
@@ -1023,7 +1033,7 @@ TEST_CASE(activate_taps_wait_for_the_first_clock) {
     };
     Box b(std::move(g), o);
     CHECK(b.idle());
-    CHECK(take().empty());  // no time yet
+    CHECK(take().empty());                                   // no time yet
     CHECK(b.c->set_trace_tap("nav", false, false).empty());  // turned off and on: still held, and nothing loops
     CHECK(b.c->set_trace_tap("nav", false, true).empty());
     CHECK(b.idle());
@@ -1045,12 +1055,13 @@ TEST_CASE(activate_taps_wait_for_the_first_clock) {
     CHECK(take().empty());
 }
 
-// §6 M9 S5-3, S5-8: a stream is a tap's third destination: it goes only to the stream sink, begins with tree info
+// A stream is a tap's third destination: it goes only to the stream sink, begins with tree info
 // and a checkpoint (or a key's value), and a watcher that needs a new beginning gets one
 TEST_CASE(streams_begin_whole_and_reach_only_the_stream_sink) {
-    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
-                  "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
-                  "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
+    auto t = tree(
+        std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+        "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
+        "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
     struct Item {
         std::string port, name;
         fw::Container::StreamKind kind;
@@ -1071,7 +1082,8 @@ TEST_CASE(streams_begin_whole_and_reach_only_the_stream_sink) {
     b.c->set_stream_sink([&](const fw::Container::StreamItem& it) {
         std::lock_guard<std::mutex> lk(tm);
         CHECK(it.ep->stream && !it.ep->record && !it.ep->publish);
-        streamed.push_back({it.ep->port, *it.name, it.kind, it.trace, it.log_time, std::vector<std::uint8_t>(it.data, it.data + it.size)});
+        streamed.push_back({it.ep->port, *it.name, it.kind, it.trace, it.log_time,
+                            std::vector<std::uint8_t>(it.data, it.data + it.size)});
     });
     auto take = [&] {
         std::lock_guard<std::mutex> lk(tm);
@@ -1084,7 +1096,8 @@ TEST_CASE(streams_begin_whole_and_reach_only_the_stream_sink) {
     };
     auto reason = [](const Item& i) {
         return std::static_pointer_cast<fw::BtCheckpoint>(
-                   fw::detail::bt_checkpoint_codec()->from_cdr(i.bytes.data(), i.bytes.size(), nullptr))->reason;
+                   fw::detail::bt_checkpoint_codec()->from_cdr(i.bytes.data(), i.bytes.size(), nullptr))
+            ->reason;
     };
     using K = fw::Container::StreamKind;
     using Reason = fw::BtCheckpoint::Reason;
@@ -1101,7 +1114,9 @@ TEST_CASE(streams_begin_whole_and_reach_only_the_stream_sink) {
     CHECK(b.idle());
     auto v = take();
     CHECK((ports(v) == std::vector<std::string>{"_tree_info", "_checkpoint"}));
-    if (v.size() == 2) CHECK(reason(v[1]) == Reason::tap_on && v[1].trace && v[1].kind == K::trace && v[1].name == "nav" && v[1].log_time > 0);
+    if (v.size() == 2)
+        CHECK(reason(v[1]) == Reason::tap_on && v[1].trace && v[1].kind == K::trace && v[1].name == "nav" &&
+              v[1].log_time > 0);
     b.push("nav.a", 3, 10);
     CHECK(b.idle());
     CHECK((ports(take()) == std::vector<std::string>{"_trace"}));
@@ -1133,17 +1148,19 @@ TEST_CASE(streams_begin_whole_and_reach_only_the_stream_sink) {
     b.c->set_stream_sink(nullptr);
 }
 
-// fw bt trace rebuilds what the executor kept (§6 M9 S1b-2): recorded as the recorder does, with a checkpoint
+// fw bt trace rebuilds what the executor kept: recorded as the recorder does, with a checkpoint
 // after every tick, the state rebuilt from the traces equals each checkpoint; two activates are two segments
 TEST_CASE(replay_matches_the_checkpoints) {
-    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
-                      " }\n  done: { type: fw/bool }\noutputs:\n  cmd: { type: fw/int32 }\n",
-                  "Fallback: { name: main, children: [ { ReactiveSequence: { children: [ { nonzero: { x: \"{a}\" } }, "
-                  "{ Inverter: { child: { AlwaysFailure: {} } } }, { Hold: { done: \"{done}\", cmd: \"{cmd}\" } } ] } }, "
-                  "{ Repeat: { num_cycles: 2, child: { see: { a: \"{a}\" } } } } ] }");
+    auto t = tree(
+        std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+            " }\n  done: { type: fw/bool }\noutputs:\n  cmd: { type: fw/int32 }\n",
+        "Fallback: { name: main, children: [ { ReactiveSequence: { children: [ { nonzero: { x: \"{a}\" } }, "
+        "{ Inverter: { child: { AlwaysFailure: {} } } }, { Hold: { done: \"{done}\", cmd: \"{cmd}\" } } ] } }, "
+        "{ Repeat: { num_cycles: 2, child: { see: { a: \"{a}\" } } } } ] }");
     auto g = graph(t, false, true);
     g.taps.push_back({"", false, true, "", std::nullopt, "nav", "", std::chrono::nanoseconds(5)});
-    const std::string path = (std::filesystem::temp_directory_path() / ("fw_replay_" + std::to_string(::getpid()) + ".mcap")).string();
+    const std::string path =
+        (std::filesystem::temp_directory_path() / ("fw_replay_" + std::to_string(::getpid()) + ".mcap")).string();
     std::mutex wm;
     mcap::McapWriter w;
     mcap::McapWriterOptions wo("ros2");
@@ -1153,7 +1170,8 @@ TEST_CASE(replay_matches_the_checkpoints) {
     std::uint32_t seq = 0;
     std::vector<std::int64_t> stamps;  // of the data ticks
     fw::Container::Options o;
-    o.tap_sink = [&](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d, std::size_t n) {
+    o.tap_sink = [&](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d,
+                     std::size_t n) {
         std::lock_guard<std::mutex> lk(wm);
         auto c = chans.find(ep.topic);
         if (c == chans.end()) {
@@ -1178,7 +1196,9 @@ TEST_CASE(replay_matches_the_checkpoints) {
         // Stamped with the system clock, as the framework ticks the Repeat asks for are
         const std::vector<std::pair<int, int>> steps{{1, 0}, {1, 0}, {0, 0}, {2, 0}, {2, 1}, {3, 0}, {3, 1}, {0, 1}};
         auto now = [] {
-            return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       std::chrono::system_clock::now().time_since_epoch())
+                .count();
         };
         for (int round = 0; round < 2; ++round) {
             for (const auto& [a, done] : steps) {
@@ -1224,7 +1244,8 @@ TEST_CASE(replay_matches_the_checkpoints) {
     auto first = fw::rec::trace_at(path, "nav", at(8), &err);
     CHECK(first.size() == 1 && first[0].segment == 1 && first[0].mismatched == 0 && first[0].checked >= 8);
     if (first.size() == 1 && (first[0].mismatched || first[0].checked < 8))
-        std::printf("    first segment: checked %llu, mismatched %llu\n", static_cast<unsigned long long>(first[0].checked),
+        std::printf("    first segment: checked %llu, mismatched %llu\n",
+                    static_cast<unsigned long long>(first[0].checked),
                     static_cast<unsigned long long>(first[0].mismatched));
     // The second segment's first data tick
     auto second = fw::rec::trace_at(path, "nav", at(9), &err);
@@ -1232,11 +1253,12 @@ TEST_CASE(replay_matches_the_checkpoints) {
     std::filesystem::remove(path);
 }
 
-// T2: a tree that stopped ticking still gets a new snapshot (S6e, found by the editor's e2e); one in a tick makes it
+// A tree that stopped ticking still gets a new snapshot; one in a tick makes it
 // at the end of that tick
 TEST_CASE(snapshots_of_idle_and_busy_trees) {
     {  // EOS: the tree is done, and the statistics still show its last round
-        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+                          " }\noutputs:\n  y: { type: fw/int32 }\n",
                       "twice: { x: \"{a}\", y: \"{y}\" }");
         auto g = graph(t);
         g.add("src", "three").connect("src.out", "nav.a");
@@ -1260,7 +1282,8 @@ TEST_CASE(snapshots_of_idle_and_busy_trees) {
     }
     {  // asked during a tick: that tick's end makes it, and no work item waits for the block
         slow_ms = 200;
-        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\n", "slow: { x: \"{a}\" }");
+        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\n",
+                      "slow: { x: \"{a}\" }");
         Box b(graph(t, false));
         (void)b.c->stats();
         CHECK(b.idle());  // the activate snapshot, again
@@ -1276,24 +1299,19 @@ TEST_CASE(snapshots_of_idle_and_busy_trees) {
     }
 }
 
-// A SubTree's interface keys remapped to the parent's: the statistics name them, key taps take them (S6d L2)
+// A SubTree's interface keys remapped to the parent's: the statistics name them, key taps take them
 TEST_CASE(subtree_keys_have_aliases) {
-    namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() / ("fw_behavior_alias_" + std::to_string(::getpid()));
-    fs::create_directories(root / "graphs" / "trees");
-    std::ofstream(root / "graphs" / "trees" / "sub.tree.yaml")
-        << "version: 1\ninputs:\n  x: { type: fw/int32 }\noutputs:\n  y: { type: fw/int32 }\nroot:\n"
-           "  twice: { x: \"{x}\", y: \"{y}\" }\n";
+    const fwtest::TempFolder project("behavior_alias");
+    project.write("graphs/trees/sub.tree.yaml",
+                  "version: 1\ninputs:\n  x: { type: fw/int32 }\noutputs:\n  y: { type: fw/int32 }\nroot:\n"
+                  "  twice: { x: \"{x}\", y: \"{y}\" }\n");
     const std::string text = std::string("version: 1\ninputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
                              " }\noutputs:\n  y: { type: fw/int32 }\nroot:\n"
                              "  SubTree: { tree: trees/sub.tree.yaml, name: s, x: \"{a}\", y: \"{y}\" }\n";
-    auto r = fw::parse_tree_text(text, (root / "graphs").string(), "trees/t.tree.yaml");
+    auto r = fw::parse_tree_text(text, project.path("graphs"), "trees/t.tree.yaml");
     for (const auto& e : r.errors) std::printf("    tree: %s\n", e.c_str());
     CHECK(r.tree != nullptr);
-    if (!r.tree) {
-        fs::remove_all(root);
-        return;
-    }
+    if (!r.tree) return;
     {
         auto g = graph(r.tree);
         g.taps.push_back({"", false, true, "", std::nullopt, "", "nav/s/x", std::nullopt});
@@ -1309,7 +1327,7 @@ TEST_CASE(subtree_keys_have_aliases) {
     CHECK(b.c->set_key_tap("nav/s/zz", false, true).find("no such key") != std::string::npos);
     b.push("nav.a", 3, 10);
     CHECK(b.idle());
-    (void)b.c->stats();  // asks for a snapshot: the tree is idle, so a work item makes it (T2)
+    (void)b.c->stats();  // asks for a snapshot: the tree is idle, so a work item makes it
     CHECK(b.idle());
     const auto s = b.c->stats();
     const auto* ts = tree_stats(s, "nav");
@@ -1324,50 +1342,52 @@ TEST_CASE(subtree_keys_have_aliases) {
         CHECK(ts->files.size() == 2 && ts->files[0].path == "trees/t.tree.yaml" && ts->files[0].sha256 == ts->sha256 &&
               ts->files[1].path == "trees/sub.tree.yaml" && ts->files[1].sha256.size() == 64);
     }
-    fs::remove_all(root);
 }
 
 TEST_CASE(behavior_messages_cdr) {
     std::vector<std::uint8_t> out;
-    auto sink = [](void* c, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); };
+    auto sink = [](void* c, const std::uint8_t* d, std::size_t n) {
+        static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
+    };
     fw::BtStatus st{Status::FAILURE, 7, 3};
     fw::detail::bt_status_codec()->to_cdr(&st, nullptr, sink, &out);
-    const std::vector<std::uint8_t> want{0, 1, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0};
+    const std::vector<std::uint8_t> want{0, 1, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0,
+                                         0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0};
     CHECK(out == want);  // uint8, then uint64s aligned to 8 (after the encapsulation header)
-    auto back = std::static_pointer_cast<fw::BtStatus>(fw::detail::bt_status_codec()->from_cdr(out.data(), out.size(), nullptr));
+    auto back = std::static_pointer_cast<fw::BtStatus>(
+        fw::detail::bt_status_codec()->from_cdr(out.data(), out.size(), nullptr));
     CHECK(back->result == Status::FAILURE && back->tick_seq == 7 && back->root_ticks == 3);
     CHECK(fw::type_info<fw::BtStatus>().wire == fw::TypeId("fw_msgs/msg/BtStatus"));
     CHECK(fw::detail::codec_for<fw::BtStatus>() == fw::detail::bt_status_codec());
     bool threw = false;
     try {
         fw::detail::bt_status_codec()->from_cdr(out.data(), 10, nullptr);
-    } catch (const std::exception&) {
-        threw = true;
-    }
+    } catch (const std::exception&) { threw = true; }
     CHECK(threw);
 }
 
 TEST_CASE(trace_and_key_taps_are_checked) {
     {  // the graph file: one of output / resource / trace / key per tap
-        namespace fs = std::filesystem;
-        const fs::path root = fs::temp_directory_path() / ("fw_behavior_test_" + std::to_string(::getpid()));
-        fs::create_directories(root / "graphs");
-        std::ofstream(root / "package.xml") << "<package/>";
-        const std::string head = "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      k: { algorithm: ksink }\ntaps:\n";
-        const std::string path = (root / "graphs" / "g.graph.yaml").string();
+        const fwtest::TempFolder project("behavior_test");
+        project.write("package.xml", "<package/>");
+        const std::string head =
+            "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      k: { algorithm: ksink }\ntaps:\n";
+        const std::string path = project.path("graphs/g.graph.yaml");
         const auto r = fw::parse_graph_text(head + "  - { trace: nav, key: nav/x }\n", path);
         bool both = false;
-        for (const auto& e : r.errors) both = both || e.find("a tap names one of output, resource, trace, key and probe") != std::string::npos;
+        for (const auto& e : r.errors)
+            both = both || e.find("a tap names one of output, resource, trace, key and probe") != std::string::npos;
         CHECK(both);
-        const auto ok = fw::parse_graph_text(head + "  - { trace: nav, publish: true }\n  - { key: nav/approach/x, record: true }\n", path);
+        const auto ok = fw::parse_graph_text(
+            head + "  - { trace: nav, publish: true }\n  - { key: nav/approach/x, record: true }\n", path);
         for (const auto& e : ok.errors) std::printf("    graph: %s\n", e.c_str());
         CHECK(ok.graph && ok.graph->spec.taps.size() == 2 && ok.graph->spec.taps[0].trace == "nav" &&
               ok.graph->spec.taps[0].publish && ok.graph->spec.taps[1].key == "nav/approach/x" &&
               ok.graph->spec.taps[1].record);
-        fs::remove_all(root);
     }
-    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
-                  "twice: { x: \"{a}\", y: \"{y}\" }");
+    auto t = tree(
+        std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+        "twice: { x: \"{a}\", y: \"{y}\" }");
     auto errors = [&](const fw::TapSpec& ts) {
         auto g = graph(t);
         g.taps.push_back(ts);
@@ -1382,10 +1402,12 @@ TEST_CASE(trace_and_key_taps_are_checked) {
     };
     CHECK(errors({"", false, true, "", std::nullopt, "nav", "", std::nullopt}).empty());
     CHECK(has(errors({"", false, true, "", std::nullopt, "k", "", std::nullopt}), "'k' is not a behavior block"));
-    CHECK(has(errors({"", false, true, "", std::nullopt, "", "nav/yy", std::nullopt}), "has no key 'yy'; did you mean 'y'?"));
-    CHECK(has(errors({"", true, false, "", std::nullopt, "nav", "", std::nullopt}), "recording needs tap_record: true"));
+    CHECK(has(errors({"", false, true, "", std::nullopt, "", "nav/yy", std::nullopt}),
+              "has no key 'yy'; did you mean 'y'?"));
+    CHECK(
+        has(errors({"", true, false, "", std::nullopt, "nav", "", std::nullopt}), "recording needs tap_record: true"));
     CHECK(has(errors({"", false, true, "", 1s, "nav", "", std::nullopt}), "period applies to a resource tap"));
-    CHECK(errors({"", false, true, "", std::nullopt, "nav", "", 1s}).empty());  // §6 M9 C4
+    CHECK(errors({"", false, true, "", std::nullopt, "nav", "", 1s}).empty());
     CHECK(has(errors({"", false, true, "", std::nullopt, "", "nav/s", 1s}), "checkpoint applies to a trace tap"));
     CHECK(has(errors({"", false, true, "", std::nullopt, "nav", "", 0s}), "checkpoint must be greater than 0"));
     CHECK(has(errors({"nav.y", false, true, "", std::nullopt, "", "", 1s}), "checkpoint applies to a trace tap"));

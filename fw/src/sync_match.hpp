@@ -1,4 +1,4 @@
-// Matching of a block's sync ports (§4.3): pure decisions over the stamps queued per port, in order per port.
+// Matching of a block's sync ports: pure decisions over the stamps queued per port, in order per port.
 #pragma once
 
 #include <algorithm>

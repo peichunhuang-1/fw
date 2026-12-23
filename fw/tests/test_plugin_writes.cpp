@@ -1,4 +1,4 @@
-// Filesystem plugins with write ports (§4.8, M4 S6): connections into a URI, the plugin's writer thread (never a
+// Filesystem plugins with write ports: connections into a URI, the plugin's writer thread (never a
 // worker, arrival order, exclusive with its lifecycle), the queue set on the connection, drops make it degraded,
 // EOS waits for the writes and ON_EOS, write statistics, load-time errors
 #include <atomic>
@@ -12,12 +12,15 @@
 
 #include <unistd.h>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::wait_until;
 
 std::mutex mu;
 std::vector<std::string> seen;
@@ -97,11 +100,10 @@ void sink(const int&) {}
 
 }  // namespace
 
-FW_REGISTER_FS_PLUGIN(Recorder, PREFIX("rec"),
-    ON(("x", int, trigger, QUEUE(64, drop_newest)), &Recorder::on_x),
-    ON(("s", std::string, trigger, QUEUE(64, drop_newest)), &Recorder::on_s),
-    ON(("c", int, trigger, QUEUE(1, drop_oldest), COALESCE), &Recorder::on_c),
-    ON_EOS(&Recorder::on_eos), ON_CONFIGURE(&Recorder::on_configure));
+FW_REGISTER_FS_PLUGIN(Recorder, PREFIX("rec"), ON(("x", int, trigger, QUEUE(64, drop_newest)), &Recorder::on_x),
+                      ON(("s", std::string, trigger, QUEUE(64, drop_newest)), &Recorder::on_s),
+                      ON(("c", int, trigger, QUEUE(1, drop_oldest), COALESCE), &Recorder::on_c),
+                      ON_EOS(&Recorder::on_eos), ON_CONFIGURE(&Recorder::on_configure));
 FW_REGISTER_FS_PLUGIN(Source, PREFIX("src"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&Source::on_configure));
 FW_REGISTER_ALGORITHM(relay, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(text, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("s", std::string)));
@@ -112,20 +114,9 @@ namespace {
 
 namespace fs = std::filesystem;
 
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_writes_test_" + std::to_string(getpid()));
-    Project() { fs::create_directories(root); }
-    ~Project() { fs::remove_all(root); }
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("writes_test") {}
 };
-
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return f();
-}
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)
@@ -172,7 +163,8 @@ TEST_CASE(writes_run_on_the_plugin_writer_thread_in_order) {
     CHECK(!overlap);
     const auto st = c.stats();
     const auto* w = writes_of(st, "rec://log.txt");
-    CHECK(w && w->writes == 11 && w->bytes == 10 * 4 + 1 && w->dropped == 0 && w->max_queued >= 1 && w->write.count == 11);
+    CHECK(w && w->writes == 11 && w->bytes == 10 * 4 + 1 && w->dropped == 0 && w->max_queued >= 1 &&
+          w->write.count == 11);
     c.shutdown();
 }
 
@@ -251,7 +243,8 @@ TEST_CASE(load_errors) {
         fw::GraphSpec g;
         g.add("r", "relay").add("s", "sink").connect("r.y", "s.x");
         g.edges.back().queue = fw::QueueOverride{4, std::nullopt};
-        CHECK(has(errors(g), "connection 'r.y -> s.x': queue applies to a connection into a URI (a plugin's write port)"));
+        CHECK(has(errors(g),
+                  "connection 'r.y -> s.x': queue applies to a connection into a URI (a plugin's write port)"));
     }
     {
         fw::GraphSpec g;

@@ -1,4 +1,4 @@
-// The type wiki card (UX plan §3.3): what `fw docs show <id> --json --expand` says of a type, as Markdown for the
+// The type wiki card: what `fw docs show <id> --json --expand` says of a type, as Markdown for the
 // editor's preview, and the type list `fw docs list --types --json` gives for picking one. No VS Code imports, so unit
 // tests run in Node. Not a second doc engine: fw reads the headers, this only lays out what it said.
 
@@ -64,17 +64,26 @@ export function readTypeList(stdout: string): TypeSummary[] | string {
   } catch {
     return "fw docs list gave no result";
   }
-  if (doc.fw_docs !== 1) return `this editor reads fw docs format 1, fw gave ${JSON.stringify(doc.fw_docs)}; update the extension or fw`;
+  if (doc.fw_docs !== 1)
+    return `this editor reads fw docs format 1, fw gave ${JSON.stringify(doc.fw_docs)}; update the extension or fw`;
   return arr<Partial<DocType>>(doc.types)
     .filter((t) => typeof t.id === "string")
-    .map((t) => ({ id: t.id!, kind: t.kind ?? "", package: t.package ?? "", wire: t.wire ?? null, description: t.description ?? "" }));
+    .map((t) => ({
+      id: t.id!,
+      kind: t.kind ?? "",
+      package: t.package ?? "",
+      wire: t.wire ?? null,
+      description: t.description ?? "",
+    }));
 }
 
 function fieldsTable(fields: DocField[]): string[] {
   if (fields.length === 0) return [];
   const extra = fields.some((f) => f.unit || f.range || f.key);
-  const out = [extra ? "| Field | Type | Default | Unit | Range | Description |" : "| Field | Type | Default | Description |",
-               extra ? "|---|---|---|---|---|---|" : "|---|---|---|---|"];
+  const out = [
+    extra ? "| Field | Type | Default | Unit | Range | Description |" : "| Field | Type | Default | Description |",
+    extra ? "|---|---|---|---|---|---|" : "|---|---|---|---|",
+  ];
   for (const f of fields) {
     const name = code(f.key && f.key !== f.name ? `${f.name} (${f.key})` : f.name);
     const def = f.default === null ? "—" : code(f.default || '""');
@@ -88,15 +97,21 @@ function fieldsTable(fields: DocField[]): string[] {
 
 function valuesTable(values: DocEnumValue[]): string[] {
   if (values.length === 0) return [];
-  return ["| Value | Number | Description |", "|---|---|---|",
-          ...values.map((v) => `| ${code(v.name)} | ${cell(v.value) || "—"} | ${cell(v.description)} |`)];
+  return [
+    "| Value | Number | Description |",
+    "|---|---|---|",
+    ...values.map((v) => `| ${code(v.name)} | ${cell(v.value) || "—"} | ${cell(v.description)} |`),
+  ];
 }
 
 function typeSection(t: DocType, depth: number): string[] {
   const h = "#".repeat(Math.min(depth, 6));
   const out = [`${h} ${code(t.id || t.cpp || t.name)}`, ""];
   if (t.description) out.push(t.description, "");
-  const facts: [string, string][] = [["Kind", t.kind], ["C++", code(t.cpp)]];
+  const facts: [string, string][] = [
+    ["Kind", t.kind],
+    ["C++", code(t.cpp)],
+  ];
   if (t.package) facts.push(["Package", code(t.package)]);
   if (t.header) facts.push(["Header", code(`#include "${t.header}"`)]);
   if (t.cmake_target) facts.push(["CMake", code(t.cmake_target)]);
@@ -118,7 +133,8 @@ function typeSection(t: DocType, depth: number): string[] {
   const methods = arr<DocType["methods"][number]>(t.methods);
   if (methods.length) {
     out.push(`${h}# Methods`, "");
-    for (const m of methods) out.push(`- ${code(m.signature || m.name)}${m.description ? ` — ${cell(m.description)}` : ""}`);
+    for (const m of methods)
+      out.push(`- ${code(m.signature || m.name)}${m.description ? ` — ${cell(m.description)}` : ""}`);
     out.push("");
   }
   for (const n of arr<DocType>(t.nested_types)) out.push(...typeSection(n, depth + 1));
@@ -133,12 +149,16 @@ export function typeDocMarkdown(stdout: string): { markdown: string; id: string 
   } catch {
     return { error: "fw docs show gave no result" };
   }
-  if (doc.fw_docs !== 1) return { error: `this editor reads fw docs format 1, fw gave ${JSON.stringify(doc.fw_docs)}; update the extension or fw` };
+  if (doc.fw_docs !== 1)
+    return {
+      error: `this editor reads fw docs format 1, fw gave ${JSON.stringify(doc.fw_docs)}; update the extension or fw`,
+    };
   if (typeof doc.error === "string") return { error: doc.error };
   const t = doc.type;
   if (!t || typeof t.id !== "string") return { error: "fw docs show gave no type" };
   const out = typeSection(t, 1);
-  const definition = typeof doc.expanded === "string" ? doc.expanded : typeof doc.compact === "string" ? doc.compact : "";
+  const definition =
+    typeof doc.expanded === "string" ? doc.expanded : typeof doc.compact === "string" ? doc.compact : "";
   if (definition.trim()) out.push("## Definition", "", "```", definition.replace(/\n+$/, ""), "```", "");
   const usedBy = arr<string>(t.used_by);
   if (usedBy.length) out.push("## Used by", "", ...usedBy.map((u) => `- ${code(u)}`), "");

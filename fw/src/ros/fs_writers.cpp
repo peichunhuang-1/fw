@@ -1,4 +1,4 @@
-// Built-in writer plugins (§4.8): out:// and state://, made per type at load time (writer factories). They serialize
+// Built-in writer plugins: out:// and state://, made per type at load time (writer factories). They serialize
 // what they write through the port type's .msg form, so they live with ROS 2.
 //
 //   out://x.mcap    every message appended (zstd chunks), one channel per source ("block.port"); written to
@@ -82,7 +82,9 @@ std::vector<std::uint8_t> to_cdr(const WireCodec& codec, const void* payload) {
     std::vector<std::uint8_t> out;
     codec.to_cdr(
         payload, nullptr,
-        [](void* ctx, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(ctx)->assign(d, d + n); },
+        [](void* ctx, const std::uint8_t* d, std::size_t n) {
+            static_cast<std::vector<std::uint8_t>*>(ctx)->assign(d, d + n);
+        },
         &out);
     return out;
 }
@@ -118,7 +120,7 @@ private:
     uint64_t size_ = 0;
 };
 
-// out:// (§4.8)
+// out://
 class OutPlugin final : public PluginInstance {
 public:
     void call(HandlerKind kind, PluginContext&) override {
@@ -131,7 +133,8 @@ public:
             const AnyMsg& m = *inv.inputs[0];
             const auto src = ctx.source(0);
             try {
-                if (!src.port || !src.port->codec) throw std::runtime_error("no .msg serialization for " + std::string(m.type));
+                if (!src.port || !src.port->codec)
+                    throw std::runtime_error("no .msg serialization for " + std::string(m.type));
                 write(ctx, src.name, src.port->wire, *src.port->codec, m.data.get(), m.stamp);
             } catch (const std::exception& e) {
                 ctx.report(Health::degraded, std::string("a write failed and was dropped: ") + e.what());
@@ -141,7 +144,8 @@ public:
             Responder<AnyWriteFile> res(ra->record);
             const auto& req = *static_cast<const WriteFileData*>(ra->request.data.get());
             try {
-                if (!req.codec) throw std::runtime_error(std::string(req.type) + " has no .msg form; out:// writes .msg types");
+                if (!req.codec)
+                    throw std::runtime_error(std::string(req.type) + " has no .msg form; out:// writes .msg types");
                 write(ctx, "save", req.wire, *req.codec, req.payload.get(), ra->request.stamp);
                 sync();
                 res.reply({ctx.path()});
@@ -173,7 +177,8 @@ private:
             auto s = schemas_.find(type);
             if (s == schemas_.end()) {
                 const std::string def = message_definition(type);
-                if (def.empty()) ctx.warn("no .msg definition found for " + type + "; tools such as Foxglove cannot decode it");
+                if (def.empty())
+                    ctx.warn("no .msg definition found for " + type + "; tools such as Foxglove cannot decode it");
                 mcap::Schema schema(type, "ros2msg", def);
                 writer_.addSchema(schema);
                 s = schemas_.emplace(type, schema.id).first;
@@ -234,7 +239,7 @@ private:
     std::map<std::string, mcap::SchemaId> schemas_;
 };
 
-// state:// (§4.8): "fw-state 1 <pkg/msg/Type>\n" then the CDR of the value
+// state://: "fw-state 1 <pkg/msg/Type>\n" then the CDR of the value
 class StatePlugin final : public PluginInstance {
 public:
     void call(HandlerKind kind, PluginContext& ctx) override {
@@ -263,7 +268,8 @@ public:
             std::getline(f, head);
             const std::string want = "fw-state 1 " + std::string(wire);
             if (head != want)
-                throw std::runtime_error("it holds '" + head + "', expected '" + want + "' (another type, or not a state file)");
+                throw std::runtime_error("it holds '" + head + "', expected '" + want +
+                                         "' (another type, or not a state file)");
             std::vector<std::uint8_t> cdr((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
             auto value = codec->from_cdr(cdr.data(), cdr.size(), nullptr);
             if (!ctx.descriptor().outputs.empty()) ctx.emit_payload(0, std::move(value));
@@ -287,7 +293,8 @@ public:
             Responder<AnyWriteFile> res(ra->record);
             const auto& req = *static_cast<const WriteFileData*>(ra->request.data.get());
             try {
-                if (!req.codec) throw std::runtime_error(std::string(req.type) + " has no .msg form; state:// writes .msg types");
+                if (!req.codec)
+                    throw std::runtime_error(std::string(req.type) + " has no .msg form; state:// writes .msg types");
                 save(ctx, req.wire, *req.codec, req.payload.get());
                 res.reply({ctx.path()});
             } catch (const std::exception& e) {
@@ -345,9 +352,11 @@ BlockDescriptor writer_descriptor(TypeId type, std::size_t depth, QueuePolicy po
 std::vector<std::string> check_out(const BlockDescriptor&, const std::string& path, const std::string& fragment) {
     std::vector<std::string> e;
     if (!ends_with(path, ".mcap") && !ends_with(path, ".yaml"))
-        e.push_back("out://: " + path + ": the format is the extension, .mcap (every message) or .yaml (the latest); "
+        e.push_back("out://: " + path +
+                    ": the format is the extension, .mcap (every message) or .yaml (the latest); "
                     "for another format write a plugin");
-    if (!fragment.empty()) e.push_back("out://: " + path + ": a fragment (#" + fragment + ") does not apply to a file written");
+    if (!fragment.empty())
+        e.push_back("out://: " + path + ": a fragment (#" + fragment + ") does not apply to a file written");
     return e;
 }
 

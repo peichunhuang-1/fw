@@ -1,4 +1,4 @@
-// The shared memory ring between boxes (§4.3 同機快速連線): order, a full ring, latest, larger slots, the doorbell,
+// The shared memory ring between boxes: order, a full ring, latest, larger slots, the doorbell,
 // torn reads, two readers, another process, and the removal of segments a process left. Linux only.
 
 #include <sys/mman.h>
@@ -191,9 +191,7 @@ TEST_CASE(an_unknown_reader_is_refused) {
     threw = false;
     try {
         shm::Reader r(w.name() + ".gone", "rx#stream", bell, false);
-    } catch (const std::runtime_error&) {
-        threw = true;
-    }
+    } catch (const std::runtime_error&) { threw = true; }
     CHECK(threw);
 }
 

@@ -1,4 +1,4 @@
-// An actuator (§4.7), for the manifest test: an algorithm class with WATCHDOG, ON_EMERGENCY and SAFE_STOP, which EMITS
+// An actuator, for the manifest test: an algorithm class with WATCHDOG, ON_EMERGENCY and SAFE_STOP, which EMITS
 // what it sends its device
 #include "fw/fw.hpp"
 

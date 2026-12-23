@@ -51,14 +51,15 @@ std::string agent_dir() {
 // (made by hand, or by an older fw with the umask's mode) is made private.
 bool agent_dir_private(std::string& error) {
     const std::string d = agent_dir();
-    struct stat st {};
+    struct stat st{};
     if (::lstat(d.c_str(), &st) != 0) {
         error = "cannot make " + d + ": " + std::strerror(errno);
         return false;
     }
     if (!S_ISDIR(st.st_mode) || st.st_uid != ::getuid()) {
-        error = d + " is not a folder of this user (another user may have made it): fw_agent's socket is not put there."
-                    " Remove it, or set XDG_RUNTIME_DIR to a folder of your own";
+        error = d +
+                " is not a folder of this user (another user may have made it): fw_agent's socket is not put there."
+                " Remove it, or set XDG_RUNTIME_DIR to a folder of your own";
         return false;
     }
     if ((st.st_mode & 077) != 0 && ::chmod(d.c_str(), 0700) != 0) {
@@ -119,12 +120,12 @@ bool start_agent(std::string& error) {
     posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&fa);
     if (e != 0) {
-        error = "cannot start " + exe + " (" + std::strerror(e) + "); is fw's bin folder on the PATH (source /opt/fw/setup.bash)?";
+        error = "cannot start " + exe + " (" + std::strerror(e) +
+                "); is fw's bin folder on the PATH (source /opt/fw/setup.bash)?";
         return false;
     }
     int st = 0;
-    while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {
-    }
+    while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     return true;
 }
 
@@ -141,7 +142,8 @@ std::unique_ptr<AgentConnection> AgentConnection::open(std::string& error, bool 
         }
     }
     if (fd < 0) {
-        if (error.empty()) error = "fw_agent does not answer on " + agent_socket_path() + " (see " + agent_dir() + "/agent.log)";
+        if (error.empty())
+            error = "fw_agent does not answer on " + agent_socket_path() + " (see " + agent_dir() + "/agent.log)";
         return nullptr;
     }
     return std::unique_ptr<AgentConnection>(new AgentConnection(fd));
@@ -179,7 +181,9 @@ bool AgentConnection::receive(std::string& line, int timeout_ms) {
         }
         int wait = -1;
         if (timeout_ms >= 0) {
-            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline -
+                                                                                    std::chrono::steady_clock::now())
+                                  .count();
             if (left <= 0) return false;
             wait = static_cast<int>(left);
         }
@@ -243,19 +247,19 @@ struct AgentLink::Impl {
     long next_id = 0;                       // proposals waiting for their answer, guarded by mu
     std::map<long, std::string> answered;   // id -> why it failed, empty when it is in the pending layer
     std::set<long> awaited;                 // the ids a propose still waits for: a late answer is not kept
-    // Streams (§6 M9 S5-8): the tap thread queues, the streamer thread writes; reset with each connection
+    // Streams: the tap thread queues, the streamer thread writes; reset with each connection
     std::mutex sq_mu;
     std::condition_variable sq_cv;
     detail::StreamQueue sq;
-    bool streaming = false;               // connected: streamed messages are queued
-    std::set<std::size_t> announced;      // taps whose channel line went out on this connection
-    std::set<std::string> resync;         // trace streams that lost messages: a checkpoint is asked for
+    bool streaming = false;           // connected: streamed messages are queued
+    std::set<std::size_t> announced;  // taps whose channel line went out on this connection
+    std::set<std::string> resync;     // trace streams that lost messages: a checkpoint is asked for
     std::thread streamer;
     // The streamer's state, under sq_mu: a sender wakes it only when it sleeps with nothing queued, or when it
     // gathers and a batch is full; otherwise a wake-up for each message (a thousand a second) costs more than the
     // message
     bool streamer_idle = false, streamer_gathering = false;
-    std::string tappable_sent;            // what the agent was last told the box can stream (link thread)
+    std::string tappable_sent;  // what the agent was last told the box can stream (link thread)
 
     static const char* kind_name(Container::StreamKind k) {
         switch (k) {
@@ -295,10 +299,12 @@ struct AgentLink::Impl {
                     "{\"op\":\"channel\",\"tap\":" + std::to_string(it.tap) + ",\"kind\":\"" + kind_name(it.kind) +
                         "\",\"name\":" + json_string(*it.name) + ",\"trace\":" + (it.trace ? "true" : "false") +
                         ",\"block\":" + json_string(it.ep->block) + ",\"port\":" + json_string(it.ep->port) +
-                        ",\"topic\":" + json_string(it.ep->topic) + ",\"type\":" + json_string(std::string(it.ep->schema)) +
-                        ",\"schema\":" + json_string(schema) + ",\"encoding\":\"cdr\"}\n");
+                        ",\"topic\":" + json_string(it.ep->topic) +
+                        ",\"type\":" + json_string(std::string(it.ep->schema)) + ",\"schema\":" + json_string(schema) +
+                        ",\"encoding\":\"cdr\"}\n");
         const std::string group = it.trace ? "t" + *it.name : "o" + std::to_string(it.tap);
-        if (sq.push(group, it.trace, detail::stream_frame(static_cast<std::uint32_t>(it.tap), it.log_time, it.data, it.size)))
+        if (sq.push(group, it.trace,
+                    detail::stream_frame(static_cast<std::uint32_t>(it.tap), it.log_time, it.data, it.size)))
             resync.insert(*it.name);
         if (streamer_idle || (streamer_gathering && sq.bytes() >= kStreamBatch)) sq_cv.notify_one();
     }
@@ -362,9 +368,13 @@ struct AgentLink::Impl {
         std::string out = "[";
         bool first = true;
         for (const auto& t : control.container->tappables()) {
-            out += std::string(first ? "" : ",") + "{\"kind\":\"" + kind_name(t.kind) + "\",\"name\":" + json_string(t.name) +
-                   ",\"topic\":" + json_string(t.topic) + ",\"type\":" + json_string(t.schema) +
-                   (t.kind == Container::StreamKind::resource ? std::string(",\"period\":") + (t.period ? "true" : "false") : "") + "}";
+            out += std::string(first ? "" : ",") + "{\"kind\":\"" + kind_name(t.kind) +
+                   "\",\"name\":" + json_string(t.name) + ",\"topic\":" + json_string(t.topic) +
+                   ",\"type\":" + json_string(t.schema) +
+                   (t.kind == Container::StreamKind::resource
+                        ? std::string(",\"period\":") + (t.period ? "true" : "false")
+                        : "") +
+                   "}";
             first = false;
         }
         return out + "]";
@@ -375,9 +385,10 @@ struct AgentLink::Impl {
         return c.send(line);
     }
 
-    // An algorithm's proposal (§4.8): sent, then waited for until fw_agent wrote it to the pending layer
+    // An algorithm's proposal: sent, then waited for until fw_agent wrote it to the pending layer
     std::string propose(const std::string& root, const std::string& path, const std::vector<ProposalEntry>& entries) {
-        std::string msg = "{\"op\":\"propose\",\"root\":" + json_string(root) + ",\"path\":" + json_string(path) + ",\"entries\":[";
+        std::string msg = "{\"op\":\"propose\",\"root\":" + json_string(root) + ",\"path\":" + json_string(path) +
+                          ",\"entries\":[";
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& e = entries[i];
             msg += std::string(i ? "," : "") + "{\"key\":" + json_string(e.key) + ",\"value\":" + json_string(e.value) +
@@ -395,7 +406,8 @@ struct AgentLink::Impl {
         lk.unlock();
         const bool sent = send(*c, msg);
         lk.lock();
-        const bool came = sent && cv.wait_for(lk, std::chrono::seconds(5), [&] { return answered.count(id) > 0 || stop.load(); });
+        const bool came = sent && cv.wait_for(lk, std::chrono::seconds(5),
+                                              [&] { return answered.count(id) > 0 || stop.load(); });
         awaited.erase(id);
         const auto a = answered.find(id);
         std::string why = a != answered.end() ? a->second : std::string();
@@ -410,7 +422,8 @@ struct AgentLink::Impl {
         std::string out = "[";
         bool first = true;
         for (const auto& [path, root] : config_held_files()) {
-            out += std::string(first ? "" : ",") + "{\"path\":" + json_string(path) + ",\"root\":" + json_string(root) + ",\"overlay\":[";
+            out += std::string(first ? "" : ",") + "{\"path\":" + json_string(path) + ",\"root\":" + json_string(root) +
+                   ",\"overlay\":[";
             bool f2 = true;
             for (const auto& [k, v] : config_overlay(path)) {
                 out += std::string(f2 ? "" : ",") + "[" + json_string(k) + "," + json_string(v) + "]";
@@ -419,14 +432,15 @@ struct AgentLink::Impl {
             out += "]}";
             first = false;
         }
-        out += "],\"overrides\":[";  // sub-graph instances' config overrides (plan 2026-12-07 §1.3 B): fw params names them
+        out += "],\"overrides\":[";  // sub-graph instances' config overrides: fw params names them
         first = true;
         for (const auto& o : config_held_overrides()) {
-            out += std::string(first ? "" : ",") + "{\"instance\":" + json_string(o.instance) + ",\"file\":" + json_string(o.file) +
-                   ",\"path\":" + json_string(o.path) + ",\"pointer\":" + json_string(o.pointer) + "}";
+            out += std::string(first ? "" : ",") + "{\"instance\":" + json_string(o.instance) +
+                   ",\"file\":" + json_string(o.file) + ",\"path\":" + json_string(o.path) +
+                   ",\"pointer\":" + json_string(o.pointer) + "}";
             first = false;
         }
-        out += "],\"data\":[";  // data files it holds (§4.4): fw data restore leaves them alone
+        out += "],\"data\":[";  // data files it holds: fw data restore leaves them alone
         first = true;
         for (const auto& p : data::data_held_files()) {
             out += std::string(first ? "" : ",") + json_string(p);
@@ -441,20 +455,23 @@ struct AgentLink::Impl {
         try {
             handle_message(c, YAML::Load(line));
         } catch (const std::exception& e) {
-            std::fprintf(stderr, "fw: a message from fw_agent was not understood (%s): %.200s\n", e.what(), line.c_str());
+            std::fprintf(stderr, "fw: a message from fw_agent was not understood (%s): %.200s\n", e.what(),
+                         line.c_str());
         }
     }
 
     void handle_message(AgentConnection& c, const YAML::Node& m) {
         const std::string op = m["op"] ? m["op"].as<std::string>() : "";
         if (op == "check") {
-            const auto r = config_check_set(m["path"].as<std::string>(), m["key"].as<std::string>(), m["value"].as<std::string>());
+            const auto r = config_check_set(m["path"].as<std::string>(), m["key"].as<std::string>(),
+                                            m["value"].as<std::string>());
             std::string errs = "[";
             for (std::size_t i = 0; i < r.errors.size(); ++i) errs += (i ? "," : "") + json_string(r.errors[i]);
             errs += "]";
-            send(c, "{\"op\":\"checked\",\"id\":" + m["id"].as<std::string>() + ",\"held\":" + (r.held ? "true" : "false") +
-                   ",\"errors\":" + errs + ",\"scope\":" + json_string(r.scope) + ",\"group\":" + json_string(r.group) +
-                   ",\"persist\":" + (r.persist ? "true" : "false") + ",\"base\":" + (r.has_base ? json_string(r.base) : "null") + "}");
+            send(c, "{\"op\":\"checked\",\"id\":" + m["id"].as<std::string>() + ",\"held\":" +
+                        (r.held ? "true" : "false") + ",\"errors\":" + errs + ",\"scope\":" + json_string(r.scope) +
+                        ",\"group\":" + json_string(r.group) + ",\"persist\":" + (r.persist ? "true" : "false") +
+                        ",\"base\":" + (r.has_base ? json_string(r.base) : "null") + "}");
         } else if (op == "overlay") {
             std::vector<std::pair<std::string, std::string>> entries;
             for (const auto& e : m["entries"]) entries.emplace_back(e[0].as<std::string>(), e[1].as<std::string>());
@@ -478,20 +495,24 @@ struct AgentLink::Impl {
             else if (m["output"]) why = control.container->set_tap(m["output"].as<std::string>(), record, publish);
             else if (m["trace"]) why = control.container->set_trace_tap(m["trace"].as<std::string>(), record, publish);
             else if (m["key"]) why = control.container->set_key_tap(m["key"].as<std::string>(), record, publish);
-            else why = control.container->set_resource_tap(m["resource"].as<std::string>(), record, publish,
-                                                           std::chrono::duration_cast<Duration>(std::chrono::duration<double>(
-                                                               m["period_s"] ? m["period_s"].as<double>() : 0.0)));
+            else
+                why = control.container->set_resource_tap(
+                    m["resource"].as<std::string>(), record, publish,
+                    std::chrono::duration_cast<Duration>(
+                        std::chrono::duration<double>(m["period_s"] ? m["period_s"].as<double>() : 0.0)));
             send(c, "{\"op\":\"tapped\",\"id\":" + m["id"].as<std::string>() + ",\"error\":" + json_string(why) + "}");
-        } else if (op == "stream") {  // a viewer watches it, or nobody does any more (§6 M9 S5-3)
+        } else if (op == "stream") {  // a viewer watches it, or nobody does any more
             std::string why;
             Container::StreamKind k;
             if (!control.container) why = "box '" + box + "' has no control channel";
-            else if (!kind_of(m["kind"].as<std::string>(), k)) why = "unknown stream kind '" + m["kind"].as<std::string>() + "'";
+            else if (!kind_of(m["kind"].as<std::string>(), k))
+                why = "unknown stream kind '" + m["kind"].as<std::string>() + "'";
             else why = control.container->set_stream(k, m["name"].as<std::string>(), m["on"].as<bool>());
             send(c, "{\"op\":\"tapped\",\"id\":" + m["id"].as<std::string>() + ",\"error\":" + json_string(why) + "}");
-        } else if (op == "resend") {  // a new watcher, or one whose trace lost messages (S5-6)
+        } else if (op == "resend") {  // a new watcher, or one whose trace lost messages
             Container::StreamKind k;
-            if (control.container && kind_of(m["kind"].as<std::string>(), k)) control.container->stream_resend(k, m["name"].as<std::string>());
+            if (control.container && kind_of(m["kind"].as<std::string>(), k))
+                control.container->stream_resend(k, m["name"].as<std::string>());
         } else if (op == "proposed") {
             std::lock_guard<std::mutex> lk(mu);
             const long id = m["id"].as<long>();
@@ -507,7 +528,8 @@ struct AgentLink::Impl {
             std::string error;
             auto c = AgentConnection::open(error);
             if (!c) {
-                if (!reported) std::fprintf(stderr, "fw: %s; online parameter changes wait for it (retrying)\n", error.c_str());
+                if (!reported)
+                    std::fprintf(stderr, "fw: %s; online parameter changes wait for it (retrying)\n", error.c_str());
                 reported = true;
                 std::unique_lock<std::mutex> lk(mu);
                 cv.wait_for(lk, std::chrono::seconds(1), [this] { return stop.load(); });
@@ -517,24 +539,23 @@ struct AgentLink::Impl {
             reported = false;
             std::string sent_files = files_json();
             bool ok = send(*c, "{\"op\":\"hello\",\"role\":\"box\",\"box\":" + json_string(box) + ",\"pid\":" +
-                              std::to_string(::getpid()) + ",\"graph\":" + json_string(control.graph) +
-                              ",\"sha256\":" + json_string(control.sha256) + ",\"launch_pid\":" + launch_pid +
-                              ",\"session\":" + json_string(control.session) +
-                              ",\"files\":" + sent_files + "}");
+                                   std::to_string(::getpid()) + ",\"graph\":" + json_string(control.graph) +
+                                   ",\"sha256\":" + json_string(control.sha256) + ",\"launch_pid\":" + launch_pid +
+                                   ",\"session\":" + json_string(control.session) + ",\"files\":" + sent_files + "}");
             stats_wanted = false;  // the agent says so after this hello
             {
                 std::lock_guard<std::mutex> lk(mu);
                 conn = std::move(c);
             }
             restart_streams(true);  // after conn: the streamer finds where to write
-            cv.notify_all();  // proposals waiting for a connection
+            cv.notify_all();        // proposals waiting for a connection
             while (ok && !stop) {
                 // The files this process reads change when its boxes configure or clean up: told as they change
                 if (std::string now = files_json(); now != sent_files) {
                     ok = send(*conn, "{\"op\":\"files\",\"files\":" + now + "}");
                     sent_files = std::move(now);
                 }
-                // What it can stream changes as its boxes configure (§6 M9 S5-4)
+                // What it can stream changes as its boxes configure
                 if (control.container)
                     if (std::string now = tappable_json(); ok && now != tappable_sent) {
                         ok = send(*conn, "{\"op\":\"tappable\",\"items\":" + now + "}");
@@ -543,16 +564,20 @@ struct AgentLink::Impl {
                 if (stats_wanted && control.container && std::chrono::steady_clock::now() >= next_stats) {
                     next_stats = std::chrono::steady_clock::now() + std::chrono::seconds(1);
                     // The agent forwards this line as it is, so it says whose it is; see its fast path
-                    ok = send(*conn, "{\"op\":\"stats\",\"box\":" + json_string(box) + ",\"pid\":" + std::to_string(::getpid()) +
-                                     ",\"state\":" + json_string(state_name(control.container->state())) +
-                                     ",\"stats\":" + stats_json(control.container->stats()) + "}");
+                    ok = send(*conn, "{\"op\":\"stats\",\"box\":" + json_string(box) +
+                                         ",\"pid\":" + std::to_string(::getpid()) +
+                                         ",\"state\":" + json_string(state_name(control.container->state())) +
+                                         ",\"stats\":" + stats_json(control.container->stats()) + "}");
                 }
                 // What the box tells above is looked at again after every message from the agent (the next round
                 // starts at once) and otherwise once a second: it changes as boxes configure or clean up, files are
                 // reloaded or overlays applied, and a tap period is set; a wake for each would be easy to miss one
                 int wait_ms = 1000;
-                if (stats_wanted && control.container) {  // with nothing to send, next_stats stays behind: receive(0) reads nothing
-                    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(next_stats - std::chrono::steady_clock::now()).count();
+                if (stats_wanted &&
+                    control.container) {  // with nothing to send, next_stats stays behind: receive(0) reads nothing
+                    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          next_stats - std::chrono::steady_clock::now())
+                                          .count();
                     wait_ms = static_cast<int>(std::max<long long>(0, std::min<long long>(left, wait_ms)));
                 }
                 std::string line;
@@ -566,7 +591,8 @@ struct AgentLink::Impl {
     }
 };
 
-AgentLink::AgentLink(std::string box, std::function<void(const std::string&)> reload, BoxControl control) : impl_(std::make_unique<Impl>()) {
+AgentLink::AgentLink(std::string box, std::function<void(const std::string&)> reload, BoxControl control)
+    : impl_(std::make_unique<Impl>()) {
     impl_->control = std::move(control);
     impl_->launch_pid = launch_pid_json();
     impl_->box = std::move(box);
@@ -580,7 +606,8 @@ AgentLink::AgentLink(std::string box, std::function<void(const std::string&)> re
         fw::internal::set_thread_name("fw:stream");
         i->stream_loop();
     });
-    if (i->control.container) i->control.container->set_stream_sink([i](const Container::StreamItem& it) { i->streamed(it); });
+    if (i->control.container)
+        i->control.container->set_stream_sink([i](const Container::StreamItem& it) { i->streamed(it); });
     config_set_proposer([i](const std::string& root, const std::string& path, const std::vector<ProposalEntry>& e) {
         return i->propose(root, path, e);
     });

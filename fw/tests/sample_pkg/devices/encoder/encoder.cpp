@@ -1,4 +1,4 @@
-// A device (§4.7), for the manifest test: its kind, ON_READ and PERIOD, and what it writes; collected from devices/
+// A device, for the manifest test: its kind, ON_READ and PERIOD, and what it writes; collected from devices/
 #include "fw/fw.hpp"
 
 namespace {
@@ -9,5 +9,5 @@ public:
 };
 }  // namespace
 
-FW_REGISTER_DEVICE(Encoder, OUTPUTS(("angle", double)), ON_READ(&Encoder::read), ON(("cmd", double, trigger), &Encoder::write),
-                   PERIOD(5ms));
+FW_REGISTER_DEVICE(Encoder, OUTPUTS(("angle", double)), ON_READ(&Encoder::read),
+                   ON(("cmd", double, trigger), &Encoder::write), PERIOD(5ms));

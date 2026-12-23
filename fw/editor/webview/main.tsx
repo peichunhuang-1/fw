@@ -1,24 +1,33 @@
-import "@xyflow/react/dist/style.css";
-import "./style.css";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { Elsewhere, GraphView, PaletteItem, Problem, RunView, Target, ThreadBudget, ToWebview } from "../shared/protocol";
-import { addSample, NO_LIVE, removeBox, settleAsked } from "../shared/live_stats";
+import { PageGuard, tellPageErrors } from "../../shared/page_guard";
 import type { Live, TapRefused, TapState } from "../shared/live_stats";
-import { answerProbe } from "./test_probe";
-import { groupOnly } from "./group_view";
+import { addSample, NO_LIVE, removeBox, settleAsked } from "../shared/live_stats";
+import type {
+  Elsewhere,
+  GraphView,
+  PaletteItem,
+  Problem,
+  RunView,
+  Target,
+  ThreadBudget,
+  ToWebview,
+} from "../shared/protocol";
+import { Canvas } from "./graph/canvas";
+import type { FileTaps, TapControl, WorldLiveState } from "./graph/contexts";
+import { ElsewhereContext, FileTapContext, RenameContext, TapContext, WorldLiveContext } from "./graph/contexts";
 import { host } from "./graph/host";
 import type { Routes } from "./graph/model";
-import { ElsewhereContext, FileTapContext, RenameContext, TapContext, WorldLiveContext } from "./graph/contexts";
-import type { FileTaps, TapControl, WorldLiveState } from "./graph/contexts";
-import { NO_PARAMS } from "./graph/panels";
-import type { ParamsState } from "./graph/panels";
-import { Canvas } from "./graph/canvas";
 import { Palette } from "./graph/palette";
-import { PageGuard, tellPageErrors } from "./page_guard";
+import type { ParamsState } from "./graph/panels";
+import { NO_PARAMS } from "./graph/panels";
+import { groupOnly } from "./group_view";
+import { answerProbe } from "./test_probe";
+import "@xyflow/react/dist/style.css";
+import "./style.css";
 
-const FOCUS = document.body.dataset.group ?? null;  // a group's own tab (§4.3 groups)
+const FOCUS = document.body.dataset.group ?? null; // a group's own tab
 
 function App() {
   const [graph, setGraph] = useState<GraphView | null>(null);
@@ -26,9 +35,17 @@ function App() {
   const [exposed, setExposed] = useState<Record<string, string[]>>({});
   const [parseError, setParseError] = useState<string | null>(null);
   const [status, setStatus] = useState<{ message: string | null; build: boolean }>({ message: null, build: false });
-  const [palette, setPalette] = useState<{ items: PaletteItem[]; failure: string | null; hint: string | null }>({ items: [], failure: null, hint: null });
+  const [palette, setPalette] = useState<{ items: PaletteItem[]; failure: string | null; hint: string | null }>({
+    items: [],
+    failure: null,
+    hint: null,
+  });
   const [editError, setEditError] = useState<string | null>(null);
-  const [problems, setProblems] = useState<{ problems: Problem[]; budget: ThreadBudget | null; elsewhere: Elsewhere | null }>({ problems: [], budget: null, elsewhere: null });
+  const [problems, setProblems] = useState<{
+    problems: Problem[];
+    budget: ThreadBudget | null;
+    elsewhere: Elsewhere | null;
+  }>({ problems: [], budget: null, elsewhere: null });
   const [fitNonce, setFitNonce] = useState(0);
   const [run, setRun] = useState<RunView | null>(null);
   const [live, setLive] = useState<Live>(NO_LIVE);
@@ -42,14 +59,17 @@ function App() {
   const renaming = useMemo(() => ({ node: renameNow, taken: () => setRenameNow(null) }), [renameNow]);
   const manifestSeen = useRef(false);
   useEffect(() => setAsked((old) => settleAsked(old, live)), [live]);
-  const tapControl = useMemo<TapControl>(() => ({
-    asked,
-    refused,
-    press: (pid, kind, target, which, next) => {
-      setAsked((old) => new Map(old).set(target, next));
-      host.postMessage({ type: "tap", pid, kind, target, which, ...next });
-    },
-  }), [asked, refused]);
+  const tapControl = useMemo<TapControl>(
+    () => ({
+      asked,
+      refused,
+      press: (pid, kind, target, which, next) => {
+        setAsked((old) => new Map(old).set(target, next));
+        host.postMessage({ type: "tap", pid, kind, target, which, ...next });
+      },
+    }),
+    [asked, refused],
+  );
   useEffect(() => {
     const probing = document.body.hasAttribute("data-probe");
     const onMessage = ({ data }: MessageEvent<ToWebview>) => {
@@ -111,42 +131,99 @@ function App() {
   }, []);
   return (
     <div className="page">
-      {graph?.readOnly && <div className="banner" id="read-only">{graph.readOnly}</div>}
-      {parseError && <div className="banner banner-error" id="parse-error">Parse error — showing last valid graph: {parseError}</div>}
+      {graph?.readOnly && (
+        <div className="banner" id="read-only">
+          {graph.readOnly}
+        </div>
+      )}
+      {parseError && (
+        <div className="banner banner-error" id="parse-error">
+          Parse error — showing last valid graph: {parseError}
+        </div>
+      )}
       {status.message && (
         <div className="banner" id="check-status">
           {status.message}
-          {status.build && <button id="status-build" className="tool banner-action" onClick={() => host.postMessage({ type: "build" })}>Build</button>}
+          {status.build && (
+            <button
+              id="status-build"
+              className="tool banner-action"
+              onClick={() => host.postMessage({ type: "build" })}
+            >
+              Build
+            </button>
+          )}
         </div>
       )}
-      {palette.failure && <div className="banner" id="manifest-status">{palette.failure}</div>}
-      {editError && <div className="banner banner-error" id="edit-error">{editError}</div>}
-      {run?.agentFailure && <div className="banner" id="agent-status">{run.agentFailure}</div>}
-      {run?.failure && <div className="banner banner-error" id="run-failure">{run.failure}</div>}
-      {run?.exit && <div className="banner banner-error" id="run-exit">{run.exit}: see its terminal</div>}
+      {palette.failure && (
+        <div className="banner" id="manifest-status">
+          {palette.failure}
+        </div>
+      )}
+      {editError && (
+        <div className="banner banner-error" id="edit-error">
+          {editError}
+        </div>
+      )}
+      {run?.agentFailure && (
+        <div className="banner" id="agent-status">
+          {run.agentFailure}
+        </div>
+      )}
+      {run?.failure && (
+        <div className="banner banner-error" id="run-failure">
+          {run.failure}
+        </div>
+      )}
+      {run?.exit && (
+        <div className="banner banner-error" id="run-exit">
+          {run.exit}: see its terminal
+        </div>
+      )}
       {run?.boxFailures.map((f, i) => (
         <div key={i} className="banner banner-error" data-box-failed={f.box}>
           Box {f.box} {f.started ? `ended with exit code ${f.code}` : "did not start"}: {f.reason ?? "see its terminal"}
           {run.state === "running" && ". The other boxes run on without it."}
         </div>
       ))}
-      {run?.stale && <div className="banner" id="run-stale">Graph modified since launch — restart to apply</div>}
+      {run?.stale && (
+        <div className="banner" id="run-stale">
+          Graph modified since launch — restart to apply
+        </div>
+      )}
       <div className="workspace">
         {FOCUS === null && <Palette items={palette.items} hint={palette.hint} />}
         <div className="canvas">
-          {graph && FOCUS !== null && !groupOnly(graph, FOCUS) && <div className="banner" id="group-gone">The group {FOCUS} has no blocks any more</div>}
+          {graph && FOCUS !== null && !groupOnly(graph, FOCUS) && (
+            <div className="banner" id="group-gone">
+              The group {FOCUS} has no blocks any more
+            </div>
+          )}
           {graph && (FOCUS === null || groupOnly(graph, FOCUS)) && (
             <ReactFlowProvider>
               <TapContext.Provider value={tapControl}>
-              <FileTapContext.Provider value={fileTaps}>
-              <RenameContext.Provider value={renaming}>
-              <WorldLiveContext.Provider value={worldLive}>
-              <ElsewhereContext.Provider value={problems.elsewhere}>
-                <Canvas graph={graph} focus={FOCUS} exposed={exposed} routes={routes} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} target={target} />
-              </ElsewhereContext.Provider>
-              </WorldLiveContext.Provider>
-              </RenameContext.Provider>
-              </FileTapContext.Provider>
+                <FileTapContext.Provider value={fileTaps}>
+                  <RenameContext.Provider value={renaming}>
+                    <WorldLiveContext.Provider value={worldLive}>
+                      <ElsewhereContext.Provider value={problems.elsewhere}>
+                        <Canvas
+                          graph={graph}
+                          focus={FOCUS}
+                          exposed={exposed}
+                          routes={routes}
+                          problems={problems.problems}
+                          budget={problems.budget}
+                          fitNonce={fitNonce}
+                          run={run}
+                          live={live}
+                          params={params}
+                          forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))}
+                          target={target}
+                        />
+                      </ElsewhereContext.Provider>
+                    </WorldLiveContext.Provider>
+                  </RenameContext.Provider>
+                </FileTapContext.Provider>
               </TapContext.Provider>
             </ReactFlowProvider>
           )}
@@ -156,10 +233,16 @@ function App() {
   );
 }
 
-tellPageErrors((e) => host.postMessage(e));
+const tellError = (message: string, stack: string) => host.postMessage({ type: "pageError", message, stack });
+tellPageErrors(tellError);
 // The tests' questions while the page says it could not be drawn: App, which answers them, is gone then
 if (document.body.hasAttribute("data-probe"))
   window.addEventListener("message", ({ data }: MessageEvent<ToWebview>) => {
-    if (data.type === "probe" && document.getElementById("page-error")) void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
+    if (data.type === "probe" && document.getElementById("page-error"))
+      void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
   });
-createRoot(document.getElementById("root")!).render(<PageGuard tell={(e) => host.postMessage(e)}><App /></PageGuard>);
+createRoot(document.getElementById("root")!).render(
+  <PageGuard tell={tellError} safe="The file is not changed" log="fw">
+    <App />
+  </PageGuard>,
+);

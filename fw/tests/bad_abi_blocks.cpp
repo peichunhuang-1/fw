@@ -1,4 +1,4 @@
-// A block library whose descriptor carries another ABI: fw manifest must fail (F4)
+// A block library whose descriptor carries another ABI: fw manifest must fail
 
 #include "fw/fw.hpp"
 
@@ -11,4 +11,5 @@ fw::BlockDescriptor with_other_abi(fw::BlockDescriptor d) {
 }
 }  // namespace
 
-FW_DETAIL_REGISTER(with_other_abi(::fw::detail::build_function<&bad>("bad" FW_DETAIL_CLAUSES(INPUTS(("x", int, trigger)), OUTPUTS(("y", int))))))
+FW_DETAIL_REGISTER(with_other_abi(
+    ::fw::detail::build_function<&bad>("bad" FW_DETAIL_CLAUSES(INPUTS(("x", int, trigger)), OUTPUTS(("y", int))))))

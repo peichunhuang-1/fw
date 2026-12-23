@@ -1,4 +1,4 @@
-# A control-loop group (§4.3 groups) made of these blocks, as New group… writes it (name, period, blocks): what the
+# A control-loop group made of these blocks, as New group… writes it (name, period, blocks): what the
 # editor's groupProblem and groupNameProblem (editor/src/group_check.ts) decide before it is written, and what fw
 # check (check_groups, src/validate.cpp) decides of the file with it. README.md says how the cases are run.
 graph: |
@@ -47,7 +47,7 @@ cases:
   - case: PERIOD starts the cycle, and the trigger input comes from inside the group
     group: [traj, sink]
     expect: ok
-  - case: an actuator's emergency input may come from outside the group (§4.7)
+  - case: an actuator's emergency input may come from outside the group
     group: [traj, estop]
     expect: ok
   - case: a trigger input from outside the group

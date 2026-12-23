@@ -20,7 +20,7 @@ std::uint64_t process_run_id() {
     static const std::uint64_t id = [] {
         std::random_device rd;
         std::uint64_t v = 0;
-        while (v == 0) v = (std::uint64_t{rd()} << 32) ^ rd();  // 0 is the legacy envelope layout's run
+        while (v == 0) v = (std::uint64_t{rd()} << 32) ^ rd();  // 0: none
         return v;
     }();
     return id;
@@ -97,7 +97,7 @@ std::string session(const std::string& root, const std::string& graph_file, std:
         if (!usable_id(id)) return "FW_SESSION '" + id + "' is not a folder name";
         const std::string dir = session_dir(root, id);
         std::error_code ec;
-        if (!fs::is_directory(dir, ec))  // the launch file makes it (S1-10): a wrong FW_SESSION is not guessed at
+        if (!fs::is_directory(dir, ec))  // the launch file makes it: a wrong FW_SESSION is not guessed at
             return "FW_SESSION is '" + id + "' but " + dir + " does not exist (the generated launch file makes it)";
         s.id = id;
         s.dir = dir;

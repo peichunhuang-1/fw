@@ -35,18 +35,28 @@ public:
         pending_key_ = true;
         return *this;
     }
-    Json& val(const std::string& s) { return scalar([&] { quote(s); }); }
+    Json& val(const std::string& s) {
+        return scalar([&] { quote(s); });
+    }
     Json& val(const char* s) { return s ? val(std::string(s)) : null(); }
-    Json& val(bool b) { return scalar([&] { out_ += b ? "true" : "false"; }); }
-    Json& val(long long n) { return scalar([&] { out_ += std::to_string(n); }); }
+    Json& val(bool b) {
+        return scalar([&] { out_ += b ? "true" : "false"; });
+    }
+    Json& val(long long n) {
+        return scalar([&] { out_ += std::to_string(n); });
+    }
     Json& val(std::size_t n) { return val(static_cast<long long>(n)); }
     Json& val(int n) { return val(static_cast<long long>(n)); }
     Json& val(double d) {  // JSON has no infinity or NaN: null
         return std::isfinite(d) ? scalar([&] { out_ += detail::param_text(d); }) : null();
     }
-    Json& null() { return scalar([&] { out_ += "null"; }); }
+    Json& null() {
+        return scalar([&] { out_ += "null"; });
+    }
     template <class T>
-    Json& opt(const std::optional<T>& v) { return v ? val(*v) : null(); }
+    Json& opt(const std::optional<T>& v) {
+        return v ? val(*v) : null();
+    }
     Json& names(const std::vector<std::string>& v) {
         arr();
         for (const auto& s : v) val(s);
@@ -196,7 +206,7 @@ struct TypeEntry {
     std::string wire;
     bool stamped = false;
     std::string view;
-    std::string cpp, file;  // FW_REGISTER_TYPE / FW_PARAMS: C++ spelling, registration file (M6 / M8 supplement A2)
+    std::string cpp, file;      // FW_REGISTER_TYPE / FW_PARAMS: C++ spelling, registration file
     std::string public_header;  // installed public include path (<pkg>/types/... or <pkg>/params/...)
     std::vector<std::string> enum_names;
     bool has_declared_enum = false;
@@ -204,8 +214,7 @@ struct TypeEntry {
 
 std::string derive_public_header(const std::string& package, const std::string& rel_file) {
     if (package.empty() || rel_file.empty()) return {};
-    if (rel_file.rfind("types/", 0) == 0 || rel_file.rfind("params/", 0) == 0)
-        return package + "/" + rel_file;
+    if (rel_file.rfind("types/", 0) == 0 || rel_file.rfind("params/", 0) == 0) return package + "/" + rel_file;
     return {};
 }
 
@@ -215,7 +224,7 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
     j.obj();
     j.key("name").val(d.name);
     j.key("kind").val(kind_name(d.kind));
-    j.key("bt_kind").val(bt_kind_name(d.bt_kind));  // a BT algorithm: tree files only (§4.13)
+    j.key("bt_kind").val(bt_kind_name(d.bt_kind));  // a BT algorithm: tree files only
     j.key("source");
     if (d.source_file.empty()) {
         j.null();
@@ -225,7 +234,7 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
     j.key("inputs").arr();
     for (const auto& p : d.inputs) {
         j.obj().key("name").val(p.name).key("type").val(tid(p.type)).key("trigger").val(trigger_name(p.trigger));
-        j.key("inout").val(p.inout);  // BT algorithms: fw::InOut<T> (§4.13)
+        j.key("inout").val(p.inout);  // BT algorithms: fw::InOut<T>
         j.key("queue");
         if (p.queue) {
             j.obj().key("depth").val(p.queue->depth);
@@ -233,20 +242,31 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         } else {
             j.null();
         }
-        j.key("coalesce").val(p.coalesce);  // COALESCE (§4.8): an item replaced in the queue is superseded, not lost
+        j.key("coalesce").val(p.coalesce);  // COALESCE: an item replaced in the queue is superseded, not lost
         max_wait(j, p.max_wait);
         j.key("init").val(p.init.has_value());
         j.key("params");  // a parameter port: its structure (the manifest's "params")
         p.params ? j.val(tid(p.params->type)) : j.null();
-        j.key("generic").val(p.generic);  // the type is the block instance's T (§4.6): fits any type until connected
-        j.key("watchdog_ns");  // actuators (§4.7): WATCHDOG(port, d)
+        j.key("generic").val(p.generic);  // the type is the block instance's T: fits any type until connected
+        j.key("watchdog_ns");             // actuators: WATCHDOG(port, d)
         p.watchdog ? j.val(ns(*p.watchdog)) : j.null();
         j.end();
     }
     j.end();
     j.key("outputs").arr();
     for (const auto& p : d.outputs)
-        j.obj().key("name").val(p.name).key("type").val(tid(p.type)).key("stream").opt(p.stream).key("guaranteed").val(p.guaranteed).key("generic").val(p.generic).end();
+        j.obj()
+            .key("name")
+            .val(p.name)
+            .key("type")
+            .val(tid(p.type))
+            .key("stream")
+            .opt(p.stream)
+            .key("guaranteed")
+            .val(p.guaranteed)
+            .key("generic")
+            .val(p.generic)
+            .end();
     j.end();
     j.key("calls").arr();
     for (const auto& c : d.calls) {
@@ -256,9 +276,24 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         j.end();
     }
     j.end();
-    j.key("resources").arr();  // §4.4
+    j.key("resources").arr();
     for (const auto& r : d.resources)
-        j.obj().key("name").val(r.name).key("type").val(tid(r.type)).key("write").val(r.write).key("nonblocking").val(r.nonblocking).key("cow").val(r.cow != nullptr).key("file").val(r.file).key("store").val(r.save != nullptr).end();
+        j.obj()
+            .key("name")
+            .val(r.name)
+            .key("type")
+            .val(tid(r.type))
+            .key("write")
+            .val(r.write)
+            .key("nonblocking")
+            .val(r.nonblocking)
+            .key("cow")
+            .val(r.cow != nullptr)
+            .key("file")
+            .val(r.file)
+            .key("store")
+            .val(r.save != nullptr)
+            .end();
     j.end();
     j.key("serves").arr();
     for (const auto& s : d.serves) {
@@ -291,7 +326,7 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         h.call_port ? j.val(d.calls.at(*h.call_port).name) : j.null();
         j.key("serve_port");
         h.serve_port ? j.val(d.serves.at(*h.serve_port).name) : j.null();
-        j.key("emergency").val(h.emergency);  // actuators: ON_EMERGENCY (§4.7)
+        j.key("emergency").val(h.emergency);  // actuators: ON_EMERGENCY
         j.end();
     }
     j.end();
@@ -303,10 +338,10 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
     else j.null();
     max_wait(j, d.options.max_wait);
     j.end();
-    j.key("prefix");  // filesystem plugins (§4.8): x:// -> <project root>/x/
+    j.key("prefix");  // filesystem plugins: x:// -> <project root>/x/
     d.kind == BlockKind::fs_plugin ? j.val(d.prefix) : j.null();
-    j.key("one_instance").val(d.one_instance);  // ONE_INSTANCE: one instance per file in the graph (§4.8)
-    j.key("watches_file").val(d.watches_file);  // ON_FILE_CHANGED: the box watches its file (hot reload, §4.8)
+    j.key("one_instance").val(d.one_instance);  // ONE_INSTANCE: one instance per file in the graph
+    j.key("watches_file").val(d.watches_file);  // ON_FILE_CHANGED: the box watches its file (hot reload)
     j.key("ros");
     if (runs_handlers(d.kind) || d.kind == BlockKind::driver || d.kind == BlockKind::fs_plugin ||
         d.kind == BlockKind::resource) {
@@ -320,7 +355,8 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
             if (r.qos.reliability) j.val(*r.qos.reliability == Reliability::reliable ? "reliable" : "best_effort");
             else j.null();
             j.key("depth").opt(r.qos.depth).key("durability");
-            if (r.qos.durability) j.val(*r.qos.durability == Durability::transient_local ? "transient_local" : "volatile");
+            if (r.qos.durability)
+                j.val(*r.qos.durability == Durability::transient_local ? "transient_local" : "volatile");
             else j.null();
             j.end().key("static").val(r.static_).end();
         }
@@ -403,7 +439,7 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
         if (t.public_header.empty()) t.public_header = derive_public_header(in.package, t.file);
     }
 
-    // Parameter structures of the ports (§4.8), nested ones too: the editor's forms
+    // Parameter structures of the ports, nested ones too: the editor's forms
     std::map<std::string, const ParamsSchema*> schemas;
     std::function<void(const ParamsSchema*)> add_schema = [&](const ParamsSchema* s) {
         if (!s || !schemas.emplace(tid(s->type), s).second) return;
@@ -441,7 +477,7 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
         type_or_null(j, t.file);
         j.key("public_header");
         type_or_null(j, t.public_header);
-        j.key("enum");  // a FW_ENUM type: its names, in declaration order (§4.13)
+        j.key("enum");  // a FW_ENUM type: its names, in declaration order
         if (const auto* e = registry.find_enum(name)) {
             std::vector<std::string> names;
             for (const auto& v : e->values) names.push_back(v.first);
@@ -461,8 +497,14 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
     for (const auto& [name, s] : schemas) {
         j.obj().key("type").val(name).key("hardware").val(s->hardware).key("groups").arr();
         for (const auto& g : s->groups)
-            j.obj().key("name").val(g.name).key("persist").val(g.persist == Persist::ask ? "ask" : "never")
-                .key("apply_immediate").val(g.apply_immediate).end();
+            j.obj()
+                .key("name")
+                .val(g.name)
+                .key("persist")
+                .val(g.persist == Persist::ask ? "ask" : "never")
+                .key("apply_immediate")
+                .val(g.apply_immediate)
+                .end();
         j.end().key("fields").arr();
         for (const auto& f : s->fields) {
             j.obj().key("key").val(f.key).key("group").val(f.group).key("type").val(f.type).key("default");
@@ -483,7 +525,8 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
     };
     j.key("subgraphs").names(sorted_copy(in.subgraphs));
     auto interfaces = in.subgraph_interfaces;
-    std::sort(interfaces.begin(), interfaces.end(), [](const ManifestSubgraph& a, const ManifestSubgraph& b) { return a.path < b.path; });
+    std::sort(interfaces.begin(), interfaces.end(),
+              [](const ManifestSubgraph& a, const ManifestSubgraph& b) { return a.path < b.path; });
     j.key("subgraph_interfaces").arr();
     for (const auto& s : interfaces) {
         j.obj().key("path").val(s.path).key("description").val(s.description).key("blocks").obj();

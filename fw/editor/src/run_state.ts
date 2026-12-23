@@ -1,10 +1,9 @@
-// What the Run and Stop buttons show (§4.9). Separate from VS Code so that a test can run it. The agent tells what runs;
+// What the Run and Stop buttons show. Separate from VS Code so that a test can run it. The agent tells what runs;
 // the process we started only covers the time before its boxes appear and after they are gone.
 import * as crypto from "node:crypto";
+import type { BoxFailure, CrashRecord, RunView } from "../shared/protocol";
 import type { BoxInfo } from "./agent_client";
 import type { SubFile } from "./check";
-import type { CrashRecord } from "../shared/protocol";
-import type { BoxFailure, RunView } from "../shared/protocol";
 
 export function runView(input: {
   childAlive: boolean;
@@ -34,7 +33,7 @@ export function runView(input: {
     failure: input.failure,
     agentFailure: input.agentFailure,
     crashes: input.crashes,
-    recording: live ? boxes.find((b) => b.session)?.session ?? null : null,
+    recording: live ? (boxes.find((b) => b.session)?.session ?? null) : null,
     records: live && boxes.some((b) => !input.recorders || input.recorders.includes(b.box)),
   };
 }

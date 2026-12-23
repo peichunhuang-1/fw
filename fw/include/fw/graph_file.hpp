@@ -1,10 +1,9 @@
 #pragma once
 
-// The graph file (appendix B): YAML parsed into the GraphSpec the load-time checks and the containers use.
+// The graph file: YAML parsed into the GraphSpec the load-time checks and the containers use.
 //
 // Unknown keys are errors (with a "did you mean" hint, never corrected), every error carries file:line:col, and
-// all errors are reported at once. Keys whose feature arrives later in M3 or with M4 are errors that name it;
-// on_crash: restart parses but warns that fw_agent (M4) carries it out.
+// all errors are reported at once.
 
 #include <map>
 #include <memory>
@@ -21,7 +20,7 @@ namespace fw {
 struct GraphFile {
     GraphSpec spec;
     std::string path;          // the file as given
-    std::string project_root;  // nearest folder above the file with a package.xml (§5 project structure)
+    std::string project_root;  // nearest folder above the file with a package.xml
     std::string runtime_root;  // writable runtime directory (FW_RUNTIME_DIR); equals project_root in dev workspaces
     // of the file's bytes, and of every sub-graph file it places when it places any: a generated launch file names
     // the graph it was made from (spec.file_sha256 stays the graph file's own)
@@ -36,7 +35,7 @@ struct GraphFile {
     // Where the graph's items are written, for diagnostics: "block:<name>", "box:<name>", "resource:<name>",
     // "edge:<from> -> <to>"; line and column are 1-based
     std::map<std::string, std::pair<int, int>> positions;
-    // Sub-graphs placed in the graph (plan 2026-12-03 UX §2), expanded into spec: each instance with its ports, and
+    // Sub-graphs placed in the graph, expanded into spec: each instance with its ports, and
     // where each flattened block, group and resource was written (by its flattened name)
     std::vector<SubgraphInstance> subgraphs;
     std::map<std::string, SubgraphOrigin> origins;
@@ -52,7 +51,7 @@ struct GraphFileResult {
     std::vector<std::string> warnings;
     std::vector<Diagnostic> diagnostics;  // the same, with their line and column
     // The tree files the graph's blocks name (relative to graphs/) that parsed without errors, set even when the graph
-    // has errors (the editor shows a tree whatever the graph around it says, §4.13)
+    // has errors (the editor shows a tree whatever the graph around it says)
     std::map<std::string, std::shared_ptr<const TreeSpec>> trees;
 };
 

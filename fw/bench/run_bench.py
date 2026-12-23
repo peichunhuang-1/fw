@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs fw's benchmark suite and writes one bench_report.json (plan 2026-12-03 benchmark §1, §5 Phase 0).
+"""Runs fw's benchmark suite and writes one bench_report.json.
 
     bench/run_bench.py [--build <dir>] [--profile quick|standard|soak] [--suite <name>]... [-o bench_report.json]
                        [--allow-debug] [--soak-hours H] [--list]
@@ -42,27 +42,65 @@ SCHEMA = "fw-bench-report/1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 FW_ROOT = os.path.dirname(HERE)
 
-# name -> (program, args per profile, the plan's suite it belongs to, structured)
+# name -> (program, args per profile, the suite it belongs to, whether it writes a report as JSON)
 # A profile missing from the args map does not run that benchmark.
 SUITES = {
-    "calibrate": ("bench_calibrate", {"quick": ["--seconds", "3"], "standard": ["--seconds", "10"],
-                                      "soak": ["--seconds", "10"]}, "calibration", True),
-    # Suite 1: stability and real-time (Phase 1)
-    "group_rt": ("bench_group_rt", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite1", True),
-    "intrabox": ("bench_intrabox", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite1", True),
-    "crossbox": ("bench_crossbox", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite1", True),
-    # Suite 2: memory (Phase 2)
-    "memory_audit": ("bench_memory_audit", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite2", True),
+    "calibrate": (
+        "bench_calibrate",
+        {"quick": ["--seconds", "3"], "standard": ["--seconds", "10"], "soak": ["--seconds", "10"]},
+        "calibration",
+        True,
+    ),
+    # Suite 1: stability and real-time
+    "group_rt": (
+        "bench_group_rt",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite1",
+        True,
+    ),
+    "intrabox": (
+        "bench_intrabox",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite1",
+        True,
+    ),
+    "crossbox": (
+        "bench_crossbox",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite1",
+        True,
+    ),
+    # Suite 2: memory
+    "memory_audit": (
+        "bench_memory_audit",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite2",
+        True,
+    ),
     "memory_soak": ("bench_memory_soak", {"soak": []}, "suite2", True),
-    # Suite 3 and 4: CPU (Phase 3)
-    "cpu_preload": ("bench_cpu_preload", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite3", True),
-    "cpu_sustained": ("bench_cpu_sustained", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]}, "suite3", True),
-    "cpu_burst": ("bench_cpu_burst", {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"],
-                                      "soak": ["--profile", "soak"]}, "suite4", True),
-    # The point benchmarks of the 2026-11-13 review, kept as text
-    "hot": ("bench_hot", {"standard": []}, "legacy", False),
-    "tap": ("bench_tap", {"standard": []}, "legacy", False),
-    "fusion": ("bench_fusion", {"standard": []}, "legacy", False),
+    # Suite 3 and 4: CPU
+    "cpu_preload": (
+        "bench_cpu_preload",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite3",
+        True,
+    ),
+    "cpu_sustained": (
+        "bench_cpu_sustained",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite3",
+        True,
+    ),
+    "cpu_burst": (
+        "bench_cpu_burst",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"], "soak": ["--profile", "soak"]},
+        "suite4",
+        True,
+    ),
+    # One question each, answered in text
+    "hot": ("bench_hot", {"standard": []}, "text", False),
+    "tap": ("bench_tap", {"standard": []}, "text", False),
+    "fusion": ("bench_fusion", {"standard": []}, "text", False),
 }
 
 
@@ -136,7 +174,10 @@ def capabilities():
 def limit(which):
     try:
         soft, hard = resource.getrlimit(which)
-        f = lambda v: None if v == resource.RLIM_INFINITY else v
+
+        def f(v):
+            return None if v == resource.RLIM_INFINITY else v
+
         return {"soft": f(soft), "hard": f(hard)}
     except (ValueError, OSError):
         return None
@@ -157,7 +198,10 @@ def abi_version():
 def fingerprint(build, cache):
     cmdline = read("/proc/cmdline")
     kernel_v = platform.version()
-    git = lambda *a: sh(["git", "-C", FW_ROOT, *a])
+
+    def git(*a):
+        return sh(["git", "-C", FW_ROOT, *a])
+
     compiler = cache.get("CMAKE_CXX_COMPILER", "")
     libc = platform.libc_ver()
     return {
@@ -194,7 +238,7 @@ def run_one(build, name, program, args, timeout):
     exe = os.path.join(build, program)
     entry = {"name": name, "program": program, "args": args}
     if not os.path.exists(exe):
-        entry["skipped"] = "not built (" + program + "): its phase of the benchmark plan is not implemented yet"
+        entry["skipped"] = "not built (" + program + ")"
         return entry
     with tempfile.NamedTemporaryFile(prefix="fw_bench_", suffix=".json", delete=False) as tf:
         json_path = tf.name
@@ -219,10 +263,10 @@ def run_one(build, name, program, args, timeout):
     else:
         for line in out.splitlines():
             if line.startswith("BENCH_JSON "):
-                result = json.loads(line[len("BENCH_JSON "):])
+                result = json.loads(line[len("BENCH_JSON ") :])
     if result is not None:
         entry["result"] = result
-    entry["stdout"] = "\n".join(l for l in out.splitlines() if not l.startswith("BENCH_JSON "))[-20000:]
+    entry["stdout"] = "\n".join(line for line in out.splitlines() if not line.startswith("BENCH_JSON "))[-20000:]
     return entry
 
 
@@ -239,7 +283,7 @@ def main():
     a = ap.parse_args()
 
     if a.list:
-        for name, (prog, args, suite, structured) in SUITES.items():
+        for name, (prog, args, suite, _structured) in SUITES.items():
             built = os.path.exists(os.path.join(a.build, prog))
             print(f"{name:14} {suite:12} {prog:22} profiles: {','.join(args):22} {'built' if built else 'not built'}")
         return 0
@@ -251,9 +295,11 @@ def main():
     build_type = cache.get("CMAKE_BUILD_TYPE", "")
     release = build_type in ("Release", "RelWithDebInfo")
     if not release and not a.allow_debug:
-        print(f"run_bench: {a.build} is a '{build_type or 'no build type'}' build; benchmark numbers come from a Release "
-              "build (cmake -DCMAKE_BUILD_TYPE=Release). --allow-debug writes the report anyway, marked release: false.",
-              file=sys.stderr)
+        print(
+            f"run_bench: {a.build} is a '{build_type or 'no build type'}' build; benchmark numbers come from a Release "
+            "build (cmake -DCMAKE_BUILD_TYPE=Release). --allow-debug writes the report anyway, marked release: false.",
+            file=sys.stderr,
+        )
         return 1
 
     unknown = [s for s in a.suite if s not in SUITES]
@@ -273,7 +319,9 @@ def main():
         "env": fingerprint(a.build, cache),
         "benches": [],
     }
-    print(f"run_bench: profile {a.profile}, {len(names)} benchmark(s), build {a.build} ({build_type or 'no build type'})")
+    print(
+        f"run_bench: profile {a.profile}, {len(names)} benchmark(s), build {a.build} ({build_type or 'no build type'})"
+    )
     for name in names:
         prog, args, suite, structured = SUITES[name]
         bargs = list(args.get(a.profile, args.get("standard", [])))
@@ -296,8 +344,10 @@ def main():
 
     cal = next((b for b in report["benches"] if b["name"] == "calibrate"), None)
     cal_ok = bool(cal and cal.get("exit_code") == 0 and "result" in cal)
-    report["calibration"] = {"ok": cal_ok,
-                             "why": None if cal_ok else (cal or {}).get("skipped") or "bench_calibrate failed its checks"}
+    report["calibration"] = {
+        "ok": cal_ok,
+        "why": None if cal_ok else (cal or {}).get("skipped") or "bench_calibrate failed its checks",
+    }
     with open(a.out, "w") as f:
         json.dump(report, f, indent=1, sort_keys=False)
         f.write("\n")

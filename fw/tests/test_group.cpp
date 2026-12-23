@@ -1,8 +1,8 @@
-// Devices that read and control-loop groups (§4.3 groups, §4.7): a device outside a group (registered PERIOD, the
+// Devices that read and control-loop groups: a device outside a group (registered PERIOD, the
 // graph's period:, ctx.eos(), latest inputs); a group's cycle (its devices read first, PERIOD handlers once a cycle,
 // members in order on the group's own thread, writes to its device in the same cycle, outputs to the outside
-// dispatched as usual, latest inputs from anywhere); an open loop of PERIOD alone; a member that throws; a device's EOS;
-// deactivate; a resource the group waits for; overruns; an emergency from outside; and the load-time checks.
+// dispatched as usual, latest inputs from anywhere); an open loop of PERIOD alone; a member that throws; a device's
+// EOS; deactivate; a resource the group waits for; overruns; an emergency from outside; and the load-time checks.
 
 #include <algorithm>
 #include <atomic>
@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
@@ -20,8 +21,11 @@ using namespace std::chrono_literals;
 
 namespace {
 
+using fwtest::wait_until;
+
 std::mutex mu;
-std::vector<std::string> events;  // "sample:<n>", "scale:<n>", "cmd:<n>", "write:<n>", "stop:<reason>", "deactivate", ...
+std::vector<std::string>
+    events;  // "sample:<n>", "scale:<n>", "cmd:<n>", "write:<n>", "stop:<reason>", "deactivate", ...
 std::vector<std::thread::id> threads_of;  // per event
 std::atomic<int> samples{0};
 std::atomic<int> eos_after{0};  // 0: never
@@ -109,7 +113,7 @@ struct Motor {  // the actuator: it sends the arm what it is told, 0 to stop
     void on_deactivate() { note("deactivate"); }
 };
 
-struct StopMotor {  // an actuator with an emergency input, which may come from outside its group (§4.7)
+struct StopMotor {  // an actuator with an emergency input, which may come from outside its group
     void on_cmd(const int& v, fw::Optional<int>& out) {
         note("cmd:" + std::to_string(v));
         out = v;
@@ -157,15 +161,6 @@ FW_REGISTER_DRIVER(counter, OUTPUTS(("out", int)));
 
 namespace {
 
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
-
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)
         if (s.find(part) != std::string::npos) return true;
@@ -183,7 +178,8 @@ fw::GraphSpec loop_graph(fw::Duration period = fw::Duration(10ms)) {
     fw::GraphSpec::Group gr;
     gr.name = "arm_loop";
     gr.period = period;
-    gr.blocks = {"m", "pid", "arm"};  // listed in any order: a cycle reads its devices first, then the connections' order
+    gr.blocks = {"m", "pid",
+                 "arm"};  // listed in any order: a cycle reads its devices first, then the connections' order
     g.groups.push_back(gr);
     return g;
 }
@@ -203,7 +199,8 @@ TEST_CASE(device_registration) {
         CHECK(a->handlers[0].kind == fw::HandlerKind::period && a->handlers[0].period &&
               a->handlers[0].period->period == fw::Duration(20ms));
         CHECK(a->handlers[0].emits == std::vector<std::size_t>{0});
-        CHECK(a->handlers[1].kind == fw::HandlerKind::data && a->handlers[1].trigger_ports == std::vector<std::size_t>{0});
+        CHECK(a->handlers[1].kind == fw::HandlerKind::data &&
+              a->handlers[1].trigger_ports == std::vector<std::size_t>{0});
     }
     const auto* t = fw::Registry::instance().find("Ticker");
     CHECK(t && t->kind == fw::BlockKind::device && !t->handlers[0].period);
@@ -225,7 +222,7 @@ TEST_CASE(a_device_outside_a_group_reads_on_its_period) {
     const int n = count_prefix("sample:");
     CHECK(n >= 6 && n <= 12);
     CHECK(count_prefix("out:") >= n - 1);
-    {  // on a thread of its own (§4.7): not a worker's, which run the outside block
+    {  // on a thread of its own: not a worker's, which run the outside block
         std::lock_guard<std::mutex> lk(mu);
         std::thread::id reader, worker;
         bool one = true;
@@ -299,11 +296,12 @@ TEST_CASE(a_cycle_reads_computes_and_writes_in_order_on_the_group_thread) {
     bool in_order = true;
     for (int k = 0; k < n && 4 * k + 3 < static_cast<int>(e.size()); ++k) {
         const std::string v = std::to_string(k + 1);
-        in_order = in_order && e[4 * k] == "sample:" + v && e[4 * k + 1] == "scale:" + v && e[4 * k + 2] == "cmd:" + v &&
-                   e[4 * k + 3] == "write:" + v;
+        in_order = in_order && e[4 * k] == "sample:" + v && e[4 * k + 1] == "scale:" + v &&
+                   e[4 * k + 2] == "cmd:" + v && e[4 * k + 3] == "write:" + v;
     }
     CHECK(in_order);
-    CHECK(e.size() >= 3 && e[e.size() - 3] == "stop:deactivate" && e[e.size() - 2] == "write:0" && e.back() == "deactivate");
+    CHECK(e.size() >= 3 && e[e.size() - 3] == "stop:deactivate" && e[e.size() - 2] == "write:0" &&
+          e.back() == "deactivate");
     bool one_thread = true;
     for (std::size_t k = 1; k + 3 < th.size(); ++k) one_thread = one_thread && th[k] == th[0];
     CHECK(one_thread && th[0] != std::this_thread::get_id());
@@ -370,7 +368,8 @@ TEST_CASE(a_member_that_throws_cuts_the_cycle_and_stops_the_actuators) {
     c.deactivate();
     const auto e = taken();
     const auto at = std::find(e.begin(), e.end(), "sample:3");
-    CHECK(at != e.end() && at + 3 < e.end() && *(at + 1) == "stop:error" && *(at + 2) == "write:0" && *(at + 3) == "sample:4");
+    CHECK(at != e.end() && at + 3 < e.end() && *(at + 1) == "stop:error" && *(at + 2) == "write:0" &&
+          *(at + 3) == "sample:4");
     CHECK(group(c.stats(), "arm_loop")->aborted == 1);
     c.shutdown();
 }
@@ -397,7 +396,7 @@ TEST_CASE(the_group_waits_for_a_resource_held_outside) {
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     CHECK(wait_until([] { return samples >= 3; }));
     const int before = samples;
-    c.push("h.x", fw::make_msg(1, fw::Time{1}));  // holds the bus for 30 ms
+    c.push("h.x", fw::make_msg(1, fw::Time{1}));               // holds the bus for 30 ms
     CHECK(wait_until([&] { return samples >= before + 5; }));  // and the group goes on afterwards
     c.deactivate();
     const auto s = c.stats();
@@ -497,8 +496,9 @@ TEST_CASE(load_checks) {
         gr.period = fw::Duration(10ms);
         gr.blocks = {"arm", "o"};
         g.groups.push_back(gr);
-        CHECK(has(errors(g), "connection 'm2.out -> arm.cmd': 'arm' runs in group 'arm_loop', and its trigger input comes "
-                             "from outside it"));
+        CHECK(has(errors(g),
+                  "connection 'm2.out -> arm.cmd': 'arm' runs in group 'arm_loop', and its trigger input comes "
+                  "from outside it"));
     }
     {  // the group's name
         fw::GraphSpec g;

@@ -10,20 +10,25 @@ import { useEffect, useRef } from "react";
 export function withFocus(edges: Edge[], lit: Set<string>, raised: Set<string> = new Set()): Edge[] {
   if (lit.size === 0 && raised.size === 0) return edges;
   const dim = (e: Edge) => lit.size > 0 && !lit.has(e.id);
-  const copies = edges.filter((e) => lit.has(e.id) || raised.has(e.id)).map((e): Edge => {
-    const own = (e.className ?? "").split(" ").filter(Boolean);
-    return {
-      ...e,
-      id: `lit:${e.id}`,
-      className: (lit.has(e.id) ? ["edge-lit", ...(e.selected ? ["edge-pinned"] : []), ...own.map((c) => `lit-${c}`)] : ["edge-raised", ...own, ...(dim(e) ? ["edge-dim"] : [])]).join(" "),
-      selected: false,
-      selectable: false,
-      focusable: false,
-      deletable: false,
-      interactionWidth: 0,
-      zIndex: 2000,
-    };
-  });
+  const copies = edges
+    .filter((e) => lit.has(e.id) || raised.has(e.id))
+    .map((e): Edge => {
+      const own = (e.className ?? "").split(" ").filter(Boolean);
+      return {
+        ...e,
+        id: `lit:${e.id}`,
+        className: (lit.has(e.id)
+          ? ["edge-lit", ...(e.selected ? ["edge-pinned"] : []), ...own.map((c) => `lit-${c}`)]
+          : ["edge-raised", ...own, ...(dim(e) ? ["edge-dim"] : [])]
+        ).join(" "),
+        selected: false,
+        selectable: false,
+        focusable: false,
+        deletable: false,
+        interactionWidth: 0,
+        zIndex: 2000,
+      };
+    });
   return [...edges.map((e) => (dim(e) ? { ...e, className: `${e.className ?? ""} edge-dim`.trim() } : e)), ...copies];
 }
 
@@ -32,8 +37,12 @@ export function withFocus(edges: Edge[], lit: Set<string>, raised: Set<string> =
 export function useNodePress(): { readonly current: boolean } {
   const pressed = useRef(false);
   useEffect(() => {
-    const down = (e: MouseEvent) => { pressed.current = e.target instanceof Element && e.target.closest(".react-flow__node") !== null; };
-    const up = () => { pressed.current = false; };
+    const down = (e: MouseEvent) => {
+      pressed.current = e.target instanceof Element && e.target.closest(".react-flow__node") !== null;
+    };
+    const up = () => {
+      pressed.current = false;
+    };
     window.addEventListener("mousedown", down, true);
     window.addEventListener("mouseup", up, true);
     return () => {

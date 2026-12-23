@@ -38,27 +38,27 @@ struct Accumulate {
 
 }  // namespace
 
-FW_REGISTER_ALGORITHM_CLASS(Estimator,
-    INPUTS(("gain", double, latest)),
-    OUTPUTS(("pose", double), ("status", int)),
-    ON(("imu", int, trigger, QUEUE(8, drop_newest)), &Estimator::on_imu, MAX_WAIT(fw::unbounded), USES("gain"), EMITS("pose")),
-    ON(("gnss", int, trigger), &Estimator::on_gnss, USES("gain"), EMITS("pose", "status")),
-    ON_PERIOD(33ms, &Estimator::on_timer, EMITS("status")),
-    ON_EOS(&Estimator::on_eos, EMITS("pose")),
-    ON_ACTIVATE(&Estimator::on_activate));
+FW_REGISTER_ALGORITHM_CLASS(Estimator, INPUTS(("gain", double, latest)), OUTPUTS(("pose", double), ("status", int)),
+                            ON(("imu", int, trigger, QUEUE(8, drop_newest)), &Estimator::on_imu,
+                               MAX_WAIT(fw::unbounded), USES("gain"), EMITS("pose")),
+                            ON(("gnss", int, trigger), &Estimator::on_gnss, USES("gain"), EMITS("pose", "status")),
+                            ON_PERIOD(33ms, &Estimator::on_timer, EMITS("status")),
+                            ON_EOS(&Estimator::on_eos, EMITS("pose")), ON_ACTIVATE(&Estimator::on_activate));
 
-FW_REGISTER_ALGORITHM_CLASS(Accumulate,
-    INPUTS(("x", int, trigger), ("offset", int, latest, INIT(100))),
-    OUTPUTS(("total", int)),
-    ON_CLEANUP(&Accumulate::reset));
+FW_REGISTER_ALGORITHM_CLASS(Accumulate, INPUTS(("x", int, trigger), ("offset", int, latest, INIT(100))),
+                            OUTPUTS(("total", int)), ON_CLEANUP(&Accumulate::reset));
 
 namespace {
 
 template <class T>
-fw::AnyMsg make_any(T v, fw::Time stamp) { return fw::make_msg(std::move(v), stamp).any(); }
+fw::AnyMsg make_any(T v, fw::Time stamp) {
+    return fw::make_msg(std::move(v), stamp).any();
+}
 
 template <class T>
-const T& value(const std::optional<fw::AnyMsg>& m) { return *static_cast<const T*>(m->data.get()); }
+const T& value(const std::optional<fw::AnyMsg>& m) {
+    return *static_cast<const T*>(m->data.get());
+}
 
 fw::Invocation make_inv(const fw::BlockDescriptor* d, fw::Time stamp) {
     fw::Invocation inv;
@@ -95,7 +95,8 @@ TEST_CASE(declared_handlers_descriptor) {
     CHECK((gnss.emits == std::vector<std::size_t>{0, 1}));
 
     const auto& timer = d->handlers[2];
-    CHECK(timer.kind == fw::HandlerKind::period && timer.period && timer.period->period == std::chrono::milliseconds(33));
+    CHECK(timer.kind == fw::HandlerKind::period && timer.period &&
+          timer.period->period == std::chrono::milliseconds(33));
     CHECK(timer.uses.empty() && timer.emits == std::vector<std::size_t>{1});
 
     CHECK(d->handlers[3].kind == fw::HandlerKind::eos);

@@ -1,0 +1,19 @@
+# The C++ style: the lint check (fw/docker/lint.sh) formats with clang-format 19.
+BasedOnStyle: Google
+IndentWidth: 4
+AccessModifierOffset: -4
+ColumnLimit: 120
+DerivePointerAlignment: false
+PointerAlignment: Left
+AllowShortFunctionsOnASingleLine: All
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Always
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortCaseLabelsOnASingleLine: true
+BreakTemplateDeclarations: Leave
+SpacesBeforeTrailingComments: 2
+BreakStringLiterals: false
+SortIncludes: false
+IncludeBlocks: Preserve
+PenaltyReturnTypeOnItsOwnLine: 200
+PenaltyBreakAssignment: 100

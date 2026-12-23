@@ -1,9 +1,9 @@
-// fw manifest: what blocks exist on this machine, for the palette and the ports on the canvas (§4.9)
+// fw manifest: what blocks exist on this machine, for the palette and the ports on the canvas
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { PaletteItem } from "../shared/protocol";
 import { lastLine, runFw } from "./fw_process";
 import type { ParamsSchema } from "./params_template";
-import type { PaletteItem } from "../shared/protocol";
 
 interface ManifestPort {
   name: string;
@@ -11,8 +11,8 @@ interface ManifestPort {
   trigger?: "trigger" | "latest" | "sync";
   generic?: boolean;
   params?: string | null;
-  inout?: boolean;  // a BT algorithm's fw::InOut<T> (§4.13)
-  watchdog_ns?: number | null;  // an actuator's WATCHDOG (§4.7)
+  inout?: boolean; // a BT algorithm's fw::InOut<T>
+  watchdog_ns?: number | null; // an actuator's WATCHDOG
 }
 interface ManifestCall {
   name: string;
@@ -27,12 +27,12 @@ export interface ManifestHandler {
   emits: string[];
   calls: string[];
   resources: string[];
-  emergency?: boolean;  // an actuator's ON_EMERGENCY (§4.7); none from an fw before them
+  emergency?: boolean; // an actuator's ON_EMERGENCY
 }
 export interface ManifestBlock {
   name: string;
   kind: string;
-  bt_kind?: string;  // none, or action / stateful / condition: a BT algorithm, which only goes in a tree (§4.13)
+  bt_kind?: string; // none, or action / stateful / condition: a BT algorithm, which only goes in a tree
   package?: string;
   inputs: ManifestPort[];
   source?: { file: string; line: number } | null;
@@ -42,39 +42,40 @@ export interface ManifestBlock {
   resources: { name: string; type: string; file?: boolean }[];
   handlers?: ManifestHandler[];
   options?: { reentrant?: boolean; threads?: number; restart_process?: boolean };
-  ros?: { defaults?: Record<string, { topic?: string }>; tf_output?: boolean } | null;  // a ROS boundary block's own bindings
+  ros?: { defaults?: Record<string, { topic?: string }>; tf_output?: boolean } | null; // a ROS boundary block's own bindings
 }
 
-// What a ROS boundary block must be given in the graph before fw check takes it (§4.7): a topic for each port its type
+// What a ROS boundary block must be given in the graph before fw check takes it: a topic for each port its type
 // gives none, or its service (one that serves external clients also needs a timeout: the framework chooses none)
 export type RosNeeds = { topics: string[]; service: "in" | "out" | null };
 export function rosNeeds(b: ManifestBlock | undefined): RosNeeds {
   if (!b) return { topics: [], service: null };
-  if (b.kind === "ros_service_in" || b.kind === "ros_service_out") return { topics: [], service: b.kind === "ros_service_in" ? "in" : "out" };
+  if (b.kind === "ros_service_in" || b.kind === "ros_service_out")
+    return { topics: [], service: b.kind === "ros_service_in" ? "in" : "out" };
   if ((b.kind !== "ros_input" && b.kind !== "ros_output") || b.ros?.tf_output) return { topics: [], service: null };
   const ports = b.kind === "ros_input" ? b.outputs : b.inputs;
   return { topics: ports.map((p) => p.name).filter((p) => !b.ros?.defaults?.[p]?.topic), service: null };
 }
-// A built-in tree node (fw manifest's bt_builtins, §4.13 K9)
+// A built-in tree node (fw manifest's bt_builtins)
 export interface BtBuiltin {
   kind: string;
   class: "control" | "decorator" | "leaf" | "subtree";
-  children: { min: number; max: number };  // max -1: no limit
+  children: { min: number; max: number }; // max -1: no limit
   params: { name: string; form: string; required: boolean; default: string }[];
 }
 
 export interface Manifest {
   blocks: Map<string, ManifestBlock>;
-  palette: PaletteItem[];  // the graph's: BT algorithms only go in trees
+  palette: PaletteItem[]; // the graph's: BT algorithms only go in trees
   btBuiltins: BtBuiltin[];
-  btBlocks: ManifestBlock[];  // BT algorithms, with their package
-  params: Map<string, ParamsSchema>;  // the parameter structures of the ports, nested ones too, by name
+  btBlocks: ManifestBlock[]; // BT algorithms, with their package
+  params: Map<string, ParamsSchema>; // the parameter structures of the ports, nested ones too, by name
   // Each type's .msg form (none: in-process), from the packages' types: a block only in the world gives its message
   // to an input whose type decodes from it, as fw check's sim target does
   wires?: Map<string, string>;
 }
 
-export const isBtBlock = (b: ManifestBlock) => b.bt_kind !== undefined && b.bt_kind !== "none";
+const isBtBlock = (b: ManifestBlock) => b.bt_kind !== undefined && b.bt_kind !== "none";
 
 // The key a block of this kind is written with in a graph file; the others do not go in `blocks:`
 const GRAPH_KEY: Record<string, string> = {
@@ -91,7 +92,17 @@ export const FILE_RESOURCE = "fw/File";
 export type RosBinding = { topics: [string, string][]; service: { name: string; timeout: string | null } | null };
 
 export function readManifest(stdout: string): Manifest | string {
-  let doc: { fw_manifest?: unknown; packages?: { package: string; blocks: ManifestBlock[]; params?: ParamsSchema[]; types?: { name: string; wire: string | null }[] }[]; builtin?: ManifestBlock[]; bt_builtins?: BtBuiltin[] };
+  let doc: {
+    fw_manifest?: unknown;
+    packages?: {
+      package: string;
+      blocks: ManifestBlock[];
+      params?: ParamsSchema[];
+      types?: { name: string; wire: string | null }[];
+    }[];
+    builtin?: ManifestBlock[];
+    bt_builtins?: BtBuiltin[];
+  };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -103,7 +114,7 @@ export function readManifest(stdout: string): Manifest | string {
   const blocks = new Map<string, ManifestBlock>();
   const palette: PaletteItem[] = [];
   const btBlocks: ManifestBlock[] = [];
-  const resourceTypes = new Map<string, string>();  // a resource type is known from the blocks that use it
+  const resourceTypes = new Map<string, string>(); // a resource type is known from the blocks that use it
   const read = (group: string, list: ManifestBlock[]) => {
     for (const b of list) {
       blocks.set(b.name, { ...b, package: group });
@@ -122,7 +133,14 @@ export function readManifest(stdout: string): Manifest | string {
   }
   read("built-in", doc.builtin);
   for (const [type, group] of resourceTypes) palette.push({ group, section: "resource", key: "resource", name: type });
-  return { blocks, palette, btBuiltins: Array.isArray(doc.bt_builtins) ? doc.bt_builtins : [], btBlocks, params, wires };
+  return {
+    blocks,
+    palette,
+    btBuiltins: Array.isArray(doc.bt_builtins) ? doc.bt_builtins : [],
+    btBlocks,
+    params,
+    wires,
+  };
 }
 
 export type ManifestOutcome = { manifest: Manifest; failure: null } | { manifest: null; failure: string };
@@ -131,9 +149,12 @@ export async function runManifest(cwd: string, env: NodeJS.ProcessEnv, signal: A
   const run = await runFw(["manifest"], { cwd, env, signal });
   const fail = (failure: string): ManifestOutcome => ({ manifest: null, failure });
   switch (run.kind) {
-    case "timeout": return fail("fw manifest did not finish in time");
-    case "not_found": return fail("fw is not on the PATH after sourcing the setup script");
-    case "failed": return fail(`could not run fw manifest: ${run.message}`);
+    case "timeout":
+      return fail("fw manifest did not finish in time");
+    case "not_found":
+      return fail("fw is not on the PATH after sourcing the setup script");
+    case "failed":
+      return fail(`could not run fw manifest: ${run.message}`);
   }
   if (run.signal || run.code !== 0) return fail(`fw manifest failed: ${lastLine(run.stderr)}`);
   const read = readManifest(run.stdout);
@@ -155,8 +176,8 @@ export function amentPrefixes(env: NodeJS.ProcessEnv | undefined, install = ""):
 }
 
 // What a build leaves, by where colcon puts it: install/share/<pkg>/ when merged, install/<pkg>/share/<pkg>/ when not;
-// and, for each of `prefixes` (amentPrefixes), <prefix>/share/<pkg>/: an installed package (UX plan §4.4).
-// Read by asking every so often: VS Code's recursive file watcher did not fire on Linux in a container (§4.9).
+// and, for each of `prefixes` (amentPrefixes), <prefix>/share/<pkg>/: an installed package.
+// Read by asking every so often: VS Code's recursive file watcher did not fire on Linux in a container.
 export function manifestStamp(install: string, prefixes: readonly string[] = []): string {
   const entries = (dir: string) => {
     try {

@@ -1,4 +1,4 @@
-// An example finite driver (§4.7): counts to 20, then sends EOS (graphs/example_job.graph.yaml)
+// An example finite driver: counts to 20, then sends EOS (graphs/example_job.graph.yaml)
 #include <chrono>
 
 #include "fw/fw.hpp"

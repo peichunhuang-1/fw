@@ -1,4 +1,4 @@
-# fw_add_blocks(): builds a package's types and blocks (§5 project structure, Phase 1).
+# fw_add_blocks(): builds a package's types and blocks.
 #
 #   fw_add_blocks([PACKAGE <name>] [SOURCE_DIR <dir>] [LIBRARIES <lib>...] [INSTALL_COMPONENT <component>]
 #                 [NO_LAUNCH] [NO_DOCS])
@@ -174,7 +174,8 @@ function(_fw_add_blocks_impl)
   if(type_headers AND NOT FW_NO_DOCS)
     set(fw_docs_out "${CMAKE_CURRENT_BINARY_DIR}/fw_docs")
     add_custom_command(TARGET ${lib} POST_BUILD
-      COMMAND $<TARGET_FILE:fw::fw> docs generate --root ${FW_SOURCE_DIR} --out ${fw_docs_out} --format all
+      COMMAND $<TARGET_FILE:fw::fw> docs generate --root ${FW_SOURCE_DIR} --manifest ${manifest}
+              --out ${fw_docs_out} --format all
       BYPRODUCTS "${fw_docs_out}/docs_index.json"
       COMMENT "fw: docs of ${FW_PACKAGE}"
       VERBATIM)

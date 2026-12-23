@@ -176,7 +176,7 @@ error: box 'ctl' cannot start in the simulated world: the world has several rove
 
 1. 停止，和 deactivate 一樣。致動者執行 `SAFE_STOP(deactivate)`，停止值會送到世界；已經收到的資料會處理完。
 2. 告訴世界它準備好了。世界等所有框都準備好，再重設場景與時鐘。
-3. 世界說 start 時，框重新 activate，所有狀態依一般的 activate 規則重設（[生命週期](basics.md#生命週期)）。device 的 bridge 不會送出 reset 之前收到的資料。reset 之前的世界資料若在這之後才到（時間戳不早於框停下的時間），每個輸入都會丟掉，直到新 epoch 的第一則；統計裡記為 `old_epoch`。
+3. 世界說 start 時，框重新 activate，所有狀態依一般的 activate 規則重設（[生命週期](basics.md#生命週期)）。device 的 bridge 不會送出 reset 之前收到的資料。reset 之前的世界資料若在這之後才到（時間戳不早於框停下的時間），每個輸入都會丟掉，直到新 epoch 的第一則，最多丟 1 秒；統計裡記為 `old_epoch`。[lockstep](#lockstep) 時不會有遲到的資料：世界與每個框送出的都到達之後，世界才重新開始。
 
 ```text
 [fw:ctl] the simulated world starts over (epoch 1): stopping

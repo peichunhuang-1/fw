@@ -1,7 +1,6 @@
 #pragma once
 
-// SHA-256 (FIPS 180-4) of a byte string, as lowercase hex: the graph file's identity in a generated launch file
-// (§5 fw launch).
+// SHA-256 (FIPS 180-4) of a byte string, as lowercase hex: the graph file's identity in a generated launch file.
 
 #include <string>
 

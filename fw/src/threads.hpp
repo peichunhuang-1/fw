@@ -1,6 +1,6 @@
 #pragma once
 
-// Process threads (§4.3 thread budget): the count the configure-time detection and the process check read.
+// This process's threads: the count that configure's thread budget check and the process check read.
 
 #include <cstdint>
 #include <string>

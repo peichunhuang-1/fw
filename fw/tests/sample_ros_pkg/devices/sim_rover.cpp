@@ -42,7 +42,7 @@ struct JsCmd {
 void imu_serial(fw::DriverContext&) { std::abort(); }
 }  // namespace
 
-// The rover's geometry, from its robot.yaml hardware: (plan isaac-sim D10): the closed loop's wheel radius and track
+// The rover's geometry, from its robot.yaml hardware:: the closed loop's wheel radius and track
 struct RoverGeometry {
     double wheel_radius = 0;
     double track = 0;
@@ -52,11 +52,10 @@ FW_HARDWARE(RoverGeometry, FIELD(wheel_radius, UNIT("m")), FIELD(track, UNIT("m"
 namespace {
 
 // The closed loop (check_fw_isaac.py s5): drives the rover 1 m ahead of where it starts, from the world's ground truth,
-// by its four wheel speeds (a differential drive: its wheel radius and track are the rover's hardware, 0.06 m and 0.34 m in its
-// robot.yaml). A P controller on
-// the distance left along the starting heading, and one on the heading. Within 2 cm it stops and holds the wheels
-// at 0, until it is more than 8 cm off again (so it does not chatter about the goal). check_fw_isaac.py computes the
-// same in Python (s7): keep the two alike.
+// by its four wheel speeds (a differential drive: its wheel radius and track are the rover's hardware, 0.06 m and 0.34
+// m in its robot.yaml). A P controller on the distance left along the starting heading, and one on the heading. Within
+// 2 cm it stops and holds the wheels at 0, until it is more than 8 cm off again (so it does not chatter about the
+// goal). check_fw_isaac.py computes the same in Python (s7): keep the two alike.
 struct GoAhead {
     static constexpr double kGoal = 1.0;
     static constexpr double kGain = 1.0, kYawGain = 2.0, kMaxSpeed = 0.3, kNear = 0.02, kOff = 0.08;
@@ -103,11 +102,13 @@ struct JsWave {
 };
 }  // namespace
 
-FW_REGISTER_DEVICE(WheelJs, OUTPUTS(("speeds", JointState)), ON_READ(&WheelJs::read), ON(("cmd", JointState, trigger), &WheelJs::write),
-                   PERIOD(std::chrono::milliseconds(10)));
-FW_REGISTER_ALGORITHM_CLASS(JsCmd, OUTPUTS(("out", JointState)), ON(("cmd", JointState, trigger), &JsCmd::on_cmd, EMITS("out")),
+FW_REGISTER_DEVICE(WheelJs, OUTPUTS(("speeds", JointState)), ON_READ(&WheelJs::read),
+                   ON(("cmd", JointState, trigger), &WheelJs::write), PERIOD(std::chrono::milliseconds(10)));
+FW_REGISTER_ALGORITHM_CLASS(JsCmd, OUTPUTS(("out", JointState)),
+                            ON(("cmd", JointState, trigger), &JsCmd::on_cmd, EMITS("out")),
                             SAFE_STOP(&JsCmd::safe_stop, EMITS("out")));
-FW_REGISTER_ALGORITHM_CLASS(JsWave, OUTPUTS(("out", JointState)), ON_PERIOD(std::chrono::milliseconds(20), &JsWave::on_period, EMITS("out")),
+FW_REGISTER_ALGORITHM_CLASS(JsWave, OUTPUTS(("out", JointState)),
+                            ON_PERIOD(std::chrono::milliseconds(20), &JsWave::on_period, EMITS("out")),
                             ON_ACTIVATE(&JsWave::on_activate));
 FW_REGISTER_ALGORITHM_CLASS(GoAhead, INPUTS(("hw", RoverGeometry, latest)), OUTPUTS(("out", JointState)),
                             ON(("pose", nav_msgs::msg::Odometry, trigger), &GoAhead::on_pose, USES("hw"), EMITS("out")),

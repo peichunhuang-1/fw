@@ -7,9 +7,17 @@ const middle = (e: Element) => {
 };
 
 function mouse(type: string, at: { x: number; y: number }, target: EventTarget, buttons = 1) {
-  target.dispatchEvent(new MouseEvent(type, {
-    bubbles: true, cancelable: true, view: window, clientX: at.x, clientY: at.y, button: 0, buttons,
-  }));
+  target.dispatchEvent(
+    new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX: at.x,
+      clientY: at.y,
+      button: 0,
+      buttons,
+    }),
+  );
 }
 
 const frame = () => new Promise((r) => requestAnimationFrame(r));
@@ -58,7 +66,7 @@ export async function answerProbe(probe: Probe): Promise<unknown> {
   if (probe.action === "key") {
     for (const type of ["keydown", "keyup"]) {
       document.dispatchEvent(new KeyboardEvent(type, { key: probe.key, code: probe.key, bubbles: true }));
-      await frame();  // a key held for no time at all is not seen as pressed
+      await frame(); // a key held for no time at all is not seen as pressed
     }
     return true;
   }
@@ -123,11 +131,13 @@ export async function answerProbe(probe: Probe): Promise<unknown> {
     case "onCanvas": {
       const pane = document.querySelector(".react-flow")?.getBoundingClientRect();
       const r = first?.getBoundingClientRect();
-      return !!pane && !!r && r.left >= pane.left && r.top >= pane.top && r.right <= pane.right && r.bottom <= pane.bottom;
+      return (
+        !!pane && !!r && r.left >= pane.left && r.top >= pane.top && r.right <= pane.right && r.bottom <= pane.bottom
+      );
     }
-    case "click":  // a press and its release come first, as a hand makes them: the details' wait counts from the release
+    case "click": // a press and its release come first, as a hand makes them: the details' wait counts from the release
       if (first) press(first, 1);
-      first?.dispatchEvent(new MouseEvent("click", { bubbles: true, view: window, detail: 1 }));  // an edge is SVG, with no click()
+      first?.dispatchEvent(new MouseEvent("click", { bubbles: true, view: window, detail: 1 })); // an edge is SVG, with no click()
       return first !== undefined;
     case "clickAt": {
       if (!first) return null;
@@ -135,10 +145,16 @@ export async function answerProbe(probe: Probe): Promise<unknown> {
       const top = document.elementFromPoint(at.x, at.y);
       if (!top) return null;
       press(top, 1);
-      top.dispatchEvent(new MouseEvent("click", { bubbles: true, view: window, detail: 1, clientX: at.x, clientY: at.y }));
-      return first === top || first.contains(top) ? "itself" : `${top.tagName.toLowerCase()}.${String(top.getAttribute("class") ?? "").split(" ").join(".")}`;
+      top.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, view: window, detail: 1, clientX: at.x, clientY: at.y }),
+      );
+      return first === top || first.contains(top)
+        ? "itself"
+        : `${top.tagName.toLowerCase()}.${String(top.getAttribute("class") ?? "")
+            .split(" ")
+            .join(".")}`;
     }
-    case "dblclick":  // the second press of one, a frame before the double-click
+    case "dblclick": // the second press of one, a frame before the double-click
       if (first) press(first, 2);
       await frame();
       first?.dispatchEvent(new MouseEvent("click", { bubbles: true, view: window, detail: 2 }));

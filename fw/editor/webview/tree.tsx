@@ -1,42 +1,84 @@
-// The tree editor's page (§4.13, K1): a control view (the tree, top to bottom) and a data view in one tab, sharing the
+// The tree editor's page: a control view (the tree, top to bottom) and a data view in one tab, sharing the
 // selection; the text document holds the undo history for both
-import "@xyflow/react/dist/style.css";
-import "./style.css";
-import "./tree.css";
-
-import { Background, Handle, Panel, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, useUpdateNodeInternals } from "@xyflow/react";
 import type { Connection, Edge, InternalNode, Node, NodeProps } from "@xyflow/react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Background,
+  Handle,
+  Panel,
+  Position,
+  ReactFlow,
+  ReactFlowProvider,
+  useNodesState,
+  useReactFlow,
+  useUpdateNodeInternals,
+} from "@xyflow/react";
 import type { DragEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { formatNs, formatRate } from "../shared/live_stats";
+import { Icon } from "../../shared/icons";
+import { PageGuard, tellPageErrors } from "../../shared/page_guard";
 import type { TapState, TapSwitch } from "../shared/live_stats";
+import { formatNs, formatRate } from "../shared/live_stats";
 import type { Problem } from "../shared/protocol";
-import { stampText } from "../shared/tree_live";
-import type { KeyLive, NodeLive, TreeLive } from "../shared/tree_live";
-import { KEY_IN, KEY_OUT, RESOURCE_IN, cardRows, connectProblem, inHandle, outHandle, resHandle } from "../shared/tree_data";
-import { cardLines, layoutTree, nearestSlot } from "./tree_layout";
-import type { Slot, TreeLayout } from "./tree_layout";
-import type { BindTarget, BindingOption, BuiltinView, ReplayBar, ReplayOp, DataCard, DataKey, DataPort, DataResource, DataView as DataModel, FromTreeWebview, KeyOrigin, PortField, ToTreeWebview, TreeNodeView, TreePaletteItem, TreeSettings, TreeView } from "../shared/tree_protocol";
+import {
+  cardRows,
+  connectProblem,
+  inHandle,
+  KEY_IN,
+  KEY_OUT,
+  outHandle,
+  resHandle,
+  RESOURCE_IN,
+} from "../shared/tree_data";
 import { INPUT_MODES, POLICIES, queued } from "../shared/tree_inputs";
-import { answerProbe } from "./test_probe";
+import type { KeyLive, NodeLive, TreeLive } from "../shared/tree_live";
+import { stampText } from "../shared/tree_live";
+import type {
+  BindingOption,
+  BindTarget,
+  BuiltinView,
+  DataCard,
+  DataKey,
+  DataPort,
+  DataResource,
+  DataView as DataModel,
+  FromTreeWebview,
+  KeyOrigin,
+  PortField,
+  ReplayBar,
+  ReplayOp,
+  ToTreeWebview,
+  TreeNodeView,
+  TreePaletteItem,
+  TreeSettings,
+  TreeView,
+} from "../shared/tree_protocol";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
 import { focusOf } from "./edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
 import { elkLayout } from "./elk_layout";
-import { OrthoEdgeView } from "./ortho_edge";
 import { GlassControls } from "./glass_lens";
-import { Icon } from "./icons";
-import { PageGuard, tellPageErrors } from "./page_guard";
+import { OrthoEdgeView } from "./ortho_edge";
+import { answerProbe } from "./test_probe";
+import type { Slot, TreeLayout } from "./tree_layout";
+import { cardLines, layoutTree, nearestSlot } from "./tree_layout";
+import "@xyflow/react/dist/style.css";
+import "./style.css";
+import "./tree.css";
 
 type Routes = Record<string, [number, number][]>;
 const dataEdgeTypes = { ortho: OrthoEdgeView };
 
-declare function acquireVsCodeApi(): { postMessage(message: FromTreeWebview): void; getState(): unknown; setState(state: unknown): void };
+declare function acquireVsCodeApi(): {
+  postMessage(message: FromTreeWebview): void;
+  getState(): unknown;
+  setState(state: unknown): void;
+};
 const host = acquireVsCodeApi();
 
 document.addEventListener("securitypolicyviolation", (e) =>
-  host.postMessage({ type: "csp", directive: e.effectiveDirective, blocked: e.blockedURI }));
+  host.postMessage({ type: "csp", directive: e.effectiveDirective, blocked: e.blockedURI }),
+);
 
 const PALETTE_DATA = "application/x-fw-tree-palette";
 
@@ -74,13 +116,16 @@ type Focus = { ids: string[]; seq: number };
 
 function useFocus<N extends Node>(focus: Focus | null, setNodes: (f: (old: N[]) => N[]) => void) {
   const flow = useReactFlow();
-  const seen = useRef(focus?.seq);  // a view opened after the choice does not look again
+  const seen = useRef(focus?.seq); // a view opened after the choice does not look again
   useEffect(() => {
     if (!focus || focus.seq === seen.current) return;
     seen.current = focus.seq;
     const ids = new Set(focus.ids);
     setNodes((old) => old.map((n) => (n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) })));
-    if (ids.size > 0) requestAnimationFrame(() => void flow.fitView({ nodes: [...ids].map((id) => ({ id })), maxZoom: 1, duration: 200 }));
+    if (ids.size > 0)
+      requestAnimationFrame(
+        () => void flow.fitView({ nodes: [...ids].map((id) => ({ id })), maxZoom: 1, duration: 200 }),
+      );
   }, [focus, setNodes, flow]);
 }
 
@@ -90,31 +135,42 @@ function ProblemList({ problems, go }: { problems: Problem[]; go: (p: Problem) =
   if (shown.length === 0) return null;
   const errors = shown.filter((p) => p.severity === "error").length;
   const warnings = shown.length - errors;
-  const parts = [errors > 0 && `${errors} error${errors === 1 ? "" : "s"}`, warnings > 0 && `${warnings} warning${warnings === 1 ? "" : "s"}`].filter(Boolean);
+  const parts = [
+    errors > 0 && `${errors} error${errors === 1 ? "" : "s"}`,
+    warnings > 0 && `${warnings} warning${warnings === 1 ? "" : "s"}`,
+  ].filter(Boolean);
   return (
     <span className="tree-problems">
-      <button id="tree-problems" className={`notice ${errors > 0 ? "notice-error" : "notice-warning"}`} onClick={() => setOpen(!open)}>
+      <button
+        id="tree-problems"
+        className={`notice ${errors > 0 ? "notice-error" : "notice-warning"}`}
+        onClick={() => setOpen(!open)}
+      >
         <Icon name={errors > 0 ? "alertCircle" : "alertTriangle"} size={13} />
         <span>{parts.join(", ")}</span>
       </button>
       {open && (
         <div id="tree-problems-list" className="problem-list">
-          {shown.map((p, i) => <div key={i} className={`problem problem-${p.severity}`} onClick={() => go(p)}>{p.message}</div>)}
+          {shown.map((p, i) => (
+            <div key={i} className={`problem problem-${p.severity}`} onClick={() => go(p)}>
+              {p.message}
+            </div>
+          ))}
         </div>
       )}
     </span>
   );
 }
 
-// ---- What runs (K11, S6d L3) ----
+// ---- What runs ----
 
 // The bound instance's numbers; null when nothing that runs is shown
 const LiveContext = createContext<TreeLive | null>(null);
-// A replay is shown (§6 M9 S3-4): nothing is edited
+// A replay is shown: nothing is edited
 const ReadOnlyContext = createContext(false);
 
 function nodeLive(live: TreeLive | null, node: TreeNodeView | undefined): NodeLive | null {
-  return live && node?.name ? live.nodes[node.name] ?? null : null;
+  return live && node?.name ? (live.nodes[node.name] ?? null) : null;
 }
 
 // The card's colour by its status, faded when the snapshot's tick did not reach it
@@ -122,16 +178,30 @@ const liveClass = (n: NodeLive | null) => (n ? ` live live-${n.status}${n.curren
 
 function LiveDot({ n }: { n: NodeLive | null }) {
   if (!n?.last) return null;
-  return <span className={`live-dot live-dot-${n.last}`} data-last={n.last} title={`last returned ${n.last.toUpperCase()}`} />;
+  return (
+    <span
+      className={`live-dot live-dot-${n.last}`}
+      data-last={n.last}
+      title={`last returned ${n.last.toUpperCase()}`}
+    />
+  );
 }
 
 function Card({ data: { node } }: NodeProps<CardNode>) {
   const problems = useContext(ProblemContext).get(node.id) ?? [];
-  const worst = problems.some((p) => p.severity === "error") ? "error" : problems.some((p) => p.severity === "warning") ? "warning" : null;
+  const worst = problems.some((p) => p.severity === "error")
+    ? "error"
+    : problems.some((p) => p.severity === "warning")
+      ? "warning"
+      : null;
   const n = nodeLive(useContext(LiveContext), node);
   return (
-    <div className={`tree-card tree-${node.cls}${worst ? ` mark-${worst} tree-marked` : ""}${liveClass(n)}`} data-node={node.id}
-         data-status={n?.status} title={problems.map((p) => p.message).join("\n") || undefined}>
+    <div
+      className={`tree-card tree-${node.cls}${worst ? ` mark-${worst} tree-marked` : ""}${liveClass(n)}`}
+      data-node={node.id}
+      data-status={n?.status}
+      title={problems.map((p) => p.message).join("\n") || undefined}
+    >
       <Handle type="target" position={Position.Top} isConnectable={false} />
       <LiveDot n={n} />
       <div className="tree-head">
@@ -139,7 +209,11 @@ function Card({ data: { node } }: NodeProps<CardNode>) {
         <span className="tree-name">{node.name ?? "…"}</span>
         {worst && <span className="badge">{problems.length}</span>}
       </div>
-      {cardLines(node).map((l, i) => <div key={i} className="tree-line">{l}</div>)}
+      {cardLines(node).map((l, i) => (
+        <div key={i} className="tree-line">
+          {l}
+        </div>
+      ))}
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </div>
   );
@@ -151,22 +225,51 @@ function SlotMark({ data: { lit } }: NodeProps<SlotNode>) {
 
 const nodeTypes = { card: Card, slot: SlotMark };
 
-function toNodes(tree: TreeView, layout: TreeLayout, selected: ReadonlySet<string>, slotsOn: boolean, lit: Slot | null): AnyNode[] {
+function toNodes(
+  tree: TreeView,
+  layout: TreeLayout,
+  selected: ReadonlySet<string>,
+  slotsOn: boolean,
+  lit: Slot | null,
+): AnyNode[] {
   const cards: AnyNode[] = tree.nodes.map((n) => {
     const b = layout.boxes.get(n.id)!;
-    return { id: n.id, type: "card", position: { x: b.x, y: b.y }, data: { node: n }, selected: selected.has(n.id), connectable: false };
+    return {
+      id: n.id,
+      type: "card",
+      position: { x: b.x, y: b.y },
+      data: { node: n },
+      selected: selected.has(n.id),
+      connectable: false,
+    };
   });
   if (!slotsOn) return cards;
-  return [...cards, ...layout.slots.map((s, i) => ({
-    id: `${SLOT_ID}${i}`, type: "slot" as const, position: { x: s.x - 4, y: s.y }, data: { slot: s, lit: s === lit },
-    draggable: false, selectable: false, connectable: false, style: { height: s.height },
-  }))];
+  return [
+    ...cards,
+    ...layout.slots.map((s, i) => ({
+      id: `${SLOT_ID}${i}`,
+      type: "slot" as const,
+      position: { x: s.x - 4, y: s.y },
+      data: { slot: s, lit: s === lit },
+      draggable: false,
+      selectable: false,
+      connectable: false,
+      style: { height: s.height },
+    })),
+  ];
 }
 
 function toEdges(tree: TreeView): Edge[] {
-  return tree.nodes.filter((n) => n.parent !== null).map((n) => ({
-    id: `${n.parent}->${n.id}`, source: n.parent!, target: n.id, type: "smoothstep", selectable: false, focusable: false,
-  }));
+  return tree.nodes
+    .filter((n) => n.parent !== null)
+    .map((n) => ({
+      id: `${n.parent}->${n.id}`,
+      source: n.parent!,
+      target: n.id,
+      type: "smoothstep",
+      selectable: false,
+      focusable: false,
+    }));
 }
 
 // The cards from the layout, keeping what React Flow holds: the selection, the size it measured, and where a card
@@ -177,26 +280,47 @@ function merge(previous: AnyNode[], next: AnyNode[]): AnyNode[] {
   return next.map((n) => {
     const o = old.get(n.id);
     if (!o) return n;
-    return { ...n, selected: o.selected, measured: o.measured, ...(o.dragging ? { position: o.position, dragging: true } : {}) } as AnyNode;
+    return {
+      ...n,
+      selected: o.selected,
+      measured: o.measured,
+      ...(o.dragging ? { position: o.position, dragging: true } : {}),
+    } as AnyNode;
   });
 }
 
 const pathOf = (id: string) => (id === "" ? [] : id.split(".").map(Number));
 
-function ControlView({ tree, problems, selected, setSelected, focus }: {
-  tree: TreeView; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void; focus: Focus | null;
+function ControlView({
+  tree,
+  problems,
+  selected,
+  setSelected,
+  focus,
+}: {
+  tree: TreeView;
+  problems: Problem[];
+  selected: ReadonlySet<string>;
+  setSelected: (s: Set<string>) => void;
+  focus: Focus | null;
 }) {
   const flow = useReactFlow();
   const readOnly = useContext(ReadOnlyContext);
   const layout = useMemo(() => layoutTree(tree), [tree]);
-  const [dragging, setDragging] = useState<string | null>(null);  // a node's id, or "palette"
+  const [dragging, setDragging] = useState<string | null>(null); // a node's id, or "palette"
   const [lit, setLit] = useState<Slot | null>(null);
   // The selection starts from the page's (shared with the data view) and is React Flow's from then on
   const initial = useRef(selected);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>([]);
-  useEffect(() => setNodes((previous) => (previous.length === 0 ? toNodes(tree, layout, initial.current, dragging !== null, lit)
-                                                                : merge(previous, toNodes(tree, layout, new Set(), dragging !== null, lit)))),
-            [tree, layout, dragging, lit, setNodes]);
+  useEffect(
+    () =>
+      setNodes((previous) =>
+        previous.length === 0
+          ? toNodes(tree, layout, initial.current, dragging !== null, lit)
+          : merge(previous, toNodes(tree, layout, new Set(), dragging !== null, lit)),
+      ),
+    [tree, layout, dragging, lit, setNodes],
+  );
   useFocus(focus, setNodes);
   const edges = useMemo(() => toEdges(tree), [tree]);
   const index = useMemo(() => indexProblems(problems, tree), [problems, tree]);
@@ -258,16 +382,23 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
         onNodeDoubleClick={(_, n) => n.type === "card" && host.postMessage({ type: "open", path: pathOf(n.id) })}
         onNodeDragStart={(_, n) => n.type === "card" && setDragging(n.id)}
         onNodeDrag={(e, n) => {
-          if (n.type !== "card") return;
+          if (n?.type !== "card") return;
           setLit(nearestSlot(layout, at(e as unknown as MouseEvent), pathOf(n.id)));
         }}
         onNodeDragStop={(e, n) => {
-          const slot = n.type === "card" ? nearestSlot(layout, at(e as unknown as MouseEvent), pathOf(n.id)) : null;
           setDragging(null);
           setLit(null);
+          if (!n) return; // the text changed meanwhile, and the node is gone
+          const slot = n.type === "card" ? nearestSlot(layout, at(e as unknown as MouseEvent), pathOf(n.id)) : null;
           // Back to its place until the text says otherwise
-          setNodes((previous) => merge(previous.map((p) => ({ ...p, dragging: false })) as AnyNode[], toNodes(tree, layout, new Set(), false, null)));
-          if (slot && slot.parent) host.postMessage({ type: "move", from: pathOf(n.id), parent: slot.parent, index: slot.index });
+          setNodes((previous) =>
+            merge(
+              previous.map((p) => ({ ...p, dragging: false })) as AnyNode[],
+              toNodes(tree, layout, new Set(), false, null),
+            ),
+          );
+          if (slot && slot.parent)
+            host.postMessage({ type: "move", from: pathOf(n.id), parent: slot.parent, index: slot.index });
         }}
         onDragOver={onDragOver}
         onDragLeave={() => {
@@ -281,20 +412,25 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
         // Only a click selects; a hand moves a little during one, and within this it is no drag
         selectNodesOnDrag={false}
         nodeClickDistance={CLICK_SLOP}
-        // Read-only (S3-4): no drag ever starts. Not nodesDraggable={false}, which loses the double-click that opens a SubTree
+        // Read-only: no drag ever starts. Not nodesDraggable={false}, which loses the double-click that opens a SubTree
         nodeDragThreshold={readOnly ? Number.MAX_SAFE_INTEGER : CLICK_SLOP}
         proOptions={{ hideAttribution: true }}
       >
         <Background />
         <GlassControls />
-        {!tree.hasRoot && <Panel position="top-center"><div className="tree-empty" id="tree-empty">Drag a node from the palette to create the root</div></Panel>}
+        {!tree.hasRoot && (
+          <Panel position="top-center">
+            <div className="tree-empty" id="tree-empty">
+              Drag a node from the palette to create the root
+            </div>
+          </Panel>
+        )}
       </ReactFlow>
     </ProblemContext.Provider>
   );
 }
 
-
-// ---- The data view (K8, S6c) ----
+// ---- The data view ----
 
 type DCardNode = Node<{ card: DataCard; node: TreeNodeView | undefined }, "dcard">;
 type DKeyNode = Node<{ key: DataKey }, "dkey">;
@@ -305,7 +441,11 @@ type DataNode = DCardNode | DKeyNode | DResourceNode;
 const KeyProblemContext = createContext<Map<string, Problem[]>>(new Map());
 
 function marksOf(problems: Problem[]) {
-  return problems.some((p) => p.severity === "error") ? "error" : problems.some((p) => p.severity === "warning") ? "warning" : null;
+  return problems.some((p) => p.severity === "error")
+    ? "error"
+    : problems.some((p) => p.severity === "warning")
+      ? "warning"
+      : null;
 }
 
 function portLabel(p: DataPort): string {
@@ -324,8 +464,12 @@ function DCard({ id, data: { card, node } }: NodeProps<DCardNode>) {
   const rows = Math.max(left.length, right.length);
   const n = nodeLive(useContext(LiveContext), node);
   return (
-    <div className={`tree-card data-card tree-${node?.cls ?? "leaf"}${worst ? ` mark-${worst} tree-marked` : ""}${liveClass(n)}`} data-node={card.id}
-         data-status={n?.status} title={problems.map((p) => p.message).join("\n") || undefined}>
+    <div
+      className={`tree-card data-card tree-${node?.cls ?? "leaf"}${worst ? ` mark-${worst} tree-marked` : ""}${liveClass(n)}`}
+      data-node={card.id}
+      data-status={n?.status}
+      title={problems.map((p) => p.message).join("\n") || undefined}
+    >
       <LiveDot n={n} />
       <div className="tree-head">
         <span className="tree-kind">{card.kind}</span>
@@ -335,26 +479,37 @@ function DCard({ id, data: { card, node } }: NodeProps<DCardNode>) {
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="data-row">
           <span className="data-port data-port-in" data-port={left[i]?.name}>
-            {left[i] && <Handle type="target" position={Position.Left} id={inHandle(left[i].name)} className="data-handle" />}
+            {left[i] && (
+              <Handle type="target" position={Position.Left} id={inHandle(left[i].name)} className="data-handle" />
+            )}
             {left[i] && <span title={left[i].type ?? undefined}>{portLabel(left[i])}</span>}
           </span>
           <span className="data-port data-port-out" data-port={right[i]?.name}>
             {right[i] && <span title={right[i].type ?? undefined}>{right[i].name}</span>}
-            {right[i] && <Handle type="source" position={Position.Right} id={outHandle(right[i].name)} className="data-handle" />}
+            {right[i] && (
+              <Handle type="source" position={Position.Right} id={outHandle(right[i].name)} className="data-handle" />
+            )}
           </span>
         </div>
       ))}
       {bottom.map((p) => (
         <div key={p.name} className="data-row data-row-resource">
-          <span className="data-port data-port-out" data-port={p.name} title={p.type ?? undefined}>◇ {p.name}</span>
-          <Handle type="source" position={Position.Right} id={resHandle(p.name)} className="data-handle data-handle-resource" />
+          <span className="data-port data-port-out" data-port={p.name} title={p.type ?? undefined}>
+            ◇ {p.name}
+          </span>
+          <Handle
+            type="source"
+            position={Position.Right}
+            id={resHandle(p.name)}
+            className="data-handle data-handle-resource"
+          />
         </div>
       ))}
     </div>
   );
 }
 
-// A key's value as a line: cut short, all of it on hover (L6)
+// A key's value as a line: cut short, all of it on hover
 function valueText(k: KeyLive): string {
   if (k.recorded === false) return "(not recorded)";
   if (!k.hasValue) return "(no value)";
@@ -366,16 +521,39 @@ function DKey({ id, data: { key } }: NodeProps<DKeyNode>) {
   const worst = marksOf(problems);
   const k = useContext(LiveContext)?.keys[key.name];
   return (
-    <div className={`data-key data-key-${key.origin}${worst ? ` mark-${worst} tree-marked` : ""}`} data-key={key.name}
-         title={problems.map((p) => p.message).join("\n") || undefined}>
+    <div
+      className={`data-key data-key-${key.origin}${worst ? ` mark-${worst} tree-marked` : ""}`}
+      data-key={key.name}
+      title={problems.map((p) => p.message).join("\n") || undefined}
+    >
       <Handle type="target" position={Position.Left} id={KEY_IN} className="data-handle" />
-      <div className="data-key-name">{key.origin === "inputs" ? <span className="data-key-dir">▶ </span> : key.origin === "outputs" ? <span className="data-key-dir">◀ </span> : ""}{key.name}</div>
-      <div className="data-key-type" title={key.type ?? undefined}>{key.type ?? "type not known"}{key.inferred ? " (inferred)" : ""}</div>
+      <div className="data-key-name">
+        {key.origin === "inputs" ? (
+          <span className="data-key-dir">▶ </span>
+        ) : key.origin === "outputs" ? (
+          <span className="data-key-dir">◀ </span>
+        ) : (
+          ""
+        )}
+        {key.name}
+      </div>
+      <div className="data-key-type" title={key.type ?? undefined}>
+        {key.type ?? "type not known"}
+        {key.inferred ? " (inferred)" : ""}
+      </div>
       {worst && <span className="badge">{problems.length}</span>}
       <Handle type="source" position={Position.Right} id={KEY_OUT} className="data-handle" />
       {k && (
-        <div className="data-key-live" data-key-live={key.name} title={`${valueText(k)}\nwrites ${k.writes}, stamp ${stampText(k.stamp)}`}>
-          {k.recorded === undefined ? `${valueText(k)} · ${k.writes}× · ${stampText(k.stamp)}` : k.hasValue ? `${valueText(k)} · ${stampText(k.stamp)}` : valueText(k)}
+        <div
+          className="data-key-live"
+          data-key-live={key.name}
+          title={`${valueText(k)}\nwrites ${k.writes}, stamp ${stampText(k.stamp)}`}
+        >
+          {k.recorded === undefined
+            ? `${valueText(k)} · ${k.writes}× · ${stampText(k.stamp)}`
+            : k.hasValue
+              ? `${valueText(k)} · ${stampText(k.stamp)}`
+              : valueText(k)}
         </div>
       )}
     </div>
@@ -398,9 +576,27 @@ function toDataNodes(tree: TreeView, selected: ReadonlySet<string>): DataNode[] 
   const d = tree.data;
   const byId = new Map(tree.nodes.map((n) => [n.id, n]));
   return [
-    ...d.cards.map((c): DCardNode => ({ id: c.id, type: "dcard", position: { x: c.x, y: c.y }, data: { card: c, node: byId.get(c.id) }, selected: selected.has(c.id) })),
-    ...d.keys.map((k): DKeyNode => ({ id: k.id, type: "dkey", position: { x: k.x, y: k.y }, data: { key: k }, selected: selected.has(k.id) })),
-    ...d.resources.map((r): DResourceNode => ({ id: r.id, type: "dresource", position: { x: r.x, y: r.y }, data: { resource: r }, selected: selected.has(r.id) })),
+    ...d.cards.map((c): DCardNode => ({
+      id: c.id,
+      type: "dcard",
+      position: { x: c.x, y: c.y },
+      data: { card: c, node: byId.get(c.id) },
+      selected: selected.has(c.id),
+    })),
+    ...d.keys.map((k): DKeyNode => ({
+      id: k.id,
+      type: "dkey",
+      position: { x: k.x, y: k.y },
+      data: { key: k },
+      selected: selected.has(k.id),
+    })),
+    ...d.resources.map((r): DResourceNode => ({
+      id: r.id,
+      type: "dresource",
+      position: { x: r.x, y: r.y },
+      data: { resource: r },
+      selected: selected.has(r.id),
+    })),
   ];
 }
 
@@ -408,9 +604,20 @@ function toDataNodes(tree: TreeView, selected: ReadonlySet<string>): DataNode[] 
 function toDataEdges(d: DataModel, routes: Routes): Edge[] {
   const lanes = new Map<string, number>();
   return d.edges.map((e) => ({
-    id: e.id, type: "ortho", source: e.source, sourceHandle: e.sourceHandle, target: e.target, targetHandle: e.targetHandle,
+    id: e.id,
+    type: "ortho",
+    source: e.source,
+    sourceHandle: e.sourceHandle,
+    target: e.target,
+    targetHandle: e.targetHandle,
     className: e.implied ? "data-edge-implied" : undefined,
-    data: { card: e.card, port: e.port, implied: e.implied, route: routes[e.id], lane: lanes.set(e.source, (lanes.get(e.source) ?? -1) + 1).get(e.source)! },
+    data: {
+      card: e.card,
+      port: e.port,
+      implied: e.implied,
+      route: routes[e.id],
+      lane: lanes.set(e.source, (lanes.get(e.source) ?? -1) + 1).get(e.source)!,
+    },
   }));
 }
 
@@ -425,13 +632,23 @@ function keepDataState(previous: DataNode[], next: DataNode[]): DataNode[] {
   return next.map((n) => {
     const o = old.get(n.id);
     if (!o) return n;
-    return { ...n, selected: o.selected, measured: o.measured, ...(o.dragging ? { position: o.position, dragging: true } : {}) } as DataNode;
+    return {
+      ...n,
+      selected: o.selected,
+      measured: o.measured,
+      ...(o.dragging ? { position: o.position, dragging: true } : {}),
+    } as DataNode;
   });
 }
 
 // A connection as the file writes it: which card's port, and the key or resource it names
 type Wire = { card: string; port: string; name: string; resource: boolean };
-function wireOf(c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): Wire | null {
+function wireOf(c: {
+  source: string | null;
+  sourceHandle?: string | null;
+  target: string | null;
+  targetHandle?: string | null;
+}): Wire | null {
   const { source, target, sourceHandle, targetHandle } = c;
   if (!source || !target) return null;
   if (target.startsWith("key:") && sourceHandle?.startsWith("out:") && !source.includes(":"))
@@ -445,7 +662,12 @@ function wireOf(c: { source: string | null; sourceHandle?: string | null; target
 
 // A card's output to another card's input: the two through a key, the one the output writes or a new one of its name
 type Through = { from: { card: string; port: string }; to: { card: string; port: string } };
-function throughOf(c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): Through | null {
+function throughOf(c: {
+  source: string | null;
+  sourceHandle?: string | null;
+  target: string | null;
+  targetHandle?: string | null;
+}): Through | null {
   const { source, target, sourceHandle, targetHandle } = c;
   if (!source || !target || source === target || source.includes(":") || target.includes(":")) return null;
   if (!sourceHandle?.startsWith("out:") || !targetHandle?.startsWith("in:")) return null;
@@ -458,21 +680,41 @@ function wireProblem(d: DataModel, c: Connection | Edge): string | null {
     const out = d.cards.find((x) => x.id === t.from.card)?.ports.find((p) => p.name === t.from.port);
     const inp = d.cards.find((x) => x.id === t.to.card)?.ports.find((p) => p.name === t.to.port);
     if (out?.key) return connectProblem(d, t.to.card, t.to.port, out.key);
-    return out?.type && inp?.type && out.type !== inp.type ? `${t.from.port} is ${out.type}, ${t.to.port} is ${inp.type}` : null;
+    return out?.type && inp?.type && out.type !== inp.type
+      ? `${t.from.port} is ${out.type}, ${t.to.port} is ${inp.type}`
+      : null;
   }
   const w = wireOf(c);
   if (!w) return "a port connects to a key (or a resource port to a resource), not to another port";
   if (w.resource) {
     const port = d.cards.find((x) => x.id === w.card)?.ports.find((p) => p.name === w.port);
     const r = d.resources.find((x) => x.name === w.name);
-    return port?.type && r?.type && port.type !== r.type ? `${w.port} is ${port.type}, resource '${w.name}' is ${r.type}` : null;
+    return port?.type && r?.type && port.type !== r.type
+      ? `${w.port} is ${port.type}, resource '${w.name}' is ${r.type}`
+      : null;
   }
   return connectProblem(d, w.card, w.port, w.name);
 }
 
 // layoutNonce: the toolbar's Auto layout, pressed once more; failed: why it could not lay out
-function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSelected, focus }: {
-  tree: TreeView; routes: Routes; layoutNonce: number; failed: (why: string | null) => void; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void; focus: Focus | null;
+function DataView({
+  tree,
+  routes,
+  layoutNonce,
+  failed,
+  problems,
+  selected,
+  setSelected,
+  focus,
+}: {
+  tree: TreeView;
+  routes: Routes;
+  layoutNonce: number;
+  failed: (why: string | null) => void;
+  problems: Problem[];
+  selected: ReadonlySet<string>;
+  setSelected: (s: Set<string>) => void;
+  focus: Focus | null;
 }) {
   const flow = useReactFlow();
   const readOnly = useContext(ReadOnlyContext);
@@ -482,23 +724,36 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
   const [hint, setHint] = useState<string | null>(null);
   const dataRef = useRef(tree.data);
   dataRef.current = tree.data;
-  useEffect(() => setNodes((previous) => (previous.length === 0 ? toDataNodes(tree, initial.current)
-                                                                : keepDataState(previous, toDataNodes(tree, new Set())))),
-            [tree, setNodes]);
+  useEffect(
+    () =>
+      setNodes((previous) =>
+        previous.length === 0
+          ? toDataNodes(tree, initial.current)
+          : keepDataState(previous, toDataNodes(tree, new Set())),
+      ),
+    [tree, setNodes],
+  );
   useFocus(focus, setNodes);
-  useEffect(() => setEdges((previous) => {
-    const chosen = new Set(previous.filter((e) => e.selected).map((e) => e.id));
-    return toDataEdges(tree.data, routes).map((e) => ({ ...e, selected: chosen.has(e.id) }));
-  }), [tree, routes]);
+  useEffect(
+    () =>
+      setEdges((previous) => {
+        const chosen = new Set(previous.filter((e) => e.selected).map((e) => e.id));
+        return toDataEdges(tree.data, routes).map((e) => ({ ...e, selected: chosen.has(e.id) }));
+      }),
+    [tree, routes],
+  );
   const lastLayout = useRef(layoutNonce);
   useEffect(() => {
     if (lastLayout.current === layoutNonce) return;
     lastLayout.current = layoutNonce;
     failed(null);
-    void layoutDataView(dataRef.current, (id) => flow.getInternalNode(id)).then((laid) => {
-      host.postMessage({ type: "autoLayout", nodes: laid.nodes, routes: laid.routes });
-      requestAnimationFrame(() => void flow.fitView({ maxZoom: 1, duration: 200 }));
-    }, (e: unknown) => failed(`Auto layout failed: ${String(e)}`));
+    void layoutDataView(dataRef.current, (id) => flow.getInternalNode(id)).then(
+      (laid) => {
+        host.postMessage({ type: "autoLayout", nodes: laid.nodes, routes: laid.routes });
+        requestAnimationFrame(() => void flow.fitView({ maxZoom: 1, duration: 200 }));
+      },
+      (e: unknown) => failed(`Auto layout failed: ${String(e)}`),
+    );
   }, [layoutNonce, flow, failed]);
   const cardIndex = useMemo(() => indexProblems(problems, tree), [problems, tree]);
   const keyIndex = useMemo(() => {
@@ -520,14 +775,22 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
   const nodePress = useNodePress();
   const lit = useMemo(() => {
     if (connecting) return new Set<string>();
-    const focus = focusOf(over, nodes.filter((n) => n.selected).map((n) => n.id), edges.filter((e) => e.selected).map((e) => e.id));
+    const focus = focusOf(
+      over,
+      nodes.filter((n) => n.selected).map((n) => n.id),
+      edges.filter((e) => e.selected).map((e) => e.id),
+    );
     const nodeIds = new Set(focus.flatMap((f) => (f.kind === "node" ? [f.id] : [])));
     const edgeIds = new Set(focus.flatMap((f) => (f.kind === "edge" ? [f.id] : [])));
-    return new Set(edges.filter((e) => edgeIds.has(e.id) || nodeIds.has(e.source) || nodeIds.has(e.target)).map((e) => e.id));
+    return new Set(
+      edges.filter((e) => edgeIds.has(e.id) || nodeIds.has(e.source) || nodeIds.has(e.target)).map((e) => e.id),
+    );
   }, [nodes, edges, over, connecting]);
   const raised = useMemo(() => {
     const x = new Map(nodes.map((n) => [n.id, n.position.x]));
-    return new Set(edges.filter((e) => (x.get(e.target) ?? Infinity) <= (x.get(e.source) ?? -Infinity)).map((e) => e.id));
+    return new Set(
+      edges.filter((e) => (x.get(e.target) ?? Infinity) <= (x.get(e.source) ?? -Infinity)).map((e) => e.id),
+    );
   }, [nodes, edges]);
   const shownEdges = useMemo(() => withFocus(edges, lit, raised), [edges, lit, raised]);
   const isValidConnection = useCallback((c: Connection | Edge) => wireProblem(dataRef.current, c) === null, []);
@@ -543,8 +806,10 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
         if (!d.implied) host.postMessage({ type: "disconnect", path: pathOfCard(d.card), port: d.port });
       }
       const ids = [...selected];
-      for (const id of ids.filter((x) => x.startsWith("key:"))) host.postMessage({ type: "removeKey", name: id.slice(4) });
-      for (const id of ids.filter((x) => x.startsWith("resource:"))) host.postMessage({ type: "removeResource", name: id.slice(9) });
+      for (const id of ids.filter((x) => x.startsWith("key:")))
+        host.postMessage({ type: "removeKey", name: id.slice(4) });
+      for (const id of ids.filter((x) => x.startsWith("resource:")))
+        host.postMessage({ type: "removeResource", name: id.slice(9) });
       const cards = ids.filter((x) => !x.includes(":"));
       if (cards.length > 0) host.postMessage({ type: "remove", paths: cards.map(pathOfCard) });
     };
@@ -565,10 +830,16 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
           onNodeMouseLeave={() => setOver(null)}
           onEdgeMouseEnter={(_, e) => setOver({ kind: "edge", id: e.id })}
           onEdgeMouseLeave={() => setOver(null)}
-          onEdgesChange={(changes) => setEdges((previous) => previous.map((e) => {
-            const c = keepLinesOnPress(changes, nodePress.current).find((x) => x.type === "select" && x.id === e.id);
-            return c && c.type === "select" ? { ...e, selected: c.selected } : e;
-          }))}
+          onEdgesChange={(changes) =>
+            setEdges((previous) =>
+              previous.map((e) => {
+                const c = keepLinesOnPress(changes, nodePress.current).find(
+                  (x) => x.type === "select" && x.id === e.id,
+                );
+                return c && c.type === "select" ? { ...e, selected: c.selected } : e;
+              }),
+            )
+          }
           deleteKeyCode={null}
           nodesConnectable={!readOnly}
           isValidConnection={isValidConnection}
@@ -578,7 +849,12 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
           }}
           onConnect={(c) => {
             const t = throughOf(c);
-            if (t) return host.postMessage({ type: "connectThrough", from: { path: pathOf(t.from.card), port: t.from.port }, to: { path: pathOf(t.to.card), port: t.to.port } });
+            if (t)
+              return host.postMessage({
+                type: "connectThrough",
+                from: { path: pathOf(t.from.card), port: t.from.port },
+                to: { path: pathOf(t.to.card), port: t.to.port },
+              });
             const w = wireOf(c);
             if (w) host.postMessage({ type: "connect", path: pathOf(w.card), port: w.port, key: w.name });
           }}
@@ -588,10 +864,17 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
             const from = state.fromHandle;
             if (state.toHandle && from) {
               const [src, dst] = from.type === "source" ? [from, state.toHandle] : [state.toHandle, from];
-              setHint(wireProblem(dataRef.current, { source: src.nodeId, sourceHandle: src.id ?? null, target: dst.nodeId, targetHandle: dst.id ?? null }));
+              setHint(
+                wireProblem(dataRef.current, {
+                  source: src.nodeId,
+                  sourceHandle: src.id ?? null,
+                  target: dst.nodeId,
+                  targetHandle: dst.id ?? null,
+                }),
+              );
               return;
             }
-            // Let go over empty space, from a card's port: a new key of its name (D4)
+            // Let go over empty space, from a card's port: a new key of its name
             if (state.toNode || !from || from.nodeId.includes(":") || !from.id) return;
             const port = from.id.slice(from.id.indexOf(":") + 1);
             const e = "changedTouches" in event ? event.changedTouches[0] : event;
@@ -603,26 +886,39 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
             if (ids.size !== selected.size || [...ids].some((id) => !selected.has(id))) setSelected(ids);
           }}
           onNodeDoubleClick={(_, n) => n.type === "dcard" && host.postMessage({ type: "open", path: pathOf(n.id) })}
-          onNodeDragStop={(_, __, dragged) => host.postMessage({ type: "moved", nodes: dragged.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })) })}
+          onNodeDragStop={(_, __, dragged) =>
+            host.postMessage({
+              type: "moved",
+              nodes: dragged.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })),
+            })
+          }
           minZoom={0.2}
           selectNodesOnDrag={false}
           nodeClickDistance={CLICK_SLOP}
-          // Read-only (S3-4): no drag ever starts. Not nodesDraggable={false}, which loses the double-click that opens a SubTree
+          // Read-only: no drag ever starts. Not nodesDraggable={false}, which loses the double-click that opens a SubTree
           nodeDragThreshold={readOnly ? Number.MAX_SAFE_INTEGER : CLICK_SLOP}
           proOptions={{ hideAttribution: true }}
         >
           <Background />
           <GlassControls />
-          {hint && <Panel position="bottom-center" className="hint-panel"><div className="wire-hint" id="wire-hint">{hint}</div></Panel>}
+          {hint && (
+            <Panel position="bottom-center" className="hint-panel">
+              <div className="wire-hint" id="wire-hint">
+                {hint}
+              </div>
+            </Panel>
+          )}
         </ReactFlow>
       </KeyProblemContext.Provider>
     </ProblemContext.Provider>
   );
 }
 
-// Key taps asked for and not yet in the statistics (as on the graph, §4.9): the switch shows what was asked meanwhile
-const TapContext = createContext<{ asked: ReadonlyMap<string, TapState>; press: (slot: string, which: TapSwitch, next: TapState) => void }>(
-  { asked: new Map(), press: () => {} });
+// Key taps asked for and not yet in the statistics (as on the graph): the switch shows what was asked meanwhile
+const TapContext = createContext<{
+  asked: ReadonlyMap<string, TapState>;
+  press: (slot: string, which: TapSwitch, next: TapState) => void;
+}>({ asked: new Map(), press: () => {} });
 // The key taps written in the bound graph's taps: (every run has them); null: none can be written here
 const FileKeyTapContext = createContext<{ slot: string; record: boolean; publish: boolean }[] | null>(null);
 
@@ -633,19 +929,27 @@ function KeyFileTap({ slot }: { slot: string }) {
   const t = taps.find((x) => x.slot === slot);
   const one = (which: TapSwitch) => (
     <label className="tap-switch" title="Written in the graph's taps: every run has it">
-      <input type="checkbox" data-file-tap={`${slot}/${which}`} checked={t?.[which] ?? false}
-             onChange={(e) => host.postMessage({ type: "fileKeyTap", slot, which, on: e.target.checked })} />
+      <input
+        type="checkbox"
+        data-file-tap={`${slot}/${which}`}
+        checked={t?.[which] ?? false}
+        onChange={(e) => host.postMessage({ type: "fileKeyTap", slot, which, on: e.target.checked })}
+      />
       {which}
     </label>
   );
   return (
     <div className="stat-row" id="key-file-tap">
-      <span className="details-key">in graph</span> <span className="tap-switches">{one("record")}{one("publish")}</span>
+      <span className="details-key">in graph</span>{" "}
+      <span className="tap-switches">
+        {one("record")}
+        {one("publish")}
+      </span>
     </div>
   );
 }
 
-// A key's tap switches (L8): only what runs changes; to keep it, it is written in the graph's taps:
+// A key's tap switches: only what runs changes; to keep it, it is written in the graph's taps:
 function KeyTap({ k }: { k: KeyLive }) {
   const live = useContext(LiveContext)!;
   const { asked, press } = useContext(TapContext);
@@ -653,16 +957,29 @@ function KeyTap({ k }: { k: KeyLive }) {
   const why = (which: TapSwitch) => live.refused.find((r) => r.slot === k.slot && r.which === which)?.why;
   const one = (which: TapSwitch) => (
     <label className="tap-switch" title={why(which) ?? "Only while it runs: to keep it, turn it on in graph below"}>
-      <input type="checkbox" data-tap={`${k.slot}/${which}`} checked={state[which]} disabled={why(which) !== undefined}
-             onChange={(e) => press(k.slot, which, { ...state, [which]: e.target.checked })} />
+      <input
+        type="checkbox"
+        data-tap={`${k.slot}/${which}`}
+        checked={state[which]}
+        disabled={why(which) !== undefined}
+        onChange={(e) => press(k.slot, which, { ...state, [which]: e.target.checked })}
+      />
       {which}
     </label>
   );
   const reasons = [...new Set([why("record"), why("publish")].filter((w): w is string => w !== undefined))];
   return (
     <div className="stat-row" id="key-tap">
-      <span className="details-key">tap</span> <span className="tap-switches">{one("record")}{one("publish")}</span>
-      {reasons.map((r) => <div className="tap-refused" key={r}>{r}</div>)}
+      <span className="details-key">tap</span>{" "}
+      <span className="tap-switches">
+        {one("record")}
+        {one("publish")}
+      </span>
+      {reasons.map((r) => (
+        <div className="tap-refused" key={r}>
+          {r}
+        </div>
+      ))}
     </div>
   );
 }
@@ -674,22 +991,32 @@ function KeyNumbers({ name }: { name: string }) {
   if (live.replay)
     return (
       <div className="details-live" id="key-live">
-        <div className="tree-line key-value" id="key-value">{valueText(k)}</div>
-        <div className="stat-note">{k.type}{k.hasValue ? ` · recorded at ${stampText(k.stamp)}` : ""} · tap {k.slot}</div>
+        <div className="tree-line key-value" id="key-value">
+          {valueText(k)}
+        </div>
+        <div className="stat-note">
+          {k.type}
+          {k.hasValue ? ` · recorded at ${stampText(k.stamp)}` : ""} · tap {k.slot}
+        </div>
       </div>
     );
   const tappable = live.state === "active" || live.state === "inactive";
   return (
     <div className="details-live" id="key-live">
-      <div className="tree-line key-value" id="key-value">{valueText(k)}</div>
-      <div className="stat-note">{k.type} · writes {k.writes} · stamp {stampText(k.stamp)}{k.slot !== name ? ` · runs as ${k.slot}` : ""}</div>
+      <div className="tree-line key-value" id="key-value">
+        {valueText(k)}
+      </div>
+      <div className="stat-note">
+        {k.type} · writes {k.writes} · stamp {stampText(k.stamp)}
+        {k.slot !== name ? ` · runs as ${k.slot}` : ""}
+      </div>
       {tappable && <KeyTap k={k} />}
       <KeyFileTap slot={k.slot} />
     </div>
   );
 }
 
-// A node's numbers (L6), as the graph's details give a block's
+// A node's numbers, as the graph's details give a block's
 function NodeNumbers({ node }: { node: TreeNodeView }) {
   const live = useContext(LiveContext);
   const n = nodeLive(live, node);
@@ -697,48 +1024,87 @@ function NodeNumbers({ node }: { node: TreeNodeView }) {
   if (live?.replay)
     return (
       <div className="details-live" id="node-live">
-        <div className="stat-row"><span className="details-key">{n.status}</span> last {n.last ?? "—"} · last ticked {n.lastTick ? `tick ${n.lastTick}` : "—"}</div>
+        <div className="stat-row">
+          <span className="details-key">{n.status}</span> last {n.last ?? "—"} · last ticked{" "}
+          {n.lastTick ? `tick ${n.lastTick}` : "—"}
+        </div>
         <div className="stat-note">counts and times: — (not recorded)</div>
       </div>
     );
-  const notes = ([["missing input", n.missingInput], ["bad status", n.badStatus], ["exceptions", n.exceptions]] as [string, number][])
-    .filter(([, v]) => v > 0).map(([w, v]) => `${w} ${v}`).join(", ");
+  const notes = (
+    [
+      ["missing input", n.missingInput],
+      ["bad status", n.badStatus],
+      ["exceptions", n.exceptions],
+    ] as [string, number][]
+  )
+    .filter(([, v]) => v > 0)
+    .map(([w, v]) => `${w} ${v}`)
+    .join(", ");
   return (
     <div className="details-live" id="node-live">
       <div className="stat-row">
         <div className="stat-row-top">
-          <span className="stat-row-label"><span className="details-key">{n.status}</span> ticks</span>
-          <span className="stat">{formatRate(n.rate)} · {n.ticks}</span>
+          <span className="stat-row-label">
+            <span className="details-key">{n.status}</span> ticks
+          </span>
+          <span className="stat">
+            {formatRate(n.rate)} · {n.ticks}
+          </span>
         </div>
       </div>
-      <div className="stat-note">success {n.success}, failure {n.failure}, running {n.running}, skipped {n.skipped}</div>
+      <div className="stat-note">
+        success {n.success}, failure {n.failure}, running {n.running}, skipped {n.skipped}
+      </div>
       {notes && <div className="stat-note">{notes}</div>}
-      {node.cls === "leaf" && n.ticks > 0 && <div className="stat-note">mean {formatNs(n.meanNs)}, max {formatNs(n.maxNs)}</div>}
+      {node.cls === "leaf" && n.ticks > 0 && (
+        <div className="stat-note">
+          mean {formatNs(n.meanNs)}, max {formatNs(n.maxNs)}
+        </div>
+      )}
     </div>
   );
 }
 
-// C1: the tree's new input or output, by questions; on the toolbar and the key table
+// The tree's new input or output, by questions; on the toolbar and the key table
 function AddPorts() {
   const readOnly = useContext(ReadOnlyContext);
   if (readOnly) return null;
   return (
     <span className="add-ports">
-      <button className="tool add-input" title="A new input of this tree: its key, type and mode" onClick={() => host.postMessage({ type: "addPort", section: "inputs" })}>+ input</button>
-      <button className="tool add-output" title="A new output of this tree: its key and type" onClick={() => host.postMessage({ type: "addPort", section: "outputs" })}>+ output</button>
-      <button className="tool add-blackboard" title="A key of this tree's own (blackboard:): a variable kept between ticks, with its type and init" onClick={() => host.postMessage({ type: "addPort", section: "blackboard" })}>+ blackboard</button>
+      <button
+        className="tool add-input"
+        title="A new input of this tree: its key, type and mode"
+        onClick={() => host.postMessage({ type: "addPort", section: "inputs" })}
+      >
+        + input
+      </button>
+      <button
+        className="tool add-output"
+        title="A new output of this tree: its key and type"
+        onClick={() => host.postMessage({ type: "addPort", section: "outputs" })}
+      >
+        + output
+      </button>
+      <button
+        className="tool add-blackboard"
+        title="A key of this tree's own (blackboard:): a variable kept between ticks, with its type and init"
+        onClick={() => host.postMessage({ type: "addPort", section: "blackboard" })}
+      >
+        + blackboard
+      </button>
     </span>
   );
 }
 
-// The control view's key table (L5): this file's keys and what they hold now
+// The control view's key table: this file's keys and what they hold now
 function KeyTable({ keys }: { keys: DataKey[] }) {
   const live = useContext(LiveContext);
   const [open, setOpen] = useState(() => (host.getState() as { keyTable?: boolean } | null)?.keyTable ?? true);
   if (!live) return null;
   const toggle = () => {
     setOpen(!open);
-    host.setState({ ...(host.getState() as object | null ?? {}), keyTable: !open });
+    host.setState({ ...((host.getState() as object | null) ?? {}), keyTable: !open });
   };
   return (
     <div className="key-table" id="key-table">
@@ -751,15 +1117,23 @@ function KeyTable({ keys }: { keys: DataKey[] }) {
       </div>
       {open && (
         <table>
-          <thead><tr><th>Key</th><th>Value</th><th className="key-table-num">Writes</th></tr></thead>
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Value</th>
+              <th className="key-table-num">Writes</th>
+            </tr>
+          </thead>
           <tbody>
             {keys.map((key) => {
               const k = live.keys[key.name];
               return (
                 <tr key={key.id} data-key-row={key.name}>
                   <td>{key.name}</td>
-                  <td className="key-table-value" title={k ? valueText(k) : undefined}>{k ? valueText(k) : "—"}</td>
-                  <td className="key-table-num">{live.replay ? "—" : k?.writes ?? "—"}</td>
+                  <td className="key-table-value" title={k ? valueText(k) : undefined}>
+                    {k ? valueText(k) : "—"}
+                  </td>
+                  <td className="key-table-num">{live.replay ? "—" : (k?.writes ?? "—")}</td>
                 </tr>
               );
             })}
@@ -770,26 +1144,53 @@ function KeyTable({ keys }: { keys: DataKey[] }) {
   );
 }
 
-// A key's role (C3): a change to or from the tree's interface is asked first
+// A key's role: a change to or from the tree's interface is asked first
 const ROLES: [KeyOrigin, string][] = [
-  ["implicit", "a key of this tree (implicit)"], ["blackboard", "blackboard"], ["inputs", "tree input"], ["outputs", "tree output"],
+  ["implicit", "a key of this tree (implicit)"],
+  ["blackboard", "blackboard"],
+  ["inputs", "tree input"],
+  ["outputs", "tree output"],
 ];
 
 function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel }) {
   const users = data.edges.filter((e) => e.source === key.id || e.target === key.id);
   const label = (cardId: string, port: string) => `${data.cards.find((c) => c.id === cardId)?.kind ?? cardId}.${port}`;
-  const setPort = (field: PortField) => (v: string | null) => host.postMessage({ type: "setPort", name: key.name, field, value: v });
+  const setPort = (field: PortField) => (v: string | null) =>
+    host.postMessage({ type: "setPort", name: key.name, field, value: v });
   const mode = key.mode ?? "latest";
   return (
     <div className="details tree-details" id="key-details">
-      <div className="tree-details-kind">key <span className="tree-details-class">{key.origin}</span></div>
-      <Field id="field-key-name" label="name" value={key.name} onSet={(v) => v && host.postMessage({ type: "renameKey", from: key.name, to: v.trim() })} />
-      <Choose id="field-key-role" label="role" value={key.origin} options={ROLES}
-              onSet={(v) => host.postMessage({ type: "changeRole", name: key.name, to: v as KeyOrigin })} />
+      <div className="tree-details-kind">
+        key <span className="tree-details-class">{key.origin}</span>
+      </div>
+      <Field
+        id="field-key-name"
+        label="name"
+        value={key.name}
+        onSet={(v) => v && host.postMessage({ type: "renameKey", from: key.name, to: v.trim() })}
+      />
+      <Choose
+        id="field-key-role"
+        label="role"
+        value={key.origin}
+        options={ROLES}
+        onSet={(v) => host.postMessage({ type: "changeRole", name: key.name, to: v as KeyOrigin })}
+      />
       {key.origin === "blackboard" && (
         <>
-          <Field id="field-key-type" label="type" value={key.type ?? ""} onSet={(v) => host.postMessage({ type: "setKey", name: key.name, field: "type", value: v })} />
-          <Field id="field-key-init" label="init" value={key.init ?? ""} placeholder="none" onSet={(v) => host.postMessage({ type: "setKey", name: key.name, field: "init", value: v })} />
+          <Field
+            id="field-key-type"
+            label="type"
+            value={key.type ?? ""}
+            onSet={(v) => host.postMessage({ type: "setKey", name: key.name, field: "type", value: v })}
+          />
+          <Field
+            id="field-key-init"
+            label="init"
+            value={key.init ?? ""}
+            placeholder="none"
+            onSet={(v) => host.postMessage({ type: "setKey", name: key.name, field: "init", value: v })}
+          />
         </>
       )}
       {(key.origin === "inputs" || key.origin === "outputs") && (
@@ -797,59 +1198,133 @@ function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel 
       )}
       {key.origin === "inputs" && (
         <>
-          <Choose id="field-key-mode" label="mode" value={mode} options={INPUT_MODES.map((m) => [m.value, `${m.label}: ${m.description}`])}
-                  onSet={setPort("mode")} />
+          <Choose
+            id="field-key-mode"
+            label="mode"
+            value={mode}
+            options={INPUT_MODES.map((m) => [m.value, `${m.label}: ${m.description}`])}
+            onSet={setPort("mode")}
+          />
           {queued(mode) && (
             <>
-              <Field id="field-key-depth" label="queue depth" value={key.queue?.depth ?? ""} placeholder="required" onSet={setPort("depth")} />
-              <Choose id="field-key-policy" label="when the queue is full" value={key.queue?.policy ?? "drop_oldest"}
-                      options={POLICIES.map((p) => [p.value, p.label])} onSet={setPort("policy")} />
+              <Field
+                id="field-key-depth"
+                label="queue depth"
+                value={key.queue?.depth ?? ""}
+                placeholder="required"
+                onSet={setPort("depth")}
+              />
+              <Choose
+                id="field-key-policy"
+                label="when the queue is full"
+                value={key.queue?.policy ?? "drop_oldest"}
+                options={POLICIES.map((p) => [p.value, p.label])}
+                onSet={setPort("policy")}
+              />
             </>
           )}
-          {mode === "latest" && <Field id="field-key-init" label="init" value={key.init ?? ""} placeholder="none" onSet={setPort("init")} />}
+          {mode === "latest" && (
+            <Field id="field-key-init" label="init" value={key.init ?? ""} placeholder="none" onSet={setPort("init")} />
+          )}
         </>
       )}
-      {key.origin === "implicit" && <div className="tree-line">type: {key.type ?? "not known"}{key.inferred ? " (inferred)" : ""}</div>}
+      {key.origin === "implicit" && (
+        <div className="tree-line">
+          type: {key.type ?? "not known"}
+          {key.inferred ? " (inferred)" : ""}
+        </div>
+      )}
       <KeyNumbers name={key.name} />
       <div className="tree-ports">
         <div className="palette-section">written by</div>
-        {users.filter((e) => e.target === key.id).map((e) => <div key={e.id} className="tree-line">{label(e.card, e.port)}</div>)}
+        {users
+          .filter((e) => e.target === key.id)
+          .map((e) => (
+            <div key={e.id} className="tree-line">
+              {label(e.card, e.port)}
+            </div>
+          ))}
         <div className="palette-section">read by</div>
-        {users.filter((e) => e.source === key.id).map((e) => <div key={e.id} className="tree-line">{label(e.card, e.port)}</div>)}
+        {users
+          .filter((e) => e.source === key.id)
+          .map((e) => (
+            <div key={e.id} className="tree-line">
+              {label(e.card, e.port)}
+            </div>
+          ))}
       </div>
     </div>
   );
 }
 
-// With nothing selected (C5): the tree's own tick: and sync:, the latter while there are sync inputs or it is written
-function TreeSettingsPanel({ settings, keys, lit }: { settings: TreeSettings; keys: DataKey[]; lit: { which: "tick" | "sync"; seq: number } | null }) {
+// With nothing selected: the tree's own tick: and sync:, the latter while there are sync inputs or it is written
+function TreeSettingsPanel({
+  settings,
+  keys,
+  lit,
+}: {
+  settings: TreeSettings;
+  keys: DataKey[];
+  lit: { which: "tick" | "sync"; seq: number } | null;
+}) {
   const readOnly = useContext(ReadOnlyContext);
   const syncInputs = keys.filter((k) => k.origin === "inputs" && k.mode === "sync").length;
-  const set = (field: "tick" | "slop" | "exact") => (v: string | null) => host.postMessage({ type: "setTree", field, value: v });
+  const set = (field: "tick" | "slop" | "exact") => (v: string | null) =>
+    host.postMessage({ type: "setTree", field, value: v });
   const exact = settings.syncExact === "true";
   // Only as a problem is pressed: moving the focus after an edit would blur a field that still shows the text of before it
   useEffect(() => {
     if (!lit) return;
-    const field = document.getElementById(lit.which === "tick" ? "field-tick-period" : exact ? "field-sync-exact" : "field-sync-slop");
+    const field = document.getElementById(
+      lit.which === "tick" ? "field-tick-period" : exact ? "field-sync-exact" : "field-sync-slop",
+    );
     field?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lit]);
   return (
     <div className="details tree-details" id="tree-settings">
-      <div className="tree-details-kind">tree <span className="tree-details-class">tick and sync</span></div>
-      <div className={lit?.which === "tick" ? "tree-setting-lit" : undefined} data-lit={lit?.which === "tick" ? lit.seq : undefined}>
-        <Field id="field-tick-period" label="tick period (optional)" value={settings.tickPeriod ?? ""} placeholder="none: ticks come from the inputs"
-               onSet={set("tick")} />
+      <div className="tree-details-kind">
+        tree <span className="tree-details-class">tick and sync</span>
+      </div>
+      <div
+        className={lit?.which === "tick" ? "tree-setting-lit" : undefined}
+        data-lit={lit?.which === "tick" ? lit.seq : undefined}
+      >
+        <Field
+          id="field-tick-period"
+          label="tick period (optional)"
+          value={settings.tickPeriod ?? ""}
+          placeholder="none: ticks come from the inputs"
+          onSet={set("tick")}
+        />
       </div>
       {(syncInputs > 0 || settings.syncLine > 0) && (
-        <div className={lit?.which === "sync" ? "tree-setting-lit" : undefined} data-lit={lit?.which === "sync" ? lit.seq : undefined}>
-          <Field id="field-sync-slop" label="sync slop" value={settings.syncSlop ?? ""} placeholder={exact ? "exact stamps" : "required, e.g. 10ms"}
-                 onSet={set("slop")} />
+        <div
+          className={lit?.which === "sync" ? "tree-setting-lit" : undefined}
+          data-lit={lit?.which === "sync" ? lit.seq : undefined}
+        >
+          <Field
+            id="field-sync-slop"
+            label="sync slop"
+            value={settings.syncSlop ?? ""}
+            placeholder={exact ? "exact stamps" : "required, e.g. 10ms"}
+            onSet={set("slop")}
+          />
           <label className="tree-field tree-field-check">
-            <input type="checkbox" id="field-sync-exact" checked={exact} disabled={readOnly}
-                   onChange={(e) => set("exact")(e.target.checked ? "true" : null)} />
+            <input
+              type="checkbox"
+              id="field-sync-exact"
+              checked={exact}
+              disabled={readOnly}
+              onChange={(e) => set("exact")(e.target.checked ? "true" : null)}
+            />
             <span className="tree-field-label">exact stamps only</span>
           </label>
-          {syncInputs > 0 && settings.syncLine === 0 && <div className="tree-line" id="sync-needed">the tree has sync inputs: it needs a slop or exact stamps</div>}
+          {syncInputs > 0 && settings.syncLine === 0 && (
+            <div className="tree-line" id="sync-needed">
+              the tree has sync inputs: it needs a slop or exact stamps
+            </div>
+          )}
           {syncInputs === 0 && <div className="tree-line">no input is sync: sync applies to none</div>}
         </div>
       )}
@@ -857,7 +1332,7 @@ function TreeSettingsPanel({ settings, keys, lit }: { settings: TreeSettings; ke
   );
 }
 
-// What a problem of the tree's own settings is about (C5): fw check names no node or key for those
+// What a problem of the tree's own settings is about: fw check names no node or key for those
 function settingOf(p: Problem): "tick" | "sync" | null {
   if ((p.nodes ?? []).length > 0 || (p.keys ?? []).length > 0) return null;
   if (/the tree has sync inputs|sync: applies to|\bsync (needs|sets|slop|exact)\b/.test(p.message)) return "sync";
@@ -868,7 +1343,9 @@ function settingOf(p: Problem): "tick" | "sync" | null {
 function ResourceDetails({ resource }: { resource: DataResource }) {
   return (
     <div className="details tree-details" id="resource-details">
-      <div className="tree-details-kind">resource <span className="tree-details-class">{resource.type}</span></div>
+      <div className="tree-details-kind">
+        resource <span className="tree-details-class">{resource.type}</span>
+      </div>
       <div className="tree-line">{resource.name}</div>
     </div>
   );
@@ -876,11 +1353,16 @@ function ResourceDetails({ resource }: { resource: DataResource }) {
 
 function PaletteEntry({ item }: { item: TreePaletteItem }) {
   return (
-    <div className="palette-item" draggable data-item={item.kind} title={`Drag into the tree: ${item.section} ${item.kind}`}
-         onDragStart={(e) => {
-           e.dataTransfer.setData(PALETTE_DATA, JSON.stringify(item));
-           e.dataTransfer.effectAllowed = "copy";
-         }}>
+    <div
+      className="palette-item"
+      draggable
+      data-item={item.kind}
+      title={`Drag into the tree: ${item.section} ${item.kind}`}
+      onDragStart={(e) => {
+        e.dataTransfer.setData(PALETTE_DATA, JSON.stringify(item));
+        e.dataTransfer.effectAllowed = "copy";
+      }}
+    >
       {item.kind}
     </div>
   );
@@ -892,7 +1374,12 @@ function Palette({ items }: { items: TreePaletteItem[] }) {
   const groups = useMemo(() => {
     const out = new Map<string, Map<string, TreePaletteItem[]>>();
     for (const item of items) {
-      if (q && !item.kind.toLowerCase().includes(q) && !item.section.toLowerCase().includes(q) && !item.group.toLowerCase().includes(q)) {
+      if (
+        q &&
+        !item.kind.toLowerCase().includes(q) &&
+        !item.section.toLowerCase().includes(q) &&
+        !item.group.toLowerCase().includes(q)
+      ) {
         continue;
       }
       const sections = out.get(item.group) ?? new Map<string, TreePaletteItem[]>();
@@ -903,7 +1390,12 @@ function Palette({ items }: { items: TreePaletteItem[] }) {
   }, [items, q]);
   return (
     <div className="palette" id="palette">
-      <button id="new-block" className="tool palette-new" title="Create a new BT algorithm source file" onClick={() => host.postMessage({ type: "newBlock" })}>
+      <button
+        id="new-block"
+        className="tool palette-new"
+        title="Create a new BT algorithm source file"
+        onClick={() => host.postMessage({ type: "newBlock" })}
+      >
         <Icon name="plus" size={14} />
         <span>New block…</span>
       </button>
@@ -945,7 +1437,9 @@ function Palette({ items }: { items: TreePaletteItem[] }) {
             {[...sections].map(([section, list]) => (
               <div key={section}>
                 <div className="palette-section">{section}</div>
-                {list.map((item) => <PaletteEntry key={item.kind} item={item} />)}
+                {list.map((item) => (
+                  <PaletteEntry key={item.kind} item={item} />
+                ))}
               </div>
             ))}
           </details>
@@ -956,7 +1450,19 @@ function Palette({ items }: { items: TreePaletteItem[] }) {
 }
 
 // A setting typed in: sent when the field is left or Enter pressed, and only when it changed. Empty removes it.
-function Field({ id, label, value, placeholder, onSet }: { id: string; label: string; value: string; placeholder?: string; onSet: (v: string | null) => void }) {
+function Field({
+  id,
+  label,
+  value,
+  placeholder,
+  onSet,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  placeholder?: string;
+  onSet: (v: string | null) => void;
+}) {
   const readOnly = useContext(ReadOnlyContext);
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
@@ -968,31 +1474,59 @@ function Field({ id, label, value, placeholder, onSet }: { id: string; label: st
   return (
     <label className="tree-field">
       <span className="tree-field-label">{label}</span>
-      <input className="tree-field-input" id={id} value={text} placeholder={placeholder} readOnly={readOnly}
-             onChange={(e) => setText(e.target.value)} onBlur={(e) => send(e.currentTarget.value)}
-             onKeyDown={(e) => {
-               if (e.key === "Enter") send(e.currentTarget.value);
-               if (e.key === "Escape") setText(value);
-             }} />
+      <input
+        className="tree-field-input"
+        id={id}
+        value={text}
+        placeholder={placeholder}
+        readOnly={readOnly}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={(e) => send(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") send(e.currentTarget.value);
+          if (e.key === "Escape") setText(value);
+        }}
+      />
     </label>
   );
 }
 
 // A choice made in the panel: sent as it is made
-function Choose({ id, label, value, options, onSet }: { id: string; label: string; value: string; options: [string, string][]; onSet: (v: string) => void }) {
+function Choose({
+  id,
+  label,
+  value,
+  options,
+  onSet,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  options: [string, string][];
+  onSet: (v: string) => void;
+}) {
   const readOnly = useContext(ReadOnlyContext);
   return (
     <label className="tree-field">
       <span className="tree-field-label">{label}</span>
-      <select className="tree-field-input" id={id} value={value} disabled={readOnly}
-              onChange={(e) => e.target.value !== value && onSet(e.target.value)}>
-        {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+      <select
+        className="tree-field-input"
+        id={id}
+        value={value}
+        disabled={readOnly}
+        onChange={(e) => e.target.value !== value && onSet(e.target.value)}
+      >
+        {options.map(([v, text]) => (
+          <option key={v} value={v}>
+            {text}
+          </option>
+        ))}
       </select>
     </label>
   );
 }
 
-// Why a port takes no value (D8)
+// Why a port takes no value
 const PORT_NOTE = {
   out: "an output writes a key: connect it in the data view",
   inout: "an inout port reads and writes a key: connect it in the data view",
@@ -1016,30 +1550,62 @@ function Details({ node, builtins }: { node: TreeNodeView; builtins: Map<string,
   const b = builtins.get(node.kind);
   return (
     <div className="details tree-details" id="tree-details">
-      <div className="tree-details-kind">{node.kind} <span className="tree-details-class">{node.cls}</span></div>
-      <Field id="field-name" label="name" value={node.nameWritten ? node.name ?? "" : ""} placeholder={node.name ?? ""} onSet={(v) => set("name", v)} />
+      <div className="tree-details-kind">
+        {node.kind} <span className="tree-details-class">{node.cls}</span>
+      </div>
+      <Field
+        id="field-name"
+        label="name"
+        value={node.nameWritten ? (node.name ?? "") : ""}
+        placeholder={node.name ?? ""}
+        onSet={(v) => set("name", v)}
+      />
       <NodeNumbers node={node} />
       {b?.params.map((p) => (
-        <Field key={p.name} id={`field-${p.name}`} label={p.required ? p.name : `${p.name} (default ${p.default})`}
-               value={unquote(written.get(p.name) ?? "")} placeholder={p.form} onSet={(v) => set(p.name, v)} />
+        <Field
+          key={p.name}
+          id={`field-${p.name}`}
+          label={p.required ? p.name : `${p.name} (default ${p.default})`}
+          value={unquote(written.get(p.name) ?? "")}
+          placeholder={p.form}
+          onSet={(v) => set(p.name, v)}
+        />
       ))}
       {node.ports.length > 0 && (
         <div className="tree-ports">
           <div className="palette-section">ports: a value, or {"{key}"} to connect</div>
-          {node.ports.map((p) => p.dir === "in"
-            ? <Field key={p.name} id={`field-port-${p.name}`} label={`${p.name}: ${p.type}`} value={unquote(p.value ?? "")} placeholder="not connected"
-                     onSet={(v) => set(p.name, v)} />
-            : <div key={p.name} className="tree-line" title={PORT_NOTE[p.dir]}>{p.dir} {p.name}: {p.type} {p.value ? `→ ${p.value}` : ""}</div>)}
+          {node.ports.map((p) =>
+            p.dir === "in" ? (
+              <Field
+                key={p.name}
+                id={`field-port-${p.name}`}
+                label={`${p.name}: ${p.type}`}
+                value={unquote(p.value ?? "")}
+                placeholder="not connected"
+                onSet={(v) => set(p.name, v)}
+              />
+            ) : (
+              <div key={p.name} className="tree-line" title={PORT_NOTE[p.dir]}>
+                {p.dir} {p.name}: {p.type} {p.value ? `→ ${p.value}` : ""}
+              </div>
+            ),
+          )}
         </div>
       )}
-      {!b && node.ports.length === 0 && node.settings.map((s) => <div key={s.key} className="tree-line">{s.key}: {s.text}</div>)}
+      {!b &&
+        node.ports.length === 0 &&
+        node.settings.map((s) => (
+          <div key={s.key} className="tree-line">
+            {s.key}: {s.text}
+          </div>
+        ))}
     </div>
   );
 }
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
-// A replay's controls (§6 M9 S3-8): the viewer's one cursor, which every view of that replay follows
+// A replay's controls: the viewer's one cursor, which every view of that replay follows
 function ReplayControls({ bar, node }: { bar: ReplayBar; node: string | null }) {
   const op = (o: ReplayOp) => host.postMessage({ type: "replayOp", op: o });
   const [speed, setSpeed] = useState(bar.speed);
@@ -1048,41 +1614,88 @@ function ReplayControls({ bar, node }: { bar: ReplayBar; node: string | null }) 
   const changeOff = node === null ? "Select one node to go to its changes" : undefined;
   return (
     <div className="replay-bar" id="replay-bar">
-      <span className="replay-label" title="Replay session followed by this tab">{bar.label}</span>
+      <span className="replay-label" title="Replay session followed by this tab">
+        {bar.label}
+      </span>
       <div className="replay-transport">
-        <button className="tool" data-act="root-prev" disabled={!!rootOff} title={rootOff ?? "Previous root completion"} onClick={() => op({ op: "root", dir: -1 })}>
-          <Icon name="skipBack" size={13} /><span>Root</span>
+        <button
+          className="tool"
+          data-act="root-prev"
+          disabled={!!rootOff}
+          title={rootOff ?? "Previous root completion"}
+          onClick={() => op({ op: "root", dir: -1 })}
+        >
+          <Icon name="skipBack" size={13} />
+          <span>Root</span>
         </button>
-        <button className="tool" data-act="change-prev" disabled={!!changeOff} title={changeOff ?? "Previous change on selected node"}
-                onClick={() => node !== null && op({ op: "change", dir: -1, node })}>
-          <Icon name="chevronLeft" size={13} /><span>Change</span>
+        <button
+          className="tool"
+          data-act="change-prev"
+          disabled={!!changeOff}
+          title={changeOff ?? "Previous change on selected node"}
+          onClick={() => node !== null && op({ op: "change", dir: -1, node })}
+        >
+          <Icon name="chevronLeft" size={13} />
+          <span>Change</span>
         </button>
         <button className="tool" data-act="prev" title="Previous tick" onClick={() => op({ op: "step", dir: -1 })}>
-          <Icon name="chevronLeft" size={13} /><span>Tick</span>
+          <Icon name="chevronLeft" size={13} />
+          <span>Tick</span>
         </button>
-        <button className={`tool${bar.playing ? " tool-on" : ""}`} data-act="play" title="Play / pause" aria-label={bar.playing ? "Pause" : "Play"} onClick={() => op(bar.playing ? { op: "pause" } : { op: "play", speed })}>
+        <button
+          className={`tool${bar.playing ? " tool-on" : ""}`}
+          data-act="play"
+          title="Play / pause"
+          aria-label={bar.playing ? "Pause" : "Play"}
+          onClick={() => op(bar.playing ? { op: "pause" } : { op: "play", speed })}
+        >
           <Icon name={bar.playing ? "pause" : "play"} size={13} />
         </button>
         <button className="tool" data-act="next" title="Next tick" onClick={() => op({ op: "step", dir: 1 })}>
-          <span>Tick</span><Icon name="chevronRight" size={13} />
+          <span>Tick</span>
+          <Icon name="chevronRight" size={13} />
         </button>
-        <button className="tool" data-act="change-next" disabled={!!changeOff} title={changeOff ?? "Next change on selected node"}
-                onClick={() => node !== null && op({ op: "change", dir: 1, node })}>
-          <span>Change</span><Icon name="chevronRight" size={13} />
+        <button
+          className="tool"
+          data-act="change-next"
+          disabled={!!changeOff}
+          title={changeOff ?? "Next change on selected node"}
+          onClick={() => node !== null && op({ op: "change", dir: 1, node })}
+        >
+          <span>Change</span>
+          <Icon name="chevronRight" size={13} />
         </button>
-        <button className="tool" data-act="root-next" disabled={!!rootOff} title={rootOff ?? "Next root completion"} onClick={() => op({ op: "root", dir: 1 })}>
-          <span>Root</span><Icon name="skipForward" size={13} />
+        <button
+          className="tool"
+          data-act="root-next"
+          disabled={!!rootOff}
+          title={rootOff ?? "Next root completion"}
+          onClick={() => op({ op: "root", dir: 1 })}
+        >
+          <span>Root</span>
+          <Icon name="skipForward" size={13} />
         </button>
       </div>
-      <select id="replay-speed" className="replay-speed" value={speed} title="Playback speed"
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setSpeed(v);
-                if (bar.playing) op({ op: "play", speed: v });
-              }}>
-        {SPEEDS.map((v) => <option key={v} value={v}>{v}×</option>)}
+      <select
+        id="replay-speed"
+        className="replay-speed"
+        value={speed}
+        title="Playback speed"
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          setSpeed(v);
+          if (bar.playing) op({ op: "play", speed: v });
+        }}
+      >
+        {SPEEDS.map((v) => (
+          <option key={v} value={v}>
+            {v}×
+          </option>
+        ))}
       </select>
-      <span className="replay-time" id="replay-time">{bar.time}</span>
+      <span className="replay-time" id="replay-time">
+        {bar.time}
+      </span>
     </div>
   );
 }
@@ -1095,35 +1708,49 @@ function App() {
   const [parseError, setParseError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
-  const [palette, setPalette] = useState<{ items: TreePaletteItem[]; builtins: BuiltinView[]; failure: string | null }>({ items: [], builtins: [], failure: null });
+  const [palette, setPalette] = useState<{ items: TreePaletteItem[]; builtins: BuiltinView[]; failure: string | null }>(
+    { items: [], builtins: [], failure: null },
+  );
   const [editError, setEditError] = useState<string | null>(null);
   const [view, setView] = useState<"control" | "data">("control");
   const [focus, setFocus] = useState<Focus | null>(null);
   const [settingLit, setSettingLit] = useState<{ which: "tick" | "sync"; seq: number } | null>(null);
   const [selected, setSelectedState] = useState<ReadonlySet<string>>(new Set());
   const setSelected = useCallback((s: Set<string>) => setSelectedState(s), []);
-  const [binding, setBinding] = useState<{ options: BindingOption[]; current: number | null }>({ options: [], current: null });
+  const [binding, setBinding] = useState<{ options: BindingOption[]; current: number | null }>({
+    options: [],
+    current: null,
+  });
   const [live, setLive] = useState<TreeLive | null>(null);
   const [replay, setReplay] = useState<{ bar: ReplayBar | null; readOnly: boolean }>({ bar: null, readOnly: false });
   const [asked, setAsked] = useState<ReadonlyMap<string, TapState>>(new Map());
   const [fileKeyTaps, setFileKeyTaps] = useState<{ slot: string; record: boolean; publish: boolean }[] | null>(null);
   // What was asked shows until the statistics say the same; with nothing running there is nothing to wait for
-  useEffect(() => setAsked((old) => {
-    if (old.size === 0) return old;
-    const keys = live ? Object.values(live.keys) : [];
-    const next = new Map([...old].filter(([slot, want]) => {
-      const k = keys.find((x) => x.slot === slot);
-      return k !== undefined && (k.tap.record !== want.record || k.tap.publish !== want.publish);
-    }));
-    return next.size === old.size ? old : next;
-  }), [live]);
-  const tapControl = useMemo(() => ({
-    asked,
-    press: (slot: string, which: TapSwitch, next: TapState) => {
-      setAsked((old) => new Map(old).set(slot, next));
-      host.postMessage({ type: "tap", slot, which, ...next });
-    },
-  }), [asked]);
+  useEffect(
+    () =>
+      setAsked((old) => {
+        if (old.size === 0) return old;
+        const keys = live ? Object.values(live.keys) : [];
+        const next = new Map(
+          [...old].filter(([slot, want]) => {
+            const k = keys.find((x) => x.slot === slot);
+            return k !== undefined && (k.tap.record !== want.record || k.tap.publish !== want.publish);
+          }),
+        );
+        return next.size === old.size ? old : next;
+      }),
+    [live],
+  );
+  const tapControl = useMemo(
+    () => ({
+      asked,
+      press: (slot: string, which: TapSwitch, next: TapState) => {
+        setAsked((old) => new Map(old).set(slot, next));
+        host.postMessage({ type: "tap", slot, which, ...next });
+      },
+    }),
+    [asked],
+  );
   useEffect(() => {
     const probing = document.body.hasAttribute("data-probe");
     const onMessage = ({ data }: MessageEvent<ToTreeWebview>) => {
@@ -1135,17 +1762,19 @@ function App() {
         setParseError(data.parseError);
       } else if (data.type === "status") setStatus(data.message);
       else if (data.type === "problems") setProblems(data.problems);
-      else if (data.type === "palette") setPalette({ items: data.items, builtins: data.builtins, failure: data.failure });
+      else if (data.type === "palette")
+        setPalette({ items: data.items, builtins: data.builtins, failure: data.failure });
       else if (data.type === "editResult") setEditError(data.error);
       else if (data.type === "binding") setBinding({ options: data.options, current: data.current });
       else if (data.type === "live") setLive(data.live);
       else if (data.type === "fileKeyTaps") setFileKeyTaps(data.taps);
       else if (data.type === "replay") setReplay({ bar: data.bar, readOnly: data.readOnly });
-      else if (data.type === "tapDone" && !data.ok) setAsked((old) => {
-        const next = new Map(old);
-        next.delete(data.slot);
-        return next;
-      });
+      else if (data.type === "tapDone" && !data.ok)
+        setAsked((old) => {
+          const next = new Map(old);
+          next.delete(data.slot);
+          return next;
+        });
       else if (data.type === "probe" && probing)
         void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
     };
@@ -1156,7 +1785,11 @@ function App() {
   // A selection the text no longer has goes
   useEffect(() => {
     if (!tree) return;
-    const ids = new Set([...tree.nodes.map((n) => n.id), ...tree.data.keys.map((k) => k.id), ...tree.data.resources.map((r) => r.id)]);
+    const ids = new Set([
+      ...tree.nodes.map((n) => n.id),
+      ...tree.data.keys.map((k) => k.id),
+      ...tree.data.resources.map((r) => r.id),
+    ]);
     if ([...selected].some((id) => !ids.has(id))) setSelectedState(new Set([...selected].filter((id) => ids.has(id))));
   }, [tree, selected]);
   const builtins = useMemo(() => new Map(palette.builtins.map((b) => [b.kind, b])), [palette.builtins]);
@@ -1173,105 +1806,198 @@ function App() {
   const go = (p: Problem) => {
     if (!tree) return;
     const setting = settingOf(p);
-    if (setting) {  // C5: the tree's settings show with nothing selected
+    if (setting) {
+      // The tree's settings show with nothing selected
       setSelected(new Set());
       setSettingLit((old) => ({ which: setting, seq: (old?.seq ?? 0) + 1 }));
       return;
     }
-    setFocus((old) => ({ ids: [...problemCards(p, tree), ...(view === "data" ? problemKeys(p) : [])], seq: (old?.seq ?? 0) + 1 }));
+    setFocus((old) => ({
+      ids: [...problemCards(p, tree), ...(view === "data" ? problemKeys(p) : [])],
+      seq: (old?.seq ?? 0) + 1,
+    }));
   };
   return (
     <div className="page">
-      {parseError && <div className="banner banner-error" id="parse-error">Parse error — showing last valid tree: {parseError}</div>}
-      {status && <div className="banner" id="check-status">{status}</div>}
-      {palette.failure && <div className="banner" id="manifest-status">{palette.failure}</div>}
-      {editError && <div className="banner banner-error" id="edit-error">{editError}</div>}
-      {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
-      {live?.stale && <div className="banner" id="live-stale">Running tree differs from this file — metrics matched by name</div>}
+      {parseError && (
+        <div className="banner banner-error" id="parse-error">
+          Parse error — showing last valid tree: {parseError}
+        </div>
+      )}
+      {status && (
+        <div className="banner" id="check-status">
+          {status}
+        </div>
+      )}
+      {palette.failure && (
+        <div className="banner" id="manifest-status">
+          {palette.failure}
+        </div>
+      )}
+      {editError && (
+        <div className="banner banner-error" id="edit-error">
+          {editError}
+        </div>
+      )}
+      {layoutError && (
+        <div className="banner banner-error" id="layout-error">
+          {layoutError}
+        </div>
+      )}
+      {live?.stale && (
+        <div className="banner" id="live-stale">
+          Running tree differs from this file — metrics matched by name
+        </div>
+      )}
       {replay.bar?.mismatch && (
         <div className="banner" id="replay-mismatch">
           {replay.bar.mismatch.message}
-          {replay.bar.mismatch.canOpen && <button className="tool" id="open-recorded" onClick={() => host.postMessage({ type: "replayOp", op: { op: "openRecorded" } })}>Open the recorded version</button>}
+          {replay.bar.mismatch.canOpen && (
+            <button
+              className="tool"
+              id="open-recorded"
+              onClick={() => host.postMessage({ type: "replayOp", op: { op: "openRecorded" } })}
+            >
+              Open the recorded version
+            </button>
+          )}
         </div>
       )}
       {live?.replay && !live.replay.known && (
         <div className="banner" id="replay-gap">
-          {live.replay.gapAfter ? `Data missing after tick ${live.replay.gapAfter}: the state is unknown until the next checkpoint` : "The state is not known here: no checkpoint yet"}
+          {live.replay.gapAfter
+            ? `Data missing after tick ${live.replay.gapAfter}: the state is unknown until the next checkpoint`
+            : "The state is not known here: no checkpoint yet"}
         </div>
       )}
-      {replay.bar?.note && <div className="banner" id="replay-note">{replay.bar.note}</div>}
       <div className="tree-toolbar">
         <div className="tree-view-seg">
-          <button id="view-control" className={`tool${view === "control" ? " tool-on" : ""}`} onClick={() => setView("control")}>Control</button>
-          <button id="view-data" className={`tool${view === "data" ? " tool-on" : ""}`} onClick={() => setView("data")}>Data</button>
+          <button
+            id="view-control"
+            className={`tool${view === "control" ? " tool-on" : ""}`}
+            onClick={() => setView("control")}
+          >
+            Control
+          </button>
+          <button id="view-data" className={`tool${view === "data" ? " tool-on" : ""}`} onClick={() => setView("data")}>
+            Data
+          </button>
         </div>
         {view === "data" && !replay.readOnly && (
-          <button id="data-auto-layout" className="tool" title="Place every card, key and resource of the data view again, ignoring where it is now"
-                  onClick={() => setLayoutNonce((n) => n + 1)}>Auto layout</button>
+          <button
+            id="data-auto-layout"
+            className="tool"
+            title="Place every card, key and resource of the data view again, ignoring where it is now"
+            onClick={() => setLayoutNonce((n) => n + 1)}
+          >
+            Auto layout
+          </button>
         )}
-        <ReadOnlyContext.Provider value={replay.readOnly}><AddPorts /></ReadOnlyContext.Provider>
+        <ReadOnlyContext.Provider value={replay.readOnly}>
+          <AddPorts />
+        </ReadOnlyContext.Provider>
         <ProblemList problems={problems} go={go} />
-        <select id="tree-binding" className="tree-binding" title="The instance of an open graph whose run this tab shows"
-                value={binding.current ?? -1}
-                onChange={(e) => {
-                  const o = binding.options[Number(e.target.value)];
-                  const to: BindTarget | null = o ? { graph: o.graph, instance: o.instance, ...(o.replay ? { replay: o.replay, block: o.block } : {}) } : null;
-                  host.postMessage({ type: "bind", to });
-                }}>
-          <option value={-1}>{binding.options.length === 0 ? "No open graph runs this tree" : "Not bound to an instance"}</option>
+        <select
+          id="tree-binding"
+          className="tree-binding"
+          title="The instance of an open graph whose run this tab shows"
+          value={binding.current ?? -1}
+          onChange={(e) => {
+            const o = binding.options[Number(e.target.value)];
+            const to: BindTarget | null = o
+              ? { graph: o.graph, instance: o.instance, ...(o.replay ? { replay: o.replay, block: o.block } : {}) }
+              : null;
+            host.postMessage({ type: "bind", to });
+          }}
+        >
+          <option value={-1}>
+            {binding.options.length === 0 ? "No open graph runs this tree" : "Not bound to an instance"}
+          </option>
           {binding.options.map((o, i) => (
-            <option key={`${o.graph}\0${o.replay ?? ""}\0${o.block ?? ""}\0${o.instance}`} value={i} disabled={!!o.disabled} title={o.disabled}>
-              {o.label}{o.disabled ? " (cannot be shown)" : ""}
+            <option
+              key={`${o.graph}\0${o.replay ?? ""}\0${o.block ?? ""}\0${o.instance}`}
+              value={i}
+              disabled={!!o.disabled}
+              title={o.disabled}
+            >
+              {o.label}
+              {o.disabled ? " (cannot be shown)" : ""}
             </option>
           ))}
         </select>
       </div>
-      {replay.bar && <ReplayControls bar={replay.bar} node={selected.size === 1 && !([...selected][0]).includes(":") ? [...selected][0] : null} />}
+      {replay.bar && (
+        <ReplayControls
+          bar={replay.bar}
+          node={selected.size === 1 && ![...selected][0].includes(":") ? [...selected][0] : null}
+        />
+      )}
       <ReadOnlyContext.Provider value={replay.readOnly}>
-      <LiveContext.Provider value={live}>
-      <TapContext.Provider value={tapControl}>
-      <FileKeyTapContext.Provider value={fileKeyTaps}>
-      <div className="workspace">
-        {view === "control" && !replay.readOnly && <Palette items={palette.items} />}
-        <div className={`canvas${live?.replay && !live.replay.known ? " replay-unknown" : ""}`}>
-          {view === "control" && tree && (
-            <ReactFlowProvider>
-              <ControlView tree={tree} problems={problems} selected={selected} setSelected={setSelected} focus={focus} />
-            </ReactFlowProvider>
-          )}
-          {view === "data" && tree && (
-            <div className="data-view" id="data-view">
-              <ReactFlowProvider>
-                <DataView tree={tree} routes={routes} layoutNonce={layoutNonce} failed={setLayoutError} problems={problems} selected={selected} setSelected={setSelected} focus={focus} />
-              </ReactFlowProvider>
-            </div>
-          )}
-        {/* Over the canvas, as tall as what they hold: the canvas keeps its width, and no column is left empty under them */}
-        <div className="tree-side" id="tree-side">
-        {one && <Details node={one} builtins={builtins} />}
-        {oneKey && tree && <KeyDetails dataKey={oneKey} data={tree.data} />}
-        {oneResource && <ResourceDetails resource={oneResource} />}
-        {/* Bound to a run, the control view has the key table over it: with the settings panel too, the two would cover
+        <LiveContext.Provider value={live}>
+          <TapContext.Provider value={tapControl}>
+            <FileKeyTapContext.Provider value={fileKeyTaps}>
+              <div className="workspace">
+                {view === "control" && !replay.readOnly && <Palette items={palette.items} />}
+                <div className={`canvas${live?.replay && !live.replay.known ? " replay-unknown" : ""}`}>
+                  {view === "control" && tree && (
+                    <ReactFlowProvider>
+                      <ControlView
+                        tree={tree}
+                        problems={problems}
+                        selected={selected}
+                        setSelected={setSelected}
+                        focus={focus}
+                      />
+                    </ReactFlowProvider>
+                  )}
+                  {view === "data" && tree && (
+                    <div className="data-view" id="data-view">
+                      <ReactFlowProvider>
+                        <DataView
+                          tree={tree}
+                          routes={routes}
+                          layoutNonce={layoutNonce}
+                          failed={setLayoutError}
+                          problems={problems}
+                          selected={selected}
+                          setSelected={setSelected}
+                          focus={focus}
+                        />
+                      </ReactFlowProvider>
+                    </div>
+                  )}
+                  {/* Over the canvas, as tall as what they hold: the canvas keeps its width, and no column is left empty under them */}
+                  <div className="tree-side" id="tree-side">
+                    {one && <Details node={one} builtins={builtins} />}
+                    {oneKey && tree && <KeyDetails dataKey={oneKey} data={tree.data} />}
+                    {oneResource && <ResourceDetails resource={oneResource} />}
+                    {/* Bound to a run, the control view has the key table over it: with the settings panel too, the two would cover
             much of the tree. The settings are the file's, and are there again once the tab follows nothing. */}
-        {tree && selected.size === 0 && !(view === "control" && live) &&
-          <TreeSettingsPanel settings={tree.settings} keys={tree.data.keys} lit={settingLit} />}
-        {view === "control" && tree && <KeyTable keys={tree.data.keys} />}
-        </div>
-        </div>
-      </div>
-      </FileKeyTapContext.Provider>
-      </TapContext.Provider>
-      </LiveContext.Provider>
+                    {tree && selected.size === 0 && !(view === "control" && live) && (
+                      <TreeSettingsPanel settings={tree.settings} keys={tree.data.keys} lit={settingLit} />
+                    )}
+                    {view === "control" && tree && <KeyTable keys={tree.data.keys} />}
+                  </div>
+                </div>
+              </div>
+            </FileKeyTapContext.Provider>
+          </TapContext.Provider>
+        </LiveContext.Provider>
       </ReadOnlyContext.Provider>
     </div>
   );
 }
 
-tellPageErrors((e) => host.postMessage(e));
+const tellError = (message: string, stack: string) => host.postMessage({ type: "pageError", message, stack });
+tellPageErrors(tellError);
 // The tests' questions while the page says it could not be drawn: App, which answers them, is gone then
 if (document.body.hasAttribute("data-probe"))
   window.addEventListener("message", ({ data }: MessageEvent<ToTreeWebview>) => {
-    if (data.type === "probe" && document.getElementById("page-error")) void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
+    if (data.type === "probe" && document.getElementById("page-error"))
+      void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
   });
-createRoot(document.getElementById("root")!).render(<PageGuard tell={(e) => host.postMessage(e)}><App /></PageGuard>);
-
+createRoot(document.getElementById("root")!).render(
+  <PageGuard tell={tellError} safe="The file is not changed" log="fw">
+    <App />
+  </PageGuard>,
+);

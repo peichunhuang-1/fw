@@ -47,7 +47,8 @@ std::string stamp_now() {
 
 bool selected(const std::string& file, const PendingEntry& e, const PendingFilter& f) {
     if (f.only) return f.only->count({file, e.scope, e.group}) > 0;
-    return (f.file.empty() || f.file == file) && (f.scope.empty() || f.scope == e.scope) && (f.group.empty() || f.group == e.group);
+    return (f.file.empty() || f.file == file) && (f.scope.empty() || f.scope == e.scope) &&
+           (f.group.empty() || f.group == e.group);
 }
 
 using Unit = std::tuple<std::string, std::string>;  // scope, group: committed or discarded whole
@@ -108,9 +109,7 @@ std::vector<PendingEntry> read_pending(const std::string& root, const std::strin
             e.applied = x["applied"] ? x["applied"].as<bool>() : true;
             out.push_back(std::move(e));
         }
-    } catch (const YAML::Exception& e) {
-        throw std::runtime_error(p.string() + ": " + e.what());
-    }
+    } catch (const YAML::Exception& e) { throw std::runtime_error(p.string() + ": " + e.what()); }
     return out;
 }
 
@@ -149,7 +148,8 @@ std::vector<std::string> pending_files(const std::string& root) {
     for (const auto& e : fs::recursive_directory_iterator(dir, ec)) {
         if (!e.is_regular_file()) continue;
         const std::string rel = e.path().lexically_relative(dir).generic_string();
-        if (rel.size() > 5 && rel.compare(rel.size() - 5, 5, ".yaml") == 0) out.push_back(rel.substr(0, rel.size() - 5));
+        if (rel.size() > 5 && rel.compare(rel.size() - 5, 5, ".yaml") == 0)
+            out.push_back(rel.substr(0, rel.size() - 5));
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -178,8 +178,9 @@ CommitResult commit_pending(const std::string& root, const PendingFilter& filter
             std::string conflicts;
             for (const auto* l : ls)
                 if (l->conflict)
-                    conflicts += (conflicts.empty() ? "" : ", ") + l->entry.key + " is " + (l->now ? *l->now : "missing") +
-                                 " in the file, the change was made against " + (l->entry.base ? *l->entry.base : "no value");
+                    conflicts += (conflicts.empty() ? "" : ", ") + l->entry.key + " is " +
+                                 (l->now ? *l->now : "missing") + " in the file, the change was made against " +
+                                 (l->entry.base ? *l->entry.base : "no value");
             if (!conflicts.empty()) {
                 r.refused.push_back(unit_text(file, u) + ": the file was edited meanwhile (" + conflicts +
                                     "); discard or set it again");

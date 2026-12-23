@@ -1,4 +1,4 @@
-// BT algorithms (§4.13, M8 S1): FW_REGISTER_BT_*, ON_TICK / ON_START / ON_RUNNING / ON_HALTED, fw::bt::Status,
+// BT algorithms: FW_REGISTER_BT_*, ON_TICK / ON_START / ON_RUNNING / ON_HALTED, fw::bt::Status,
 // fw::InOut<T>, FW_ENUM and the literal table.
 
 #include <stdexcept>
@@ -87,27 +87,26 @@ Status bt_queue(const int&) { return Status::SUCCESS; }
 
 FW_REGISTER_BT_ACTION(bt_scale, INPUTS(("x", int, latest), ("gain", double, latest)), OUTPUTS(("out", int)));
 FW_REGISTER_BT_CONDITION(bt_is_positive, INPUTS(("x", int, latest)));
-FW_REGISTER_BT_ACTION_CLASS(MoveTo,
-    INPUTS(("goal", int, latest)),
-    OUTPUTS(("cmd", int)),
-    OPTIONS(THREADS(4)),
-    ON_START(&MoveTo::start, USES("goal"), EMITS("cmd")),
-    ON_RUNNING(&MoveTo::running, EMITS("cmd")),
-    ON_HALTED(&MoveTo::halted, USES("goal"), EMITS("cmd")),
-    ON_CONFIGURE(&MoveTo::configure));
-FW_REGISTER_BT_ACTION_CLASS(Counter,
-    INPUTS(("count", int, inout), ("mode", bttest::Mode, inout)),
-    ON_TICK(&Counter::tick, USES("count", "mode")));
+FW_REGISTER_BT_ACTION_CLASS(MoveTo, INPUTS(("goal", int, latest)), OUTPUTS(("cmd", int)), OPTIONS(THREADS(4)),
+                            ON_START(&MoveTo::start, USES("goal"), EMITS("cmd")),
+                            ON_RUNNING(&MoveTo::running, EMITS("cmd")),
+                            ON_HALTED(&MoveTo::halted, USES("goal"), EMITS("cmd")), ON_CONFIGURE(&MoveTo::configure));
+FW_REGISTER_BT_ACTION_CLASS(Counter, INPUTS(("count", int, inout), ("mode", bttest::Mode, inout)),
+                            ON_TICK(&Counter::tick, USES("count", "mode")));
 FW_REGISTER_BT_CONDITION_CLASS(HasMode, INPUTS(("mode", bttest::Mode, latest)), ON_TICK(&HasMode::tick, USES("mode")));
 FW_REGISTER_BT_CONDITION(bt_queue, INPUTS(("q", int, latest, QUEUE(4, drop_oldest))));
 
 namespace {
 
 template <class T>
-fw::AnyMsg make_any(T v, fw::Time stamp = fw::Time{}) { return fw::make_msg(std::move(v), stamp).any(); }
+fw::AnyMsg make_any(T v, fw::Time stamp = fw::Time{}) {
+    return fw::make_msg(std::move(v), stamp).any();
+}
 
 template <class T>
-const T& value(const std::optional<fw::AnyMsg>& m) { return *static_cast<const T*>(m->data.get()); }
+const T& value(const std::optional<fw::AnyMsg>& m) {
+    return *static_cast<const T*>(m->data.get());
+}
 
 fw::Invocation make_inv(const fw::BlockDescriptor* d, fw::Time stamp = fw::Time{}) {
     fw::Invocation inv;
@@ -303,9 +302,7 @@ TEST_CASE(inout_reset_and_throw) {
     bool threw = false;
     try {
         (*thunks)[0](&c, inv2);
-    } catch (const std::runtime_error&) {
-        threw = true;
-    }
+    } catch (const std::runtime_error&) { threw = true; }
     CHECK(threw);
     CHECK(inv2.status == Status::IDLE);  // nothing is set when the handler throws
     CHECK(inv2.inout.empty());
@@ -379,7 +376,8 @@ TEST_CASE(params_and_opaque_literals) {
     fw::ParamDecoder dec("t.tree.yaml");
     auto g = fw::decode_literal(fw::type_id<bttest::Gains>(), &schema, map, dec);
     CHECK(dec.errors().empty());
-    CHECK(g && static_cast<const bttest::Gains*>(g.get())->kp == 2.5 && static_cast<const bttest::Gains*>(g.get())->ki == 0.0);
+    CHECK(g && static_cast<const bttest::Gains*>(g.get())->kp == 2.5 &&
+          static_cast<const bttest::Gains*>(g.get())->ki == 0.0);
     CHECK(!fw::literal_equal(fw::type_id<bttest::Gains>(), g.get(), g.get()));
 
     const auto none = fw::literal_form("bttest/Opaque", nullptr);

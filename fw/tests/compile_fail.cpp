@@ -64,85 +64,107 @@ struct H {
     void on_b_d(const int&, double&) {}
     void cfg() {}
 };
-struct Other { void f(const int&) {} };
+struct Other {
+    void f(const int&) {}
+};
 struct NoCall {};
 #if defined(CASE_uses_unknown)
-FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_a_p, USES("nope"), EMITS("o")), ON(("b", int, trigger), &H::on_b));
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)), ON(("a", int, trigger), &H::on_a_p, USES("nope"), EMITS("o")),
+                            ON(("b", int, trigger), &H::on_b));
 #elif defined(CASE_uses_trigger_port)
-FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_a_p, USES("b"), EMITS("o")), ON(("b", int, trigger), &H::on_b));
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)), ON(("a", int, trigger), &H::on_a_p, USES("b"), EMITS("o")),
+                            ON(("b", int, trigger), &H::on_b));
 #elif defined(CASE_emits_unknown)
-FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &H::on_a, EMITS("x")));
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)), ON(("a", int, trigger), &H::on_a, EMITS("o")),
+                            ON(("b", int, trigger), &H::on_a, EMITS("x")));
 #elif defined(CASE_latest_unused)
 FW_REGISTER_ALGORITHM_CLASS(H, INPUTS(("p", int, latest)), OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &H::on_b));
+                            ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &H::on_b));
 #elif defined(CASE_output_not_emitted)
-FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_b), ON(("b", int, trigger), &H::on_b));
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)), ON(("a", int, trigger), &H::on_b),
+                            ON(("b", int, trigger), &H::on_b));
 #elif defined(CASE_multi_with_trigger_inputs)
 FW_REGISTER_ALGORITHM_CLASS(H, INPUTS(("c", int, trigger)), OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &H::on_b));
+                            ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &H::on_b));
 #elif defined(CASE_reentrant_multi)
-FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &H::on_b), OPTIONS(FW_REENTRANT));
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)), ON(("a", int, trigger), &H::on_a, EMITS("o")),
+                            ON(("b", int, trigger), &H::on_b), OPTIONS(FW_REENTRANT));
 #elif defined(CASE_handler_param_type)
-FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_b_d, EMITS("o")), ON(("b", int, trigger), &H::on_b));
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)), ON(("a", int, trigger), &H::on_b_d, EMITS("o")),
+                            ON(("b", int, trigger), &H::on_b));
 #elif defined(CASE_handler_other_class)
-FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &Other::f));
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)), ON(("a", int, trigger), &H::on_a, EMITS("o")),
+                            ON(("b", int, trigger), &Other::f));
 #elif defined(CASE_lifecycle_emits)
-FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON_CONFIGURE(&H::cfg, EMITS("o")));
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)), ON(("a", int, trigger), &H::on_a, EMITS("o")),
+                            ON_CONFIGURE(&H::cfg, EMITS("o")));
 #elif defined(CASE_class_without_call_op)
 FW_REGISTER_ALGORITHM_CLASS(NoCall, INPUTS(("a", int, trigger)));
 #elif defined(CASE_unknown_handler_option)
-FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
-    ON(("a", int, trigger), &H::on_a, EMIT("o")), ON(("b", int, trigger), &H::on_b));
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)), ON(("a", int, trigger), &H::on_a, EMIT("o")),
+                            ON(("b", int, trigger), &H::on_b));
 #elif defined(CASE_init_on_trigger)
 FW_REGISTER_ALGORITHM(one_in, INPUTS(("a", int, trigger, INIT(0))), OUTPUTS(("o", int)));
 #elif defined(CASE_driver_params)
 void drv(fw::DriverContext&) {}
 FW_REGISTER_DRIVER(drv, OUTPUTS(("o", int)), PARAMS(int));
 #elif defined(CASE_params_range_on_string)
-struct P { std::string name; };
+struct P {
+    std::string name;
+};
 FW_PARAMS(P, FIELD(name, RANGE(0, 1)))
 static const auto& schema = fw::params_schema<P>();
 #elif defined(CASE_hardware_default)
-struct Hd { double r = 0; };
+struct Hd {
+    double r = 0;
+};
 FW_HARDWARE(Hd, FIELD(r, UNIT("m"), DEFAULT(0.1)))
 static const auto& schema = fw::params_schema<Hd>();
 #elif defined(CASE_hardware_no_unit)
-struct Hn { double r = 0; };
+struct Hn {
+    double r = 0;
+};
 FW_HARDWARE(Hn, FIELD(r))
 static const auto& schema = fw::params_schema<Hn>();
 #elif defined(CASE_hardware_group)
-struct Hg { double r = 0; };
+struct Hg {
+    double r = 0;
+};
 FW_HARDWARE(Hg, GROUP("g", FIELD(r, UNIT("m"))))
 static const auto& schema = fw::params_schema<Hg>();
 #elif defined(CASE_hardware_unit_on_bool)
-struct Hb { bool b = false; };
+struct Hb {
+    bool b = false;
+};
 FW_HARDWARE(Hb, FIELD(b, UNIT("m")))
 static const auto& schema = fw::params_schema<Hb>();
 #elif defined(CASE_params_field_type)
-struct P { std::map<int, int> m; };
+struct P {
+    std::map<int, int> m;
+};
 FW_PARAMS(P, FIELD(m))
 static const auto& schema = fw::params_schema<P>();
 #elif defined(CASE_plugin_hook_signature)
-struct Pl { void on_configure() {} };
+struct Pl {
+    void on_configure() {}
+};
 FW_REGISTER_FS_PLUGIN(Pl, PREFIX("pl"), OUTPUTS(("o", int)), ON_CONFIGURE(&Pl::on_configure));
 #elif defined(CASE_plugin_no_prefix)
-struct Pl { void on_configure(fw::PluginContext&) {} };
+struct Pl {
+    void on_configure(fw::PluginContext&) {}
+};
 FW_REGISTER_FS_PLUGIN(Pl, OUTPUTS(("o", int)), ON_CONFIGURE(&Pl::on_configure));
 #endif
 #endif
 
-// ---- call connections (§4.3) ----
+// ---- call connections ----
 struct Svc {
-    struct Request { int x; };
-    struct Response { int y; };
+    struct Request {
+        int x;
+    };
+    struct Response {
+        int y;
+    };
 };
 FW_REGISTER_TYPE(Svc::Request, "cf/Svc_Request")
 FW_REGISTER_TYPE(Svc::Response, "cf/Svc_Response")
@@ -153,24 +175,25 @@ struct CallBlock {
     void on_eos() {}
 };
 #if defined(CASE_calls_unused)
-FW_REGISTER_ALGORITHM_CLASS(CallBlock, ON(("a", int, trigger), &CallBlock::on_a), CALLS(("svc", Svc), &CallBlock::on_reply));
+FW_REGISTER_ALGORITHM_CLASS(CallBlock, ON(("a", int, trigger), &CallBlock::on_a),
+                            CALLS(("svc", Svc), &CallBlock::on_reply));
 #elif defined(CASE_serve_signature)
 FW_REGISTER_ALGORITHM_CLASS(CallBlock, SERVES(("svc", Svc), &CallBlock::serve_bad));
 #elif defined(CASE_eos_uses_call)
 FW_REGISTER_ALGORITHM_CLASS(CallBlock, ON(("a", int, trigger), &CallBlock::on_a, USES("svc")),
-    CALLS(("svc", Svc), &CallBlock::on_reply), ON_EOS(&CallBlock::on_eos, USES("svc")));
+                            CALLS(("svc", Svc), &CallBlock::on_reply), ON_EOS(&CallBlock::on_eos, USES("svc")));
 #elif defined(CASE_unknown_call_option)
 FW_REGISTER_ALGORITHM_CLASS(CallBlock, ON(("a", int, trigger), &CallBlock::on_a, USES("svc")),
-    CALLS(("svc", Svc, RETRIES(3)), &CallBlock::on_reply));
+                            CALLS(("svc", Svc, RETRIES(3)), &CallBlock::on_reply));
 #endif
 
-// ---- type registration (§4.5) ----
+// ---- type registration ----
 #if defined(CASE_reserved_type_name)
 struct Reserved {};
 FW_REGISTER_TYPE(Reserved, "pkg/msg/Reserved")
 #endif
 
-// ---- COW types (§4.4) ----
+// ---- COW types ----
 #if defined(CASE_cow_member_missing) || defined(CASE_cow_member_order) || defined(CASE_cow_member_type)
 struct CowGrid {
     double res;
@@ -196,7 +219,7 @@ struct PtrGrid {
 FW_COW_TYPE(PtrGrid, res, scratch, tiles);
 #endif
 
-// ---- tile types (§4.4) ----
+// ---- tile types ----
 #if defined(CASE_tile_mutable_shared_ptr) || defined(CASE_tile_undeclared) || defined(CASE_tile_member_missing)
 struct Preintegrated {
     double bias = 0;
@@ -227,7 +250,7 @@ FW_TILE_TYPE(KeyFrameTile, bias);
 fw::TiledMap<int, int*> pointers;
 #endif
 
-// ---- file resources (§4.4, M4 S7) ----
+// ---- file resources ----
 #if defined(CASE_file_write)
 void fwrite_(const int&, fw::File&) {}
 FW_REGISTER_ALGORITHM(fwrite_, INPUTS(("x", int, trigger)), RESOURCES(("db", fw::File, write)));
@@ -241,7 +264,7 @@ void fparam_(const int&, const fw::File&) {}
 FW_REGISTER_ALGORITHM(fparam_, INPUTS(("x", int, trigger)), RESOURCES(("db", fw::File, read_write)));
 #endif
 
-// ---- BT algorithms (§4.13, M8 S1) ----
+// ---- BT algorithms ----
 fw::bt::Status bt_one(const int&, int&) { return fw::bt::Status::SUCCESS; }
 fw::bt::Status bt_cond(const int&) { return fw::bt::Status::SUCCESS; }
 void bt_void(const int&, int&) {}
@@ -328,7 +351,7 @@ enum PlainEnum { PA, PB };
 FW_ENUM(PlainEnum, "cf/PlainEnum", PA, PB)
 #endif
 
-// Actuators (§4.7): an algorithm class with SAFE_STOP
+// Actuators: an algorithm class with SAFE_STOP
 struct EffCases {
     void on_cmd(const int&) {}
     void on_cmd_out(const int&, fw::Optional<int>&) {}
@@ -348,7 +371,8 @@ struct EffCases {
 FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd),
                             ON_EMERGENCY(("e", bool, trigger), &EffCases::on_estop));
 #elif defined(CASE_actuator_watchdog_without_safe_stop)
-FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), WATCHDOG("a", std::chrono::milliseconds(100)));
+FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd),
+                            WATCHDOG("a", std::chrono::milliseconds(100)));
 #elif defined(CASE_actuator_on_eos)
 FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), ON_EOS(&EffCases::on_end),
                             SAFE_STOP(&EffCases::stop));
@@ -378,7 +402,7 @@ FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd)
                             WATCHDOG("b", std::chrono::milliseconds(100)));
 #endif
 
-// Devices (§4.7)
+// Devices
 struct DevCases {
     void read(fw::ReadContext&) {}
     void read_plain() {}
@@ -398,7 +422,8 @@ FW_REGISTER_DEVICE(DevCases, ON(("b", int, trigger), &DevCases::write), SAFE_STO
 #elif defined(CASE_device_read_no_context)
 FW_REGISTER_DEVICE(DevCases, OUTPUTS(("o", int)), ON_READ(&DevCases::read_plain));
 #elif defined(CASE_device_on_emits)
-FW_REGISTER_DEVICE(DevCases, OUTPUTS(("o", int)), ON_READ(&DevCases::read), ON(("b", int, trigger), &DevCases::write_out, EMITS("o")));
+FW_REGISTER_DEVICE(DevCases, OUTPUTS(("o", int)), ON_READ(&DevCases::read),
+                   ON(("b", int, trigger), &DevCases::write_out, EMITS("o")));
 #elif defined(CASE_device_period_without_read)
 FW_REGISTER_DEVICE(DevCases, ON(("b", int, trigger), &DevCases::write), PERIOD(std::chrono::milliseconds(10)));
 #elif defined(CASE_device_resources)

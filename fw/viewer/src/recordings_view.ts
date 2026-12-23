@@ -1,4 +1,4 @@
-// The "fw recordings" view (§6 M9 R8, S2-4; plan 2026-12-07 §4.2): every place recordings are in, as fw rec finds them
+// The "fw recordings" view: every place recordings are in, as fw rec finds them
 // (the project's out/runs, FW_RUNTIME_DIR's, ~/.local/share/fw/<package>'s), renamed, removed, noted and recovered
 // with fw rec; without fw, each workspace folder's out/ as read here, to open only
 import * as fs from "node:fs";
@@ -6,8 +6,18 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { AgentStream, LiveBox } from "./core/agent_stream";
-import { findFw, placeLabel, placesOf, recAction, recList, type Fw, type Place, type RecList, type RecSession } from "./core/fw_rec";
-import { fileOf, listRecordings, sessionRecordings, type RecordingFile, type Session } from "./core/sessions";
+import {
+  findFw,
+  type Fw,
+  type Place,
+  placeLabel,
+  placesOf,
+  recAction,
+  type RecList,
+  recList,
+  type RecSession,
+} from "./core/fw_rec";
+import { fileOf, listRecordings, type RecordingFile, type Session, sessionRecordings } from "./core/sessions";
 
 export type Item =
   | { kind: "folder"; folder: vscode.WorkspaceFolder }
@@ -21,7 +31,7 @@ export type Item =
   | { kind: "live" }
   | { kind: "liveGraph"; graph: string; boxes: LiveBox[] };
 
-export function formatSize(n: number): string {
+function formatSize(n: number): string {
   const u = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   while (n >= 1024 && i < u.length - 1) {
@@ -34,7 +44,11 @@ export function formatSize(n: number): string {
 function length(start?: bigint, end?: bigint): string {
   if (start === undefined || end === undefined) return "";
   const s = Number(end - start) / 1e9;
-  return s < 60 ? `${s.toFixed(1)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${(s / 3600).toFixed(1)} h`;
+  return s < 60
+    ? `${s.toFixed(1)} s`
+    : s < 3600
+      ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`
+      : `${(s / 3600).toFixed(1)} h`;
 }
 
 function boxes(s: Session): string {
@@ -54,15 +68,16 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
   #fw: Promise<Fw | null> | undefined;
   // How it asks and tells (tests replace them)
   ask = (prompt: string, value: string) => vscode.window.showInputBox({ prompt, value }) as Promise<string | undefined>;
-  confirm = async (message: string, yes: string) => (await vscode.window.showWarningMessage(message, { modal: true }, yes)) === yes;
+  confirm = async (message: string, yes: string) =>
+    (await vscode.window.showWarningMessage(message, { modal: true }, yes)) === yes;
   tell = (message: string) => void vscode.window.showErrorMessage(message);
 
-  // live: the running graphs (§6 M9 S5-2), told by fw_agent
+  // live: the running graphs, told by fw_agent
   #running = new Set<number>();
 
   constructor(private live?: AgentStream) {
     live?.on("boxes", () => {
-      // A box gone: its recordings are finished, so they are read again (plan 2026-12-07 §4.2), with no Refresh
+      // A box gone: its recordings are finished, so they are read again, with no Refresh
       const now = new Set((this.live?.boxes() ?? []).map((b) => b.pid));
       const ended = [...this.#running].some((pid) => !now.has(pid));
       this.#running = now;
@@ -81,7 +96,7 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
   refresh() {
     this.#cache.clear();
     this.#recCache.clear();
-    this.#fw = undefined;  // a build may have brought it, or a setup script
+    this.#fw = undefined; // a build may have brought it, or a setup script
     this.#changed.fire();
   }
 
@@ -118,7 +133,7 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
       let groups: Item[] = folders.map((folder): Item => ({ kind: "folder", folder }));
       if (fw) {
         const lists: { folder: string; list: RecList }[] = [];
-        const without: Item[] = [];  // a folder fw rec cannot list (no package.xml): read here
+        const without: Item[] = []; // a folder fw rec cannot list (no package.xml): read here
         for (const folder of folders) {
           const r = await this.#recList(fw, folder.uri.fsPath);
           if (typeof r === "string") without.push({ kind: "folder", folder });
@@ -130,10 +145,15 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
       return [...groups, ...live];
     }
     if (item.kind === "live") {
-      this.live?.want("view", true);  // expanded: until it is collapsed (liveCollapsed)
+      this.live?.want("view", true); // expanded: until it is collapsed (liveCollapsed)
       const g = this.liveGraphs();
       if (g.length) return g.map((x) => ({ kind: "liveGraph", ...x }));
-      return [{ kind: "empty", text: this.live?.connected ? "No running graph" : "No running graph (fw_agent is not running)" }];
+      return [
+        {
+          kind: "empty",
+          text: this.live?.connected ? "No running graph" : "No running graph (fw_agent is not running)",
+        },
+      ];
     }
     return this.#rest(item);
   }
@@ -146,12 +166,15 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
   async #rest(item: Item): Promise<Item[]> {
     if (item.kind === "place") {
       const out: Item[] = item.place.sessions.map((rec) => ({ kind: "recSession", rec, place: item.place }));
-      if (item.place.unsessioned.length) out.push({ kind: "recUnsessioned", paths: item.place.unsessioned.map((f) => f.path) });
+      if (item.place.unsessioned.length)
+        out.push({ kind: "recUnsessioned", paths: item.place.unsessioned.map((f) => f.path) });
       if (!out.length) out.push({ kind: "empty", text: "No recordings in out/ (record with tap_record: true)" });
       return out;
     }
-    if (item.kind === "recSession") return (await sessionRecordings(item.rec.dir)).map((file) => ({ kind: "file", file }));
-    if (item.kind === "recUnsessioned") return Promise.all(item.paths.map(async (p): Promise<Item> => ({ kind: "file", file: await fileOf(p) })));
+    if (item.kind === "recSession")
+      return (await sessionRecordings(item.rec.dir)).map((file) => ({ kind: "file", file }));
+    if (item.kind === "recUnsessioned")
+      return Promise.all(item.paths.map(async (p): Promise<Item> => ({ kind: "file", file: await fileOf(p) })));
     if (item.kind === "folder") {
       const r = await this.#list(item.folder.uri.fsPath);
       const out: Item[] = r.sessions.map((session) => ({ kind: "session", session }));
@@ -183,14 +206,40 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
       case "recSession": {
         const s = item.rec;
         const t = new vscode.TreeItem(s.session, vscode.TreeItemCollapsibleState.Collapsed);
-        const boxText = Object.entries(s.boxes).map(([b, k]) => (k > 1 ? `${b}×${k}` : b)).join(", ");
-        const len = s.length_s > 0 ? (s.length_s < 60 ? `${s.length_s.toFixed(1)} s` : s.length_s < 3600 ? `${Math.floor(s.length_s / 60)} min ${Math.round(s.length_s % 60)} s` : `${(s.length_s / 3600).toFixed(1)} h`) : "";
-        t.description = [s.graph, boxText, len, formatSize(s.size), s.state === "done" ? "" : s.state, s.note].filter(Boolean).join(" · ");
+        const boxText = Object.entries(s.boxes)
+          .map(([b, k]) => (k > 1 ? `${b}×${k}` : b))
+          .join(", ");
+        const len =
+          s.length_s > 0
+            ? s.length_s < 60
+              ? `${s.length_s.toFixed(1)} s`
+              : s.length_s < 3600
+                ? `${Math.floor(s.length_s / 60)} min ${Math.round(s.length_s % 60)} s`
+                : `${(s.length_s / 3600).toFixed(1)} h`
+            : "";
+        t.description = [s.graph, boxText, len, formatSize(s.size), s.state === "done" ? "" : s.state, s.note]
+          .filter(Boolean)
+          .join(" · ");
         t.tooltip = new vscode.MarkdownString(
-          [`**${s.session}**`, `graph ${s.graph || "?"} · started ${s.start.replace("T", " ")}`, s.git ? `git ${s.git}` : "", `\`${s.dir}\``,
-           s.state === "interrupted" ? "Cut off: Recover repairs its .partial files" : s.state === "recording" ? "Still being recorded" : "",
-           s.changed ? "Its graph or trees differ from the project now" : "", s.note].filter(Boolean).join("\n\n"));
-        t.iconPath = new vscode.ThemeIcon(s.state === "recording" ? "record" : s.state === "interrupted" ? "warning" : "history");
+          [
+            `**${s.session}**`,
+            `graph ${s.graph || "?"} · started ${s.start.replace("T", " ")}`,
+            s.git ? `git ${s.git}` : "",
+            `\`${s.dir}\``,
+            s.state === "interrupted"
+              ? "Cut off: Recover repairs its .partial files"
+              : s.state === "recording"
+                ? "Still being recorded"
+                : "",
+            s.changed ? "Its graph or trees differ from the project now" : "",
+            s.note,
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+        );
+        t.iconPath = new vscode.ThemeIcon(
+          s.state === "recording" ? "record" : s.state === "interrupted" ? "warning" : "history",
+        );
         t.contextValue = `fw.session.managed${s.state === "done" ? "" : "." + s.state}`;
         t.resourceUri = vscode.Uri.file(s.dir);
         t.command = { command: "fw.viewer.openSession", title: "Open the session", arguments: [s.dir] };
@@ -211,7 +260,7 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
       case "liveGraph": {
         const t = new vscode.TreeItem(item.graph ? path.basename(item.graph) : "(no graph file)");
         t.description = item.boxes.map((b) => `${b.box} (${b.pid})`).join(", ");
-        // Where it records (plan 2026-12-07 §1.3 C): the session folder its boxes told
+        // Where it records: the session folder its boxes told
         const recording = item.boxes.find((b) => b.session)?.session;
         if (recording) t.description += ` · recording to ${path.basename(recording)}`;
         t.tooltip = recording ? `${item.graph}\nrecording to ${recording}` : item.graph;
@@ -230,13 +279,32 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
         const t = new vscode.TreeItem(s.id, vscode.TreeItemCollapsibleState.Collapsed);
         const unfinished = s.files.some((f) => f.state === "unfinished");
         const first = s.files.find((f) => f.start !== undefined);
-        const last = s.files.reduce<bigint | undefined>((a, f) => (f.end !== undefined && (a === undefined || f.end > a) ? f.end : a), undefined);
-        t.description = [s.graph, boxes(s), length(first?.start, last), formatSize(s.size), unfinished ? "unfinished" : "", s.notes].filter(Boolean).join(" · ");
+        const last = s.files.reduce<bigint | undefined>(
+          (a, f) => (f.end !== undefined && (a === undefined || f.end > a) ? f.end : a),
+          undefined,
+        );
+        t.description = [
+          s.graph,
+          boxes(s),
+          length(first?.start, last),
+          formatSize(s.size),
+          unfinished ? "unfinished" : "",
+          s.notes,
+        ]
+          .filter(Boolean)
+          .join(" · ");
         const git = s.files[0]?.run?.git_commit;
         t.tooltip = new vscode.MarkdownString(
-          [`**${s.id}**`, `graph ${s.graph || "?"}`, git ? `git ${git.slice(0, 7)}${s.files[0].run?.git_dirty === "true" ? "*" : ""}` : "",
-           unfinished ? "Unfinished files: `fw rec show " + s.id + "` tells whether they are still recording" : "", s.notes]
-            .filter(Boolean).join("\n\n"));
+          [
+            `**${s.id}**`,
+            `graph ${s.graph || "?"}`,
+            git ? `git ${git.slice(0, 7)}${s.files[0].run?.git_dirty === "true" ? "*" : ""}` : "",
+            unfinished ? "Unfinished files: `fw rec show " + s.id + "` tells whether they are still recording" : "",
+            s.notes,
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+        );
         t.iconPath = new vscode.ThemeIcon(unfinished ? "record" : "history");
         t.contextValue = "fw.session";
         t.resourceUri = vscode.Uri.file(s.dir);
@@ -246,7 +314,14 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
       case "file": {
         const f = item.file;
         const t = new vscode.TreeItem(path.basename(f.path));
-        t.description = [f.state === "unfinished" ? "unfinished" : "", length(f.start, f.end), formatSize(f.size), f.error ?? ""].filter(Boolean).join(" · ");
+        t.description = [
+          f.state === "unfinished" ? "unfinished" : "",
+          length(f.start, f.end),
+          formatSize(f.size),
+          f.error ?? "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
         t.resourceUri = vscode.Uri.file(f.path);
         t.iconPath = new vscode.ThemeIcon(f.state === "unfinished" ? "warning" : "file-binary");
         t.contextValue = "fw.recording.file";
@@ -256,23 +331,30 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
     }
   }
 
-  // ---- What the context menu does (plan 2026-12-07 §4.2): sessions through fw rec, files outside them here ----
+  // ---- What the context menu does: sessions through fw rec, files outside them here ----
 
   // The path an item stands for: a place, a session or a file
   static pathOf(item: Item): string | null {
     switch (item.kind) {
-      case "place": return item.place.location;
-      case "recSession": return item.rec.dir;
-      case "session": return item.session.dir;
-      case "file": return item.file.path;
-      default: return null;
+      case "place":
+        return item.place.location;
+      case "recSession":
+        return item.rec.dir;
+      case "session":
+        return item.session.dir;
+      case "file":
+        return item.file.path;
+      default:
+        return null;
     }
   }
 
   async rename(item: Item) {
     const fw = await this.fw();
     if (item.kind === "recSession" && fw) {
-      const to = (await this.ask(`New name of ${item.rec.session} (a folder in ${path.dirname(item.rec.dir)})`, item.rec.session))?.trim();
+      const to = (
+        await this.ask(`New name of ${item.rec.session} (a folder in ${path.dirname(item.rec.dir)})`, item.rec.session)
+      )?.trim();
       if (!to || to === item.rec.session) return;
       const why = await recAction(fw, item.rec, item.place.root, "mv", to);
       if (why) this.tell(`fw rec mv: ${why}`);
@@ -294,12 +376,17 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
     this.refresh();
   }
 
-  // Removed for good, once confirmed: no trash (plan 2026-12-07 §6 decision 4)
+  // Removed for good, once confirmed: no trash
   async delete(items: Item[]) {
     const gone = items.filter((i) => i.kind === "recSession" || i.kind === "file");
     if (!gone.length) return;
-    const names = gone.map((i) => (i.kind === "recSession" ? i.rec.session : i.kind === "file" ? path.basename(i.file.path) : ""));
-    const what = gone.length === 1 ? names[0] : `${gone.length} recordings (${names.slice(0, 3).join(", ")}${gone.length > 3 ? ", …" : ""})`;
+    const names = gone.map((i) =>
+      i.kind === "recSession" ? i.rec.session : i.kind === "file" ? path.basename(i.file.path) : "",
+    );
+    const what =
+      gone.length === 1
+        ? names[0]
+        : `${gone.length} recordings (${names.slice(0, 3).join(", ")}${gone.length > 3 ? ", …" : ""})`;
     if (!(await this.confirm(`Delete ${what}? It is removed for good, not moved to the trash.`, "Delete"))) return;
     const fw = await this.fw();
     const failed: string[] = [];

@@ -65,7 +65,7 @@ void* open_segment(const std::string& name, std::size_t& bytes, std::string& why
         why = error_text("cannot open shared memory " + name, errno);
         return nullptr;
     }
-    struct stat st {};
+    struct stat st{};
     if (fstat(fd, &st) != 0 || st.st_size <= 0) {
         why = "shared memory " + name + " is empty";
         close(fd);
@@ -151,8 +151,8 @@ struct Writer::Data {
     std::uint32_t magic;
     std::uint32_t depth;
     std::uint64_t slot_bytes;
-    std::uint64_t base;               // its first message
-    std::atomic<std::uint64_t> end;   // the first message not in it; kCurrent while it is the current one
+    std::uint64_t base;              // its first message
+    std::atomic<std::uint64_t> end;  // the first message not in it; kCurrent while it is the current one
     std::uint64_t pad[3];
     SlotHeader* slot(std::uint64_t k) {
         auto* first = reinterpret_cast<std::uint8_t*>(this + 1);
@@ -247,7 +247,8 @@ void Writer::grow(std::size_t size) {
     // At least twice the old slots (a size that keeps growing moves the ring a few times only), and the message
     // rounded up to pages: a ring of large messages of one size (images) takes depth times their size, no more
     const std::uint64_t page = (static_cast<std::uint64_t>(size) + 4095) / 4096 * 4096;
-    std::uint64_t slot = data_.d ? std::max<std::uint64_t>(data_.d->slot_bytes * 2, page) : std::max<std::uint64_t>(kFirstSlot, size);
+    std::uint64_t slot = data_.d ? std::max<std::uint64_t>(data_.d->slot_bytes * 2, page)
+                                 : std::max<std::uint64_t>(kFirstSlot, size);
     Segment next;
     next.name = new_segment_name(box_, "data");
     next.bytes = sizeof(Data) + depth_ * stride(slot);
@@ -312,8 +313,7 @@ void Writer::ring_readers() {
             std::string why;
             if (void* p = open_segment(name, bytes, why); p && bytes >= sizeof(Doorbell::State))
                 b.s = static_cast<Doorbell::State*>(p);
-            else if (p)
-                munmap(p, bytes);
+            else if (p) munmap(p, bytes);
         }
         if (!b.s) continue;
         b.s->word.fetch_add(1, std::memory_order_seq_cst);
@@ -358,7 +358,8 @@ Reader::Reader(const std::string& ring, const std::string& key, const Doorbell& 
     std::size_t i = 0;
     for (; i < c_->readers; ++i)
         if (key == c_->slots()[i].key) break;
-    if (i == c_->readers) fail("shared memory ring " + ring + " has no reader '" + key + "' (do the boxes run the same graph?)");
+    if (i == c_->readers)
+        fail("shared memory ring " + ring + " has no reader '" + key + "' (do the boxes run the same graph?)");
     slot_ = i;
     ReaderSlot& r = c_->slots()[slot_];
     // This box's doorbell (a sequence lock: the writer reads it while it may change)
@@ -399,7 +400,8 @@ bool Reader::remap() {
         void* p = open_segment(name, bytes, why);
         if (!p) continue;  // replaced and removed meanwhile: the name is read again
         auto* d = static_cast<Writer::Data*>(p);
-        if (bytes < sizeof(Writer::Data) || d->magic != kMagic || bytes < sizeof(Writer::Data) + d->depth * stride(d->slot_bytes)) {
+        if (bytes < sizeof(Writer::Data) || d->magic != kMagic ||
+            bytes < sizeof(Writer::Data) + d->depth * stride(d->slot_bytes)) {
             munmap(p, bytes);
             return false;
         }

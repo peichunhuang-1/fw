@@ -1,4 +1,4 @@
-// Suite 1B (plan 2026-12-03 benchmark §2.2): latency and stability of connections inside one box, on the box's
+// Suite 1B: latency and stability of connections inside one box, on the box's
 // worker pool, across graph shapes and load. Not a ctest (its numbers are the machine's); bench/run_bench.py runs it.
 //
 // A driver sends a probe (its send time on the monotonic clock) at a fixed rate (--rate, default 1000 Hz); the block
@@ -111,8 +111,7 @@ Recorder rec;
 
 void spin_wall(std::int64_t ns) {
     const std::int64_t end = fb::mono_ns() + ns;
-    while (fb::mono_ns() < end) {
-    }
+    while (fb::mono_ns() < end) {}
 }
 
 // ---- Blocks ----
@@ -241,7 +240,8 @@ FW_REGISTER_ALGORITHM_CLASS(Sync2Slop, ON_SYNC((("a", Probe), ("b", Probe)), &Sy
                             OPTIONS(SYNC_SLOP(std::chrono::microseconds(100))));
 FW_REGISTER_ALGORITHM_CLASS(Sync4, ON_SYNC((("a", Probe), ("b", Probe), ("c", Probe), ("d", Probe)), &Sync4::on),
                             OPTIONS(SYNC_EXACT));
-FW_REGISTER_ALGORITHM_CLASS(Sync4Slop, ON_SYNC((("a", Probe), ("b", Probe), ("c", Probe), ("d", Probe)), &Sync4Slop::on),
+FW_REGISTER_ALGORITHM_CLASS(Sync4Slop,
+                            ON_SYNC((("a", Probe), ("b", Probe), ("c", Probe), ("d", Probe)), &Sync4Slop::on),
                             OPTIONS(SYNC_SLOP(std::chrono::microseconds(100))));
 FW_REGISTER_ALGORITHM_CLASS(Caller1, ON(("x", Probe, trigger, QUEUE(64, drop_oldest)), &Caller1::on_x, USES("echo")),
                             CALLS(("echo", Echo, MAX_INFLIGHT(1), TIMEOUT(1s)), &Caller1::on_reply));
@@ -521,7 +521,9 @@ int main(int argc, char** argv) {
     for (bool v : {false, true}) cases.push_back(resource(v));
     for (std::size_t w : {std::size_t(1), std::size_t(4), std::size_t(2 * cores)}) cases.push_back(workers(w));
     for (bool o : {true, false}) cases.push_back(backpressure(o));
-    auto wanted = [&](const std::string& n) { return only.empty() || std::find(only.begin(), only.end(), n) != only.end(); };
+    auto wanted = [&](const std::string& n) {
+        return only.empty() || std::find(only.begin(), only.end(), n) != only.end();
+    };
     int failed = 0;
     if (wanted("baseline")) {
         const std::string m = baseline(seconds, rate);

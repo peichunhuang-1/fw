@@ -1,12 +1,8 @@
-// Schema-driven Property Panel for Symbol Editor & Type Editor (block editor plan 2a.3 / 2a.4).
+// Schema-driven Property Panel for Symbol Editor & Type Editor.
 // Security: 100% React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
-import {
-  cloneJson,
-  materializeHandlers,
-  problemsAtPath,
-  schemaFieldsFor,
-} from "../shared/spec_model";
+import { Icon } from "../../shared/icons";
 import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
+import { cloneJson, materializeHandlers, problemsAtPath, schemaFieldsFor } from "../shared/spec_model";
 import type {
   SourcePos,
   SpecEditorMode,
@@ -16,13 +12,25 @@ import type {
   SpecServiceRow,
   SpecTypeRow,
 } from "../shared/spec_protocol";
-import { Icon } from "./icons";
 import { SchemaFieldControl } from "./spec_widgets";
 
-// Target on the Symbol Editor spec to backfill when the inline "New type…" sub-view completes (D3).
+// Target on the Symbol Editor spec to backfill when the inline "New type…" sub-view completes.
 export type SubViewTarget =
-  | { scope: "array"; arrayKey: "inputs" | "outputs" | "resources" | "calls" | "serves"; index: number; propKey: "type" | "srv"; label: string }
+  | {
+      scope: "array";
+      arrayKey: "inputs" | "outputs" | "resources" | "calls" | "serves";
+      index: number;
+      propKey: "type" | "srv";
+      label: string;
+    }
   | { scope: "block"; propKey: "params" | "srv"; label: string };
+
+// A copy with the field set, or without it when there is no value
+function withField<T extends Record<string, unknown>>(item: T, name: string, value: unknown): T {
+  const next = { ...item, [name]: value };
+  if (value === undefined) delete next[name];
+  return next;
+}
 
 const BLOCK_TOP_HANDLED_KEYS = new Set([
   "fw_spec",
@@ -86,7 +94,11 @@ export interface SpecPropertyPanelProps {
   onJumpToSource?: (pos: SourcePos) => void;
   onSelect: (sel: SpecSelection) => void;
   onUpdateSpec: (updater: (prev: Record<string, unknown>) => Record<string, unknown>) => void;
-  onUpdateArrayItem: (key: string, index: number, updater: (item: Record<string, unknown>) => Record<string, unknown>) => void;
+  onUpdateArrayItem: (
+    key: string,
+    index: number,
+    updater: (item: Record<string, unknown>) => Record<string, unknown>,
+  ) => void;
   onOpenSubViewForPin: (target: SubViewTarget, initialTypeKind: SpecKind) => void;
 }
 
@@ -130,7 +142,10 @@ export function SpecPropertyPanel({
     const selKind = activeSelection.kind as keyof typeof SELECTION_ARRAY_META;
     const selIndex = activeSelection.index;
     const meta = SELECTION_ARRAY_META[selKind];
-    const list = (Array.isArray(activeSpec[meta.arrayKey]) ? activeSpec[meta.arrayKey] : []) as Record<string, unknown>[];
+    const list = (Array.isArray(activeSpec[meta.arrayKey]) ? activeSpec[meta.arrayKey] : []) as Record<
+      string,
+      unknown
+    >[];
     const item = list[selIndex];
     if (!item) return <div className="se-props-empty">Select an element to edit its properties</div>;
     const fields = schemaFieldsFor(schema, meta.defName, kind);
@@ -155,14 +170,7 @@ export function SpecPropertyPanel({
               key={`${basePath}/${f.name}`}
               field={f}
               value={item[f.name]}
-              onChange={(v) =>
-                onUpdateArrayItem(meta.arrayKey, selIndex, (cur) => {
-                  const next = { ...cur };
-                  if (v === undefined) delete next[f.name];
-                  else next[f.name] = v;
-                  return next;
-                })
-              }
+              onChange={(v) => onUpdateArrayItem(meta.arrayKey, selIndex, (cur) => withField(cur, f.name, v))}
               schema={schema}
               kind={kind}
               types={types}
@@ -218,10 +226,7 @@ export function SpecPropertyPanel({
                 onUpdateSpec((prev) => {
                   const materialized = materializeHandlers(prev, checkedSpec);
                   if (!materialized[activeSelection.index]) return prev;
-                  const nextH = { ...materialized[activeSelection.index] };
-                  if (v === undefined) delete nextH[f.name];
-                  else nextH[f.name] = v;
-                  materialized[activeSelection.index] = nextH;
+                  materialized[activeSelection.index] = withField(materialized[activeSelection.index], f.name, v);
                   return { ...prev, handlers: materialized };
                 })
               }
@@ -281,14 +286,7 @@ export function SpecPropertyPanel({
               key={`${basePath}/${f.name}`}
               field={f}
               value={item[f.name]}
-              onChange={(v) =>
-                onUpdateArrayItem(listKey, activeSelection.index, (cur) => {
-                  const next = { ...cur };
-                  if (v === undefined) delete next[f.name];
-                  else next[f.name] = v;
-                  return next;
-                })
-              }
+              onChange={(v) => onUpdateArrayItem(listKey, activeSelection.index, (cur) => withField(cur, f.name, v))}
               schema={schema}
               kind={kind}
               types={types}
@@ -302,7 +300,7 @@ export function SpecPropertyPanel({
     );
   }
 
-  // 4) Default: Block or Type body properties (100% schema-driven, incl. BE11 newer-minor optional keys)
+  // 4) Default: Block or Type body properties (all from the schema, so a newer fw's optional keys show too)
   const skip = activeMode === "symbol" ? BLOCK_TOP_HANDLED_KEYS : TYPE_TOP_HANDLED_KEYS;
   const bodyFields = schemaFieldsFor(schema, "spec", kind).filter((f) => !skip.has(f.name));
   return (
@@ -317,14 +315,7 @@ export function SpecPropertyPanel({
             key={`block/${kind}/${f.name}`}
             field={f}
             value={activeSpec[f.name]}
-            onChange={(v) =>
-              onUpdateSpec((prev) => {
-                const next = { ...prev };
-                if (v === undefined) delete next[f.name];
-                else next[f.name] = v;
-                return next;
-              })
-            }
+            onChange={(v) => onUpdateSpec((prev) => withField(prev, f.name, v))}
             schema={schema}
             kind={kind}
             types={types}

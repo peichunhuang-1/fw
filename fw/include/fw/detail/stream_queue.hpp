@@ -1,6 +1,6 @@
 #pragma once
 
-// Streams on the fw_agent socket (§6 M9 L2, L4, S5-6, S5-7): binary frames between the JSON lines, and the queue a
+// Streams on the fw_agent socket: binary frames between the JSON lines, and the queue a
 // sender keeps per connection. Used by the box (AgentLink), fw_agent and the tests; header-only.
 //
 // A frame: 0x00, u32 length (of what follows), u32 channel id, i64 log time (ns), the CDR payload; little-endian.
@@ -28,7 +28,8 @@ inline std::uint64_t get_le(const char* p, int n) {
     return v;
 }
 
-inline std::string stream_frame(std::uint32_t channel, std::int64_t log_time, const std::uint8_t* data, std::size_t size) {
+inline std::string stream_frame(std::uint32_t channel, std::int64_t log_time, const std::uint8_t* data,
+                                std::size_t size) {
     std::string f;
     f.reserve(kStreamHeader + size);
     f.push_back('\0');
@@ -48,12 +49,12 @@ inline std::string with_channel(const std::string& frame, std::uint32_t channel)
 
 struct StreamMessage {
     bool frame = false;
-    std::string line;           // a JSON line, without its '\n'
-    std::string raw;            // a frame as it came
+    std::string line;  // a JSON line, without its '\n'
+    std::string raw;   // a frame as it came
     std::uint32_t channel = 0;
     std::int64_t log_time = 0;
-    std::size_t payload = 0;    // offset of the payload in raw
-    bool broken = false;        // no message: a frame whose length cannot be, so nothing after it can be read
+    std::size_t payload = 0;  // offset of the payload in raw
+    bool broken = false;      // no message: a frame whose length cannot be, so nothing after it can be read
 };
 
 // Reads the next whole message of buf at off and moves off past it; false: none yet, or (m.broken) there never will
@@ -67,7 +68,7 @@ inline bool take_message(const std::string& buf, std::size_t& off, StreamMessage
     if (buf[off] == '\0') {
         if (left < 5) return false;
         const std::size_t len = get_le(buf.data() + off + 1, 4);
-        if (len < 12 || len - 12 > kStreamBudget) {  // less than its own header, or more than is ever sent (L4)
+        if (len < 12 || len - 12 > kStreamBudget) {  // less than its own header, or more than is ever sent
             m.broken = true;
             return false;
         }
@@ -96,9 +97,9 @@ inline bool take_message(std::string& buf, StreamMessage& m) {
     return true;
 }
 
-// Bytes waiting for a socket, in the order they came, each counted against its group's budget (L4). Over budget,
-// an ordinary group loses its oldest; a trace group (S5-6) loses everything it has queued, and push says so: the
-// sender then asks for a checkpoint, from which the receiver can go on (C5).
+// Bytes waiting for a socket, in the order they came, each counted against its group's budget. Over budget,
+// an ordinary group loses its oldest; a trace group loses everything it has queued, and push says so: the
+// sender then asks for a checkpoint, from which the receiver can go on.
 class StreamQueue {
 public:
     explicit StreamQueue(std::size_t budget = kStreamBudget) : budget_(budget) {}

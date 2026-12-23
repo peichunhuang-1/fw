@@ -1,4 +1,4 @@
-// config:// (§4.8): the built-in parameter source. A factory-made plugin: its one output has the FW_PARAMS type of
+// config://: the built-in parameter source. A factory-made plugin: its one output has the FW_PARAMS type of
 // the port it feeds; it reads <root>/config/<path>, takes the fragment (#/a/b) and decodes it, at configure.
 // Hot reload: when the file changed it sends again, only when its own fragment's value changed; a file that does not
 // read or decode keeps the last value and reports degraded until it does.
@@ -12,40 +12,19 @@
 #include <string>
 #include <vector>
 
-#include <sys/stat.h>
-
 #include "fw/config_source.hpp"
 #include "fw/param_file.hpp"
 #include "fw/params.hpp"
 #include "fw/pending.hpp"
 #include "fw/plugin.hpp"
 #include "fw/registry.hpp"
+#include "file_stamp.hpp"
 #include "text.hpp"
 
 namespace fw {
 namespace {
 
-// Size, modification time and inode: a file read while it changed is read again. A different stamp proves a change;
-// an equal one proves nothing (Linux file times are coarse: a same-size rewrite within one tick keeps all three).
-struct Stamp {
-    long long size = -1, mtime_ns = 0, inode = 0;
-    bool operator==(const Stamp& o) const { return size == o.size && mtime_ns == o.mtime_ns && inode == o.inode; }
-};
-Stamp stamp_of(const std::string& path) {
-    struct stat st {};
-    Stamp s;
-    if (::stat(path.c_str(), &st) != 0) return s;
-    s.size = static_cast<long long>(st.st_size);
-#ifdef __APPLE__
-    s.mtime_ns = static_cast<long long>(st.st_mtimespec.tv_sec) * 1000000000LL + st.st_mtimespec.tv_nsec;
-#else
-    s.mtime_ns = static_cast<long long>(st.st_mtim.tv_sec) * 1000000000LL + st.st_mtim.tv_nsec;
-#endif
-    s.inode = static_cast<long long>(st.st_ino);
-    return s;
-}
-
-// One parse per file content, shared by the instances reading parts of it (§4.8 hot reload). Keyed by the content
+// One parse per file content, shared by the instances reading parts of it. Keyed by the content
 // itself: the file is read on every change anyway, and its stamp cannot tell a same-size rewrite within one tick.
 struct Parsed {
     bool readable = false;
@@ -58,37 +37,36 @@ std::map<std::string, Parsed> cache;
 
 Parsed parse_file(const std::string& path) {
     for (int attempt = 0;; ++attempt) {
-        const Stamp before = stamp_of(path);
+        const auto before = internal::file_stamp(path);
         Parsed p;
         p.readable = internal::read_text(path, p.text);
-        if (!(stamp_of(path) == before) && attempt < 5) continue;  // changed while read: read it again
+        if (internal::file_stamp(path) != before && attempt < 5) continue;  // changed while read: read it again
         std::lock_guard<std::mutex> lk(cache_mu);
-        if (auto it = cache.find(path); it != cache.end() && it->second.readable == p.readable && it->second.text == p.text)
+        if (auto it = cache.find(path);
+            it != cache.end() && it->second.readable == p.readable && it->second.text == p.text)
             return it->second;
         if (!p.readable) {
             p.error = path + ": cannot be read";
         } else {
             try {
                 p.root = std::make_shared<const ParamNode>(parse_param_yaml(p.text, path));
-            } catch (const std::exception& e) {
-                p.error = e.what();
-            }
+            } catch (const std::exception& e) { p.error = e.what(); }
         }
         cache[path] = p;
         return p;
     }
 }
 
-// This process's config:// instances and the pending overlay (§4.8): the effective value is the YAML file with the
+// This process's config:// instances and the pending overlay: the effective value is the YAML file with the
 // overlay set on top
 struct Held {
     std::string path, fragment, root;
     const ParamsSchema* schema = nullptr;
-    std::optional<ConfigOverrides> overrides;  // a sub-graph instance's config pin (plan 2026-12-07 §1.3 B)
+    std::optional<ConfigOverrides> overrides;  // a sub-graph instance's config pin
 };
 std::mutex held_mu;
 std::mutex proposer_mu;
-Proposer proposer;  // fw_container's link to fw_agent (§4.8)
+Proposer proposer;  // fw_container's link to fw_agent
 std::vector<const Held*> held;
 std::map<std::string, std::vector<std::pair<std::string, ParamNode>>> overlay;  // path -> key -> value
 
@@ -114,7 +92,7 @@ void mark_second(ParamNode& n) {
     for (auto& i : n.items) mark_second(i);
 }
 
-// over merged onto base (plan 2026-12-07 §1.3 B): maps key by key, anything else replaced whole
+// over merged onto base: maps key by key, anything else replaced whole
 void merge_into(ParamNode& base, const ParamNode& over) {
     if (base.kind != ParamNode::Kind::map || over.kind != ParamNode::Kind::map) {
         base = over;
@@ -233,7 +211,7 @@ public:
     }
 
 private:
-    // A restart reads the YAML only (§4.8): say that changes are waiting for review
+    // A restart reads the YAML only: say that changes are waiting for review
     void notice_pending(PluginContext& ctx) {
         const std::string config = ctx.root() + "/config/";
         const ConfigOverrides* ov = ctx.overrides();
@@ -242,21 +220,19 @@ private:
         if (file.rfind(config, 0) != 0) return;
         try {
             std::size_t n = 0;
-            for (const auto& e : read_pending(ctx.root(), file.substr(config.size())))
-                n += under(e.key, scope) ? 1 : 0;
+            for (const auto& e : read_pending(ctx.root(), file.substr(config.size()))) n += under(e.key, scope) ? 1 : 0;
             if (n)
-                ctx.warn(std::to_string(n) + " pending change(s) of this file are not applied (a start reads the YAML "
+                ctx.warn(std::to_string(n) +
+                         " pending change(s) of this file are not applied (a start reads the YAML "
                          "file only); review them with fw params diff");
-        } catch (const std::exception& e) {
-            ctx.warn(std::string("cannot read its pending changes: ") + e.what());
-        }
+        } catch (const std::exception& e) { ctx.warn(std::string("cannot read its pending changes: ") + e.what()); }
     }
 
     std::string sent_;  // canonical text of the fragment last sent
     Held me_;
 
 public:
-    // The proposal port (§4.8, config:<type>+propose): the keys that differ from the effective value go to fw_agent
+    // The proposal port (config:<type>+propose): the keys that differ from the effective value go to fw_agent
     void invoke(std::size_t, Invocation& inv) override {
         PluginContext& ctx = *inv.plugin_ctx;
         const ParamsSchema& schema = *ctx.descriptor().outputs[0].params;
@@ -264,7 +240,8 @@ public:
         std::string text;
         try {
             text = schema.text(inv.inputs[0]->data.get());
-            entries = proposal(schema, ctx.path(), ctx.fragment(), parse_param_yaml(text, "the proposal"), ctx.overrides());
+            entries = proposal(schema, ctx.path(), ctx.fragment(), parse_param_yaml(text, "the proposal"),
+                               ctx.overrides());
         } catch (const std::exception& e) {
             ctx.report(Health::degraded, std::string("a proposal could not be read: ") + e.what());
             return;
@@ -276,7 +253,8 @@ public:
             p = proposer;
         }
         const std::string& file = ctx.overrides() ? ctx.overrides()->path : ctx.path();  // proposed into the overrides
-        const std::string why = p ? p(ctx.root(), file, entries) : "there is no fw_agent (run the box with fw_container)";
+        const std::string why = p ? p(ctx.root(), file, entries)
+                                  : "there is no fw_agent (run the box with fw_container)";
         if (!why.empty()) {
             std::string all;
             for (const auto& e : entries) all += (all.empty() ? "" : ", ") + e.key + ": " + e.value;
@@ -331,7 +309,7 @@ private:
     }
 };
 
-// config:// with a proposal port (§4.8): the source descriptor and a write port "propose" of the same structure
+// config:// with a proposal port: the source descriptor and a write port "propose" of the same structure
 BlockDescriptor make_propose(TypeId type, const OutputPortDesc* source, std::string& error);
 
 std::vector<std::string> check(const BlockDescriptor& d, const std::string& path, const std::string& fragment) {
@@ -340,8 +318,8 @@ std::vector<std::string> check(const BlockDescriptor& d, const std::string& path
     return errors;
 }
 
-std::vector<std::string> check_overridden(const BlockDescriptor& d, const std::string& path, const std::string& fragment,
-                                          const ConfigOverrides& ov) {
+std::vector<std::string> check_overridden(const BlockDescriptor& d, const std::string& path,
+                                          const std::string& fragment, const ConfigOverrides& ov) {
     std::vector<std::string> errors;
     read(*d.outputs[0].params, path, fragment, errors, nullptr, &ov);
     return errors;
@@ -353,7 +331,7 @@ BlockDescriptor make(const InputPortDesc& target, std::string& error) {
                 std::string(target.type);
         return {};
     }
-    if (target.params->hardware) {  // plan isaac-sim D10: hardware comes from the robot only
+    if (target.params->hardware) {  // hardware comes from the robot only
         error = "'" + target.name + "' is hardware (FW_HARDWARE " + std::string(target.type) +
                 "): it takes only robot://<robot>/hardware, not config://";
         return {};
@@ -366,7 +344,7 @@ BlockDescriptor make(const InputPortDesc& target, std::string& error) {
     o.params = target.params;
     d.outputs.push_back(o);
     d.create_plugin = [] { return std::unique_ptr<PluginInstance>(new ConfigSource); };
-    d.watches_file = true;  // hot reload (§4.8)
+    d.watches_file = true;  // hot reload
     d.check_source = &check;
     d.check_overridden = &check_overridden;
     return d;
@@ -402,7 +380,10 @@ ConfigSetCheck config_check_set(const std::string& path, const std::string& key,
         r.held = true;
         r.scope = scope;
         const std::string rel = key.substr(scope.size());  // "/kp" or "/lens/k1"
-        const std::string field = rel.size() > 1 ? rel.substr(1, rel.find('/', 1) == std::string::npos ? std::string::npos : rel.find('/', 1) - 1) : "";
+        const std::string field = rel.size() > 1
+                                      ? rel.substr(1, rel.find('/', 1) == std::string::npos ? std::string::npos
+                                                                                            : rel.find('/', 1) - 1)
+                                      : "";
         if (field.empty()) {
             r.errors.push_back(key + " is the whole structure; set its keys one by one");
             continue;
@@ -437,7 +418,8 @@ ConfigSetCheck config_check_set(const std::string& path, const std::string& key,
             const Parsed q = parse_file(h->overrides->path);
             if (q.root) {
                 std::string why;
-                if (const ParamNode* part = param_pointer(*effective(h->overrides->path, q), h->overrides->pointer, why)) {
+                if (const ParamNode* part = param_pointer(*effective(h->overrides->path, q), h->overrides->pointer,
+                                                          why)) {
                     ParamNode over = *part;
                     mark_second(over);
                     auto merged = std::make_shared<ParamNode>(trial);
@@ -459,7 +441,8 @@ std::map<std::string, std::vector<std::pair<std::string, std::string>>> overlay_
 
 void config_set_overlay(const std::string& path, const std::vector<std::pair<std::string, std::string>>& entries) {
     std::vector<std::pair<std::string, ParamNode>> nodes;
-    for (const auto& [key, text] : entries) nodes.emplace_back(key, parse_param_yaml(text, "the pending value of " + key));
+    for (const auto& [key, text] : entries)
+        nodes.emplace_back(key, parse_param_yaml(text, "the pending value of " + key));
     std::lock_guard<std::mutex> lk(held_mu);
     if (nodes.empty()) {
         overlay.erase(path);
@@ -493,8 +476,9 @@ std::vector<ConfigOverrides> config_held_overrides() {
     std::lock_guard<std::mutex> lk(held_mu);
     std::vector<ConfigOverrides> out;
     for (const Held* h : held)
-        if (h->overrides &&
-            std::none_of(out.begin(), out.end(), [&](const ConfigOverrides& o) { return o.instance == h->overrides->instance && o.file == h->overrides->file; }))
+        if (h->overrides && std::none_of(out.begin(), out.end(), [&](const ConfigOverrides& o) {
+                return o.instance == h->overrides->instance && o.file == h->overrides->file;
+            }))
             out.push_back(*h->overrides);
     return out;
 }

@@ -1,4 +1,4 @@
-// Load-time checks of behavior blocks (§4.13, appendix C) and the descriptor each gets from its tree's interface.
+// Load-time checks of behavior blocks and the descriptor each gets from its tree's interface.
 
 #include <algorithm>
 #include <cstdint>
@@ -78,9 +78,9 @@ private:
     }
 };
 
-// One blackboard key's storage: a SubTree's interface key is an alias of its parent's (§4.13)
+// One blackboard key's storage: a SubTree's interface key is an alias of its parent's
 struct Slot {
-    std::string name;     // as the tree that owns it writes it (SubTree keys: instance/key)
+    std::string name;  // as the tree that owns it writes it (SubTree keys: instance/key)
     TypeId type;
     std::string type_from;  // where its type comes from, for messages
     const ParamsSchema* params = nullptr;
@@ -108,7 +108,7 @@ struct Scope {
     std::string prefix;  // node names: instance path of the SubTree ("approach/")
     std::map<std::string, std::size_t> keys;
     std::map<std::string, std::size_t> resources;  // name -> root resource
-    std::set<std::string> inputs;  // read-only in this tree
+    std::set<std::string> inputs;                  // read-only in this tree
 };
 
 struct RootResource {
@@ -122,18 +122,33 @@ BtNode node_kind(const TreeNode& n) {
     if (!n.builtin) return BtNode::leaf;
     if (n.kind.rfind("Switch", 0) == 0) return BtNode::switch_n;
     static const std::map<std::string, BtNode> kinds = {
-        {"Sequence", BtNode::sequence}, {"AsyncSequence", BtNode::async_sequence},
-        {"SequenceWithMemory", BtNode::sequence_with_memory}, {"ReactiveSequence", BtNode::reactive_sequence},
-        {"Fallback", BtNode::fallback}, {"AsyncFallback", BtNode::async_fallback},
-        {"ReactiveFallback", BtNode::reactive_fallback}, {"Parallel", BtNode::parallel},
-        {"ParallelAll", BtNode::parallel_all}, {"IfThenElse", BtNode::if_then_else},
-        {"WhileDoElse", BtNode::while_do_else}, {"Inverter", BtNode::inverter},
-        {"ForceSuccess", BtNode::force_success}, {"ForceFailure", BtNode::force_failure}, {"Repeat", BtNode::repeat},
-        {"RetryUntilSuccessful", BtNode::retry}, {"KeepRunningUntilFailure", BtNode::keep_running},
-        {"Timeout", BtNode::timeout}, {"Delay", BtNode::delay}, {"RunOnce", BtNode::run_once},
-        {"SkipUnlessUpdated", BtNode::skip_unless_updated}, {"WaitValueUpdate", BtNode::wait_value_update},
-        {"SubTree", BtNode::subtree}, {"AlwaysSuccess", BtNode::always_success},
-        {"AlwaysFailure", BtNode::always_failure}, {"Sleep", BtNode::sleep}, {"SetBlackboard", BtNode::set_blackboard},
+        {"Sequence", BtNode::sequence},
+        {"AsyncSequence", BtNode::async_sequence},
+        {"SequenceWithMemory", BtNode::sequence_with_memory},
+        {"ReactiveSequence", BtNode::reactive_sequence},
+        {"Fallback", BtNode::fallback},
+        {"AsyncFallback", BtNode::async_fallback},
+        {"ReactiveFallback", BtNode::reactive_fallback},
+        {"Parallel", BtNode::parallel},
+        {"ParallelAll", BtNode::parallel_all},
+        {"IfThenElse", BtNode::if_then_else},
+        {"WhileDoElse", BtNode::while_do_else},
+        {"Inverter", BtNode::inverter},
+        {"ForceSuccess", BtNode::force_success},
+        {"ForceFailure", BtNode::force_failure},
+        {"Repeat", BtNode::repeat},
+        {"RetryUntilSuccessful", BtNode::retry},
+        {"KeepRunningUntilFailure", BtNode::keep_running},
+        {"Timeout", BtNode::timeout},
+        {"Delay", BtNode::delay},
+        {"RunOnce", BtNode::run_once},
+        {"SkipUnlessUpdated", BtNode::skip_unless_updated},
+        {"WaitValueUpdate", BtNode::wait_value_update},
+        {"SubTree", BtNode::subtree},
+        {"AlwaysSuccess", BtNode::always_success},
+        {"AlwaysFailure", BtNode::always_failure},
+        {"Sleep", BtNode::sleep},
+        {"SetBlackboard", BtNode::set_blackboard},
     };
     return kinds.at(n.kind);
 }
@@ -160,19 +175,20 @@ public:
         // Each tree file's keys and their types, for the editor (fw check --json); a SubTree used twice has the same
         keys_of(root);
         for (const auto& s : scopes_) keys_of(s);
-        // A tick source (§4.13)
+        // A tick source
         const bool ticks = t.tick_period || std::any_of(t.inputs.begin(), t.inputs.end(), [](const TreePort& p) {
                                return p.mode != TreeInputMode::latest;
                            });
         if (!ticks)
-            error(t.path, t.root.line, t.root.column, {}, {}, "the tree has no tick source: give it a trigger, sync or wake input, or tick: "
-                                        "{ period: <duration> }");
+            error(t.path, t.root.line, t.root.column, {}, {},
+                  "the tree has no tick source: give it a trigger, sync or wake input, or tick: "
+                  "{ period: <duration> }");
         if (report_.errors.size() != errors) return nullptr;
         finish_plan(t, root);
         return descriptor(t);
     }
 
-    // The compiled tree (§4.13, S3); set when run() returned a descriptor
+    // The compiled tree; set when run() returned a descriptor
     std::shared_ptr<const TreePlan> plan() const { return plan_; }
 
 private:
@@ -184,20 +200,20 @@ private:
     std::vector<RootResource> res_;
     std::vector<std::tuple<Scope*, const TreeNode*, std::size_t>> builtins_;  // checked once the keys' types are known
     std::shared_ptr<TreePlan> plan_ = std::make_shared<TreePlan>();
-    std::deque<Scope> scopes_;  // SubTrees' scopes (builtins_ point into them)
+    std::deque<Scope> scopes_;     // SubTrees' scopes (builtins_ point into them)
     std::set<std::string> noted_;  // SubTree files told their root-only keys do nothing
     std::size_t threads_ = 1;
     std::map<std::size_t, std::shared_ptr<const void>> init_;  // root input -> its decoded init
 
     std::set<std::string> said_;  // a SubTree used twice says each problem once
 
-    void diag(Severity s, const std::string& file, int line, int column, const std::string& node, const std::string& key,
-              const std::string& msg) {
+    void diag(Severity s, const std::string& file, int line, int column, const std::string& node,
+              const std::string& key, const std::string& msg) {
         if (!said_.insert(file + ":" + std::to_string(line) + ":" + std::to_string(column) + msg).second) return;
         Diagnostic d;
         d.severity = s;
-        d.message = "graphs/" + file + (line ? ":" + std::to_string(line) + ":" + std::to_string(column) : std::string()) +
-                    ": " + msg;
+        d.message = "graphs/" + file +
+                    (line ? ":" + std::to_string(line) + ":" + std::to_string(column) : std::string()) + ": " + msg;
         d.where.blocks = blocks_;
         d.where.tree = file;
         if (!node.empty()) d.where.nodes.push_back(node);
@@ -212,8 +228,8 @@ private:
         diag(Severity::error, file, line, column, node, key, msg);
     }
 
-    const TypeEntry* type(const std::string& name, const std::string& file, int line, int column, const std::string& what,
-                          bool resource = false) {
+    const TypeEntry* type(const std::string& name, const std::string& file, int line, int column,
+                          const std::string& what, bool resource = false) {
         const auto* e = types_.find(name);
         if (e && (!resource || e->res)) return e;
         std::string msg = what + ": no registered " + std::string(resource ? "resource " : "") + "type '" + name + "'";
@@ -239,9 +255,10 @@ private:
         std::map<std::string, std::string> seen;  // key -> section
         auto key = [&](const TreePort& p, const char* section, bool written, bool interface) {
             if (auto it = seen.find(p.name); it != seen.end()) {
-                error(t.path, p.line, p.column, {}, p.name, "key '" + p.name + "' is declared in " + it->second + " and in " +
-                                                                section + "; the names of inputs, outputs and blackboard keys "
-                                                                "are the tree's keys, one each");
+                error(t.path, p.line, p.column, {}, p.name,
+                      "key '" + p.name + "' is declared in " + it->second + " and in " + section +
+                          "; the names of inputs, outputs and blackboard keys "
+                          "are the tree's keys, one each");
                 return;
             }
             seen[p.name] = section;
@@ -308,8 +325,9 @@ private:
         u.slot = key_slot(s, key);
         if (u.write && s.inputs.count(key)) {
             error(u.file, u.line, u.column, u.node, key,
-                  u.who + " writes '" + key + "', an input of " + s.spec->path + "; a tree's inputs are read-only inside "
-                  "it (their values come from outside)");
+                  u.who + " writes '" + key + "', an input of " + s.spec->path +
+                      "; a tree's inputs are read-only inside "
+                      "it (their values come from outside)");
             return;
         }
         auto& sl = slots_[u.slot];
@@ -356,11 +374,24 @@ private:
                 builtins_.emplace_back(&s, &n, me);
                 // SetBlackboard writes, Switch reads: their uses count now (types later)
                 if (n.kind == "SetBlackboard" && !n.key.empty())
-                    use(s, n.key, {0, {}, nullptr, true, false, false, node + ".output_key", file, node, n.key_line, n.key_column});
+                    use(s, n.key,
+                        {0,
+                         {},
+                         nullptr,
+                         true,
+                         false,
+                         false,
+                         node + ".output_key",
+                         file,
+                         node,
+                         n.key_line,
+                         n.key_column});
                 if (n.kind == "SetBlackboard" && n.value.is_key)
-                    use(s, n.value.key, {0, {}, nullptr, false, true, true, node + ".value", file, node, n.value.line, n.value.column});
+                    use(s, n.value.key,
+                        {0, {}, nullptr, false, true, true, node + ".value", file, node, n.value.line, n.value.column});
                 if (n.kind.rfind("Switch", 0) == 0 && !n.key.empty())
-                    use(s, n.key, {0, {}, nullptr, false, true, false, node + ".variable", file, node, n.key_line, n.key_column});
+                    use(s, n.key,
+                        {0, {}, nullptr, false, true, false, node + ".variable", file, node, n.key_line, n.key_column});
             }
             for (const auto& c : n.children) {
                 const std::size_t ci = visit(s, c);
@@ -377,15 +408,18 @@ private:
         if (!d) {
             std::vector<std::string> names = builtin_tree_nodes();
             for (const auto& name : Registry::instance().names())
-                if (const auto* x = Registry::instance().find(name); x && x->bt_kind != BtKind::none) names.push_back(name);
+                if (const auto* x = Registry::instance().find(name); x && x->bt_kind != BtKind::none)
+                    names.push_back(name);
             std::string msg = "node '" + n.kind + "' is neither a built-in node nor a registered BT algorithm";
             if (auto c = detail::closest_name(n.kind, names); !c.empty()) msg += "; did you mean '" + c + "'?";
             error(file, n.line, n.column, node, {}, msg);
             return;
         }
         if (d->bt_kind == BtKind::none) {
-            error(file, n.line, n.column, node, {}, "'" + n.kind + "' is an ordinary block, not a BT algorithm; it goes in "
-                                                   "the graph (a tree's leaves are registered with FW_REGISTER_BT_*)");
+            error(file, n.line, n.column, node, {},
+                  "'" + n.kind +
+                      "' is an ordinary block, not a BT algorithm; it goes in "
+                      "the graph (a tree's leaves are registered with FW_REGISTER_BT_*)");
             return;
         }
         threads_ = std::max(threads_, d->options.threads);
@@ -400,7 +434,8 @@ private:
         auto& plan = plan_->nodes[me];
         auto required = [&](std::size_t i) {
             for (const auto& h : d->handlers)
-                if (h.kind == HandlerKind::bt_tick || h.kind == HandlerKind::bt_start || h.kind == HandlerKind::bt_running)
+                if (h.kind == HandlerKind::bt_tick || h.kind == HandlerKind::bt_start ||
+                    h.kind == HandlerKind::bt_running)
                     for (const auto& u : h.uses)
                         if (u.input == i && !u.optional) return true;
             return false;
@@ -409,39 +444,52 @@ private:
         for (const auto& [port, v] : n.ports) {
             written.insert(port);
             const std::string who = node + "." + port;
-            auto in = std::find_if(d->inputs.begin(), d->inputs.end(), [&](const InputPortDesc& p) { return p.name == port; });
-            auto out = std::find_if(d->outputs.begin(), d->outputs.end(), [&](const OutputPortDesc& p) { return p.name == port; });
-            auto rp = std::find_if(d->resources.begin(), d->resources.end(), [&](const ResourcePortDesc& p) { return p.name == port; });
+            auto in = std::find_if(d->inputs.begin(), d->inputs.end(),
+                                   [&](const InputPortDesc& p) { return p.name == port; });
+            auto out = std::find_if(d->outputs.begin(), d->outputs.end(),
+                                    [&](const OutputPortDesc& p) { return p.name == port; });
+            auto rp = std::find_if(d->resources.begin(), d->resources.end(),
+                                   [&](const ResourcePortDesc& p) { return p.name == port; });
             if (in != d->inputs.end()) {
                 const auto i = static_cast<std::size_t>(in - d->inputs.begin());
                 if (v.is_key) {
-                    use(s, v.key, {0, in->type, in->params, in->inout, true, required(i) && !in->init, who, file, node, v.line, v.column});
+                    use(s, v.key,
+                        {0, in->type, in->params, in->inout, true, required(i) && !in->init, who, file, node, v.line,
+                         v.column});
                     plan.in_slots[i] = key_slot(s, v.key);
                 } else if (in->inout) {
-                    error(file, v.line, v.column, node, {}, who + " is an inout port (fw::InOut): it reads and writes a key, "
-                                                            "so it is connected to one (\"{key}\"), not given a value");
+                    error(file, v.line, v.column, node, {},
+                          who +
+                              " is an inout port (fw::InOut): it reads and writes a key, "
+                              "so it is connected to one (\"{key}\"), not given a value");
                 } else {
                     TypeEntry e{in->type, &*in, nullptr, nullptr, in->params};
-                    if (auto x = literal(e, v.literal, file, node, who)) plan.in_values[i] = AnyMsg{in->type, Time{0}, nullptr, x};
+                    if (auto x = literal(e, v.literal, file, node, who))
+                        plan.in_values[i] = AnyMsg{in->type, Time{0}, nullptr, x};
                 }
             } else if (out != d->outputs.end()) {
                 if (v.is_key) {
                     use(s, v.key, {0, out->type, out->params, true, false, false, who, file, node, v.line, v.column});
                     plan.out_slots[static_cast<std::size_t>(out - d->outputs.begin())] = key_slot(s, v.key);
                 } else
-                    error(file, v.line, v.column, node, {}, who + " is an output: it writes a key (\"{key}\"); a value "
-                                                            "makes no sense there");
+                    error(file, v.line, v.column, node, {},
+                          who +
+                              " is an output: it writes a key (\"{key}\"); a value "
+                              "makes no sense there");
             } else if (rp != d->resources.end()) {
                 if (!v.is_key) {
-                    error(file, v.line, v.column, node, {}, who + " is a resource port: name the tree's resource "
-                                                            "(\"{map}\"), or leave it out to use the one of the same name");
+                    error(file, v.line, v.column, node, {},
+                          who +
+                              " is a resource port: name the tree's resource "
+                              "(\"{map}\"), or leave it out to use the one of the same name");
                     continue;
                 }
-                plan.resources[static_cast<std::size_t>(rp - d->resources.begin())] =
-                    resource(s, *rp, v.key, file, node, who, v.line, v.column);
+                plan.resources[static_cast<std::size_t>(rp - d->resources.begin())] = resource(
+                    s, *rp, v.key, file, node, who, v.line, v.column);
             } else {
                 std::string msg = "'" + n.kind + "' has no port '" + port + "'";
-                if (auto c = detail::closest_name(port, port_names(*d)); !c.empty()) msg += "; did you mean '" + c + "'?";
+                if (auto c = detail::closest_name(port, port_names(*d)); !c.empty())
+                    msg += "; did you mean '" + c + "'?";
                 error(file, v.line, v.column, node, {}, msg);
             }
         }
@@ -450,32 +498,40 @@ private:
             if (written.count(in.name)) continue;
             const std::string who = node + "." + in.name;
             if (in.inout)
-                error(file, n.line, n.column, node, {}, who + " is an inout port (fw::InOut) and is not connected; connect "
-                                                        "it to the key it reads and writes (" + in.name + ": \"{key}\")");
+                error(file, n.line, n.column, node, {},
+                      who +
+                          " is an inout port (fw::InOut) and is not connected; connect "
+                          "it to the key it reads and writes (" +
+                          in.name + ": \"{key}\")");
             else if (in.params) {
                 std::string missing;
                 for (const auto& f : in.params->fields)
                     if (!f.default_text) missing += (missing.empty() ? "" : ", ") + f.key;
                 if (!missing.empty()) {
-                    error(file, n.line, n.column, node, {}, "parameter port " + who + " is not connected, and " +
-                                                                std::string(in.params->type) + " has fields without DEFAULT (" +
-                                                                missing + "); connect it to a key (an input fed by config://) "
-                                                                "or give its value");
-                } else {  // its DEFAULTs (R2), as an unconnected parameter port of the graph
+                    error(file, n.line, n.column, node, {},
+                          "parameter port " + who + " is not connected, and " + std::string(in.params->type) +
+                              " has fields without DEFAULT (" + missing +
+                              "); connect it to a key (an input fed by config://) "
+                              "or give its value");
+                } else {  // its DEFAULTs, as an unconnected parameter port of the graph
                     ParamNode empty;
                     empty.kind = ParamNode::Kind::map;
                     ParamDecoder dec(who + " (DEFAULTs)");
-                    if (auto v = in.params->decode(empty, dec)) plan.in_values[i] = AnyMsg{in.type, Time{0}, nullptr, std::move(v)};
+                    if (auto v = in.params->decode(empty, dec))
+                        plan.in_values[i] = AnyMsg{in.type, Time{0}, nullptr, std::move(v)};
                 }
             } else if (required(i) && !in.init) {
-                error(file, n.line, n.column, node, {}, who + " is a const T& input with no INIT, and the tree neither "
-                                                        "connects it nor gives a value: every tick of it would fail; "
-                                                        "connect it (\"{key}\"), give a value, or take it as fw::Optional");
+                error(file, n.line, n.column, node, {},
+                      who +
+                          " is a const T& input with no INIT, and the tree neither "
+                          "connects it nor gives a value: every tick of it would fail; "
+                          "connect it (\"{key}\"), give a value, or take it as fw::Optional");
             }
         }
         for (std::size_t r = 0; r < d->resources.size(); ++r) {
             const auto& rp = d->resources[r];
-            if (!written.count(rp.name)) plan.resources[r] = resource(s, rp, rp.name, file, node, node + "." + rp.name, n.line, n.column);
+            if (!written.count(rp.name))
+                plan.resources[r] = resource(s, rp, rp.name, file, node, node + "." + rp.name, n.line, n.column);
         }
     }
 
@@ -486,16 +542,16 @@ private:
         if (it == s.resources.end()) {
             std::vector<std::string> names;
             for (const auto& [n, r] : s.resources) names.push_back(n);
-            std::string msg = who + " uses resource '" + name + "', which " + s.spec->path + " does not declare (resources: " +
-                              name + ": { type: " + std::string(rp.type) + " })";
+            std::string msg = who + " uses resource '" + name + "', which " + s.spec->path +
+                              " does not declare (resources: " + name + ": { type: " + std::string(rp.type) + " })";
             if (auto c = detail::closest_name(name, names); !c.empty()) msg += "; did you mean '" + c + "'?";
             error(file, line, column, node, {}, msg);
             return kNoSlot;
         }
         auto& r = res_[it->second];
         if (!r.type.empty() && r.type != rp.type) {
-            error(file, line, column, node, {}, who + " is " + std::string(rp.type) + ", but resource '" + r.name + "' is " +
-                                                    std::string(r.type));
+            error(file, line, column, node, {},
+                  who + " is " + std::string(rp.type) + ", but resource '" + r.name + "' is " + std::string(r.type));
             return kNoSlot;
         }
         if (!r.port) r.port = &rp;
@@ -511,8 +567,9 @@ private:
         if (!t.root_only.empty() && noted_.insert(t.path).second)
             for (const auto& [k, p] : t.root_only)
                 diag(Severity::info, t.path, p.first, p.second, {}, {},
-                     k + " has no effect here: " + t.path + " is used as a SubTree (in " + file + "), and a SubTree's "
-                     "ticks come from its parent");
+                     k + " has no effect here: " + t.path + " is used as a SubTree (in " + file +
+                         "), and a SubTree's "
+                         "ticks come from its parent");
         scopes_.emplace_back();
         Scope& c = scopes_.back();
         c.spec = &t;
@@ -523,12 +580,16 @@ private:
             written.insert(port);
             const std::string who = node + "." + port;
             auto in = std::find_if(t.inputs.begin(), t.inputs.end(), [&](const TreePort& p) { return p.name == port; });
-            auto out = std::find_if(t.outputs.begin(), t.outputs.end(), [&](const TreePort& p) { return p.name == port; });
-            auto rs = std::find_if(t.resources.begin(), t.resources.end(), [&](const TreePort& p) { return p.name == port; });
+            auto out = std::find_if(t.outputs.begin(), t.outputs.end(),
+                                    [&](const TreePort& p) { return p.name == port; });
+            auto rs = std::find_if(t.resources.begin(), t.resources.end(),
+                                   [&](const TreePort& p) { return p.name == port; });
             if (rs != t.resources.end()) {
                 if (!v.is_key) {
-                    error(file, v.line, v.column, node, {}, who + " is a resource of " + t.path + ": name the parent's "
-                                                            "resource (\"{map}\"), or leave it out to use the one of the same name");
+                    error(file, v.line, v.column, node, {},
+                          who + " is a resource of " + t.path +
+                              ": name the parent's "
+                              "resource (\"{map}\"), or leave it out to use the one of the same name");
                     continue;
                 }
                 sub_resource(s, c, *rs, v.key, file, node, who, v.line, v.column);
@@ -546,12 +607,15 @@ private:
             const TreePort& p = in != t.inputs.end() ? *in : *out;
             const auto* e = types_.find(p.type);
             if (v.is_key) {  // an alias of the parent's key
-                use(s, v.key, {0, e ? e->id : TypeId{}, e ? e->params : nullptr, out != t.outputs.end(),
-                               in != t.inputs.end(), false, who, file, node, v.line, v.column});
+                use(s, v.key,
+                    {0, e ? e->id : TypeId{}, e ? e->params : nullptr, out != t.outputs.end(), in != t.inputs.end(),
+                     false, who, file, node, v.line, v.column});
                 c.keys[port] = key_slot(s, v.key);
             } else if (out != t.outputs.end()) {
-                error(file, v.line, v.column, node, {}, who + " is an output of " + t.path + ": it writes a key "
-                                                        "(\"{key}\"); a value makes no sense there");
+                error(file, v.line, v.column, node, {},
+                      who + " is an output of " + t.path +
+                          ": it writes a key "
+                          "(\"{key}\"); a value makes no sense there");
             } else {
                 const auto i = new_slot(c.prefix + port);
                 slots_[i].declared = slots_[i].written = true;
@@ -567,7 +631,7 @@ private:
         for (const auto* list : {&t.inputs, &t.outputs})
             for (const auto& p : *list) {
                 if (written.count(p.name)) continue;
-                const auto i = new_slot(c.prefix + p.name);  // the instance's own key (B3)
+                const auto i = new_slot(c.prefix + p.name);  // the instance's own key
                 slots_[i].declared = true;
                 slots_[i].written = list == &t.inputs;  // read-only inside, so no writer is expected
                 slots_[i].type_from = (list == &t.inputs ? "inputs of " : "outputs of ") + t.path;
@@ -582,7 +646,8 @@ private:
                 c.keys[p.name] = i;
             }
         for (const auto& r : t.resources)
-            if (!written.count(r.name)) sub_resource(s, c, r, r.name, file, node, node + "." + r.name, n.line, n.column);
+            if (!written.count(r.name))
+                sub_resource(s, c, r, r.name, file, node, node + "." + r.name, n.line, n.column);
         declare(c, t, false);
         const std::size_t ci = visit(c, t.root);
         plan_->nodes[me].children.push_back(ci);
@@ -592,19 +657,20 @@ private:
                       const std::string& node, const std::string& who, int line, int column) {
         auto it = parent.resources.find(name);
         if (it == parent.resources.end()) {
-            error(file, line, column, node, {}, who + ": " + parent.spec->path + " declares no resource '" + name +
-                                                    "' for it (resources: " + name + ": { type: " + r.type + " })");
+            error(file, line, column, node, {},
+                  who + ": " + parent.spec->path + " declares no resource '" + name + "' for it (resources: " + name +
+                      ": { type: " + r.type + " })");
             return;
         }
         if (res_[it->second].type != r.type) {
-            error(file, line, column, node, {}, who + " is " + r.type + ", but resource '" + name + "' is " +
-                                                    std::string(res_[it->second].type));
+            error(file, line, column, node, {},
+                  who + " is " + r.type + ", but resource '" + name + "' is " + std::string(res_[it->second].type));
             return;
         }
         c.resources[r.name] = it->second;
     }
 
-    // Key types (C3) and keys nothing writes (C4)
+    // Key types and keys nothing writes
     void types_and_readers() {
         for (std::size_t i = 0; i < slots_.size(); ++i) {
             auto& sl = slots_[i];
@@ -622,9 +688,9 @@ private:
         for (const auto& u : uses_) {
             const auto& sl = slots_[u.slot];
             if (!u.type.empty() && !sl.type.empty() && u.type != sl.type) {
-                error(u.file, u.line, u.column, u.node, sl.name, "key '" + sl.name + "' is " + std::string(sl.type) + " (" +
-                                                                     sl.type_from + "), but " + u.who + " is " +
-                                                                     std::string(u.type) + "; a key has one type");
+                error(u.file, u.line, u.column, u.node, sl.name,
+                      "key '" + sl.name + "' is " + std::string(sl.type) + " (" + sl.type_from + "), but " + u.who +
+                          " is " + std::string(u.type) + "; a key has one type");
                 continue;
             }
             if (!u.read || sl.written || sl.declared) continue;
@@ -634,11 +700,15 @@ private:
             std::string hint;
             if (auto c = detail::closest_name(sl.name, keys); !c.empty()) hint = "; did you mean '" + c + "'?";
             if (u.required)
-                error(u.file, u.line, u.column, u.node, sl.name, u.who + " reads key '" + sl.name + "', which nothing "
-                                                                 "writes or declares, so every tick of it would fail" + hint);
+                error(u.file, u.line, u.column, u.node, sl.name,
+                      u.who + " reads key '" + sl.name +
+                          "', which nothing "
+                          "writes or declares, so every tick of it would fail" +
+                          hint);
             else if (told.insert(u.slot).second)
                 diag(Severity::warning, u.file, u.line, u.column, u.node, sl.name,
-                     u.who + " reads key '" + sl.name + "', which nothing writes or declares: it never has a value" + hint);
+                     u.who + " reads key '" + sl.name + "', which nothing writes or declares: it never has a value" +
+                         hint);
         }
     }
 
@@ -665,8 +735,9 @@ private:
         const Slot* sl = slot_of(n.key);
         if (!sl) return;
         if (sl->type.empty()) {
-            error(file, n.key_line, n.key_column, node, n.key, "key '" + n.key + "' has no type: declare it (blackboard: " +
-                                                               n.key + ": { type: ... }) or connect it to a leaf's port");
+            error(file, n.key_line, n.key_column, node, n.key,
+                  "key '" + n.key + "' has no type: declare it (blackboard: " + n.key +
+                      ": { type: ... }) or connect it to a leaf's port");
             return;
         }
         const auto* e = types_.find(std::string(sl->type));
@@ -677,24 +748,26 @@ private:
                 const Slot* from = slot_of(n.value.key);
                 if (from && !from->type.empty() && from->type != sl->type)
                     error(file, n.value.line, n.value.column, node, n.value.key,
-                          node + " copies '" + n.value.key + "' (" + std::string(from->type) + ") into '" + n.key + "' (" +
-                              std::string(sl->type) + "); they must be of one type");
+                          node + " copies '" + n.value.key + "' (" + std::string(from->type) + ") into '" + n.key +
+                              "' (" + std::string(sl->type) + "); they must be of one type");
             } else if (auto v = literal(*e, n.value.literal, file, node, node + ".value")) {
                 plan.value = AnyMsg{sl->type, Time{0}, nullptr, v};
             }
             return;
         }
-        // SwitchN: the variable's type compares its cases (C8)
+        // SwitchN: the variable's type compares its cases
         if (!literal_form(sl->type, sl->params).variable) {
             error(file, n.key_line, n.key_column, node, n.key,
-                  node + " switches on '" + n.key + "' (" + std::string(sl->type) + "), which a Switch cannot compare: "
-                  "use fw/bool, fw/int32, fw/int64, fw/float32, fw/float64, fw/string or a FW_ENUM type");
+                  node + " switches on '" + n.key + "' (" + std::string(sl->type) +
+                      "), which a Switch cannot compare: "
+                      "use fw/bool, fw/int32, fw/int64, fw/float32, fw/float64, fw/string or a FW_ENUM type");
             return;
         }
         plan.key_type = sl->type;
         for (std::size_t i = 0; i < n.cases.size(); ++i)
-            plan.cases.push_back(AnyMsg{sl->type, Time{0}, nullptr,
-                                        literal(*e, n.cases[i].literal, file, node, node + ".case_" + std::to_string(i + 1))});
+            plan.cases.push_back(
+                AnyMsg{sl->type, Time{0}, nullptr,
+                       literal(*e, n.cases[i].literal, file, node, node + ".case_" + std::to_string(i + 1))});
     }
 
     // The plan's keys and the root tree's interface, once everything checked out
@@ -748,7 +821,7 @@ private:
                 in.codec = e->out->codec;
             }
             in.params = e->params;
-            // wake: latest on the descriptor (R1 / R6 / EOS treat it so, §4.13); S4 ticks the tree on it
+            // wake: latest on the descriptor (R1 / R6 / EOS treat it so); S4 ticks the tree on it
             in.trigger = p.mode == TreeInputMode::trigger ? Trigger::trigger
                          : p.mode == TreeInputMode::sync  ? Trigger::sync
                                                           : Trigger::latest;
@@ -778,7 +851,7 @@ private:
             const auto* e = types_.find(p.type);
             add_out(p.name, e->id, e);
         }
-        {  // the root's result (§4.13): fw::BtStatus, encoded by fw itself
+        {  // the root's result: fw::BtStatus, encoded by fw itself
             const TypeInfo ti = type_info<BtStatus>();
             OutputPortDesc out;
             out.name = "status";

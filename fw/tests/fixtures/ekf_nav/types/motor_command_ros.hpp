@@ -15,7 +15,7 @@
 // ekf_nav/MotorCommand crosses boxes and the sim bridges as this message.
 // To the world: the wheels' velocities, and 0 on all four when braked. From it (a JointState has no brake): the
 // velocities, not braked. The joints are wheel_speeds_ros.hpp's.
-// header.stamp is not set here: fw writes the envelope's stamp into it when sent (§4.3) and reads it back
+// header.stamp is not set here: fw writes the envelope's stamp into it when sent and reads it back
 // when received.
 template <>
 struct rclcpp::TypeAdapter<ekf_nav::MotorCommand, sensor_msgs::msg::JointState> {

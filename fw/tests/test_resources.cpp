@@ -1,7 +1,7 @@
-// Shared resources (§4.4, M4 S4): the scheduler takes the locks before a handler runs (all or none), a block that
+// Shared resources: the scheduler takes the locks before a handler runs (all or none), a block that
 // waits holds no worker, FIFO order (no starvation), NONBLOCKING reads, the version port, lifecycle callbacks,
 // locks released on exceptions, writers end before readers (EOS), load-time checks.
-// policy: versioned (M4 S5): readers never wait and see whole versions, a failed write publishes nothing, TileRefs
+// policy: versioned: readers never wait and see whole versions, a failed write publishes nothing, TileRefs
 // end with the handler, retained-tile statistics and their warning.
 #include <algorithm>
 #include <array>
@@ -15,12 +15,15 @@
 #include <thread>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::wait_until;
 
 struct Grid {
     std::vector<int> cells;
@@ -54,8 +57,7 @@ struct Inside {
             const int r = readers_in.fetch_add(1) + 1;
             if (writers_in.load() != 0) overlap = true;
             int m = max_readers.load();
-            while (r > m && !max_readers.compare_exchange_weak(m, r)) {
-            }
+            while (r > m && !max_readers.compare_exchange_weak(m, r)) {}
         }
         if (const int ms = hold_ms.load()) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     }
@@ -77,10 +79,14 @@ void plan2(const int& x, fw::Read<Grid> g) {
     Inside in(false);
     note("r" + std::to_string(x) + ":" + std::to_string(g->cells.size()));
 }
-void peek(const int& x, fw::Optional<fw::Read<Grid>> g) { note("p" + std::to_string(x) + (g ? ":" + std::to_string((*g)->cells.size()) : ":busy")); }
+void peek(const int& x, fw::Optional<fw::Read<Grid>> g) {
+    note("p" + std::to_string(x) + (g ? ":" + std::to_string((*g)->cells.size()) : ":busy"));
+}
 void other(const int& x) { note("o" + std::to_string(x)); }
 void sink(const int&) {}
-void version_sink(fw::Msg<fw::ResourceVersion> v) { note("v" + std::to_string(v->version) + "@" + std::to_string(v.stamp().ns)); }
+void version_sink(fw::Msg<fw::ResourceVersion> v) {
+    note("v" + std::to_string(v->version) + "@" + std::to_string(v.stamp().ns));
+}
 
 void bump(const fw::ResourceVersion&, fw::Write<Grid> g) { g->cells.push_back(0); }
 
@@ -168,15 +174,6 @@ struct Log {
     }
 };
 
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 3000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return f();
-}
-
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)
         if (s.find(part) != std::string::npos) return true;
@@ -191,28 +188,37 @@ FW_COW_TYPE(VGrid, writes, tiles);
 FW_REGISTER_TYPE(VGrid, "test/VGrid")
 FW_REGISTER_ALGORITHM(vfuse, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), RESOURCES(("map", VGrid, write)));
 FW_REGISTER_ALGORITHM(vplan, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), RESOURCES(("map", VGrid, read)));
-FW_REGISTER_ALGORITHM(vpeek, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), RESOURCES(("map", VGrid, read, NONBLOCKING)));
-FW_REGISTER_ALGORITHM_CLASS(Keeper, RESOURCES(("map", VGrid, read)), ON(("x", int, trigger, QUEUE(64, drop_oldest)), &Keeper::on_x, USES("map")));
-FW_REGISTER_ALGORITHM_CLASS(Stash, RESOURCES(("map", VGrid, write)), ON(("x", int, trigger, QUEUE(64, drop_oldest)), &Stash::on_x, USES("map")));
+FW_REGISTER_ALGORITHM(vpeek, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))),
+                      RESOURCES(("map", VGrid, read, NONBLOCKING)));
+FW_REGISTER_ALGORITHM_CLASS(Keeper, RESOURCES(("map", VGrid, read)),
+                            ON(("x", int, trigger, QUEUE(64, drop_oldest)), &Keeper::on_x, USES("map")));
+FW_REGISTER_ALGORITHM_CLASS(Stash, RESOURCES(("map", VGrid, write)),
+                            ON(("x", int, trigger, QUEUE(64, drop_oldest)), &Stash::on_x, USES("map")));
 FW_REGISTER_ALGORITHM_CLASS(VSeeded, RESOURCES(("map", VGrid, write)), ON(("x", int, trigger), &VSeeded::on_x),
                             ON_CONFIGURE(&VSeeded::on_configure, USES("map")));
 FW_REGISTER_TYPE(Grid, "test/Grid")
 FW_REGISTER_TYPE(std::vector<int>, "test/Ints")
 FW_REGISTER_ALGORITHM(fuse, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), RESOURCES(("map", Grid, write)));
-FW_REGISTER_ALGORITHM(plan, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), RESOURCES(("map", Grid, read)), OUTPUTS(("n", int)));
+FW_REGISTER_ALGORITHM(plan, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), RESOURCES(("map", Grid, read)),
+                      OUTPUTS(("n", int)));
 FW_REGISTER_ALGORITHM(plan2, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), RESOURCES(("map", Grid, read)));
-FW_REGISTER_ALGORITHM(peek, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), RESOURCES(("map", Grid, read, NONBLOCKING)));
+FW_REGISTER_ALGORITHM(peek, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))),
+                      RESOURCES(("map", Grid, read, NONBLOCKING)));
 FW_REGISTER_ALGORITHM(other, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
 FW_REGISTER_ALGORITHM(sink, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
 FW_REGISTER_ALGORITHM(version_sink, INPUTS(("v", fw::ResourceVersion, trigger, QUEUE(64, drop_oldest))));
 FW_REGISTER_ALGORITHM_CLASS(Seeded, RESOURCES(("map", Grid, write), ("ro", Grid, read)),
-                            ON(("x", int, trigger), &Seeded::on_x, USES("ro")), ON_CONFIGURE(&Seeded::on_configure, USES("map")));
-FW_REGISTER_ALGORITHM_CLASS(Final, RESOURCES(("map", Grid, read)), ON(("x", int, trigger, QUEUE(64, drop_oldest)), &Final::on_x),
+                            ON(("x", int, trigger), &Seeded::on_x, USES("ro")),
+                            ON_CONFIGURE(&Seeded::on_configure, USES("map")));
+FW_REGISTER_ALGORITHM_CLASS(Final, RESOURCES(("map", Grid, read)),
+                            ON(("x", int, trigger, QUEUE(64, drop_oldest)), &Final::on_x),
                             ON_EOS(&Final::on_eos, USES("map")));
 FW_REGISTER_DRIVER(five, OUTPUTS(("n", int)));
 FW_REGISTER_ALGORITHM(bump, INPUTS(("v", fw::ResourceVersion, trigger)), RESOURCES(("map", Grid, write)));
-FW_REGISTER_ALGORITHM_CLASS(A, RESOURCES(("g", Grid, write), ("i", std::vector<int>, read)), ON(("x", int, trigger), &A::on_x, USES("g", "i")));
-FW_REGISTER_ALGORITHM_CLASS(B, RESOURCES(("i", std::vector<int>, write), ("g", Grid, read)), ON(("x", int, trigger), &B::on_x, USES("i", "g")));
+FW_REGISTER_ALGORITHM_CLASS(A, RESOURCES(("g", Grid, write), ("i", std::vector<int>, read)),
+                            ON(("x", int, trigger), &A::on_x, USES("g", "i")));
+FW_REGISTER_ALGORITHM_CLASS(B, RESOURCES(("i", std::vector<int>, write), ("g", Grid, read)),
+                            ON(("x", int, trigger), &B::on_x, USES("i", "g")));
 
 namespace {
 
@@ -228,7 +234,12 @@ fw::GraphSpec base(std::size_t workers = 4) {
 TEST_CASE(write_then_read) {
     clear();
     auto g = base();
-    g.add("w", "fuse").add("r", "plan").add("s", "sink").connect("grid", "w.map").connect("grid", "r.map").connect("r.n", "s.x");
+    g.add("w", "fuse")
+        .add("r", "plan")
+        .add("s", "sink")
+        .connect("grid", "w.map")
+        .connect("grid", "r.map")
+        .connect("r.n", "s.x");
     fw::Container c(g);
     CHECK(c.validate().ok());
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
@@ -256,11 +267,12 @@ TEST_CASE(writers_alone_readers_together) {
     fw::Container c(g);
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     for (int k = 0; k < 40; ++k)
-        for (const char* b : {"w1", "r1", "r2", "w2", "r3"}) c.push(std::string(b) + ".x", fw::make_msg(k, fw::Time{k}));
+        for (const char* b : {"w1", "r1", "r2", "w2", "r3"})
+            c.push(std::string(b) + ".x", fw::make_msg(k, fw::Time{k}));
     CHECK(wait_until([] { return notes().size() == 200; }, 20000ms));
     CHECK(c.wait_quiescent(2s));
-    CHECK(!overlap.load());           // never a writer with anyone else
-    CHECK(max_readers.load() >= 2);   // readers did share it
+    CHECK(!overlap.load());          // never a writer with anyone else
+    CHECK(max_readers.load() >= 2);  // readers did share it
     hold_ms = 0;
     c.shutdown();
 }
@@ -374,7 +386,7 @@ TEST_CASE(an_exception_releases_the_lock) {
 }
 
 TEST_CASE(writers_end_before_readers) {
-    // The reader's ON_EOS sees every write: it ends after the writer (§4.4)
+    // The reader's ON_EOS sees every write: it ends after the writer
     clear();
     auto g = base();
     g.add("d", "five").add("w", "fuse").add("f", "Final");
@@ -396,7 +408,9 @@ TEST_CASE(load_checks) {
     {
         auto g = base();
         g.add("w", "fuse");  // not connected
-        CHECK(has(errors(g), "resource port 'w.map' (test/Grid) is not connected to a resource of box 'box' (of this type: grid)"));
+        CHECK(
+            has(errors(g),
+                "resource port 'w.map' (test/Grid) is not connected to a resource of box 'box' (of this type: grid)"));
     }
     {
         auto g = base();
@@ -412,19 +426,21 @@ TEST_CASE(load_checks) {
         auto g = base();
         g.box("other");
         g.add("w", "fuse", "other").connect("grid", "w.map");
-        CHECK(has(errors(g), "'w' is in box 'other', resource 'grid' in 'box'; a resource is used in its own box only"));
+        CHECK(
+            has(errors(g), "'w' is in box 'other', resource 'grid' in 'box'; a resource is used in its own box only"));
     }
     {
         auto g = base();
         g.add("s", "Seeded").connect("grid", "s.map").connect("grid", "s.ro");
-        CHECK(has(errors(g), "block 's' has another port on resource 'grid'; one block uses a resource through one port"));
+        CHECK(has(errors(g),
+                  "block 's' has another port on resource 'grid'; one block uses a resource through one port"));
     }
     {
         auto g = base();
         g.add("grid", "other");
         CHECK(has(errors(g), "resource 'grid' has the name of a block"));
     }
-    {  // A writes g and reads i; B writes i and reads g: each waits for the other to end (R6)
+    {  // A writes g and reads i; B writes i and reads g: each waits for the other to end
         fw::GraphSpec g;
         g.box("box").resources["g"].type = "test/Grid";
         g.box("box").resources["i"].type = "test/Ints";
@@ -436,7 +452,7 @@ TEST_CASE(load_checks) {
         g.add("w", "fuse").add("v", "version_sink").connect("grid", "w.map").connect("grid.version", "v.v");
         CHECK(errors(g).empty());
     }
-    {  // a writer triggered by its own resource's version: each write triggers the next (R1)
+    {  // a writer triggered by its own resource's version: each write triggers the next
         auto g = base();
         g.add("b", "bump").connect("grid", "b.map").connect("grid.version", "b.v");
         CHECK(has(errors(g), "R1"));
@@ -462,7 +478,12 @@ TEST_CASE(versioned_readers_never_wait) {
     clear();
     hold_ms = 300;
     auto g = vbase();
-    g.add("w", "vfuse").add("r", "vplan").add("p", "vpeek").connect("grid", "w.map").connect("grid", "r.map").connect("grid", "p.map");
+    g.add("w", "vfuse")
+        .add("r", "vplan")
+        .add("p", "vpeek")
+        .connect("grid", "w.map")
+        .connect("grid", "r.map")
+        .connect("grid", "p.map");
     fw::Container c(g);
     CHECK(c.validate().ok());
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
@@ -479,8 +500,8 @@ TEST_CASE(versioned_readers_never_wait) {
     CHECK(wait_until([] { return notes().size() == 4; }));
     CHECK(notes()[3] == "r4:1");
     const auto st = c.stats();
-    CHECK(st.resources.size() == 1 && st.resources[0].versioned && st.resources[0].version == 1 && st.resources[0].writes == 1 &&
-          st.resources[0].tiles == 1 && st.resources[0].retained_tiles == 0);
+    CHECK(st.resources.size() == 1 && st.resources[0].versioned && st.resources[0].version == 1 &&
+          st.resources[0].writes == 1 && st.resources[0].tiles == 1 && st.resources[0].retained_tiles == 0);
     c.shutdown();
 }
 
@@ -488,7 +509,12 @@ TEST_CASE(versioned_writers_queue) {
     clear();
     hold_ms = 20;
     auto g = vbase(4);
-    g.add("w", "vfuse").add("w2", "vfuse").add("r", "vplan").connect("grid", "w.map").connect("grid", "w2.map").connect("grid", "r.map");
+    g.add("w", "vfuse")
+        .add("w2", "vfuse")
+        .add("r", "vplan")
+        .connect("grid", "w.map")
+        .connect("grid", "w2.map")
+        .connect("grid", "r.map");
     fw::Container c(g);
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     for (int i = 1; i <= 5; ++i) {
@@ -506,7 +532,12 @@ TEST_CASE(versioned_writers_queue) {
 TEST_CASE(versioned_failed_write_publishes_nothing) {
     clear();
     auto g = vbase();
-    g.add("w", "vfuse").add("r", "vplan").add("v", "version_sink").connect("grid", "w.map").connect("grid", "r.map").connect("grid.version", "v.v");
+    g.add("w", "vfuse")
+        .add("r", "vplan")
+        .add("v", "version_sink")
+        .connect("grid", "w.map")
+        .connect("grid", "r.map")
+        .connect("grid.version", "v.v");
     fw::Container c(g);
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     c.push("w.x", fw::make_msg(-1, fw::Time{1}));  // edits tile 999, then throws
@@ -576,7 +607,8 @@ TEST_CASE(retained_tiles) {
     CHECK(st.tiles_total >= 5);
     CHECK(wait_until([&] {
         for (const auto& l : log.get())
-            if (l.find("resource 'grid' (box 'box'): old versions keep 2 tile(s) alive") != std::string::npos) return true;
+            if (l.find("resource 'grid' (box 'box'): old versions keep 2 tile(s) alive") != std::string::npos)
+                return true;
         return false;
     }));
     c.shutdown();

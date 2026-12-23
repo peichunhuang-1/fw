@@ -16,7 +16,7 @@ class Keyframer {
         kf = ekf_nav::KeyPose{++id_, s.x, s.y, s.yaw};
     }
 
-    // A start (or a world that starts over, D6) is a new local frame: its first state is a keyframe. Ids go on, so
+    // A start (or a world that starts over) is a new local frame: its first state is a keyframe. Ids go on, so
     // they stay unique in the pose graph.
     void on_activate() { have_ = false; }
 

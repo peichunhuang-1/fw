@@ -1,4 +1,4 @@
-# A behavior block's root completed (fw §4.13): its built-in output `status`, sent once per round, never while
+# A behavior block's root completed: its built-in output `status`, sent once per round, never while
 # RUNNING. Values as fw::bt::Status (BehaviorTree.CPP's NodeStatus).
 uint8 SUCCESS=2
 uint8 FAILURE=3

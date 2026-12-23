@@ -1,4 +1,4 @@
-// EOS (§4.3) on random graphs spread over several boxes: BoxNodes in one process, their connections through DDS.
+// EOS on random graphs spread over several boxes: BoxNodes in one process, their connections through DDS.
 // Drivers that end at different times feed chains, fusion blocks, blocks that wait for a latest value, blocks with a
 // PERIOD and blocks that are restarted on the way, each in a random box; as a job (the boxes wait for each other at
 // activate) or as a service (the data starts once every topic is matched). Whatever the graph and the timing, every
@@ -25,6 +25,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/int32.hpp>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -33,6 +34,8 @@ using namespace std::chrono_literals;
 using Int32 = std_msgs::msg::Int32;
 
 namespace {
+
+using fwtest::wait_until;
 
 std::atomic<int> eos_calls{0}, double_eos{0}, after_eos{0}, sink_got{0};
 
@@ -135,7 +138,8 @@ FW_REGISTER_DRIVER(zdrv0, ZOUT("out"));
 FW_REGISTER_DRIVER(zdrv1, ZOUT("out"));
 FW_REGISTER_DRIVER(zdrv2, ZOUT("out"));
 FW_REGISTER_DRIVER(zdrv3, ZOUT("out"));
-FW_REGISTER_ALGORITHM_CLASS(ZPass, ON(("x", Int32, trigger, ZQ), &ZPass::on_x, EMITS("y")), ON_EOS(&ZPass::on_eos), ZOUT("y"));
+FW_REGISTER_ALGORITHM_CLASS(ZPass, ON(("x", Int32, trigger, ZQ), &ZPass::on_x, EMITS("y")), ON_EOS(&ZPass::on_eos),
+                            ZOUT("y"));
 FW_REGISTER_ALGORITHM_CLASS(ZFuse, ON(("a", Int32, trigger, ZQ), &ZFuse::on_a, EMITS("y")),
                             ON(("b", Int32, trigger, ZQ), &ZFuse::on_b, EMITS("y")), ON_EOS(&ZFuse::on_eos), ZOUT("y"));
 FW_REGISTER_ALGORITHM_CLASS(ZWithLatest, INPUTS(("l", Int32, latest)),
@@ -144,7 +148,8 @@ FW_REGISTER_ALGORITHM_CLASS(ZWithLatest, INPUTS(("l", Int32, latest)),
 FW_REGISTER_ALGORITHM_CLASS(ZTick, ON(("x", Int32, trigger, ZQ), &ZTick::on_x, EMITS("y")),
                             ON_PERIOD(1ms, &ZTick::on_tick, EMITS("t")), ON_EOS(&ZTick::on_eos),
                             OUTPUTS(("y", Int32, STREAM(8192)), ("t", Int32, STREAM(8192))));
-FW_REGISTER_ALGORITHM_CLASS(ZFlaky, ON(("x", Int32, trigger, ZQ), &ZFlaky::on_x, EMITS("y")), ON_EOS(&ZFlaky::on_eos), ZOUT("y"));
+FW_REGISTER_ALGORITHM_CLASS(ZFlaky, ON(("x", Int32, trigger, ZQ), &ZFlaky::on_x, EMITS("y")), ON_EOS(&ZFlaky::on_eos),
+                            ZOUT("y"));
 FW_REGISTER_ALGORITHM_CLASS(ZSink, ON(("x", Int32, trigger, ZQ), &ZSink::on_x), ON_EOS(&ZSink::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(ZLoose, ON(("x", Int32, trigger, ZQ), &ZLoose::on_x), ON_EOS(&ZLoose::on_eos));
 
@@ -165,15 +170,6 @@ struct Spinner {  // spins the nodes for the life of the object
     }
 };
 
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return pred();
-}
-
 struct Out {
     std::string port;  // "block.port"
     int box;
@@ -193,14 +189,15 @@ std::string run_boxes(const fw::GraphSpec& g, const std::vector<std::string>& na
     go = false;
     {
         std::vector<Node> nodes;
-        // FW_TEST_PROFILE=prod: over the shared memory link (§4.3 同機快速連線; ctest ros_eos_fuzz_shm)
+        // FW_TEST_PROFILE=prod: over the shared memory link (ctest ros_eos_fuzz_shm)
         const char* profile = std::getenv("FW_TEST_PROFILE");
         auto spec = g;
         spec.profile = profile && std::string(profile) == "prod" ? fw::Profile::prod : fw::Profile::dev;
         for (const auto& name : names) nodes.push_back(std::make_shared<fw::ros::BoxNode>(spec, name));
         Spinner spin(nodes);
         for (const auto& n : nodes)
-            expect(n->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE, "a box does not configure");
+            expect(n->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE,
+                   "a box does not configure");
         if (why.empty()) {
             // Together: a job's boxes wait for each other in activate
             std::vector<std::thread> starts;
@@ -214,23 +211,27 @@ std::string run_boxes(const fw::GraphSpec& g, const std::vector<std::string>& na
         }
         if (why.empty()) {
             // A service does not wait: the data starts once every topic has its publisher and subscriptions
-            expect(wait_until([&] {
-                       for (const auto& n : nodes) {
-                           if (!n->links_attached()) return false;
-                           for (const auto& o : n->box().remote_outputs())
-                               if (o.over_ros && n->count_subscribers(o.topic) == 0) return false;
-                           for (const auto& i : n->box().remote_inputs())
-                               if (i.link == fw::Link::ros && n->count_publishers(i.topic) == 0) return false;
-                       }
-                       return true;
-                   }, 10s),
+            expect(wait_until(
+                       [&] {
+                           for (const auto& n : nodes) {
+                               if (!n->links_attached()) return false;
+                               for (const auto& o : n->box().remote_outputs())
+                                   if (o.over_ros && n->count_subscribers(o.topic) == 0) return false;
+                               for (const auto& i : n->box().remote_inputs())
+                                   if (i.link == fw::Link::ros && n->count_publishers(i.topic) == 0) return false;
+                           }
+                           return true;
+                       },
+                       10s),
                    "the boxes did not find each other");
             go = true;
-            expect(wait_until([&] {
-                       for (const auto& n : nodes)
-                           if (!n->box().eos_done()) return false;
-                       return true;
-                   }, 30s),
+            expect(wait_until(
+                       [&] {
+                           for (const auto& n : nodes)
+                               if (!n->box().eos_done()) return false;
+                           return true;
+                       },
+                       30s),
                    "a box did not end");
             for (const auto& n : nodes)
                 if (!n->box().eos_done()) text += "  not ended: " + std::string(n->get_name()) + "\n";
@@ -241,11 +242,12 @@ std::string run_boxes(const fw::GraphSpec& g, const std::vector<std::string>& na
                     if (!r.latest) lost += r.lost + r.not_active + r.type_mismatch + r.malformed;
             }
             expect(lost == 0, std::to_string(lost) + " messages were lost between the boxes");
-            expect(eos_calls == on_eos_blocks,
-                   "ON_EOS ran " + std::to_string(eos_calls) + " times for " + std::to_string(on_eos_blocks) + " blocks");
+            expect(eos_calls == on_eos_blocks, "ON_EOS ran " + std::to_string(eos_calls) + " times for " +
+                                                   std::to_string(on_eos_blocks) + " blocks");
             expect(double_eos == 0, "an ON_EOS ran twice");
             expect(after_eos == 0, "a handler ran after its block's ON_EOS (" + std::to_string(after_eos) + " times)");
-            expect(expected < 0 || sink_got == expected, "the sinks got " + std::to_string(sink_got) + " items, expected " + std::to_string(expected));
+            expect(expected < 0 || sink_got == expected,
+                   "the sinks got " + std::to_string(sink_got) + " items, expected " + std::to_string(expected));
         }
         go = true;  // a driver still waiting for it
         for (const auto& n : nodes) n->shutdown();
@@ -265,7 +267,8 @@ bool one(std::uint32_t seed, bool verbose) {
     const bool job = rnd(2) == 0;
     const bool line = rnd(2) == 0;  // data only goes to a later box
     if (job) g.mode = fw::Mode::job;
-    text += std::string("  ") + (job ? "job" : "service") + ", " + std::to_string(boxes) + " boxes" + (line ? " in a line" : "") + "\n";
+    text += std::string("  ") + (job ? "job" : "service") + ", " + std::to_string(boxes) + " boxes" +
+            (line ? " in a line" : "") + "\n";
     std::vector<std::string> box_name;
     std::vector<bool> used(static_cast<std::size_t>(boxes), false);
     for (int k = 0; k < boxes; ++k) {
@@ -281,7 +284,9 @@ bool one(std::uint32_t seed, bool verbose) {
         g.connect(from, to);
         text += "  " + from + " -> " + to + "\n";
     };
-    const auto pick = [&]() -> const Out& { return outs[static_cast<std::size_t>(rnd(static_cast<int>(outs.size())))]; };
+    const auto pick = [&]() -> const Out& {
+        return outs[static_cast<std::size_t>(rnd(static_cast<int>(outs.size())))];
+    };
 
     const int drivers = 1 + rnd(max_drivers);
     for (int k = 0; k < drivers; ++k) {
@@ -291,8 +296,8 @@ bool one(std::uint32_t seed, bool verbose) {
         const std::string name = "d" + std::to_string(k);
         const int box = rnd(boxes);
         add(name, "zdrv" + std::to_string(k), box);
-        text += "    count " + std::to_string(drv_count[k]) + ", after " + std::to_string(drv_delay_us[k]) + " us, every " +
-                std::to_string(drv_gap_us[k]) + " us\n";
+        text += "    count " + std::to_string(drv_count[k]) + ", after " + std::to_string(drv_delay_us[k]) +
+                " us, every " + std::to_string(drv_gap_us[k]) + " us\n";
         outs.push_back({name + ".out", box, drv_count[k], true});
     }
     const int blocks = 2 + rnd(8);
@@ -391,8 +396,16 @@ TEST_CASE(a_latest_value_never_sent_is_given_up_when_its_output_ends) {
         drv_count[0] = 2;
         drv_count[1] = 0;
         drv_delay_us[0] = drv_delay_us[1] = drv_gap_us[0] = drv_gap_us[1] = 0;
-        g.add("d0", "zdrv0", b).add("d1", "zdrv1", a).add("w", "ZWithLatest", b).add("f", "ZFuse", a).add("s", "ZSink", b);
-        g.connect("d0.out", "w.x").connect("d1.out", "w.l").connect("d0.out", "f.a").connect("w.y", "f.b").connect("f.y", "s.x");
+        g.add("d0", "zdrv0", b)
+            .add("d1", "zdrv1", a)
+            .add("w", "ZWithLatest", b)
+            .add("f", "ZFuse", a)
+            .add("s", "ZSink", b);
+        g.connect("d0.out", "w.x")
+            .connect("d1.out", "w.l")
+            .connect("d0.out", "f.a")
+            .connect("w.y", "f.b")
+            .connect("f.y", "s.x");
         std::string text;
         const auto t0 = std::chrono::steady_clock::now();
         const std::string why = run_boxes(g, {a, b}, 3, 2, text);  // w's two items are discarded: only f.a's reach s

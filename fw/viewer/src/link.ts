@@ -11,7 +11,7 @@ export interface LinkSpec {
 type Observer = (dir: "toPage" | "toHost", m: unknown, bytes: number, sentAt: number) => void;
 
 class Pipe {
-  #free = 0;  // when what was sent before has gone
+  #free = 0; // when what was sent before has gone
   constructor(private spec: LinkSpec) {}
   send(bytes: number, deliver: () => void) {
     const now = performance.now();
@@ -29,7 +29,7 @@ export function emulateLink(spec: LinkSpec | undefined, observe?: Observer) {
 }
 
 // A message's bytes as it is sent: typed arrays as they are, the rest about as JSON
-export function sizeOf(v: unknown): number {
+function sizeOf(v: unknown): number {
   if (v === null || v === undefined) return 4;
   if (ArrayBuffer.isView(v)) return v.byteLength;
   if (typeof v === "string") return v.length + 2;
@@ -42,7 +42,9 @@ export function sizeOf(v: unknown): number {
 // Sent over the link if there is one, else at once
 export function over(dir: "toPage" | "toHost", m: unknown, deliver: () => void) {
   if (!link && !observer) return deliver();
-  const bytes = sizeOf(m), sentAt = performance.now(), seen = observer;
+  const bytes = sizeOf(m),
+    sentAt = performance.now(),
+    seen = observer;
   const arrive = () => {
     seen?.(dir, m, bytes, sentAt);
     deliver();

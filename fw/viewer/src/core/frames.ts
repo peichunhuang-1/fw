@@ -1,14 +1,14 @@
-// What each panel draws at the cursor (§6 M9 S4-3 .. S4-6), and a curve's points over a whole channel (S4-4); no
+// What each panel draws at the cursor, and a curve's points over a whole channel; no
 // VS Code here: the tests use it too
 import type { PanelFrame, PanelKind, PanelOptions, PanelView, Series } from "../protocol";
-import { cloudPoints, MAX_POINTS, type Cloud } from "./cloud";
+import { type Cloud, cloudPoints, MAX_POINTS } from "./cloud";
 import { asNumber, downsample, getPath, parsePath, shown } from "./fields";
 import { compressedImage, imagePixels, imageScale, type RawImage } from "./image";
 import { kindsFor, norm } from "./kinds";
 import type { Replay } from "./replay";
 import { decoderFor } from "./ros";
 
-export const MAX_PLOT_POINTS = 200_000;
+const MAX_PLOT_POINTS = 200_000;
 
 export { kindsFor };
 
@@ -24,19 +24,27 @@ function stampOf(r: Replay, v: Header): number | null {
 }
 
 // The points a cloud panel is sent: one a CSS pixel of it (a point is drawn 3 px wide), at least 100 000
-export function cloudCap(view: PanelView | undefined): number {
+function cloudCap(view: PanelView | undefined): number {
   if (!view || view.full || !(view.width > 0 && view.height > 0)) return MAX_POINTS;
   return Math.min(MAX_POINTS, Math.max(100_000, Math.floor(view.width * view.height)));
 }
 
 // The frame at time t, for a panel showing it at view (an image made smaller to it and in its own channels, a cloud
 // sampled to it; none: as it is); key: which message it is, and how (the same key, nothing new to draw)
-export async function frameAt(r: Replay, kind: Exclude<PanelKind, "plot">, topic: string, t: bigint, options: PanelOptions = {},
-                              view?: PanelView): Promise<{ key: string; frame: PanelFrame }> {
+export async function frameAt(
+  r: Replay,
+  kind: Exclude<PanelKind, "plot">,
+  topic: string,
+  t: bigint,
+  options: PanelOptions = {},
+  view?: PanelView,
+): Promise<{ key: string; frame: PanelFrame }> {
   const none = (error?: string): PanelFrame =>
-    kind === "message" ? { kind, type: r.topicType(topic) ?? "", at: null, value: null, error }
-    : kind === "image" ? { kind, at: null, frameId: "", stamp: null, image: null, error }
-    : { kind, at: null, frameId: "", stamp: null, cloud: null, error };
+    kind === "message"
+      ? { kind, type: r.topicType(topic) ?? "", at: null, value: null, error }
+      : kind === "image"
+        ? { kind, at: null, frameId: "", stamp: null, image: null, error }
+        : { kind, at: null, frameId: "", stamp: null, cloud: null, error };
   let m;
   try {
     m = await r.messageAt(topic, t);
@@ -51,7 +59,10 @@ export async function frameAt(r: Replay, kind: Exclude<PanelKind, "plot">, topic
   const stamp = stampOf(r, v);
   if (kind === "image") {
     if (norm(m.type) === "sensor_msgs/msg/CompressedImage")
-      return { key: m.key, frame: { kind, at, frameId, stamp, image: compressedImage(m.value as { format: string; data: Uint8Array }) } };
+      return {
+        key: m.key,
+        frame: { kind, at, frameId, stamp, image: compressedImage(m.value as { format: string; data: Uint8Array }) },
+      };
     const raw = m.value as RawImage;
     const k = imageScale(raw.width, raw.height, view);
     return { key: `${m.key}:${k}`, frame: { kind, at, frameId, stamp, image: imagePixels(raw, k) } };
@@ -61,42 +72,53 @@ export async function frameAt(r: Replay, kind: Exclude<PanelKind, "plot">, topic
   return { key, frame: { kind, at, frameId, stamp, cloud: cloudPoints(m.value as Cloud, options.colorField, cap) } };
 }
 
-// The curves of fields over their topics' whole channels, a topic decoded once for all its fields (S4-4)
-export async function plotSeries(r: Replay, wants: { topic: string; field: string }[], progress?: (text: string) => void): Promise<Series[]> {
+// The curves of fields over their topics' whole channels, a topic decoded once for all its fields
+export async function plotSeries(
+  r: Replay,
+  wants: { topic: string; field: string }[],
+  progress?: (text: string) => void,
+): Promise<Series[]> {
   const out = new Map<string, Series>();
   const key = (w: { topic: string; field: string }) => `${w.topic}\n${w.field}`;
   const topics = [...new Set(wants.map((w) => w.topic))];
   for (const topic of topics) {
     const fields = wants.filter((w) => w.topic === topic);
     const parsed = fields.map((w) => parsePath(w.field));
-    const xs: number[][] = fields.map(() => []), ys: number[][] = fields.map(() => []);
-    const bad: (string | undefined)[] = parsed.map((p, i) => (p ? undefined : `'${fields[i].field}' is not a field path`));
+    const xs: number[][] = fields.map(() => []),
+      ys: number[][] = fields.map(() => []);
+    const bad: (string | undefined)[] = parsed.map((p, i) =>
+      p ? undefined : `'${fields[i].field}' is not a field path`,
+    );
     try {
-      await r.eachMessage(topic, (logTime, value) => {
-        const x = Number(logTime - r.start) / 1e9;
-        parsed.forEach((p, i) => {
-          if (!p) return;
-          const v = getPath(value, p);
-          const y = asNumber(v);
-          if (y !== undefined) {
-            xs[i].push(x);
-            ys[i].push(y);
-          } else if (v !== undefined && !bad[i]) bad[i] = `${fields[i].field} is not a number`;
-        });
-      }, (done, total) => progress?.(`${topic}: ${Math.floor((100 * done) / total)}%`));
+      await r.eachMessage(
+        topic,
+        (logTime, value) => {
+          const x = Number(logTime - r.start) / 1e9;
+          parsed.forEach((p, i) => {
+            if (!p) return;
+            const v = getPath(value, p);
+            const y = asNumber(v);
+            if (y !== undefined) {
+              xs[i].push(x);
+              ys[i].push(y);
+            } else if (v !== undefined && !bad[i]) bad[i] = `${fields[i].field} is not a number`;
+          });
+        },
+        (done, total) => progress?.(`${topic}: ${Math.floor((100 * done) / total)}%`),
+      );
     } catch (e) {
       fields.forEach((_, i) => (bad[i] ??= (e as Error).message));
     }
     fields.forEach((w, i) => {
       const d = downsample(Float64Array.from(xs[i]), Float64Array.from(ys[i]), MAX_PLOT_POINTS);
-      const error = xs[i].length === 0 ? bad[i] ?? `${w.field}: not in any message of ${topic}` : undefined;
+      const error = xs[i].length === 0 ? (bad[i] ?? `${w.field}: not in any message of ${topic}`) : undefined;
       out.set(key(w), { topic, field: w.field, x: d.x, y: d.y, total: xs[i].length, ...(error ? { error } : {}) });
     });
   }
   return wants.map((w) => out.get(key(w))!);
 }
 
-// A live window's curves, kept up as it moves (S5-5): each refresh decodes only the messages that came since the
+// A live window's curves, kept up as it moves: each refresh decodes only the messages that came since the
 // last one and forgets the points that left the window, instead of decoding the whole channel again (at 500 ms a
 // refresh, a 16 MB channel of small messages took a sixth of a core per curve). For a source that numbers its
 // messages in arrival order (seqOf); without one, plotSeries does it all again.
@@ -117,7 +139,8 @@ export class LivePlots {
         this.#topics.set(topic, t);
       }
       const ok = await t.update(this.r);
-      if (!ok) {  // not a source that numbers its messages: all of it again
+      if (!ok) {
+        // not a source that numbers its messages: all of it again
         out.push(...(await plotSeries(this.r, ws)));
         continue;
       }
@@ -174,15 +197,15 @@ export class LivePlots {
 export interface SentCurve {
   field: object;
   end: number;
-  origin: bigint;  // the replay's start then: x is s from it
+  origin: bigint; // the replay's start then: x is s from it
 }
 
 class LiveField {
   readonly path: ReturnType<typeof parsePath>;
-  t: number[] = [];  // logTime, ns after LiveTopic.base
+  t: number[] = []; // logTime, ns after LiveTopic.base
   y: number[] = [];
   head = 0;
-  gone = 0;  // points taken off the front of t / y: t[i] is the point numbered gone + i
+  gone = 0; // points taken off the front of t / y: t[i] is the point numbered gone + i
   first() {
     return this.gone + this.head;
   }
@@ -202,13 +225,18 @@ class LiveTopic {
   #base: bigint | undefined;
   #error: string | undefined;
 
-  constructor(readonly topic: string, fields: string[]) {
+  constructor(
+    readonly topic: string,
+    fields: string[],
+  ) {
     for (const f of fields) this.fields.set(f, new LiveField(f));
   }
 
   // false: the source cannot say which messages are new
   async update(r: Replay): Promise<boolean> {
-    const found = r.files.flatMap((f) => [...f.channels.values()].filter((c) => c.topic === this.topic).map((c) => ({ f, c })));
+    const found = r.files.flatMap((f) =>
+      [...f.channels.values()].filter((c) => c.topic === this.topic).map((c) => ({ f, c })),
+    );
     if (found.length !== 1 || !found[0].f.seqOf) return found.length === 0;
     const { f, c } = found[0];
     const seqOf = f.seqOf?.bind(f);
@@ -229,7 +257,8 @@ class LiveTopic {
       }
     }
     // The first message after the last one taken: arrival numbers grow along the channel
-    let lo = 0, hi = ix.length;
+    let lo = 0,
+      hi = ix.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       if (seqOf(c.id, mid) <= this.#lastSeq) lo = mid + 1;
@@ -268,14 +297,23 @@ class LiveTopic {
     const total = fl.t.length - fl.head;
     const i0 = Math.max(fl.head, (from ?? fl.first()) - fl.gone);
     const n = fl.t.length - i0;
-    const xs = new Float64Array(n), ys = new Float64Array(n);
+    const xs = new Float64Array(n),
+      ys = new Float64Array(n);
     const off = this.#base === undefined ? 0 : Number(this.#base - r.start);
     for (let i = 0; i < n; i++) {
       xs[i] = (fl.t[i0 + i] + off) / 1e9;
       ys[i] = fl.y[i0 + i];
     }
     const d = down ? downsample(xs, ys, MAX_PLOT_POINTS) : { x: xs, y: ys };
-    const error = total === 0 ? this.#error ?? fl.bad ?? `${field}: not in any message of ${this.topic}` : undefined;
-    return { topic: this.topic, field, x: d.x, y: d.y, total, ...(down ? {} : { start: fl.first() }), ...(error ? { error } : {}) };
+    const error = total === 0 ? (this.#error ?? fl.bad ?? `${field}: not in any message of ${this.topic}`) : undefined;
+    return {
+      topic: this.topic,
+      field,
+      x: d.x,
+      y: d.y,
+      total,
+      ...(down ? {} : { start: fl.first() }),
+      ...(error ? { error } : {}),
+    };
   }
 }

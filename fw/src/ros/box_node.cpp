@@ -34,7 +34,6 @@ namespace {
 // that ends abnormally can lose of a recording with little data
 constexpr std::chrono::seconds kRecordingChunkAge{1};
 
-
 class RosClock final : public Clock {
 public:
     explicit RosClock(rclcpp::Clock::SharedPtr clock) : clock_(std::move(clock)) {}
@@ -106,7 +105,7 @@ void to_message(void* ctx, const std::uint8_t* data, std::size_t size) {
     raw.buffer_length = size;
 }
 
-// The ring reader of an input: one per subscription the box would have (§4.3 同機快速連線)
+// The ring reader of an input: one per subscription the box would have
 std::string reader_key(const std::string& box, bool latest) { return box + (latest ? "#latest" : "#stream"); }
 
 // The source box of a cross-box topic /fw/<box>/<block>/<port>
@@ -135,8 +134,7 @@ bool declares_restart_process(const GraphSpec& g, const std::string& box) {
 void remove_shm_segments(const std::string& box, int pid) { shm::remove_segments_of(box, static_cast<pid_t>(pid)); }
 
 BoxNode::BoxNode(GraphSpec graph, std::string box, const rclcpp::NodeOptions& options)
-    : BoxNode(Prepared{declares_restart_process(graph, box), std::move(graph)}, std::move(box),
-              options) {}
+    : BoxNode(Prepared{declares_restart_process(graph, box), std::move(graph)}, std::move(box), options) {}
 
 BoxNode::BoxNode(GraphSpec graph, std::string box, const rclcpp::NodeOptions& options, std::shared_ptr<Clock> clock)
     : BoxNode(Prepared{declares_restart_process(graph, box), std::move(graph), std::move(clock)}, std::move(box),
@@ -152,10 +150,11 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
           o.egress = [this](std::size_t i, const AnyMsg& m) { return send(i, m); };
           o.before_start = [this] { return before_start(); };
           o.ros_egress = [this](std::size_t i, const AnyMsg& m) { send_ros(i, m); };
-          o.ros_call = [this](std::size_t i, const AnyMsg& m, RosCallDone done) { return forward(i, m, std::move(done)); };
-          o.tap_sink = [this](std::size_t i, const TapEndpoint& ep, const AnyMsg& m, const std::uint8_t* d, std::size_t n) {
-              tap(i, ep, m, d, n);
+          o.ros_call = [this](std::size_t i, const AnyMsg& m, RosCallDone done) {
+              return forward(i, m, std::move(done));
           };
+          o.tap_sink = [this](std::size_t i, const TapEndpoint& ep, const AnyMsg& m, const std::uint8_t* d,
+                              std::size_t n) { tap(i, ep, m, d, n); };
           o.tap_tick = [this] {  // the tap thread, as tap(): the only user of recorder_ while the box runs
               return recorder_ && recorder_->flush_older(kRecordingChunkAge);
           };
@@ -181,22 +180,24 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
     data_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
     diag_pub_ = rclcpp::create_publisher<diagnostic_msgs::msg::DiagnosticArray>(*this, "/diagnostics", rclcpp::QoS(10));
     diag_timer_ = create_wall_timer(std::chrono::seconds(1), [this] { publish_diagnostics(); }, data_group_);
-    // Simulated time (§4.3): every /clock update reaches PERIOD. A jump callback runs after the node's clock took
+    // Simulated time: every /clock update reaches PERIOD. A jump callback runs after the node's clock took
     // the new time (a /clock subscription of our own might run before it); any change counts as a jump here.
     rcl_jump_threshold_t any;
     any.on_clock_change = true;
     any.min_forward.nanoseconds = 1;
     any.min_backward.nanoseconds = -1;
-    clock_jump_ = get_clock()->create_jump_callback(nullptr, [this](const rcl_time_jump_t&) { box_.clock_changed(); }, any);
+    clock_jump_ = get_clock()->create_jump_callback(
+        nullptr, [this](const rcl_time_jump_t&) { box_.clock_changed(); }, any);
     flow_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] { check_eos_deadlines(); }, data_group_);
     flow_timer_->cancel();  // until an input waits for its sender's end (arm_eos_timer)
 }
 
-// The time an mcap driver plays (§4.7): /clock for the other boxes, and this node's clock at once (a ROS time
+// The time an mcap driver plays: /clock for the other boxes, and this node's clock at once (a ROS time
 // override, as the time source would set it from /clock)
 void BoxNode::publish_clock(Time t) {
     std::lock_guard<std::mutex> lk(clock_mu_);
-    if (!clock_pub_) clock_pub_ = rclcpp::create_publisher<rosgraph_msgs::msg::Clock>(*this, "/clock", rclcpp::ClockQoS());
+    if (!clock_pub_)
+        clock_pub_ = rclcpp::create_publisher<rosgraph_msgs::msg::Clock>(*this, "/clock", rclcpp::ClockQoS());
     rosgraph_msgs::msg::Clock m;
     m.clock = rclcpp::Time(t.ns);
     clock_pub_->publish(m);
@@ -212,7 +213,8 @@ void BoxNode::publish_clock(Time t) {
         try {
             for (const auto& e : get_publishers_info_by_topic("/clock"))
                 if (e.node_name() != get_name() || e.node_namespace() != get_namespace())
-                    others += (others.empty() ? "" : ", ") + e.node_namespace() + (e.node_namespace() == "/" ? "" : "/") + e.node_name();
+                    others += (others.empty() ? "" : ", ") + e.node_namespace() +
+                              (e.node_namespace() == "/" ? "" : "/") + e.node_name();
         } catch (const std::exception&) {  // the graph is being updated: looked at again
         }
         if (!others.empty()) {
@@ -226,16 +228,18 @@ void BoxNode::publish_clock(Time t) {
     }
     if (get_clock()->ros_time_is_active() &&
         rcl_set_ros_time_override(get_clock()->get_clock_handle(), t.ns) != RCL_RET_OK) {
-        RCLCPP_WARN_ONCE(get_logger(), "this box's own clock did not take the recording's time: %s", rcl_get_error_string().str);
+        RCLCPP_WARN_ONCE(get_logger(), "this box's own clock did not take the recording's time: %s",
+                         rcl_get_error_string().str);
         rcl_reset_error();
     }
 }
 
-// ---- a job's start and end across boxes (§4.3) ----
+// ---- a job's start and end across boxes ----
 
 std::string BoxNode::receivers_missing() {
     std::string missing;
-    auto check = [&](const auto& pub, const std::string& topic, const std::vector<std::string>& boxes, rclcpp::DurabilityPolicy durability) {
+    auto check = [&](const auto& pub, const std::string& topic, const std::vector<std::string>& boxes,
+                     rclcpp::DurabilityPolicy durability) {
         if (boxes.empty()) return;
         std::vector<rclcpp::TopicEndpointInfo> infos;
         try {
@@ -258,13 +262,15 @@ std::string BoxNode::receivers_missing() {
     };
     std::vector<std::string> all;
     for (const auto& o : outs_) {
-        // Over the shared memory link a receiver is ready once it attached to the ring (§4.3 同機快速連線)
+        // Over the shared memory link a receiver is ready once it attached to the ring
         std::vector<std::string> over_dds;
         for (const auto& b : o->ep.receivers) {
             const auto key = reader_key(b, false);
-            const bool shm = std::find(o->ep.shm_readers.begin(), o->ep.shm_readers.end(), key) != o->ep.shm_readers.end();
+            const bool shm = std::find(o->ep.shm_readers.begin(), o->ep.shm_readers.end(), key) !=
+                             o->ep.shm_readers.end();
             if (!shm) over_dds.push_back(b);
-            else if (!o->ring->attached(key)) missing += (missing.empty() ? "" : ", ") + b + " (" + o->ep.topic + ", shared memory)";
+            else if (!o->ring->attached(key))
+                missing += (missing.empty() ? "" : ", ") + b + " (" + o->ep.topic + ", shared memory)";
         }
         if (o->pub) check(o->pub, o->ep.topic, over_dds, rclcpp::DurabilityPolicy::Volatile);
         for (const auto& b : o->ep.receivers)
@@ -296,7 +302,8 @@ void BoxNode::wait_acknowledged() {
     const auto deadline = std::chrono::steady_clock::now() + box_.box_spec().eos_timeout;
     auto acked = [&](rclcpp::GenericPublisher& pub, const std::string& topic) {
         try {
-            const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - std::chrono::steady_clock::now());
+            const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline -
+                                                                                   std::chrono::steady_clock::now());
             if (pub.wait_for_all_acked(std::max(left, std::chrono::nanoseconds(0)))) return;
             RCLCPP_WARN(get_logger(), "%s: a receiver did not confirm what was sent within eos_timeout", topic.c_str());
         } catch (const std::exception& e) {
@@ -305,7 +312,7 @@ void BoxNode::wait_acknowledged() {
     };
     for (const auto& o : outs_)
         if (o->pub && !o->ep.receivers.empty()) acked(*o->pub, o->ep.topic);
-    for (const auto& o : outs_) {  // the shared memory link: each attached reader took everything (§4.3)
+    for (const auto& o : outs_) {  // the shared memory link: each attached reader took everything
         if (!o->ring) continue;
         while (!o->ring->all_taken() && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -316,12 +323,12 @@ void BoxNode::wait_acknowledged() {
     if (flow_pub_) acked(*flow_pub_, "/fw/" + box_.box() + "/flow");
 }
 
-// ---- EOS across boxes (§4.3) ----
+// ---- EOS across boxes ----
 
 void BoxNode::publish_flow() {
     // The state is taken and published under one lock: the topic keeps only the last message (KeepLast(1)), so a
     // state taken earlier and published later would replace a newer one, and a receiver would wait for ever for an
-    // end it was told and then untold (§4.3). close_remote drops the publisher under the same lock
+    // end it was told and then untold. close_remote drops the publisher under the same lock
     std::lock_guard<std::mutex> lk(flow_mu_);
     if (!flow_pub_) return;
     std::vector<FlowOutputState> outs;
@@ -360,7 +367,7 @@ void BoxNode::on_flow(const std::string& source, const rclcpp::SerializedMessage
 }
 
 // The data executor thread: does the sender send each of our inputs from it the way this box takes it? Boxes run
-// with different profiles otherwise (§4.3 同機快速連線); the blocks it feeds are in error until it does
+// with different profiles otherwise; the blocks it feeds are in error until it does
 void BoxNode::check_links(const std::string& source) {
     std::vector<std::pair<std::shared_ptr<In>, std::string>> verdicts;  // input, why not (empty: it does)
     {
@@ -372,13 +379,14 @@ void BoxNode::check_links(const std::string& source) {
             for (const auto& st : it->second) {
                 if (st.topic != in->ep.topic) continue;
                 const bool ok = in->ep.link == Link::shm ? !st.ring.empty() : st.over_ros;
-                verdicts.push_back({in, ok ? std::string() : std::string("box '") + source + "' sends " + st.topic +
-                                                                 (st.over_ros ? " over DDS" : " over the shared memory link") +
-                                                                 ", but box '" + box_.box() + "' takes it " +
-                                                                 (in->ep.link == Link::shm ? "over the shared memory link"
-                                                                                           : "over DDS") +
-                                                                 ": the boxes run with different profiles (fw_container "
-                                                                 "--profile); nothing arrives"});
+                verdicts.push_back(
+                    {in, ok ? std::string()
+                            : std::string("box '") + source + "' sends " + st.topic +
+                                  (st.over_ros ? " over DDS" : " over the shared memory link") + ", but box '" +
+                                  box_.box() + "' takes it " +
+                                  (in->ep.link == Link::shm ? "over the shared memory link" : "over DDS") +
+                                  ": the boxes run with different profiles (fw_container "
+                                  "--profile); nothing arrives"});
             }
         }
     }
@@ -405,12 +413,15 @@ void BoxNode::attach_shm(const std::shared_ptr<In>& in) {
         for (const auto& st : it->second)
             if (st.topic == in->ep.topic) ring = st.ring;
     }
-    if (ring.empty() || !bell_) return;
+    if (ring.empty()) return;
+    std::shared_ptr<shm::Doorbell> bell;
     {
         std::lock_guard<std::mutex> lk(shm_mu_);
-        if (!in->shm_wanted || (in->reader && in->reader->ring() == ring)) return;
+        if (!bell_ || !in->shm_wanted || (in->reader && in->reader->ring() == ring)) return;
+        bell = bell_;
         try {
-            in->reader = std::make_shared<shm::Reader>(ring, reader_key(box_.box(), in->ep.latest), *bell_, in->ep.latest);
+            in->reader = std::make_shared<shm::Reader>(ring, reader_key(box_.box(), in->ep.latest), *bell,
+                                                       in->ep.latest);
             ++in->shm_gen;
             in->ring_failed.clear();
         } catch (const std::exception& e) {
@@ -422,10 +433,10 @@ void BoxNode::attach_shm(const std::shared_ptr<In>& in) {
             return;
         }
     }
-    bell_->ring();  // what was written before it attached
+    bell->ring();  // what was written before it attached
 }
 
-// The box's shm thread (§4.3 同機快速連線): every ring's new messages, then asleep until a sender rings
+// The box's shm thread: every ring's new messages, then asleep until a sender rings
 void BoxNode::shm_loop() {
     struct Taking {
         std::shared_ptr<In> in;
@@ -445,8 +456,7 @@ void BoxNode::shm_loop() {
         for (auto& t : rings) {
             if (t.in->taken_gen != t.gen) {  // a new attachment: its sequence starts over, as a new subscription's
                 t.in->taken_gen = t.gen;
-                t.in->last_seq = 0;
-                t.in->last_run = 0;
+                t.in->taken = {};
             }
             for (int n = 0; n < 64; ++n) {  // then the next ring, so that none waits behind a busy one
                 auto m = std::make_shared<rclcpp::SerializedMessage>();
@@ -457,7 +467,7 @@ void BoxNode::shm_loop() {
                 });
                 if (!took) break;
                 any = true;
-                receive(t.in, std::move(m));
+                receive(t.in, t.in->taken, std::move(m));
             }
         }
         if (!any) bell_->sleep_unless_rung_since(seen);
@@ -482,18 +492,19 @@ void BoxNode::stop_shm() {
 void BoxNode::apply_flow(const std::string& source, std::vector<std::size_t>& ended) {
     const auto it = flows_.find(source);
     // Not state(): it waits while the box activates, and a job's activate waits for receivers that attach from
-    // flow states (§4.3 同機快速連線); on_activate applies what came meanwhile
+    // flow states; on_activate applies what came meanwhile
     if (it == flows_.end() || box_.state_now() != LifecycleState::active) return;
     for (const auto& st : it->second) {
-        if (!st.ended) continue;  // a new round of the sender does not revive an ended input (§4.3)
+        if (!st.ended) continue;  // a new round of the sender does not revive an ended input
         for (auto& in : ins_) {
             // A latest input as well: its subscription (from activate on) gets the sender's last message, the
             // one the state names, or there is none
             if (in->ep.topic != st.topic || in->eos_reported) continue;
             if (!in->eos_target) {
-                in->eos_target = In::Target{st.run, st.sent};  // only messages of that run count (§4.3)
+                in->eos_target = In::Seen{st.run, st.sent};  // only messages of that run count
                 in->eos_deadline = std::chrono::steady_clock::now() +
-                                   std::chrono::duration_cast<std::chrono::steady_clock::duration>(box_.box_spec().eos_timeout);
+                                   std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                       box_.box_spec().eos_timeout);
                 arm_eos_timer();
             }
             if (check_eos(*in)) ended.push_back(in->index);
@@ -579,7 +590,9 @@ BoxNode::~BoxNode() {
 void BoxNode::publish_diagnostics() {
     using diagnostic_msgs::msg::DiagnosticStatus;
     auto level = [](Health h) {
-        return h == Health::ok ? DiagnosticStatus::OK : h == Health::degraded ? DiagnosticStatus::WARN : DiagnosticStatus::ERROR;
+        return h == Health::ok         ? DiagnosticStatus::OK
+               : h == Health::degraded ? DiagnosticStatus::WARN
+                                       : DiagnosticStatus::ERROR;
     };
     const auto s = box_.stats();
     diagnostic_msgs::msg::DiagnosticArray a;
@@ -618,7 +631,7 @@ BoxNode::CallbackReturn BoxNode::result(Result r, const char* transition) {
         case Result::ok: return CallbackReturn::SUCCESS;
         case Result::error: return CallbackReturn::FAILURE;
         case Result::restart_required:
-            // Threads cannot be stopped in process; the outer fw_container restarts the box (§5, M4 S8)
+            // Threads cannot be stopped in process; the outer fw_container restarts the box
             RCLCPP_FATAL(get_logger(), "%s: stop_timeout exceeded, the process must be restarted", transition);
             return CallbackReturn::ERROR;
     }
@@ -628,24 +641,23 @@ BoxNode::CallbackReturn BoxNode::result(Result r, const char* transition) {
 void BoxNode::open_remote() {
     const auto outs = box_.remote_outputs();
     const auto ins = box_.remote_inputs();
-    // The shared memory link (§4.3 同機快速連線): what a crashed process of this box left goes first
+    // The shared memory link: what a crashed process of this box left goes first
     const bool shm_out = std::any_of(outs.begin(), outs.end(), [](const auto& ep) { return !ep.shm_readers.empty(); });
     const bool shm_in = std::any_of(ins.begin(), ins.end(), [](const auto& ep) { return ep.link == Link::shm; });
     if (shm_out || shm_in) shm::remove_stale_segments(box_.box());
     for (const auto& ep : outs) {
         auto o = std::make_unique<Out>();
         o->ep = ep;
-        if (ep.over_ros || ep.shm_readers.empty()) o->pub = create_generic_publisher(ep.topic, kEnvelopeType, qos_of(ep));
+        if (ep.over_ros || ep.shm_readers.empty())
+            o->pub = create_generic_publisher(ep.topic, kEnvelopeType, qos_of(ep));
         if (!ep.shm_readers.empty()) {
             try {
                 o->ring = std::make_shared<shm::Writer>(box_.box(), ep.depth, ep.shm_readers);
-            } catch (const std::exception& e) {
-                throw ShmError(ep.topic + ": the shared memory link: " + e.what());
-            }
+            } catch (const std::exception& e) { throw ShmError(ep.topic + ": the shared memory link: " + e.what()); }
         }
         outs_.push_back(std::move(o));
     }
-    if (!outs.empty()) {  // our EOS state (§4.3): the current one only, for receivers that start later
+    if (!outs.empty()) {  // our EOS state: the current one only, for receivers that start later
         rclcpp::QoS q{rclcpp::KeepLast(1)};
         q.reliable().transient_local();
         flow_pub_ = create_generic_publisher("/fw/" + box_.box() + "/flow", kFlowType, q);
@@ -653,9 +665,7 @@ void BoxNode::open_remote() {
     if (shm_in) {
         try {
             bell_ = std::make_shared<shm::Doorbell>(box_.box());
-        } catch (const std::exception& e) {
-            throw ShmError(std::string("the shared memory link: ") + e.what());
-        }
+        } catch (const std::exception& e) { throw ShmError(std::string("the shared memory link: ") + e.what()); }
     }
     for (std::size_t i = 0; i < ins.size(); ++i) {
         auto in = std::make_shared<In>();
@@ -663,16 +673,17 @@ void BoxNode::open_remote() {
         in->index = i;
         ins_.push_back(in);
     }
-    // The shm thread runs from here to cleanup, a thread of the framework like the tap thread (§4.3)
-    if (bell_) shm_thread_ = std::thread([this] {
-        fw::internal::set_thread_name("fw:shm-rx");
-        shm_loop();
-    });
+    // The shm thread runs from here to cleanup, a thread of the framework like the tap thread
+    if (bell_)
+        shm_thread_ = std::thread([this] {
+            fw::internal::set_thread_name("fw:shm-rx");
+            shm_loop();
+        });
     // Latest inputs subscribe while active (on_activate), a job's others as it starts (before_start)
     for (const auto& in : ins_)
         if (!in->ep.latest && box_.mode() != Mode::job) subscribe(in);
     // The senders of our inputs: their EOS state. Of latest inputs too: a value that was never sent is not waited
-    // for once its output ended (§4.3)
+    // for once its output ended
     std::set<std::string> sources;
     for (const auto& in : ins_)
         if (const auto src = source_box(in->ep.topic); !src.empty()) sources.insert(src);
@@ -686,7 +697,7 @@ void BoxNode::open_remote() {
             [this, src](std::shared_ptr<rclcpp::SerializedMessage> m) { on_flow(src, *m); }, so));
     }
 
-    // ROS services (§4.7)
+    // ROS services
     const auto sins = box_.ros_services_in();
     for (std::size_t i = 0; i < sins.size(); ++i) {
         const auto* ops = static_cast<const ServiceOps*>(sins[i].ops);
@@ -705,7 +716,7 @@ void BoxNode::open_remote() {
     for (const auto& ep : box_.ros_services_out())
         srv_outs_.push_back({ep, static_cast<const ServiceOps*>(ep.ops)->client(*this, ep.service, data_group_)});
 
-    // ROS boundary ports (§4.7 §4.12): the port's own .msg type
+    // ROS boundary ports: the port's own .msg type
     const auto routs = box_.ros_outputs();
     for (std::size_t i = 0; i < routs.size(); ++i) {
         auto o = std::make_unique<RosOut>();
@@ -717,7 +728,8 @@ void BoxNode::open_remote() {
             continue;
         }
         rclcpp::PublisherOptions po;
-        po.event_callbacks.incompatible_qos_callback = [this, i, topic = o->ep.topic](rclcpp::QOSOfferedIncompatibleQoSInfo& e) {
+        po.event_callbacks.incompatible_qos_callback = [this, i,
+                                                        topic = o->ep.topic](rclcpp::QOSOfferedIncompatibleQoSInfo& e) {
             const std::string p = policy_name(e.last_policy_kind);
             RCLCPP_WARN(get_logger(), "ROS output %s: a subscriber requests incompatible %s", topic.c_str(), p.c_str());
             box_.note_ros_out(i, RosEvent::qos_incompatible, p);
@@ -742,15 +754,16 @@ void BoxNode::open_remote() {
 void BoxNode::subscribe_ros(const std::shared_ptr<RosIn>& in) {
     rclcpp::SubscriptionOptions so;
     so.callback_group = data_group_;
-    so.event_callbacks.incompatible_qos_callback = [this, i = in->index, topic = in->ep.topic](rclcpp::QOSRequestedIncompatibleQoSInfo& e) {
+    so.event_callbacks.incompatible_qos_callback = [this, i = in->index,
+                                                    topic = in->ep.topic](rclcpp::QOSRequestedIncompatibleQoSInfo& e) {
         const std::string p = policy_name(e.last_policy_kind);
         RCLCPP_WARN(get_logger(), "ROS input %s: a publisher offers incompatible %s", topic.c_str(), p.c_str());
         box_.note_ros_in(i, RosEvent::qos_incompatible, p);
     };
     // The callback holds the RosIn, so a callback still running while the box is cleaned up stays valid
-    auto sub = create_generic_subscription(in->ep.topic, std::string(in->ep.wire), qos_of(in->ep),
-                                           [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive_ros(in, std::move(m)); },
-                                           so);
+    auto sub = create_generic_subscription(
+        in->ep.topic, std::string(in->ep.wire), qos_of(in->ep),
+        [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive_ros(in, std::move(m)); }, so);
     std::lock_guard<std::mutex> lk(ros_ins_mu);
     in->sub = std::move(sub);
 }
@@ -794,7 +807,7 @@ void BoxNode::send_ros(std::size_t i, const AnyMsg& msg) {
     o.pub->publish(out);
 }
 
-// The data executor thread: the bytes go to the input's lane (§8 ROS 邊界的執行緒); stamp: receive is taken here
+// The data executor thread: the bytes go to the input's lane; stamp: receive is taken here
 void BoxNode::receive_ros(const std::shared_ptr<RosIn>& in, std::shared_ptr<rclcpp::SerializedMessage> m) {
     const Time received = box_.now();
     auto work = [this, in, m, received] { deliver_ros(*in, *m, received); };
@@ -834,8 +847,9 @@ void BoxNode::tap(std::size_t i, const TapEndpoint& ep, const AnyMsg& msg, const
         if (!recorder_) {
             auto logger = get_logger();
             auto rec = box_.tap_recording();
-            recorder_ = std::make_unique<TapRecorder>(rec ? rec->path : std::string(), box_.box(),
-                                                      [logger](const std::string& m) { RCLCPP_WARN(logger, "%s", m.c_str()); }, rec);
+            recorder_ = std::make_unique<TapRecorder>(
+                rec ? rec->path : std::string(), box_.box(),
+                [logger](const std::string& m) { RCLCPP_WARN(logger, "%s", m.c_str()); }, rec);
         }
         recorder_->write(i, ep, get_clock()->now().nanoseconds(), msg.stamp.ns, data, size);
         std::lock_guard<std::mutex> lk(tap_file_mu_);
@@ -843,9 +857,10 @@ void BoxNode::tap(std::size_t i, const TapEndpoint& ep, const AnyMsg& msg, const
     }
     if (ep.publish) {
         auto& pub = tap_pubs_[i];
-        if (!pub) {  // a behavior block's tree info and checkpoint: the last one stays for late subscribers (§4.13, M9)
-            auto qos = ep.port == "_tree_info" || ep.port == "_checkpoint" ? rclcpp::QoS(1).reliable().transient_local()
-                                               : rclcpp::QoS(10).reliable().durability_volatile();
+        if (!pub) {  // a behavior block's tree info and checkpoint: the last one stays for late subscribers
+            auto qos = ep.port == "_tree_info" || ep.port == "_checkpoint"
+                           ? rclcpp::QoS(1).reliable().transient_local()
+                           : rclcpp::QoS(10).reliable().durability_volatile();
             pub = create_generic_publisher(ep.topic, std::string(ep.schema), qos);
         }
         rclcpp::SerializedMessage m;
@@ -870,13 +885,16 @@ void BoxNode::subscribe(const std::shared_ptr<In>& in) {
         attach_shm(in);
         return;
     }
-    in->last_seq = 0;  // a new subscription: the sequence starts over, no loss is counted
-    in->last_run = 0;
     rclcpp::SubscriptionOptions so;
     so.callback_group = data_group_;
-    in->sub = create_generic_subscription(in->ep.topic, kEnvelopeType, qos_of(in->ep),
-                                          [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive(in, std::move(m)); },
-                                          so);
+    // The sequence is the subscription's own: a new one starts over and counts no loss, whatever a callback of the one
+    // before it is still doing
+    in->sub = create_generic_subscription(
+        in->ep.topic, kEnvelopeType, qos_of(in->ep),
+        [this, in, last = In::Seen{}](std::shared_ptr<rclcpp::SerializedMessage> m) mutable {
+            receive(in, last, std::move(m));
+        },
+        so);
 }
 
 void BoxNode::unsubscribe(In& in) {
@@ -889,7 +907,7 @@ void BoxNode::unsubscribe(In& in) {
 void BoxNode::close_remote() {
     stop_shm();
     // The recording first, before any DDS endpoint goes: its file is the box's own work, and a teardown that goes
-    // wrong in the RMW (2026-12-21-job-box-crashes-after-eos) must not leave it a .mcap.partial. The tap thread, its
+    // wrong in the RMW must not leave it a .mcap.partial. The tap thread, its
     // only other user, has stopped (cleanup)
     if (recorder_) recorder_->close();
     recorder_.reset();
@@ -917,11 +935,20 @@ void BoxNode::close_remote() {
         ros_ins.swap(ros_ins_);
     }
     for (auto& in : ros_ins) in->sub.reset();
-    for (auto& in : ins_) unsubscribe(*in);
-    bell_.reset();
+    // The data executor may be in on_flow or in the timer of the ends meanwhile: it reads the inputs under these locks
+    std::vector<std::shared_ptr<In>> ins;
+    {
+        std::scoped_lock lk(flow_mu_, shm_mu_);
+        ins.swap(ins_);
+    }
+    for (auto& in : ins) unsubscribe(*in);
+    {
+        std::lock_guard<std::mutex> lk(shm_mu_);
+        bell_.reset();
+    }
     ros_ins.clear();
     ros_outs_.clear();
-    ins_.clear();
+    ins.clear();
     outs_.clear();
 }
 
@@ -943,31 +970,32 @@ std::size_t BoxNode::send(std::size_t i, const AnyMsg& msg) {
     std::lock_guard<std::mutex> lk(o.mu);
     set_envelope_seq(out, ++o.seq);
     if (o.pub) o.pub->publish(out);
-    if (o.ring) {  // the same envelope (§4.3 同機快速連線)
+    if (o.ring) {  // the same envelope
         const auto& m = out.get_rcl_serialized_message();
         std::string why;
         if (!o.ring->write(m.buffer, m.buffer_length, why) && !o.ring_failed) {
             o.ring_failed = true;  // the receivers count the gap as loss
-            RCLCPP_ERROR(get_logger(), "%s: a message did not fit the shared memory link and is lost: %s "
-                         "(further ones are not logged)", o.ep.topic.c_str(), why.c_str());
+            RCLCPP_ERROR(get_logger(),
+                         "%s: a message did not fit the shared memory link and is lost: %s "
+                         "(further ones are not logged)",
+                         o.ep.topic.c_str(), why.c_str());
         }
     }
     return out.size();
 }
 
-// The data executor thread: the envelope's header and loss here, the rest on the input's lane (§8 ROS 邊界的執行緒)
-void BoxNode::receive(const std::shared_ptr<In>& in, std::shared_ptr<rclcpp::SerializedMessage> m) {
+// The data executor thread: the envelope's header and loss here, the rest on the input's lane
+void BoxNode::receive(const std::shared_ptr<In>& in, In::Seen& last, std::shared_ptr<rclcpp::SerializedMessage> m) {
     EnvelopeView v;
     if (!decode_envelope(*m, v)) {
         box_.note_remote(in->index, RemoteEvent::malformed);
         return;
     }
-    // Sequence: a gap is loss on the way; a new run id means the sender was restarted and counts afresh (§4.3). A
+    // Sequence: a gap is loss on the way; a new run id means the sender was restarted and counts afresh. A
     // latest subscription keeps only the newest message, so what it skips is not loss
-    if (!in->ep.latest && in->last_seq && in->last_run == v.run && v.seq > in->last_seq + 1)
-        box_.note_remote(in->index, RemoteEvent::lost, v.seq - in->last_seq - 1);
-    in->last_seq = v.seq;
-    in->last_run = v.run;
+    if (!in->ep.latest && last.seq && last.run == v.run && v.seq > last.seq + 1)
+        box_.note_remote(in->index, RemoteEvent::lost, v.seq - last.seq - 1);
+    last = {v.run, v.seq};
     auto work = [this, in, m] { deliver(*in, *m); };
     // Given up for a newer one of the same input: that one is noted seen after it is delivered (the highest number
     // counts), so the end still waits for it
@@ -978,7 +1006,7 @@ void BoxNode::receive(const std::shared_ptr<In>& in, std::shared_ptr<rclcpp::Ser
 void BoxNode::deliver(In& in, const rclcpp::SerializedMessage& m) {
     EnvelopeView v;
     if (!decode_envelope(m, v)) return;  // decoded once already by receive()
-    // EOS (§4.3): only once this message is in the box (or turned away) does it count as seen, so the end never
+    // EOS: only once this message is in the box (or turned away) does it count as seen, so the end never
     // overtakes it, from here or from the flow callback and the timer
     struct Seen {
         BoxNode& node;
@@ -998,7 +1026,8 @@ void BoxNode::deliver(In& in, const rclcpp::SerializedMessage& m) {
         box_.note_remote(in.index, RemoteEvent::type_mismatch);
         if (!in.type_logged) {
             in.type_logged = true;
-            RCLCPP_ERROR(get_logger(), "%s carries %.*s but this box expects %.*s; the boxes run different block "
+            RCLCPP_ERROR(get_logger(),
+                         "%s carries %.*s but this box expects %.*s; the boxes run different block "
                          "versions (further mismatches are counted, not logged)",
                          in.ep.topic.c_str(), static_cast<int>(v.type.size()), v.type.data(),
                          static_cast<int>(in.ep.wire.size()), in.ep.wire.data());
@@ -1017,7 +1046,8 @@ void BoxNode::deliver(In& in, const rclcpp::SerializedMessage& m) {
 
 BoxNode::CallbackReturn BoxNode::on_configure(const rclcpp_lifecycle::State&) {
     if (restart_needed_) {
-        RCLCPP_ERROR(get_logger(), "configure: a block of this box declares RESTART_PROCESS and the box was cleaned up; "
+        RCLCPP_ERROR(get_logger(),
+                     "configure: a block of this box declares RESTART_PROCESS and the box was cleaned up; "
                      "it configures again only in a new process (fw_container restarts it)");
         return CallbackReturn::FAILURE;
     }
@@ -1033,8 +1063,10 @@ BoxNode::CallbackReturn BoxNode::on_configure(const rclcpp_lifecycle::State&) {
         box_.cleanup();
         return CallbackReturn::FAILURE;
     } catch (const std::exception& e) {
-        RCLCPP_ERROR(get_logger(), "configure: cannot create the box's topics: %s (cross-box topics need fw_msgs "
-                     "installed and sourced; ROS boundary topics need their message packages)", e.what());
+        RCLCPP_ERROR(get_logger(),
+                     "configure: cannot create the box's topics: %s (cross-box topics need fw_msgs "
+                     "installed and sourced; ROS boundary topics need their message packages)",
+                     e.what());
         close_remote();
         box_.cleanup();
         return CallbackReturn::FAILURE;
@@ -1043,10 +1075,10 @@ BoxNode::CallbackReturn BoxNode::on_configure(const rclcpp_lifecycle::State&) {
 }
 
 // Cross-box latest inputs and transient_local ROS inputs subscribe while active: a new transient_local subscription
-// gets the source's last message, so updates refused while inactive are not missed (§4.3)
+// gets the source's last message, so updates refused while inactive are not missed
 BoxNode::CallbackReturn BoxNode::on_activate(const rclcpp_lifecycle::State&) {
     {
-        std::lock_guard<std::mutex> lk(flow_mu_);  // a new round (§4.3 EOS): nothing ended yet
+        std::lock_guard<std::mutex> lk(flow_mu_);  // a new round: nothing ended yet
         for (auto& o : outs_) o->ended = false;
         for (auto& in : ins_) {
             in->eos_target.reset();
@@ -1095,7 +1127,7 @@ BoxNode::CallbackReturn BoxNode::on_deactivate(const rclcpp_lifecycle::State&) {
 BoxNode::CallbackReturn BoxNode::on_cleanup(const rclcpp_lifecycle::State&) {
     const auto r = box_.cleanup();
     close_remote();
-    if (restart_process_) restart_needed_ = true;  // even after a failed cleanup: this process is not clean (§5)
+    if (restart_process_) restart_needed_ = true;  // even after a failed cleanup: this process is not clean
     return result(r, "cleanup");
 }
 

@@ -6,7 +6,10 @@
 # this minor version, only a new minor (or major) version is accepted.
 set -eo pipefail
 FW=$(cd "$(dirname "$0")/.." && pwd)
-fail() { echo "bump_version.sh: $*" >&2; exit 1; }
+fail() {
+    echo "bump_version.sh: $*" >&2
+    exit 1
+}
 NEW=${1:?bump_version.sh X.Y.Z}
 [[ $NEW =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || fail "$NEW is not X.Y.Z (a pre-release is a tag, vX.Y.Z-rc.N, of X.Y.Z)"
 NEW_MM="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"

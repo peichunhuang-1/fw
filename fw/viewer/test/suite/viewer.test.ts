@@ -1,4 +1,4 @@
-// The viewer in VS Code (§6 M9 S2-11): the custom editor on a recording, the recordings view, a session's panel, the
+// The viewer in VS Code: the custom editor on a recording, the recordings view, a session's panel, the
 // API that the fw editor replays through
 import assert from "node:assert/strict";
 import * as path from "node:path";
@@ -40,7 +40,16 @@ suite("fw viewer", () => {
     const drawn = await until("the page to draw", () => p.rendered);
     assert.deepEqual(drawn, { blocks: 2, channels: 7 });
     const h = await until("the replay", () => v.replays().find((r) => r.files[0] === front));
-    assert.deepEqual(h.blocks().map((b) => [b.id, b.tree]).sort(), [["front/dock", ""], ["front/nav", "trees/t.tree.yaml"]]);
+    assert.deepEqual(
+      h
+        .blocks()
+        .map((b) => [b.id, b.tree])
+        .sort(),
+      [
+        ["front/dock", ""],
+        ["front/nav", "trees/t.tree.yaml"],
+      ],
+    );
     assert.equal(h.start, ms(0));
     assert.equal(h.end, ms(2000));
   });
@@ -77,7 +86,7 @@ suite("fw viewer", () => {
     p.receive({ op: "root", block: "front/nav", dir: 1 });
     assert.equal(h.cursor(), ms(400));
     assert.equal(h.treeState("front/nav")!.tick_seq, 4n);
-    p.receive({ op: "seek", t: 850e6 });  // ns from the start
+    p.receive({ op: "seek", t: 850e6 }); // ns from the start
     const s = h.treeState("front/nav")!;
     assert.equal(s.known, false);
     assert.equal(s.gap_after, 6n);
@@ -85,7 +94,10 @@ suite("fw viewer", () => {
     const odom = await h.readChannel("/fw/tap/front/odom/out");
     assert.deepEqual(odom?.value, { data: 0.85, note: "v850" });
     const att = await h.attachments();
-    assert.deepEqual(att.map((a) => a.name), ["graph/demo.graph.yaml", "trees/trees/t.tree.yaml"]);
+    assert.deepEqual(
+      att.map((a) => a.name),
+      ["graph/demo.graph.yaml", "trees/trees/t.tree.yaml"],
+    );
     assert.deepEqual(seen, [ms(100), ms(200), ms(400), ms(850)]);
     sub.dispose();
     // Play moves the cursor on, pause stops it
@@ -101,26 +113,34 @@ suite("fw viewer", () => {
     const v = await api();
     const top = await v.__test.recordings.getChildren();
     const items = top.map((i) => v.__test.recordings.getTreeItem(i));
-    assert.deepEqual(items.map((i) => i.label), ["20251111-120000_demo", "Live"]);
+    assert.deepEqual(
+      items.map((i) => i.label),
+      ["20251111-120000_demo", "Live"],
+    );
     assert.match(String(items[0].description), /demo · front.*unfinished · first try/);
     const files = await v.__test.recordings.getChildren(top[0]);
-    assert.deepEqual(files.map((i) => v.__test.recordings.getTreeItem(i).label), ["back-11111111.mcap.partial", "front-0a1b2c3d.mcap"]);
+    assert.deepEqual(
+      files.map((i) => v.__test.recordings.getTreeItem(i).label),
+      ["back-11111111.mcap.partial", "front-0a1b2c3d.mcap"],
+    );
     await vscode.commands.executeCommand(items[0].command!.command, ...(items[0].command!.arguments ?? []));
     const p = await until("the session's panel", () => v.__test.panels().find((x) => x.paths.length === 2));
     const r = (await p.ready)!;
     await until("the page to draw", () => p.rendered);
     // The same block in two files (a restart, here a copy cut short): two lanes
     assert.deepEqual(r.blocks.map((b) => b.id).sort(), ["front/dock", "front/dock#2", "front/nav", "front/nav#2"]);
-    assert.ok(r.errors.some((e) => e.includes("back-11111111.mcap.partial") && e.includes("cut off")), r.errors.join("\n"));
+    assert.ok(
+      r.errors.some((e) => e.includes("back-11111111.mcap.partial") && e.includes("cut off")),
+      r.errors.join("\n"),
+    );
   });
 
-  test("the API's controls (S3-9): steps, completions, changes either way, play, close", async () => {
+  test("the API's controls: steps, completions, changes either way, play, close", async () => {
     const v = await api();
     const h = (await v.openReplay([front]))!;
     assert.match(h.id, /^replay-\d+$/);
     const nav = h.blocks().find((b) => b.id === "front/nav")!;
-    assert.equal(nav.hasTicked, true);
-    assert.equal(nav.completions, "ticked");
+    assert.equal(nav.completions, 3);
     assert.ok(h.topics().includes("/fw/tap/front/odom/out"));
     h.setCursor(ms(100));
     assert.equal(h.step("front/nav", 1), true);
@@ -150,7 +170,7 @@ suite("fw viewer", () => {
     const sub = v.onDidChangeReplays(() => changes.push(v.replays().length));
     const h = await v.openReplay([front]);
     assert.ok(h);
-    assert.equal(h!.treeState("front/nav", ms(1700))!.tick_seq, 3n);  // tick 3 is stamped before tick 2 (S2-6)
+    assert.equal(h!.treeState("front/nav", ms(1700))!.tick_seq, 3n); // tick 3 is stamped before tick 2
     await vscode.commands.executeCommand("workbench.action.closeAllEditors");
     await until("the replay to close", () => v.replays().length === 0 || undefined);
     sub.dispose();

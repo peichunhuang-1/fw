@@ -1,6 +1,6 @@
 #pragma once
 
-// Shared resources (§4.4 fw::Shared<T>): state several blocks of one box read and write in place. The box owns it;
+// Shared resources (fw::Shared<T>): state several blocks of one box read and write in place. The box owns it;
 // blocks declare a resource port and the graph connects the box's resource to it. The framework takes the lock
 // before the handler runs and releases it when it returns: the handler gets
 //
@@ -39,7 +39,7 @@ private:
     T* p_;
 };
 
-// What a resource's version port sends after each write (§4.4): a number that grows with every write
+// What a resource's version port sends after each write: a number that grows with every write
 struct ResourceVersion {
     std::uint64_t version = 0;
 };

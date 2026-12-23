@@ -1,5 +1,5 @@
-import Mocha from "mocha";
 import * as path from "node:path";
+import Mocha from "mocha";
 
 export function run(): Promise<void> {
   const mocha = new Mocha({ ui: "tdd", timeout: 60_000, color: false, grep: process.env.FW_TEST_GREP });

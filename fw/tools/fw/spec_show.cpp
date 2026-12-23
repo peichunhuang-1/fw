@@ -1,9 +1,9 @@
-// fw spec show and fw spec list (block editor plan 1.3): what a project's source registers, as fw_spec 1.1. Read-only.
+// fw spec show and fw spec list: what a project's source registers, as fw_spec 1.1. Read-only.
 //
 //   fw spec show <file>[#<name>] [--json] [--stdin-files] [--root <project>]
 //       Each registration in the file as a spec, with where each part of it is (a JSON pointer: line and column). One
-//       fw does not read says why: a macro of the project's own, an #if around it, or a clause, an option or a kind
-//       that a later step of the block editor plan reads. --stdin-files: {"files": {<path>: <text>}} on stdin, the
+//       fw does not read says why: a macro of the project's own, an #if around it, or a clause or an option
+//       it does not know. --stdin-files: {"files": {<path>: <text>}} on stdin, the
 //       unsaved text of files by their path in the project.
 //   fw spec list [--json] [--stdin-files] [--root <project>]
 //       Every registration and struct of the project (drivers/, algorithms/, devices/, types/, params/,
@@ -11,71 +11,26 @@
 //       reads it.
 //
 // The source is cut as the preprocessor cuts a macro's arguments: at the commas outside parentheses only (braces and
-// angle brackets do not group), with strings, characters and comments skipped. What 1.3 reads is what fw scaffold
-// writes (1.2); show and the generator grow together from 1.4 on, so that what one writes the other reads back.
+// angle brackets do not group), with strings, characters and comments skipped. What fw scaffold writes, show reads
+// back.
 #include <tuple>
 
 #include "spec.hpp"
 
 namespace fw_cli {
 using fw::read_package_index;
-using fw::internal::json_string;
 namespace {
-unsigned char uc(char c) { return static_cast<unsigned char>(c); }
-std::string trim(const std::string& s) {
-    const auto b = s.find_first_not_of(" \t\r\n"), e = s.find_last_not_of(" \t\r\n");
-    return b == std::string::npos ? "" : s.substr(b, e - b + 1);
-}
-bool starts_with(const std::string& s, const std::string& p) { return s.rfind(p, 0) == 0; }
-bool ends_with(const std::string& s, const std::string& p) { return s.size() >= p.size() && s.compare(s.size() - p.size(), p.size(), p) == 0; }
-
 // ---- The source as the preprocessor cuts it ----
-// A quote that is C++14's digit separator (1'000), not a character literal
-bool separator(const std::string& s, std::size_t i) { return s[i] == '\'' && i > 0 && std::isdigit(uc(s[i - 1])); }
-// The index after a string or character literal that starts at i, raw strings too
-std::size_t after_literal(const std::string& s, std::size_t i) {
-    if (s[i] == '"' && i > 0 && s[i - 1] == 'R') {  // R"delim( ... )delim"
-        const auto open = s.find('(', i);
-        if (open == std::string::npos) return s.size();
-        const std::string end = ")" + s.substr(i + 1, open - i - 1) + "\"";
-        const auto close = s.find(end, open);
-        return close == std::string::npos ? s.size() : close + end.size();
-    }
-    for (std::size_t j = i + 1; j < s.size(); ++j) {
-        if (s[j] == '\\') ++j;
-        else if (s[j] == s[i] || s[j] == '\n') return j + 1;
-    }
-    return s.size();
-}
 // The text with its comments blanked (offsets, lines and columns stay), and where each line starts
 struct Code {
-    std::string text;
-    std::vector<std::size_t> lines;
+    explicit Code(const std::string& raw) : text(blank_comments(raw)), lines(raw) {}
     std::pair<int, int> at(std::size_t off) const {
-        const auto line = static_cast<std::size_t>(std::upper_bound(lines.begin(), lines.end(), off) - lines.begin());
-        return {static_cast<int>(line), static_cast<int>(off - lines[line - 1] + 1)};
+        const TextPos p = lines.pos(off);
+        return {p.line, p.col};
     }
+    std::string text;
+    PosIndex lines;
 };
-Code code_of(const std::string& raw) {
-    Code c{raw, {0}};
-    std::string& s = c.text;
-    for (std::size_t i = 0; i < s.size();) {
-        if ((s[i] == '"' || s[i] == '\'') && !separator(s, i)) {
-            i = after_literal(s, i);
-        } else if (s.compare(i, 2, "//") == 0) {
-            while (i < s.size() && s[i] != '\n') s[i++] = ' ';
-        } else if (s.compare(i, 2, "/*") == 0) {
-            const auto end = s.find("*/", i + 2);
-            for (const std::size_t stop = end == std::string::npos ? s.size() : end + 2; i < stop; ++i)
-                if (s[i] != '\n') s[i] = ' ';
-        } else {
-            ++i;
-        }
-    }
-    for (std::size_t i = 0; i < s.size(); ++i)
-        if (s[i] == '\n') c.lines.push_back(i + 1);
-    return c;
-}
 
 // One argument of a macro, trimmed, and where it starts and ends in the file
 struct Arg {
@@ -97,7 +52,7 @@ bool args_at(const std::string& s, std::size_t open, std::vector<Arg>& out, std:
     std::size_t start = open + 1;
     for (std::size_t i = open; i < s.size();) {
         const char c = s[i];
-        if ((c == '"' || c == '\'') && !separator(s, i)) {
+        if (literal_at(s, i)) {
             i = after_literal(s, i);
             continue;
         }
@@ -158,13 +113,13 @@ struct Lines {
     std::vector<bool> directive, in_if;
 };
 Lines lines_of(const Code& c) {
-    const std::size_t n = c.lines.size();
+    const std::size_t n = c.lines.lines();
     Lines l{std::vector<bool>(n), std::vector<bool>(n)};
     // The directives: their lines, and each one's word and first argument
     std::vector<std::array<std::string, 2>> said(n);
     bool continued = false;
     for (std::size_t i = 0; i < n; ++i) {
-        const std::size_t b = c.lines[i], e = i + 1 < n ? c.lines[i + 1] : c.text.size();
+        const std::size_t b = c.lines.start(i), e = i + 1 < n ? c.lines.start(i + 1) : c.text.size();
         const std::string line = trim(c.text.substr(b, e - b));
         const bool directive = continued || (!line.empty() && line[0] == '#');
         continued = directive && !line.empty() && line.back() == '\\';
@@ -204,13 +159,18 @@ Lines lines_of(const Code& c) {
 
 // ---- What a file registers ----
 const std::vector<std::string> kBlockMacros = {
-    "FW_REGISTER_ALGORITHM", "FW_REGISTER_ALGORITHM_CLASS", "FW_REGISTER_DRIVER", "FW_REGISTER_DEVICE", "FW_REGISTER_MCAP_DRIVER",
-    "FW_REGISTER_FS_PLUGIN", "FW_REGISTER_ROS_INPUT", "FW_REGISTER_ROS_OUTPUT", "FW_REGISTER_TF_OUTPUT", "FW_REGISTER_ROS_SERVICE_IN",
-    "FW_REGISTER_ROS_SERVICE_OUT", "FW_REGISTER_BT_ACTION", "FW_REGISTER_BT_ACTION_CLASS", "FW_REGISTER_BT_CONDITION",
-    "FW_REGISTER_BT_CONDITION_CLASS"};
-const std::vector<std::string> kStructMacros = {"FW_PARAMS", "FW_HARDWARE", "FW_REGISTER_TYPE", "FW_ENUM", "FW_REGISTER_FILE_VALIDATOR"};
-const std::vector<std::string> kTraitMacros = {"FW_COW_TYPE", "FW_TILE_TYPE", "FW_TILE_UNCHECKED"};  // of a type, not on their own
-bool one_of(const std::vector<std::string>& list, const std::string& w) { return std::find(list.begin(), list.end(), w) != list.end(); }
+    "FW_REGISTER_ALGORITHM",       "FW_REGISTER_ALGORITHM_CLASS", "FW_REGISTER_DRIVER",
+    "FW_REGISTER_DEVICE",          "FW_REGISTER_MCAP_DRIVER",     "FW_REGISTER_FS_PLUGIN",
+    "FW_REGISTER_ROS_INPUT",       "FW_REGISTER_ROS_OUTPUT",      "FW_REGISTER_TF_OUTPUT",
+    "FW_REGISTER_ROS_SERVICE_IN",  "FW_REGISTER_ROS_SERVICE_OUT", "FW_REGISTER_BT_ACTION",
+    "FW_REGISTER_BT_ACTION_CLASS", "FW_REGISTER_BT_CONDITION",    "FW_REGISTER_BT_CONDITION_CLASS"};
+const std::vector<std::string> kStructMacros = {"FW_PARAMS", "FW_HARDWARE", "FW_REGISTER_TYPE", "FW_ENUM",
+                                                "FW_REGISTER_FILE_VALIDATOR"};
+const std::vector<std::string> kTraitMacros = {"FW_COW_TYPE", "FW_TILE_TYPE",
+                                               "FW_TILE_UNCHECKED"};  // of a type, not on their own
+bool one_of(const std::vector<std::string>& list, const std::string& w) {
+    return std::find(list.begin(), list.end(), w) != list.end();
+}
 
 struct Found {
     std::string macro;
@@ -222,7 +182,7 @@ std::vector<Found> registrations(const Code& c, const Lines& l) {
     std::vector<Found> out;
     const std::string& s = c.text;
     for (std::size_t i = 0; i < s.size();) {
-        if ((s[i] == '"' || s[i] == '\'') && !separator(s, i)) {
+        if (literal_at(s, i)) {
             i = after_literal(s, i);
             continue;
         }
@@ -236,7 +196,8 @@ std::vector<Found> registrations(const Code& c, const Lines& l) {
         std::size_t k = j;
         while (k < s.size() && std::isspace(uc(s[k]))) ++k;
         const std::size_t line = static_cast<std::size_t>(c.at(i).first) - 1;
-        if (k < s.size() && s[k] == '(' && !l.directive[line] && (one_of(kBlockMacros, word) || one_of(kStructMacros, word) || one_of(kTraitMacros, word))) {
+        if (k < s.size() && s[k] == '(' && !l.directive[line] &&
+            (one_of(kBlockMacros, word) || one_of(kStructMacros, word) || one_of(kTraitMacros, word))) {
             Found f;
             f.macro = word;
             f.at = i;
@@ -277,7 +238,8 @@ Scope scope_of(const Code& c) {
             } else if (const auto eq = st.find('='); eq != std::string::npos) {
                 const std::string name = trim(st.substr(0, eq)), target = trim(st.substr(eq + 1));
                 if (is_identifier(name)) sc.usings[name] = target;
-            } else if (const auto last = st.rfind("::"); last != std::string::npos && st.find('(') == std::string::npos) {
+            } else if (const auto last = st.rfind("::");
+                       last != std::string::npos && st.find('(') == std::string::npos) {
                 sc.usings[st.substr(last + 2)] = st;
             }
         } else if (word_at(i, "namespace")) {
@@ -293,16 +255,17 @@ Scope scope_of(const Code& c) {
     return sc;
 }
 
-// A type's ID from its spelling in a file (spec §0.2), and the C++ fw writes for an ID
+// A type's ID from its spelling in a file, and the C++ fw writes for an ID
 struct Types {
     std::map<std::string, std::string> by_cpp;                       // a C++ name (no leading ::) -> its ID
     std::map<std::string, std::pair<std::string, std::string>> own;  // as ScaffoldTypes::own
 
     explicit Types(const std::string& root, const std::map<std::string, std::string>& unsaved = {}) {
         static const std::pair<const char*, const char*> builtin[] = {
-            {"bool", "fw/bool"},          {"int", "fw/int32"},        {"std::int32_t", "fw/int32"}, {"int32_t", "fw/int32"},
-            {"std::int64_t", "fw/int64"}, {"int64_t", "fw/int64"},    {"float", "fw/float32"},      {"double", "fw/float64"},
-            {"std::string", "fw/string"},   {"fw::File", "fw/File"}};
+            {"bool", "fw/bool"},     {"int", "fw/int32"},          {"std::int32_t", "fw/int32"},
+            {"int32_t", "fw/int32"}, {"std::int64_t", "fw/int64"}, {"int64_t", "fw/int64"},
+            {"float", "fw/float32"}, {"double", "fw/float64"},     {"std::string", "fw/string"},
+            {"fw::File", "fw/File"}};
         for (const auto& [cpp, id] : builtin) by_cpp[cpp] = id;
         if (root.empty()) return;
         std::vector<std::string> unread;
@@ -313,13 +276,15 @@ struct Types {
         }
     }
     // The types the file registers itself: FW_REGISTER_TYPE's and FW_ENUM's ID; FW_PARAMS's and FW_HARDWARE's C++
-    // name, which is their ID. fw types reads a project's from params/ and types/ only (block editor plan 1.5a).
+    // name, which is their ID. fw types reads a project's from params/ and types/ only.
     void learn(const std::vector<Found>& found) {
         for (const auto& f : found) {
             if (!f.closed || f.args.empty()) continue;
             std::string cpp = trim(f.args[0].text), id;
             if (starts_with(cpp, "::")) cpp = cpp.substr(2);
-            if ((f.macro == "FW_REGISTER_TYPE" || f.macro == "FW_ENUM") && f.args.size() >= 2 && unquote(trim(f.args[1].text), id)) by_cpp.emplace(cpp, id);
+            if ((f.macro == "FW_REGISTER_TYPE" || f.macro == "FW_ENUM") && f.args.size() >= 2 &&
+                unquote(trim(f.args[1].text), id))
+                by_cpp.emplace(cpp, id);
             else if (f.macro == "FW_PARAMS" || f.macro == "FW_HARDWARE") by_cpp.emplace(cpp, cpp);
         }
     }
@@ -337,12 +302,14 @@ struct Types {
             const auto a = s.find("::"), b = a == std::string::npos ? a : s.find("::", a + 2);
             if (b != std::string::npos && s.find("::", b + 2) == std::string::npos) {
                 const std::string pkg = s.substr(0, a), mid = s.substr(a + 2, b - a - 2), name = s.substr(b + 2);
-                if ((mid == "msg" || mid == "srv") && is_identifier(pkg) && is_identifier(name)) return pkg + "/" + mid + "/" + name;
+                if ((mid == "msg" || mid == "srv") && is_identifier(pkg) && is_identifier(name))
+                    return pkg + "/" + mid + "/" + name;
             }
             // fw's message types (fw/ros/msgs): fw::<Name>
             if (starts_with(s, "fw::"))
                 for (const auto& group : fw_messages())
-                    if (std::find(group.names.begin(), group.names.end(), s.substr(4)) != group.names.end()) return "fw/" + s.substr(4);
+                    if (std::find(group.names.begin(), group.names.end(), s.substr(4)) != group.names.end())
+                        return "fw/" + s.substr(4);
             const auto u = scope.usings.find(s);
             if (u == scope.usings.end()) break;
             s = u->second;
@@ -351,7 +318,9 @@ struct Types {
         if (s.find("::") == std::string::npos) {
             std::vector<std::string> hits;
             for (const auto& [cpp, id] : by_cpp)
-                if (ends_with(cpp, "::" + s) && std::any_of(scope.spaces.begin(), scope.spaces.end(), [&](const std::string& sp) { return cpp == sp + "::" + s; }))
+                if (ends_with(cpp, "::" + s) &&
+                    std::any_of(scope.spaces.begin(), scope.spaces.end(),
+                                [&](const std::string& sp) { return cpp == sp + "::" + s; }))
                     hits.push_back(id);
             if (hits.size() == 1) return hits[0];
         }
@@ -372,14 +341,15 @@ struct Types {
     }
 };
 
-// Whether the file declares fw_save or fw_load of a type <name> (store: §4.4)
+// Whether the file declares fw_save or fw_load of a type <name> (store)
 bool stores(const std::string& s, const std::string& name) {
     auto word = [](char c) { return std::isalnum(uc(c)) || c == '_'; };
     for (const char* fn : {"fw_save(", "fw_load("})
         for (std::size_t i = s.find(fn); i != std::string::npos; i = s.find(fn, i + 1)) {
             const std::string args = s.substr(i, s.find(')', i) - i);
             for (std::size_t j = args.find(name); j != std::string::npos; j = args.find(name, j + 1))
-                if ((j == 0 || !word(args[j - 1])) && (j + name.size() >= args.size() || !word(args[j + name.size()]))) return true;
+                if ((j == 0 || !word(args[j - 1])) && (j + name.size() >= args.size() || !word(args[j + name.size()])))
+                    return true;
         }
     return false;
 }
@@ -398,7 +368,8 @@ bool declares_struct(const std::string& s, const std::string& name) {
 // One member declaration's members: T a [= init], b[N] [= {...}], c{...}: each its type (a C array's with its sizes,
 // double[9]), its name and its first value as written; false when it is something else (a method, a nested type)
 bool member_declarators(const std::string& d, std::vector<std::array<std::string, 3>>& out) {
-    for (const char* w : {"static ", "using ", "typedef ", "friend ", "struct ", "class ", "enum ", "union ", "template", "operator", "virtual "})
+    for (const char* w : {"static ", "using ", "typedef ", "friend ", "struct ", "class ", "enum ", "union ",
+                          "template", "operator", "virtual "})
         if (d.find(w) != std::string::npos) return false;
     // The type and the first name: up to the first =, ',', [ or { outside <...>
     std::size_t i = 0;
@@ -431,7 +402,7 @@ bool member_declarators(const std::string& d, std::vector<std::array<std::string
             std::size_t k = brace ? i : i + 1;
             int depth = 0;
             for (; k < d.size(); ++k) {
-                if ((d[k] == '"' || d[k] == '\'') && !separator(d, k)) {
+                if (literal_at(d, k)) {
                     k = after_literal(d, k) - 1;
                     continue;
                 }
@@ -458,12 +429,13 @@ bool member_declarators(const std::string& d, std::vector<std::array<std::string
 }
 
 // Members directly inside braces starting at `open` ('{'); records closing brace offset and each member's byte offset.
-bool struct_body_members(const std::string& s, std::size_t open, const std::string& name, std::vector<std::array<std::string, 3>>& out,
-                         std::string& why, std::size_t* close_out = nullptr, std::vector<std::size_t>* offsets = nullptr) {
+bool struct_body_members(const std::string& s, std::size_t open, const std::string& name,
+                         std::vector<std::array<std::string, 3>>& out, std::string& why,
+                         std::size_t* close_out = nullptr, std::vector<std::size_t>* offsets = nullptr) {
     int depth = 0;
     std::size_t from = open + 1;
     for (std::size_t k = open; k < s.size();) {
-        if ((s[k] == '"' || s[k] == '\'') && !separator(s, k)) {
+        if (literal_at(s, k)) {
             k = after_literal(s, k);
             continue;
         }
@@ -481,7 +453,8 @@ bool struct_body_members(const std::string& s, std::size_t open, const std::stri
             if (!d.empty()) {
                 const std::size_t before = out.size();
                 if (!member_declarators(d, out)) {
-                    why = "struct " + name + " has more than members (\"" + d.substr(0, 40) + "\"): fw reads a struct whose body is its members only (BE9)";
+                    why = "struct " + name + " has more than members (\"" + d.substr(0, 40) +
+                          "\"): fw reads a struct whose body is its members only";
                     return false;
                 }
                 if (offsets)
@@ -499,15 +472,16 @@ bool struct_body_members(const std::string& s, std::size_t open, const std::stri
 }
 
 // The members of `struct <name> { ... }`: each declaration's (member_declarators) directly inside its braces; false
-// and why when it has something else (a method, a nested type, a base), which fw does not read (BE9)
-bool struct_members(const std::string& s, const std::string& name, std::vector<std::array<std::string, 3>>& out, std::string& why) {
+// and why when it has something else (a method, a nested type, a base), which fw does not read
+bool struct_members(const std::string& s, const std::string& name, std::vector<std::array<std::string, 3>>& out,
+                    std::string& why) {
     for (std::size_t i = s.find("struct " + name); i != std::string::npos; i = s.find("struct " + name, i + 1)) {
         if (i > 0 && (std::isalnum(uc(s[i - 1])) || s[i - 1] == '_')) continue;
         std::size_t j = i + 7 + name.size();
         if (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')) continue;
         while (j < s.size() && std::isspace(uc(s[j]))) ++j;
         if (j < s.size() && s[j] == ':') {
-            why = "struct " + name + " has a base: fw reads a struct whose body is its members only (BE9)";
+            why = "struct " + name + " has a base: fw reads a struct whose body is its members only";
             return false;
         }
         if (j >= s.size() || s[j] != '{') continue;  // a declaration, not the definition
@@ -517,18 +491,19 @@ bool struct_members(const std::string& s, const std::string& name, std::vector<s
     return false;
 }
 
-// A service struct's nested Request and Response structs (fw_spec 1.3, block editor plan 2a.1):
-// `struct <name> { struct Request { ... }; struct Response { ... }; };` — nothing else inside its braces (BE9).
+// A service struct's nested Request and Response structs:
+// `struct <name> { struct Request { ... }; struct Response { ... }; };` — nothing else inside its braces.
 bool service_members(const std::string& s, const std::string& name, std::vector<std::array<std::string, 3>>& req_out,
-                     std::vector<std::array<std::string, 3>>& res_out, std::vector<std::size_t>& req_at, std::vector<std::size_t>& res_at,
-                     std::size_t& req_struct_at, std::size_t& res_struct_at, std::string& why) {
+                     std::vector<std::array<std::string, 3>>& res_out, std::vector<std::size_t>& req_at,
+                     std::vector<std::size_t>& res_at, std::size_t& req_struct_at, std::size_t& res_struct_at,
+                     std::string& why) {
     for (std::size_t i = s.find("struct " + name); i != std::string::npos; i = s.find("struct " + name, i + 1)) {
         if (i > 0 && (std::isalnum(uc(s[i - 1])) || s[i - 1] == '_')) continue;
         std::size_t j = i + 7 + name.size();
         if (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')) continue;
         while (j < s.size() && std::isspace(uc(s[j]))) ++j;
         if (j < s.size() && s[j] == ':') {
-            why = "struct " + name + " has a base: fw reads a service struct whose body has Request and Response only (BE9)";
+            why = "struct " + name + " has a base: fw reads a service struct whose body has Request and Response only";
             return false;
         }
         if (j >= s.size() || s[j] != '{') continue;
@@ -563,7 +538,8 @@ bool service_members(const std::string& s, const std::string& name, std::vector<
             }
             const std::size_t item_at = k;
             if (s.compare(k, 6, "struct") != 0 || k + 6 >= s.size() || !std::isspace(uc(s[k + 6]))) {
-                why = "struct " + name + " has more than Request and Response (\"" + trim(s.substr(k, 40)) + "\"): fw reads Request and Response only (BE9)";
+                why = "struct " + name + " has more than Request and Response (\"" + trim(s.substr(k, 40)) +
+                      "\"): fw reads Request and Response only";
                 return false;
             }
             k += 6;
@@ -573,11 +549,12 @@ bool service_members(const std::string& s, const std::string& name, std::vector<
             const std::string inner = s.substr(w0, k - w0);
             skip_ws();
             if (k < s.size() && s[k] == ':') {
-                why = "struct " + name + "::" + inner + " has a base: fw reads a struct whose body is its members only (BE9)";
+                why = "struct " + name + "::" + inner + " has a base: fw reads a struct whose body is its members only";
                 return false;
             }
             if ((inner != "Request" && inner != "Response") || k >= s.size() || s[k] != '{') {
-                why = "struct " + name + " has more than Request and Response (\"" + trim(s.substr(item_at, 40)) + "\"): fw reads Request and Response only (BE9)";
+                why = "struct " + name + " has more than Request and Response (\"" + trim(s.substr(item_at, 40)) +
+                      "\"): fw reads Request and Response only";
                 return false;
             }
             const bool is_req = inner == "Request";
@@ -593,7 +570,8 @@ bool service_members(const std::string& s, const std::string& name, std::vector<
                 res_struct_at = item_at;
             }
             std::size_t inner_close = 0;
-            if (!struct_body_members(s, k, name + "::" + inner, is_req ? req_out : res_out, why, &inner_close, is_req ? &req_at : &res_at))
+            if (!struct_body_members(s, k, name + "::" + inner, is_req ? req_out : res_out, why, &inner_close,
+                                     is_req ? &req_at : &res_at))
                 return false;
             k = inner_close + 1;
             skip_ws();
@@ -608,7 +586,7 @@ bool service_members(const std::string& s, const std::string& name, std::vector<
     return false;
 }
 
-// ---- A handler's declaration: which latest inputs it takes as fw::Optional (block editor plan 1.4b) ----
+// ---- A handler's declaration: which latest inputs it takes as fw::Optional ----
 // Where the body of `class <name>` or `struct <name>` opens (its definition, not a declaration); npos when the file has
 // none
 std::size_t class_body(const std::string& s, const std::string& name) {
@@ -616,7 +594,9 @@ std::size_t class_body(const std::string& s, const std::string& name) {
         const std::string pat = key + name;
         for (std::size_t i = s.find(pat); i != std::string::npos; i = s.find(pat, i + 1)) {
             const std::size_t j = i + pat.size();
-            if ((i > 0 && (std::isalnum(uc(s[i - 1])) || s[i - 1] == '_')) || (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_'))) continue;
+            if ((i > 0 && (std::isalnum(uc(s[i - 1])) || s[i - 1] == '_')) ||
+                (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')))
+                continue;
             const std::size_t k = s.find_first_of("{;()=", j);
             if (k != std::string::npos && s[k] == '{') return k;
         }
@@ -629,7 +609,7 @@ std::vector<std::string> parameters_of(const std::string& s, std::size_t open, s
     int depth = 0;
     std::size_t start = open + 1;
     for (std::size_t i = open + 1; i < close;) {
-        if ((s[i] == '"' || s[i] == '\'') && !separator(s, i)) {
+        if (literal_at(s, i)) {
             i = after_literal(s, i);
             continue;
         }
@@ -654,7 +634,7 @@ bool optional_param(std::string p) {
     if (starts_with(p, "fw::")) p = p.substr(4);
     return starts_with(p, "Optional<") || starts_with(p, "Optional <");
 }
-// fw::Context& first, bound to no port (§4.1)
+// fw::Context& first, bound to no port
 bool context_param(const std::string& p) {
     std::string t;
     for (const char c : p)
@@ -664,7 +644,8 @@ bool context_param(const std::string& p) {
 }
 // The parameters of each declaration of fn: directly in the body of class or struct cls ("operator()" its call
 // operator), or, cls empty, a function of the file (what a type comes before, and a body or ';' after)
-std::vector<std::vector<std::string>> declarations(const std::string& s, const std::string& cls, const std::string& fn, bool& no_class) {
+std::vector<std::vector<std::string>> declarations(const std::string& s, const std::string& cls, const std::string& fn,
+                                                   bool& no_class) {
     std::vector<std::vector<std::string>> out;
     std::size_t from = 0, to = s.size();
     no_class = false;
@@ -681,20 +662,23 @@ std::vector<std::vector<std::string>> declarations(const std::string& s, const s
         from = open + 1;
         to = close;
     }
-    static const std::vector<std::string> keywords = {"return", "else", "case", "throw", "new", "delete", "co_return", "co_await", "sizeof", "do"};
+    static const std::vector<std::string> keywords = {"return", "else",      "case",     "throw",  "new",
+                                                      "delete", "co_return", "co_await", "sizeof", "do"};
     const bool call_op = fn == "operator()";
     const std::string word = call_op ? "operator" : fn;
     int depth = 0;
     for (std::size_t i = from; i < to;) {
-        if ((s[i] == '"' || s[i] == '\'') && !separator(s, i)) {
+        if (literal_at(s, i)) {
             i = after_literal(s, i);
             continue;
         }
         const char c = s[i];
         if (!cls.empty() && (c == '{' || c == '(' || c == '[')) ++depth;
         if (!cls.empty() && (c == '}' || c == ')' || c == ']')) --depth;
-        const bool at_word = depth == 0 && s.compare(i, word.size(), word) == 0 && (i == 0 || !(std::isalnum(uc(s[i - 1])) || s[i - 1] == '_')) &&
-                             (i + word.size() >= s.size() || !(std::isalnum(uc(s[i + word.size()])) || s[i + word.size()] == '_'));
+        const bool at_word = depth == 0 && s.compare(i, word.size(), word) == 0 &&
+                             (i == 0 || !(std::isalnum(uc(s[i - 1])) || s[i - 1] == '_')) &&
+                             (i + word.size() >= s.size() ||
+                              !(std::isalnum(uc(s[i + word.size()])) || s[i + word.size()] == '_'));
         if (!at_word) {
             ++i;
             continue;
@@ -723,13 +707,16 @@ std::vector<std::vector<std::string>> declarations(const std::string& s, const s
         while (b > 0 && std::isspace(uc(s[b - 1]))) --b;
         std::size_t w = b;
         while (w > 0 && (std::isalnum(uc(s[w - 1])) || s[w - 1] == '_')) --w;
-        const bool typed = b > 0 && (std::isalnum(uc(s[b - 1])) || s[b - 1] == '_' || s[b - 1] == '>' || s[b - 1] == '&' || s[b - 1] == '*') &&
+        const bool typed = b > 0 &&
+                           (std::isalnum(uc(s[b - 1])) || s[b - 1] == '_' || s[b - 1] == '>' || s[b - 1] == '&' ||
+                            s[b - 1] == '*') &&
                            !one_of(keywords, s.substr(w, b - w));
         std::vector<Arg> ignored;
         std::size_t close = 0;
         if (k < s.size() && s[k] == '(' && typed && args_at(s, k, ignored, &close)) {
             const std::size_t after = s.find_first_not_of(" \t\r\n", close + 1);
-            if (after != std::string::npos && (s[after] == '{' || s[after] == ';' || s[after] == '=' || std::isalpha(uc(s[after]))))
+            if (after != std::string::npos &&
+                (s[after] == '{' || s[after] == ';' || s[after] == '=' || std::isalpha(uc(s[after]))))
                 out.push_back(parameters_of(s, k, close));
             i = close + 1;
             continue;
@@ -754,26 +741,32 @@ struct Reading {
         return false;
     }
     void where(const std::string& path, std::size_t at) { out.where.push_back({path, code.at(at)}); }
-    bool later(const std::string& what, const char* step) { return no(what + " is read by fw spec show from block editor plan " + step + " on"); }
     bool unknown(const std::string& word) {
-        return no("'" + word.substr(0, 40) + "' is not a word of fw's registrations: a macro of the project's own? (fw reads only what it can see)");
+        return no(
+            "'" + word.substr(0, 40) +
+            "' is not a word of fw's registrations: a macro of the project's own? (fw reads only what it can see)");
     }
     // A port tuple ("name", T, words...): its name, its type, and the role words this fw reads
     bool tuple(const Arg& a, const char* list, ViewPort& p, bool type_only = false) {
         const Head h = head(a);
         if (!h.word.empty() || !h.call || h.args.size() < 2) return unknown(a.text);
-        if (!unquote(h.args[0].text, p.name) || !is_identifier(p.name)) return no("a port's name is a string of a C++ name: " + h.args[0].text);
+        if (!unquote(h.args[0].text, p.name) || !is_identifier(p.name))
+            return no("a port's name is a string of a C++ name: " + h.args[0].text);
         p.type = types.view(h.args[1].text, scope);
         for (std::size_t i = 2; i < h.args.size(); ++i) {
             const Head w = head(h.args[i]);
             const std::string& word = w.word;
             if (starts_with(word, "TODO_")) continue;  // what fw scaffold could not know: not given
-            if (!w.call && !type_only && std::string(list) == "inputs" && (word == "trigger" || word == "latest" || word == "sync" || word == "inout")) {
+            if (!w.call && !type_only && std::string(list) == "inputs" &&
+                (word == "trigger" || word == "latest" || word == "sync" || word == "inout")) {
                 p.role = word;
-            } else if (!w.call && !type_only && std::string(list) == "resources" && (word == "read" || word == "write")) {
+            } else if (!w.call && !type_only && std::string(list) == "resources" &&
+                       (word == "read" || word == "write")) {
                 p.role = word;
             } else if (word == "QUEUE" && w.call && w.args.size() == 2) {
-                if (!digits(w.args[0].text)) return no("QUEUE(" + w.args[0].text + ", ...): a depth that is not a number is not read by this fw");
+                if (!digits(w.args[0].text))
+                    return no("QUEUE(" + w.args[0].text +
+                              ", ...): a depth that is not a number is not read by this fw");
                 p.queue_depth = w.args[0].text;
                 p.queue_policy = w.args[1].text;
             } else if (word == "MAX_WAIT" && w.call && w.args.size() == 1) {
@@ -782,13 +775,14 @@ struct Reading {
                 const std::string& x = h.args[i].text;
                 p.init = trim(x.substr(x.find('(') + 1, x.rfind(')') - x.find('(') - 1));
             } else if (word == "STREAM" && w.call && w.args.size() == 1) {
-                if (!digits(w.args[0].text)) return no("STREAM(" + w.args[0].text + "): a depth that is not a number is not read by this fw");
+                if (!digits(w.args[0].text))
+                    return no("STREAM(" + w.args[0].text + "): a depth that is not a number is not read by this fw");
                 p.stream = w.args[0].text;
             } else if (word == "NONBLOCKING" && !w.call && std::string(list) == "resources") {
                 p.nonblocking = true;
             } else if (word == "read_write" && !w.call && std::string(list) == "resources") {
                 p.role = word;
-            } else if (word == "COALESCE" && !w.call && std::string(list) == "inputs") {  // a filesystem plugin's (1.5b)
+            } else if (word == "COALESCE" && !w.call && std::string(list) == "inputs") {  // a filesystem plugin's
                 p.coalesce = true;
             } else if (word == "GUARANTEED" && !w.call && std::string(list) == "outputs") {
                 p.guaranteed = true;
@@ -799,7 +793,8 @@ struct Reading {
         return true;
     }
     static bool digits(const std::string& s) {
-        return !s.empty() && s.size() <= 9 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); });
+        return !s.empty() && s.size() <= 9 &&
+               std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); });
     }
     // USES("a", ...), EMITS("x", ...) of a handler
     bool options(const std::vector<Arg>& args, std::size_t from, ViewHandler& h, bool safe_stop = false) {
@@ -817,7 +812,8 @@ struct Reading {
                         h.uses.push_back(std::move(u));
                     }
                 }
-            } else if (o.word == "MAX_WAIT" && o.call && o.args.size() == 1 && (h.kind == "data" || h.kind == "sync" || h.kind == "reply" || h.kind == "serve")) {
+            } else if (o.word == "MAX_WAIT" && o.call && o.args.size() == 1 &&
+                       (h.kind == "data" || h.kind == "sync" || h.kind == "reply" || h.kind == "serve")) {
                 h.max_wait = o.args[0].text;
             } else if (o.word == "catchup" && !o.call && h.kind == "period") {
                 h.catchup = true;
@@ -825,9 +821,10 @@ struct Reading {
                 return unknown(args[i].text);
             }
         }
-        if (safe_stop) {  // what SAFE_STOP sends is what its outputs write to devices (spec §1.3)
+        if (safe_stop) {  // what SAFE_STOP sends is what its outputs write to devices
             for (const auto& e : h.emits) {
-                const auto o = std::find_if(v.outputs.begin(), v.outputs.end(), [&](const ViewPort& p) { return p.name == e; });
+                const auto o = std::find_if(v.outputs.begin(), v.outputs.end(),
+                                            [&](const ViewPort& p) { return p.name == e; });
                 if (o == v.outputs.end()) return no("SAFE_STOP sends '" + e + "', which is not an output");
                 o->device = true;
             }
@@ -837,23 +834,32 @@ struct Reading {
     }
     bool method(const Arg& a, ViewHandler& h) {
         const auto last = a.text.rfind("::");
-        if (a.text.empty() || a.text[0] != '&' || last == std::string::npos || !is_identifier(a.text.substr(last + 2))) return unknown(a.text);
+        if (a.text.empty() || a.text[0] != '&' || last == std::string::npos || !is_identifier(a.text.substr(last + 2)))
+            return unknown(a.text);
         h.method = a.text.substr(last + 2);
         return true;
     }
     bool block(const Found& f) {
         const std::string& m = f.macro;
-        v.kind = m == "FW_REGISTER_DRIVER" ? "driver" : m == "FW_REGISTER_DEVICE" ? "device"
-                 : starts_with(m, "FW_REGISTER_BT_ACTION") ? "bt_action" : starts_with(m, "FW_REGISTER_BT_CONDITION") ? "bt_condition"
-                 : starts_with(m, "FW_REGISTER_ALGORITHM") ? "algorithm" : m == "FW_REGISTER_MCAP_DRIVER" ? "mcap_driver"
-                 : m == "FW_REGISTER_ROS_INPUT" ? "ros_input" : m == "FW_REGISTER_ROS_OUTPUT" ? "ros_output" : m == "FW_REGISTER_TF_OUTPUT" ? "tf_output"
-                 : m == "FW_REGISTER_ROS_SERVICE_IN" ? "ros_service_in" : m == "FW_REGISTER_ROS_SERVICE_OUT" ? "ros_service_out" : "fs_plugin";
-        // A ROS service (1.5a): its .srv, and ROS_SERVICE_IN's function for a call that does not end ok
+        v.kind = m == "FW_REGISTER_DRIVER"                    ? "driver"
+                 : m == "FW_REGISTER_DEVICE"                  ? "device"
+                 : starts_with(m, "FW_REGISTER_BT_ACTION")    ? "bt_action"
+                 : starts_with(m, "FW_REGISTER_BT_CONDITION") ? "bt_condition"
+                 : starts_with(m, "FW_REGISTER_ALGORITHM")    ? "algorithm"
+                 : m == "FW_REGISTER_MCAP_DRIVER"             ? "mcap_driver"
+                 : m == "FW_REGISTER_ROS_INPUT"               ? "ros_input"
+                 : m == "FW_REGISTER_ROS_OUTPUT"              ? "ros_output"
+                 : m == "FW_REGISTER_TF_OUTPUT"               ? "tf_output"
+                 : m == "FW_REGISTER_ROS_SERVICE_IN"          ? "ros_service_in"
+                 : m == "FW_REGISTER_ROS_SERVICE_OUT"         ? "ros_service_out"
+                                                              : "fs_plugin";
+        // A ROS service: its .srv, and ROS_SERVICE_IN's function for a call that does not end ok
         if (v.kind == "ros_service_in" || v.kind == "ros_service_out") {
-            if (f.args.size() < 2 || f.args.size() > (v.kind == "ros_service_in" ? 3u : 2u)) return unknown(f.args.back().text);
+            if (f.args.size() < 2 || f.args.size() > (v.kind == "ros_service_in" ? 3u : 2u))
+                return unknown(f.args.back().text);
             v.srv = types.srv_view(f.args[1].text, scope);
             // fw writes a ROS service's C++ itself, so check takes its ID only: a file's own spelling (using Trigger =
-            // std_srvs::srv::Trigger) is not kept once the ID is known (the difference test, block editor plan 1.8c)
+            // std_srvs::srv::Trigger) is not kept once the ID is known (the difference test)
             if (!v.srv.id.empty()) v.srv.cpp.clear();
             where("/srv", f.args[1].at);
             if (f.args.size() == 3) {
@@ -867,13 +873,14 @@ struct Reading {
             return true;
         }
         const bool cls = ends_with(m, "_CLASS");
-        if (v.kind == "algorithm" || v.kind == "bt_action" || v.kind == "bt_condition") v.form = cls ? "class" : "function";
+        if (v.kind == "algorithm" || v.kind == "bt_action" || v.kind == "bt_condition")
+            v.form = cls ? "class" : "function";
         std::vector<std::pair<std::string, std::string>> watchdogs;  // port, duration
         for (std::size_t i = 1; i < f.args.size(); ++i) {
             const Arg& a = f.args[i];
             const Head c = head(a);
             const std::string& w = c.word;
-            if (w == "ONE_INSTANCE" && !c.call && v.kind == "fs_plugin") {  // the one clause without parentheses (1.5b)
+            if (w == "ONE_INSTANCE" && !c.call && v.kind == "fs_plugin") {  // the one clause without parentheses
                 v.one_instance = true;
                 where("/one_instance", a.at);
                 continue;
@@ -941,12 +948,22 @@ struct Reading {
                 if (!method(c.args[1], h) || !options(c.args, 2, h)) return false;
                 where("/handlers/" + std::to_string(v.handlers.size()), a.at);
                 v.handlers.push_back(std::move(h));
-            } else if ((w == "ON_EOS" || w == "ON_CONFIGURE" || w == "ON_ACTIVATE" || w == "ON_DEACTIVATE" || w == "ON_CLEANUP" || w == "ON_READ" ||
-                        w == "ON_TICK" || w == "ON_START" || w == "ON_RUNNING" || w == "ON_HALTED" || w == "SAFE_STOP") && !c.args.empty()) {
+            } else if ((w == "ON_EOS" || w == "ON_CONFIGURE" || w == "ON_ACTIVATE" || w == "ON_DEACTIVATE" ||
+                        w == "ON_CLEANUP" || w == "ON_READ" || w == "ON_TICK" || w == "ON_START" || w == "ON_RUNNING" ||
+                        w == "ON_HALTED" || w == "SAFE_STOP") &&
+                       !c.args.empty()) {
                 ViewHandler h;
-                h.kind = w == "SAFE_STOP" ? "safe_stop" : w == "ON_EOS" ? "eos" : w == "ON_CONFIGURE" ? "configure" : w == "ON_ACTIVATE" ? "activate"
-                         : w == "ON_DEACTIVATE" ? "deactivate" : w == "ON_CLEANUP" ? "cleanup" : w == "ON_READ" ? "read" : w == "ON_TICK" ? "tick"
-                         : w == "ON_START" ? "start" : w == "ON_RUNNING" ? "running" : "halted";
+                h.kind = w == "SAFE_STOP"       ? "safe_stop"
+                         : w == "ON_EOS"        ? "eos"
+                         : w == "ON_CONFIGURE"  ? "configure"
+                         : w == "ON_ACTIVATE"   ? "activate"
+                         : w == "ON_DEACTIVATE" ? "deactivate"
+                         : w == "ON_CLEANUP"    ? "cleanup"
+                         : w == "ON_READ"       ? "read"
+                         : w == "ON_TICK"       ? "tick"
+                         : w == "ON_START"      ? "start"
+                         : w == "ON_RUNNING"    ? "running"
+                                                : "halted";
                 if (!method(c.args[0], h) || !options(c.args, 1, h, w == "SAFE_STOP")) return false;
                 if (v.kind == "bt_action" && (w == "ON_START" || w == "ON_RUNNING" || w == "ON_HALTED")) {
                     v.kind = "bt_stateful";
@@ -959,16 +976,20 @@ struct Reading {
                 if (!unquote(c.args[0].text, port)) return unknown(c.args[0].text);
                 watchdogs.push_back({port, c.args[1].text});
             } else if ((w == "CALLS" || w == "SERVES") && c.args.size() >= 2) {
-                // (port, Srv[, MAX_INFLIGHT(n)][, TIMEOUT(t)]), &C::fn, options (block editor plan 1.4c)
+                // (port, Srv[, MAX_INFLIGHT(n)][, TIMEOUT(t)]), &C::fn, options
                 const Head t = head(c.args[0]);
                 ViewCall call;
                 if (!t.word.empty() || !t.call || t.args.size() < 2) return unknown(c.args[0].text);
-                if (!unquote(t.args[0].text, call.name) || !is_identifier(call.name)) return no("a port's name is a string of a C++ name: " + t.args[0].text);
+                if (!unquote(t.args[0].text, call.name) || !is_identifier(call.name))
+                    return no("a port's name is a string of a C++ name: " + t.args[0].text);
                 call.srv = types.srv_view(t.args[1].text, scope);
                 for (std::size_t k = 2; k < t.args.size(); ++k) {
                     const Head o = head(t.args[k]);
-                    if (w == "CALLS" && o.word == "MAX_INFLIGHT" && o.call && o.args.size() == 1 && digits(o.args[0].text)) call.max_inflight = o.args[0].text;
-                    else if (w == "CALLS" && o.word == "TIMEOUT" && o.call && o.args.size() == 1) call.timeout = o.args[0].text;
+                    if (w == "CALLS" && o.word == "MAX_INFLIGHT" && o.call && o.args.size() == 1 &&
+                        digits(o.args[0].text))
+                        call.max_inflight = o.args[0].text;
+                    else if (w == "CALLS" && o.word == "TIMEOUT" && o.call && o.args.size() == 1)
+                        call.timeout = o.args[0].text;
                     else return unknown(t.args[k].text);
                 }
                 ViewHandler h;
@@ -984,7 +1005,8 @@ struct Reading {
                 for (const auto& x : c.args) {
                     const Head o = head(x);
                     SpecOptions& op = v.options;
-                    if (o.word == "THREADS" && o.call && o.args.size() == 1 && digits(o.args[0].text)) op.threads = o.args[0].text;
+                    if (o.word == "THREADS" && o.call && o.args.size() == 1 && digits(o.args[0].text))
+                        op.threads = o.args[0].text;
                     else if (o.word == "FW_REENTRANT" && !o.call) op.reentrant = true;
                     else if (o.word == "RESTART_PROCESS" && !o.call) op.restart_process = true;
                     else if (o.word == "SYNC_EXACT" && !o.call) op.sync_exact = true;
@@ -1007,82 +1029,103 @@ struct Reading {
             }
         }
         for (const auto& [port, d] : watchdogs) {
-            const auto in = std::find_if(v.inputs.begin(), v.inputs.end(), [&](const ViewPort& p) { return p.name == port; });
+            const auto in = std::find_if(v.inputs.begin(), v.inputs.end(),
+                                         [&](const ViewPort& p) { return p.name == port; });
             if (in == v.inputs.end()) return no("WATCHDOG of '" + port + "', which is not an input");
             in->watchdog = d;
         }
         // SYNC_TIMEOUT's ports are ON_SYNC's group
         for (auto& h : v.handlers)
             if (h.kind == "sync_timeout") {
-                const auto g = std::find_if(v.handlers.begin(), v.handlers.end(), [](const ViewHandler& x) { return x.kind == "sync"; });
+                const auto g = std::find_if(v.handlers.begin(), v.handlers.end(),
+                                            [](const ViewHandler& x) { return x.kind == "sync"; });
                 if (g == v.handlers.end()) return no("SYNC_TIMEOUT without ON_SYNC, the group it waits for");
                 h.triggers = g->triggers;
             }
         // A driver's parameters are its PARAMS, not an input
         return optionals();
     }
-    // Which latest inputs each handler takes as fw::Optional, from its declaration in the file (block editor plan
-    // 1.4b): a handler's uses; a function's or operator()'s inputs (fw_spec 1.1)
+    // Which latest inputs each handler takes as fw::Optional, from its declaration in the file: a handler's
+    // uses; a function's or operator()'s inputs
     bool optionals() {
         auto latest = [&](const std::string& port) {
-            return std::any_of(v.inputs.begin(), v.inputs.end(), [&](const ViewPort& p) { return p.name == port && p.role == "latest"; });
+            return std::any_of(v.inputs.begin(), v.inputs.end(),
+                               [&](const ViewPort& p) { return p.name == port && p.role == "latest"; });
         };
         // The parameters of fn, after an fw::Context& first; false when it is not declared, or declared in two ways
-        auto params = [&](const std::string& cls, const std::string& fn, const std::string& port, std::vector<std::string>& out) {
+        auto params = [&](const std::string& cls, const std::string& fn, const std::string& port,
+                          std::vector<std::string>& out) {
             bool no_class = false;
             const auto found = declarations(code.text, cls, fn, no_class);
             const std::string who = cls.empty() ? fn : cls + "::" + fn;
-            if (no_class) return no("class " + cls + " is not in this file, and whether it takes '" + port + "' as fw::Optional is read from its declarations");
-            if (found.empty()) return no(who + " is not declared in this file, and whether it takes '" + port + "' as fw::Optional is read from its declaration");
+            if (no_class)
+                return no("class " + cls + " is not in this file, and whether it takes '" + port +
+                          "' as fw::Optional is read from its declarations");
+            if (found.empty())
+                return no(who + " is not declared in this file, and whether it takes '" + port +
+                          "' as fw::Optional is read from its declaration");
             std::vector<std::vector<bool>> ways;
             for (const auto& ps : found) {
                 std::vector<bool> w;
-                for (std::size_t k = !ps.empty() && context_param(ps[0]) ? 1 : 0; k < ps.size(); ++k) w.push_back(optional_param(ps[k]));
+                for (std::size_t k = !ps.empty() && context_param(ps[0]) ? 1 : 0; k < ps.size(); ++k)
+                    w.push_back(optional_param(ps[k]));
                 ways.push_back(w);
             }
             if (std::any_of(ways.begin(), ways.end(), [&](const std::vector<bool>& w) { return w != ways[0]; }))
-                return no(who + " is declared with other parameters too (an overload?): which one fw calls is the build's to say");
+                return no(
+                    who +
+                    " is declared with other parameters too (an overload?): which one fw calls is the build's to say");
             out = found[0];
             if (!out.empty() && context_param(out[0])) out.erase(out.begin());
             return true;
         };
         const bool function = v.form == "function";
-        const bool call_operator = v.kind == "algorithm" && v.form == "class" && std::none_of(v.handlers.begin(), v.handlers.end(), [](const ViewHandler& h) {
-                                       return h.kind == "data" || h.kind == "sync" || h.kind == "sync_timeout" || h.kind == "period" || h.kind == "emergency";
+        const bool call_operator = v.kind == "algorithm" && v.form == "class" &&
+                                   std::none_of(v.handlers.begin(), v.handlers.end(), [](const ViewHandler& h) {
+                                       return h.kind == "data" || h.kind == "sync" || h.kind == "sync_timeout" ||
+                                              h.kind == "period" || h.kind == "emergency";
                                    });
-        if (function || call_operator) {  // its inputs, resources and outputs in their order (§4.4)
-            const auto first = std::find_if(v.inputs.begin(), v.inputs.end(), [](const ViewPort& p) { return p.role == "latest"; });
+        if (function || call_operator) {  // its inputs, resources and outputs in their order
+            const auto first = std::find_if(v.inputs.begin(), v.inputs.end(),
+                                            [](const ViewPort& p) { return p.role == "latest"; });
             if (first != v.inputs.end()) {
                 std::vector<std::string> ps;
                 if (!params(function ? "" : v.name, function ? v.name : "operator()", first->name, ps)) return false;
                 if (ps.size() != v.inputs.size() + v.resources.size() + v.outputs.size())
-                    return no((function ? v.name : "operator()") + " has " + std::to_string(ps.size()) + " parameters for " +
+                    return no((function ? v.name : "operator()") + " has " + std::to_string(ps.size()) +
+                              " parameters for " +
                               std::to_string(v.inputs.size() + v.resources.size() + v.outputs.size()) + " ports");
                 for (std::size_t i = 0; i < v.inputs.size(); ++i)
                     if (v.inputs[i].role == "latest") v.inputs[i].optional = optional_param(ps[i]);
             }
         }
         for (auto& h : v.handlers) {
-            const auto first = std::find_if(h.uses.begin(), h.uses.end(), [&](const ViewUse& u) { return latest(u.port); });
+            const auto first = std::find_if(h.uses.begin(), h.uses.end(),
+                                            [&](const ViewUse& u) { return latest(u.port); });
             if (first == h.uses.end()) continue;
             std::vector<std::string> ps;
             if (!params(v.name, h.method, first->port, ps)) return false;
-            // Before its USES: its trigger's (§4.1): a data or emergency handler's port, a sync group's, SAFE_STOP's
+            // Before its USES: its trigger's: a data or emergency handler's port, a sync group's, SAFE_STOP's
             // fw::StopReason, a device's fw::ReadContext&
-            const std::size_t lead = h.kind == "data" || h.kind == "emergency" || h.kind == "safe_stop" || h.kind == "read" || h.kind == "reply" ? 1
-                                     : h.kind == "serve"                                                                                        ? 2
-                                     : h.kind == "sync" || h.kind == "sync_timeout"                                                             ? h.triggers.size()
-                                                                                                                                                : 0;
-            // A call port in USES is a permission to call, not a parameter (§4.1)
+            const std::size_t lead = h.kind == "data" || h.kind == "emergency" || h.kind == "safe_stop" ||
+                                             h.kind == "read" || h.kind == "reply"
+                                         ? 1
+                                     : h.kind == "serve"                            ? 2
+                                     : h.kind == "sync" || h.kind == "sync_timeout" ? h.triggers.size()
+                                                                                    : 0;
+            // A call port in USES is a permission to call, not a parameter
             auto calls = [&](const std::string& port) {
                 return std::any_of(v.calls.begin(), v.calls.end(), [&](const ViewCall& c) { return c.name == port; });
             };
-            const std::size_t bound = static_cast<std::size_t>(std::count_if(h.uses.begin(), h.uses.end(), [&](const ViewUse& u) { return !calls(u.port); }));
-            const std::size_t sent = h.kind == "safe_stop" ? static_cast<std::size_t>(std::count_if(v.outputs.begin(), v.outputs.end(), [](const ViewPort& o) { return o.device; }))
+            const std::size_t bound = static_cast<std::size_t>(
+                std::count_if(h.uses.begin(), h.uses.end(), [&](const ViewUse& u) { return !calls(u.port); }));
+            const std::size_t sent = h.kind == "safe_stop" ? static_cast<std::size_t>(std::count_if(
+                                                                 v.outputs.begin(), v.outputs.end(),
+                                                                 [](const ViewPort& o) { return o.device; }))
                                                            : h.emits.size();
             if (ps.size() != lead + bound + sent)
-                return no(h.method + " has " + std::to_string(ps.size()) + " parameters for " + std::to_string(lead + bound + sent) +
-                          " (its trigger, then USES, then EMITS)");
+                return no(h.method + " has " + std::to_string(ps.size()) + " parameters for " +
+                          std::to_string(lead + bound + sent) + " (its trigger, then USES, then EMITS)");
             for (std::size_t k = 0, at = lead; k < h.uses.size(); ++k) {
                 if (calls(h.uses[k].port)) continue;
                 if (latest(h.uses[k].port)) h.uses[k].optional = optional_param(ps[at]);
@@ -1091,23 +1134,27 @@ struct Reading {
         }
         return true;
     }
-    // FW_ENUM(T, "id", names...) and its enum class (§4.13, block editor plan 1.6c): its names only; values given in
+    // FW_ENUM(T, "id", names...) and its enum class: its names only; values given in
     // C++ (A = 3) or an underlying type have no place in a spec
     bool enumeration(const Found& f, const std::string& cpp) {
         const auto last = cpp.rfind("::");
         v.kind = "enum";
         v.name = out.name;
-        v.ns = last == std::string::npos ? "" : cpp.substr(starts_with(cpp, "::") ? 2 : 0, last - (starts_with(cpp, "::") ? 2 : 0));
+        v.ns = last == std::string::npos
+                   ? ""
+                   : cpp.substr(starts_with(cpp, "::") ? 2 : 0, last - (starts_with(cpp, "::") ? 2 : 0));
         if (f.args.size() < 3 || !unquote(trim(f.args[1].text), v.id)) return unknown(f.args.back().text);
         for (std::size_t k = 2; k < f.args.size(); ++k) v.values.push_back(trim(f.args[k].text));
         where("/values", f.args[2].at);
         const std::string& s = code.text;
-        for (std::size_t i = s.find("enum class " + v.name); i != std::string::npos; i = s.find("enum class " + v.name, i + 1)) {
+        for (std::size_t i = s.find("enum class " + v.name); i != std::string::npos;
+             i = s.find("enum class " + v.name, i + 1)) {
             std::size_t j = i + 11 + v.name.size();
             if (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')) continue;
             const auto open = s.find_first_of("{;", j);
             if (open == std::string::npos || s[open] == ';') continue;  // a declaration, not the definition
-            if (trim(s.substr(j, open - j)).rfind(':', 0) == 0) return no("enum class " + v.name + " names its underlying type, which a spec has no place for");
+            if (trim(s.substr(j, open - j)).rfind(':', 0) == 0)
+                return no("enum class " + v.name + " names its underlying type, which a spec has no place for");
             const auto close = s.find('}', open);
             if (close == std::string::npos) return no("enum class " + v.name + " does not close");
             std::vector<std::string> names;
@@ -1117,18 +1164,20 @@ struct Reading {
                     const std::string e = trim(s.substr(from, k - from));
                     from = k + 1;
                     if (e.empty()) continue;
-                    if (!is_identifier(e)) return no("enum class " + v.name + "'s " + e.substr(0, 30) + " has a value of its own, which a spec has no place for");
+                    if (!is_identifier(e))
+                        return no("enum class " + v.name + "'s " + e.substr(0, 30) +
+                                  " has a value of its own, which a spec has no place for");
                     names.push_back(e);
                 }
             if (names != v.values)
-                return no("FW_ENUM lists " + joined(v.values, ", ") + ", and enum class " + v.name + " has " + joined(names, ", ") +
-                          ": a spec's values are both");
+                return no("FW_ENUM lists " + joined(v.values, ", ") + ", and enum class " + v.name + " has " +
+                          joined(names, ", ") + ": a spec's values are both");
             return true;
         }
         return no("enum class " + v.name + " is not in this file");
     }
-    // A service struct (fw_spec 1.3, block editor plan 2a.1): paired FW_REGISTER_TYPE(<Outer>::Request, "<pkg>/<Name>_Request")
-    // and FW_REGISTER_TYPE(<Outer>::Response, "<pkg>/<Name>_Response"), with `struct <Name> { struct Request{...}; struct Response{...}; };`.
+    // A service struct: paired FW_REGISTER_TYPE(<Outer>::Request, "<pkg>/<Name>_Request")
+    // and FW_REGISTER_TYPE(<Outer>::Response, "<pkg>/<Name>_Response"); Request and Response are inside struct <Name>.
     bool service(const Found& req_f, const Found& res_f, const std::string& outer_cpp) {
         const std::string clean = starts_with(outer_cpp, "::") ? outer_cpp.substr(2) : outer_cpp;
         const auto last = clean.rfind("::");
@@ -1138,14 +1187,16 @@ struct Reading {
         out.kind = "service";
         out.name = v.name;
         if (req_f.args.size() != 2 || res_f.args.size() != 2)
-            return no("a service's Request or Response has a third argument (wire or VIEW), which fw_spec's service has no place for");
+            return no(
+                "a service's Request or Response has a third argument (wire or VIEW), which fw_spec's service has no place for");
         std::string req_id, res_id;
         if (!unquote(req_f.args[1].text, req_id)) return unknown(req_f.args[1].text);
         if (!unquote(res_f.args[1].text, res_id)) return unknown(res_f.args[1].text);
         const std::string req_suffix = "/" + v.name + "_Request", res_suffix = "/" + v.name + "_Response";
         if (!ends_with(req_id, req_suffix) || !ends_with(res_id, res_suffix) ||
             req_id.substr(0, req_id.size() - 8) != res_id.substr(0, res_id.size() - 9))
-            return no("its Request and Response IDs (" + req_id + ", " + res_id + ") are not <pkg>/" + v.name + "_Request and _Response");
+            return no("its Request and Response IDs (" + req_id + ", " + res_id + ") are not <pkg>/" + v.name +
+                      "_Request and _Response");
         const std::string req_cpp = clean + "::Request", res_cpp = clean + "::Response";
         for (const auto& t : all) {
             if (!one_of(kTraitMacros, t.macro) || t.args.empty()) continue;
@@ -1158,9 +1209,11 @@ struct Reading {
         std::vector<std::size_t> req_at, res_at;
         std::size_t req_struct_at = 0, res_struct_at = 0;
         std::string why;
-        if (!service_members(code.text, v.name, req_members, res_members, req_at, res_at, req_struct_at, res_struct_at, why)) return no(why);
-        auto fill = [&](const char* key, const std::vector<std::array<std::string, 3>>& mems, const std::vector<std::size_t>& offs,
-                        std::size_t struct_at, std::vector<ViewField>& dst) {
+        if (!service_members(code.text, v.name, req_members, res_members, req_at, res_at, req_struct_at, res_struct_at,
+                             why))
+            return no(why);
+        auto fill = [&](const char* key, const std::vector<std::array<std::string, 3>>& mems,
+                        const std::vector<std::size_t>& offs, std::size_t struct_at, std::vector<ViewField>& dst) {
             where(std::string("/") + key, struct_at);
             for (std::size_t i = 0; i < mems.size(); ++i) {
                 const auto& mem = mems[i];
@@ -1189,14 +1242,14 @@ struct Reading {
             if (m == "FW_ENUM") out.name = at == std::string::npos ? first : first.substr(at + 2);
             else if (!unquote(first, out.name)) out.name = first;
             if (m == "FW_ENUM") return enumeration(f, first);
-            // A file validator (1.5c): its name and its function
             v.kind = "file_validator";
             v.name = out.name;
             if (f.args.size() != 2 || !unquote(first, v.name)) return unknown(f.args.back().text);
             std::string fn = trim(f.args[1].text);
             if (starts_with(fn, "&")) fn = trim(fn.substr(1));
             if (starts_with(fn, "::")) fn = fn.substr(2);
-            if (!is_identifier(fn)) return no("its function '" + fn + "' is not a C++ name fw reads (a qualified name is not)");
+            if (!is_identifier(fn))
+                return no("its function '" + fn + "' is not a C++ name fw reads (a qualified name is not)");
             v.function = fn;
             where("/function", f.args[1].at);
             return true;
@@ -1205,24 +1258,29 @@ struct Reading {
         const std::string cpp = trim(f.args[0].text);
         const auto last = cpp.rfind("::");
         v.name = last == std::string::npos ? cpp : cpp.substr(last + 2);
-        v.ns = last == std::string::npos ? "" : cpp.substr(starts_with(cpp, "::") ? 2 : 0, last - (starts_with(cpp, "::") ? 2 : 0));
+        v.ns = last == std::string::npos
+                   ? ""
+                   : cpp.substr(starts_with(cpp, "::") ? 2 : 0, last - (starts_with(cpp, "::") ? 2 : 0));
         out.name = v.name;
-        // FW_COW_TYPE (at global scope, as cpp) and FW_TILE_* (in its namespace, by its name) of this type (1.6c)
+        // FW_COW_TYPE (at global scope, as cpp) and FW_TILE_* (in its namespace, by its name) of this type
         std::vector<const Found*> traits;
         for (const auto& t : all)
             if (one_of(kTraitMacros, t.macro) && !t.args.empty() &&
-                (trim(t.args[0].text) == cpp || trim(t.args[0].text) == v.name || "::" + trim(t.args[0].text) == cpp || trim(t.args[0].text) == "::" + cpp))
+                (trim(t.args[0].text) == cpp || trim(t.args[0].text) == v.name || "::" + trim(t.args[0].text) == cpp ||
+                 trim(t.args[0].text) == "::" + cpp))
                 traits.push_back(&t);
         if (!traits.empty() && v.kind != "type") return no(traits[0]->macro + " is a type's, not a " + v.kind + "'s");
-        // A struct inside another: a service's Request or Response (§4.3); fw writes a struct in a namespace
-        if (const auto outer = v.ns.rfind("::"); !v.ns.empty() && declares_struct(code.text, outer == std::string::npos ? v.ns : v.ns.substr(outer + 2)))
-            return no(cpp + " is a struct inside " + v.ns + ", as a service's Request and Response are: fw writes one in a namespace, and a "
-                      "service struct of the project's own from block editor plan 2a on");
+        // A struct inside another: a service's Request or Response; fw writes a struct in a namespace
+        if (const auto outer = v.ns.rfind("::");
+            !v.ns.empty() && declares_struct(code.text, outer == std::string::npos ? v.ns : v.ns.substr(outer + 2)))
+            return no(cpp + " is a struct inside " + v.ns +
+                      ", as a service's Request and Response are: fw writes the "
+                      "service's own struct");
         std::vector<std::array<std::string, 3>> members;
         std::string why;
         if (!struct_members(code.text, v.name, members, why)) return no(why);
         // A member's type: its FieldType, with the file's spelling where fw writes that otherwise; only its C++ when it
-        // has none (fw_spec 1.2, block editor plan 1.6a). A parameter's is read from YAML by its FieldType.
+        // has none. A parameter's is read from YAML by its FieldType.
         auto typed = [&](const std::array<std::string, 3>& mem, ViewField& x) {
             const std::string& spelling = mem[0];
             x.type = {field_type_of(spelling, [&](const std::string& c) { return types.id_of(c, scope); }), ""};
@@ -1233,15 +1291,19 @@ struct Reading {
             if (x.type.id.empty() || !field_shape(x.type.id, shape, bad)) x.type = {"", spelling};
             else if (field_cpp(shape, fw_names) != spelling) x.type.cpp = spelling;
             if (v.kind == "type") return true;
-            if (x.type.id.empty()) return no("the " + v.kind + " field " + mem[1] + " is of C++ type " + spelling + ", which fw_spec has no FieldType for");
-            return shape.scalar() || (v.kind == "params" && shape.base.find('/') == std::string::npos) || no("the " + v.kind + " field " + mem[1] + " is of type " + shape.base + ", which is no parameter's");
+            if (x.type.id.empty())
+                return no("the " + v.kind + " field " + mem[1] + " is of C++ type " + spelling +
+                          ", which fw_spec has no FieldType for");
+            return shape.scalar() || (v.kind == "params" && shape.base.find('/') == std::string::npos) ||
+                   no("the " + v.kind + " field " + mem[1] + " is of type " + shape.base + ", which is no parameter's");
         };
         if (v.kind == "type") {
-            if (f.args.size() < 2 || !unquote(f.args[1].text, v.id)) return unknown(f.args.size() < 2 ? cpp : f.args[1].text);
-            v.store = stores(code.text, v.name);  // fw_save and fw_load declared with it (1.6c)
+            if (f.args.size() < 2 || !unquote(f.args[1].text, v.id))
+                return unknown(f.args.size() < 2 ? cpp : f.args[1].text);
+            v.store = stores(code.text, v.name);  // fw_save and fw_load declared with it
             if (f.args.size() > 2) {
                 const Head third = head(f.args[2]);
-                if (third.word == "VIEW") {  // VIEW(msg, &fn) (1.6c)
+                if (third.word == "VIEW") {  // VIEW(msg, &fn)
                     if (third.args.size() != 2) return unknown(f.args[2].text);
                     v.view_msg = types.view(third.args[0].text, scope);
                     std::string fn = trim(third.args[1].text);
@@ -1265,8 +1327,8 @@ struct Reading {
                 std::vector<std::string> listed;
                 for (std::size_t k = 1; k < t->args.size(); ++k) listed.push_back(trim(t->args[k].text));
                 if (listed != names)
-                    return no(t->macro + " lists " + joined(listed, ", ") + ", and struct " + v.name + "'s members are " + joined(names, ", ") +
-                              ": it lists every member, in order");
+                    return no(t->macro + " lists " + joined(listed, ", ") + ", and struct " + v.name +
+                              "'s members are " + joined(names, ", ") + ": it lists every member, in order");
                 if (t->macro == "FW_COW_TYPE") v.cow = true;
                 else v.tile = "checked";
             }
@@ -1278,7 +1340,7 @@ struct Reading {
             return true;
         }
         // FIELD(m, DEFAULT(v), RANGE(lo, hi), UNIT("u"), DESC("text"), KEY("k")), on its own or in a GROUP("g",
-        // PERSIST(ask|never), APPLY(immediate), FIELD...) (block editor plan 1.6b)
+        // PERSIST(ask|never), APPLY(immediate), FIELD...)
         std::vector<std::string> listed;
         auto read_field = [&](const Arg& arg, const std::string& group) {
             const Head field = head(arg);
@@ -1291,7 +1353,7 @@ struct Reading {
             for (std::size_t k = 1; k < field.args.size(); ++k) {
                 const Head o = head(field.args[k]);
                 if (o.word == "DEFAULT" && !o.args.empty() && v.kind == "params") {
-                    // DEFAULT(...) takes all its arguments: a list's {1.0, 2.0} has a comma only parentheses would group
+                    // DEFAULT(...) takes all its arguments: a list's {1.0, 2.0} has a comma nothing groups
                     std::vector<std::string> parts;
                     for (const auto& a : o.args) parts.push_back(trim(a.text));
                     x.value = joined(parts, ", ");
@@ -1299,10 +1361,13 @@ struct Reading {
                     x.min = trim(o.args[0].text);
                     x.max = trim(o.args[1].text);
                     if (!json_number(x.min) || !json_number(x.max))
-                        return no("RANGE(" + x.min + ", " + x.max + ") of " + name + " is not two numbers as written: fw_spec's min and max are numbers");
+                        return no("RANGE(" + x.min + ", " + x.max + ") of " + name +
+                                  " is not two numbers as written: fw_spec's min and max are numbers");
                 } else if ((o.word == "UNIT" || o.word == "DESC" || o.word == "KEY") && o.args.size() == 1) {
                     std::string& to = o.word == "UNIT" ? x.unit : o.word == "DESC" ? x.desc : x.key;
-                    if (!unquote(trim(o.args[0].text), to)) return no(o.word + "(" + o.args[0].text.substr(0, 40) + ") of " + name + " is not a string literal");
+                    if (!unquote(trim(o.args[0].text), to))
+                        return no(o.word + "(" + o.args[0].text.substr(0, 40) + ") of " + name +
+                                  " is not a string literal");
                 } else {
                     return unknown(field.args[k].text);
                 }
@@ -1319,11 +1384,15 @@ struct Reading {
                 continue;
             }
             ViewGroup g;
-            if (!item.call || item.args.empty() || !unquote(trim(item.args[0].text), g.name)) return unknown(f.args[i].text);
+            if (!item.call || item.args.empty() || !unquote(trim(item.args[0].text), g.name))
+                return unknown(f.args[i].text);
             for (std::size_t k = 1; k < item.args.size(); ++k) {
                 const Head o = head(item.args[k]);
-                if (o.word == "PERSIST" && o.args.size() == 1 && (trim(o.args[0].text) == "ask" || trim(o.args[0].text) == "never")) g.persist = trim(o.args[0].text);
-                else if (o.word == "APPLY" && o.args.size() == 1 && trim(o.args[0].text) == "immediate") g.apply_immediate = true;
+                if (o.word == "PERSIST" && o.args.size() == 1 &&
+                    (trim(o.args[0].text) == "ask" || trim(o.args[0].text) == "never"))
+                    g.persist = trim(o.args[0].text);
+                else if (o.word == "APPLY" && o.args.size() == 1 && trim(o.args[0].text) == "immediate")
+                    g.apply_immediate = true;
                 else if (!read_field(item.args[k], g.name)) return false;
             }
             if (std::any_of(v.groups.begin(), v.groups.end(), [&](const ViewGroup& x) { return x.name == g.name; }))
@@ -1333,14 +1402,15 @@ struct Reading {
         }
         for (const auto& mem : members)
             if (std::find(listed.begin(), listed.end(), mem[1]) == listed.end())
-                return no("struct " + v.name + " has a member its " + (v.kind == "params" ? "FW_PARAMS" : "FW_HARDWARE") + " does not list (" + mem[1] +
+                return no("struct " + v.name + " has a member its " +
+                          (v.kind == "params" ? "FW_PARAMS" : "FW_HARDWARE") + " does not list (" + mem[1] +
                           "): a spec's fields are all its members");
         return true;
     }
 };
 }  // namespace
 
-// A message of the project's own (block editor plan 1.6d): its constants and its fields, as fw writes them; a field's
+// A message of the project's own: its constants and its fields, as fw writes them; a field's
 // default value (float64 x 1.0), or a string constant not in quotes, has no place in a spec
 Shown show_msg(const std::string& root, const std::string& rel, const std::string& text) {
     Shown s;
@@ -1384,7 +1454,8 @@ Shown show_msg(const std::string& root, const std::string& rel, const std::strin
             if (!msg_constant_name(c.name)) return no(n, "'" + c.name + "' is not a constant's name rosidl takes");
             std::string why;
             c.value = msg_constant_value(type, value, quoted, why);
-            if (c.value.empty()) return no(n, "constant " + c.name + ": " + (starts_with(why, "type: ") ? why.substr(6) : why));
+            if (c.value.empty())
+                return no(n, "constant " + c.name + ": " + (starts_with(why, "type: ") ? why.substr(6) : why));
             s.where.push_back({"/constants/" + std::to_string(v.constants.size()), {n, 1}});
             v.constants.push_back(std::move(c));
             continue;
@@ -1392,12 +1463,22 @@ Shown show_msg(const std::string& root, const std::string& rel, const std::strin
         if (hash != std::string::npos) rest = trim(rest.substr(0, hash));
         const auto sp = rest.find_first_of(" \t");
         const std::string name = rest.substr(0, sp);
-        if (sp != std::string::npos) return no(n, "field " + name + " has a default value (" + trim(rest.substr(sp)) + "), which a spec has no place for");
+        if (sp != std::string::npos)
+            return no(n, "field " + name + " has a default value (" + trim(rest.substr(sp)) +
+                             "), which a spec has no place for");
         if (!msg_field_name(name)) return no(n, "'" + name + "' is not a field's name rosidl takes");
         std::string package, why;
         if (!msg_field_type(type, own, package, why)) return no(n, why);
         s.where.push_back({"/fields/" + std::to_string(v.fields.size()), {n, 1}});
-        v.fields.push_back({name, {starts_with(type, own + "/") ? type.substr(own.size() + 1) : type, ""}, "", "", "", "", "", "", ""});
+        v.fields.push_back({name,
+                            {starts_with(type, own + "/") ? type.substr(own.size() + 1) : type, ""},
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            ""});
     }
     s.readable = true;
     s.reg_span = {0, text.size()};
@@ -1411,7 +1492,7 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
                              const std::map<std::string, std::string>& unsaved) {
     if (ends_with(rel, ".msg")) return {show_msg(root, rel, text)};
     std::vector<Shown> out;
-    const Code code = code_of(text);
+    const Code code(text);
     const Lines lines = lines_of(code);
     const auto found = registrations(code, lines);
     if (found.empty()) return out;
@@ -1423,7 +1504,7 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
         if (consumed[idx]) continue;
         const auto& f = found[idx];
         if (one_of(kTraitMacros, f.macro)) continue;  // read with its type
-        // Pair FW_REGISTER_TYPE(<Outer>::Request, ...) and FW_REGISTER_TYPE(<Outer>::Response, ...) into one service (2a.1)
+        // Pair FW_REGISTER_TYPE(<Outer>::Request, ...) and FW_REGISTER_TYPE(<Outer>::Response, ...) into one service
         if (f.macro == "FW_REGISTER_TYPE" && f.closed && !f.in_if && !f.args.empty()) {
             std::string first = trim(f.args[0].text);
             if (starts_with(first, "::")) first = first.substr(2);
@@ -1434,7 +1515,9 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
                 if (!outer.empty()) {
                     std::size_t mate = found.size();
                     for (std::size_t j = idx + 1; j < found.size(); ++j) {
-                        if (consumed[j] || found[j].macro != "FW_REGISTER_TYPE" || !found[j].closed || found[j].in_if || found[j].args.empty()) continue;
+                        if (consumed[j] || found[j].macro != "FW_REGISTER_TYPE" || !found[j].closed || found[j].in_if ||
+                            found[j].args.empty())
+                            continue;
                         std::string other = trim(found[j].args[0].text);
                         if (starts_with(other, "::")) other = other.substr(2);
                         if (other == want) {
@@ -1481,9 +1564,14 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
                 s.clauses.push_back(std::move(cs));
             }
         }
-        s.kind = one_of(kBlockMacros, f.macro) ? "" : f.macro == "FW_PARAMS" ? "params" : f.macro == "FW_HARDWARE" ? "hardware"
-                 : f.macro == "FW_ENUM" ? "enum" : f.macro == "FW_REGISTER_FILE_VALIDATOR" ? "file_validator" : "type";
-        // Its name, read or not: a block's first argument; a struct's C++ name without its namespace; a validator's string
+        s.kind = one_of(kBlockMacros, f.macro)             ? ""
+                 : f.macro == "FW_PARAMS"                  ? "params"
+                 : f.macro == "FW_HARDWARE"                ? "hardware"
+                 : f.macro == "FW_ENUM"                    ? "enum"
+                 : f.macro == "FW_REGISTER_FILE_VALIDATOR" ? "file_validator"
+                                                           : "type";
+        // Its name, read or not: a block's first argument, a struct's C++ name without its namespace, a validator's
+        // text
         if (!f.args.empty()) {
             const std::string first = trim(f.args[0].text);
             const auto at = first.rfind("::");
@@ -1526,14 +1614,16 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
 }
 
 std::string shown_json(const Shown& s, bool with_spec) {
-    std::string j = "{\"kind\":" + json_string(s.kind) + ",\"name\":" + json_string(s.name) + ",\"file\":" + json_string(s.file) +
-                    ",\"line\":" + std::to_string(s.line) + ",\"col\":" + std::to_string(s.col) + ",\"readable\":" + (s.readable ? "true" : "false") +
+    std::string j = "{\"kind\":" + json_string(s.kind) + ",\"name\":" + json_string(s.name) +
+                    ",\"file\":" + json_string(s.file) + ",\"line\":" + std::to_string(s.line) +
+                    ",\"col\":" + std::to_string(s.col) + ",\"readable\":" + (s.readable ? "true" : "false") +
                     ",\"why\":" + (s.why.empty() ? "null" : json_string(s.why));
     if (s.built >= 0) j += ",\"built\":" + std::string(s.built ? "true" : "false");
     if (with_spec) {
         j += ",\"spec\":" + (s.readable ? s.spec : "null") + ",\"where\":{";
         for (std::size_t i = 0; i < s.where.size(); ++i)
-            j += (i ? "," : "") + json_string(s.where[i].first) + ":{\"line\":" + std::to_string(s.where[i].second.first) +
+            j += (i ? "," : "") + json_string(s.where[i].first) +
+                 ":{\"line\":" + std::to_string(s.where[i].second.first) +
                  ",\"col\":" + std::to_string(s.where[i].second.second) + "}";
         j += "}";
     }
@@ -1549,7 +1639,8 @@ std::vector<Shown> list_project(const std::string& root, const std::map<std::str
         std::vector<fs::path> paths;
         for (fs::recursive_directory_iterator it(base, ec), end; it != end && !ec; it.increment(ec)) {
             const auto ext = it->path().extension().string();
-            if (it->is_regular_file(ec) && (ext == ".cpp" || ext == ".cc" || ext == ".hpp" || ext == ".h")) paths.push_back(it->path());
+            if (it->is_regular_file(ec) && (ext == ".cpp" || ext == ".cc" || ext == ".hpp" || ext == ".h"))
+                paths.push_back(it->path());
         }
         std::sort(paths.begin(), paths.end());
         for (const auto& p : paths) {
@@ -1560,7 +1651,7 @@ std::vector<Shown> list_project(const std::string& root, const std::map<std::str
             for (auto& s : show_file(root, rel, text, files)) out.push_back(std::move(s));
         }
     }
-    // A project's own .msg (fw_spec's msg, block editor plan 1.6d)
+    // A project's own .msg (fw_spec's msg)
     std::vector<fs::path> msgs;
     for (fs::directory_iterator it(fs::path(root) / "msg", ec), end; it != end && !ec; it.increment(ec))
         if (it->path().extension() == ".msg") msgs.push_back(it->path());
@@ -1579,8 +1670,8 @@ std::vector<Shown> list_project(const std::string& root, const std::map<std::str
         if (m.package == pkg)
             for (const auto& [name, lib] : m.blocks) built.insert(name);
     for (auto& s : out)
-        if (s.kind != "params" && s.kind != "hardware" && s.kind != "type" && s.kind != "enum" && s.kind != "msg" && s.kind != "service" &&
-            s.kind != "file_validator")
+        if (s.kind != "params" && s.kind != "hardware" && s.kind != "type" && s.kind != "enum" && s.kind != "msg" &&
+            s.kind != "service" && s.kind != "file_validator")
             s.built = built.count(s.name) ? 1 : 0;
     return out;
 }
@@ -1602,13 +1693,16 @@ bool stdin_files_of(const std::string& root, std::map<std::string, std::string>&
         return false;
     }
 }
-std::string root_of(const std::string& root) { return root.empty() ? project_root_from(fs::current_path()) : project_root_from(root); }
+std::string root_of(const std::string& root) {
+    return root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
+}
 }  // namespace
 
 int spec_show(const std::string& target, bool json, bool stdin_files, const std::string& root_arg) {
     const std::string root = root_of(root_arg);
     if (root.empty()) {
-        std::fprintf(stderr, "fw spec show: no package.xml in this folder or above; run it in the project or give --root\n");
+        std::fprintf(stderr,
+                     "fw spec show: no package.xml in this folder or above; run it in the project or give --root\n");
         return 1;
     }
     const auto hash = target.find('#');
@@ -1633,15 +1727,19 @@ int spec_show(const std::string& target, bool json, bool stdin_files, const std:
         return 1;
     }
     auto shown = show_file(root, rel, text, files);
-    if (!name.empty()) shown.erase(std::remove_if(shown.begin(), shown.end(), [&](const Shown& s) { return s.name != name; }), shown.end());
+    if (!name.empty())
+        shown.erase(std::remove_if(shown.begin(), shown.end(), [&](const Shown& s) { return s.name != name; }),
+                    shown.end());
     if (shown.empty()) {
-        std::fprintf(stderr, "fw spec show: %s registers %s\n", rel.c_str(), name.empty() ? "nothing" : ("no " + name).c_str());
+        std::fprintf(stderr, "fw spec show: %s registers %s\n", rel.c_str(),
+                     name.empty() ? "nothing" : ("no " + name).c_str());
         return 1;
     }
     if (json) {
         std::vector<std::string> items;
         for (const auto& s : shown) items.push_back(shown_json(s, true));
-        std::printf("{\"fw_spec_show\":1,\"file\":%s,\"items\":[%s]}\n", json_string(rel).c_str(), joined(items, ",").c_str());
+        std::printf("{\"fw_spec_show\":1,\"file\":%s,\"items\":[%s]}\n", json_string(rel).c_str(),
+                    joined(items, ",").c_str());
         return 0;
     }
     for (const auto& s : shown) {
@@ -1655,7 +1753,8 @@ int spec_show(const std::string& target, bool json, bool stdin_files, const std:
 int spec_list(bool json, bool stdin_files, const std::string& root_arg) {
     const std::string root = root_of(root_arg);
     if (root.empty()) {
-        std::fprintf(stderr, "fw spec list: no package.xml in this folder or above; run it in the project or give --root\n");
+        std::fprintf(stderr,
+                     "fw spec list: no package.xml in this folder or above; run it in the project or give --root\n");
         return 1;
     }
     std::map<std::string, std::string> files;
@@ -1672,8 +1771,8 @@ int spec_list(bool json, bool stdin_files, const std::string& root_arg) {
         return 0;
     }
     for (const auto& s : all)
-        std::printf("%s:%d: %s %s%s%s\n", s.file.c_str(), s.line, s.kind.c_str(), s.name.c_str(), s.built == 1 ? " (built)" : "",
-                    s.readable ? "" : ("  not read: " + s.why).c_str());
+        std::printf("%s:%d: %s %s%s%s\n", s.file.c_str(), s.line, s.kind.c_str(), s.name.c_str(),
+                    s.built == 1 ? " (built)" : "", s.readable ? "" : ("  not read: " + s.why).c_str());
     return 0;
 }
 }  // namespace fw_cli

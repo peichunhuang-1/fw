@@ -1,8 +1,8 @@
-// The sim target (sim-protocol.md, plan isaac-sim D4 / D5): blocks outside the run's target are removed with their
+// The sim target (sim-protocol.md): blocks outside the run's target are removed with their
 // connections; under the sim target a device bound to the world becomes fw/sim/Device (the world's data kept and
-// sent when it is read, what it is written published at once), a driver becomes fw/sim/Source (a driver fed by its subscriptions), and an
-// actuator's SAFE_STOP still reaches the world. The bindings' checks, and the graph file's sim: with its robot.yaml.
-// Runs without ROS: the ports are given a fake .msg form, as in test_ros_io.
+// sent when it is read, what it is written published at once), a driver becomes fw/sim/Source (a driver fed by its
+// subscriptions), and an actuator's SAFE_STOP still reaches the world. The bindings' checks, and the graph file's sim:
+// with its robot.yaml. Runs without ROS: the ports are given a fake .msg form, as in test_ros_io.
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
@@ -85,7 +86,7 @@ FW_REGISTER_DRIVER(imu_drv, OUTPUTS(("imu", int)));
 FW_REGISTER_ALGORITHM(inc, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(mix, INPUTS(("x", int, trigger), ("k", int, latest)), OUTPUTS(("y", int)));
 
-// Hardware (plan isaac-sim D10): what an algorithm needs of the robot, in its own names and units
+// Hardware: what an algorithm needs of the robot, in its own names and units
 struct Geom {
     double wheel_radius = 0;
     double track = 0;
@@ -94,8 +95,8 @@ struct Geom {
     bool mirrored = false;
     std::string model;
 };
-FW_HARDWARE(Geom, FIELD(wheel_radius, UNIT("m"), DESC("wheel radius")), FIELD(track, UNIT("m")), FIELD(max_speed, UNIT("rad/s")),
-            FIELD(offsets, UNIT("rad")), FIELD(mirrored), FIELD(model))
+FW_HARDWARE(Geom, FIELD(wheel_radius, UNIT("m"), DESC("wheel radius")), FIELD(track, UNIT("m")),
+            FIELD(max_speed, UNIT("rad/s")), FIELD(offsets, UNIT("rad")), FIELD(mirrored), FIELD(model))
 namespace {
 std::mutex geom_mu;
 Geom last_geom;
@@ -154,7 +155,7 @@ struct Wired {
         wire(u, "test_msgs/msg/Int");
         in.outputs = {u};
         reg.add(in);
-        // OdomN, OdomM: algorithms taking native odometry types whose .msg form is nav_msgs/msg/Odometry (as fw/Odometry)
+        // OdomN, OdomM: algorithms taking native odometry types whose .msg form is nav_msgs/msg/Odometry
         for (const char* n : {"OdomN", "OdomM"}) {
             fw::BlockDescriptor odom = *reg.find("inc");
             odom.name = n;
@@ -427,7 +428,7 @@ TEST_CASE(driver_becomes_a_source_driver) {
     CHECK(wait_for([] { return count("got:42") == 2; }));
     CHECK(c.deactivate() == fw::Result::ok);
 
-    // It is a driver, as the block it stands for (plan D5): a job does not warn that it never ends, as for a ROS input
+    // It is a driver, as the block it stands for: a job does not warn that it never ends, as for a ROS input
     {
         auto j = g;
         j.mode = fw::Mode::job;
@@ -467,8 +468,9 @@ TEST_CASE(targets_remove_blocks_and_their_connections) {
     s.edges.clear();
     s.connect("truth.pose", "probe.imu");  // removed with probe
     fw::GraphSpec::Block t;
-    s.blocks.erase(std::remove_if(s.blocks.begin(), s.blocks.end(), [](const auto& b) { return b.name == "i" || b.name == "w"; }),
-                   s.blocks.end());
+    s.blocks.erase(
+        std::remove_if(s.blocks.begin(), s.blocks.end(), [](const auto& b) { return b.name == "i" || b.name == "w"; }),
+        s.blocks.end());
     fw::Container sim(s, {std::make_shared<FakeClock>(), nullptr});
     const auto r = sim.validate();
     CHECK(r.ok());
@@ -507,7 +509,7 @@ TEST_CASE(a_block_only_in_the_world_takes_its_inputs_native_type) {
 }
 
 TEST_CASE(a_reset_drops_the_worlds_data_from_before) {
-    // plan D6: after the world starts over, its data from before the reset that is still on its way is dropped (it
+    // After the world starts over, its data from before the reset that is still on its way is dropped (it
     // is stamped at or after the time the box stopped), until the new epoch's first message
     reset();
     fw::GraphSpec g;
@@ -545,8 +547,48 @@ TEST_CASE(a_reset_drops_the_worlds_data_from_before) {
     CHECK(c.deactivate() == fw::Result::ok);
 }
 
+TEST_CASE(a_reset_at_the_worlds_start_does_not_silence_an_input) {
+    // The box stopped at the world's time 0, as when a reset follows another at once: every message of the new epoch
+    // is stamped at or after that, so none can end the dropping. It ends by itself after 1 s; and nothing is dropped on
+    // an input the world's data has all arrived on (ros_input_drained, lockstep)
+    reset();
+    fw::GraphSpec g;
+    g.add("imu", "ImuW").add("i", "inc").add("w", "watch");
+    g.connect("imu.imu", "i.x").connect("i.y", "w.x");
+    g.block("imu").sim = {{"imu", "imu"}};
+    g.target = fw::Target::sim;
+    on_rover(g);
+    auto clock = std::make_shared<FakeClock>();
+    fw::Container c(g, {clock, nullptr});
+    CHECK(c.configure() == fw::Result::ok);
+    const auto start_over = [&](bool drained) {
+        clock->t = 0;
+        CHECK(c.activate() == fw::Result::ok && c.deactivate() == fw::Result::ok);
+        c.world_started_over();
+        if (drained) c.ros_input_drained(0);
+        CHECK(c.activate() == fw::Result::ok);
+    };
+    std::int64_t t = 0;
+    const auto push = [&] { return c.push_ros(0, payload(1), fw::Time{t += 2}); };
+
+    start_over(false);
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(push() == fw::PushResult::old_epoch);
+    CHECK(fwtest::wait_until([&] { return push() == fw::PushResult::accepted; }, std::chrono::seconds(5)));
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(3));
+    CHECK(push() == fw::PushResult::accepted);
+    CHECK(c.deactivate() == fw::Result::ok);
+
+    start_over(true);
+    CHECK(push() == fw::PushResult::accepted);
+    CHECK(c.deactivate() == fw::Result::ok);
+    start_over(false);  // told for one reset only
+    CHECK(push() == fw::PushResult::old_epoch);
+    CHECK(c.deactivate() == fw::Result::ok);
+}
+
 TEST_CASE(lockstep_notes_parallel_latest_reads) {
-    // plan D7: outside a group, with several workers, a latest input may be read before or after it is written in a step
+    // Outside a group, with several workers, a latest input may be read before or after it is written in a step
     auto graph = [] {
         fw::GraphSpec g;
         g.add("imu", "ImuW").add("i", "inc").add("m", "mix").add("w", "watch");
@@ -585,16 +627,21 @@ TEST_CASE(lockstep_notes_parallel_latest_reads) {
 }
 
 TEST_CASE(binding_checks) {
-    auto errors = [](fw::GraphSpec g) { return fw::Container(std::move(g), {std::make_shared<FakeClock>(), nullptr}).validate().errors; };
+    auto errors = [](fw::GraphSpec g) {
+        return fw::Container(std::move(g), {std::make_shared<FakeClock>(), nullptr}).validate().errors;
+    };
     {
         auto g = drive(true);
         g.block("bus").sim.erase("cmd");
-        CHECK(has(errors(g), "block 'bus': under the sim target every port it reads or writes is bound to the world; cmd is not"));
+        CHECK(has(errors(g),
+                  "block 'bus': under the sim target every port it reads or writes is bound to the world; cmd is not"));
     }
     {
         auto g = drive(true);
         g.block("bus").sim["speed"] = "wheels";
-        CHECK(has(errors(g), "block 'bus' sim 'speed': 'wheels' is an actuator, which the world is written; an output binds a sensor"));
+        CHECK(has(
+            errors(g),
+            "block 'bus' sim 'speed': 'wheels' is an actuator, which the world is written; an output binds a sensor"));
     }
     {
         auto g = drive(true);
@@ -604,20 +651,26 @@ TEST_CASE(binding_checks) {
     {
         auto g = drive(true);
         g.block("bus").sim["speed"] = "imu";
-        CHECK(has(errors(g), "'bus.speed' has the type 'fw/int32' (.msg form sensor_msgs/msg/JointState) and the world's 'imu' is sensor_msgs/msg/Imu"));
+        CHECK(has(
+            errors(g),
+            "'bus.speed' has the type 'fw/int32' (.msg form sensor_msgs/msg/JointState) and the world's 'imu' is sensor_msgs/msg/Imu"));
     }
     {
         auto g = drive(true);
         g.block("bus").type = "Bus";  // int ports: no .msg form
-        CHECK(has(errors(g), "'bus.speed' has the in-process type 'fw/int32' (no .msg form), so it cannot be bound to the world's 'joints'"));
+        CHECK(has(
+            errors(g),
+            "'bus.speed' has the in-process type 'fw/int32' (no .msg form), so it cannot be bound to the world's 'joints'"));
     }
     {
         auto g = drive(true);
         g.block("bus").type = "BusN";  // a type of the project: its TypeAdapter, and how to have it written
-        CHECK(has(errors(g), "'bus.speed' has the in-process type 'drive/Speed' (no .msg form), so it cannot be bound to the world's 'joints' "
-                             "(sensor_msgs/msg/JointState); to bind it, register drive::Speed with that message (FW_REGISTER_TYPE(drive::Speed, "
-                             "\"drive/Speed\", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter; "
-                             "fw scaffold drive/Speed --kind adapter --to sensor_msgs/msg/JointState writes it)"));
+        CHECK(has(
+            errors(g),
+            "'bus.speed' has the in-process type 'drive/Speed' (no .msg form), so it cannot be bound to the world's 'joints' "
+            "(sensor_msgs/msg/JointState); to bind it, register drive::Speed with that message (FW_REGISTER_TYPE(drive::Speed, "
+            "\"drive/Speed\", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter; "
+            "fw scaffold drive/Speed --kind adapter --to sensor_msgs/msg/JointState writes it)"));
     }
     {
         auto g = drive(false);
@@ -647,19 +700,15 @@ TEST_CASE(binding_checks) {
 
 namespace {
 
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_sim_test_" + std::to_string(getpid()));
-    Project() {
-        fs::create_directories(root / "proj" / "graphs");
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("sim_test") {
+        write("proj/package.xml", "<package/>");
         fs::create_directories(root / "rover");
-        std::ofstream(root / "proj" / "package.xml") << "<package/>";
     }
-    ~Project() { fs::remove_all(root); }
-    void robot(const std::string& text) const { std::ofstream(root / "rover" / "robot.yaml") << text; }
+    void robot(const std::string& text) const { write("rover/robot.yaml", text); }
     fw::GraphFileResult graph(const std::string& body) const {
-        const auto p = (root / "proj" / "graphs" / "g.graph.yaml").string();
-        std::ofstream(p) << "version: 1\nros_distro: humble\n" << body;
-        return fw::parse_graph_file(p);
+        write("proj/graphs/g.graph.yaml", "version: 1\nros_distro: humble\n" + body);
+        return fw::parse_graph_file(path("proj/graphs/g.graph.yaml"));
     }
 };
 
@@ -688,15 +737,20 @@ TEST_CASE(robot_file) {
     CHECK(r.robot->name == "rover");
     CHECK(res.size() == 9);
     CHECK(res.at("imu").type == "sensor_msgs/msg/Imu" && res.at("imu").topic == "imu" && !res.at("imu").actuator);
-    CHECK(res.at("front/camera_info").type == "sensor_msgs/msg/CameraInfo" && res.at("front/camera_info").topic == "front/camera_info");
+    CHECK(res.at("front/camera_info").type == "sensor_msgs/msg/CameraInfo" &&
+          res.at("front/camera_info").topic == "front/camera_info");
     CHECK(res.at("lidar").type == "sensor_msgs/msg/LaserScan");
     CHECK(res.at("force").type == "geometry_msgs/msg/WrenchStamped");
-    CHECK(res.at("wheels").actuator && res.at("wheels").topic == "wheels/cmd" && res.at("wheels").type == "sensor_msgs/msg/JointState");
+    CHECK(res.at("wheels").actuator && res.at("wheels").topic == "wheels/cmd" &&
+          res.at("wheels").type == "sensor_msgs/msg/JointState");
     CHECK(res.at("base").type == "geometry_msgs/msg/Twist");
-    CHECK(res.at("truth/base_link").type == "nav_msgs/msg/Odometry" && res.at("truth/base_link").topic == "truth/base_link");
+    CHECK(res.at("truth/base_link").type == "nav_msgs/msg/Odometry" &&
+          res.at("truth/base_link").topic == "truth/base_link");
 
-    const auto bad = fw::parse_robot_text("fw_robot: 2\nname: r\nsensors:\n  Cam: { kind: camera }\n  x: { kind: radar }\n"
-                                          "  y: { kind: custom }\nactuators:\n  imu: { kind: imu }\n", "robot.yaml");
+    const auto bad = fw::parse_robot_text(
+        "fw_robot: 2\nname: r\nsensors:\n  Cam: { kind: camera }\n  x: { kind: radar }\n"
+        "  y: { kind: custom }\nactuators:\n  imu: { kind: imu }\n",
+        "robot.yaml");
     CHECK(!bad.robot);
     CHECK(has(bad.errors, "robot.yaml:1:11: fw_robot 2 is not supported; this fw reads fw_robot 1"));
     CHECK(has(bad.errors, "sensors 'Cam': a name uses only a-z, 0-9 and _"));
@@ -723,11 +777,13 @@ TEST_CASE(an_actuator_takes_one_writer) {
       c: { device: Base, sim: { cmd: wheels } }
       d: { device: Base, sim: { cmd: base } }
 )");
-        CHECK(has(r.errors, "the robot's actuator 'wheels' is bound by a.cmd, b.cmd, c.cmd: an actuator takes one writer"));
+        CHECK(has(r.errors,
+                  "the robot's actuator 'wheels' is bound by a.cmd, b.cmd, c.cmd: an actuator takes one writer"));
         CHECK(r.errors.size() == 1);  // joints, a sensor read twice, and base, written once, are fine
     }
     {  // One block twice is not two writers (its output on an actuator is the bridge's error, with the ports known)
-        const auto r = p.graph(robots + "boxes:\n  b:\n    blocks:\n      a: { device: Wheels, sim: { speeds: wheels, cmd: wheels } }\n");
+        const auto r = p.graph(
+            robots + "boxes:\n  b:\n    blocks:\n      a: { device: Wheels, sim: { speeds: wheels, cmd: wheels } }\n");
         CHECK(r.errors.empty());
     }
     {
@@ -784,7 +840,8 @@ boxes:
         CHECK(g.blocks.size() == 3);
         if (g.blocks.size() == 3) {
             CHECK(g.blocks[0].sim.at("imu") == "imu" && g.blocks[0].targets.empty());
-            CHECK(g.blocks[1].kind.empty() && g.blocks[1].type.empty() && g.blocks[1].targets == std::vector<fw::Target>{fw::Target::sim});
+            CHECK(g.blocks[1].kind.empty() && g.blocks[1].type.empty() &&
+                  g.blocks[1].targets == std::vector<fw::Target>{fw::Target::sim});
             CHECK(g.blocks[2].targets == std::vector<fw::Target>{fw::Target::real});
         }
     }
@@ -798,9 +855,13 @@ boxes:
       t: { sim: { pose: truth/base_link } }
       u: { driver: X, targets: [moon] }
 )");
-        CHECK(has(r.errors, "block 'imu' sim 'imu': the robot 'rover' has no 'imus' (it has base, force, front, front/camera_info, imu"));
-        CHECK(has(r.errors, "block 't' names its kind once: algorithm: <type>, driver: <type>, device: <type>, ros: <type> or "
-                            "tree: <file> (a block only in the simulated world has targets: [sim] and its sim: bindings instead)"));
+        CHECK(has(
+            r.errors,
+            "block 'imu' sim 'imu': the robot 'rover' has no 'imus' (it has base, force, front, front/camera_info, imu"));
+        CHECK(
+            has(r.errors,
+                "block 't' names its kind once: algorithm: <type>, driver: <type>, device: <type>, ros: <type> or "
+                "tree: <file> (a block only in the simulated world has targets: [sim] and its sim: bindings instead)"));
         CHECK(has(r.errors, "block 'u' targets is one of real, sim, not 'moon'"));
     }
     {  // The robot named only: what it has comes from the world, so no binding is checked against it here. A block
@@ -820,21 +881,25 @@ boxes:
     }
     {
         const auto r = p.graph("boxes:\n  b:\n    blocks:\n      imu: { driver: ImuSerial, sim: { imu: imu } }\n");
-        CHECK(has(r.errors, "block 'imu': sim binds ports to a simulated world's robot; the graph names it at the top "
-                            "(robots: <name>: { kind, path })"));
+        CHECK(has(r.errors,
+                  "block 'imu': sim binds ports to a simulated world's robot; the graph names it at the top "
+                  "(robots: <name>: { kind, path })"));
     }
     {
         p.robot("fw_robot: 1\nname: rover\nsensors:\n  x: { kind: radar }\n");
-        const auto r = p.graph("robots:\n  rover: { kind: rover, path: ../../rover }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
+        const auto r = p.graph(
+            "robots:\n  rover: { kind: rover, path: ../../rover }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
         CHECK(has(r.errors, "robot.yaml has errors; they are reported in that file"));
         CHECK(has(r.errors, "sensors 'x': unknown sensor kind 'radar'"));
-        CHECK(!r.diagnostics.empty() && std::any_of(r.diagnostics.begin(), r.diagnostics.end(), [&](const fw::Diagnostic& d) {
+        CHECK(!r.diagnostics.empty() &&
+              std::any_of(r.diagnostics.begin(), r.diagnostics.end(), [&](const fw::Diagnostic& d) {
                   return d.file == (p.root / "rover" / "robot.yaml").string() && d.line == 4;
               }));
     }
     {
         const auto r = p.graph("sim: { mode: lockstep }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
-        CHECK(has(r.errors, "sim needs the robot it drives: the graph names it in robots: (robots: <name>: { kind, path }"));
+        CHECK(has(r.errors,
+                  "sim needs the robot it drives: the graph names it in robots: (robots: <name>: { kind, path }"));
     }
 }
 
@@ -854,13 +919,16 @@ TEST_CASE(robot_file_hardware) {
     if (!r.robot) return;
     const auto& h = r.robot->hardware;
     CHECK(h.size() == 6);
-    CHECK(h.at("wheel_radius").numbers == std::vector<double>{60} && h.at("wheel_radius").unit == "mm" && h.at("wheel_radius").doc == "to the tread");
+    CHECK(h.at("wheel_radius").numbers == std::vector<double>{60} && h.at("wheel_radius").unit == "mm" &&
+          h.at("wheel_radius").doc == "to the tread");
     CHECK(h.at("offsets").kind == fw::HardwareEntry::Kind::numbers && h.at("offsets").numbers.size() == 3);
     CHECK(h.at("mirrored").kind == fw::HardwareEntry::Kind::boolean && h.at("mirrored").boolean);
     CHECK(h.at("model").kind == fw::HardwareEntry::Kind::string && h.at("model").string == "R-2");
-    const auto bad = fw::parse_robot_text("fw_robot: 1\nname: rover\nhardware:\n  a: { value: 1 }\n  b: { value: true, unit: m }\n"
-                                          "  c: { value: 2, unit: furlong }\n  9d: { value: 1, unit: m }\n  e: { value: [1, x], unit: m }\n"
-                                          "  f: { unit: m }\n  g: { value: 1, unit: m, size: 3 }\n  h: { value: 1, unit: 1 }\n", "robot.yaml");
+    const auto bad = fw::parse_robot_text(
+        "fw_robot: 1\nname: rover\nhardware:\n  a: { value: 1 }\n  b: { value: true, unit: m }\n"
+        "  c: { value: 2, unit: furlong }\n  9d: { value: 1, unit: m }\n  e: { value: [1, x], unit: m }\n"
+        "  f: { unit: m }\n  g: { value: 1, unit: m, size: 3 }\n  h: { value: 1, unit: 1 }\n",
+        "robot.yaml");
     CHECK(!bad.robot);
     CHECK(has(bad.errors, "hardware 'a': a number names its unit, e.g. unit: m"));
     CHECK(has(bad.errors, "hardware 'b': a bool has no unit"));
@@ -871,7 +939,8 @@ TEST_CASE(robot_file_hardware) {
     CHECK(has(bad.errors, "hardware 'g': unknown key 'size' (value, unit, doc)"));
     CHECK(!has_quiet(bad.errors, "hardware 'h'"));  // unit: 1 is the unit "1"
     // gps: a sensor kind of its own
-    const auto gps = fw::parse_robot_text("fw_robot: 1\nname: r\nsensors:\n  gps: { kind: gps, frame: gps_link, rate: 5 }\n", "robot.yaml");
+    const auto gps = fw::parse_robot_text(
+        "fw_robot: 1\nname: r\nsensors:\n  gps: { kind: gps, frame: gps_link, rate: 5 }\n", "robot.yaml");
     CHECK(gps.robot && gps.robot->resources.at("gps").type == "sensor_msgs/msg/NavSatFix");
 }
 
@@ -890,9 +959,12 @@ TEST_CASE(hardware_fills_a_structure_field_by_field) {
     // The name the field has, when the robot's is another: told, with the closest
     errors.clear();
     CHECK(!fw::hardware_value(schema, r.robot->hardware, {}, "g.hw", "rover", errors));
-    CHECK(has(errors, "g.hw: Geom.max_speed: robot 'rover' has no 'max_speed' (closest: max_wheel); map it: <block>: { hardware: { max_speed: <entry> } }"));
+    CHECK(has(
+        errors,
+        "g.hw: Geom.max_speed: robot 'rover' has no 'max_speed' (closest: max_wheel); map it: <block>: { hardware: { max_speed: <entry> } }"));
     errors.clear();
-    CHECK(!fw::hardware_value(schema, r.robot->hardware, {{"max_speed", "max_whel"}, {"maxspeed", "x"}}, "g.hw", "rover", errors));
+    CHECK(!fw::hardware_value(schema, r.robot->hardware, {{"max_speed", "max_whel"}, {"maxspeed", "x"}}, "g.hw",
+                              "rover", errors));
     CHECK(has(errors, "g.hw: hardware: max_speed: robot 'rover' has no 'max_whel' (closest: max_wheel)"));
     CHECK(has(errors, "g.hw: hardware: 'maxspeed' is no field of Geom (did you mean 'max_speed'?)"));
     // Units of another dimension, and types that do not fit
@@ -901,14 +973,15 @@ TEST_CASE(hardware_fills_a_structure_field_by_field) {
     hw["model"] = hw["mirrored"];
     errors.clear();
     CHECK(!fw::hardware_value(schema, hw, {{"max_speed", "max_wheel"}}, "g.hw", "rover", errors));
-    CHECK(has(errors, "g.hw: Geom.track: robot 'rover' has 'track' in kg; the field is in m (kg is a mass, m a length)"));
+    CHECK(
+        has(errors, "g.hw: Geom.track: robot 'rover' has 'track' in kg; the field is in m (kg is a mass, m a length)"));
     CHECK(has(errors, "g.hw: Geom.model is string, and robot 'rover' has 'model' = true"));
     // The world's and the file's, entry by entry
     CHECK(fw::hardware_differences(r.robot->hardware, r.robot->hardware).empty());
     CHECK(has(fw::hardware_differences(r.robot->hardware, hw), "'track' is 0.34 m in the file, 0.34 kg in the world"));
 }
 
-// Field by field, for the editor's mapping (plan sim-usability A2): what each field reads, its value, and what fits it
+// Field by field, for the editor's mapping: what each field reads, its value, and what fits it
 TEST_CASE(hardware_fields_say_what_each_field_reads_and_what_fits) {
     const auto r = fw::parse_robot_text(std::string("fw_robot: 1\nname: rover\nhardware:\n") + kHardware, "robot.yaml");
     if (!r.robot) return;
@@ -918,11 +991,12 @@ TEST_CASE(hardware_fields_say_what_each_field_reads_and_what_fits) {
     CHECK(f.size() == 6);
     if (f.size() != 6) return;
     // The entry of its own name, in its unit; the entries of its dimension fit it, each with the value it would give
-    CHECK(f[0].field == "wheel_radius" && f[0].unit == "m" && f[0].entry == "wheel_radius" && !f[0].mapped && f[0].value == "0.06" &&
-          f[0].problem.empty() && f[0].closest.empty());
+    CHECK(f[0].field == "wheel_radius" && f[0].unit == "m" && f[0].entry == "wheel_radius" && !f[0].mapped &&
+          f[0].value == "0.06" && f[0].problem.empty() && f[0].closest.empty());
     CHECK(f[0].fits == (Fits{{"track", "0.34"}, {"wheel_radius", "0.06"}}));
     // None of its name: why, and the nearest that would fill it
-    CHECK(f[2].field == "max_speed" && f[2].value.empty() && f[2].problem == "the robot has no 'max_speed'" && f[2].closest == "max_wheel");
+    CHECK(f[2].field == "max_speed" && f[2].value.empty() && f[2].problem == "the robot has no 'max_speed'" &&
+          f[2].closest == "max_wheel");
     CHECK(f[2].fits == (Fits{{"max_wheel", "30"}}));
     // A list, a bool and a string: only entries of their kind fit
     CHECK(f[3].fits.size() == 1 && f[3].fits[0].first == "offsets" && f[3].value.rfind("[0, 1.5707", 0) == 0);
@@ -933,8 +1007,10 @@ TEST_CASE(hardware_fields_say_what_each_field_reads_and_what_fits) {
     CHECK(f[1].entry == "wheel_radius" && f[1].mapped && f[1].value == "0.06");
     CHECK(f[2].entry == "max_wheel" && f[2].mapped && f[2].value == "30" && f[2].problem.empty());
     // An entry of another dimension or kind, and one the robot has not, with none near: why
-    f = fw::hardware_fields(schema, r.robot->hardware, {{"max_speed", "track"}, {"model", "mirrored"}, {"track", "zzz_top"}});
-    CHECK(f[2].problem == "'track' is in m, the field in rad/s (m is a length, rad/s a angular speed)" && f[2].value.empty());
+    f = fw::hardware_fields(schema, r.robot->hardware,
+                            {{"max_speed", "track"}, {"model", "mirrored"}, {"track", "zzz_top"}});
+    CHECK(f[2].problem == "'track' is in m, the field in rad/s (m is a length, rad/s a angular speed)" &&
+          f[2].value.empty());
     CHECK(f[5].problem == "'mirrored' is true, the field string");
     CHECK(f[1].problem == "the robot has no 'zzz_top'" && f[1].closest.empty());
 }
@@ -953,12 +1029,14 @@ TEST_CASE(hardware_in_a_graph_and_its_hard_rules) {
         return e;
     };
     const std::string robots = "robots:\n  rover: { kind: rover, path: ../../rover }\n";
-    const std::string block = "boxes:\n  b:\n    blocks:\n      src: { algorithm: inc }\n      g:   { algorithm: use_geom, hardware: { max_speed: max_wheel } }\n";
+    const std::string block =
+        "boxes:\n  b:\n    blocks:\n      src: { algorithm: inc }\n      g:   { algorithm: use_geom, hardware: { max_speed: max_wheel } }\n";
     {
         const auto r = p.graph(robots + block + "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n");
         CHECK(r.errors.empty() && r.graph);
         if (!r.graph) return has(r.errors, ""), void();
-        CHECK(r.graph->spec.robots.size() == 1 && r.graph->spec.robots[0].file == (p.root / "rover" / "robot.yaml").string());
+        CHECK(r.graph->spec.robots.size() == 1 &&
+              r.graph->spec.robots[0].file == (p.root / "rover" / "robot.yaml").string());
         CHECK(!r.graph->spec.sim);  // robots: alone is no sim target
         fw::Container c(r.graph->spec);
         const auto v = c.validate();
@@ -973,27 +1051,33 @@ TEST_CASE(hardware_in_a_graph_and_its_hard_rules) {
     }
     CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - config://x.yaml -> g.hw\n"),
               "'hw' is hardware (FW_HARDWARE Geom): it takes only robot://<robot>/hardware, not config://"));
-    CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - src.y -> g.hw\n"), "does not match input type Geom"));
+    CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - src.y -> g.hw\n"),
+              "does not match input type Geom"));
     CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n"),
               "hardware port 'g.hw' is not connected; its values are the robot's: connect robot://<robot>/hardware"));
     CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - robot://nobody/hardware -> g.hw\n"),
               "the graph has no robot 'nobody' (robots: rover)"));
     CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - robot://rover/params -> g.hw\n"),
               "a robot's hardware is robot://<robot>/hardware"));
-    CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n  - g.y -> robot://rover/hardware\n"),
-              "robot:// is read-only: a robot's hardware is written in its robot.yaml"));
-    CHECK(has(errors(robots + "boxes:\n  b:\n    blocks:\n      src: { algorithm: inc }\n      g:   { algorithm: use_geom }\n"
-                     "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n"),
-              "robot 'rover' has no 'max_speed' (closest: max_wheel)"));
+    CHECK(
+        has(errors(robots + block +
+                   "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n  - g.y -> robot://rover/hardware\n"),
+            "robot:// is read-only: a robot's hardware is written in its robot.yaml"));
+    CHECK(has(
+        errors(robots + "boxes:\n  b:\n    blocks:\n      src: { algorithm: inc }\n      g:   { algorithm: use_geom }\n"
+                        "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n"),
+        "robot 'rover' has no 'max_speed' (closest: max_wheel)"));
     CHECK(has(errors(robots + "boxes:\n  b:\n    blocks:\n      g: { algorithm: inc, hardware: { a: b } }\n"),
               "block 'g' has hardware: (a), and no FW_HARDWARE input to fill"));
     CHECK(has(errors("robots:\n  rover: { kind: rover, path: ../../rover }\n  second: { kind: rover }\n" + block),
               "robot 'second': multi-robot is not supported yet; a graph has one robot (robots: rover)"));
     // A robot under /robots where the robots root is not mounted: what to do (only where /robots is not there)
-    if (!std::filesystem::exists("/robots") && (std::filesystem::exists("/.dockerenv") || std::filesystem::exists("/run/.containerenv")))
-        CHECK(has(errors("robots:\n  rover: { kind: rover, path: /robots/rover }\n" + block),
-                  "robot 'rover': /robots is not mounted in this container, so /robots/rover/robot.yaml cannot be read; "
-                  "update .devcontainer/devcontainer.json with fw robots migrate"));
+    if (!std::filesystem::exists("/robots") &&
+        (std::filesystem::exists("/.dockerenv") || std::filesystem::exists("/run/.containerenv")))
+        CHECK(
+            has(errors("robots:\n  rover: { kind: rover, path: /robots/rover }\n" + block),
+                "robot 'rover': /robots is not mounted in this container, so /robots/rover/robot.yaml cannot be read; "
+                "update .devcontainer/devcontainer.json with fw robots migrate"));
     // FW_ASSETS_DIR resolves /robots/<name> transparently (tests, CI, and host-native fallback)
     {
         const auto assets_dir = p.root / "assets_override";
@@ -1015,57 +1099,46 @@ TEST_CASE(hardware_in_a_graph_and_its_hard_rules) {
     }
     CHECK(has(errors("robots:\n  rover: { kind: crawler, path: ../../rover }\n" + block), "kind is crawler, and "));
     // Named only: the real target has no file to read it from
-    CHECK(has(errors("robots:\n  rover: { kind: rover }\n" + block + "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n"),
-              "the robot is named only (no robots: path): under the real target its hardware is read from its robot.yaml"));
+    CHECK(has(
+        errors("robots:\n  rover: { kind: rover }\n" + block +
+               "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n"),
+        "the robot is named only (no robots: path): under the real target its hardware is read from its robot.yaml"));
 }
 
-// The robot is named in robots: only (plan refactor 1.2, the user's decision of 2026-11-28): sim: { robot, instance }
-// is refused, with what to write instead, and a robot's names follow one rule
+// The robot is named in robots: only, and a robot's names follow one rule
 TEST_CASE(the_robot_is_named_in_robots) {
     Project p;
     p.robot(kRover);
     const std::string boxes = "boxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n";
     auto errors = [&](const std::string& head) { return p.graph(head + boxes).errors; };
+    // Written in sim:, it is an unknown key, and what is missing is said with where to write it
+    CHECK(has(errors("sim: { robot: rover }\n"), "'robot'"));
     CHECK(has(errors("sim: { robot: rover }\n"),
-              "sim robot is no longer read: the graph names its robot in robots: (robots: rover: { kind: rover }), and sim: "
-              "holds the world's mode and step_timeout"));
-    CHECK(has(errors("sim: { robot: ../../rover }\n"),
-              "sim robot is no longer read: the graph names its robot in robots: (robots: <name>: { kind: <robot.yaml's name>, "
-              "path: ../../rover })"));
-    CHECK(has(errors("robots:\n  rover: { kind: rover }\nsim: { instance: r1 }\n"),
-              "sim instance is no longer read: it is the robot's, in robots: (robots: <name>: { kind, path, instance: r1 })"));
-    // One mistake, one error: the old key's says what to write, so "sim needs the robot it drives" is not added
-    auto one = [&](const std::string& head) {
-        const auto e = errors(head);
-        if (e.size() != 1) has(e, "(exactly one error)");  // prints what there is
-        return e.size() == 1;
-    };
-    CHECK(one("sim: { robot: rover }\n"));
-    CHECK(one("sim: { instance: r1 }\n"));
-    // A path is told by its shape; anything else named the kind, and the name rule is said where it is broken
-    CHECK(has(errors("sim: { robot: robot.yaml }\n"), "(robots: <name>: { kind: <robot.yaml's name>, path: robot.yaml })"));
-    CHECK(has(errors("sim: { robot: My-Rover }\n"),
-              "(robots: My-Rover: { kind: My-Rover }), and sim: holds the world's mode and step_timeout; a robot's name uses "
-              "only a-z, 0-9 and _"));
-    // Once the robots: entry is there, the old key is still an error, not a value dropped on one side
-    CHECK(has(errors("robots:\n  rover: { kind: rover, instance: r1 }\nsim: { robot: rover }\n"), "sim robot is no longer read"));
+              "sim needs the robot it drives: the graph names it in robots: (robots: <name>: { kind, path }"));
+    CHECK(has(errors("robots:\n  rover: { kind: rover }\nsim: { instance: r1 }\n"), "'instance'"));
     {  // robots: and sim:'s settings
-        const auto r = p.graph("robots:\n  rover: { kind: rover, path: ../../rover, instance: r1 }\nsim: { mode: lockstep, step_timeout: 3s }\n" + boxes);
+        const auto r = p.graph(
+            "robots:\n  rover: { kind: rover, path: ../../rover, instance: r1 }\nsim: { mode: lockstep, step_timeout: 3s }\n" +
+            boxes);
         CHECK(r.errors.empty());
         if (!r.errors.empty()) has(r.errors, "");
         const auto* rb = r.graph ? r.graph->spec.sim_robot() : nullptr;
-        CHECK(rb && rb->instance == "r1" && rb->described && r.graph->spec.sim && r.graph->spec.sim->mode == fw::SimSpec::Mode::lockstep &&
+        CHECK(rb && rb->instance == "r1" && rb->described && r.graph->spec.sim &&
+              r.graph->spec.sim->mode == fw::SimSpec::Mode::lockstep &&
               r.graph->spec.sim->step_timeout == std::chrono::seconds(3));
     }
     // One rule for a robot's names: robot.yaml's name:, robots: (its name and kind) and the instance
-    CHECK(has(errors("robots:\n  rover: { kind: Rover }\n"), "robot 'rover' kind is robot.yaml's name, of a-z, 0-9 and _"));
-    CHECK(has(errors("robots:\n  My-Rover: { kind: rover }\n"), "robot 'My-Rover': a robot's name uses only a-z, 0-9 and _"));
+    CHECK(has(errors("robots:\n  rover: { kind: Rover }\n"),
+              "robot 'rover' kind is robot.yaml's name, of a-z, 0-9 and _"));
+    CHECK(has(errors("robots:\n  My-Rover: { kind: rover }\n"),
+              "robot 'My-Rover': a robot's name uses only a-z, 0-9 and _"));
     CHECK(has(errors("robots:\n  rover: { kind: rover, instance: R1 }\n"),
               "robot 'rover' instance is the world's name for the robot, of a-z, 0-9 and _"));
     CHECK(has(fw::parse_robot_text("fw_robot: 1\nname: My-Rover\n", "robot.yaml").errors,
               "name 'My-Rover': a robot's name uses only a-z, 0-9 and _ (its folder under /robots is named so too)"));
-    CHECK(fw::is_robot_name("rover_2") && !fw::is_robot_name("Rover") && !fw::is_robot_name("my-rover") && !fw::is_robot_name(""));
-    // A block's robot: (refactor plan Q4) is a robot of robots:, by its name there
+    CHECK(fw::is_robot_name("rover_2") && !fw::is_robot_name("Rover") && !fw::is_robot_name("my-rover") &&
+          !fw::is_robot_name(""));
+    // A block's robot: is a robot of robots:, by its name there
     auto with_robot = [&](const std::string& head, const std::string& robot) {
         return p.graph(head + "boxes:\n  b:\n    blocks:\n      a: { algorithm: A, robot: " + robot + " }\n").errors;
     };
@@ -1076,7 +1149,8 @@ TEST_CASE(the_robot_is_named_in_robots) {
     }
     CHECK(has(with_robot("robots:\n  rover: { kind: rover }\n", "rovr"),
               "block 'a' robot 'rovr': the graph has no robot of that name (robots: rover)"));
-    CHECK(has(with_robot("", "rover"), "block 'a' robot 'rover': the graph has no robot of that name (it has no robots:)"));
+    CHECK(has(with_robot("", "rover"),
+              "block 'a' robot 'rover': the graph has no robot of that name (it has no robots:)"));
 }
 
 int main() { return fwtest::run_all(); }

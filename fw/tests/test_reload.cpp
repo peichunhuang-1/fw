@@ -1,4 +1,4 @@
-// Hot reload (§4.8, M4 S2): a parameter file that changed is read once its writing is done (closed, or renamed into
+// Hot reload: a parameter file that changed is read once its writing is done (closed, or renamed into
 // place) and sent when the instance's own fragment changed; a broken or removed file keeps the last value and
 // reports degraded until it is fixed; ON_FILE_CHANGED of a user plugin; a change while inactive
 #include <atomic>
@@ -15,6 +15,7 @@
 
 #include <unistd.h>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/config_source.hpp"
 #include "fw/fw.hpp"
@@ -25,6 +26,8 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::wait_until;
 struct Gain {
     double k = 0;
 };
@@ -70,34 +73,17 @@ namespace {
 
 namespace fs = std::filesystem;
 
-struct Project {
-    fs::path root;
-    Project() {
-        root = fs::temp_directory_path() / ("fw_reload_" + std::to_string(::getpid()));
-        fs::remove_all(root);
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("reload") {
         fs::create_directories(root / "config");
         fs::create_directories(root / "watched");
     }
-    ~Project() { fs::remove_all(root); }
-    std::string file(const std::string& rel) const { return (root / rel).string(); }
-    // In place: open, write, close (the writer's close is the change)
-    void write(const std::string& rel, const std::string& text) const { std::ofstream(file(rel)) << text; }
     // As editors save: a new file renamed over the old one
     void save(const std::string& rel, const std::string& text) const {
-        const auto tmp = file(rel) + ".tmp~";
-        std::ofstream(tmp) << text;
-        fs::rename(tmp, file(rel));
+        write(rel + ".tmp~", text);
+        fs::rename(path(rel + ".tmp~"), path(rel));
     }
 };
-
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 5000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return f();
-}
 
 std::uint64_t sent(fw::Container& c, const std::string& block) {
     for (const auto& o : c.stats().outputs)
@@ -184,14 +170,16 @@ TEST_CASE(broken_or_removed_file_keeps_the_last_value) {
     CHECK(sees(c, 1));
     settle();
     p.write("config/g.yaml", "k: fast\n");  // decodes wrong: every error, with its position
-    CHECK(wait_until([&] { return health().second.find("g.yaml:1:4: /k: expected float64, got 'fast'") != std::string::npos; }));
+    CHECK(wait_until(
+        [&] { return health().second.find("g.yaml:1:4: /k: expected float64, got 'fast'") != std::string::npos; }));
     settle();
     p.write("config/g.yaml", "k: 4\n");  // fixed
     CHECK(sees(c, 4));
     CHECK(wait_until([&] { return health().first == fw::Health::ok; }));
     settle();
-    fs::remove(p.file("config/g.yaml"));
-    CHECK(wait_until([&] { return health().second.find("cannot be read; keeping the last value") != std::string::npos; }));
+    fs::remove(p.path("config/g.yaml"));
+    CHECK(wait_until(
+        [&] { return health().second.find("cannot be read; keeping the last value") != std::string::npos; }));
     CHECK(sees(c, 4));
     settle();
     p.save("config/g.yaml", "k: 6\n");  // back again
@@ -212,7 +200,7 @@ TEST_CASE(a_slow_writer_is_read_once_it_closes) {
     fw::Container c(g);
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     {
-        std::FILE* f = std::fopen(p.file("config/g.yaml").c_str(), "w");
+        std::FILE* f = std::fopen(p.path("config/g.yaml").c_str(), "w");
         std::fputs("k: ", f);
         std::fflush(f);
         std::this_thread::sleep_for(400ms);  // half written, flushed, still open
@@ -279,7 +267,7 @@ TEST_CASE(a_same_size_rewrite_with_the_same_stamp_is_seen) {
         fw::Container c(g);
         CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
         CHECK(sees(c, 1));
-        const auto file = p.file("config/g.yaml");
+        const auto file = p.path("config/g.yaml");
         const auto t = fs::last_write_time(file);
         p.write("config/g.yaml", "k: " + std::to_string(2 + round % 7) + "\n");
         fs::last_write_time(file, t);
@@ -290,7 +278,7 @@ TEST_CASE(a_same_size_rewrite_with_the_same_stamp_is_seen) {
 #endif
 
 TEST_CASE(pending_overlay_and_the_set_check) {
-    // The process side of fw params set (§4.8): the block's own structure checks a value; the overlay is the
+    // The process side of fw params set: the block's own structure checks a value; the overlay is the
     // effective value on top of the YAML; clearing it returns to the file
     clear();
     Project p;
@@ -300,14 +288,17 @@ TEST_CASE(pending_overlay_and_the_set_check) {
     g.add("s", "scaled").connect("config://g.yaml", "s.gain");
     fw::Container c(g);
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
-    const std::string path = p.file("config/g.yaml");
+    const std::string path = p.path("config/g.yaml");
     auto ok = fw::config_check_set(path, "/k", "2.5");
-    CHECK(ok.held && ok.errors.empty() && ok.scope.empty() && ok.group.empty() && ok.persist && ok.has_base && ok.base == "1");
+    CHECK(ok.held && ok.errors.empty() && ok.scope.empty() && ok.group.empty() && ok.persist && ok.has_base &&
+          ok.base == "1");
     auto bad = fw::config_check_set(path, "/k", "fast");
-    CHECK(bad.held && bad.errors.size() == 1 && bad.errors[0].find("/k: expected float64, got 'fast'") != std::string::npos);
+    CHECK(bad.held && bad.errors.size() == 1 &&
+          bad.errors[0].find("/k: expected float64, got 'fast'") != std::string::npos);
     auto unknown = fw::config_check_set(path, "/kk", "1");
-    CHECK(unknown.held && !unknown.errors.empty() && unknown.errors[0].find("unknown key 'kk' in Gain (did you mean 'k'?)") != std::string::npos);
-    CHECK(!fw::config_check_set(p.file("config/other.yaml"), "/k", "1").held);
+    CHECK(unknown.held && !unknown.errors.empty() &&
+          unknown.errors[0].find("unknown key 'kk' in Gain (did you mean 'k'?)") != std::string::npos);
+    CHECK(!fw::config_check_set(p.path("config/other.yaml"), "/k", "1").held);
     // the overlay: applied by reloading, removed the same way
     fw::config_set_overlay(path, {{"/k", "2.5"}});
     c.reload_file(path);
@@ -338,21 +329,20 @@ TEST_CASE(a_start_says_pending_changes_wait) {
     {
         std::lock_guard<std::mutex> lk(lm);
         for (const auto& m : log)
-            told = told || m == "plugin 'config://g.yaml': 1 pending change(s) of this file are not applied (a start reads "
-                                "the YAML file only); review them with fw params diff";
+            told = told ||
+                   m == "plugin 'config://g.yaml': 1 pending change(s) of this file are not applied (a start reads "
+                        "the YAML file only); review them with fw params diff";
     }
     CHECK(told);
     c.shutdown();
 }
 
-// §4.8: a file whose folder cannot be watched (here: it is not there yet) is not left without a word: it is polled, as
+// A file whose folder cannot be watched (here: it is not there yet) is not left without a word: it is polled, as
 // where there is no inotify, while the others are watched as ever
 TEST_CASE(a_file_whose_folder_cannot_be_watched_is_polled) {
-    const fs::path dir = fs::temp_directory_path() / ("fw_watch_test_" + std::to_string(::getpid()));
-    fs::remove_all(dir);
-    fs::create_directories(dir / "here");
-    const std::string late = (dir / "later" / "a.yaml").string(), there = (dir / "here" / "b.yaml").string();
-    std::ofstream(there) << "k: 1\n";
+    const fwtest::TempFolder dir("watch_test");
+    const std::string late = dir.path("later/a.yaml"), there = dir.path("here/b.yaml");
+    dir.write("here/b.yaml", "k: 1\n");
     std::mutex mu;
     std::map<std::string, int> told;
     const auto count = [&](const std::string& path) {
@@ -364,18 +354,16 @@ TEST_CASE(a_file_whose_folder_cannot_be_watched_is_polled) {
             std::lock_guard<std::mutex> lk(mu);
             ++told[path];
         });
-        fs::create_directories(dir / "later");
-        std::ofstream(late) << "k: 1\n";
+        dir.write("later/a.yaml", "k: 1\n");
         CHECK(wait_until([&] { return count(late) == 1; }));
-        std::ofstream(there) << "k: 22\n";
+        dir.write("here/b.yaml", "k: 22\n");
         CHECK(wait_until([&] { return count(there) >= 1; }));
-        std::ofstream(late) << "k: 333\n";
+        dir.write("later/a.yaml", "k: 333\n");
         CHECK(wait_until([&] { return count(late) == 2; }));
     }
-    fs::remove_all(dir);
 }
 
-// A sub-graph instance's config overrides (plan 2026-12-07 §1.3 B): its config:// is its own plugin instance, the
+// A sub-graph instance's config overrides: its config:// is its own plugin instance, the
 // overrides merged key by key on the file; a change of either file reloads; a mistake in the overrides is told at
 // the overrides file's line; fw params' check takes keys of the overrides file
 TEST_CASE(a_sub_graph_instance_s_config_overrides) {
@@ -420,7 +408,7 @@ TEST_CASE(a_sub_graph_instance_s_config_overrides) {
         p.write("config/g.yaml", "k: 3\n");
         CHECK(left_sees(c, 3));
         // fw params set left:'config://g.yaml#/k': the key of the overrides file, checked on the merged value
-        const std::string over = p.file("config/over.yaml");
+        const std::string over = p.path("config/over.yaml");
         auto r = fw::config_check_set(over, "/left/g.yaml/k", "9");
         CHECK(r.held && r.errors.empty() && r.scope == "/left/g.yaml");
         for (const auto& x : r.errors) std::printf("  %s\n", x.c_str());
@@ -428,7 +416,8 @@ TEST_CASE(a_sub_graph_instance_s_config_overrides) {
         CHECK(r.held && !r.errors.empty() && r.errors[0].find("over.yaml") != std::string::npos);
         bool listed = false;
         for (const auto& o : fw::config_held_overrides())
-            listed = listed || (o.instance == "left" && o.file == "config://g.yaml" && o.path == over && o.pointer == "/left/g.yaml");
+            listed = listed || (o.instance == "left" && o.file == "config://g.yaml" && o.path == over &&
+                                o.pointer == "/left/g.yaml");
         CHECK(listed);
         c.deactivate();
         c.cleanup();

@@ -1,6 +1,6 @@
 #pragma once
 
-// ROS boundary blocks (§4.7, §4.12): fixed-port templates bound to external ROS topics in the graph.
+// ROS boundary blocks: fixed-port templates bound to external ROS topics in the graph.
 //
 //   FW_REGISTER_ROS_INPUT(velodyne_in, OUTPUTS(("points", sensor_msgs::msg::PointCloud2)));
 //   FW_REGISTER_ROS_OUTPUT(odom_out, INPUTS(("odom", nav_msgs::msg::Odometry, trigger)));
@@ -9,8 +9,8 @@
 //   g.add("lidar", "velodyne_in").block("lidar").ros["points"] = {"/velodyne_points"};
 //   g.add("out", "odom_out").block("out").ros["odom"] = {"/odom", fw::RosStamp::message};
 //
-// The topic names, the stamp conversion (§4.3) and the QoS are set per port in the graph; the port types are
-// fixed at registration so that connections are type-checked. Port types need a .msg form (§4.5); ROS output
+// The topic names, the stamp conversion and the QoS are set per port in the graph; the port types are
+// fixed at registration so that connections are type-checked. Port types need a .msg form; ROS output
 // ports are written with trigger like any input port.
 
 #include <type_traits>
@@ -78,7 +78,7 @@ inline BlockDescriptor as_tf_output(BlockDescriptor d) {
 #define FW_REGISTER_ROS_OUTPUT(name, ...) \
     FW_DETAIL_REGISTER(::fw::detail::build_ros_output(#name FW_DETAIL_CLAUSES(__VA_ARGS__)))
 
-// TF output (§4.12): ports of geometry_msgs/msg/TransformStamped or tf2_msgs/msg/TFMessage, published on /tf, or on
+// TF output: ports of geometry_msgs/msg/TransformStamped or tf2_msgs/msg/TFMessage, published on /tf, or on
 // /tf_static for ports marked static_ in the graph
 #define FW_REGISTER_TF_OUTPUT(name, ...) \
     FW_DETAIL_REGISTER(::fw::detail::as_tf_output(::fw::detail::build_ros_output(#name FW_DETAIL_CLAUSES(__VA_ARGS__))))

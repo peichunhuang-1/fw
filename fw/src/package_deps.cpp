@@ -9,6 +9,8 @@
 #include <yaml-cpp/yaml.h>
 
 #include "fw/package_index.hpp"
+#include "package_xml.hpp"
+#include "text.hpp"
 
 namespace fw {
 namespace {
@@ -60,13 +62,15 @@ private:
         if (!e.IsMap()) return node(e, block, false);
         for (const auto& kv : e) {
             const std::string key = kv.first.IsScalar() ? kv.first.Scalar() : std::string();
-            if ((key == "algorithm" || key == "driver" || key == "device") && kv.second.IsScalar()) type(kv.second.Scalar(), block);
+            if ((key == "algorithm" || key == "driver" || key == "device") && kv.second.IsScalar())
+                type(kv.second.Scalar(), block);
             else node(kv.second, block, false);
         }
     }
 
     void type(const std::string& t, const std::string& block) {
-        if (auto it = owners_.types.find(t); it != owners_.types.end()) add(it->second, block, "block type '" + t + "'");
+        if (auto it = owners_.types.find(t); it != owners_.types.end())
+            add(it->second, block, "block type '" + t + "'");
     }
 
     void scalar(const std::string& s, const std::string& block) {
@@ -82,7 +86,8 @@ private:
                                 s[from - 1] == '-' || s[from - 1] == '+' || s[from - 1] == '.'))
                 --from;
             const std::string prefix = s.substr(from, at - from);
-            if (auto it = owners_.plugins.find(prefix); it != owners_.plugins.end()) add(it->second, block, prefix + "://");
+            if (auto it = owners_.plugins.find(prefix); it != owners_.plugins.end())
+                add(it->second, block, prefix + "://");
         }
     }
 
@@ -95,44 +100,6 @@ private:
     const Owners& owners_;
     bool tree_;
 };
-
-std::string strip_comments(const std::string& xml) {
-    std::string out;
-    for (std::size_t pos = 0; pos < xml.size();) {
-        const auto c = xml.find("<!--", pos);
-        if (c == std::string::npos) {
-            out += xml.substr(pos);
-            break;
-        }
-        out += xml.substr(pos, c - pos);
-        const auto end = xml.find("-->", c + 4);
-        if (end == std::string::npos) break;
-        pos = end + 3;
-    }
-    return out;
-}
-
-std::string trimmed(const std::string& s) {
-    const auto a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string::npos) return {};
-    return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
-}
-
-// The text of each <tag ...>text</tag>
-std::vector<std::string> tag_texts(const std::string& xml, const std::string& tag) {
-    std::vector<std::string> out;
-    const std::string open = "<" + tag;
-    for (std::size_t pos = xml.find(open); pos != std::string::npos; pos = xml.find(open, pos + 1)) {
-        const std::size_t after = pos + open.size();
-        if (after >= xml.size() || !(xml[after] == '>' || std::isspace(static_cast<unsigned char>(xml[after])))) continue;
-        const auto gt = xml.find('>', after);
-        if (gt == std::string::npos) break;
-        const auto close = xml.find("</" + tag + ">", gt + 1);
-        if (close == std::string::npos) break;
-        if (auto v = trimmed(xml.substr(gt + 1, close - gt - 1)); !v.empty()) out.push_back(v);
-    }
-    return out;
-}
 
 }  // namespace
 
@@ -150,17 +117,15 @@ std::vector<PackageUse> package_uses(const std::string& yaml_text, bool tree, co
 }
 
 std::optional<PackageXml> read_package_xml(const std::string& path) {
-    std::ifstream in(path);
-    if (!in) return std::nullopt;
-    std::stringstream ss;
-    ss << in.rdbuf();
-    const std::string xml = strip_comments(ss.str());
+    std::string text;
+    if (!internal::read_text(path, text)) return std::nullopt;
+    const std::string xml = internal::without_xml_comments(text);
+    const auto names = internal::xml_elements(xml, "name");
+    if (names.empty() || names.front().text.empty()) return std::nullopt;
     PackageXml out;
-    const auto names = tag_texts(xml, "name");
-    if (names.empty()) return std::nullopt;
-    out.name = names.front();
+    out.name = names.front().text;
     for (const char* tag : {"depend", "exec_depend", "run_depend", "build_export_depend"})
-        for (auto& d : tag_texts(xml, tag)) out.depends.insert(std::move(d));
+        for (auto& d : internal::xml_elements(xml, tag)) out.depends.insert(std::move(d.text));
     return out;
 }
 
@@ -183,19 +148,21 @@ std::vector<Diagnostic> package_depend_warnings(const std::vector<PackageUse>& u
         Where where;
         std::vector<std::string> whats;
         for (const auto* u : by_package[pkg]) {
-            if (!u->block.empty() && std::find(where.blocks.begin(), where.blocks.end(), u->block) == where.blocks.end())
+            if (!u->block.empty() &&
+                std::find(where.blocks.begin(), where.blocks.end(), u->block) == where.blocks.end())
                 where.blocks.push_back(u->block);
             const std::string w = u->what + (u->block.empty() ? "" : " (" + u->block + ")");
             if (std::find(whats.begin(), whats.end(), w) == whats.end()) whats.push_back(w);
         }
         std::string used;
         for (const auto& w : whats) used += (used.empty() ? "" : ", ") + w;
-        out.push_back({Severity::warning,
-                       "package.xml does not name " + pkg + ", which this graph uses: " + used +
-                           "; the .deb fw pack makes would install without it: add <exec_depend>" + pkg +
-                           "</exec_depend> (<depend> when the project also builds against it), or move the graph to systems/, "
-                           "which is not installed",
-                       std::move(where.code("package_depend"))});
+        out.push_back(
+            {Severity::warning,
+             "package.xml does not name " + pkg + ", which this graph uses: " + used +
+                 "; the .deb fw pack makes would install without it: add <exec_depend>" + pkg +
+                 "</exec_depend> (<depend> when the project also builds against it), or move the graph to systems/, "
+                 "which is not installed",
+             std::move(where.code("package_depend"))});
     }
     return out;
 }

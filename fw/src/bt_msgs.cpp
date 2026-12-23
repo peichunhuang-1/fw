@@ -1,5 +1,6 @@
-// Behavior block messages (§4.13): CDR (XCDR1, little endian, as ROS 2's rmw writes) of fw_msgs/msg/BtStatus,
-// BtTrace, BtTreeInfo and BtCheckpoint, by hand so that the core needs no ROS. test_ros_types compares them with rmw's bytes.
+// Behavior block messages: CDR (XCDR1, little endian, as ROS 2's rmw writes) of fw_msgs/msg/BtStatus,
+// BtTrace, BtTreeInfo and BtCheckpoint, by hand so that the core needs no ROS (test_ros_types compares them with
+// rmw's).
 
 #include "fw/bt_msgs.hpp"
 
@@ -51,7 +52,8 @@ class CdrIn {
 public:
     CdrIn(const std::uint8_t* d, std::size_t n) : d_(d), n_(n) {
         if (n < 4 || d[0] != 0x00 || d[1] != 0x01)
-            throw std::runtime_error("fw: not little-endian CDR (fw decodes fw_msgs behavior tree messages as CDR_LE only)");
+            throw std::runtime_error(
+                "fw: not little-endian CDR (fw decodes fw_msgs behavior tree messages as CDR_LE only)");
         at_ = 4;
     }
     template <class T>
@@ -74,7 +76,8 @@ public:
     template <class T>
     std::vector<T> seq() {
         const auto n = get<std::uint32_t>();
-        if (static_cast<std::size_t>(n) * sizeof(T) > n_) throw std::runtime_error("fw: malformed CDR (sequence length)");
+        if (static_cast<std::size_t>(n) * sizeof(T) > n_)
+            throw std::runtime_error("fw: malformed CDR (sequence length)");
         std::vector<T> v;
         v.reserve(n);
         for (std::uint32_t i = 0; i < n; ++i) v.push_back(get<T>());

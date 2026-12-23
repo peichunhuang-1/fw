@@ -1,4 +1,4 @@
-# The base image of a fw version (§4.9): ROS 2 Humble, fw, the editor's and the viewer's .vsix (§6 M9 S6-5). Every project's .devcontainer starts FROM it.
+# The base image of a fw version: ROS 2 Humble, fw, the editor's and the viewer's .vsix. Every project's .devcontainer starts FROM it.
 # Built by docker/build_base.sh, which puts the .deb, its dependency list, and both .vsix in the context.
 # Docker Hub's official image, from its mirror on Amazon ECR Public (the same digest): Docker Hub refuses GitHub's
 # shared runners at times ("too many failed login attempts for username or IP address")

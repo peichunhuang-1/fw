@@ -1,4 +1,4 @@
-// What the canvas of a graph file and of a tree file have alike (§4.9, §4.13 K1): one text document however many tabs
+// What the canvas of a graph file and of a tree file have alike: one text document however many tabs
 // show it, the messages to those tabs and the tests' probes through them, the questions tests answer in place of VS
 // Code's, an edit made from the canvas, and the layout file that keeps where the nodes are.
 //
@@ -6,29 +6,32 @@
 // overrides; the subclass's constructor reads the document (reparse) and starts what it loads.
 import * as path from "node:path";
 import * as vscode from "vscode";
+import type { CanvasToPage, Positions, Probe } from "../shared/protocol";
 import { BUILD_TIMEOUT_MS, pickTypeRow } from "./block_ui";
-import { runFw } from "./fw_process";
 import type { FwRun } from "./fw_process";
+import { runFw } from "./fw_process";
 import type { GraphEditor } from "./graph_editor";
-import { minimalChange } from "./graph_edits";
 import type { EditResult } from "./graph_edits";
-import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
+import { minimalChange } from "./graph_edits";
 import type { Exposed, Routes } from "./layout";
+import { layoutPath, LayoutWriter, readLayoutFile, writeLayoutText } from "./layout";
 import type { Manifest } from "./manifest";
 import type { Choice, TypeRow } from "./new_block";
-import type { CanvasToPage, Positions, Probe } from "../shared/protocol";
 
 // The first group that is not `own`; with none, a new one beside it
-export function besideOf(own: vscode.ViewColumn | undefined, groups: readonly (vscode.ViewColumn | undefined)[]): vscode.ViewColumn {
+function besideOf(
+  own: vscode.ViewColumn | undefined,
+  groups: readonly (vscode.ViewColumn | undefined)[],
+): vscode.ViewColumn {
   return groups.find((g) => g !== undefined && g !== own) ?? vscode.ViewColumn.Beside;
 }
 
 export abstract class CanvasSession<ToPage> {
   readonly cspViolations: string[] = [];
-  readonly pageErrors: string[] = [];  // what the pages could not draw, or threw (webview/page_guard.tsx)
+  readonly pageErrors: string[] = []; // what the pages could not draw, or threw (fw/shared/page_guard.tsx)
   protected panels = new Set<vscode.WebviewPanel>();
   protected status: string | null = null;
-  protected statusBuild = false;  // the status says the project is not built: the page offers Build
+  protected statusBuild = false; // the status says the project is not built: the page offers Build
   protected debounce: NodeJS.Timeout | undefined;
   protected running: AbortController | undefined;
   protected loading: AbortController | undefined;
@@ -40,13 +43,25 @@ export abstract class CanvasSession<ToPage> {
   // Tests answer in place of these
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
   pick = async <T extends string>(title: string, choices: Choice<T>[]): Promise<T | undefined> =>
-    (await vscode.window.showQuickPick(choices.map((c) => ({ ...c })), { title }))?.value;
+    (
+      await vscode.window.showQuickPick(
+        choices.map((c) => ({ ...c })),
+        { title },
+      )
+    )?.value;
   pickType = (title: string, types: TypeRow[]) => pickTypeRow(title, types);
-  confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
+  confirmBuild = async (message: string, actions: string[]) =>
+    vscode.window.showInformationMessage(message, ...actions);
   build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
-    runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
+    runFw(["build", "--packages-select", pkg], {
+      cwd: workspace,
+      env,
+      signal,
+      program: "colcon",
+      timeoutMs: BUILD_TIMEOUT_MS,
+    });
   // The layout file: where the nodes are, the lines of the last automatic layout, and (a graph's) the ports each
-  // group's folded node shows (§4.3 groups). layoutText is what the file holds as far as we know, to tell our writes
+  // group's folded node shows. layoutText is what the file holds as far as we know, to tell our writes
   // from someone else's.
   protected layoutFile: string;
   // Why this file is not changed from the canvas (an installed package's); null: it is
@@ -60,7 +75,11 @@ export abstract class CanvasSession<ToPage> {
   private saved: vscode.Disposable;
 
   // exposedPorts: the layout file keeps the ports groups' folded nodes show (a graph's does, a tree's does not)
-  constructor(readonly doc: vscode.TextDocument, protected editor: GraphEditor, private exposedPorts: boolean) {
+  constructor(
+    readonly doc: vscode.TextDocument,
+    protected editor: GraphEditor,
+    private exposedPorts: boolean,
+  ) {
     this.layoutFile = layoutPath(doc.uri.fsPath);
     const read = readLayoutFile(this.layoutFile);
     this.layout = read.nodes;
@@ -69,13 +88,14 @@ export abstract class CanvasSession<ToPage> {
     this.layoutText = read.text;
     this.layoutWriter = new LayoutWriter(this.layoutFile, (m) => editor.log.appendLine(m));
     this.layoutWatcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(vscode.Uri.file(path.dirname(this.layoutFile)), path.basename(this.layoutFile)));
+      new vscode.RelativePattern(vscode.Uri.file(path.dirname(this.layoutFile)), path.basename(this.layoutFile)),
+    );
     const reload = () => this.layoutChangedOutside();
     this.layoutWatcher.onDidCreate(reload);
     this.layoutWatcher.onDidChange(reload);
     this.layoutWatcher.onDidDelete(reload);
     // An undo brings a deleted node back to its place, so names leave the layout file only when the file is saved.
-    // Reload the companion layout immediately when it is saved in VS Code (e.g. atomic BE8 rename) so a graph save
+    // Reload the companion layout immediately when it is saved in VS Code (e.g. by a rename) so a graph save
     // immediately afterward does not prune against stale in-memory routes before the OS watcher fires.
     const layoutUri = vscode.Uri.file(this.layoutFile).toString();
     this.saved = vscode.workspace.onDidSaveTextDocument((d) => {
@@ -113,7 +133,10 @@ export abstract class CanvasSession<ToPage> {
   // the canvas again.
   protected besideColumn(): vscode.ViewColumn {
     const own = ([...this.panels].find((p) => p.active) ?? [...this.panels][0])?.viewColumn;
-    return besideOf(own, vscode.window.tabGroups.all.map((g) => g.viewColumn));
+    return besideOf(
+      own,
+      vscode.window.tabGroups.all.map((g) => g.viewColumn),
+    );
   }
 
   protected post(message: ToPage | CanvasToPage) {
@@ -131,10 +154,13 @@ export abstract class CanvasSession<ToPage> {
   protected probePage(panel: vscode.WebviewPanel, probe: Probe): Promise<unknown> {
     const id = this.nextProbe++;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.probes.delete(id);
-        resolve(null);
-      }, probe.action.toLowerCase().includes("drag") || probe.action.toLowerCase().includes("drop") ? 10_000 : 1000);
+      const timer = setTimeout(
+        () => {
+          this.probes.delete(id);
+          resolve(null);
+        },
+        probe.action.toLowerCase().includes("drag") || probe.action.toLowerCase().includes("drop") ? 10_000 : 1000,
+      );
       this.probes.set(id, (value) => {
         clearTimeout(timer);
         resolve(value);
@@ -160,7 +186,8 @@ export abstract class CanvasSession<ToPage> {
   }
 
   private async editNow(change: (text: string) => EditResult): Promise<boolean> {
-    if (this.viewOnly !== null) {  // an installed package's file (plan 2026-12-07 §1.3 B): shown, not changed
+    if (this.viewOnly !== null) {
+      // an installed package's file: shown, not changed
       this.post({ type: "editResult", error: this.viewOnly });
       return false;
     }
@@ -177,7 +204,11 @@ export abstract class CanvasSession<ToPage> {
     this.fixPositions();
     this.keepLayout();
     const edit = new vscode.WorkspaceEdit();
-    edit.replace(this.doc.uri, new vscode.Range(this.doc.positionAt(replace.start), this.doc.positionAt(replace.end)), replace.text);
+    edit.replace(
+      this.doc.uri,
+      new vscode.Range(this.doc.positionAt(replace.start), this.doc.positionAt(replace.end)),
+      replace.text,
+    );
     return vscode.workspace.applyEdit(edit);
   }
 
@@ -233,7 +264,7 @@ export abstract class CanvasSession<ToPage> {
   }
 
   protected keepLayout() {
-    if (this.viewOnly !== null) return;  // where the nodes are stays in this view: the package's folder is not ours
+    if (this.viewOnly !== null) return; // where the nodes are stays in this view: the package's folder is not ours
     const text = writeLayoutText(this.layout, this.routes, this.exposed);
     if (text === this.layoutText) return;
     this.layoutText = text;

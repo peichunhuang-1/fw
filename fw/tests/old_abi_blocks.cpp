@@ -1,4 +1,4 @@
-// A block library built against an older fw ABI (§5): it refers to that version's anchor, which this framework does
+// A block library built against an older fw ABI: it refers to that version's anchor, which this framework does
 // not define, so loading it must fail at dlopen, before its registration (whose descriptor layout could differ) runs.
 // Its own anchor reference stands in for the headers of fw ABI 7.
 

@@ -1,6 +1,8 @@
 // Type Editor View for all 7 non-block kinds (`params`, `hardware`, `type`, `enum`, `msg`, `service`, `file_validator`)
-// and inline "New type…" sub-view inside Symbol Editor (block editor plan 2a.4, D3).
+// and inline "New type…" sub-view inside Symbol Editor.
 // Security: pure React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
+import { Icon } from "../../shared/icons";
+import type { SpecSelection } from "../shared/spec_model";
 import {
   cloneJson,
   fieldKindCapabilities,
@@ -14,7 +16,6 @@ import {
   problemsAtPath,
   snakeCase,
 } from "../shared/spec_model";
-import type { SpecSelection } from "../shared/spec_model";
 import type {
   RobotHardwareCandidate,
   SpecDerived,
@@ -23,7 +24,6 @@ import type {
   SpecServiceRow,
   SpecTypeRow,
 } from "../shared/spec_protocol";
-import { Icon } from "./icons";
 import { FieldTypeEditor, TypeValueEditor, UnitSelect } from "./spec_widgets";
 
 function FieldTable({
@@ -92,12 +92,7 @@ function FieldTable({
         <span>
           {title} ({fields.length})
         </span>
-        <button
-          type="button"
-          className="se-btn se-btn-xs"
-          data-testid={`add-${listKey}`}
-          onClick={addField}
-        >
+        <button type="button" className="se-btn se-btn-xs" data-testid={`add-${listKey}`} onClick={addField}>
           + Field
         </button>
       </div>
@@ -164,7 +159,9 @@ function FieldTable({
                             value={formatFieldValueInput(f.default)}
                             onChange={(e) =>
                               updateRow(idx, {
-                                default: isCppExpr(f.default) ? { cpp: e.target.value } : parseFieldValueInput(e.target.value),
+                                default: isCppExpr(f.default)
+                                  ? { cpp: e.target.value }
+                                  : parseFieldValueInput(e.target.value),
                               })
                             }
                           />
@@ -187,7 +184,9 @@ function FieldTable({
                             value={formatFieldValueInput(f.init)}
                             onChange={(e) =>
                               updateRow(idx, {
-                                init: isCppExpr(f.init) ? { cpp: e.target.value } : parseFieldValueInput(e.target.value),
+                                init: isCppExpr(f.init)
+                                  ? { cpp: e.target.value }
+                                  : parseFieldValueInput(e.target.value),
                               })
                             }
                           />
@@ -323,7 +322,7 @@ export function TypeEditorStage({
 
   return (
     <>
-      {/* D2: Post-create config/<snake>.yaml offer for params */}
+      {/* Post-create config/<snake>.yaml offer for params */}
       {!subView && kind === "params" && canCreateParamsYaml && (
         <div className="se-banner se-banner-info" data-testid="params-yaml-offer">
           <span>
@@ -553,7 +552,7 @@ export function TypeEditorStage({
         </div>
       )}
 
-      {/* Type Traits & Wire / Adapter / View card (BE9 + D4) */}
+      {/* Type Traits & Wire / Adapter / View card */}
       {kind === "type" && (
         <div className="se-section" data-testid="type-options-card">
           <div className="se-section-head">
@@ -812,7 +811,9 @@ export function TypeEditorStage({
                               const next = cloneJson(constants);
                               next[idx] = {
                                 ...next[idx],
-                                value: isCppExpr(c.value) ? { cpp: e.target.value } : parseFieldValueInput(e.target.value),
+                                value: isCppExpr(c.value)
+                                  ? { cpp: e.target.value }
+                                  : parseFieldValueInput(e.target.value),
                               };
                               onUpdateSpec((prev) => ({ ...prev, constants: next }));
                             }}

@@ -1,4 +1,4 @@
-// TF (§4.7 §4.12): fw::TfBuffer lookups, tf_in -> tf_buffer against an external node, and tf_out on /tf and
+// TF: fw::TfBuffer lookups, tf_in -> tf_buffer against an external node, and tf_out on /tf and
 // /tf_static. Built only with ROS 2.
 
 #include <cmath>
@@ -13,6 +13,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
@@ -23,6 +24,8 @@ using TransformStamped = geometry_msgs::msg::TransformStamped;
 using TFMessage = tf2_msgs::msg::TFMessage;
 
 namespace {
+
+using fwtest::wait_until;
 
 std::mutex probe_mu;
 std::vector<fw::Msg<fw::TfBuffer>> probed;
@@ -65,15 +68,6 @@ bool has(const std::string& s, const std::string& part) {
     if (s.find(part) != std::string::npos) return true;
     std::printf("  missing '%s' in '%s'\n", part.c_str(), s.c_str());
     return false;
-}
-
-bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 10000ms) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < end) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return pred();
 }
 
 using Node = std::shared_ptr<fw::ros::BoxNode>;
@@ -127,7 +121,9 @@ TEST_CASE(tf_buffer_lookups) {
         const auto r = b.lookup("map", "base", fw::Time{0});
         CHECK(r.ok && near(r.transform.transform.translation.x, 3.0) && r.transform.header.stamp.sec == 3);
     }
-    CHECK(has(b.lookup("map", "base", at(4)).error, "extrapolation into the future: requested 4.000000 s, the latest data of 'odom' -> 'base' is at 3.000000 s"));
+    CHECK(has(
+        b.lookup("map", "base", at(4)).error,
+        "extrapolation into the future: requested 4.000000 s, the latest data of 'odom' -> 'base' is at 3.000000 s"));
     CHECK(has(b.lookup("map", "base", at(0.5)).error, "extrapolation into the past"));
     CHECK(has(b.lookup("map", "nowhere", at(2)).error, "frame 'nowhere' does not exist"));
     const auto b2 = b.with({tf("world", "robot2", 1, 0)}, false);
@@ -178,7 +174,7 @@ TEST_CASE(tf_in_to_tf_buffer) {
     auto box = std::make_shared<fw::ros::BoxNode>(g, "", rclcpp::NodeOptions());
     Spinner spin({box}, {ext});
     // Configured, and activated only later, as a lifecycle manager may do: the latched value is not refused in
-    // between (CI 2026-12-18: it arrived between configure and activate, was refused and never came again). Had
+    // between (latched, it would never come again). Had
     // /tf_static been subscribed now, it would have matched by the time /tf has; then it gets a second to arrive
     CHECK(box->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
     CHECK(wait_until([&] { return dyn->get_subscription_count() >= 1; }));
@@ -260,8 +256,8 @@ TEST_CASE(tf_out_publishes_tf_and_tf_static) {
     }));
     {
         std::lock_guard<std::mutex> lk(mu);
-        CHECK(got_tf.size() == 1 && got_tf[0].transforms.size() == 1 && got_tf[0].transforms[0].child_frame_id == "base" &&
-              got_tf[0].transforms[0].header.stamp.sec == 5);
+        CHECK(got_tf.size() == 1 && got_tf[0].transforms.size() == 1 &&
+              got_tf[0].transforms[0].child_frame_id == "base" && got_tf[0].transforms[0].header.stamp.sec == 5);
         const auto& all = got_static.back().transforms;
         CHECK(all.size() == 2 && all[0].child_frame_id == "camera" && all[1].child_frame_id == "laser");
     }

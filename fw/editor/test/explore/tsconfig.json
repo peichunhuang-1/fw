@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "lib": ["ES2022", "DOM", "DOM.Iterable"], "resolveJsonModule": true, "types": ["node", "vscode"] },
+  "include": ["."],
+  "exclude": ["node_modules"]
+}

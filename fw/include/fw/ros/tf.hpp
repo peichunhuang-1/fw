@@ -1,6 +1,6 @@
 #pragma once
 
-// TF (§4.7): fw::TfBuffer and the built-in blocks of library fw_tf
+// TF: fw::TfBuffer and the built-in blocks of library fw_tf
 //
 //   tf_in      ROS input: outputs "tf" and "tf_static" (tf2_msgs/msg/TFMessage) from /tf and /tf_static
 //   tf_buffer  algorithm: inputs "tf" and "tf_static", output "buffer" (fw::TfBuffer), read with latest
@@ -32,7 +32,7 @@ class TfBuffer {
 public:
     struct Lookup {
         bool ok = false;
-        std::string error;  // why the lookup failed
+        std::string error;                               // why the lookup failed
         geometry_msgs::msg::TransformStamped transform;  // header.frame_id = target, child_frame_id = source
         explicit operator bool() const { return ok; }
     };

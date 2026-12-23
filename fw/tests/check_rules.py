@@ -1,4 +1,4 @@
-"""The editor's group and binding rules decide as fw check does (refactor plan phase 4): the cases of
+"""The editor's group and binding rules decide as fw check does: the cases of
 tests/fixtures/rules (README.md there). For each case fw check --json runs, as the editor runs it (both targets), on
 the graph with the case's group or binding written in. The case is refused when that has an error the graph alone
 does not have, and fw: names a part of it. editor/test/unit_rules.ts runs the editor's side of the same cases, from
@@ -11,29 +11,25 @@ usage: check_rules.py [--write] <fw> <build dir> <scratch dir> <source dir>
 import copy
 import json
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
 
 import yaml
+from checks import check, finish
 
 args = sys.argv[1:]
 write = args[:1] == ["--write"]
 fw, build_dir, scratch, source = args[1:5] if write else args[:4]
 fixtures = os.path.join(source, "tests", "fixtures", "rules")
-failures = []
-
-
-def check(cond, what):
-    if not cond:
-        failures.append(what)
-        print("FAIL:", what, flush=True)
 
 
 shutil.rmtree(scratch, ignore_errors=True)
 prefix = os.path.join(scratch, "install")
-r = subprocess.run(["cmake", "--install", build_dir, "--component", "fw_rules", "--prefix", prefix],
-                   capture_output=True, text=True)
+r = subprocess.run(
+    ["cmake", "--install", build_dir, "--component", "fw_rules", "--prefix", prefix], capture_output=True, text=True
+)
 if r.returncode != 0:
     print("FAIL: install fw_rules:", r.stderr)
     sys.exit(1)
@@ -42,7 +38,7 @@ env["AMENT_PREFIX_PATH"] = prefix + ":" + env.get("AMENT_PREFIX_PATH", "")
 project = os.path.join(scratch, "project")
 graphs = os.path.join(project, "graphs")
 os.makedirs(graphs)
-open(os.path.join(project, "package.xml"), "w").write("<package/>")
+pathlib.Path(project, "package.xml").write_text("<package/>")
 shutil.copytree(os.path.join(fixtures, "rover"), os.path.join(graphs, "rover"))
 
 
@@ -53,7 +49,7 @@ def relative(v):
     if isinstance(v, list):
         return [relative(x) for x in v]
     if isinstance(v, str) and v.startswith(graphs + "/"):
-        return v[len(graphs) + 1:]
+        return v[len(graphs) + 1 :]
     return v
 
 
@@ -65,7 +61,7 @@ def fw_check(name, doc):
     try:
         return json.loads(r.stdout)
     except ValueError:
-        print("FAIL: fw check --json %s gave no JSON: %s %s" % (path, r.stdout, r.stderr))
+        print(f"FAIL: fw check --json {path} gave no JSON: {r.stdout} {r.stderr}")
         sys.exit(1)
 
 
@@ -77,31 +73,36 @@ def block(doc, name):
     for box in (doc.get("boxes") or {}).values():
         if name in (box.get("blocks") or {}):
             return box["blocks"][name]
-    raise KeyError("no block '%s' in the graph" % name)
+    raise KeyError(f"no block '{name}' in the graph")
 
 
 # What the editor reads of the blocks: fw manifest, without what changes from one build to the next
 r = subprocess.run([fw, "manifest"], capture_output=True, text=True, env=env, timeout=60)
 packages = [p for p in json.loads(r.stdout)["packages"] if p["package"] == "fw_rules"]
-check(len(packages) == 1, "fw manifest has fw_rules: %s" % r.stderr)
+check(len(packages) == 1, f"fw manifest has fw_rules: {r.stderr}")
 package = {k: v for k, v in packages[0].items() if k in ("package", "blocks", "params")} if packages else {}
 for b in package.get("blocks", []):
     b.pop("source", None)
-said = {"fw_rules": 1, "manifest": {"fw_manifest": 1, "packages": [package], "builtin": [], "bt_builtins": []},
-        "fixtures": {}}
+said = {
+    "fw_rules": 1,
+    "manifest": {"fw_manifest": 1, "packages": [package], "builtin": [], "bt_builtins": []},
+    "fixtures": {},
+}
 
 cases = 0
 for file in sorted(f for f in os.listdir(fixtures) if f.endswith(".yaml")):
-    fixture = yaml.safe_load(open(os.path.join(fixtures, file)))
+    fixture = yaml.safe_load(pathlib.Path(fixtures, file).read_text())
     base = yaml.safe_load(fixture["graph"])
-    stem = file[:-len(".yaml")]
+    stem = file[: -len(".yaml")]
     before = fw_check(stem, base)
     said["fixtures"][file] = {"sim": relative(before["sim"]), "robots": relative(before["robots"])}
     for c in fixture["cases"]:
-        what = "%s: %s" % (file, c.get("case"))
-        check(c.get("expect") in ("ok", "refused") and ("group" in c) != ("bind" in c), "%s: a case is a group or a bind, "
-              "and expect: ok or refused" % what)
-        check(c.get("expect") == "ok" or ("fw" in c and "editor" in c), "%s: a refused case names fw: and editor:" % what)
+        what = "{}: {}".format(file, c.get("case"))
+        check(
+            c.get("expect") in ("ok", "refused") and ("group" in c) != ("bind" in c),
+            f"{what}: a case is a group or a bind, and expect: ok or refused",
+        )
+        check(c.get("expect") == "ok" or ("fw" in c and "editor" in c), f"{what}: a refused case names fw: and editor:")
         doc = copy.deepcopy(base)
         if "group" in c:
             groups = doc.get("groups") or {}
@@ -115,9 +116,12 @@ for file in sorted(f for f in os.listdir(fixtures) if f.endswith(".yaml")):
         new = sorted(errors(fw_check(stem + ".case", doc)) - errors(before))
         cases += 1
         if c.get("expect") == "ok":
-            check(not new, "%s: fw check refuses it: %s" % (what, new))
+            check(not new, f"{what}: fw check refuses it: {new}")
         else:
-            check(any(c.get("fw", "") in e for e in new), "%s: no new error of fw check says '%s': %s" % (what, c.get("fw"), new))
+            check(
+                any(c.get("fw", "") in e for e in new),
+                "{}: no new error of fw check says '{}': {}".format(what, c.get("fw"), new),
+            )
 check(cases > 0, "the fixtures have cases")
 
 out = os.path.join(fixtures, "fw.json")
@@ -131,15 +135,14 @@ if write:
     print("wrote", out)
 else:
     try:
-        committed = json.load(open(out))
+        committed = json.loads(pathlib.Path(out).read_text())
     except (OSError, ValueError) as e:
         committed = {"error": str(e)}
     for part in ("manifest", "fixtures"):
-        check(committed.get(part) == said[part],
-              "fw.json's %s is not what fw says now; write it again: check_rules.py --write (README.md)" % part)
+        check(
+            committed.get(part) == said[part],
+            f"fw.json's {part} is not what fw says now; write it again: check_rules.py --write (README.md)",
+        )
 
-print("%d cases" % cases)
-if failures:
-    print("%d failure(s)" % len(failures))
-    sys.exit(1)
-print("ok")
+print(f"{cases} cases")
+finish()

@@ -12,13 +12,14 @@ const LOGGED = /^\[(?:ERROR|FATAL)\] \[[\d.]+\] \[[^\]]*\]: (.*)$/;
 const NOT_STARTED = /^error: box '.*' did not start/;
 const OWN_ERROR = /^error: (.*)$/;
 // "plugin 'x' (y): ", "block 'x' reports error (lifecycle): ", then the handler: what the framework puts before a reason
-const PREFIX = /^(?:(?:plugin|block) '[^']*'(?: \([^)]*\))?(?: reports error \([^)]*\))?: )?(?:configure: |activate: )?/;
+const PREFIX =
+  /^(?:(?:plugin|block) '[^']*'(?: \([^)]*\))?(?: reports error \([^)]*\))?: )?(?:configure: |activate: )?/;
 
 export class LaunchLog {
   readonly failures: BoxFailure[] = [];
   private rest = "";
-  private first = new Map<string, string>();  // a box's first error: why it did not start
-  private last = new Map<string, string>();   // its last one: why it ended later
+  private first = new Map<string, string>(); // a box's first error: why it did not start
+  private last = new Map<string, string>(); // its last one: why it ended later
   private notStarted = new Set<string>();
 
   // The next part of the output; true when a box failed in it
@@ -37,7 +38,12 @@ export class LaunchLog {
       // A negative one is a signal: a crash, which the canvas shows as one (RunView.crashes)
       if (Number(code) <= 0) return;
       const started = !this.notStarted.has(box);
-      this.failures.push({ box, started, code: Number(code), reason: (started ? this.last : this.first).get(box) ?? null });
+      this.failures.push({
+        box,
+        started,
+        code: Number(code),
+        reason: (started ? this.last : this.first).get(box) ?? null,
+      });
       return;
     }
     const from = FROM_BOX.exec(line);

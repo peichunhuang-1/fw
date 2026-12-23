@@ -1,4 +1,4 @@
-# A cross-box message (fw §4.3): the fw envelope plus the content, serialized separately so that neither
+# A cross-box message: the fw envelope plus the content, serialized separately so that neither
 # changes the other (the content's header is never rewritten). Field order is part of the wire format: the
 # three 8-byte fields come first so that every RMW's CDR alignment gives the same layout.
 int64 stamp      # envelope stamp, ROS clock in nanoseconds

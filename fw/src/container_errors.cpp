@@ -1,14 +1,14 @@
 // Container::Core: a block's error and its restart (on_error), and the automatic health checks. Its methods in the
-// sections "on_error (§5)" and "automatic health (§5)", which container_core.hpp declares in this order.
+// sections "on_error" and "automatic health", which container_core.hpp declares in this order.
 #include "container_core.hpp"
 
 namespace fw {
 
-// ---- on_error (§5) ----
+// ---- on_error ----
 
 // The block entered error (set_health, no lock held)
 void Container::Core::on_block_error(BlockRt& b) {
-    if (b.ended) return;  // an error at its end (ON_EOS, §4.3) is reported, not acted on
+    if (b.ended) return;  // an error at its end (ON_EOS) is reported, not acted on
     {
         std::lock_guard<std::mutex> lk(b.mu);
         if (b.finishing) return;
@@ -33,7 +33,7 @@ void Container::Core::request_stop(const std::string& why) {
         stop_request(why);
     } else if (self_stop) {
         std::lock_guard<std::mutex> lk(stopper_mu);
-        if (closing) return;  // shutdown deactivates: a stopper started now would outlive its join
+        if (closing) return;                       // shutdown deactivates: a stopper started now would outlive its join
         if (stopper.joinable()) stopper.detach();  // a previous stop has long finished
         stopper = std::thread(self_stop);
     }
@@ -42,7 +42,8 @@ void Container::Core::request_stop(const std::string& why) {
 // Restarts allowed within restart_window; b.mu held
 bool Container::Core::restart_allowed(BlockRt& b, SteadyTime now) {
     if (b.restart_window)
-        while (!b.restart_times.empty() && b.restart_times.front() < now - *b.restart_window) b.restart_times.pop_front();
+        while (!b.restart_times.empty() && b.restart_times.front() < now - *b.restart_window)
+            b.restart_times.pop_front();
     return !b.max_restarts || b.restart_times.size() < *b.max_restarts;
 }
 
@@ -63,7 +64,7 @@ void Container::Core::schedule_restart(BlockRt& b) {
     }
     if (gave_up) {
         emit(Severity::error, "block '" + b.name + "': max_restarts reached; it is not restarted again");
-        if (b.is_driver() && sources_on) driver_ended(b);  // its data ended with an error (§4.3)
+        if (b.is_driver() && sources_on) driver_ended(b);  // its data ended with an error
         return;
     }
     kick_timer();
@@ -107,8 +108,9 @@ void Container::Core::process_restarts(SteadyTime now) {
         if (start) post_restart(b);
         if (start_driver) restart_driver(b);
         if (gave_up) {
-            emit(Severity::error, "block '" + b.name + "': restart given up: a handler did not return within "
-                                  "stop_timeout; only restarting the process recovers it");
+            emit(Severity::error, "block '" + b.name +
+                                      "': restart given up: a handler did not return within "
+                                      "stop_timeout; only restarting the process recovers it");
             finished_one();
         }
     }
@@ -141,36 +143,11 @@ bool Container::Core::lifecycle_one(BlockRt& b, HandlerKind kind, std::string* w
     for (std::size_t k = 0; k < b.h.size(); ++k) {
         if (b.h[k].d->kind != kind) continue;
         Invocation inv;
-        inv.block = b.desc;
         inv.stamp = clock->now();
-        inv.inputs.assign(b.desc->inputs.size(), nullptr);
-        inv.outputs.resize(b.desc->outputs.size());
-        std::vector<AnyMsg> used(b.desc->inputs.size());  // latest ports it USES (§4.8)
-        {
-            std::lock_guard<std::mutex> bl(b.mu);
-            for (const auto& u : b.h[k].d->uses)
-                if (u.input < b.in.size() && b.in[u.input].latest) {
-                    used[u.input] = *b.in[u.input].latest;
-                    inv.inputs[u.input] = &used[u.input];
-                }
-        }
-        Work locks;  // a restart runs while the box is active: its resources are locked as usual (§4.4)
-        locks.b = &b;
-        locks.stamp = inv.stamp;
-        take_resources_waiting(b, k, locks);
-        inv.resources = locks.res;
-        inv.resources.resize(b.desc->resources.size(), nullptr);
-        InvCtx ctx(*this, b, k, inv.stamp);
-        std::string err;
-        const bool called = call(b, k, inv, ctx, &err);
-        locks.ok = called;
-        release_resources(locks);
-        if (!called) {
-            ok = false;
-            if (why && why->empty()) *why = b.h[k].d->name + " threw: " + err;
-        }
-        for (auto& dr : ctx.replies) finish_call(dr.record, dr.status, std::move(dr.response), std::move(dr.error));
-        b.h[k].calls.add();
+        std::string error;
+        if (call_held(b, k, inv, true, error)) continue;
+        ok = false;
+        if (why && why->empty()) *why = b.h[k].d->name + " threw: " + error;
     }
     return ok;
 }
@@ -183,7 +160,7 @@ void Container::Core::set_exec(BlockRt& b, std::unique_ptr<internal::TreeExec> e
 }
 
 // An algorithm's restart, on a worker, holding the block (running == 1): the old instance goes, a new one
-// comes; queues and latest values stay (§5)
+// comes; queues and latest values stay
 void Container::Core::restart_instance(BlockRt& b) {
     EosFlux flux(*this);
     const SteadyTime t0 = Steady::now();
@@ -192,7 +169,7 @@ void Container::Core::restart_instance(BlockRt& b) {
         b.restart_times.push_back(t0);
     }
     std::string why;
-    if (b.bt) {  // a behavior block (§4.13): halt (outputs sent), its leaves go, new ones from configure
+    if (b.bt) {  // a behavior block: halt (outputs sent), its leaves go, new ones from configure
         if (b.bt->exec) {
             lifecycle_one(b, HandlerKind::deactivate, nullptr);
             lifecycle_one(b, HandlerKind::cleanup, nullptr);
@@ -204,7 +181,7 @@ void Container::Core::restart_instance(BlockRt& b) {
             set_exec(b, nullptr);
     } else {
         if (b.inst) {  // the old instance may be broken, but may hold devices or files: let it release them
-            if (b.actuator) safe_stop_now(b, StopReason::error);  // an actuator stops its hardware first (§4.7)
+            if (b.actuator) safe_stop_now(b, StopReason::error);  // an actuator stops its hardware first
             lifecycle_one(b, HandlerKind::deactivate, nullptr);
             lifecycle_one(b, HandlerKind::cleanup, nullptr);
         }
@@ -213,9 +190,7 @@ void Container::Core::restart_instance(BlockRt& b) {
         drop_orphaned_replies(b);
         try {
             b.inst = b.desc->create();
-        } catch (const std::exception& e) {
-            why = std::string("the constructor threw: ") + e.what();
-        } catch (...) {
+        } catch (const std::exception& e) { why = std::string("the constructor threw: ") + e.what(); } catch (...) {
             why = "the constructor threw a non-standard exception";
         }
         if (why.empty() && !lifecycle_one(b, HandlerKind::configure, &why)) b.inst.reset();
@@ -241,9 +216,9 @@ void Container::Core::restart_instance(BlockRt& b) {
         set_health(b, HealthSource::lifecycle, Health::error,
                    "restart failed: " + why + (gave_up ? "; max_restarts reached, not restarted again" : ""));
         if (gave_up) {
-            if (eos_any) eos_eval();  // no handler may run after it: its EOS may be due now (§4.3)
+            if (eos_any) eos_eval();  // no handler may run after it: its EOS may be due now
             flux.end();
-            finished_one();           // no instance: its data stays queued (discarded at its EOS, or when draining)
+            finished_one();  // no instance: its data stays queued (discarded at its EOS, or when draining)
         } else {
             kick_timer();
         }
@@ -256,7 +231,7 @@ void Container::Core::restart_instance(BlockRt& b) {
     emit(Severity::info, "block '" + b.name + "' restarted (" + std::to_string(b.restarts.get()) + ")");
     {
         std::lock_guard<std::mutex> lk(b.mu);
-        // The time spent restarting is not waiting behind another handler (§4.3 blocking detection)
+        // The time spent restarting is not waiting behind another handler (blocking detection)
         const SteadyTime now = Steady::now();
         for (auto& in : b.in)
             for (auto& it : in.items)
@@ -277,12 +252,12 @@ void Container::Core::restart_instance(BlockRt& b) {
         --b.running;
     }
     if (auto w = claim(b)) post(std::move(*w));
-    if (eos_any) eos_eval();  // with nothing queued no handler runs after it: its EOS may be due now (§4.3)
+    if (eos_any) eos_eval();  // with nothing queued no handler runs after it: its EOS may be due now
     flux.end();
     finished_one();  // after the claim, so the box never looks quiescent in between
 }
 
-// Replies queued for the old instance's calls: counted, not delivered (§5)
+// Replies queued for the old instance's calls: counted, not delivered
 void Container::Core::drop_orphaned_replies(BlockRt& b) {
     std::lock_guard<std::mutex> lk(b.mu);
     const auto gen = b.inst_gen.load();
@@ -312,7 +287,7 @@ void Container::Core::restart_driver(BlockRt& b) {
     b.restart_ns.add(static_cast<std::uint64_t>(ns(Steady::now() - t0)));
 }
 
-// ---- automatic health (§5) ----
+// ---- automatic health ----
 
 void Container::Core::note_exception(BlockRt& b, std::size_t h, const std::string& what) {
     b.exceptions_in_window.fetch_add(1);
@@ -344,7 +319,7 @@ void Container::Core::check_exceptions() {
     }
 }
 
-// input_timeout (§5), on the ROS clock; returns when to look again (steady time), if any port has a timeout
+// input_timeout, on the ROS clock; returns when to look again (steady time), if any port has a timeout
 std::optional<SteadyTime> Container::Core::check_inputs() {
     if (!sources_on) return std::nullopt;
     const std::int64_t now_ros = clock->now().ns;
@@ -377,7 +352,8 @@ std::optional<SteadyTime> Container::Core::check_inputs() {
                     late += (late.empty() ? "" : "; ") + std::string("no data on '") + in.name + "' for more than " +
                             ms_text(static_cast<double>(*in.timeout_ns));
                 } else {  // the ROS clock may run at another rate: look again then, at least 1 ms later
-                    const SteadyTime t = now + std::max(std::chrono::nanoseconds(left + 1), std::chrono::nanoseconds(1000000));
+                    const SteadyTime t = now + std::max(std::chrono::nanoseconds(left + 1),
+                                                        std::chrono::nanoseconds(1000000));
                     if (!next || t < *next) next = t;
                 }
             }
@@ -387,7 +363,7 @@ std::optional<SteadyTime> Container::Core::check_inputs() {
     return next;
 }
 
-// Actuators' WATCHDOG (§4.7), on the ROS clock like input_timeout: a command port that had a command since
+// Actuators' WATCHDOG, on the ROS clock like input_timeout: a command port that had a command since
 // activate and none for its time stops the actuator. Returns when to look again (steady time), if any is armed.
 std::optional<SteadyTime> Container::Core::check_watchdogs() {
     if (!sources_on || !dispatch) return std::nullopt;
@@ -410,7 +386,8 @@ std::optional<SteadyTime> Container::Core::check_watchdogs() {
                            ms_text(static_cast<double>(*in.watchdog_ns)) + ": SAFE_STOP (watchdog)";
                     break;
                 }
-                const SteadyTime t = now + std::max(std::chrono::nanoseconds(left + 1), std::chrono::nanoseconds(1000000));
+                const SteadyTime t = now +
+                                     std::max(std::chrono::nanoseconds(left + 1), std::chrono::nanoseconds(1000000));
                 if (!next || t < *next) next = t;
             }
         }

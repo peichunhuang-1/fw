@@ -1,4 +1,4 @@
-// Tile accounts and owner tokens of fw::TiledMap (§4.4): one counter for the whole process, in the core library
+// Tile accounts and owner tokens of fw::TiledMap: one counter for the whole process, in the core library
 #include "fw/tiled_map.hpp"
 
 namespace fw::detail {
@@ -30,7 +30,9 @@ void uncharge(TileAccount* a, std::int64_t bytes) {
     total_bytes.fetch_sub(bytes, std::memory_order_relaxed);
 }
 
-TileTotals tile_totals() { return {total_tiles.load(std::memory_order_relaxed), total_bytes.load(std::memory_order_relaxed)}; }
+TileTotals tile_totals() {
+    return {total_tiles.load(std::memory_order_relaxed), total_bytes.load(std::memory_order_relaxed)};
+}
 
 std::uint64_t new_cow_token() { return next_token.fetch_add(1, std::memory_order_relaxed); }
 

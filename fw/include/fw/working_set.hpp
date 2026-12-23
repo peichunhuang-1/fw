@@ -1,6 +1,6 @@
 #pragma once
 
-// The disk–RAM working set (§4.8): data larger than RAM, pushed to the algorithms as snapshots of the tiles in
+// The disk–RAM working set: data larger than RAM, pushed to the algorithms as snapshots of the tiles in
 // memory. A filesystem plugin holds a fw::WorkingSetLoader; it loads the tiles its focus asks for on a background
 // thread, evicts the least recently wanted ones beyond max_tiles, writes changed tiles back (write-behind), and
 // sends fw::WorkingSet values: a COW value, so a snapshot costs O(1) and keeps the tiles it holds alive.
@@ -123,9 +123,9 @@ class WorkingSetLoader {
 public:
     using Value = WorkingSet<Key, Tile, Hash>;
     struct Options {
-        std::size_t max_tiles = 0;                           // required: tiles kept in memory (> 0)
-        std::function<std::string(const Key&)> file;         // a tile's file, relative to the plugin's folder
-        std::function<Tile(std::istream&)> read;             // a tile from its file
+        std::size_t max_tiles = 0;                              // required: tiles kept in memory (> 0)
+        std::function<std::string(const Key&)> file;            // a tile's file, relative to the plugin's folder
+        std::function<Tile(std::istream&)> read;                // a tile from its file
         std::function<void(const Tile&, std::ostream&)> write;  // a tile into its file
         std::size_t batch = 16;  // tiles loaded before a snapshot is sent while more are still to load
     };
@@ -241,7 +241,9 @@ public:
         s.loaded = cur_.tiles_.size();
         s.loading = 0;
         for (const Key& k : wanted_)
-            if (const std::uint8_t* st = cur_.states_.find(k); st && *st == static_cast<std::uint8_t>(TileState::loading)) ++s.loading;
+            if (const std::uint8_t* st = cur_.states_.find(k);
+                st && *st == static_cast<std::uint8_t>(TileState::loading))
+                ++s.loading;
         s.dirty = to_write_.size() + failed_.size();
         s.over_budget = over_;
         return s;
@@ -255,9 +257,9 @@ private:
     struct Entry {
         typename Lru::iterator lru{};
         bool in_lru = false;
-        std::uint64_t gen = 0;   // changes; a write done for an older one leaves it dirty
+        std::uint64_t gen = 0;  // changes; a write done for an older one leaves it dirty
         bool dirty = false;
-        bool erased = false;     // dirty: its file is to be removed
+        bool erased = false;  // dirty: its file is to be removed
     };
 
     void halt() {
@@ -353,7 +355,9 @@ private:
         while (!stop_) {
             if (over_ != over_reported_) {
                 over_reported_ = over_;
-                if (over_) problem("more tiles are wanted than max_tiles (" + std::to_string(opt_.max_tiles) + "); the first ones are kept");
+                if (over_)
+                    problem("more tiles are wanted than max_tiles (" + std::to_string(opt_.max_tiles) +
+                            "); the first ones are kept");
                 else if (reported_.rfind("more tiles", 0) == 0) problem("");
             }
             // 1. Room for what is wanted: evict (a changed tile is written first)
@@ -362,7 +366,7 @@ private:
             if (full) {
                 if (!lru_.empty()) {
                     const Key k = lru_.front();
-                    auto it = entries_.find(k);  // every tile in the order has its entry
+                    auto it = entries_.find(k);                   // every tile in the order has its entry
                     if (it->second.dirty && !failed_.count(k)) {  // a failed one stays (over max_tiles meanwhile)
                         write_one(lk, k);
                         continue;
@@ -386,14 +390,13 @@ private:
                 bool exists = false;
                 try {
                     exists = detail::read_tile_file(path_of(k), [&](std::istream& is) { tile = opt_.read(is); });
-                } catch (const std::exception& e) {
-                    why = e.what();
-                } catch (...) {
+                } catch (const std::exception& e) { why = e.what(); } catch (...) {
                     why = "a non-standard exception";
                 }
                 lk.lock();
                 const std::uint8_t* st = cur_.states_.find(k);
-                if (st && *st == static_cast<std::uint8_t>(TileState::loading)) {  // still wanted, not changed meanwhile
+                if (st &&
+                    *st == static_cast<std::uint8_t>(TileState::loading)) {  // still wanted, not changed meanwhile
                     if (!why.empty()) {
                         ++stats_.failures;
                         cur_.states_.edit(k).set(static_cast<std::uint8_t>(TileState::failed));
@@ -467,7 +470,7 @@ private:
     Lru lru_;
     std::unordered_set<Key, Hash> to_write_, failed_;  // changed tiles not yet written; those whose write failed
     std::chrono::steady_clock::time_point retry_at_{};
-    std::size_t load_at_ = 0;              // next_load's cursor into wanted_
+    std::size_t load_at_ = 0;  // next_load's cursor into wanted_
     bool changed_ = false, over_ = false, over_reported_ = false;
     std::size_t since_publish_ = 0;
     std::uint64_t flush_req_ = 0, flush_done_ = 0;

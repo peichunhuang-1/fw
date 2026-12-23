@@ -1,10 +1,10 @@
 // Container::Core: control-loop groups, and starting and joining the drivers. Its methods in the section "control-loop
-// groups (§4.3 groups)", which container_core.hpp declares in this order.
+// groups", which container_core.hpp declares in this order.
 #include "container_core.hpp"
 
 namespace fw {
 
-// ---- control-loop groups (§4.3 groups) ----
+// ---- control-loop groups ----
 
 // This box's groups: their members, devices that read first, then in the order of the group's trigger connections.
 // What a member sends a device is written at once (device_write): it does not order the cycle. A member's PERIOD
@@ -28,7 +28,7 @@ void Container::Core::build_groups() {
             if (m->actuator) gr->actuators.push_back(m);
             for (auto& hr : m->h) hr.period_ns = 0;
         }
-        // Kahn's order over the trigger connections inside the group (they form no cycle, R5)
+        // Kahn's order over the trigger connections inside the group (they form no cycle)
         auto in_group = [&](const BlockRt* b) { return b->group == gr.get(); };
         auto orders = [&](const internal::PortRef& t) {  // a trigger connection in the group, not into a device
             const BlockRt* to = blocks[t.block].get();
@@ -57,7 +57,7 @@ void Container::Core::build_groups() {
         }
         groups.push_back(std::move(gr));
     }
-    // A device that reads, outside a group: a thread of its own, at the graph's period:, else its PERIOD (§4.7)
+    // A device that reads, outside a group: a thread of its own, at the graph's period:, else its PERIOD
     for (auto& bp : blocks) {
         if (!bp->desc->device_reads() || bp->group || !bp->dev->drive) continue;
         const GraphSpec::Block* spec = nullptr;
@@ -79,11 +79,14 @@ void Container::Core::build_groups() {
 void Container::Core::start_groups() {
     for (auto& gp : groups) {
         GroupRt& gr = *gp;
-        gr.stop = false;
-        gr.seen_ns = std::numeric_limits<std::int64_t>::min();  // a new round: nothing has run yet
-        gr.next_ns = 0;
-        gr.ended = false;
-        gr.exited = false;
+        {
+            std::lock_guard<std::mutex> lk(gr.mu);  // settled and next_due read them meanwhile
+            gr.stop = false;
+            gr.seen_ns = std::numeric_limits<std::int64_t>::min();  // a new round: nothing has run yet
+            gr.next_ns = 0;
+            gr.ended = false;
+            gr.exited = false;
+        }
         gr.thread = std::thread([this, &gr] {
             internal::set_thread_name("fw:grp-" + gr.name);
             group_loop(gr);
@@ -92,7 +95,7 @@ void Container::Core::start_groups() {
 }
 
 // Stops the groups after their running cycle; what their members were given and did not run is discarded: a
-// command for the next cycle is stale once there is none. Their actuators' SAFE_STOP is posted (§4.3 groups).
+// command for the next cycle is stale once there is none. Their actuators' SAFE_STOP is posted.
 // False: a cycle did not finish within stop_timeout (a handler that does not return)
 bool Container::Core::stop_groups_until(SteadyTime deadline) {
     for (auto& gp : groups) {
@@ -105,8 +108,9 @@ bool Container::Core::stop_groups_until(SteadyTime deadline) {
     for (auto& gp : groups) {
         while (!gp->exited && Steady::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         if (!gp->exited) {
-            emit(Severity::error, "deactivate: group '" + gp->name + "' did not finish its cycle within stop_timeout; "
-                                  "the process must be restarted");
+            emit(Severity::error, "deactivate: group '" + gp->name +
+                                      "' did not finish its cycle within stop_timeout; "
+                                      "the process must be restarted");
             return false;
         }
         if (gp->thread.joinable()) gp->thread.join();
@@ -159,8 +163,8 @@ void Container::Core::group_loop(GroupRt& gr) {
         }
         if (now_ros < next) {
             gr.next_ns = next;
-            gr.seen_ns = now_ros;  // every cycle due by now has run
-            changed();             // settled (wait_for_change)
+            gr.seen_ns = now_ros;      // every cycle due by now has run
+            changed();                 // settled (wait_for_change)
             if (clock->simulated()) {  // the clock moves when /clock says so (clock_changed wakes us)
                 const auto w = gr.wakes;
                 gr.cv.wait_for(lk, std::chrono::milliseconds(5), [&] { return gr.stop || gr.wakes != w; });
@@ -183,9 +187,10 @@ void Container::Core::group_loop(GroupRt& gr) {
             gr.start_delay.record(late);
             if (static_cast<double>(late) > gr.jitter_warn * static_cast<double>(p)) {
                 gr.late_starts.add();
-                group_warn(gr, gr.late_warned, t0, "a cycle started " + ms_text(static_cast<double>(late)) +
-                                                       " late, more than " + std::to_string(static_cast<int>(gr.jitter_warn * 100 + 0.5)) +
-                                                       "% of its period of " + ms_text(static_cast<double>(p)));
+                group_warn(gr, gr.late_warned, t0,
+                           "a cycle started " + ms_text(static_cast<double>(late)) + " late, more than " +
+                               std::to_string(static_cast<int>(gr.jitter_warn * 100 + 0.5)) + "% of its period of " +
+                               ms_text(static_cast<double>(p)));
             }
         }
         run_cycle(gr, Time{start});
@@ -194,8 +199,9 @@ void Container::Core::group_loop(GroupRt& gr) {
         if (timed) gr.cycle_time.record(took);
         if (timed && took > p) {
             gr.overruns.add();
-            group_warn(gr, gr.overrun_warned, t0, "a cycle took " + ms_text(static_cast<double>(took)) +
-                                                      ", longer than its period of " + ms_text(static_cast<double>(p)));
+            group_warn(gr, gr.overrun_warned, t0,
+                       "a cycle took " + ms_text(static_cast<double>(took)) + ", longer than its period of " +
+                           ms_text(static_cast<double>(p)));
         }
         next += p;
         const std::int64_t after = clock->now().ns;
@@ -207,7 +213,7 @@ void Container::Core::group_loop(GroupRt& gr) {
         lk.lock();
     }
     lk.unlock();
-    if (gr.ended)  // its devices' data end together: the group reads none of them again (§4.3 EOS)
+    if (gr.ended)  // its devices' data end together: the group reads none of them again
         for (BlockRt* sp : gr.devices) driver_ended(*sp);
     current_group() = nullptr;
     gr.exited = true;
@@ -246,10 +252,10 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
                 // an emergency stop)
                 if (!w) waits = b.waiting_on != nullptr || (b.dev && b.running > 0 && b.h[0].tick_pending);
             }
-            drain_wakes();  // as claim() does: resources whose waiters may go on now (§4.4)
+            drain_wakes();  // as claim() does: resources whose waiters may go on now
             if (!w) {
                 if (!waits) break;
-                // The group waits for it, which shows as this cycle's time (§4.3 groups)
+                // The group waits for it, which shows as this cycle's time
                 std::unique_lock<std::mutex> gl(gr.mu);
                 const auto seen = gr.wakes;
                 gr.cv.wait_for(gl, std::chrono::milliseconds(1), [&] { return gr.stop || gr.wakes != seen; });
@@ -259,7 +265,7 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
             const bool stop_work = w->stop.has_value();
             const bool ok = run_in_group(std::move(*w), ended);
             if (ok || stop_work) continue;
-            // A member threw: the rest of this cycle does not run, and the group's actuators stop (§4.3 groups)
+            // A member threw: the rest of this cycle does not run, and the group's actuators stop
             gr.aborted.add();
             for (std::size_t r = k + 1; r < gr.order.size(); ++r) {
                 BlockRt& later = *gr.order[r];
@@ -306,7 +312,7 @@ bool Container::Core::run_in_group(Work w, bool& ended) {
                 affected.push_back(t);
         }
     }
-    if (w.sample_eos) {  // a device's data ended: this cycle finishes, then no more (§4.3 groups)
+    if (w.sample_eos) {  // a device's data ended: this cycle finishes, then no more
         ended = true;
         driver_ended(b);
     }
@@ -354,14 +360,13 @@ void Container::Core::start_driver(BlockRt& block) {
         std::string why;
         try {
             b->desc->run(ctx);
-        } catch (const std::exception& e) {
-            why = std::string("run() threw: ") + e.what();
-        } catch (...) {
+        } catch (const std::exception& e) { why = std::string("run() threw: ") + e.what(); } catch (...) {
             why = "run() threw a non-standard exception";
         }
         if (why.empty() && self->sources_on && !b->eos_called)
-            why = "run() returned while the box is active without ctx.eos(); a finite driver ends with ctx.eos(), "
-                  "otherwise this is an error";
+            why =
+                "run() returned while the box is active without ctx.eos(); a finite driver ends with ctx.eos(), "
+                "otherwise this is an error";
         {
             std::lock_guard<std::mutex> lk(self->stop_mu);
             b->driver_done = true;
@@ -369,7 +374,7 @@ void Container::Core::start_driver(BlockRt& block) {
         self->stop_cv.notify_all();
         if (!why.empty()) {
             self->set_health(*b, HealthSource::driver, Health::error, why);  // may schedule a restart
-            // Its data ended with an error (§4.3): downstream gets EOS, unless it is restarted
+            // Its data ended with an error: downstream gets EOS, unless it is restarted
             bool restarting;
             {
                 std::lock_guard<std::mutex> lk(b->mu);

@@ -1,21 +1,21 @@
 // Pure multi-version fw discovery, Dockerfile upgrade, and Docker command builders (zero vscode dependencies).
 
 export const DEFAULT_IMAGE_REPO = "ghcr.io/peichunhuang-1/fw-humble";
-export const LOCAL_IMAGE_REPO = "fw-humble";
+const LOCAL_IMAGE_REPO = "fw-humble";
 
 export interface LocalImage {
-  image: string;  // full repo:tag
+  image: string; // full repo:tag
   repo: string;
   tag: string;
   size: string;
   created: string;
-  localBuild: boolean;  // true for local `fw-humble:<tag>`, false for registry `<imageRepo>:<tag>`
+  localBuild: boolean; // true for local `fw-humble:<tag>`, false for registry `<imageRepo>:<tag>`
 }
 
 export interface RemoteRelease {
-  tag: string;         // git tag, e.g. "v0.3.0"
-  version: string;     // image tag, e.g. "0.3.0" or "0.3.0-rc.1"
-  image: string;       // `<imageRepo>:<version>`
+  tag: string; // git tag, e.g. "v0.3.0"
+  version: string; // image tag, e.g. "0.3.0" or "0.3.0-rc.1"
+  image: string; // `<imageRepo>:<version>`
   prerelease: boolean;
   publishedAt: string;
   url: string;
@@ -35,33 +35,6 @@ export interface VersionChoice {
   prerelease: boolean;
   latest: boolean;
   size?: string;
-}
-
-export function packageNameProblem(name: string): string | null {
-  if (!/^[a-z][a-z0-9_]*$/.test(name)) return "Lowercase letters, digits and _, starting with a letter";
-  // fw new refuses it too: an installed package's runs go to ~/.local/share/fw/<package>, and assets is taken
-  return name === "assets" ? "assets is taken: ~/.local/share/fw/assets holds the shared robots and worlds" : null;
-}
-
-export function dockerNewArgs(
-  name: string,
-  parent: string,
-  image: string,
-  ids: { uid: number; gid: number } | null,
-): string[] {
-  return [
-    "run",
-    "--rm",
-    ...(ids ? ["--user", `${ids.uid}:${ids.gid}`] : []),
-    "--volume",
-    `${parent}:/w`,
-    "--workdir",
-    "/w",
-    image,
-    "fw",
-    "new",
-    name,
-  ];
 }
 
 /** `docker run` of `fw robots migrate` on a project with the image it upgrades to (the fixed robots root, fw 0.3). */
@@ -117,11 +90,14 @@ interface ParsedSemver {
   major: number;
   minor: number;
   patch: number;
-  rc: number | null;  // null means final release (sorts AFTER any -rc.N)
+  rc: number | null; // null means final release (sorts AFTER any -rc.N)
 }
 
-export function parseSemver(raw: string): ParsedSemver | null {
-  const m = raw.trim().replace(/^v/, "").match(/^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/);
+function parseSemver(raw: string): ParsedSemver | null {
+  const m = raw
+    .trim()
+    .replace(/^v/, "")
+    .match(/^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/);
   if (!m) return null;
   return {
     major: Number(m[1]),

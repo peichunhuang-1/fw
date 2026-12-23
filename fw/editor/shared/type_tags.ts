@@ -35,9 +35,16 @@ export function typeTag(row: SpecTypeRow, declared: ReadonlyMap<string, "hardwar
 }
 
 // found: the headers of ownHeaders that were there to read
-export function tagTypes(rows: readonly SpecTypeRow[], declared: ReadonlyMap<string, "hardware" | "params">,
-                         found: ReadonlySet<string> = new Set()): SpecTypeRow[] {
-  return rows.map((r) => ({ ...r, tag: typeTag(r, declared), ...(r.header && found.has(r.header) ? { file: r.header } : {}) }));
+export function tagTypes(
+  rows: readonly SpecTypeRow[],
+  declared: ReadonlyMap<string, "hardware" | "params">,
+  found: ReadonlySet<string> = new Set(),
+): SpecTypeRow[] {
+  return rows.map((r) => ({
+    ...r,
+    tag: typeTag(r, declared),
+    ...(r.header && found.has(r.header) ? { file: r.header } : {}),
+  }));
 }
 
 // The header files of this project that rows name (relative, no ".."): those are the ones to read for declaredParams.

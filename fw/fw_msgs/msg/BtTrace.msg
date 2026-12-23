@@ -1,6 +1,6 @@
-# One tick of a behavior block (fw §4.13, taps: trace): the nodes whose status changed, in order. node indexes
-# BtTreeInfo.path; status values as fw::bt::Status. ticked: the nodes ticked in this tick (each once, in the order
-# first ticked; a node returning SKIPPED was ticked), added in M9; older recordings lack it.
+# One tick of a behavior block (taps: trace): the nodes whose status changed, in order. node indexes BtTreeInfo.path;
+# status values as fw::bt::Status. ticked: the nodes ticked in this tick (each once, in the order first ticked; a node
+# returning SKIPPED was ticked).
 uint8 IDLE=0
 uint8 RUNNING=1
 uint8 SUCCESS=2

@@ -1,4 +1,4 @@
-# fw new (§5, §4.9): the project's files, the development container, the Claude Code skill, and what it refuses;
+# fw new: the project's files, the development container, the Claude Code skill, and what it refuses;
 # fw docs; fw skill [--update].
 #   check_fw_new.py <fw> <scratch dir> <fw version>
 import json
@@ -25,15 +25,34 @@ assert taken.returncode == 1 and "shared robots and worlds" in taken.stderr and 
 made = new("demo")
 assert made.returncode == 0, made.stderr
 root = scratch / "demo"
-for rel in ["package.xml", "CMakeLists.txt", ".gitignore", "graphs/example.graph.yaml", "graphs/example_job.graph.yaml",
-            "drivers/example_count/example_count.cpp", "algorithms/example/example_print.cpp", "types/.gitkeep", "graphs/trees/.gitkeep", "systems/.gitkeep"]:
+for rel in [
+    "package.xml",
+    "CMakeLists.txt",
+    ".gitignore",
+    "graphs/example.graph.yaml",
+    "graphs/example_job.graph.yaml",
+    "drivers/example_count/example_count.cpp",
+    "algorithms/example/example_print.cpp",
+    "types/.gitkeep",
+    "graphs/trees/.gitkeep",
+    "systems/.gitkeep",
+]:
     assert (root / rel).exists(), rel
 
 # The project's README: its name and this fw version, how to check, run in the world, and rebuild after an upgrade
 readme = (root / "README.md").read_text()
 assert readme.startswith("# demo\n") and f"fw {version}" in readme, readme[:200]
-for needed in ["fw doctor", "colcon build", "fw check graphs/example.graph.yaml", "--target sim", "estop", "WATCHDOG",
-               "rm -rf build install log", "fw skill --update", "fw pack"]:
+for needed in [
+    "fw doctor",
+    "colcon build",
+    "fw check graphs/example.graph.yaml",
+    "--target sim",
+    "estop",
+    "WATCHDOG",
+    "rm -rf build install log",
+    "fw skill --update",
+    "fw pack",
+]:
     assert needed in readme, needed
 package_xml = (root / "package.xml").read_text()
 assert "fw pack refuses this file while the maintainer or the license say TODO" in package_xml, package_xml
@@ -46,10 +65,14 @@ for entry in ["build/", "install/", "log/", ".fw/", "graphs/*.launch.py", "graph
 # The base image of this very version, and nothing of @...@ left
 dockerfile = (root / ".devcontainer/Dockerfile").read_text()
 # fw's release on the registry, which FW_IMAGE (from devcontainer.json) replaces with a local build
-assert re.search(rf"^ARG FW_IMAGE\nFROM \$\{{FW_IMAGE:-[^}}\s]+/fw-humble:{re.escape(version)}\}}$", dockerfile, re.M), dockerfile
+assert re.search(
+    rf"^ARG FW_IMAGE\nFROM \$\{{FW_IMAGE:-[^}}\s]+/fw-humble:{re.escape(version)}\}}$", dockerfile, re.M
+), dockerfile
 for file in root.rglob("*"):
     if file.is_file():
-        assert all(t not in file.read_text() for t in ("@NAME@", "@VERSION@", "@IMAGE@", "@ROBOTS@", "@HOST_ASSETS@")), file
+        assert all(
+            t not in file.read_text() for t in ("@NAME@", "@VERSION@", "@IMAGE@", "@ROBOTS@", "@HOST_ASSETS@")
+        ), file
 
 # JSON with comments, as devcontainer.json allows
 text = (root / ".devcontainer/devcontainer.json").read_text()
@@ -57,10 +80,20 @@ config = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.M))
 assert config["name"] == "demo"
 assert config["build"] == {"dockerfile": "Dockerfile", "args": {"FW_IMAGE": "${localEnv:FW_IMAGE}"}}, config["build"]
 assert config["remoteUser"] == "fw"
-assert config["runArgs"] == ["--network=host", "--ipc=host", "--cap-add=SYS_NICE", "--ulimit=rtprio=99"], config["runArgs"]
-assert ".local/share/fw/assets/robots" in config["initializeCommand"] and "chmod o+rx" in config["initializeCommand"], config["initializeCommand"]
-assert config["mounts"] == ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"], config["mounts"]
-assert config["customizations"]["vscode"]["extensions"] == ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix", "anthropic.claude-code"]
+assert config["runArgs"] == ["--network=host", "--ipc=host", "--cap-add=SYS_NICE", "--ulimit=rtprio=99"], config[
+    "runArgs"
+]
+assert ".local/share/fw/assets/robots" in config["initializeCommand"] and "chmod o+rx" in config["initializeCommand"], (
+    config["initializeCommand"]
+)
+assert config["mounts"] == [
+    "source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"
+], config["mounts"]
+assert config["customizations"]["vscode"]["extensions"] == [
+    "/usr/local/share/fw/fw-editor.vsix",
+    "/usr/local/share/fw/fw-viewer.vsix",
+    "anthropic.claude-code",
+]
 
 # The Claude Code skill: names this version and points to its documentation, which fw docs finds
 skill = (root / ".claude/skills/fw/SKILL.md").read_text()
@@ -70,13 +103,20 @@ docs = subprocess.run([fw, "docs", "--path"], capture_output=True, text=True, ti
 assert docs.returncode == 0, docs.stderr
 folder = pathlib.Path(docs.stdout.strip())
 assert (folder / "README.md").is_file() and (folder / "en/README.md").is_file(), folder
-for rel in ["en/reference/errors.md", "en/reference/tools.md", "en/reference/spec.md", "en/concepts/params.md"]:  # the pages the skill names
+for rel in [
+    "en/reference/errors.md",
+    "en/reference/tools.md",
+    "en/reference/spec.md",
+    "en/concepts/params.md",
+]:  # the pages the skill names
     assert (folder / rel).is_file(), rel
 assert subprocess.run([fw, "docs"], capture_output=True, text=True, timeout=30).stdout == docs.stdout
 assert subprocess.run([fw, "docs", "--bad"], capture_output=True, text=True, timeout=30).returncode == 2
-missing = subprocess.run([fw, "docs", "--path"], capture_output=True, text=True, timeout=30,
-                         env={**os.environ, "FW_DOCS_DIR": str(scratch)})  # no README.md there: falls through to the others
+missing = subprocess.run(
+    [fw, "docs", "--path"], capture_output=True, text=True, timeout=30, env={**os.environ, "FW_DOCS_DIR": str(scratch)}
+)  # no README.md there: falls through to the others
 assert missing.returncode == 0 and missing.stdout == docs.stdout, missing
+
 
 # fw skill prints what fw new wrote; --update renews a project's copy, from the project or with --root
 def fw_skill(*args, cwd=scratch):
@@ -101,7 +141,8 @@ assert outside.returncode == 1 and "no package.xml" in outside.stderr, outside
 for bad in (["--bad"], ["--root", str(root)]):  # --root only with --update
     assert fw_skill(*bad).returncode == 2, bad
 
-# The fixed robots root (plan 2026-12-20): read-only mount at /robots, managed on the host by fw_sim
+
+# The fixed robots root: read-only mount at /robots, managed on the host by fw_sim
 def robots(*args, cwd=root, env=None):
     return subprocess.run([fw, "robots", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
 
@@ -118,17 +159,21 @@ assert custom.returncode == 1 and "fw robots migrate" in custom.stderr, custom
 assert robots("migrate").returncode == 0 and "already up to date" in robots("migrate").stdout
 # Older commented-out mount -> migrate upgrades it to the fixed mount + initializeCommand
 # (with the comment fw new 0.2 wrote above it, which said to set the root by hand: replaced)
-dc.write_text('{\n  "name": "demo",\n  "remoteUser": "fw",\n  // keep me\n  "x": 1,\n'
-              '  // The robots root (plan isaac-sim D10): every robot repository, each in a folder named as its robot.yaml name, read\n'
-              '  // at /robots. Set it with fw robots root <host folder> (then Rebuild Container).\n'
-              '  // "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"],\n  "runArgs": []\n}\n')
+dc.write_text(
+    '{\n  "name": "demo",\n  "remoteUser": "fw",\n  // keep me\n  "x": 1,\n'
+    "  // The robots root (plan isaac-sim D10): every robot repository, each in a folder named as its robot.yaml name, read\n"
+    "  // at /robots. Set it with fw robots root <host folder> (then Rebuild Container).\n"
+    '  // "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"],\n  "runArgs": []\n}\n'
+)
 assert json.loads(robots("root", "--json").stdout)["devcontainer"] == "legacy"
 mig = robots("migrate")
 assert mig.returncode == 0 and "updated" in mig.stdout, mig
 t = dc.read_text()
 assert "fw robots root <host folder>" not in t and "// keep me" in t and "managed by fw_sim on the host" in t, t
 migrated_cfg = json.loads(re.sub(r"^\s*//.*$", "", t, flags=re.M))
-assert migrated_cfg["mounts"] == ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"], migrated_cfg
+assert migrated_cfg["mounts"] == [
+    "source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"
+], migrated_cfg
 assert ".local/share/fw/assets/robots" in migrated_cfg["initializeCommand"], migrated_cfg
 assert json.loads(robots("root", "--json").stdout)["devcontainer"] == "fixed"
 # Minimal devcontainer without a mounts line -> migrate adds both mounts and initializeCommand
@@ -136,7 +181,9 @@ dc.write_text('{\n  "name": "x"\n}\n')
 mig2 = robots("migrate")
 assert mig2.returncode == 0, mig2
 migrated_min = json.loads(re.sub(r"^\s*//.*$", "", dc.read_text(), flags=re.M))
-assert migrated_min["mounts"] == ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"], migrated_min
+assert migrated_min["mounts"] == [
+    "source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"
+], migrated_min
 assert "initializeCommand" in migrated_min, migrated_min
 
 
@@ -150,11 +197,13 @@ def jsonc(text):
             if s:
                 out.append(c)
                 if c == "\\":
-                    out.append(t[i + 1]); i += 1
+                    out.append(t[i + 1])
+                    i += 1
                 elif c == '"':
                     s = False
             elif c == '"':
-                s = True; out.append(c)
+                s = True
+                out.append(c)
             elif t.startswith("//", i):
                 while i < len(t) and t[i] != "\n":
                     i += 1
@@ -168,17 +217,22 @@ def jsonc(text):
         keys = [k for k, _ in pairs]
         assert len(keys) == len(set(keys)), f"a key twice: {keys}"
         return dict(pairs)
+
     return json.loads(strip(text), object_pairs_hook=no_twice)
 
 
 FIXED = "source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"
 cases = {
     # another mount, no /robots: the entry joins the array (not a second "mounts" key)
-    "other mounts": ('{\n  "name": "p",\n  "mounts": [\n    "source=/data,target=/data,type=bind"\n  ],\n  "runArgs": []\n}\n',
-                     [FIXED, "source=/data,target=/data,type=bind"]),
+    "other mounts": (
+        '{\n  "name": "p",\n  "mounts": [\n    "source=/data,target=/data,type=bind"\n  ],\n  "runArgs": []\n}\n',
+        [FIXED, "source=/data,target=/data,type=bind"],
+    ),
     # /robots inline with another mount: only that entry changes
-    "inline mixed": ('{\n  "name": "p",\n  "mounts": ["source=/data,target=/data,type=bind", "source=/h,target=/robots,type=bind,readonly"]\n}\n',
-                     ["source=/data,target=/data,type=bind", FIXED]),
+    "inline mixed": (
+        '{\n  "name": "p",\n  "mounts": ["source=/data,target=/data,type=bind", "source=/h,target=/robots,type=bind,readonly"]\n}\n',
+        ["source=/data,target=/data,type=bind", FIXED],
+    ),
     "empty mounts": ('{\n  "name": "p",\n  "mounts": []\n}\n', [FIXED]),
     "multi-line empty": ('{\n  "name": "p",\n  "mounts": [\n  ]\n}\n', [FIXED]),
     # the last property has a comment after it: nothing is appended to that line
@@ -189,7 +243,10 @@ for what, (before, mounts) in cases.items():
     mig = robots("migrate")
     assert mig.returncode == 0, (what, mig)
     after = jsonc(dc.read_text())
-    assert after["mounts"] == mounts and ".local/share/fw/assets/robots" in after["initializeCommand"], (what, dc.read_text())
+    assert after["mounts"] == mounts and ".local/share/fw/assets/robots" in after["initializeCommand"], (
+        what,
+        dc.read_text(),
+    )
     assert "already up to date" in robots("migrate").stdout, (what, dc.read_text())
 # A host folder of the user's own: replaced, and said so (its robots are no longer mounted)
 dc.write_text('{\n  "name": "p",\n  "mounts": ["source=/home/me/robots,target=/robots,type=bind,readonly"]\n}\n')

@@ -7,7 +7,7 @@
 
 namespace fw {
 
-// fw::Optional<T>& (output): no message is produced when left empty (§4.1)
+// fw::Optional<T>& (output): no message is produced when left empty
 // fw::Optional<Msg<T>> (latest input / forwarding output)
 template <class T>
 class Optional : public std::optional<T> {
@@ -21,15 +21,15 @@ public:
     // out = value; (inheriting std::optional's operator= is ambiguous with the implicit
     // converting constructor, so it is defined explicitly)
     template <class U, class = std::enable_if_t<!std::is_base_of_v<std::optional<T>, std::decay_t<U>> &&
-                                                 !std::is_same_v<std::decay_t<U>, std::nullopt_t> &&
-                                                 std::is_constructible_v<T, U&&>>>
+                                                !std::is_same_v<std::decay_t<U>, std::nullopt_t> &&
+                                                std::is_constructible_v<T, U&&>>>
     Optional& operator=(U&& v) {
         this->emplace(std::forward<U>(v));
         return *this;
     }
 };
 
-// fw::Optional<const T&> (latest input, empty when no value yet, §4.3).
+// fw::Optional<const T&> (latest input, empty when no value yet).
 // std::optional does not support references, so this is a separate implementation.
 template <class T>
 class Optional<const T&> {

@@ -1,6 +1,6 @@
 #pragma once
 
-// Write confirmation (§4.8): a block calls a writer plugin's SERVES port to write a value and gets the answer once
+// Write confirmation: a block calls a writer plugin's SERVES port to write a value and gets the answer once
 // it is on disk (written and fsync'ed), or failed.
 //
 //   CALLS(("save", fw::WriteFile<TsdfMap>, TIMEOUT(30s)), &MapSaver::on_saved)
@@ -25,9 +25,9 @@ namespace fw {
 // The type-independent part of a write request
 struct WriteFileData {
     std::shared_ptr<const void> payload;  // the value
-    TypeId type;                          // its type
-    TypeId wire;                          // its .msg form ("pkg/msg/Type"); empty for an in-process type
-    const WireCodec* codec = nullptr;     // its .msg serialization; null for an in-process type or without ROS 2
+    TypeId type;
+    TypeId wire;                       // its .msg form ("pkg/msg/Type"); empty for an in-process type
+    const WireCodec* codec = nullptr;  // its .msg serialization; null for an in-process type or without ROS 2
 };
 
 template <class T>

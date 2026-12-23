@@ -26,8 +26,7 @@ ABI 標記是三者一起比較的：`FW_ABI_VERSION`、架構（`arm64`、`x86_
 |---|---|
 | `ok` | 與目前的 fw 相容 |
 | `mismatch` | 以另一個 ABI 建置，`abi_detail` 說明兩邊的標記；載入時會被拒絕，需要重新建置 |
-| `v1-legacy` | 舊格式（manifest v1）的套件，標記相同或未記錄；沒有 v2 才有的資訊（子圖、樹、型別文件），相容與否以載入時的檢查為準 |
-| `unknown` | manifest v2 以上卻沒有記錄 ABI；無法事先判斷，以載入時的檢查為準 |
+| `unknown` | manifest 沒有記錄 ABI；無法事先判斷，以載入時的檢查為準 |
 
 編輯器的 fw Library 在 Installed Packages 中以同樣的狀態標示每個套件。
 

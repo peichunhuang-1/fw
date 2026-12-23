@@ -38,8 +38,7 @@ LibraryLoad load_library(const std::string& path) {
         if (const auto v = anchor_version(what))
             r.errors.push_back("cannot load '" + path + "': built against fw ABI " + *v + ", the framework is ABI " +
                                std::to_string(kAbiVersion) + "; rebuild it with this framework version (" + what + ")");
-        else
-            r.errors.push_back("cannot load '" + path + "': " + what);
+        else r.errors.push_back("cannot load '" + path + "': " + what);
         return r;
     }
     for (const auto& n : reg.names())

@@ -1,4 +1,4 @@
-// Filesystem plugins and parameters (§4.8, M4 S1): URI connections become plugin instances in the box of the block
+// Filesystem plugins and parameters: URI connections become plugin instances in the box of the block
 // they feed; config:// decodes FW_PARAMS structures at configure, before the blocks configure; a driver's PARAMS
 // port; DEFAULTs for an unconnected parameter port; lifecycle callbacks and guaranteed sources; load-time errors
 #include <atomic>
@@ -12,6 +12,7 @@
 
 #include <unistd.h>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/param_file.hpp"
@@ -19,6 +20,8 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+using fwtest::wait_until;
 struct Gains {
     double kp = 0, ki = 0;
     int mode = 0;
@@ -104,8 +107,7 @@ struct UsesSize {
 
 std::atomic<bool> go{false};
 void gated(fw::DriverContext& ctx) {
-    while (!go && ctx.sleep_for(1ms)) {
-    }
+    while (!go && ctx.sleep_for(1ms)) {}
     if (!ctx.ok()) return;
     ctx.emit("n", 3, fw::Time{1});
     ctx.eos();
@@ -114,8 +116,9 @@ void gated(fw::DriverContext& ctx) {
 }  // namespace
 
 FW_REGISTER_TYPE(Pair, "test/Pair")
-FW_REGISTER_ALGORITHM_CLASS(Pid, INPUTS(("gains", Gains, latest)), ON(("x", int, trigger), &Pid::on_x, USES("gains"), EMITS("y")),
-                            OUTPUTS(("y", int)), ON_CONFIGURE(&Pid::on_configure, USES("gains")));
+FW_REGISTER_ALGORITHM_CLASS(Pid, INPUTS(("gains", Gains, latest)),
+                            ON(("x", int, trigger), &Pid::on_x, USES("gains"), EMITS("y")), OUTPUTS(("y", int)),
+                            ON_CONFIGURE(&Pid::on_configure, USES("gains")));
 FW_REGISTER_DRIVER(param_driver, PARAMS(Defaults), OUTPUTS(("n", int)));
 FW_REGISTER_DRIVER(gated, OUTPUTS(("n", int)));
 FW_REGISTER_ALGORITHM(sink, INPUTS(("x", int, trigger, QUEUE(8, drop_oldest))));
@@ -128,7 +131,8 @@ FW_REGISTER_FS_PLUGIN(TablePlugin, PREFIX("table"), OUTPUTS(("size", int, GUARAN
                       ON_CONFIGURE(&TablePlugin::on_configure), ON_ACTIVATE(&TablePlugin::on_activate),
                       ON_DEACTIVATE(&TablePlugin::on_deactivate), ON_CLEANUP(&TablePlugin::on_cleanup));
 FW_REGISTER_FS_PLUGIN(Broken, PREFIX("broken"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&Broken::on_configure));
-FW_REGISTER_ALGORITHM_CLASS(UsesSize, INPUTS(("size", int, latest)), ON(("x", int, trigger), &UsesSize::on_x, USES("size")),
+FW_REGISTER_ALGORITHM_CLASS(UsesSize, INPUTS(("size", int, latest)),
+                            ON(("x", int, trigger), &UsesSize::on_x, USES("size")),
                             ON_CONFIGURE(&UsesSize::on_configure, USES("size")));
 
 namespace {
@@ -136,18 +140,8 @@ namespace {
 namespace fs = std::filesystem;
 
 // A project root with config/ files
-struct Project {
-    fs::path root;
-    Project() {
-        root = fs::temp_directory_path() / ("fw_sources_" + std::to_string(::getpid()));
-        fs::remove_all(root);
-        fs::create_directories(root / "config" / "sub");
-    }
-    ~Project() { fs::remove_all(root); }
-    void write(const std::string& rel, const std::string& text) const {
-        fs::create_directories((root / rel).parent_path());
-        std::ofstream(root / rel) << text;
-    }
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("sources") { fs::create_directories(root / "config" / "sub"); }
 };
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
@@ -156,15 +150,6 @@ bool has(const std::vector<std::string>& v, const std::string& part) {
     std::printf("  missing: %s\n", part.c_str());
     for (const auto& s : v) std::printf("    have: %s\n", s.c_str());
     return false;
-}
-
-bool wait_until(const std::function<bool()>& f, std::chrono::milliseconds limit = 2000ms) {
-    const auto end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
-        if (f()) return true;
-        std::this_thread::sleep_for(2ms);
-    }
-    return f();
 }
 
 std::vector<std::string> errors_of(const fw::GraphSpec& g, const std::string& box = "") {
@@ -189,7 +174,8 @@ TEST_CASE(config_feeds_parameters_before_configure) {
     c.push("pid.x", fw::make_msg(5, fw::Time{1}));
     CHECK(wait_until([] { return notes().size() >= 3; }));
     const auto n = notes();
-    CHECK(n.size() == 3 && n[0] == "configure kp 2.000000 ki 0.500000" && n[1] == "x 5 kp 2.000000" && n[2] == "sink 10");
+    CHECK(n.size() == 3 && n[0] == "configure kp 2.000000 ki 0.500000" && n[1] == "x 5 kp 2.000000" &&
+          n[2] == "sink 10");
     // The plugin instance is a block of the box, named by its URI
     const auto st = c.stats();
     bool listed = false;
@@ -232,7 +218,10 @@ TEST_CASE(decode_errors_at_load_with_positions) {
     // A missing file, a missing fragment
     fw::GraphSpec g2;
     g2.root = p.root.string();
-    g2.add("a", "Pid").add("b", "Pid").connect("config://none.yaml", "a.gains").connect("config://pid.yaml#/x", "b.gains");
+    g2.add("a", "Pid")
+        .add("b", "Pid")
+        .connect("config://none.yaml", "a.gains")
+        .connect("config://pid.yaml#/x", "b.gains");
     const auto e2 = errors_of(g2);
     CHECK(has(e2, (p.root / "config" / "none.yaml").string() + ": cannot be read"));
     CHECK(has(e2, f + ": #/x: 'x' not found"));
@@ -247,8 +236,8 @@ TEST_CASE(bad_uris) {
     g.connect("config://../a.yaml", "pid.gains");
     g.connect("config:///etc/a.yaml", "pid.gains");
     g.connect("config://a:b.yaml", "pid.gains");
-    g.connect("config://a.yaml", "s.x");         // not a parameter port
-    g.connect("table://t.csv", "u.size");        // two outputs: must name one
+    g.connect("config://a.yaml", "s.x");   // not a parameter port
+    g.connect("table://t.csv", "u.size");  // two outputs: must name one
     g.connect("table://t.csv:nope", "u.size");
     g.connect("bags://a.mcap", "s.x");
     g.connect("config://a.yaml", "zz.gains");
@@ -273,8 +262,12 @@ TEST_CASE(one_uri_one_type) {
     p.write("config/x.yaml", "kp: 1\n");
     fw::GraphSpec g;
     g.root = p.root.string();
-    g.add("pid", "Pid").add("d", "param_driver").connect("config://x.yaml", "pid.gains").connect("config://x.yaml", "d.params");
-    CHECK(has(errors_of(g), "config://x.yaml already feeds Gains, and 'd.params' takes Defaults; one URI is one value"));
+    g.add("pid", "Pid")
+        .add("d", "param_driver")
+        .connect("config://x.yaml", "pid.gains")
+        .connect("config://x.yaml", "d.params");
+    CHECK(
+        has(errors_of(g), "config://x.yaml already feeds Gains, and 'd.params' takes Defaults; one URI is one value"));
 }
 
 TEST_CASE(driver_params_and_defaults) {
@@ -291,7 +284,7 @@ TEST_CASE(driver_params_and_defaults) {
         CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
         CHECK(wait_until([] { return notes().size() >= 2; }));
         const auto n = notes();
-        // Unconnected: every field has a DEFAULT, so the port has them (§4.8)
+        // Unconnected: every field has a DEFAULT, so the port has them
         CHECK(!n.empty() && n[0] == (connected ? "driver rate 9.000000 off" : "driver rate 2.500000 on"));
         // A driver's PARAMS input is reported in BoxStats.ports (received once when fed by config://, 0 when DEFAULTs)
         const auto st = c.stats();
@@ -310,8 +303,9 @@ TEST_CASE(driver_params_and_defaults) {
 TEST_CASE(lifecycle_uses_need_guaranteed_sources) {
     fw::GraphSpec g;
     g.add("r", "relay").add("e", "EarlyUse").connect("r.y", "e.v");
-    CHECK(has(errors_of(g), "block 'e': ON_CONFIGURE (on_configure) uses latest input 'v', which has no value then: data "
-                            "does not flow yet; connect it to a guaranteed source"));
+    CHECK(has(errors_of(g),
+              "block 'e': ON_CONFIGURE (on_configure) uses latest input 'v', which has no value then: data "
+              "does not flow yet; connect it to a guaranteed source"));
     clear();
     fw::GraphSpec ok;
     ok.add("r", "relay").add("e", "EarlyOptional").connect("r.y", "e.v");  // fw::Optional: allowed, empty
@@ -348,7 +342,8 @@ TEST_CASE(guaranteed_output_not_sent_fails_configure) {
     g.add("u", "UsesSize").connect("broken://x", "u.size");
     fw::Container c(g, {nullptr, [&](fw::Severity, const std::string& m) { log.push_back(m); }});
     CHECK(c.configure() == fw::Result::error);
-    CHECK(has(log, "plugin 'broken://x' (Broken): configure: output 'v' is GUARANTEED but its ON_CONFIGURE sent no value"));
+    CHECK(has(log,
+              "plugin 'broken://x' (Broken): configure: output 'v' is GUARANTEED but its ON_CONFIGURE sent no value"));
 }
 
 TEST_CASE(sources_in_two_boxes) {
@@ -374,7 +369,7 @@ TEST_CASE(sources_in_two_boxes) {
 }
 
 TEST_CASE(sources_do_not_keep_the_box_from_ending) {
-    // A parameter source feeds a latest port only: not a trigger source, so EOS completes with the driver (§4.3)
+    // A parameter source feeds a latest port only: not a trigger source, so EOS completes with the driver
     clear();
     go = false;
     Project p;
@@ -394,6 +389,6 @@ TEST_CASE(sources_do_not_keep_the_box_from_ending) {
 }
 
 int main() {
-    fw::register_config_source();  // the graphs here are built in code (§4.8)
+    fw::register_config_source();  // the graphs here are built in code
     return fwtest::run_all();
 }

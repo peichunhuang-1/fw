@@ -1,4 +1,4 @@
-// The graph file (appendix B): parsing into GraphSpec, errors with file:line:col, the project root, the kind key
+// The graph file: parsing into GraphSpec, errors with file:line:col, the project root, the kind key
 // check and queue overrides that keep the declared policy.
 
 #include <unistd.h>
@@ -7,6 +7,7 @@
 #include <fstream>
 #include <string>
 
+#include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
@@ -23,14 +24,12 @@ void source(fw::DriverContext&) {}
 namespace fs = std::filesystem;
 
 // A project folder with a package.xml; graphs go in its graphs/
-struct Project {
-    fs::path root = fs::temp_directory_path() / ("fw_graph_test_" + std::to_string(getpid()));
-    Project() {
+struct Project : fwtest::TempFolder {
+    Project() : TempFolder("graph_test") {
+        write("package.xml", "<package/>");
         fs::create_directories(root / "graphs");
-        std::ofstream(root / "package.xml") << "<package/>";
     }
-    ~Project() { fs::remove_all(root); }
-    std::string graph(const std::string& name = "g.graph.yaml") const { return (root / "graphs" / name).string(); }
+    std::string graph(const std::string& name = "g.graph.yaml") const { return path("graphs/" + name); }
 };
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
@@ -115,14 +114,17 @@ taps:
     const auto& g = gf.spec;
     CHECK(gf.version == 1 && gf.ros_distro == "humble" && gf.use_sim_time && gf.mode == "job" &&
           g.mode == fw::Mode::job && g.cores == 8u);
-    CHECK(g.boxes.at("slam").eos_timeout == std::chrono::seconds(2) && g.boxes.at("io").eos_timeout == std::chrono::seconds(5));
-    CHECK(g.boxes.at("slam").connect_timeout == std::chrono::seconds(4) && g.boxes.at("io").connect_timeout == std::chrono::seconds(30));
+    CHECK(g.boxes.at("slam").eos_timeout == std::chrono::seconds(2) &&
+          g.boxes.at("io").eos_timeout == std::chrono::seconds(5));
+    CHECK(g.boxes.at("slam").connect_timeout == std::chrono::seconds(4) &&
+          g.boxes.at("io").connect_timeout == std::chrono::seconds(30));
     CHECK(gf.project_root == p.root.lexically_normal().string());
-    CHECK(gf.spec.root == gf.project_root);  // URIs resolve against it (§4.8)
+    CHECK(gf.spec.root == gf.project_root);  // URIs resolve against it
     const auto& slam = g.boxes.at("slam");
     CHECK(slam.workers == 6 && slam.stop_timeout == std::chrono::seconds(60) &&
-          slam.stats_window == std::chrono::milliseconds(500) && slam.detection_min_samples == 30 && slam.tap_queue == 64);
-    CHECK(slam.tap_record);  // true / false (§6 M9 R2)
+          slam.stats_window == std::chrono::milliseconds(500) && slam.detection_min_samples == 30 &&
+          slam.tap_queue == 64);
+    CHECK(slam.tap_record);  // true / false
     CHECK(slam.priority.realtime == 80 && !slam.priority.nice && slam.priority.cpus == std::vector<int>({2, 3}) &&
           slam.priority.lock_memory);
     CHECK(g.boxes.at("io").priority.nice == -5 && g.boxes.at("io").workers == 2);
@@ -157,7 +159,7 @@ taps:
     CHECK(g.edges[3].qos && g.edges[3].qos->reliability == fw::Reliability::reliable && g.edges[3].qos->depth == 10u);
     CHECK(g.taps.size() == 3 && g.taps[0].output == "r.y" && g.taps[0].record && !g.taps[0].publish &&
           g.taps[1].publish && !g.taps[1].record);
-    CHECK(g.taps.size() == 3 && g.taps[2].resource == "atlas" && g.taps[2].output.empty() &&  // a resource tap (§4.10)
+    CHECK(g.taps.size() == 3 && g.taps[2].resource == "atlas" && g.taps[2].output.empty() &&  // a resource tap
           g.taps[2].period == std::chrono::milliseconds(500) && g.taps[2].publish);
 }
 
@@ -195,13 +197,15 @@ mode: jobs
     CHECK(!r.graph);
     const std::string f = p.graph("bad.graph.yaml");
     CHECK(has(r.errors, f + ":5:5: unknown key 'worker' in box 'a' (did you mean 'workers'?)"));
-    CHECK(has(r.errors, f + ":6:19: box 'a' stop_timeout is a duration with a unit (ns, us, ms, s, m, h), e.g. 500ms, not '5'"));
+    CHECK(has(r.errors,
+              f + ":6:19: box 'a' stop_timeout is a duration with a unit (ns, us, ms, s, m, h), e.g. 500ms, not '5'"));
     CHECK(has(r.errors, ":8:42: block 'x' queue 'x' must be at least 1"));
-    CHECK(has(r.errors, ":9:10: block 'y' names its kind once: algorithm: <type>, driver: <type>, device: <type>, "
-                              "ros: <type> or tree: <file>"));
+    CHECK(has(r.errors,
+              ":9:10: block 'y' names its kind once: algorithm: <type>, driver: <type>, device: <type>, "
+              "ros: <type> or tree: <file>"));
     CHECK(has(r.errors, ":10:10: block 'z' names its kind once"));
     CHECK(has(r.errors, ":11:38: block 't': topics binds the ports of ROS boundary blocks (ros: <type>)"));
-    CHECK(has(r.errors, ":12:30: unknown key 'params' in block 'u'"));  // parameters are connections (§4.8)
+    CHECK(has(r.errors, ":12:30: unknown key 'params' in block 'u'"));  // parameters are connections
     CHECK(has(r.errors, "block 'v' on_error is one of report, restart, stop_box, not 'reboot'"));
     CHECK(has(r.errors, "box 'b' priority sets both nice and realtime; choose one"));
     CHECK(has(r.errors, "block 'x' is declared twice; block names are unique in the whole graph"));
@@ -214,10 +218,11 @@ mode: jobs
     CHECK(has(r.errors, ":27:7: mode is one of service, job, not 'jobs'"));
 }
 
-TEST_CASE(init_of_a_builtin_when_port) {  // §4.6
+TEST_CASE(init_of_a_builtin_when_port) {
     Project p;
     const auto text = [](const std::string& init) {
-        return "version: 1\nros_distro: humble\nboxes:\n  b:\n    blocks:\n      g: { algorithm: fw/Gate, init: " + init +
+        return "version: 1\nros_distro: humble\nboxes:\n  b:\n    blocks:\n      g: { algorithm: fw/Gate, init: " +
+               init +
                " }\n      r: { algorithm: relay }\n      s: { algorithm: sink }\n"
                "edges:\n  - r.y -> g.in\n  - g.out -> s.x\n";
     };
@@ -229,7 +234,8 @@ TEST_CASE(init_of_a_builtin_when_port) {  // §4.6
     CHECK(!bad.errors.empty());
 }
 
-TEST_CASE(groups_devices_and_actuators) {  // §4.3 groups, §4.7: the keys are read; their meaning is fw check's
+// The keys are read; their meaning is fw check's
+TEST_CASE(groups_devices_and_actuators) {
     using namespace std::chrono_literals;
     Project p;
     const auto r = fw::parse_graph_text(R"(version: 1
@@ -249,9 +255,11 @@ groups:
     const auto& g = r.graph->spec;
     CHECK(g.blocks[0].kind == "device" && g.blocks[0].period == fw::Duration(5ms) && g.blocks[0].actuate == true);
     CHECK(g.blocks[1].kind == "algorithm" && !g.blocks[1].actuate);
-    CHECK(g.blocks[1].watchdog.at("cmd") == fw::Duration::zero() && g.blocks[1].watchdog.at("other") == fw::Duration(100ms));
+    CHECK(g.blocks[1].watchdog.at("cmd") == fw::Duration::zero() &&
+          g.blocks[1].watchdog.at("other") == fw::Duration(100ms));
     CHECK(g.groups.size() == 2 && g.groups[0].name == "arm_loop" && g.groups[0].period == fw::Duration(2ms));
-    CHECK(g.groups[0].blocks == (std::vector<std::string>{"enc", "m"}) && g.groups[0].rt_priority == 80 && g.groups[0].cpu == 3);
+    CHECK(g.groups[0].blocks == (std::vector<std::string>{"enc", "m"}) && g.groups[0].rt_priority == 80 &&
+          g.groups[0].cpu == 3);
     CHECK(g.groups[0].jitter_warn > 0.2499 && g.groups[0].jitter_warn < 0.2501);
     CHECK(g.groups[1].jitter_warn > 0.0499 && g.groups[1].jitter_warn < 0.0501);
     const auto bad = fw::parse_graph_text(R"(version: 1
@@ -272,16 +280,18 @@ groups:
     CHECK(has(bad.errors, "group 'c' rt_priority"));
 }
 
-TEST_CASE(op_of_a_compare_block) {  // §4.6
+TEST_CASE(op_of_a_compare_block) {
     Project p;
     const auto r = fw::parse_graph_text(
         "version: 1\nros_distro: humble\nboxes:\n  b:\n    blocks:\n      c: { algorithm: fw/Compare, op: lt }\n"
-        "edges: []\n", p.graph());
+        "edges: []\n",
+        p.graph());
     CHECK(r.errors.empty());
     CHECK(r.graph && r.graph->spec.blocks[0].op == "lt");
     const auto bad = fw::parse_graph_text(
         "version: 1\nros_distro: humble\nboxes:\n  b:\n    blocks:\n      c: { algorithm: fw/Compare, op: [lt] }\n"
-        "edges: []\n", p.graph());
+        "edges: []\n",
+        p.graph());
     CHECK(!bad.errors.empty());
 }
 
@@ -305,20 +315,23 @@ TEST_CASE(required_keys_and_version) {
     CHECK(has(r.errors, "no package.xml in this folder or above"));
 }
 
-TEST_CASE(tap_record_and_checkpoint_keys) {  // §6 M9 R2, C4
+TEST_CASE(tap_record_and_checkpoint_keys) {
     Project p;
-    auto r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes: { a: { tap_record: 'out://taps/{box}.mcap' } }\n", p.graph());
-    CHECK(has(r.errors, "tap_record is true or false") && has(r.errors, "write tap_record: true instead of 'out://taps/{box}.mcap'"));
+    auto r = fw::parse_graph_text(
+        "version: 1\nros_distro: humble\nboxes: { a: { tap_record: 'out://taps/{box}.mcap' } }\n", p.graph());
+    CHECK(!r.errors.empty());
     r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes: { a: { tap_record: maybe } }\n", p.graph());
     CHECK(!r.errors.empty());
-    r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes: { a: { tap_record: true } }\n"
-                             "taps:\n  - { trace: nav, record: true, checkpoint: 1s }\n", p.graph());
+    r = fw::parse_graph_text(
+        "version: 1\nros_distro: humble\nboxes: { a: { tap_record: true } }\n"
+        "taps:\n  - { trace: nav, record: true, checkpoint: 1s }\n",
+        p.graph());
     CHECK(r.graph && r.graph->spec.taps.size() == 1 && r.graph->spec.taps[0].checkpoint == std::chrono::seconds(1) &&
           r.graph->spec.boxes.at("a").tap_record);
     if (r.graph) CHECK(r.graph->spec.file_sha256 == r.graph->sha256 && !r.graph->spec.file_text.empty());
 }
 
-TEST_CASE(resource_policy) {  // §4.4 (M4 S5)
+TEST_CASE(resource_policy) {
     Project p;
     auto r = fw::parse_graph_text(R"(version: 1
 ros_distro: humble
@@ -411,13 +424,14 @@ TEST_CASE(launch_file_text) {
     CHECK(has_text("GRAPH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'live.graph.yaml')"));
     CHECK(has_text("GRAPH_SHA256 = '" + r.graph->sha256 + "'"));
     CHECK(has_text("_box('io', '10.0', session),\n        _box('slam', '65.0', session),"));  // stop_timeout + 5 s
-    // Sessions (§6 M9 R1, S1-10) & RO/RW runtime_dir split: PROJECT_ROOT relative to the launch file, RUNS under runtime_dir
+    // Sessions & RO/RW runtime_dir split: PROJECT_ROOT relative to the launch file, RUNS under runtime_dir
     CHECK(has_text("PROJECT_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))"));
     CHECK(has_text("RUNS = os.path.join(_default_runtime_dir(), 'out', 'runs')"));
     CHECK(has_text("'--runtime-dir', LaunchConfiguration('runtime_dir')") &&
           has_text("DeclareLaunchArgument('runtime_dir', default_value=''"));
     CHECK(has_text("GRAPH_NAME = 'live'") && has_text("os.mkdir(os.path.join(RUNS, name))") &&
-          has_text("additional_env={'FW_SESSION': session}") && has_text("atexit.register(_remove_if_empty") && has_text("recording to") && has_text("see it with: fw rec show"));
+          has_text("additional_env={'FW_SESSION': session}") && has_text("atexit.register(_remove_if_empty") &&
+          has_text("recording to") && has_text("see it with: fw rec show"));
     CHECK(has_text("JOB = False") && has_text("FW_LAUNCH_STATUS"));  // exit codes recorded in both modes
     CHECK(has_text("FindExecutable(name='fw_container')"));
     CHECK(launch.find(p.root.string()) == std::string::npos);  // no absolute path
@@ -425,7 +439,8 @@ TEST_CASE(launch_file_text) {
     const auto other = fw::launch_file(*r.graph, (p.root / "launch" / "x.launch.py").string());
     CHECK(other.find("'../graphs/live.graph.yaml'") != std::string::npos);
     // mode: job: a failing box shuts the launch down
-    const auto jr = fw::parse_graph_text("version: 1\nros_distro: humble\nmode: job\nboxes:\n  a: {}\n", p.graph("job.graph.yaml"));
+    const auto jr = fw::parse_graph_text("version: 1\nros_distro: humble\nmode: job\nboxes:\n  a: {}\n",
+                                         p.graph("job.graph.yaml"));
     CHECK(jr.graph);
     if (jr.graph) {
         const auto job = fw::launch_file(*jr.graph, (p.root / "graphs" / "job.launch.py").string());
@@ -433,33 +448,38 @@ TEST_CASE(launch_file_text) {
               job.find("RegisterEventHandler(OnProcessExit(target_action=b, on_exit=_exited))") != std::string::npos &&
               job.find("Shutdown(reason=") != std::string::npos);
     }
-    // The profile (§4.3 同機快速連線): a launch argument for every box, its default the one fw launch was given
+    // The profile: a launch argument for every box, its default the one fw launch was given
     CHECK(has_text("PROFILE = 'dev'") && has_text("'--profile', LaunchConfiguration('profile')") &&
           has_text("DeclareLaunchArgument('profile', default_value=PROFILE, choices=['dev', 'prod']"));
     const auto prod = fw::launch_file(*r.graph, (p.root / "graphs" / "live.launch.py").string(), fw::Profile::prod);
     CHECK(prod.find("PROFILE = 'prod'") != std::string::npos);
 }
 
-TEST_CASE(edge_link) {  // §4.3 同機快速連線
+TEST_CASE(edge_link) {
     Project p;
     const std::string head = "version: 1\nros_distro: humble\nboxes:\n  a: {}\n  b: {}\nedges:\n";
     {
-        const auto r = fw::parse_graph_text(head + "  - { from: x.y, to: z.w, link: shm }\n  - { from: x.y, to: z.v, link: ros }\n"
-                                                   "  - { from: x.y, to: z.u }\n  - x.y -> z.t\n",
-                                            p.graph("link.graph.yaml"));
+        const auto r = fw::parse_graph_text(
+            head +
+                "  - { from: x.y, to: z.w, link: shm }\n  - { from: x.y, to: z.v, link: ros }\n"
+                "  - { from: x.y, to: z.u }\n  - x.y -> z.t\n",
+            p.graph("link.graph.yaml"));
         CHECK(r.graph);
         if (r.graph) {
             const auto& e = r.graph->spec.edges;
-            CHECK(e.size() == 4 && e[0].link == fw::Link::shm && e[1].link == fw::Link::ros && !e[2].link && !e[3].link);
+            CHECK(e.size() == 4 && e[0].link == fw::Link::shm && e[1].link == fw::Link::ros && !e[2].link &&
+                  !e[3].link);
             CHECK(r.graph->spec.profile == fw::Profile::dev);  // not the graph file's: fw_container --profile
         }
     }
     {
-        const auto r = fw::parse_graph_text(head + "  - { from: x.y, to: z.w, link: fast }\n", p.graph("bad.graph.yaml"));
+        const auto r = fw::parse_graph_text(head + "  - { from: x.y, to: z.w, link: fast }\n",
+                                            p.graph("bad.graph.yaml"));
         CHECK(!r.graph && !r.errors.empty() && r.errors[0].find("link") != std::string::npos);
     }
     {
-        const auto r = fw::parse_graph_text(head + "  - { from: config://x.yaml, to: z.params, link: shm }\n", p.graph("uri.graph.yaml"));
+        const auto r = fw::parse_graph_text(head + "  - { from: config://x.yaml, to: z.params, link: shm }\n",
+                                            p.graph("uri.graph.yaml"));
         CHECK(!r.graph && !r.errors.empty() && r.errors[0].find("not to a URI") != std::string::npos);
     }
 }

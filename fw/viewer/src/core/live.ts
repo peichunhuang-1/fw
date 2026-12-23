@@ -1,4 +1,4 @@
-// A running graph's live window (§6 M9 S5-2, S5-5): what was streamed to this window, kept in memory within a byte
+// A running graph's live window: what was streamed to this window, kept in memory within a byte
 // budget per channel and in all, read as one recording by the replay. No VS Code here.
 import type { AgentStream, LiveBox, StreamChannel, StreamFrame, StreamKind, Tappable } from "./agent_stream";
 import type { BtEvent, BtEventStore } from "./bt";
@@ -9,7 +9,7 @@ import { decoderFor } from "./ros";
 export const MB = 1024 * 1024;
 
 export interface Budgets {
-  channel: number;  // bytes per channel (a block's trace: its three channels together)
+  channel: number; // bytes per channel (a block's trace: its three channels together)
   total: number;
 }
 
@@ -20,8 +20,8 @@ class LiveChannel implements ChannelIndexLike {
   times: bigint[] = [];
   datas: Uint8Array[] = [];
   seqs: number[] = [];
-  values: unknown[] = [];  // decoded, for a trace's channels (the replay walks them all at every refresh)
-  head = 0;  // positions before it are dropped (compacted now and then)
+  values: unknown[] = []; // decoded, for a trace's channels (the replay walks them all at every refresh)
+  head = 0; // positions before it are dropped (compacted now and then)
   // Large messages (an image) kept in one buffer of the channel's budget, round and round (LiveFile.slot): where the
   // next goes from
   ring?: ArrayBuffer;
@@ -38,7 +38,8 @@ class LiveChannel implements ChannelIndexLike {
     return this.times[this.head + p];
   }
   lastAtOrBefore(t: bigint): number {
-    let lo = this.head, hi = this.times.length;  // in arrival order; the box's clock goes forward
+    let lo = this.head,
+      hi = this.times.length; // in arrival order; the box's clock goes forward
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       if (this.times[mid] <= t) lo = mid + 1;
@@ -74,9 +75,9 @@ class TraceEvents implements BtEventStore {
   #events: BtEvent[] = [];
   #seqs: number[] = [];
   #head = 0;
-  #base = 0;  // the number of #events[0]
-  nonInfo = 0;  // how many are a trace or a checkpoint
-  bad = false;  // a message could not be decoded, or one left out of order: the window is to be read instead
+  #base = 0; // the number of #events[0]
+  nonInfo = 0; // how many are a trace or a checkpoint
+  bad = false; // a message could not be decoded, or one left out of order: the window is to be read instead
   get first(): number {
     return this.#base + this.#head;
   }
@@ -122,7 +123,7 @@ interface Group {
   trace: boolean;
   channels: LiveChannel[];
   bytes: number;
-  events?: TraceEvents;  // a trace's
+  events?: TraceEvents; // a trace's
 }
 
 // The window as a recording (RecordingSource), all boxes of the graph in one
@@ -139,15 +140,18 @@ export class LiveFile implements RecordingSource {
   start?: bigint;
   end?: bigint;
   messages = 0;
-  dropped = 0;  // messages that left the window (its budgets)
+  dropped = 0; // messages that left the window (its budgets)
   #byTopic = new Map<string, LiveChannel>();
   #byId = new Map<number, LiveChannel>();
   #groups = new Map<string, Group>();
   #seq = 0;
   #ids = 0;
-  #ringBytes = 0;  // of all channels' rings
+  #ringBytes = 0; // of all channels' rings
 
-  constructor(name: string, private budgets: Budgets) {
+  constructor(
+    name: string,
+    private budgets: Budgets,
+  ) {
     this.path = name;
   }
 
@@ -161,11 +165,20 @@ export class LiveFile implements RecordingSource {
     if (had) return had;
     const gkey = c.trace ? `trace:${c.box}/${c.block}` : `topic:${c.topic}`;
     let g = this.#groups.get(gkey);
-    if (!g) this.#groups.set(gkey, (g = { key: gkey, trace: c.trace, channels: [], bytes: 0, ...(c.trace ? { events: new TraceEvents() } : {}) }));
+    if (!g)
+      this.#groups.set(
+        gkey,
+        (g = { key: gkey, trace: c.trace, channels: [], bytes: 0, ...(c.trace ? { events: new TraceEvents() } : {}) }),
+      );
     const info: ChannelInfo = {
-      id: ++this.#ids, topic: c.topic, messageEncoding: c.encoding || "cdr",
+      id: ++this.#ids,
+      topic: c.topic,
+      messageEncoding: c.encoding || "cdr",
       metadata: { fw_box: c.box, fw_block: c.block, fw_port: c.port, fw_stream: c.kind },
-      schemaName: c.type, schemaEncoding: "ros2msg", schemaData: c.schema ?? "", count: 0,
+      schemaName: c.type,
+      schemaEncoding: "ros2msg",
+      schemaData: c.schema ?? "",
+      count: 0,
     };
     const ch = new LiveChannel(info, g, c.port);
     g.channels.push(ch);
@@ -225,7 +238,7 @@ export class LiveFile implements RecordingSource {
       return undefined;
     };
     const before = this.messages;
-    let at = (ch.ringPos + 7) & ~7;  // 8-aligned: a decoder may view its arrays as Float64Array and the like
+    let at = (ch.ringPos + 7) & ~7; // 8-aligned: a decoder may view its arrays as Float64Array and the like
     if (at + n > ring.byteLength) {
       // Round to the beginning: what is from the last one written on is the oldest, and goes first
       for (let d = first(); d && d.byteOffset >= ch.ringPos; d = first()) this.#drop(ch);
@@ -238,11 +251,13 @@ export class LiveFile implements RecordingSource {
   }
 
   // Within the budgets: a group loses its oldest; a trace then also what comes before its next checkpoint (a tree's
-  // state is known from a checkpoint on, S5-5), keeping its latest tree info (the nodes' names)
+  // state is known from a checkpoint on), keeping its latest tree info (the nodes' names)
   #trim(g: Group) {
-    while (g.bytes > this.budgets.channel && this.#dropFrom(g)) {}
+    let more = true;
+    while (more && g.bytes > this.budgets.channel) more = this.#dropFrom(g);
     while (this.size > this.budgets.total) {
-      let oldest: Group | undefined, seq = Infinity;
+      let oldest: Group | undefined,
+        seq = Infinity;
       for (const x of this.#groups.values()) {
         const c = this.#oldest(x);
         if (c && c.seqs[c.head] < seq) {
@@ -320,7 +335,7 @@ export class LiveFile implements RecordingSource {
     const out = new Array(bins).fill(0);
     const span = end - start;
     if (span <= 0n || !c.length) return out;
-    if (c.timeAt(0) < start || c.timeAt(c.length - 1) > end) return undefined;  // not within: count each
+    if (c.timeAt(0) < start || c.timeAt(c.length - 1) > end) return undefined; // not within: count each
     let before = 0;
     for (let k = 0; k < bins; k++) {
       // Bin k holds the times t with floor((t - start) * bins / span) == k, i.e. t < start + ceil((k + 1) * span / bins)
@@ -361,12 +376,12 @@ export class LiveSession {
   readonly file: LiveFile;
   readonly graph: string;
   #stream: AgentStream;
-  #ids = new Map<number, LiveChannel | null>();  // the connection's channel id -> ours (null: another graph's)
+  #ids = new Map<number, LiveChannel | null>(); // the connection's channel id -> ours (null: another graph's)
   #watching = new Map<string, { pid: number; kind: StreamKind; name: string }>();
-  #byPanel = new Set<string>();  // watched for a panel, not checked by hand
-  #panelTopics = new Set<string>();  // topics panels show: watched again in whichever box streams them now
+  #byPanel = new Set<string>(); // watched for a panel, not checked by hand
+  #panelTopics = new Set<string>(); // topics panels show: watched again in whichever box streams them now
   #errors = new Map<string, string>();
-  #off = new Set<string>();  // traces turned off by hand: not watched again by default
+  #off = new Set<string>(); // traces turned off by hand: not watched again by default
   #listeners = new Set<(what: "data" | "boxes") => void>();
   #onBoxes = (b: LiveBox[]) => this.#boxes(b);
   #onChannel = (c: StreamChannel) => this.#channel(c);
@@ -417,7 +432,13 @@ export class LiveSession {
     for (const b of this.boxes())
       for (const t of b.tappable) {
         const k = LiveSession.key(b.pid, t.kind, t.name);
-        out.push({ ...t, box: b.box, pid: b.pid, watched: this.#watching.has(k), ...(this.#errors.has(k) ? { error: this.#errors.get(k) } : {}) });
+        out.push({
+          ...t,
+          box: b.box,
+          pid: b.pid,
+          watched: this.#watching.has(k),
+          ...(this.#errors.has(k) ? { error: this.#errors.get(k) } : {}),
+        });
       }
     return out;
   }
@@ -441,7 +462,7 @@ export class LiveSession {
     return this.tappables().find((x) => x.topic === topic || (x.kind === "trace" && bt(x).includes(topic)));
   }
 
-  // byHand: checked in the list (kept until unchecked); else for a panel (S5-3), let go when no panel shows it
+  // byHand: checked in the list (kept until unchecked); else for a panel, let go when no panel shows it
   async watch(pid: number, kind: StreamKind, name: string, on: boolean, byHand = true): Promise<string | undefined> {
     const k = LiveSession.key(pid, kind, name);
     if (!on) {
@@ -466,7 +487,7 @@ export class LiveSession {
     return why;
   }
 
-  // A panel's topic (S5-3): whatever of this graph's boxes streams it
+  // A panel's topic: whatever of this graph's boxes streams it
   async watchTopic(topic: string): Promise<string | undefined> {
     this.#panelTopics.add(topic);
     const t = this.#tappableOf(topic);

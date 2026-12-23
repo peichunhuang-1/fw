@@ -1,15 +1,15 @@
-// A replay shown in a webview (§6 M9 S2-5, S2-10): the custom editor of one .mcap, or a panel of a session's files
+// A replay shown in a webview: the custom editor of one .mcap, or a panel of a session's files
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { LiveSession } from "./core/live";
 import { Replay } from "./core/replay";
+import { over } from "./link";
 import { PanelHost } from "./panels";
 import type { FromPage, StateView, ToPage } from "./protocol";
 import { initView, stateViews } from "./views";
-import { over } from "./link";
 
 const SHOW_PROGRESS_MS = 300;
-const LIVE_REFRESH_MS = 500;  // a live window is read again at most this often (S5-5)
+const LIVE_REFRESH_MS = 500; // a live window is read again at most this often
 // ... and a refresh that took long waits this many times as long before the next: a large window costs at most a
 // fifth of a core, however long its refreshes take
 const LIVE_REFRESH_BACKOFF = 4;
@@ -19,8 +19,8 @@ export class ReplayPanel {
   readonly id = `replay-${++panels}`;
   readonly paths: string[];
   replay: Replay | undefined;
-  rendered: { blocks: number; channels: number } | undefined;  // what the page last drew (tests)
-  readonly pageErrors: string[] = [];  // what the page said went wrong in it (tests)
+  rendered: { blocks: number; channels: number } | undefined; // what the page last drew (tests)
+  readonly pageErrors: string[] = []; // what the page said went wrong in it (tests)
   log: vscode.OutputChannel | undefined;
   readonly ready: Promise<Replay | undefined>;
   #webview: vscode.Webview;
@@ -29,7 +29,7 @@ export class ReplayPanel {
   #speed = 1;
   #timer: NodeJS.Timeout | undefined;
   #last = 0;
-  #run = 0;  // counted up when the cursor moves other than by playing on: the page starts its clock again there
+  #run = 0; // counted up when the cursor moves other than by playing on: the page starts its clock again there
   #ticking = false;
   #pageReady = false;
   #sent = false;
@@ -37,20 +37,26 @@ export class ReplayPanel {
   readonly #playListeners = new Set<(p: { playing: boolean; speed: number }) => void>();
   readonly #closed = new vscode.EventEmitter<void>();
   readonly onDidClose = this.#closed.event;
-  canOpenTree = false;  // the fw editor is there to show a block's tree (S3-1)
-  layoutStore: vscode.Memento | undefined;  // this machine's layouts (S4-10)
+  canOpenTree = false; // the fw editor is there to show a block's tree
+  layoutStore: vscode.Memento | undefined; // this machine's layouts
   panels: PanelHost | undefined;
   #panel: vscode.WebviewPanel;
-  readonly live: LiveSession | undefined;  // a running graph's window (S5-2), else recordings
-  follow = true;  // live: the cursor stays at the newest
+  readonly live: LiveSession | undefined; // a running graph's window, else recordings
+  follow = true; // live: the cursor stays at the newest
   #dirty = false;
   #liveTimer: NodeJS.Timeout | undefined;
   #disposed = false;
   #refreshing = false;
   readonly #blocksChanged = new vscode.EventEmitter<void>();
-  readonly onDidChangeBlocks = this.#blocksChanged.event;  // live: blocks came or went
+  readonly onDidChangeBlocks = this.#blocksChanged.event; // live: blocks came or went
 
-  constructor(panel: vscode.WebviewPanel, extensionUri: vscode.Uri, paths: string[], onDispose: () => void, live?: LiveSession) {
+  constructor(
+    panel: vscode.WebviewPanel,
+    extensionUri: vscode.Uri,
+    paths: string[],
+    onDispose: () => void,
+    live?: LiveSession,
+  ) {
     this.live = live;
     this.paths = paths;
     this.#onDispose = onDispose;
@@ -86,42 +92,54 @@ export class ReplayPanel {
     this.replay = opened;
     this.panels = new PanelHost(this.replay, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore);
     await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
-    if (this.#disposed) return undefined;  // dispose() closed the replay
-    this.#disposables.push(this.replay.onCursor(() => {
-      if (!this.#ticking) this.#run++;
-      this.#sendCursor();
-      this.panels?.cursor();
-    }));
+    if (this.#disposed) return undefined; // dispose() closed the replay
+    this.#disposables.push(
+      this.replay.onCursor(() => {
+        if (!this.#ticking) this.#run++;
+        this.#sendCursor();
+        this.panels?.cursor();
+      }),
+    );
     this.#sendInit();
     return this.replay;
   }
 
   async #openLive(live: LiveSession): Promise<Replay | undefined> {
     const r = await Replay.fromFiles([live.file]);
-    if (this.#disposed) {  // closed while it opened: no refresh is scheduled on a closed panel
+    if (this.#disposed) {
+      // closed while it opened: no refresh is scheduled on a closed panel
       void r.close();
       return undefined;
     }
     this.replay = r;
-    const watch = (topic: string) => void live.watchTopic(topic), release = (topic: string) => live.releaseTopic(topic);
-    this.panels = new PanelHost(r, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore, { graph: live.graph, watch, release });
+    const watch = (topic: string) => void live.watchTopic(topic),
+      release = (topic: string) => live.releaseTopic(topic);
+    this.panels = new PanelHost(r, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore, {
+      graph: live.graph,
+      watch,
+      release,
+    });
     await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
-    if (this.#disposed) return undefined;  // dispose() closed the replay
-    this.#disposables.push(r.onCursor(() => {
-      if (!this.#ticking) this.#run++;
-      this.#sendCursor();
-      this.panels?.cursor();
-    }));
+    if (this.#disposed) return undefined; // dispose() closed the replay
+    this.#disposables.push(
+      r.onCursor(() => {
+        if (!this.#ticking) this.#run++;
+        this.#sendCursor();
+        this.panels?.cursor();
+      }),
+    );
     const sub = live.onChange((what) => {
       if (what === "data") this.#dirty = true;
       else this.#sendLive();
     });
     this.#disposables.push({ dispose: () => sub.dispose() });
-    this.#dirty = true;  // what came while this was being made
+    this.#dirty = true; // what came while this was being made
     // A hidden tab is not refreshed (what comes is still kept): it is brought up to date when it shows again
-    this.#disposables.push(this.#panel.onDidChangeViewState(() => {
-      if (this.#panel.visible && this.#dirty && !this.#refreshing) this.#scheduleLive(0);
-    }));
+    this.#disposables.push(
+      this.#panel.onDidChangeViewState(() => {
+        if (this.#panel.visible && this.#dirty && !this.#refreshing) this.#scheduleLive(0);
+      }),
+    );
     this.#scheduleLive(LIVE_REFRESH_MS);
     this.#sendInit();
     return r;
@@ -137,7 +155,8 @@ export class ReplayPanel {
         await this.#refreshLive();
       } finally {
         this.#refreshing = false;
-        if (!this.#disposed && !this.#liveTimer) this.#scheduleLive(Math.max(LIVE_REFRESH_MS, LIVE_REFRESH_BACKOFF * (Date.now() - t0)));
+        if (!this.#disposed && !this.#liveTimer)
+          this.#scheduleLive(Math.max(LIVE_REFRESH_MS, LIVE_REFRESH_BACKOFF * (Date.now() - t0)));
       }
     }, ms);
   }
@@ -163,8 +182,15 @@ export class ReplayPanel {
   liveView(): Extract<ToPage, { op: "live" }>["live"] | undefined {
     const l = this.live;
     if (!l) return undefined;
-    return { connected: l.connected, graph: l.graph, boxes: l.boxes().map((b) => ({ box: b.box, pid: b.pid })), tappables: l.tappables(),
-             follow: this.follow, dropped: l.file.dropped, bytes: l.file.size };
+    return {
+      connected: l.connected,
+      graph: l.graph,
+      boxes: l.boxes().map((b) => ({ box: b.box, pid: b.pid })),
+      tappables: l.tappables(),
+      follow: this.follow,
+      dropped: l.file.dropped,
+      bytes: l.file.size,
+    };
   }
 
   #sendLive() {
@@ -207,7 +233,14 @@ export class ReplayPanel {
   #sendCursor() {
     const r = this.replay;
     if (!r || !this.#sent) return;
-    this.#post({ op: "cursor", t: Number(r.cursor - r.start), playing: this.#playing, speed: this.#speed, run: this.#run, states: this.states() });
+    this.#post({
+      op: "cursor",
+      t: Number(r.cursor - r.start),
+      playing: this.#playing,
+      speed: this.#speed,
+      run: this.#run,
+      states: this.states(),
+    });
   }
 
   // A message from the page (the tests send them too)
@@ -216,7 +249,7 @@ export class ReplayPanel {
     switch (m.op) {
       case "ready":
         this.#pageReady = true;
-        this.#sent = false;  // a page reloaded (hidden and shown again) needs everything again
+        this.#sent = false; // a page reloaded (hidden and shown again) needs everything again
         this.#sendInit();
         return;
       case "rendered":
@@ -224,11 +257,13 @@ export class ReplayPanel {
         return;
       case "pageError":
         this.pageErrors.push(m.message);
-        this.log?.appendLine(`${new Date().toISOString()} ${this.paths.map((p) => path.basename(p)).join(", ")}: the page: ${m.message}\n${m.stack}`);
+        this.log?.appendLine(
+          `${new Date().toISOString()} ${this.paths.map((p) => path.basename(p)).join(", ")}: the page: ${m.message}\n${m.stack}`,
+        );
         return;
     }
     if (!r || this.panels?.receive(m)) return;
-    // Moved by hand: a live window stops following (S5-2)
+    // Moved by hand: a live window stops following
     if (["seek", "step", "root", "play"].includes(m.op)) this.setFollow(false);
     switch (m.op) {
       case "watch":
@@ -262,7 +297,7 @@ export class ReplayPanel {
     }
   }
 
-  // Real time by the stamps (S2-7), from the cursor; at the end it stops
+  // Real time by the stamps, from the cursor; at the end it stops
   play(speed: number) {
     const r = this.replay;
     if (!r) return;

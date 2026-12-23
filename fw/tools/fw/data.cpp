@@ -2,22 +2,29 @@
 #include "cli.hpp"
 
 namespace fw_cli {
-// ---- fw data (§4.4): backups of data:// files; restore goes through fw_agent, which knows the boxes using them ----
+// ---- fw data: backups of data:// files; restore goes through fw_agent, which knows the boxes using them ----
 int data(int argc, char** argv) {
-    if (argc < 1) return usage();
-    const std::string sub = argv[0];
+    const std::string sub = argc > 0 ? argv[0] : "";
+    if (sub != "backups" && sub != "restore")
+        return bad_usage("data", argc > 0 ? "there is no '" + sub + "': backups or restore" : "backups or restore?");
+    const std::string command = "data " + sub;
     std::string root, uri;
     std::optional<long> backup;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else if (a == "--backup" && i + 1 < argc) backup = std::strtol(argv[++i], nullptr, 10);
-        else if (uri.empty()) uri = a;
-        else return usage();
+        else if (a == "--backup" && sub == "restore" && i + 1 < argc) {
+            std::int64_t n = 0;
+            if (!fw::detail::parse_param(argv[++i], n) || n < 0)
+                return bad_usage(command,
+                                 std::string("--backup ") + argv[i] + ": it takes a number of fw data backups");
+            backup = n;
+        } else if (uri.empty() && !a.empty() && a[0] != '-') uri = a;
+        else return bad_argument(command, a);
     }
-    if ((sub != "backups" && sub != "restore") || uri.empty() || (sub == "restore") != backup.has_value() ||
-        (backup && *backup < 0))
-        return usage();
+    if (uri.empty()) return bad_usage(command, "name the file: data://<file>");
+    if (sub == "restore" && !backup)
+        return bad_usage(command, "say which with --backup <n> (fw data backups lists them)");
     if (uri.rfind("data://", 0) != 0 || uri.size() == 7) {
         std::fprintf(stderr, "fw data: '%s' is not a data:// URI\n", uri.c_str());
         return 1;
@@ -29,12 +36,14 @@ int data(int argc, char** argv) {
     }
     const std::string path = fw::data::data_path(root, uri);
     std::string error;
-    const YAML::Node r = agent_request(sub == "backups" ? "{\"op\":\"data_backups\",\"path\":" + fw::json_string(path) + "}"
-                                                        : "{\"op\":\"data_restore\",\"path\":" + fw::json_string(path) +
-                                                              ",\"backup\":" + std::to_string(*backup) + "}",
+    const YAML::Node r = agent_request(sub == "backups"
+                                           ? "{\"op\":\"data_backups\",\"path\":" + fw::json_string(path) + "}"
+                                           : "{\"op\":\"data_restore\",\"path\":" + fw::json_string(path) +
+                                                 ",\"backup\":" + std::to_string(*backup) + "}",
                                        error);
     if (!error.empty() || !r["ok"] || !r["ok"].as<bool>()) {
-        std::fprintf(stderr, "fw data %s: %s\n", sub.c_str(), error.empty() ? r["error"].as<std::string>().c_str() : error.c_str());
+        std::fprintf(stderr, "fw data %s: %s\n", sub.c_str(),
+                     error.empty() ? r["error"].as<std::string>().c_str() : error.c_str());
         return 1;
     }
     if (sub == "restore") {
@@ -43,7 +52,8 @@ int data(int argc, char** argv) {
     }
     std::size_t n = 0;
     for (const auto& b : r["backups"])  // newest first: the number restore takes
-        std::printf("%zu  %s  %s\n", n++, b["name"].as<std::string>().c_str(), b["clean"].as<bool>() ? "clean" : "after_crash");
+        std::printf("%zu  %s  %s\n", n++, b["name"].as<std::string>().c_str(),
+                    b["clean"].as<bool>() ? "clean" : "after_crash");
     if (n == 0) std::printf("no backups of %s\n", path.c_str());
     return 0;
 }

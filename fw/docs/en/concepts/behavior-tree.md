@@ -248,6 +248,6 @@ When importing, note the following:
 - BT.CPP trees have no external interface, so an imported root tree has no `inputs:`, and `fw check` reports that there is no tick source. The import report lists keys that some node reads but no node writes, as a basis for adding `inputs:`.
 - Leaves not found in the project are written to the tree file as they are, and the report includes the `fw scaffold` command that generates each one's skeleton.
 - If a target file already exists, nothing is written; `--force` overwrites.
-- `Script` is kept as a placeholder node. Any other unsupported content (scripting nodes, pre- and post-conditions, `@key`, built-in node parameters connected to keys, `BTCPP_format="3"`) causes nothing to be written, and all problems are listed at once with line numbers. Convert version 3 XML to version 4 with Groot2 first.
+- `Script` is kept as a placeholder node. Any other unsupported content (scripting nodes, pre- and post-conditions, `@key`, built-in node parameters connected to keys, tree IDs, ports and keys whose names fw does not accept, `BTCPP_format="3"`) causes nothing to be written, and all problems are listed at once with line numbers. Convert version 3 XML to version 4 with Groot2 first.
 
 Whether Groot2 preserves the `<!-- fw: ... -->` comments when saving has not been verified. If it does not, a tree file re-imported after editing in Groot2 needs those sections added again.
