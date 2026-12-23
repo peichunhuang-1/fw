@@ -184,6 +184,11 @@ void Container::Core::tap_loop() {
         // Asleep until an item, the stop or the next tick: no polling (a sender's wake is never lost, wake.hpp)
         std::optional<SteadyTime> until;
         if (ticking) until = next_tick;
+        if (tap_bytes.room > TapBytes::large) {
+            const SteadyTime unused = tap_bytes.large_at + TapBytes::kept;
+            if (Steady::now() < unused) until = earliest(until, unused);
+            else tap_bytes = {};
+        }
         tq_wake.wait(
             [this] {
                 if (tq.ready()) return true;
@@ -194,9 +199,8 @@ void Container::Core::tap_loop() {
     }
 }
 
-// A serialized tapped message to its destinations: the recorder / publisher (tap_sink), and the stream
-void Container::Core::sink(const TapRt& t, const TapItem& it, const AnyMsg& msg,
-                           const std::vector<std::uint8_t>& bytes) {
+// A tapped message, serialized in tap_bytes, to its destinations: the recorder / publisher (tap_sink), and the stream
+void Container::Core::sink(const TapRt& t, const TapItem& it, const AnyMsg& msg, std::size_t size) {
     // ep is fixed once the tap exists: its strings are copied once, not for every message
     if (!t.sink_ep_set) {
         t.sink_ep = t.ep;
@@ -206,11 +210,11 @@ void Container::Core::sink(const TapRt& t, const TapItem& it, const AnyMsg& msg,
     ep.record = it.record && recording_on.load(std::memory_order_relaxed);  // no session: publish only
     ep.publish = it.publish;
     ep.stream = it.stream;
-    if (tap_sink && (ep.record || ep.publish)) tap_sink(t.index, ep, msg, bytes.data(), bytes.size());
+    const std::uint8_t* const data = tap_bytes.data.get();
+    if (tap_sink && (ep.record || ep.publish)) tap_sink(t.index, ep, msg, data, size);
     if (!it.stream) return;
     std::lock_guard<std::mutex> lk(stream_mu);  // held while it runs: set_stream_sink waits for it
-    if (stream_sink)
-        stream_sink({t.index, &ep, t.skind, &t.sname, t.bt != nullptr, clock->now().ns, bytes.data(), bytes.size()});
+    if (stream_sink) stream_sink({t.index, &ep, t.skind, &t.sname, t.bt != nullptr, clock->now().ns, data, size});
 }
 
 void Container::Core::write_tap(const TapItem& it) {
@@ -218,12 +222,10 @@ void Container::Core::write_tap(const TapItem& it) {
     if (t.res) return write_resource_tap(it);
     if (it.msg.stamp.ns < 0) t.stamp_invalid.add();
     try {
-        TapBytes scratch(tap_bytes);  // the tap thread's buffer, used again for the next message
-        std::vector<std::uint8_t>& bytes = scratch.bytes;
-        t.codec->to_cdr(it.msg.data.get(), nullptr, &place_in_vector, &bytes);
-        sink(t, it, it.msg, bytes);
+        const std::size_t size = t.codec->to_cdr(it.msg.data.get(), nullptr, &TapBytes::place, &tap_bytes);
+        sink(t, it, it.msg, size);
         t.written.add();
-        t.bytes.add(bytes.size());
+        t.bytes.add(size);
     } catch (const std::exception& e) {
         t.failed.add();
         if (!t.fail_logged.exchange(true))
@@ -275,9 +277,7 @@ void Container::Core::write_resource_tap(const TapItem& it) {
     }
     if (stamp.ns < 0) t.stamp_invalid.add();
     try {
-        TapBytes scratch(tap_bytes);  // the tap thread's buffer, used again for the next message
-        std::vector<std::uint8_t>& bytes = scratch.bytes;
-        t.codec->to_cdr(obj.get(), nullptr, &place_in_vector, &bytes);
+        const std::size_t size = t.codec->to_cdr(obj.get(), nullptr, &TapBytes::place, &tap_bytes);
         if (held) {  // the value is the resource itself: it goes back before the sink, which gets only the stamp
             resource_unread(r, locked_at);
             held = false;
@@ -285,9 +285,9 @@ void Container::Core::write_resource_tap(const TapItem& it) {
         }
         t.last_change = change;
         t.sampled.add();
-        sink(t, it, AnyMsg{r.type, stamp, nullptr, obj}, bytes);
+        sink(t, it, AnyMsg{r.type, stamp, nullptr, obj}, size);
         t.written.add();
-        t.bytes.add(bytes.size());
+        t.bytes.add(size);
     } catch (const std::exception& e) {
         if (held) resource_unread(r, locked_at);
         t.failed.add();

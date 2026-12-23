@@ -2,6 +2,8 @@
 // deactivate, set_tap and the reasons an output cannot be tapped. Runs without ROS: the .msg form, view and
 // codecs of int ports are faked by copying registered descriptors.
 
+#include <malloc.h>
+
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -45,9 +47,15 @@ std::size_t view_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Place pla
     if (v == 2 * 13) throw std::runtime_error("unlucky");
     return fw::place_bytes(place, ctx, &v, sizeof v);
 }
+std::size_t sized_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Place place, void* ctx) {  // that many bytes
+    const auto size = static_cast<std::size_t>(*static_cast<const int*>(p));
+    std::memset(place(ctx, size), 7, size);
+    return size;
+}
 std::shared_ptr<void> no_from_cdr(const std::uint8_t*, std::size_t, fw::Time*) { return nullptr; }
 const fw::WireCodec int_codec{&int_to_cdr, &no_from_cdr};
 const fw::WireCodec view_codec{&view_to_cdr, &no_from_cdr};
+const fw::WireCodec sized_codec{&sized_to_cdr, &no_from_cdr};
 
 // relay_w / counter_drv_w: a .msg form; relay_v: a view; relay_n: a .msg form but no codec (built without ROS)
 struct Wired {
@@ -64,6 +72,9 @@ struct Wired {
         v.name = "relay_v";
         v.outputs[0].view = "test_msgs/msg/View";
         v.outputs[0].view_codec = &view_codec;
+        reg.add(v);
+        v.name = "relay_s";
+        v.outputs[0].view_codec = &sized_codec;
         reg.add(v);
         auto n = *reg.find("relay");
         n.name = "relay_n";
@@ -366,5 +377,46 @@ TEST_CASE(sink_failures_and_driver_outputs) {
     CHECK(logs.count("tap 'd.out' failed: disk full") == 1);
     c.shutdown();
 }
+
+#if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)  // they have an allocator of their own
+// What a large message was serialized into stays for the next one, not for good
+TEST_CASE(the_buffer_of_a_large_message_is_given_back) {
+    Logs logs;
+    Sink sink;
+    fw::GraphSpec g;
+    g.box("b");
+    g.add("r", "relay_s", "b");
+    g.tap("r.y", false, true);
+    fw::Container c(g, options(logs, sink));
+    CHECK(c.configure() == fw::Result::ok);
+    CHECK(c.activate() == fw::Result::ok);
+    const auto send = [&](int size) {
+        c.push("r.x", fw::make_msg(size - 1, fw::Time{1}));
+        CHECK(c.wait_idle(5s));
+    };
+    const auto in_use = [] {
+        const auto m = mallinfo2();
+        return m.uordblks + m.hblkhd;
+    };
+    constexpr std::size_t large = 16 << 20, little = 1 << 20;
+    send(1000);
+    const std::size_t before = in_use();
+    for (int i = 0; i < 3; ++i) {
+        send(static_cast<int>(large));
+        CHECK(in_use() >= before + large);
+        send(1000);
+    }
+    CHECK(sink.size() == 7);
+    bool given = false;
+    for (int k = 0; k < 500 && !given; ++k) {
+        given = in_use() < before + little;
+        std::this_thread::sleep_for(10ms);
+    }
+    CHECK(given);
+    send(1000);
+    CHECK(sink.size() == 8 && tap_stats(c.stats(), "r")->failed == 0);
+    c.shutdown();
+}
+#endif
 
 int main() { fwtest::exit_leaving_threads(fwtest::run_all()); }

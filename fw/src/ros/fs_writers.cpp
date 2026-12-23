@@ -17,22 +17,22 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
 #include <unistd.h>
 
-#include <mcap/writer.hpp>
-
 #include "fw/call.hpp"
 #include "fw/data_file.hpp"
 #include "fw/plugin.hpp"
 #include "fw/registry.hpp"
-#include "fw/ros/tap_recorder.hpp"
 #include "fw/write_file.hpp"
 #include "../text.hpp"
+#include "mcap_file.hpp"
 
 namespace fw::ros {
 namespace {
@@ -53,19 +53,6 @@ std::string errno_text(const std::string& what, const std::string& path) {
     return what + " " + path + ": " + std::strerror(errno);
 }
 
-void write_all(int fd, const void* data, std::size_t size, const std::string& path) {
-    const auto* p = static_cast<const char*>(data);
-    while (size > 0) {
-        const ssize_t n = ::write(fd, p, size);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            throw std::runtime_error(errno_text("cannot write", path));
-        }
-        p += n;
-        size -= static_cast<std::size_t>(n);
-    }
-}
-
 void fsync_dir(const std::string& path) {
     const int d = ::open(fs::path(path).parent_path().c_str(), O_RDONLY | O_CLOEXEC);
     if (d < 0) return;
@@ -77,37 +64,6 @@ void fsync_dir(const std::string& path) {
 void write_atomic(const std::string& path, const std::string& head, const void* data, std::size_t size) {
     if (const std::string why = data::atomic_write(path, head, data, size); !why.empty()) throw std::runtime_error(why);
 }
-
-// An mcap sink on a file descriptor, so a write confirmation can fsync it
-class FdSink final : public mcap::IWritable {
-public:
-    void open(const std::string& path) {
-        path_ = path;
-        fd_ = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-        if (fd_ < 0) throw std::runtime_error(errno_text("cannot create", path));
-    }
-    void end() override {}
-    uint64_t size() const override { return size_; }
-    void sync() {
-        if (::fsync(fd_) != 0) throw std::runtime_error(errno_text("cannot sync", path_));
-    }
-    void close() {
-        if (fd_ >= 0) ::close(fd_);
-        fd_ = -1;
-    }
-    ~FdSink() override { close(); }
-
-protected:
-    void handleWrite(const std::byte* data, uint64_t size) override {
-        write_all(fd_, data, size, path_);
-        size_ += size;
-    }
-
-private:
-    std::string path_;
-    int fd_ = -1;
-    uint64_t size_ = 0;
-};
 
 // out://
 class OutPlugin final : public PluginInstance {
@@ -159,73 +115,50 @@ private:
             return;
         }
         const auto cdr = to_cdr(codec, payload);
-        open(ctx, path);
+        open(path);
         auto ch = channels_.find(channel);
         if (ch == channels_.end()) {
-            const std::string type(wire);
-            auto s = schemas_.find(type);
-            if (s == schemas_.end()) {
-                const std::string def = message_definition(type);
-                if (def.empty())
-                    ctx.warn("no .msg definition found for " + type + "; tools such as Foxglove cannot decode it");
-                mcap::Schema schema(type, "ros2msg", def);
-                writer_.addSchema(schema);
-                s = schemas_.emplace(type, schema.id).first;
-            }
-            mcap::Channel c(channel, "cdr", s->second);
-            writer_.addChannel(c);
-            ch = channels_.emplace(channel, std::make_pair(c.id, std::uint32_t{0})).first;
+            const auto id = file_->add_channel(channel, std::string(wire), {},
+                                               [&](const std::string& m) { ctx.warn(m); });
+            ch = channels_.emplace(channel, id).first;
         }
-        mcap::Message msg;
-        msg.channelId = ch->second.first;
-        msg.sequence = ++ch->second.second;
-        msg.logTime = static_cast<mcap::Timestamp>(std::max<std::int64_t>(ctx.now().ns, 0));
-        msg.publishTime = static_cast<mcap::Timestamp>(std::max<std::int64_t>(stamp.ns, 0));
-        msg.data = reinterpret_cast<const std::byte*>(cdr.data());
-        msg.dataSize = cdr.size();
-        const auto st = writer_.write(msg);
-        if (!st.ok()) throw std::runtime_error("cannot write " + partial_ + ": " + st.message);
+        file_->write(ch->second, ctx.now().ns, stamp.ns, cdr.data(), cdr.size());
         ctx.wrote(cdr.size());
     }
 
-    void open(PluginContext&, const std::string& path) {
-        if (open_) return;
+    void open(const std::string& path) {
+        if (file_) return;
         std::error_code ec;
         fs::create_directories(fs::path(path).parent_path(), ec);
         final_ = path;
         partial_ = path + ".partial";
-        sink_.open(partial_);
-        mcap::McapWriterOptions opts("ros2");
-        opts.compression = mcap::Compression::Zstd;
-        writer_.open(sink_, opts);
-        open_ = true;
+        fd_ = ::open(partial_.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (fd_ < 0) throw std::runtime_error(errno_text("cannot create", partial_));
+        file_.emplace(fd_, partial_);
     }
 
     void sync() {  // a confirmation: the data so far is in the file
-        if (!open_) return;
-        writer_.closeLastChunk();
-        sink_.sync();
+        if (!file_) return;
+        file_->flush();
+        if (::fsync(fd_) != 0) throw std::runtime_error(errno_text("cannot sync", partial_));
     }
 
     void close() {
-        if (!open_) return;
-        open_ = false;
-        writer_.close();
-        sink_.sync();
-        sink_.close();
+        if (!file_) return;
+        file_->close();
+        sync();
+        file_.reset();
         channels_.clear();
-        schemas_.clear();
+        ::close(std::exchange(fd_, -1));
         if (::rename(partial_.c_str(), final_.c_str()) != 0)
             throw std::runtime_error(errno_text("cannot rename " + partial_ + " to", final_));
         fsync_dir(final_);
     }
 
-    bool open_ = false;
     std::string final_, partial_;
-    FdSink sink_;
-    mcap::McapWriter writer_;
-    std::map<std::string, std::pair<mcap::ChannelId, std::uint32_t>> channels_;  // channel, last sequence
-    std::map<std::string, mcap::SchemaId> schemas_;
+    int fd_ = -1;
+    std::optional<McapFile> file_;                     // from the first message until close
+    std::map<std::string, mcap::ChannelId> channels_;  // by source
 };
 
 // state://: "fw-state 1 <pkg/msg/Type>\n" then the CDR of the value

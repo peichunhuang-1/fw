@@ -272,8 +272,8 @@ if(rclcpp_lifecycle_FOUND)
   find_package(ament_index_cpp REQUIRED)
   find_package(sensor_msgs REQUIRED)
   add_library(fw_ros SHARED src/ros/box_node.cpp src/ros/envelope.cpp src/ros/tap_recorder.cpp src/ros/mcap_player.cpp
-                     src/ros/fs_writers.cpp src/ros/shm_ring.cpp src/ros/sim_types.cpp
-                     src/ros/sim_world.cpp)
+                     src/ros/fs_writers.cpp src/ros/mcap_file.cpp src/ros/crc32.cpp src/ros/shm_ring.cpp
+                     src/ros/sim_types.cpp src/ros/sim_world.cpp)
   target_include_directories(fw_ros PUBLIC ${rclcpp_INCLUDE_DIRS} ${rclcpp_lifecycle_INCLUDE_DIRS}
                              ${rosidl_typesupport_introspection_cpp_INCLUDE_DIRS} ${tf2_msgs_INCLUDE_DIRS}
                              ${geometry_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
@@ -904,6 +904,11 @@ if(BUILD_TESTING)
       fw_link_unique(test_ros_tap PRIVATE fw_ros ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
       add_test(NAME ros_tap COMMAND test_ros_tap)
       set_tests_properties(ros_tap PROPERTIES TIMEOUT 180)
+
+      add_executable(test_mcap_file tests/test_mcap_file.cpp)
+      fw_link_unique(test_mcap_file PRIVATE fw_ros mcap_vendor::mcap)
+      add_test(NAME mcap_file COMMAND test_mcap_file)
+      set_tests_properties(mcap_file PROPERTIES TIMEOUT 120)
 
       add_executable(test_ros_writers tests/test_ros_writers.cpp)
       target_include_directories(test_ros_writers PRIVATE ${geometry_msgs_INCLUDE_DIRS})

@@ -1204,19 +1204,28 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void tap(TapRt& t, const AnyMsg& msg);
     void finish_tap_item();
     void tap_loop();
-    void sink(const TapRt& t, const TapItem& it, const AnyMsg& msg, const std::vector<std::uint8_t>& bytes);
+    void sink(const TapRt& t, const TapItem& it, const AnyMsg& msg, std::size_t size);
 
-    // The serialized message of the tap thread: one buffer for all of them. A large one (a map, a point cloud) is
-    // given back afterwards, so the thread never keeps more than kTapBytesKept between messages.
-    static constexpr std::size_t kTapBytesKept = 1 << 20;
-    std::vector<std::uint8_t> tap_bytes;
+    // The serialized message of the tap thread: one buffer for all of them, not cleared in between. One that had to
+    // grow for a large message is given back when none came for a second (tap_loop)
     struct TapBytes {
-        explicit TapBytes(std::vector<std::uint8_t>& b) : bytes(b) {}
-        ~TapBytes() {
-            if (bytes.capacity() > kTapBytesKept) std::vector<std::uint8_t>().swap(bytes);
+        static constexpr std::size_t large = 1 << 20;
+        static constexpr std::chrono::seconds kept{1};
+        std::unique_ptr<std::uint8_t[]> data;
+        std::size_t room = 0;
+        SteadyTime large_at{};
+
+        static std::uint8_t* place(void* ctx, std::size_t size) {  // WireCodec::Place
+            auto& b = *static_cast<TapBytes*>(ctx);
+            if (size > large) b.large_at = Steady::now();
+            if (size > b.room) {
+                b.room = std::max(size, b.room + b.room / 2);
+                b.data.reset();
+                b.data.reset(new std::uint8_t[b.room]);
+            }
+            return b.data.get();
         }
-        std::vector<std::uint8_t>& bytes;
-    };
+    } tap_bytes;
 
     void write_tap(const TapItem& it);
 

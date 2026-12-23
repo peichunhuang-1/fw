@@ -1,14 +1,18 @@
 // Taps over ROS 2: recording to mcap (schemas, metadata, publish_time = envelope stamp, content as is),
 // publishing on /fw/tap/..., views. Built only with ROS 2 and mcap_vendor.
 
+#include <malloc.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -225,6 +229,67 @@ TEST_CASE(record_and_publish) {
             std::printf("  (ros2 bag info unavailable, skipped: %s)\n", out.substr(0, 200).c_str());
         }
     }
+    std::filesystem::remove_all(dir);
+}
+
+// A disk without room (here a limit to the size of files): what does not fit is lost and said so, the recorder keeps
+// nothing of it, and it goes on once there is room, in a file that is whole
+TEST_CASE(a_full_disk_costs_messages_not_memory) {
+    const std::string dir = "/tmp/fw_tap_full_" + std::to_string(getpid()), path = dir + "/r.mcap";
+    std::filesystem::remove_all(dir);
+    std::vector<std::uint8_t> data(1 << 20);  // a chunk of its own, and noise: compressed it is as large
+    std::mt19937 bits(7);
+    for (auto& b : data) b = static_cast<std::uint8_t>(bits());
+    fw::TapEndpoint ep;
+    ep.block = "cam";
+    ep.port = "out";
+    ep.topic = "/fw/tap/b/cam/out";
+    ep.type = ep.schema = "std_msgs/msg/String";
+    std::vector<std::uint32_t> kept;
+    std::string why;
+    {
+        fw::ros::TapRecorder rec(path, "b", [](const std::string& w) { std::printf("  %s\n", w.c_str()); });
+        const auto write = [&](int from, int to) {
+            for (int i = from; i < to; ++i) {
+                try {
+                    rec.write(0, ep, i, i, data.data(), data.size());
+                    kept.push_back(static_cast<std::uint32_t>(i));
+                } catch (const std::exception& e) { why = e.what(); }
+            }
+        };
+        std::signal(SIGXFSZ, SIG_IGN);
+        rlimit was{};
+        CHECK(getrlimit(RLIMIT_FSIZE, &was) == 0);
+        rlimit low = was;
+        low.rlim_cur = 5 << 20;
+        CHECK(setrlimit(RLIMIT_FSIZE, &low) == 0);
+        write(0, 4);
+        const auto heap = [] {
+            const auto m = mallinfo2();
+            return m.uordblks + m.hblkhd;
+        };
+        const std::size_t before = heap();
+        write(4, 100);
+        CHECK(kept.size() == 4);
+        CHECK(contains(why, "cannot write " + path + ".partial: File too large"));
+        const std::size_t after = heap();
+        if (after > before + (8 << 20)) std::printf("  %zu MB more\n", (after - before) >> 20);
+        CHECK(after <= before + (8 << 20));
+        CHECK(setrlimit(RLIMIT_FSIZE, &was) == 0);
+        write(100, 104);
+        CHECK(kept.size() == 8);
+        rec.close();
+    }
+    mcap::McapReader reader;
+    CHECK(reader.open(path).ok());
+    CHECK(reader.readSummary(mcap::ReadSummaryMethod::NoFallbackScan).ok());
+    std::vector<std::uint32_t> read;
+    for (const auto& view : reader.readMessages()) {
+        CHECK(view.message.dataSize == data.size() && std::memcmp(view.message.data, data.data(), data.size()) == 0);
+        read.push_back(static_cast<std::uint32_t>(view.message.logTime));
+    }
+    CHECK(read == kept);
+    reader.close();
     std::filesystem::remove_all(dir);
 }
 
