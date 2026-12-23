@@ -98,8 +98,11 @@ fw's images are public: pulling them needs no login. The projects publish no ima
    Humble (`accept.sh`), the image as a project's dev container (`accept_base.sh`; again on a project made by the
    newest earlier final release, upgraded: `ACCEPT_FROM`), a patch release's ABI against
    `vX.Y.0` (`abi_check.sh`), and the projects' released `.deb` of this minor version on the new fw (`compat.sh`).
-   Only then it pushes the image and publishes the Release.
-5. When the pre-release is good, tag `vX.Y.Z` on the same commit and watch it the same way.
+   Only then it pushes the image and publishes the Release. When `FW_ABI_VERSION` changed since the last pre-release of
+   `vX.Y.0`, the projects' pre-releases built on the earlier one only get a warning: they are rebuilt on this one.
+5. When the pre-release is good, tag `vX.Y.Z` on the same commit and watch it the same way. The final release refuses
+   a project's `.deb` built with another `FW_ABI_VERSION`: first release the projects' pre-releases on the newest
+   `-rc.N` (next section).
 
 If the release failed before *publish*, nothing is published: fix on `main` (a new commit), then delete the tag
 (`git push --delete origin <tag>`, `git tag -d <tag>`) and tag the new commit. Pre-release numbers are cheap:
