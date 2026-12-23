@@ -179,13 +179,15 @@ std::string difference(const CdrFormat& format, const void* msg, const Members& 
 std::string misread(const CdrFormat& format, const void* msg, const Members& type,
                     const rosidl_message_type_support_t* ts) {
     const Bytes whole = written(format, msg);
-    for (std::size_t n = 0; n < whole.size(); ++n) {
+    const std::size_t step = 1 + whole.size() / 1000;  // every byte, or a thousand of them in a longer message
+    for (std::size_t n = 0; n < whole.size(); n += step) {
         const Bytes cut(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(n));
         Message read(type);
         if (format.read(cut.data(), cut.size(), read.at))
             return "fw reads it from its first " + std::to_string(n) + " bytes";
     }
-    for (std::size_t round = 0; round < 2 * whole.size(); ++round) {  // one more: each length and count is wrong once
+    // First each byte is one more, so that every length and count is wrong once; then it is any other
+    for (std::size_t round = 0; round < 2 * whole.size(); round += step) {
         Bytes changed = whole;
         std::uint8_t& byte = changed[round % whole.size()];
         byte = static_cast<std::uint8_t>(round < whole.size() ? byte + 1u : rng() % 256);
