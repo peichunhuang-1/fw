@@ -415,9 +415,6 @@ if(BUILD_TESTING)
   # Suite 3B: fw's own sustained CPU; with fw_ros: the real TapRecorder and mcap writers with each compression
   add_executable(bench_cpu_sustained bench/bench_cpu_sustained.cpp)
   target_link_libraries(bench_cpu_sustained PRIVATE fw_graph)
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11)
-    target_compile_options(bench_cpu_sustained PRIVATE -Wno-mismatched-new-delete)  # its operator new / delete pair
-  endif()
   if(TARGET fw_ros)
     fw_link_unique(bench_cpu_sustained PRIVATE fw_ros ${FW_MCAP_TARGET})
     target_compile_definitions(bench_cpu_sustained PRIVATE FW_BENCH_ROS)
@@ -522,12 +519,12 @@ if(BUILD_TESTING)
   add_executable(test_eos_fuzz tests/test_eos_fuzz.cpp)  # random graphs
   target_link_libraries(test_eos_fuzz PRIVATE fw_graph)  # fw_graph: tree files
   add_test(NAME eos_fuzz COMMAND test_eos_fuzz)
-  add_executable(test_group_rt tests/test_group_rt.cpp)
-  target_link_libraries(test_group_rt PRIVATE fw_core)
-  add_test(NAME group_rt COMMAND test_group_rt)
   add_executable(test_group tests/test_group.cpp)
   target_link_libraries(test_group PRIVATE fw_core)
   add_test(NAME group COMMAND test_group)
+  add_executable(test_group_rt tests/test_group_rt.cpp)
+  target_link_libraries(test_group_rt PRIVATE fw_core)
+  add_test(NAME group_rt COMMAND test_group_rt)
   add_executable(test_device tests/test_device.cpp)
   target_link_libraries(test_device PRIVATE fw_graph)  # fw_graph: config:// (its parameters)
   add_test(NAME device COMMAND test_device)
@@ -827,6 +824,11 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME ros_types COMMAND test_ros_types)
 
+    # Suite 3C: what a message costs to and from CDR, per type, next to the RMW's own serialization; not a ctest
+    add_executable(bench_codec bench/bench_codec.cpp)
+    target_include_directories(bench_codec PRIVATE ${FW_TEST_MSG_INCLUDES})
+    fw_link_unique(bench_codec PRIVATE fw_ros ${FW_TEST_MSG_LIBS})
+
     # The shared memory link between boxes
     add_executable(test_shm_ring tests/test_shm_ring.cpp)
     target_link_libraries(test_shm_ring PRIVATE fw_ros)
@@ -871,8 +873,6 @@ if(BUILD_TESTING)
     # ROS boundary blocks against external nodes: also needs the test-only fw_test_msgs
     find_package(fw_test_msgs QUIET)
     if(fw_msgs_FOUND AND geometry_msgs_FOUND AND fw_test_msgs_FOUND)
-      add_executable(bench_send bench/bench_send.cpp)  # not a ctest: run in a Release build
-      fw_link_unique(bench_send PRIVATE fw_ros)
       add_executable(test_ros_boundary tests/test_ros_boundary.cpp)
       target_include_directories(test_ros_boundary PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS}
                                  ${fw_test_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})

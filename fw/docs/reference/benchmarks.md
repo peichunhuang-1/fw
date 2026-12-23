@@ -32,7 +32,7 @@ python3 bench/run_bench.py --build <建置資料夾> --profile quick -o bench_re
 
 | 選項 | 說明 |
 |---|---|
-| `--profile quick` | 約 5–10 分鐘。修改前後各跑一次，用於比較 |
+| `--profile quick` | 約 10 分鐘。修改前後各跑一次，用於比較 |
 | `--profile standard` | 約 1 小時。發行前或建立基準時使用 |
 | `--profile soak --soak-hours H` | 長時間執行（1–24 小時），只執行記憶體洩漏測試 |
 | `--suite <名稱>` | 只執行指定的測試，可重複指定。`--list` 列出所有名稱 |
@@ -46,10 +46,11 @@ python3 bench/run_bench.py --build <建置資料夾> --profile quick -o bench_re
 | `group_rt` | `bench_group_rt` | 控制迴路 group 的啟動延遲與優先權設定的效果 |
 | `intrabox` | `bench_intrabox` | 框內連線的延遲：串接、扇出、`ON_SYNC`、呼叫連線、資源、背壓 |
 | `crossbox` | `bench_crossbox` | 跨框連線：`link: shm`、`link: ros` 與原生 `rclcpp` 的延遲、記憶體與 CPU |
-| `memory_audit` | `bench_memory_audit` | 零複製、重複的資源宣告、COW 保留、tap 佇列的記憶體上界 |
+| `memory_audit` | `bench_memory_audit` | 零複製、重複的資源宣告、COW 保留、tap 佇列的記憶體上界、每個 block 的記憶體 |
 | `memory_soak` | `bench_memory_soak` | 長時間執行下的記憶體洩漏（只在 `soak` 執行） |
 | `cpu_preload` | `bench_cpu_preload` | 啟動各階段的成本 |
 | `cpu_sustained` | `bench_cpu_sustained` | 閒置成本、每則訊息的框架成本、tap 的成本 |
+| `codec` | `bench_codec` | 每種訊息寫成 CDR 與讀回的成本，以 RMW 自己的序列化為對照 |
 | `cpu_burst` | `bench_cpu_burst` | 框架偶發的 CPU 尖峰，以及它們對 1 kHz 控制迴路的影響 |
 
 每個程式也可以單獨執行（例如 `build/bench_group_rt --profile quick --cases G0,G4`），各自的選項列在原始檔開頭的說明中。設定環境變數 `FW_BENCH_JSON=<檔案>` 時，結果寫入該檔；否則印在標準輸出以 `BENCH_JSON ` 開頭的一行。
@@ -60,7 +61,7 @@ python3 bench/run_bench.py --build <建置資料夾> --profile quick -o bench_re
 python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only REGEX] [--fail-on-regression]
 ```
 
-`compare_bench.py` 先比較兩份報告的機器指紋：CPU、核心、PREEMPT_RT、建置類型或容器不同時，會指出比較的價值有限。接著逐一比較數值：名稱表示越小越好的指標（`…_ns`、`…_kb`、`cpu…`、`overruns`、`skipped`、`minflt` 等）增加超過門檻（預設 10%）即為退化。低於雜訊下限的值（`…_ns` 1 µs、`…_kb` 64 kB）不判定。`--fail-on-regression` 在有退化時以結束碼 1 結束，可用於 CI。
+`compare_bench.py` 先比較兩份報告的機器指紋：CPU、核心、PREEMPT_RT、建置類型或容器不同時，會指出比較的價值有限。接著逐一比較數值：名稱表示越小越好的指標（`…_ns`、`…_kb`、`cpu…`、`overruns`、`skipped`、`minflt` 等）增加超過門檻（預設 10%）即為退化；每秒處理的訊息數（`msgs_per_s`）則是減少超過門檻才算。低於雜訊下限的值（`…_ns` 1 µs、`…_kb` 64 kB）不判定。`--fail-on-regression` 在有退化時以結束碼 1 結束，可用於 CI。
 
 ## 報告的結構
 
@@ -136,6 +137,7 @@ python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only R
 | `resources_shared` 與 `resources_separate` | 前者約為一份資源的記憶體，後者約四份 |
 | `versioned_slow_reader` | `retained_tiles_max`：慢讀取者持有的版本使多少 tile 無法釋放 |
 | `tap_queue_<n>` | `bounded: true`：tap 佇列的記憶體不超過 `tap_queue + 6` 個影格 |
+| `blocks_<n>` | 沒有預期值，用於前後比較。`block_heap_bytes` 是一個 block 在 heap 上的位元組，`block_bytes` 是行程增加的記憶體除以 block 數，含執行緒與配置器，所以 block 少時較大 |
 
 `memory_soak` 每秒取樣一次，先取每 10 秒的最低值（排除正在傳遞中的影格），再以線性回歸求出每小時的斜率與 R²。判定洩漏的依據是 heap 的使用量（`heap`）與 heap 以外的記憶體（`outside_heap`），PSS 只供參考：glibc 會把釋放的大區塊留在 arena 中以便重用，PSS 因此先上升後持平，而 heap 的使用量不變。
 
@@ -149,7 +151,7 @@ python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only R
 
 可偵測的洩漏速率取決於執行時間：45 秒內，無洩漏的執行其斜率仍會在數百 MB/h 的範圍內浮動，自檢注入的洩漏約 4 GB/h（四個持有者各每 100 影格 1 MB）；一小時約可看出 10 MB/h。要確認較慢的洩漏，需要更長的 soak。
 
-### CPU：`cpu_preload`、`cpu_sustained`
+### CPU：`cpu_preload`、`cpu_sustained`、`codec`
 
 `cpu_preload` 的每次啟動都在獨立的行程中進行，各階段（`load`、`parse_flat`、`parse_sub`、`validate`、`configure`、`ttff`、`par_first`、`par_second`）分別記錄時間、CPU、分頁錯誤與新增的執行緒，取中位數與最大值。`par_first` 與 `par_second` 的差是 `THREADS(n)` 執行緒池延後建立的成本。
 
@@ -159,7 +161,17 @@ python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only R
 |---|---|
 | `idle_<n>blocks_<b>boxes` | 沒有資料流動時每秒耗用的 CPU（`cpu_ms_per_s`）與每秒的 context switch（`switches_per_s`） |
 | `tax_<頻率>hz` 與 `bare_<頻率>hz` | 每則訊息經過 5 跳的 CPU（`cpu_us_per_msg`）與 heap 配置次數（`allocs_per_msg`），以及實際達到的頻率；`bare_` 是相同節奏下的純函式呼叫。實際頻率低於目標時，表示已達這台機器的飽和點 |
+| `full_<n>workers` 與 `full_<n>workers_rt` | 四個來源不停地送，各經過 5 個 block，框最多每秒完成幾則（`msgs_per_s`），以及每則的配置次數。`_rt` 的框內多一個有 `rt_priority` 的 group；兩者應相近，差距大表示 group 的優先權設定拖慢了其他 block |
 | `tap_<負載>_<方式>` | tap 的成本：`off`（未 tap）、`publish`、`record`（`TapRecorder`，與 `fw_container` 錄製時相同）與 `mcap_none`／`mcap_lz4`／`mcap_zstd`。看 `fw:tap` 執行緒的 CPU 與 `dropped`：`fw:tap` 接近 1000 ms/s 表示寫入跟不上資料 |
+
+`codec` 的每個案例是一種訊息：
+
+| 指標 | 意義 |
+|---|---|
+| `to_1000_ns`、`from_1000_ns` | 寫成 CDR 與讀回一千則的時間。以一千則計，是因為小訊息一則只需數奈秒，低於比較的雜訊下限 |
+| `to_allocs`、`from_allocs` | 每則的 heap 配置次數 |
+| `rmw_to_…`、`rmw_from_…` | 同一則訊息以 `rclcpp::Serialization` 處理的數字，作為對照 |
+| `copy_1000_ns` | 只複製同樣多的位元組所需的時間：任何序列化的下限。數百 KB 以上的訊息應接近它 |
 
 ### 偶發的 CPU 尖峰：`cpu_burst`
 

@@ -32,7 +32,7 @@ python3 bench/run_bench.py --build <build folder> --profile quick -o bench_repor
 
 | Option | Description |
 |---|---|
-| `--profile quick` | About 5–10 minutes. Run it before and after a change to compare the two |
+| `--profile quick` | About 10 minutes. Run it before and after a change to compare the two |
 | `--profile standard` | About an hour. Use it before a release or to establish a baseline |
 | `--profile soak --soak-hours H` | A long run (1–24 hours) of the memory-leak benchmark only |
 | `--suite <name>` | Runs only the named benchmark; may be repeated. `--list` prints the names |
@@ -46,10 +46,11 @@ Every run starts with `calibrate`, which checks the instruments against known ev
 | `group_rt` | `bench_group_rt` | Start delay of a control-loop group, and what its priority settings achieve |
 | `intrabox` | `bench_intrabox` | Latency of connections inside a box: chains, fan-out, `ON_SYNC`, calls, resources, backpressure |
 | `crossbox` | `bench_crossbox` | Connections between boxes: latency, memory and CPU of `link: shm`, `link: ros` and plain `rclcpp` |
-| `memory_audit` | `bench_memory_audit` | Zero copy, duplicated resources, COW retention, the tap queue's memory bound |
+| `memory_audit` | `bench_memory_audit` | Zero copy, duplicated resources, COW retention, the tap queue's memory bound, the memory of each block |
 | `memory_soak` | `bench_memory_soak` | Memory leaks over a long run (`soak` profile only) |
 | `cpu_preload` | `bench_cpu_preload` | The cost of each start-up stage |
 | `cpu_sustained` | `bench_cpu_sustained` | Idle cost, framework cost per message, tap cost |
+| `codec` | `bench_codec` | The cost of writing each kind of message as CDR and reading it back, next to the RMW's own serialization |
 | `cpu_burst` | `bench_cpu_burst` | The framework's occasional CPU bursts and their effect on a 1 kHz control loop |
 
 Each program can also be run on its own (for example `build/bench_group_rt --profile quick --cases G0,G4`). Its options are listed in the comment at the top of its source file. With the environment variable `FW_BENCH_JSON=<file>` set, it writes its results to that file; otherwise it prints them on one line of standard output starting with `BENCH_JSON `.
@@ -60,7 +61,7 @@ Each program can also be run on its own (for example `build/bench_group_rt --pro
 python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only REGEX] [--fail-on-regression]
 ```
 
-`compare_bench.py` first compares the two reports' machine fingerprints. If the CPU, kernel, PREEMPT_RT, build type or container differ, it says the comparison is of limited value. It then compares each number. A metric whose name means lower is better (`…_ns`, `…_kb`, `cpu…`, `overruns`, `skipped`, `minflt` and similar) has regressed when it grows by more than the threshold (10% by default). Values below the noise floor (1 µs for `…_ns`, 64 kB for `…_kb`) are not judged. With `--fail-on-regression`, it exits with code 1 when anything regressed, for use in CI.
+`compare_bench.py` first compares the two reports' machine fingerprints. If the CPU, kernel, PREEMPT_RT, build type or container differ, it says the comparison is of limited value. It then compares each number. A metric whose name means lower is better (`…_ns`, `…_kb`, `cpu…`, `overruns`, `skipped`, `minflt` and similar) has regressed when it grows by more than the threshold (10% by default); messages per second (`msgs_per_s`) have regressed when they drop by as much. Values below the noise floor (1 µs for `…_ns`, 64 kB for `…_kb`) are not judged. With `--fail-on-regression`, it exits with code 1 when anything regressed, for use in CI.
 
 ## The report
 
@@ -143,6 +144,7 @@ Each `crossbox` case runs over three transports: `shm`, `ros` and `rclcpp`. `rcl
 | `resources_shared` vs `resources_separate` | The first takes about one resource's memory; the second about four |
 | `versioned_slow_reader` | `retained_tiles_max`: how many tiles a slow reader's version keeps from being freed |
 | `tap_queue_<n>` | `bounded: true`: the tap queue's memory stays below `tap_queue + 6` frames |
+| `blocks_<n>` | No expected value; for comparing two runs. `block_heap_bytes` is what one block takes on the heap. `block_bytes` is the memory the process grew by, divided by the number of blocks. It includes threads and the allocator, so it is larger with few blocks |
 
 `memory_soak` samples once a second. It reduces each series to its lowest value per 10 s, which excludes frames in flight, then fits a line to get a slope per hour and an R². The verdict rests on the heap in use (`heap`) and the memory outside the heap (`outside_heap`). PSS is reported for reference only: glibc keeps freed large blocks in its arenas for reuse, so PSS rises and then levels off while the heap in use stays flat.
 
@@ -156,7 +158,7 @@ Each `crossbox` case runs over three transports: `shm`, `ros` and `rclcpp`. `rcl
 
 The leak rate the soak can detect depends on how long it runs. In 45 s, the slopes of a run without a leak still wander by a few hundred MB/h, so the self-check's injected leak is about 4 GB/h; an hour can see about 10 MB/h. Confirming a slower leak takes a longer soak.
 
-### CPU: `cpu_preload`, `cpu_sustained`
+### CPU: `cpu_preload`, `cpu_sustained`, `codec`
 
 `cpu_preload` runs each start in a process of its own. For each stage (`load`, `parse_flat`, `parse_sub`, `validate`, `configure`, `ttff`, `par_first`, `par_second`), it records wall time, CPU, page faults and threads added, and reports the median and the maximum. The difference between `par_first` and `par_second` is the cost of creating a `THREADS(n)` thread pool lazily.
 
@@ -166,7 +168,17 @@ In `cpu_sustained`, the handlers do nothing, so what it measures is the framewor
 |---|---|
 | `idle_<n>blocks_<b>boxes` | CPU used per second with no data flowing (`cpu_ms_per_s`), and context switches per second (`switches_per_s`) |
 | `tax_<rate>hz` vs `bare_<rate>hz` | CPU (`cpu_us_per_msg`) and heap allocations (`allocs_per_msg`) per message over 5 hops, and the rate reached. `bare_` is plain function calls at the same pacing. A rate below target means this machine is saturated |
+| `full_<n>workers` vs `full_<n>workers_rt` | Four sources send without pause, each through 5 blocks: how many messages the box finishes per second at most (`msgs_per_s`), and the allocations per message. In `_rt` the box also has a group with `rt_priority`. The two should be close; a large difference means the group's priority slows down the other blocks |
 | `tap_<load>_<mode>` | The cost of a tap in each mode: `off` (not tapped), `publish`, `record` (`TapRecorder`, as `fw_container` records), and `mcap_none` / `mcap_lz4` / `mcap_zstd`. Look at the `fw:tap` thread's CPU and at `dropped`: `fw:tap` near 1000 ms/s means writing cannot keep up with the data |
+
+Each `codec` case is one type of message:
+
+| Metric | Meaning |
+|---|---|
+| `to_1000_ns`, `from_1000_ns` | Time to write a thousand messages as CDR, and to read them back. It is for a thousand because a small message takes only a few ns, below the comparison's noise floor |
+| `to_allocs`, `from_allocs` | Heap allocations per message |
+| `rmw_to_…`, `rmw_from_…` | The same message through `rclcpp::Serialization`, for reference |
+| `copy_1000_ns` | Time to only copy as many bytes: the floor for any serialization. Messages of several hundred KB or more should come close to it |
 
 ### Occasional CPU bursts: `cpu_burst`
 

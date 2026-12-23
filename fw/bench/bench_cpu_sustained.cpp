@@ -11,6 +11,10 @@
 //                            allocations per message (the whole process: the driver's send included), and the rate
 //                            reached; above 1 kHz the driver sends rate / 1000 messages each millisecond. bare_<hz>hz
 //                            is the same pacing and 5 plain function calls on one thread
+//   full_<w>workers[_rt]     four drivers, each into a chain of 5 blocks, as fast as the chains take the messages (32
+//                            on their way in each, none lost), on w (1, 4) workers: messages per second and heap
+//                            allocations per message. rt: a control-loop group of real-time priority is in the same
+//                            box and runs 10 times a second (the box's locks pass its priority on)
 //   tap_<load>_<mode>        an output tapped under a load (small200: 200 Hz x 200 B, ctrl1k: 1 kHz x 64 B,
 //                            image30: 30 Hz x 6.2 MB of image-like bytes, a gradient with noise), CPU ms per second
 //                            of the process and of its fw:tap thread, per mode: off (not tapped), publish (to a sink
@@ -20,7 +24,7 @@
 //
 //   bench_cpu_sustained [--profile quick|standard] [--seconds S] [--cases name,...]
 //
-// quick: 3 s per case (about 2 min); standard: 10 s per case.
+// quick: 3 s per case (about 2.5 min); standard: 10 s per case.
 
 #include <sys/resource.h>
 #include <unistd.h>
@@ -34,13 +38,13 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#include <new>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "bench_common.hpp"
+#include "count_allocations.hpp"
 #include "fw/agent.hpp"
 #include "fw/fw.hpp"
 #if defined(FW_BENCH_ROS)
@@ -52,20 +56,6 @@
 namespace fb = fw::bench;
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
-
-// Heap allocations of the whole process, for allocations per message. The replacements pair malloc with free, which
-// GCC cannot see once it inlines library code that calls them: CMakeLists.txt turns its mismatched-new-delete warning
-// off for this program.
-namespace {
-std::atomic<std::uint64_t> allocations{0};
-}
-void* operator new(std::size_t n) {
-    allocations.fetch_add(1, std::memory_order_relaxed);
-    if (void* p = std::malloc(n ? n : 1)) return p;
-    throw std::bad_alloc();
-}
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 struct Blob {
     std::vector<std::uint8_t> bytes;
@@ -96,6 +86,26 @@ void tax_src(fw::DriverContext& ctx) {
 }
 void tax_hop(const int& x, int& y) { y = x + 1; }
 void tax_sink(const int&) { sunk.fetch_add(1, std::memory_order_relaxed); }
+
+// full: a source sends as long as fewer than 32 of its messages are on their way
+std::atomic<std::uint64_t> full_sunk[4];
+void full_src(fw::DriverContext& ctx, int k) {
+    std::uint64_t i = 0;
+    while (ctx.ok()) {
+        if (i >= full_sunk[k].load(std::memory_order_acquire) + 32) continue;
+        ++i;
+        ctx.emit("out", int(i), fw::Time{std::int64_t(i)});
+    }
+}
+void full_src0(fw::DriverContext& ctx) { full_src(ctx, 0); }
+void full_src1(fw::DriverContext& ctx) { full_src(ctx, 1); }
+void full_src2(fw::DriverContext& ctx) { full_src(ctx, 2); }
+void full_src3(fw::DriverContext& ctx) { full_src(ctx, 3); }
+void full_sink0(const int&) { full_sunk[0].fetch_add(1, std::memory_order_release); }
+void full_sink1(const int&) { full_sunk[1].fetch_add(1, std::memory_order_release); }
+void full_sink2(const int&) { full_sunk[2].fetch_add(1, std::memory_order_release); }
+void full_sink3(const int&) { full_sunk[3].fetch_add(1, std::memory_order_release); }
+void full_beat(int& y) { y = 1; }
 
 // Image-like bytes: a gradient with a little noise (compressible as camera images are), or noise throughout
 void fill(std::vector<std::uint8_t>& b, std::uint64_t seed) {
@@ -128,6 +138,15 @@ FW_REGISTER_ALGORITHM(idle_hop, INPUTS(("x", int, trigger, QUEUE(4, drop_oldest)
 FW_REGISTER_DRIVER(tax_src, OUTPUTS(("out", int)));
 FW_REGISTER_ALGORITHM(tax_hop, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(tax_sink, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
+FW_REGISTER_DRIVER(full_src0, OUTPUTS(("out", int)));
+FW_REGISTER_DRIVER(full_src1, OUTPUTS(("out", int)));
+FW_REGISTER_DRIVER(full_src2, OUTPUTS(("out", int)));
+FW_REGISTER_DRIVER(full_src3, OUTPUTS(("out", int)));
+FW_REGISTER_ALGORITHM(full_sink0, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
+FW_REGISTER_ALGORITHM(full_sink1, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
+FW_REGISTER_ALGORITHM(full_sink2, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
+FW_REGISTER_ALGORITHM(full_sink3, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
+FW_REGISTER_ALGORITHM(full_beat, OUTPUTS(("y", int)), PERIOD(100ms));
 FW_REGISTER_DRIVER(blob_src, OUTPUTS(("out", Blob)));
 FW_REGISTER_ALGORITHM(blob_sink, INPUTS(("x", Blob, trigger, QUEUE(8, drop_oldest))));
 
@@ -263,10 +282,10 @@ std::string tax_case(int hz, double seconds, std::string& error) {
         return {};
     }
     std::this_thread::sleep_for(500ms);
-    const std::uint64_t n0 = sunk.load(), a0 = allocations.load();
+    const std::uint64_t n0 = sunk.load(), a0 = fb::allocations();
     const std::int64_t c0 = cpu_ns(), t0 = fb::mono_ns();
     std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
-    const std::uint64_t n1 = sunk.load(), a1 = allocations.load();
+    const std::uint64_t n1 = sunk.load(), a1 = fb::allocations();
     const std::int64_t c1 = cpu_ns(), t1 = fb::mono_ns();
     c.deactivate();
     c.shutdown();
@@ -297,7 +316,7 @@ std::string bare_case(int hz, double seconds) {
     std::thread t([&] {
         fb::name_thread("bench:bare");
         c0 = fb::thread_cpu_ns();
-        a0 = allocations.load();
+        a0 = fb::allocations();
         t0 = fb::mono_ns();
         std::int64_t next = t0 + period;
         const std::int64_t end = t0 + std::int64_t(seconds * 1e9);
@@ -313,7 +332,7 @@ std::string bare_case(int hz, double seconds) {
             }
         }
         c1 = fb::thread_cpu_ns();
-        a1 = allocations.load();
+        a1 = fb::allocations();
     });
     t.join();
     const double us = n ? double(c1 - c0) / 1e3 / double(n) : 0, allocs = n ? double(a1 - a0) / double(n) : 0;
@@ -323,6 +342,62 @@ std::string bare_case(int hz, double seconds) {
         .add("reached_hz", double(n) / seconds)
         .add("cpu_us_per_msg", us)
         .add("allocs_per_msg", allocs)
+        .str();
+}
+
+std::string full_case(int workers, bool rt, double seconds, std::string& error) {
+    for (auto& n : full_sunk) n = 0;
+    fw::GraphSpec g;
+    g.box("box").workers = std::size_t(workers);
+    for (int k = 0; k < 4; ++k) {
+        const std::string s = std::to_string(k);
+        g.add("src" + s, "full_src" + s);
+        std::string prev = "src" + s + ".out";
+        for (int i = 0; i < 5; ++i) {
+            const std::string h = "h" + s + "_" + std::to_string(i);
+            g.add(h, "tax_hop").connect(prev, h + ".x");
+            prev = h + ".y";
+        }
+        g.add("sink" + s, "full_sink" + s).connect(prev, "sink" + s + ".x");
+    }
+    if (rt) {
+        g.add("beat", "full_beat");
+        fw::GraphSpec::Group loop;
+        loop.name = "loop";
+        loop.period = fw::Duration(100ms);
+        loop.blocks = {"beat"};
+        loop.rt_priority = 40;
+        g.groups.push_back(loop);
+    }
+    fw::Container c(g, quiet());
+    if (c.configure() != fw::Result::ok || c.activate() != fw::Result::ok) {
+        error = "the box did not start";
+        return {};
+    }
+    auto arrived = [] {
+        std::uint64_t n = 0;
+        for (auto& s : full_sunk) n += s.load();
+        return n;
+    };
+    std::this_thread::sleep_for(500ms);
+    const std::uint64_t n0 = arrived(), a0 = fb::allocations();
+    const std::int64_t t0 = fb::mono_ns();
+    std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+    const std::uint64_t n1 = arrived(), a1 = fb::allocations();
+    const double secs = double(fb::mono_ns() - t0) / 1e9, msgs = double(n1 - n0);
+    c.deactivate();
+    c.shutdown();
+    if (msgs == 0) {
+        error = "nothing arrived";
+        return {};
+    }
+    std::printf("  %.0f msg/s, %.1f allocations per message\n", msgs / secs, double(a1 - a0) / msgs);
+    return fb::Json::Object()
+        .add("workers", workers)
+        .add("rt_group", rt)
+        .add("hops", 5)
+        .add("msgs_per_s", msgs / secs)
+        .add("allocs_per_msg", double(a1 - a0) / msgs)
         .str();
 }
 
@@ -512,6 +587,10 @@ int main(int argc, char** argv) {
         run("tax_" + std::to_string(hz) + "hz", [&](std::string& e) { return tax_case(hz, seconds, e); });
         run("bare_" + std::to_string(hz) + "hz", [&](std::string&) { return bare_case(hz, seconds); });
     }
+    for (int w : {1, 4})
+        for (bool rt : {false, true})
+            run("full_" + std::to_string(w) + "workers" + (rt ? "_rt" : ""),
+                [&](std::string& e) { return full_case(w, rt, seconds, e); });
     for (const char* load : {"small200", "ctrl1k", "image30"})
         for (const char* mode : {"off", "publish", "record", "mcap_none", "mcap_lz4", "mcap_zstd"}) {
 #if !defined(FW_BENCH_ROS)

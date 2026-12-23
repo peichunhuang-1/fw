@@ -17,27 +17,15 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <new>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "count_allocations.hpp"
 #include "fw/fw.hpp"
 
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
-
-namespace {
-std::atomic<std::uint64_t> allocations{0};
-}  // namespace
-
-void* operator new(std::size_t n) {
-    allocations.fetch_add(1, std::memory_order_relaxed);
-    if (void* p = std::malloc(n ? n : 1)) return p;
-    throw std::bad_alloc();
-}
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 
@@ -175,12 +163,12 @@ PerMsg chain(const std::string& algorithm, int n, int rounds) {
     };
     for (int i = 0; i < 2000; ++i) one(i);
     c.wait_quiescent(2s);
-    const auto a0 = allocations.load();
+    const auto a0 = fw::bench::allocations();
     const auto t0 = Clock::now();
     for (int i = 0; i < rounds; ++i) one(i);
     const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
     c.wait_quiescent(2s);
-    const auto a1 = allocations.load();
+    const auto a1 = fw::bench::allocations();
     c.deactivate();
     c.cleanup();
     return {double(a1 - a0) / rounds, double(ns) / rounds};

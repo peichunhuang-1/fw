@@ -24,6 +24,11 @@
 //                              frames (bounded): the queue, the message being serialized and its serialized bytes,
 //                              the sink's queue of 2, the frame the source is filling, and one of allocator slack
 //
+//   blocks_100, blocks_1000
+//                              that many blocks that do next to nothing (chains of 10, 30 messages a second): what
+//                              one costs, its description in the graph included. block_heap_bytes: on the heap (glibc);
+//                              block_bytes: what the process grew, its threads and allocator included, by block
+//
 // Every case runs in a process of its own (forked from this one, which has no threads then): memory a case freed
 // stays in the allocator's arenas and would hide what the next case allocates.
 //
@@ -32,7 +37,7 @@
 //
 //   bench_memory_audit [--profile quick|standard] [--seconds S] [--cases name,...]
 //
-// quick: 3 s per case (about 1.5 min); standard: 10 s per case.
+// quick: 3 s per case (about 2 min); standard: 10 s per case.
 
 #include <algorithm>
 #include <array>
@@ -183,6 +188,13 @@ void map_reader(const int&, fw::Read<VMap> m) {
 
 void frame_sink(const Frame&) {}
 
+void small_src(fw::DriverContext& ctx) {
+    int i = 0;
+    while (ctx.sleep_period(std::chrono::nanoseconds(1'000'000'000 / rate_hz.load())))
+        ctx.emit("out", i++, fw::Time{i});
+}
+void small_hop(const int& x, int& y) { y = x; }
+
 }  // namespace
 
 FW_REGISTER_DRIVER(gen_frame, OUTPUTS(("out", Frame)));
@@ -198,6 +210,8 @@ FW_REGISTER_ALGORITHM(map_writer, INPUTS(("t", int, trigger, QUEUE(4, drop_oldes
 FW_REGISTER_DRIVER(reader_tick, OUTPUTS(("out", int)));
 FW_REGISTER_ALGORITHM(map_reader, INPUTS(("t", int, trigger, QUEUE(2, drop_oldest))), RESOURCES(("m", VMap, read)));
 FW_REGISTER_ALGORITHM(frame_sink, INPUTS(("x", Frame, trigger, QUEUE(2, drop_oldest))));
+FW_REGISTER_DRIVER(small_src, OUTPUTS(("out", int)));
+FW_REGISTER_ALGORITHM(small_hop, INPUTS(("x", int, trigger, QUEUE(4, drop_oldest))), OUTPUTS(("y", int)));
 
 namespace {
 
@@ -224,6 +238,15 @@ void trim() {
     malloc_trim(0);
 #endif
 }
+// Bytes the process has allocated and not freed; 0 where the C library does not say
+std::size_t heap_bytes() {
+#if defined(__GLIBC__)
+    const auto m = mallinfo2();
+    return m.uordblks + m.hblkhd;
+#else
+    return 0;
+#endif
+}
 std::int64_t resident_kb(const fb::MemoryProbe& p) { return p.pss_kb >= 0 ? p.pss_kb : p.rss_kb; }
 
 struct Case {
@@ -236,6 +259,7 @@ struct Case {
     int hold_ms = 0;
     std::size_t tap_queue = 0;  // tap cases
     std::string resource;       // ResourceStats to report
+    int blocks = 0;             // blocks cases: run_case makes the graph, whose memory counts too
 };
 
 Case fanout(const std::string& payload, int n) {
@@ -305,6 +329,24 @@ Case tap(std::size_t queue) {
     return c;
 }
 
+Case blocks(int n) {
+    Case c;
+    c.name = "blocks_" + std::to_string(n);
+    c.blocks = n;
+    return c;
+}
+fw::GraphSpec blocks_graph(int n) {
+    fw::GraphSpec g;
+    g.box("box").workers = 4;
+    g.add("src", "small_src");
+    for (int i = 0; i < n; ++i) {
+        const std::string b = "b" + std::to_string(i);
+        g.add(b, "small_hop");
+        g.connect(i % 10 ? "b" + std::to_string(i - 1) + ".y" : std::string("src.out"), b + ".x");
+    }
+    return g;
+}
+
 struct Outcome {
     std::string metrics;
     double delta_frames = 0;
@@ -321,6 +363,8 @@ Outcome run_case(Case& c, double seconds, std::string& error) {
     trim();
     std::this_thread::sleep_for(200ms);
     const fb::MemoryProbe before = fb::probe_memory();
+    const std::size_t heap0 = heap_bytes();
+    if (c.blocks) c.graph = blocks_graph(c.blocks);
     fw::Container::Options o;
     o.log = [](fw::Severity s, const std::string& m) {
         if (s >= fw::Severity::warning) std::fprintf(stderr, "[box] %s\n", m.c_str());
@@ -360,6 +404,7 @@ Outcome run_case(Case& c, double seconds, std::string& error) {
         }
         std::uint64_t tap_dropped = 0;
         for (const auto& t : box.stats().taps) tap_dropped += t.dropped;
+        const std::size_t heap = heap_bytes();
         box.deactivate();
         box.shutdown();
         std::sort(kb.begin(), kb.end());
@@ -377,6 +422,10 @@ Outcome run_case(Case& c, double seconds, std::string& error) {
             .add("threads", last.threads)
             .add("fds", last.fds)
             .add("pss", before.pss_kb >= 0);
+        if (c.blocks)
+            m.add("blocks", c.blocks)
+                .add("block_heap_bytes", heap > heap0 ? double(heap - heap0) / c.blocks : 0.0)
+                .add("block_bytes", delta_mb * 1048576.0 / c.blocks);
         if (!c.resource.empty())
             m.add("tiles", tiles).add("retained_tiles_max", retained_tiles).add("retained_bytes_max", retained_bytes);
         if (c.tap_queue) {
@@ -474,6 +523,7 @@ int main(int argc, char** argv) {
     for (bool s : {true, false}) cases.push_back(resources(s));
     for (bool s : {true, false}) cases.push_back(versioned(s));
     for (std::size_t q : {std::size_t(8), std::size_t(32)}) cases.push_back(tap(q));
+    for (int n : {100, 1000}) cases.push_back(blocks(n));
     auto wanted = [&](const std::string& n) {
         return only.empty() || std::find(only.begin(), only.end(), n) != only.end();
     };
@@ -490,7 +540,8 @@ int main(int argc, char** argv) {
             continue;
         }
         fan[c.name] = o.delta_frames;
-        std::printf("%-28s grew %.2f frames\n", c.name.c_str(), o.delta_frames);
+        if (c.blocks) std::printf("%-28s %s\n", c.name.c_str(), o.metrics.c_str());
+        else std::printf("%-28s grew %.2f frames\n", c.name.c_str(), o.delta_frames);
         std::fflush(stdout);
         rep.add_case(c.name, o.metrics, "memory_audit");
     }
