@@ -58,6 +58,7 @@
 #include "bench_common.hpp"
 #include "fw/param_file.hpp"
 #include "fw/fw.hpp"
+#include "../src/memory.hpp"
 #include "fw/priority.hpp"
 #if defined(FW_BENCH_ROS)
 #include "fw/ros/tap_recorder.hpp"
@@ -634,7 +635,8 @@ int main(int argc, char** argv) {
         }
     }
     fb::name_thread("bench:main");
-    fw::register_config_source();  // config:// for B7 (the graphs here are built in code)
+    fw::internal::keep_freed_memory();  // as fw_container
+    fw::register_config_source();       // config:// for B7 (the graphs here are built in code)
     fb::Report rep("bench_cpu_burst");
     if (!fb::release_build()) rep.note("not a Release build: numbers are not comparable");
     fw::BoxPriority rt;

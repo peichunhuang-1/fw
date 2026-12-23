@@ -47,6 +47,7 @@
 #include "count_allocations.hpp"
 #include "fw/agent.hpp"
 #include "fw/fw.hpp"
+#include "../src/memory.hpp"
 #if defined(FW_BENCH_ROS)
 #include <mcap/writer.hpp>
 
@@ -551,6 +552,7 @@ int main(int argc, char** argv) {
         }
     }
     fb::name_thread("bench:main");
+    fw::internal::keep_freed_memory();  // as fw_container
     fb::Report rep("bench_cpu_sustained");
     if (!fb::release_build()) rep.note("not a Release build: numbers are not comparable");
     const fs::path self = fs::canonical(fs::path(argv[0])).parent_path();

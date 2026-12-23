@@ -481,6 +481,9 @@ if(BUILD_TESTING)
   add_executable(test_containers tests/test_containers.cpp)
   target_link_libraries(test_containers PRIVATE fw_core)
   add_test(NAME containers COMMAND test_containers)
+  add_executable(test_memory tests/test_memory.cpp)
+  target_link_libraries(test_memory PRIVATE fw_core)
+  add_test(NAME memory COMMAND test_memory)
 
   add_executable(test_bench_common tests/test_bench_common.cpp)  # the benchmark suite's instruments (bench/bench_common.hpp)
   target_link_libraries(test_bench_common PRIVATE fw_core)
@@ -1085,7 +1088,7 @@ endif()
 # the docs' and these, which run no box: a new test has it until it is named here.
 set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
 manifest_ros|rules|line_ends|full_disk|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
-graph_file|runtime_dir|stats_json|text|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
+graph_file|runtime_dir|stats_json|text|memory|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
   set(fw_domain 1)

@@ -72,6 +72,7 @@
 #include "fw/ros/box_node.hpp"
 #include "fw/ros/sim_world.hpp"
 #include "fw/ros/tap_recorder.hpp"
+#include "../src/memory.hpp"
 
 namespace {
 
@@ -745,6 +746,7 @@ int main(int argc, char** argv) {
     auto options = read_options(argc, argv);
     if (!options) return usage();
     if (!options->outer_fd) return supervise(argc, argv, *options);
+    fw::internal::keep_freed_memory();
     if (!watch_outer(*options->outer_fd)) return 1;
     return BoxProcess(std::move(*options)).run(argc, argv);
 }

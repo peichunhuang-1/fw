@@ -60,6 +60,7 @@
 
 #include "bench_common.hpp"
 #include "fw/fw.hpp"
+#include "../src/memory.hpp"
 #if defined(FW_BENCH_IMAGE)
 #include <opencv2/core.hpp>
 
@@ -507,6 +508,7 @@ int main(int argc, char** argv) {
         }
     }
     fb::name_thread("bench:main");
+    fw::internal::keep_freed_memory();  // as fw_container
     fb::Report rep("bench_memory_audit");
     if (!fb::release_build()) rep.note("not a Release build: numbers are not comparable");
     if (fb::probe_memory().pss_kb < 0) rep.note("no PSS on this system (Linux /proc/self/smaps_rollup): RSS instead");

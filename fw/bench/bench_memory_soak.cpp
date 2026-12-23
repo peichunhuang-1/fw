@@ -60,6 +60,7 @@
 
 #include "bench_common.hpp"
 #include "fw/fw.hpp"
+#include "../src/memory.hpp"
 
 namespace fb = fw::bench;
 using namespace std::chrono_literals;
@@ -482,6 +483,7 @@ int main(int argc, char** argv) {
         }
     }
     fb::name_thread("bench:main");
+    fw::internal::keep_freed_memory();  // as fw_container
     fb::Report rep("bench_memory_soak");
     if (!fb::release_build()) rep.note("not a Release build: numbers are not comparable");
     int failed = 0;

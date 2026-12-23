@@ -70,6 +70,7 @@
 #include "bench_common.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
+#include "../src/memory.hpp"
 
 extern char** environ;
 
@@ -262,6 +263,7 @@ void write_result() {
 
 // A process of the case: its box (fw) or its plain node (rclcpp), until the parent says stop
 int run_process() {
+    if (R.transport != "rclcpp") fw::internal::keep_freed_memory();  // as fw_container; a plain node has glibc's way
     rclcpp::init(0, nullptr);
     std::thread window(watch_window);
     window.detach();
