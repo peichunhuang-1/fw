@@ -18,14 +18,16 @@
 #include <new>
 #include <stdexcept>
 
+#include "fw/container.hpp"
+
 namespace fw::ros::shm {
 namespace {
 
-constexpr std::uint32_t kMagic = 0x31527766;  // "fwR1"
+constexpr std::uint32_t kMagic = 0x32527766;  // "fwR2"
 constexpr std::size_t kNameBytes = 128;
 constexpr std::size_t kKeyBytes = 64;
 constexpr std::uint64_t kCurrent = std::numeric_limits<std::uint64_t>::max();  // Data::end of the current segment
-constexpr std::size_t kFirstSlot = 256;
+constexpr std::size_t kPage = 4096;
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<std::uint32_t>::is_always_lock_free,
               "the ring's atomics live in shared memory");
 
@@ -35,27 +37,37 @@ long futex(std::atomic<std::uint32_t>* word, int op, std::uint32_t value) {
 }
 
 std::string error_text(const std::string& what, int err) { return what + ": " + std::strerror(err); }
+std::string no_room(std::size_t bytes, const std::string& name, int err) {
+    return error_text("no room for " + std::to_string(bytes) + " bytes of shared memory " + name +
+                          " (/dev/shm; in a container, --shm-size)",
+                      err);
+}
 
-// Creates a segment of bytes (zeroed) and maps it; the pages are reserved now, so a full /dev/shm is an error here
-// and not a SIGBUS on a later write
-void* create_segment(const std::string& name, std::size_t bytes) {
-    const int fd = shm_open(name.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
+struct Created {
+    void* at;
+    int fd;
+};
+// Creates a segment of bytes (zeroed) and maps it. Its first `backed` bytes get their memory now, the rest later
+// through fd: a full /dev/shm is an error then and not a SIGBUS on a write
+Created create_segment(const std::string& name, std::size_t bytes, std::size_t backed) {
+    const int fd = shm_open(name.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
     if (fd < 0) throw std::runtime_error(error_text("cannot create shared memory " + name, errno));
-    if (const int e = posix_fallocate(fd, 0, static_cast<off_t>(bytes)); e != 0) {
+    auto fail = [&](const std::string& why) {
         close(fd);
         shm_unlink(name.c_str());
-        throw std::runtime_error(error_text("no room for " + std::to_string(bytes) + " bytes of shared memory " + name +
-                                                " (/dev/shm; in a container, --shm-size)",
-                                            e));
-    }
+        throw std::runtime_error(why);
+    };
+    if (ftruncate(fd, static_cast<off_t>(bytes)) != 0) fail(no_room(bytes, name, errno));
+    if (const int e = posix_fallocate(fd, 0, static_cast<off_t>(backed)); e != 0) fail(no_room(backed, name, e));
     void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    const int e = errno;
-    close(fd);
-    if (p == MAP_FAILED) {
-        shm_unlink(name.c_str());
-        throw std::runtime_error(error_text("cannot map shared memory " + name, e));
-    }
-    return p;
+    if (p == MAP_FAILED) fail(error_text("cannot map shared memory " + name, errno));
+    return {p, fd};
+}
+// One that is used whole from the start
+void* create_segment(const std::string& name, std::size_t bytes) {
+    const Created c = create_segment(name, bytes, bytes);
+    close(c.fd);
+    return c.at;
 }
 
 // Maps an existing segment whole; nullptr (and why) when it is not there
@@ -125,16 +137,23 @@ namespace {
 struct ReaderSlot {
     std::atomic<std::uint32_t> attached;
     std::uint32_t pad;
+    std::atomic<std::uint64_t> process;   // whose it is (process_run_id)
     std::atomic<std::uint64_t> cursor;    // the next message it takes
     std::atomic<std::uint64_t> bell_gen;  // odd while bell is written
     char key[kKeyBytes];
     char bell[kNameBytes];
 };
-struct SlotHeader {
-    std::atomic<std::uint64_t> seq;  // 2k+1 while message k is written, 2k+2 once it is complete
+struct BufferHeader {
+    std::atomic<std::uint64_t> seq;  // 2k+1 while message k is written, 2k+2 while it can be taken
     std::uint64_t size;
 };
-std::size_t stride(std::uint64_t slot_bytes) { return (sizeof(SlotHeader) + slot_bytes + 63) / 64 * 64; }
+std::size_t pages(std::size_t bytes) { return (bytes + kPage - 1) / kPage * kPage; }
+
+// What a reader may hold: a box has `depth` messages waiting, one being delivered and one it just took. It copies the
+// next one out and lets go of it at once
+std::size_t most_held(std::size_t depth) { return depth + 2; }
+// So there is always one to write to: what readers have yet to take, what they hold, and one more
+std::size_t buffers_for(std::size_t depth, std::size_t readers) { return depth + readers * (most_held(depth) + 1) + 1; }
 }  // namespace
 
 struct Writer::Control {
@@ -147,16 +166,44 @@ struct Writer::Control {
     ReaderSlot* slots() { return reinterpret_cast<ReaderSlot*>(this + 1); }
 };
 
+// Behind it: a header per buffer, which buffer each of the last `depth` messages is in, how many buffers each reader
+// holds, how often each reader holds each buffer (a box that attaches again may hold a message twice), and from a page
+// boundary on the buffers
 struct Writer::Data {
     std::uint32_t magic;
     std::uint32_t depth;
-    std::uint64_t slot_bytes;
+    std::uint32_t buffers;
+    std::uint32_t readers;
+    std::uint64_t buffer_bytes;
     std::uint64_t base;              // its first message
     std::atomic<std::uint64_t> end;  // the first message not in it; kCurrent while it is the current one
     std::uint64_t pad[3];
-    SlotHeader* slot(std::uint64_t k) {
-        auto* first = reinterpret_cast<std::uint8_t*>(this + 1);
-        return reinterpret_cast<SlotHeader*>(first + (k % depth) * stride(slot_bytes));
+
+    static std::size_t head_bytes(std::size_t depth, std::size_t readers, std::size_t buffers) {
+        return pages(sizeof(Data) + buffers * sizeof(BufferHeader) +
+                     (depth + readers + readers * buffers) * sizeof(std::uint32_t));
+    }
+    std::size_t offset(std::uint32_t buffer) const {
+        return head_bytes(depth, readers, buffers) + buffer * buffer_bytes;
+    }
+    std::uint8_t* at(std::uint32_t buffer) { return reinterpret_cast<std::uint8_t*>(this) + offset(buffer); }
+
+    BufferHeader& header(std::uint32_t buffer) { return reinterpret_cast<BufferHeader*>(this + 1)[buffer]; }
+    std::atomic<std::uint32_t>& where(std::uint64_t message) { return numbers()[message % depth]; }
+    std::atomic<std::uint32_t>& holding(std::uint32_t reader) { return numbers()[depth + reader]; }
+    std::atomic<std::uint32_t>& holds(std::uint32_t reader, std::uint32_t buffer) {
+        return numbers()[depth + readers + std::size_t{reader} * buffers + buffer];
+    }
+
+    bool held(std::uint32_t buffer) {
+        for (std::uint32_t r = 0; r < readers; ++r)
+            if (holds(r, buffer).load(std::memory_order_seq_cst)) return true;
+        return false;
+    }
+
+private:
+    std::atomic<std::uint32_t>* numbers() {
+        return reinterpret_cast<std::atomic<std::uint32_t>*>(reinterpret_cast<BufferHeader*>(this + 1) + buffers);
     }
 };
 
@@ -224,7 +271,7 @@ Writer::Writer(const std::string& box, std::size_t depth, const std::vector<std:
     for (std::size_t i = 0; i < readers.size(); ++i) put_name(c_->slots()[i].key, kKeyBytes, readers[i]);
     bells_.resize(readers.size());
     try {
-        grow(kFirstSlot);
+        grow(kPage);
     } catch (...) {
         munmap(c_, c_bytes_);
         shm_unlink(name_.c_str());
@@ -235,61 +282,127 @@ Writer::Writer(const std::string& box, std::size_t depth, const std::vector<std:
 Writer::~Writer() {
     for (auto& b : bells_)
         if (b.s) munmap(b.s, sizeof(Doorbell::State));
-    if (data_.d) {
-        munmap(data_.d, data_.bytes);
-        shm_unlink(data_.name.c_str());
-    }
+    data_.remove();
     munmap(c_, c_bytes_);
     shm_unlink(name_.c_str());
 }
 
+void Writer::Segment::remove() {
+    if (!d) return;
+    munmap(d, bytes);
+    close(fd);
+    shm_unlink(name.c_str());
+}
+
 void Writer::grow(std::size_t size) {
-    // At least twice the old slots (a size that keeps growing moves the ring a few times only), and the message
-    // rounded up to pages: a ring of large messages of one size (images) takes depth times their size, no more
-    const std::uint64_t page = (static_cast<std::uint64_t>(size) + 4095) / 4096 * 4096;
-    std::uint64_t slot = data_.d ? std::max<std::uint64_t>(data_.d->slot_bytes * 2, page)
-                                 : std::max<std::uint64_t>(kFirstSlot, size);
+    const auto depth = static_cast<std::uint32_t>(depth_);
+    const auto buffers = static_cast<std::uint32_t>(buffers_for(depth_, c_->readers));
+    // At least twice as large as the old ones: a size that keeps growing moves the ring a few times only
+    const std::uint64_t buffer_bytes = std::max<std::uint64_t>(pages(size), data_.d ? data_.d->buffer_bytes * 2 : 0);
+    const std::size_t head = Data::head_bytes(depth, c_->readers, buffers);
     Segment next;
     next.name = new_segment_name(box_, "data");
-    next.bytes = sizeof(Data) + depth_ * stride(slot);
-    next.d = static_cast<Data*>(create_segment(next.name, next.bytes));
-    next.d->magic = kMagic;
-    next.d->depth = static_cast<std::uint32_t>(depth_);
-    next.d->slot_bytes = slot;
-    next.d->base = c_->written.load(std::memory_order_relaxed);
-    next.d->end.store(kCurrent, std::memory_order_relaxed);
+    next.bytes = head + buffers * buffer_bytes;
+    next.buffers.resize(buffers);
+    const Created made = create_segment(next.name, next.bytes, head);
+    next.fd = made.fd;
+    next.d = new (made.at) Data{
+        kMagic, depth, buffers, c_->readers, buffer_bytes, c_->written.load(std::memory_order_relaxed), {kCurrent}, {}};
     // The name first, then the old segment's end: a reader that sees the end finds the new name
     c_->gen.store(gen_ + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
     put_name(c_->data, kNameBytes, next.name);
     c_->gen.store(gen_ + 2, std::memory_order_release);
     gen_ += 2;
-    if (data_.d) {
-        data_.d->end.store(next.d->base, std::memory_order_release);
-        munmap(data_.d, data_.bytes);
-        shm_unlink(data_.name.c_str());  // readers that map it keep it; new ones open the current one
-    }
+    if (data_.d) data_.d->end.store(next.d->base, std::memory_order_release);
+    data_.remove();
     data_ = std::move(next);
 }
 
-bool Writer::write(const std::uint8_t* data, std::size_t size, std::string& why) {
-    if (size > data_.d->slot_bytes) {
+std::uint64_t Writer::first_wanted() const {
+    std::uint64_t first = c_->written.load(std::memory_order_relaxed);
+    const std::uint64_t kept = first < depth_ ? 0
+                                              : first - depth_ + 1;  // the next message overwrites the one before it
+    for (std::uint32_t i = 0; i < c_->readers; ++i) {
+        const ReaderSlot& r = c_->slots()[i];
+        if (r.attached.load(std::memory_order_acquire))
+            first = std::min(first, r.cursor.load(std::memory_order_acquire));
+    }
+    return std::max(first, kept);
+}
+
+bool Writer::take_over(std::uint32_t buffer, std::uint64_t wanted) {
+    const std::uint64_t next = c_->written.load(std::memory_order_relaxed);
+    std::uint64_t& message = data_.buffers[buffer].message;
+    // The last one stays for a reader that starts at it
+    if (message != kNone && (message + 1 == next || message >= wanted)) return false;
+    // A reader says that it holds a buffer, then looks at its number; this changes the number, then looks at who holds
+    // it (both seq_cst): either the reader sees the change, or this sees the reader
+    data_.d->header(buffer).seq.store(2 * next + 1, std::memory_order_seq_cst);
+    if (data_.d->held(buffer)) return false;
+    message = kNone;
+    return true;
+}
+
+int Writer::back(std::uint32_t buffer, std::size_t size) {
+    std::size_t& backed = data_.buffers[buffer].backed;
+    if (size <= backed) return 0;
+    const std::size_t to = pages(size);
+    const std::size_t from = data_.d->offset(buffer) + backed;
+    const int e = posix_fallocate(data_.fd, static_cast<off_t>(from), static_cast<off_t>(to - backed));
+    if (e == 0) backed = to;
+    return e;
+}
+
+std::uint8_t* Writer::reserve(std::size_t size, std::string& why) {
+    if (size > data_.d->buffer_bytes) {
         try {
             grow(size);
         } catch (const std::exception& e) {
             why = e.what();
-            return false;
+            return nullptr;
         }
     }
+    Data& d = *data_.d;
+    auto use = [&](std::uint32_t buffer) {
+        data_.reserved = buffer;
+        d.header(buffer).size = size;
+        return d.at(buffer);
+    };
+    // The first one nobody needs: the fewer are in use, the less memory they take and the warmer they are
+    const std::uint64_t wanted = first_wanted();
+    int full = 0;
+    for (std::uint32_t b = 0; b < d.buffers; ++b) {
+        if (!take_over(b, wanted)) continue;
+        const int e = back(b, size);
+        if (e == 0) return use(b);
+        full = e;
+    }
+    // No memory for another one: the oldest message makes room
+    why = no_room(size, data_.name, full);
+    const std::uint64_t next = c_->written.load(std::memory_order_relaxed);
+    for (std::uint64_t k = std::max(wanted, d.base); k < next; ++k) {
+        const std::uint32_t b = d.where(k).load(std::memory_order_relaxed);
+        if (data_.buffers[b].message == k && data_.buffers[b].backed >= size && take_over(b, next)) return use(b);
+    }
+    return nullptr;
+}
+
+void Writer::commit() {
+    Data& d = *data_.d;
     const std::uint64_t k = c_->written.load(std::memory_order_relaxed);
-    SlotHeader* s = data_.d->slot(k);
-    s->seq.store(2 * k + 1, std::memory_order_relaxed);
-    std::atomic_thread_fence(std::memory_order_release);
-    std::memcpy(reinterpret_cast<std::uint8_t*>(s + 1), data, size);  // the payload, right after the header
-    s->size = size;
-    s->seq.store(2 * k + 2, std::memory_order_release);
+    data_.buffers[data_.reserved].message = k;
+    d.header(data_.reserved).seq.store(2 * k + 2, std::memory_order_release);
+    d.where(k).store(data_.reserved, std::memory_order_release);
     c_->written.store(k + 1, std::memory_order_release);
     ring_readers();
+}
+
+bool Writer::write(const std::uint8_t* data, std::size_t size, std::string& why) {
+    std::uint8_t* const to = reserve(size, why);
+    if (!to) return false;
+    std::memcpy(to, data, size);
+    commit();
     return true;
 }
 
@@ -342,6 +455,32 @@ bool Writer::all_taken() const {
 
 // ---- Reader ----
 
+struct Reader::Mapping {
+    Writer::Data* d;
+    std::size_t bytes;
+    ~Mapping() { munmap(d, bytes); }
+};
+
+// A reader's hold on a buffer
+class Reader::Held {
+public:
+    Held(std::shared_ptr<const Mapping> in, std::uint32_t reader, std::uint32_t buffer)
+        : in_(std::move(in)), reader_(reader), buffer_(buffer) {
+        in_->d->holding(reader_).fetch_add(1, std::memory_order_relaxed);
+        in_->d->holds(reader_, buffer_).fetch_add(1, std::memory_order_seq_cst);
+    }
+    ~Held() {
+        in_->d->holds(reader_, buffer_).fetch_sub(1, std::memory_order_release);
+        in_->d->holding(reader_).fetch_sub(1, std::memory_order_relaxed);
+    }
+    Held(const Held&) = delete;
+    Held& operator=(const Held&) = delete;
+
+private:
+    const std::shared_ptr<const Mapping> in_;
+    const std::uint32_t reader_, buffer_;
+};
+
 Reader::Reader(const std::string& ring, const std::string& key, const Doorbell& bell, bool from_last) : ring_(ring) {
     std::string why;
     void* p = open_segment(ring, c_bytes_, why);
@@ -355,7 +494,7 @@ Reader::Reader(const std::string& ring, const std::string& key, const Doorbell& 
     if (c_bytes_ < sizeof(Writer::Control) || c_->magic != kMagic ||
         c_bytes_ < sizeof(Writer::Control) + c_->readers * sizeof(ReaderSlot))
         fail("shared memory " + ring + " is not an fw ring");
-    std::size_t i = 0;
+    std::uint32_t i = 0;
     for (; i < c_->readers; ++i)
         if (key == c_->slots()[i].key) break;
     if (i == c_->readers)
@@ -370,9 +509,13 @@ Reader::Reader(const std::string& ring, const std::string& key, const Doorbell& 
     put_name(r.bell, kNameBytes, bell.name());
     r.bell_gen.store(g + 2, std::memory_order_release);
     if (!remap()) fail("shared memory ring " + ring + ": its data cannot be opened");
+    if (r.process.exchange(process_run_id(), std::memory_order_relaxed) != process_run_id()) {
+        // What a process of this box held when it crashed
+        for (std::uint32_t b = 0; b < d_->d->buffers; ++b) d_->d->holds(slot_, b).store(0, std::memory_order_relaxed);
+        d_->d->holding(slot_).store(0, std::memory_order_relaxed);
+    }
     const std::uint64_t w = c_->written.load(std::memory_order_acquire);
-    next_ = from_last && w > 0 ? w - 1 : w;
-    if (next_ < d_->base) next_ = d_->base;
+    next_ = std::max(from_last && w > 0 ? w - 1 : w, d_->d->base);
     r.cursor.store(next_, std::memory_order_release);
     // Messages written from here on ring this box's doorbell; the owner looks at the ring once after attaching,
     // for what came in between
@@ -382,7 +525,6 @@ Reader::Reader(const std::string& ring, const std::string& key, const Doorbell& 
 Reader::~Reader() {
     if (!c_) return;
     c_->slots()[slot_].attached.store(0, std::memory_order_release);
-    if (d_) munmap(d_, d_bytes_);
     munmap(c_, c_bytes_);
 }
 
@@ -400,51 +542,46 @@ bool Reader::remap() {
         void* p = open_segment(name, bytes, why);
         if (!p) continue;  // replaced and removed meanwhile: the name is read again
         auto* d = static_cast<Writer::Data*>(p);
-        if (bytes < sizeof(Writer::Data) || d->magic != kMagic ||
-            bytes < sizeof(Writer::Data) + d->depth * stride(d->slot_bytes)) {
+        if (bytes < sizeof(Writer::Data) || d->magic != kMagic || bytes < d->offset(d->buffers) ||
+            slot_ >= d->readers) {
             munmap(p, bytes);
             return false;
         }
-        if (d_) munmap(d_, d_bytes_);
-        d_ = d;
-        d_bytes_ = bytes;
+        d_.reset(new Mapping{d, bytes});
         return true;
     }
     return false;
 }
 
-bool Reader::take(const std::function<std::uint8_t*(std::size_t)>& alloc) {
-    ReaderSlot& r = c_->slots()[slot_];
+Message Reader::take() {
+    ReaderSlot& me = c_->slots()[slot_];
     for (;;) {
         const std::uint64_t w = c_->written.load(std::memory_order_acquire);
-        if (next_ >= w) return false;
-        const std::uint64_t end = d_->end.load(std::memory_order_acquire);
-        if (end != kCurrent && next_ >= end) {  // the ring moved to larger slots
-            if (!remap()) return false;
-            if (next_ < d_->base) next_ = d_->base;  // it moved more than once: what was between is lost
+        if (next_ >= w) return {};
+        Writer::Data& d = *d_->d;
+        const std::uint64_t end = d.end.load(std::memory_order_acquire);
+        if (end != kCurrent && next_ >= end) {  // the ring moved to larger buffers
+            if (!remap()) return {};
+            next_ = std::max(next_, d_->d->base);  // it moved more than once: what was between is lost
             continue;
         }
         // Not overwritten yet: the last depth messages of this segment
         const std::uint64_t last = end == kCurrent ? w : end;
-        if (last - next_ > d_->depth) next_ = last - d_->depth;
-        SlotHeader* s = d_->slot(next_);
-        const std::uint64_t q = s->seq.load(std::memory_order_acquire);
-        if (q != 2 * next_ + 2) {  // overwritten meanwhile
-            ++next_;
-            continue;
-        }
-        const std::uint64_t size = s->size;
-        if (size > d_->slot_bytes) {
-            ++next_;
-            continue;
-        }
-        std::uint8_t* dst = alloc(static_cast<std::size_t>(size));
-        std::memcpy(dst, s + 1, static_cast<std::size_t>(size));
-        std::atomic_thread_fence(std::memory_order_acquire);
-        const bool torn = s->seq.load(std::memory_order_relaxed) != q;
-        ++next_;
-        r.cursor.store(next_, std::memory_order_release);
-        if (!torn) return true;
+        if (last - next_ > d.depth) next_ = last - d.depth;
+        const std::uint64_t k = next_++;
+        const std::uint32_t buffer = d.where(k).load(std::memory_order_acquire);
+        std::shared_ptr<const Held> held;
+        if (buffer < d.buffers) held = std::make_shared<Held>(d_, slot_, buffer);
+        const bool there = held && d.header(buffer).seq.load(std::memory_order_seq_cst) == 2 * k + 2;
+        // Not before that look: once this says that the message was taken, the writer may change the number
+        me.cursor.store(next_, std::memory_order_release);
+        if (!there) continue;  // overwritten meanwhile (Writer::take_over)
+        const std::uint8_t* const at = d.at(buffer);
+        const std::size_t size = d.header(buffer).size;
+        if (size > d.buffer_bytes) continue;
+        if (d.holding(slot_).load(std::memory_order_relaxed) <= most_held(d.depth)) return {at, size, std::move(held)};
+        auto copy = std::make_shared<const std::vector<std::uint8_t>>(at, at + size);
+        return {copy->data(), size, copy};
     }
 }
 

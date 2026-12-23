@@ -180,11 +180,16 @@ Container::Container(GraphSpec graph, Options options) : core_(std::make_shared<
     c.box_name = internal::choose_box(c.g, options.box, c.box_report);
     if (c.box_name.empty()) c.box_name = options.box.empty() ? std::string(kDefaultBox) : options.box;  // for messages
     if (auto it = c.g.boxes.find(c.box_name); it != c.g.boxes.end()) c.box = it->second;
+    if (c.has_realtime()) {  // the locks that live as long as the core; those of the blocks: build_groups
+        for (std::mutex* m : {&c.wake_mu, &c.eos_mu, &c.calls_mu, &c.timer_mu}) internal::inherit_priority(*m);
+        c.pool.inherit_priority();
+    }
 }
 
 Container::~Container() {
     internal::container_destroyed();
     if (!core_) return;
+    if (core_->state != LifecycleState::needs_restart) shutdown();
     if (core_->state == LifecycleState::needs_restart) {
         // Threads that did not return still use the core; keep it alive until the process is restarted.
         core_->pool.detach();
@@ -198,9 +203,7 @@ Container::~Container() {
             if (core_->stopper.joinable()) core_->stopper.detach();
         }
         new std::shared_ptr<Core>(core_);  // intentional leak
-        return;
     }
-    shutdown();
 }
 
 std::string Container::tap_record_path() const {
@@ -436,7 +439,7 @@ Result Container::activate() {
         start = c.before_start();
         c.dispatch = true;
         for (auto& bp : c.blocks)  // what arrived meanwhile
-            if (auto w = c.claim(*bp)) c.post(std::move(*w));
+            if (auto w = c.claim(*bp)) c.post(std::move(w));
     }
     if (start) {
         c.start_timer();
@@ -538,7 +541,7 @@ Result Container::deactivate() {
             if (!runnable) continue;
             if (auto w = c.claim(*bp)) {  // a block that cannot run any more leaves them to step c
                 sync_ran = true;
-                c.post(std::move(*w));
+                c.post(std::move(w));
             }
         }
         if (sync_ran) continue;  // they may emit what other blocked data waits for: drain again
@@ -654,8 +657,8 @@ PushResult Container::push_any(const std::string& port, AnyMsg msg) {
     if (!c.sources_on) return PushResult::not_active;  // deactivate started between the check and the lock
     auto it = c.inputs_by_name.find(port);
     if (it == c.inputs_by_name.end()) return PushResult::no_such_port;
-    if (c.blocks[it->second.block]->desc->inputs[it->second.port].type != msg.type) return PushResult::type_mismatch;
-    c.deliver_and_post({it->second}, msg);
+    if (it->second.b->desc->inputs[it->second.port].type != msg.type) return PushResult::type_mismatch;
+    c.deliver_and_post(it->second, std::move(msg));
     return PushResult::accepted;
 }
 
@@ -687,7 +690,7 @@ PushResult Container::push_remote(std::size_t remote_in, AnyMsg msg) {
         if (!gate.closed) {
             // Counted once its work is posted, as push_ros counts: lockstep's done takes the count and quiescence
             // after it to mean that work has run
-            c.deliver_and_post(c.model.remote_in_targets[remote_in], msg);
+            c.deliver_and_post(c.remote_targets[remote_in], std::move(msg));
             count(&RemoteInRt::received);
             return PushResult::accepted;
         }
@@ -711,16 +714,15 @@ public:
     IngressLane(std::shared_ptr<Container::Core> core, std::size_t depth)
         : core_(std::move(core)), depth_(std::max<std::size_t>(depth, 1)) {}
 
-    bool post(std::function<void()> work, std::function<void()> dropped) {
+    bool post(internal::Task work, internal::Task dropped) {
         auto& c = *core_;
         if (!c.sources_on) return false;
-        std::function<void()> gone;
+        internal::Task gone;
         bool start = false;
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (q_.size() >= depth_) {  // the newest takes the oldest one's place (and its unfinished count)
-                gone = std::move(q_.front().dropped);
-                q_.pop_front();
+                gone = std::move(q_.pop_front().dropped);
             } else {
                 c.outstanding.fetch_add(1);  // before it is visible: quiescence never misses it
             }
@@ -732,10 +734,29 @@ public:
         return true;
     }
 
+    bool enter() {
+        auto& c = *core_;
+        if (!c.sources_on) return false;
+        std::lock_guard<std::mutex> lk(mu_);
+        if (running_) return false;
+        c.outstanding.fetch_add(1);
+        running_ = true;
+        return true;
+    }
+    void leave() {
+        auto& c = *core_;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            running_ = !q_.empty();
+            if (running_) c.pool.post([self = shared_from_this()] { self->run(); });
+        }
+        c.finished_one();
+    }
+
 private:
     static constexpr int kIngressRun = 16;
     struct Item {
-        std::function<void()> work, dropped;
+        internal::Task work, dropped;
     };
 
     void run() {
@@ -752,8 +773,7 @@ private:
                     c.pool.post([self = shared_from_this()] { self->run(); });
                     return;
                 }
-                it = std::move(q_.front());
-                q_.pop_front();
+                it = q_.pop_front();
             }
             try {
                 it.work();
@@ -766,8 +786,8 @@ private:
     std::shared_ptr<Container::Core> core_;
     const std::size_t depth_;
     std::mutex mu_;
-    std::deque<Item> q_;
-    bool running_ = false;  // a task of this lane is in the pool or running
+    internal::Fifo<Item> q_;
+    bool running_ = false;  // a task of this lane is in the pool or running, or a thread entered it
 };
 
 std::shared_ptr<IngressLane> Container::ingress_lane(std::size_t depth) {
@@ -777,6 +797,9 @@ std::shared_ptr<IngressLane> Container::ingress_lane(std::size_t depth) {
 bool Container::post_ingress(IngressLane& lane, std::function<void()> work, std::function<void()> dropped) {
     return lane.post(std::move(work), std::move(dropped));
 }
+
+bool Container::enter_ingress(IngressLane& lane) { return lane.enter(); }
+void Container::leave_ingress(IngressLane& lane) { lane.leave(); }
 
 Time Container::now() const { return core_->clock->now(); }
 

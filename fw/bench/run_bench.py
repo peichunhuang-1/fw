@@ -13,10 +13,10 @@ A benchmark is a program in the build folder. One that prints "BENCH_JSON {...}"
 FW_BENCH_JSON, as bench_common.hpp's Report does) is read as structured results; the older ones (bench_hot, bench_tap,
 bench_fusion) are kept as text. A suite whose program is not built yet is reported as skipped, with why.
 
-Profiles: quick (about 3-5 minutes, before and after a change), standard (20-30 minutes, before a release),
+Profiles: quick (about 10 minutes, before and after a change), standard (20-30 minutes, before a release),
 soak (1-24 hours, --soak-hours).
 
-In a container, give it what the suites measure: realtime scheduling and memory locking for bench_group_rt's G3-G6
+In a container, give it what the suites measure: realtime scheduling and memory locking for bench_group_rt's G3-G7
 (without them those cases are reported skipped), and /dev/shm for bench_crossbox's multi-MB shared memory rings:
 
     docker run --cap-add SYS_NICE --ulimit rtprio=99 --ulimit memlock=-1 --shm-size=1g ...
@@ -95,6 +95,12 @@ SUITES = {
         "bench_cpu_burst",
         {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"], "soak": ["--profile", "soak"]},
         "suite4",
+        True,
+    ),
+    "codec": (
+        "bench_codec",
+        {"quick": ["--profile", "quick"], "standard": ["--profile", "standard"]},
+        "suite3",
         True,
     ),
     # One question each, answered in text

@@ -6,8 +6,8 @@
 
 Every number under a case's metrics is a metric, named bench/case/path.to.number. A metric whose name says lower is
 better (…_ns, …_kb, cpu…, overruns, late_starts, skipped, minflt, majflt, nivcsw, drops, errors) regressed when it
-grew by more than the threshold (default 10%), improved when it shrank by as much; counts (count, windows, injected)
-are shown but never judged. Values under the noise floor (1 µs for …_ns, 64 kB for …_kb) are not judged either.
+grew by more than the threshold (default 10%), improved when it shrank by as much; a throughput (msgs_per_s) the
+other way round. Counts (count, windows, injected) are shown but never judged. Values under the noise floor (1 µs for …_ns, 64 kB for …_kb) are not judged either.
 
 The hosts' fingerprints are compared first: different CPU, governor, kernel, PREEMPT_RT, build type or a container on
 one side only make the comparison of little worth, and it says so. --fail-on-regression exits 1 when a metric
@@ -22,6 +22,7 @@ import sys
 LOWER_IS_BETTER = re.compile(
     r"(_ns|_kb|_bytes|cpu[a-z_]*|overruns|late_starts|skipped|minflt|majflt|nivcsw|drops?|errors?|allocs[a-z_]*|leak[a-z_]*)$"
 )
+HIGHER_IS_BETTER = re.compile(r"(^|\.)msgs_per_s$")
 NOT_JUDGED = re.compile(
     r"(^|\.)(count|windows|injected|period_ns|window_ns|abs_threshold_ns|burned_ns|sigma|t_ns|tid|"
     r"found_ns|first_after_ns|pass|max_error_pct)$"
@@ -76,7 +77,9 @@ def metrics(report):
 
 def judge(name, before, after, threshold):
     leaf = name.rsplit("/", 1)[-1]
-    if NOT_JUDGED.search(leaf) or not LOWER_IS_BETTER.search(leaf.rsplit(".", 1)[-1]):
+    if HIGHER_IS_BETTER.search(leaf):
+        before, after = -before, -after
+    elif NOT_JUDGED.search(leaf) or not LOWER_IS_BETTER.search(leaf.rsplit(".", 1)[-1]):
         return "info"
     floor = 1000 if leaf.endswith("_ns") else 64 if leaf.endswith("_kb") else 0
     if max(abs(before), abs(after)) < floor:
@@ -122,7 +125,10 @@ def main():
     b, a2 = reports
 
     env_diff = []
+    in_containers = all(r.get("env", {}).get("container") for r in reports)
     for k in ENV_KEYS:
+        if k == "host_id" and in_containers:  # every container has a name of its own: the rest tells hosts apart
+            continue
         x, y = b.get("env", {}).get(k), a2.get("env", {}).get(k)
         if x != y:
             env_diff.append((k, x, y))

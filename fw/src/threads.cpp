@@ -3,11 +3,13 @@
 #include <atomic>
 #include <fstream>
 #include <pthread.h>
+#include <sched.h>
 #include <sstream>
 #include <string>
 
 #if defined(__linux__)
 #include <dirent.h>
+#include <sys/prctl.h>
 #endif
 
 #if defined(__APPLE__)
@@ -71,6 +73,47 @@ void set_thread_name(const std::string& name) {
     pthread_setname_np(name.substr(0, 63).c_str());
 #else
     (void)name;
+#endif
+}
+
+void inherit_priority(std::mutex& m) {
+#if defined(__linux__)
+    pthread_mutexattr_t attr;
+    if (pthread_mutexattr_init(&attr) != 0) return;
+    if (pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT) == 0) {
+        pthread_mutex_destroy(m.native_handle());
+        if (pthread_mutex_init(m.native_handle(), &attr) != 0) pthread_mutex_init(m.native_handle(), nullptr);
+    }
+    pthread_mutexattr_destroy(&attr);
+#else
+    (void)m;
+#endif
+}
+
+Scheduling scheduling() {
+    Scheduling s;
+    sched_param p{};
+    if (pthread_getschedparam(pthread_self(), &s.policy, &p) != 0) return {};
+    if (s.policy == SCHED_FIFO || s.policy == SCHED_RR) s.priority = p.sched_priority;
+    return s;
+}
+
+void set_scheduling(std::thread& t, Scheduling s) {
+#if defined(__linux__)
+    sched_param p{};
+    p.sched_priority = s.priority;
+    pthread_setschedparam(t.native_handle(), s.policy, &p);
+#else
+    (void)t;
+    (void)s;
+#endif
+}
+
+Scheduling realtime(int priority) { return {SCHED_FIFO, priority}; }
+
+void precise_timers() {
+#if defined(__linux__)
+    prctl(PR_SET_TIMERSLACK, 1UL);
 #endif
 }
 

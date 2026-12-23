@@ -26,19 +26,6 @@ using fw::bt::Status;
 
 namespace {
 
-template <class T>
-std::vector<std::uint8_t> cdr(const fw::WireCodec* codec, const T& v) {
-    std::vector<std::uint8_t> out;
-    codec->to_cdr(
-        &v, nullptr,
-        [](void* ctx, const std::uint8_t* d, std::size_t n) {
-            auto* o = static_cast<std::vector<std::uint8_t>*>(ctx);
-            o->insert(o->end(), d, d + n);
-        },
-        &out);
-    return out;
-}
-
 // One recording: the fw_run metadata and attachments first, then messages (as TapRecorder writes them)
 struct Fixture {
     mcap::McapWriter w;
@@ -89,7 +76,7 @@ struct Fixture {
         i.path = {"main", "main/a", "main/b"};
         i.kind = {"Sequence", "a", "b"};
         i.parent = {-1, 0, 0};
-        put("_tree_info", 0, cdr(fw::detail::bt_tree_info_codec(), i));
+        put("_tree_info", 0, fw::to_cdr(*fw::detail::bt_tree_info_codec(), &i));
     }
     void trace(std::uint64_t seq_, std::int64_t stamp, std::vector<std::pair<std::uint32_t, Status>> changes,
                std::vector<std::uint32_t> ticked) {
@@ -101,7 +88,7 @@ struct Fixture {
             t.status.push_back(s);
         }
         t.ticked = std::move(ticked);
-        put("_trace", stamp, cdr(fw::detail::bt_trace_codec(), t));
+        put("_trace", stamp, fw::to_cdr(*fw::detail::bt_trace_codec(), &t));
     }
     void checkpoint(fw::BtCheckpoint::Reason r, std::uint64_t seq_, std::int64_t stamp, std::vector<Status> status,
                     std::vector<Status> result, std::vector<std::uint64_t> last, std::uint64_t root_since) {
@@ -113,7 +100,7 @@ struct Fixture {
         c.result = std::move(result);
         c.last_tick = std::move(last);
         c.root_since = root_since;
-        put("_checkpoint", stamp, cdr(fw::detail::bt_checkpoint_codec(), c));
+        put("_checkpoint", stamp, fw::to_cdr(*fw::detail::bt_checkpoint_codec(), &c));
     }
     void close() { w.close(); }
 };

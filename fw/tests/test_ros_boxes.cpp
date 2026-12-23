@@ -42,14 +42,9 @@
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
 #include "fw/ros/envelope.hpp"
+#include "ros_test.hpp"
 
 extern char** environ;
-
-#ifdef __SANITIZE_THREAD__
-// These tests spin their boxes with several threads. rclcpp runs an input's callbacks one after the other all the same
-// (its group is MutuallyExclusive), but by an atomic that ThreadSanitizer does not see in a library not built with it
-extern "C" const char* __tsan_default_suppressions() { return "race:fw::ros::BoxNode::receive("; }
-#endif
 
 using namespace std::chrono_literals;
 using Int32 = std_msgs::msg::Int32;
@@ -58,6 +53,9 @@ using RosImage = sensor_msgs::msg::Image;
 
 namespace {
 
+using fwtest::Node;
+using fwtest::Spinner;
+using fwtest::up;
 using fwtest::wait_until;
 
 struct Got {
@@ -198,30 +196,6 @@ Int32 i32(int v) {
     return m;
 }
 
-using Node = std::shared_ptr<fw::ros::BoxNode>;
-
-// Spins the nodes in a background executor for the life of the object
-struct Spinner {
-    rclcpp::executors::MultiThreadedExecutor exec{rclcpp::ExecutorOptions(), 4};
-    std::thread th;
-    explicit Spinner(const std::vector<Node>& nodes) {
-        for (const auto& n : nodes) exec.add_node(n->get_node_base_interface());
-        th = std::thread([this] { exec.spin(); });
-    }
-    ~Spinner() {
-        exec.cancel();
-        th.join();
-    }
-};
-
-bool up(const std::vector<Node>& nodes) {
-    for (const auto& n : nodes)
-        if (n->configure().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) return false;
-    for (const auto& n : nodes)
-        if (n->activate().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) return false;
-    return true;
-}
-
 void down(const std::vector<Node>& nodes) {
     for (const auto& n : nodes) n->shutdown();
 }
@@ -244,6 +218,16 @@ const fw::RemoteInStats* rin(const fw::BoxStats& s, const std::string& topic) {
     for (const auto& r : s.remote_in)
         if (r.topic == topic) return &r;
     return nullptr;
+}
+
+// Whether the box comes to count n messages from the topic. The thread that delivers a message counts it after it has
+// posted its work: a handler may have run, and the test have seen that, before the count says so.
+bool counted(const Node& box, const std::string& topic, std::uint64_t n) {
+    return wait_until([&] {
+        const auto s = box->box().stats();
+        const auto* r = rin(s, topic);
+        return r && r->received >= n;
+    });
 }
 
 fw::GraphSpec chain_graph() {
@@ -302,13 +286,7 @@ TEST_CASE(flow_layout_matches_rosidl) {
 namespace {
 template <class Fw, class Ros>
 bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
-    std::vector<std::uint8_t> ours;
-    codec->to_cdr(
-        &value, nullptr,
-        [](void* c, const std::uint8_t* d, std::size_t n) {
-            static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
-        },
-        &ours);
+    const std::vector<std::uint8_t> ours = fw::to_cdr(*codec, &value);
     rclcpp::SerializedMessage m(ours.size());
     std::memcpy(m.get_rcl_serialized_message().buffer, ours.data(), ours.size());
     m.get_rcl_serialized_message().buffer_length = ours.size();
@@ -318,15 +296,8 @@ bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
     const auto& b = back.get_rcl_serialized_message();
     // rmw leaves alignment padding uninitialized: compare what fw reads back from rmw's bytes, encoded again
     std::vector<std::uint8_t> again;
-    if (b.buffer_length == ours.size()) {
-        auto v = codec->from_cdr(b.buffer, b.buffer_length, nullptr);
-        codec->to_cdr(
-            v.get(), nullptr,
-            [](void* c, const std::uint8_t* d, std::size_t n) {
-                static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
-            },
-            &again);
-    }
+    if (b.buffer_length == ours.size())
+        again = fw::to_cdr(*codec, codec->from_cdr(b.buffer, b.buffer_length, nullptr).get());
     const bool same = again == ours;
     if (!same) {
         std::printf("    %zu bytes from fw, %zu from rmw\n", ours.size(), b.buffer_length);
@@ -603,11 +574,43 @@ TEST_CASE(three_boxes_in_one_process) {
         ordered = s[i].value == int(i) + 2 && s[i].stamp == 1000 + int(i) && s2[i].value == int(i) + 1 &&
                   s2[i].stamp == 1000 + int(i);
     CHECK(ordered);  // STREAM: reliable, every item, in order, the envelope stamp preserved over two boxes
+    CHECK(counted(c, "/fw/b/r2/y", 50) && counted(c, "/fw/a/r1/y", 50));
     const auto cs = c->box().stats();
     CHECK(rin(cs, "/fw/b/r2/y") && rin(cs, "/fw/b/r2/y")->received == 50 && rin(cs, "/fw/b/r2/y")->lost == 0);
     CHECK(rin(cs, "/fw/a/r1/y") && rin(cs, "/fw/a/r1/y")->received == 50);
+    CHECK(a->box().wait_quiescent(1s));  // the sender, too, counts after it has sent
     const auto as = a->box().stats();
     CHECK(as.remote_out.size() == 1 && as.remote_out[0].sent == 50);  // one publisher for two boxes
+    down(nodes);
+}
+
+// A small message is delivered where it was received, a large one on a worker, later than that: neither overtakes the
+// other
+TEST_CASE(small_and_large_messages_stay_in_order) {
+    clear_got();
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.add("f", "big_fwd", "a").add("s", "big_sink", "b").connect("f.out", "s.img");
+    auto a = make_box(g, "a");
+    auto b = make_box(g, "b");
+    const std::vector<Node> nodes{a, b};
+    Spinner spin(nodes);
+    CHECK(up(nodes));
+    CHECK(matched(nodes));
+    std::vector<int> sizes;
+    for (int round = 0; round < 10; ++round) {
+        for (int i = 0; i < 8; ++i) {  // what the queues hold
+            RosImage img;
+            img.data.resize(static_cast<std::size_t>(sizes.size() + (i % 4 ? 0 : 2 << 20)));
+            sizes.push_back(static_cast<int>(img.data.size()));
+            a->box().push("f.img", msg(std::move(img)));
+        }
+        CHECK(wait_until([&] { return got_of("big").size() == sizes.size(); }));
+    }
+    std::vector<int> came;
+    for (const auto& r : got_of("big")) came.push_back(r.value);
+    CHECK(came == sizes);
     down(nodes);
 }
 
@@ -687,6 +690,7 @@ TEST_CASE(large_messages_stream_without_loss) {
     CHECK(wait_until([] { return got_of("big").size() == n; }, 10000ms));
     const auto r = got_of("big");
     CHECK(std::all_of(r.begin(), r.end(), [](const Got& x) { return x.value == 1920 * 1080 * 3; }));
+    CHECK(counted(b, "/fw/a/f/out", n));
     const auto bs = b->box().stats();
     CHECK(bs.remote_in.size() == 1 && bs.remote_in[0].lost == 0 && bs.remote_in[0].received == std::uint64_t(n));
     down(nodes);
@@ -784,6 +788,7 @@ TEST_CASE(receiver_lifecycle) {
     }
     const auto r = got_of("collect");
     CHECK(r.size() >= 3 && r[0].value == 2 && r[1].value == 21 && r[2].value >= 31);
+    CHECK(counted(b, "/fw/la/r/y", 1));
     const auto st = b->box().stats();  // stats start again at configure; the sender's sequence went on: no loss
     CHECK(!st.remote_in.empty() && st.remote_in[0].received >= 1 && st.remote_in[0].lost == 0);
     down(nodes);
@@ -826,11 +831,11 @@ TEST_CASE(latest_reaches_late_receivers) {
     CHECK(b->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
     CHECK(ping_until(109));  // picked up again on activate
     CHECK(got_of("collect").empty());
-    const auto st = b->box().stats();
-    bool latest_seen = false;
-    for (const auto& r : st.remote_in)
-        if (r.latest) latest_seen = r.received >= 1 && r.lost == 0;
-    CHECK(latest_seen);
+    CHECK(wait_until([&] {  // counted after the value is there, as counted() says
+        for (const auto& r : b->box().stats().remote_in)
+            if (r.latest) return r.received >= 1 && r.lost == 0;
+        return false;
+    }));
     down({a, b});
 }
 
@@ -983,6 +988,7 @@ TEST_CASE(prod_sends_over_the_ring_only) {
         CHECK(r.size() == 20 && r.front().value == 1 && r.front().stamp == 100 && r.back().value == 20);
         // The data topic has a DDS publisher only when the connection is pinned to ros
         CHECK((b->count_publishers("/fw/ma/r/y") > 0) == pinned);
+        CHECK(counted(b, "/fw/ma/r/y", 20));
         const auto st = b->box().stats();
         CHECK(st.remote_in.size() == 1 && st.remote_in[0].lost == 0 && st.remote_in[0].received == 20);
         down(nodes);

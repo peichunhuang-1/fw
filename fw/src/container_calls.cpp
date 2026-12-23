@@ -18,7 +18,7 @@ void Container::Core::complete(const std::shared_ptr<detail::CallRecord>& r, Cal
 void Container::Core::deliver_reply(BlockRt& b, std::size_t k, detail::ReplyAny reply) {
     const Time stamp = reply.request.stamp;  // the reply inherits the request's stamp
     AnyMsg m{type_id<detail::ReplyAny>(), stamp, nullptr, std::make_shared<detail::ReplyAny>(std::move(reply))};
-    deliver_and_post({{b.index, b.n_in + k}}, m);
+    deliver_and_post(TargetRt{&b, b.n_in + k}, std::move(m));
 }
 
 // external: a call for an external ROS client (ros_service_in), answered through it instead of a reply queue
@@ -71,7 +71,7 @@ void Container::Core::send_call(BlockRt& b, std::size_t k, AnyMsg request, RosCa
     if (p.desc->kind == BlockKind::ros_service_out) return forward_call(p, r);
     AnyMsg req{type_id<detail::RequestAny>(), request.stamp, nullptr,
                std::make_shared<detail::RequestAny>(detail::RequestAny{std::move(request), r})};
-    deliver_and_post({{p.index, p.n_in + p.desc->calls.size() + target->port}}, req);
+    deliver_and_post(TargetRt{&p, p.n_in + p.desc->calls.size() + target->port}, std::move(req));
 }
 
 // A call to a ros_service_out: the external service holds it from now on, like a provider that took the

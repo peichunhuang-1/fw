@@ -19,9 +19,9 @@ docker run --cap-add SYS_NICE --ulimit rtprio=99 --ulimit memlock=-1 --shm-size=
 
 | Option | Needed for |
 |---|---|
-| `--cap-add SYS_NICE --ulimit rtprio=99` | SCHED_FIFO and negative nice values (`bench_group_rt` G3–G6, the control loop in `bench_cpu_burst`) |
+| `--cap-add SYS_NICE --ulimit rtprio=99` | SCHED_FIFO and negative nice values (`bench_group_rt` G3–G7, the control loop in `bench_cpu_burst`) |
 | `--ulimit memlock=-1` | `lock_memory` (`mlockall`, G5) |
-| `--shm-size=1g` | The `link: shm` ring for multi-MB messages. 8 MB messages need about 70 MB, which Docker's default of 64 MB cannot hold, so messages are lost |
+| `--shm-size=1g` | The `link: shm` ring for multi-MB messages. 8 MB messages take 16–24 MB, and more than Docker's default of 64 MB when the receiver lags, so messages are lost |
 
 ## Running
 
@@ -32,7 +32,7 @@ python3 bench/run_bench.py --build <build folder> --profile quick -o bench_repor
 
 | Option | Description |
 |---|---|
-| `--profile quick` | About 5–10 minutes. Run it before and after a change to compare the two |
+| `--profile quick` | About 10 minutes. Run it before and after a change to compare the two |
 | `--profile standard` | About an hour. Use it before a release or to establish a baseline |
 | `--profile soak --soak-hours H` | A long run (1–24 hours) of the memory-leak benchmark only |
 | `--suite <name>` | Runs only the named benchmark; may be repeated. `--list` prints the names |
@@ -46,10 +46,11 @@ Every run starts with `calibrate`, which checks the instruments against known ev
 | `group_rt` | `bench_group_rt` | Start delay of a control-loop group, and what its priority settings achieve |
 | `intrabox` | `bench_intrabox` | Latency of connections inside a box: chains, fan-out, `ON_SYNC`, calls, resources, backpressure |
 | `crossbox` | `bench_crossbox` | Connections between boxes: latency, memory and CPU of `link: shm`, `link: ros` and plain `rclcpp` |
-| `memory_audit` | `bench_memory_audit` | Zero copy, duplicated resources, COW retention, the tap queue's memory bound |
+| `memory_audit` | `bench_memory_audit` | Zero copy, duplicated resources, COW retention, the tap queue's memory bound, the memory of each block |
 | `memory_soak` | `bench_memory_soak` | Memory leaks over a long run (`soak` profile only) |
 | `cpu_preload` | `bench_cpu_preload` | The cost of each start-up stage |
 | `cpu_sustained` | `bench_cpu_sustained` | Idle cost, framework cost per message, tap cost |
+| `codec` | `bench_codec` | The cost of writing each kind of message as CDR and reading it back, next to the RMW's own serialization |
 | `cpu_burst` | `bench_cpu_burst` | The framework's occasional CPU bursts and their effect on a 1 kHz control loop |
 
 Each program can also be run on its own (for example `build/bench_group_rt --profile quick --cases G0,G4`). Its options are listed in the comment at the top of its source file. With the environment variable `FW_BENCH_JSON=<file>` set, it writes its results to that file; otherwise it prints them on one line of standard output starting with `BENCH_JSON `.
@@ -60,7 +61,7 @@ Each program can also be run on its own (for example `build/bench_group_rt --pro
 python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only REGEX] [--fail-on-regression]
 ```
 
-`compare_bench.py` first compares the two reports' machine fingerprints. If the CPU, kernel, PREEMPT_RT, build type or container differ, it says the comparison is of limited value. It then compares each number. A metric whose name means lower is better (`…_ns`, `…_kb`, `cpu…`, `overruns`, `skipped`, `minflt` and similar) has regressed when it grows by more than the threshold (10% by default). Values below the noise floor (1 µs for `…_ns`, 64 kB for `…_kb`) are not judged. With `--fail-on-regression`, it exits with code 1 when anything regressed, for use in CI.
+`compare_bench.py` first compares the two reports' machine fingerprints. If the CPU, kernel, PREEMPT_RT, build type or container differ, it says the comparison is of limited value. It then compares each number. A metric whose name means lower is better (`…_ns`, `…_kb`, `cpu…`, `overruns`, `skipped`, `minflt` and similar) has regressed when it grows by more than the threshold (10% by default); messages per second (`msgs_per_s`) have regressed when they drop by as much. Values below the noise floor (1 µs for `…_ns`, 64 kB for `…_kb`) are not judged. With `--fail-on-regression`, it exits with code 1 when anything regressed, for use in CI.
 
 ## The report
 
@@ -99,13 +100,14 @@ If the `p50` of `os_baseline` is already several hundred µs (common with Docker
 
 ### Real time: `group_rt`
 
-Cases are named `G<n>_<rate>hz`. `G0`–`G6` form a matrix of priority settings:
+Cases are named `G<n>_<rate>hz`. `G0`–`G7` form a matrix of priority settings:
 - G0 is the OS baseline.
 - G1 and G2 use default scheduling.
 - G3 uses `nice`.
 - G4 uses `rt_priority`.
 - G5 adds CPU pinning and `lock_memory` to G4.
-- G6 has two groups sharing a resource.
+- G6 has two groups, and a resource shared with an ordinary block.
+- G7 has an ordinary thread on the same CPU that sends data to a member of the group without pause.
 
 | Metric | Meaning |
 |---|---|
@@ -115,7 +117,7 @@ Cases are named `G<n>_<rate>hz`. `G0`–`G6` form a matrix of priority settings:
 | `fw_stats` | The box's own `GroupStats`: `late_starts`, `overruns`, `skipped`, for comparison |
 | `minflt`, `majflt` | Page faults on the group's thread while measuring. They should be near 0 from G5 on (`lock_memory`) |
 
-Compare G4 with G0 first. If their `start_delay` `p99` values are close, the framework adds little latency beyond the host's. The difference between G2 and G4 is what `rt_priority` buys under load. A group does not make up periods it missed (`skipped`). When the host's wake-up latency approaches one period, the loop runs at half its rate, and `skipped` is about equal to `cycles`.
+Compare G4 with G0 first. If their `start_delay` `p99` values are close, the framework adds little latency beyond the host's. The difference between G2 and G4 is what `rt_priority` buys under load. G6 and G7 show how long the group waits when it needs something an ordinary thread holds: the largest `cycle_time` in `fw_stats` should be close to the time that block holds the resource (G6, 300 µs) and to G4's value (G7), with no `overruns`. A group does not make up periods it missed (`skipped`). When the host's wake-up latency approaches one period, the loop runs at half its rate, and `skipped` is about equal to `cycles`.
 
 ### Latency inside and between boxes: `intrabox`, `crossbox`
 
@@ -142,6 +144,7 @@ Each `crossbox` case runs over three transports: `shm`, `ros` and `rclcpp`. `rcl
 | `resources_shared` vs `resources_separate` | The first takes about one resource's memory; the second about four |
 | `versioned_slow_reader` | `retained_tiles_max`: how many tiles a slow reader's version keeps from being freed |
 | `tap_queue_<n>` | `bounded: true`: the tap queue's memory stays below `tap_queue + 6` frames |
+| `blocks_<n>` | No expected value; for comparing two runs. `block_heap_bytes` is what one block takes on the heap. `block_bytes` is the memory the process grew by, divided by the number of blocks. It includes threads and the allocator, so it is larger with few blocks |
 
 `memory_soak` samples once a second. It reduces each series to its lowest value per 10 s, which excludes frames in flight, then fits a line to get a slope per hour and an R². The verdict rests on the heap in use (`heap`) and the memory outside the heap (`outside_heap`). PSS is reported for reference only: glibc keeps freed large blocks in its arenas for reuse, so PSS rises and then levels off while the heap in use stays flat.
 
@@ -155,7 +158,7 @@ Each `crossbox` case runs over three transports: `shm`, `ros` and `rclcpp`. `rcl
 
 The leak rate the soak can detect depends on how long it runs. In 45 s, the slopes of a run without a leak still wander by a few hundred MB/h, so the self-check's injected leak is about 4 GB/h; an hour can see about 10 MB/h. Confirming a slower leak takes a longer soak.
 
-### CPU: `cpu_preload`, `cpu_sustained`
+### CPU: `cpu_preload`, `cpu_sustained`, `codec`
 
 `cpu_preload` runs each start in a process of its own. For each stage (`load`, `parse_flat`, `parse_sub`, `validate`, `configure`, `ttff`, `par_first`, `par_second`), it records wall time, CPU, page faults and threads added, and reports the median and the maximum. The difference between `par_first` and `par_second` is the cost of creating a `THREADS(n)` thread pool lazily.
 
@@ -165,7 +168,17 @@ In `cpu_sustained`, the handlers do nothing, so what it measures is the framewor
 |---|---|
 | `idle_<n>blocks_<b>boxes` | CPU used per second with no data flowing (`cpu_ms_per_s`), and context switches per second (`switches_per_s`) |
 | `tax_<rate>hz` vs `bare_<rate>hz` | CPU (`cpu_us_per_msg`) and heap allocations (`allocs_per_msg`) per message over 5 hops, and the rate reached. `bare_` is plain function calls at the same pacing. A rate below target means this machine is saturated |
+| `full_<n>workers` vs `full_<n>workers_rt` | Four sources send without pause, each through 5 blocks: how many messages the box finishes per second at most (`msgs_per_s`), and the allocations per message. In `_rt` the box also has a group with `rt_priority`. The two should be close; a large difference means the group's priority slows down the other blocks |
 | `tap_<load>_<mode>` | The cost of a tap in each mode: `off` (not tapped), `publish`, `record` (`TapRecorder`, as `fw_container` records), and `mcap_none` / `mcap_lz4` / `mcap_zstd`. Look at the `fw:tap` thread's CPU and at `dropped`: `fw:tap` near 1000 ms/s means writing cannot keep up with the data |
+
+Each `codec` case is one type of message:
+
+| Metric | Meaning |
+|---|---|
+| `to_1000_ns`, `from_1000_ns` | Time to write a thousand messages as CDR, and to read them back. It is for a thousand because a small message takes only a few ns, below the comparison's noise floor |
+| `to_allocs`, `from_allocs` | Heap allocations per message |
+| `rmw_to_…`, `rmw_from_…` | The same message through `rclcpp::Serialization`, for reference |
+| `copy_1000_ns` | Time to only copy as many bytes: the floor for any serialization. Messages of several hundred KB or more should come close to it |
 
 ### Occasional CPU bursts: `cpu_burst`
 
@@ -201,7 +214,7 @@ If `B0` itself skips more than 5% of its periods, the report says so in `notes`.
 | Symptom | Cause and remedy |
 |---|---|
 | Every tail latency is several hundred µs or more | Virtualization, or a kernel without PREEMPT_RT. Check `os_baseline` under `calibrate`. Firm real-time conclusions need a physical machine |
-| G3–G6 are all `skipped` | The container lacks the `SYS_NICE`, `rtprio` or `memlock` permissions |
+| G3–G7 are all `skipped` | The container lacks the `SYS_NICE`, `rtprio` or `memlock` permissions |
 | `link: shm` loses large messages | `/dev/shm` is too small; see [Requirements](#requirements) |
 | Two `quick` runs differ widely | Other load on the host, or CPU frequency scaling. Compare `standard` runs, or several runs |
 | A thread that does only tens of µs of work (for example `fw:grp-<g>`) shows bursts of several ms, or more CPU in one window than the window is long | In a virtual machine, time the host takes from a vCPU is charged to the guest thread that was running (steal), and the burst monitor cannot tell it apart. Confirm on a physical machine |

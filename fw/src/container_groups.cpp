@@ -6,6 +6,18 @@ namespace fw {
 
 // ---- control-loop groups ----
 
+// Whether this box has threads of real-time priority: all of its own, or a group's. They take the scheduler's locks as
+// the others do (statistics, a driver), so in such a box a lock passes their priority on to who holds it
+bool Container::Core::has_realtime() const {
+    if (box.priority.realtime) return true;
+    return std::any_of(g.groups.begin(), g.groups.end(), [this](const GraphSpec::Group& gr) {
+        return gr.rt_priority && std::any_of(g.blocks.begin(), g.blocks.end(), [&](const GraphSpec::Block& b) {
+                   return internal::box_of(b) == box_name &&
+                          std::find(gr.blocks.begin(), gr.blocks.end(), b.name) != gr.blocks.end();
+               });
+    });
+}
+
 // This box's groups: their members, devices that read first, then in the order of the group's trigger connections.
 // What a member sends a device is written at once (device_write): it does not order the cycle. A member's PERIOD
 // handlers are called by the cycle, not the box's timer.
@@ -30,16 +42,15 @@ void Container::Core::build_groups() {
         }
         // Kahn's order over the trigger connections inside the group (they form no cycle)
         auto in_group = [&](const BlockRt* b) { return b->group == gr.get(); };
-        auto orders = [&](const internal::PortRef& t) {  // a trigger connection in the group, not into a device
-            const BlockRt* to = blocks[t.block].get();
-            return in_group(to) && !to->dev && to->desc->inputs[t.port].trigger != Trigger::latest;
+        auto orders = [&](const TargetRt& t) {  // a trigger connection in the group, not into a device
+            return in_group(t.b) && !t.b->dev && t.b->desc->inputs[t.port].trigger != Trigger::latest;
         };
         std::map<const BlockRt*, int> preds;
         for (BlockRt* m : members) preds[m] = 0;
         for (BlockRt* m : members)
             for (const auto& tl : m->targets)
                 for (const auto& t : tl)
-                    if (orders(t)) ++preds[blocks[t.block].get()];
+                    if (orders(t)) ++preds[t.b];
         std::deque<BlockRt*> ready;
         for (BlockRt* m : members)
             if (m->desc->device_reads()) ready.push_back(m);
@@ -50,10 +61,8 @@ void Container::Core::build_groups() {
             ready.pop_front();
             gr->order.push_back(m);
             for (const auto& tl : m->targets)
-                for (const auto& t : tl) {
-                    BlockRt* to = blocks[t.block].get();
-                    if (orders(t) && --preds[to] == 0 && !to->desc->device_reads()) ready.push_back(to);
-                }
+                for (const auto& t : tl)
+                    if (orders(t) && --preds[t.b] == 0 && !t.b->desc->device_reads()) ready.push_back(t.b);
         }
         groups.push_back(std::move(gr));
     }
@@ -74,6 +83,13 @@ void Container::Core::build_groups() {
         bp->group = gr.get();
         groups.push_back(std::move(gr));
     }
+    if (!has_realtime()) return;
+    for (auto& gp : groups) internal::inherit_priority(gp->mu);
+    for (auto& bp : blocks) {
+        internal::inherit_priority(bp->mu);
+        internal::inherit_priority(bp->health_write_mu);
+        if (bp->resource) internal::inherit_priority(bp->resource->mu);
+    }
 }
 
 void Container::Core::start_groups() {
@@ -89,6 +105,7 @@ void Container::Core::start_groups() {
         }
         gr.thread = std::thread([this, &gr] {
             internal::set_thread_name("fw:grp-" + gr.name);
+            internal::precise_timers();
             group_loop(gr);
         });
     }
@@ -138,12 +155,19 @@ void Container::Core::group_warn(GroupRt& gr, SteadyTime& last, SteadyTime now, 
 void Container::Core::group_loop(GroupRt& gr) {
     current_group() = &gr;
     apply_box_priority((gr.implicit ? "device '" : "group '") + gr.name + "'");
-    if (gr.priority.set())
-        if (auto why = apply_priority(gr.priority); !why.empty() && !gr.priority_warned) {
+    gr.raise_workers = 0;
+    if (gr.priority.set()) {
+        const std::string why = apply_priority(gr.priority);
+        if (why.empty()) gr.raise_workers = gr.priority.realtime.value_or(1) - 1;
+        if (!why.empty() && !gr.priority_warned) {
             gr.priority_warned = true;
             emit(Severity::warning, "group '" + gr.name + "': " + why + "; it runs with normal scheduling");
         }
+    }
     const std::int64_t p = gr.period_ns;
+    // A declared group starts its cycles on time: it wakes early and waits the rest awake, for up to 5% of its period
+    internal::WakeMargin margin(gr.implicit ? 0 : p / 20);
+    const bool realtime = internal::scheduling().priority > 0;
     std::int64_t next = 0, last_start = 0;
     std::unique_lock<std::mutex> lk(gr.mu);
     while (!gr.stop && !gr.ended) {
@@ -168,8 +192,15 @@ void Container::Core::group_loop(GroupRt& gr) {
             if (clock->simulated()) {  // the clock moves when /clock says so (clock_changed wakes us)
                 const auto w = gr.wakes;
                 gr.cv.wait_for(lk, std::chrono::milliseconds(5), [&] { return gr.stop || gr.wakes != w; });
-            } else {
-                gr.cv.wait_for(lk, std::chrono::nanoseconds(next - now_ros), [&] { return gr.stop; });
+            } else if (const std::int64_t left = next - now_ros; left > margin.ns()) {
+                const SteadyTime until = Steady::now() + std::chrono::nanoseconds(left - margin.ns());
+                gr.cv.wait_until(lk, until, [&] { return gr.stop; });
+                margin.woke(ns(Steady::now() - until));
+            } else {  // on the steady clock: the other one may be set back meanwhile
+                lk.unlock();
+                const bool kept = internal::wait_awake(Steady::now() + std::chrono::nanoseconds(left));
+                if (!kept && !realtime) margin.lost_cpu();
+                lk.lock();
             }
             continue;
         }
@@ -231,23 +262,27 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
             auto& hr = sp->h[k];
             if (hr.tick_pending) hr.coalesced.add();  // the last one never ran (its resource was held)
             hr.tick_pending = true;
-            hr.tick_seq = seq++;
+            hr.tick_seq = sp->seq++;
             hr.tick_stamp = stamp;
             if (ready(*sp, k)) hr.tick_runnable = Steady::now();
         }
     }
     bool ended = false;
+    std::optional<WorkerPool::Raised> raised;  // to the cycle's end, once it had to wait for a worker
     for (std::size_t k = 0; k < gr.order.size(); ++k) {
         BlockRt& b = *gr.order[k];
+        bool looked = false;  // it has to wait, and gr.wakes was `seen` before it looked again
+        std::uint64_t seen = 0;
         for (;;) {
             // Whether it waits is decided under the claim's own lock. Decided after it, a write from elsewhere that
             // ended in between would leave the device's read pending: the cycle would go on without it, its time would
             // count as seen (a lockstep step done without the reading) and the next cycle would coalesce it.
-            std::optional<Work> w;
+            WorkPtr w;
             bool waits = false;
             {
                 std::lock_guard<std::mutex> lk(b.mu);
-                w = claim_inner(b);
+                w = claim_inner(b, Steady::now());
+                if (w) outstanding.fetch_add(1);
                 // a resource held elsewhere, or a device busy with a write from elsewhere (a block outside the group,
                 // an emergency stop)
                 if (!w) waits = b.waiting_on != nullptr || (b.dev && b.running > 0 && b.h[0].tick_pending);
@@ -255,15 +290,20 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
             drain_wakes();  // as claim() does: resources whose waiters may go on now
             if (!w) {
                 if (!waits) break;
-                // The group waits for it, which shows as this cycle's time
+                // The group waits for it, which shows as this cycle's time. On a busy machine the worker that holds it
+                // might not get a CPU for milliseconds, so it runs before everything but the group
+                if (gr.raise_workers > 0 && !raised) raised.emplace(pool, gr.raise_workers);
                 std::unique_lock<std::mutex> gl(gr.mu);
-                const auto seen = gr.wakes;
-                gr.cv.wait_for(gl, std::chrono::milliseconds(1), [&] { return gr.stop || gr.wakes != seen; });
+                if (looked)
+                    gr.cv.wait_for(gl, std::chrono::milliseconds(1), [&] { return gr.stop || gr.wakes != seen; });
                 if (gr.stop) return;
+                seen = gr.wakes;  // then it looks once more: what it waits for may have been given back before this
+                looked = true;
                 continue;
             }
+            looked = false;
             const bool stop_work = w->stop.has_value();
-            const bool ok = run_in_group(std::move(*w), ended);
+            const bool ok = run_in_group(std::move(w), ended);
             if (ok || stop_work) continue;
             // A member threw: the rest of this cycle does not run, and the group's actuators stop
             gr.aborted.add();
@@ -285,7 +325,7 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
                     pending = e->actuator->pending.has_value();
                 }
                 if (pending)  // claim takes it before any command
-                    if (auto sw = claim(*e)) run_in_group(std::move(*sw), ended);
+                    if (auto sw = claim(*e)) run_in_group(std::move(sw), ended);
             }
             if (ended) gr.ended = true;
             return;
@@ -294,49 +334,18 @@ void Container::Core::run_cycle(GroupRt& gr, Time stamp) {
     if (ended) gr.ended = true;
 }
 
-// One work of a member on the group's thread (run(), without going on to downstream): what it sends to the group
-// waits in their queues for their turn in this cycle; what it sends elsewhere is dispatched as usual. False: it threw.
-bool Container::Core::run_in_group(Work w, bool& ended) {
-    BlockRt& b = *w.b;
-    auto outs = execute(w);
-    release_resources(w);
-    std::vector<BlockRt*> affected;
-    for (std::size_t j = 0; j < outs.size(); ++j) {
-        if (!outs[j]) continue;
-        check_not_ended(b, j);
-        record_output(b, j, *outs[j]);
-        send_remote(b, j, *outs[j]);
-        for (const auto& ref : b.targets[j]) {
-            BlockRt* t = deliver(ref, *outs[j]);
-            if (t && t->group != b.group && std::find(affected.begin(), affected.end(), t) == affected.end())
-                affected.push_back(t);
-        }
-    }
-    if (w.sample_eos) {  // a device's data ended: this cycle finishes, then no more
-        ended = true;
-        driver_ended(b);
-    }
-    bool restart_now = false;
-    EosFlux flux(*this);
-    {
-        std::lock_guard<std::mutex> lk(b.mu);
-        --b.running;
-        if (b.h_running[w.h] > 0) --b.h_running[w.h];
-        if (b.running == 0) b.running_h = -1;
-        if (b.running == 0 && b.restart == BlockRt::Restart::idle) {
-            b.restart = BlockRt::Restart::running;
-            ++b.running;
-            restart_now = true;
-        }
-    }
-    if (restart_now) post_restart(b);
-    for (BlockRt* t : affected)
-        if (auto nw = claim(*t)) post(std::move(*nw));
-    if (eos_may_move(b)) eos_eval_at({&b});
-    if (eos_check) eos_check_now("a handler finished", &b, 1);
-    flux.end();
-    finished_one();
-    return w.ok;
+// One work of a member on the group's thread: what it sends to the group waits in their queues for their turn in this
+// cycle; what it sends elsewhere is dispatched as usual. False: it threw.
+bool Container::Core::run_in_group(WorkPtr w, bool& ended) {
+    execute(*w);
+    const bool ok = w->ok;
+    ended = ended || w->sample_eos;  // a device's data ended: this cycle finishes, then no more
+    Claims next;
+    next.place = true;
+    finish(std::move(w), next);
+    for (std::size_t i = 0; i < next.list.size(); ++i)
+        if (next.list[i].w) post(std::move(next.list[i].w));
+    return ok;
 }
 
 void Container::Core::start_drivers() {
@@ -355,6 +364,7 @@ void Container::Core::start_driver(BlockRt& block) {
     auto self = shared_from_this();
     b->driver = std::thread([self, b] {
         internal::set_thread_name("fw:drv-" + b->name);
+        internal::precise_timers();
         self->apply_box_priority("driver '" + b->name + "'");
         DriverCtx ctx(self, b);
         std::string why;

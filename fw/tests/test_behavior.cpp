@@ -1345,12 +1345,8 @@ TEST_CASE(subtree_keys_have_aliases) {
 }
 
 TEST_CASE(behavior_messages_cdr) {
-    std::vector<std::uint8_t> out;
-    auto sink = [](void* c, const std::uint8_t* d, std::size_t n) {
-        static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
-    };
     fw::BtStatus st{Status::FAILURE, 7, 3};
-    fw::detail::bt_status_codec()->to_cdr(&st, nullptr, sink, &out);
+    const std::vector<std::uint8_t> out = fw::to_cdr(*fw::detail::bt_status_codec(), &st);
     const std::vector<std::uint8_t> want{0, 1, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0,
                                          0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0};
     CHECK(out == want);  // uint8, then uint64s aligned to 8 (after the encapsulation header)

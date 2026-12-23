@@ -1029,6 +1029,11 @@ public:
     // false when the box is not active: nothing was queued. With depth items waiting, the oldest is given up: its
     // `dropped` runs instead of its work, on the calling thread.
     bool post_ingress(IngressLane& lane, std::function<void()> work, std::function<void()> dropped);
+    // The lane's turn on the calling thread, for work that takes less than waking a worker for it; leave_ingress()
+    // ends it. In between it counts as unfinished work, and what is posted to the lane waits.
+    // false: the box is not active, or the lane is at work or has items waiting, which come first
+    bool enter_ingress(IngressLane& lane);
+    void leave_ingress(IngressLane& lane);
     // qos_incompatible also reports the boundary block degraded, with detail (the offending QoS policy)
     void note_ros_in(std::size_t ros_in, RosEvent e, const std::string& detail = {});
     void note_ros_out(std::size_t ros_out, RosEvent e, const std::string& detail = {});

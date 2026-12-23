@@ -29,12 +29,15 @@
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
+#include "ros_test.hpp"
 
 using namespace std::chrono_literals;
 using Int32 = std_msgs::msg::Int32;
 
 namespace {
 
+using fwtest::Node;
+using fwtest::Spinner;
 using fwtest::wait_until;
 
 std::atomic<int> eos_calls{0}, double_eos{0}, after_eos{0}, sink_got{0};
@@ -103,9 +106,9 @@ struct ZTick : Inst {  // a trigger and a PERIOD
         use();
         y = x;
     }
-    void on_tick(Int32& t) {
+    void on_tick(fw::Optional<Int32>& t) {
         use();
-        t.data = 0;
+        if (go) t = Int32{};  // before, the box it is for may not be active yet and turns it away
     }
     void on_eos() { end(); }
 };
@@ -154,21 +157,6 @@ FW_REGISTER_ALGORITHM_CLASS(ZSink, ON(("x", Int32, trigger, ZQ), &ZSink::on_x), 
 FW_REGISTER_ALGORITHM_CLASS(ZLoose, ON(("x", Int32, trigger, ZQ), &ZLoose::on_x), ON_EOS(&ZLoose::on_eos));
 
 namespace {
-
-using Node = std::shared_ptr<fw::ros::BoxNode>;
-
-struct Spinner {  // spins the nodes for the life of the object
-    rclcpp::executors::MultiThreadedExecutor exec{rclcpp::ExecutorOptions(), 4};
-    std::thread th;
-    explicit Spinner(const std::vector<Node>& nodes) {
-        for (const auto& n : nodes) exec.add_node(n->get_node_base_interface());
-        th = std::thread([this] { exec.spin(); });
-    }
-    ~Spinner() {
-        exec.cancel();
-        th.join();
-    }
-};
 
 struct Out {
     std::string port;  // "block.port"

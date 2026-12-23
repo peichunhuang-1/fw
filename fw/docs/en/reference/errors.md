@@ -60,7 +60,7 @@ Messages without `fw:`:
 | `link applies to connections between boxes` | `link` is written on a connection within a box, a call connection or a URI |
 | `... through one subscription, so they travel alike; write the same link on both` | Several inputs of one box connected to the same output share one subscription, so their `link` must be the same (or absent on all) |
 | `the boxes run with different profiles (fw_container --profile)` | The boxes of one run use different profiles; the receiving block is in error |
-| `the shared memory link: no room for ... bytes of shared memory` | `/dev/shm` is too small; give the container `--ipc=host` (the development container of `fw new` has it) or `--shm-size`, or write that connection as `link: ros` |
+| `no room for ... bytes of shared memory` | `/dev/shm` is too small. At configure the box does not start; while it runs, the message is lost, or a receiver that lags loses its oldest ones. Give the container `--ipc=host` (the development container of `fw new` has it) or `--shm-size`, or write that connection as `link: ros` |
 | `unknown key 'x' in block 'y' (did you mean 'z'?)` | A misspelled key |
 | `no filesystem plugin for x://` | A wrong prefix, a plugin not compiled in, or a quoted URI |
 | `carries the in-process type ... which cannot cross boxes` | An in-process type crosses boxes |

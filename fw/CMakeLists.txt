@@ -272,8 +272,8 @@ if(rclcpp_lifecycle_FOUND)
   find_package(ament_index_cpp REQUIRED)
   find_package(sensor_msgs REQUIRED)
   add_library(fw_ros SHARED src/ros/box_node.cpp src/ros/envelope.cpp src/ros/tap_recorder.cpp src/ros/mcap_player.cpp
-                     src/ros/fs_writers.cpp src/ros/shm_ring.cpp src/ros/sim_types.cpp
-                     src/ros/sim_world.cpp)
+                     src/ros/fs_writers.cpp src/ros/mcap_file.cpp src/ros/crc32.cpp src/ros/shm_ring.cpp
+                     src/ros/sim_types.cpp src/ros/sim_world.cpp)
   target_include_directories(fw_ros PUBLIC ${rclcpp_INCLUDE_DIRS} ${rclcpp_lifecycle_INCLUDE_DIRS}
                              ${rosidl_typesupport_introspection_cpp_INCLUDE_DIRS} ${tf2_msgs_INCLUDE_DIRS}
                              ${geometry_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
@@ -415,9 +415,6 @@ if(BUILD_TESTING)
   # Suite 3B: fw's own sustained CPU; with fw_ros: the real TapRecorder and mcap writers with each compression
   add_executable(bench_cpu_sustained bench/bench_cpu_sustained.cpp)
   target_link_libraries(bench_cpu_sustained PRIVATE fw_graph)
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11)
-    target_compile_options(bench_cpu_sustained PRIVATE -Wno-mismatched-new-delete)  # its operator new / delete pair
-  endif()
   if(TARGET fw_ros)
     fw_link_unique(bench_cpu_sustained PRIVATE fw_ros ${FW_MCAP_TARGET})
     target_compile_definitions(bench_cpu_sustained PRIVATE FW_BENCH_ROS)
@@ -481,6 +478,13 @@ if(BUILD_TESTING)
   target_link_libraries(test_threads PRIVATE fw_core)
   add_test(NAME threads COMMAND test_threads)
 
+  add_executable(test_containers tests/test_containers.cpp)
+  target_link_libraries(test_containers PRIVATE fw_core)
+  add_test(NAME containers COMMAND test_containers)
+  add_executable(test_memory tests/test_memory.cpp)
+  target_link_libraries(test_memory PRIVATE fw_core)
+  add_test(NAME memory COMMAND test_memory)
+
   add_executable(test_bench_common tests/test_bench_common.cpp)  # the benchmark suite's instruments (bench/bench_common.hpp)
   target_link_libraries(test_bench_common PRIVATE fw_core)
   add_test(NAME bench_common COMMAND test_bench_common)
@@ -521,6 +525,9 @@ if(BUILD_TESTING)
   add_executable(test_group tests/test_group.cpp)
   target_link_libraries(test_group PRIVATE fw_core)
   add_test(NAME group COMMAND test_group)
+  add_executable(test_group_rt tests/test_group_rt.cpp)
+  target_link_libraries(test_group_rt PRIVATE fw_core)
+  add_test(NAME group_rt COMMAND test_group_rt)
   add_executable(test_device tests/test_device.cpp)
   target_link_libraries(test_device PRIVATE fw_graph)  # fw_graph: config:// (its parameters)
   add_test(NAME device COMMAND test_device)
@@ -820,11 +827,18 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME ros_types COMMAND test_ros_types)
 
+    # Suite 3C: what a message costs to and from CDR, per type, next to the RMW's own serialization; not a ctest
+    add_executable(bench_codec bench/bench_codec.cpp)
+    target_include_directories(bench_codec PRIVATE ${FW_TEST_MSG_INCLUDES})
+    fw_link_unique(bench_codec PRIVATE fw_ros ${FW_TEST_MSG_LIBS})
+
     # The shared memory link between boxes
     add_executable(test_shm_ring tests/test_shm_ring.cpp)
     target_link_libraries(test_shm_ring PRIVATE fw_ros)
     add_test(NAME shm_ring COMMAND test_shm_ring)
     set_tests_properties(shm_ring PROPERTIES TIMEOUT 60)
+    add_test(NAME shm_ring_full COMMAND test_shm_ring --full)
+    set_tests_properties(shm_ring_full PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 
     # Cross-box connections over DDS: needs fw_msgs built and sourced (fw/docker/test.sh does both)
     find_package(fw_msgs QUIET)
@@ -862,8 +876,6 @@ if(BUILD_TESTING)
     # ROS boundary blocks against external nodes: also needs the test-only fw_test_msgs
     find_package(fw_test_msgs QUIET)
     if(fw_msgs_FOUND AND geometry_msgs_FOUND AND fw_test_msgs_FOUND)
-      add_executable(bench_send bench/bench_send.cpp)  # not a ctest: run in a Release build
-      fw_link_unique(bench_send PRIVATE fw_ros)
       add_executable(test_ros_boundary tests/test_ros_boundary.cpp)
       target_include_directories(test_ros_boundary PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS}
                                  ${fw_test_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
@@ -876,6 +888,19 @@ if(BUILD_TESTING)
       add_test(NAME ros_boundary COMMAND test_ros_boundary)
       set_tests_properties(ros_boundary PROPERTIES TIMEOUT 180)
 
+      # The messages as fw writes them against each RMW there is
+      add_executable(test_ros_cdr tests/test_ros_cdr.cpp)
+      target_include_directories(test_ros_cdr PRIVATE ${FW_TEST_MSG_INCLUDES})
+      fw_link_unique(test_ros_cdr PRIVATE fw_ros ament_index_cpp::ament_index_cpp ${FW_TEST_MSG_LIBS}
+                            ${fw_test_msgs_LIBRARIES})
+      foreach(rmw cyclonedds fastrtps)
+        find_package(rmw_${rmw}_cpp QUIET)
+        if(rmw_${rmw}_cpp_FOUND)
+          add_test(NAME ros_cdr_${rmw} COMMAND test_ros_cdr)
+          set_tests_properties(ros_cdr_${rmw} PROPERTIES TIMEOUT 60 ENVIRONMENT "RMW_IMPLEMENTATION=rmw_${rmw}_cpp")
+        endif()
+      endforeach()
+
       add_executable(test_ros_tf tests/test_ros_tf.cpp)
       target_include_directories(test_ros_tf PRIVATE ${FW_TEST_MSG_INCLUDES})
       fw_link_unique(test_ros_tf PRIVATE fw_tf ${FW_TEST_MSG_LIBS})
@@ -887,6 +912,11 @@ if(BUILD_TESTING)
       fw_link_unique(test_ros_tap PRIVATE fw_ros ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
       add_test(NAME ros_tap COMMAND test_ros_tap)
       set_tests_properties(ros_tap PROPERTIES TIMEOUT 180)
+
+      add_executable(test_mcap_file tests/test_mcap_file.cpp)
+      fw_link_unique(test_mcap_file PRIVATE fw_ros mcap_vendor::mcap)
+      add_test(NAME mcap_file COMMAND test_mcap_file)
+      set_tests_properties(mcap_file PROPERTIES TIMEOUT 120)
 
       add_executable(test_ros_writers tests/test_ros_writers.cpp)
       target_include_directories(test_ros_writers PRIVATE ${geometry_msgs_INCLUDE_DIRS})
@@ -1058,7 +1088,7 @@ endif()
 # the docs' and these, which run no box: a new test has it until it is named here.
 set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
 manifest_ros|rules|line_ends|full_disk|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
-graph_file|runtime_dir|stats_json|text|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
+graph_file|runtime_dir|stats_json|text|memory|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
   set(fw_domain 1)

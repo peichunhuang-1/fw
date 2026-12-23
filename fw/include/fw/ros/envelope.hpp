@@ -30,11 +30,19 @@ struct EnvelopeView {
 // This process's run id: random, drawn once per process, never 0
 std::uint64_t process_run_id();
 
-// Writes a whole envelope into out (seq 0; set it with set_envelope_seq just before publishing)
+// The size of an envelope whose payload has `size` bytes
+std::size_t envelope_size(std::string_view type, std::size_t size);
+// Writes an envelope up to its payload (seq 0; set it with set_envelope_seq just before publishing) at `to`, which has
+// room for all of it. Returns where the payload goes
+std::uint8_t* open_envelope(std::uint8_t* to, std::int64_t stamp, std::uint64_t run, std::string_view type,
+                            std::size_t size);
+// A whole envelope
 void encode_envelope(rclcpp::SerializedMessage& out, std::int64_t stamp, std::uint64_t run, std::string_view type,
                      const std::uint8_t* payload, std::size_t size);
+void set_envelope_seq(std::uint8_t* envelope, std::uint64_t seq);
 void set_envelope_seq(rclcpp::SerializedMessage& msg, std::uint64_t seq);
 // False when the bytes are not a well-formed envelope
+bool decode_envelope(const std::uint8_t* data, std::size_t size, EnvelopeView& out);
 bool decode_envelope(const rclcpp::SerializedMessage& in, EnvelopeView& out);
 
 // fw_msgs/msg/Flow: a box's cross-box outputs and whether each ended, by hand like the envelope

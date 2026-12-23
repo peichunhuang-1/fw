@@ -20,8 +20,9 @@
 //                      receiver saw, and /dev/shm/fw.* left behind once every process has ended. Their window is at
 //                      least 9 s, so that the new process has about 6 s to come back
 //
-// The shared memory link sizes its ring by the messages (8 slots): 8 MB messages need about 70 MB of /dev/shm, which a
-// container gives only when asked (Docker: --shm-size=1g); a smaller /dev/shm is noted in the report.
+// The shared memory link takes two or three messages of /dev/shm while the receiver keeps up, and twice its queue
+// length (8) when it does not: with 8 MB messages more than a container gives unless asked (Docker: --shm-size=1g). A
+// smaller /dev/shm is noted in the report.
 //
 // Per case: latency (p50 / p95 / p99 / p99.9 / max), inter-arrival jitter (|gap - period|), messages sent in the
 // window and received (the loss ratio), and throughput (MB/s received). Memory (Suite 2A): each process's PSS
@@ -69,6 +70,7 @@
 #include "bench_common.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
+#include "../src/memory.hpp"
 
 extern char** environ;
 
@@ -261,6 +263,7 @@ void write_result() {
 
 // A process of the case: its box (fw) or its plain node (rclcpp), until the parent says stop
 int run_process() {
+    if (R.transport != "rclcpp") fw::internal::keep_freed_memory();  // as fw_container; a plain node has glibc's way
     rclcpp::init(0, nullptr);
     std::thread window(watch_window);
     window.detach();

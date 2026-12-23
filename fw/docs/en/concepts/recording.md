@@ -55,6 +55,10 @@ Recordings are self-describing: each file includes the graph file, tree files, r
 
 While recording, a file is named `.mcap.partial` and is renamed to `.mcap` only on a normal exit. The recorder writes data to disk at least once per second, so even if the process is killed, only about the last second is lost; the remaining `.partial` file is repaired with `fw rec recover`.
 
+When the disk is full, the messages that do not fit are lost, but the box keeps running: the first failure is logged, and later ones are added to the failure count in the tap's statistics. Recording continues once there is space again, and the file stays intact.
+
+The data is compressed with zstd. A large message (768 KB or more, such as a camera image) that would shrink by less than a fifth is stored as it is, to save CPU.
+
 Sessions are managed with `fw rec` and specified by full name or a unique prefix:
 
 ```bash

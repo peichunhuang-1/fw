@@ -65,15 +65,16 @@ FW_REGISTER_DRIVER(feed, OUTPUTS(("out", int)));
 namespace {
 
 std::atomic<int> slow_ms{0};  // the conversion takes this long
-void counter_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink sink, void* ctx) {
+std::size_t counter_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
     if (const int ms = slow_ms.load()) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     const int v = static_cast<const Counter*>(p)->n;
-    sink(ctx, reinterpret_cast<const std::uint8_t*>(&v), sizeof(int));
+    return fw::place_bytes(place, ctx, &v, sizeof v);
 }
-void grid_view_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink sink, void* ctx) {  // the view: its size
+// The view: its size
+std::size_t grid_view_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
     if (const int ms = slow_ms.load()) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     const int v = static_cast<int>(static_cast<const Grid*>(p)->size());
-    sink(ctx, reinterpret_cast<const std::uint8_t*>(&v), sizeof(int));
+    return fw::place_bytes(place, ctx, &v, sizeof v);
 }
 std::shared_ptr<void> no_from_cdr(const std::uint8_t*, std::size_t, fw::Time*) { return nullptr; }
 const fw::WireCodec counter_codec{&counter_to_cdr, &no_from_cdr};

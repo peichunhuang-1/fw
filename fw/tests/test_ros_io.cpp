@@ -112,8 +112,8 @@ FW_REGISTER_ALGORITHM_CLASS(PeriodEos, ON_PERIOD(1s, &PeriodEos::on_tick), ON_EO
 
 namespace {
 
-void int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink s, void* ctx) {
-    s(ctx, static_cast<const std::uint8_t*>(p), sizeof(int));
+std::size_t int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
+    return fw::place_bytes(place, ctx, p, sizeof(int));
 }
 std::shared_ptr<void> int_from_cdr(const std::uint8_t* d, std::size_t, fw::Time*) {
     auto v = std::make_shared<int>();
@@ -411,6 +411,54 @@ TEST_CASE(ingress_lane_drops_the_oldest_over_its_depth) {
         CHECK((ran == std::vector<int>{3, 4}));
         CHECK((dropped == std::vector<int>{1, 2}));
     }
+    c.shutdown();
+}
+
+// A thread that enters a lane is its worker until it leaves: one at a time, what is posted meanwhile waits, and the box
+// is not quiescent
+TEST_CASE(ingress_lane_entered_by_a_thread) {
+    fw::Container c(input_graph(), {std::make_shared<FakeClock>(), {}});
+    CHECK(c.configure() == fw::Result::ok);
+    auto l = c.ingress_lane(10);
+    CHECK(!c.enter_ingress(*l));  // inactive
+    CHECK(c.activate() == fw::Result::ok);
+    CHECK(c.enter_ingress(*l));
+    CHECK(!c.enter_ingress(*l));
+    std::mutex mu;
+    std::vector<int> ran;
+    std::atomic<bool> started{false}, release{false};
+    CHECK(c.post_ingress(
+        *l,
+        [&] {
+            started = true;
+            wait_for([&] { return release.load(); }, 5000ms);
+        },
+        [] {}));
+    for (int i = 0; i < 5; ++i)
+        CHECK(c.post_ingress(
+            *l,
+            [&, i] {
+                std::lock_guard<std::mutex> lk(mu);
+                ran.push_back(i);
+            },
+            [] {}));
+    std::this_thread::sleep_for(50ms);
+    CHECK(!started);
+    c.leave_ingress(*l);
+    CHECK(wait_for([&] { return started.load(); }));
+    CHECK(!c.enter_ingress(*l));  // a worker is at it, and items wait
+    release = true;
+    CHECK(c.wait_quiescent(2s));
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK((ran == std::vector<int>{0, 1, 2, 3, 4}));
+    }
+    CHECK(wait_for([&] { return c.enter_ingress(*l); }));  // the worker leaves just after its last item
+    CHECK(!c.wait_quiescent(50ms));                        // nothing waits, but the thread that entered is at work
+    c.leave_ingress(*l);
+    CHECK(c.wait_quiescent(2s));
+    CHECK(c.deactivate() == fw::Result::ok);
+    CHECK(!c.enter_ingress(*l));
     c.shutdown();
 }
 

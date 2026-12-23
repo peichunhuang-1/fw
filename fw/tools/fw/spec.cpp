@@ -1702,11 +1702,17 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
     }
     if (r.kind != "algorithm") return out;
     const auto uses = cat(latest, resources);
+    auto timer = [&] {
+        if (period.empty()) return;
+        out.push_back(handler("period", "on_period", {}, use_list(uses), outputs, period));
+        out.back().catchup = r.period_catchup;
+    };
     if (actuator) {
         if (!r.call_operator)  // operator() takes its one command
             for (const auto& i : r.inputs)
                 if (i.role != "latest")
                     out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(uses), outputs));
+        timer();
         services(r, uses, outputs, out);
         if (!r.emergencies.empty())
             out.push_back(
@@ -1721,10 +1727,7 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
             out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(uses), outputs));
     if (const auto syncs = port_names(r.inputs, "sync"); !syncs.empty())
         out.push_back(handler("sync", "on_synced", syncs, use_list(uses), outputs));
-    if (!period.empty()) {
-        out.push_back(handler("period", "on_period", {}, use_list(uses), outputs, period));
-        out.back().catchup = r.period_catchup;
-    }
+    timer();
     services(r, uses, outputs, out);
     return out;
 }

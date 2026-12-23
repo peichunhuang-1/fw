@@ -279,6 +279,23 @@ SPECS = [
     },
     {
         "kind": "algorithm",
+        "name": "ActTimer",
+        "inputs": [{"name": "cmd", "type": T("fw/float64")}, {"name": "hw", "type": T("fw/int32"), "role": "latest"}],
+        "outputs": [{"name": "out", "type": T("fw/float64"), "device": True}, {"name": "log", "type": T("fw/string")}],
+        "handlers": [
+            {"kind": "data", "triggers": ["cmd"], "uses": [{"port": "hw"}], "emits": ["out"]},
+            {"kind": "period", "period": 20000000, "catchup": True, "method": "report", "emits": ["log"]},
+        ],
+    },
+    {
+        "kind": "algorithm",
+        "name": "ActPeriod",
+        "inputs": [{"name": "cmd", "type": T("fw/float64")}],
+        "outputs": [{"name": "out", "type": T("fw/float64"), "device": True}],
+        "period": {"period": 10000000},
+    },
+    {
+        "kind": "algorithm",
         "name": "ActOp",
         "form": "class",
         "inputs": [

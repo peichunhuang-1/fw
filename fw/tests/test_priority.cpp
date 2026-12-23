@@ -56,18 +56,6 @@ void tick_driver(fw::DriverContext& ctx) {
     while (ctx.sleep_for(5ms)) {}
 }
 
-bool realtime_permitted() {
-#if defined(__linux__)
-    fw::BoxPriority p;
-    p.realtime = 10;
-    std::string why;
-    std::thread([&] { why = fw::apply_priority(p); }).join();
-    return why.empty();
-#else
-    return false;
-#endif
-}
-
 fw::GraphSpec graph(const fw::BoxPriority& p) {
     fw::GraphSpec g;
     g.box("rt").priority = p;
@@ -88,7 +76,7 @@ TEST_CASE(realtime_box) {
     p.realtime = 42;
     Logs logs;
     fw::Container c(graph(p), {nullptr, logs.sink(), "rt"});
-    if (denied_mode || !realtime_permitted()) {
+    if (denied_mode || !fwtest::realtime_permitted()) {
 #if defined(__linux__)
         CHECK(c.configure() == fw::Result::error);
         CHECK(logs.has("box 'rt': priority: cannot use realtime scheduling (SCHED_FIFO 42)"));

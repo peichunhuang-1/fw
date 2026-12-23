@@ -58,8 +58,8 @@ struct Motor {
     void safe_stop(fw::StopReason, fw::Optional<int>& out) { out = 0; }
 };
 
-void int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink sink, void* ctx) {
-    sink(ctx, static_cast<const std::uint8_t*>(p), sizeof(int));
+std::size_t int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
+    return fw::place_bytes(place, ctx, p, sizeof(int));
 }
 std::shared_ptr<void> no_from_cdr(const std::uint8_t*, std::size_t, fw::Time*) { return nullptr; }
 const fw::WireCodec int_codec{&int_to_cdr, &no_from_cdr};

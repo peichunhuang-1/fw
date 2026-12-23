@@ -42,6 +42,7 @@ namespace shm {
 class Doorbell;
 class Reader;
 class Writer;
+struct Message;
 }  // namespace shm
 
 // The shared memory segments the process pid made for box; fw_container's outer process calls
@@ -98,7 +99,7 @@ private:
         RemoteEndpoint ep;
         std::shared_ptr<rclcpp::GenericPublisher> pub;  // none when no connection of it goes over DDS
         std::shared_ptr<shm::Writer> ring;              // none when none goes over the shared memory link
-        bool ring_failed = false;                       // a write failed (logged once), under mu
+        bool ring_failed = false;                       // it had no room (logged once), under mu
         std::mutex mu;  // seq and publish together, so the sequence follows the publish order
         std::uint64_t seq = 0;
         bool ended = false;  // EOS, guarded by flow_mu_
@@ -107,7 +108,7 @@ private:
         RemoteEndpoint ep;
         std::size_t index = 0;
         std::shared_ptr<rclcpp::GenericSubscription> sub;
-        // Deserialized and delivered on the box's workers, in order
+        // Deserialized and delivered on the box's workers, in order; a small one where it was received
         std::shared_ptr<IngressLane> lane;
         bool type_logged = false;
         struct Seen {  // a message's place: its sender's run and its number in it
@@ -140,7 +141,8 @@ private:
         RosEndpoint ep;
         std::size_t index = 0;
         std::shared_ptr<rclcpp::GenericSubscription> sub;
-        // Deserialized on the box's workers, in order: a large message does not hold up other topics
+        // Deserialized on the box's workers, in order: a large message does not hold up other topics. A small one
+        // where it was received
         std::shared_ptr<IngressLane> lane;
     };
 
@@ -172,9 +174,13 @@ private:
     void stop_shm();
     // On the data executor thread (a ring's: the shm thread): the envelope's header and loss; the rest goes to the
     // input's lane. last: the message before it on the same subscription or attachment
-    void receive(const std::shared_ptr<In>& in, In::Seen& last, std::shared_ptr<rclcpp::SerializedMessage> m);
-    // On a worker (or inline when the box is not active): deserialize, deliver, note it seen (EOS)
-    void deliver(In& in, const rclcpp::SerializedMessage& m);
+    void receive(const std::shared_ptr<In>& in, In::Seen& last, shm::Message m);
+    // Delivers a small message of an input (RosIn, In) on this thread, which takes less than waking a worker for it.
+    // false: it did not, since the type's TypeAdapter would run here, or messages of the input before it wait
+    template <class Input, class Deliver>
+    bool deliver_here(const Input& in, std::size_t size, Deliver&& deliver);
+    // On a worker (or inline, deliver_here or when the box is not active): deserialize, deliver, note it seen (EOS)
+    void deliver(In& in, const shm::Message& m);
     void send_ros(std::size_t i, const AnyMsg& msg);
     // At configure, or for a transient_local input at activate (its publishers' last messages come then)
     void subscribe_ros(const std::shared_ptr<RosIn>& in);

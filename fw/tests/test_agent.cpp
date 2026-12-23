@@ -606,7 +606,7 @@ fw::GraphSpec gained() {
     g.add("r", "regain_wired");
     return g;
 }
-void int_to_cdr(const void*, const fw::Time*, fw::WireCodec::Sink, void*) {}
+std::size_t int_to_cdr(const void*, const fw::Time*, fw::WireCodec::Place, void*) { return 0; }
 std::shared_ptr<void> no_from_cdr(const std::uint8_t*, std::size_t, fw::Time*) { return nullptr; }
 const fw::WireCodec fake_codec{&int_to_cdr, &no_from_cdr};
 }  // namespace
@@ -729,9 +729,9 @@ TEST_CASE(a_tap_switch_goes_through_and_a_refusal_comes_back_as_it_is) {
 }
 
 namespace {
-void gain_to_cdr(const void* g, const fw::Time*, fw::WireCodec::Sink sink, void* ctx) {
+std::size_t gain_to_cdr(const void* g, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
     const double k = static_cast<const Gain*>(g)->k;
-    sink(ctx, reinterpret_cast<const std::uint8_t*>(&k), sizeof k);
+    return fw::place_bytes(place, ctx, &k, sizeof k);
 }
 const fw::WireCodec gain_codec{&gain_to_cdr, &no_from_cdr};
 

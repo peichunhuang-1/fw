@@ -105,20 +105,20 @@ bool Container::Core::run_lifecycle(HandlerKind kind) {
         if (b.actuator && kind == HandlerKind::deactivate) safe_stop_now(b, StopReason::deactivate);  // drained
         for (std::size_t k = 0; k < b.h.size(); ++k) {
             if (b.h[k].d->kind != kind) continue;
-            Invocation inv;
-            inv.stamp = clock->now();
+            Work w;
+            w.h = k;
+            w.stamp = clock->now();
             // Configure-time detection: callbacks run one at a time, so the change is this block's;
             // fw::parallel_for pools are the framework's and do not count
             const bool measure = (kind == HandlerKind::configure || kind == HandlerKind::activate) &&
                                  configure_detection();
             const std::int64_t t0 = measure ? internal::process_threads() : 0, f0 = fw_threads;
-            std::string error;
-            const bool done = call_held(b, k, inv, false, error);  // no data flows now: no version is sent
+            const bool done = call_held(b, w, false);  // no data flows now: no version is sent
             ok = done && ok;
             // Transitions that cannot be undone go on; the block reports error. After cleanup the block
             // is gone, so the box keeps it until it is activated again.
             if (!done && (kind == HandlerKind::deactivate || kind == HandlerKind::cleanup)) {
-                const std::string why = b.h[k].d->name + " threw: " + error;
+                const std::string why = b.h[k].d->name + " threw: " + w.error;
                 set_health(b, HealthSource::lifecycle, Health::error, why);
                 if (kind == HandlerKind::cleanup) {
                     std::lock_guard<std::mutex> bl(box_health_mu);

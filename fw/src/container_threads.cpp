@@ -2,6 +2,8 @@
 // sections "threads" and "timers and blocking detection", which container_core.hpp declares in this order.
 #include "container_core.hpp"
 
+#include <numeric>
+
 namespace fw {
 
 // ---- threads ----
@@ -144,16 +146,6 @@ void Container::Core::check_threads() {
     thread_over = over;
 }
 
-void Container::Core::deliver_and_post(const std::vector<internal::PortRef>& refs, const AnyMsg& msg) {
-    std::vector<BlockRt*> affected;
-    for (const auto& ref : refs) {
-        BlockRt* t = deliver(ref, msg);
-        if (t && std::find(affected.begin(), affected.end(), t) == affected.end()) affected.push_back(t);
-    }
-    for (BlockRt* t : affected)
-        if (auto w = claim(*t)) post(std::move(*w));
-}
-
 bool Container::Core::wait_quiescent_until(SteadyTime deadline) {
     return wait_counter_zero(outstanding, idle_mu, idle_cv, deadline);
 }
@@ -259,7 +251,7 @@ std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
                 } else if (now_ros >= hr.next_tick_ns) {
                     auto fire = [&](Time stamp) {
                         hr.tick_pending = true;
-                        hr.tick_seq = seq++;
+                        hr.tick_seq = b.seq++;
                         hr.tick_stamp = stamp;
                         if (ready(b, k)) hr.tick_runnable = now;
                         ticked = true;
@@ -281,7 +273,7 @@ std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
             }
         }
         if (ticked)
-            if (auto w = claim(b)) post(std::move(*w));
+            if (auto w = claim(b)) post(std::move(w));
     }
     ticks_next_ns = next_ns ? *next_ns : 0;
     ticks_seen_ns = now_ros;  // every tick due by now is posted, or pending behind work that is
@@ -318,16 +310,22 @@ void Container::Core::detect_blocking(SteadyTime now) {
                 if (!in.track) continue;
                 const bool explicit_wait = in.max_wait.has_value();
                 const std::size_t needed = explicit_wait ? 1 : std::max<std::size_t>(box.detection_min_samples, 2);
-                if (in.samples.size() < needed) {
-                    if (in.samples.empty()) {  // nothing to judge yet: restart the arrival span
+                if (in.waits.size() < needed) {
+                    if (in.waits.empty()) {  // nothing to judge yet: restart the arrival span
                         in.arrivals = 0;
                         in.samples_since = now;
                     }
                     continue;  // keep accumulating
                 }
-                std::deque<Sample> held;
-                held.swap(in.samples);
-                in.records = 0;
+                // What was kept goes with this judgement; the lists' memory stays for the next one
+                struct Emptied {
+                    InputRt& in;
+                    ~Emptied() {
+                        in.waits.clear();
+                        in.others.assign(in.others.size(), 0);
+                        in.records = 0;
+                    }
+                } emptied{in};
                 const SteadyTime span_from = in.samples_since;
                 const std::uint64_t arrivals = in.arrivals;
                 const SteadyTime first = in.first_arrival, last = in.last_arrival;
@@ -341,24 +339,15 @@ void Container::Core::detect_blocking(SteadyTime now) {
                     if (arrivals < 2) continue;
                     allowed = static_cast<double>(ns(last - first)) / static_cast<double>(arrivals - 1);
                 }
-                std::vector<std::int64_t> waits;
-                std::vector<std::int64_t> other(b.h.size(), 0);
-                std::int64_t total_wait = 0;
-                for (const auto& smp : held) {
-                    waits.push_back(smp.wait_ns);
-                    total_wait += smp.wait_ns;
-                    for (std::size_t k = 0; k < smp.busy_ns.size(); ++k) other[k] += smp.busy_ns[k];
-                }
+                auto& waits = in.waits;
+                const std::int64_t total_wait = std::accumulate(waits.begin(), waits.end(), std::int64_t{0});
                 std::sort(waits.begin(), waits.end());
                 const std::size_t idx = (waits.size() * 95 + 99) / 100 - 1;
                 const double p95 = static_cast<double>(waits[std::min(idx, waits.size() - 1)]);
                 if (p95 <= allowed) continue;
-                std::size_t dom = 0;
-                std::int64_t other_total = 0;
-                for (std::size_t k = 0; k < other.size(); ++k) {
-                    other_total += other[k];
-                    if (other[k] > other[dom]) dom = k;
-                }
+                const std::int64_t other_total = std::accumulate(in.others.begin(), in.others.end(), std::int64_t{0});
+                const auto dom = static_cast<std::size_t>(std::max_element(in.others.begin(), in.others.end()) -
+                                                          in.others.begin());
                 if (total_wait <= 0 || other_total * 2 < total_wait) continue;  // not mainly other handlers
                 in.blocking_warnings.add();
                 const auto& dh = b.h[dom];
@@ -373,7 +362,7 @@ void Container::Core::detect_blocking(SteadyTime now) {
                 warnings.push_back(b.name + ": " + b.h[static_cast<std::size_t>(in.handler)].d->name + "(" +
                                    b.desc->inputs[i].name + ") " + (explicit_wait ? "MAX_WAIT " : "allowed wait ") +
                                    ms_text(allowed) + ", p95 wait " + ms_text(p95) + " over " +
-                                   std::to_string(held.size()) + " samples / " + span.str() + ", occupied by " +
+                                   std::to_string(waits.size()) + " samples / " + span.str() + ", occupied by " +
                                    dh.d->name + " (mean " + ms_text(mean_exec) +
                                    "); consider splitting the high-rate work into its own block");
             }
@@ -395,6 +384,7 @@ void Container::Core::start_timer() {
     timer_stop = false;
     timer = std::thread([this] {
         internal::set_thread_name("fw:timer");
+        internal::precise_timers();
         apply_box_priority("timer");
         timer_loop();
     });

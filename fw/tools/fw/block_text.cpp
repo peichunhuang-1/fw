@@ -406,6 +406,10 @@ std::string actuator_scaffold_text(const BlockRequest& r, const Watchdogs& watch
                     h.emits);
             clauses.push_back("ON((\"" + c.name + "\", " + t + ", trigger" + port_options(c) + "), " + fn +
                               Ports::options(h, h.emits) + ")");
+        } else if (h.kind == "period") {
+            body += "    " + ports.signature("void", h.method, ports.params({}, h, h.emits, false)) +
+                    " {\n        // TODO: the handler's work\n    }\n";
+            clauses.push_back("ON_PERIOD(" + h.period + ", " + fn + Ports::options(h, h.emits) + ")");
         } else if (h.kind == "emergency") {
             const ScaffoldPort& e = ports.input(h.triggers[0]);
             const std::string t = types.spelled(e.type, e.cpp);

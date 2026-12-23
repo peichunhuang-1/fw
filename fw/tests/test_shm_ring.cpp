@@ -1,7 +1,12 @@
-// The shared memory ring between boxes: order, a full ring, latest, larger slots, the doorbell,
-// torn reads, two readers, another process, and the removal of segments a process left. Linux only.
+// The shared memory ring between boxes: order, a full ring, latest, larger buffers, messages held by their readers, the
+// memory it takes, the doorbell, two readers, another process, and the removal of segments a process left. Linux only.
+//   test_shm_ring --crash <ring> <key> <n>: takes n messages and ends while it holds them (one of the cases)
+//   test_shm_ring --full: only the case that fills /dev/shm, which no other test may use meanwhile
 
+#include <dirent.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -10,6 +15,8 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <deque>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -37,27 +44,38 @@ void write(shm::Writer& w, std::uint64_t k, std::size_t size = 16) {
     std::string why;
     CHECK(w.write(m.data(), m.size(), why));
 }
-// The next message's number, or -1 when there is none; whole means every byte agrees with it
+// A message's number, or -1 when there is none; whole means every byte agrees with it
 struct Took {
     long long k = -1;
     std::size_t size = 0;
     bool whole = true;
 };
-Took take(shm::Reader& r) {
-    std::vector<std::uint8_t> buf;
+Took look(const shm::Message& m) {
     Took t;
-    if (!r.take([&](std::size_t n) {
-            buf.resize(n);
-            return buf.data();
-        }))
-        return t;
+    if (!m.data) return t;
     std::uint64_t k = 0;
-    std::memcpy(&k, buf.data(), sizeof k);
+    std::memcpy(&k, m.data, sizeof k);
     t.k = static_cast<long long>(k);
-    t.size = buf.size();
-    for (std::size_t i = sizeof k; i < buf.size(); ++i)
-        if (buf[i] != static_cast<std::uint8_t>(k & 0xff)) t.whole = false;
+    t.size = m.size;
+    for (std::size_t i = sizeof k; i < m.size; ++i)
+        if (m.data[i] != static_cast<std::uint8_t>(k & 0xff)) t.whole = false;
     return t;
+}
+Took take(shm::Reader& r) { return look(r.take()); }
+
+// What the buffers of a box's rings take of /dev/shm
+std::size_t memory_of(const std::string& box) {
+    const std::string prefix = shm::segment_prefix(box, getpid()).substr(1);
+    std::size_t bytes = 0;
+    DIR* d = opendir("/dev/shm");
+    while (const dirent* e = readdir(d)) {
+        const std::string name = e->d_name;
+        if (name.rfind(prefix, 0) != 0 || name.find(".data") == std::string::npos) continue;
+        struct stat st{};
+        if (stat(("/dev/shm/" + name).c_str(), &st) == 0) bytes += static_cast<std::size_t>(st.st_blocks) * 512;
+    }
+    closedir(d);
+    return bytes;
 }
 bool shm_exists(const std::string& name) {
     const int fd = shm_open(name.c_str(), O_RDONLY, 0);
@@ -108,6 +126,22 @@ TEST_CASE(a_reader_starts_now_or_at_the_last) {
     CHECK(take(now).k == 5 && take(last).k == 5);
 }
 
+TEST_CASE(the_last_message_stays_while_the_next_is_written) {
+    const auto b = box("last");
+    shm::Doorbell bell(b);
+    shm::Writer w(b, 1, {"rx#latest"});
+    for (std::uint64_t k = 0; k < 3; ++k) write(w, k);
+    std::string why;
+    std::uint8_t* to = w.reserve(16, why);
+    shm::Reader r(w.name(), "rx#latest", bell, true);
+    CHECK(take(r).k == 2);
+    CHECK(take(r).k == -1);
+    to = w.reserve(16, why);  // the first one was given up: a message's own conversion failed
+    std::memcpy(to, msg(3).data(), 16);
+    w.commit();
+    CHECK(take(r).k == 3 && take(r).k == -1);
+}
+
 TEST_CASE(latest_of_an_empty_ring_waits_for_the_first) {
     const auto b = box("empty");
     shm::Doorbell bell(b);
@@ -118,13 +152,13 @@ TEST_CASE(latest_of_an_empty_ring_waits_for_the_first) {
     CHECK(take(r).k == 0);
 }
 
-TEST_CASE(a_large_message_moves_the_ring_to_larger_slots) {
+TEST_CASE(a_large_message_moves_the_ring_to_larger_buffers) {
     const auto b = box("grow");
     shm::Doorbell bell(b);
     shm::Writer w(b, 4, {"rx#stream"});
     shm::Reader r(w.name(), "rx#stream", bell, false);
     write(w, 0, 16);
-    write(w, 1, 10000);  // over the first slots (256 bytes): the reader finishes the old segment, then moves
+    write(w, 1, 10000);  // too large for the first buffers: the reader finishes the old segment, then moves
     write(w, 2, 40);
     for (int k = 0; k < 3; ++k) {
         const auto t = take(r);
@@ -231,31 +265,130 @@ TEST_CASE(the_doorbell_wakes_a_sleeping_reader) {
     CHECK(in_order);
 }
 
-// A writer that laps a slow reader: what the reader takes is whole (the sequence lock), and in order
-TEST_CASE(a_slot_overwritten_while_read_is_not_taken) {
-    const auto b = box("torn");
+TEST_CASE(a_message_that_is_held_is_not_written_over) {
+    const auto b = box("held");
     shm::Doorbell bell(b);
-    shm::Writer w(b, 2, {"rx#stream"});
-    shm::Reader r(w.name(), "rx#stream", bell, false);
-    std::atomic<bool> stop{false};
-    std::thread writer([&] {
-        for (std::uint64_t k = 0; !stop; ++k) write(w, k, 4096);
-    });
-    long long last = -1;
-    int taken = 0;
-    bool whole = true, in_order = true;
-    for (auto end = std::chrono::steady_clock::now() + 300ms; std::chrono::steady_clock::now() < end;) {
-        const auto t = take(r);
-        if (t.k < 0) continue;
-        whole = whole && t.whole && t.size == 4096;
-        in_order = in_order && t.k > last;
-        last = t.k;
-        ++taken;
+    shm::Writer w(b, 4, {"rx#stream"});
+    auto r = std::make_unique<shm::Reader>(w.name(), "rx#stream", bell, false);
+    write(w, 0, 3000);
+    shm::Message first = r->take();
+    for (std::uint64_t k = 1; k < 100; ++k) write(w, k, 3000);
+    CHECK(look(first).k == 0 && look(first).whole);
+    CHECK(take(*r).k == 96);  // the four newest are there all the same
+    // Nor when the ring moved on, the reader detached and the writer is gone
+    write(w, 100, 50000);
+    shm::Message moved = r->take();
+    CHECK(look(moved).k == 97);
+    r.reset();
+    for (std::uint64_t k = 101; k < 200; ++k) write(w, k, 50000);
+    CHECK(look(first).k == 0 && look(first).whole && look(moved).k == 97 && look(moved).whole);
+}
+
+TEST_CASE(who_holds_more_than_its_queue_gets_copies) {
+    const auto b = box("many");
+    shm::Doorbell bell(b);
+    shm::Writer w(b, 2, {"rx#stream", "ry#stream"});
+    shm::Reader rx(w.name(), "rx#stream", bell, false), ry(w.name(), "ry#stream", bell, false);
+    std::vector<shm::Message> held;
+    for (std::uint64_t k = 0; k < 50; ++k) {  // the writer never runs out of buffers
+        write(w, k);
+        held.push_back(rx.take());
+        held.push_back(ry.take());
     }
+    for (std::size_t i = 0; i < held.size(); ++i)
+        CHECK(look(held[i]).k == static_cast<long long>(i / 2) && look(held[i]).whole);
+}
+
+TEST_CASE(readers_that_keep_up_cost_two_or_three_buffers) {
+    const auto b = box("memory");
+    constexpr std::size_t kMessage = 1 << 20, kOther = 64 << 10;
+    shm::Doorbell bell(b);
+    shm::Writer w(b, 8, {"rx#stream"});
+    CHECK(memory_of(b) <= kOther);  // nothing written, nothing taken
+    shm::Reader r(w.name(), "rx#stream", bell, false);
+    shm::Message last;  // the box still reads the message before this one
+    for (std::uint64_t k = 0; k < 50; ++k) {
+        write(w, k, kMessage);
+        last = r.take();
+        CHECK(look(last).k == static_cast<long long>(k));
+    }
+    CHECK(memory_of(b) <= 3 * kMessage + kOther);
+    for (std::uint64_t k = 50; k < 100; ++k) write(w, k, kMessage);  // a reader that lags costs its queue length
+    CHECK(memory_of(b) >= 8 * kMessage && memory_of(b) <= 10 * kMessage + kOther);
+}
+
+TEST_CASE(what_a_crashed_reader_held_is_free_again) {
+    const auto b = box("crash");
+    constexpr std::size_t kMessage = 1 << 20, kOther = 64 << 10;
+    shm::Doorbell bell(b);
+    shm::Writer w(b, 4, {"rx#latest", "ry#stream"});
+    shm::Reader other(w.name(), "ry#stream", bell, false);  // of a box that lives, and holds one as well
+    write(w, 0, kMessage);
+    const shm::Message kept = other.take();
+    const std::string ring = w.name();
+    const pid_t child = fork();
+    if (child == 0) {
+        execl("/proc/self/exe", "test_shm_ring", "--crash", ring.c_str(), "rx#latest", "3", nullptr);
+        _exit(9);
+    }
+    for (int i = 0; i < 1000 && !w.attached("rx#latest"); ++i) std::this_thread::sleep_for(10ms);
+    for (std::uint64_t k = 1; k < 3; ++k) {
+        write(w, k, kMessage);
+        CHECK(take(other).k == static_cast<long long>(k));
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    write(w, 3, kMessage);  // the box is started again, by now with four buffers in use
+    CHECK(take(other).k == 3);
+    shm::Reader r(ring, "rx#latest", bell, true);
+    for (std::uint64_t k = 4; k < 50; ++k) {
+        write(w, k, kMessage);
+        CHECK(take(other).k == static_cast<long long>(k));
+        while (take(r).k >= 0) {}
+    }
+    CHECK(memory_of(b) <= 4 * kMessage + kOther);
+    CHECK(look(kept).k == 0 && look(kept).whole);
+}
+
+// A writer that laps slow readers which hold what they took for a while: what they hold stays whole, and in order
+TEST_CASE(a_writer_laps_readers_that_hold_messages) {
+    const auto b = box("laps");
+    shm::Doorbell bell(b);
+    shm::Writer w(b, 3, {"rx#stream", "ry#stream"});
+    std::atomic<bool> stop{false}, whole{true}, in_order{true};
+    std::atomic<int> taken{0};
+    auto reader = [&](const char* key, unsigned seed) {
+        shm::Reader r(w.name(), key, bell, false);
+        std::mt19937 rng(seed);
+        std::deque<std::pair<shm::Message, long long>> held;
+        long long last = -1;
+        while (!stop) {
+            shm::Message m = r.take();
+            if (m.data) {
+                const long long k = look(m).k;
+                in_order = in_order && k > last;
+                last = k;
+                ++taken;
+                held.emplace_back(std::move(m), k);
+            }
+            if (!held.empty() && (held.size() > rng() % 8 || !m.data)) {
+                const Took t = look(held.front().first);  // read once more, some messages later
+                whole = whole && t.whole && t.k == held.front().second;
+                held.pop_front();
+            }
+        }
+    };
+    std::thread rx(reader, "rx#stream", 1), ry(reader, "ry#stream", 2);
+    std::mt19937 rng(3);
+    std::uint64_t k = 0;
+    for (auto end = std::chrono::steady_clock::now() + 500ms; std::chrono::steady_clock::now() < end; ++k)
+        write(w, k, 100 + rng() % (k < 1000 ? 4000 : 9000));  // the ring moves once on the way
     stop = true;
-    writer.join();
+    rx.join();
+    ry.join();
     CHECK(whole && in_order);
-    CHECK(taken > 0);
+    CHECK(taken > 100);
 }
 
 // Another process writes (the futex word is shared between processes)
@@ -345,4 +478,64 @@ TEST_CASE(objects_remove_their_segments) {
     CHECK(!shm_exists(ring) && !shm_exists(bellname));
 }
 
-int main() { return fwtest::run_all(); }
+// /dev/shm is full: a message takes the place of the oldest one a reader had yet to take, and one that has no place at
+// all is refused with the reason
+static void a_full_dev_shm() {
+    struct statvfs fs{};
+    CHECK(statvfs("/dev/shm", &fs) == 0);
+    const std::size_t room = static_cast<std::size_t>(fs.f_bavail) * fs.f_frsize;
+    if (room > (std::size_t{4} << 30)) {
+        std::printf("  skipped: /dev/shm has %zu MB, too many to fill\n", room >> 20);
+        return;
+    }
+    const std::size_t third = room / 3 / 4096 * 4096 - (64 << 10);  // three fit, a fourth does not
+    const auto b = box("nospace");
+    shm::Doorbell bell(b);
+    shm::Writer w(b, 8, {"rx#stream"});
+    shm::Reader r(w.name(), "rx#stream", bell, false);
+    std::string why;
+    for (std::uint64_t k = 0; k < 6; ++k) {
+        why.clear();
+        std::uint8_t* const to = w.reserve(third, why);
+        CHECK(to && why.empty() == (k < 3));
+        if (!to) return;
+        std::memcpy(to, &k, sizeof k);
+        w.commit();
+    }
+    CHECK(why.find("no room for") != std::string::npos && why.find("No space left") != std::string::npos);
+    for (long long k = 3; k < 6; ++k) {
+        const shm::Message m = r.take();
+        std::uint64_t got = 0;
+        if (m.data) std::memcpy(&got, m.data, sizeof got);
+        CHECK(m.data && static_cast<long long>(got) == k);
+    }
+    why.clear();
+    CHECK(!w.reserve(room * 2, why) && why.find("No space left") != std::string::npos);
+    write(w, 6);  // a smaller one still goes
+    CHECK(take(r).k == 6);
+}
+
+// The process of what_a_crashed_reader_held_is_free_again
+static int crash(const char* ring, const char* key, int n) {
+    shm::Doorbell bell(box("crashing"));
+    const std::string name = bell.name();
+    shm::Reader r(ring, key, bell, true);
+    std::vector<shm::Message> held;
+    while (static_cast<int>(held.size()) < n) {
+        const auto seen = bell.seen();
+        shm::Message m = r.take();
+        if (m.data) held.push_back(std::move(m));
+        else bell.sleep_unless_rung_since(seen);
+    }
+    shm_unlink(name.c_str());
+    _exit(0);  // no destructor runs
+}
+
+int main(int argc, char** argv) {
+    if (argc == 5 && std::string(argv[1]) == "--crash") return crash(argv[2], argv[3], std::atoi(argv[4]));
+    if (argc == 2 && std::string(argv[1]) == "--full") {
+        a_full_dev_shm();
+        return fwtest::failures() ? 1 : 0;
+    }
+    return fwtest::run_all();
+}

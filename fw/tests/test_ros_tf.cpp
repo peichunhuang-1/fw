@@ -18,6 +18,7 @@
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
 #include "fw/ros/tf.hpp"
+#include "ros_test.hpp"
 
 using namespace std::chrono_literals;
 using TransformStamped = geometry_msgs::msg::TransformStamped;
@@ -25,6 +26,9 @@ using TFMessage = tf2_msgs::msg::TFMessage;
 
 namespace {
 
+using fwtest::Node;
+using fwtest::Spinner;
+using fwtest::up;
 using fwtest::wait_until;
 
 std::mutex probe_mu;
@@ -68,27 +72,6 @@ bool has(const std::string& s, const std::string& part) {
     if (s.find(part) != std::string::npos) return true;
     std::printf("  missing '%s' in '%s'\n", part.c_str(), s.c_str());
     return false;
-}
-
-using Node = std::shared_ptr<fw::ros::BoxNode>;
-
-struct Spinner {
-    rclcpp::executors::MultiThreadedExecutor exec{rclcpp::ExecutorOptions(), 4};
-    std::thread th;
-    Spinner(const std::vector<Node>& nodes, const std::vector<rclcpp::Node::SharedPtr>& others) {
-        for (const auto& n : nodes) exec.add_node(n->get_node_base_interface());
-        for (const auto& n : others) exec.add_node(n);
-        th = std::thread([this] { exec.spin(); });
-    }
-    ~Spinner() {
-        exec.cancel();
-        th.join();
-    }
-};
-
-bool up(const Node& n) {
-    return n->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE &&
-           n->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE;
 }
 
 }  // namespace

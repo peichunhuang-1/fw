@@ -7,7 +7,7 @@ namespace fw {
 // ---- sync groups ----
 
 // Each of these holds b.mu.
-void Container::Core::push_group(BlockRt& b, std::deque<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs,
+void Container::Core::push_group(BlockRt& b, internal::Fifo<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs,
                                  Time stamp, SteadyTime now) {
     auto& s = *b.sync;
     if (q.size() >= s.depth) {
@@ -15,11 +15,9 @@ void Container::Core::push_group(BlockRt& b, std::deque<SyncGroup>& q, std::size
         s.ready_dropped.add();
     }
     SyncGroup g;
-    g.it = Item{{}, seq++, now, std::nullopt, {}};
-    if (ready(b, h)) {
-        g.it.runnable_since = now;
-        if (b.in[s.ports[0]].track) g.it.busy_snapshot = busy_now(b, now);
-    }
+    g.it.seq = b.seq++;
+    g.it.arrived = now;
+    if (ready(b, h)) start_waiting(b, b.in[s.ports[0]], g.it, now);
     g.msgs = std::move(msgs);
     g.stamp = stamp;
     q.push_back(std::move(g));
@@ -36,8 +34,7 @@ void Container::Core::emit_sync_group(BlockRt& b, SteadyTime now) {
         const auto t = in.items.front().msg.stamp.ns;
         lo = k == 0 ? t : std::min(lo, t);
         hi = k == 0 ? t : std::max(hi, t);
-        msgs.push_back(std::move(in.items.front().msg));
-        in.items.pop_front();
+        msgs.push_back(in.items.pop_front().msg);
     }
     s.formed = true;
     s.groups.add();
@@ -113,8 +110,7 @@ void Container::Core::take_anchor_group(BlockRt& b, SteadyTime now) {
             complete = false;
             continue;
         }
-        msgs[k] = std::move(items[i].msg);
-        items.erase(items.begin() + static_cast<std::ptrdiff_t>(i));
+        msgs[k] = items.take(i).msg;
         lo = std::min(lo, msgs[k].stamp.ns);
         hi = std::max(hi, msgs[k].stamp.ns);
         if (!first_stamp || msgs[k].stamp.ns < first_stamp->ns) first_stamp = msgs[k].stamp;
@@ -175,8 +171,8 @@ void Container::Core::sync_reset(BlockRt& b) {
     }
 }
 
-BlockRt* Container::Core::deliver_sync(BlockRt& t, std::size_t port, const AnyMsg& msg, SteadyTime now,
-                                       std::unique_lock<std::mutex>& lk) {
+bool Container::Core::take_in_sync(BlockRt& t, std::size_t port, AnyMsg msg, SteadyTime now,
+                                   std::unique_lock<std::mutex>& lk) {
     auto& in = t.in[port];
     auto& s = *t.sync;
     const std::int64_t stamp = msg.stamp.ns;
@@ -189,20 +185,20 @@ BlockRt* Container::Core::deliver_sync(BlockRt& t, std::size_t port, const AnyMs
                                 "); such items are dropped (warned once)";
         lk.unlock();
         if (warn) emit(Severity::warning, why);
-        return nullptr;
+        return false;
     }
     // Skipped items are normal once groups form (different rates). Items lost before any group formed mean the
     // ports may never pair, which nothing else would show. SYNC_TIMEOUT takes the unpaired itself. No group formed,
     // so there is nothing to dispatch.
-    const auto finish = [&]() -> BlockRt* {
-        if (s.timeout_ns || s.formed || !s.lost_unformed || s.no_group_warned) return &t;
+    const auto finish = [&] {
+        if (s.timeout_ns || s.formed || !s.lost_unformed || s.no_group_warned) return true;
         s.no_group_warned = true;
         const std::string why = "sync block '" + t.name +
                                 "': items are being dropped and no group has formed yet; "
                                 "check that the stamps of its ports line up (warned once)";
         lk.unlock();
         emit(Severity::warning, why);
-        return nullptr;
+        return false;
     };
     if (in.items.size() >= in.queue.depth) {
         in.dropped.add();
@@ -212,7 +208,10 @@ BlockRt* Container::Core::deliver_sync(BlockRt& t, std::size_t port, const AnyMs
     }
     in.sync_last = stamp;
     const bool was_empty = !sync_has_items(t);
-    Item it{msg, seq++, now, std::nullopt, {}};
+    Item it;
+    it.msg = std::move(msg);
+    it.seq = t.seq++;
+    it.arrived = now;
     if (s.timeout_ns) it.arrived_ros = clock->now().ns;
     in.items.push_back(std::move(it));
     sync_match(t, stamp, false);
@@ -252,62 +251,55 @@ std::optional<SteadyTime> Container::Core::check_sync_timeouts() {
             }
         }
         if (took)
-            if (auto w = claim(b)) post(std::move(*w));
+            if (auto w = claim(b)) post(std::move(w));
     }
     return next;
 }
 
-// Delivers to one input; returns the block to try next (none for a ROS output, which publishes right here)
-BlockRt* Container::Core::deliver(const internal::PortRef& ref, const AnyMsg& msg) {
-    BlockRt& t = *blocks[ref.block];
-    if (t.is_ros_output()) {
-        send_ros(t, ref.port, msg);
-        return nullptr;
+// An actuator's WATCHDOG counts from its first command. t.mu held; given back for a moment when it trips
+void Container::Core::feed_watchdog(BlockRt& t, InputRt& in, std::unique_lock<std::mutex>& lk) {
+    const std::int64_t now_ros = clock->now().ns;
+    // A gap the timer did not see in time (this command came first after the whole process was paused, or
+    // the timer's thread was held up) trips it here, as if the timer had: SAFE_STOP first, then this command
+    const bool tripped = in.wd_armed && !in.upstream_ended && t.actuator && !t.actuator->stopped &&
+                         now_ros - in.wd_last_ns > *in.watchdog_ns && want_safe_stop(t, StopReason::watchdog);
+    in.wd_last_ns = now_ros;
+    if (!in.wd_armed) {
+        in.wd_armed = true;
+        kick_timer();
     }
-    if (t.dev && ref.port < t.n_in && t.in[ref.port].trigger != Trigger::latest) {  // written at once
-        device_write(t, ref.port, msg);
-        return nullptr;
-    }
-    std::unique_lock<std::mutex> lk(t.mu);
-    auto& in = t.in[ref.port];
-    in.received.add();
-    const SteadyTime now = Steady::now();
+    if (!tripped) return;
+    t.actuator->watchdog_trips.add();
+    const std::string why = "no command on '" + in.name + "' for more than " +
+                            ms_text(static_cast<double>(*in.watchdog_ns)) + ": SAFE_STOP (watchdog)";
+    lk.unlock();
+    set_health(t, HealthSource::actuator, Health::degraded, why);
+    lk.lock();
+}
+
+// Puts a message into an input. t.mu held, by lk: it may be given back meanwhile, since what there is to say about the
+// input is said without it. Whether the block may have something to run now
+bool Container::Core::take_in(BlockRt& t, std::size_t port, AnyMsg msg, SteadyTime now,
+                              std::unique_lock<std::mutex>& lk) {
+    auto& in = t.in[port];
+    in.received.add_alone();
     if (in.timeout_ns) {  // input_timeout: the timer clears the health
         in.last_seen_ns = clock->now().ns;
         if (in.timed_out) kick_timer();
     }
-    if (in.watchdog_ns) {  // an actuator's WATCHDOG: counts from its first command
-        const std::int64_t now_ros = clock->now().ns;
-        // A gap the timer did not see in time (this command came first after the whole process was paused, or
-        // the timer's thread was held up) trips it here, as if the timer had: SAFE_STOP first, then this command
-        const bool tripped = in.wd_armed && !in.upstream_ended && t.actuator && !t.actuator->stopped &&
-                             now_ros - in.wd_last_ns > *in.watchdog_ns && want_safe_stop(t, StopReason::watchdog);
-        in.wd_last_ns = now_ros;
-        if (!in.wd_armed) {
-            in.wd_armed = true;
-            kick_timer();
-        }
-        if (tripped) {
-            t.actuator->watchdog_trips.add();
-            const std::string why = "no command on '" + in.name + "' for more than " +
-                                    ms_text(static_cast<double>(*in.watchdog_ns)) + ": SAFE_STOP (watchdog)";
-            lk.unlock();
-            set_health(t, HealthSource::actuator, Health::degraded, why);
-            lk.lock();
-        }
-    }
+    if (in.watchdog_ns) feed_watchdog(t, in, lk);
     if (in.trigger == Trigger::latest) {
         const bool had = in.latest.has_value();
-        in.latest = msg;
-        if (t.bt) ++t.bt->arrived[ref.port];  // written to its key at the next tick
+        in.latest = std::move(msg);
+        if (t.bt) ++t.bt->arrived[port];  // written to its key at the next tick
         if (!had) {
             for (std::size_t k = 0; k < t.h.size(); ++k)
                 for (const auto& u : t.h[k].d->uses)
-                    if (u.input == ref.port && ready(t, k)) mark_runnable(t, k, now);
+                    if (u.input == port && ready(t, k)) mark_runnable(t, k, now);
         }
-        return &t;
+        return true;
     }
-    if (in.trigger == Trigger::sync) return deliver_sync(t, ref.port, msg, now, lk);
+    if (in.trigger == Trigger::sync) return take_in_sync(t, port, std::move(msg), now, lk);
     if (in.track) {
         if (in.arrivals++ == 0) in.first_arrival = now;
         in.last_arrival = now;
@@ -316,9 +308,9 @@ BlockRt* Container::Core::deliver(const internal::PortRef& ref, const AnyMsg& ms
     bool write_drop = false;  // a plugin's write port: data missing from the file
     if (in.items.size() >= in.queue.depth) {
         if (in.coalesce) {  // superseded by this one: not lost
-            in.coalesced.add();
+            in.coalesced.add_alone();
         } else {
-            in.dropped.add();
+            in.dropped.add_alone();
             write_drop = t.writer != nullptr;
             if (t.bt && !t.bt->overflow_warned.exchange(true)) {  // once per activation
                 const std::string why = "the tree does not keep up with its ticks: input '" + in.name +
@@ -331,24 +323,24 @@ BlockRt* Container::Core::deliver(const internal::PortRef& ref, const AnyMsg& ms
             }
         }
         if (in.queue.policy == QueuePolicy::drop_newest) {
-            if (write_drop) write_dropped(t, ref.port, lk);
-            return &t;
+            if (write_drop) write_dropped(t, port, lk);
+            return true;
         }
-        in.items.pop_front();
+        if (!in.items.empty()) in.items.pop_front();
     }
-    Item it{msg, seq++, now, std::nullopt, {}};
-    if (ready(t, static_cast<std::size_t>(in.handler))) {
-        it.runnable_since = now;
-        if (in.track) it.busy_snapshot = busy_now(t, now);
-    }
+    Item it;
+    it.msg = std::move(msg);
+    it.seq = t.seq++;
+    it.arrived = now;
+    if (ready(t, static_cast<std::size_t>(in.handler))) start_waiting(t, in, it, now);
     in.items.push_back(std::move(it));
     if (t.writer) {
         std::size_t queued = 0;
         for (std::size_t i = 0; i < t.n_in; ++i) queued += t.in[i].items.size();
         t.max_queued = std::max(t.max_queued, queued);
     }
-    if (write_drop) write_dropped(t, ref.port, lk);
-    return &t;
+    if (write_drop) write_dropped(t, port, lk);
+    return true;
 }
 
 // Any drop at a plugin's write port makes it degraded; the count is in its input statistics
@@ -359,92 +351,158 @@ void Container::Core::write_dropped(BlockRt& t, std::size_t port, std::unique_lo
     set_health(t, HealthSource::input, Health::degraded, why);
 }
 
-void Container::Core::post(Work w) {
-    auto self = shared_from_this();
-    WorkerPool& on = w.b->writer ? *w.b->writer : pool;  // a plugin's writes run on its writer thread
-    on.post([self, w = std::move(w)]() mutable { self->run(std::move(w)); });
+// One message to one input, and what the block can run now claimed. now: when the message was made; moved on after what
+// takes time. The caller calls claim_waiting after the last one, then drain_wakes
+void Container::Core::deliver(const TargetRt& to, AnyMsg msg, SteadyTime& now, Claims& claims) {
+    BlockRt& t = *to.b;
+    if (to.here) {
+        if (t.is_ros_output()) send_ros(t, to.port, msg);
+        else device_write(t, to.port, std::move(msg));
+        now = Steady::now();
+        return;
+    }
+    std::unique_lock<std::mutex> lk(t.mu);
+    if (!take_in(t, to.port, std::move(msg), now, lk)) return;
+    if (t.group && t.group == current_group()) return;  // from its own group: it runs when its turn comes (run_cycle)
+    if (!to.last) {
+        if (!lk.owns_lock()) lk.lock();
+        return claim_into(t, now, claims);
+    }
+    for (std::size_t i = 0; i < claims.list.size(); ++i)
+        if (claims.list[i].waits == &t) return;
+    claims.list.push_back({&t, nullptr});
+}
+
+void Container::Core::deliver_and_post(const std::vector<TargetRt>& to, AnyMsg msg) {
+    if (to.empty()) return;
+    SteadyTime now = Steady::now();
+    Claims claims;
+    for (std::size_t i = 0; i + 1 < to.size(); ++i) deliver(to[i], msg, now, claims);
+    deliver(to.back(), std::move(msg), now, claims);
+    claim_waiting(claims);
+    drain_wakes();
+    for (std::size_t i = 0; i < claims.list.size(); ++i)
+        if (claims.list[i].w) post(std::move(claims.list[i].w));
+}
+
+void Container::Core::deliver_and_post(const TargetRt& to, AnyMsg msg) {
+    SteadyTime now = Steady::now();
+    Claims claims;
+    deliver(to, std::move(msg), now, claims);
+    drain_wakes();
+    if (!claims.list.empty()) post(std::move(claims.list[0].w));
+}
+
+// The pool's threads end before the core does (Container::shutdown; a box that must be restarted leaks both)
+void Container::Core::post(WorkPtr w) {
+    WorkerPool& on = w->b->writer ? *w->b->writer : pool;  // a plugin's writes run on its writer thread
+    on.post([this, w = std::move(w)]() mutable { run(std::move(w)); });
 }
 
 // Runs a work item, then continues inline with the first runnable downstream block; the rest go to
 // the pool. Outputs are sent only after the handler returned.
-void Container::Core::run(Work w) {
+void Container::Core::run(WorkPtr w) {
     // A block whose every execution leaves it something to run (a tree asking for its next tick, an input that
     // fills as fast as it empties) would keep this worker for good, and what waits in the pool would never run
     constexpr int max_self_runs = 16;
     int self_runs = 0;
-    for (;;) {
-        BlockRt& b = *w.b;
+    while (w) {
+        const BlockRt& b = *w->b;
         // ON_EOS and a tree's halt come from EOS / deactivate, not a claim
-        if (w.eos_finish || w.halt_tree || w.tree_eos_halt) take_resources_waiting(b, w.h, w);
-        auto outs = execute(w);
-        release_resources(w);  // before the outputs leave
-        std::vector<BlockRt*> affected;
-        for (std::size_t j = 0; j < outs.size(); ++j) {
-            if (!outs[j]) continue;
-            check_not_ended(b, j);
-            record_output(b, j, *outs[j]);
-            send_remote(b, j, *outs[j]);
-            for (const auto& ref : b.targets[j]) {
-                BlockRt* t = deliver(ref, *outs[j]);
-                if (t && std::find(affected.begin(), affected.end(), t) == affected.end()) affected.push_back(t);
-            }
+        if (w->eos_finish || w->halt_tree || w->tree_eos_halt) take_resources_waiting(*w->b, *w);
+        execute(*w);
+        Claims next;
+        next.place = true;
+        finish(std::move(w), next);
+        for (std::size_t i = 0; i < next.list.size(); ++i) {
+            WorkPtr& n = next.list[i].w;
+            if (n && !w) w = std::move(n);
+            else if (n) post(std::move(n));
         }
-        if (w.sample_eos) driver_ended(b);  // a device's data ended, after its last outputs
-        // Release the block only now: a non-reentrant block's next execution cannot overtake these outputs,
-        // so downstream (and the cross-box sequence) sees them in execution order
-        bool restart_now = false, ask_again = false;
-        EosFlux flux(*this);
-        {
-            std::lock_guard<std::mutex> lk(b.mu);
-            --b.running;
-            if (!w.eos_finish && !w.halt_tree && !w.tree_eos_halt && !w.snapshot_tree && b.h_running[w.h] > 0)
-                --b.h_running[w.h];
-            if (b.running == 0) b.running_h = -1;
-            if (b.running == 0 && b.restart == BlockRt::Restart::idle) {  // a restart waited for this
-                b.restart = BlockRt::Restart::running;
-                ++b.running;
-                restart_now = true;
-            }
-            // Asked while this tick was past its end (ask_tree found it running): the tree is idle now
-            // (Held for the activate's while the clock has no time: process_ticks asks once it has one)
-            ask_again = !restart_now && b.bt && b.running == 0 &&
-                        (b.bt->want_tap_on || b.bt->want_keys || b.bt->want_activate) &&
-                        (!b.bt->want_activate || clock->now().ns > 0);
-        }
-        if (restart_now) post_restart(b);
-        if (ask_again) ask_tree(b);
-        std::vector<Work> next;
-        for (BlockRt* t : affected)
-            if (auto nw = claim(*t)) next.push_back(std::move(*nw));
-        if (auto nw = claim(b)) next.push_back(std::move(*nw));
-        if (!w.eos_finish && b.h[w.h].d->kind == HandlerKind::period && b.h[w.h].d->period &&
-            b.h[w.h].d->period->catchup)
-            kick_timer();  // catchup: the next missed tick, if any, now that this one ran
-        if (w.eos_finish) eos_block_done(b, w.ok, w.error);
-        else if (w.tree_eos_halt) tree_halt_done(b);
-        else if (eos_may_move(b)) eos_eval_at({&b});  // a handler may be done now; before finished_one, like the claims
-        if (eos_check && !w.eos_finish) eos_check_now("a handler finished", &b, 1);
-        flux.end();
-        finished_one();  // after the follow-up claims, so the box never looks quiescent in between
-        if (next.empty()) return;
-        for (std::size_t k = 1; k < next.size(); ++k) post(std::move(next[k]));
-        if (next.front().b->writer.get() != b.writer.get()) {  // another thread runs it (a plugin's writer)
-            post(std::move(next.front()));
-            return;
-        }
-        self_runs = next.front().b == &b ? self_runs + 1 : 0;
-        if (self_runs >= max_self_runs && (b.writer ? *b.writer : pool).waiting()) {  // the others' turn
-            post(std::move(next.front()));
-            return;
-        }
-        w = std::move(next.front());
+        if (!w) return;
+        self_runs = w->b == &b ? self_runs + 1 : 0;
+        if (w->b->writer.get() != b.writer.get()) return post(std::move(w));  // another thread runs it
+        if (self_runs < max_self_runs) continue;
+        self_runs = 0;
+        if ((b.writer ? *b.writer : pool).waiting()) return post(std::move(w));  // the others' turn
     }
 }
 
-// Hands a cross-box output to the ROS boundary, on this worker, after the handler returned
-void Container::Core::send_remote(const BlockRt& b, std::size_t j, const AnyMsg& msg) {
+// What a handler left leaves the block, in the order of its outputs
+void Container::Core::send_outputs(Work& w, SteadyTime& now, Claims& claims) {
+    BlockRt& b = *w.b;
+    for (std::size_t j = 0; j < w.inv.outputs.size(); ++j) {
+        if (!w.inv.outputs[j]) continue;
+        AnyMsg& m = *w.inv.outputs[j];
+        check_not_ended(b, j);
+        record_output(b, j, m);
+        if (send_remote(b, j, m)) now = Steady::now();
+        const auto& to = b.targets[j];
+        for (std::size_t i = 0; i + 1 < to.size(); ++i) deliver(to[i], m, now, claims);
+        if (!to.empty()) deliver(to.back(), std::move(m), now, claims);
+        w.inv.outputs[j].reset();
+    }
+}
+
+// After execute: the resources go back, then the outputs leave, then the block is free. What can run now is claimed:
+// the blocks it sent to, in order, then itself. On a group's thread the group's members are not: the cycle runs them.
+void Container::Core::finish(WorkPtr w, Claims& claims) {
+    BlockRt& b = *w->b;
+    const std::size_t h = w->h;
+    const bool in_cycle = current_group() != nullptr;
+    SteadyTime now = w->done_at;
+    release_resources(*w, now);
+    send_outputs(*w, now, claims);
+    claim_waiting(claims);
+    if (w->sample_eos) driver_ended(b);  // a device's data ended, after its last outputs
+    const bool claimed = w->claimed();
+    if (claimed) w->clear();
+    // The block is released only now: a non-reentrant block's next execution cannot overtake these outputs,
+    // so downstream (and the cross-box sequence) sees them in execution order
+    bool restart_now = false, ask_again = false;
+    EosFlux flux(*this);
+    {
+        std::lock_guard<std::mutex> lk(b.mu);
+        --b.running;
+        if (claimed && b.h_running[h] > 0) --b.h_running[h];
+        if (b.running == 0) b.running_h = -1;
+        if (claimed && b.spare.size() < BlockRt::kSpareWorks) b.spare.push_back(std::move(w));
+        if (b.running == 0 && b.restart == BlockRt::Restart::idle) {  // a restart waited for this
+            b.restart = BlockRt::Restart::running;
+            ++b.running;
+            restart_now = true;
+        }
+        // Asked while this tick was past its end (ask_tree found it running): the tree is idle now
+        // (Held for the activate's while the clock has no time: process_ticks asks once it has one)
+        ask_again = b.bt && !restart_now && b.running == 0 &&
+                    (b.bt->want_tap_on || b.bt->want_keys || b.bt->want_activate) &&
+                    (!b.bt->want_activate || clock->now().ns > 0);
+        if (!ask_again && !in_cycle) claim_into(b, now, claims);
+    }
+    if (b.dev) b.dev->free.notify_one();
+    if (restart_now) post_restart(b);
+    if (ask_again) {  // before its next run
+        ask_tree(b);
+        std::lock_guard<std::mutex> lk(b.mu);
+        claim_into(b, Steady::now(), claims);
+    }
+    drain_wakes();
+    const HandlerDesc& d = *b.h[h].d;
+    if (claimed && !in_cycle && d.kind == HandlerKind::period && d.period && d.period->catchup)
+        kick_timer();  // catchup: the next missed tick, if any, now that this one ran
+    if (w && w->eos_finish) eos_block_done(b, w->ok, w->error);
+    else if (w && w->tree_eos_halt) tree_halt_done(b);
+    else if (eos_may_move(b)) eos_eval_at({&b});  // a handler may be done now; before finished_one, like the claims
+    if (eos_check && !(w && w->eos_finish)) eos_check_now("a handler finished", &b, 1);
+    flux.end();
+    // After the claims, so the box never looks quiescent in between: the first of them has this one's place
+    if (claims.place) finished_one();
+}
+
+// Hands a cross-box output to the ROS boundary, on this worker, after the handler returned. False: it is not one
+bool Container::Core::send_remote(const BlockRt& b, std::size_t j, const AnyMsg& msg) {
     const auto& r = b.remote[j];
-    if (!r || !egress) return;
+    if (!r || !egress) return false;
     auto& ro = rout[*r];
     const SteadyTime t0 = Steady::now();
     try {
@@ -461,6 +519,7 @@ void Container::Core::send_remote(const BlockRt& b, std::size_t j, const AnyMsg&
     }
     ro.serialize.record(ns(Steady::now() - t0));
     changed();  // flow_counts (wait_for_change)
+    return true;
 }
 
 // Publishes to a ROS output on the delivering thread
@@ -484,21 +543,21 @@ void Container::Core::send_ros(const BlockRt& b, std::size_t i, const AnyMsg& ms
 }
 
 // A source's output (driver, ROS input): to other boxes and to this box's inputs
-void Container::Core::emit_source(BlockRt& b, std::size_t j, const AnyMsg& msg) {
+void Container::Core::emit_source(BlockRt& b, std::size_t j, AnyMsg msg) {
     record_output(b, j, msg);
     send_remote(b, j, msg);
-    deliver_and_post(b.targets[j], msg);
+    deliver_and_post(b.targets[j], std::move(msg));
 }
 
 void Container::Core::record_output(BlockRt& b, std::size_t j, const AnyMsg& msg) {
     auto& o = b.out[j];
-    o.sent.add();
+    b.alone ? o.sent.add_alone() : o.sent.add();
     if (TapRt* t = o.tap.load(std::memory_order_acquire)) tap(*t, msg);
     if (replay_lossless) return;  // data age means nothing while a lossless replay waits for the box
     if (b.desc->kind == BlockKind::fs_plugin) return;  // a parameter or a file is not sensor data: no age
     const std::int64_t age = clock->now().ns - msg.stamp.ns;
     if (age < 0) o.stamp_in_future.add();
-    else o.age.record(age);
+    else b.alone ? o.age.record_alone(age) : o.age.record(age);
 }
 
 // The box priority on the calling thread; configure checked that it applies, so a failure here is reported

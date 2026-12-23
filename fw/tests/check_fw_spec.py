@@ -842,17 +842,6 @@ rules = [
         "give its inputs the role latest",
     ),
     (
-        spec(
-            "algorithm",
-            "X",
-            inputs=[{"name": "cmd"}],
-            outputs=[{"name": "o", "device": True}],
-            period={"period": 1000000000},
-        ),
-        "/period/period",
-        "run by its commands, not by a period",
-    ),
-    (
         spec("algorithm", "X", form="function", inputs=[{"name": "cmd"}], outputs=[{"name": "o", "device": True}]),
         "/form",
         "is a class",

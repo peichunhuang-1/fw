@@ -1,0 +1,7359 @@
+{
+ "schema": "fw-bench-report/1",
+ "created": "2026-12-23T03:44:53+00:00",
+ "profile": "quick",
+ "release": true,
+ "env": {
+  "host_id": "765d3dcb0dc7",
+  "os": "Linux",
+  "arch": "x86_64",
+  "cpu_model": "AMD Ryzen 9 9950X3D 16-Core Processor",
+  "cpu_count": 32,
+  "cpu_governors": [
+   "powersave"
+  ],
+  "kernel": "7.0.0-44-generic",
+  "kernel_version": "#44~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov 10 20:33:11 UTC 2",
+  "preempt_rt": false,
+  "isolcpus": null,
+  "nohz_full": null,
+  "mem_total_kb": 63157800,
+  "compiler": "/usr/bin/c++",
+  "compiler_version": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+  "glibc": "2.35",
+  "build_type": "Release",
+  "build_dir": "/cache/b",
+  "ros_distro": "humble",
+  "fw_commit": "",
+  "fw_dirty": false,
+  "fw_abi_version": 14,
+  "container": true,
+  "cap_sys_nice": true,
+  "cap_ipc_lock": false,
+  "rlimit_memlock": {
+   "soft": null,
+   "hard": null
+  },
+  "rlimit_rtprio": {
+   "soft": 99,
+   "hard": 99
+  },
+  "python": "3.10.12"
+ },
+ "benches": [
+  {
+   "name": "calibrate",
+   "program": "bench_calibrate",
+   "args": [
+    "--seconds",
+    "3"
+   ],
+   "exit_code": 0,
+   "stderr_tail": "",
+   "wall_s": 6.371,
+   "result": {
+    "bench": "bench_calibrate",
+    "release": true,
+    "notes": [
+     "calibration passed"
+    ],
+    "cases": [
+     {
+      "name": "os_baseline",
+      "group": "calibration",
+      "metrics": {
+       "period_ns": 1000000,
+       "start_delay": {
+        "count": 3000,
+        "min_ns": 50081,
+        "mean_ns": 53472.3,
+        "stddev_ns": 4560.56,
+        "p50_ns": 51711,
+        "p95_ns": 61951,
+        "p99_ns": 65535,
+        "p99_9_ns": 66559,
+        "p99_99_ns": 68768,
+        "max_ns": 68768
+       },
+       "cycle_time": {
+        "count": 3000,
+        "min_ns": 20,
+        "mean_ns": 44.463,
+        "stddev_ns": 28.7907,
+        "p50_ns": 30,
+        "p95_ns": 100,
+        "p99_ns": 120,
+        "p99_9_ns": 221,
+        "p99_99_ns": 340,
+        "max_ns": 340
+       },
+       "inter_cycle_gap": {
+        "count": 2999,
+        "min_ns": 989703,
+        "mean_ns": 999997,
+        "stddev_ns": 723.829,
+        "p50_ns": 1007615,
+        "p95_ns": 1007615,
+        "p99_ns": 1007615,
+        "p99_9_ns": 1007615,
+        "p99_99_ns": 1017393,
+        "max_ns": 1017393
+       },
+       "overruns": 0,
+       "late_starts": 0,
+       "minflt": 3,
+       "majflt": 0,
+       "nivcsw": 0
+      }
+     },
+     {
+      "name": "inject_2ms",
+      "group": "calibration",
+      "metrics": {
+       "loop": {
+        "period_ns": 1000000,
+        "start_delay": {
+         "count": 3000,
+         "min_ns": 15562,
+         "mean_ns": 51859.9,
+         "stddev_ns": 2313.99,
+         "p50_ns": 51711,
+         "p95_ns": 54271,
+         "p99_ns": 63999,
+         "p99_9_ns": 70655,
+         "p99_99_ns": 75919,
+         "max_ns": 75919
+        },
+        "cycle_time": {
+         "count": 3000,
+         "min_ns": 20,
+         "mean_ns": 4037.33,
+         "stddev_ns": 89356.7,
+         "p50_ns": 30,
+         "p95_ns": 100,
+         "p99_ns": 120,
+         "p99_9_ns": 2000176,
+         "p99_99_ns": 2000176,
+         "max_ns": 2000176
+        },
+        "inter_cycle_gap": {
+         "count": 2999,
+         "min_ns": 964213,
+         "mean_ns": 1003420.0,
+         "stddev_ns": 84063,
+         "p50_ns": 1007615,
+         "p95_ns": 1007615,
+         "p99_ns": 1007615,
+         "p99_9_ns": 3061938,
+         "p99_99_ns": 3061938,
+         "max_ns": 3061938
+        },
+        "overruns": 6,
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 7
+       },
+       "injected": 6,
+       "max_error_pct": 0.0088,
+       "pass": true
+      }
+     },
+     {
+      "name": "burst",
+      "group": "calibration",
+      "metrics": {
+       "burned_ns": 5000000,
+       "found_ns": 4581669,
+       "first_after_ns": 4541458,
+       "monitor": {
+        "window_ns": 5000000,
+        "abs_threshold_ns": 1000000,
+        "sigma": 5,
+        "windows": 71,
+        "monitor_lateness": {
+         "count": 71,
+         "min_ns": 55134,
+         "mean_ns": 63581.1,
+         "stddev_ns": 3658.35,
+         "p50_ns": 61951,
+         "p95_ns": 70655,
+         "p99_ns": 76726,
+         "p99_9_ns": 76726,
+         "p99_99_ns": 76726,
+         "max_ns": 76726
+        },
+        "role_cpu_ns": {
+         "fw:calib": 5492149
+        },
+        "events": [
+         {
+          "t_ns": 1007788874629785,
+          "window_ns": 5000000,
+          "tid": 33,
+          "thread": "fw:calib",
+          "cpu_ns": 4581669,
+          "wait_ns": 5010,
+          "nivcsw": 2,
+          "minflt": 0,
+          "majflt": 0,
+          "label": "calib:5ms"
+         }
+        ]
+       },
+       "pass": true
+      }
+     }
+    ]
+   },
+   "stdout": "os_baseline   1000 Hz  start_delay n 3000  p50 51.7us  p99 65.5us  p99.9 66.6us  p99.99 68.8us  max 68.8us\ninject_2ms    cycle_time max 2.000 ms (error 0.01%), overruns 6 of 6 injected: ok\nburst         fw:calib 5.0 ms burned, 4.58 ms found in events, first 4.5 ms after: ok",
+   "suite": "calibration"
+  },
+  {
+   "name": "group_rt",
+   "program": "bench_group_rt",
+   "args": [
+    "--profile",
+    "quick"
+   ],
+   "exit_code": 0,
+   "stderr_tail": "[fw:box] [warn] group 'loop': a cycle took 2.3 ms, longer than its period of 2.0 ms\n",
+   "wall_s": 84.903,
+   "result": {
+    "bench": "bench_group_rt",
+    "release": true,
+    "notes": [
+     "start_delay is measured against the group's schedule from its first measured cycle; fw_stats is the box's own GroupStats (mean / p95 / max)"
+    ],
+    "cases": [
+     {
+      "name": "G0_100hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 100,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 10000000,
+        "cycles": 300,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 1226,
+         "mean_ns": 5451.76,
+         "stddev_ns": 4725.19,
+         "p50_ns": 1743,
+         "p95_ns": 11519,
+         "p99_ns": 11775,
+         "p99_9_ns": 12549,
+         "p99_99_ns": 12549,
+         "max_ns": 12549
+        },
+        "chain_latency": {
+         "count": 300,
+         "min_ns": 20260,
+         "mean_ns": 20469.4,
+         "stddev_ns": 104.632,
+         "p50_ns": 20479,
+         "p95_ns": 20735,
+         "p99_ns": 20735,
+         "p99_9_ns": 21529,
+         "p99_99_ns": 21529,
+         "max_ns": 21529
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 9988829,
+         "mean_ns": 9999970.0,
+         "stddev_ns": 6650.19,
+         "p50_ns": 10010198,
+         "p95_ns": 10010198,
+         "p99_ns": 10010198,
+         "p99_9_ns": 10010198,
+         "p99_99_ns": 10010198,
+         "max_ns": 10010198
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": ""
+       },
+       "sched": "SCHED_FIFO 80"
+      }
+     },
+     {
+      "name": "G1_100hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 100,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 10000000,
+        "cycles": 300,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 237,
+         "mean_ns": 6208.01,
+         "stddev_ns": 14820.3,
+         "p50_ns": 4351,
+         "p95_ns": 6655,
+         "p99_ns": 72703,
+         "p99_9_ns": 190427,
+         "p99_99_ns": 190427,
+         "max_ns": 190427
+        },
+        "chain_latency": {
+         "count": 300,
+         "min_ns": 22060,
+         "mean_ns": 37845.3,
+         "stddev_ns": 4534.1,
+         "p50_ns": 39423,
+         "p95_ns": 42495,
+         "p99_ns": 43519,
+         "p99_9_ns": 43760,
+         "p99_99_ns": 43760,
+         "max_ns": 43760
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 9814051,
+         "mean_ns": 10000000.0,
+         "stddev_ns": 21205.9,
+         "p50_ns": 10092543,
+         "p95_ns": 10092543,
+         "p99_ns": 10092543,
+         "p99_9_ns": 10189447,
+         "p99_99_ns": 10189447,
+         "max_ns": 10189447
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 11,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 350,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 350,
+         "mean_ns": 6047,
+         "p95_ns": 6656,
+         "max_ns": 190427
+        },
+        "cycle_time": {
+         "count": 350,
+         "mean_ns": 49362,
+         "p95_ns": 61440,
+         "max_ns": 68580
+        },
+        "longest_gap_ns": 10189447
+       }
+      }
+     },
+     {
+      "name": "G2_100hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 100,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 10000000,
+        "cycles": 300,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 217,
+         "mean_ns": 119875,
+         "stddev_ns": 407434,
+         "p50_ns": 347,
+         "p95_ns": 1015807,
+         "p99_ns": 2031615,
+         "p99_9_ns": 2790741,
+         "p99_99_ns": 2790741,
+         "max_ns": 2790741
+        },
+        "chain_latency": {
+         "count": 300,
+         "min_ns": 22050,
+         "mean_ns": 41304.5,
+         "stddev_ns": 158808,
+         "p50_ns": 22783,
+         "p95_ns": 25599,
+         "p99_ns": 1032191,
+         "p99_9_ns": 1636028,
+         "p99_99_ns": 1636028,
+         "max_ns": 1636028
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 7209978,
+         "mean_ns": 10000000.0,
+         "stddev_ns": 600470,
+         "p50_ns": 10092543,
+         "p95_ns": 11141119,
+         "p99_ns": 12058623,
+         "p99_9_ns": 12790500,
+         "p99_99_ns": 12790500,
+         "max_ns": 12790500
+        },
+        "late_starts": 16,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 31,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 349,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 349,
+         "mean_ns": 119555,
+         "p95_ns": 983040,
+         "max_ns": 2790741
+        },
+        "cycle_time": {
+         "count": 349,
+         "mean_ns": 40506,
+         "p95_ns": 30720,
+         "max_ns": 1637248
+        },
+        "longest_gap_ns": 12790500
+       }
+      }
+     },
+     {
+      "name": "G3_100hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 100,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 10000000,
+        "cycles": 300,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 210,
+         "mean_ns": 3969.09,
+         "stddev_ns": 36444.7,
+         "p50_ns": 267,
+         "p95_ns": 703,
+         "p99_ns": 65535,
+         "p99_9_ns": 450943,
+         "p99_99_ns": 450943,
+         "max_ns": 450943
+        },
+        "chain_latency": {
+         "count": 300,
+         "min_ns": 21500,
+         "mean_ns": 22476.3,
+         "stddev_ns": 1301.52,
+         "p50_ns": 22015,
+         "p95_ns": 25343,
+         "p99_ns": 25343,
+         "p99_9_ns": 25369,
+         "p99_99_ns": 25369,
+         "max_ns": 25369
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 9549392,
+         "mean_ns": 10000000.0,
+         "stddev_ns": 51804.9,
+         "p50_ns": 10092543,
+         "p95_ns": 10092543,
+         "p99_ns": 10092543,
+         "p99_9_ns": 10450706,
+         "p99_99_ns": 10450706,
+         "max_ns": 10450706
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 350,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 350,
+         "mean_ns": 5654,
+         "p95_ns": 704,
+         "max_ns": 772951
+        },
+        "cycle_time": {
+         "count": 350,
+         "mean_ns": 23812,
+         "p95_ns": 26624,
+         "max_ns": 33130
+        },
+        "longest_gap_ns": 10772714
+       }
+      }
+     },
+     {
+      "name": "G4_100hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 100,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 10000000,
+        "cycles": 300,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 246,
+         "mean_ns": 451.727,
+         "stddev_ns": 257.131,
+         "p50_ns": 315,
+         "p95_ns": 935,
+         "p99_ns": 959,
+         "p99_9_ns": 976,
+         "p99_99_ns": 976,
+         "max_ns": 976
+        },
+        "chain_latency": {
+         "count": 300,
+         "min_ns": 21460,
+         "mean_ns": 22679.4,
+         "stddev_ns": 1368.76,
+         "p50_ns": 22271,
+         "p95_ns": 25343,
+         "p99_ns": 25599,
+         "p99_9_ns": 27550,
+         "p99_99_ns": 27550,
+         "max_ns": 27550
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 9999369,
+         "mean_ns": 10000000.0,
+         "stddev_ns": 375.24,
+         "p50_ns": 10000670,
+         "p95_ns": 10000670,
+         "p99_ns": 10000670,
+         "p99_9_ns": 10000670,
+         "p99_99_ns": 10000670,
+         "max_ns": 10000670
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 350,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 350,
+         "mean_ns": 452,
+         "p95_ns": 960,
+         "max_ns": 1037
+        },
+        "cycle_time": {
+         "count": 350,
+         "mean_ns": 24131,
+         "p95_ns": 26624,
+         "max_ns": 30440
+        },
+        "longest_gap_ns": 10000759
+       }
+      }
+     },
+     {
+      "name": "G5_100hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 100,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 10000000,
+        "cycles": 300,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 242,
+         "mean_ns": 324.053,
+         "stddev_ns": 120.507,
+         "p50_ns": 287,
+         "p95_ns": 679,
+         "p99_ns": 727,
+         "p99_9_ns": 862,
+         "p99_99_ns": 862,
+         "max_ns": 862
+        },
+        "chain_latency": {
+         "count": 300,
+         "min_ns": 21400,
+         "mean_ns": 22265.5,
+         "stddev_ns": 833.783,
+         "p50_ns": 22271,
+         "p95_ns": 24831,
+         "p99_ns": 25260,
+         "p99_9_ns": 25260,
+         "p99_99_ns": 25260,
+         "max_ns": 25260
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 9999469,
+         "mean_ns": 10000000.0,
+         "stddev_ns": 170.776,
+         "p50_ns": 10000590,
+         "p95_ns": 10000590,
+         "p99_ns": 10000590,
+         "p99_9_ns": 10000590,
+         "p99_99_ns": 10000590,
+         "max_ns": 10000590
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 350,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 350,
+         "mean_ns": 329,
+         "p95_ns": 704,
+         "max_ns": 1304
+        },
+        "cycle_time": {
+         "count": 350,
+         "mean_ns": 23497,
+         "p95_ns": 26624,
+         "max_ns": 38030
+        },
+        "longest_gap_ns": 10001009
+       }
+      }
+     },
+     {
+      "name": "G6_100hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 100,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 10000000,
+        "cycles": 300,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 6781,
+         "mean_ns": 6889.25,
+         "stddev_ns": 172.244,
+         "p50_ns": 6847,
+         "p95_ns": 7487,
+         "p99_ns": 7551,
+         "p99_9_ns": 7986,
+         "p99_99_ns": 7986,
+         "max_ns": 7986
+        },
+        "chain_latency": {
+         "count": 300,
+         "min_ns": 21640,
+         "mean_ns": 57120.6,
+         "stddev_ns": 87638.9,
+         "p50_ns": 22783,
+         "p95_ns": 331775,
+         "p99_ns": 339967,
+         "p99_9_ns": 340928,
+         "p99_99_ns": 340928,
+         "max_ns": 340928
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 9999040,
+         "mean_ns": 10000000.0,
+         "stddev_ns": 227.574,
+         "p50_ns": 10000669,
+         "p95_ns": 10000669,
+         "p99_ns": 10000669,
+         "p99_9_ns": 10000669,
+         "p99_99_ns": 10000669,
+         "max_ns": 10000669
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 350,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 350,
+         "mean_ns": 324,
+         "p95_ns": 832,
+         "max_ns": 1426
+        },
+        "cycle_time": {
+         "count": 350,
+         "mean_ns": 57436,
+         "p95_ns": 347358,
+         "max_ns": 347358
+        },
+        "longest_gap_ns": 10000669
+       },
+       "slow_loop": {
+        "period_ns": 10000000,
+        "cycles": 300,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 0,
+         "mean_ns": 185.137,
+         "stddev_ns": 227.11,
+         "p50_ns": 86,
+         "p95_ns": 711,
+         "p99_ns": 759,
+         "p99_9_ns": 1259,
+         "p99_99_ns": 1259,
+         "max_ns": 1259
+        },
+        "chain_latency": {
+         "count": 300,
+         "min_ns": 2001645,
+         "mean_ns": 2002780.0,
+         "stddev_ns": 1353.8,
+         "p50_ns": 2012236,
+         "p95_ns": 2012236,
+         "p99_ns": 2012236,
+         "p99_9_ns": 2012236,
+         "p99_99_ns": 2012236,
+         "max_ns": 2012236
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 9999280,
+         "mean_ns": 10000000.0,
+         "stddev_ns": 320.784,
+         "p50_ns": 10000710,
+         "p95_ns": 10000710,
+         "p99_ns": 10000710,
+         "p99_9_ns": 10000710,
+         "p99_99_ns": 10000710,
+         "max_ns": 10000710
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 2,
+        "p9999_meaningful": false,
+        "phase": "estimated"
+       },
+       "slow_fw_stats": {
+        "cycles": 350,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 350,
+         "mean_ns": 396,
+         "p95_ns": 960,
+         "max_ns": 1476
+        },
+        "cycle_time": {
+         "count": 350,
+         "mean_ns": 2004004,
+         "p95_ns": 1966080,
+         "max_ns": 2018886
+        },
+        "longest_gap_ns": 10000710
+       }
+      }
+     },
+     {
+      "name": "G7_100hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 100,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 10000000,
+        "cycles": 300,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 230,
+         "mean_ns": 285.06,
+         "stddev_ns": 56.3923,
+         "p50_ns": 271,
+         "p95_ns": 379,
+         "p99_ns": 639,
+         "p99_9_ns": 685,
+         "p99_99_ns": 685,
+         "max_ns": 685
+        },
+        "chain_latency": {
+         "count": 300,
+         "min_ns": 21460,
+         "mean_ns": 22081.5,
+         "stddev_ns": 793.409,
+         "p50_ns": 22015,
+         "p95_ns": 24319,
+         "p99_ns": 25599,
+         "p99_9_ns": 25640,
+         "p99_99_ns": 25640,
+         "max_ns": 25640
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 9999639,
+         "mean_ns": 10000000.0,
+         "stddev_ns": 76.9058,
+         "p50_ns": 10000440,
+         "p95_ns": 10000440,
+         "p99_ns": 10000440,
+         "p99_9_ns": 10000440,
+         "p99_99_ns": 10000440,
+         "max_ns": 10000440
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 349,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 349,
+         "mean_ns": 286,
+         "p95_ns": 416,
+         "max_ns": 685
+        },
+        "cycle_time": {
+         "count": 349,
+         "mean_ns": 24596,
+         "p95_ns": 30720,
+         "max_ns": 35969
+        },
+        "longest_gap_ns": 10000440
+       }
+      }
+     },
+     {
+      "name": "G0_500hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 500,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 2000000,
+        "cycles": 1500,
+        "start_delay": {
+         "count": 1500,
+         "min_ns": 944,
+         "mean_ns": 5668.71,
+         "stddev_ns": 4812.96,
+         "p50_ns": 1503,
+         "p95_ns": 11135,
+         "p99_ns": 12927,
+         "p99_9_ns": 13055,
+         "p99_99_ns": 13946,
+         "max_ns": 13946
+        },
+        "chain_latency": {
+         "count": 1500,
+         "min_ns": 20199,
+         "mean_ns": 20401.2,
+         "stddev_ns": 130.734,
+         "p50_ns": 20479,
+         "p95_ns": 20735,
+         "p99_ns": 20991,
+         "p99_9_ns": 21247,
+         "p99_99_ns": 21720,
+         "max_ns": 21720
+        },
+        "inter_cycle_gap": {
+         "count": 1500,
+         "min_ns": 1988466,
+         "mean_ns": 2000000.0,
+         "stddev_ns": 6872.38,
+         "p50_ns": 2012656,
+         "p95_ns": 2012656,
+         "p99_ns": 2012656,
+         "p99_9_ns": 2012656,
+         "p99_99_ns": 2012656,
+         "max_ns": 2012656
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": ""
+       },
+       "sched": "SCHED_FIFO 80"
+      }
+     },
+     {
+      "name": "G1_500hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 500,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 2000000,
+        "cycles": 1500,
+        "start_delay": {
+         "count": 1500,
+         "min_ns": 168,
+         "mean_ns": 670.385,
+         "stddev_ns": 794.277,
+         "p50_ns": 543,
+         "p95_ns": 1311,
+         "p99_ns": 4927,
+         "p99_9_ns": 10367,
+         "p99_99_ns": 14661,
+         "max_ns": 14661
+        },
+        "chain_latency": {
+         "count": 1500,
+         "min_ns": 20850,
+         "mean_ns": 22992.3,
+         "stddev_ns": 1304,
+         "p50_ns": 22783,
+         "p95_ns": 27135,
+         "p99_ns": 27391,
+         "p99_9_ns": 31487,
+         "p99_99_ns": 31530,
+         "max_ns": 31530
+        },
+        "inter_cycle_gap": {
+         "count": 1500,
+         "min_ns": 1988716,
+         "mean_ns": 2000000.0,
+         "stddev_ns": 1076.98,
+         "p50_ns": 2014385,
+         "p95_ns": 2014385,
+         "p99_ns": 2014385,
+         "p99_9_ns": 2014385,
+         "p99_99_ns": 2014385,
+         "max_ns": 2014385
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 1,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 1750,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 1750,
+         "mean_ns": 650,
+         "p95_ns": 1408,
+         "max_ns": 14661
+        },
+        "cycle_time": {
+         "count": 1750,
+         "mean_ns": 24579,
+         "p95_ns": 30720,
+         "max_ns": 42830
+        },
+        "longest_gap_ns": 2014385
+       }
+      }
+     },
+     {
+      "name": "G2_500hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 500,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 2000000,
+        "cycles": 1501,
+        "start_delay": {
+         "count": 1501,
+         "min_ns": 162,
+         "mean_ns": 36306.3,
+         "stddev_ns": 223098,
+         "p50_ns": 247,
+         "p95_ns": 679,
+         "p99_ns": 1261567,
+         "p99_9_ns": 2359295,
+         "p99_99_ns": 2519311,
+         "max_ns": 2519311
+        },
+        "chain_latency": {
+         "count": 1501,
+         "min_ns": 21400,
+         "mean_ns": 23590.5,
+         "stddev_ns": 58712.4,
+         "p50_ns": 21759,
+         "p95_ns": 24831,
+         "p99_ns": 25087,
+         "p99_9_ns": 466943,
+         "p99_99_ns": 2253825,
+         "max_ns": 2253825
+        },
+        "inter_cycle_gap": {
+         "count": 1501,
+         "min_ns": 61019,
+         "mean_ns": 2009330.0,
+         "stddev_ns": 291409,
+         "p50_ns": 2015231,
+         "p95_ns": 2015231,
+         "p99_ns": 3342335,
+         "p99_9_ns": 4390911,
+         "p99_99_ns": 4519059,
+         "max_ns": 4519059
+        },
+        "late_starts": 49,
+        "minflt": 1,
+        "majflt": 0,
+        "nivcsw": 2,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 1749,
+        "late_starts": 0,
+        "overruns": 1,
+        "skipped": 9,
+        "start_delay": {
+         "count": 1749,
+         "mean_ns": 37762,
+         "p95_ns": 704,
+         "max_ns": 2519311
+        },
+        "cycle_time": {
+         "count": 1749,
+         "mean_ns": 24206,
+         "p95_ns": 26624,
+         "max_ns": 2256615
+        },
+        "longest_gap_ns": 4519059
+       }
+      }
+     },
+     {
+      "name": "G3_500hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 500,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 2000000,
+        "cycles": 1500,
+        "start_delay": {
+         "count": 1500,
+         "min_ns": 212,
+         "mean_ns": 1268.05,
+         "stddev_ns": 39240.2,
+         "p50_ns": 255,
+         "p95_ns": 279,
+         "p99_ns": 291,
+         "p99_9_ns": 363,
+         "p99_99_ns": 1520526,
+         "max_ns": 1520526
+        },
+        "chain_latency": {
+         "count": 1500,
+         "min_ns": 21380,
+         "mean_ns": 21711.8,
+         "stddev_ns": 276.865,
+         "p50_ns": 21759,
+         "p95_ns": 22271,
+         "p99_ns": 22271,
+         "p99_9_ns": 22783,
+         "p99_99_ns": 22970,
+         "max_ns": 22970
+        },
+        "inter_cycle_gap": {
+         "count": 1500,
+         "min_ns": 479716,
+         "mean_ns": 2000000.0,
+         "stddev_ns": 55513.1,
+         "p50_ns": 2015231,
+         "p95_ns": 2015231,
+         "p99_ns": 2015231,
+         "p99_9_ns": 2015231,
+         "p99_99_ns": 3520296,
+         "max_ns": 3520296
+        },
+        "late_starts": 1,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 1750,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 1750,
+         "mean_ns": 1773,
+         "p95_ns": 288,
+         "max_ns": 1520526
+        },
+        "cycle_time": {
+         "count": 1750,
+         "mean_ns": 22490,
+         "p95_ns": 22528,
+         "max_ns": 35779
+        },
+        "longest_gap_ns": 3520296
+       }
+      }
+     },
+     {
+      "name": "G4_500hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 500,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 2000000,
+        "cycles": 1501,
+        "start_delay": {
+         "count": 1501,
+         "min_ns": 247,
+         "mean_ns": 288.754,
+         "stddev_ns": 24.0477,
+         "p50_ns": 287,
+         "p95_ns": 343,
+         "p99_ns": 363,
+         "p99_9_ns": 415,
+         "p99_99_ns": 657,
+         "max_ns": 657
+        },
+        "chain_latency": {
+         "count": 1501,
+         "min_ns": 21510,
+         "mean_ns": 21746.6,
+         "stddev_ns": 94.3902,
+         "p50_ns": 21759,
+         "p95_ns": 22015,
+         "p99_ns": 22271,
+         "p99_9_ns": 22527,
+         "p99_99_ns": 22990,
+         "max_ns": 22990
+        },
+        "inter_cycle_gap": {
+         "count": 1501,
+         "min_ns": 1999626,
+         "mean_ns": 2000000.0,
+         "stddev_ns": 31.8021,
+         "p50_ns": 2000386,
+         "p95_ns": 2000386,
+         "p99_ns": 2000386,
+         "p99_9_ns": 2000386,
+         "p99_99_ns": 2000386,
+         "max_ns": 2000386
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 1751,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 1751,
+         "mean_ns": 288,
+         "p95_ns": 352,
+         "max_ns": 657
+        },
+        "cycle_time": {
+         "count": 1751,
+         "mean_ns": 22664,
+         "p95_ns": 22528,
+         "max_ns": 27899
+        },
+        "longest_gap_ns": 2000386
+       }
+      }
+     },
+     {
+      "name": "G5_500hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 500,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 2000000,
+        "cycles": 1502,
+        "start_delay": {
+         "count": 1502,
+         "min_ns": 212,
+         "mean_ns": 325.771,
+         "stddev_ns": 163.527,
+         "p50_ns": 283,
+         "p95_ns": 903,
+         "p99_ns": 935,
+         "p99_9_ns": 1247,
+         "p99_99_ns": 1580,
+         "max_ns": 1580
+        },
+        "chain_latency": {
+         "count": 1502,
+         "min_ns": 21100,
+         "mean_ns": 22015.7,
+         "stddev_ns": 828.352,
+         "p50_ns": 21759,
+         "p95_ns": 24831,
+         "p99_ns": 25087,
+         "p99_9_ns": 25599,
+         "p99_99_ns": 28000,
+         "max_ns": 28000
+        },
+        "inter_cycle_gap": {
+         "count": 1502,
+         "min_ns": 1998796,
+         "mean_ns": 2000000.0,
+         "stddev_ns": 180.501,
+         "p50_ns": 2001286,
+         "p95_ns": 2001286,
+         "p99_ns": 2001286,
+         "p99_9_ns": 2001286,
+         "p99_99_ns": 2001286,
+         "max_ns": 2001286
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 1752,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 1752,
+         "mean_ns": 323,
+         "p95_ns": 960,
+         "max_ns": 1580
+        },
+        "cycle_time": {
+         "count": 1752,
+         "mean_ns": 23022,
+         "p95_ns": 26624,
+         "max_ns": 44330
+        },
+        "longest_gap_ns": 2001286
+       }
+      }
+     },
+     {
+      "name": "G6_500hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 500,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 2000000,
+        "cycles": 1500,
+        "start_delay": {
+         "count": 1500,
+         "min_ns": 220,
+         "mean_ns": 314.827,
+         "stddev_ns": 150.426,
+         "p50_ns": 275,
+         "p95_ns": 823,
+         "p99_ns": 935,
+         "p99_9_ns": 1015,
+         "p99_99_ns": 1091,
+         "max_ns": 1091
+        },
+        "chain_latency": {
+         "count": 1500,
+         "min_ns": 21340,
+         "mean_ns": 62756.4,
+         "stddev_ns": 96527.6,
+         "p50_ns": 22015,
+         "p95_ns": 331775,
+         "p99_ns": 335871,
+         "p99_9_ns": 341518,
+         "p99_99_ns": 341518,
+         "max_ns": 341518
+        },
+        "inter_cycle_gap": {
+         "count": 1500,
+         "min_ns": 1999286,
+         "mean_ns": 2000000.0,
+         "stddev_ns": 184.193,
+         "p50_ns": 2000806,
+         "p95_ns": 2000806,
+         "p99_ns": 2000806,
+         "p99_9_ns": 2000806,
+         "p99_99_ns": 2000806,
+         "max_ns": 2000806
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 1750,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 1750,
+         "mean_ns": 314,
+         "p95_ns": 832,
+         "max_ns": 1091
+        },
+        "cycle_time": {
+         "count": 1750,
+         "mean_ns": 65751,
+         "p95_ns": 348557,
+         "max_ns": 348557
+        },
+        "longest_gap_ns": 2000806
+       },
+       "slow_loop": {
+        "period_ns": 10000000,
+        "cycles": 299,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 240,
+         "mean_ns": 381.213,
+         "stddev_ns": 226.744,
+         "p50_ns": 291,
+         "p95_ns": 935,
+         "p99_ns": 951,
+         "p99_9_ns": 969,
+         "p99_99_ns": 969,
+         "max_ns": 969
+        },
+        "chain_latency": {
+         "count": 299,
+         "min_ns": 2001476,
+         "mean_ns": 2002610.0,
+         "stddev_ns": 1381.31,
+         "p50_ns": 2013046,
+         "p95_ns": 2013046,
+         "p99_ns": 2013046,
+         "p99_9_ns": 2013046,
+         "p99_99_ns": 2013046,
+         "max_ns": 2013046
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 9999320,
+         "mean_ns": 10000000.0,
+         "stddev_ns": 335.761,
+         "p50_ns": 10000690,
+         "p95_ns": 10000690,
+         "p99_ns": 10000690,
+         "p99_9_ns": 10000690,
+         "p99_99_ns": 10000690,
+         "max_ns": 10000690
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 1,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "slow_fw_stats": {
+        "cycles": 349,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 350,
+         "mean_ns": 380,
+         "p95_ns": 960,
+         "max_ns": 969
+        },
+        "cycle_time": {
+         "count": 349,
+         "mean_ns": 2003791,
+         "p95_ns": 1966080,
+         "max_ns": 2016356
+        },
+        "longest_gap_ns": 10000730
+       }
+      }
+     },
+     {
+      "name": "G7_500hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 500,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 2000000,
+        "cycles": 1501,
+        "start_delay": {
+         "count": 1501,
+         "min_ns": 220,
+         "mean_ns": 294.155,
+         "stddev_ns": 139.812,
+         "p50_ns": 263,
+         "p95_ns": 583,
+         "p99_ns": 823,
+         "p99_9_ns": 2271,
+         "p99_99_ns": 2416,
+         "max_ns": 2416
+        },
+        "chain_latency": {
+         "count": 1501,
+         "min_ns": 21429,
+         "mean_ns": 21984.9,
+         "stddev_ns": 758.014,
+         "p50_ns": 22015,
+         "p95_ns": 24319,
+         "p99_ns": 25343,
+         "p99_9_ns": 27135,
+         "p99_99_ns": 28460,
+         "max_ns": 28460
+        },
+        "inter_cycle_gap": {
+         "count": 1501,
+         "min_ns": 1998106,
+         "mean_ns": 2000000.0,
+         "stddev_ns": 174.687,
+         "p50_ns": 2002165,
+         "p95_ns": 2002165,
+         "p99_ns": 2002165,
+         "p99_9_ns": 2002165,
+         "p99_99_ns": 2002165,
+         "max_ns": 2002165
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 1749,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 1749,
+         "mean_ns": 313,
+         "p95_ns": 704,
+         "max_ns": 3882
+        },
+        "cycle_time": {
+         "count": 1749,
+         "mean_ns": 23971,
+         "p95_ns": 26624,
+         "max_ns": 37330
+        },
+        "longest_gap_ns": 2002626
+       }
+      }
+     },
+     {
+      "name": "G0_1000hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 1000,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 1000000,
+        "cycles": 3000,
+        "start_delay": {
+         "count": 3000,
+         "min_ns": 955,
+         "mean_ns": 9112.45,
+         "stddev_ns": 3558.87,
+         "p50_ns": 10751,
+         "p95_ns": 11135,
+         "p99_ns": 12159,
+         "p99_9_ns": 13439,
+         "p99_99_ns": 13809,
+         "max_ns": 13809
+        },
+        "chain_latency": {
+         "count": 3000,
+         "min_ns": 20179,
+         "mean_ns": 20399.1,
+         "stddev_ns": 128.455,
+         "p50_ns": 20479,
+         "p95_ns": 20735,
+         "p99_ns": 20991,
+         "p99_9_ns": 20991,
+         "p99_99_ns": 21320,
+         "max_ns": 21320
+        },
+        "inter_cycle_gap": {
+         "count": 3000,
+         "min_ns": 988333,
+         "mean_ns": 1000000.0,
+         "stddev_ns": 5058.69,
+         "p50_ns": 1007615,
+         "p95_ns": 1011843,
+         "p99_ns": 1011843,
+         "p99_9_ns": 1011843,
+         "p99_99_ns": 1011843,
+         "max_ns": 1011843
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": ""
+       },
+       "sched": "SCHED_FIFO 80"
+      }
+     },
+     {
+      "name": "G1_1000hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 1000,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 1000000,
+        "cycles": 3001,
+        "start_delay": {
+         "count": 3001,
+         "min_ns": 150,
+         "mean_ns": 305.839,
+         "stddev_ns": 717.779,
+         "p50_ns": 221,
+         "p95_ns": 331,
+         "p99_ns": 3039,
+         "p99_9_ns": 12031,
+         "p99_99_ns": 18609,
+         "max_ns": 18609
+        },
+        "chain_latency": {
+         "count": 3001,
+         "min_ns": 20819,
+         "mean_ns": 21296.1,
+         "stddev_ns": 681.246,
+         "p50_ns": 21247,
+         "p95_ns": 21759,
+         "p99_ns": 25087,
+         "p99_9_ns": 31231,
+         "p99_99_ns": 31820,
+         "max_ns": 31820
+        },
+        "inter_cycle_gap": {
+         "count": 3001,
+         "min_ns": 982214,
+         "mean_ns": 1000000.0,
+         "stddev_ns": 1004.55,
+         "p50_ns": 1007615,
+         "p95_ns": 1007615,
+         "p99_ns": 1007615,
+         "p99_9_ns": 1015807,
+         "p99_99_ns": 1018403,
+         "max_ns": 1018403
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 3501,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 3501,
+         "mean_ns": 291,
+         "p95_ns": 352,
+         "max_ns": 18609
+        },
+        "cycle_time": {
+         "count": 3501,
+         "mean_ns": 21910,
+         "p95_ns": 22528,
+         "max_ns": 40630
+        },
+        "longest_gap_ns": 1018403
+       }
+      }
+     },
+     {
+      "name": "G2_1000hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 1000,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 1000000,
+        "cycles": 3005,
+        "start_delay": {
+         "count": 3005,
+         "min_ns": 128,
+         "mean_ns": 39382.4,
+         "stddev_ns": 309723,
+         "p50_ns": 243,
+         "p95_ns": 671,
+         "p99_ns": 1703935,
+         "p99_9_ns": 4521983,
+         "p99_99_ns": 4993704,
+         "max_ns": 4993704
+        },
+        "chain_latency": {
+         "count": 3005,
+         "min_ns": 21390,
+         "mean_ns": 22309.8,
+         "stddev_ns": 7423.24,
+         "p50_ns": 22015,
+         "p95_ns": 24063,
+         "p99_ns": 25343,
+         "p99_9_ns": 176109,
+         "p99_99_ns": 176109,
+         "max_ns": 176109
+        },
+        "inter_cycle_gap": {
+         "count": 3005,
+         "min_ns": 45620,
+         "mean_ns": 1028620.0,
+         "stddev_ns": 320844,
+         "p50_ns": 1007615,
+         "p95_ns": 1007615,
+         "p99_ns": 2719743,
+         "p99_9_ns": 5505023,
+         "p99_99_ns": 5993448,
+         "max_ns": 5993448
+        },
+        "late_starts": 71,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 7,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 3496,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 95,
+        "start_delay": {
+         "count": 3496,
+         "mean_ns": 37727,
+         "p95_ns": 704,
+         "max_ns": 4993704
+        },
+        "cycle_time": {
+         "count": 3496,
+         "mean_ns": 23460,
+         "p95_ns": 26624,
+         "max_ns": 852704
+        },
+        "longest_gap_ns": 5993448
+       }
+      }
+     },
+     {
+      "name": "G3_1000hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 1000,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 1000000,
+        "cycles": 3005,
+        "start_delay": {
+         "count": 3005,
+         "min_ns": 200,
+         "mean_ns": 3633.73,
+         "stddev_ns": 83005.8,
+         "p50_ns": 243,
+         "p95_ns": 315,
+         "p99_ns": 1135,
+         "p99_9_ns": 1802239,
+         "p99_99_ns": 2322201,
+         "max_ns": 2322201
+        },
+        "chain_latency": {
+         "count": 3005,
+         "min_ns": 21540,
+         "mean_ns": 21992.2,
+         "stddev_ns": 650.163,
+         "p50_ns": 22015,
+         "p95_ns": 22527,
+         "p99_ns": 25343,
+         "p99_9_ns": 25599,
+         "p99_99_ns": 25870,
+         "max_ns": 25870
+        },
+        "inter_cycle_gap": {
+         "count": 3005,
+         "min_ns": 202798,
+         "mean_ns": 1002660.0,
+         "stddev_ns": 85406.8,
+         "p50_ns": 1007615,
+         "p95_ns": 1007615,
+         "p99_ns": 1007615,
+         "p99_9_ns": 2818047,
+         "p99_99_ns": 3321957,
+         "max_ns": 3321957
+        },
+        "late_starts": 5,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 3500,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 13,
+        "start_delay": {
+         "count": 3500,
+         "mean_ns": 6767,
+         "p95_ns": 704,
+         "max_ns": 2408589
+        },
+        "cycle_time": {
+         "count": 3500,
+         "mean_ns": 23234,
+         "p95_ns": 22528,
+         "max_ns": 177479
+        },
+        "longest_gap_ns": 3408337
+       }
+      }
+     },
+     {
+      "name": "G4_1000hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 1000,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 1000000,
+        "cycles": 3005,
+        "start_delay": {
+         "count": 3005,
+         "min_ns": 227,
+         "mean_ns": 317.42,
+         "stddev_ns": 250.967,
+         "p50_ns": 279,
+         "p95_ns": 419,
+         "p99_ns": 935,
+         "p99_9_ns": 1823,
+         "p99_99_ns": 10437,
+         "max_ns": 10437
+        },
+        "chain_latency": {
+         "count": 3005,
+         "min_ns": 21400,
+         "mean_ns": 21968,
+         "stddev_ns": 711.702,
+         "p50_ns": 22015,
+         "p95_ns": 22783,
+         "p99_ns": 25343,
+         "p99_9_ns": 25589,
+         "p99_99_ns": 25589,
+         "max_ns": 25589
+        },
+        "inter_cycle_gap": {
+         "count": 3005,
+         "min_ns": 989974,
+         "mean_ns": 1000000.0,
+         "stddev_ns": 330.477,
+         "p50_ns": 1007615,
+         "p95_ns": 1007615,
+         "p99_ns": 1007615,
+         "p99_9_ns": 1007615,
+         "p99_99_ns": 1010022,
+         "max_ns": 1010022
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 3505,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 3505,
+         "mean_ns": 319,
+         "p95_ns": 416,
+         "max_ns": 13373
+        },
+        "cycle_time": {
+         "count": 3505,
+         "mean_ns": 22835,
+         "p95_ns": 22528,
+         "max_ns": 35269
+        },
+        "longest_gap_ns": 1010022
+       }
+      }
+     },
+     {
+      "name": "G5_1000hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 1000,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 1000000,
+        "cycles": 3004,
+        "start_delay": {
+         "count": 3004,
+         "min_ns": 221,
+         "mean_ns": 320.719,
+         "stddev_ns": 160.176,
+         "p50_ns": 275,
+         "p95_ns": 895,
+         "p99_ns": 935,
+         "p99_9_ns": 1471,
+         "p99_99_ns": 1934,
+         "max_ns": 1934
+        },
+        "chain_latency": {
+         "count": 3004,
+         "min_ns": 21380,
+         "mean_ns": 21992.8,
+         "stddev_ns": 803.596,
+         "p50_ns": 22015,
+         "p95_ns": 24831,
+         "p99_ns": 25343,
+         "p99_9_ns": 25599,
+         "p99_99_ns": 25820,
+         "max_ns": 25820
+        },
+        "inter_cycle_gap": {
+         "count": 3004,
+         "min_ns": 998433,
+         "mean_ns": 1000000.0,
+         "stddev_ns": 189.251,
+         "p50_ns": 1001603,
+         "p95_ns": 1001603,
+         "p99_ns": 1001603,
+         "p99_9_ns": 1001603,
+         "p99_99_ns": 1001603,
+         "max_ns": 1001603
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 3504,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 3504,
+         "mean_ns": 321,
+         "p95_ns": 832,
+         "max_ns": 12703
+        },
+        "cycle_time": {
+         "count": 3504,
+         "mean_ns": 22892,
+         "p95_ns": 26624,
+         "max_ns": 35200
+        },
+        "longest_gap_ns": 1001603
+       }
+      }
+     },
+     {
+      "name": "G6_1000hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 1000,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 1000000,
+        "cycles": 3003,
+        "start_delay": {
+         "count": 3003,
+         "min_ns": 131,
+         "mean_ns": 265.179,
+         "stddev_ns": 16.3901,
+         "p50_ns": 267,
+         "p95_ns": 291,
+         "p99_ns": 299,
+         "p99_9_ns": 335,
+         "p99_99_ns": 375,
+         "max_ns": 375
+        },
+        "chain_latency": {
+         "count": 3003,
+         "min_ns": 21000,
+         "mean_ns": 60231.4,
+         "stddev_ns": 93410.3,
+         "p50_ns": 22271,
+         "p95_ns": 327679,
+         "p99_ns": 331775,
+         "p99_9_ns": 331775,
+         "p99_99_ns": 331958,
+         "max_ns": 331958
+        },
+        "inter_cycle_gap": {
+         "count": 3003,
+         "min_ns": 999873,
+         "mean_ns": 1000000.0,
+         "stddev_ns": 22.0137,
+         "p50_ns": 1000143,
+         "p95_ns": 1000143,
+         "p99_ns": 1000143,
+         "p99_9_ns": 1000143,
+         "p99_99_ns": 1000143,
+         "max_ns": 1000143
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 3503,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 3503,
+         "mean_ns": 268,
+         "p95_ns": 288,
+         "max_ns": 11563
+        },
+        "cycle_time": {
+         "count": 3503,
+         "mean_ns": 61642,
+         "p95_ns": 339608,
+         "max_ns": 339608
+        },
+        "longest_gap_ns": 1000143
+       },
+       "slow_loop": {
+        "period_ns": 10000000,
+        "cycles": 300,
+        "start_delay": {
+         "count": 300,
+         "min_ns": 241,
+         "mean_ns": 293.15,
+         "stddev_ns": 23.7392,
+         "p50_ns": 295,
+         "p95_ns": 327,
+         "p99_ns": 339,
+         "p99_9_ns": 498,
+         "p99_99_ns": 498,
+         "max_ns": 498
+        },
+        "chain_latency": {
+         "count": 300,
+         "min_ns": 2001556,
+         "mean_ns": 2002160.0,
+         "stddev_ns": 565.681,
+         "p50_ns": 2007866,
+         "p95_ns": 2007866,
+         "p99_ns": 2007866,
+         "p99_9_ns": 2007866,
+         "p99_99_ns": 2007866,
+         "max_ns": 2007866
+        },
+        "inter_cycle_gap": {
+         "count": 300,
+         "min_ns": 9999841,
+         "mean_ns": 10000000.0,
+         "stddev_ns": 25.6634,
+         "p50_ns": 10000221,
+         "p95_ns": 10000221,
+         "p99_ns": 10000221,
+         "p99_9_ns": 10000221,
+         "p99_99_ns": 10000221,
+         "max_ns": 10000221
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 29,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "slow_fw_stats": {
+        "cycles": 350,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 350,
+         "mean_ns": 289,
+         "p95_ns": 352,
+         "max_ns": 498
+        },
+        "cycle_time": {
+         "count": 350,
+         "mean_ns": 2002973,
+         "p95_ns": 1966080,
+         "max_ns": 2009906
+        },
+        "longest_gap_ns": 10000221
+       }
+      }
+     },
+     {
+      "name": "G7_1000hz",
+      "group": "group_rt",
+      "metrics": {
+       "rate_hz": 1000,
+       "work_ns": 20000,
+       "loop": {
+        "period_ns": 1000000,
+        "cycles": 3001,
+        "start_delay": {
+         "count": 3001,
+         "min_ns": 194,
+         "mean_ns": 399.764,
+         "stddev_ns": 945.295,
+         "p50_ns": 267,
+         "p95_ns": 663,
+         "p99_ns": 7295,
+         "p99_9_ns": 10495,
+         "p99_99_ns": 10619,
+         "max_ns": 10619
+        },
+        "chain_latency": {
+         "count": 3001,
+         "min_ns": 21419,
+         "mean_ns": 21923.1,
+         "stddev_ns": 707.756,
+         "p50_ns": 22015,
+         "p95_ns": 24319,
+         "p99_ns": 25087,
+         "p99_9_ns": 27135,
+         "p99_99_ns": 31290,
+         "max_ns": 31290
+        },
+        "inter_cycle_gap": {
+         "count": 3001,
+         "min_ns": 989643,
+         "mean_ns": 1000000.0,
+         "stddev_ns": 1343.28,
+         "p50_ns": 1007615,
+         "p95_ns": 1007615,
+         "p99_ns": 1007615,
+         "p99_9_ns": 1010343,
+         "p99_99_ns": 1010343,
+         "max_ns": 1010343
+        },
+        "late_starts": 0,
+        "minflt": 0,
+        "majflt": 0,
+        "nivcsw": 0,
+        "p9999_meaningful": false,
+        "phase": "next_due"
+       },
+       "fw_stats": {
+        "cycles": 3498,
+        "late_starts": 0,
+        "overruns": 0,
+        "skipped": 0,
+        "start_delay": {
+         "count": 3499,
+         "mean_ns": 402,
+         "p95_ns": 704,
+         "max_ns": 10619
+        },
+        "cycle_time": {
+         "count": 3498,
+         "mean_ns": 23834,
+         "p95_ns": 26624,
+         "max_ns": 40320
+        },
+        "longest_gap_ns": 1010343
+       }
+      }
+     }
+    ]
+   },
+   "stdout": "G0_100hz     SCHED_FIFO 80\nG0_100hz     start_delay n 300  p50 1.7us  p99 11.8us  p99.9 12.5us  p99.99 12.5us  max 12.5us\nG1_100hz     start_delay n 300  p50 4.4us  p99 72.7us  p99.9 190.4us  p99.99 190.4us  max 190.4us\n             chain       n 300  p50 39.4us  p99 43.5us  p99.9 43.8us  p99.99 43.8us  max 43.8us\nG2_100hz     start_delay n 300  p50 0.3us  p99 2031.6us  p99.9 2790.7us  p99.99 2790.7us  max 2790.7us\n             chain       n 300  p50 22.8us  p99 1032.2us  p99.9 1636.0us  p99.99 1636.0us  max 1636.0us\nG3_100hz     start_delay n 300  p50 0.3us  p99 65.5us  p99.9 450.9us  p99.99 450.9us  max 450.9us\n             chain       n 300  p50 22.0us  p99 25.3us  p99.9 25.4us  p99.99 25.4us  max 25.4us\nG4_100hz     start_delay n 300  p50 0.3us  p99 1.0us  p99.9 1.0us  p99.99 1.0us  max 1.0us\n             chain       n 300  p50 22.3us  p99 25.6us  p99.9 27.6us  p99.99 27.6us  max 27.6us\nG5_100hz     start_delay n 300  p50 0.3us  p99 0.7us  p99.9 0.9us  p99.99 0.9us  max 0.9us\n             chain       n 300  p50 22.3us  p99 25.3us  p99.9 25.3us  p99.99 25.3us  max 25.3us\nG6_100hz     start_delay n 300  p50 6.8us  p99 7.6us  p99.9 8.0us  p99.99 8.0us  max 8.0us\n             chain       n 300  p50 22.8us  p99 340.0us  p99.9 340.9us  p99.99 340.9us  max 340.9us\nG7_100hz     start_delay n 300  p50 0.3us  p99 0.6us  p99.9 0.7us  p99.99 0.7us  max 0.7us\n             chain       n 300  p50 22.0us  p99 25.6us  p99.9 25.6us  p99.99 25.6us  max 25.6us\nG0_500hz     SCHED_FIFO 80\nG0_500hz     start_delay n 1500  p50 1.5us  p99 12.9us  p99.9 13.1us  p99.99 13.9us  max 13.9us\nG1_500hz     start_delay n 1500  p50 0.5us  p99 4.9us  p99.9 10.4us  p99.99 14.7us  max 14.7us\n             chain       n 1500  p50 22.8us  p99 27.4us  p99.9 31.5us  p99.99 31.5us  max 31.5us\nG2_500hz     start_delay n 1501  p50 0.2us  p99 1261.6us  p99.9 2359.3us  p99.99 2519.3us  max 2519.3us\n             chain       n 1501  p50 21.8us  p99 25.1us  p99.9 466.9us  p99.99 2253.8us  max 2253.8us\nG3_500hz     start_delay n 1500  p50 0.3us  p99 0.3us  p99.9 0.4us  p99.99 1520.5us  max 1520.5us\n             chain       n 1500  p50 21.8us  p99 22.3us  p99.9 22.8us  p99.99 23.0us  max 23.0us\nG4_500hz     start_delay n 1501  p50 0.3us  p99 0.4us  p99.9 0.4us  p99.99 0.7us  max 0.7us\n             chain       n 1501  p50 21.8us  p99 22.3us  p99.9 22.5us  p99.99 23.0us  max 23.0us\nG5_500hz     start_delay n 1502  p50 0.3us  p99 0.9us  p99.9 1.2us  p99.99 1.6us  max 1.6us\n             chain       n 1502  p50 21.8us  p99 25.1us  p99.9 25.6us  p99.99 28.0us  max 28.0us\nG6_500hz     start_delay n 1500  p50 0.3us  p99 0.9us  p99.9 1.0us  p99.99 1.1us  max 1.1us\n             chain       n 1500  p50 22.0us  p99 335.9us  p99.9 341.5us  p99.99 341.5us  max 341.5us\nG7_500hz     start_delay n 1501  p50 0.3us  p99 0.8us  p99.9 2.3us  p99.99 2.4us  max 2.4us\n             chain       n 1501  p50 22.0us  p99 25.3us  p99.9 27.1us  p99.99 28.5us  max 28.5us\nG0_1000hz    SCHED_FIFO 80\nG0_1000hz    start_delay n 3000  p50 10.8us  p99 12.2us  p99.9 13.4us  p99.99 13.8us  max 13.8us\nG1_1000hz    start_delay n 3001  p50 0.2us  p99 3.0us  p99.9 12.0us  p99.99 18.6us  max 18.6us\n             chain       n 3001  p50 21.2us  p99 25.1us  p99.9 31.2us  p99.99 31.8us  max 31.8us\nG2_1000hz    start_delay n 3005  p50 0.2us  p99 1703.9us  p99.9 4522.0us  p99.99 4993.7us  max 4993.7us\n             chain       n 3005  p50 22.0us  p99 25.3us  p99.9 176.1us  p99.99 176.1us  max 176.1us\nG3_1000hz    start_delay n 3005  p50 0.2us  p99 1.1us  p99.9 1802.2us  p99.99 2322.2us  max 2322.2us\n             chain       n 3005  p50 22.0us  p99 25.3us  p99.9 25.6us  p99.99 25.9us  max 25.9us\nG4_1000hz    start_delay n 3005  p50 0.3us  p99 0.9us  p99.9 1.8us  p99.99 10.4us  max 10.4us\n             chain       n 3005  p50 22.0us  p99 25.3us  p99.9 25.6us  p99.99 25.6us  max 25.6us\nG5_1000hz    start_delay n 3004  p50 0.3us  p99 0.9us  p99.9 1.5us  p99.99 1.9us  max 1.9us\n             chain       n 3004  p50 22.0us  p99 25.3us  p99.9 25.6us  p99.99 25.8us  max 25.8us\nG6_1000hz    start_delay n 3003  p50 0.3us  p99 0.3us  p99.9 0.3us  p99.99 0.4us  max 0.4us\n             chain       n 3003  p50 22.3us  p99 331.8us  p99.9 331.8us  p99.99 332.0us  max 332.0us\nG7_1000hz    start_delay n 3001  p50 0.3us  p99 7.3us  p99.9 10.5us  p99.99 10.6us  max 10.6us\n             chain       n 3001  p50 22.0us  p99 25.1us  p99.9 27.1us  p99.99 31.3us  max 31.3us",
+   "suite": "suite1"
+  },
+  {
+   "name": "intrabox",
+   "program": "bench_intrabox",
+   "args": [
+    "--profile",
+    "quick"
+   ],
+   "exit_code": 0,
+   "stderr_tail": "[fw:box] [warn] box 'box' needs 64 threads (workers + THREADS - 1 of its blocks + one per group and per reading device outside one), more than the 32 cores of this machine (GraphSpec::cores unset)\n",
+   "wall_s": 62.449,
+   "result": {
+    "bench": "bench_intrabox",
+    "release": true,
+    "notes": [],
+    "cases": [
+     {
+      "name": "baseline",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "hops": 10,
+       "e2e": {
+        "count": 3000,
+        "min_ns": 10,
+        "mean_ns": 30.7367,
+        "stddev_ns": 26.9362,
+        "p50_ns": 20,
+        "p95_ns": 90,
+        "p99_ns": 110,
+        "p99_9_ns": 131,
+        "p99_99_ns": 180,
+        "max_ns": 180
+       }
+      }
+     },
+     {
+      "name": "chain_1",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 3000,
+        "min_ns": 2860,
+        "mean_ns": 3914.95,
+        "stddev_ns": 1227.3,
+        "p50_ns": 3871,
+        "p95_ns": 4063,
+        "p99_ns": 5055,
+        "p99_9_ns": 20223,
+        "p99_99_ns": 30090,
+        "max_ns": 30090
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 436.05,
+        "stddev_ns": 1348.1,
+        "p50_ns": 299,
+        "p95_ns": 903,
+        "p99_ns": 2079,
+        "p99_9_ns": 26879,
+        "p99_99_ns": 38022,
+        "max_ns": 38022
+       },
+       "sent": 3000,
+       "received": 3000,
+       "fanout": 1,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.06821,
+       "fw_port": {
+        "port": "sink.x",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 0,
+         "p95_ns": 0,
+         "max_ns": 0
+        }
+       }
+      }
+     },
+     {
+      "name": "chain_5",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 3000,
+        "min_ns": 3990,
+        "mean_ns": 5431.16,
+        "stddev_ns": 1973.89,
+        "p50_ns": 4799,
+        "p95_ns": 7871,
+        "p99_ns": 13055,
+        "p99_9_ns": 21503,
+        "p99_99_ns": 50230,
+        "max_ns": 50230
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 965.654,
+        "stddev_ns": 2312.17,
+        "p50_ns": 359,
+        "p95_ns": 5503,
+        "p99_ns": 9215,
+        "p99_9_ns": 32255,
+        "p99_99_ns": 47683,
+        "max_ns": 47683
+       },
+       "sent": 3000,
+       "received": 3000,
+       "fanout": 1,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.04325,
+       "fw_port": {
+        "port": "sink.x",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 0,
+         "p95_ns": 0,
+         "max_ns": 0
+        }
+       }
+      }
+     },
+     {
+      "name": "chain_10",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 3000,
+        "min_ns": 4930,
+        "mean_ns": 7404.61,
+        "stddev_ns": 3026,
+        "p50_ns": 6207,
+        "p95_ns": 11263,
+        "p99_ns": 22783,
+        "p99_9_ns": 41983,
+        "p99_99_ns": 45340,
+        "max_ns": 45340
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 1317.69,
+        "stddev_ns": 2666.83,
+        "p50_ns": 455,
+        "p95_ns": 6527,
+        "p99_ns": 9983,
+        "p99_9_ns": 37375,
+        "p99_99_ns": 38203,
+        "max_ns": 38203
+       },
+       "sent": 3000,
+       "received": 3000,
+       "fanout": 1,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.05032,
+       "fw_port": {
+        "port": "sink.x",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 0,
+         "p95_ns": 0,
+         "max_ns": 0
+        }
+       }
+      }
+     },
+     {
+      "name": "fanout_4",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 12000,
+        "min_ns": 3370,
+        "mean_ns": 6069.33,
+        "stddev_ns": 1285.52,
+        "p50_ns": 5951,
+        "p95_ns": 8447,
+        "p99_ns": 9599,
+        "p99_9_ns": 11519,
+        "p99_99_ns": 15743,
+        "max_ns": 15870
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 1392.45,
+        "stddev_ns": 1678.41,
+        "p50_ns": 951,
+        "p95_ns": 5119,
+        "p99_ns": 8703,
+        "p99_9_ns": 12543,
+        "p99_99_ns": 16453,
+        "max_ns": 16453
+       },
+       "sent": 3000,
+       "received": 12000,
+       "fanout": 4,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.070699,
+       "fw_port": {
+        "port": "s0.x",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 0,
+         "p95_ns": 0,
+         "max_ns": 0
+        }
+       }
+      }
+     },
+     {
+      "name": "fanout_8",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 24000,
+        "min_ns": 4230,
+        "mean_ns": 8258.04,
+        "stddev_ns": 1763.8,
+        "p50_ns": 8127,
+        "p95_ns": 11391,
+        "p99_ns": 13311,
+        "p99_9_ns": 16383,
+        "p99_99_ns": 19711,
+        "max_ns": 19949
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 1587.78,
+        "stddev_ns": 1858.28,
+        "p50_ns": 1071,
+        "p95_ns": 6015,
+        "p99_ns": 8959,
+        "p99_9_ns": 14847,
+        "p99_99_ns": 21693,
+        "max_ns": 21693
+       },
+       "sent": 3000,
+       "received": 24000,
+       "fanout": 8,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.0758,
+       "fw_port": {
+        "port": "s0.x",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 0,
+         "p95_ns": 0,
+         "max_ns": 0
+        }
+       }
+      }
+     },
+     {
+      "name": "sync2_exact",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 3000,
+        "min_ns": 2930,
+        "mean_ns": 4857.79,
+        "stddev_ns": 1925.84,
+        "p50_ns": 3903,
+        "p95_ns": 6847,
+        "p99_ns": 11519,
+        "p99_9_ns": 25599,
+        "p99_99_ns": 33209,
+        "max_ns": 33209
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 1087.52,
+        "stddev_ns": 2123.46,
+        "p50_ns": 387,
+        "p95_ns": 6207,
+        "p99_ns": 9343,
+        "p99_9_ns": 21503,
+        "p99_99_ns": 30843,
+        "max_ns": 30843
+       },
+       "sent": 3000,
+       "received": 3000,
+       "fanout": 1,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.0611,
+       "fw_port": {
+        "port": "sync.a",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 184,
+         "p95_ns": 416,
+         "max_ns": 5180
+        }
+       }
+      }
+     },
+     {
+      "name": "sync2_slop",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 3000,
+        "min_ns": 981643,
+        "mean_ns": 1002790.0,
+        "stddev_ns": 2485.3,
+        "p50_ns": 1007615,
+        "p95_ns": 1007615,
+        "p99_ns": 1015807,
+        "p99_9_ns": 1023999,
+        "p99_99_ns": 1042853,
+        "max_ns": 1042853
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 1141.23,
+        "stddev_ns": 2194.25,
+        "p50_ns": 415,
+        "p95_ns": 5439,
+        "p99_ns": 9471,
+        "p99_9_ns": 26623,
+        "p99_99_ns": 39663,
+        "max_ns": 39663
+       },
+       "sent": 3000,
+       "received": 3000,
+       "fanout": 1,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.07901,
+       "fw_port": {
+        "port": "sync.a",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3299,
+         "mean_ns": 196,
+         "p95_ns": 208,
+         "max_ns": 2230
+        }
+       }
+      }
+     },
+     {
+      "name": "sync4_exact",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 3000,
+        "min_ns": 2920,
+        "mean_ns": 4195.98,
+        "stddev_ns": 2346.19,
+        "p50_ns": 3679,
+        "p95_ns": 7359,
+        "p99_ns": 17663,
+        "p99_9_ns": 28415,
+        "p99_99_ns": 30840,
+        "max_ns": 30840
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 1182.92,
+        "stddev_ns": 2709.35,
+        "p50_ns": 363,
+        "p95_ns": 6591,
+        "p99_ns": 9471,
+        "p99_9_ns": 26623,
+        "p99_99_ns": 64973,
+        "max_ns": 64973
+       },
+       "sent": 3000,
+       "received": 3000,
+       "fanout": 1,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.042459,
+       "fw_port": {
+        "port": "sync.a",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 213,
+         "p95_ns": 240,
+         "max_ns": 6250
+        }
+       }
+      }
+     },
+     {
+      "name": "sync4_slop",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 3000,
+        "min_ns": 983344,
+        "mean_ns": 1002400.0,
+        "stddev_ns": 2355.53,
+        "p50_ns": 1007615,
+        "p95_ns": 1007615,
+        "p99_ns": 1015807,
+        "p99_9_ns": 1023999,
+        "p99_99_ns": 1031313,
+        "max_ns": 1031313
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 1221.34,
+        "stddev_ns": 2175.26,
+        "p50_ns": 419,
+        "p95_ns": 6207,
+        "p99_ns": 9087,
+        "p99_9_ns": 19967,
+        "p99_99_ns": 28616,
+        "max_ns": 28616
+       },
+       "sent": 3000,
+       "received": 3000,
+       "fanout": 1,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.08622,
+       "fw_port": {
+        "port": "sync.a",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3299,
+         "mean_ns": 213,
+         "p95_ns": 288,
+         "max_ns": 6030
+        }
+       }
+      }
+     },
+     {
+      "name": "calls_inflight1",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 4000,
+       "seconds": 3,
+       "e2e": {
+        "count": 12000,
+        "min_ns": 4590,
+        "mean_ns": 7101.29,
+        "stddev_ns": 2550.24,
+        "p50_ns": 5951,
+        "p95_ns": 11775,
+        "p99_ns": 17151,
+        "p99_9_ns": 29439,
+        "p99_99_ns": 42495,
+        "max_ns": 46380
+       },
+       "inter_arrival_jitter": {
+        "count": 11999,
+        "min_ns": 1,
+        "mean_ns": 1448.62,
+        "stddev_ns": 2562.88,
+        "p50_ns": 511,
+        "p95_ns": 5503,
+        "p99_ns": 12159,
+        "p99_9_ns": 28671,
+        "p99_99_ns": 37375,
+        "max_ns": 41459
+       },
+       "sent": 12000,
+       "received": 12000,
+       "fanout": 1,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.055649,
+       "calls_ok": 12000,
+       "calls_failed": 0,
+       "fw_calls": {
+        "sent": 13200,
+        "ok": 13200,
+        "busy": 0,
+        "timeouts": 0
+       },
+       "fw_port": {
+        "port": "caller.x",
+        "received": 13200,
+        "dropped": 0,
+        "wait": {
+         "count": 13200,
+         "mean_ns": 0,
+         "p95_ns": 0,
+         "max_ns": 0
+        }
+       }
+      }
+     },
+     {
+      "name": "calls_inflight4",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 4000,
+       "seconds": 3,
+       "e2e": {
+        "count": 12000,
+        "min_ns": 4350,
+        "mean_ns": 5740.97,
+        "stddev_ns": 1037.11,
+        "p50_ns": 5823,
+        "p95_ns": 6015,
+        "p99_ns": 6591,
+        "p99_9_ns": 27391,
+        "p99_99_ns": 37375,
+        "max_ns": 41249
+       },
+       "inter_arrival_jitter": {
+        "count": 11999,
+        "min_ns": 1,
+        "mean_ns": 469.725,
+        "stddev_ns": 1355.16,
+        "p50_ns": 311,
+        "p95_ns": 943,
+        "p99_ns": 1903,
+        "p99_9_ns": 26111,
+        "p99_99_ns": 31999,
+        "max_ns": 34578
+       },
+       "sent": 12000,
+       "received": 12000,
+       "fanout": 1,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.05384,
+       "calls_ok": 12000,
+       "calls_failed": 0,
+       "fw_calls": {
+        "sent": 13200,
+        "ok": 13200,
+        "busy": 0,
+        "timeouts": 0
+       },
+       "fw_port": {
+        "port": "caller.x",
+        "received": 13200,
+        "dropped": 0,
+        "wait": {
+         "count": 13200,
+         "mean_ns": 0,
+         "p95_ns": 0,
+         "max_ns": 0
+        }
+       }
+      }
+     },
+     {
+      "name": "resource_writer_pref",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 9000,
+        "min_ns": 56390,
+        "mean_ns": 59531.2,
+        "stddev_ns": 3200.19,
+        "p50_ns": 58367,
+        "p95_ns": 66559,
+        "p99_ns": 70655,
+        "p99_9_ns": 86015,
+        "p99_99_ns": 91719,
+        "max_ns": 91719
+       },
+       "inter_arrival_jitter": {
+        "count": 0,
+        "min_ns": 0,
+        "mean_ns": 0,
+        "stddev_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "p99_9_ns": 0,
+        "p99_99_ns": 0,
+        "max_ns": 0
+       },
+       "sent": 3000,
+       "received": 9000,
+       "fanout": 3,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.044409,
+       "fw_port": {
+        "port": "r0.x",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 56018,
+         "p95_ns": 61440,
+         "max_ns": 123989
+        }
+       }
+      }
+     },
+     {
+      "name": "resource_versioned",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 9000,
+        "min_ns": 4300,
+        "mean_ns": 6858.84,
+        "stddev_ns": 1413.96,
+        "p50_ns": 6719,
+        "p95_ns": 9343,
+        "p99_ns": 11263,
+        "p99_9_ns": 12671,
+        "p99_99_ns": 15210,
+        "max_ns": 15210
+       },
+       "inter_arrival_jitter": {
+        "count": 0,
+        "min_ns": 0,
+        "mean_ns": 0,
+        "stddev_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "p99_9_ns": 0,
+        "p99_99_ns": 0,
+        "max_ns": 0
+       },
+       "sent": 3000,
+       "received": 9000,
+       "fanout": 3,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.051519,
+       "fw_port": {
+        "port": "r0.x",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 967,
+         "p95_ns": 1664,
+         "max_ns": 3330
+        }
+       }
+      }
+     },
+     {
+      "name": "workers_1",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 12001,
+        "min_ns": 66809,
+        "mean_ns": 161472,
+        "stddev_ns": 69194.1,
+        "p50_ns": 159743,
+        "p95_ns": 255999,
+        "p99_ns": 260095,
+        "p99_9_ns": 270335,
+        "p99_99_ns": 278527,
+        "max_ns": 287228
+       },
+       "inter_arrival_jitter": {
+        "count": 3000,
+        "min_ns": 3,
+        "mean_ns": 812.615,
+        "stddev_ns": 1498.67,
+        "p50_ns": 495,
+        "p95_ns": 2047,
+        "p99_ns": 6911,
+        "p99_9_ns": 19455,
+        "p99_99_ns": 29943,
+        "max_ns": 29943
+       },
+       "sent": 3000,
+       "received": 12001,
+       "fanout": 4,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.173288,
+       "fw_port": {
+        "port": "s0.x",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 0,
+         "p95_ns": 0,
+         "max_ns": 0
+        }
+       }
+      }
+     },
+     {
+      "name": "workers_4",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 12000,
+        "min_ns": 65110,
+        "mean_ns": 68320.7,
+        "stddev_ns": 2617.32,
+        "p50_ns": 67583,
+        "p95_ns": 72703,
+        "p99_ns": 78847,
+        "p99_9_ns": 88063,
+        "p99_99_ns": 101375,
+        "max_ns": 106939
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 941.773,
+        "stddev_ns": 1311,
+        "p50_ns": 591,
+        "p95_ns": 2719,
+        "p99_ns": 3615,
+        "p99_9_ns": 18687,
+        "p99_99_ns": 33043,
+        "max_ns": 33043
+       },
+       "sent": 3000,
+       "received": 12000,
+       "fanout": 4,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.05457,
+       "fw_port": {
+        "port": "s0.x",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 0,
+         "p95_ns": 0,
+         "max_ns": 0
+        }
+       }
+      }
+     },
+     {
+      "name": "workers_64",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 12000,
+        "min_ns": 64740,
+        "mean_ns": 69793.5,
+        "stddev_ns": 3735.25,
+        "p50_ns": 69631,
+        "p95_ns": 76799,
+        "p99_ns": 83967,
+        "p99_9_ns": 101375,
+        "p99_99_ns": 112639,
+        "max_ns": 132579
+       },
+       "inter_arrival_jitter": {
+        "count": 2999,
+        "min_ns": 3,
+        "mean_ns": 3053.99,
+        "stddev_ns": 4078.84,
+        "p50_ns": 1759,
+        "p95_ns": 10111,
+        "p99_ns": 13183,
+        "p99_9_ns": 40959,
+        "p99_99_ns": 85867,
+        "max_ns": 85867
+       },
+       "sent": 3000,
+       "received": 12000,
+       "fanout": 4,
+       "loss_ratio": 0,
+       "deactivate_ms": 0.052829,
+       "fw_port": {
+        "port": "s0.x",
+        "received": 3300,
+        "dropped": 0,
+        "wait": {
+         "count": 3300,
+         "mean_ns": 0,
+         "p95_ns": 0,
+         "max_ns": 0
+        }
+       }
+      }
+     },
+     {
+      "name": "backpressure_drop_oldest",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 1499,
+        "min_ns": 9002599,
+        "mean_ns": 9489350.0,
+        "stddev_ns": 290381,
+        "p50_ns": 9568255,
+        "p95_ns": 9961471,
+        "p99_ns": 10000283,
+        "p99_9_ns": 10000283,
+        "p99_99_ns": 10000283,
+        "max_ns": 10000283
+       },
+       "inter_arrival_jitter": {
+        "count": 1498,
+        "min_ns": 1000456,
+        "mean_ns": 1000680.0,
+        "stddev_ns": 162.877,
+        "p50_ns": 1002456,
+        "p95_ns": 1002456,
+        "p99_ns": 1002456,
+        "p99_9_ns": 1002456,
+        "p99_99_ns": 1002456,
+        "max_ns": 1002456
+       },
+       "sent": 3000,
+       "received": 1499,
+       "fanout": 1,
+       "loss_ratio": 0.500333,
+       "deactivate_ms": 16.0484,
+       "fw_port": {
+        "port": "c.x",
+        "received": 3300,
+        "dropped": 1643,
+        "wait": {
+         "count": 1649,
+         "mean_ns": 7433183,
+         "p95_ns": 7864320,
+         "max_ns": 7999476
+        }
+       }
+      }
+     },
+     {
+      "name": "backpressure_drop_newest",
+      "group": "intrabox",
+      "metrics": {
+       "rate_hz": 1000,
+       "seconds": 3,
+       "e2e": {
+        "count": 1499,
+        "min_ns": 17005475,
+        "mean_ns": 17481800.0,
+        "stddev_ns": 294115,
+        "p50_ns": 17563647,
+        "p95_ns": 18004879,
+        "p99_ns": 18004879,
+        "p99_9_ns": 18004879,
+        "p99_99_ns": 18004879,
+        "max_ns": 18004879
+       },
+       "inter_arrival_jitter": {
+        "count": 1498,
+        "min_ns": 1000446,
+        "mean_ns": 1000700.0,
+        "stddev_ns": 712.773,
+        "p50_ns": 1007615,
+        "p95_ns": 1007615,
+        "p99_ns": 1007615,
+        "p99_9_ns": 1015807,
+        "p99_99_ns": 1025636,
+        "max_ns": 1025636
+       },
+       "sent": 3000,
+       "received": 1499,
+       "fanout": 1,
+       "loss_ratio": 0.500333,
+       "deactivate_ms": 16.0809,
+       "fw_port": {
+        "port": "c.x",
+        "received": 3300,
+        "dropped": 1643,
+        "wait": {
+         "count": 1649,
+         "mean_ns": 15371396,
+         "p95_ns": 15728640,
+         "max_ns": 16004212
+        }
+       }
+      }
+     }
+    ]
+   },
+   "stdout": "baseline                   (plain function calls, 10 hops) see BENCH_JSON\nchain_1                    e2e n 3000  p50 3.9us  p99 5.1us  p99.9 20.2us  p99.99 30.1us  max 30.1us\nchain_5                    e2e n 3000  p50 4.8us  p99 13.1us  p99.9 21.5us  p99.99 50.2us  max 50.2us\nchain_10                   e2e n 3000  p50 6.2us  p99 22.8us  p99.9 42.0us  p99.99 45.3us  max 45.3us\nfanout_4                   e2e n 12000  p50 6.0us  p99 9.6us  p99.9 11.5us  p99.99 15.7us  max 15.9us\nfanout_8                   e2e n 24000  p50 8.1us  p99 13.3us  p99.9 16.4us  p99.99 19.7us  max 19.9us\nsync2_exact                e2e n 3000  p50 3.9us  p99 11.5us  p99.9 25.6us  p99.99 33.2us  max 33.2us\nsync2_slop                 e2e n 3000  p50 1007.6us  p99 1015.8us  p99.9 1024.0us  p99.99 1042.9us  max 1042.9us\nsync4_exact                e2e n 3000  p50 3.7us  p99 17.7us  p99.9 28.4us  p99.99 30.8us  max 30.8us\nsync4_slop                 e2e n 3000  p50 1007.6us  p99 1015.8us  p99.9 1024.0us  p99.99 1031.3us  max 1031.3us\ncalls_inflight1            e2e n 12000  p50 6.0us  p99 17.2us  p99.9 29.4us  p99.99 42.5us  max 46.4us\ncalls_inflight4            e2e n 12000  p50 5.8us  p99 6.6us  p99.9 27.4us  p99.99 37.4us  max 41.2us\nresource_writer_pref       e2e n 9000  p50 58.4us  p99 70.7us  p99.9 86.0us  p99.99 91.7us  max 91.7us\nresource_versioned         e2e n 9000  p50 6.7us  p99 11.3us  p99.9 12.7us  p99.99 15.2us  max 15.2us\nworkers_1                  e2e n 12001  p50 159.7us  p99 260.1us  p99.9 270.3us  p99.99 278.5us  max 287.2us\nworkers_4                  e2e n 12000  p50 67.6us  p99 78.8us  p99.9 88.1us  p99.99 101.4us  max 106.9us\nworkers_64                 e2e n 12000  p50 69.6us  p99 84.0us  p99.9 101.4us  p99.99 112.6us  max 132.6us\nbackpressure_drop_oldest   e2e n 1499  p50 9568.3us  p99 10000.3us  p99.9 10000.3us  p99.99 10000.3us  max 10000.3us\nbackpressure_drop_newest   e2e n 1499  p50 17563.6us  p99 18004.9us  p99.9 18004.9us  p99.99 18004.9us  max 18004.9us",
+   "suite": "suite1"
+  },
+  {
+   "name": "crossbox",
+   "program": "bench_crossbox",
+   "args": [
+    "--profile",
+    "quick"
+   ],
+   "exit_code": 0,
+   "stderr_tail": "",
+   "wall_s": 87.23,
+   "result": {
+    "bench": "bench_crossbox",
+    "release": true,
+    "notes": [],
+    "cases": [
+     {
+      "name": "size_64b_1000hz_shm",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "shm",
+       "size": 64,
+       "rate_hz": 1000,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 5.49133,
+       "sender_cpu_us_per_msg": 2.929,
+       "send": {
+        "role": "send",
+        "sent": 3000,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 8843,
+        "cpu_ms_per_s": 2.929,
+        "cpu_us_per_msg": 2.929,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 4840,
+          "mean_ns": 6589.74,
+          "stddev_ns": 2055.5,
+          "p50_ns": 6463,
+          "p95_ns": 6911,
+          "p99_ns": 22527,
+          "p99_9_ns": 29439,
+          "p99_99_ns": 40369,
+          "max_ns": 40369
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 647.209,
+          "stddev_ns": 1954.9,
+          "p50_ns": 375,
+          "p95_ns": 1375,
+          "p99_ns": 8575,
+          "p99_9_ns": 25599,
+          "p99_99_ns": 63843,
+          "max_ns": 63843
+         },
+         "longest_gap_ns": 1063843,
+         "pss_kb": 9005,
+         "cpu_ms_per_s": 5.49133,
+         "cpu_us_per_msg": 5.49133,
+         "reconnect_ns": 109804707
+        }
+       ],
+       "pss_kb_sum": 17848,
+       "shm_kb_highest": 20,
+       "shm_files_highest": 3,
+       "shm_files_at_end": 3,
+       "memory_kb": 17848,
+       "latency": {
+        "count": 3000,
+        "min_ns": 4840,
+        "mean_ns": 6589.74,
+        "stddev_ns": 2055.5,
+        "p50_ns": 6463,
+        "p95_ns": 6911,
+        "p99_ns": 22527,
+        "p99_9_ns": 29439,
+        "p99_99_ns": 40369,
+        "max_ns": 40369
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "size_64b_1000hz_ros",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "ros",
+       "size": 64,
+       "rate_hz": 1000,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 13.9993,
+       "sender_cpu_us_per_msg": 5.05467,
+       "send": {
+        "role": "send",
+        "sent": 3000,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 8783,
+        "cpu_ms_per_s": 5.05467,
+        "cpu_us_per_msg": 5.05467,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 11370,
+          "mean_ns": 14152.7,
+          "stddev_ns": 3750.55,
+          "p50_ns": 13439,
+          "p95_ns": 16895,
+          "p99_ns": 33279,
+          "p99_9_ns": 46079,
+          "p99_99_ns": 73649,
+          "max_ns": 73649
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 1202.5,
+          "stddev_ns": 2399.81,
+          "p50_ns": 783,
+          "p95_ns": 2687,
+          "p99_ns": 10751,
+          "p99_9_ns": 38399,
+          "p99_99_ns": 48202,
+          "max_ns": 48202
+         },
+         "longest_gap_ns": 1048202,
+         "pss_kb": 8896,
+         "cpu_ms_per_s": 13.9993,
+         "cpu_us_per_msg": 13.9993,
+         "reconnect_ns": 112252192
+        }
+       ],
+       "pss_kb_sum": 17679,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 17679,
+       "latency": {
+        "count": 3000,
+        "min_ns": 11370,
+        "mean_ns": 14152.7,
+        "stddev_ns": 3750.55,
+        "p50_ns": 13439,
+        "p95_ns": 16895,
+        "p99_ns": 33279,
+        "p99_9_ns": 46079,
+        "p99_99_ns": 73649,
+        "max_ns": 73649
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "size_64b_1000hz_rclcpp",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "rclcpp",
+       "size": 64,
+       "rate_hz": 1000,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 12.982,
+       "sender_cpu_us_per_msg": 7.501,
+       "send": {
+        "role": "send",
+        "sent": 3000,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 7401,
+        "cpu_ms_per_s": 7.501,
+        "cpu_us_per_msg": 7.501,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 8390,
+          "mean_ns": 16776.7,
+          "stddev_ns": 9314.64,
+          "p50_ns": 12927,
+          "p95_ns": 33791,
+          "p99_ns": 51711,
+          "p99_9_ns": 73727,
+          "p99_99_ns": 95659,
+          "max_ns": 95659
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 4584.54,
+          "stddev_ns": 9361.71,
+          "p50_ns": 1823,
+          "p95_ns": 17407,
+          "p99_ns": 40959,
+          "p99_9_ns": 117759,
+          "p99_99_ns": 187762,
+          "max_ns": 187762
+         },
+         "longest_gap_ns": 1187762,
+         "pss_kb": 7705,
+         "cpu_ms_per_s": 12.982,
+         "cpu_us_per_msg": 12.982,
+         "reconnect_ns": 9485476
+        }
+       ],
+       "pss_kb_sum": 15106,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 15106,
+       "latency": {
+        "count": 3000,
+        "min_ns": 8390,
+        "mean_ns": 16776.7,
+        "stddev_ns": 9314.64,
+        "p50_ns": 12927,
+        "p95_ns": 33791,
+        "p99_ns": 51711,
+        "p99_9_ns": 73727,
+        "p99_99_ns": 95659,
+        "max_ns": 95659
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "size_256kb_30hz_shm",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "shm",
+       "size": 262144,
+       "rate_hz": 30,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 206.6,
+       "sender_cpu_us_per_msg": 156.2,
+       "send": {
+        "role": "send",
+        "sent": 90,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 9818,
+        "cpu_ms_per_s": 4.686,
+        "cpu_us_per_msg": 156.2,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 90,
+         "bytes": 23592960,
+         "mb_per_s": 7.86432,
+         "latency": {
+          "count": 90,
+          "min_ns": 69399,
+          "mean_ns": 152637,
+          "stddev_ns": 22314.2,
+          "p50_ns": 151551,
+          "p95_ns": 184319,
+          "p99_ns": 191019,
+          "p99_9_ns": 191019,
+          "p99_99_ns": 191019,
+          "max_ns": 191019
+         },
+         "jitter": {
+          "count": 89,
+          "min_ns": 1812,
+          "mean_ns": 132894,
+          "stddev_ns": 145456,
+          "p50_ns": 56319,
+          "p95_ns": 434175,
+          "p99_ns": 470794,
+          "p99_9_ns": 470794,
+          "p99_99_ns": 470794,
+          "max_ns": 470794
+         },
+         "longest_gap_ns": 33852401,
+         "pss_kb": 9822,
+         "cpu_ms_per_s": 6.198,
+         "cpu_us_per_msg": 206.6,
+         "reconnect_ns": 144890704
+        }
+       ],
+       "pss_kb_sum": 19640,
+       "shm_kb_highest": 532,
+       "shm_files_highest": 3,
+       "shm_files_at_end": 3,
+       "memory_kb": 19640,
+       "latency": {
+        "count": 90,
+        "min_ns": 69399,
+        "mean_ns": 152637,
+        "stddev_ns": 22314.2,
+        "p50_ns": 151551,
+        "p95_ns": 184319,
+        "p99_ns": 191019,
+        "p99_9_ns": 191019,
+        "p99_99_ns": 191019,
+        "max_ns": 191019
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "size_256kb_30hz_ros",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "ros",
+       "size": 262144,
+       "rate_hz": 30,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 347.678,
+       "sender_cpu_us_per_msg": 303.222,
+       "send": {
+        "role": "send",
+        "sent": 90,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 10296,
+        "cpu_ms_per_s": 9.09667,
+        "cpu_us_per_msg": 303.222,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 90,
+         "bytes": 23592960,
+         "mb_per_s": 7.86432,
+         "latency": {
+          "count": 90,
+          "min_ns": 145129,
+          "mean_ns": 364831,
+          "stddev_ns": 63080,
+          "p50_ns": 368639,
+          "p95_ns": 475135,
+          "p99_ns": 555536,
+          "p99_9_ns": 555536,
+          "p99_99_ns": 555536,
+          "max_ns": 555536
+         },
+         "jitter": {
+          "count": 89,
+          "min_ns": 3,
+          "mean_ns": 196377,
+          "stddev_ns": 178031,
+          "p50_ns": 163839,
+          "p95_ns": 540671,
+          "p99_ns": 861262,
+          "p99_9_ns": 861262,
+          "p99_99_ns": 861262,
+          "max_ns": 861262
+         },
+         "longest_gap_ns": 33930802,
+         "pss_kb": 12994,
+         "cpu_ms_per_s": 10.4303,
+         "cpu_us_per_msg": 347.678,
+         "reconnect_ns": 145320241
+        }
+       ],
+       "pss_kb_sum": 23290,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 23290,
+       "latency": {
+        "count": 90,
+        "min_ns": 145129,
+        "mean_ns": 364831,
+        "stddev_ns": 63080,
+        "p50_ns": 368639,
+        "p95_ns": 475135,
+        "p99_ns": 555536,
+        "p99_9_ns": 555536,
+        "p99_99_ns": 555536,
+        "max_ns": 555536
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "size_256kb_30hz_rclcpp",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "rclcpp",
+       "size": 262144,
+       "rate_hz": 30,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 260.167,
+       "sender_cpu_us_per_msg": 244.022,
+       "send": {
+        "role": "send",
+        "sent": 90,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 10225,
+        "cpu_ms_per_s": 7.32067,
+        "cpu_us_per_msg": 244.022,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 90,
+         "bytes": 23592960,
+         "mb_per_s": 7.86432,
+         "latency": {
+          "count": 90,
+          "min_ns": 144549,
+          "mean_ns": 297505,
+          "stddev_ns": 58716.2,
+          "p50_ns": 290815,
+          "p95_ns": 397311,
+          "p99_ns": 603116,
+          "p99_9_ns": 603116,
+          "p99_99_ns": 603116,
+          "max_ns": 603116
+         },
+         "jitter": {
+          "count": 89,
+          "min_ns": 1434,
+          "mean_ns": 152813,
+          "stddev_ns": 161065,
+          "p50_ns": 62975,
+          "p95_ns": 471039,
+          "p99_ns": 551599,
+          "p99_9_ns": 551599,
+          "p99_99_ns": 551599,
+          "max_ns": 551599
+         },
+         "longest_gap_ns": 33884932,
+         "pss_kb": 9920,
+         "cpu_ms_per_s": 7.805,
+         "cpu_us_per_msg": 260.167,
+         "reconnect_ns": 42315696
+        }
+       ],
+       "pss_kb_sum": 20145,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 20145,
+       "latency": {
+        "count": 90,
+        "min_ns": 144549,
+        "mean_ns": 297505,
+        "stddev_ns": 58716.2,
+        "p50_ns": 290815,
+        "p95_ns": 397311,
+        "p99_ns": 603116,
+        "p99_9_ns": 603116,
+        "p99_99_ns": 603116,
+        "max_ns": 603116
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "size_6mb_30hz_shm",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "shm",
+       "size": 6220800,
+       "rate_hz": 30,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 507.222,
+       "sender_cpu_us_per_msg": 712.878,
+       "send": {
+        "role": "send",
+        "sent": 90,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 27064,
+        "cpu_ms_per_s": 21.3863,
+        "cpu_us_per_msg": 712.878,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 90,
+         "bytes": 559872000,
+         "mb_per_s": 186.624,
+         "latency": {
+          "count": 90,
+          "min_ns": 601626,
+          "mean_ns": 706232,
+          "stddev_ns": 39406.7,
+          "p50_ns": 712703,
+          "p95_ns": 770047,
+          "p99_ns": 797385,
+          "p99_9_ns": 797385,
+          "p99_99_ns": 797385,
+          "max_ns": 797385
+         },
+         "jitter": {
+          "count": 89,
+          "min_ns": 577,
+          "mean_ns": 218842,
+          "stddev_ns": 171060,
+          "p50_ns": 239615,
+          "p95_ns": 475135,
+          "p99_ns": 654063,
+          "p99_9_ns": 654063,
+          "p99_99_ns": 654063,
+          "max_ns": 654063
+         },
+         "longest_gap_ns": 33871083,
+         "pss_kb": 26918,
+         "cpu_ms_per_s": 15.2167,
+         "cpu_us_per_msg": 507.222,
+         "reconnect_ns": 153184181
+        }
+       ],
+       "pss_kb_sum": 53982,
+       "shm_kb_highest": 12164,
+       "shm_files_highest": 3,
+       "shm_files_at_end": 3,
+       "memory_kb": 53982,
+       "latency": {
+        "count": 90,
+        "min_ns": 601626,
+        "mean_ns": 706232,
+        "stddev_ns": 39406.7,
+        "p50_ns": 712703,
+        "p95_ns": 770047,
+        "p99_ns": 797385,
+        "p99_9_ns": 797385,
+        "p99_99_ns": 797385,
+        "max_ns": 797385
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "size_6mb_30hz_ros",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "ros",
+       "size": 6220800,
+       "rate_hz": 30,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 1958.82,
+       "sender_cpu_us_per_msg": 2318.68,
+       "send": {
+        "role": "send",
+        "sent": 90,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 39365,
+        "cpu_ms_per_s": 69.5603,
+        "cpu_us_per_msg": 2318.68,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 90,
+         "bytes": 559872000,
+         "mb_per_s": 186.624,
+         "latency": {
+          "count": 90,
+          "min_ns": 2264295,
+          "mean_ns": 2776760.0,
+          "stddev_ns": 148597,
+          "p50_ns": 2785279,
+          "p95_ns": 2916351,
+          "p99_ns": 3612436,
+          "p99_9_ns": 3612436,
+          "p99_99_ns": 3612436,
+          "max_ns": 3612436
+         },
+         "jitter": {
+          "count": 89,
+          "min_ns": 5014,
+          "mean_ns": 243820,
+          "stddev_ns": 206597,
+          "p50_ns": 200703,
+          "p95_ns": 679935,
+          "p99_ns": 868321,
+          "p99_9_ns": 868321,
+          "p99_99_ns": 868321,
+          "max_ns": 868321
+         },
+         "longest_gap_ns": 63293486,
+         "pss_kb": 67383,
+         "cpu_ms_per_s": 58.7647,
+         "cpu_us_per_msg": 1958.82,
+         "reconnect_ns": 287902979
+        }
+       ],
+       "pss_kb_sum": 106748,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 106748,
+       "latency": {
+        "count": 90,
+        "min_ns": 2264295,
+        "mean_ns": 2776760.0,
+        "stddev_ns": 148597,
+        "p50_ns": 2785279,
+        "p95_ns": 2916351,
+        "p99_ns": 3612436,
+        "p99_9_ns": 3612436,
+        "p99_99_ns": 3612436,
+        "max_ns": 3612436
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "size_6mb_30hz_rclcpp",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "rclcpp",
+       "size": 6220800,
+       "rate_hz": 30,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 1754.48,
+       "sender_cpu_us_per_msg": 2246.59,
+       "send": {
+        "role": "send",
+        "sent": 90,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 38234,
+        "cpu_ms_per_s": 67.3977,
+        "cpu_us_per_msg": 2246.59,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 90,
+         "bytes": 559872000,
+         "mb_per_s": 186.624,
+         "latency": {
+          "count": 90,
+          "min_ns": 2090996,
+          "mean_ns": 2530840.0,
+          "stddev_ns": 322049,
+          "p50_ns": 2457599,
+          "p95_ns": 3571711,
+          "p99_ns": 3763465,
+          "p99_9_ns": 3763465,
+          "p99_99_ns": 3763465,
+          "max_ns": 3763465
+         },
+         "jitter": {
+          "count": 89,
+          "min_ns": 3744,
+          "mean_ns": 267266,
+          "stddev_ns": 268661,
+          "p50_ns": 200703,
+          "p95_ns": 966655,
+          "p99_ns": 1337764,
+          "p99_9_ns": 1337764,
+          "p99_99_ns": 1337764,
+          "max_ns": 1337764
+         },
+         "longest_gap_ns": 133804753,
+         "pss_kb": 27725,
+         "cpu_ms_per_s": 52.6343,
+         "cpu_us_per_msg": 1754.48,
+         "reconnect_ns": 55983496
+        }
+       ],
+       "pss_kb_sum": 65959,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 65959,
+       "latency": {
+        "count": 90,
+        "min_ns": 2090996,
+        "mean_ns": 2530840.0,
+        "stddev_ns": 322049,
+        "p50_ns": 2457599,
+        "p95_ns": 3571711,
+        "p99_ns": 3763465,
+        "p99_9_ns": 3763465,
+        "p99_99_ns": 3763465,
+        "max_ns": 3763465
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "fanout4_64b_1000hz_shm",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "shm",
+       "size": 64,
+       "rate_hz": 1000,
+       "seconds": 3,
+       "receivers": 4,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 6.77133,
+       "sender_cpu_us_per_msg": 6.13633,
+       "send": {
+        "role": "send",
+        "sent": 3000,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 6093,
+        "cpu_ms_per_s": 6.13633,
+        "cpu_us_per_msg": 6.13633,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 5420,
+          "mean_ns": 7713.66,
+          "stddev_ns": 2762.33,
+          "p50_ns": 7039,
+          "p95_ns": 12543,
+          "p99_ns": 22783,
+          "p99_9_ns": 25087,
+          "p99_99_ns": 43550,
+          "max_ns": 43550
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 1639.77,
+          "stddev_ns": 3239.87,
+          "p50_ns": 527,
+          "p95_ns": 7807,
+          "p99_ns": 19199,
+          "p99_9_ns": 25087,
+          "p99_99_ns": 36663,
+          "max_ns": 36663
+         },
+         "longest_gap_ns": 1036663,
+         "pss_kb": 6042,
+         "cpu_ms_per_s": 6.77133,
+         "cpu_us_per_msg": 6.77133,
+         "reconnect_ns": 112428677
+        },
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 6150,
+          "mean_ns": 8184.1,
+          "stddev_ns": 2143.1,
+          "p50_ns": 7615,
+          "p95_ns": 10879,
+          "p99_ns": 19967,
+          "p99_9_ns": 24575,
+          "p99_99_ns": 25050,
+          "max_ns": 25050
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 1239.83,
+          "stddev_ns": 2677.93,
+          "p50_ns": 459,
+          "p95_ns": 6335,
+          "p99_ns": 16255,
+          "p99_9_ns": 21503,
+          "p99_99_ns": 23493,
+          "max_ns": 23493
+         },
+         "longest_gap_ns": 1023493,
+         "pss_kb": 6141,
+         "cpu_ms_per_s": 6.204,
+         "cpu_us_per_msg": 6.204,
+         "reconnect_ns": 112234269
+        },
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 7840,
+          "mean_ns": 9651.14,
+          "stddev_ns": 1636.23,
+          "p50_ns": 9471,
+          "p95_ns": 10623,
+          "p99_ns": 17663,
+          "p99_9_ns": 25087,
+          "p99_99_ns": 33780,
+          "max_ns": 33780
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 851.195,
+          "stddev_ns": 1492.52,
+          "p50_ns": 479,
+          "p95_ns": 2367,
+          "p99_ns": 7935,
+          "p99_9_ns": 13567,
+          "p99_99_ns": 24434,
+          "max_ns": 24434
+         },
+         "longest_gap_ns": 1024434,
+         "pss_kb": 6178,
+         "cpu_ms_per_s": 6.67867,
+         "cpu_us_per_msg": 6.67867,
+         "reconnect_ns": 112184309
+        },
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 7180,
+          "mean_ns": 10096.2,
+          "stddev_ns": 3049.52,
+          "p50_ns": 9087,
+          "p95_ns": 16639,
+          "p99_ns": 24319,
+          "p99_9_ns": 36863,
+          "p99_99_ns": 44889,
+          "max_ns": 44889
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 1807.76,
+          "stddev_ns": 3285.89,
+          "p50_ns": 519,
+          "p95_ns": 8319,
+          "p99_ns": 15487,
+          "p99_9_ns": 32255,
+          "p99_99_ns": 35173,
+          "max_ns": 35173
+         },
+         "longest_gap_ns": 1039163,
+         "pss_kb": 6237,
+         "cpu_ms_per_s": 6.58667,
+         "cpu_us_per_msg": 6.58667,
+         "reconnect_ns": 112006760
+        }
+       ],
+       "pss_kb_sum": 30691,
+       "shm_kb_highest": 32,
+       "shm_files_highest": 6,
+       "shm_files_at_end": 6,
+       "memory_kb": 30691,
+       "latency": {
+        "count": 3000,
+        "min_ns": 5420,
+        "mean_ns": 7713.66,
+        "stddev_ns": 2762.33,
+        "p50_ns": 7039,
+        "p95_ns": 12543,
+        "p99_ns": 22783,
+        "p99_9_ns": 25087,
+        "p99_99_ns": 43550,
+        "max_ns": 43550
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "fanout4_64b_1000hz_ros",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "ros",
+       "size": 64,
+       "rate_hz": 1000,
+       "seconds": 3,
+       "receivers": 4,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 16.865,
+       "sender_cpu_us_per_msg": 13.4543,
+       "send": {
+        "role": "send",
+        "sent": 3000,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 6102,
+        "cpu_ms_per_s": 13.4543,
+        "cpu_us_per_msg": 13.4543,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 13610,
+          "mean_ns": 20226.3,
+          "stddev_ns": 6889.72,
+          "p50_ns": 18175,
+          "p95_ns": 32511,
+          "p99_ns": 53247,
+          "p99_9_ns": 61439,
+          "p99_99_ns": 87299,
+          "max_ns": 87299
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 3646.41,
+          "stddev_ns": 7135.75,
+          "p50_ns": 1231,
+          "p95_ns": 17919,
+          "p99_ns": 37375,
+          "p99_9_ns": 47615,
+          "p99_99_ns": 57132,
+          "max_ns": 57132
+         },
+         "longest_gap_ns": 1057132,
+         "pss_kb": 6203,
+         "cpu_ms_per_s": 16.865,
+         "cpu_us_per_msg": 16.865,
+         "reconnect_ns": 112059192
+        },
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 11730,
+          "mean_ns": 17638.4,
+          "stddev_ns": 6054.06,
+          "p50_ns": 16255,
+          "p95_ns": 29951,
+          "p99_ns": 44543,
+          "p99_9_ns": 56319,
+          "p99_99_ns": 66420,
+          "max_ns": 66420
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 3352.96,
+          "stddev_ns": 6680.89,
+          "p50_ns": 863,
+          "p95_ns": 19455,
+          "p99_ns": 33791,
+          "p99_9_ns": 47615,
+          "p99_99_ns": 49747,
+          "max_ns": 49747
+         },
+         "longest_gap_ns": 1053063,
+         "pss_kb": 6121,
+         "cpu_ms_per_s": 16.547,
+         "cpu_us_per_msg": 16.547,
+         "reconnect_ns": 111909103
+        },
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 13040,
+          "mean_ns": 19178.3,
+          "stddev_ns": 5409.37,
+          "p50_ns": 17919,
+          "p95_ns": 30719,
+          "p99_ns": 43519,
+          "p99_9_ns": 58367,
+          "p99_99_ns": 68850,
+          "max_ns": 68850
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 3093.67,
+          "stddev_ns": 5689.95,
+          "p50_ns": 967,
+          "p95_ns": 15487,
+          "p99_ns": 27391,
+          "p99_9_ns": 45567,
+          "p99_99_ns": 54173,
+          "max_ns": 54173
+         },
+         "longest_gap_ns": 1054173,
+         "pss_kb": 6247,
+         "cpu_ms_per_s": 16.3167,
+         "cpu_us_per_msg": 16.3167,
+         "reconnect_ns": 111854912
+        },
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 14659,
+          "mean_ns": 20571.8,
+          "stddev_ns": 6009.98,
+          "p50_ns": 18687,
+          "p95_ns": 33791,
+          "p99_ns": 51711,
+          "p99_9_ns": 57855,
+          "p99_99_ns": 75109,
+          "max_ns": 75109
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 3091.31,
+          "stddev_ns": 6587,
+          "p50_ns": 703,
+          "p95_ns": 17919,
+          "p99_ns": 33791,
+          "p99_9_ns": 45567,
+          "p99_99_ns": 47573,
+          "max_ns": 47573
+         },
+         "longest_gap_ns": 1047573,
+         "pss_kb": 6072,
+         "cpu_ms_per_s": 17.292,
+         "cpu_us_per_msg": 17.292,
+         "reconnect_ns": 111774443
+        }
+       ],
+       "pss_kb_sum": 30745,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 30745,
+       "latency": {
+        "count": 3000,
+        "min_ns": 13610,
+        "mean_ns": 20226.3,
+        "stddev_ns": 6889.72,
+        "p50_ns": 18175,
+        "p95_ns": 32511,
+        "p99_ns": 53247,
+        "p99_9_ns": 61439,
+        "p99_99_ns": 87299,
+        "max_ns": 87299
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "fanout4_64b_1000hz_rclcpp",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "rclcpp",
+       "size": 64,
+       "rate_hz": 1000,
+       "seconds": 3,
+       "receivers": 4,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 10.3977,
+       "sender_cpu_us_per_msg": 13.547,
+       "send": {
+        "role": "send",
+        "sent": 3000,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 5243,
+        "cpu_ms_per_s": 13.547,
+        "cpu_us_per_msg": 13.547,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 8860,
+          "mean_ns": 11771.7,
+          "stddev_ns": 2966.66,
+          "p50_ns": 11391,
+          "p95_ns": 13439,
+          "p99_ns": 29439,
+          "p99_9_ns": 41983,
+          "p99_99_ns": 63480,
+          "max_ns": 63480
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 1193.44,
+          "stddev_ns": 2529.43,
+          "p50_ns": 679,
+          "p95_ns": 2943,
+          "p99_ns": 11775,
+          "p99_9_ns": 31999,
+          "p99_99_ns": 52803,
+          "max_ns": 52803
+         },
+         "longest_gap_ns": 1052803,
+         "pss_kb": 5316,
+         "cpu_ms_per_s": 10.3977,
+         "cpu_us_per_msg": 10.3977,
+         "reconnect_ns": 9344107
+        },
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 10060,
+          "mean_ns": 13963.6,
+          "stddev_ns": 3599.35,
+          "p50_ns": 13183,
+          "p95_ns": 19967,
+          "p99_ns": 25343,
+          "p99_9_ns": 43007,
+          "p99_99_ns": 52219,
+          "max_ns": 52219
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 1586.21,
+          "stddev_ns": 2710.15,
+          "p50_ns": 687,
+          "p95_ns": 6079,
+          "p99_ns": 14079,
+          "p99_9_ns": 22527,
+          "p99_99_ns": 33933,
+          "max_ns": 33933
+         },
+         "longest_gap_ns": 1038243,
+         "pss_kb": 5262,
+         "cpu_ms_per_s": 10.3203,
+         "cpu_us_per_msg": 10.3203,
+         "reconnect_ns": 9183028
+        },
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 10910,
+          "mean_ns": 13489.7,
+          "stddev_ns": 3511.64,
+          "p50_ns": 12799,
+          "p95_ns": 15359,
+          "p99_ns": 31999,
+          "p99_9_ns": 47615,
+          "p99_99_ns": 51870,
+          "max_ns": 51870
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 999.588,
+          "stddev_ns": 2134.54,
+          "p50_ns": 583,
+          "p95_ns": 2591,
+          "p99_ns": 11263,
+          "p99_9_ns": 32767,
+          "p99_99_ns": 36053,
+          "max_ns": 36053
+         },
+         "longest_gap_ns": 1036053,
+         "pss_kb": 5274,
+         "cpu_ms_per_s": 9.18533,
+         "cpu_us_per_msg": 9.18533,
+         "reconnect_ns": 9089349
+        },
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 11210,
+          "mean_ns": 14369,
+          "stddev_ns": 2841.03,
+          "p50_ns": 13823,
+          "p95_ns": 17919,
+          "p99_ns": 26879,
+          "p99_9_ns": 47615,
+          "p99_99_ns": 53869,
+          "max_ns": 53869
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 1178.85,
+          "stddev_ns": 2031.42,
+          "p50_ns": 687,
+          "p95_ns": 3711,
+          "p99_ns": 11263,
+          "p99_9_ns": 25599,
+          "p99_99_ns": 28176,
+          "max_ns": 28176
+         },
+         "longest_gap_ns": 1036013,
+         "pss_kb": 5314,
+         "cpu_ms_per_s": 11.583,
+         "cpu_us_per_msg": 11.583,
+         "reconnect_ns": 9003970
+        }
+       ],
+       "pss_kb_sum": 26409,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 26409,
+       "latency": {
+        "count": 3000,
+        "min_ns": 8860,
+        "mean_ns": 11771.7,
+        "stddev_ns": 2966.66,
+        "p50_ns": 11391,
+        "p95_ns": 13439,
+        "p99_ns": 29439,
+        "p99_9_ns": 41983,
+        "p99_99_ns": 63480,
+        "max_ns": 63480
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "chain3_64b_1000hz_shm",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "shm",
+       "size": 64,
+       "rate_hz": 1000,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": true,
+       "receiver_cpu_us_per_msg": 5.735,
+       "sender_cpu_us_per_msg": 3.30533,
+       "send": {
+        "role": "send",
+        "sent": 3000,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 7460,
+        "cpu_ms_per_s": 3.30533,
+        "cpu_us_per_msg": 3.30533,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 11690,
+          "mean_ns": 16171.6,
+          "stddev_ns": 2382.09,
+          "p50_ns": 17407,
+          "p95_ns": 17919,
+          "p99_ns": 22271,
+          "p99_9_ns": 33791,
+          "p99_99_ns": 40289,
+          "max_ns": 40289
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 1161.49,
+          "stddev_ns": 1774.65,
+          "p50_ns": 435,
+          "p95_ns": 4799,
+          "p99_ns": 6719,
+          "p99_9_ns": 17151,
+          "p99_99_ns": 24303,
+          "max_ns": 24303
+         },
+         "longest_gap_ns": 1024303,
+         "pss_kb": 7386,
+         "cpu_ms_per_s": 5.735,
+         "cpu_us_per_msg": 5.735,
+         "reconnect_ns": 112541159
+        }
+       ],
+       "pss_kb_sum": 22321,
+       "shm_kb_highest": 40,
+       "shm_files_highest": 6,
+       "shm_files_at_end": 6,
+       "memory_kb": 22321,
+       "latency": {
+        "count": 3000,
+        "min_ns": 11690,
+        "mean_ns": 16171.6,
+        "stddev_ns": 2382.09,
+        "p50_ns": 17407,
+        "p95_ns": 17919,
+        "p99_ns": 22271,
+        "p99_9_ns": 33791,
+        "p99_99_ns": 40289,
+        "max_ns": 40289
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "chain3_64b_1000hz_ros",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "ros",
+       "size": 64,
+       "rate_hz": 1000,
+       "seconds": 3,
+       "receivers": 1,
+       "chain": true,
+       "receiver_cpu_us_per_msg": 17.9307,
+       "sender_cpu_us_per_msg": 4.958,
+       "send": {
+        "role": "send",
+        "sent": 3000,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 7349,
+        "cpu_ms_per_s": 4.958,
+        "cpu_us_per_msg": 4.958,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 3000,
+         "bytes": 192000,
+         "mb_per_s": 0.064,
+         "latency": {
+          "count": 3000,
+          "min_ns": 25270,
+          "mean_ns": 33050.7,
+          "stddev_ns": 6702.39,
+          "p50_ns": 32255,
+          "p95_ns": 44031,
+          "p99_ns": 55807,
+          "p99_9_ns": 78847,
+          "p99_99_ns": 133289,
+          "max_ns": 133289
+         },
+         "jitter": {
+          "count": 2999,
+          "min_ns": 3,
+          "mean_ns": 2040.47,
+          "stddev_ns": 4070.43,
+          "p50_ns": 983,
+          "p95_ns": 9855,
+          "p99_ns": 17663,
+          "p99_9_ns": 46591,
+          "p99_99_ns": 93442,
+          "max_ns": 93442
+         },
+         "longest_gap_ns": 1093442,
+         "pss_kb": 7553,
+         "cpu_ms_per_s": 17.9307,
+         "cpu_us_per_msg": 17.9307,
+         "reconnect_ns": 112397081
+        }
+       ],
+       "pss_kb_sum": 22310,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 22310,
+       "latency": {
+        "count": 3000,
+        "min_ns": 25270,
+        "mean_ns": 33050.7,
+        "stddev_ns": 6702.39,
+        "p50_ns": 32255,
+        "p95_ns": 44031,
+        "p99_ns": 55807,
+        "p99_9_ns": 78847,
+        "p99_99_ns": 133289,
+        "max_ns": 133289
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "varsize_1mb_8mb_30hz_shm",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "shm",
+       "size": 1048576,
+       "rate_hz": 30,
+       "seconds": 3,
+       "size2": 8388608,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 456.811,
+       "sender_cpu_us_per_msg": 582.622,
+       "send": {
+        "role": "send",
+        "sent": 90,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 38953,
+        "cpu_ms_per_s": 17.4787,
+        "cpu_us_per_msg": 582.622,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 90,
+         "bytes": 424673280,
+         "mb_per_s": 141.558,
+         "latency": {
+          "count": 90,
+          "min_ns": 119429,
+          "mean_ns": 589534,
+          "stddev_ns": 400078,
+          "p50_ns": 282623,
+          "p95_ns": 974847,
+          "p99_ns": 2585093,
+          "p99_9_ns": 2585093,
+          "p99_99_ns": 2585093,
+          "max_ns": 2585093
+         },
+         "jitter": {
+          "count": 89,
+          "min_ns": 556431,
+          "mean_ns": 1098720.0,
+          "stddev_ns": 334708,
+          "p50_ns": 1064959,
+          "p95_ns": 1458175,
+          "p99_ns": 2700446,
+          "p99_9_ns": 2700446,
+          "p99_99_ns": 2700446,
+          "max_ns": 2700446
+         },
+         "longest_gap_ns": 37731569,
+         "pss_kb": 38226,
+         "cpu_ms_per_s": 13.7043,
+         "cpu_us_per_msg": 456.811,
+         "reconnect_ns": 155231797
+        }
+       ],
+       "pss_kb_sum": 77179,
+       "shm_kb_highest": 9236,
+       "shm_files_highest": 3,
+       "shm_files_at_end": 3,
+       "memory_kb": 77179,
+       "latency": {
+        "count": 90,
+        "min_ns": 119429,
+        "mean_ns": 589534,
+        "stddev_ns": 400078,
+        "p50_ns": 282623,
+        "p95_ns": 974847,
+        "p99_ns": 2585093,
+        "p99_9_ns": 2585093,
+        "p99_99_ns": 2585093,
+        "max_ns": 2585093
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "varsize_1mb_8mb_30hz_ros",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "ros",
+       "size": 1048576,
+       "rate_hz": 30,
+       "seconds": 3,
+       "size2": 8388608,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 1552.51,
+       "sender_cpu_us_per_msg": 1813.73,
+       "send": {
+        "role": "send",
+        "sent": 90,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 50790,
+        "cpu_ms_per_s": 54.412,
+        "cpu_us_per_msg": 1813.73,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 90,
+         "bytes": 424673280,
+         "mb_per_s": 141.558,
+         "latency": {
+          "count": 90,
+          "min_ns": 515497,
+          "mean_ns": 2194130.0,
+          "stddev_ns": 1503610.0,
+          "p50_ns": 909311,
+          "p95_ns": 3768319,
+          "p99_ns": 5221456,
+          "p99_9_ns": 5221456,
+          "p99_99_ns": 5221456,
+          "max_ns": 5221456
+         },
+         "jitter": {
+          "count": 89,
+          "min_ns": 2457558,
+          "mean_ns": 3355480.0,
+          "stddev_ns": 335687,
+          "p50_ns": 3375103,
+          "p95_ns": 3801087,
+          "p99_ns": 4827182,
+          "p99_9_ns": 4827182,
+          "p99_99_ns": 4827182,
+          "max_ns": 4827182
+         },
+         "longest_gap_ns": 66065331,
+         "pss_kb": 55915,
+         "cpu_ms_per_s": 46.5753,
+         "cpu_us_per_msg": 1552.51,
+         "reconnect_ns": 183636269
+        }
+       ],
+       "pss_kb_sum": 106705,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 106705,
+       "latency": {
+        "count": 90,
+        "min_ns": 515497,
+        "mean_ns": 2194130.0,
+        "stddev_ns": 1503610.0,
+        "p50_ns": 909311,
+        "p95_ns": 3768319,
+        "p99_ns": 5221456,
+        "p99_9_ns": 5221456,
+        "p99_99_ns": 5221456,
+        "max_ns": 5221456
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "varsize_1mb_8mb_30hz_rclcpp",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "rclcpp",
+       "size": 1048576,
+       "rate_hz": 30,
+       "seconds": 3,
+       "size2": 8388608,
+       "receivers": 1,
+       "chain": false,
+       "receiver_cpu_us_per_msg": 3060.08,
+       "sender_cpu_us_per_msg": 4486.38,
+       "send": {
+        "role": "send",
+        "sent": 90,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 10042,
+        "cpu_ms_per_s": 134.591,
+        "cpu_us_per_msg": 4486.38,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 90,
+         "bytes": 424673280,
+         "mb_per_s": 141.558,
+         "latency": {
+          "count": 90,
+          "min_ns": 600516,
+          "mean_ns": 8470070.0,
+          "stddev_ns": 11161400.0,
+          "p50_ns": 4587519,
+          "p95_ns": 37224447,
+          "p99_ns": 40585970,
+          "p99_9_ns": 40585970,
+          "p99_99_ns": 40585970,
+          "max_ns": 40585970
+         },
+         "jitter": {
+          "count": 89,
+          "min_ns": 21646,
+          "mean_ns": 14140700.0,
+          "stddev_ns": 12619400.0,
+          "p50_ns": 9043967,
+          "p95_ns": 38273023,
+          "p99_ns": 40682056,
+          "p99_9_ns": 40682056,
+          "p99_99_ns": 40682056,
+          "max_ns": 40682056
+         },
+         "longest_gap_ns": 74015389,
+         "pss_kb": 17761,
+         "cpu_ms_per_s": 91.8023,
+         "cpu_us_per_msg": 3060.08,
+         "reconnect_ns": 58238953
+        }
+       ],
+       "pss_kb_sum": 27803,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 27803,
+       "latency": {
+        "count": 90,
+        "min_ns": 600516,
+        "mean_ns": 8470070.0,
+        "stddev_ns": 11161400.0,
+        "p50_ns": 4587519,
+        "p95_ns": 37224447,
+        "p99_ns": 40585970,
+        "p99_9_ns": 40585970,
+        "p99_99_ns": 40585970,
+        "max_ns": 40585970
+       },
+       "loss_ratio": 0,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "restart_receiver_shm",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "shm",
+       "size": 64,
+       "rate_hz": 1000,
+       "seconds": 9,
+       "receivers": 1,
+       "chain": false,
+       "sender_cpu_us_per_msg": 2.93844,
+       "send": {
+        "role": "send",
+        "sent": 9000,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 9166,
+        "cpu_ms_per_s": 2.93844,
+        "cpu_us_per_msg": 2.93844,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 5887,
+         "bytes": 376768,
+         "mb_per_s": 0.0418631,
+         "latency": {
+          "count": 5887,
+          "min_ns": 4310,
+          "mean_ns": 6721.51,
+          "stddev_ns": 7021.81,
+          "p50_ns": 6655,
+          "p95_ns": 7039,
+          "p99_ns": 8831,
+          "p99_9_ns": 21759,
+          "p99_99_ns": 541377,
+          "max_ns": 541377
+         },
+         "jitter": {
+          "count": 5886,
+          "min_ns": 3,
+          "mean_ns": 1611.1,
+          "stddev_ns": 7518.13,
+          "p50_ns": 387,
+          "p95_ns": 9727,
+          "p99_ns": 10495,
+          "p99_9_ns": 29439,
+          "p99_99_ns": 523133,
+          "max_ns": 523133
+         },
+         "longest_gap_ns": 1044843,
+         "pss_kb": 8894,
+         "cpu_ms_per_s": 3.94411,
+         "cpu_us_per_msg": 6.02973,
+         "reconnect_ns": 112870372
+        }
+       ],
+       "pss_kb_sum": 18060,
+       "shm_kb_highest": 44,
+       "shm_files_highest": 3,
+       "shm_files_at_end": 3,
+       "memory_kb": 18060,
+       "latency": {
+        "count": 5887,
+        "min_ns": 4310,
+        "mean_ns": 6721.51,
+        "stddev_ns": 7021.81,
+        "p50_ns": 6655,
+        "p95_ns": 7039,
+        "p99_ns": 8831,
+        "p99_9_ns": 21759,
+        "p99_99_ns": 541377,
+        "max_ns": 541377
+       },
+       "restarted_at_ns": 3001206495,
+       "reconnect_ms": 112.87,
+       "longest_gap_ms": 1.04484,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "restart_receiver_ros",
+      "group": "crossbox",
+      "metrics": {
+       "transport": "ros",
+       "size": 64,
+       "rate_hz": 1000,
+       "seconds": 9,
+       "receivers": 1,
+       "chain": false,
+       "sender_cpu_us_per_msg": 6.87,
+       "send": {
+        "role": "send",
+        "sent": 9000,
+        "received": 0,
+        "bytes": 0,
+        "mb_per_s": 0,
+        "latency": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "jitter": {
+         "count": 0,
+         "min_ns": 0,
+         "mean_ns": 0,
+         "stddev_ns": 0,
+         "p50_ns": 0,
+         "p95_ns": 0,
+         "p99_ns": 0,
+         "p99_9_ns": 0,
+         "p99_99_ns": 0,
+         "max_ns": 0
+        },
+        "longest_gap_ns": 0,
+        "pss_kb": 8901,
+        "cpu_ms_per_s": 6.87,
+        "cpu_us_per_msg": 6.87,
+        "reconnect_ns": 0
+       },
+       "receivers_results": [
+        {
+         "role": "recv",
+         "sent": 0,
+         "received": 5890,
+         "bytes": 376960,
+         "mb_per_s": 0.0418844,
+         "latency": {
+          "count": 5890,
+          "min_ns": 11369,
+          "mean_ns": 14590.3,
+          "stddev_ns": 8041.32,
+          "p50_ns": 13695,
+          "p95_ns": 17663,
+          "p99_ns": 30207,
+          "p99_9_ns": 46079,
+          "p99_99_ns": 590166,
+          "max_ns": 590166
+         },
+         "jitter": {
+          "count": 5889,
+          "min_ns": 3,
+          "mean_ns": 955.798,
+          "stddev_ns": 7433.08,
+          "p50_ns": 551,
+          "p95_ns": 2079,
+          "p99_ns": 6207,
+          "p99_9_ns": 29439,
+          "p99_99_ns": 555053,
+          "max_ns": 555053
+         },
+         "longest_gap_ns": 1052913,
+         "pss_kb": 8923,
+         "cpu_ms_per_s": 9.86022,
+         "cpu_us_per_msg": 15.0666,
+         "reconnect_ns": 110471880
+        }
+       ],
+       "pss_kb_sum": 17824,
+       "shm_kb_highest": 0,
+       "shm_files_highest": 0,
+       "shm_files_at_end": 0,
+       "memory_kb": 17824,
+       "latency": {
+        "count": 5890,
+        "min_ns": 11369,
+        "mean_ns": 14590.3,
+        "stddev_ns": 8041.32,
+        "p50_ns": 13695,
+        "p95_ns": 17663,
+        "p99_ns": 30207,
+        "p99_9_ns": 46079,
+        "p99_99_ns": 590166,
+        "max_ns": 590166
+       },
+       "restarted_at_ns": 3001028797,
+       "reconnect_ms": 110.472,
+       "longest_gap_ms": 1.05291,
+       "shm_left": []
+      }
+     },
+     {
+      "name": "memory_amplification_shm",
+      "group": "crossbox",
+      "metrics": {
+       "size_256kb_30hz": 7,
+       "size_6mb_30hz": 5.94798,
+       "varsize_1mb_8mb_30hz": 7.24255
+      }
+     },
+     {
+      "name": "memory_amplification_ros",
+      "group": "crossbox",
+      "metrics": {
+       "size_256kb_30hz": 21.918,
+       "size_6mb_30hz": 14.6616,
+       "varsize_1mb_8mb_30hz": 10.8674
+      }
+     },
+     {
+      "name": "memory_amplification_rclcpp",
+      "group": "crossbox",
+      "metrics": {
+       "size_256kb_30hz": 19.6836,
+       "size_6mb_30hz": 8.37086,
+       "varsize_1mb_8mb_30hz": 1.54993
+      }
+     }
+    ]
+   },
+   "stdout": "size_64b_1000hz_shm                p50 6.5us p99 22.5us max 40.4us loss 0.0000\nsize_64b_1000hz_ros                p50 13.4us p99 33.3us max 73.6us loss 0.0000\nsize_64b_1000hz_rclcpp             p50 12.9us p99 51.7us max 95.7us loss 0.0000\nsize_256kb_30hz_shm                p50 151.6us p99 191.0us max 191.0us loss 0.0000\nsize_256kb_30hz_ros                p50 368.6us p99 555.5us max 555.5us loss 0.0000\nsize_256kb_30hz_rclcpp             p50 290.8us p99 603.1us max 603.1us loss 0.0000\nsize_6mb_30hz_shm                  p50 712.7us p99 797.4us max 797.4us loss 0.0000\nsize_6mb_30hz_ros                  p50 2785.3us p99 3612.4us max 3612.4us loss 0.0000\nsize_6mb_30hz_rclcpp               p50 2457.6us p99 3763.5us max 3763.5us loss 0.0000\nfanout4_64b_1000hz_shm             p50 7.0us p99 22.8us max 43.5us loss 0.0000\nfanout4_64b_1000hz_ros             p50 18.2us p99 53.2us max 87.3us loss 0.0000\nfanout4_64b_1000hz_rclcpp          p50 11.4us p99 29.4us max 63.5us loss 0.0000\nchain3_64b_1000hz_shm              p50 17.4us p99 22.3us max 40.3us loss 0.0000\nchain3_64b_1000hz_ros              p50 32.3us p99 55.8us max 133.3us loss 0.0000\nvarsize_1mb_8mb_30hz_shm           p50 282.6us p99 2585.1us max 2585.1us loss 0.0000\nvarsize_1mb_8mb_30hz_ros           p50 909.3us p99 5221.5us max 5221.5us loss 0.0000\nvarsize_1mb_8mb_30hz_rclcpp        p50 4587.5us p99 40586.0us max 40586.0us loss 0.0000\nrestart_receiver_shm               p50 6.7us p99 8.8us max 541.4us loss 0.0000\nrestart_receiver_ros               p50 13.7us p99 30.2us max 590.2us loss 0.0000",
+   "suite": "suite1"
+  },
+  {
+   "name": "memory_audit",
+   "program": "bench_memory_audit",
+   "args": [
+    "--profile",
+    "quick"
+   ],
+   "exit_code": 0,
+   "stderr_tail": "[box] tap 'src.out': the tap queue (tap_queue 8) is full, tapped messages are dropped (further drops are counted, not logged)\n[box] tap 'src.out': the tap queue (tap_queue 32) is full, tapped messages are dropped (further drops are counted, not logged)\n",
+   "wall_s": 99.467,
+   "result": {
+    "bench": "bench_memory_audit",
+    "release": true,
+    "notes": [],
+    "cases": [
+     {
+      "name": "fanout_frame1080_1",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 1008,
+       "median_kb": 15884,
+       "highest_kb": 15884,
+       "delta_mb": 14.5273,
+       "frame_bytes": 6220800,
+       "delta_frames": 2.44872,
+       "private_dirty_kb": 12476,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_frame1080_4",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 15890,
+       "highest_kb": 15890,
+       "delta_mb": 14.5498,
+       "frame_bytes": 6220800,
+       "delta_frames": 2.45251,
+       "private_dirty_kb": 12500,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_frame1080_8",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 15918,
+       "highest_kb": 15918,
+       "delta_mb": 14.5771,
+       "frame_bytes": 6220800,
+       "delta_frames": 2.45712,
+       "private_dirty_kb": 12524,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_cloud128_1",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 37174,
+       "highest_kb": 44974,
+       "delta_mb": 35.335,
+       "frame_bytes": 8388608,
+       "delta_frames": 4.41687,
+       "private_dirty_kb": 39448,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_cloud128_4",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 993,
+       "median_kb": 37202,
+       "highest_kb": 45002,
+       "delta_mb": 35.3604,
+       "frame_bytes": 8388608,
+       "delta_frames": 4.42004,
+       "private_dirty_kb": 39476,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_cloud128_8",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 37236,
+       "highest_kb": 45036,
+       "delta_mb": 35.3955,
+       "frame_bytes": 8388608,
+       "delta_frames": 4.42444,
+       "private_dirty_kb": 39508,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_image1080_1",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 16088,
+       "highest_kb": 16088,
+       "delta_mb": 14.7432,
+       "frame_bytes": 6220800,
+       "delta_frames": 2.4851,
+       "private_dirty_kb": 12480,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_image1080_4",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 16124,
+       "highest_kb": 16124,
+       "delta_mb": 14.7783,
+       "frame_bytes": 6220800,
+       "delta_frames": 2.49103,
+       "private_dirty_kb": 12516,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_image1080_8",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 16152,
+       "highest_kb": 16152,
+       "delta_mb": 14.8057,
+       "frame_bytes": 6220800,
+       "delta_frames": 2.49564,
+       "private_dirty_kb": 12544,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_image4k_1",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 989,
+       "median_kb": 52544,
+       "highest_kb": 52546,
+       "delta_mb": 50.3467,
+       "frame_bytes": 24883200,
+       "delta_frames": 2.1216,
+       "private_dirty_kb": 48940,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_image4k_4",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 989,
+       "median_kb": 52570,
+       "highest_kb": 52570,
+       "delta_mb": 50.3721,
+       "frame_bytes": 24883200,
+       "delta_frames": 2.12267,
+       "private_dirty_kb": 48960,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "fanout_image4k_8",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 52602,
+       "highest_kb": 52602,
+       "delta_mb": 50.4014,
+       "frame_bytes": 24883200,
+       "delta_frames": 2.12391,
+       "private_dirty_kb": 48992,
+       "threads": 8,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "resources_shared",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 989,
+       "median_kb": 20106,
+       "highest_kb": 20106,
+       "delta_mb": 18.6689,
+       "frame_bytes": 16777216,
+       "delta_frames": 1.16681,
+       "private_dirty_kb": 16708,
+       "threads": 6,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "resources_separate",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 989,
+       "median_kb": 69286,
+       "highest_kb": 69286,
+       "delta_mb": 66.6963,
+       "frame_bytes": 16777216,
+       "delta_frames": 4.16852,
+       "private_dirty_kb": 65888,
+       "threads": 6,
+       "fds": 5,
+       "pss": true
+      }
+     },
+     {
+      "name": "versioned_slow_reader",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 989,
+       "median_kb": 22302,
+       "highest_kb": 22302,
+       "delta_mb": 20.8135,
+       "frame_bytes": 10240000,
+       "delta_frames": 2.1313,
+       "private_dirty_kb": 18868,
+       "threads": 7,
+       "fds": 5,
+       "pss": true,
+       "tiles": 10000,
+       "retained_tiles_max": 6074,
+       "retained_bytes_max": 6219776
+      }
+     },
+     {
+      "name": "versioned_fast_reader",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 989,
+       "median_kb": 15696,
+       "highest_kb": 15696,
+       "delta_mb": 14.3623,
+       "frame_bytes": 10240000,
+       "delta_frames": 1.4707,
+       "private_dirty_kb": 12260,
+       "threads": 7,
+       "fds": 5,
+       "pss": true,
+       "tiles": 10000,
+       "retained_tiles_max": 0,
+       "retained_bytes_max": 0
+      }
+     },
+     {
+      "name": "tap_queue_8",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 989,
+       "median_kb": 70548,
+       "highest_kb": 76624,
+       "delta_mb": 67.9287,
+       "frame_bytes": 6220800,
+       "delta_frames": 11.45,
+       "private_dirty_kb": 67104,
+       "threads": 6,
+       "fds": 5,
+       "pss": true,
+       "tap_queue": 8,
+       "bounded": true,
+       "tap_dropped": 83
+      }
+     },
+     {
+      "name": "tap_queue_32",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 216362,
+       "highest_kb": 216364,
+       "delta_mb": 210.323,
+       "frame_bytes": 6220800,
+       "delta_frames": 35.452,
+       "private_dirty_kb": 212920,
+       "threads": 6,
+       "fds": 5,
+       "pss": true,
+       "tap_queue": 32,
+       "bounded": true,
+       "tap_dropped": 59
+      }
+     },
+     {
+      "name": "blocks_100",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 4526,
+       "highest_kb": 4526,
+       "delta_mb": 3.45215,
+       "frame_bytes": 0,
+       "delta_frames": 0,
+       "private_dirty_kb": 1128,
+       "threads": 8,
+       "fds": 5,
+       "pss": true,
+       "blocks": 100,
+       "block_heap_bytes": 8796.16,
+       "block_bytes": 36198.4
+      }
+     },
+     {
+      "name": "blocks_1000",
+      "group": "memory_audit",
+      "metrics": {
+       "before_kb": 991,
+       "median_kb": 11534,
+       "highest_kb": 11534,
+       "delta_mb": 10.2959,
+       "frame_bytes": 0,
+       "delta_frames": 0,
+       "private_dirty_kb": 8136,
+       "threads": 8,
+       "fds": 5,
+       "pss": true,
+       "blocks": 1000,
+       "block_heap_bytes": 7662.59,
+       "block_bytes": 10796
+      }
+     },
+     {
+      "name": "zero_copy_frame1080",
+      "group": "memory_audit",
+      "metrics": {
+       "frames_per_extra_consumer": 0.00119929,
+       "zero_copy": true,
+       "frame_resident": true
+      }
+     },
+     {
+      "name": "zero_copy_cloud128",
+      "group": "memory_audit",
+      "metrics": {
+       "frames_per_extra_consumer": 0.00108114,
+       "zero_copy": true,
+       "frame_resident": true
+      }
+     },
+     {
+      "name": "zero_copy_image1080",
+      "group": "memory_audit",
+      "metrics": {
+       "frames_per_extra_consumer": 0.001505,
+       "zero_copy": true,
+       "frame_resident": true
+      }
+     },
+     {
+      "name": "zero_copy_image4k",
+      "group": "memory_audit",
+      "metrics": {
+       "frames_per_extra_consumer": 0.000329143,
+       "zero_copy": true,
+       "frame_resident": true
+      }
+     },
+     {
+      "name": "resources_duplication",
+      "group": "memory_audit",
+      "metrics": {
+       "shared_resources": 1.16681,
+       "separate_resources": 4.16852,
+       "ratio": 3.57258
+      }
+     }
+    ]
+   },
+   "stdout": "fanout_frame1080_1           grew 2.45 frames\nfanout_frame1080_4           grew 2.45 frames\nfanout_frame1080_8           grew 2.46 frames\nfanout_cloud128_1            grew 4.42 frames\nfanout_cloud128_4            grew 4.42 frames\nfanout_cloud128_8            grew 4.42 frames\nfanout_image1080_1           grew 2.49 frames\nfanout_image1080_4           grew 2.49 frames\nfanout_image1080_8           grew 2.50 frames\nfanout_image4k_1             grew 2.12 frames\nfanout_image4k_4             grew 2.12 frames\nfanout_image4k_8             grew 2.12 frames\nresources_shared             grew 1.17 frames\nresources_separate           grew 4.17 frames\nversioned_slow_reader        grew 2.13 frames\nversioned_fast_reader        grew 1.47 frames\ntap_queue_8                  grew 11.45 frames\ntap_queue_32                 grew 35.45 frames\nblocks_100                   {\"before_kb\":991,\"median_kb\":4526,\"highest_kb\":4526,\"delta_mb\":3.45215,\"frame_bytes\":0,\"delta_frames\":0,\"private_dirty_kb\":1128,\"threads\":8,\"fds\":5,\"pss\":true,\"blocks\":100,\"block_heap_bytes\":8796.16,\"block_bytes\":36198.4}\nblocks_1000                  {\"before_kb\":991,\"median_kb\":11534,\"highest_kb\":11534,\"delta_mb\":10.2959,\"frame_bytes\":0,\"delta_frames\":0,\"private_dirty_kb\":8136,\"threads\":8,\"fds\":5,\"pss\":true,\"blocks\":1000,\"block_heap_bytes\":7662.59,\"block_bytes\":10796}\nzero_copy_frame1080          0.00 frames per extra consumer: zero copy; a frame resident: yes\nzero_copy_cloud128           0.00 frames per extra consumer: zero copy; a frame resident: yes\nzero_copy_image1080          0.00 frames per extra consumer: zero copy; a frame resident: yes\nzero_copy_image4k            0.00 frames per extra consumer: zero copy; a frame resident: yes",
+   "suite": "suite2"
+  },
+  {
+   "name": "cpu_preload",
+   "program": "bench_cpu_preload",
+   "args": [
+    "--profile",
+    "quick"
+   ],
+   "exit_code": 0,
+   "stderr_tail": "",
+   "wall_s": 0.303,
+   "result": {
+    "bench": "bench_cpu_preload",
+    "release": true,
+    "notes": [
+     "files are in the page cache: a start right after boot also reads them from disk"
+    ],
+    "cases": [
+     {
+      "name": "start_lib1",
+      "group": "cpu_preload",
+      "metrics": {
+       "library_blocks": 1,
+       "graph_blocks": 200,
+       "starts": 5,
+       "load": {
+        "wall_ns_median": 318058,
+        "wall_ns_max": 438877,
+        "cpu_ns_median": 314000,
+        "minflt_median": 91,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "parse_flat": {
+        "wall_ns_median": 1828438,
+        "wall_ns_max": 1848388,
+        "cpu_ns_median": 1828000,
+        "minflt_median": 304,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "parse_sub": {
+        "wall_ns_median": 2642013,
+        "wall_ns_max": 2670263,
+        "cpu_ns_median": 2643000,
+        "minflt_median": 184,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "validate": {
+        "wall_ns_median": 407447,
+        "wall_ns_max": 434397,
+        "cpu_ns_median": 407000,
+        "minflt_median": 4,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "configure": {
+        "wall_ns_median": 2511524,
+        "wall_ns_max": 2576433,
+        "cpu_ns_median": 2611000,
+        "minflt_median": 16,
+        "majflt_max": 0,
+        "threads_added": 3
+       },
+       "ttff": {
+        "wall_ns_median": 401197,
+        "wall_ns_max": 516806,
+        "cpu_ns_median": 926000,
+        "minflt_median": 289,
+        "majflt_max": 0,
+        "threads_added": 5
+       },
+       "par_first": {
+        "wall_ns_median": 159149,
+        "wall_ns_max": 228389,
+        "cpu_ns_median": 0,
+        "minflt_median": 0,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "par_second": {
+        "wall_ns_median": 38520,
+        "wall_ns_max": 45660,
+        "cpu_ns_median": 0,
+        "minflt_median": 0,
+        "majflt_max": 0,
+        "threads_added": 0
+       }
+      }
+     },
+     {
+      "name": "start_lib10",
+      "group": "cpu_preload",
+      "metrics": {
+       "library_blocks": 10,
+       "graph_blocks": 200,
+       "starts": 5,
+       "load": {
+        "wall_ns_median": 292818,
+        "wall_ns_max": 362588,
+        "cpu_ns_median": 290000,
+        "minflt_median": 96,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "parse_flat": {
+        "wall_ns_median": 1728579,
+        "wall_ns_max": 1876308,
+        "cpu_ns_median": 1727000,
+        "minflt_median": 303,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "parse_sub": {
+        "wall_ns_median": 2621283,
+        "wall_ns_max": 2857441,
+        "cpu_ns_median": 2620000,
+        "minflt_median": 183,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "validate": {
+        "wall_ns_median": 405787,
+        "wall_ns_max": 410977,
+        "cpu_ns_median": 405000,
+        "minflt_median": 4,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "configure": {
+        "wall_ns_median": 2515804,
+        "wall_ns_max": 2587874,
+        "cpu_ns_median": 2606000,
+        "minflt_median": 17,
+        "majflt_max": 0,
+        "threads_added": 3
+       },
+       "ttff": {
+        "wall_ns_median": 370407,
+        "wall_ns_max": 431087,
+        "cpu_ns_median": 852000,
+        "minflt_median": 288,
+        "majflt_max": 0,
+        "threads_added": 5
+       },
+       "par_first": {
+        "wall_ns_median": 120799,
+        "wall_ns_max": 194419,
+        "cpu_ns_median": 0,
+        "minflt_median": 0,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "par_second": {
+        "wall_ns_median": 28670,
+        "wall_ns_max": 36970,
+        "cpu_ns_median": 0,
+        "minflt_median": 0,
+        "majflt_max": 0,
+        "threads_added": 0
+       }
+      }
+     },
+     {
+      "name": "start_lib50",
+      "group": "cpu_preload",
+      "metrics": {
+       "library_blocks": 50,
+       "graph_blocks": 200,
+       "starts": 5,
+       "load": {
+        "wall_ns_median": 276968,
+        "wall_ns_max": 373908,
+        "cpu_ns_median": 275000,
+        "minflt_median": 113,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "parse_flat": {
+        "wall_ns_median": 1684360,
+        "wall_ns_max": 2090737,
+        "cpu_ns_median": 1683000,
+        "minflt_median": 301,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "parse_sub": {
+        "wall_ns_median": 2589003,
+        "wall_ns_max": 2673403,
+        "cpu_ns_median": 2588000,
+        "minflt_median": 183,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "validate": {
+        "wall_ns_median": 404787,
+        "wall_ns_max": 535476,
+        "cpu_ns_median": 405000,
+        "minflt_median": 4,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "configure": {
+        "wall_ns_median": 2554284,
+        "wall_ns_max": 2737852,
+        "cpu_ns_median": 2629000,
+        "minflt_median": 18,
+        "majflt_max": 0,
+        "threads_added": 3
+       },
+       "ttff": {
+        "wall_ns_median": 375268,
+        "wall_ns_max": 472357,
+        "cpu_ns_median": 908000,
+        "minflt_median": 289,
+        "majflt_max": 0,
+        "threads_added": 5
+       },
+       "par_first": {
+        "wall_ns_median": 117499,
+        "wall_ns_max": 119669,
+        "cpu_ns_median": 0,
+        "minflt_median": 0,
+        "majflt_max": 0,
+        "threads_added": 0
+       },
+       "par_second": {
+        "wall_ns_median": 24009,
+        "wall_ns_max": 28820,
+        "cpu_ns_median": 0,
+        "minflt_median": 0,
+        "majflt_max": 0,
+        "threads_added": 0
+       }
+      }
+     }
+    ]
+   },
+   "stdout": "start_lib1     load 0.32ms parse_flat 1.83ms parse_sub 2.64ms validate 0.41ms configure 2.51ms ttff 0.40ms par_first 0.16ms par_second 0.04ms\nstart_lib10    load 0.29ms parse_flat 1.73ms parse_sub 2.62ms validate 0.41ms configure 2.52ms ttff 0.37ms par_first 0.12ms par_second 0.03ms\nstart_lib50    load 0.28ms parse_flat 1.68ms parse_sub 2.59ms validate 0.40ms configure 2.55ms ttff 0.38ms par_first 0.12ms par_second 0.02ms",
+   "suite": "suite3"
+  },
+  {
+   "name": "cpu_sustained",
+   "program": "bench_cpu_sustained",
+   "args": [
+    "--profile",
+    "quick"
+   ],
+   "exit_code": 0,
+   "stderr_tail": "",
+   "wall_s": 135.672,
+   "result": {
+    "bench": "bench_cpu_sustained",
+    "release": true,
+    "notes": [],
+    "cases": [
+     {
+      "name": "idle_10blocks_1boxes",
+      "group": "cpu_sustained",
+      "metrics": {
+       "blocks_per_box": 10,
+       "boxes": 1,
+       "cpu_ms_per_s": 0.566647,
+       "switches_per_s": 11.9996
+      }
+     },
+     {
+      "name": "idle_10blocks_4boxes",
+      "group": "cpu_sustained",
+      "metrics": {
+       "blocks_per_box": 10,
+       "boxes": 4,
+       "cpu_ms_per_s": 1.45989,
+       "switches_per_s": 44.33
+      }
+     },
+     {
+      "name": "idle_50blocks_1boxes",
+      "group": "cpu_sustained",
+      "metrics": {
+       "blocks_per_box": 50,
+       "boxes": 1,
+       "cpu_ms_per_s": 0.552289,
+       "switches_per_s": 11.3324
+      }
+     },
+     {
+      "name": "idle_50blocks_4boxes",
+      "group": "cpu_sustained",
+      "metrics": {
+       "blocks_per_box": 50,
+       "boxes": 4,
+       "cpu_ms_per_s": 1.42596,
+       "switches_per_s": 43.6653
+      }
+     },
+     {
+      "name": "idle_200blocks_1boxes",
+      "group": "cpu_sustained",
+      "metrics": {
+       "blocks_per_box": 200,
+       "boxes": 1,
+       "cpu_ms_per_s": 0.613918,
+       "switches_per_s": 11.3318
+      }
+     },
+     {
+      "name": "idle_200blocks_4boxes",
+      "group": "cpu_sustained",
+      "metrics": {
+       "blocks_per_box": 200,
+       "boxes": 4,
+       "cpu_ms_per_s": 1.44496,
+       "switches_per_s": 43.3321
+      }
+     },
+     {
+      "name": "idle_agent",
+      "group": "cpu_sustained",
+      "metrics": {
+       "blocks_per_box": 50,
+       "boxes": 1,
+       "cpu_ms_per_s": 0.557652,
+       "switches_per_s": 11.9997,
+       "agent_cpu_ms_per_s": 0
+      }
+     },
+     {
+      "name": "tax_100hz",
+      "group": "cpu_sustained",
+      "metrics": {
+       "rate_hz": 100,
+       "reached_hz": 99.9919,
+       "hops": 5,
+       "batch": 1,
+       "cpu_us_per_msg": 89.32,
+       "allocs_per_msg": 6.35667,
+       "cpu_ms_per_s": 8.93128
+      }
+     },
+     {
+      "name": "bare_100hz",
+      "group": "cpu_sustained",
+      "metrics": {
+       "rate_hz": 100,
+       "reached_hz": 100,
+       "cpu_us_per_msg": 29.7535,
+       "allocs_per_msg": 0
+      }
+     },
+     {
+      "name": "tax_1000hz",
+      "group": "cpu_sustained",
+      "metrics": {
+       "rate_hz": 1000,
+       "reached_hz": 999.977,
+       "hops": 5,
+       "batch": 1,
+       "cpu_us_per_msg": 5.91533,
+       "allocs_per_msg": 6.036,
+       "cpu_ms_per_s": 5.9152
+      }
+     },
+     {
+      "name": "bare_1000hz",
+      "group": "cpu_sustained",
+      "metrics": {
+       "rate_hz": 1000,
+       "reached_hz": 1000,
+       "cpu_us_per_msg": 2.11265,
+       "allocs_per_msg": 0
+      }
+     },
+     {
+      "name": "tax_10000hz",
+      "group": "cpu_sustained",
+      "metrics": {
+       "rate_hz": 10000,
+       "reached_hz": 9999.76,
+       "hops": 5,
+       "batch": 10,
+       "cpu_us_per_msg": 4.0943,
+       "allocs_per_msg": 6.00383,
+       "cpu_ms_per_s": 40.942
+      }
+     },
+     {
+      "name": "bare_10000hz",
+      "group": "cpu_sustained",
+      "metrics": {
+       "rate_hz": 10000,
+       "reached_hz": 10000,
+       "cpu_us_per_msg": 0.104684,
+       "allocs_per_msg": 0
+      }
+     },
+     {
+      "name": "tax_50000hz",
+      "group": "cpu_sustained",
+      "metrics": {
+       "rate_hz": 50000,
+       "reached_hz": 49998.9,
+       "hops": 5,
+       "batch": 50,
+       "cpu_us_per_msg": 2.96417,
+       "allocs_per_msg": 6.00073,
+       "cpu_ms_per_s": 148.206
+      }
+     },
+     {
+      "name": "bare_50000hz",
+      "group": "cpu_sustained",
+      "metrics": {
+       "rate_hz": 50000,
+       "reached_hz": 50000,
+       "cpu_us_per_msg": 0.0211408,
+       "allocs_per_msg": 0
+      }
+     },
+     {
+      "name": "full_1workers",
+      "group": "cpu_sustained",
+      "metrics": {
+       "workers": 1,
+       "rt_group": false,
+       "hops": 5,
+       "msgs_per_s": 921418,
+       "allocs_per_msg": 6.00005
+      }
+     },
+     {
+      "name": "full_1workers_rt",
+      "group": "cpu_sustained",
+      "metrics": {
+       "workers": 1,
+       "rt_group": true,
+       "hops": 5,
+       "msgs_per_s": 905282,
+       "allocs_per_msg": 6.00007
+      }
+     },
+     {
+      "name": "full_4workers",
+      "group": "cpu_sustained",
+      "metrics": {
+       "workers": 4,
+       "rt_group": false,
+       "hops": 5,
+       "msgs_per_s": 2069710.0,
+       "allocs_per_msg": 6.00005
+      }
+     },
+     {
+      "name": "full_4workers_rt",
+      "group": "cpu_sustained",
+      "metrics": {
+       "workers": 4,
+       "rt_group": true,
+       "hops": 5,
+       "msgs_per_s": 2180550.0,
+       "allocs_per_msg": 6.00007
+      }
+     },
+     {
+      "name": "tap_small200_off",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "small200",
+       "mode": "off",
+       "rate_hz": 200,
+       "bytes_per_msg": 200,
+       "cpu_ms_per_s": 14.589,
+       "tap_thread_cpu_ms_per_s": 0,
+       "written": 0,
+       "dropped": 0,
+       "file_bytes": 0
+      }
+     },
+     {
+      "name": "tap_small200_publish",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "small200",
+       "mode": "publish",
+       "rate_hz": 200,
+       "bytes_per_msg": 200,
+       "cpu_ms_per_s": 19.0553,
+       "tap_thread_cpu_ms_per_s": 3.02364,
+       "written": 600,
+       "dropped": 0,
+       "file_bytes": 0
+      }
+     },
+     {
+      "name": "tap_small200_record",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "small200",
+       "mode": "record",
+       "rate_hz": 200,
+       "bytes_per_msg": 200,
+       "cpu_ms_per_s": 21.2557,
+       "tap_thread_cpu_ms_per_s": 5.15861,
+       "written": 600,
+       "dropped": 0,
+       "file_bytes": 20070
+      }
+     },
+     {
+      "name": "tap_small200_mcap_none",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "small200",
+       "mode": "mcap_none",
+       "rate_hz": 200,
+       "bytes_per_msg": 200,
+       "cpu_ms_per_s": 19.5751,
+       "tap_thread_cpu_ms_per_s": 4.32193,
+       "written": 600,
+       "dropped": 0,
+       "file_bytes": 173506
+      }
+     },
+     {
+      "name": "tap_small200_mcap_lz4",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "small200",
+       "mode": "mcap_lz4",
+       "rate_hz": 200,
+       "bytes_per_msg": 200,
+       "cpu_ms_per_s": 19.1821,
+       "tap_thread_cpu_ms_per_s": 4.51361,
+       "written": 600,
+       "dropped": 0,
+       "file_bytes": 22912
+      }
+     },
+     {
+      "name": "tap_small200_mcap_zstd",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "small200",
+       "mode": "mcap_zstd",
+       "rate_hz": 200,
+       "bytes_per_msg": 200,
+       "cpu_ms_per_s": 19.3647,
+       "tap_thread_cpu_ms_per_s": 4.5695,
+       "written": 600,
+       "dropped": 0,
+       "file_bytes": 18659
+      }
+     },
+     {
+      "name": "tap_ctrl1k_off",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "ctrl1k",
+       "mode": "off",
+       "rate_hz": 1000,
+       "bytes_per_msg": 64,
+       "cpu_ms_per_s": 7.134,
+       "tap_thread_cpu_ms_per_s": 0,
+       "written": 0,
+       "dropped": 0,
+       "file_bytes": 0
+      }
+     },
+     {
+      "name": "tap_ctrl1k_publish",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "ctrl1k",
+       "mode": "publish",
+       "rate_hz": 1000,
+       "bytes_per_msg": 64,
+       "cpu_ms_per_s": 7.73609,
+       "tap_thread_cpu_ms_per_s": 1.58303,
+       "written": 3000,
+       "dropped": 0,
+       "file_bytes": 0
+      }
+     },
+     {
+      "name": "tap_ctrl1k_record",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "ctrl1k",
+       "mode": "record",
+       "rate_hz": 1000,
+       "bytes_per_msg": 64,
+       "cpu_ms_per_s": 7.94737,
+       "tap_thread_cpu_ms_per_s": 2.25342,
+       "written": 3000,
+       "dropped": 0,
+       "file_bytes": 79636
+      }
+     },
+     {
+      "name": "tap_ctrl1k_mcap_none",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "ctrl1k",
+       "mode": "mcap_none",
+       "rate_hz": 1000,
+       "bytes_per_msg": 64,
+       "cpu_ms_per_s": 6.86714,
+       "tap_thread_cpu_ms_per_s": 1.80386,
+       "written": 3000,
+       "dropped": 0,
+       "file_bytes": 389106
+      }
+     },
+     {
+      "name": "tap_ctrl1k_mcap_lz4",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "ctrl1k",
+       "mode": "mcap_lz4",
+       "rate_hz": 1000,
+       "bytes_per_msg": 64,
+       "cpu_ms_per_s": 6.81847,
+       "tap_thread_cpu_ms_per_s": 1.80233,
+       "written": 3000,
+       "dropped": 0,
+       "file_bytes": 102778
+      }
+     },
+     {
+      "name": "tap_ctrl1k_mcap_zstd",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "ctrl1k",
+       "mode": "mcap_zstd",
+       "rate_hz": 1000,
+       "bytes_per_msg": 64,
+       "cpu_ms_per_s": 6.90744,
+       "tap_thread_cpu_ms_per_s": 1.78851,
+       "written": 3000,
+       "dropped": 0,
+       "file_bytes": 84981
+      }
+     },
+     {
+      "name": "tap_image30_off",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "image30",
+       "mode": "off",
+       "rate_hz": 30,
+       "bytes_per_msg": 6220800,
+       "cpu_ms_per_s": 12.4443,
+       "tap_thread_cpu_ms_per_s": 0,
+       "written": 0,
+       "dropped": 0,
+       "file_bytes": 0
+      }
+     },
+     {
+      "name": "tap_image30_publish",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "image30",
+       "mode": "publish",
+       "rate_hz": 30,
+       "bytes_per_msg": 6220800,
+       "cpu_ms_per_s": 22.1407,
+       "tap_thread_cpu_ms_per_s": 10.5231,
+       "written": 90,
+       "dropped": 0,
+       "file_bytes": 0
+      }
+     },
+     {
+      "name": "tap_image30_record",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "image30",
+       "mode": "record",
+       "rate_hz": 30,
+       "bytes_per_msg": 6220800,
+       "cpu_ms_per_s": 63.4865,
+       "tap_thread_cpu_ms_per_s": 50.4724,
+       "written": 90,
+       "dropped": 0,
+       "file_bytes": 646984012
+      }
+     },
+     {
+      "name": "tap_image30_mcap_none",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "image30",
+       "mode": "mcap_none",
+       "rate_hz": 30,
+       "bytes_per_msg": 6220800,
+       "cpu_ms_per_s": 129.023,
+       "tap_thread_cpu_ms_per_s": 116.607,
+       "written": 90,
+       "dropped": 0,
+       "file_bytes": 646983835
+      }
+     },
+     {
+      "name": "tap_image30_mcap_lz4",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "image30",
+       "mode": "mcap_lz4",
+       "rate_hz": 30,
+       "bytes_per_msg": 6220800,
+       "cpu_ms_per_s": 1029.1,
+       "tap_thread_cpu_ms_per_s": 999.782,
+       "written": 41,
+       "dropped": 0,
+       "file_bytes": 568530200
+      }
+     },
+     {
+      "name": "tap_image30_mcap_zstd",
+      "group": "cpu_sustained",
+      "metrics": {
+       "load": "image30",
+       "mode": "mcap_zstd",
+       "rate_hz": 30,
+       "bytes_per_msg": 6220800,
+       "cpu_ms_per_s": 198.92,
+       "tap_thread_cpu_ms_per_s": 186.324,
+       "written": 90,
+       "dropped": 0,
+       "file_bytes": 646983835
+      }
+     }
+    ]
+   },
+   "stdout": "idle_10blocks_1boxes\n  cpu 0.57 ms/s, 12 switches/s\nidle_10blocks_4boxes\n  cpu 1.46 ms/s, 44 switches/s\nidle_50blocks_1boxes\n  cpu 0.55 ms/s, 11 switches/s\nidle_50blocks_4boxes\n  cpu 1.43 ms/s, 44 switches/s\nidle_200blocks_1boxes\n  cpu 0.61 ms/s, 11 switches/s\nidle_200blocks_4boxes\n  cpu 1.44 ms/s, 43 switches/s\nidle_agent\n  cpu 0.56 ms/s, 12 switches/s\ntax_100hz\n  100 msg/s, 89.32 us CPU and 6.4 allocations per message\nbare_100hz\n  100 msg/s, 29.75 us CPU and 0.0 allocations per message\ntax_1000hz\n  1000 msg/s, 5.92 us CPU and 6.0 allocations per message\nbare_1000hz\n  1000 msg/s, 2.11 us CPU and 0.0 allocations per message\ntax_10000hz\n  10000 msg/s, 4.09 us CPU and 6.0 allocations per message\nbare_10000hz\n  10000 msg/s, 0.10 us CPU and 0.0 allocations per message\ntax_50000hz\n  49999 msg/s, 2.96 us CPU and 6.0 allocations per message\nbare_50000hz\n  50000 msg/s, 0.02 us CPU and 0.0 allocations per message\nfull_1workers\n  921418 msg/s, 6.0 allocations per message\nfull_1workers_rt\n  905282 msg/s, 6.0 allocations per message\nfull_4workers\n  2069705 msg/s, 6.0 allocations per message\nfull_4workers_rt\n  2180548 msg/s, 6.0 allocations per message\ntap_small200_off\n  cpu 14.59 ms/s, fw:tap 0.00 ms/s, 0 written, 0 dropped\ntap_small200_publish\n  cpu 19.06 ms/s, fw:tap 3.02 ms/s, 600 written, 0 dropped\ntap_small200_record\n  cpu 21.26 ms/s, fw:tap 5.16 ms/s, 600 written, 0 dropped\ntap_small200_mcap_none\n  cpu 19.58 ms/s, fw:tap 4.32 ms/s, 600 written, 0 dropped\ntap_small200_mcap_lz4\n  cpu 19.18 ms/s, fw:tap 4.51 ms/s, 600 written, 0 dropped\ntap_small200_mcap_zstd\n  cpu 19.36 ms/s, fw:tap 4.57 ms/s, 600 written, 0 dropped\ntap_ctrl1k_off\n  cpu 7.13 ms/s, fw:tap 0.00 ms/s, 0 written, 0 dropped\ntap_ctrl1k_publish\n  cpu 7.74 ms/s, fw:tap 1.58 ms/s, 3000 written, 0 dropped\ntap_ctrl1k_record\n  cpu 7.95 ms/s, fw:tap 2.25 ms/s, 3000 written, 0 dropped\ntap_ctrl1k_mcap_none\n  cpu 6.87 ms/s, fw:tap 1.80 ms/s, 3000 written, 0 dropped\ntap_ctrl1k_mcap_lz4\n  cpu 6.82 ms/s, fw:tap 1.80 ms/s, 3000 written, 0 dropped\ntap_ctrl1k_mcap_zstd\n  cpu 6.91 ms/s, fw:tap 1.79 ms/s, 3000 written, 0 dropped\ntap_image30_off\n  cpu 12.44 ms/s, fw:tap 0.00 ms/s, 0 written, 0 dropped\ntap_image30_publish\n  cpu 22.14 ms/s, fw:tap 10.52 ms/s, 90 written, 0 dropped\ntap_image30_record\n  cpu 63.49 ms/s, fw:tap 50.47 ms/s, 90 written, 0 dropped\ntap_image30_mcap_none\n  cpu 129.02 ms/s, fw:tap 116.61 ms/s, 90 written, 0 dropped\ntap_image30_mcap_lz4\n  cpu 1029.10 ms/s, fw:tap 999.78 ms/s, 41 written, 0 dropped\ntap_image30_mcap_zstd\n  cpu 198.92 ms/s, fw:tap 186.32 ms/s, 90 written, 0 dropped",
+   "suite": "suite3"
+  },
+  {
+   "name": "cpu_burst",
+   "program": "bench_cpu_burst",
+   "args": [
+    "--profile",
+    "quick"
+   ],
+   "exit_code": 0,
+   "stderr_tail": "",
+   "wall_s": 40.96,
+   "result": {
+    "bench": "bench_cpu_burst",
+    "release": true,
+    "notes": [],
+    "cases": [
+     {
+      "name": "B3",
+      "group": "cpu_burst",
+      "skipped": "the shared memory ring's growth: see bench_crossbox varsize_1mb_8mb_30hz"
+     },
+     {
+      "name": "B8",
+      "group": "cpu_burst",
+      "skipped": "a behavior tree's checkpoint and resync: needs a tree project"
+     },
+     {
+      "name": "B0",
+      "group": "cpu_burst",
+      "metrics": {
+       "title": "baseline",
+       "seconds": 4.00434,
+       "rt_loop_sched": "SCHED_FIFO 80",
+       "rt_gap": {
+        "count": 4003,
+        "min_ns": 992664,
+        "mean_ns": 1000000.0,
+        "stddev_ns": 256.827,
+        "p50_ns": 1007144,
+        "p95_ns": 1007144,
+        "p99_ns": 1007144,
+        "p99_9_ns": 1007144,
+        "p99_99_ns": 1007144,
+        "max_ns": 1007144
+       },
+       "rt_chain": {
+        "count": 4004,
+        "min_ns": 21100,
+        "mean_ns": 21353.5,
+        "stddev_ns": 171.951,
+        "p50_ns": 21503,
+        "p95_ns": 21759,
+        "p99_ns": 21759,
+        "p99_9_ns": 23039,
+        "p99_99_ns": 24920,
+        "max_ns": 24920
+       },
+       "rt_late_cycles": 0,
+       "rt_cycles": 4004,
+       "rt_skipped_periods": 0,
+       "bursts": 0,
+       "burst_cpu_ns": 0,
+       "bursts_by_thread": {},
+       "largest_bursts": [],
+       "cpu_ms_per_s": 54.4703,
+       "system_ms_per_s": 27.2352,
+       "minflt": 0,
+       "majflt": 0
+      }
+     },
+     {
+      "name": "B1",
+      "group": "cpu_burst",
+      "metrics": {
+       "title": "timer statistics",
+       "seconds": 4.00431,
+       "rt_loop_sched": "SCHED_FIFO 80",
+       "rt_gap": {
+        "count": 4003,
+        "min_ns": 950235,
+        "mean_ns": 1000000.0,
+        "stddev_ns": 1374.54,
+        "p50_ns": 1007615,
+        "p95_ns": 1007615,
+        "p99_ns": 1007615,
+        "p99_9_ns": 1007615,
+        "p99_99_ns": 1049793,
+        "max_ns": 1049793
+       },
+       "rt_chain": {
+        "count": 4004,
+        "min_ns": 21079,
+        "mean_ns": 21605.3,
+        "stddev_ns": 711.404,
+        "p50_ns": 21503,
+        "p95_ns": 22527,
+        "p99_ns": 25343,
+        "p99_9_ns": 26111,
+        "p99_99_ns": 30340,
+        "max_ns": 30340
+       },
+       "rt_late_cycles": 0,
+       "rt_cycles": 4004,
+       "rt_skipped_periods": 0,
+       "bursts": 2,
+       "burst_cpu_ns": 2540550,
+       "bursts_by_thread": {
+        "fw:timer": {
+         "bursts": 2,
+         "highest_cpu_ns": 1473280
+        }
+       },
+       "largest_bursts": [
+        {
+         "t_ns": 1008264974250358,
+         "window_ns": 5000000,
+         "tid": 2462,
+         "thread": "fw:timer",
+         "cpu_ns": 1473280,
+         "wait_ns": 34340,
+         "nivcsw": 2,
+         "minflt": 28,
+         "majflt": 0,
+         "label": "B1"
+        },
+        {
+         "t_ns": 1008265974239271,
+         "window_ns": 5000000,
+         "tid": 2462,
+         "thread": "fw:timer",
+         "cpu_ns": 1067270,
+         "wait_ns": 3430,
+         "nivcsw": 1,
+         "minflt": 1,
+         "majflt": 0,
+         "label": "B1"
+        }
+       ],
+       "cpu_ms_per_s": 150.44,
+       "system_ms_per_s": 53.7431,
+       "minflt": 104,
+       "majflt": 0
+      }
+     },
+     {
+      "name": "B2",
+      "group": "cpu_burst",
+      "metrics": {
+       "title": "tap recording",
+       "seconds": 4.00425,
+       "rt_loop_sched": "SCHED_FIFO 80",
+       "rt_gap": {
+        "count": 4003,
+        "min_ns": 890695,
+        "mean_ns": 1000000.0,
+        "stddev_ns": 4223.48,
+        "p50_ns": 1007615,
+        "p95_ns": 1007615,
+        "p99_ns": 1007615,
+        "p99_9_ns": 1032191,
+        "p99_99_ns": 1109243,
+        "max_ns": 1109243
+       },
+       "rt_chain": {
+        "count": 4004,
+        "min_ns": 21110,
+        "mean_ns": 21576.6,
+        "stddev_ns": 720.57,
+        "p50_ns": 21503,
+        "p95_ns": 22015,
+        "p99_ns": 25343,
+        "p99_9_ns": 25855,
+        "p99_99_ns": 28350,
+        "max_ns": 28350
+       },
+       "rt_late_cycles": 0,
+       "rt_cycles": 4004,
+       "rt_skipped_periods": 0,
+       "bursts": 0,
+       "burst_cpu_ns": 0,
+       "bursts_by_thread": {},
+       "largest_bursts": [],
+       "cpu_ms_per_s": 136.746,
+       "system_ms_per_s": 0,
+       "minflt": 0,
+       "majflt": 0
+      }
+     },
+     {
+      "name": "B4",
+      "group": "cpu_burst",
+      "metrics": {
+       "title": "COW release storm",
+       "seconds": 4.0057,
+       "rt_loop_sched": "SCHED_FIFO 80",
+       "rt_gap": {
+        "count": 4004,
+        "min_ns": 992544,
+        "mean_ns": 1000000.0,
+        "stddev_ns": 241.703,
+        "p50_ns": 1007434,
+        "p95_ns": 1007434,
+        "p99_ns": 1007434,
+        "p99_9_ns": 1007434,
+        "p99_99_ns": 1007434,
+        "max_ns": 1007434
+       },
+       "rt_chain": {
+        "count": 4005,
+        "min_ns": 21099,
+        "mean_ns": 21330.4,
+        "stddev_ns": 153.71,
+        "p50_ns": 21503,
+        "p95_ns": 21503,
+        "p99_ns": 21759,
+        "p99_9_ns": 23039,
+        "p99_99_ns": 25460,
+        "max_ns": 25460
+       },
+       "rt_late_cycles": 0,
+       "rt_cycles": 4005,
+       "rt_skipped_periods": 0,
+       "bursts": 188,
+       "burst_cpu_ns": 444105927,
+       "bursts_by_thread": {
+        "fw:worker": {
+         "bursts": 188,
+         "highest_cpu_ns": 3029760
+        }
+       },
+       "largest_bursts": [
+        {
+         "t_ns": 1008277139250350,
+         "window_ns": 5000000,
+         "tid": 2475,
+         "thread": "fw:worker-2",
+         "cpu_ns": 3029760,
+         "wait_ns": 0,
+         "nivcsw": 0,
+         "minflt": 0,
+         "majflt": 0,
+         "label": "B4"
+        },
+        {
+         "t_ns": 1008277369252904,
+         "window_ns": 5000000,
+         "tid": 2475,
+         "thread": "fw:worker-2",
+         "cpu_ns": 2877930,
+         "wait_ns": 0,
+         "nivcsw": 0,
+         "minflt": 0,
+         "majflt": 0,
+         "label": "B4"
+        },
+        {
+         "t_ns": 1008276349243273,
+         "window_ns": 5000000,
+         "tid": 2475,
+         "thread": "fw:worker-2",
+         "cpu_ns": 2859409,
+         "wait_ns": 9140,
+         "nivcsw": 1,
+         "minflt": 1205,
+         "majflt": 0,
+         "label": "B4"
+        },
+        {
+         "t_ns": 1008277569246675,
+         "window_ns": 5000000,
+         "tid": 2475,
+         "thread": "fw:worker-2",
+         "cpu_ns": 2856309,
+         "wait_ns": 0,
+         "nivcsw": 0,
+         "minflt": 0,
+         "majflt": 0,
+         "label": "B4"
+        },
+        {
+         "t_ns": 1008276439250701,
+         "window_ns": 5000000,
+         "tid": 2475,
+         "thread": "fw:worker-2",
+         "cpu_ns": 2840439,
+         "wait_ns": 0,
+         "nivcsw": 0,
+         "minflt": 0,
+         "majflt": 0,
+         "label": "B4"
+        }
+       ],
+       "cpu_ms_per_s": 397.76,
+       "system_ms_per_s": 0,
+       "minflt": 30185,
+       "majflt": 0
+      }
+     },
+     {
+      "name": "B5",
+      "group": "cpu_burst",
+      "metrics": {
+       "title": "pools and stand-ins",
+       "seconds": 4.02554,
+       "rt_loop_sched": "SCHED_FIFO 80",
+       "rt_gap": {
+        "count": 4024,
+        "min_ns": 991894,
+        "mean_ns": 1000000.0,
+        "stddev_ns": 342.994,
+        "p50_ns": 1007615,
+        "p95_ns": 1007615,
+        "p99_ns": 1007615,
+        "p99_9_ns": 1007615,
+        "p99_99_ns": 1009024,
+        "max_ns": 1009024
+       },
+       "rt_chain": {
+        "count": 4025,
+        "min_ns": 21110,
+        "mean_ns": 21400.6,
+        "stddev_ns": 224.041,
+        "p50_ns": 21503,
+        "p95_ns": 21759,
+        "p99_ns": 21759,
+        "p99_9_ns": 25087,
+        "p99_99_ns": 25479,
+        "max_ns": 25479
+       },
+       "rt_late_cycles": 0,
+       "rt_cycles": 4025,
+       "rt_skipped_periods": 0,
+       "bursts": 2,
+       "burst_cpu_ns": 2880389,
+       "bursts_by_thread": {
+        "fw:worker": {
+         "bursts": 2,
+         "highest_cpu_ns": 1774419
+        }
+       },
+       "largest_bursts": [
+        {
+         "t_ns": 1008280824251619,
+         "window_ns": 5000000,
+         "tid": 2484,
+         "thread": "fw:worker-2",
+         "cpu_ns": 1774419,
+         "wait_ns": 0,
+         "nivcsw": 0,
+         "minflt": 1227,
+         "majflt": 0,
+         "label": "B5"
+        },
+        {
+         "t_ns": 1008280819250890,
+         "window_ns": 5000000,
+         "tid": 2484,
+         "thread": "fw:worker-2",
+         "cpu_ns": 1105970,
+         "wait_ns": 7340,
+         "nivcsw": 2,
+         "minflt": 1128,
+         "majflt": 0,
+         "label": "B5"
+        }
+       ],
+       "cpu_ms_per_s": 96.3219,
+       "system_ms_per_s": 0,
+       "minflt": 2354,
+       "majflt": 0
+      }
+     },
+     {
+      "name": "B6",
+      "group": "cpu_burst",
+      "metrics": {
+       "title": "end of stream",
+       "seconds": 4.00496,
+       "rt_loop_sched": "SCHED_FIFO 80",
+       "rt_gap": {
+        "count": 4004,
+        "min_ns": 994264,
+        "mean_ns": 1000000.0,
+        "stddev_ns": 499.182,
+        "p50_ns": 1005763,
+        "p95_ns": 1005763,
+        "p99_ns": 1005763,
+        "p99_9_ns": 1005763,
+        "p99_99_ns": 1005763,
+        "max_ns": 1005763
+       },
+       "rt_chain": {
+        "count": 4005,
+        "min_ns": 21130,
+        "mean_ns": 23324.7,
+        "stddev_ns": 1393.59,
+        "p50_ns": 24319,
+        "p95_ns": 24831,
+        "p99_ns": 25087,
+        "p99_9_ns": 27647,
+        "p99_99_ns": 50760,
+        "max_ns": 50760
+       },
+       "rt_late_cycles": 0,
+       "rt_cycles": 4005,
+       "rt_skipped_periods": 0,
+       "bursts": 0,
+       "burst_cpu_ns": 0,
+       "bursts_by_thread": {},
+       "largest_bursts": [],
+       "cpu_ms_per_s": 130.882,
+       "system_ms_per_s": 0,
+       "minflt": 1,
+       "majflt": 0
+      }
+     },
+     {
+      "name": "B7",
+      "group": "cpu_burst",
+      "metrics": {
+       "title": "config:// reload",
+       "seconds": 4.00659,
+       "rt_loop_sched": "SCHED_FIFO 80",
+       "rt_gap": {
+        "count": 4005,
+        "min_ns": 992614,
+        "mean_ns": 1000000.0,
+        "stddev_ns": 341.024,
+        "p50_ns": 1007443,
+        "p95_ns": 1007443,
+        "p99_ns": 1007443,
+        "p99_9_ns": 1007443,
+        "p99_99_ns": 1007443,
+        "max_ns": 1007443
+       },
+       "rt_chain": {
+        "count": 4006,
+        "min_ns": 21119,
+        "mean_ns": 21427.8,
+        "stddev_ns": 244.85,
+        "p50_ns": 21503,
+        "p95_ns": 21759,
+        "p99_ns": 21759,
+        "p99_9_ns": 25310,
+        "p99_99_ns": 25310,
+        "max_ns": 25310
+       },
+       "rt_late_cycles": 0,
+       "rt_cycles": 4006,
+       "rt_skipped_periods": 0,
+       "bursts": 13,
+       "burst_cpu_ns": 18585176,
+       "bursts_by_thread": {
+        "fw:watch": {
+         "bursts": 13,
+         "highest_cpu_ns": 1994259
+        }
+       },
+       "largest_bursts": [
+        {
+         "t_ns": 1008291359252289,
+         "window_ns": 5000000,
+         "tid": 2513,
+         "thread": "fw:watch",
+         "cpu_ns": 1994259,
+         "wait_ns": 4220,
+         "nivcsw": 1,
+         "minflt": 31,
+         "majflt": 0,
+         "label": "B7"
+        },
+        {
+         "t_ns": 1008294114249242,
+         "window_ns": 5000000,
+         "tid": 2513,
+         "thread": "fw:watch",
+         "cpu_ns": 1676670,
+         "wait_ns": 5480,
+         "nivcsw": 1,
+         "minflt": 0,
+         "majflt": 0,
+         "label": "B7"
+        },
+        {
+         "t_ns": 1008294364259236,
+         "window_ns": 5000000,
+         "tid": 2513,
+         "thread": "fw:watch",
+         "cpu_ns": 1613579,
+         "wait_ns": 3100,
+         "nivcsw": 1,
+         "minflt": 0,
+         "majflt": 0,
+         "label": "B7"
+        },
+        {
+         "t_ns": 1008291859250655,
+         "window_ns": 5000000,
+         "tid": 2513,
+         "thread": "fw:watch",
+         "cpu_ns": 1541949,
+         "wait_ns": 0,
+         "nivcsw": 0,
+         "minflt": 2,
+         "majflt": 0,
+         "label": "B7"
+        },
+        {
+         "t_ns": 1008293364248242,
+         "window_ns": 5000000,
+         "tid": 2513,
+         "thread": "fw:watch",
+         "cpu_ns": 1537160,
+         "wait_ns": 8780,
+         "nivcsw": 2,
+         "minflt": 0,
+         "majflt": 0,
+         "label": "B7"
+        }
+       ],
+       "cpu_ms_per_s": 66.3332,
+       "system_ms_per_s": 0,
+       "minflt": 196,
+       "majflt": 0
+      }
+     },
+     {
+      "name": "B9",
+      "group": "cpu_burst",
+      "metrics": {
+       "title": "allocator storm",
+       "seconds": 4.00486,
+       "rt_loop_sched": "SCHED_FIFO 80",
+       "rt_gap": {
+        "count": 4004,
+        "min_ns": 978404,
+        "mean_ns": 1000000.0,
+        "stddev_ns": 558.914,
+        "p50_ns": 1007615,
+        "p95_ns": 1007615,
+        "p99_ns": 1007615,
+        "p99_9_ns": 1007615,
+        "p99_99_ns": 1021544,
+        "max_ns": 1021544
+       },
+       "rt_chain": {
+        "count": 4005,
+        "min_ns": 21120,
+        "mean_ns": 21441,
+        "stddev_ns": 162.925,
+        "p50_ns": 21503,
+        "p95_ns": 21759,
+        "p99_ns": 21759,
+        "p99_9_ns": 23807,
+        "p99_99_ns": 25639,
+        "max_ns": 25639
+       },
+       "rt_late_cycles": 0,
+       "rt_cycles": 4005,
+       "rt_skipped_periods": 0,
+       "bursts": 0,
+       "burst_cpu_ns": 0,
+       "bursts_by_thread": {},
+       "largest_bursts": [],
+       "cpu_ms_per_s": 94.2707,
+       "system_ms_per_s": 0,
+       "minflt": 0,
+       "majflt": 0
+      }
+     },
+     {
+      "name": "monitor",
+      "group": "cpu_burst",
+      "metrics": {
+       "windows": 8182,
+       "lateness": {
+        "count": 8182,
+        "min_ns": 24774,
+        "mean_ns": 64092.3,
+        "stddev_ns": 4865.34,
+        "p50_ns": 65023,
+        "p95_ns": 74751,
+        "p99_ns": 78847,
+        "p99_9_ns": 80895,
+        "p99_99_ns": 179157,
+        "max_ns": 179157
+       }
+      }
+     }
+    ]
+   },
+   "stdout": "B0  baseline             bursts   0  rt gap p99.9  1007.1us max   1007.1us late   0 skipped    0  chain max     24.9us  cpu 54 ms/s (sys 27)\nB1  timer statistics     bursts   2  rt gap p99.9  1007.6us max   1049.8us late   0 skipped    0  chain max     30.3us  cpu 150 ms/s (sys 54)\nB2  tap recording        bursts   0  rt gap p99.9  1032.2us max   1109.2us late   0 skipped    0  chain max     28.4us  cpu 137 ms/s (sys 0)\nB4  COW release storm    bursts 188  rt gap p99.9  1007.4us max   1007.4us late   0 skipped    0  chain max     25.5us  cpu 398 ms/s (sys 0)\nB5  pools and stand-ins  bursts   2  rt gap p99.9  1007.6us max   1009.0us late   0 skipped    0  chain max     25.5us  cpu 96 ms/s (sys 0)\nB6  end of stream        bursts   0  rt gap p99.9  1005.8us max   1005.8us late   0 skipped    0  chain max     50.8us  cpu 131 ms/s (sys 0)\nB7  config:// reload     bursts  13  rt gap p99.9  1007.4us max   1007.4us late   0 skipped    0  chain max     25.3us  cpu 66 ms/s (sys 0)\nB9  allocator storm      bursts   0  rt gap p99.9  1007.6us max   1021.5us late   0 skipped    0  chain max     25.6us  cpu 94 ms/s (sys 0)",
+   "suite": "suite4"
+  },
+  {
+   "name": "codec",
+   "program": "bench_codec",
+   "args": [
+    "--profile",
+    "quick"
+   ],
+   "exit_code": 0,
+   "stderr_tail": "",
+   "wall_s": 4.415,
+   "result": {
+    "bench": "bench_codec",
+    "release": true,
+    "notes": [],
+    "cases": [
+     {
+      "name": "Int64",
+      "group": "codec",
+      "metrics": {
+       "bytes": 12,
+       "to_1000_ns": 4469.88,
+       "to_allocs": 0,
+       "from_1000_ns": 11408.2,
+       "from_allocs": 1,
+       "rmw_to_1000_ns": 822626,
+       "rmw_to_allocs": 25,
+       "rmw_from_1000_ns": 355180,
+       "rmw_from_allocs": 6,
+       "copy_1000_ns": 1461.34
+      }
+     },
+     {
+      "name": "Twist",
+      "group": "codec",
+      "metrics": {
+       "bytes": 52,
+       "to_1000_ns": 3538.8,
+       "to_allocs": 0,
+       "from_1000_ns": 11801,
+       "from_allocs": 1,
+       "rmw_to_1000_ns": 3368140.0,
+       "rmw_to_allocs": 104,
+       "rmw_from_1000_ns": 401112,
+       "rmw_from_allocs": 8,
+       "copy_1000_ns": 1489.71
+      }
+     },
+     {
+      "name": "Imu",
+      "group": "codec",
+      "metrics": {
+       "bytes": 324,
+       "to_1000_ns": 14149,
+       "to_allocs": 0,
+       "from_1000_ns": 20397.6,
+       "from_allocs": 1,
+       "rmw_to_1000_ns": 10850800.0,
+       "rmw_to_allocs": 268,
+       "rmw_from_1000_ns": 427494,
+       "rmw_from_allocs": 7,
+       "copy_1000_ns": 2547.31
+      }
+     },
+     {
+      "name": "JointState",
+      "group": "codec",
+      "metrics": {
+       "bytes": 484,
+       "to_1000_ns": 81185,
+       "to_allocs": 0,
+       "from_1000_ns": 118670,
+       "from_allocs": 5,
+       "rmw_to_1000_ns": 6674250.0,
+       "rmw_to_allocs": 150,
+       "rmw_from_1000_ns": 529594,
+       "rmw_from_allocs": 8,
+       "copy_1000_ns": 3812.48
+      }
+     },
+     {
+      "name": "Odometry",
+      "group": "codec",
+      "metrics": {
+       "bytes": 724,
+       "to_1000_ns": 18723.4,
+       "to_allocs": 0,
+       "from_1000_ns": 42670.3,
+       "from_allocs": 1,
+       "rmw_to_1000_ns": 16820600.0,
+       "rmw_to_allocs": 352,
+       "rmw_from_1000_ns": 452150,
+       "rmw_from_allocs": 6,
+       "copy_1000_ns": 3955.61
+      }
+     },
+     {
+      "name": "Path_100",
+      "group": "codec",
+      "metrics": {
+       "bytes": 7228,
+       "to_1000_ns": 1244330.0,
+       "to_allocs": 0,
+       "from_1000_ns": 1255300.0,
+       "from_allocs": 2,
+       "rmw_to_1000_ns": 41505800.0,
+       "rmw_to_allocs": 256,
+       "rmw_from_1000_ns": 3620280.0,
+       "rmw_from_allocs": 6,
+       "copy_1000_ns": 28113.8
+      }
+     },
+     {
+      "name": "Image_64kb",
+      "group": "codec",
+      "metrics": {
+       "bytes": 65584,
+       "to_1000_ns": 527167,
+       "to_allocs": 0,
+       "from_1000_ns": 567625,
+       "from_allocs": 2,
+       "rmw_to_1000_ns": 5790870.0,
+       "rmw_to_allocs": 140,
+       "rmw_from_1000_ns": 939290,
+       "rmw_from_allocs": 7,
+       "copy_1000_ns": 520462
+      }
+     },
+     {
+      "name": "Image_1mb",
+      "group": "codec",
+      "metrics": {
+       "bytes": 1048624,
+       "to_1000_ns": 13928500.0,
+       "to_allocs": 0,
+       "from_1000_ns": 13850200.0,
+       "from_allocs": 2,
+       "rmw_to_1000_ns": 19340100.0,
+       "rmw_to_allocs": 140,
+       "rmw_from_1000_ns": 34504500.0,
+       "rmw_from_allocs": 7,
+       "copy_1000_ns": 13089200.0
+      }
+     },
+     {
+      "name": "Image_6mb",
+      "group": "codec",
+      "metrics": {
+       "bytes": 6220848,
+       "to_1000_ns": 90618000.0,
+       "to_allocs": 0,
+       "from_1000_ns": 88237000.0,
+       "from_allocs": 2,
+       "rmw_to_1000_ns": 205774000.0,
+       "rmw_to_allocs": 140,
+       "rmw_from_1000_ns": 200662000.0,
+       "rmw_from_allocs": 7,
+       "copy_1000_ns": 85706800.0
+      }
+     }
+    ]
+   },
+   "stdout": "Int64              12 bytes\n  fw  to          4.5 ns   0.0 allocations\n  fw  from       11.4 ns   1.0 allocations\n  rmw to        822.6 ns  25.0 allocations\n  rmw from      355.2 ns   6.0 allocations\nTwist              52 bytes\n  fw  to          3.5 ns   0.0 allocations\n  fw  from       11.8 ns   1.0 allocations\n  rmw to       3368.1 ns 104.0 allocations\n  rmw from      401.1 ns   8.0 allocations\nImu               324 bytes\n  fw  to         14.1 ns   0.0 allocations\n  fw  from       20.4 ns   1.0 allocations\n  rmw to      10850.8 ns 268.0 allocations\n  rmw from      427.5 ns   7.0 allocations\nJointState        484 bytes\n  fw  to         81.2 ns   0.0 allocations\n  fw  from      118.7 ns   5.0 allocations\n  rmw to       6674.3 ns 150.0 allocations\n  rmw from      529.6 ns   8.0 allocations\nOdometry          724 bytes\n  fw  to         18.7 ns   0.0 allocations\n  fw  from       42.7 ns   1.0 allocations\n  rmw to      16820.6 ns 352.0 allocations\n  rmw from      452.1 ns   6.0 allocations\nPath_100         7228 bytes\n  fw  to       1244.3 ns   0.0 allocations\n  fw  from     1255.3 ns   2.0 allocations\n  rmw to      41505.8 ns 256.0 allocations\n  rmw from     3620.3 ns   6.0 allocations\nImage_64kb      65584 bytes\n  fw  to        527.2 ns   0.0 allocations\n  fw  from      567.6 ns   2.0 allocations\n  rmw to       5790.9 ns 140.0 allocations\n  rmw from      939.3 ns   7.0 allocations\nImage_1mb     1048624 bytes\n  fw  to      13928.5 ns   0.0 allocations\n  fw  from    13850.2 ns   2.0 allocations\n  rmw to      19340.1 ns 140.0 allocations\n  rmw from    34504.5 ns   7.0 allocations\nImage_6mb     6220848 bytes\n  fw  to      90618.0 ns   0.0 allocations\n  fw  from    88237.0 ns   2.0 allocations\n  rmw to     205773.6 ns 140.0 allocations\n  rmw from   200662.3 ns   7.0 allocations",
+   "suite": "suite3"
+  }
+ ],
+ "calibration": {
+  "ok": true,
+  "why": null
+ }
+}

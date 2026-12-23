@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
@@ -19,7 +20,7 @@
 // refers to the one of the version it is compiled with. A library built against another version therefore fails at
 // dlopen with an undefined fw_abi_v<old> (the loader reports it as an ABI mismatch), before any of its code runs:
 // the descriptor's tag below is compared only after a descriptor has crossed, too late when its layout changed.
-#define FW_ABI_VERSION 13
+#define FW_ABI_VERSION 14
 #define FW_ABI_CAT(a, b) FW_ABI_CAT_I(a, b)
 #define FW_ABI_CAT_I(a, b) a##b
 #define FW_ABI_ANCHOR FW_ABI_CAT(fw_abi_v, FW_ABI_VERSION)
@@ -83,17 +84,39 @@ struct MaxWait {
 // Serialization of a port type's .msg form, generated in the
 // block's .so where the type is known; null when the type has no .msg form or the block was built without ROS 2.
 struct WireCodec {
-    using Sink = void (*)(void* ctx, const std::uint8_t* data, std::size_t size);
-    // CDR (with its encapsulation header) of the payload's .msg form, handed to sink; throws on failure.
+    // Where a serialized message goes: the memory for one of this size. Throws when there is none
+    using Place = std::uint8_t* (*)(void* ctx, std::size_t size);
+    // Writes the CDR (with its encapsulation header) of the payload's .msg form where `place` says, which is asked
+    // once; returns its size, throws on failure.
     // header_stamp set: written to the top-level header.stamp of the serialized form (stamp: envelope); the
     // payload itself is never modified. Only for stamped types.
-    void (*to_cdr)(const void* payload, const Time* header_stamp, Sink sink, void* ctx);
+    std::size_t (*to_cdr)(const void* payload, const Time* header_stamp, Place place, void* ctx);
     // A new payload of the port type from CDR bytes; throws on failure. header_stamp set (stamped types only):
     // receives the top-level header.stamp of the .msg form.
     std::shared_ptr<void> (*from_cdr)(const std::uint8_t* data, std::size_t size, Time* header_stamp);
     // YAML of the payload's .msg form (block style, as ros2 topic echo); null for a view
     std::string (*to_yaml)(const void* payload) = nullptr;
+    bool user_code = true;  // to_cdr and from_cdr run the user's (a TypeAdapter)
 };
+
+// Puts a message whose bytes are there already where `place` says; returns its size
+inline std::size_t place_bytes(WireCodec::Place place, void* ctx, const void* data, std::size_t size) {
+    std::uint8_t* const to = place(ctx, size);
+    if (size) std::memcpy(to, data, size);
+    return size;
+}
+// A WireCodec::Place: ctx is a std::vector<std::uint8_t>, which becomes the message
+inline std::uint8_t* place_in_vector(void* ctx, std::size_t size) {
+    auto& bytes = *static_cast<std::vector<std::uint8_t>*>(ctx);
+    bytes.resize(size);
+    return bytes.data();
+}
+inline std::vector<std::uint8_t> to_cdr(const WireCodec& codec, const void* payload,
+                                        const Time* header_stamp = nullptr) {
+    std::vector<std::uint8_t> bytes;
+    codec.to_cdr(payload, header_stamp, &place_in_vector, &bytes);
+    return bytes;
+}
 
 struct ParamsSchema;
 

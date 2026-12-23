@@ -58,6 +58,7 @@
 #include "bench_common.hpp"
 #include "fw/param_file.hpp"
 #include "fw/fw.hpp"
+#include "../src/memory.hpp"
 #include "fw/priority.hpp"
 #if defined(FW_BENCH_ROS)
 #include "fw/ros/tap_recorder.hpp"
@@ -296,9 +297,9 @@ FW_REGISTER_ALGORITHM(alloc_storm, INPUTS(("t", int, trigger, QUEUE(2, drop_olde
 namespace {
 
 // B2's source with a .msg form (the frame's bytes)
-void to_cdr(const void* v, const fw::Time*, fw::WireCodec::Sink s, void* ctx) {
+std::size_t to_cdr(const void* v, const fw::Time*, fw::WireCodec::Place place, void* ctx) {
     const auto* b = static_cast<const Blob*>(v);
-    s(ctx, b->bytes.data(), b->bytes.size());
+    return fw::place_bytes(place, ctx, b->bytes.data(), b->bytes.size());
 }
 std::shared_ptr<void> from_cdr(const std::uint8_t*, std::size_t, fw::Time*) { return nullptr; }
 const fw::WireCodec codec{&to_cdr, &from_cdr};
@@ -634,7 +635,8 @@ int main(int argc, char** argv) {
         }
     }
     fb::name_thread("bench:main");
-    fw::register_config_source();  // config:// for B7 (the graphs here are built in code)
+    fw::internal::keep_freed_memory();  // as fw_container
+    fw::register_config_source();       // config:// for B7 (the graphs here are built in code)
     fb::Report rep("bench_cpu_burst");
     if (!fb::release_build()) rep.note("not a Release build: numbers are not comparable");
     fw::BoxPriority rt;

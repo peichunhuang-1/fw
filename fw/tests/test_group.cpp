@@ -125,6 +125,22 @@ struct StopMotor {  // an actuator with an emergency input, which may come from 
     }
 };
 
+struct PacedMotor {  // an actuator that also has something to do every cycle
+    void every_cycle() { note("paced"); }
+    void on_cmd(const int& v, fw::Optional<int>& out) { out = v; }
+    bool on_estop(const bool& e) { return e; }
+    void safe_stop(fw::StopReason why, fw::Optional<int>& out) {
+        note(std::string("stop:") + fw::to_string(why));
+        out = 0;
+    }
+};
+
+void slow_start(int& y) {  // the first of its group's cycle: the others wait for it
+    note("slow");
+    std::this_thread::sleep_for(std::chrono::milliseconds(slow_ms.load()));
+    y = 1;
+}
+
 void trajectory(int& y) {  // its own timer outside a group; once a cycle in one
     const int n = ++samples;
     note("traj:" + std::to_string(n));
@@ -157,6 +173,11 @@ FW_REGISTER_ALGORITHM_CLASS(StopMotor, OUTPUTS(("out", int)),
                             ON(("cmd", int, trigger, QUEUE(4, drop_oldest)), &StopMotor::on_cmd, EMITS("out")),
                             ON_EMERGENCY(("estop", bool, trigger), &StopMotor::on_estop),
                             SAFE_STOP(&StopMotor::safe_stop, EMITS("out")));
+FW_REGISTER_ALGORITHM_CLASS(PacedMotor, OUTPUTS(("out", int)), ON_PERIOD(5ms, &PacedMotor::every_cycle),
+                            ON(("cmd", int, trigger, QUEUE(4, drop_oldest)), &PacedMotor::on_cmd, EMITS("out")),
+                            ON_EMERGENCY(("estop", bool, trigger), &PacedMotor::on_estop),
+                            SAFE_STOP(&PacedMotor::safe_stop, EMITS("out")));
+FW_REGISTER_ALGORITHM(slow_start, OUTPUTS(("y", int)), PERIOD(5ms));
 FW_REGISTER_DRIVER(counter, OUTPUTS(("out", int)));
 
 namespace {
@@ -449,6 +470,37 @@ TEST_CASE(an_emergency_from_outside_the_group_does_not_wait_for_a_cycle) {
     std::this_thread::sleep_for(900ms);  // the cycles go on; the latch holds the commands back
     CHECK(count_prefix("cmd:") == cmds && count_prefix("sample:") >= 3);
     c.shutdown();
+}
+
+TEST_CASE(an_emergency_from_outside_leaves_the_cycles_work_to_the_group) {
+    // The emergency comes while the cycle is at its first member: a worker handles it at once, and the actuator's own
+    // work of this cycle, which waits for its turn, still runs on the group's thread
+    reset();
+    slow_ms = 100;
+    fw::GraphSpec g;
+    g.add("arm", "Arm").add("first", "slow_start").add("m", "PacedMotor");
+    g.connect("first.y", "m.cmd").connect("m.out", "arm.cmd");
+    fw::GraphSpec::Group gr;
+    gr.name = "loop";
+    gr.period = fw::Duration(150ms);
+    gr.blocks = {"arm", "first", "m"};
+    g.groups.push_back(gr);
+    fw::Container c(g, {nullptr, {}});
+    CHECK(c.validate().ok());
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    CHECK(wait_until([] { return count_prefix("slow") >= 1; }));
+    CHECK(c.push("m.estop", fw::make_msg(true, fw::Time{1})) == fw::PushResult::accepted);
+    CHECK(wait_until([] { return count_prefix("stop:emergency") == 1; }, 60ms));  // before the first member is done
+    CHECK(wait_until([] { return count_prefix("paced") >= 2; }, 2000ms));
+    c.shutdown();
+    std::lock_guard<std::mutex> lk(mu);
+    std::thread::id cycle;
+    bool own_thread = true;
+    for (std::size_t k = 0; k < events.size(); ++k) {
+        if (events[k] == "slow") cycle = threads_of[k];
+        if (events[k] == "paced") own_thread = own_thread && threads_of[k] == cycle;
+    }
+    CHECK(own_thread);
 }
 
 TEST_CASE(load_checks) {

@@ -98,5 +98,6 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 - `fw manifest --package` 由 CMake 的 `fw_add_blocks()` 在建置時呼叫，寫出套件的 manifest。`subgraphs` 列出套件安裝的子圖檔（`pkg://<pkg>/<路徑>`）；`subgraph_interfaces` 依檔案寫法列出每個子圖的介面：`description`、內部 block（名稱 → `<種類>: <型別>`）與 `ports`（種類 → 埠 → 它所指的內部 `block.port`）。無法以子圖讀取的檔案只列在 `subgraphs`。
 - `fw_container --graph-sha256` 由 `fw launch` 寫進 launch 檔：圖檔和產生 launch 檔時不同時，框不啟動，以免之後才加進圖的框默默沒有執行。
 - `fw_container --exit-with-parent` 也由 `fw launch` 寫進 launch 檔：啟動框的行程沒有停下框就結束時（`ros2 launch` 被強制結束，或 SIGTERM 直接送給它而不是 `fw launch`），框會像收到 SIGTERM 一樣依序停下，不會自己繼續執行。手動啟動而沒有這個選項時，框會比啟動它的行程活得久。
+- `fw_container` 讓記憶體配置器在每個 heap 保留最多 24 MB 已釋放的記憶體，經 DDS 送出的大訊息才不必每次都向系統重新要記憶體。要自己決定時，設定環境變數 `MALLOC_TRIM_THRESHOLD_`、`MALLOC_MMAP_THRESHOLD_`、`MALLOC_TOP_PAD_`、`MALLOC_MMAP_MAX_` 之一，或在 `GLIBC_TUNABLES` 裡設定 `glibc.malloc.*`，`fw_container` 就不改任何一項。
 
 `fw scaffold`、`fw types`、`fw skill --update`、`fw robots`、`fw params`、`fw data` 與 `fw rec` 都接受 `--root <project>`，指定專案的根目錄；未指定時取目前資料夾往上第一個含有 `package.xml` 的資料夾。`fw params diff | commit | discard` 的 URI 可以加上 `#/<路徑>` 只處理檔案的一部分。不帶參數執行 `fw` 會列出所有指令，`fw rec` 會列出它的子指令。

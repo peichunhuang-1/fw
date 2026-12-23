@@ -139,9 +139,11 @@
   - **宣告**：連線長格式的 `link: shm | ros`。沒寫的跨框連線依這次執行的 **profile**：`dev`（預設）走 ros、`prod` 走 shm；寫了就固定，不隨 profile。profile 是執行的設定，不寫在圖裡：`fw launch --profile dev|prod`；產生的 launch 檔有 launch 參數 `profile`，預設為產生時給的值（`ros2 launch <file> profile:=dev` 可臨時切換），由它傳給每個 `fw_container --profile`。編輯器的 Run 一律 dev。profile 只決定這一件事；要讓 prod 改變其他行為須另外定案並寫在這裡
   - **只限同一台機器**：跨機台之後由 transport 層交握（§4.12），不經此路徑
   - `link` 只能寫在兩個框之間的連線上，寫在框內連線、URI 或 ROS 邊界上為載入錯誤。`fw check --profile` 印出每條跨框連線實際用的傳輸
-  - **兩種傳輸的語意相同，只換傳輸**：ring 的每一格存的就是信封的位元組（時間戳記、序號、run id、型別名稱、內容），接收端走同一段程式（序號與遺失、run id、型別核對、EOS、統計、經 IngressLane 在 worker 上反序列化）。flow（EOS 狀態）照舊走 DDS
+  - **兩種傳輸的語意相同，只換傳輸**：ring 裡存的就是信封的位元組（時間戳記、序號、run id、型別名稱、內容），接收端走同一段程式（序號與遺失、run id、型別核對、EOS、統計、經 IngressLane 在 worker 上反序列化；小訊息由收件的執行緒直接投遞，見附錄 A「ROS 邊界的執行緒」）。flow（EOS 狀態）照舊走 DDS
   - **ring**：送出端擁有，每個輸出一條（接到多個框也只寫一次）；每個接收端（框 × 用途，同上方 subscription 的規則）在 ring 上有自己的登記與讀取位置。寫滿覆寫最舊的，送出端從不等接收端，卡住或崩潰的接收端不影響送出端。深度為連線推導的 depth，等同 DDS 的 keep_last(depth)；同機沒有傳輸遺失，reliable 與 best_effort 結果相同。被覆寫而沒讀到的，以序號缺口計入傳輸遺失
-  - **沒有大小上限**：訊息超過格子大小時，送出端換一段新的資料區，格子至少加倍、且不小於該訊息（以 4 KB 為單位），並在舊資料區標記它的結尾，接收端讀完即換過去；兩種 profile 因此都沒有大小限制。一個輸出占用「深度 × 最大訊息大小」的 `/dev/shm`，pages 在建立時就保留（`posix_fallocate`），`/dev/shm` 不夠時是一個錯誤（記錄、該筆遺失），不是之後寫入時的 SIGBUS。容器內 `/dev/shm` 預設 64 MB，但 `fw new` 的開發容器以 `--ipc=host` 執行，用主機的 `/dev/shm`（`--shm-size` 此時被忽略，2026-11-18 實測：6.8 GB 對 64 MB），範本不必改；1080p 影像 `STREAM(8)` 約 50 MB（2026-11-18 實作補定：原本格子一律以 2 的次方加倍，同一個測試要 64 MB，fwdev 的 `/dev/shm` 放不下）
+  - **訊息就地寫、就地讀**（2026-12-23 改；原本是「深度」個固定的格子，送出端與接收端各多複製一次）：資料區是一池緩衝區，加上「最近 depth 筆各在哪個緩衝區」的表。送出端直接序列化進緩衝區；接收端取一筆時登記自己持有它，反序列化完才放開，中間沒有複製。送出端寫下一筆時，取編號最小、沒有人需要的緩衝區：不是最後一筆、每個接收端都取過（或已被 depth 筆更新的蓋過）、沒有人持有。緩衝區的數量讓它一定找得到（depth + 接收端數 × (depth + 3) + 1），仍然從不等接收端；接收端持有超過 depth + 2 筆時，下一筆複製出來就放開。誰可以用哪個緩衝區由編號與持有數決定，規則寫成 TLA+ 模型（`fw/tests/model/ring.tla`），改之前先改模型：接收端要先核對編號才能說「取過了」，順序反了會掉資料，這一點測試十次才遇到一次，模型一秒就指出。接收端崩潰時持有的緩衝區，由同一框的下一個行程登記時放開（以 run id 認）
+  - **占用的 `/dev/shm`**：緩衝區第一次用到才保留它的 pages（`posix_fallocate`），所以跟得上的接收端只占兩、三筆訊息的大小，落後的才占到深度那麼多；原本一開始就占「深度 × 最大訊息大小」（1080p 影像 `STREAM(8)` 約 50 MB，現在約 12 MB）。`/dev/shm` 不夠時：configure 失敗；執行中則最舊的一筆讓出位置（落後的接收端失去它），一個位置都沒有時該筆遺失；都只記錄一次，不會是寫入時的 SIGBUS
+  - **沒有大小上限**：訊息超過緩衝區大小時，送出端換一段新的資料區，緩衝區至少加倍、且不小於該訊息（以 4 KB 為單位），並在舊資料區標記它的結尾，接收端讀完即換過去；兩種 profile 因此都沒有大小限制。容器內 `/dev/shm` 預設 64 MB，但 `fw new` 的開發容器以 `--ipc=host` 執行，用主機的 `/dev/shm`（`--shm-size` 此時被忽略，2026-11-18 實測：6.8 GB 對 64 MB），範本不必改
   - **latest（transient_local）**：接收端 activate 時從 ring 的最後一筆開始讀；非 latest 從登記當下的位置開始，不收登記之前的資料（同 volatile）
   - **交握**（2026-11-18 實作補定：改由 flow 帶，不另開 `/fw/<box>/links`）：每個輸出在 `fw_msgs/msg/FlowOutput` 多兩個欄位，`over_ros`（是否在 DDS 上送）與 `ring`（ring 的名稱，沒有時為空）。接收框本來就訂閱每個送出框的 flow（reliable、transient_local、depth 1），不必多一個 topic 與它的 entity。有 ring 的框在 configure 時就發一次 flow（原本只在 activate 與 EOS 時），job 的接收框才能在 activate 前接上。接收端自己的 doorbell 名稱寫在 ring 上它那一格，送出端看到就開啟。送出端行程重啟時 ring 名稱改變（新的 flow），接收端換過去，序號依 run id 重新起算（同 DDS）。接收端比對每個輸入：自己走 shm 而對方沒有 ring，或自己走 DDS 而對方 `over_ros` 為否，即兩邊的 profile 不同：記錄錯誤，收到這條連線的 block health 為 error（source `ros`），不會悄悄收不到；兩個方向都由接收端發現。`/dev/shm` 不可用時 configure 失敗並說明，不退回 DDS（框架不猜）
   - **喚醒**：每個接收框一個 doorbell（共享記憶體中的 futex 字）；送出端寫完一筆，接收端正在睡時才喚醒它。有 shm 輸入的框多一條 shm 收件執行緒：醒來後取出各 ring 的新資料，交給該輸入的 IngressLane（同 DDS 從資料執行緒進來）。這條執行緒屬框架（同 tap 執行緒），不計入執行緒預算
@@ -293,11 +295,11 @@ groups:
 - 成員只由自己 group 的執行緒執行；例外是致動者待執行的 `SAFE_STOP`（watchdog 等）與緊急停止埠的資料，在哪裡都可以先執行，不等下一個週期（§4.7；仍與它的其他處理函式互斥）；它送出的停止值當場寫進 device。device 因此可能正忙於這樣的寫入，group 讀它時等它空閒
 - 成員送到 group 內的資料，在同一週期輪到下游時處理；送到 group 外的照一般方式分派，不影響週期；latest 輸入可來自任何地方
 - 週期用 ROS 時鐘；落後超過一個週期時跳過錯過的週期，計入 `skipped`。模擬時間下由 `/clock` 推進（`Container::clock_changed` 喚醒）
-- **資源鎖**：成員取不到鎖時，group 在自己的執行緒上等，等待時間算進這週期，由抖動與超時呈現
+- **資源鎖**：成員取不到鎖時，group 在自己的執行緒上等，等待時間算進這週期，由抖動與超時呈現。group 有 `rt_priority` 時，等待期間框的 worker 以 `rt_priority - 1` 執行（`WorkerPool::Raised`，週期結束時還原；`rt_priority: 1` 沒有更低的可用，不提升）：持有鎖的工作可能在執行、被搶占或還在佇列裡，提升全部 worker 就都涵蓋，也不必知道是哪一條。低一級，是為了 group 拿到鎖就能立刻接手。2026-12-23 以 `bench_group_rt` 的 G6 量測（滿載、1 kHz，一般 block 每次持有 300 µs）：最長的週期由 4.8 ms 降為 0.36 ms，超時由 20 秒三百多次降為 0。先讀喚醒計數再看一次鎖：反過來時，在兩者之間歸還的鎖要等 1 ms 的輪詢才被發現（0.3.0-rc.4 以前如此）
 - **例外**：成員（含 device 的讀）拋例外時，這週期之後的成員不跑（它們這週期收到的資料丟棄，計入 `discarded`），group 內的致動者立即 `SAFE_STOP(error)`，停止值在同一週期寫入；該成員之後依自己的 `on_error`。計入 `aborted`
 - **EOS**：group 內任一 device 的讀呼叫 `ctx.eos()` 時，group 跑完這個週期即停止，其他會讀的 device 一起結束
 - **抖動與超時**：起始延遲超過 `jitter_warn × period`（`late_starts`）、整個週期超過 `period`（`overruns`）各自警示，同一種每秒最多一則，不改變健康狀態；模擬時間下不量測
-- **即時排程**：`rt_priority`、`cpu` 只套用到 group 的執行緒（在框的 `priority` 之後）；沒有權限時警示一次，以一般排程繼續
+- **即時排程**：`rt_priority`、`cpu` 只套用到 group 的執行緒（在框的 `priority` 之後）；沒有權限時警示一次，以一般排程繼續。框裡有這樣的 group 時，它的執行緒會取的排程鎖（block、資源、group、worker pool、EOS、計時器）都支援優先權繼承（`internal::inherit_priority`，§5「優先權繼承」）
 - **deactivate**：先停 group、等進行中的週期跑完（不超過 `stop_timeout`，超過則需重啟行程），成員還沒處理的 trigger 資料丟棄，group 內的致動者 `SAFE_STOP(deactivate)`（停止值寫入 device），然後照一般排空與 `ON_DEACTIVATE`
 - **載入錯誤**：成員不存在、在兩個 group、跨框；成員不是 device / algorithm（driver 有說明：它讀的東西應寫成 device）；成員有 `CALLS`、`SERVES`、`ON_SYNC`、`SYNC_TIMEOUT`；group 沒有每週期都會執行的成員（會讀的 device 或 `PERIOD`）；成員的 trigger 輸入來自 group 外（致動者的緊急停止埠除外；group 內的 device 因此只由 group 寫入）；會讀的 device 在 group 內又寫了 `period:`；group 名稱不是 ROS 名稱片段；`period`、`blocks` 必填，`jitter_warn` 介於 0%（不含）與 100%
 - **統計**（`groups`）：`period`、`cycles`、`late_starts`、`overruns`、`skipped`、`aborted`、`start_delay`、`cycle_time`

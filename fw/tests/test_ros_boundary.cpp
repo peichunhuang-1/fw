@@ -1,5 +1,5 @@
-// ROS boundary blocks over ROS 2: the header.stamp position probe of stamp: envelope, and
-// ROS inputs / outputs against an external rclcpp node. Built only with ROS 2, fw_msgs and fw_test_msgs.
+// ROS boundary blocks over ROS 2: the header.stamp of stamp: envelope, and ROS inputs / outputs against an external
+// rclcpp node. Built only with ROS 2, fw_msgs and fw_test_msgs.
 
 #include <algorithm>
 #include <atomic>
@@ -15,6 +15,7 @@
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <fw_test_msgs/msg/fixed_header.hpp>
 #include <fw_test_msgs/msg/late_header.hpp>
+#include <fw_test_msgs/msg/wide_text.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <lifecycle_msgs/msg/state.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -33,15 +34,20 @@
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
+#include "ros_test.hpp"
 
 using namespace std::chrono_literals;
 using Int32 = std_msgs::msg::Int32;
 using PoseStamped = geometry_msgs::msg::PoseStamped;
 using LateHeader = fw_test_msgs::msg::LateHeader;
 using FixedHeader = fw_test_msgs::msg::FixedHeader;
+using WideText = fw_test_msgs::msg::WideText;
 
 namespace {
 
+using fwtest::Node;
+using fwtest::Spinner;
+using fwtest::up;
 using fwtest::wait_until;
 
 // Zeroes header.stamp on purpose (content): stamp: envelope restores the envelope stamp on the way out
@@ -97,14 +103,7 @@ namespace {
 
 template <class W>
 std::vector<std::uint8_t> to_bytes(const W& v, const fw::Time* stamp) {
-    std::vector<std::uint8_t> b;
-    fw::detail::codec_for<W>()->to_cdr(
-        &v, stamp,
-        [](void* c, const std::uint8_t* d, std::size_t n) {
-            static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n);
-        },
-        &b);
-    return b;
+    return fw::to_cdr(*fw::detail::codec_for<W>(), &v, stamp);
 }
 
 template <class W>
@@ -120,30 +119,6 @@ W from_bytes(const std::vector<std::uint8_t>& b) {
 template <class W>
 bool stamp_is(const W& w, std::int32_t sec, std::uint32_t nanosec) {
     return w.header.stamp.sec == sec && w.header.stamp.nanosec == nanosec;
-}
-
-using Node = std::shared_ptr<fw::ros::BoxNode>;
-
-struct Spinner {
-    rclcpp::executors::MultiThreadedExecutor exec{rclcpp::ExecutorOptions(), 4};
-    std::thread th;
-    Spinner(const std::vector<Node>& nodes, const std::vector<rclcpp::Node::SharedPtr>& others) {
-        for (const auto& n : nodes) exec.add_node(n->get_node_base_interface());
-        for (const auto& n : others) exec.add_node(n);
-        th = std::thread([this] { exec.spin(); });
-    }
-    ~Spinner() {
-        exec.cancel();
-        th.join();
-    }
-};
-
-bool up(const std::vector<Node>& nodes) {
-    for (const auto& n : nodes)
-        if (n->configure().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) return false;
-    for (const auto& n : nodes)
-        if (n->activate().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) return false;
-    return true;
 }
 
 // The external side of a test: publishers to the box's ROS inputs, subscriptions to its ROS outputs
@@ -204,32 +179,16 @@ fw::Health health_of(const fw::BoxStats& s, const std::string& block) {
 
 }  // namespace
 
-TEST_CASE(stamp_position_probe) {
-    // Patched in place where every top-level field before header has a fixed size; copied otherwise
-    CHECK(fw::detail::header_position_fixed<PoseStamped>());
-    CHECK(fw::detail::header_position_fixed<FixedHeader>());
-    CHECK(!fw::detail::header_position_fixed<LateHeader>());
-    const auto pl = fw::detail::Codec<PoseStamped>::probe(pose(1, 2, 3));
-    CHECK(pl.patch && pl.offset == 4 && pl.little);  // right after the CDR encapsulation header
-    FixedHeader f;
-    f.tail = "abc";
-    const auto fl = fw::detail::Codec<FixedHeader>::probe(f);
-    CHECK(fl.patch && fl.offset > 4);
-    LateHeader l;
-    l.name = "x";
-    CHECK(!fw::detail::Codec<LateHeader>::probe(l).patch);
-}
-
 TEST_CASE(envelope_stamp_on_the_serialized_form) {
     const fw::Time t{5'000'000'123};
-    {  // patched: the payload itself is never modified
+    {  // the payload itself is never modified
         const auto p = pose(1, 2, 3.5);
         const auto w = from_bytes<PoseStamped>(to_bytes(p, &t));
         CHECK(stamp_is(w, 5, 123) && w.header.frame_id == "map" && w.pose.position.x == 3.5);
         CHECK(stamp_is(p, 1, 2));
         CHECK(stamp_is(from_bytes<PoseStamped>(to_bytes(p, nullptr)), 1, 2));  // stamp: message
     }
-    for (const char* tail : {"", "a much longer tail than before"}) {  // patched at a later fixed position
+    for (const char* tail : {"", "a much longer tail than before"}) {  // the header is not the first field
         FixedHeader f;
         f.a = 7;
         f.b = {1.0, 2.0, 3.0};
@@ -239,13 +198,23 @@ TEST_CASE(envelope_stamp_on_the_serialized_form) {
         const auto w = from_bytes<FixedHeader>(to_bytes(f, &t));
         CHECK(stamp_is(w, 5, 123) && w.a == 7 && w.b[2] == 3.0 && w.header.frame_id == "odom" && w.tail == tail);
     }
-    for (const char* name : {"a", "a name long enough to move the header"}) {  // copied: the position varies
+    for (const char* name : {"a", "a name long enough to move the header"}) {  // nor always at the same place
         LateHeader l;
         l.name = name;
         l.header.stamp.sec = 9;
         l.value = 42;
         const auto w = from_bytes<LateHeader>(to_bytes(l, &t));
         CHECK(stamp_is(w, 5, 123) && w.name == name && w.value == 42 && stamp_is(l, 9, 0));
+    }
+    {  // serialized by the RMW: fw does not write wstrings
+        WideText m;
+        m.name = "abc";
+        m.header.stamp.sec = 9;
+        m.wide = u"\u5bec";
+        m.value = 42;
+        const auto w = from_bytes<WideText>(to_bytes(m, &t));
+        CHECK(stamp_is(w, 5, 123) && w.name == "abc" && w.wide == m.wide && w.value == 42 && stamp_is(m, 9, 0));
+        CHECK(stamp_is(from_bytes<WideText>(to_bytes(m, nullptr)), 9, 0));
     }
     {  // header.stamp on receive
         const auto b = to_bytes(pose(8, 9, 0), nullptr);
@@ -312,6 +281,14 @@ TEST_CASE(external_topics_end_to_end) {
         std::lock_guard<std::mutex> lk(ext.mu);
         CHECK(ext.ints.size() == 1 && ext.ints[0] == 5);
     }
+    // The box counts a message after it has handed it on: what came of it may be here before the count is
+    CHECK(wait_until([&] {
+        const auto now = box->box().stats();
+        std::uint64_t out = 0;
+        for (const auto& o : now.ros_out) out += o.sent;
+        const auto* in = ros_in(now, "pose");
+        return in && in->received == 1 && in->zero_stamp == 1 && out == 3;
+    }));
     const auto s = box->box().stats();
     const auto* rp = ros_in(s, "pose");
     CHECK(rp && rp->topic == "/e2e/pose" && rp->received == 1 && rp->zero_stamp == 1);
