@@ -205,4 +205,4 @@ FW_HARDWARE(ekf_nav::DriveGeometry,
 - A field has no `DEFAULT` or `RANGE` and there are no `GROUP`s; a number field names its `UNIT` (`m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz 1`). These are compile errors.
 - Fields are numbers, lists of numbers, `bool` or `std::string`. fw fills each from the robot's entry of its name (or the one the block's `hardware:` names) and converts it to the field's unit.
 - It is read-only: `fw params set` and proposals do not reach it.
-- `fw scaffold DriveGeometry --kind hardware --field wheel_radius:double:m ...` writes such a struct ([Tools](../reference/tools.md#fw-scaffold)). In the editor: the robot node's **New struct…**, or **New block…**'s kind **hardware**, whose fields can be the robot's entries ([Sim](sim.md)).
+- `fw scaffold DriveGeometry --kind hardware --field wheel_radius:double:m ...` writes such a struct ([Tools](../reference/tools.md#fw-scaffold)). In the editor: the robot node's **New struct…**, or **New block…**'s kind **hardware**, where the robot's entries can be added as fields ([Sim](sim.md)).

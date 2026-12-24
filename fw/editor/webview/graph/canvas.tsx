@@ -21,7 +21,7 @@ import { CLICK_SLOP, useClickWait } from "../click_wait";
 import type { EdgeFocus } from "../edge_focus";
 import { edgesInFocus, focusOf } from "../edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "../edge_lift";
-import { autoLayout, elkLayout } from "../elk_layout";
+import { autoLayout } from "../elk_layout";
 import { freeSpot, NEW_NODE } from "../free_spot";
 import { GlassControls } from "../glass_lens";
 import {
@@ -56,6 +56,7 @@ import {
   boxAt,
   boxOfNode,
   endpointText,
+  groupLayout,
   groupMoves,
   handleEnd,
   heldOf,
@@ -77,7 +78,6 @@ import {
   BOX_ID,
   GROUP_ID,
   GROUP_MARGIN,
-  GROUP_TITLE,
   isBoxId,
   isFrameId,
   isGroupId,
@@ -844,7 +844,6 @@ export function Canvas({
                           }
                           onClick={() => {
                             setLayoutError(null);
-                            // A group's tab lays its outline out with its pins as ports on its sides, so that the blocks go where their lines run
                             const laying =
                               focus === null || !pins
                                 ? autoLayout(
@@ -859,67 +858,15 @@ export function Canvas({
                                       targetHandle: e.targetHandle ?? null,
                                     })),
                                   )
-                                : elkLayout(
-                                    [
-                                      {
-                                        id: GROUP_ID + focus,
-                                        members: graphRef.current.blocks.map((b) => b.id),
-                                        padding: { top: GROUP_MARGIN + GROUP_TITLE + 12, side: PIN_ROOM + 12 },
-                                        ports: [
-                                          ...pins.inputs.map((p) => ({
-                                            handle: `in:${p.port.name}`,
-                                            type: "source" as const,
-                                            side: "WEST" as const,
-                                          })),
-                                          ...pins.outputs.map((p) => ({
-                                            handle: `out:${p.port.name}`,
-                                            type: "target" as const,
-                                            side: "EAST" as const,
-                                          })),
-                                        ],
-                                      },
-                                    ],
-                                    [...graphRef.current.edges, ...pinEdges].map((e) => ({
-                                      id: e.id,
-                                      source: e.source,
-                                      sourceHandle: "sourcePort" in e ? e.sourcePort : (e.sourceHandle ?? null),
-                                      target: e.target,
-                                      targetHandle: "targetPort" in e ? e.targetPort : (e.targetHandle ?? null),
-                                    })),
-                                    (id) => flow.getInternalNode(id),
-                                  );
+                                : groupLayout(graphRef.current, focus, pins, (id) => flow.getInternalNode(id));
                             void laying.then(
-                              (laid) => {
+                              ({ nodes: laid, routes }) => {
                                 refit.current = true;
-                                if (focus === null)
-                                  return host.postMessage({
-                                    type: "autoLayout",
-                                    nodes: unfoldMoves(full, graphRef.current, laid.nodes),
-                                    routes: laid.routes,
-                                  });
-                                // A group's tab places only its blocks, from the corner they had: its node in the graph does not move
-                                const corner = (ps: { x: number; y: number }[]) => ({
-                                  x: Math.min(...ps.map((p) => p.x)),
-                                  y: Math.min(...ps.map((p) => p.y)),
-                                });
-                                const was = corner(graphRef.current.blocks),
-                                  now = corner(laid.nodes);
-                                const dx = was.x - now.x,
-                                  dy = was.y - now.y;
-                                const routes = Object.fromEntries(
-                                  Object.entries(laid.routes)
-                                    .filter(([id]) => !isPinEdge(id))
-                                    .map(([id, line]) => [
-                                      id,
-                                      line.map(([x, y]) => [x + dx, y + dy] as [number, number]),
-                                    ]),
+                                host.postMessage(
+                                  focus === null
+                                    ? { type: "autoLayout", nodes: unfoldMoves(full, graphRef.current, laid), routes }
+                                    : { type: "autoLayout", nodes: laid, routes, only: true },
                                 );
-                                host.postMessage({
-                                  type: "autoLayout",
-                                  nodes: laid.nodes.map((n) => ({ ...n, x: n.x + dx, y: n.y + dy })),
-                                  routes,
-                                  only: true,
-                                });
                               },
                               (e: unknown) => setLayoutError(`Auto layout failed: ${String(e)}`),
                             );

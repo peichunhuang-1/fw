@@ -1,8 +1,12 @@
-// Pure spec editor data model and helpers shared between webview UI and Node unit tests.
-// Zero Node or VS Code imports; imports only ./spec_protocol so folder architecture rules stay intact.
+// The spec the block editor edits: its first form for each kind, its ports and names, its values as text, where fw's
+// problems point (no React, no Node or VS Code imports).
 import { stripOriginKeys } from "./spec_edit_model";
-import type { RobotHardwareCandidate, SchemaProperty, SpecKind, SpecProblem, SpecSchema } from "./spec_protocol";
+import { fieldsForKind, groupsInUse, isCppExpr } from "./spec_fields";
+import { handlerKeyAt, periodOf } from "./spec_handlers";
+import type { SpecKind, SpecProblem, SpecSchema, SpecServiceRow } from "./spec_protocol";
 import { filterSpecBySchema, SPEC_VERSION } from "./spec_protocol";
+import type { SpecContext } from "./spec_schema";
+import { fitItem, kindApplies } from "./spec_schema";
 
 export const TYPE_EDITOR_KINDS: readonly SpecKind[] = [
   "type",
@@ -13,112 +17,6 @@ export const TYPE_EDITOR_KINDS: readonly SpecKind[] = [
   "service",
   "file_validator",
 ] as const;
-
-const FIELD_SCALAR_TYPES: readonly string[] = [
-  "float64",
-  "float32",
-  "int32",
-  "int64",
-  "int16",
-  "int8",
-  "uint32",
-  "uint64",
-  "uint16",
-  "uint8",
-  "bool",
-  "string",
-] as const;
-
-const MSG_SCALAR_TYPES: readonly string[] = [
-  "float64",
-  "float32",
-  "int32",
-  "int64",
-  "int16",
-  "int8",
-  "uint32",
-  "uint64",
-  "uint16",
-  "uint8",
-  "bool",
-  "byte",
-  "char",
-  "string",
-  "wstring",
-] as const;
-
-export interface FieldKindCapabilities {
-  readonly scalars: readonly string[];
-  readonly listPresets: readonly string[];
-  readonly allowCpp: boolean;
-  readonly placeholder: string;
-  readonly typeSource: "none" | "params_only" | "all";
-  readonly defaultFieldEntry: (name: string) => Record<string, unknown>;
-}
-
-const DEFAULT_FIELD_CAPABILITIES: FieldKindCapabilities = {
-  scalars: FIELD_SCALAR_TYPES,
-  listPresets: [],
-  allowCpp: true,
-  placeholder: "float64, float64[3], pkg/Type[]",
-  typeSource: "all",
-  defaultFieldEntry: (name) => ({ name, type: "float64" }),
-};
-
-// Single declarative table for struct field type/entry capabilities per SpecKind.
-// Field column visibility itself is driven by `$defs.field.properties[*]["x-fw-kinds"]` from `fw spec schema --json`.
-const FIELD_KIND_CAPABILITIES: Partial<Record<SpecKind, FieldKindCapabilities>> = {
-  msg: {
-    scalars: MSG_SCALAR_TYPES,
-    listPresets: [],
-    allowCpp: false,
-    placeholder: "float64, string<=32, geometry_msgs/Point[]",
-    typeSource: "none",
-    defaultFieldEntry: (name) => ({ name, type: "float64" }),
-  },
-  params: {
-    scalars: FIELD_SCALAR_TYPES,
-    listPresets: ["float64[]", "float64[3]", "int32[]", "string[]", "bool[]"],
-    allowCpp: false,
-    placeholder: "float64, float64[], float64[3], MySubParams",
-    typeSource: "params_only",
-    defaultFieldEntry: (name) => ({ name, type: "float64", default: 0 }),
-  },
-  hardware: {
-    scalars: FIELD_SCALAR_TYPES,
-    listPresets: ["float64[]", "float64[3]"],
-    allowCpp: false,
-    placeholder: "float64, float64[3], string, bool",
-    typeSource: "none",
-    defaultFieldEntry: (name) => ({ name, type: "float64", unit: "m" }),
-  },
-};
-
-export function fieldKindCapabilities(kind?: SpecKind): FieldKindCapabilities {
-  return (kind ? FIELD_KIND_CAPABILITIES[kind] : undefined) ?? DEFAULT_FIELD_CAPABILITIES;
-}
-
-/** Non-scalar type IDs allowed in the quick field-type picker for a given struct kind. */
-export function fieldTypeCandidatesForKind(
-  types: readonly { id: string; source: string; wire: string | null; enum: string[] | null }[],
-  kind?: SpecKind,
-): { label: string; ids: string[] } | null {
-  const source = fieldKindCapabilities(kind).typeSource;
-  if (source === "none") return null;
-  if (source === "params_only") {
-    // FW_PARAMS fields accept scalars, lists of them, or another FW_PARAMS struct (C++ name with no '/').
-    const ids = types
-      .filter((t) => t.source === "package" && !t.id.includes("/") && !t.enum && !t.wire)
-      .slice(0, 60)
-      .map((t) => t.id);
-    return ids.length > 0 ? { label: "Params Structs", ids } : null;
-  }
-  const ids = types
-    .filter((t) => t.source !== "fw")
-    .slice(0, 60)
-    .map((t) => t.id);
-  return ids.length > 0 ? { label: "Project / ROS Types", ids } : null;
-}
 
 // The units of FW_HARDWARE (fw/units.hpp): src/units.cpp has the table, and a unit test holds this one to it
 export const FW_UNITS: readonly { name: string; dimension: string }[] = [
@@ -161,12 +59,6 @@ export const UNIT_NS: Record<DurationUnit, number> = {
   h: 3_600_000_000_000,
 };
 
-export function isCppExpr(v: unknown): v is { cpp: string } {
-  return (
-    typeof v === "object" && v !== null && !Array.isArray(v) && typeof (v as Record<string, unknown>).cpp === "string"
-  );
-}
-
 // Parses human duration strings like "20ms", "1.5s", "500us", "100", or "unbounded" (when allowed) into integer ns.
 export function parseDurationText(text: string, allowUnbounded = false): number | "unbounded" | null {
   const s = text.trim();
@@ -201,120 +93,6 @@ export function formatDurationValue(val: unknown): string {
   return "";
 }
 
-// ---- JSON Schema introspection (for the property panel) ----
-
-export type SchemaWidget =
-  | "string"
-  | "integer"
-  | "number"
-  | "boolean"
-  | "enum"
-  | "strings"
-  | "duration"
-  | "value"
-  | "type"
-  | "field_type"
-  | "field_value"
-  | "queue"
-  | "period"
-  | "options"
-  | "hints"
-  | "view"
-  | "object"
-  | "array"
-  | "json";
-
-export interface SchemaFieldDescriptor {
-  name: string;
-  prop: SchemaProperty;
-  required: boolean;
-  widget: SchemaWidget;
-  clause: string;
-  description: string;
-  enumValues?: string[];
-  refName?: string;
-}
-
-function refTarget(ref?: string): string | null {
-  if (!ref) return null;
-  const prefix = "#/$defs/";
-  return ref.startsWith(prefix) ? ref.slice(prefix.length) : null;
-}
-
-function inferSchemaWidget(prop: SchemaProperty): SchemaWidget {
-  const ref = refTarget(prop.$ref);
-  if (ref) {
-    if (
-      ref === "duration" ||
-      ref === "value" ||
-      ref === "type" ||
-      ref === "field_type" ||
-      ref === "field_value" ||
-      ref === "queue" ||
-      ref === "period" ||
-      ref === "options" ||
-      ref === "hints" ||
-      ref === "view"
-    ) {
-      return ref;
-    }
-    return "object";
-  }
-  if (Array.isArray(prop.enum) && prop.enum.length > 0) return "enum";
-  if (prop.type === "boolean") return "boolean";
-  if (prop.type === "integer") return "integer";
-  if (prop.type === "number") return "number";
-  if (prop.type === "string") return "string";
-  if (prop.type === "array") {
-    if (prop.items?.type === "string") return "strings";
-    return "array";
-  }
-  if (prop.type === "object") return "object";
-  return "json";
-}
-
-export function kindApplies(schema: SpecSchema, propName: string, kind: string): boolean {
-  const prop = schema.$defs?.spec?.properties?.[propName];
-  if (!prop) return false;
-  const kinds = prop["x-fw-kinds"];
-  if (!Array.isArray(kinds)) return true;
-  return kinds.includes(kind);
-}
-
-export function schemaFieldsFor(schema: SpecSchema, objectName: string, kind?: string): SchemaFieldDescriptor[] {
-  const obj = schema.$defs?.[objectName];
-  if (!obj?.properties) return [];
-  const req = new Set(obj.required ?? []);
-  const out: SchemaFieldDescriptor[] = [];
-  for (const [name, prop] of Object.entries(obj.properties)) {
-    if (objectName === "spec" && name === "derived") continue;
-    if (kind && Array.isArray(prop["x-fw-kinds"]) && !prop["x-fw-kinds"].includes(kind)) {
-      continue;
-    }
-    out.push({
-      name,
-      prop,
-      required: req.has(name),
-      widget: inferSchemaWidget(prop),
-      clause: prop["x-fw-clause"] ?? "",
-      description: prop.description ?? "",
-      enumValues: prop.enum,
-      refName: refTarget(prop.$ref) ?? refTarget(prop.items?.$ref) ?? undefined,
-    });
-  }
-  return out;
-}
-
-// Finds optional schema fields introduced by a newer minor fw_spec that the editor does not explicitly render.
-export function unknownOptionalSchemaFields(
-  schema: SpecSchema,
-  objectName: string,
-  knownKeys: ReadonlySet<string>,
-  kind?: string,
-): SchemaFieldDescriptor[] {
-  return schemaFieldsFor(schema, objectName, kind).filter((f) => !knownKeys.has(f.name));
-}
-
 // ---- JSON Pointer matching & Problem navigation ----
 
 export function decodeJsonPointer(ptr: string): string[] {
@@ -346,14 +124,14 @@ export type SpecSelection =
   | { kind: "resource"; index: number }
   | { kind: "call"; index: number }
   | { kind: "serve"; index: number }
-  | { kind: "handler"; index: number }
+  | { kind: "handler"; key: string } // handlerKey: its place in the spec changes
   | { kind: "field"; index: number }
   | { kind: "request"; index: number }
   | { kind: "response"; index: number }
   | { kind: "group"; index: number }
   | { kind: "constant"; index: number };
 
-export function selectionFromPointer(ptr: string): SpecSelection {
+export function selectionFromPointer(ptr: string, spec: Record<string, unknown>): SpecSelection {
   const segs = decodeJsonPointer(ptr);
   const idx = segs.length >= 2 && /^\d+$/.test(segs[1]) ? Number(segs[1]) : -1;
   if (idx >= 0) {
@@ -368,8 +146,10 @@ export function selectionFromPointer(ptr: string): SpecSelection {
         return { kind: "call", index: idx };
       case "serves":
         return { kind: "serve", index: idx };
-      case "handlers":
-        return { kind: "handler", index: idx };
+      case "handlers": {
+        const key = handlerKeyAt(spec, idx);
+        return key ? { kind: "handler", key } : { kind: "block" };
+      }
       case "fields":
         return { kind: "field", index: idx };
       case "request":
@@ -385,9 +165,9 @@ export function selectionFromPointer(ptr: string): SpecSelection {
   return { kind: "block" };
 }
 
-// ---- Default initial specs & kind switching ----
+// ---- A new spec, and the change of its kind ----
 
-export function defaultSpecForKind(kind: SpecKind, packageName = ""): Record<string, unknown> {
+export function defaultSpecForKind(kind: SpecKind): Record<string, unknown> {
   const base: Record<string, unknown> = { fw_spec: SPEC_VERSION, kind, name: "" };
   switch (kind) {
     case "algorithm":
@@ -423,194 +203,150 @@ export function defaultSpecForKind(kind: SpecKind, packageName = ""): Record<str
         inputs: [{ name: "in", type: { id: "geometry_msgs/msg/TransformStamped" } }],
       };
     case "ros_service_in":
-      return { ...base, name: "MyServiceIn", srv: { id: "std_srvs/srv/Trigger" }, on_error: "on_my_service_error" };
+      return withErrorFunction({ ...base, name: "MyServiceIn", srv: { id: "std_srvs/srv/Trigger" } }, true);
     case "ros_service_out":
       return { ...base, name: "MyServiceOut", srv: { id: "std_srvs/srv/Trigger" } };
     case "params":
-      return {
-        ...base,
-        name: "MyParams",
-        ...(packageName ? { namespace: packageName } : {}),
-        fields: [{ name: "gain", type: "float64", default: 1.0 }],
-      };
+      return { ...base, name: "MyParams", fields: [{ name: "gain", type: "float64", default: 1.0 }] };
     case "hardware":
-      return {
-        ...base,
-        name: "MyHardware",
-        ...(packageName ? { namespace: packageName } : {}),
-        fields: [{ name: "wheel_radius", type: "float64", unit: "m" }],
-      };
+      return { ...base, name: "MyHardware", fields: [{ name: "wheel_radius", type: "float64", unit: "m" }] };
     case "type":
-      return {
-        ...base,
-        name: "MyType",
-        ...(packageName ? { namespace: packageName } : {}),
-        fields: [{ name: "value", type: "float64" }],
-      };
+      return { ...base, name: "MyType", fields: [{ name: "value", type: "float64" }] };
     case "enum":
-      return {
-        ...base,
-        name: "MyEnum",
-        ...(packageName ? { namespace: packageName } : {}),
-        values: ["Idle", "Active"],
-      };
+      return { ...base, name: "MyEnum", values: ["Idle", "Active"] };
     case "msg":
       return { ...base, name: "MyMsg", fields: [{ name: "value", type: "float64" }] };
     case "service":
       return {
         ...base,
         name: "MyService",
-        ...(packageName ? { namespace: packageName } : {}),
         request: [{ name: "value", type: "float64" }],
         response: [{ name: "ok", type: "bool" }],
       };
     case "file_validator":
-      return { ...base, name: "my_format", function: "validate_my_format" };
+      return { ...base, name: "my_format" };
   }
 }
 
-function sanitizeFieldsForKind(rawFields: unknown, targetKind: SpecKind): Record<string, unknown>[] | null {
-  if (!Array.isArray(rawFields) || rawFields.length === 0) return null;
-  if (targetKind === "msg") return null; // rosidl .msg uses its own type syntax; start fresh from defaults
-  const allowed: Record<string, Set<string>> = {
-    params: new Set(["name", "type", "default", "min", "max", "unit", "desc", "key", "group"]),
-    hardware: new Set(["name", "type", "unit"]),
-    type: new Set(["name", "type", "init"]),
-    service: new Set(["name", "type", "init"]),
-  };
-  const keep = allowed[targetKind];
-  if (!keep) return null;
-  const allowCpp = fieldKindCapabilities(targetKind).allowCpp;
-  return (rawFields as Record<string, unknown>[]).map((f) => {
-    const out: Record<string, unknown> = {};
-    for (const [fk, fv] of Object.entries(f)) {
-      if (keep.has(fk) && fv !== undefined) out[fk] = fv;
-    }
-    if (!allowCpp && typeof out.type === "object" && out.type !== null && !Array.isArray(out.type)) {
-      const id = (out.type as { id?: unknown }).id;
-      out.type = typeof id === "string" && id.trim() ? id.trim() : "float64";
-    }
-    if (targetKind === "hardware" && !out.unit && typeof out.type === "string" && /^(float|int|uint)/.test(out.type)) {
-      out.unit = "1";
-    }
-    return out;
-  });
+// The object of the schema each list of ports holds
+export const PORT_LISTS = {
+  inputs: "input",
+  outputs: "output",
+  resources: "resource",
+  calls: "call",
+  serves: "serve",
+} as const;
+export type PortList = keyof typeof PORT_LISTS;
+
+// A port's name is its own in the whole block: its handlers name it, whatever list it is in
+export function portNames(spec: Record<string, unknown>): string[] {
+  return Object.keys(PORT_LISTS).flatMap((list) =>
+    (Array.isArray(spec[list]) ? (spec[list] as { name?: unknown }[]) : []).map((p) => String(p.name ?? "")),
+  );
+}
+
+// What fw gives a queue that says nothing of its own
+const DEFAULT_QUEUE = { depth: 16, policy: "drop_oldest" };
+
+// A port as "+ Input" and the like add it: of the type the kind starts with
+export function newPort(
+  kind: SpecKind,
+  list: PortList,
+  name: string,
+  services: readonly SpecServiceRow[],
+): Record<string, unknown> {
+  if (list === "calls" || list === "serves") {
+    const row = services.find((s) => s.id === "std_srvs/srv/Trigger") ?? services[0];
+    return { name, srv: row ? serviceRef(row) : { id: "std_srvs/srv/Trigger" } };
+  }
+  const first = (defaultSpecForKind(kind)[list] as { type?: unknown }[] | undefined)?.[0];
+  const port: Record<string, unknown> = { name, type: first?.type ?? { id: "fw/float64" } };
+  if (list === "resources") port.access = "read";
+  if (list === "inputs") {
+    if (kind.startsWith("bt_")) port.role = "latest";
+    else if (kind === "algorithm" || kind === "device") port.role = "trigger";
+    else if (kind === "fs_plugin") port.queue = { ...DEFAULT_QUEUE };
+  }
+  return port;
+}
+// A service as a spec names it: a .srv by its ID, one of the project's own by its C++
+export function serviceRef(row: SpecServiceRow): { id: string } | { cpp: string } {
+  return row.id ? { id: row.id } : { cpp: row.cpp ?? "" };
 }
 
 export function switchSpecKind(
   current: Record<string, unknown>,
   newKind: SpecKind,
   schema: SpecSchema,
-  packageName = "",
 ): Record<string, unknown> {
-  const defaults = defaultSpecForKind(newKind, packageName);
-  const next: Record<string, unknown> = { ...defaults };
-  const props = schema.$defs?.spec?.properties ?? {};
-  // Keep user-entered compatible fields (except kind and stale handlers/form/file/id)
-  for (const [k, v] of Object.entries(current)) {
-    if (k === "kind" || k === "fw_spec" || k === "derived" || k === "handlers" || k === "file" || k === "id") continue;
-    const def = props[k];
-    if (!def) continue;
-    const kinds = def["x-fw-kinds"];
-    if (Array.isArray(kinds) && !kinds.includes(newKind)) continue;
-    if (k === "inputs" || k === "outputs") {
-      // Preserve non-empty ports, otherwise keep kind's starter ports (e.g. ros_input/ros_output)
-      if (Array.isArray(v) && v.length > 0) next[k] = v;
-    } else if (k === "fields") {
-      const cleaned = sanitizeFieldsForKind(v, newKind);
-      if (cleaned) next.fields = cleaned;
-    } else if (v !== undefined && v !== "") {
+  const next = defaultSpecForKind(newKind);
+  const ctx: SpecContext = { schema, kind: newKind, spec: current, derived: null };
+  // Not what only the old kind's file says, nor what it began with
+  const notKept = ["fw_spec", "kind", "file", "id", "namespace", "form", "handlers", "view", "on_error", "function"];
+  const began = defaultSpecForKind(current.kind as SpecKind) ?? {};
+  const from: Record<string, unknown> = { ...current, period: periodOf(current) };
+  for (const [k, v] of Object.entries(from)) {
+    if (notKept.includes(k) || v === undefined || v === "" || !kindApplies(schema, k, newKind)) continue;
+    if (JSON.stringify(v) === JSON.stringify(began[k])) continue;
+    if (k === "fields") {
+      next.fields = fieldsForKind(newKind, v as Record<string, unknown>[]);
+    } else if (k === "period" || k === "options") {
+      next[k] = fitItem(ctx, k, v as Record<string, unknown>);
+    } else if (k in PORT_LISTS) {
+      // An empty list is no choice of the user's: the kind's first ports stay
+      if (Array.isArray(v) && v.length > 0) {
+        const object = PORT_LISTS[k as PortList];
+        next[k] = v.map((p) => {
+          const port = fitItem(ctx, object, p as Record<string, unknown>);
+          return k === "inputs" && newKind === "fs_plugin" ? { queue: { ...DEFAULT_QUEUE }, ...port } : port;
+        });
+      }
+    } else {
       next[k] = v;
     }
   }
-  next.fw_spec = SPEC_VERSION;
-  next.kind = newKind;
+  if (newKind === "ros_service_in") return withErrorFunction(next, true);
   return next;
 }
 
-// ---- Handler Matrix helpers (zero semantic rules; purely mutates handler entries per derived.matrix) ----
+// ---- The functions fw writes for a spec: named after it ----
 
-export interface SpecUseItem {
-  port: string;
-  optional?: boolean;
+function viewFunction(spec: Record<string, unknown>): string {
+  return `${snakeCase(String(spec.name ?? ""))}_view`;
 }
+function errorFunction(spec: Record<string, unknown>): string {
+  return `on_${snakeCase(String(spec.name ?? ""))}_error`;
+}
+// How a type leaves its box: as a .msg (wire, through its TypeAdapter), as what a tap records of it (view), or not.
+// It is one of them: a type with a wire is recorded as that.
+export type Leaves = "wire" | "view" | null;
 
-export interface SpecHandlerItem {
-  kind: string;
-  method?: string;
-  triggers?: string[];
-  period?: unknown;
-  catchup?: boolean;
-  timeout?: unknown;
-  uses?: SpecUseItem[];
-  emits?: string[];
-  max_wait?: unknown;
-  call?: string;
-  serve?: string;
-  [k: string]: unknown;
+export function leavesAs(spec: Record<string, unknown>): Leaves {
+  return spec.wire ? "wire" : spec.view ? "view" : null;
+}
+export function withLeaves(spec: Record<string, unknown>, as: Leaves, msg: unknown): Record<string, unknown> {
+  const { view, wire: _wire, adapter: _adapter, ...next } = spec;
+  if (as === "wire") return { ...next, wire: msg };
+  const fn = (view as { fn?: string } | undefined)?.fn ?? viewFunction(spec);
+  return as === "view" ? { ...next, view: { msg, fn } } : next;
+}
+export function withErrorFunction(spec: Record<string, unknown>, on: boolean): Record<string, unknown> {
+  const { on_error: _on_error, ...next } = spec;
+  return on ? { ...next, on_error: errorFunction(spec) } : next;
+}
+export function withName(spec: Record<string, unknown>, name: string): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...spec, name };
+  const view = spec.view as { fn?: string } | undefined;
+  if (view && view.fn === viewFunction(spec)) next.view = { ...view, fn: viewFunction(next) };
+  if (spec.on_error && spec.on_error === errorFunction(spec)) next.on_error = errorFunction(next);
+  return next;
 }
 
 export function cloneJson<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
 }
 
-export function materializeHandlers(
-  spec: Record<string, unknown>,
-  checkedSpec: Record<string, unknown> | null,
-): SpecHandlerItem[] {
-  if (Array.isArray(spec.handlers)) return cloneJson(spec.handlers as SpecHandlerItem[]);
-  if (checkedSpec && Array.isArray(checkedSpec.handlers)) return cloneJson(checkedSpec.handlers as SpecHandlerItem[]);
-  return [];
-}
-
-export function handlerUsesPort(h: SpecHandlerItem, port: string): { used: boolean; optional: boolean } {
-  const uses = Array.isArray(h.uses) ? h.uses : [];
-  const found = uses.find((u) => u.port === port);
-  return { used: Boolean(found), optional: Boolean(found?.optional) };
-}
-
-export function handlerEmitsPort(h: SpecHandlerItem, port: string): boolean {
-  return Array.isArray(h.emits) && h.emits.includes(port);
-}
-
-export function toggleHandlerMatrix(
-  handlers: readonly SpecHandlerItem[],
-  handlerIndex: number,
-  portName: string,
-  capability: "uses" | "optional" | "emits",
-): SpecHandlerItem[] {
-  const next = cloneJson(handlers) as SpecHandlerItem[];
-  const h = next[handlerIndex];
-  if (!h) return next;
-  if (capability === "emits") {
-    const emits = Array.isArray(h.emits) ? [...h.emits] : [];
-    const idx = emits.indexOf(portName);
-    if (idx >= 0) emits.splice(idx, 1);
-    else emits.push(portName);
-    if (emits.length > 0) h.emits = emits;
-    else delete h.emits;
-    return next;
-  }
-  const uses = Array.isArray(h.uses) ? [...h.uses] : [];
-  const idx = uses.findIndex((u) => u.port === portName);
-  if (capability === "uses") {
-    if (idx >= 0) uses.splice(idx, 1);
-    else uses.push({ port: portName });
-  } else {
-    // capability === "optional"
-    if (idx >= 0) {
-      if (uses[idx].optional) delete uses[idx].optional;
-      else uses[idx] = { port: portName, optional: true };
-    } else {
-      uses.push({ port: portName, optional: true });
-    }
-  }
-  if (uses.length > 0) h.uses = uses;
-  else delete h.uses;
-  return next;
-}
-
-// ---- Spec cleanup before sending to `fw spec check` / `fw scaffold --spec` ----
+// ---- The spec as fw gets it ----
 
 function isEmptyRecord(v: unknown): boolean {
   return (
@@ -618,28 +354,21 @@ function isEmptyRecord(v: unknown): boolean {
   );
 }
 
+// An empty list says something of its own: a struct with no field, and handlers without the open and close that fw adds
+const EMPTY_MEANS = new Set(["fields", "values", "request", "response", "handlers"]);
+
 export function cleanupSpecForSend(spec: Record<string, unknown>, schema: SpecSchema): Record<string, unknown> {
   const filtered = filterSpecBySchema(stripOriginKeys(spec), schema);
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(filtered)) {
-    if (v === undefined || v === null) continue;
-    if (k === "file" && v === "") continue;
-    if (k === "namespace" && v === "") continue;
-    if (k === "id" && v === "") continue;
-    if (k === "on_error" && v === "") continue;
-    if (k === "prefix" && v === "") continue;
-    if (k === "one_instance" && v === false) continue;
-    if (k === "cow" && v === false) continue;
-    if (k === "store" && v === false) continue;
-    if (k === "adapter" && v === false) continue;
-    if (k === "tile" && v === "") continue;
-    if (Array.isArray(v) && v.length === 0 && k !== "fields" && k !== "values" && k !== "request" && k !== "response") {
-      continue;
-    }
+  for (const [k, given] of Object.entries(filtered)) {
+    const v = k === "groups" ? groupsInUse(spec) : given;
+    if (v === undefined || v === null || v === false || v === "") continue;
+    if (Array.isArray(v) && v.length === 0 && !EMPTY_MEANS.has(k)) continue;
     if (isEmptyRecord(v)) continue;
     out[k] = v;
   }
-  if (!out.fw_spec) out.fw_spec = SPEC_VERSION;
+  out.name ??= "";
+  out.fw_spec ??= SPEC_VERSION;
   return out;
 }
 
@@ -663,7 +392,7 @@ export function nextPortName(prefix: string, existing: readonly string[]): strin
   }
 }
 
-// ---- 2a.4 Type Editor helpers ----
+// ---- Names ----
 
 // PascalCase / camelCase -> snake_case (matches fw scaffold's header/config naming)
 export function snakeCase(name: string): string {
@@ -678,56 +407,6 @@ export function snakeCase(name: string): string {
     }
   }
   return out;
-}
-
-// Converts a robot.yaml hardware entry (including numeric lists like `[0.1, 0.2]`) into a FW_HARDWARE spec field.
-export function hardwareFieldFromRobotEntry(entry: RobotHardwareCandidate): Record<string, unknown> {
-  const raw = entry.value.trim();
-  const unit = entry.unit?.trim() || "";
-  const isList = entry.isList || (raw.startsWith("[") && raw.endsWith("]"));
-  if (isList) {
-    const inner = raw.startsWith("[") && raw.endsWith("]") ? raw.slice(1, -1).trim() : "";
-    const parts = inner
-      ? inner
-          .split(",")
-          .map((p) => p.trim())
-          .filter(Boolean)
-      : [];
-    const allBool = parts.length > 0 && parts.every((p) => p === "true" || p === "false");
-    const allNum = parts.length === 0 || parts.every((p) => /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(p));
-    if (allBool) return { name: entry.key, type: "bool[]" };
-    if (allNum || unit) return { name: entry.key, type: "float64[]", unit: unit || "1" };
-    return { name: entry.key, type: "string[]" };
-  }
-  if (unit) return { name: entry.key, type: "float64", unit };
-  if (raw === "true" || raw === "false") return { name: entry.key, type: "bool" };
-  if (/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(raw)) return { name: entry.key, type: "float64", unit: "1" };
-  return { name: entry.key, type: "string" };
-}
-
-// Parses a field_value string: scalar literal (bool/number/string) OR JSON array literal (`[1, 0, 0]`).
-export function parseFieldValueInput(raw: string): unknown {
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  if (trimmed === "true") return true;
-  if (trimmed === "false") return false;
-  if (/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(trimmed)) return Number(trimmed);
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) return parsed;
-    } catch {
-      // fall through as raw string while editing
-    }
-  }
-  return raw;
-}
-
-export function formatFieldValueInput(value: unknown): string {
-  if (value === undefined || value === null) return "";
-  if (isCppExpr(value)) return value.cpp;
-  if (Array.isArray(value)) return JSON.stringify(value);
-  return String(value);
 }
 
 // Computes the type/service reference for backfilling a Symbol Editor pin after creating a type in the inline sub-view.

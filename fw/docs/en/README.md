@@ -108,8 +108,8 @@ Most code snippets in the concept pages come from [`fw/tests/fixtures/ekf_nav/`]
 
 | Goal | See |
 |---|---|
-| Create a new block | [A1](example/a1-bag-driver.md) (driver), [A2](example/a2-features.md) (algorithm), [B2](example/b2-motors.md) (device); for the command, [fw scaffold](reference/tools.md#fw-scaffold); as JSON, [spec](reference/spec.md) |
-| Add a port to an existing block | [fw scaffold](reference/tools.md#fw-scaffold) |
+| Create a new block | [A1](example/a1-bag-driver.md) (driver), [A2](example/a2-features.md) (algorithm), [B2](example/b2-motors.md) (device); in the editor, [the block editor](reference/tools.md#the-block-editor); for the command, [fw scaffold](reference/tools.md#fw-scaffold); as JSON, [spec](reference/spec.md) |
+| Add a port to an existing block | [Changing an existing block](reference/tools.md#changing-an-existing-block); for the command, [fw spec apply](reference/spec.md#fw-spec-apply) |
 | Define parameters and adjust them while running | [Parameters](concepts/params.md), [running B3](example/b3-wheel-loop.md#b35-running) |
 | Define your own data types or messages | [Data types](concepts/types.md), [A2.1](example/a2-features.md#a21-the-type), [B2.1](example/b2-motors.md#b21-the-wheels-types) |
 | Share state among several blocks | [Shared resources](concepts/resources.md), [A3.4](example/a3-tracking-mapping.md#a34-two-trees-sharing-a-map-versioned) |

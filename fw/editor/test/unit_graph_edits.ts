@@ -19,8 +19,10 @@ import {
   rosBoundOf,
   setBoxKey,
   setOnError,
+  setPlayedFiles,
   setResourceKey,
   setRosKey,
+  setSimTime,
   setTap,
   tapsOf,
 } from "../src/graph_edits";
@@ -561,6 +563,86 @@ test("a ROS block's bindings are read, added to and changed in place, in either 
       "      goal:\n        ros: goal_in\n        topics:\n          goal:\n            stamp: receive\n            topic: /g\n",
   );
   assert.deepEqual([...rosBoundOf(text, "goal")!.topics], [["goal", "/g"]]);
+});
+
+test("what an mcap driver plays is read and changed in place: one recording or several, however it is written", () => {
+  const HEAD = "version: 1\nboxes:\n  main:\n    blocks:\n";
+  const play = (text: string, ...files: string[]) => ok(setPlayedFiles(text, "bag", files));
+  const a = "bags://a.mcap";
+  const b = "bags://b.mcap";
+  let text = HEAD + "      bag: { driver: sense_bag }  # kept\n      m: { algorithm: X }\n";
+  assert.deepEqual(rosBoundOf(text, "bag")!.files, []);
+  text = play(text, a);
+  assert.equal(
+    text,
+    HEAD + "      bag: { driver: sense_bag, file: bags://a.mcap }  # kept\n      m: { algorithm: X }\n",
+  );
+  assert.deepEqual(rosBoundOf(text, "bag")!.files, [a]);
+  text = play(text, a, b);
+  assert.ok(text.includes("      bag: { driver: sense_bag, file: [bags://a.mcap, bags://b.mcap] }  # kept\n"), text);
+  assert.deepEqual(rosBoundOf(text, "bag")!.files, [a, b]);
+  assert.ok(play(text, b).includes("      bag: { driver: sense_bag, file: bags://b.mcap }  # kept\n"), text);
+
+  const block = (file: string) =>
+    HEAD + `      bag:\n        driver: sense_bag\n${file}        topics: { imu: /imu }\n      m: { algorithm: X }\n`;
+  const now = block("        file: bags://b.mcap\n");
+  assert.equal(play(block("        file: bags://a.mcap\n"), b), now);
+  assert.equal(play(block("        file:\n          - bags://a.mcap\n          - bags://c.mcap\n"), b), now);
+  assert.equal(play(block("        file: []\n"), b), now);
+  assert.equal(play(block("        file:\n"), b), now, "a key with no value yet");
+  assert.equal(play(block("        file: ~\n"), b), now);
+  const noted = play(block("        file: bags://a.mcap   # the first drive\n"), b);
+  assert.ok(noted.includes("        file: bags://b.mcap   # the first drive\n"), noted);
+  const listed = HEAD + "      bag:\n        driver: sense_bag\n      m: { algorithm: X }\n";
+  assert.equal(
+    play(listed, a, b),
+    HEAD +
+      "      bag:\n        driver: sense_bag\n        file: [bags://a.mcap, bags://b.mcap]\n      m: { algorithm: X }\n",
+  );
+  assert.ok("error" in setPlayedFiles(listed, "nothing", [a]));
+
+  const manifest = {
+    blocks: new Map([
+      [
+        "sense_bag",
+        {
+          name: "sense_bag",
+          kind: "driver",
+          inputs: [{ name: "params", type: "fw::ros::McapPlay", params: "fw::ros::McapPlay" }],
+          outputs: [
+            { name: "imu", type: "sensor_msgs/msg/Imu" },
+            { name: "fix", type: "sensor_msgs/msg/NavSatFix" },
+          ],
+          calls: [],
+          serves: [],
+          resources: [],
+        },
+      ],
+    ]),
+    palette: [],
+    btBuiltins: [],
+    btBlocks: [],
+    params: new Map(),
+  } as never;
+  const shown = (file: string) => parseGraph(block(file), manifest).graph!.blocks.find((x) => x.id === "bag")!.ros;
+  assert.deepEqual(shown("        file: [bags://a.mcap, bags://b.mcap]\n"), [
+    { map: "file", key: "file", value: "bags://a.mcap, bags://b.mcap" },
+    { map: "topics", key: "imu", value: "/imu" },
+    { map: "topics", key: "fix", value: null },
+  ]);
+  assert.equal(shown("")![0].value, null, "no recording yet: shown as not set");
+});
+
+test("the sim time an mcap driver needs goes near the top once, and a false one is turned round", () => {
+  const timed = (text: string) => ok(setSimTime(text));
+  const rest = "boxes:\n  main:\n    blocks: {}\n";
+  const done = `version: 1\nros_distro: humble  # here\nuse_sim_time: true\n${rest}`;
+  assert.equal(timed(`version: 1\nros_distro: humble  # here\n${rest}`), done);
+  assert.equal(timed(done), done);
+  assert.equal(timed(done.replace("use_sim_time: true", "use_sim_time: false")), done);
+  assert.equal(timed(`version: 1\n${rest}`), `version: 1\nuse_sim_time: true\n${rest}`);
+  assert.equal(timed(rest), `${rest}use_sim_time: true\n`);
+  assert.ok("error" in setSimTime(`use_sim_time: [true]\n${rest}`));
 });
 
 test("on_error is set from the panel: report is taken out, and the restart keys go with anything but restart", () => {

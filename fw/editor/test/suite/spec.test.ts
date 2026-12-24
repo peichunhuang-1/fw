@@ -4,8 +4,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { fieldShapes, fitField, formatFieldType, newField } from "../../shared/spec_fields";
 import type { GraphEditor } from "../../src/graph_editor";
 import type { LibraryNode } from "../../src/library_view";
+import { SpecClient } from "../../src/spec_client";
 import type { SpecEditorSession } from "../../src/spec_editor";
 import { applySpecPlan, snapshotOpenProjectDocs } from "../../src/spec_workspace_edit";
 
@@ -28,9 +30,11 @@ async function until<T>(
   return last;
 }
 
-function writeSetup() {
+const settled = () => new Promise((r) => setTimeout(r, 400)); // longer than a change waits before fw is asked
+
+function writeSetup(more: string[] = []) {
   fs.mkdirSync(path.dirname(setupScript), { recursive: true });
-  const prefixes = [process.env.FW_TEST_SAMPLE].filter(Boolean).join(":");
+  const prefixes = [process.env.FW_TEST_SAMPLE, ...more].filter(Boolean).join(":");
   fs.writeFileSync(
     setupScript,
     `export PATH="${process.env.FW_BIN_DIR}:$PATH"\nexport AMENT_PREFIX_PATH="${prefixes}"\n`,
@@ -145,7 +149,7 @@ FW_HARDWARE(ws_pkg::LibHw, FIELD(wheel, UNIT("m")))
     assert.ok(editSession, "clicking library item opened Block Editor session");
     await until("library edit session ready", () => editSession!.isReady);
     assert.equal(await editSession!.probe({ action: "attr", selector: ".se-root", name: "data-editmode" }), "true");
-    assert.equal(await editSession!.probe({ action: "value", selector: '[data-testid="name-input"]' }), "LibAlg");
+    assert.equal(await editSession!.probe({ action: "text", selector: '[data-testid="name-text"]' }), "LibAlg");
     editSession!.panel.dispose();
 
     await vscode.commands.executeCommand("fw.library.openSource", libAlg.item);
@@ -214,7 +218,7 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
     try {
       const page = session as unknown as { post(m: unknown): void };
       // Problems that are no list: reading them throws as the form is drawn
-      page.post({ type: "checked", seq: Number.MAX_SAFE_INTEGER, result: { problems: 1 }, error: null });
+      page.post({ type: "checked", seq: 0, result: { problems: 1 }, error: null });
       await until(
         "the message",
         () => count("#page-error"),
@@ -388,11 +392,6 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
       await session.probe({
         action: "select",
         selector: '[data-testid="prop-input-type-select"]',
-        value: "__custom__",
-      });
-      await session.probe({
-        action: "input",
-        selector: '[data-testid="prop-input-type-custom-id"]',
         value: "ghost_pkg/msg/UnknownMsg",
       });
 
@@ -410,7 +409,7 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
     }
   });
 
-  test("Symbol Editor hides fs_plugin-only port options on algorithm and lets +Call tick USES in Handler Matrix", async () => {
+  test("Symbol Editor hides fs_plugin-only port options on algorithm, and a new call port is used from the start", async () => {
     const api = await editorApi();
     const session = await openSymbolEditor(api);
     try {
@@ -421,25 +420,156 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
       await session.probe({ action: "click", selector: '[data-testid="add-output"]' });
       assert.equal(await session.probe({ action: "count", selector: '[data-testid="prop-output-guaranteed"]' }), 0);
 
-      // Adding a call port initially reports "used by no handler", yet Handler Matrix MUST still show its U checkbox!
+      // A new call port is no error: the handler that the input starts uses it
+      const uses = '[data-testid="cell-on_in-call-uses"]';
+      const state = async () => ({
+        used: await session.probe({ action: "checked", selector: uses }),
+        problems: await session.probe({ action: "text", selector: '[data-testid="problems-count"]' }),
+        hint: await session.probe({ action: "text", selector: '[data-testid="unused-call"]' }),
+        disabled: await session.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+        preview: String(await session.probe({ action: "text", selector: '[data-testid="preview-code"]' })),
+      });
+      const inUse = (s: Awaited<ReturnType<typeof state>>) =>
+        s.used === true &&
+        s.problems === "0E / 0W" &&
+        s.hint === null &&
+        s.disabled === false &&
+        s.preview.includes("fw::Context& ctx") &&
+        s.preview.includes("CALLS(");
       await session.probe({ action: "click", selector: '[data-testid="add-call"]' });
+      await until("the call port is used by on_in", state, inUse);
+
+      // Unticked, no handler calls it: an error that says where to tick it, and its box is still there
+      await session.probe({ action: "click", selector: uses });
       await until(
-        "Handler Matrix shows call U checkbox even during unused-call error",
-        () => session.probe({ action: "count", selector: '[data-testid="cell-on_in-call-uses"]' }),
-        (n) => n === 1,
-      );
-      await session.probe({ action: "click", selector: '[data-testid="cell-on_in-call-uses"]' });
-      await until(
-        "ticking U clears unused-call error and generates fw::Context& + CALLS",
-        async () => ({
-          preview: await session.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
-          disabled: await session.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
-        }),
+        "the unused call port",
+        state,
         (s) =>
-          typeof s.preview === "string" &&
-          s.preview.includes("fw::Context& ctx") &&
-          s.preview.includes("CALLS(") &&
-          s.disabled === false,
+          s.used === false &&
+          s.problems === "1E / 0W" &&
+          /tick U in the row of the handler that calls it/.test(String(s.hint)) &&
+          s.disabled === true,
+      );
+      await session.probe({ action: "click", selector: uses });
+      await until("used again", state, inUse);
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+    }
+  });
+
+  // The table is the spec over fw's last answer, the code is fw's alone: they agree after every step, in any order
+  test("the Handlers table says what the code registers, whatever is added, removed and renamed", async () => {
+    const session = await openSymbolEditor(await editorApi());
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const click = (selector: string) => session.probe({ action: "click", selector });
+    const input = (testId: string, value: string) => session.probe({ action: "input", selector: at(testId), value });
+    const select = (testId: string, value: string) => session.probe({ action: "select", selector: at(testId), value });
+    const texts = async (selector: string) => ((await session.probe({ action: "texts", selector })) as string[]).sort();
+    const shown = async () => {
+      const code = String(await session.probe({ action: "text", selector: at("preview-code") }));
+      const registered = [...code.matchAll(/&\w+::(\w+)((?:,\s*(?:USES|EMITS)\([^)]*\))*)/g)];
+      const ticks = `${at("handler-matrix")} input:checked`;
+      return {
+        rows: await texts(".se-handler-method"),
+        ticked: ((await session.probe({ action: "attrs", selector: ticks, name: "data-testid" })) as string[]).sort(),
+        methods: registered.map(([, method]) => method).sort(),
+        marked: registered
+          .flatMap(([, method, marks]) =>
+            [...marks.matchAll(/(USES|EMITS)\(([^)]*)\)/g)].flatMap(([, mark, ports]) =>
+              [...ports.matchAll(/"(\w+)"/g)].map(([, port]) => `cell-${method}-${port}-${mark.toLowerCase()}`),
+            ),
+          )
+          .sort(),
+        problems: await session.probe({ action: "text", selector: at("problems-count") }),
+      };
+    };
+    const agree = (what: string, methods: string[], more: (ticked: string[]) => boolean = () => true) =>
+      until(what, shown, (s) => {
+        const same = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b);
+        return (
+          same(s.rows, [...methods].sort()) &&
+          same(s.methods, s.rows) &&
+          same(s.ticked, s.marked) &&
+          s.problems === "0E / 0W" &&
+          more(s.ticked)
+        );
+      });
+    const pins = () => texts('[data-testid^="pin-in-"] .se-pin-name-line > span:not([class])');
+    try {
+      await input("name-input", "Table");
+      await click(at("add-call"));
+      await click(at("add-input"));
+      await agree("a call, then an input", ["on_in", "on_call_reply"]);
+      await click(at("add-input"));
+      await click(at("add-output"));
+      await agree("another input, and an output", ["on_in", "on_in1", "on_call_reply"]);
+
+      // A tick makes the handler the spec's own; the ports added later still bring theirs
+      await click(at("cell-on_in1-out-emits"));
+      await agree(
+        "one sends nothing",
+        ["on_in", "on_in1", "on_call_reply"],
+        (t) => !t.includes("cell-on_in1-out-emits"),
+      );
+      await click(at("add-input"));
+      await agree("a third input", ["on_in", "on_in1", "on_in2", "on_call_reply"]);
+      await click(`${at("periph-call-0")} button`);
+      await agree("the call taken away", ["on_in", "on_in1", "on_in2"], (t) => !t.some((c) => c.includes("-call-")));
+
+      // Typed over a name that another input has: only the whole new name reaches the block
+      await click(at("pin-in-2"));
+      await input("prop-input-name", "in1");
+      await settled();
+      assert.deepEqual(await pins(), ["in", "in1", "in2"]);
+      await input("prop-input-name", "in10");
+      await agree("in2 is in10", ["on_in", "on_in1", "on_in10"]);
+      assert.deepEqual(await pins(), ["in", "in1", "in10"]);
+
+      // The period's handler is there as soon as there is a period, and it is the block's: one place sets it
+      await click(at("symbol-header"));
+      await input("prop-block-period-period-amount", "50");
+      await agree("a period", ["on_in", "on_in1", "on_in10", "on_period"]);
+
+      // What the user adds is theirs to remove, and stays away; the others go with what brings them
+      await select("add-handler", "configure");
+      await agree("on_configure", ["on_in", "on_in1", "on_in10", "on_period", "on_configure"]);
+      assert.equal(await session.probe({ action: "count", selector: '[aria-label="Remove handler"]' }), 1);
+      await click('[aria-label="Remove handler"]');
+      await agree("without it", ["on_in", "on_in1", "on_in10", "on_period"]);
+      for (const left of [["on_in1", "on_in10"], ["on_in10"]]) {
+        await click(at("remove-input-0"));
+        await agree(`${left.length} inputs left`, [...left, "on_period"]);
+      }
+      await click(at("remove-input-0"));
+      await until(
+        "the period alone starts it: one function, which needs no name",
+        async () => ({
+          ...(await shown()),
+          code: await session.probe({ action: "text", selector: at("preview-code") }),
+        }),
+        (s) => String(s.rows) === "operator()" && /void operator\(\)\(/.test(String(s.code)) && s.methods.length === 0,
+      );
+
+      // A device's open and close are taken away for good, one after the other
+      await select("kind-select", "device");
+      await until(
+        "the device",
+        () => texts(".se-handler-method"),
+        (rows) => ["open", "close"].every((m) => rows.includes(m)),
+      );
+      for (const left of [1, 0]) {
+        await click('[aria-label="Remove handler"]');
+        await until(
+          `${left} of the two left`,
+          () => session.probe({ action: "count", selector: '[aria-label="Remove handler"]' }),
+          (n) => n === left,
+        );
+      }
+      await settled();
+      assert.deepEqual(
+        (await texts(".se-handler-method")).filter((m) => m === "open" || m === "close"),
+        [],
       );
       assert.equal(session.cspViolations.length, 0);
     } finally {
@@ -520,8 +650,7 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       // 1) params + group + config/<name>.yaml
       await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "FilterParams" });
       await session.probe({ action: "click", selector: '[data-testid="add-group"]' });
-      await session.probe({ action: "click", selector: '[data-testid="row-fields-0"]' });
-      await session.probe({ action: "input", selector: '[data-testid="prop-field-group"]', value: "tuning" });
+      await session.probe({ action: "select", selector: '[data-testid="cell-fields-0-group"]', value: "tuning" });
       await waitReadyCreate('GROUP("tuning"');
       await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
       await until(
@@ -606,6 +735,80 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       assert.equal(session.cspViolations.length, 0);
     } finally {
       session.panel.dispose();
+    }
+  });
+
+  // Which types a field can have is said in the editor (shared/spec_fields.ts): in fw's schema a field's type is a text
+  test("fw takes every type the Type Editor offers for a field, the project's own unbuilt ones too", async () => {
+    const own: Record<string, string> = {
+      "types/offered_pose.hpp": `#pragma once
+#include "fw/fw.hpp"
+namespace ws_pkg { struct OfferedPose { double x = 0; }; }
+FW_REGISTER_TYPE(ws_pkg::OfferedPose, "ws_pkg/OfferedPose")
+`,
+      "params/offered_params.hpp": `#pragma once
+#include "fw/fw.hpp"
+namespace ws_pkg { struct OfferedParams { double gain = 1.0; }; }
+FW_PARAMS(ws_pkg::OfferedParams, FIELD(gain, DEFAULT(1.0)))
+`,
+      "msg/OfferedMsg.msg": "float64 x\n",
+    };
+    for (const [rel, text] of Object.entries(own)) {
+      const file = path.join(root, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+      createdFiles.push(file);
+    }
+    const ros = "/opt/ros/humble";
+    writeSetup([ros]);
+    const api = await editorApi();
+    const session = api.specEditor!.openNewType(root, { initialKind: "params" });
+    const env = {
+      ...process.env,
+      PATH: `${process.env.FW_BIN_DIR}:${process.env.PATH}`,
+      AMENT_PREFIX_PATH: [process.env.FW_TEST_SAMPLE, ros].filter(Boolean).join(":"),
+    };
+    const client = new SpecClient();
+    const { signal } = new AbortController();
+    try {
+      await until("type editor ready", () => session.isReady);
+      for (const [kind, one] of [
+        ["params", "ws_pkg::OfferedParams"],
+        ["hardware", "bool"],
+        ["type", "ws_pkg/OfferedPose"],
+        ["service", "ws_pkg/OfferedPose"],
+        ["msg", "OfferedMsg"],
+        ["msg", "sensor_msgs/Imu"],
+      ] as const) {
+        await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: kind });
+        const menu = `[data-testid="cell-${kind === "service" ? "request" : "fields"}-0-type"] .se-combo-trigger`;
+        await until(
+          `${kind}'s first field`,
+          () => session.probe({ action: "count", selector: menu }),
+          (n) => n === 1,
+        );
+        await session.probe({ action: "click", selector: menu });
+        const listed = { action: "attrs", selector: ".se-combo-list .se-combo-opt", name: "data-value" } as const;
+        const bases = (await until(
+          `${kind} offers ${one}`,
+          () => session.probe(listed),
+          (v) => Array.isArray(v) && v.includes(one),
+        )) as string[];
+        await session.probe({ action: "click", selector: menu }); // closed again
+        const fields = bases
+          .flatMap((base) => fieldShapes(kind, base).map((shape) => formatFieldType({ base, shape, size: 3 })))
+          .map((type, i) => fitField(kind, { ...newField(kind, `f${i}`), type }));
+        const lists = kind === "service" ? { request: fields, response: fields } : { fields };
+        const spec = { fw_spec: "1.3", kind, name: "Offered", ...lists };
+        const checked = await client.check(root, env, spec, undefined, signal);
+        assert.ok(checked.ok, JSON.stringify(checked).slice(0, 500));
+        const wrong = checked.data.problems.map((p) => [fields[Number(p.path.split("/")[2])]?.type, p.message]);
+        assert.deepEqual(wrong, [], `${kind}, of ${fields.length} fields`);
+      }
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+      writeSetup();
     }
   });
 
@@ -964,7 +1167,7 @@ suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
       await until("edit session ready", () => session!.isReady);
       assert.equal(await session!.probe({ action: "attr", selector: ".se-root", name: "data-editmode" }), "true");
       assert.equal(await session!.probe({ action: "attr", selector: ".se-root", name: "data-readonly" }), "false");
-      assert.equal(await session!.probe({ action: "value", selector: '[data-testid="name-input"]' }), "Gain");
+      assert.equal(await session!.probe({ action: "text", selector: '[data-testid="name-text"]' }), "Gain");
       assert.equal(await session!.probe({ action: "count", selector: '[data-testid^="pin-in-"]' }), 1);
 
       // 2) `where` jump button opens source at the input's line
@@ -999,17 +1202,34 @@ suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
         (n) => Number(n) === 2,
       );
 
-      // 4) refused banner when toggling form function -> class
-      await session!.probe({ action: "click", selector: '[data-testid="form-class"]' });
+      // 4) What fw spec apply does not change is text: the kind, the name, the form
+      assert.equal(await session!.probe({ action: "text", selector: '[data-testid="kind-text"]' }), "algorithm");
+      assert.equal(await session!.probe({ action: "text", selector: '[data-testid="form-text"]' }), "function");
+      for (const id of ["kind-select", "name-input", "form-class"])
+        assert.equal(await session!.probe({ action: "count", selector: `[data-testid="${id}"]` }), 0, id);
+
+      // A second trigger needs a class: refused, until it is taken back
+      await session!.probe({ action: "click", selector: '[data-testid="pin-in-1"]' });
+      await until(
+        "the second input's role",
+        () => session!.probe({ action: "value", selector: '[data-testid="prop-input-role"]' }),
+        (v) => v === "latest",
+      );
+      await session!.probe({ action: "select", selector: '[data-testid="prop-input-role"]', value: "trigger" });
       await until(
         "refused banner shown",
         () => session!.probe({ action: "count", selector: '[data-testid="level-refused-banner"]' }),
         (n) => Number(n) === 1,
       );
       assert.equal(await session!.probe({ action: "disabled", selector: '[data-testid="btn-apply"]' }), true);
+      await session!.probe({ action: "select", selector: '[data-testid="prop-input-role"]', value: "latest" });
+      await until(
+        "refused banner gone",
+        () => session!.probe({ action: "count", selector: '[data-testid="level-refused-banner"]' }),
+        (n) => Number(n) === 0,
+      );
 
-      // Switch back to function, remove `bias` input -> listed banner + todo jump + Diff preview
-      await session!.probe({ action: "click", selector: '[data-testid="form-function"]' });
+      // Remove `bias` input -> listed banner + todo jump + Diff preview
       await session!.probe({ action: "click", selector: '[data-testid="remove-input-1"]' });
       await until(
         "listed banner shown",
@@ -1129,7 +1349,7 @@ suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
     try {
       await until("canvas edit session ready", () => editSession!.isReady);
       assert.equal(await editSession!.probe({ action: "attr", selector: ".se-root", name: "data-editmode" }), "true");
-      assert.equal(await editSession!.probe({ action: "value", selector: '[data-testid="name-input"]' }), "Gain");
+      assert.equal(await editSession!.probe({ action: "text", selector: '[data-testid="name-text"]' }), "Gain");
       assert.equal(editSession!.cspViolations.length, 0);
     } finally {
       editSession!.panel.dispose();

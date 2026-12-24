@@ -256,7 +256,7 @@ resources:
 |---|---|
 | `after_crash: use_as_is` | The default. If the file was not closed properly last time, it is used as is and degraded is reported |
 | `after_crash: restore_last_clean` | If the file was not closed properly last time, the most recent backup taken after a proper close is used instead |
-| `validate: name` | Checks a backup's content with this function when choosing one; the function is registered with `FW_REGISTER_FILE_VALIDATOR("name", &fn)` |
+| `validate: name` | Checks a backup's content with this function when choosing one, and skips one that fails; the function is `std::string fn(const std::filesystem::path& file)`, which returns an empty string when the file is good and what is wrong otherwise, registered with `FW_REGISTER_FILE_VALIDATOR("name", &fn)` (in the editor, `New block…`'s kind `file_validator` writes its stub) |
 | `copy_on_open: true` | Gives the block a copy, deleted at the end, leaving the original unchanged. Suited to replay; cannot be combined with the write-related options |
 
 A file left behind by a crash is always backed up first and is never overwritten directly. Do not use `fw::File` for what ports can do: to save at the end of a run, `store:` or `out://` ([out://](files.md#out)) is simpler.

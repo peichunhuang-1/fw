@@ -511,13 +511,13 @@ function BlockGroup({ block }: { block: GraphBlock }) {
   );
 }
 
-// A ROS boundary block's names in the graph: a topic per port, or its service; one not written yet is red, and
-// Set… or Change… asks for it, as the right-click's ROS topics… does
+// What a ROS boundary block or an mcap driver is bound to in the graph: a topic per port, its service, its recording;
+// one not written yet is red, and Set… or Change… asks for it, as the right-click's ROS topics… or Recording… does
 function RosNames({ block }: { block: GraphBlock }) {
   return (
     <div id="details-ros" className="details-live">
       {block.ros!.map((n) => {
-        const label = n.map === "topics" ? n.key : `service ${n.key}`;
+        const label = n.map === "service" ? `service ${n.key}` : n.map === "file" ? "recording" : n.key;
         return (
           <div className="stat-row" key={`${n.map}.${n.key}`}>
             <span className="details-key">{label}</span> {n.value ?? <span className="tool-error">not set</span>}{" "}

@@ -50,7 +50,6 @@ export interface OpenSpecOptions {
   title?: string;
   viewColumn?: vscode.ViewColumn;
   robotHardware?: RobotHardwareCandidate[];
-  canPlaceOnCanvas?: boolean;
   // 2b.5 edit mode / read-only manifest view options
   editTarget?: string;
   fallbackManifest?: ManifestBlock;
@@ -511,9 +510,7 @@ export class SpecEditorSession {
     const pkg = readPackageName(this.options.root);
     const defaultKind: SpecKind = this.options.initialKind ?? (this.options.mode === "symbol" ? "algorithm" : "type");
     const effectiveMode: SpecEditorMode = loadedEdit ? loadedEdit.mode : this.options.mode;
-    const initialSpec = loadedEdit
-      ? loadedEdit.spec
-      : (this.options.initialSpec ?? defaultSpecForKind(defaultKind, pkg));
+    const initialSpec = loadedEdit ? loadedEdit.spec : (this.options.initialSpec ?? defaultSpecForKind(defaultKind));
 
     if (loadedEdit && !this.options.title) {
       const nm = typeof initialSpec.name === "string" && initialSpec.name ? initialSpec.name : "Block";
@@ -530,7 +527,6 @@ export class SpecEditorSession {
       packageName: pkg,
       newerMinor: schemaRes.data.version.newerMinor,
       robotHardware: this.options.robotHardware,
-      canPlaceOnCanvas: this.options.canPlaceOnCanvas,
       editMode: Boolean(loadedEdit),
       editTarget: this.options.editTarget ?? null,
       sourceFile: loadedEdit?.sourceFile ?? this.options.externalSource?.file ?? null,

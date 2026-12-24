@@ -205,4 +205,4 @@ FW_HARDWARE(ekf_nav::DriveGeometry,
 - 欄位不能有 `DEFAULT` 或 `RANGE`，也沒有 `GROUP`；數字欄位一定要寫 `UNIT`（`m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz 1`）。違反時編譯失敗。
 - 欄位是數字、數字的 list、`bool` 或 `std::string`。fw 依欄位名稱（或 block 的 `hardware:` 指定的名稱）取機器人的項目，並換算成欄位的單位。
 - 它是唯讀的：`fw params set` 與 proposal 都不會作用在它上面。
-- `fw scaffold DriveGeometry --kind hardware --field wheel_radius:double:m ...` 寫出這樣的結構（[工具](../reference/tools.md#fw-scaffold)）。編輯器裡是 robot 節點的 **New struct…**，或 **New block…** 的種類 **hardware**，欄位可以直接選機器人的項目（[模擬](sim.md)）。
+- `fw scaffold DriveGeometry --kind hardware --field wheel_radius:double:m ...` 寫出這樣的結構（[工具](../reference/tools.md#fw-scaffold)）。編輯器裡是 robot 節點的 **New struct…**，或 **New block…** 的種類 **hardware**，機器人的項目可以直接加為欄位（[模擬](sim.md)）。

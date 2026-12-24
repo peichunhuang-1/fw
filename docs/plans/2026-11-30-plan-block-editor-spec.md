@@ -8,6 +8,8 @@
 >
 > 1.3（2026-12-01，計畫 2a.1，使用者確認 D1–D2）：新增 `kind: "service"`（`request`、`response`）；`fw spec check --json` 補上 `--stdin-files` 與 `derived.files` 檔案預覽；`fw scaffold --spec` 補上 `--json`。版本紀錄見 §8。
 >
+> 2026-12-24：schema 的註記與 `derived` 增加內容（§3.1、§3.3），fw 自己寫的 handler 用到呼叫埠，`handlers: []` 算有寫（§1.5）。spec 的鍵沒有變，版本不升。
+>
 > 依據：
 > - `fw/include/fw/` 的註冊巨集與關鍵字（`FW_IS_*`）；
 > - `fw/docs/reference/macros.md`、`ports.md`，以及 concepts 各頁；
@@ -231,8 +233,8 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - **fw 補上的**：
   - 沒寫 `method` 時用 fw 的名稱：`on_<觸發埠>`、`on_synced`、`on_sync_timeout`、`on_period`、`on_eos`、`on_configure` 等；device 是 `write_<埠>`、`read`、`open`（configure）、`close`（cleanup）；致動者是 `safe_stop`；BT 是 `tick`、`start`、`running`、`halted`。
   - sync 與 sync_timeout 的 `triggers` 就是 sync 那一組，可以不寫；寫了就要照輸入的順序。
-  - 某個觸發來源（trigger 輸入、sync 那一組、period）沒有 handler 時，fw 寫上自己的：用到全部 latest 與資源、送出全部輸出（1.2 起旗標的寫法）。致動者的 `SAFE_STOP`、device 的 `read` 與寫入、BT 的 `tick` 或 `start`、`running`、`halted` 也一樣。
-  - device 的 `open`、`close` 只在 spec 完全沒寫 `handlers` 時補上。
+  - 某個觸發來源（trigger 輸入、sync 那一組、period）沒有 handler 時，fw 寫上自己的：用到全部 latest、資源與呼叫埠（2026-12-24 起含呼叫埠）、送出全部輸出（1.2 起旗標的寫法）。致動者的 `SAFE_STOP`、device 的 `read` 與寫入、BT 的 `tick` 或 `start`、`running`、`halted` 也一樣。
+  - device 的 `open`、`close` 與 fs plugin 的 `configure` 只在 spec 完全沒寫 `handlers` 時補上；`handlers: []` 算有寫，就是不要它們（2026-12-24）。
   - `SAFE_STOP` 與 `ON_HALTED` 用到的 latest 輸入一定是 `fw::Optional`：沒寫 `optional` 時 fw 補上，寫 `false` 是錯誤。
 - **順序由 fw 決定**，和 spec 裡的順序無關：
   - algorithm：data（照觸發埠在 inputs 的順序）、sync、sync_timeout、period、emergency、safe_stop、eos，然後生命週期（configure、activate、deactivate、cleanup）；
@@ -244,7 +246,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - **reply 與 serve**（計畫 1.4c）：
   - reply handler 用 `call` 指到它的呼叫埠，serve handler 用 `serve` 指到它的服務埠。每個呼叫埠、服務埠各一個。spec 沒寫時 fw 補上：`on_<埠>_reply`、`on_<埠>`，用到全部 latest 與資源、送出全部輸出。
   - handler 用到呼叫埠，就是它要呼叫（`ctx.call`）。這個埠不產生參數；簽名的第一個參數是 `fw::Context&`（§7 第 9 點）。資料結束、生命週期與 `SAFE_STOP` 不能用呼叫埠；服務埠只屬於它的 serve handler。
-  - 每個呼叫埠都要有 handler 用到它，否則沒有人會呼叫（register.hpp 的 `all_calls_used`）。fw 補上的 handler 不用呼叫埠。
+  - 每個呼叫埠都要有 handler 用到它，否則沒有人會呼叫（register.hpp 的 `all_calls_used`）。fw 補上的 handler 之中，觸發輸入、sync 那一組與 period 的會用到每個呼叫埠；都沒有這些來源時，改由 serve handler 用到。reply handler 不用（2026-12-24；原本都不用，新加的呼叫埠因此一開始就是錯誤）。
   - `max_wait` 也可以寫在 reply、serve handler 上，對應到呼叫埠、服務埠的 `MAX_WAIT`。
   - 有呼叫埠或服務埠的 class 不寫成 `operator()`。
 
@@ -527,6 +529,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - 輸出標準的 JSON Schema（draft 2020-12）。
 - 每個欄位另外帶 fw 的註記：對應的註冊、適用的 kind，以及一行說明。屬性面板照這些畫（BE11）。
 - 結構由 JSON Schema 檢查；語意上的規則由 `check` 負責。
+- 選單用的註記（2026-12-24）：`x-fw-when`（在哪些條件下適用）、`x-fw-values`（列舉每個值的說明、適用的 kind 與條件）、`x-fw-types`（收哪些型別）。它們只供編輯器決定列出什麼，判定仍是 `check`；`check_fw_spec.py` 逐條確認兩邊一致。整數都是個數，`minimum` 為 1。
 
 ### 3.2 `fw spec list --json`
 
@@ -546,8 +549,10 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
   "spec": { "...": "the spec with what fw fills in" },
   "derived": {
     "actuator": false,
-    "form": { "value": "class", "forced_by": "two trigger inputs" },
+    "form": { "value": "class", "forced_by": "2 things start it" },
     "signatures": { "on_imu": "void on_imu(const sensor_msgs::msg::Imu& imu, const ekf_nav::EkfParams& params)" },
+    "handlers": [{ "kind": "data", "method": "on_imu", "triggers": ["imu"], "uses": [{ "port": "params" }], "emits": ["state"], "always": true }],
+    "can_add": ["eos", "configure", "activate", "deactivate", "cleanup", "safe_stop"],
     "matrix": { "on_imu": { "imu": ["trigger"], "odom": [], "params": ["uses", "optional"], "state": ["emits"] } },
     "writes": ["algorithms/Ekf/Ekf.cpp"],
     "files": { "algorithms/Ekf/Ekf.cpp": "// Ekf: written by fw scaffold.\n..." },
@@ -561,12 +566,14 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
   - 計畫 1.6a 起，fw 叫不出名字的型別 ID、找不到標頭的 `cpp` 都給 `warning`。有 warning 時仍然寫檔，exit 0。
   - 計畫 1.8c 起，fw 寫出的每個 `TODO_` 都有 warning：function 沒有東西啟動它（`PERIOD(TODO_period)`，路徑 `/period`）、幾個輸入裡沒給角色的（`/inputs/N/role`）、沒給存取的 resource（`/resources/N/access`）、沒給型別的埠（`.../type`）。寫出的檔有 `TODO_` 時一定有 warning；這樣的 spec 編譯時只會在 `TODO_` 那裡失敗（BE12，差異測試確認）。不寫 `TODO_` 的 warning 另有兩種：找不到標頭的 `cpp`，以及計畫 1.9 補上的 `fw types` 沒列出的 `.msg` ID（照 C++ 名稱與 `#include` 寫，套件裡沒有它時建置失敗；專案自己在 `msg/` 裡的不算）。
   - `problems` 先列第一個 error（若有），再列各個 warning；沒有 `--json` 時，warning 印在 stderr。
+- `form.forced_by` 是它不能是 function 的原因；spec 寫明 `form: class` 時也給（2026-12-24），沒有原因時是 `null`。
 - `signatures` 是 fw 寫出的每個函式與成員函式，與寫進檔案的文字相同。
-- `matrix` 是每個 handler 對每個埠「可以勾的格」。編輯器照它畫，自己不判斷（BE6）。
-- `manifest` 是 `manifest_view(spec)`：這個 block 建置後在 manifest 裡的那一筆，見 §4。只有 block 才有（計畫 1.8b）。
+- `handlers` 是註冊的每個處理函式，照 fw 的順序，function 本身與 `operator()` 也在內；每一筆是 spec 的 handler 加上 `always`：它由埠、`period` 或種類而來，spec 寫不寫都會有。`can_add` 是還能加入的 handler 種類。兩者在 handler 推導完之後就給，之後的檢查失敗也有（2026-12-24）。
+- `matrix` 是 `handlers` 的每一列對每個埠「可以勾的格」。編輯器照它畫，自己不判斷（BE6）。function 用到、送出它的全部埠，只有 `optional` 可以勾。
   - 每格是這幾個字的清單：`trigger`（它自己的觸發埠）、`uses`、`optional`（latest 輸入可以寫成 `fw::Optional`）、`emits`。
   - 不能勾的格是空清單：別的 handler 的觸發埠；不送東西的 handler（緊急停止、`SAFE_STOP`、device 的 read 與 data、生命週期）的輸出；生命週期的 inout 埠。
   - 呼叫埠：reply handler 自己的那個是 `trigger`；會呼叫的 handler 可以 `uses`，資料結束、生命週期與 `SAFE_STOP` 不行。服務埠：只有它的 serve handler 是 `trigger`。（1.4c）
+- `manifest` 是 `manifest_view(spec)`：這個 block 建置後在 manifest 裡的那一筆，見 §4。只有 block 才有（計畫 1.8b）。
 
 ### 3.4 `fw spec show <檔案>[#<名稱>] --json [--stdin-files]`
 
@@ -587,10 +594,10 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 
 ### 3.6 `fw spec apply`（2b）
 
-- 輸入：spec，加上要改的「檔案＋名稱」，以及 `--stdin-files`。
-- 輸出：一組修改 `{ "edits": [{ "file", "range": [start, end], "text" }], "level": "auto | listed | refused", "todo": [...] }`。
-- 只用指令時，直接寫檔。
-- 細節在 2b 開始時定。
+- 輸入：從 stdin 讀修改後的 spec，加上要改的「檔案＋名稱」；有 `--stdin-files` 時是 `{ "spec", "files", "renames" }`。
+- 只用指令時直接寫檔；`--edits` 只輸出修改，`--json` 寫檔並輸出。
+- 輸出：`level`（`auto`、`listed`、`refused`）、`edits`（檔案、起訖的行與 byte 欄、新的文字）、`creates`、`renames`、`todo`、`unmodified_notes`、`added`、`problems`。
+- 改名由 `--rename <舊>=<新>` 或 `renames` 說明，不猜（D5）；種類、名稱、ID 與形式不能改（BE7）。
 
 ## 4. manifest_view：spec 對到 manifest
 

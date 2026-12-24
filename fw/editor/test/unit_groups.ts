@@ -1,6 +1,7 @@
 // Control-loop groups: their settings, rules and folded nodes
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { InternalNode } from "@xyflow/react";
 import type { GraphView } from "../shared/protocol";
 import { WORLD_ID } from "../shared/protocol";
 import type { EditResult } from "../src/graph_edits";
@@ -8,6 +9,7 @@ import { addGroup, groupNames, remove, rename, setGroupBlocks, setGroupKey } fro
 import { parseGraph } from "../src/graph_model";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "../src/group_check";
 import { readManifest } from "../src/manifest";
+import { groupLayout } from "../webview/graph/layout";
 import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
 import { HEAD } from "./support";
 
@@ -438,6 +440,85 @@ test("a group folds into one node with the ports chosen for it and those joined 
   });
   assert.deepEqual(places[0].slice(0, 2), [700, 20], "where it was asked to be");
   assert.deepEqual(places[1], places[0]);
+  assert.deepEqual(places[2], places[0]);
+});
+
+test("Auto layout in a group's tab: the same places each time, its corner where it was", async () => {
+  const wheels = ["left", "right", "rear"];
+  const text = [
+    "boxes:",
+    "  b:",
+    "    blocks:",
+    ...wheels.flatMap((w) => [`      ${w}: {device: x/Wheel}`, `      pid_${w}: {algorithm: x/Pid}`]),
+    "      mix: {algorithm: x/Mix}",
+    "groups:",
+    `  loop: {blocks: [${wheels.flatMap((w) => [w, `pid_${w}`]).join(", ")}, mix], period: 2ms}`,
+    "edges:",
+    ...wheels.flatMap((w) => [
+      `  - ${w}.speed -> pid_${w}.speed`,
+      `  - pid_${w}.torque -> ${w}.torque`,
+      `  - ${w}.speed -> mix.${w}`,
+      `  - mix.${w}_goal -> pid_${w}.goal`,
+    ]),
+    "",
+  ].join("\n");
+  const parsed = parseGraph(text);
+  assert.ok(parsed.graph, String(parsed.error));
+  const names: Record<string, [string[], string[]]> = {
+    Wheel: [
+      ["torque", "stop"],
+      ["speed", "current"],
+    ],
+    Pid: [
+      ["speed", "goal", "limit"],
+      ["torque", "error"],
+    ],
+    Mix: [["cmd", ...wheels], wheels.map((w) => `${w}_goal`)],
+  };
+  const port = (name: string, role: string) => ({
+    name,
+    role,
+    type: null,
+    trigger: null,
+    generic: false,
+    unknown: false,
+  });
+  const blocks = parsed.graph.blocks.map((b) => {
+    const [inputs, outputs] = names[b.type.slice(b.type.lastIndexOf("/") + 1)];
+    return { ...b, inputs: inputs.map((p) => port(p, "input")), outputs: outputs.map((p) => port(p, "output")) };
+  });
+  let now = groupOnly({ ...parsed.graph, blocks } as GraphView, "loop")!;
+  // As the canvas measures them: a card 200 wide, a row of 34 for each port
+  const internal = (id: string) => {
+    const b = now.blocks.find((x) => x.id === id)!;
+    const handles = (ps: { name: string }[], type: string, x: number, position: string) =>
+      ps.map((p, i) => ({ id: p.name, x, y: 50 + 34 * i, width: 8, height: 8, position, type, nodeId: id }));
+    return {
+      measured: { width: 200, height: 50 + 34 * Math.max(b.inputs.length, b.outputs.length) },
+      internals: {
+        positionAbsolute: { x: b.x, y: b.y },
+        handleBounds: {
+          target: handles(b.inputs, "target", -4, "left"),
+          source: handles(b.outputs, "source", 196, "right"),
+        },
+      },
+    } as unknown as InternalNode;
+  };
+  // Every port that no line inside feeds is shown on the group's node
+  const exposed = { loop: blocks.flatMap((b) => [...b.inputs, ...b.outputs].map((p) => `${b.id}.${p.name}`)) };
+  const corner = () => [Math.min(...now.blocks.map((b) => b.x)), Math.min(...now.blocks.map((b) => b.y))];
+  const was = corner();
+  const places = [];
+  for (let i = 0; i < 4; i++) {
+    const laid = await groupLayout(now, "loop", groupPins(now, "loop", exposed), internal);
+    const at = new Map(laid.nodes.map((n) => [n.id, n]));
+    now = { ...now, blocks: now.blocks.map((b) => ({ ...b, x: at.get(b.id)!.x, y: at.get(b.id)!.y })) };
+    places.push(now.blocks.map((b) => [b.id, Math.round(b.x), Math.round(b.y)].join(" ")));
+    assert.deepEqual(corner(), was);
+    assert.ok(Object.keys(laid.routes).length === now.edges.length, "a line for each edge, and none for the pins");
+  }
+  assert.deepEqual(places[1], places[0], "pressed again");
+  assert.deepEqual(places[3], places[2]);
   assert.deepEqual(places[2], places[0]);
 });
 

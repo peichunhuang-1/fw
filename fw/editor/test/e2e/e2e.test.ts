@@ -1396,7 +1396,7 @@ boxes:
           () => told.length,
           (n) => n === 1,
         );
-        assert.match(told[0], /hw_pkg::Chassis is written\. .*an input of it takes robot:\/\/rover\/hardware/);
+        assert.match(told[0], /hw_pkg::Chassis is written: .*an input of it takes robot:\/\/rover\/hardware/);
         assert.equal(sp1.cspViolations.length, 0);
       } finally {
         sp1.panel.dispose();
@@ -1882,7 +1882,7 @@ edges:
         await until("edit session ready", () => sp.isReady);
         assert.equal(await sp.probe({ action: "attr", selector: ".se-root", name: "data-editmode" }), "true");
         assert.equal(await sp.probe({ action: "attr", selector: ".se-root", name: "data-readonly" }), "false");
-        assert.equal(await sp.probe({ action: "value", selector: '[data-testid="name-input"]' }), "Filter");
+        assert.equal(await sp.probe({ action: "text", selector: '[data-testid="name-text"]' }), "Filter");
 
         // 1) Modify existing built block (add latest input `scale`, bind in Handler Matrix) and run real `Apply & Build` (colcon build)
         await sp.probe({ action: "click", selector: '[data-testid="add-input"]' });
@@ -2014,14 +2014,15 @@ edges:
           `an edit must never delete method body:\n${afterRemove}`,
         );
 
-        // 4) `refused` edit (switch class -> function): red banner, Apply disabled, file untouched
+        // 4) `refused` edit (without its trigger nothing starts it): red banner, Apply disabled, file untouched
         const beforeRefused = fs.readFileSync(filterPath, "utf8");
         await until(
-          "form-function button enabled",
-          () => sp.probe({ action: "disabled", selector: '[data-testid="form-function"]' }),
-          (d) => d === false,
+          "the edit is over: scale and sample are left",
+          () =>
+            sp.probe({ action: "texts", selector: '[data-testid^="pin-in-"] .se-pin-name-line > span:not([class])' }),
+          (t) => /^scale,sample$/.test(String(t)),
         );
-        await sp.probe({ action: "click", selector: '[data-testid="form-function"]' });
+        await sp.probe({ action: "click", selector: '[data-testid="remove-input-1"]' });
         await until(
           "refused banner shown",
           () => sp.probe({ action: "count", selector: '[data-testid="level-refused-banner"]' }),

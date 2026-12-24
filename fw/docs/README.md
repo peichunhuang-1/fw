@@ -108,8 +108,8 @@ A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪
 
 | 目的 | 看這裡 |
 |---|---|
-| 建立一個新的 block | [A1](example/a1-bag-driver.md)（driver）、[A2](example/a2-features.md)（algorithm）、[B2](example/b2-motors.md)（device）；指令見 [fw scaffold](reference/tools.md#fw-scaffold)，以 JSON 描述見 [spec](reference/spec.md) |
-| 為既有的 block 加一個埠 | [fw scaffold](reference/tools.md#fw-scaffold) |
+| 建立一個新的 block | [A1](example/a1-bag-driver.md)（driver）、[A2](example/a2-features.md)（algorithm）、[B2](example/b2-motors.md)（device）；編輯器見[區塊編輯器](reference/tools.md#區塊編輯器)，指令見 [fw scaffold](reference/tools.md#fw-scaffold)，以 JSON 描述見 [spec](reference/spec.md) |
+| 為既有的 block 加一個埠 | [修改既有的 block](reference/tools.md#修改既有的-block)；指令見 [fw spec apply](reference/spec.md#fw-spec-apply) |
 | 定義參數並在執行中調整 | [參數](concepts/params.md)、[B3 的執行](example/b3-wheel-loop.md#b35-執行) |
 | 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[A2.1](example/a2-features.md#a21-型別)、[B2.1](example/b2-motors.md#b21-兩輪的型別) |
 | 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[A3.4](example/a3-tracking-mapping.md#a34-兩棵樹共用地圖versioned) |

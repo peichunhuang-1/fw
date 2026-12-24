@@ -653,7 +653,7 @@ private:
         return clauses;
     }
 
-    // What the struct is, after "written by fw scaffold."; what is added by hand is said when none of it is given
+    // What the struct is, after "written by fw scaffold."; what else it can say, when it says none of it
     std::string struct_heading() const {
         const bool options = std::any_of(r.fields.begin(), r.fields.end(), [](const StructField& f) {
             return !f.min.empty() || !f.desc.empty() || !f.key.empty() || !f.group.empty();
@@ -663,10 +663,9 @@ private:
                        "\n// What it needs of the robot's hardware, in its own names and units. Its values are the "
                        "robot's\n// (robot.yaml hardware:, robot://<robot>/hardware), never this project's, so "
                        "FW_HARDWARE has no DEFAULT.\n") +
-                   (options ? "" : "// DESC(\"text\") is added to its fields by hand (fw/params.hpp).\n");
+                   (options ? "" : "// A field can have a DESC(\"text\") too (fw/params.hpp).\n");
         if (params && options) return " Its FW_PARAMS is the form of its YAML (fw/params.hpp).\n";
-        if (params)
-            return " RANGE(lo, hi), DESC(\"text\") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).\n";
+        if (params) return " Its FW_PARAMS can have RANGE(lo, hi), DESC(\"text\") and GROUP too (fw/params.hpp).\n";
         return " It is a port's or a resource's type as " + id + ".\n";
     }
 

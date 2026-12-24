@@ -1,339 +1,420 @@
-// Schema-driven Property Panel for Symbol Editor & Type Editor.
+// The right panel. For a block: the keys of the port, the handler or the block that is selected on the left. A struct is
+// built on the left: here are the few keys that its tables leave out, and what fw makes of it.
 // Security: 100% React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
 import { Icon } from "../../shared/icons";
-import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
-import { cloneJson, materializeHandlers, problemsAtPath, schemaFieldsFor } from "../shared/spec_model";
+import type { HandlerRow } from "../shared/spec_handlers";
+import { fitHandlers, handlerPath, periodOf, triggerNames, withPeriod } from "../shared/spec_handlers";
+import type { PortList, SpecSelection } from "../shared/spec_model";
+import {
+  createdTypeRef,
+  formatDurationValue,
+  PORT_LISTS,
+  portNames,
+  problemsAtPath,
+  withErrorFunction,
+} from "../shared/spec_model";
 import type {
   SourcePos,
-  SpecEditorMode,
+  SpecCheckResult,
+  SpecHandlerItem,
   SpecKind,
   SpecProblem,
-  SpecSchema,
   SpecServiceRow,
   SpecTypeRow,
 } from "../shared/spec_protocol";
-import { SchemaFieldControl } from "./spec_widgets";
+import type { SchemaFieldDescriptor, SpecContext } from "../shared/spec_schema";
+import { fitItem, itemFields, kindNote, kindsToMake, schemaFieldsFor, valueNote, withKey } from "../shared/spec_schema";
+import { FieldShell, NameInput, SchemaFieldControl, SearchableSelect } from "./spec_widgets";
 
-// Target on the Symbol Editor spec to backfill when the inline "New type…" sub-view completes.
-export type SubViewTarget =
-  | {
-      scope: "array";
-      arrayKey: "inputs" | "outputs" | "resources" | "calls" | "serves";
-      index: number;
-      propKey: "type" | "srv";
-      label: string;
-    }
-  | { scope: "block"; propKey: "params" | "srv"; label: string };
+type Spec = Record<string, unknown>;
 
-// A copy with the field set, or without it when there is no value
-function withField<T extends Record<string, unknown>>(item: T, name: string, value: unknown): T {
-  const next = { ...item, [name]: value };
-  if (value === undefined) delete next[name];
-  return next;
-}
+// What the inline "New type…" page makes a type for
+export type SubViewTarget = { label: string; kinds: SpecKind[] } & (
+  { list: PortList; index: number; key: "type" | "srv" } | { list: null; key: "params" }
+);
 
-const BLOCK_TOP_HANDLED_KEYS = new Set([
+const PORT_TITLES: Record<PortList, string> = {
+  inputs: "Input",
+  outputs: "Output",
+  resources: "Resource",
+  calls: "Call",
+  serves: "Serve",
+};
+export const PORT_LIST_OF = {
+  input: "inputs",
+  output: "outputs",
+  resource: "resources",
+  call: "calls",
+  serve: "serves",
+} as const;
+
+// Drawn elsewhere: in the symbol, in the Handlers table, in the bar at the top
+const BLOCK_ELSEWHERE = new Set(["fw_spec", "kind", "name", "file", "form", "handlers", ...Object.keys(PORT_LISTS)]);
+const HANDLER_ELSEWHERE = new Set(["kind", "triggers", "period", "catchup", "uses", "emits", "call", "serve"]);
+// On the left of a struct's page. A field's others (its unit, what it is, its key) are here.
+const STRUCT_ELSEWHERE = new Set([
   "fw_spec",
   "kind",
   "name",
   "file",
-  "form",
-  "inputs",
-  "outputs",
-  "resources",
-  "calls",
-  "serves",
-  "handlers",
-  "derived",
-]);
-
-const TYPE_TOP_HANDLED_KEYS = new Set([
-  "fw_spec",
-  "kind",
-  "name",
-  "file",
+  "namespace",
+  "id",
   "fields",
   "groups",
+  "wire",
+  "adapter",
+  "view",
+  "cow",
+  "tile",
+  "store",
   "values",
   "constants",
   "request",
   "response",
   "function",
-  "derived",
 ]);
-
-type PinArrayKey = "inputs" | "outputs" | "resources" | "calls" | "serves";
-
-const SELECTION_ARRAY_META: Record<
-  "input" | "output" | "resource" | "call" | "serve" | "group" | "constant",
-  { arrayKey: string; defName: string; titlePrefix: string; pinArrayKey?: PinArrayKey }
-> = {
-  input: { arrayKey: "inputs", defName: "input", titlePrefix: "Input", pinArrayKey: "inputs" },
-  output: { arrayKey: "outputs", defName: "output", titlePrefix: "Output", pinArrayKey: "outputs" },
-  resource: { arrayKey: "resources", defName: "resource", titlePrefix: "Resource", pinArrayKey: "resources" },
-  call: { arrayKey: "calls", defName: "call", titlePrefix: "Call", pinArrayKey: "calls" },
-  serve: { arrayKey: "serves", defName: "serve", titlePrefix: "Serve", pinArrayKey: "serves" },
-  group: { arrayKey: "groups", defName: "group", titlePrefix: "Group" },
-  constant: { arrayKey: "constants", defName: "constant", titlePrefix: "Constant" },
-};
+const FIELD_ELSEWHERE = new Set(["name", "type", "default", "init", "min", "max", "group"]);
 
 export interface SpecPropertyPanelProps {
-  activeMode: SpecEditorMode;
-  activeSpec: Record<string, unknown>;
-  activeSelection: SpecSelection;
-  kind: SpecKind;
-  schema: SpecSchema;
+  ctx: SpecContext;
+  block: boolean; // or a struct
+  selection: SpecSelection;
+  rows: readonly HandlerRow[]; // of the Handlers table
+  checked: SpecCheckResult | null;
+  packageName: string;
   types: readonly SpecTypeRow[];
   services: readonly SpecServiceRow[];
   problems: readonly SpecProblem[];
-  effectiveHandlers: readonly SpecHandlerItem[];
-  checkedSpec: Record<string, unknown> | null;
-  inSubView: boolean;
-  readOnly?: boolean;
-  wherePos?: SourcePos | null;
-  onJumpToSource?: (pos: SourcePos) => void;
+  readOnly: boolean;
+  wherePos: SourcePos | null;
+  onJumpToSource: (pos: SourcePos) => void;
   onSelect: (sel: SpecSelection) => void;
-  onUpdateSpec: (updater: (prev: Record<string, unknown>) => Record<string, unknown>) => void;
-  onUpdateArrayItem: (
-    key: string,
-    index: number,
-    updater: (item: Record<string, unknown>) => Record<string, unknown>,
-  ) => void;
-  onOpenSubViewForPin: (target: SubViewTarget, initialTypeKind: SpecKind) => void;
+  onUpdateSpec: (updater: (prev: Spec) => Spec) => void;
+  onRenamePort: (list: PortList, index: number, name: string) => void;
+  onChangeHandler: (row: HandlerRow, change: (h: SpecHandlerItem) => SpecHandlerItem) => void;
+  onNewType: (target: SubViewTarget) => void;
 }
 
-export function SpecPropertyPanel({
-  activeMode,
-  activeSpec,
-  activeSelection,
-  kind,
-  schema,
-  types,
-  services,
-  problems,
-  effectiveHandlers,
-  checkedSpec,
-  inSubView,
-  readOnly = false,
-  wherePos = null,
-  onJumpToSource,
-  onSelect,
-  onUpdateSpec,
-  onUpdateArrayItem,
-  onOpenSubViewForPin,
-}: SpecPropertyPanelProps) {
-  const jumpBtn =
-    wherePos && onJumpToSource ? (
-      <button
-        type="button"
-        className="se-btn se-btn-xs"
-        data-testid="btn-jump-where"
-        title={`Jump to source line ${wherePos.line}`}
-        onClick={() => onJumpToSource(wherePos)}
-      >
-        <span>Line {wherePos.line}</span>
-        <Icon name="externalLink" size={12} />
-      </button>
-    ) : null;
-  const bodyClass = `se-props-body${readOnly ? " se-readonly-body" : ""}`;
+// ---- What cannot be changed: as text ----
 
-  // 1) Array-item selections for Block pins (input / output / resource / call / serve) and Type entries (group / constant)
-  if (activeSelection.kind !== "block" && activeSelection.kind in SELECTION_ARRAY_META) {
-    const selKind = activeSelection.kind as keyof typeof SELECTION_ARRAY_META;
-    const selIndex = activeSelection.index;
-    const meta = SELECTION_ARRAY_META[selKind];
-    const list = (Array.isArray(activeSpec[meta.arrayKey]) ? activeSpec[meta.arrayKey] : []) as Record<
-      string,
-      unknown
-    >[];
-    const item = list[selIndex];
-    if (!item) return <div className="se-props-empty">Select an element to edit its properties</div>;
-    const fields = schemaFieldsFor(schema, meta.defName, kind);
-    const basePath = `/${meta.arrayKey}/${selIndex}`;
-    const backLabel = meta.pinArrayKey ? "Block" : kind;
-    return (
-      <>
-        <div className="se-props-head">
-          <span>
-            {meta.titlePrefix}: {String(item.name ?? "")}
-          </span>
-          <div className="se-banner-actions">
-            {jumpBtn}
-            <button type="button" className="se-btn se-btn-xs" onClick={() => onSelect({ kind: "block" })}>
-              {backLabel}
-            </button>
-          </div>
-        </div>
-        <div className={bodyClass}>
-          {fields.map((f) => (
-            <SchemaFieldControl
-              key={`${basePath}/${f.name}`}
-              field={f}
-              value={item[f.name]}
-              onChange={(v) => onUpdateArrayItem(meta.arrayKey, selIndex, (cur) => withField(cur, f.name, v))}
-              schema={schema}
-              kind={kind}
-              types={types}
-              services={services}
-              problems={problemsAtPath(problems, `${basePath}/${f.name}`)}
-              onNewType={
-                meta.pinArrayKey && (f.name === "type" || f.name === "srv") && !inSubView
-                  ? () =>
-                      onOpenSubViewForPin(
-                        {
-                          scope: "array",
-                          arrayKey: meta.pinArrayKey!,
-                          index: selIndex,
-                          propKey: f.name as "type" | "srv",
-                          label: `${selKind} "${String(item.name ?? "")}"`,
-                        },
-                        f.name === "srv" ? "service" : "type",
-                      )
-                  : undefined
-              }
-              testId={`prop-${selKind}-${f.name}`}
-            />
-          ))}
-        </div>
-      </>
-    );
-  }
+function Facts({ facts }: { facts: [string, string | undefined][] }) {
+  return (
+    <dl className="se-facts" data-testid="facts">
+      {facts.map(
+        ([key, value]) =>
+          value && (
+            <div key={key}>
+              <dt>{key}</dt>
+              <dd title={value}>{value}</dd>
+            </div>
+          ),
+      )}
+    </dl>
+  );
+}
 
-  // 2) Handler selection (materializes derived handlers before mutating)
-  if (activeSelection.kind === "handler") {
-    const item = effectiveHandlers[activeSelection.index];
-    if (!item) return <div className="se-props-empty">Select a handler to edit its properties</div>;
-    const fields = schemaFieldsFor(schema, "handler", kind).filter((f) => f.name !== "uses" && f.name !== "emits");
-    const basePath = `/handlers/${activeSelection.index}`;
-    return (
-      <>
-        <div className="se-props-head">
-          <span>Handler: {String(item.method ?? item.kind)}</span>
-          <div className="se-banner-actions">
-            {jumpBtn}
-            <button type="button" className="se-btn se-btn-xs" onClick={() => onSelect({ kind: "block" })}>
-              Block
-            </button>
-          </div>
-        </div>
-        <div className={bodyClass}>
-          {fields.map((f) => (
-            <SchemaFieldControl
-              key={`${basePath}/${f.name}`}
-              field={f}
-              value={item[f.name]}
-              onChange={(v) =>
-                onUpdateSpec((prev) => {
-                  const materialized = materializeHandlers(prev, checkedSpec);
-                  if (!materialized[activeSelection.index]) return prev;
-                  materialized[activeSelection.index] = withField(materialized[activeSelection.index], f.name, v);
-                  return { ...prev, handlers: materialized };
-                })
-              }
-              schema={schema}
-              kind={kind}
-              types={types}
-              services={services}
-              problems={problemsAtPath(problems, `${basePath}/${f.name}`)}
-              testId={`prop-handler-${f.name}`}
-            />
-          ))}
-        </div>
-      </>
-    );
-  }
-
-  // 3) Struct field selections (fields / request / response), driven 100% by `$defs.field` `x-fw-kinds`
-  if (activeSelection.kind === "field" || activeSelection.kind === "request" || activeSelection.kind === "response") {
-    const listKey = activeSelection.kind === "field" ? "fields" : activeSelection.kind;
-    const list = (Array.isArray(activeSpec[listKey]) ? activeSpec[listKey] : []) as Record<string, unknown>[];
-    const item = list[activeSelection.index];
-    if (!item) return <div className="se-props-empty">Select a field to edit its properties</div>;
-    const visibleFields = schemaFieldsFor(schema, "field", kind);
-    const basePath = `/${listKey}/${activeSelection.index}`;
-    return (
-      <>
-        <div className="se-props-head">
-          <span>Field: {String(item.name ?? "")}</span>
-          <div className="se-banner-actions">
-            {jumpBtn}
-            {!readOnly && (
-              <button
-                type="button"
-                className="se-btn se-btn-xs"
-                data-testid="prop-field-remove"
-                onClick={() => {
-                  const idx = activeSelection.index;
-                  onUpdateSpec((prev) => {
-                    const cur = Array.isArray(prev[listKey]) ? cloneJson(prev[listKey] as unknown[]) : [];
-                    cur.splice(idx, 1);
-                    return { ...prev, [listKey]: cur };
-                  });
-                  onSelect({ kind: "block" });
-                }}
-              >
-                Remove
-              </button>
-            )}
-            <button type="button" className="se-btn se-btn-xs" onClick={() => onSelect({ kind: "block" })}>
-              {kind}
-            </button>
-          </div>
-        </div>
-        <div className={bodyClass}>
-          {visibleFields.map((f) => (
-            <SchemaFieldControl
-              key={`${basePath}/${f.name}`}
-              field={f}
-              value={item[f.name]}
-              onChange={(v) => onUpdateArrayItem(listKey, activeSelection.index, (cur) => withField(cur, f.name, v))}
-              schema={schema}
-              kind={kind}
-              types={types}
-              services={services}
-              problems={problemsAtPath(problems, `${basePath}/${f.name}`)}
-              testId={`prop-field-${f.name}`}
-            />
-          ))}
-        </div>
-      </>
-    );
-  }
-
-  // 4) Default: Block or Type body properties (all from the schema, so a newer fw's optional keys show too)
-  const skip = activeMode === "symbol" ? BLOCK_TOP_HANDLED_KEYS : TYPE_TOP_HANDLED_KEYS;
-  const bodyFields = schemaFieldsFor(schema, "spec", kind).filter((f) => !skip.has(f.name));
+function Panel({
+  title,
+  note,
+  props,
+  children,
+}: {
+  title: string;
+  note?: string;
+  props: SpecPropertyPanelProps;
+  children?: React.ReactNode;
+}) {
+  const { selection, wherePos, readOnly, onJumpToSource, onSelect } = props;
   return (
     <>
       <div className="se-props-head">
-        <span>{activeMode === "symbol" ? `Block Properties (${kind})` : `Type Properties (${kind})`}</span>
-        {jumpBtn}
+        <span>{title}</span>
+        <div className="se-banner-actions">
+          {wherePos && (
+            <button
+              type="button"
+              className="se-btn se-btn-xs"
+              data-testid="btn-jump-where"
+              title={`Jump to source line ${wherePos.line}`}
+              onClick={() => onJumpToSource(wherePos)}
+            >
+              <span>Line {wherePos.line}</span>
+              <Icon name="externalLink" size={12} />
+            </button>
+          )}
+          {selection.kind !== "block" && (
+            <button type="button" className="se-btn se-btn-xs" onClick={() => onSelect({ kind: "block" })}>
+              {props.block ? "Block" : props.ctx.kind}
+            </button>
+          )}
+        </div>
       </div>
-      <div className={bodyClass}>
-        {bodyFields.map((f) => (
-          <SchemaFieldControl
-            key={`block/${kind}/${f.name}`}
-            field={f}
-            value={activeSpec[f.name]}
-            onChange={(v) => onUpdateSpec((prev) => withField(prev, f.name, v))}
-            schema={schema}
-            kind={kind}
-            types={types}
-            services={services}
-            problems={problemsAtPath(problems, `/${f.name}`)}
-            onNewType={
-              activeMode === "symbol" && (f.name === "params" || f.name === "srv")
-                ? () =>
-                    onOpenSubViewForPin(
-                      { scope: "block", propKey: f.name as "params" | "srv", label: `${kind}.${f.name}` },
-                      f.name === "srv" ? "service" : "params",
-                    )
-                : undefined
-            }
-            testId={`prop-block-${f.name}`}
-          />
-        ))}
+      <div className={`se-props-body${readOnly ? " se-readonly-body" : ""}`}>
+        {note && <div className="se-props-note">{note}</div>}
+        {children}
       </div>
     </>
   );
+}
+
+// ---- A block ----
+
+function PortPanel({ list, index, props }: { list: PortList; index: number; props: SpecPropertyPanelProps }) {
+  const { ctx, types, services, problems, onUpdateSpec, onRenamePort, onNewType } = props;
+  const object = PORT_LISTS[list];
+  const port = (ctx.spec[list] as Spec[] | undefined)?.[index];
+  if (!port) return <BlockPanel {...props} />;
+  const path = `/${list}/${index}`;
+  const name = String(port.name ?? "");
+  const change = (f: SchemaFieldDescriptor, value: unknown) =>
+    onUpdateSpec((prev) => {
+      const ports = [...(prev[list] as Spec[])];
+      ports[index] = fitItem({ ...ctx, spec: prev }, object, withKey(ports[index], f.name, value));
+      return fitHandlers({ ...prev, [list]: ports });
+    });
+  // Which handlers may run without it is in their table
+  const fields = itemFields(ctx, object, port).filter((f) => f.name !== "optional");
+  return (
+    <Panel title={`${PORT_TITLES[list]}: ${name}`} props={props}>
+      {fields.map((f) => {
+        const said = problemsAtPath(problems, `${path}/${f.name}`);
+        const testId = `prop-${object}-${f.name}`;
+        if (f.name === "name")
+          return (
+            <FieldShell key={path} label="name" clause={f.clause} problems={said}>
+              <NameInput
+                value={name}
+                taken={portNames(ctx.spec).filter((n) => n !== name)}
+                onChange={(next) => onRenamePort(list, index, next)}
+                testId={testId}
+              />
+            </FieldShell>
+          );
+        const kinds = kindsToMake(f.takes);
+        const target = { list, index, key: f.name as "type" | "srv", label: `${object} "${name}"`, kinds };
+        return (
+          <SchemaFieldControl
+            key={`${path}/${f.name}`}
+            ctx={ctx}
+            field={f}
+            value={port[f.name]}
+            onChange={(v) => change(f, v)}
+            types={types}
+            services={services}
+            problems={said}
+            onNewType={f.widget === "type" && kinds.length > 0 ? () => onNewType(target) : undefined}
+            testId={testId}
+          />
+        );
+      })}
+    </Panel>
+  );
+}
+
+function HandlerPanel({ row, props }: { row: HandlerRow; props: SpecPropertyPanelProps }) {
+  const { ctx, types, services, problems, onSelect, onChangeHandler } = props;
+  const h = row.handler;
+  const path = handlerPath(row);
+  const change = (key: string, value: unknown) => onChangeHandler(row, (cur) => withKey(cur, key, value));
+  const fields = itemFields(ctx, "handler", h)
+    .filter((f) => !HANDLER_ELSEWHERE.has(f.name))
+    // A function and operator() have no name of their own; a data handler's MAX_WAIT is its input's
+    .filter(
+      (f) => !(f.name === "method" && row.single) && !(f.name === "max_wait" && h.kind === "data" && !h.max_wait),
+    );
+  return (
+    <Panel title={`Handler: ${row.method}`} note={valueNote(ctx.schema, "handler", "kind", h.kind)} props={props}>
+      <Facts
+        facts={[
+          [
+            "runs on",
+            [h.kind, h.call ?? h.serve ?? (h.kind === "data" ? h.triggers?.[0] : "")].filter(Boolean).join(" "),
+          ],
+          ["period", h.kind === "period" ? formatDurationValue(periodOf(ctx.spec)?.period) : ""],
+        ]}
+      />
+      {h.kind === "period" && (
+        <button type="button" className="se-link-btn" onClick={() => onSelect({ kind: "block" })}>
+          The period is the block&apos;s
+        </button>
+      )}
+      {h.kind === "emergency" && (
+        <FieldShell label="trigger" problems={path ? problemsAtPath(problems, `${path}/triggers`) : []}>
+          <SearchableSelect
+            testId="prop-handler-trigger"
+            value={h.triggers?.[0] ?? ""}
+            options={triggerNames(ctx.spec).map((n) => ({ value: n, label: n }))}
+            placeholder="— choose —"
+            onChange={(v) => change("triggers", [v])}
+          />
+        </FieldShell>
+      )}
+      {fields.map((f) =>
+        f.name === "method" ? (
+          <FieldShell key="method" label="method" problems={path ? problemsAtPath(problems, `${path}/method`) : []}>
+            <input
+              type="text"
+              className="se-input se-input-mono"
+              data-testid="prop-handler-method"
+              placeholder={row.method}
+              value={row.own >= 0 ? (h.method ?? "") : ""}
+              onChange={(e) => change("method", e.target.value || undefined)}
+            />
+          </FieldShell>
+        ) : (
+          <SchemaFieldControl
+            key={`${row.key}/${f.name}`}
+            ctx={ctx}
+            field={f}
+            value={h[f.name]}
+            onChange={(v) => change(f.name, v)}
+            types={types}
+            services={services}
+            problems={path ? problemsAtPath(problems, `${path}/${f.name}`) : []}
+            testId={`prop-handler-${f.name}`}
+          />
+        ),
+      )}
+    </Panel>
+  );
+}
+
+// What a kind has to be told outside the block editor
+const TOPICS_IN_GRAPH = "The topic of each port is chosen on the block in a graph.";
+const SERVICE_IN_GRAPH = "The service's name is chosen on the block in a graph.";
+const KIND_HINTS: Record<string, string> = {
+  mcap_driver: "Its recording and the topic of each output are chosen on the block in a graph.",
+  ros_input: TOPICS_IN_GRAPH,
+  ros_output: TOPICS_IN_GRAPH,
+  ros_service_in: SERVICE_IN_GRAPH,
+  ros_service_out: SERVICE_IN_GRAPH,
+};
+
+// Of the block itself: none for a kind that is all in its ports
+export function blockFields(ctx: SpecContext): SchemaFieldDescriptor[] {
+  return itemFields(ctx, "spec", ctx.spec).filter((f) => !BLOCK_ELSEWHERE.has(f.name));
+}
+
+function BlockPanel(props: SpecPropertyPanelProps) {
+  const { ctx, types, services, problems, onUpdateSpec, onNewType } = props;
+  const { spec, kind } = ctx;
+  return (
+    <Panel title={kind} note={kindNote(ctx.schema, kind)} props={props}>
+      {KIND_HINTS[kind] && <div className="se-props-note">{KIND_HINTS[kind]}</div>}
+      {blockFields(ctx).map((f) => {
+        const said = problemsAtPath(problems, `/${f.name}`);
+        const testId = `prop-block-${f.name}`;
+        if (f.name === "on_error")
+          return (
+            <FieldShell key={f.name} label={f.name} clause={f.clause} problems={said}>
+              <label className="se-check-label">
+                <input
+                  type="checkbox"
+                  data-testid={testId}
+                  checked={Boolean(spec.on_error)}
+                  onChange={(e) => onUpdateSpec((prev) => withErrorFunction(prev, e.target.checked))}
+                />
+                <span>{f.description}</span>
+              </label>
+            </FieldShell>
+          );
+        const period = f.name === "period";
+        const target: SubViewTarget = {
+          list: null,
+          key: "params",
+          label: `${kind}.params`,
+          kinds: kindsToMake(f.takes),
+        };
+        return (
+          <SchemaFieldControl
+            key={`${kind}/${f.name}`}
+            ctx={ctx}
+            field={f}
+            value={period ? periodOf(spec) : spec[f.name]}
+            onChange={(v) =>
+              onUpdateSpec((prev) => (period ? withPeriod(prev, v as Spec | undefined) : withKey(prev, f.name, v)))
+            }
+            types={types}
+            services={services}
+            problems={said}
+            onNewType={f.name === "params" ? () => onNewType(target) : undefined}
+            testId={testId}
+          />
+        );
+      })}
+    </Panel>
+  );
+}
+
+// ---- A struct ----
+
+const FIELD_LISTS = { field: "fields", request: "request", response: "response" } as const;
+
+function StructPanel(props: SpecPropertyPanelProps) {
+  const { ctx, selection, checked, packageName, types, services, problems, onUpdateSpec } = props;
+  const { spec, kind, schema } = ctx;
+  const list = selection.kind in FIELD_LISTS ? FIELD_LISTS[selection.kind as keyof typeof FIELD_LISTS] : null;
+  const index = "index" in selection ? selection.index : -1;
+  const field = list ? (spec[list] as Spec[] | undefined)?.[index] : undefined;
+  // A FW_HARDWARE field always has a unit: it is a column of the table
+  const more = schemaFieldsFor(schema, "field", kind).filter(
+    (f) => !FIELD_ELSEWHERE.has(f.name) && !(kind === "hardware" && f.name === "unit"),
+  );
+  const control = (f: SchemaFieldDescriptor, item: Spec, path: string, what: string, change: (v: unknown) => void) => (
+    <SchemaFieldControl
+      key={`${path}/${f.name}`}
+      ctx={ctx}
+      field={f}
+      value={item[f.name]}
+      onChange={change}
+      types={types}
+      services={services}
+      problems={problemsAtPath(problems, `${path}/${f.name}`)}
+      testId={`prop-${what}-${f.name}`}
+    />
+  );
+  if (list && field && more.length > 0)
+    return (
+      <Panel title={`Field: ${String(field.name)}`} props={props}>
+        {more.map((f) =>
+          control(f, field, `/${list}/${index}`, "field", (v) =>
+            onUpdateSpec((prev) => ({
+              ...prev,
+              [list]: (prev[list] as Spec[]).map((x, i) => (i === index ? withKey(x, f.name, v) : x)),
+            })),
+          ),
+        )}
+      </Panel>
+    );
+  const ref = createdTypeRef(spec, packageName);
+  const cpp = (ref?.cpp ?? ref?.id)?.replaceAll("/", "::");
+  return (
+    <Panel title={kind} note={kindNote(schema, kind)} props={props}>
+      <Facts
+        facts={[
+          ["type ID", ref?.id],
+          ["C++", cpp === ref?.id ? undefined : cpp],
+          ["file", checked?.spec?.file as string | undefined],
+        ]}
+      />
+      {schemaFieldsFor(schema, "spec", kind)
+        .filter((f) => !STRUCT_ELSEWHERE.has(f.name))
+        .map((f) => control(f, spec, "", "block", (v) => onUpdateSpec((prev) => withKey(prev, f.name, v))))}
+    </Panel>
+  );
+}
+
+export function SpecPropertyPanel(props: SpecPropertyPanelProps) {
+  const { selection, rows } = props;
+  if (!props.block) return <StructPanel {...props} />;
+  if (selection.kind in PORT_LIST_OF && "index" in selection)
+    return (
+      <PortPanel
+        list={PORT_LIST_OF[selection.kind as keyof typeof PORT_LIST_OF]}
+        index={selection.index}
+        props={props}
+      />
+    );
+  const row = selection.kind === "handler" && rows.find((r) => r.key === selection.key);
+  return row ? <HandlerPanel row={row} props={props} /> : <BlockPanel {...props} />;
 }

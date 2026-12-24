@@ -65,7 +65,9 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 查看選取的東西 | 點選 block、resource 或群組：右上角的 **Details** 列顯示它的名稱，預設收合。點這一列打開細節面板；打開之後，之後選取的東西也都顯示細節，直到再次收起 |
 | 接上 URI | 在埠上按右鍵，選 `Connect a URI...` |
 | 替換 block | 在 block 上按右鍵，選 `Replace block...` |
-| 建立新 block | 面板的 `New block…`，依序回答種類、名稱、各埠的名稱與型別；完成後執行 `fw scaffold` 並開啟產生的檔案，可選擇立即建置。algorithm 的加埠選單有「Add an output to a device」（送給 device 寫的值），加了之後才出現緊急停止的輸入，最後問各命令的 watchdog；在畫布上從連線產生檔案時，接到 device 的輸出自動算是這種輸出；device 只問它讀的輸出、它寫的輸入與參數，再問讀取的預設週期。種類 parameters、type 與 hardware 寫出結構的標頭，不建置；hardware 的欄位可以直接選機器人的項目，robot 節點的 `New struct…` 也是同一組問題 |
+| 建立新 block 或型別 | 面板的 `New block…`：先選種類，再到[區塊編輯器](#區塊編輯器)完成。種類包含 block（`algorithm`、`device`、`driver`、`mcap_driver`、`fs_plugin`、ROS 邊界）、行為樹（`tree`）、型別（`type`、`params`、`hardware`、`enum`、`msg`、`service`、`file_validator`），以及只存在於世界的感測器 |
+| 修改 block 的埠與選項 | 在 block 上按右鍵，選 `Edit block…`（[修改既有的 block](#修改既有的-block)） |
+| 選擇要重播的錄製檔 | mcap driver 拖進框時詢問播放哪個檔、每個輸出播放哪個 topic；之後在詳情面板按 `Change…`，或按右鍵選 `Recording and topics...`（[重播](../concepts/recording.md#重播)） |
 | 建立控制迴圈的 group | 選取 group 的成員（device 與 algorithm），右鍵或工具列的 `New group`，回答名稱、週期與選填的設定；不能組成 group 時立即說明原因。group 在圖上收合成一個節點：拖曳它一起移動成員，把 block 拖到它上面即加入，點它開啟詳情面板，雙擊開啟只有成員的分頁，在那裡的詳情面板按 `Take out` 移出，按 Ctrl+S（Cmd+S）儲存整張圖（[控制迴圈](../concepts/control-loop.md#在編輯器裡建立)） |
 | 加入行為樹 | 面板的「tree」一組列出 `graphs/` 下的樹檔，拖入框內。雙擊 tree block 開啟樹分頁 |
 | 檢視問題 | Problems 面板，或畫布右上角的問題清單 |
@@ -76,16 +78,74 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 建置 | 工具列的 **Build**，或命令面板的 `fw: Build`：對專案的套件執行 `colcon build`，輸出在 Output 的 fw build。建置成功時會跳出通知，直到手動關閉。第一次建置之前，畫布上方的提示列與 palette 也提供這個按鈕 |
 | 匯出 launch 檔 | 命令面板的 `fw: Export the launch file` |
 
-畫布與文字是同一份檔案的兩種檢視，版面另存於 `<圖>.layout.json`，Real 與 Sim 各一份（Sim 的在 `sim` 一節，和 Real 相同時不寫），建議納入版本控制。執行中修改圖不會生效，畫布會提示目前執行的不是這份內容，需要重新 Run。已存在的 block 不能在畫布上增減埠，因為那是修改 C++ 原始碼。
+畫布與文字是同一份檔案的兩種檢視，版面另存於 `<圖>.layout.json`，Real 與 Sim 各一份（Sim 的在 `sim` 一節，和 Real 相同時不寫），建議納入版本控制。執行中修改圖不會生效，畫布會提示目前執行的不是這份內容，需要重新 Run。block 的埠宣告在 C++ 原始碼中，不在圖檔裡：以 `Edit block…` 修改，重新建置後畫布才會改變。
 
 `*.tree.yaml` 以樹分頁開啟，有兩種視圖並共用選取與復原：**控制視圖**顯示節點的階層，可從面板拖入節點、拖動以調整順序；**資料視圖**顯示鍵與埠之間的接線。樹的介面可以完全在此編輯：
 
 - 工具列的「+ input」「+ output」新增對外的輸入與輸出，依序詢問名稱、型別與 `mode`。
 - 在資料視圖選取一個鍵，於詳情面板修改它的型別、`mode`、佇列、初值，或變更它的角色（樹內的鍵、blackboard、輸入、輸出）。
 - 未選取任何東西時，詳情面板顯示 `tick` 與 `sync` 的設定。
-- 樹分頁面板的 `New block…` 建立新的 BT algorithm。
+- 樹分頁面板的 `New block…` 建立新的 BT algorithm：選擇它的種類，在[區塊編輯器](#區塊編輯器)完成，建置後即出現在面板上。
 - XML 的匯入與匯出分別在命令面板的 `fw: Import BehaviorTree.CPP XML...` 與樹分頁「…」選單的 `fw: Export as BehaviorTree.CPP XML`。
 
 圖執行時，畫布與樹分頁都依狀態著色，tree block 的標題顯示根節點已經 RUNNING 的時間。
+
+### 區塊編輯器
+
+建立 block 與型別、修改既有的註冊，都在同一個頁面。它編輯的是一份 [spec](spec.md)，每次變更都交給 `fw spec check` 檢查，因此頁面上的選項、錯誤與預覽和命令列一致。
+
+| 開啟的地方 | 得到 |
+|---|---|
+| 畫布面板的 `New block…` | 所選種類的新 block 或型別 |
+| 樹分頁面板的 `New block…` | 新的 BT algorithm |
+| robot 節點的 `New struct…` | 新的 `hardware` 結構，機器人的項目可以逐一或全部加入 |
+| 檔案總管中 **fw Library** 各群組的 `New…` | 該群組的種類 |
+| block 沒有原始碼時，右鍵的 `Create this block's source file` | 新的 block，埠依圖上的連線預先填好 |
+| block 右鍵的 `Edit block…`；原始碼中註冊上方的 `Edit in fw Block Editor` | 既有的 block 或型別 |
+
+- **左側是要建立的東西**：block 的輸入、輸出、資源、呼叫與服務，或結構的欄位，在此加入與移除。
+- **右側編輯左側選取的那一項**：一個埠、一個 handler，或 block 本身（點它的標題）。結構的欄位直接在左側的表格編輯，右側只有表格放不下的設定。
+- **選項固定的都是選單**，較長的附搜尋列。型別選單列出 `fw types` 的型別，包含專案裡尚未建置的；`New type…` 當場建立一個，清單上沒有的以 `C++ type…` 寫出 C++ 名稱。
+- **不能改的只以文字顯示**：型別 ID 一律是 `<套件>/<名稱>`，命名空間一律是套件的，檔案的位置由種類與名稱決定。
+- 下方的 **Problems** 列出錯誤與警告，點一則即跳到它的欄位；**Preview** 是將寫出的檔案全文；**Build** 列出將補進 `CMakeLists.txt` 與 `package.xml` 的套件。
+
+有錯誤時不能建立。只有警告時可以：那是還沒決定的部分，fw 寫成 `TODO_` 開頭的名稱，修改後才能編譯。`Create` 只寫檔，是 block 時再詢問是否建置；`Create & Build` 直接建置。從畫布建立的 block 建置成功後放進圖裡，ROS 邊界與 mcap driver 先詢問它們的綁定。
+
+#### Handlers 表
+
+每一列是一個處理函式，附上 fw 寫出的簽名；每一欄是一個埠。
+
+| 記號 | 意義 |
+|---|---|
+| `trig` | 這個埠啟動它 |
+| `U` | 使用這個埠（`USES`）：`latest` 輸入、資源或呼叫埠 |
+| `?` | 沒有值時也執行，參數寫成 `fw::Optional` |
+| `E` | 可以送出（`EMITS`） |
+
+由埠、週期或服務而來的 handler 隨它們出現與消失，沒有移除鈕；其他的（`ON_EOS`、生命週期等）以 `+ Handler` 加入，選單只列出還能加的。沒有 handler 使用的埠會提示在表格下方。名稱留空時由 fw 命名。
+
+#### 型別離開框時
+
+型別可以只是 C++ 結構。要跨框或錄製時才需要對應的 `.msg`（[資料型別](../concepts/types.md)），在 **Outside its box** 三選一：
+
+| 選項 | fw 寫出 |
+|---|---|
+| Stays in its box | 只有結構與註冊 |
+| Crosses boxes as a .msg | 標頭裡再加上 TypeAdapter：兩個方向的轉換函式，內容待填 |
+| Stays in its box; a tap records it as a .msg | `types/<snake>.cpp` 裡的 `VIEW` 函式，由型別算出那個 `.msg`，內容待填 |
+
+#### 修改既有的 block
+
+頁面讀出原始碼中的註冊，**Diff** 顯示每個檔案將變更的內容，按 `Apply` 才寫入。fw 只改寫變更的部分，處理函式的本體一律保留：
+
+| 變更 | 結果 |
+|---|---|
+| 加入埠或 handler、改選項、埠改名（圖、樹檔與版面一併更新） | 自動完成 |
+| 移除埠、`trigger` 與 `latest` 互換 | 註冊與簽名自動改寫；本體中仍用到它的地方要手動修改，頁面列出位置 |
+| 種類、名稱、function 與 class 互換 | 在原始碼中修改，頁面只顯示 |
+
+已安裝套件的 block、內建 block，以及 fw 讀不懂的註冊，以唯讀開啟並說明原因。
+
+### 安裝
 
 編輯器與 viewer 在新專案的 Dev Container 中已經安裝。本機（以 Remote SSH 工作時是那台主機）只裝 fw-host：它的 `fw: New project…` 建立專案、管理本機的 fw 映像、改專案的 fw 版本。要在容器之外回放錄製檔時，另以 `code --install-extension` 在本機安裝 viewer；安裝、更新、確認與移除的指令見 [A0.2 擴充功能](../example/a0-start.md#a02-擴充功能)。

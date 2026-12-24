@@ -11,9 +11,9 @@ The editor's palette, its type list, its port type checks, and `fw check` are al
 Consequently:
 
 - A newly written block appears in the palette only after it is built and `source install/setup.bash` has run. The editor's `Build now` and the toolbar's build button do exactly this.
-- Only built blocks can be placed on the canvas; there are no draft blocks. A block that does not exist yet is first generated as a compilable skeleton with `New block…` (that is, `fw scaffold`).
+- Only built blocks can be placed on the canvas; there are no draft blocks. A block that does not exist yet is created with `New block…`: its ports and handlers are described in the [block editor](../reference/tools.md#the-block-editor), and fw writes a skeleton that compiles.
 - Besides the types in the manifest, `fw types` lists types declared in headers under the project's `params/` and `types/` that are not built yet (marked `(not built)`), so a newly generated parameter struct or type can be selected immediately.
-- Ports cannot be added to or removed from an existing block on the canvas: ports are declared in C++ source, and changing them means changing code.
+- A block's ports are declared in its C++ source, not in the graph file. `Edit block…` changes its registration in the block editor and leaves the handlers' bodies as they are; the canvas follows once the package is built again.
 
 ## Graph files and the canvas
 

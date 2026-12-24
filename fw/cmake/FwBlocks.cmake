@@ -148,7 +148,13 @@ function(_fw_add_blocks_impl)
     add_library(${lib} MODULE "${empty_stub}")
   endif()
   target_include_directories(${lib} PRIVATE ${FW_SOURCE_DIR} ${fw_inc_stage})
-  fw_link_unique(${lib} PRIVATE ${types_lib} fw::core ${FW_LIBRARIES})
+  # What the types library's sources register (a file validator) is there once it is loaded: it stays linked when no
+  # block calls into it, which --as-needed, the default of Ubuntu's compiler, would drop
+  set(types_link ${types_lib})
+  if(type_sources AND NOT APPLE)
+    set(types_link -Wl,--push-state,--no-as-needed ${types_lib} -Wl,--pop-state)
+  endif()
+  fw_link_unique(${lib} PRIVATE ${types_link} fw::core ${FW_LIBRARIES})
   set_target_properties(${lib} PROPERTIES
     INSTALL_RPATH "$ORIGIN/..;$ORIGIN"
     INSTALL_RPATH_USE_LINK_PATH TRUE

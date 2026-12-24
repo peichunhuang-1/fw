@@ -3,21 +3,27 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../shared/icons";
-import type { DurationUnit, SchemaFieldDescriptor } from "../shared/spec_model";
+import type { FieldShape, FieldTypeGroup } from "../shared/spec_fields";
 import {
-  fieldKindCapabilities,
-  fieldTypeCandidatesForKind,
-  formatDurationValue,
-  formatFieldValueInput,
-  FW_UNITS,
+  fieldShapes,
+  formatFieldType,
+  formatFieldValue,
   isCppExpr,
+  parseFieldType,
+  parseFieldValue,
+} from "../shared/spec_fields";
+import type { DurationUnit } from "../shared/spec_model";
+import {
+  formatDurationValue,
+  FW_UNITS,
   parseDurationText,
-  parseFieldValueInput,
-  schemaFieldsFor,
+  serviceRef,
   splitDurationNs,
   UNIT_NS,
 } from "../shared/spec_model";
-import type { SpecKind, SpecProblem, SpecSchema, SpecServiceRow, SpecTypeRow } from "../shared/spec_protocol";
+import type { SpecKind, SpecProblem, SpecServiceRow, SpecTypeRow } from "../shared/spec_protocol";
+import type { SchemaChoice, SchemaFieldDescriptor, SpecContext } from "../shared/spec_schema";
+import { fitItem, itemFields, servicesTaken, typesTaken, withKey } from "../shared/spec_schema";
 
 // ---- Inline JSX SVG pin icons (no innerHTML / external assets) ----
 
@@ -80,7 +86,7 @@ export function OutputPinIcon({ device }: { device?: boolean }) {
 
 // ---- Field wrapper with x-fw-clause, description, and inline pointer problems ----
 
-function FieldShell({
+export function FieldShell({
   label,
   clause,
   description,
@@ -110,12 +116,37 @@ function FieldShell({
   );
 }
 
-// ---- Searchable Select Combobox (auto-enables search when options exceed threshold, default 10) ----
+// ---- A box whose text is read into a value ----
+
+// What is typed stays as it is typed while it says the value, or nothing yet ("0." and "-" on the way to a number);
+// leaving the box shows the value.
+function useTyped<T>(
+  value: T | undefined,
+  format: (v: T) => string,
+  parse: (text: string) => T | undefined | null, // undefined: no value; null: none yet, and nothing is told
+  onChange: (v: T | undefined) => void,
+) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const said = draft === null ? null : parse(draft);
+  const stays = draft !== null && (said === null || JSON.stringify(said) === JSON.stringify(value));
+  return {
+    value: stays ? draft : value === undefined ? "" : format(value),
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+      const text = e.target.value;
+      setDraft(text);
+      const next = parse(text);
+      if (next !== null) onChange(next);
+    },
+    onBlur: () => setDraft(null),
+  };
+}
+
+// ---- A menu, with a search box when it is long ----
 
 export interface SearchableSelectOption {
   value: string;
   label: string;
-  searchText?: string;
+  note?: string; // what it is, under its name; searched too
 }
 
 export interface SearchableSelectGroup {
@@ -131,6 +162,7 @@ export function SearchableSelect({
   emptyLabel,
   includeEmptyOption = true,
   footerActions,
+  other,
   placeholder,
   searchPlaceholder = "Search",
   searchThreshold = 10,
@@ -147,6 +179,7 @@ export function SearchableSelect({
   emptyLabel?: string;
   includeEmptyOption?: boolean;
   footerActions?: readonly SearchableSelectOption[];
+  other?: (typed: string) => boolean; // whether a value that is not listed can be given by its text
   placeholder?: string;
   searchPlaceholder?: string;
   searchThreshold?: number;
@@ -176,7 +209,7 @@ export function SearchableSelect({
     return count;
   }, [groups, options]);
 
-  const showSearch = totalOptions > searchThreshold;
+  const showSearch = totalOptions > searchThreshold || Boolean(other);
 
   const selectedLabel = useMemo(() => {
     if (!value) return placeholder ?? emptyLabel ?? "— select —";
@@ -202,7 +235,7 @@ export function SearchableSelect({
   const matchesOption = useCallback(
     (opt: SearchableSelectOption, groupLabel = ""): boolean => {
       if (tokens.length === 0) return true;
-      const hay = `${opt.label} ${opt.value} ${opt.searchText ?? ""} ${groupLabel}`.toLowerCase();
+      const hay = `${opt.label} ${opt.value} ${opt.note ?? ""} ${groupLabel}`.toLowerCase();
       return tokens.every((tok) => hay.includes(tok));
     },
     [tokens],
@@ -220,20 +253,19 @@ export function SearchableSelect({
     return out;
   }, [groups, matchesOption]);
 
+  const typed = query.trim();
+  const asTyped = useMemo<SearchableSelectOption | null>(() => {
+    if (!typed || !other?.(typed)) return null;
+    const listed = [...(options ?? []), ...(groups ?? []).flatMap((g) => g.options)].some((o) => o.value === typed);
+    return listed ? null : { value: typed, label: `Use “${typed}”` };
+  }, [typed, other, options, groups]);
+
+  // Every entry in the order it is drawn in
   const visibleItems = useMemo(() => {
-    const items: SearchableSelectOption[] = [];
-    if (emptyLabel && includeEmptyOption && tokens.length === 0) {
-      items.push({ value: "", label: emptyLabel });
-    }
-    for (const o of filteredFlat) items.push(o);
-    for (const g of filteredGroups) {
-      for (const o of g.options) items.push(o);
-    }
-    if (footerActions) {
-      for (const a of footerActions) items.push(a);
-    }
-    return items;
-  }, [emptyLabel, includeEmptyOption, tokens.length, filteredFlat, filteredGroups, footerActions]);
+    const empty = emptyLabel && includeEmptyOption && tokens.length === 0 ? [{ value: "", label: emptyLabel }] : [];
+    const grouped = filteredGroups.flatMap((g) => g.options);
+    return [...empty, ...filteredFlat, ...grouped, ...(asTyped ? [asTyped] : []), ...(footerActions ?? [])];
+  }, [emptyLabel, includeEmptyOption, tokens.length, filteredFlat, filteredGroups, asTyped, footerActions]);
 
   const computePosition = useCallback(() => {
     const el = triggerRef.current;
@@ -369,7 +401,26 @@ export function SearchableSelect({
     }
   };
 
-  let flatCursor = 0;
+  let drawn = 0;
+  const entry = (opt: SearchableSelectOption, look = "") => {
+    const idx = drawn++;
+    const selected = value === opt.value ? " se-combo-opt-selected" : "";
+    return (
+      <button
+        key={`${idx}:${opt.value}`}
+        type="button"
+        role="option"
+        data-value={opt.value}
+        aria-selected={value === opt.value}
+        className={`se-combo-opt${look}${selected}${activeIdx === idx ? " se-combo-opt-active" : ""}`}
+        onMouseEnter={() => setActiveIdx(idx)}
+        onClick={() => selectValue(opt.value)}
+      >
+        <span className="se-combo-opt-label">{opt.label}</span>
+        {opt.note && <span className="se-combo-opt-note">{opt.note}</span>}
+      </button>
+    );
+  };
 
   return (
     <div ref={rootRef} className="se-combo" data-testid={testId} data-searchable-select="true" data-value={value}>
@@ -432,90 +483,22 @@ export function SearchableSelect({
             )}
 
             <div className="se-combo-list">
-              {emptyLabel &&
-                includeEmptyOption &&
-                tokens.length === 0 &&
-                (() => {
-                  const idx = flatCursor++;
-                  return (
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={value === ""}
-                      className={`se-combo-opt ${value === "" ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
-                      onMouseEnter={() => setActiveIdx(idx)}
-                      onClick={() => selectValue("")}
-                    >
-                      {emptyLabel}
-                    </button>
-                  );
-                })()}
-
-              {filteredFlat.map((opt) => {
-                const idx = flatCursor++;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="option"
-                    data-value={opt.value}
-                    aria-selected={value === opt.value}
-                    className={`se-combo-opt ${value === opt.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
-                    onMouseEnter={() => setActiveIdx(idx)}
-                    onClick={() => selectValue(opt.value)}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-
+              {emptyLabel && includeEmptyOption && tokens.length === 0 && entry({ value: "", label: emptyLabel })}
+              {filteredFlat.map((opt) => entry(opt))}
               {filteredGroups.map((g) => (
                 <div key={g.label} className="se-combo-group">
                   <div className="se-combo-group-label">{g.label}</div>
-                  {g.options.map((opt) => {
-                    const idx = flatCursor++;
-                    return (
-                      <button
-                        key={`${g.label}:${opt.value}`}
-                        type="button"
-                        role="option"
-                        data-value={opt.value}
-                        aria-selected={value === opt.value}
-                        className={`se-combo-opt ${value === opt.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
-                        onMouseEnter={() => setActiveIdx(idx)}
-                        onClick={() => selectValue(opt.value)}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
+                  {g.options.map((opt) => entry(opt))}
                 </div>
               ))}
-
-              {filteredFlat.length === 0 && filteredGroups.length === 0 && tokens.length > 0 && (
+              {filteredFlat.length === 0 && filteredGroups.length === 0 && tokens.length > 0 && !asTyped && (
                 <div className="se-combo-empty">No matching options</div>
               )}
+              {asTyped && entry(asTyped)}
             </div>
 
             {footerActions && footerActions.length > 0 && (
-              <div className="se-combo-footer">
-                {footerActions.map((act) => {
-                  const idx = flatCursor++;
-                  return (
-                    <button
-                      key={act.value}
-                      type="button"
-                      role="option"
-                      aria-selected={value === act.value}
-                      className={`se-combo-opt se-combo-opt-action ${value === act.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
-                      onMouseEnter={() => setActiveIdx(idx)}
-                      onClick={() => selectValue(act.value)}
-                    >
-                      {act.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <div className="se-combo-footer">{footerActions.map((act) => entry(act, " se-combo-opt-action"))}</div>
             )}
           </div>,
           document.body,
@@ -524,14 +507,31 @@ export function SearchableSelect({
   );
 }
 
-// ---- Type / Service Picker (`#/$defs/type`) ----
+// ---- A type, or a service, by its ID; C++ where the build can take it ----
+
+const CPP = "__cpp__";
+const NEW = "__new__";
+const cppAction: SearchableSelectOption = { value: CPP, label: "C++ type…", note: "as written; the build checks it" };
+
+function typeLabel(row: { id: string | null; cpp: string | null }): SearchableSelectOption {
+  const value = row.id ?? row.cpp ?? "";
+  return { value, label: value, note: row.id && row.cpp && row.cpp !== row.id ? row.cpp : undefined };
+}
+function byGroup(rows: readonly { id: string | null; cpp: string | null; group: string }[]): SearchableSelectGroup[] {
+  const groups = new Map<string, SearchableSelectOption[]>();
+  for (const row of rows) groups.set(row.group, [...(groups.get(row.group) ?? []), typeLabel(row)]);
+  return [...groups].map(([label, options]) => ({ label, options }));
+}
+const isTypeId = (text: string) => /^[A-Za-z_]\w*(\/\w+)+$|^[A-Za-z_]\w*(::\w+)+$/.test(text);
 
 export function TypeValueEditor({
   value,
   onChange,
   types,
   services,
+  takes,
   isService = false,
+  optional = false,
   onNewType,
   testId,
 }: {
@@ -539,146 +539,81 @@ export function TypeValueEditor({
   onChange: (next: unknown) => void;
   types: readonly SpecTypeRow[];
   services: readonly SpecServiceRow[];
+  takes?: string[]; // the types it takes, as x-fw-types says them; none: any
   isService?: boolean;
+  optional?: boolean; // whether there may be none
   onNewType?: () => void;
   testId?: string;
 }) {
   const obj = typeof value === "object" && value !== null ? (value as { id?: string; cpp?: string }) : {};
-  const hasId = typeof obj.id === "string" && obj.id.length > 0;
-  const hasCppProp = typeof obj.cpp === "string";
-  const [cppMode, setCppMode] = useState(!hasId && hasCppProp);
-
-  useEffect(() => {
-    if (!hasId && hasCppProp) setCppMode(true);
-    else if (hasId || value === undefined) setCppMode(false);
-  }, [hasId, hasCppProp, value]);
-
-  const groups = useMemo(() => {
-    const map = new Map<string, { value: string; label: string }[]>();
-    if (isService) {
-      for (const s of services) {
-        const val = s.id || s.cpp || "";
-        if (!val) continue;
-        const g = s.group || s.source || "services";
-        const list = map.get(g) ?? [];
-        const label = s.id && s.cpp && s.cpp !== s.id ? `${s.id} (${s.cpp})` : val;
-        list.push({ value: val, label });
-        map.set(g, list);
-      }
-    } else {
-      for (const t of types) {
-        const g = t.group || t.source || "types";
-        const list = map.get(g) ?? [];
-        const label = t.cpp && t.cpp !== t.id ? `${t.id} (${t.cpp})` : t.id;
-        list.push({ value: t.id, label });
-        map.set(g, list);
-      }
-    }
-    return [...map.entries()];
-  }, [types, services, isService]);
-
-  const currentId = obj.id ?? "";
-  const allKnownIds = useMemo(() => new Set(groups.flatMap(([, items]) => items.map((x) => x.value))), [groups]);
-  const [customIdMode, setCustomIdMode] = useState(
-    Boolean(currentId && allKnownIds.size > 0 && !allKnownIds.has(currentId)),
+  const listed = useMemo(
+    () => (isService ? servicesTaken(services, takes) : typesTaken(types, takes)),
+    [isService, services, types, takes],
   );
+  const groups = useMemo(() => byGroup(listed), [listed]);
+  const own = isService && obj.cpp !== undefined && listed.some((s) => s.id === null && s.cpp === obj.cpp);
+  const cppMode = !obj.id && obj.cpp !== undefined && !own;
+  const what = isService ? "service" : "type";
+  const footer = [
+    ...(onNewType ? [{ value: NEW, label: `+ New ${what}…` }] : []),
+    ...(takes ? [] : [cppAction]), // of a key that takes only some, fw writes the C++ itself
+  ];
 
-  useEffect(() => {
-    if (currentId && allKnownIds.size > 0 && !allKnownIds.has(currentId)) setCustomIdMode(true);
-  }, [currentId, allKnownIds]);
-
-  const selectValue = customIdMode ? "__custom__" : currentId;
-
-  const selectGroups: SearchableSelectGroup[] = useMemo(
-    () => groups.map(([label, opts]) => ({ label, options: opts })),
-    [groups],
-  );
-  const footerActions: SearchableSelectOption[] = useMemo(() => {
-    const acts: SearchableSelectOption[] = [{ value: "__custom__", label: "Other type ID…" }];
-    if (onNewType) acts.push({ value: "__new__", label: `+ New ${isService ? "service" : "type"}…` });
-    return acts;
-  }, [onNewType, isService]);
-
-  return (
-    <div className="se-field">
-      <div className="se-field-row">
-        {!cppMode ? (
-          <SearchableSelect
-            testId={testId ? `${testId}-select` : undefined}
-            value={selectValue}
-            groups={selectGroups}
-            emptyLabel={isService ? "— choose service —" : "— choose type —"}
-            searchPlaceholder={isService ? "Search services" : "Search types"}
-            footerActions={footerActions}
-            minMenuWidth={280}
-            onChange={(v) => {
-              if (v === "__new__") {
-                onNewType?.();
-                return;
-              }
-              if (v === "__custom__") {
-                setCustomIdMode(true);
-                return;
-              }
-              setCustomIdMode(false);
-              if (!v) onChange(undefined);
-              else onChange({ id: v });
-            }}
-          />
-        ) : (
+  if (cppMode) {
+    return (
+      <div className="se-field">
+        <div className="se-field-row">
           <input
             type="text"
             className="se-input se-input-mono"
             data-testid={testId ? `${testId}-cpp` : undefined}
             placeholder="my_ns::MyType"
             value={obj.cpp ?? ""}
-            onChange={(e) => {
-              onChange({ cpp: e.target.value });
-            }}
+            onChange={(e) => onChange({ cpp: e.target.value })}
           />
-        )}
-        <button
-          type="button"
-          className={`se-btn se-btn-xs ${cppMode ? "se-btn-primary" : ""}`}
-          title="Toggle raw C++ type spelling (checked at build time)"
-          data-testid={testId ? `${testId}-cpp-toggle` : undefined}
-          onClick={() => {
-            if (cppMode) {
-              setCppMode(false);
-              if (!obj.id) onChange(undefined);
-            } else {
-              setCppMode(true);
-              setCustomIdMode(false);
-              onChange({ cpp: obj.cpp ?? obj.id ?? "" });
-            }
-          }}
-        >
-          {"{cpp}"}
-        </button>
-      </div>
-      {!cppMode && customIdMode && (
-        <input
-          type="text"
-          className="se-input se-input-mono"
-          data-testid={testId ? `${testId}-custom-id` : undefined}
-          placeholder={isService ? "pkg/srv/Name or pkg::Service" : "pkg/Name, pkg/msg/Name, or pkg::Params"}
-          value={currentId}
-          onChange={(e) => {
-            const v = e.target.value;
-            onChange(v ? { id: v } : undefined);
-          }}
-        />
-      )}
-      {cppMode && (
-        <div className="se-field-row">
-          <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
+          <button
+            type="button"
+            className="se-btn se-btn-xs"
+            data-testid={testId ? `${testId}-list` : undefined}
+            onClick={() => onChange(undefined)}
+          >
+            List
+          </button>
         </div>
-      )}
-    </div>
+        <span className="se-pill se-pill-cpp">C++ as written · the build checks it</span>
+      </div>
+    );
+  }
+  return (
+    <SearchableSelect
+      testId={testId ? `${testId}-select` : undefined}
+      value={obj.id ?? (own ? (obj.cpp ?? "") : "")}
+      groups={groups}
+      placeholder={optional ? undefined : `— choose a ${what} —`}
+      emptyLabel={optional ? "— none —" : undefined}
+      searchPlaceholder={`Search ${what}s`}
+      footerActions={footer}
+      other={isTypeId}
+      minMenuWidth={300}
+      onChange={(v) => {
+        if (v === NEW) onNewType?.();
+        else if (!v) onChange(undefined);
+        else if (v === CPP) onChange({ cpp: "" });
+        else {
+          const row = isService ? services.find((s) => (s.id ?? s.cpp) === v) : undefined;
+          onChange(row ? serviceRef(row) : { id: v });
+        }
+      }}
+    />
   );
 }
 
 // ---- Duration Editor (`#/$defs/duration`) ----
+
+interface TypedDuration {
+  text: string;
+  unit: DurationUnit;
+}
 
 function DurationEditor({
   value,
@@ -691,52 +626,26 @@ function DurationEditor({
   allowUnbounded?: boolean;
   testId?: string;
 }) {
-  const isCpp = isCppExpr(value);
-  const isUnbounded = value === "unbounded";
-  const [mode, setMode] = useState<"duration" | "cpp" | "unbounded">(
-    isCpp ? "cpp" : isUnbounded ? "unbounded" : "duration",
-  );
+  const [draft, setDraft] = useState<TypedDuration | null>(null); // as useTyped has it, with its unit
+  const read = ({ text, unit }: TypedDuration) => (text.trim() ? parseDurationText(text.trim() + unit) : undefined);
   const split = typeof value === "number" && value > 0 ? splitDurationNs(value) : null;
-  const [amountText, setAmountText] = useState(split ? String(split.amount) : "");
-  const [unit, setUnit] = useState<DurationUnit>(split ? split.unit : "ms");
-
-  useEffect(() => {
-    if (isCppExpr(value)) {
-      setMode("cpp");
-    } else if (value === "unbounded") {
-      setMode("unbounded");
-    } else if (typeof value === "number" && value > 0) {
-      setMode("duration");
-      const s = splitDurationNs(value);
-      setAmountText(String(s.amount));
-      setUnit(s.unit);
-    } else if (value === undefined) {
-      setMode("duration");
-      setAmountText("");
-    }
-  }, [value]);
-
-  const commitDuration = (nextAmount: string, nextUnit: DurationUnit) => {
-    const trimmed = nextAmount.trim();
-    if (!trimmed) {
-      onChange(undefined);
-      return;
-    }
-    // Accept either a bare number (uses selected unit) or full text like "20ms"
-    const parsed = /[a-zA-Z]/.test(trimmed)
-      ? parseDurationText(trimmed, allowUnbounded)
-      : (() => {
-          const n = Number(trimmed);
-          if (!Number.isFinite(n) || n <= 0) return null;
-          const ns = Math.round(n * UNIT_NS[nextUnit]);
-          return Number.isSafeInteger(ns) && ns >= 1 ? ns : null;
-        })();
-    if (parsed !== null) onChange(parsed);
+  const said = draft && read(draft);
+  const { text, unit }: TypedDuration =
+    draft && (said === null || said === value)
+      ? draft
+      : { text: split ? String(split.amount) : "", unit: split?.unit ?? "ms" };
+  const type = (typed: TypedDuration) => {
+    const whole = /^(.*?)\s*(ns|us|ms|min|s|h)$/.exec(typed.text.trim()); // 20ms, typed with its unit
+    const next = whole ? { text: whole[1], unit: whole[2] as DurationUnit } : typed;
+    setDraft(next);
+    const ns = read(next);
+    if (ns !== null) onChange(ns);
   };
+  const mode = isCppExpr(value) ? "cpp" : value === "unbounded" ? "unbounded" : "duration";
 
   return (
     <div className="se-field">
-      <div className="se-field-row">
+      <div className="se-field-row se-value-row">
         {mode === "duration" && (
           <>
             <input
@@ -744,28 +653,21 @@ function DurationEditor({
               className="se-input se-input-mono"
               data-testid={testId ? `${testId}-amount` : undefined}
               placeholder="e.g. 20"
-              value={amountText}
-              onChange={(e) => {
-                setAmountText(e.target.value);
-                commitDuration(e.target.value, unit);
-              }}
+              value={text}
+              onChange={(e) => type({ text: e.target.value, unit })}
+              onBlur={() => setDraft((d) => (d?.text.trim() ? null : d))} // a unit chosen first stays
             />
             <select
               className="se-select"
               data-testid={testId ? `${testId}-unit` : undefined}
               value={unit}
-              onChange={(e) => {
-                const u = e.target.value as DurationUnit;
-                setUnit(u);
-                commitDuration(amountText, u);
-              }}
+              onChange={(e) => type({ text, unit: e.target.value as DurationUnit })}
             >
-              <option value="ns">ns</option>
-              <option value="us">us</option>
-              <option value="ms">ms</option>
-              <option value="s">s</option>
-              <option value="min">min</option>
-              <option value="h">h</option>
+              {Object.keys(UNIT_NS).map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
             </select>
           </>
         )}
@@ -784,32 +686,23 @@ function DurationEditor({
           <button
             type="button"
             className={`se-btn se-btn-xs ${mode === "unbounded" ? "se-btn-primary" : ""}`}
-            onClick={() => {
-              if (mode === "unbounded") {
-                setMode("duration");
-                onChange(undefined);
-              } else {
-                setMode("unbounded");
-                onChange("unbounded");
-              }
-            }}
+            title="fw::unbounded: it waits without an end"
+            onClick={() => onChange(mode === "unbounded" ? undefined : "unbounded")}
           >
             ∞
           </button>
         )}
         <button
           type="button"
-          className={`se-btn se-btn-xs ${mode === "cpp" ? "se-btn-primary" : ""}`}
-          title="Toggle C++ duration expression (checked at build time)"
-          onClick={() => {
-            if (mode === "cpp") {
-              setMode("duration");
-              onChange(undefined);
-            } else {
-              setMode("cpp");
-              onChange({ cpp: formatDurationValue(value) || "std::chrono::milliseconds(20)" });
-            }
-          }}
+          className={`se-btn se-btn-xs se-cpp-toggle ${mode === "cpp" ? "se-btn-primary" : ""}`}
+          title="A C++ expression: the build checks it"
+          onClick={() =>
+            onChange(
+              mode === "cpp"
+                ? undefined
+                : { cpp: (split && formatDurationValue(value)) || "std::chrono::milliseconds(20)" },
+            )
+          }
         >
           {"{cpp}"}
         </button>
@@ -819,273 +712,152 @@ function DurationEditor({
   );
 }
 
-// ---- Value Editor (`#/$defs/value`) ----
+// ---- The type of a struct's field: what it is of, and whether it is one, a list or an array of it ----
 
-function ScalarValueEditor({
-  value,
-  onChange,
-  testId,
-}: {
-  value: unknown;
-  onChange: (next: unknown) => void;
-  testId?: string;
-}) {
-  const cppMode = isCppExpr(value);
-  const literalText = cppMode
-    ? value.cpp
-    : value === undefined || value === null
-      ? ""
-      : typeof value === "string"
-        ? value
-        : String(value);
+const SHAPE_LABEL: Record<FieldShape, string> = {
+  one: "one",
+  list: "list [ ]",
+  array: "array [N]",
+  bounded: "list ≤ N",
+};
 
-  const parseLiteral = (raw: string): unknown => {
-    const trimmed = raw.trim();
-    if (!trimmed) return undefined;
-    if (trimmed === "true") return true;
-    if (trimmed === "false") return false;
-    if (/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(trimmed)) return Number(trimmed);
-    return raw;
-  };
-
-  return (
-    <div className="se-field">
-      <div className="se-field-row">
-        <input
-          type="text"
-          className="se-input se-input-mono"
-          data-testid={testId}
-          placeholder={cppMode ? "C++ expression" : "literal (e.g. 0, true, text)"}
-          value={literalText}
-          onChange={(e) => {
-            const v = e.target.value;
-            if (cppMode) onChange({ cpp: v });
-            else onChange(parseLiteral(v));
-          }}
-        />
-        <button
-          type="button"
-          className={`se-btn se-btn-xs ${cppMode ? "se-btn-primary" : ""}`}
-          title="Toggle C++ expression (checked at build time)"
-          onClick={() => {
-            if (cppMode) onChange(undefined);
-            else onChange({ cpp: literalText || "" });
-          }}
-        >
-          {"{cpp}"}
-        </button>
-      </div>
-      {cppMode && <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>}
-    </div>
-  );
+export function fieldTypeMenu(groups: readonly FieldTypeGroup[]): SearchableSelectGroup[] {
+  return groups.map((g) => ({
+    label: g.label,
+    options: g.bases.map(({ base, row }) => ({
+      value: base,
+      label: base,
+      note: row?.cpp && row.cpp !== base ? row.cpp : undefined,
+    })),
+  }));
 }
-
-// ---- Field Type Editor (`#/$defs/field_type`: scalars, T[], T[N], type IDs, or {id, cpp}) ----
 
 export function FieldTypeEditor({
   value,
   onChange,
-  types,
-  specKind,
-  msgMode = false,
+  menu,
+  kind,
   testId,
 }: {
   value: unknown;
   onChange: (next: unknown) => void;
-  types: readonly SpecTypeRow[];
-  specKind?: SpecKind;
-  msgMode?: boolean;
-  testId?: string;
+  menu: readonly SearchableSelectGroup[]; // fieldTypeMenu
+  kind: SpecKind;
+  testId: string;
 }) {
-  const effectiveKind: SpecKind | undefined = specKind ?? (msgMode ? "msg" : undefined);
-  const cap = fieldKindCapabilities(effectiveKind);
-  const isObj = typeof value === "object" && value !== null && !Array.isArray(value);
-  const objVal = isObj ? (value as { id?: string; cpp?: string }) : null;
-  const strVal = typeof value === "string" ? value : "";
-  const [spellingMode, setSpellingMode] = useState(isObj);
-
-  useEffect(() => {
-    setSpellingMode(typeof value === "object" && value !== null && !Array.isArray(value));
-  }, [value]);
-
-  const scalarList = cap.scalars;
-  const listPresets = cap.listPresets;
-  const candidates = fieldTypeCandidatesForKind(types, effectiveKind);
-  const placeholder = cap.placeholder;
-  const allowCppToggle = cap.allowCpp;
-
-  const pickGroups: SearchableSelectGroup[] = useMemo(() => {
-    const out: SearchableSelectGroup[] = [
-      { label: "Scalars", options: scalarList.map((t) => ({ value: t, label: t })) },
-    ];
-    if (listPresets.length > 0) {
-      out.push({ label: "Lists", options: listPresets.map((t) => ({ value: t, label: t })) });
-    }
-    if (candidates) {
-      out.push({ label: candidates.label, options: candidates.ids.map((id) => ({ value: id, label: id })) });
-    }
-    return out;
-  }, [scalarList, listPresets, candidates]);
-
-  if (effectiveKind !== "msg" && spellingMode) {
-    const hasId = Boolean(objVal?.id);
+  const spelled = typeof value === "object" && value !== null ? (value as { id?: string; cpp?: string }) : null;
+  const text = spelled ? (spelled.id ?? "") : typeof value === "string" ? value : "";
+  const parts = parseFieldType(text);
+  if (spelled && !spelled.id) {
     return (
-      <div className="se-field">
-        <div className="se-field-row">
-          <input
-            type="text"
-            className="se-input se-input-mono"
-            data-testid={testId ? `${testId}-cpp` : undefined}
-            placeholder="C++ spelling (e.g. Eigen::Vector3d)"
-            value={objVal?.cpp ?? ""}
-            onChange={(e) => {
-              const cpp = e.target.value;
-              const id = objVal?.id ?? "";
-              const next: Record<string, string> = {};
-              if (id) next.id = id;
-              if (cpp) next.cpp = cpp;
-              onChange(Object.keys(next).length > 0 ? next : { cpp: "" });
-            }}
-          />
-          <button
-            type="button"
-            className="se-btn se-btn-xs se-btn-primary"
-            title="Switch back to FieldType string"
-            data-testid={testId ? `${testId}-cpp-toggle` : undefined}
-            onClick={() => {
-              setSpellingMode(false);
-              onChange(objVal?.id || "float64");
-            }}
-          >
-            {"{cpp}"}
-          </button>
-        </div>
-        {hasId && (
-          <div className="se-field-row">
-            <span className="se-muted">id:</span>
-            <input
-              type="text"
-              className="se-input se-input-mono"
-              data-testid={testId ? `${testId}-id` : undefined}
-              placeholder="FieldType id (e.g. float64)"
-              value={objVal?.id ?? ""}
-              onChange={(e) => {
-                const id = e.target.value.trim();
-                const cpp = objVal?.cpp ?? "";
-                const next: Record<string, string> = {};
-                if (id) next.id = id;
-                if (cpp) next.cpp = cpp;
-                onChange(Object.keys(next).length > 0 ? next : "float64");
-              }}
-            />
-          </div>
-        )}
-        <span className="se-pill se-pill-cpp">Raw C++ type · verified at build</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="se-field">
       <div className="se-field-row">
         <input
           type="text"
           className="se-input se-input-mono"
-          data-testid={testId}
-          placeholder={placeholder}
-          value={strVal}
-          onChange={(e) => onChange(e.target.value)}
+          data-testid={`${testId}-cpp`}
+          placeholder="Eigen::Vector3d"
+          title="C++ as written; the build checks it"
+          value={spelled.cpp ?? ""}
+          onChange={(e) => onChange({ cpp: e.target.value })}
         />
-        <SearchableSelect
-          triggerClassName="se-select se-field-type-pick"
-          ariaLabel="Quick field type"
-          value=""
-          placeholder="pick…"
-          includeEmptyOption={false}
-          groups={pickGroups}
-          searchPlaceholder="Search field types…"
-          minMenuWidth={240}
-          alignRight
-          onChange={(v) => {
-            if (v) onChange(v);
-          }}
-        />
-        {allowCppToggle && (
-          <button
-            type="button"
-            className="se-btn se-btn-xs"
-            title="Use {cpp} raw C++ type spelling (fw_spec 1.2)"
-            data-testid={testId ? `${testId}-cpp-toggle` : undefined}
-            onClick={() => {
-              setSpellingMode(true);
-              onChange({ cpp: strVal || "double" });
-            }}
-          >
-            {"{cpp}"}
-          </button>
-        )}
+        <button type="button" className="se-btn se-btn-xs" onClick={() => onChange("float64")}>
+          List
+        </button>
       </div>
+    );
+  }
+  const shapes = fieldShapes(kind, parts?.base ?? "");
+  const change = (next: Partial<NonNullable<typeof parts>>) => {
+    const all = { base: "float64", shape: "one" as FieldShape, ...parts, ...next };
+    if (!fieldShapes(kind, all.base).includes(all.shape)) all.shape = "one";
+    if (all.base !== "string" && all.base !== "wstring") delete all.limit;
+    onChange(formatFieldType(all));
+  };
+  return (
+    <div className="se-field-row" title={spelled?.cpp ? `In the file: ${spelled.cpp}` : undefined}>
+      <SearchableSelect
+        testId={testId}
+        ariaLabel="Type"
+        value={parts?.base ?? text}
+        groups={menu}
+        searchPlaceholder="Search types"
+        other={kind === "msg" ? (t) => /^[A-Za-z]\w*\/[A-Za-z]\w*$/.test(t) : undefined}
+        footerActions={kind === "type" || kind === "service" ? [cppAction] : undefined}
+        minMenuWidth={260}
+        onChange={(v) => (v === CPP ? onChange({ cpp: "" }) : change({ base: v }))}
+      />
+      {parts && shapes.length > 1 && (
+        <select
+          className="se-select se-select-shape"
+          aria-label="One, a list or an array"
+          data-testid={`${testId}-shape`}
+          value={parts.shape}
+          onChange={(e) => change({ shape: e.target.value as FieldShape })}
+        >
+          {shapes.map((shape) => (
+            <option key={shape} value={shape}>
+              {SHAPE_LABEL[shape]}
+            </option>
+          ))}
+        </select>
+      )}
+      {parts && (parts.shape === "array" || parts.shape === "bounded") && (
+        <SizeInput value={parts.size ?? 1} onChange={(size) => change({ size })} testId={`${testId}-size`} />
+      )}
     </div>
   );
 }
 
-// ---- Field Value Editor (`#/$defs/field_value`: scalar, JSON array `[1, 0, 0]`, or `{cpp}`) ----
+// ---- A field's value, as its type has it: a literal, a JSON array, or C++ ----
 
-function FieldValueEditor({
+export function FieldValueEditor({
   value,
   onChange,
+  type,
+  placeholder,
   testId,
 }: {
   value: unknown;
   onChange: (next: unknown) => void;
+  type?: unknown; // the field's
+  placeholder?: string;
   testId?: string;
 }) {
   const cppMode = isCppExpr(value);
-  const [rawText, setRawText] = useState(formatFieldValueInput(value));
-
-  useEffect(() => {
-    const formatted = formatFieldValueInput(value);
-    if (formatted !== rawText && JSON.stringify(parseFieldValueInput(rawText)) !== JSON.stringify(value)) {
-      setRawText(formatted);
-    }
-    // As the value changes from outside, not as the text is typed
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  const typed = useTyped(value, formatFieldValue, (t) => (cppMode ? { cpp: t } : parseFieldValue(t, type)), onChange);
 
   return (
-    <div className="se-field">
-      <div className="se-field-row">
+    <div className="se-field-row se-value-row">
+      {!cppMode && type === "bool" ? (
+        <select
+          className="se-select"
+          data-testid={testId}
+          value={value === undefined ? "" : String(value)}
+          onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value === "true")}
+        >
+          <option value="">{placeholder ?? "—"}</option>
+          <option value="true">true</option>
+          <option value="false">false</option>
+        </select>
+      ) : (
         <input
           type="text"
           className="se-input se-input-mono"
           data-testid={testId}
-          placeholder={cppMode ? "C++ expression" : "literal or JSON array, e.g. 1.0, [1, 0, 0]"}
-          value={cppMode ? value.cpp : rawText}
-          onChange={(e) => {
-            const v = e.target.value;
-            setRawText(v);
-            if (cppMode) onChange({ cpp: v });
-            else onChange(parseFieldValueInput(v));
-          }}
+          placeholder={cppMode ? "C++ expression" : placeholder}
+          title={cppMode ? "C++ as written; the build checks it" : undefined}
+          {...typed}
         />
-        <button
-          type="button"
-          className={`se-btn se-btn-xs ${cppMode ? "se-btn-primary" : ""}`}
-          title="Toggle C++ expression (checked at build time)"
-          data-testid={testId ? `${testId}-cpp-toggle` : undefined}
-          onClick={() => {
-            if (cppMode) {
-              setRawText("");
-              onChange(undefined);
-            } else {
-              onChange({ cpp: rawText || "" });
-            }
-          }}
-        >
-          {"{cpp}"}
-        </button>
-      </div>
-      {cppMode && <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>}
+      )}
+      <button
+        type="button"
+        className={`se-btn se-btn-xs se-cpp-toggle ${cppMode ? "se-btn-primary" : ""}`}
+        title="A C++ expression: the build checks it"
+        data-testid={testId ? `${testId}-cpp-toggle` : undefined}
+        onClick={() => onChange(cppMode ? undefined : { cpp: formatFieldValue(value) })}
+      >
+        {"{cpp}"}
+      </button>
     </div>
   );
 }
@@ -1094,17 +866,19 @@ function FieldValueEditor({
 
 const UNIT_OPTIONS: readonly SearchableSelectOption[] = FW_UNITS.map((u) => ({
   value: u.name,
-  label: `${u.name} (${u.dimension})`,
-  searchText: u.dimension,
+  label: u.name,
+  note: u.dimension,
 }));
 
 export function UnitSelect({
   value,
   onChange,
+  needed = false,
   testId,
 }: {
   value: string;
   onChange: (next: string | undefined) => void;
+  needed?: boolean;
   testId?: string;
 }) {
   return (
@@ -1113,7 +887,7 @@ export function UnitSelect({
       testId={testId}
       value={value}
       options={UNIT_OPTIONS}
-      emptyLabel="— none —"
+      emptyLabel={needed ? undefined : "— none —"}
       searchPlaceholder="Search units…"
       minMenuWidth={180}
       onChange={(v) => onChange(v || undefined)}
@@ -1223,36 +997,224 @@ function JsonFieldEditor({
   );
 }
 
-// ---- A field drawn from the schema alone, for a newer fw's optional keys too ----
+// ---- A name of a list: a port's, a group's ----
+
+// What goes by a name follows it as it is typed. So a text that cannot be one yet stays here: an empty one, and one that
+// another of the list has.
+export function NameInput({
+  value,
+  taken,
+  onChange,
+  testId,
+}: {
+  value: string;
+  taken: readonly string[]; // the others' names
+  onChange: (name: string) => void;
+  testId?: string;
+}) {
+  const [text, setText] = useState(value);
+  const before = useRef(value);
+  useEffect(() => setText(value), [value]);
+  const clash = text !== value && taken.includes(text);
+
+  return (
+    <>
+      <input
+        type="text"
+        className={`se-input se-input-mono${clash ? " se-input-error" : ""}`}
+        data-testid={testId}
+        value={text}
+        onFocus={() => {
+          before.current = value;
+        }}
+        onChange={(e) => {
+          const next = e.target.value;
+          setText(next);
+          if (next && !taken.includes(next)) onChange(next);
+        }}
+        onBlur={() => {
+          if (text === value) return;
+          setText(before.current);
+          onChange(before.current);
+        }}
+      />
+      {clash && <div className="se-field-problem se-field-problem-error">There is a “{text}” already</div>}
+    </>
+  );
+}
+
+// ---- A number ----
+
+export function NumberInput({
+  value,
+  onChange,
+  whole = false,
+  min,
+  placeholder,
+  testId,
+}: {
+  value: unknown;
+  onChange: (next: number | undefined) => void;
+  whole?: boolean;
+  min?: number;
+  placeholder?: string;
+  testId?: string;
+}) {
+  const typed = useTyped(
+    typeof value === "number" ? value : undefined,
+    String,
+    (t) => readNumber(t, whole, min),
+    onChange,
+  );
+  return (
+    <input
+      type="number"
+      step={whole ? 1 : "any"}
+      min={min}
+      className="se-input se-input-mono"
+      data-testid={testId}
+      placeholder={placeholder}
+      aria-label={placeholder}
+      {...typed}
+    />
+  );
+}
+function readNumber(text: string, whole: boolean, min = -Infinity): number | undefined | null {
+  if (!text.trim()) return undefined;
+  const n = Number(text);
+  return Number.isFinite(n) && n >= min && (!whole || Number.isInteger(n)) ? n : null;
+}
+
+// How many: there is always a number
+function SizeInput({ value, onChange, testId }: { value: number; onChange: (n: number) => void; testId?: string }) {
+  const typed = useTyped(
+    value,
+    String,
+    (t) => readNumber(t, true, 1) ?? null,
+    (n) => n !== undefined && onChange(n),
+  );
+  return (
+    <input
+      type="number"
+      min={1}
+      className="se-input se-input-mono se-input-size"
+      aria-label="Size"
+      data-testid={testId}
+      {...typed}
+    />
+  );
+}
+
+// ---- A queue ----
+
+function QueueEditor({
+  value,
+  onChange,
+  needed,
+  policies,
+  testId,
+}: {
+  value: unknown;
+  onChange: (next: unknown) => void;
+  needed: boolean;
+  policies: readonly SchemaChoice[];
+  testId?: string;
+}) {
+  const given = typeof value === "object" && value !== null ? (value as { depth?: number; policy?: string }) : null;
+  const queue = { depth: 16, policy: "drop_oldest", ...given };
+  return (
+    <>
+      {!needed && (
+        <label className="se-check-label">
+          <input
+            type="checkbox"
+            data-testid={testId}
+            checked={given !== null}
+            onChange={(e) => onChange(e.target.checked ? queue : undefined)}
+          />
+          <span>its own size and policy (else 16, drop_oldest)</span>
+        </label>
+      )}
+      {(needed || given) && (
+        <div className="se-field-row">
+          <SizeInput
+            value={queue.depth}
+            onChange={(depth) => onChange({ ...queue, depth })}
+            testId={testId ? `${testId}-depth` : undefined}
+          />
+          <ChoiceSelect
+            value={queue.policy}
+            choices={policies}
+            onChange={(policy) => onChange({ ...queue, policy })}
+            testId={testId ? `${testId}-policy` : undefined}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+// ---- One of a few, each with what it means ----
+
+export function ChoiceSelect({
+  value,
+  choices,
+  onChange,
+  emptyLabel,
+  testId,
+}: {
+  value: unknown;
+  choices: readonly SchemaChoice[];
+  onChange: (next: string | undefined) => void;
+  emptyLabel?: string; // none: one has to be chosen
+  testId?: string;
+}) {
+  const options = useMemo(
+    () => choices.map((c) => ({ value: c.value, label: c.value, note: c.description })),
+    [choices],
+  );
+  return (
+    <SearchableSelect
+      testId={testId}
+      value={typeof value === "string" ? value : ""}
+      options={options}
+      placeholder={emptyLabel ? undefined : "— choose —"}
+      emptyLabel={emptyLabel}
+      minMenuWidth={260}
+      onChange={(v) => onChange(v || undefined)}
+    />
+  );
+}
+
+// ---- A key drawn from the schema alone, so a newer fw's optional keys too ----
+
+// What fw has no default for: a file without it does not build
+const NEEDS_A_CHOICE = new Set(["role", "access"]);
 
 export function SchemaFieldControl({
+  ctx,
   field,
   value,
   onChange,
-  schema,
-  kind,
   types,
   services,
   problems,
   onNewType,
   testId,
 }: {
+  ctx: SpecContext;
   field: SchemaFieldDescriptor;
   value: unknown;
   onChange: (next: unknown) => void;
-  schema: SpecSchema;
-  kind?: string;
   types: readonly SpecTypeRow[];
   services: readonly SpecServiceRow[];
   problems?: readonly SpecProblem[];
   onNewType?: () => void;
   testId?: string;
 }) {
-  const label = field.name;
-
   if (field.widget === "boolean") {
     return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
+      <FieldShell label={field.name} clause={field.clause} problems={problems}>
         <label className="se-check-label">
           <input
             type="checkbox"
@@ -1260,240 +1222,145 @@ export function SchemaFieldControl({
             checked={Boolean(value)}
             onChange={(e) => onChange(e.target.checked ? true : undefined)}
           />
-          <span>{value ? "enabled" : "off"}</span>
+          <span>{field.description || field.name}</span>
         </label>
       </FieldShell>
     );
   }
+  // Of a choice, what is chosen means: the menu has the others
+  const chosen = field.choices?.find((c) => c.value === value)?.description;
+  return (
+    <FieldShell label={field.name} clause={field.clause} description={chosen || field.description} problems={problems}>
+      <SchemaControl {...{ ctx, field, value, onChange, types, services, onNewType, testId }} />
+    </FieldShell>
+  );
+}
 
-  if (field.widget === "enum" && field.enumValues) {
-    if (field.enumValues.length > 10) {
+function SchemaControl({
+  ctx,
+  field,
+  value,
+  onChange,
+  types,
+  services,
+  onNewType,
+  testId,
+}: Parameters<typeof SchemaFieldControl>[0]) {
+  const text = typeof value === "string" ? value : "";
+  switch (field.widget) {
+    case "enum":
       return (
-        <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-          <SearchableSelect
-            testId={testId}
-            value={typeof value === "string" ? value : ""}
-            options={field.enumValues.map((opt) => ({ value: opt, label: opt }))}
-            emptyLabel={!field.required ? "— default —" : undefined}
-            includeEmptyOption={!field.required}
-            searchPlaceholder={`Search ${label}…`}
-            onChange={(v) => onChange(v || undefined)}
-          />
-        </FieldShell>
-      );
-    }
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <select
-          className="se-select"
-          data-testid={testId}
-          value={typeof value === "string" ? value : ""}
-          onChange={(e) => onChange(e.target.value || undefined)}
-        >
-          {!field.required && <option value="">— default —</option>}
-          {field.enumValues.map((opt) => (
-            <option key={opt} value={opt}>
-              {opt}
-            </option>
-          ))}
-        </select>
-      </FieldShell>
-    );
-  }
-
-  if (field.widget === "integer" || field.widget === "number") {
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <input
-          type="number"
-          step={field.widget === "integer" ? 1 : "any"}
-          className="se-input se-input-mono"
-          data-testid={testId}
-          value={typeof value === "number" ? String(value) : ""}
-          onChange={(e) => {
-            const raw = e.target.value.trim();
-            if (!raw) {
-              onChange(undefined);
-              return;
-            }
-            const n = field.widget === "integer" ? parseInt(raw, 10) : Number(raw);
-            if (Number.isFinite(n)) onChange(n);
-          }}
+        <ChoiceSelect
+          value={value}
+          choices={field.choices ?? []}
+          onChange={onChange}
+          emptyLabel={field.required || NEEDS_A_CHOICE.has(field.name) ? undefined : "— default —"}
+          testId={testId}
         />
-      </FieldShell>
-    );
-  }
-
-  if (field.name === "unit" && field.widget === "string") {
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <UnitSelect value={typeof value === "string" ? value : ""} onChange={onChange} testId={testId} />
-      </FieldShell>
-    );
-  }
-
-  if (field.widget === "string") {
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
+      );
+    case "integer":
+    case "number":
+      return (
+        <NumberInput
+          value={value}
+          onChange={onChange}
+          whole={field.widget === "integer"}
+          min={field.prop.minimum}
+          testId={testId}
+        />
+      );
+    case "string":
+      if (field.name === "unit") return <UnitSelect value={text} onChange={onChange} testId={testId} />;
+      return (
         <input
           type="text"
           className="se-input se-input-mono"
           data-testid={testId}
-          value={typeof value === "string" ? value : ""}
+          value={text}
           onChange={(e) => onChange(e.target.value || undefined)}
         />
-      </FieldShell>
-    );
-  }
-
-  if (field.widget === "strings") {
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <StringsFieldEditor value={value} onChange={onChange} testId={testId} />
-      </FieldShell>
-    );
-  }
-
-  if (field.widget === "duration") {
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
+      );
+    case "strings":
+      return <StringsFieldEditor value={value} onChange={onChange} testId={testId} />;
+    case "duration":
+      return (
         <DurationEditor value={value} onChange={onChange} allowUnbounded={field.name === "max_wait"} testId={testId} />
-      </FieldShell>
-    );
-  }
-
-  if (field.widget === "value") {
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <ScalarValueEditor value={value} onChange={onChange} testId={testId} />
-      </FieldShell>
-    );
-  }
-
-  if (field.widget === "field_type") {
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <FieldTypeEditor
-          value={value}
-          onChange={onChange}
-          types={types}
-          specKind={kind as SpecKind | undefined}
-          testId={testId}
-        />
-      </FieldShell>
-    );
-  }
-
-  if (field.widget === "field_value") {
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <FieldValueEditor value={value} onChange={onChange} testId={testId} />
-      </FieldShell>
-    );
-  }
-
-  if (field.widget === "type") {
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
+      );
+    case "value":
+    case "field_value":
+      return <FieldValueEditor value={value} onChange={onChange} testId={testId} />;
+    case "type":
+      return (
         <TypeValueEditor
           value={value}
           onChange={onChange}
           types={types}
           services={services}
+          takes={field.takes}
           isService={field.name === "srv"}
+          optional={field.name === "params"}
           onNewType={onNewType}
           testId={testId}
         />
-      </FieldShell>
-    );
+      );
+    case "queue":
+      return (
+        <QueueEditor
+          value={value}
+          onChange={onChange}
+          needed={ctx.kind === "fs_plugin"} // its files are read as fast as they come: QUEUE is not left out
+          policies={itemFields(ctx, "queue", {}).find((f) => f.name === "policy")?.choices ?? []}
+          testId={testId}
+        />
+      );
+    case "period":
+    case "options":
+    case "hints":
+    case "view":
+    case "object":
+      if (field.refName) return <ObjectControl {...{ ctx, field, value, onChange, types, services, testId }} />;
   }
+  return <JsonFieldEditor value={value} onChange={onChange} testId={testId} />;
+}
 
-  if (field.widget === "queue") {
-    const q = typeof value === "object" && value !== null ? (value as { depth?: number; policy?: string }) : {};
-    const enabled = q.depth !== undefined || q.policy !== undefined;
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <div className="se-subbox">
-          <label className="se-check-label">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => {
-                if (e.target.checked) onChange({ depth: 16, policy: "drop_oldest" });
-                else onChange(undefined);
-              }}
-            />
-            <span>Custom queue</span>
-          </label>
-          {enabled && (
-            <div className="se-field-row">
-              <input
-                type="number"
-                min={1}
-                className="se-input se-input-mono"
-                value={q.depth ?? 16}
-                onChange={(e) => {
-                  const depth = parseInt(e.target.value, 10);
-                  if (Number.isFinite(depth) && depth >= 1) {
-                    onChange({ depth, policy: q.policy ?? "drop_oldest" });
-                  }
-                }}
-              />
-              <select
-                className="se-select"
-                value={q.policy ?? "drop_oldest"}
-                onChange={(e) => onChange({ depth: q.depth ?? 16, policy: e.target.value })}
-              >
-                <option value="drop_oldest">drop_oldest</option>
-                <option value="drop_newest">drop_newest</option>
-              </select>
-            </div>
-          )}
-        </div>
-      </FieldShell>
-    );
-  }
-
-  if (
-    field.widget === "period" ||
-    field.widget === "options" ||
-    field.widget === "hints" ||
-    field.widget === "view" ||
-    (field.widget === "object" && field.refName)
-  ) {
-    const subObjName = field.refName ?? field.widget;
-    const subFields = schemaFieldsFor(schema, subObjName, kind);
-    const obj = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
-    return (
-      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <div className="se-subbox">
-          {subFields.map((sf) => (
-            <SchemaFieldControl
-              key={sf.name}
-              field={sf}
-              value={obj[sf.name]}
-              onChange={(nv) => {
-                const next = { ...obj };
-                if (nv === undefined) delete next[sf.name];
-                else next[sf.name] = nv;
-                onChange(Object.keys(next).length > 0 ? next : undefined);
-              }}
-              schema={schema}
-              kind={kind}
-              types={types}
-              services={services}
-              testId={testId ? `${testId}-${sf.name}` : undefined}
-            />
-          ))}
-        </div>
-      </FieldShell>
-    );
-  }
-
-  // Fallback generic JSON editor for any future unknown schema shape
+// An object's keys: the ones it cannot be without first, the others once it has those
+function ObjectControl({
+  ctx,
+  field,
+  value,
+  onChange,
+  types,
+  services,
+  testId,
+}: Parameters<typeof SchemaFieldControl>[0]) {
+  const object = field.refName ?? "";
+  const item = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  const whole = (of: Record<string, unknown>) =>
+    (ctx.schema.$defs[object]?.required ?? []).every((key) => of[key] !== undefined);
+  const set = (key: string, v: unknown) => {
+    const next = fitItem(ctx, object, withKey(item, key, v));
+    onChange(whole(next) && Object.keys(next).length > 0 ? next : undefined);
+  };
+  const shown = itemFields(ctx, object, item).filter((f) => f.required || whole(item));
   return (
-    <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-      <JsonFieldEditor value={value} onChange={onChange} testId={testId} />
-    </FieldShell>
+    <div className={shown.some((f) => f.name === field.name) ? "se-field" : "se-subbox"}>
+      {shown.map((f) => {
+        const props = {
+          ctx,
+          field: f,
+          value: item[f.name],
+          onChange: (v: unknown) => set(f.name, v),
+          types,
+          services,
+          testId: testId ? `${testId}-${f.name}` : undefined,
+        };
+        // period.period: its label is over it already
+        return f.name === field.name ? (
+          <SchemaControl key={f.name} {...props} />
+        ) : (
+          <SchemaFieldControl key={f.name} {...props} />
+        );
+      })}
+    </div>
   );
 }

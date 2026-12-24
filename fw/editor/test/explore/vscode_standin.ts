@@ -336,7 +336,7 @@ export const workspace = {
 
 // ---- The window ----
 
-type Row = string | { label: string };
+type Row = string | { label: string; kind?: number };
 export const answers = {
   // The place of the row picked; undefined: Escape
   pick: (_title: string, _rows: Row[]): number | undefined => undefined,
@@ -424,10 +424,13 @@ export const window = {
   showInformationMessage: message,
   showWarningMessage: message,
   showErrorMessage: message,
-  async showQuickPick(rows: Row[] | Promise<Row[]>, options?: { title?: string; placeHolder?: string }) {
-    const all = await rows;
+  async showQuickPick(
+    rows: Row[] | Promise<Row[]>,
+    options?: { title?: string; placeHolder?: string; canPickMany?: boolean },
+  ) {
+    const all = (await rows).filter((r) => typeof r === "string" || r.kind !== QuickPickItemKind.Separator);
     const n = answers.pick(options?.title ?? options?.placeHolder ?? "", all);
-    return n === undefined ? undefined : all[n];
+    return n === undefined ? undefined : options?.canPickMany ? [all[n]] : all[n];
   },
   async showInputBox(options?: {
     prompt?: string;

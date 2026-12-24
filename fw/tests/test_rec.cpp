@@ -311,6 +311,72 @@ TEST_CASE(files_partials_locks_and_recover) {
     CHECK(has(fw::rec::recover(r.out).error, "not a .partial"));
 }
 
+// fw rec topics: each topic with its type and count, what an mcap driver cannot play said as the driver says it, a file
+// cut short read through; a file that cannot be read leaves the others
+TEST_CASE(topics_of_files) {
+    fs::create_directories(scratch());
+    const std::string bag = (scratch() / "bag.mcap").string();
+    {
+        Fixture f(bag);
+        auto channel = [&](const std::string& topic, const std::string& type, const std::string& encoding,
+                           const mcap::KeyValueMap& meta, int messages) {
+            mcap::Schema s(type, "ros2msg", "");
+            f.w.addSchema(s);
+            mcap::Channel ch(topic, encoding, s.id, meta);
+            f.w.addChannel(ch);
+            f.chans[topic] = ch.id;
+            const std::uint8_t byte = 0;
+            for (int k = 0; k < messages; ++k) {
+                mcap::Message m;
+                m.channelId = ch.id;
+                m.logTime = m.publishTime = static_cast<mcap::Timestamp>(k);
+                m.data = reinterpret_cast<const std::byte*>(&byte);
+                m.dataSize = 1;
+                CHECK(f.w.write(m).ok());
+            }
+        };
+        channel("/scan", "sensor_msgs/msg/LaserScan", "cdr", {}, 3);
+        channel("/scan", "sensor_msgs/msg/LaserScan", "cdr", {}, 2);
+        channel("/imu", "sensor_msgs/msg/Imu", "cdr", {{"fw_tap", "1"}, {"fw_type", "sensor_msgs/msg/Imu"}}, 1);
+        channel("/grid", "nav_msgs/msg/OccupancyGrid", "cdr",
+                {{"fw_tap", "1"}, {"fw_type", "p/Grid"}, {"fw_view", "1"}}, 1);
+        channel("/box", "fw_msgs/msg/Envelope", "cdr", {}, 1);
+        channel("/web", "Pose", "json", {}, 1);
+        f.close();
+    }
+    std::string err;
+    auto t = fw::rec::topics_of(bag, &err);
+    CHECK(err.empty() && t.size() == 5 && t[0].topic == "/box" && t[0].envelope && t[0].unplayable.empty());
+    CHECK(t[1].topic == "/grid" && t[1].unplayable ==
+                                       "is a tap of p/Grid recorded through its VIEW "
+                                       "(nav_msgs/msg/OccupancyGrid), which cannot be turned back into it");
+    CHECK(t[2].topic == "/imu" && t[2].type == "sensor_msgs/msg/Imu" && t[2].unplayable.empty() && !t[2].envelope);
+    CHECK(t[3].topic == "/scan" && t[3].messages == 5 && t[4].topic == "/web" && t[4].unplayable == "is json, not cdr");
+    // Without its summary: the same, counted from the messages
+    const std::string cut = (scratch() / "cut.mcap.partial").string();
+    {
+        std::ifstream in(bag, std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::ofstream(cut, std::ios::binary) << bytes.substr(0, bytes.size() - 60);
+    }
+    t = fw::rec::topics_of(cut, &err);
+    CHECK(err.empty() && t.size() == 5 && t[3].messages == 5);
+
+    const std::string none = (scratch() / "none.mcap").string();
+    int code = -1;
+    std::string out = captured([&] { return rec("", {"topics", bag, none, "--json"}); }, &code);
+    CHECK(code == 1 &&
+          has(out,
+              "{\"topic\":\"/scan\",\"type\":\"sensor_msgs/msg/LaserScan\",\"messages\":5,"
+              "\"envelope\":false,\"unplayable\":null}") &&
+          has(out, "\"unplayable\":\"is json, not cdr\"") && has(out, "\"error\":null") &&
+          has(out, "none.mcap\",\"error\":\"") && has(out, "\"topics\":[]}]"));
+    out = captured([&] { return rec("", {"topics", bag}); }, &code);
+    CHECK(code == 0 && has(out, "TOPIC") && has(out, "sensor_msgs/msg/LaserScan") &&
+          has(out, "an mcap driver cannot play /web: it is json, not cdr"));
+    CHECK(rec("", {"topics"}) == 2);
+}
+
 // fw rec list / show / note / rm / prune / recover on a project
 TEST_CASE(sessions_on_a_project) {
     const fs::path root = scratch() / "project";

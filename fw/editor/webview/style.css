@@ -944,6 +944,7 @@ body,
   border-radius: var(--r-lg);
   box-shadow: var(--ui-shadow-float), var(--ui-top-highlight);
   font-size: var(--text-sm);
+  white-space: normal; /* not its toolbar row's: a long message is not wider than its line, which the mouse lights */
   z-index: 10;
   padding: var(--sp-1) 0;
 }

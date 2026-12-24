@@ -170,7 +170,8 @@ struct BlockRequest {
     // start source none of them takes
     std::vector<ViewHandler> handlers;
     bool handlers_given = false;
-    bool call_operator = false;  // a class whose one handler is operator(): set by scaffold_block
+    bool handlers_resolved = false;  // handlers holds the ones fw writes: set by scaffold_block
+    bool call_operator = false;      // a class whose one handler is operator(): set by scaffold_block
     bool json_out = false;  // fw scaffold --spec --json: silence stdout prose and fill SpecResult::wrote/added/left
     bool edit_mode =
         false;  // fw spec check --edit / fw spec apply: allow existing target file and files with several registrations
@@ -287,6 +288,12 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out);
 bool is_block_kind(const std::string& kind);  // it registers a block; the others are structures, messages, validators
 bool is_bt_kind(const std::string& kind);     // a leaf of a behavior tree
 std::string chrono_of_ns(long long ns);
+// The handlers a block of this kind may have (register.hpp, device.hpp), in fw's order; actuator: it writes a device
+std::vector<std::string> handler_kinds(const std::string& block_kind, bool actuator);
+// Whether a handler of this kind may use a call port
+bool may_call(const std::string& handler_kind);
+// Whether the two are for the same thing: of one kind and, where a block may have several, of the same port
+bool same_source(const ViewHandler& a, const ViewHandler& b);
 // The handlers fw writes for a block of its own: one per trigger input, the sync group's, the period's, a device's
 // read, write, open and close, an actuator's emergency and SAFE_STOP, a BT leaf's tick or start / running / halted
 std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, const std::string& period);

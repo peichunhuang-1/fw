@@ -45,11 +45,17 @@ export interface ManifestBlock {
   ros?: { defaults?: Record<string, { topic?: string }>; tf_output?: boolean } | null; // a ROS boundary block's own bindings
 }
 
-// What a ROS boundary block must be given in the graph before fw check takes it: a topic for each port its type
-// gives none, or its service (one that serves external clients also needs a timeout: the framework chooses none)
-export type RosNeeds = { topics: string[]; service: "in" | "out" | null };
+// An mcap driver is a driver whose parameters are the play settings
+const isMcapDriver = (b: ManifestBlock) =>
+  b.kind === "driver" && b.inputs.some((p) => p.name === "params" && p.params === "fw::ros::McapPlay");
+
+// What a block must be given in the graph before fw check takes it. A ROS boundary block: a topic for each port its type
+// gives none, or its service (one that serves external clients also needs a timeout: the framework chooses none). An
+// mcap driver: a recording (file), and the topic of each output.
+export type RosNeeds = { topics: string[]; service: "in" | "out" | null; file?: true };
 export function rosNeeds(b: ManifestBlock | undefined): RosNeeds {
   if (!b) return { topics: [], service: null };
+  if (isMcapDriver(b)) return { topics: b.outputs.map((p) => p.name), service: null, file: true };
   if (b.kind === "ros_service_in" || b.kind === "ros_service_out")
     return { topics: [], service: b.kind === "ros_service_in" ? "in" : "out" };
   if ((b.kind !== "ros_input" && b.kind !== "ros_output") || b.ros?.tf_output) return { topics: [], service: null };
@@ -89,7 +95,11 @@ const GRAPH_KEY: Record<string, string> = {
 };
 
 export const FILE_RESOURCE = "fw/File";
-export type RosBinding = { topics: [string, string][]; service: { name: string; timeout: string | null } | null };
+export type RosBinding = {
+  topics: [string, string][];
+  service: { name: string; timeout: string | null } | null;
+  files?: string[]; // bags:// URIs
+};
 
 export function readManifest(stdout: string): Manifest | string {
   let doc: {

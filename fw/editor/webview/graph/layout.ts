@@ -4,6 +4,8 @@ import type { Edge, InternalNode } from "@xyflow/react";
 import { Position } from "@xyflow/react";
 import type { GraphPort, GraphView, Target, ThreadBudget } from "../../shared/protocol";
 import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
+import type { Layout } from "../elk_layout";
+import { elkLayout } from "../elk_layout";
 import type { Pin } from "../group_view";
 import { foldedInto, isLoopId, loopGroup } from "../group_view";
 import type { Point } from "../ortho_route";
@@ -42,6 +44,49 @@ export function toPinEdges(group: string, pins: { inputs: Pin[]; outputs: Pin[] 
     };
   };
   return [...pins.inputs.map((p) => edge(p, false)), ...pins.outputs.map((p) => edge(p, true))];
+}
+
+// Auto layout in a group's tab: its blocks, from the corner they had, so that its node in the graph does not move. The
+// outline is a node with the pins as ports on its sides, so that the blocks go where their lines run. The pins go in as
+// the file has their ports: groupPins gives them by where the blocks are now, and a layout from that is another each time.
+export async function groupLayout(
+  graph: GraphView,
+  group: string,
+  pins: { inputs: Pin[]; outputs: Pin[] },
+  internal: (id: string) => InternalNode | undefined,
+): Promise<Layout> {
+  const file = graph.blocks.flatMap((b) => [...b.inputs, ...b.outputs].map((p) => `${b.id}.${p.name}`));
+  const inFile = (ps: Pin[]) => [...ps].sort((p, q) => file.indexOf(p.port.name) - file.indexOf(q.port.name));
+  const [inputs, outputs] = [inFile(pins.inputs), inFile(pins.outputs)];
+  const outline = {
+    id: GROUP_ID + group,
+    members: graph.blocks.map((b) => b.id),
+    padding: { top: GROUP_MARGIN + GROUP_TITLE + 12, side: PIN_ROOM + 12 },
+    ports: [
+      ...inputs.map((p) => ({ handle: `in:${p.port.name}`, type: "source" as const, side: "WEST" as const })),
+      ...outputs.map((p) => ({ handle: `out:${p.port.name}`, type: "target" as const, side: "EAST" as const })),
+    ],
+  };
+  const lines = [
+    ...graph.edges.map((e) => ({ ...e, sourceHandle: e.sourcePort, targetHandle: e.targetPort })),
+    ...toPinEdges(group, { inputs, outputs }).map((e) => ({
+      ...e,
+      sourceHandle: e.sourceHandle ?? null,
+      targetHandle: e.targetHandle ?? null,
+    })),
+  ];
+  const laid = await elkLayout([outline], lines, internal);
+  const corner = (ps: { x: number; y: number }[]) => [Math.min(...ps.map((p) => p.x)), Math.min(...ps.map((p) => p.y))];
+  const [was, now] = [corner(graph.blocks), corner(laid.nodes)];
+  const [dx, dy] = [was[0] - now[0], was[1] - now[1]];
+  return {
+    nodes: laid.nodes.map((n) => ({ ...n, x: n.x + dx, y: n.y + dy })),
+    routes: Object.fromEntries(
+      Object.entries(laid.routes)
+        .filter(([id]) => !isPinEdge(id))
+        .map(([id, line]) => [id, line.map(([x, y]): [number, number] => [x + dx, y + dy])]),
+    ),
+  };
 }
 
 // The robot's node is in every graph, its robot chosen or not. group: in a group's tab it is not drawn: what joins its

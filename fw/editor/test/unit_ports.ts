@@ -498,6 +498,18 @@ test("a ROS boundary block's needs: a topic for each port its type gives none, o
   assert.deepEqual(rosNeeds(block("ros_service_out")), { topics: [], service: "out" });
   assert.deepEqual(rosNeeds(block("algorithm", { inputs: [port("a")] })), { topics: [], service: null });
   assert.deepEqual(rosNeeds(undefined), { topics: [], service: null });
+  // An mcap driver, told from another driver by its play settings: a recording, and a topic for each output
+  const play = { name: "params", type: "fw::ros::McapPlay", params: "fw::ros::McapPlay" };
+  assert.deepEqual(rosNeeds(block("driver", { inputs: [play], outputs: [port("scan"), port("imu")] })), {
+    topics: ["scan", "imu"],
+    service: null,
+    file: true,
+  });
+  const other = { name: "params", type: "p::Cam", params: "p::Cam" };
+  assert.deepEqual(rosNeeds(block("driver", { inputs: [other], outputs: [port("image")] })), {
+    topics: [],
+    service: null,
+  });
 
   const HEAD = "boxes:\n  main:\n    blocks:\n";
   const added = (bind: Parameters<typeof addBlock>[6]) =>
@@ -521,4 +533,13 @@ test("a ROS boundary block's needs: a topic for each port its type gives none, o
     HEAD + "      n: { ros: scan_in, service: { name: /nav/go } }\n",
   );
   assert.equal(added({ topics: [], service: null }), HEAD + "      n: { ros: scan_in }\n");
+  assert.equal(
+    added({ files: ["bags://a.mcap"], topics: [["scan", "/scan"]], service: null }),
+    HEAD + "      n: { ros: scan_in, file: bags://a.mcap, topics: { scan: /scan } }\n",
+  );
+  assert.equal(
+    added({ files: ["bags://a.mcap", "bags://b, c.mcap"], topics: [], service: null }),
+    HEAD + '      n: { ros: scan_in, file: [bags://a.mcap, "bags://b, c.mcap"] }\n',
+  );
+  assert.equal(added({ files: [], topics: [], service: null }), HEAD + "      n: { ros: scan_in }\n");
 });

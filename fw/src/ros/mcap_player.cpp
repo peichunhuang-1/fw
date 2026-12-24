@@ -11,6 +11,7 @@
 #include <mcap/reader.hpp>
 
 #include "fw/ros/envelope.hpp"
+#include "../mcap_channels.hpp"
 
 namespace fw::ros {
 namespace {
@@ -28,11 +29,6 @@ struct File {
     std::unique_ptr<mcap::LinearMessageView> view;
     std::unique_ptr<mcap::LinearMessageView::Iterator> it;
 };
-
-std::string meta(const mcap::Channel& ch, const std::string& key) {
-    auto it = ch.metadata.find(key);
-    return it == ch.metadata.end() ? std::string() : it->second;
-}
 
 // Opens the files and routes each bound topic's channels to their port; throws with what is wrong
 std::vector<File> open_files(const BlockDescriptor& d, const ReplayBinding& b) {
@@ -58,18 +54,11 @@ std::vector<File> open_files(const BlockDescriptor& d, const ReplayBinding& b) {
             const auto schema = f.reader->schema(ch->schemaId);
             const std::string type = schema ? schema->name : std::string();
             const std::string where = "topic " + ch->topic + " in " + path;
-            if (ch->messageEncoding != "cdr")
-                throw std::runtime_error(where + " is " + ch->messageEncoding + ", not cdr");
+            if (const std::string why = internal::unplayable(*ch, type); !why.empty())
+                throw std::runtime_error(where + " " + why);
             Mode mode = Mode::plain;
-            if (meta(*ch, "fw_tap") == "1") {
-                mode = Mode::tap;
-                if (meta(*ch, "fw_view") == "1")
-                    throw std::runtime_error(where + " is a tap of " + meta(*ch, "fw_type") +
-                                             " recorded through its VIEW (" + type +
-                                             "), which cannot be turned back into it");
-            } else if (type == kEnvelopeType) {
-                mode = Mode::envelope;  // content types are checked per message
-            }
+            if (internal::channel_meta(*ch, "fw_tap") == "1") mode = Mode::tap;
+            else if (type == kEnvelopeType) mode = Mode::envelope;  // content types are checked per message
             if (mode != Mode::envelope && type != std::string(out.wire))
                 throw std::runtime_error(where + " carries " + type + ", but port '" + out.name + "' takes " +
                                          std::string(out.wire));

@@ -24,6 +24,13 @@ export const BLOCK_KINDS = [
 const TYPE_KINDS = ["type", "enum", "msg", "service", "file_validator"] as const;
 
 export type BlockKind = (typeof BLOCK_KINDS)[number];
+
+// How a list offers the kinds of blocks
+export const BLOCK_KIND_GROUPS: readonly { label: string; kinds: readonly BlockKind[] }[] = [
+  { label: "Core", kinds: ["algorithm", "device", "driver", "mcap_driver", "fs_plugin"] },
+  { label: "Behavior Tree", kinds: ["bt_action", "bt_stateful", "bt_condition"] },
+  { label: "ROS Boundary", kinds: ["ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out"] },
+];
 export type TypeKind = (typeof TYPE_KINDS)[number];
 export type SpecKind = BlockKind | TypeKind | "params" | "hardware";
 export type LibraryGroupId = "blocks" | "types" | "params" | "hardware";
@@ -48,6 +55,16 @@ export function groupOfKind(kind: string): LibraryGroupId {
 
 // ---- JSON Schema from `fw spec schema --json` ----
 
+// Where a key or a value applies: by the value of another key of the object, or of a path of the spec ("/inputs/*/role",
+// "/derived/actuator"). Every condition holds; "not": any other value.
+export type SchemaWhen = Record<string, unknown[] | { not: unknown[] }>;
+
+export interface SchemaValue {
+  description?: string;
+  "x-fw-kinds"?: string[];
+  "x-fw-when"?: SchemaWhen;
+}
+
 export interface SchemaProperty {
   type?: string | string[];
   enum?: string[];
@@ -59,6 +76,9 @@ export interface SchemaProperty {
   description?: string;
   "x-fw-clause"?: string;
   "x-fw-kinds"?: string[];
+  "x-fw-when"?: SchemaWhen;
+  "x-fw-values"?: Record<string, SchemaValue>;
+  "x-fw-types"?: Record<string, string[]>; // by kind, or "*": message, wire, srv, service, params, or type IDs
 }
 
 export interface SchemaObject {
@@ -145,11 +165,34 @@ export interface SpecFormDerived {
   forced_by: string | null;
 }
 
+export interface SpecUseItem {
+  port: string;
+  optional?: boolean;
+}
+
+export interface SpecHandlerItem {
+  kind: string;
+  method?: string;
+  triggers?: string[];
+  period?: unknown;
+  catchup?: boolean;
+  timeout?: unknown;
+  uses?: SpecUseItem[];
+  emits?: string[];
+  max_wait?: unknown;
+  call?: string;
+  serve?: string;
+  [k: string]: unknown;
+}
+
 export interface SpecDerived {
   actuator: boolean;
   form?: SpecFormDerived;
   signatures?: Record<string, string>;
-  matrix?: Record<string, Record<string, string[]>>;
+  // The rows of the Handlers table. always: a port, the period or the tree brings it, so it is there given or not
+  handlers?: (SpecHandlerItem & { always: boolean })[];
+  can_add?: string[]; // the kinds of handler that can be added
+  matrix?: Record<string, Record<string, string[]>>; // by method, by port: trigger, uses, optional, emits
   manifest?: Record<string, unknown>;
   writes: string[];
   files: Record<string, string>;
@@ -327,7 +370,6 @@ export type ToSpecWebview =
       packageName: string;
       newerMinor: boolean;
       robotHardware?: RobotHardwareCandidate[];
-      canPlaceOnCanvas?: boolean;
       editMode?: boolean;
       editTarget?: string | null;
       sourceFile?: string | null;

@@ -12,9 +12,10 @@ spec 是 `fw scaffold` 要產生的東西的 JSON 寫法（`fw_spec` 1.3）：�
 | `fw spec check [--json] [--stdin-files]` | 從 stdin 讀一份 spec，說明 fw 會怎麼寫它、寫不寫得出來；不寫檔 |
 | `fw spec show <檔案>[#<名稱>] [--json] [--stdin-files]` | 把檔案裡的註冊讀成 spec；唯讀 |
 | `fw spec list [--json] [--stdin-files]` | 列出專案裡每個註冊與 struct |
+| `fw spec apply <檔案>[#<名稱>] [--rename <舊>=<新>]... [--json] [--edits] [--stdin-files]` | 從 stdin 讀修改後的 spec，改寫既有的註冊或 struct |
 | `fw spec schema [--json]` | 每種 kind 能用的鍵；`--json` 是 JSON Schema |
 
-spec 目前只用來**建立新檔**與**讀出既有的檔**；依 spec 修改既有的檔還不支援。
+三種用途：**建立新檔**、**讀出既有的檔**，以及**修改既有的檔**（只改寫不同的部分，見 [fw spec apply](#fw-spec-apply)）。
 
 ## 一個例子
 
@@ -132,7 +133,7 @@ FW_REGISTER_ALGORITHM(Smooth,
 
 ### 形式
 
-- 沒寫 `form` 時：有 handler、呼叫或服務，是致動者，或者啟動它的來源有兩個以上（trigger 輸入、一組 sync 輸入、`period`），就是 class，否則是 function。`fw spec check` 的 `derived.form.forced_by` 說明原因。
+- 沒寫 `form` 時：有 handler、呼叫或服務，是致動者，或者啟動它的來源有兩個以上（trigger 輸入、一組 sync 輸入、`period`），就是 class，否則是 function。`fw spec check` 的 `derived.form.forced_by` 說明它為什麼不能是 function，寫明 `"form": "class"` 時也一樣。
 - **function**：一個函式，參數依序是 inputs、resources、outputs。啟動它的來源只能有一個。
 - **只有一個處理函式的 class**：寫明 `"form": "class"` 而且不寫處理資料的 handler 時，處理函式是 `operator()`，成員可以保留狀態；`handlers` 只列生命週期等回呼。
 - **有多個 handler 的 class**：每個啟動來源各有一個 handler。spec 沒寫的，fw 補上自己的。
@@ -235,7 +236,7 @@ msg 的欄位照 `.msg` 的寫法：`float64`、`string<=16`、`T[]`、`T[N]`、
 | `max_inflight` | `MAX_INFLIGHT(n)` | 不寫時是 1 |
 | `timeout` | `TIMEOUT(t)` | 不寫時是 1 s |
 
-每個呼叫埠都要有 handler 用到它（寫在 `uses`），也有一個 `reply` handler 處理回覆；spec 沒寫時 fw 補上 `on_<埠>_reply`。只有 class 能呼叫（[呼叫連線](../concepts/calls.md)）。
+每個呼叫埠都要有 handler 用到它（寫在 `uses`；fw 自己寫的 handler 會用到每個呼叫埠），也有一個 `reply` handler 處理回覆；spec 沒寫時 fw 補上 `on_<埠>_reply`。只有 class 能呼叫（[呼叫連線](../concepts/calls.md)）。
 
 ### 服務（`serve`）
 
@@ -287,7 +288,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 
 - handler 用到呼叫埠，就是它會呼叫：簽名的第一個參數是 `fw::Context&`。
 - `SAFE_STOP` 與 `ON_HALTED` 用到的 latest 輸入一定是 `fw::Optional`：沒寫 `optional` 時 fw 補上。
-- 某個啟動來源沒有 handler 時，fw 寫上自己的：用到全部 latest 與資源，送出全部輸出。device 的 `open`、`close` 只在完全沒寫 `handlers` 時補上。
+- 某個啟動來源沒有 handler 時，fw 寫上自己的：用到全部 latest、資源與呼叫埠，送出全部輸出。device 的 `open`、`close` 與 fs plugin 的 `configure` 只在完全沒寫 `handlers` 時補上；寫成 `"handlers": []` 就是不要它們。
 - handler 的順序由 fw 決定，和 spec 裡的順序無關。
 
 ### uses（`use`）
@@ -379,7 +380,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 | 鍵 | 意義 |
 |---|---|
 | `name` | 常數的名稱，全大寫。必填 |
-| `type` | 基本型別，例如 `int32`、`string`。必填 |
+| `type` | `bool`、`byte`、`char`、`float32`、`float64`、`int8`…`int64`、`uint8`…`uint64`、`string`、`wstring` 之一。必填 |
 | `value` | 值，一個 JSON 字面值。必填 |
 
 ## 指令
@@ -392,12 +393,14 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 {
   "fw_spec_check": 1,
   "problems": [],
-  "spec": { "fw_spec": "1.2", "kind": "algorithm", "name": "Smooth", "file": "algorithms/Smooth/Smooth.cpp", "form": "function", "...": "..." },
+  "spec": { "fw_spec": "1.3", "kind": "algorithm", "name": "Smooth", "file": "algorithms/Smooth/Smooth.cpp", "form": "function", "...": "..." },
   "derived": {
     "actuator": false,
     "form": { "value": "function", "forced_by": null },
     "signatures": { "Smooth": "void Smooth(const sensor_msgs::msg::Imu& imu, const demo::FilterParams& params, sensor_msgs::msg::Imu& out)" },
-    "matrix": {},
+    "handlers": [{ "kind": "data", "method": "Smooth", "triggers": ["imu"], "uses": [{ "port": "params" }], "emits": ["out"], "always": true }],
+    "can_add": ["eos", "configure", "activate", "deactivate", "cleanup", "safe_stop"],
+    "matrix": { "Smooth": { "imu": ["trigger"], "params": ["optional"], "out": [] } },
     "manifest": { "name": "Smooth", "kind": "algorithm", "inputs": ["..."], "handlers": ["..."], "...": "..." },
     "writes": ["algorithms/Smooth/Smooth.cpp"],
     "build": ["sensor_msgs"]
@@ -410,9 +413,11 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 | `problems` | 第一個錯誤（若有），再列各個 warning：`severity`（`error` 或 `warning`）、`path`（spec 裡的 JSON pointer）、`message` |
 | `spec` | fw 讀到的 spec，補上它決定的部分（`file`、`form`、fw 寫的 handler）。原封不動送回 `fw spec check` 時結果相同。有錯誤時是 `null` |
 | `derived.actuator` | 是不是致動者 |
-| `derived.form` | function 或 class，以及被迫成為 class 的原因 |
+| `derived.form` | function 或 class，以及不能是 function 的原因 |
 | `derived.signatures` | fw 寫出的每個函式與成員函式，和檔案裡的文字相同 |
-| `derived.matrix` | 每個 handler 對每個埠「可以勾的格」：`trigger`、`uses`、`optional`、`emits` 的清單；不能勾的是空清單 |
+| `derived.handlers` | 註冊的每個處理函式，包括 function 本身與 `operator()`：鍵同 [handler](#handlerhandler)。`always` 是 `true` 的由埠、週期或種類而來，隨它出現與消失 |
+| `derived.can_add` | 還能加入的 handler 種類（function 加入後成為 class） |
+| `derived.matrix` | 每個處理函式對每個埠「可以勾的格」：`trigger`、`uses`、`optional`、`emits` 的清單；不能勾的是空清單 |
 | `derived.manifest` | 這個 block 建置後在套件 manifest 裡的那一筆（`fw manifest` 的 `blocks[]` 的形狀），只給 spec 決定得了的部分：只給 `cpp` 的型別、資源的 `cow` 與 `store`、`source`、ROS 埠的預設值不給；`{cpp}` 的值照原樣放。只有 block 有 |
 | `derived.writes` | 它會寫的檔 |
 | `derived.files` | 各個將寫出檔案的完整文字預覽（`{ "<相對路徑>": "<內容>" }`） |
@@ -440,9 +445,34 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 
 `fw scaffold --spec <檔案>` 或 `--spec -`（stdin）依 spec 寫檔，輸出和旗標的 `fw scaffold` 相同（`wrote ...`、`added ...`），warning 印在 stderr；加 `--json` 時改輸出 `{"wrote": [...], "added": [...], "left": [...]}`。spec 有錯誤時不寫任何檔，結束碼為 1。可以加 `--root <專案>`；和其他旗標一起給是用法錯誤。
 
+### fw spec apply
+
+`fw spec apply <檔案>[#<名稱>]` 從 stdin 讀修改後的 spec，與檔案裡的註冊比較，只改寫不同的部分；處理函式的本體一律保留，沒有不同時檔案不變。目前的 spec 由 `fw spec show` 取得。
+
+- 種類、名稱、型別 ID 與形式（function、class）不能改。
+- 改名要以 `--rename <舊>=<新>` 說明，否則是移除舊的、加入新的。埠的新名稱一併寫進用到這個 block 的圖與樹檔。
+- `fw spec check --edit <檔案>[#<名稱>]` 檢查修改後的 spec 能不能用，不寫檔。
+- `--edits` 輸出將做的修改（JSON）而不寫檔；`--json` 寫檔並輸出同樣的內容。加 `--stdin-files` 時從 stdin 讀 `{"spec": {...}, "files": {...}, "renames": [{"from": "...", "to": "..."}]}`。
+
+| 欄位 | 內容 |
+|---|---|
+| `level` | `auto`：全部自動完成。`listed`：註冊與簽名已改寫，`todo` 列出本體中要手動修改的地方。`refused`：不能這樣改，`problems` 說明原因，結束碼為 1 |
+| `edits`、`creates` | 每一處修改：檔案、起訖的行與欄、新的文字；以及新建的檔案 |
+| `renames` | 改名的埠與欄位 |
+| `todo`、`unmodified_notes` | 要手動處理的地方，以及沒有一併更新的檔案 |
+| `added` | 補進 `CMakeLists.txt` 與 `package.xml` 的內容 |
+
 ### fw spec schema
 
-列出每種 kind 能用的鍵；`--json` 輸出 JSON Schema（draft 2020-12），每個鍵另帶 `description`、`x-fw-clause`（對應的子句）與 `x-fw-kinds`（spec 層的鍵適用的 kind），屬性面板照它畫。
+列出每種 kind 能用的鍵；`--json` 輸出 JSON Schema（draft 2020-12）。編輯器的頁面照它畫，所以每個鍵除了 `description`，還有這些註記：
+
+| 註記 | 意義 |
+|---|---|
+| `x-fw-clause` | 對應的子句 |
+| `x-fw-kinds` | 這個鍵適用的 kind |
+| `x-fw-when` | 只在這些條件成立時適用：同一個物件其他鍵的值，或 spec 裡某個路徑（以 `/` 開頭）的值。例如 `queue` 只用於 `role` 是 trigger 或 sync 的輸入 |
+| `x-fw-values` | 列舉的每個值：說明，以及它適用的 kind 與條件 |
+| `x-fw-types` | 依 kind 列出收哪些型別：型別 ID，或 `params`（FW_PARAMS 結構）、`message`（`.msg`）、`wire`（能跨框的型別）、`srv`（`.srv`）、`service`（`.srv` 或專案自己的服務 struct） |
 
 ## 嚴格與不完整
 

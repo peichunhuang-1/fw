@@ -97,6 +97,26 @@ async function open(text: string): Promise<{ uri: vscode.Uri; session: GraphSess
   return { uri, session: session! };
 }
 
+// A recording with one message on each topic: no index, as a run that was killed leaves it
+function mcap(topics: [topic: string, type: string][]): Buffer {
+  const u16 = (n: number) => Buffer.from([n & 255, n >> 8]);
+  const u32 = (n: number) => Buffer.concat([u16(n & 65535), u16(n >>> 16)]);
+  const u64 = (n: number) => Buffer.concat([u32(n), u32(0)]);
+  const text = (t: string) => Buffer.concat([u32(Buffer.byteLength(t)), Buffer.from(t)]);
+  const record = (op: number, ...parts: Buffer[]) => {
+    const content = Buffer.concat(parts);
+    return Buffer.concat([Buffer.from([op]), u64(content.length), content]);
+  };
+  const magic = Buffer.from("\x89MCAP0\r\n", "latin1");
+  const messages = topics.flatMap(([topic, type], i) => [
+    record(3, u16(i + 1), text(type), text("ros2msg"), text("")), // schema
+    record(4, u16(i + 1), u16(i + 1), text(topic), text("cdr"), u32(0)), // channel
+    record(5, u16(i + 1), u32(0), u64(1), u64(1), Buffer.from([0, 1, 0, 0])), // message
+  ]);
+  const end = [record(15, u32(0)), record(2, u64(0), u64(0), u32(0))]; // data end, footer
+  return Buffer.concat([magic, record(1, text("ros2"), text("fw's tests")), ...messages, ...end, magic]);
+}
+
 const closeAll = () => vscode.commands.executeCommand("workbench.action.closeAllEditors");
 const count = (s: GraphSession, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
 // The details open folded (canvas.tsx): their bar comes with a selection, and opened once they stay open for what is
@@ -920,6 +940,126 @@ suite("graph editor", () => {
     await settled();
     assert.deepEqual(asked, [["The ROS topic of s.odom", "/odom"]]);
     assert.ok(!(await textOf(uri)).includes("odom"), "cancelled: nothing written");
+  });
+
+  test("an mcap driver is given its recording and topics on the canvas: asked for as it is dropped, changed in its details", async () => {
+    const bags = path.join(root, "bags"),
+      runs = path.join(root, "out", "runs");
+    const write = (file: string, topics: [string, string][]) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, mcap(topics));
+    };
+    const [IMU, SCAN] = ["sensor_msgs/msg/Imu", "sensor_msgs/msg/LaserScan"];
+    write(path.join(bags, "drive.mcap"), [
+      ["/imu", IMU],
+      ["/front", SCAN],
+      ["/rear", SCAN],
+    ]);
+    const run = path.join(runs, "20261224-0900_nav", "sense-1.mcap");
+    write(run, [["/imu", IMU]]);
+    try {
+      const { uri, session } = await open("version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks: {}\n");
+      await paletteReady(session);
+      type Known = { blocks: Map<string, object>; wires: Map<string, string> };
+      const manifest = (session as unknown as { manifest: Known }).manifest;
+      manifest.wires.set("nav/Imu", IMU).set("nav/Scan", SCAN);
+      manifest.blocks.set("sense_bag", {
+        name: "sense_bag",
+        kind: "driver",
+        inputs: [{ name: "params", type: "fw/McapPlay", params: "fw::ros::McapPlay" }],
+        outputs: [
+          { name: "imu", type: "nav/Imu" },
+          { name: "scan", type: "nav/Scan" },
+        ],
+        calls: [],
+        serves: [],
+        resources: [],
+      });
+      const asked: [title: string, rows: string[]][] = [];
+      const answers: string[] = [];
+      session.pick = async <T>(title: string, choices: { value: T; label: string }[]) => {
+        asked.push([title, choices.map((c) => c.label)]);
+        const label = answers.shift();
+        return choices.find((c) => c.label === label)?.value;
+      };
+      const told: string[] = [];
+      session.tell = (m) => void told.push(m);
+      const drop = () =>
+        session.addFromPalette({ group: "x", section: "driver", key: "driver", name: "sense_bag" }, "main", 0, 0);
+      const RECORDING = "The recording sense_bag_1 plays";
+      const FILES = ["drive.mcap", "out/runs/20261224-0900_nav/sense-1.mcap", "Browse…", "Several files…"];
+
+      // Dropped without one: placed, and still asks
+      answers.push("Not yet");
+      await drop();
+      await editedTo(uri, (t) => t.includes("      sense_bag_1: { driver: sense_bag }\n"));
+      assert.deepEqual(asked.splice(0), [[RECORDING, [...FILES, "Not yet"]]]);
+      const block = '.block:has([data-port="sense_bag_1.imu"])';
+      await until(
+        "the block",
+        () => count(session, block),
+        (n) => n === 1,
+      );
+      const context = JSON.parse(
+        (await session.probe({ action: "attr", selector: block, name: "data-vscode-context" })) as string,
+      ) as { plays: boolean; ros: boolean };
+      assert.deepEqual([context.plays, context.ros], [true, false], "Recording and topics… is in its menu");
+
+      // A double-click asks for what it lacks. The only topic an output can play is taken; of two, one is chosen
+      answers.push("drive.mcap", "/rear");
+      await session.openNode("sense_bag_1");
+      await editedTo(uri, (t) =>
+        t.includes(
+          "      sense_bag_1: { driver: sense_bag, file: bags://drive.mcap, topics: { imu: /imu, scan: /rear } }\n",
+        ),
+      );
+      assert.deepEqual(asked.splice(0), [
+        [RECORDING, [...FILES, "Not yet"]],
+        ["The recorded topic sense_bag_1.scan plays", ["/front", "/rear", "Type a name…"]],
+      ]);
+      assert.match(
+        await textOf(uri),
+        /^version: 1\nros_distro: humble\nuse_sim_time: true\n/,
+        "without it fw refuses it",
+      );
+      assert.deepEqual(told.splice(0), ["use_sim_time: true is written too: the graph's clock is the recording's"]);
+
+      // In its details each is shown, with its Change…
+      await session.probe({ action: "click", selector: node("sense_bag_1") });
+      await openDetails(session);
+      const name = (key: string) => `[data-ros-name="${key}"]`;
+      await until(
+        "what it plays",
+        () => session.probe({ action: "text", selector: "#details-ros" }),
+        (t) => /recording bags:\/\/drive\.mcap.*imu \/imu.*scan \/rear/.test(String(t)),
+      );
+      answers.push("/front");
+      await session.probe({ action: "click", selector: name("topics.scan") });
+      await editedTo(uri, (t) => t.includes("topics: { imu: /imu, scan: /front } }"));
+      assert.equal(asked.splice(0).length, 1, "only for that one");
+
+      // Another recording, of a run: copied into bags/, where a graph can name it. What it lacks is said
+      answers.push("out/runs/20261224-0900_nav/sense-1.mcap");
+      await session.probe({ action: "click", selector: name("file.file") });
+      await editedTo(uri, (t) => t.includes("file: bags://sense-1.mcap, topics: { imu: /imu, scan: /front } }"));
+      assert.deepEqual(asked.splice(0), [[RECORDING, FILES]]);
+      assert.deepEqual(fs.readFileSync(path.join(bags, "sense-1.mcap")), fs.readFileSync(run));
+      assert.deepEqual(told.splice(0), [`Nothing in bags://sense-1.mcap can be played by sense_bag_1.scan (${SCAN})`]);
+
+      // A cancel writes nothing
+      const before = await textOf(uri);
+      await session.probe({ action: "click", selector: name("file.file") });
+      await until(
+        "asked",
+        () => asked.length,
+        (n) => n === 1,
+      );
+      await settled();
+      assert.equal(await textOf(uri), before);
+      assert.deepEqual(session.cspViolations, []);
+    } finally {
+      for (const dir of [bags, runs]) fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("frames hold their members and do not overlap; an edge between boxes is marked", async () => {
@@ -2511,6 +2651,11 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
       () => count(session, "#problems-list .problem-error"),
       (n) => n === 1,
     );
+    // A long one is on more lines: on one, its row and what is lit of it end at the list's own width
+    assert.equal(
+      await session.probe({ action: "style", selector: "#problems-list .problem-error", property: "white-space" }),
+      "normal",
+    );
     await session.probe({ action: "click", selector: "#problems-list .problem-error" });
     await until(
       "selected",
@@ -3079,6 +3224,7 @@ edges:
         editable: true,
         ros: false,
         nodes: ["t"],
+        plays: false,
         subgraphView: false,
         preventDefaultContextMenuItems: true,
       },
@@ -3150,6 +3296,37 @@ edges:
     await until("the list closes", () => finished);
     await replacing;
     assert.ok(!(await vscode.workspace.openTextDocument(uri)).getText().includes("algorithm: scale"));
+  });
+
+  test("New block's list has every kind fw writes, each said in a few words, and gives the one chosen", async () => {
+    const { session } = await open(GOOD);
+    await nodesReady(session, 2);
+    await paletteReady(session);
+    const rows = (await session.kindRows(["from the world"])).filter(
+      (r) => r.kind !== vscode.QuickPickItemKind.Separator,
+    );
+    const schema = JSON.parse(
+      execFileSync(path.join(process.env.FW_BIN_DIR!, "fw"), ["spec", "schema", "--json"], { encoding: "utf8" }),
+    );
+    const kinds: string[] = schema.$defs.spec.properties.kind.enum;
+    assert.deepEqual(
+      rows.map((r) => r.label).sort(),
+      [...kinds.filter((k) => !k.startsWith("bt_")), "tree", "from the world"].sort(),
+    );
+    assert.deepEqual(
+      rows.filter((r) => !r.description).map((r) => r.label),
+      [],
+    );
+    // In VS Code's own list the headings are passed over
+    const labels = rows.map((r) => r.label);
+    const chosen = session.pickKind();
+    await new Promise((r) => setTimeout(r, 500));
+    for (let i = 0; i < labels.indexOf("ros_input"); i++) {
+      await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    assert.equal(await chosen, "ros_input");
   });
 
   test("Export writes the launch file next to the graph, asks before saving, and says why when it cannot", async () => {
@@ -3249,8 +3426,8 @@ edges:
       );
     };
     try {
-      // 1) parameters -> opens Type Editor
-      const spParams = await openSpecFromCanvas("parameters");
+      // 1) params -> opens Type Editor
+      const spParams = await openSpecFromCanvas("params");
       try {
         await spParams.probe({ action: "input", selector: '[data-testid="name-input"]', value: "FilterParams" });
         await spParams.probe({ action: "input", selector: '[data-testid="cell-fields-0-default"]', value: "0.5" });
@@ -3367,24 +3544,26 @@ edges:
     ).abi;
     const built: string[][] = [];
     let buildFails = false;
+    const madeBlock = (name: string, kind: string, more: object = {}) => ({
+      name,
+      kind,
+      source: null,
+      inputs: [],
+      outputs: [],
+      calls: [],
+      resources: [],
+      serves: [],
+      handlers: [],
+      options: {},
+      prefix: null,
+      one_instance: false,
+      ros: null,
+      ...more,
+    });
+    const blocks = [madeBlock("my_filter", "algorithm")];
     session.build = async (workspace, pkg) => {
       built.push([workspace, pkg]);
       if (buildFails) return { kind: "ended", code: 2, signal: null, stdout: "", stderr: "Failed   <<< fresh_pkg" };
-      const block = {
-        name: "my_filter",
-        kind: "algorithm",
-        source: null,
-        inputs: [],
-        outputs: [],
-        calls: [],
-        resources: [],
-        serves: [],
-        handlers: [],
-        options: {},
-        prefix: null,
-        one_instance: false,
-        ros: null,
-      };
       const index = path.join(extraPrefix, "share", "ament_index", "resource_index", "fw_blocks");
       fs.mkdirSync(index, { recursive: true });
       fs.writeFileSync(path.join(index, "fresh_pkg"), "");
@@ -3397,7 +3576,7 @@ edges:
           abi,
           libraries: [],
           types: [],
-          blocks: [block],
+          blocks,
           params: [],
         }),
       );
@@ -3476,10 +3655,9 @@ edges:
         await sp2.probe({ action: "input", selector: '[data-testid="name-input"]', value: "my_other" });
         await sp2.probe({ action: "click", selector: '[data-testid="add-input"]' });
         await sp2.probe({ action: "input", selector: '[data-testid="prop-input-name"]', value: "x" });
-        await sp2.probe({ action: "select", selector: '[data-testid="prop-input-type-select"]', value: "__custom__" });
         await sp2.probe({
-          action: "input",
-          selector: '[data-testid="prop-input-type-custom-id"]',
+          action: "select",
+          selector: '[data-testid="prop-input-type-select"]',
           value: "demo/Unknown",
         });
         await sp2.probe({ action: "click", selector: '[data-testid="form-class"]' });
@@ -3581,6 +3759,43 @@ edges:
       assert.equal(await count(session, "#edit-error"), 0, "a build that worked takes the failure away");
       assert.equal(offered.length, asked);
 
+      // A kind that a graph file writes under another key is placed as the others are, bound as when it is dropped; one
+      // that no graph places says where it goes
+      const scan = { name: "out", type: "std_msgs/msg/Bool" };
+      const played = { name: "params", type: "fw::ros::McapPlay", params: "fw::ros::McapPlay", role: "latest" };
+      const ros = { mode: "topic", topics: [] };
+      for (const [kind, name, block, wants] of [
+        ["ros_input", "bool_in", madeBlock("bool_in", "ros_input", { outputs: [scan], ros }), /\{ ros: bool_in\b/],
+        [
+          "mcap_driver",
+          "bool_bag",
+          madeBlock("bool_bag", "driver", { inputs: [played], outputs: [scan] }),
+          /\{ driver: bool_bag\b/,
+        ],
+        ["fs_plugin", "bool_files", madeBlock("bool_files", "fs_plugin", { prefix: "bools" }), null],
+      ] as const) {
+        blocks.push(block);
+        session.ask = async (_prompt, _placeHolder, _problem, value) => value ?? "";
+        session.pick = async (_title, choices) => choices.find((c) => c.label === "Not yet")?.value;
+        const before = told.length;
+        const sp = await openBlockEditor(kind);
+        try {
+          await sp.probe({ action: "input", selector: '[data-testid="name-input"]', value: name });
+          await waitCreateReady(sp, name);
+          await sp.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+          if (wants) await editedTo(uri, (t) => wants.test(t));
+          else
+            await until(
+              "where it goes",
+              () => told.slice(before).join("\n"),
+              (t) => t.includes(`${name} is built: `),
+            );
+          assert.doesNotMatch(told.slice(before).join("\n"), /its manifest has no/);
+        } finally {
+          sp.panel.dispose();
+        }
+      }
+
       // A project never built has no setup script yet: its first build starts from ROS's own, or says why it cannot
       const ran: (string | undefined)[][] = [];
       const fails: string[] = [];
@@ -3608,7 +3823,15 @@ edges:
     } finally {
       fs.writeFileSync(xml, xmlBefore);
       fs.rmSync(path.join(extraPrefix, "share"), { recursive: true, force: true });
-      for (const d of ["algorithms/my_filter", "algorithms/my_other", "algorithms/my_filter2", "drivers/my_source"])
+      for (const d of [
+        "algorithms/my_filter",
+        "algorithms/my_other",
+        "algorithms/my_filter2",
+        "algorithms/bool_in",
+        "drivers/my_source",
+        "drivers/bool_bag",
+        "filesystem/plugins/bool_files",
+      ])
         fs.rmSync(path.join(root, d), { recursive: true, force: true });
     }
   });

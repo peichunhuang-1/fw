@@ -159,7 +159,7 @@ cases = [
         "/inputs/0/type/cpp",
         "a type's C++ is one line",
     ),
-    (spec("algorithm", "X", inputs=[{"name": "a", "type": {"id": ""}}]), "/inputs/0/type/id", "a type ID is not empty"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "type": {"id": ""}}]), "/inputs/0/type/id", "no type is given"),
     (
         spec("ros_service_out", "X", srv={"id": "std_srvs/srv/Trigger", "cpp": "Trigger"}),
         "/srv/cpp",
@@ -1352,9 +1352,14 @@ rules = [
         "a call port is a permission to call",
     ),
     (
-        spec("algorithm", "X", inputs=[{"name": "a"}], calls=[CALL]),
+        spec("algorithm", "X", inputs=[{"name": "a"}], calls=[CALL], handlers=[{"kind": "data", "triggers": ["a"]}]),
         "/calls/0",
         "'c' is used by no handler: add it to the uses of the handler that calls it",
+    ),
+    (
+        spec("algorithm", "X", calls=[CALL]),
+        "/calls/0",
+        "nothing calls 'c': give the block a trigger input, a period or a serve port",
     ),
     (
         spec(
@@ -1588,7 +1593,7 @@ hs = {h["method"]: h for h in out["spec"]["handlers"]} if out["spec"] else {}
 check(
     code == 0
     and list(hs) == ["take", "on_b", "on_activate"]
-    and out["derived"]["form"]["forced_by"] == "it has handlers",
+    and out["derived"]["form"]["forced_by"] == "2 things start it",
     f"given handlers in fw's order, and fw's own for b: {out}",
 )
 check(
@@ -1671,7 +1676,7 @@ check(
     code == 0
     and [(h["kind"], h["method"]) for h in out["spec"]["handlers"]]
     == [("data", "on_x"), ("reply", "on_c_reply"), ("serve", "on_s")]
-    and out["derived"]["form"]["forced_by"] == "it has handlers"
+    and out["derived"]["form"]["forced_by"] == "it calls or serves: CALLS and SERVES are a class's"
     and out["derived"]["build"] == ["std_srvs"],
     f"calls and serves: {out}",
 )
@@ -2620,18 +2625,456 @@ check(
     and schema["$defs"]["output"]["properties"]["device"].get("x-fw-kinds") == ["algorithm"],
     f"sub-object x-fw-kinds emitted by schema: {schema['$defs']['output']['properties']['guaranteed']}",
 )
+
+# 6. The rows of the handler matrix: derived.handlers, each a handler as a spec has it, and always: a port, the timer or
+# a tree brings it, so fw writes it whether the spec gives it or not; derived.can_add: the kinds that can be added
+F, I32 = T("fw/float64"), T("fw/int32")
+
+
+def rows(kind, name, **rest):
+    """fw spec check's rows: ({method: always}, the rows by method, what can be added, the problems)"""
+    _, res = checked(spec(kind, name, **rest), p)
+    d = res["derived"]
+    if d is None:
+        return None, {}, [], res["problems"]
+    check(
+        [h["method"] for h in d["handlers"]] == list(d["matrix"]),
+        f"{name}: the rows and the matrix have the same handlers: {d['handlers']}, {list(d['matrix'])}",
+    )
+    return (
+        {h["method"]: h["always"] for h in d["handlers"]},
+        {h["method"]: h for h in d["handlers"]},
+        d["can_add"],
+        res["problems"],
+    )
+
+
+LIFE = ["configure", "activate", "deactivate", "cleanup"]
+IN2 = [{"name": "a", "type": F, "role": "trigger"}, {"name": "b", "type": F, "role": "trigger"}]
+CFG = {"name": "cfg", "type": I32, "role": "latest"}
+FN = {"inputs": [{"name": "a", "type": F, "role": "trigger"}, {**CFG, "optional": True}]}
+got, by, can, bad = rows(
+    "algorithm",
+    "RowsFn",
+    **FN,
+    outputs=[{"name": "o", "type": F}],
+    resources=[{"name": "m", "type": F, "access": "read"}],
+)
+check(
+    not bad
+    and by
+    == {
+        "RowsFn": {
+            "kind": "data",
+            "method": "RowsFn",
+            "triggers": ["a"],
+            "uses": [{"port": "cfg", "optional": True}, {"port": "m"}],
+            "emits": ["o"],
+            "always": True,
+        }
+    }
+    and can == ["eos", *LIFE, "safe_stop"],
+    f"a function is one row, which takes every port; a handler can be added (a class then): {by}, {can}, {bad}",
+)
+code, out = checked(spec("algorithm", "RowsFn", **FN), p)
+check(
+    out["derived"]["matrix"] == {"RowsFn": {"a": ["trigger"], "cfg": ["optional"]}},
+    f"only optional may be ticked of a function: {out['derived']}",
+)
+got, by, can, bad = rows(
+    "algorithm", "Rows", inputs=[*IN2, CFG], outputs=[{"name": "o", "type": F}], handlers=[{"kind": "eos"}]
+)
+check(
+    got == {"on_a": True, "on_b": True, "on_eos": False} and can == [*LIFE] and not bad,
+    f"a handler for each trigger, always; the eos handler is the spec's: {got}, {can}, {bad}",
+)
+check(
+    by.get("on_a")
+    == {
+        "kind": "data",
+        "method": "on_a",
+        "triggers": ["a"],
+        "uses": [{"port": "cfg"}],
+        "emits": ["o"],
+        "always": True,
+    },
+    f"a row is a handler as a spec has it: {by.get('on_a')}",
+)
+got, by, can, bad = rows("algorithm", "RowsT", inputs=[*IN2, CFG], period={"period": 20000000})
+check(
+    got == {"on_a": True, "on_b": True, "on_period": True} and by["on_period"]["period"] == 20000000,
+    f"the period's handler is a row: {by}",
+)
+got, by, can, bad = rows(
+    "algorithm", "RowsT2", inputs=IN2, handlers=[{"kind": "data", "triggers": ["a"]}], period={"period": 20000000}
+)
+check(got == {"on_a": True, "on_b": True, "on_period": True}, f"and when the spec gives another handler: {got}")
+# operator(): the one start source's handler, which takes every port
+got, by, can, bad = rows(
+    "algorithm",
+    "RowsOp",
+    form="class",
+    inputs=[{"name": "a", "type": F, "role": "trigger"}, {**CFG, "optional": True}],
+    outputs=[{"name": "o", "type": F}],
+)
+check(
+    got == {"operator()": True}
+    and by["operator()"]["uses"] == [{"port": "cfg", "optional": True}]
+    and by["operator()"]["emits"] == ["o"]
+    and by["operator()"]["triggers"] == ["a"]
+    and can == ["eos", *LIFE, "safe_stop"],
+    f"operator() is a row: {by}, {can}",
+)
+code, out = checked(spec("algorithm", "RowsOp2", form="class", inputs=[CFG], period={"period": 20000000}), p)
+check(
+    code == 0
+    and out["derived"]["matrix"] == {"operator()": {"cfg": ["uses", "optional"]}}
+    and out["derived"]["handlers"][0]["kind"] == "period",
+    f"operator() on a timer, in the matrix too: {out['derived']}",
+)
+# sync_timeout goes with a sync group; an algorithm that writes a device ends with SAFE_STOP and may have an emergency
+SYNC = [{"name": "a", "type": F, "role": "sync"}, {"name": "b", "type": F, "role": "sync"}]
+got, by, can, bad = rows("algorithm", "RowsS", form="class", inputs=SYNC)
+check(got == {"operator()": True} and can == ["sync_timeout", "eos", *LIFE], f"a sync group: {got}, {can}, {bad}")
+DEV = [{"name": "o", "type": F, "device": True}]
+got, by, can, bad = rows("algorithm", "RowsA", inputs=IN2, outputs=DEV)
+check(
+    got == {"on_a": True, "on_b": True, "safe_stop": True} and can == ["emergency", *LIFE],
+    f"an algorithm that writes a device: {got}, {can}, {bad}",
+)
+got, by, can, bad = rows(
+    "algorithm", "RowsE", inputs=IN2, outputs=DEV, handlers=[{"kind": "emergency", "triggers": ["b"]}]
+)
+check(
+    got == {"on_a": True, "on_b": False, "safe_stop": True} and can == [*LIFE],
+    f"an emergency handler is the spec's: without it, b is a command: {got}, {can}, {bad}",
+)
+# A device's open and close, a plugin's configure: there only when the spec gives no handlers
+dev = {"inputs": [{"name": "cmd", "type": F}], "outputs": [{"name": "s", "type": F}]}
+got, by, can, bad = rows("device", "RowsD", **dev)
+check(
+    got == {"read": True, "write_cmd": True, "open": False, "close": False} and can == ["activate", "deactivate"],
+    f"a device: {got}, {can}, {bad}",
+)
+got, by, can, bad = rows("device", "RowsD2", **dev, handlers=[])
+check(got == {"read": True, "write_cmd": True} and can == LIFE, f"a device given no handlers: {got}, {can}, {bad}")
+plug = {"prefix": "traj", "outputs": [{"name": "size", "type": I32}]}
+got, by, can, bad = rows("fs_plugin", "RowsP", **plug)
+check(
+    got == {"on_configure": False} and can == ["activate", "deactivate", "cleanup", "file_changed"],
+    f"a plugin that only reads has no eos: {got}, {can}, {bad}",
+)
+got, by, can, bad = rows("bt_stateful", "RowsB", inputs=[{"name": "a", "type": F}])
+check(
+    got == {"start": True, "running": True, "halted": True} and can == LIFE, f"a stateful action: {got}, {can}, {bad}"
+)
+got, by, can, bad = rows("bt_action", "RowsBF", inputs=[{"name": "a", "type": F}])
+check(got == {"RowsBF": True} and can == LIFE, f"a BT leaf's function: {got}, {can}, {bad}")
+got, by, can, bad = rows("driver", "RowsDr", outputs=[{"name": "o", "type": F}])
+check(got == {} and can == [], f"a driver has no handlers: {got}, {can}, {bad}")
+got, by, can, bad = rows("bt_action", "RowsBC", form="class", inputs=[{"name": "a", "type": F}])
+check(got == {"tick": True} and can == LIFE, f"a BT leaf's class: {got}, {can}, {bad}")
+# Every kind that can be added is one fw writes, and no other kind is
+for kind, name, base in (
+    ("algorithm", "AddA", {"inputs": [*IN2, CFG]}),
+    ("algorithm", "AddO", {"form": "class", "inputs": [IN2[0], CFG]}),
+    ("algorithm", "AddS", {"form": "class", "inputs": SYNC}),
+    ("algorithm", "AddW", {"inputs": IN2, "outputs": DEV}),
+    ("algorithm", "AddV", {"serves": [{"name": "s", "srv": T("std_srvs/srv/Trigger")}]}),
+    ("device", "AddD", {**dev, "handlers": []}),
+    ("fs_plugin", "AddP", {**plug, "handlers": []}),
+    ("fs_plugin", "AddPW", {"prefix": "traj", "inputs": [{"name": "n", "type": I32, "queue": WQ}]}),
+    ("bt_stateful", "AddB", {}),
+    ("bt_condition", "AddC", {"form": "class", "inputs": [{"name": "a", "type": F}]}),
+):
+    _, _, can, bad = rows(kind, name, **base)
+    check(not bad, f"{name} is fine before a handler is added: {bad}")
+    for h in schema["$defs"]["handler"]["properties"]["kind"]["enum"]:
+        if h in ("data", "sync", "reply", "serve", "period", "read", "tick", "start", "running", "halted"):
+            continue  # what a port, the timer or the tree brings
+        extra = {"emergency": {"triggers": ["b"]}, "sync_timeout": {"timeout": 1000000}}.get(h, {})
+        code, out = checked(spec(kind, name, **{**base, "handlers": [{"kind": h, **extra}]}), p)
+        there = kind == "algorithm" and "device" in json.dumps(base) and h == "safe_stop"  # fw's own: it may be given
+        check(
+            (code == 0) == (h in can or there),
+            f"{name}: {h} {'can' if h in can else 'cannot'} be added: {out['problems']}",
+        )
+# A call port: fw's own handlers that data or the timer starts may call it, and what serves only where nothing else does
+# (its caller waits meanwhile); a given handler as given
+TRIG = T("std_srvs/srv/Trigger")
+got, by, can, bad = rows("algorithm", "Calls", inputs=[*IN2, CFG], calls=[CALL], serves=[{"name": "s", "srv": TRIG}])
+check(
+    not bad
+    and {m: [u["port"] for u in h.get("uses", [])] for m, h in by.items()}
+    == {"on_a": ["cfg", "c"], "on_b": ["cfg", "c"], "on_c_reply": ["cfg"], "on_s": ["cfg"]},
+    f"who may call: {bad}, {by}",
+)
+got, by, can, bad = rows("algorithm", "Proxy", calls=[CALL], serves=[{"name": "s", "srv": TRIG}])
+check(
+    not bad and by["on_s"].get("uses") == [{"port": "c"}] and "uses" not in by["on_c_reply"],
+    f"a block that only serves calls from there: {bad}, {by}",
+)
 code_u, out_u = checked(
-    spec("algorithm", "UnwiredCall", inputs=[{"name": "x", "type": T("fw/float64")}], calls=[CALL]), p
+    spec(
+        "algorithm",
+        "UnwiredCall",
+        inputs=[{"name": "x", "type": F}],
+        calls=[CALL],
+        handlers=[{"kind": "data", "triggers": ["x"]}],
+    ),
+    p,
 )
 check(
     code_u == 1
     and out_u["problems"]
-    and "used by no handler" in out_u["problems"][0]["message"]
+    and "add it to the uses of the handler that calls it" in out_u["problems"][0]["message"]
     and out_u["derived"] is not None
     and out_u["derived"]["writes"] == []
+    and [h["method"] for h in out_u["derived"]["handlers"]] == ["on_x", "on_c_reply"]
     and out_u["derived"]["matrix"].get("on_x") == {"x": ["trigger"], "c": ["uses"]}
     and out_u["derived"]["matrix"].get("on_c_reply") == {"x": [], "c": ["trigger", "uses"]},
-    f"unused call still returns derived.matrix so editor can tick U: {out_u}",
+    f"a call its handlers leave out: the rows are there to tick it in: {out_u}",
 )
+# Rows only once they are fw's: a problem found before that gives none
+code_u, out_u = checked(spec("algorithm", "Early", inputs=IN2, handlers=[{"kind": "data", "triggers": ["zz"]}]), p)
+check(code_u == 1 and out_u["derived"] is None, f"a handler of no port: no half of a matrix: {out_u}")
+
+# Why it is a class: what makes it one whether the spec says so or not; null when it could be a function
+for name, rest, why in (
+    ("Why1", {"inputs": IN2}, "2 things start it"),
+    ("Why2", {"inputs": [{"name": "a", "type": F}]}, None),
+    ("Why3", {"inputs": [CFG], "period": {"period": 1000000}}, None),
+    ("Why4", {"serves": [{"name": "s", "srv": TRIG}]}, "it calls or serves: CALLS and SERVES are a class's"),
+    ("Why5", {"inputs": [{"name": "a", "type": F}], "handlers": [{"kind": "eos"}]}, None),
+):
+    code, out = checked(spec("algorithm", name, form="class", **rest), p)
+    check(
+        code == 0 and out["derived"]["form"] == {"value": "class", "forced_by": why},
+        f"{name}: a class, because {why}: {out['derived'] and out['derived']['form']}, {out['problems']}",
+    )
+
+
+# 7. What the schema says for the editor's menus (x-fw-when, x-fw-values, x-fw-types) is what fw spec check holds: a key or
+# a value is refused at its place where the schema says that it does not apply, and there only
+def holds(when, at):
+    """Whether a condition holds; at: the values it asks for, by name"""
+    return all((at.get(k) not in v["not"]) if isinstance(v, dict) else (at.get(k) in v) for k, v in when.items())
+
+
+def notes(obj, key):
+    return schema["$defs"][obj]["properties"][key]
+
+
+def refused(kind, where, message, **rest):
+    """The first error of a spec is at a place: (it is, what fw said)"""
+    _, res = checked(spec(kind, "Notes", **rest), p)
+    errors = [x for x in res["problems"] if x["severity"] == "error"]
+    return bool(errors) and errors[0]["path"].startswith(where), f"{message}: {errors}"
+
+
+tried = 0
+
+
+def agrees(applies, kind, where, message, **rest):
+    global tried
+    tried += 1
+    no, said = refused(kind, where, message, **rest)
+    check(no != applies, said)
+
+
+VALUES = {"queue": WQ, "max_wait": 1000000, "init": 1, "optional": True, "watchdog": 1000000}
+OTHER = {
+    "trigger": [],
+    "latest": [{"name": "t", "type": F, "role": "trigger"}],
+    "sync": [{"name": "t", "type": F, "role": "sync"}],
+}
+for key, value in VALUES.items():
+    for role, others in OTHER.items():
+        for actuator in (False, True):
+            if actuator and role == "sync":
+                continue  # it has none
+            rest = {"inputs": [{"name": "x", "type": F, "role": role, key: value}, *others]}
+            if actuator:
+                if key == "optional":
+                    continue  # a class with handlers says it in uses
+                rest["outputs"] = DEV
+            at = {"role": role, "/derived/actuator": actuator}
+            agrees(
+                holds(notes("input", key)["x-fw-when"], at),
+                "algorithm",
+                f"/inputs/0/{key}",
+                f"input.{key} with {at}",
+                **rest,
+            )
+for role, note in notes("input", "role")["x-fw-values"].items():
+    for kind in ("algorithm", "device", "bt_action", "bt_stateful", "bt_condition"):
+        rest = {"inputs": [{"name": "x", "type": F, "role": role}, *OTHER.get(role, [])]}
+        if kind != "algorithm":
+            rest["inputs"] = [{**i, "role": role} if i["name"] == "x" else i for i in rest["inputs"]][:1]
+        if kind == "device":
+            rest["outputs"] = [{"name": "s", "type": F}]
+        agrees(kind in note.get("x-fw-kinds", [kind]), kind, "/inputs/0", f"input.role = {role} on a {kind}", **rest)
+FILE = T("fw/File")
+for kind in ("algorithm", "bt_action", "bt_stateful", "bt_condition"):
+    start = {"inputs": [{"name": "t", "type": F}]}
+    for t in (F, FILE):
+        at = {"type/id": t["id"]}
+        for access, note in notes("resource", "access")["x-fw-values"].items():
+            can = kind in note.get("x-fw-kinds", [kind]) and holds(note.get("x-fw-when", {}), at)
+            res = {"name": "m", "type": t, "access": access}
+            agrees(
+                can, kind, "/resources/0", f"resource.access = {access} of {t} on a {kind}", **start, resources=[res]
+            )
+            if can:
+                agrees(
+                    holds(notes("resource", "nonblocking")["x-fw-when"], {**at, "access": access}),
+                    kind,
+                    "/resources/0/nonblocking",
+                    f"resource.nonblocking of {res} on a {kind}",
+                    **start,
+                    resources=[{**res, "nonblocking": True}],
+                )
+# A handler's own keys, by its kind
+BASES = {
+    "sync": {"inputs": SYNC},
+    "sync_timeout": {"inputs": SYNC},
+    "period": {"inputs": [CFG]},
+    "reply": {"inputs": [IN2[0]], "calls": [CALL]},
+    "serve": {"serves": [{"name": "s", "srv": TRIG}]},
+    "emergency": {"inputs": IN2, "outputs": DEV},
+    "safe_stop": {"inputs": [IN2[0]], "outputs": DEV},
+}
+MINE = {
+    "data": {"triggers": ["a"]},
+    "sync_timeout": {"timeout": 1000000},
+    "period": {"period": 1000000, "uses": [{"port": "cfg"}]},
+    "reply": {"call": "c"},
+    "serve": {"serve": "s"},
+    "emergency": {"triggers": ["b"]},
+}
+KEYS = {
+    "period": 1000000,
+    "catchup": True,
+    "timeout": 1000000,
+    "max_wait": 1000000,
+    "call": "c",
+    "serve": "s",
+}
+for hk in ("data", "sync", "sync_timeout", "period", "eos", *LIFE, "reply", "serve", "emergency", "safe_stop"):
+    rest = BASES.get(hk, {"inputs": [IN2[0]]})
+    given = {"kind": hk, **MINE.get(hk, {})}
+    trig = {"triggers": given.get("triggers") or [i["name"] for i in rest.get("inputs", [])] or ["a"]}
+    for key, value in {**KEYS, **trig}.items():
+        agrees(
+            holds(notes("handler", key)["x-fw-when"], {"kind": hk}),
+            "algorithm",
+            f"/handlers/0/{key}",
+            f"handler.{key} on a {hk} handler",
+            form="class",
+            **rest,
+            handlers=[{**given, key: value}],
+        )
+# The options that pair sync inputs; a device's period, which has no catchup
+for key, value in {"sync_exact": True, "sync_slop": 1000000}.items():
+    for inputs in ([IN2[0]], SYNC):
+        agrees(
+            holds(notes("options", key)["x-fw-when"], {"/inputs/*/role": inputs[0]["role"]}),
+            "algorithm",
+            f"/options/{key}",
+            f"options.{key} with {inputs}",
+            inputs=inputs,
+            options={key: value},
+        )
+for kind, rest in {"algorithm": {}, "device": {"outputs": [{"name": "s", "type": F}]}}.items():
+    agrees(
+        kind in notes("period", "catchup")["x-fw-kinds"],
+        kind,
+        "/period/catchup",
+        f"period.catchup on a {kind}",
+        period={"period": 1000000, "catchup": True},
+        **rest,
+    )
+# The types a key takes: one of each sort, and whether each key takes it
+SORTS = {
+    "message": "sensor_msgs/msg/Imu",
+    "srv": "std_srvs/srv/Trigger",
+    "params": "proj::NotesParams",
+    "in_process": "proj/NotesType",
+    "tf": "tf2_msgs/msg/TFMessage",
+}
+TAKEN = {
+    "message": ("message", "tf"),
+    "wire": ("message", "tf"),
+    "srv": ("srv",),
+    "service": ("srv",),
+    "params": ("params",),
+}
+for kind, body in (("params", {"name": "NotesParams"}), ("type", {"name": "NotesType"})):
+    text = json.dumps({"fw_spec": "1.0", "kind": kind, **body, "fields": [{"name": "k", "type": "float64"}]})
+    r = run("scaffold", "--spec", "-", cwd=p, stdin=text)
+    check(r.returncode == 0, f"{body['name']} for the types a key takes: {r.stderr}")
+PORT = {"name": "x", "role": "trigger"}
+for (obj, key), places in {
+    ("spec", "params"): {
+        "driver": ("/params", lambda t: {"params": t, "outputs": [{"name": "o", "type": F}]}),
+        "fs_plugin": ("/params", lambda t: {"params": t, **plug}),
+    },
+    ("spec", "srv"): {
+        "ros_service_in": ("/srv", lambda t: {"srv": t}),
+        "ros_service_out": ("/srv", lambda t: {"srv": t}),
+    },
+    ("spec", "wire"): {"type": ("/wire", lambda t: {"wire": t, "fields": [{"name": "k", "type": "float64"}]})},
+    ("view", "msg"): {
+        "type": ("/view/msg", lambda t: {"view": {"msg": t, "fn": "v"}, "fields": [{"name": "k", "type": "float64"}]})
+    },
+    ("input", "type"): {
+        "ros_output": ("/inputs/0", lambda t: {"inputs": [{"name": "x", "type": t}]}),
+        "tf_output": ("/inputs/0", lambda t: {"inputs": [{"name": "x", "type": t}]}),
+    },
+    ("output", "type"): {
+        "ros_input": ("/outputs/0", lambda t: {"outputs": [{"name": "x", "type": t}]}),
+        "mcap_driver": ("/outputs/0", lambda t: {"outputs": [{"name": "x", "type": t}]}),
+    },
+    ("call", "srv"): {"algorithm": ("/calls/0", lambda t: {"inputs": [IN2[0]], "calls": [{"name": "c", "srv": t}]})},
+    ("serve", "srv"): {"algorithm": ("/serves/0", lambda t: {"serves": [{"name": "s", "srv": t}]})},
+}.items():
+    by_kind = notes(obj, key)["x-fw-types"]
+    for kind, (where, rest) in places.items():
+        takes = by_kind.get(kind, by_kind.get("*"))
+        check(takes is not None, f"the schema says which types {obj}.{key} takes on a {kind}: {by_kind}")
+        for sort, tid in SORTS.items():
+            if sort == "srv" and "wire" in takes:
+                continue  # a service is not a port's type: fw types does not list it as one, and fw warns
+            can = tid in takes or any(sort in TAKEN.get(t, ()) for t in takes)
+            agrees(can, kind, where, f"{obj}.{key} = {tid} ({sort}) on a {kind}", **rest(T(tid)))
+for obj, d in schema["$defs"].items():
+    for key, prop in d.get("properties", {}).items():
+        values = prop.get("x-fw-values")
+        if values is not None:
+            check(
+                list(values) == prop["enum"] or sorted(values) == sorted(prop["enum"]),
+                f"{obj}.{key}: a note for each value: {sorted(set(prop['enum']) ^ set(values))}",
+            )
+        elif "enum" in prop:
+            check((obj, key) == ("constant", "type"), f"{obj}.{key}'s values have no notes")
+# A count is at least 1, and the schema says so of each: an editor takes no other number
+COUNTS = {
+    ("output", "stream"): ("/outputs/0/stream", lambda n: {"outputs": [{"name": "o", "type": F, "stream": n}]}),
+    ("call", "max_inflight"): ("/calls/0/max_inflight", lambda n: {"calls": [{**CALL, "max_inflight": n}]}),
+    ("options", "threads"): ("/options/threads", lambda n: {"options": {"threads": n}}),
+    ("queue", "depth"): ("/inputs/0/queue/depth", lambda n: {"inputs": [{**IN2[0], "queue": {**WQ, "depth": n}}]}),
+}
+counts = {
+    (o, k)
+    for o, d in schema["$defs"].items()
+    for k, prop in d.get("properties", {}).items()
+    if prop.get("type") == "integer"
+}
+check(counts == set(COUNTS), f"every count of the schema is tried: {counts ^ set(COUNTS)}")
+for (obj, key), (where, rest) in COUNTS.items():
+    check(notes(obj, key).get("minimum") == 1, f"{obj}.{key} is at least 1: {notes(obj, key)}")
+    for n in (0, 1):
+        agrees(n >= 1, "algorithm", where, f"{obj}.{key} = {n}", **{"inputs": [IN2[0]], **rest(n)})
+print(f"{tried} of the schema's notes tried")
 
 finish()

@@ -93,8 +93,9 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.replaceBlock", (context: { node: string }) =>
       activeSession()?.replaceNode(context.node),
     ),
-    vscode.commands.registerCommand("fw.bindRos", (context: { node: string }) =>
-      activeSession()?.bindRos(context.node),
+    // The same questions under two names: a ROS boundary block's topics or service, an mcap driver's recording and topics
+    ...["fw.bindRos", "fw.bindRecording"].map((command) =>
+      vscode.commands.registerCommand(command, (context: { node: string }) => activeSession()?.bindRos(context.node)),
     ),
     vscode.commands.registerCommand("fw.scaffoldBlock", (context: { node: string }) =>
       activeSession()?.scaffoldNode(context.node),

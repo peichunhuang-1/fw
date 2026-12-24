@@ -4,31 +4,39 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon } from "../../shared/icons";
 import { PageGuard, tellPageErrors } from "../../shared/page_guard";
+import { computeExplicitRenames, stampOriginalNames } from "../shared/spec_edit_model";
+import type { HandlerRow, HandlerTable } from "../shared/spec_handlers";
 import {
-  computeExplicitRenames,
-  pruneHandlersOnPortRemove,
-  stampOriginalNames,
-  syncHandlersOnPortRename,
-} from "../shared/spec_edit_model";
-import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
+  addHandler,
+  asFunction,
+  changeHandler,
+  fitHandlers,
+  handlerKeyAt,
+  handlerRows,
+  handlerTable,
+  optionalToUses,
+  periodOf,
+  removeHandler,
+  renameInHandlers,
+  renameInTable,
+  toggleCell,
+} from "../shared/spec_handlers";
+import type { PortList, SpecSelection } from "../shared/spec_model";
 import {
   cleanupSpecForSend,
-  cloneJson,
   createdTypeRef,
   defaultSpecForKind,
   formatDurationValue,
-  handlerEmitsPort,
-  handlerUsesPort,
   highestSeverity,
-  kindApplies,
-  materializeHandlers,
   moveItem,
+  newPort,
   nextPortName,
+  portNames,
   problemsAtPath,
   selectionFromPointer,
   switchSpecKind,
-  toggleHandlerMatrix,
   TYPE_EDITOR_KINDS,
+  withName,
 } from "../shared/spec_model";
 import type {
   FileDiffPreviewMsg,
@@ -37,6 +45,7 @@ import type {
   SourcePos,
   SpecApplyResult,
   SpecCheckResult,
+  SpecDerived,
   SpecEditorMode,
   SpecKind,
   SpecProbe,
@@ -47,9 +56,14 @@ import type {
   SpecTypeRow,
   ToSpecWebview,
 } from "../shared/spec_protocol";
+import { BLOCK_KIND_GROUPS } from "../shared/spec_protocol";
+import type { SpecContext } from "../shared/spec_schema";
+import { canInclude, handlerKinds, kindApplies, kindNote, ownFirst, valueNote } from "../shared/spec_schema";
 import { TYPE_TAG_LABEL } from "../shared/type_tags";
+import type { TableColumn } from "./spec_handlers_table";
+import { HandlersTable } from "./spec_handlers_table";
 import type { SubViewTarget } from "./spec_property_panel";
-import { SpecPropertyPanel } from "./spec_property_panel";
+import { blockFields, PORT_LIST_OF, SpecPropertyPanel } from "./spec_property_panel";
 import { TypeEditorStage } from "./spec_type_view";
 import { InputPinIcon, OutputPinIcon, SearchableSelect } from "./spec_widgets";
 import "./spec_editor.css";
@@ -119,26 +133,17 @@ async function runSpecProbe(probe: SpecProbe): Promise<unknown> {
   }
 }
 
-const BLOCK_KIND_GROUPS: { label: string; kinds: SpecKind[] }[] = [
-  { label: "Core", kinds: ["algorithm", "device", "driver", "mcap_driver", "fs_plugin"] },
-  { label: "Behavior Tree", kinds: ["bt_action", "bt_stateful", "bt_condition"] },
-  { label: "ROS Boundary", kinds: ["ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out"] },
-];
+type Item = Record<string, unknown>;
 
-function applySubViewRef(
-  parentSpec: Record<string, unknown>,
-  target: SubViewTarget,
-  typeRef: { id?: string; cpp?: string },
-): Record<string, unknown> {
-  if (target.scope === "block") {
-    return { ...parentSpec, [target.propKey]: typeRef };
-  }
-  const list = Array.isArray(parentSpec[target.arrayKey])
-    ? cloneJson(parentSpec[target.arrayKey] as Record<string, unknown>[])
-    : [];
-  if (!list[target.index]) return parentSpec;
-  list[target.index] = { ...list[target.index], [target.propKey]: typeRef };
-  return { ...parentSpec, [target.arrayKey]: list };
+function portsOf(spec: Item, list: PortList): Item[] {
+  return Array.isArray(spec[list]) ? (spec[list] as Item[]) : [];
+}
+function withPort(spec: Item, list: PortList, index: number, change: Item): Item {
+  return { ...spec, [list]: portsOf(spec, list).map((p, i) => (i === index ? { ...p, ...change } : p)) };
+}
+
+function applySubViewRef(parent: Item, target: SubViewTarget, ref: { id?: string; cpp?: string }): Item {
+  return target.list ? withPort(parent, target.list, target.index, { [target.key]: ref }) : { ...parent, params: ref };
 }
 
 // The row of fw types a type reference names, for its tag and its file: none for a {cpp} spelling or an ID not listed
@@ -200,64 +205,244 @@ function CoreCard({
 }
 
 function shortTypeLabel(t: unknown): string {
-  if (!t || typeof t !== "object") return "—";
-  const obj = t as { id?: string; cpp?: string };
-  if (obj.id) return obj.id;
-  if (obj.cpp) return `{cpp} ${obj.cpp}`;
-  return "—";
+  const obj = (t ?? {}) as { id?: string; cpp?: string };
+  return obj.id || obj.cpp || "—";
 }
 
-function defaultHandlerMethod(kind: string, specKind: string): string {
-  if (specKind === "device" && kind === "configure") return "open";
-  if (specKind === "device" && kind === "cleanup") return "close";
-  if (
-    kind === "safe_stop" ||
-    kind === "read" ||
-    kind === "tick" ||
-    kind === "start" ||
-    kind === "running" ||
-    kind === "halted"
-  ) {
-    return kind;
-  }
-  return `on_${kind}`;
+// What the block itself is told: chosen in the right panel
+function Core({ ctx, types }: { ctx: SpecContext; types: readonly SpecTypeRow[] }) {
+  const { spec } = ctx;
+  const period = periodOf(spec);
+  const params = typeRowOf(spec.params, types);
+  const file = params?.file;
+  const cards = [
+    period && <CoreCard key="period" label="period" value={formatDurationValue(period.period)} />,
+    spec.params !== undefined && (
+      <CoreCard
+        key="params"
+        label="params"
+        value={shortTypeLabel(spec.params)}
+        row={params}
+        onOpen={file ? () => vscodeApi.postMessage({ type: "openFile", file }) : undefined}
+      />
+    ),
+    Boolean(spec.prefix) && <CoreCard key="prefix" label="prefix" value={`${String(spec.prefix)}://`} />,
+    Boolean(spec.one_instance) && <CoreCard key="one" label="instance" value="ONE_INSTANCE" />,
+    spec.srv !== undefined && <CoreCard key="srv" label="srv" value={shortTypeLabel(spec.srv)} />,
+    Boolean(spec.on_error) && <CoreCard key="on_error" label="on_error" value={String(spec.on_error)} />,
+  ].filter(Boolean);
+  if (cards.length > 0 || blockFields(ctx).length === 0) return <>{cards}</>;
+  return <span className="se-core-empty">Click to edit block properties</span>;
 }
 
-function selectionToPointer(sel: SpecSelection): string {
-  switch (sel.kind) {
-    case "block":
-      return "";
-    case "input":
-      return `/inputs/${sel.index}`;
-    case "output":
-      return `/outputs/${sel.index}`;
-    case "resource":
-      return `/resources/${sel.index}`;
-    case "call":
-      return `/calls/${sel.index}`;
-    case "serve":
-      return `/serves/${sel.index}`;
-    case "handler":
-      return `/handlers/${sel.index}`;
-    case "field":
-      return `/fields/${sel.index}`;
-    case "request":
-      return `/request/${sel.index}`;
-    case "response":
-      return `/response/${sel.index}`;
-    case "group":
-      return `/groups/${sel.index}`;
-    case "constant":
-      return `/constants/${sel.index}`;
-  }
+const SELECTION_OF = {
+  inputs: "input",
+  outputs: "output",
+  resources: "resource",
+  calls: "call",
+  serves: "serve",
+} as const;
+const NEW_PORT = { inputs: "in", outputs: "out", resources: "res", calls: "call", serves: "serve" } as const;
+const COLUMNS: { list: PortList; group: TableColumn["group"] }[] = [
+  { list: "inputs", group: "in" },
+  { list: "resources", group: "res" },
+  { list: "calls", group: "call" },
+  { list: "serves", group: "srv" },
+  { list: "outputs", group: "out" },
+];
+
+// Where each part of the spec is in the source. A handler goes by what starts it: its place in the list changes with the
+// others'.
+function whereByKey(spec: Item, where: Record<string, SourcePos>): Record<string, SourcePos> {
+  return Object.fromEntries(
+    Object.entries(where).map(([path, pos]) => {
+      const at = /^\/handlers\/(\d+)$/.exec(path);
+      const key = at && handlerKeyAt(spec, Number(at[1]));
+      return [key ? `handler:${key}` : path, pos];
+    }),
+  );
+}
+function whereOf(sel: SpecSelection, where: Record<string, SourcePos>): SourcePos | null {
+  const list: Record<string, string> = { ...PORT_LIST_OF, field: "fields", group: "groups", constant: "constants" };
+  const at = "index" in sel ? `/${list[sel.kind] ?? sel.kind}/${sel.index}` : "key" in sel ? `handler:${sel.key}` : "";
+  return where[at] ?? where[""] ?? null;
+}
+
+// ---- The symbol: the block's ports around it ----
+
+interface PortActions {
+  selection: SpecSelection;
+  problems: readonly SpecProblem[];
+  onAdd: (list: PortList) => void;
+  onMove: (list: PortList, index: number, delta: -1 | 1) => void;
+  onRemove: (list: PortList, index: number) => void;
+  onSelect: (sel: SpecSelection) => void;
+}
+
+function Severity({ problems, path }: { problems: readonly SpecProblem[]; path: string }) {
+  const sev = highestSeverity(problemsAtPath(problems, path));
+  return sev && <span className={`se-dot se-dot-${sev}`} />;
+}
+
+const SIDES = {
+  inputs: { title: "Inputs", word: "input", testId: "in" },
+  outputs: { title: "Outputs", word: "output", testId: "out" },
+} as const;
+
+function marksOf(port: Item): string {
+  return [
+    typeof port.role === "string" ? port.role : "",
+    port.watchdog !== undefined ? "wd" : "",
+    port.queue !== undefined ? "q" : "",
+    port.init !== undefined ? "init" : "",
+    port.optional ? "opt" : "",
+    port.coalesce ? "coal" : "",
+    port.device ? "dev" : "",
+    port.stream !== undefined ? `stream:${String(port.stream)}` : "",
+    port.guaranteed ? "guar" : "",
+  ]
+    .filter(Boolean)
+    .map((mark) => ` · ${mark}`)
+    .join("");
+}
+
+function Pins({
+  list,
+  ports,
+  types,
+  selection,
+  problems,
+  onAdd,
+  onMove,
+  onRemove,
+  onSelect,
+}: PortActions & { list: "inputs" | "outputs"; ports: readonly Item[]; types: readonly SpecTypeRow[] }) {
+  const { title, word, testId } = SIDES[list];
+  const button = (
+    label: string,
+    icon: "arrowUp" | "arrowDown" | "x",
+    onClick: () => void,
+    off = false,
+    id?: string,
+  ) => (
+    <button
+      type="button"
+      className="se-btn se-btn-icon se-btn-ghost"
+      disabled={off}
+      title={label}
+      aria-label={label}
+      data-testid={id}
+      onClick={onClick}
+    >
+      <Icon name={icon} size={12} />
+    </button>
+  );
+  return (
+    <div className={`se-pin-col se-pin-col-${testId}`}>
+      <div className="se-col-title">
+        <span>
+          {title} ({ports.length})
+        </span>
+        <button type="button" className="se-btn se-btn-xs" data-testid={`add-${word}`} onClick={() => onAdd(list)}>
+          + {word === "input" ? "Input" : "Output"}
+        </button>
+      </div>
+      {ports.length === 0 && <div className="se-muted">No {title.toLowerCase()}</div>}
+      {ports.map((port, index) => {
+        const row = typeRowOf(port.type, types);
+        const isSel = selection.kind === word && selection.index === index;
+        return (
+          <div
+            key={index}
+            className={`se-pin-row se-pin-row-${testId} ${isSel ? "selected" : ""}${tagClass(row)}`}
+            data-testid={`pin-${testId}-${index}`}
+            onClick={() => onSelect({ kind: word, index })}
+          >
+            {list === "inputs" ? (
+              <InputPinIcon role={typeof port.role === "string" ? port.role : undefined} />
+            ) : (
+              <OutputPinIcon device={Boolean(port.device)} />
+            )}
+            <div className="se-pin-info">
+              <div className="se-pin-name-line">
+                <Severity problems={problems} path={`/${list}/${index}`} />
+                <span>{String(port.name ?? "")}</span>
+                <TypeTagChip row={row} />
+              </div>
+              <div className="se-pin-type">
+                {shortTypeLabel(port.type)}
+                {marksOf(port)}
+              </div>
+            </div>
+            <div className="se-pin-controls" onClick={(e) => e.stopPropagation()}>
+              {button("Move up", "arrowUp", () => onMove(list, index, -1), index === 0)}
+              {button("Move down", "arrowDown", () => onMove(list, index, 1), index === ports.length - 1)}
+              {button(`Remove ${word}`, "x", () => onRemove(list, index), false, `remove-${word}-${index}`)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const STRIP_LISTS = ["resources", "calls", "serves"] as const;
+const STRIP = {
+  resources: { title: "Resources", word: "resource", testId: "res" },
+  calls: { title: "Calls", word: "call", testId: "call" },
+  serves: { title: "Serves", word: "serve", testId: "serve" },
+} as const;
+
+function StripGroup({
+  list,
+  ports,
+  selection,
+  problems,
+  onAdd,
+  onRemove,
+  onSelect,
+}: PortActions & { list: keyof typeof STRIP; ports: readonly Item[] }) {
+  const { title, word, testId } = STRIP[list];
+  return (
+    <div className="se-periph-group">
+      <span className="se-periph-label">{title}</span>
+      {ports.map((port, index) => (
+        <span
+          key={index}
+          className={`se-periph-chip ${selection.kind === word && selection.index === index ? "selected" : ""}`}
+          data-testid={`periph-${testId}-${index}`}
+          onClick={() => onSelect({ kind: word, index })}
+        >
+          <Severity problems={problems} path={`/${list}/${index}`} />
+          <span>{String(port.name ?? "")}</span>
+          {typeof port.access === "string" && <span className="se-chip">{port.access}</span>}
+          {Boolean(port.nonblocking) && <span className="se-chip">NB</span>}
+          <button
+            type="button"
+            className="se-btn se-btn-icon se-btn-ghost"
+            aria-label={`Remove ${word}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove(list, index);
+            }}
+          >
+            <Icon name="x" size={12} />
+          </button>
+        </span>
+      ))}
+      <button type="button" className="se-btn se-btn-xs" data-testid={`add-${word}`} onClick={() => onAdd(list)}>
+        + {title.slice(0, -1)}
+      </button>
+    </div>
+  );
 }
 
 function App() {
   const [mode, setMode] = useState<SpecEditorMode>("symbol");
   const [schema, setSchema] = useState<SpecSchema | null>(null);
   const [spec, setSpec] = useState<Record<string, unknown> | null>(null);
-  const [types, setTypes] = useState<SpecTypeRow[]>([]);
-  const [services, setServices] = useState<SpecServiceRow[]>([]);
+  const [allTypes, setTypes] = useState<SpecTypeRow[]>([]);
+  const [allServices, setServices] = useState<SpecServiceRow[]>([]);
   const [packageName, setPackageName] = useState("");
   const [newerMinor, setNewerMinor] = useState(false);
   const [robotHardware, setRobotHardware] = useState<RobotHardwareCandidate[]>([]);
@@ -289,6 +474,8 @@ function App() {
   const [subViewSelection, setSubViewSelection] = useState<SpecSelection>({ kind: "block" });
 
   const [checkResult, setCheckResult] = useState<SpecCheckResult | null>(null);
+  // Of fw's last answer that had them: what it says of the block stays there while a check finds an error
+  const [known, setKnown] = useState<{ table: HandlerTable; derived: SpecDerived } | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -298,14 +485,12 @@ function App() {
   const [selection, setSelection] = useState<SpecSelection>({ kind: "block" });
   const [bottomTab, setBottomTab] = useState<"problems" | "preview" | "diff" | "build">("preview");
   const [activePreviewFile, setActivePreviewFile] = useState<string>("");
-  const [addHandlerKind, setAddHandlerKind] = useState<string>("eos");
 
-  const seqRef = useRef(0);
-  const latestAppliedSeq = useRef(-1);
-  const latestPreviewSeq = useRef(-1);
+  const seqRef = useRef(0); // of the last check asked for: 0 is the one that comes with a spec from the extension
   const debounceRef = useRef<number | undefined>(undefined);
   const initializedRef = useRef(false);
   const schemaRef = useRef<SpecSchema | null>(null);
+  const specRef = useRef<Record<string, unknown> | null>(null);
   const packageNameRef = useRef("");
   const subViewTargetRef = useRef<SubViewTarget | null>(null);
   const editModeRef = useRef(false);
@@ -314,6 +499,9 @@ function App() {
   useEffect(() => {
     schemaRef.current = schema;
   }, [schema]);
+  useEffect(() => {
+    specRef.current = spec;
+  }, [spec]);
   useEffect(() => {
     packageNameRef.current = packageName;
   }, [packageName]);
@@ -326,6 +514,12 @@ function App() {
   useEffect(() => {
     readOnlyRef.current = readOnly;
   }, [readOnly]);
+
+  // The extension has given another spec, and checks it itself
+  const startOver = useCallback(() => {
+    if (debounceRef.current !== undefined) window.clearTimeout(debounceRef.current);
+    seqRef.current = 0;
+  }, []);
 
   const scheduleCheck = useCallback(
     (nextSpec: Record<string, unknown>, currentSchema: SpecSchema | null, isSubView = false) => {
@@ -362,6 +556,8 @@ function App() {
       if (data.type === "init") {
         const isEdit = Boolean(data.editMode);
         const isRo = Boolean(data.readOnly);
+        startOver();
+        setKnown(null);
         setMode(data.mode);
         setSchema(data.schema);
         setSpec(isEdit && !isRo ? stampOriginalNames(data.spec) : data.spec);
@@ -374,7 +570,7 @@ function App() {
         setEditTarget(data.editTarget ?? null);
         setSourceFile(data.sourceFile ?? null);
         setSourceLine(data.sourceLine ?? 1);
-        setWhereMap(data.where ?? {});
+        setWhereMap(whereByKey(data.spec, data.where ?? {}));
         setReadOnly(isRo);
         setReadOnlyReason(data.readOnlyReason ?? null);
         setFromManifest(Boolean(data.fromManifest));
@@ -390,8 +586,9 @@ function App() {
         if (isEdit && !isRo) setBottomTab("diff");
         initializedRef.current = true;
       } else if (data.type === "reloaded") {
+        startOver();
         setSpec(data.readOnly ? data.spec : stampOriginalNames(data.spec));
-        setWhereMap(data.where);
+        setWhereMap(whereByKey(data.spec, data.where));
         setReadOnly(data.readOnly);
         setReadOnlyReason(data.readOnlyReason);
         setFromManifest(Boolean(data.fromManifest));
@@ -403,14 +600,22 @@ function App() {
       } else if (data.type === "externalChange") {
         setExternalChangeFile(data.file);
       } else if (data.type === "checked") {
-        if (data.seq < latestAppliedSeq.current) return;
-        latestAppliedSeq.current = data.seq;
+        if (data.seq !== seqRef.current) return; // the spec has changed since: the answer for that comes
+        const { derived, spec: checked } = data.result ?? { derived: null, spec: null };
+        const addable = schemaRef.current ? handlerKinds(schemaRef.current, String(checked?.kind)) : [];
+        const table = handlerTable(derived, checked, addable);
+        if (derived && table) setKnown({ table, derived });
+        const moved = table && specRef.current && !subViewTargetRef.current && optionalToUses(specRef.current, table);
+        if (moved) {
+          setSpec(moved);
+          scheduleCheck(moved, schemaRef.current);
+          return; // what fw says of the spec as it was is not shown
+        }
         setChecking(false);
         setCheckResult(data.result);
         setCheckError(data.error);
       } else if (data.type === "applyPreview") {
-        if (data.seq < latestPreviewSeq.current) return;
-        latestPreviewSeq.current = data.seq;
+        if (data.seq !== seqRef.current) return;
         setApplyPlan(data.plan);
         setApplyDiffs(data.diffs);
         setApplyPreviewError(data.error);
@@ -418,8 +623,9 @@ function App() {
         setApplying(false);
         setActionError(null);
         setExternalChangeFile(null);
+        startOver();
         setSpec(stampOriginalNames(data.spec));
-        setWhereMap(data.where);
+        setWhereMap(whereByKey(data.spec, data.where));
         setApplyPlan(null);
         setApplyDiffs([]);
         setAppliedInfo({ edited: data.edited, created: data.created, plan: data.plan });
@@ -435,19 +641,13 @@ function App() {
           setSubViewTarget(null);
           setSubViewSpec(null);
           setSubViewSelection({ kind: "block" });
-          if (ref) {
-            setSpec((prev) => {
-              if (!prev) return prev;
-              const updated = applySubViewRef(prev, target, ref);
-              scheduleCheck(updated, schemaRef.current, false);
-              return updated;
-            });
-          } else {
-            setSpec((prev) => {
-              if (prev) scheduleCheck(prev, schemaRef.current, false);
-              return prev;
-            });
-          }
+          setCheckResult(null);
+          setSpec((prev) => {
+            if (!prev) return prev;
+            const updated = ref ? applySubViewRef(prev, target, ref) : prev;
+            scheduleCheck(updated, schemaRef.current, false);
+            return updated;
+          });
         } else {
           setCreated(data.result);
           setParamsYamlCreated(null);
@@ -473,8 +673,11 @@ function App() {
       if (probing) document.removeEventListener("securitypolicyviolation", onCsp);
       if (debounceRef.current !== undefined) window.clearTimeout(debounceRef.current);
     };
-  }, [scheduleCheck]);
+  }, [scheduleCheck, startOver]);
 
+  // For the menus
+  const types = useMemo(() => ownFirst(allTypes.filter(canInclude), packageName), [allTypes, packageName]);
+  const services = useMemo(() => ownFirst(allServices, packageName), [allServices, packageName]);
   const inSubView = subViewTarget !== null && subViewSpec !== null;
   const activeMode: SpecEditorMode = inSubView ? "type" : mode;
   const activeSpec = inSubView ? subViewSpec : spec;
@@ -506,26 +709,21 @@ function App() {
     [inSubView, readOnly, editMode, schema, scheduleCheck],
   );
 
-  const openSubViewForPin = useCallback(
-    (target: SubViewTarget, initialKind: SpecKind) => {
-      if (readOnly) return;
-      const starter = defaultSpecForKind(initialKind, packageName);
-      setSubViewTarget(target);
-      setSubViewSpec(starter);
-      setSubViewSelection({ kind: "block" });
-      setActionError(null);
-      scheduleCheck(starter, schema, true);
-    },
-    [packageName, readOnly, schema, scheduleCheck],
-  );
-
-  const cancelSubView = useCallback(() => {
+  const openSubView = (target: SubViewTarget) => {
+    const starter = defaultSpecForKind(target.kinds[0]);
+    setSubViewTarget(target);
+    setSubViewSpec(starter);
+    setSubViewSelection({ kind: "block" });
+    setCheckResult(null);
+    scheduleCheck(starter, schema, true);
+  };
+  const cancelSubView = () => {
     setSubViewTarget(null);
     setSubViewSpec(null);
     setSubViewSelection({ kind: "block" });
-    setActionError(null);
+    setCheckResult(null);
     if (spec) scheduleCheck(spec, schema, false);
-  }, [spec, schema, scheduleCheck]);
+  };
 
   const problems: SpecProblem[] = useMemo(() => {
     const base = checkResult?.problems ?? [];
@@ -543,7 +741,6 @@ function App() {
   }, [checkResult, applyPlan, editMode, inSubView]);
 
   const derived = checkResult?.derived ?? null;
-  const checkedSpec = checkResult?.spec ?? null;
   const errors = useMemo(() => problems.filter((p) => p.severity === "error"), [problems]);
   const warnings = useMemo(() => problems.filter((p) => p.severity === "warning"), [problems]);
   const effectiveLevel = !inSubView && editMode ? (applyPlan?.level ?? checkResult?.level ?? "auto") : "auto";
@@ -592,230 +789,49 @@ function App() {
 
   const kind = String(activeSpec.kind ?? (activeMode === "symbol" ? "algorithm" : "type")) as SpecKind;
   const name = String(activeSpec.name ?? "");
-  const inputs = (Array.isArray(activeSpec.inputs) ? activeSpec.inputs : []) as Record<string, unknown>[];
-  const outputs = (Array.isArray(activeSpec.outputs) ? activeSpec.outputs : []) as Record<string, unknown>[];
-  const resources = (Array.isArray(activeSpec.resources) ? activeSpec.resources : []) as Record<string, unknown>[];
-  const calls = (Array.isArray(activeSpec.calls) ? activeSpec.calls : []) as Record<string, unknown>[];
-  const serves = (Array.isArray(activeSpec.serves) ? activeSpec.serves : []) as Record<string, unknown>[];
+  const isBlock = activeMode === "symbol";
+  const ctx: SpecContext = { schema, kind, spec: activeSpec, derived: isBlock ? (known?.derived ?? null) : derived };
+  const has = (key: string) => kindApplies(schema, key, kind);
 
-  const showInputs = kindApplies(schema, "inputs", kind);
-  const showOutputs = kindApplies(schema, "outputs", kind);
-  const showResources = kindApplies(schema, "resources", kind);
-  const showCalls = kindApplies(schema, "calls", kind);
-  const showServes = kindApplies(schema, "serves", kind);
-  const showFormToggle = activeMode === "symbol" && (kindApplies(schema, "form", kind) || Boolean(derived?.form));
-  const effectiveForm = derived?.form?.value ?? (activeSpec.form === "class" ? "class" : "function");
-  const forcedBy = derived?.form?.forced_by ?? null;
+  const form = activeSpec.form === "class" ? "class" : (ctx.derived?.form?.value ?? "function");
+  const forcedBy = ctx.derived?.form?.forced_by ?? null;
+  const rows = isBlock && has("handlers") ? handlerRows(activeSpec, known?.table ?? null) : [];
+  const columns: TableColumn[] = COLUMNS.flatMap(({ list, group }) =>
+    portsOf(activeSpec, list).map((p, i) => ({ name: String(p.name ?? ""), path: `/${list}/${i}`, group })),
+  );
 
-  const effectiveHandlers: SpecHandlerItem[] = Array.isArray(activeSpec.handlers)
-    ? (activeSpec.handlers as SpecHandlerItem[])
-    : Array.isArray(checkedSpec?.handlers)
-      ? (checkedSpec.handlers as SpecHandlerItem[])
-      : [];
-
-  const matrix = derived?.matrix ?? null;
-  const showMatrix =
-    activeMode === "symbol" &&
-    kindApplies(schema, "handlers", kind) &&
-    (effectiveForm === "class" || Boolean(matrix && Object.keys(matrix).length > 0) || effectiveHandlers.length > 0);
-
-  const matrixPorts: { name: string; group: string }[] = [
-    ...inputs.map((p) => ({ name: String(p.name ?? ""), group: "in" })),
-    ...resources.map((p) => ({ name: String(p.name ?? ""), group: "res" })),
-    ...calls.map((p) => ({ name: String(p.name ?? ""), group: "call" })),
-    ...serves.map((p) => ({ name: String(p.name ?? ""), group: "srv" })),
-    ...outputs.map((p) => ({ name: String(p.name ?? ""), group: "out" })),
-  ].filter((p) => p.name.length > 0);
-
-  const handlerKindEnum = schema.$defs?.handler?.properties?.kind?.enum ?? [];
-
-  // ---- List mutators ----
-  const updateArrayItem = (
-    key: string,
-    index: number,
-    mutator: (item: Record<string, unknown>) => Record<string, unknown>,
-  ) => {
-    updateActiveSpec((prev) => {
-      const list = Array.isArray(prev[key]) ? cloneJson(prev[key] as Record<string, unknown>[]) : [];
-      if (!list[index]) return prev;
-      const oldName = typeof list[index].name === "string" ? list[index].name : "";
-      list[index] = mutator(list[index]);
-      const newName = typeof list[index].name === "string" ? list[index].name : "";
-      let next: Record<string, unknown> = { ...prev, [key]: list };
-      if (
-        oldName &&
-        newName &&
-        oldName !== newName &&
-        (key === "inputs" || key === "outputs" || key === "resources" || key === "calls" || key === "serves")
-      ) {
-        next = syncHandlersOnPortRename(next, oldName, newName);
-      }
-      return next;
-    });
+  // ---- Changes of the block ----
+  const addPort = (list: PortList) => {
+    const port = newPort(kind, list, nextPortName(NEW_PORT[list], portNames(activeSpec)), services);
+    updateActiveSpec((prev) => fitHandlers({ ...prev, [list]: [...portsOf(prev, list), port] }));
+    setActiveSelection({ kind: SELECTION_OF[list], index: portsOf(activeSpec, list).length });
   };
-
-  const addInput = () => {
-    const existing = inputs.map((p) => String(p.name ?? ""));
-    const newName = nextPortName("in", existing);
-    const defaultRole = kind.startsWith("bt_")
-      ? "latest"
-      : kind === "ros_output" || kind === "tf_output"
-        ? undefined
-        : "trigger";
-    const entry: Record<string, unknown> = {
-      name: newName,
-      type: { id: "fw/float64" },
-      ...(defaultRole ? { role: defaultRole } : {}),
-    };
-    const nextIdx = inputs.length;
-    updateActiveSpec((prev) => ({
-      ...prev,
-      inputs: [...(Array.isArray(prev.inputs) ? prev.inputs : []), entry],
-    }));
-    setActiveSelection({ kind: "input", index: nextIdx });
-  };
-
-  const addOutput = () => {
-    const existing = outputs.map((p) => String(p.name ?? ""));
-    const newName = nextPortName("out", existing);
-    const entry: Record<string, unknown> = {
-      name: newName,
-      type: { id: "fw/float64" },
-    };
-    const nextIdx = outputs.length;
-    updateActiveSpec((prev) => ({
-      ...prev,
-      outputs: [...(Array.isArray(prev.outputs) ? prev.outputs : []), entry],
-    }));
-    setActiveSelection({ kind: "output", index: nextIdx });
-  };
-
-  const addResource = () => {
-    const existing = resources.map((p) => String(p.name ?? ""));
-    const newName = nextPortName("res", existing);
-    const nextIdx = resources.length;
-    updateActiveSpec((prev) => ({
-      ...prev,
-      resources: [
-        ...(Array.isArray(prev.resources) ? prev.resources : []),
-        { name: newName, type: { id: "fw/float64" }, access: "read" },
-      ],
-    }));
-    setActiveSelection({ kind: "resource", index: nextIdx });
-  };
-
-  const addCall = () => {
-    const existing = calls.map((p) => String(p.name ?? ""));
-    const newName = nextPortName("call", existing);
-    const firstSrv = services[0]?.id ?? services[0]?.cpp ?? "std_srvs/srv/Trigger";
-    const nextIdx = calls.length;
-    updateActiveSpec((prev) => ({
-      ...prev,
-      calls: [...(Array.isArray(prev.calls) ? prev.calls : []), { name: newName, srv: { id: firstSrv } }],
-    }));
-    setActiveSelection({ kind: "call", index: nextIdx });
-  };
-
-  const addServe = () => {
-    const existing = serves.map((p) => String(p.name ?? ""));
-    const newName = nextPortName("serve", existing);
-    const firstSrv = services[0]?.id ?? services[0]?.cpp ?? "std_srvs/srv/Trigger";
-    const nextIdx = serves.length;
-    updateActiveSpec((prev) => ({
-      ...prev,
-      serves: [...(Array.isArray(prev.serves) ? prev.serves : []), { name: newName, srv: { id: firstSrv } }],
-    }));
-    setActiveSelection({ kind: "serve", index: nextIdx });
-  };
-
-  const removeFromArray = (key: string, index: number) => {
-    updateActiveSpec((prev) => {
-      const list = Array.isArray(prev[key]) ? [...(prev[key] as unknown[])] : [];
-      const [removed] = list.splice(index, 1);
-      let next: Record<string, unknown> = { ...prev, [key]: list };
-      if (list.length === 0) delete next[key];
-      if (
-        (key === "inputs" || key === "outputs" || key === "resources" || key === "calls" || key === "serves") &&
-        removed &&
-        typeof removed === "object"
-      ) {
-        const removedName =
-          typeof (removed as Record<string, unknown>).name === "string"
-            ? ((removed as Record<string, unknown>).name as string)
-            : "";
-        if (removedName) next = pruneHandlersOnPortRemove(next, removedName);
-      }
-      return next;
-    });
+  const removePort = (list: PortList, index: number) => {
+    updateActiveSpec((prev) => fitHandlers({ ...prev, [list]: portsOf(prev, list).filter((_, i) => i !== index) }));
     setActiveSelection({ kind: "block" });
   };
-
-  const reorderInArray = (key: string, index: number, delta: -1 | 1, selKind: "input" | "output") => {
-    updateActiveSpec((prev) => {
-      const list = Array.isArray(prev[key]) ? (prev[key] as unknown[]) : [];
-      return { ...prev, [key]: moveItem(list, index, delta) };
-    });
-    const target = index + delta;
-    if (activeSelection.kind === selKind && activeSelection.index === index && target >= 0) {
-      setActiveSelection({ kind: selKind, index: target });
-    }
+  const movePort = (list: PortList, index: number, delta: -1 | 1) => {
+    updateActiveSpec((prev) => ({ ...prev, [list]: moveItem(portsOf(prev, list), index, delta) }));
+    setActiveSelection({ kind: SELECTION_OF[list], index: index + delta });
   };
-
-  const onMatrixToggle = (handlerIndex: number, portName: string, cap: "uses" | "optional" | "emits") => {
-    updateActiveSpec((prev) => {
-      const materialized = materializeHandlers(prev, checkedSpec);
-      const updated = toggleHandlerMatrix(materialized, handlerIndex, portName, cap);
-      return { ...prev, handlers: updated };
-    });
+  const renamePort = (list: PortList, index: number, to: string) => {
+    const from = String(portsOf(activeSpec, list)[index]?.name ?? "");
+    updateActiveSpec((prev) => renameInHandlers(withPort(prev, list, index, { name: to }), from, to));
+    setKnown((prev) => prev && { ...prev, table: renameInTable(prev.table, from, to) });
   };
-
-  const addHandler = () => {
-    const hKind = addHandlerKind || "eos";
-    const newHandler: SpecHandlerItem = {
-      kind: hKind,
-      method: defaultHandlerMethod(hKind, kind),
-    };
-    if (hKind === "period") newHandler.period = 100_000_000;
-    if (hKind === "sync_timeout") newHandler.timeout = 100_000_000;
-    if (hKind === "reply" && calls.length > 0) {
-      const bound = new Set(effectiveHandlers.filter((h) => h.kind === "reply" && h.call).map((h) => h.call));
-      const target =
-        calls.map((c) => String(c.name ?? "")).find((n) => n && !bound.has(n)) ?? String(calls[0].name ?? "");
-      if (target) {
-        newHandler.call = target;
-        newHandler.method = `on_${target}_reply`;
-      }
-    }
-    if (hKind === "serve" && serves.length > 0) {
-      const bound = new Set(effectiveHandlers.filter((h) => h.kind === "serve" && h.serve).map((h) => h.serve));
-      const target =
-        serves.map((s) => String(s.name ?? "")).find((n) => n && !bound.has(n)) ?? String(serves[0].name ?? "");
-      if (target) {
-        newHandler.serve = target;
-        newHandler.method = `on_${target}`;
-      }
-    }
-    const nextIdx = effectiveHandlers.length;
+  // Handlers of its own are a class's
+  const changeHandlers = (change: (prev: Item, table: HandlerTable | null) => Item) =>
     updateActiveSpec((prev) => {
-      const materialized = materializeHandlers(prev, checkedSpec);
-      materialized.push(newHandler);
-      const next: Record<string, unknown> = { ...prev, handlers: materialized };
-      if (kindApplies(schema, "form", kind)) next.form = "class";
-      return next;
+      const next = change(prev, known?.table ?? null);
+      return Array.isArray(next.handlers) && has("form") ? { ...next, form: "class" } : next;
     });
-    setActiveSelection({ kind: "handler", index: nextIdx });
-  };
-
-  const removeHandler = (index: number) => {
-    updateActiveSpec((prev) => {
-      const materialized = materializeHandlers(prev, checkedSpec);
-      materialized.splice(index, 1);
-      const next = { ...prev };
-      if (materialized.length > 0) next.handlers = materialized;
-      else delete next.handlers;
-      return next;
-    });
-    setActiveSelection({ kind: "block" });
+  const portActions = {
+    selection: activeSelection,
+    problems,
+    onAdd: addPort,
+    onMove: movePort,
+    onRemove: removePort,
+    onSelect: setActiveSelection,
   };
 
   const triggerCreate = (buildAfter: boolean) => {
@@ -834,9 +850,10 @@ function App() {
     vscodeApi.postMessage({ type: "apply", spec: cleaned, renames: pendingRenames, buildAfter });
   };
 
-  const selectedWherePos: SourcePos | null =
-    editMode && !inSubView && sourceFile
-      ? (whereMap[selectionToPointer(activeSelection)] ?? whereMap[""] ?? null)
+  // "Open source" opens the block itself
+  const selectedWherePos =
+    editMode && !inSubView && sourceFile && activeSelection.kind !== "block"
+      ? whereOf(activeSelection, whereMap)
       : null;
 
   const jumpToSourcePos = (pos: SourcePos) => {
@@ -846,7 +863,10 @@ function App() {
 
   const nameProblems = problemsAtPath(problems, "/name");
   const nameSev = highestSeverity(nameProblems);
-  const sigEntries = Object.entries(derived?.signatures ?? {});
+  const inEdit = editMode && !inSubView; // fw spec apply changes neither the kind, the name nor the form
+  const kindMenu: readonly SpecKind[] = subViewTarget?.kinds ?? (isBlock ? [] : TYPE_EDITOR_KINDS);
+  const kindOptions = (kinds: readonly SpecKind[]) =>
+    kinds.map((k) => ({ value: k, label: k, note: kindNote(schema, k) }));
 
   return (
     <div
@@ -872,16 +892,6 @@ function App() {
             <span className="se-banner-title">Read-only{fromManifest ? " (from manifest)" : ""}:</span>{" "}
             {readOnlyReason || "This registration cannot be edited automatically"}
           </span>
-          {sourceFile && (
-            <button
-              type="button"
-              className="se-btn se-btn-xs"
-              data-testid="btn-readonly-open-source"
-              onClick={() => vscodeApi.postMessage({ type: "openSource" })}
-            >
-              Open source
-            </button>
-          )}
         </div>
       )}
       {!inSubView && editMode && externalChangeFile && (
@@ -1006,87 +1016,93 @@ function App() {
 
       {/* ---- Top Bar ---- */}
       <div className="se-topbar">
-        <div className={`se-top-group${isReadOnlyActive ? " se-readonly-body" : ""}`}>
+        <div className="se-top-group">
           <span className="se-top-label">Kind</span>
-          <SearchableSelect
-            testId="kind-select"
-            value={kind}
-            includeEmptyOption={false}
-            searchPlaceholder="Search kinds"
-            minMenuWidth={200}
-            groups={
-              activeMode === "symbol"
-                ? BLOCK_KIND_GROUPS.map((g) => ({
-                    label: g.label,
-                    options: g.kinds.map((k) => ({ value: k, label: k })),
-                  }))
-                : undefined
-            }
-            options={activeMode === "type" ? TYPE_EDITOR_KINDS.map((k) => ({ value: k, label: k })) : undefined}
-            onChange={(nextVal) => {
-              const nextKind = nextVal as SpecKind;
-              setActiveSelection({ kind: "block" });
-              if (!inSubView) {
-                setCreated(null);
-                setParamsYamlCreated(null);
+          {inEdit || kindMenu.length === 1 ? (
+            <span className="se-top-fact" data-testid="kind-text" title={kindNote(schema, kind)}>
+              {kind}
+            </span>
+          ) : (
+            <SearchableSelect
+              testId="kind-select"
+              value={kind}
+              includeEmptyOption={false}
+              searchPlaceholder="Search kinds"
+              minMenuWidth={420}
+              groups={
+                isBlock ? BLOCK_KIND_GROUPS.map((g) => ({ label: g.label, options: kindOptions(g.kinds) })) : undefined
               }
-              updateActiveSpec((prev) => switchSpecKind(prev, nextKind, schema, packageName));
-            }}
-          />
+              options={isBlock ? undefined : kindOptions(kindMenu)}
+              onChange={(next) => {
+                setActiveSelection({ kind: "block" });
+                if (!inSubView) {
+                  setCreated(null);
+                  setParamsYamlCreated(null);
+                  setKnown(null);
+                }
+                updateActiveSpec((prev) => switchSpecKind(prev, next as SpecKind, schema));
+              }}
+            />
+          )}
         </div>
 
         <div className="se-top-group">
           <span className="se-top-label">Name</span>
-          <input
-            type="text"
-            className={`se-input se-input-mono ${nameSev === "error" ? "se-input-error" : nameSev === "warning" ? "se-input-warn" : ""}`}
-            data-testid="name-input"
-            value={name}
-            disabled={isReadOnlyActive}
-            placeholder={activeMode === "symbol" ? "BlockName" : "TypeName"}
-            onChange={(e) => updateActiveSpec((prev) => ({ ...prev, name: e.target.value }))}
-          />
+          {inEdit ? (
+            <span className="se-top-fact" data-testid="name-text">
+              {name}
+            </span>
+          ) : (
+            <input
+              type="text"
+              className={`se-input se-input-mono ${nameSev === "error" ? "se-input-error" : nameSev === "warning" ? "se-input-warn" : ""}`}
+              data-testid="name-input"
+              value={name}
+              placeholder={isBlock ? "BlockName" : "TypeName"}
+              onChange={(e) => updateActiveSpec((prev) => withName(prev, e.target.value))}
+            />
+          )}
         </div>
 
-        {showFormToggle && (
+        {has("form") && (
           <div className="se-top-group">
             <span className="se-top-label">Form</span>
-            <div className="se-seg" data-testid="form-toggle">
-              <button
-                type="button"
-                data-testid="form-function"
-                className={effectiveForm === "function" ? "active" : ""}
-                disabled={isReadOnlyActive || Boolean(forcedBy) || !kindApplies(schema, "form", kind)}
-                onClick={() =>
-                  updateActiveSpec((prev) => {
-                    const next: Record<string, unknown> = { ...prev };
-                    delete next.form;
-                    delete next.handlers;
-                    return next;
-                  })
-                }
-              >
-                function
-              </button>
-              <button
-                type="button"
-                data-testid="form-class"
-                className={effectiveForm === "class" ? "active" : ""}
-                disabled={isReadOnlyActive || (!kindApplies(schema, "form", kind) && effectiveForm !== "class")}
-                onClick={() => updateActiveSpec((prev) => ({ ...prev, form: "class" }))}
-              >
-                class
-              </button>
-            </div>
-            {forcedBy && (
-              <span className="se-pill se-pill-forced" data-testid="forced-by-badge">
-                forced: {forcedBy}
+            {inEdit ? (
+              <span className="se-top-fact" data-testid="form-text">
+                {form}
+              </span>
+            ) : (
+              <div className="se-seg" data-testid="form-toggle">
+                <button
+                  type="button"
+                  data-testid="form-function"
+                  className={form === "function" ? "active" : ""}
+                  disabled={Boolean(forcedBy)}
+                  title={forcedBy ?? valueNote(schema, "spec", "form", "function")}
+                  onClick={() => updateActiveSpec((prev) => asFunction(prev, known?.table ?? null))}
+                >
+                  function
+                </button>
+                <button
+                  type="button"
+                  data-testid="form-class"
+                  className={form === "class" ? "active" : ""}
+                  title={valueNote(schema, "spec", "form", "class")}
+                  onClick={() => updateActiveSpec((prev) => ({ ...prev, form: "class" }))}
+                >
+                  class
+                </button>
+              </div>
+            )}
+            {!inEdit && forcedBy && (
+              <span className="se-muted" data-testid="forced-by-badge">
+                {forcedBy}
               </span>
             )}
           </div>
         )}
 
-        {activeMode === "symbol" && derived?.actuator && (
+        {isBlock && ctx.derived?.actuator && (
           <span className="se-pill se-pill-actuator" data-testid="actuator-badge">
             actuator · SAFE_STOP
           </span>
@@ -1177,23 +1193,30 @@ function App() {
       <div className="se-main">
         <div className="se-left">
           <div className={`se-stage${isReadOnlyActive ? " se-readonly-stage" : ""}`}>
-            {activeMode === "type" ? (
+            {!isBlock ? (
               <TypeEditorStage
-                spec={activeSpec}
+                ctx={ctx}
                 derived={derived}
                 problems={problems}
+                packageName={packageName}
                 types={types}
                 services={services}
                 selection={activeSelection}
                 robotHardware={robotHardware}
-                subView={inSubView}
-                paramsYamlCreated={paramsYamlCreated}
-                canCreateParamsYaml={Boolean(created) && kind === "params"}
+                paramsYaml={
+                  !inSubView && created && kind === "params"
+                    ? {
+                        created: paramsYamlCreated,
+                        onCreate: () =>
+                          vscodeApi.postMessage({
+                            type: "createParamsYaml",
+                            spec: cleanupSpecForSend(activeSpec, schema),
+                          }),
+                      }
+                    : null
+                }
                 onSelect={setActiveSelection}
                 onUpdateSpec={updateActiveSpec}
-                onCreateParamsYaml={() =>
-                  vscodeApi.postMessage({ type: "createParamsYaml", spec: cleanupSpecForSend(activeSpec, schema) })
-                }
               />
             ) : (
               <>
@@ -1207,498 +1230,67 @@ function App() {
                     >
                       <span className="se-symbol-title">{name || "<unnamed>"}</span>
                       <div className="se-symbol-meta">
+                        {checking && <span className="se-muted se-late">checking…</span>}
                         <span className="se-pill">{kind}</span>
-                        {derived?.form && <span className="se-pill">{derived.form.value}</span>}
-                        {checking && <span className="se-muted">checking…</span>}
                       </div>
                     </div>
 
                     <div className="se-symbol-body">
-                      {/* Left: Inputs */}
-                      <div className="se-pin-col se-pin-col-in">
-                        <div className="se-col-title">
-                          <span>Inputs ({inputs.length})</span>
-                          {showInputs && (
-                            <button
-                              type="button"
-                              className="se-btn se-btn-xs"
-                              data-testid="add-input"
-                              onClick={addInput}
-                            >
-                              + Input
-                            </button>
-                          )}
-                        </div>
-                        {!showInputs ? (
-                          <div className="se-muted">Not applicable to {kind}</div>
-                        ) : inputs.length === 0 ? (
-                          <div className="se-muted">No inputs</div>
-                        ) : (
-                          inputs.map((inp, idx) => {
-                            const sev = highestSeverity(problemsAtPath(problems, `/inputs/${idx}`));
-                            const isSel = activeSelection.kind === "input" && activeSelection.index === idx;
-                            const row = typeRowOf(inp.type, types);
-                            const mods = [
-                              typeof inp.role === "string" ? inp.role : "",
-                              inp.watchdog !== undefined ? "wd" : "",
-                              inp.queue !== undefined ? "q" : "",
-                              inp.init !== undefined ? "init" : "",
-                              inp.optional ? "opt" : "",
-                              inp.coalesce ? "coal" : "",
-                            ].filter(Boolean);
-                            return (
-                              <div
-                                key={idx}
-                                className={`se-pin-row ${isSel ? "selected" : ""}${tagClass(row)}`}
-                                data-testid={`pin-in-${idx}`}
-                                onClick={() => setActiveSelection({ kind: "input", index: idx })}
-                              >
-                                <InputPinIcon role={typeof inp.role === "string" ? inp.role : undefined} />
-                                <div className="se-pin-info">
-                                  <div className="se-pin-name-line">
-                                    {sev && <span className={`se-dot se-dot-${sev}`} />}
-                                    <span>{String(inp.name ?? "")}</span>
-                                    <TypeTagChip row={row} />
-                                  </div>
-                                  <div className="se-pin-type">
-                                    {shortTypeLabel(inp.type)}
-                                    {mods.length > 0 ? ` · ${mods.join(" · ")}` : ""}
-                                  </div>
-                                </div>
-                                <div className="se-pin-controls" onClick={(e) => e.stopPropagation()}>
-                                  <button
-                                    type="button"
-                                    className="se-btn se-btn-icon se-btn-ghost"
-                                    disabled={idx === 0}
-                                    title="Move up"
-                                    aria-label="Move up"
-                                    onClick={() => reorderInArray("inputs", idx, -1, "input")}
-                                  >
-                                    <Icon name="arrowUp" size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="se-btn se-btn-icon se-btn-ghost"
-                                    disabled={idx === inputs.length - 1}
-                                    title="Move down"
-                                    aria-label="Move down"
-                                    onClick={() => reorderInArray("inputs", idx, 1, "input")}
-                                  >
-                                    <Icon name="arrowDown" size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="se-btn se-btn-icon se-btn-ghost"
-                                    data-testid={`remove-input-${idx}`}
-                                    title="Remove input"
-                                    aria-label="Remove input"
-                                    onClick={() => removeFromArray("inputs", idx)}
-                                  >
-                                    <Icon name="x" size={12} />
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-
-                      {/* Center Core */}
+                      {has("inputs") && (
+                        <Pins {...portActions} list="inputs" ports={portsOf(activeSpec, "inputs")} types={allTypes} />
+                      )}
                       <div className="se-symbol-core" onClick={() => setActiveSelection({ kind: "block" })}>
-                        {typeof activeSpec.period === "object" && activeSpec.period !== null && (
-                          <CoreCard
-                            label="period"
-                            value={formatDurationValue((activeSpec.period as Record<string, unknown>).period)}
-                          />
-                        )}
-                        {activeSpec.params !== undefined &&
-                          (() => {
-                            const row = typeRowOf(activeSpec.params, types);
-                            const file = row?.file;
-                            return (
-                              <CoreCard
-                                label="params"
-                                value={shortTypeLabel(activeSpec.params)}
-                                row={row}
-                                onOpen={file ? () => vscodeApi.postMessage({ type: "openFile", file }) : undefined}
-                              />
-                            );
-                          })()}
-                        {typeof activeSpec.prefix === "string" && activeSpec.prefix && (
-                          <CoreCard label="prefix" value={`${activeSpec.prefix}://`} />
-                        )}
-                        {Boolean(activeSpec.one_instance) && <CoreCard label="instance" value="ONE_INSTANCE" />}
-                        {activeSpec.srv !== undefined && (
-                          <CoreCard label="srv" value={shortTypeLabel(activeSpec.srv)} />
-                        )}
-                        {typeof activeSpec.on_error === "string" && activeSpec.on_error && (
-                          <CoreCard label="on_error" value={activeSpec.on_error} />
-                        )}
-                        {!activeSpec.period && !activeSpec.params && !activeSpec.prefix && !activeSpec.srv && (
-                          <span className="se-core-empty">Click to edit block properties</span>
-                        )}
+                        <Core ctx={ctx} types={allTypes} />
                       </div>
-
-                      {/* Right: Outputs */}
-                      <div className="se-pin-col se-pin-col-out">
-                        <div className="se-col-title">
-                          <span>Outputs ({outputs.length})</span>
-                          {showOutputs && (
-                            <button
-                              type="button"
-                              className="se-btn se-btn-xs"
-                              data-testid="add-output"
-                              onClick={addOutput}
-                            >
-                              + Output
-                            </button>
-                          )}
-                        </div>
-                        {!showOutputs ? (
-                          <div className="se-muted">Not applicable to {kind}</div>
-                        ) : outputs.length === 0 ? (
-                          <div className="se-muted">No outputs</div>
-                        ) : (
-                          outputs.map((out, idx) => {
-                            const sev = highestSeverity(problemsAtPath(problems, `/outputs/${idx}`));
-                            const isSel = activeSelection.kind === "output" && activeSelection.index === idx;
-                            const row = typeRowOf(out.type, types);
-                            const mods = [
-                              out.device ? "dev" : "",
-                              out.stream !== undefined ? `stream:${String(out.stream)}` : "",
-                              out.guaranteed ? "guar" : "",
-                            ].filter(Boolean);
-                            return (
-                              <div
-                                key={idx}
-                                className={`se-pin-row se-pin-row-out ${isSel ? "selected" : ""}${tagClass(row)}`}
-                                data-testid={`pin-out-${idx}`}
-                                onClick={() => setActiveSelection({ kind: "output", index: idx })}
-                              >
-                                <div className="se-pin-controls" onClick={(e) => e.stopPropagation()}>
-                                  <button
-                                    type="button"
-                                    className="se-btn se-btn-icon se-btn-ghost"
-                                    disabled={idx === 0}
-                                    title="Move up"
-                                    aria-label="Move up"
-                                    onClick={() => reorderInArray("outputs", idx, -1, "output")}
-                                  >
-                                    <Icon name="arrowUp" size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="se-btn se-btn-icon se-btn-ghost"
-                                    disabled={idx === outputs.length - 1}
-                                    title="Move down"
-                                    aria-label="Move down"
-                                    onClick={() => reorderInArray("outputs", idx, 1, "output")}
-                                  >
-                                    <Icon name="arrowDown" size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="se-btn se-btn-icon se-btn-ghost"
-                                    data-testid={`remove-output-${idx}`}
-                                    title="Remove output"
-                                    aria-label="Remove output"
-                                    onClick={() => removeFromArray("outputs", idx)}
-                                  >
-                                    <Icon name="x" size={12} />
-                                  </button>
-                                </div>
-                                <div className="se-pin-info">
-                                  <div className="se-pin-name-line">
-                                    <TypeTagChip row={row} />
-                                    <span>{String(out.name ?? "")}</span>
-                                    {sev && <span className={`se-dot se-dot-${sev}`} />}
-                                  </div>
-                                  <div className="se-pin-type">
-                                    {shortTypeLabel(out.type)}
-                                    {mods.length > 0 ? ` · ${mods.join(" · ")}` : ""}
-                                  </div>
-                                </div>
-                                <OutputPinIcon device={Boolean(out.device)} />
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
+                      {has("outputs") && (
+                        <Pins {...portActions} list="outputs" ports={portsOf(activeSpec, "outputs")} types={allTypes} />
+                      )}
                     </div>
 
-                    {/* Bottom Peripheral Strip (resources, calls, serves) */}
-                    {(showResources || showCalls || showServes) && (
+                    {STRIP_LISTS.some(has) && (
                       <div className="se-peripherals">
-                        {showResources && (
-                          <div className="se-periph-group">
-                            <span className="se-periph-label">Resources</span>
-                            {resources.map((r, idx) => {
-                              const sev = highestSeverity(problemsAtPath(problems, `/resources/${idx}`));
-                              const isSel = activeSelection.kind === "resource" && activeSelection.index === idx;
-                              return (
-                                <span
-                                  key={idx}
-                                  className={`se-periph-chip ${isSel ? "selected" : ""}`}
-                                  data-testid={`periph-res-${idx}`}
-                                  onClick={() => setActiveSelection({ kind: "resource", index: idx })}
-                                >
-                                  {sev && <span className={`se-dot se-dot-${sev}`} />}
-                                  <span>{String(r.name ?? "")}</span>
-                                  {typeof r.access === "string" && <span className="se-chip">{r.access}</span>}
-                                  {Boolean(r.nonblocking) && <span className="se-chip">NB</span>}
-                                  <button
-                                    type="button"
-                                    className="se-btn se-btn-icon se-btn-ghost"
-                                    aria-label="Remove resource"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      removeFromArray("resources", idx);
-                                    }}
-                                  >
-                                    <Icon name="x" size={12} />
-                                  </button>
-                                </span>
-                              );
-                            })}
-                            <button
-                              type="button"
-                              className="se-btn se-btn-xs"
-                              data-testid="add-resource"
-                              onClick={addResource}
-                            >
-                              + Resource
-                            </button>
-                          </div>
-                        )}
-
-                        {showCalls && (
-                          <div className="se-periph-group">
-                            <span className="se-periph-label">Calls</span>
-                            {calls.map((c, idx) => {
-                              const sev = highestSeverity(problemsAtPath(problems, `/calls/${idx}`));
-                              const isSel = activeSelection.kind === "call" && activeSelection.index === idx;
-                              return (
-                                <span
-                                  key={idx}
-                                  className={`se-periph-chip ${isSel ? "selected" : ""}`}
-                                  data-testid={`periph-call-${idx}`}
-                                  onClick={() => setActiveSelection({ kind: "call", index: idx })}
-                                >
-                                  {sev && <span className={`se-dot se-dot-${sev}`} />}
-                                  <span>{String(c.name ?? "")}</span>
-                                  <button
-                                    type="button"
-                                    className="se-btn se-btn-icon se-btn-ghost"
-                                    aria-label="Remove call"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      removeFromArray("calls", idx);
-                                    }}
-                                  >
-                                    <Icon name="x" size={12} />
-                                  </button>
-                                </span>
-                              );
-                            })}
-                            <button type="button" className="se-btn se-btn-xs" data-testid="add-call" onClick={addCall}>
-                              + Call
-                            </button>
-                          </div>
-                        )}
-
-                        {showServes && (
-                          <div className="se-periph-group">
-                            <span className="se-periph-label">Serves</span>
-                            {serves.map((s, idx) => {
-                              const sev = highestSeverity(problemsAtPath(problems, `/serves/${idx}`));
-                              const isSel = activeSelection.kind === "serve" && activeSelection.index === idx;
-                              return (
-                                <span
-                                  key={idx}
-                                  className={`se-periph-chip ${isSel ? "selected" : ""}`}
-                                  data-testid={`periph-serve-${idx}`}
-                                  onClick={() => setActiveSelection({ kind: "serve", index: idx })}
-                                >
-                                  {sev && <span className={`se-dot se-dot-${sev}`} />}
-                                  <span>{String(s.name ?? "")}</span>
-                                  <button
-                                    type="button"
-                                    className="se-btn se-btn-icon se-btn-ghost"
-                                    aria-label="Remove serve"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      removeFromArray("serves", idx);
-                                    }}
-                                  >
-                                    <Icon name="x" size={12} />
-                                  </button>
-                                </span>
-                              );
-                            })}
-                            <button
-                              type="button"
-                              className="se-btn se-btn-xs"
-                              data-testid="add-serve"
-                              onClick={addServe}
-                            >
-                              + Serve
-                            </button>
-                          </div>
-                        )}
+                        {STRIP_LISTS.filter(has).map((list) => (
+                          <StripGroup key={list} {...portActions} list={list} ports={portsOf(activeSpec, list)} />
+                        ))}
                       </div>
                     )}
                   </div>
                 </div>
 
-                {/* ---- Function Signatures (when function form) ---- */}
-                {!showMatrix && sigEntries.length > 0 && (
+                {rows.length > 0 && (
+                  <HandlersTable
+                    rows={rows}
+                    canAdd={known?.table.canAdd ?? []}
+                    columns={columns}
+                    problems={problems}
+                    schema={schema}
+                    selected={activeSelection.kind === "handler" ? activeSelection.key : null}
+                    readOnly={isReadOnlyActive}
+                    onSelect={(key) => setActiveSelection({ kind: "handler", key })}
+                    onToggle={(row, port, mark) =>
+                      changeHandlers((prev, table) => toggleCell(prev, table, row, port, mark))
+                    }
+                    onAdd={(handlerKind) => {
+                      changeHandlers((prev, table) => addHandler(prev, table, handlerKind));
+                      setActiveSelection({ kind: "handler", key: handlerKind });
+                    }}
+                    onRemove={(row) => {
+                      changeHandlers((prev, table) => removeHandler(prev, table, row));
+                      setActiveSelection({ kind: "block" });
+                    }}
+                  />
+                )}
+                {rows.length === 0 && Object.keys(derived?.signatures ?? {}).length > 0 && (
                   <div className="se-section" data-testid="signatures-box">
                     <div className="se-section-head">
-                      <span>Derived Signature</span>
+                      <span>Its function</span>
                     </div>
                     <div className="se-sig-list">
-                      {sigEntries.map(([fn, sig]) => (
-                        <div key={fn} className="se-sig-line">
+                      {Object.values(derived?.signatures ?? {}).map((sig) => (
+                        <div key={sig} className="se-sig-line">
                           {sig}
                         </div>
                       ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* ---- Class Handler Matrix (100% driven by derived.matrix) ---- */}
-                {showMatrix && (
-                  <div className="se-section" data-testid="handler-matrix">
-                    <div className="se-section-head">
-                      <span>Handler Matrix ({effectiveHandlers.length})</span>
-                      <div className="se-field-row">
-                        <select
-                          className="se-select"
-                          data-testid="add-handler-kind"
-                          value={addHandlerKind}
-                          onChange={(e) => setAddHandlerKind(e.target.value)}
-                        >
-                          {handlerKindEnum.map((hk) => (
-                            <option key={hk} value={hk}>
-                              {hk}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="se-btn se-btn-xs"
-                          data-testid="add-handler-btn"
-                          onClick={addHandler}
-                        >
-                          + Handler
-                        </button>
-                      </div>
-                    </div>
-                    <div className="se-matrix-scroll">
-                      <table className="se-matrix">
-                        <thead>
-                          <tr>
-                            <th>Handler / Signature</th>
-                            {matrixPorts.map((p) => (
-                              <th key={`${p.group}:${p.name}`}>
-                                <div>{p.name}</div>
-                                <div className="se-matrix-port-group">{p.group}</div>
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {effectiveHandlers.map((h, hIdx) => {
-                            const method = h.method || defaultHandlerMethod(h.kind, kind);
-                            const rowMatrix = matrix?.[method] ?? {};
-                            const sig = derived?.signatures?.[method];
-                            const hSev = highestSeverity(problemsAtPath(problems, `/handlers/${hIdx}`));
-                            const isSel = activeSelection.kind === "handler" && activeSelection.index === hIdx;
-                            return (
-                              <tr key={`${method}:${hIdx}`} className={isSel ? "selected" : ""}>
-                                <td
-                                  className="se-matrix-handler-cell"
-                                  data-testid={`handler-row-${hIdx}`}
-                                  onClick={() => setActiveSelection({ kind: "handler", index: hIdx })}
-                                >
-                                  <div className="se-handler-row-head">
-                                    <span className="se-handler-head-left">
-                                      {hSev && <span className={`se-dot se-dot-${hSev}`} />}
-                                      <span className="se-chip">{h.kind}</span>
-                                      <span className="se-handler-method">{method}</span>
-                                    </span>
-                                    <button
-                                      type="button"
-                                      className="se-btn se-btn-icon se-btn-ghost"
-                                      title="Remove handler"
-                                      aria-label="Remove handler"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        removeHandler(hIdx);
-                                      }}
-                                    >
-                                      <Icon name="x" size={12} />
-                                    </button>
-                                  </div>
-                                  {sig && <div className="se-handler-sig">{sig}</div>}
-                                </td>
-                                {matrixPorts.map((p) => {
-                                  const allowed = rowMatrix[p.name] ?? [];
-                                  if (allowed.length === 0) {
-                                    return (
-                                      <td key={`${p.group}:${p.name}`}>
-                                        <span className="se-matrix-empty">·</span>
-                                      </td>
-                                    );
-                                  }
-                                  const uState = handlerUsesPort(h, p.name);
-                                  const emits = handlerEmitsPort(h, p.name);
-                                  return (
-                                    <td key={`${p.group}:${p.name}`} data-testid={`matrix-${method}-${p.name}`}>
-                                      <div className="se-matrix-cell-controls">
-                                        {allowed.includes("trigger") && <span className="se-matrix-trig">trig</span>}
-                                        {allowed.includes("uses") && (
-                                          <label className="se-matrix-check" title={`USES("${p.name}")`}>
-                                            <input
-                                              type="checkbox"
-                                              data-testid={`cell-${method}-${p.name}-uses`}
-                                              checked={uState.used}
-                                              onChange={() => onMatrixToggle(hIdx, p.name, "uses")}
-                                            />
-                                            <span>U</span>
-                                          </label>
-                                        )}
-                                        {allowed.includes("optional") && (
-                                          <label className="se-matrix-check" title={`Optional USES("${p.name}")`}>
-                                            <input
-                                              type="checkbox"
-                                              data-testid={`cell-${method}-${p.name}-optional`}
-                                              checked={uState.optional}
-                                              onChange={() => onMatrixToggle(hIdx, p.name, "optional")}
-                                            />
-                                            <span>?</span>
-                                          </label>
-                                        )}
-                                        {allowed.includes("emits") && (
-                                          <label className="se-matrix-check" title={`EMITS("${p.name}")`}>
-                                            <input
-                                              type="checkbox"
-                                              data-testid={`cell-${method}-${p.name}-emits`}
-                                              checked={emits}
-                                              onChange={() => onMatrixToggle(hIdx, p.name, "emits")}
-                                            />
-                                            <span>E</span>
-                                          </label>
-                                        )}
-                                      </div>
-                                    </td>
-                                  );
-                                })}
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
                     </div>
                   </div>
                 )}
@@ -1767,7 +1359,7 @@ function App() {
                         key={i}
                         className={`se-problem-item se-problem-item-${p.severity}`}
                         data-testid={`problem-item-${i}`}
-                        onClick={() => setActiveSelection(selectionFromPointer(p.path))}
+                        onClick={() => setActiveSelection(selectionFromPointer(p.path, activeSpec))}
                       >
                         <span className={`se-problem-sev se-problem-sev-${p.severity}`}>{p.severity}</span>
                         <span className="se-problem-path">{p.path || "/"}</span>
@@ -1906,24 +1498,25 @@ function App() {
         {/* ---- Right Sidebar: Schema-driven Property Panel ---- */}
         <aside className="se-props" data-testid="property-panel">
           <SpecPropertyPanel
-            activeMode={activeMode}
-            activeSpec={activeSpec}
-            activeSelection={activeSelection}
-            kind={kind}
-            schema={schema}
+            ctx={ctx}
+            block={isBlock}
+            selection={activeSelection}
+            rows={rows}
+            checked={checkResult}
+            packageName={packageName}
             types={types}
             services={services}
             problems={problems}
-            effectiveHandlers={effectiveHandlers}
-            checkedSpec={checkedSpec}
-            inSubView={inSubView}
             readOnly={isReadOnlyActive}
             wherePos={selectedWherePos}
             onJumpToSource={jumpToSourcePos}
             onSelect={setActiveSelection}
             onUpdateSpec={updateActiveSpec}
-            onUpdateArrayItem={updateArrayItem}
-            onOpenSubViewForPin={openSubViewForPin}
+            onRenamePort={renamePort}
+            onChangeHandler={(row: HandlerRow, change) =>
+              changeHandlers((prev, table) => changeHandler(prev, table, row, change))
+            }
+            onNewType={openSubView}
           />
         </aside>
       </div>

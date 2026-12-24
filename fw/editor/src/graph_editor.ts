@@ -21,6 +21,7 @@ import type {
   Positions,
   Probe,
   Problem,
+  RosName,
   TapKind,
   Target,
   ThreadBudget,
@@ -28,8 +29,10 @@ import type {
   WorldLive,
 } from "../shared/protocol";
 import { HARDWARE_HANDLE } from "../shared/protocol";
-import { createdTypeRef } from "../shared/spec_model";
-import type { LibraryGroupId, RobotHardwareCandidate } from "../shared/spec_protocol";
+import { createdTypeRef, TYPE_EDITOR_KINDS } from "../shared/spec_model";
+import type { LibraryGroupId, RobotHardwareCandidate, SpecKind } from "../shared/spec_protocol";
+import { BLOCK_KIND_GROUPS, isBlockKind } from "../shared/spec_protocol";
+import { kindNote } from "../shared/spec_schema";
 import type { SubgraphInfo } from "../shared/subgraph_info";
 import type { TreeInfo } from "../shared/tree_info";
 import type { TreeInstance } from "../shared/tree_live";
@@ -55,7 +58,7 @@ import type {
 import { forTarget, runCheck, runGraphCheckFiles, runningPorts, runTreeCheck } from "./check";
 import { overridesTemplate } from "./config_overrides";
 import { fwRunProblem, lastLine, runFw } from "./fw_process";
-import type { EditResult, OnError } from "./graph_edits";
+import type { EditResult, OnError, RosBound } from "./graph_edits";
 import {
   addBlock,
   addBox,
@@ -91,11 +94,13 @@ import {
   setHardwareMap,
   setInstance,
   setOnError,
+  setPlayedFiles,
   setResourceKey,
   setRobot,
   setRosKey,
   setSimBinding,
   setSimKey,
+  setSimTime,
   setTap,
   setTargets,
   subgraphPortSide,
@@ -108,7 +113,7 @@ import { exampleHint } from "./input_hint";
 import type { Exposed, Routes } from "./layout";
 import { readPackageName } from "./library_model";
 import type { LibraryEntry, LibraryView } from "./library_view";
-import type { RosBinding } from "./manifest";
+import type { ManifestBlock, RosBinding } from "./manifest";
 import { amentPrefixes, FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
 import type { Choice, GraphKind } from "./new_block";
 import { periodProblem, scaffoldAdded } from "./new_block";
@@ -116,6 +121,8 @@ import type { NewProject } from "./new_project";
 import type { ParamsUse } from "./params_template";
 import { configTarget, paramsFileText } from "./params_template";
 import { ProjectEnv } from "./project_env";
+import type { RecordedTopic, Recording } from "./recordings";
+import { bagFile, bagUri, copyToBags, listRecordings, playable, readTopics, sizeText } from "./recordings";
 import { HOST_ASSETS_REL, resolveRobotsRootDir, ROBOTS_ROOT } from "./robots_root";
 import { graphSha, runView } from "./run_state";
 import { readWorldProbe } from "./sim_world";
@@ -163,7 +170,14 @@ const SUBGRAPH_NO_ROS =
 export const VIEW_TYPE = "fw.graph";
 
 // A binding of a ROS boundary block: topics.<port>, service.name
-type RosKey = { map: "topics" | "service"; key: string };
+type RosKey = Pick<RosName, "map" | "key">;
+
+// The last rows of an mcap driver's lists, which are not a recording or a topic of the list
+const BROWSE = "\0browse";
+const SEVERAL = "\0several";
+const LATER = "\0later";
+
+const rosNameProblem = (v: string) => (/^\S+$/.test(v.trim()) ? null : "a ROS name, without spaces");
 
 // doc: the file the diagnostic is placed in, when it is open here (a tree file's may not be: the line is kept as is)
 export function toVscodeDiagnostic(d: CheckDiagnostic, doc: vscode.TextDocument | null): vscode.Diagnostic {
@@ -290,6 +304,18 @@ export class GraphSession extends CanvasSession<ToWebview> {
       qp.show();
     });
   };
+  // Tests answer in place of these two: recordings from anywhere, or several of the project's
+  pickRecordingFiles = async (from: string): Promise<string[] | undefined> =>
+    (
+      await vscode.window.showOpenDialog({
+        title: "The recording, or several played as one",
+        defaultUri: vscode.Uri.file(from),
+        canSelectMany: true,
+        filters: { Recordings: ["mcap"] },
+      })
+    )?.map((u) => u.fsPath);
+  pickMany = async (title: string, rows: Choice<string>[]): Promise<string[] | undefined> =>
+    (await vscode.window.showQuickPick(rows, { title, canPickMany: true }))?.map((r) => r.value);
   // Tests answer in place of the file dialog: the robot.yaml picked, or undefined
   pickRobot = async (from: string): Promise<string | undefined> =>
     (
@@ -316,10 +342,28 @@ export class GraphSession extends CanvasSession<ToWebview> {
   confirmCreate = async (message: string, action: string) =>
     (await vscode.window.showInformationMessage(message, action)) === action;
   // more: kinds only some graphs offer (a block from the world's resources, under sim:)
-  pickKind = (more: string[] = []) =>
-    vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type", "hardware", ...more], {
-      title: "What kind of block",
-    });
+  pickKind = async (more: string[] = []): Promise<string | undefined> =>
+    (await vscode.window.showQuickPick(this.kindRows(more), { title: "What kind of block", matchOnDescription: true }))
+      ?.label;
+  // What fw writes, as its schema says it. A tree's leaves are left to its own New block: here a behavior tree is a file
+  async kindRows(more: string[]): Promise<vscode.QuickPickItem[]> {
+    const env = await this.fwEnv();
+    const read =
+      typeof env === "string"
+        ? null
+        : await this.editor.specClient.schema(projectRoot(this.doc.uri.fsPath), env).catch(() => null);
+    const group = (label: string, kinds: readonly string[], note?: string): vscode.QuickPickItem[] => [
+      { label, kind: vscode.QuickPickItemKind.Separator },
+      ...kinds.map((k) => ({ label: k, description: note ?? (read?.ok ? kindNote(read.data.schema, k) : "") })),
+    ];
+    return [
+      ...BLOCK_KIND_GROUPS.flatMap((g) =>
+        g.kinds.includes("bt_action") ? group(g.label, ["tree"], "a behavior tree's file") : group(g.label, g.kinds),
+      ),
+      ...group("Types", TYPE_EDITOR_KINDS),
+      ...(more.length > 0 ? group("Simulation", more, "one of the robot's sensors, only in the simulated world") : []),
+    ];
+  }
   openFile = async (file: string, line?: number) => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
     const editor = await vscode.window.showTextDocument(doc, { viewColumn: this.besideColumn() });
@@ -929,7 +973,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       this.editor.session(vscode.Uri.file(info.file))?.bindInstance(this.doc.uri.fsPath, node, block.box);
       return;
     }
-    if (block?.kind === "ros" && this.rosMissing(node).length > 0) return this.bindRos(node); // code changed: bind what is new
+    if (this.rosMissing(node).length > 0) return this.bindRos(node); // code changed: bind what is new
     if (block) {
       const source = block.source;
       if (!source?.file)
@@ -2432,32 +2476,33 @@ export class GraphSession extends CanvasSession<ToWebview> {
       return;
     }
     if (kind === "tree") return this.newTree();
-    if (kind === "parameters" || kind === "type" || kind === "hardware")
-      return this.newStruct(kind === "parameters" ? "params" : kind);
+    if (!isBlockKind(kind)) return this.newStruct(kind as SpecKind);
     const root = projectRoot(this.doc.uri.fsPath);
     const specSession = this.editor.specEditor?.openNewBlock(root, {
-      initialKind: kind as GraphKind,
+      initialKind: kind,
       viewColumn: this.besideColumn(),
-      canPlaceOnCanvas: at !== null,
       firstEnv: () => this.firstBuildEnv(),
       onError: (error) => this.post({ type: "editResult", error }),
       onBuilt: async (spec) => {
         const name = typeof spec.name === "string" ? spec.name : "";
-        const createdKind = typeof spec.kind === "string" ? spec.kind : kind;
         if (!name) return;
         void this.loadProject();
         await waitFor(() => this.manifest?.blocks.has(name) ?? false);
-        const item = this.manifest?.palette.find((i) => i.name === name && i.key === createdKind);
-        if (!item)
+        if (!this.manifest?.blocks.has(name))
           return this.tell(`${name}'s package is built, but its manifest has no ${name}: see Output (fw build).`);
-        if (at) await this.addFromPalette(item, at.box, at.x, at.y);
+        const item = this.manifest.palette.find((i) => i.name === name && i.key !== "resource");
+        if (item) {
+          if (at) await this.addFromPalette(item, at.box, at.x, at.y);
+        } else if (spec.prefix)
+          this.tell(`${name} is built: an edge from or to ${String(spec.prefix)}://<file> uses it.`);
+        else this.tell(`${name} is built: it goes in behavior trees, from their palette.`);
       },
     });
     if (specSession) this.wireSpecSession(specSession);
   }
 
-  // Opens the Type Editor for parameters, types, or robot hardware, preloading robot.yaml hardware entries (incl. lists).
-  private async newStruct(kind: "params" | "type" | "hardware") {
+  // Opens the Type Editor, for hardware with the robot.yaml's entries to pick from
+  private async newStruct(kind: SpecKind) {
     const root = projectRoot(this.doc.uri.fsPath);
     const world = this.lastGraph?.world;
     const robotHardware: RobotHardwareCandidate[] | undefined =
@@ -2481,14 +2526,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
         const pkg = readPackageName(root);
         const ref = createdTypeRef(spec, pkg);
         const id = ref?.id ?? ref?.cpp ?? String(spec.name ?? "");
-        const k = String(spec.kind ?? kind);
-        this.tell(
-          k === "params"
-            ? `${id} is written. Symbol Editor lists it among parameters and port types.`
-            : k === "hardware"
-              ? `${id} is written. Symbol Editor lists it among port types: an input of it takes robot://${world?.robotName ?? "<robot>"}/hardware.`
-              : `${id} is written. Symbol Editor lists it among port types.`,
-        );
+        const uses: Record<string, string> = {
+          hardware: `: a port's type menu has it, and an input of it takes robot://${world?.robotName ?? "<robot>"}/hardware`,
+          service: ": the menu of a call's or a serve's service has it",
+          file_validator: ": a file resource names it, as validate:",
+        };
+        this.tell(`${id} is written${uses[String(spec.kind ?? kind)] ?? ": a port's type menu has it"}.`);
       },
     });
     if (specSession) this.wireSpecSession(specSession);
@@ -2633,11 +2676,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
           ? subgraphInstanceName(item.name, taken) // drive_loop, drive_loop_2, ...
           : freshName(item.name, taken);
     if (item.key !== "resource") {
-      const bind = item.key === "ros" ? await this.askRosBinding(item.name, name) : null;
+      const bind = item.key === "ros" || item.key === "driver" ? await this.askRosBinding(item.name, name) : null;
       if (bind === undefined) return;
       this.placeNew(name, x, y);
-      if (await this.edit((text) => addBlock(text, box, name, item.key, item.name, newBox, bind)))
-        this.post({ type: "renameNow", node: name });
+      const add = (text: string) => addBlock(text, box, name, item.key, item.name, newBox, bind);
+      if (await (bind?.files ? this.editPlayed(add) : this.edit(add))) this.post({ type: "renameNow", node: name });
       return;
     }
     let value = `type: ${item.name}`;
@@ -2655,12 +2698,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // A ROS boundary block is nothing until it is bound: asked as it is dropped, like a file resource's URI, so that it
   // is not an error from the start. A topic starts as /<port>, which is the caller's to accept; undefined is a cancel.
   private async askRosBinding(type: string, name: string): Promise<RosBinding | undefined> {
-    const needs = rosNeeds(this.manifest?.blocks.get(type));
-    const rosName = (v: string) => (/^\S+$/.test(v.trim()) ? null : "a ROS name, without spaces");
+    const block = this.manifest?.blocks.get(type);
+    const needs = rosNeeds(block);
+    if (needs.file) return this.askPlayed(name, block!, { topics: new Map(), service: null, files: [] }, null);
     const bind: RosBinding = { topics: [], service: null };
     if (needs.service) {
-      const service = (await this.ask(`The ROS service of ${name}`, "/nav/reset", rosName, `/${name}`))?.trim();
-      if (!service || rosName(service)) return undefined;
+      const service = (await this.ask(`The ROS service of ${name}`, "/nav/reset", rosNameProblem, `/${name}`))?.trim();
+      if (!service || rosNameProblem(service)) return undefined;
       bind.service = { name: service, timeout: null };
       if (needs.service === "in") {
         // the framework chooses no timeout for external clients
@@ -2672,20 +2716,135 @@ export class GraphSession extends CanvasSession<ToWebview> {
       }
     }
     for (const port of needs.topics) {
-      const topic = (await this.ask(`The ROS topic of ${name}.${port}`, "/scan", rosName, `/${port}`))?.trim();
-      if (!topic || rosName(topic)) return undefined;
+      const topic = (await this.ask(`The ROS topic of ${name}.${port}`, "/scan", rosNameProblem, `/${port}`))?.trim();
+      if (!topic || rosNameProblem(topic)) return undefined;
       bind.topics.push([port, topic]);
     }
     return bind;
   }
 
-  // What a ROS boundary block placed in the graph must still be given: its code may have changed since it was dropped
+  // What an mcap driver plays: the recording, unless it has one, then for each output a topic of it that carries the
+  // output's type. The only one is taken without asking, and what it has stays where the recording has it. With one
+  // named (the details' Change…), the recording and what no longer fits it, or that output's topic. undefined: a cancel.
+  private async askPlayed(
+    name: string,
+    block: ManifestBlock,
+    now: RosBound,
+    only: RosKey | null,
+  ): Promise<RosBinding | undefined> {
+    const asksFile = only ? only.map === "file" : now.files.length === 0;
+    const files = asksFile ? await this.askRecording(name, now.files) : now.files;
+    if (files === undefined) return undefined;
+    const root = projectRoot(this.doc.uri.fsPath);
+    const listed =
+      files.length > 0
+        ? await this.runFwHere(
+            ["rec", "topics", ...files.map((f) => bagFile(root, f)), "--json"],
+            "The recording's topics were not read, so their names are typed",
+          )
+        : null;
+    const recorded = listed === null ? null : readTopics(listed);
+    const topics: [string, string][] = [];
+    const without: string[] = [];
+    const asked = only?.map === "topics" ? only.key : null;
+    for (const port of block.outputs) {
+      if (asked !== null && asked !== port.name) continue;
+      const wire = this.manifest?.wires?.get(port.type) ?? port.type;
+      const fits = recorded && playable(recorded, wire);
+      if (fits?.length === 0) {
+        without.push(`${name}.${port.name} (${wire})`);
+        continue;
+      }
+      const has = now.topics.get(port.name);
+      const stays = has !== undefined && (!fits || fits.some((t) => t.topic === has));
+      if (asked === null && (stays || files.length === 0)) continue;
+      const topic =
+        asked === null && fits?.length === 1
+          ? fits[0].topic
+          : await this.askTopic(`${name}.${port.name}`, port.name, fits, has);
+      if (topic === undefined) return undefined;
+      topics.push([port.name, topic]);
+    }
+    if (without.length > 0) this.tell(`Nothing in ${files.join(", ")} can be played by ${without.join(", ")}`);
+    return { topics, service: null, files: asksFile ? files : undefined };
+  }
+
+  // One of the project's recordings, or several, as the URIs a graph names them by; one outside bags/ is copied into it
+  private async askRecording(name: string, now: string[]): Promise<string[] | undefined> {
+    const root = projectRoot(this.doc.uri.fsPath);
+    const { bags, runs } = listRecordings(root);
+    const row = (r: Recording, from: string, more = ""): Choice<string> => ({
+      value: r.file,
+      label: path.relative(from, r.file),
+      description: [sizeText(r.size), new Date(r.time).toLocaleString(), more].filter(Boolean).join(" · "),
+    });
+    const rows = [
+      ...bags.map((r) => row(r, path.join(root, "bags"), now.includes(bagUri(root, r.file) ?? "") ? "played now" : "")),
+      ...runs.map((r) => row(r, root, "copied into bags/")),
+    ];
+    const title = `The recording ${name} plays`;
+    const chosen = await this.pick(title, [
+      ...rows,
+      { value: BROWSE, label: "Browse…", description: "an .mcap file from elsewhere, copied into bags/" },
+      ...(rows.length > 1 ? [{ value: SEVERAL, label: "Several files…", description: "played as one, by time" }] : []),
+      ...(now.length === 0 ? [{ value: LATER, label: "Not yet", description: "chosen later, in its details" }] : []),
+    ]);
+    if (chosen === LATER) return [];
+    const files =
+      chosen === undefined
+        ? undefined
+        : chosen === BROWSE
+          ? await this.pickRecordingFiles(root)
+          : chosen === SEVERAL
+            ? await this.pickMany(title, rows)
+            : [chosen];
+    if (!files || files.length === 0) return undefined;
+    const out: string[] = [];
+    for (const file of files) {
+      try {
+        out.push(bagUri(root, file) ?? bagUri(root, await this.copyRecording(root, file))!);
+      } catch (e) {
+        this.post({ type: "editResult", error: `${file} was not copied into bags/: ${(e as Error).message}` });
+        return undefined;
+      }
+    }
+    return out;
+  }
+
+  private copyRecording(root: string, file: string): Thenable<string> {
+    return vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Copying ${path.basename(file)} into bags/` },
+      () => copyToBags(root, file),
+    );
+  }
+
+  // recorded: what the output can play; null: not known, so its name is typed, as it is for one not in the list
+  private async askTopic(output: string, port: string, recorded: RecordedTopic[] | null, now: string | undefined) {
+    const title = `The recorded topic ${output} plays`;
+    if (recorded) {
+      const chosen = await this.pick(title, [
+        ...recorded.map((t) => ({
+          value: t.topic,
+          label: t.topic,
+          description: `${t.messages} messages${t.envelope ? " in fw envelopes" : ""}${t.topic === now ? " · played now" : ""}`,
+        })),
+        { value: NEW_ONE, label: "Type a name…" },
+      ]);
+      if (chosen !== NEW_ONE) return chosen;
+    }
+    const topic = (await this.ask(title, "/scan", rosNameProblem, now ?? `/${port}`))?.trim();
+    return topic && !rosNameProblem(topic) ? topic : undefined;
+  }
+
+  // What a ROS boundary block or an mcap driver placed in the graph must still be given: its code may have changed since
+  // it was dropped
   private rosMissing(node: string): RosKey[] {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     const bound = rosBoundOf(this.viewText(), node);
-    if (block?.kind !== "ros" || !bound) return [];
+    if ((block?.kind !== "ros" && block?.kind !== "driver") || !bound) return [];
     const needs = rosNeeds(this.manifest?.blocks.get(block.type));
     const out: RosKey[] = [];
+    if (needs.file && bound.files.length === 0) out.push({ map: "file", key: "file" });
     if (needs.service && !bound.service?.name) out.push({ map: "service", key: "name" });
     if (needs.service === "in" && !bound.service?.timeout) out.push({ map: "service", key: "timeout" });
     for (const port of needs.topics) if (!bound.topics.has(port)) out.push({ map: "topics", key: port });
@@ -2696,7 +2855,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // for that one. One edit, so one undo takes it back.
   async bindRos(node: string, only: RosKey | null = null) {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
-    if (block?.kind !== "ros") return this.post({ type: "editResult", error: `'${node}' is not a ROS boundary block` });
+    if (block?.kind !== "ros" && block?.kind !== "driver")
+      return this.post({ type: "editResult", error: `'${node}' is neither a ROS boundary block nor an mcap driver` });
     if (!this.manifest)
       return this.post({
         type: "editResult",
@@ -2704,10 +2864,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
       });
     const bound = rosBoundOf(this.viewText(), node);
     if (!bound) return this.post({ type: "editResult", error: `'${node}' was not found in the file` });
-    let keys = only ? [{ map: only.map, key: only.key }] : this.rosMissing(node);
+    const type = this.manifest.blocks.get(block.type);
+    let keys: RosKey[] = only ? [{ map: only.map, key: only.key }] : this.rosMissing(node);
+    const missing = !only && keys.length > 0;
     if (keys.length === 0) {
-      const needs = rosNeeds(this.manifest.blocks.get(block.type));
+      const needs = rosNeeds(type);
       const all: RosKey[] = [
+        ...(needs.file ? [{ map: "file", key: "file" } as RosKey] : []),
         ...(needs.service ? [{ map: "service", key: "name" } as RosKey] : []),
         ...(needs.service === "in" ? [{ map: "service", key: "timeout" } as RosKey] : []),
         ...needs.topics.map((port): RosKey => ({ map: "topics", key: port })),
@@ -2715,13 +2878,15 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (all.length === 0) return this.tell(`${node} has nothing to bind: its code gives every topic`);
       const chosen = await vscode.window.showQuickPick(
         all.map((k) => ({
-          label: k.map === "topics" ? k.key : `service.${k.key}`,
+          label: k.map === "service" ? `service.${k.key}` : k.map === "file" ? "recording" : k.key,
           description:
-            (k.map === "topics"
-              ? bound.topics.get(k.key)
-              : k.key === "name"
-                ? bound.service?.name
-                : bound.service?.timeout) ?? "",
+            (k.map === "file"
+              ? bound.files.join(", ")
+              : k.map === "topics"
+                ? bound.topics.get(k.key)
+                : k.key === "name"
+                  ? bound.service?.name
+                  : bound.service?.timeout) ?? "",
           k,
         })),
         { title: `Which binding of ${node} to change` },
@@ -2729,7 +2894,17 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (!chosen) return;
       keys = [chosen.k];
     }
-    const rosName = (v: string) => (/^\S+$/.test(v.trim()) ? null : "a ROS name, without spaces");
+    if (type && rosNeeds(type).file) {
+      const play = await this.askPlayed(node, type, bound, missing ? null : keys[0]);
+      if (!play) return;
+      await this.editPlayed((text) => {
+        let out: EditResult = play.files?.length ? setPlayedFiles(text, node, play.files) : { text };
+        for (const [port, topic] of play.topics)
+          if (!("error" in out)) out = setRosKey(out.text, node, "topics", port, topic);
+        return out;
+      });
+      return;
+    }
     const values: [RosKey, string][] = [];
     for (const k of keys) {
       const now =
@@ -2737,24 +2912,39 @@ export class GraphSession extends CanvasSession<ToWebview> {
       const service = values.find(([x]) => x.map === "service" && x.key === "name")?.[1] ?? bound.service?.name ?? "";
       const v =
         k.map === "topics"
-          ? await this.ask(`The ROS topic of ${node}.${k.key}`, "/scan", rosName, now ?? `/${k.key}`)
+          ? await this.ask(`The ROS topic of ${node}.${k.key}`, "/scan", rosNameProblem, now ?? `/${k.key}`)
           : k.key === "name"
-            ? await this.ask(`The ROS service of ${node}`, "/nav/reset", rosName, now ?? `/${node}`)
+            ? await this.ask(`The ROS service of ${node}`, "/nav/reset", rosNameProblem, now ?? `/${node}`)
             : await this.ask(
                 `How long a call of ${service} may take (service.timeout)`,
                 "2s",
                 periodProblem,
                 now ?? undefined,
               );
-      const problem = k.key === "timeout" && k.map === "service" ? periodProblem : rosName;
+      const problem = k.key === "timeout" && k.map === "service" ? periodProblem : rosNameProblem;
       if (!v?.trim() || problem(v)) return; // a cancel: nothing is written
       values.push([k, v.trim()]);
     }
     await this.edit((text) => {
       let out: EditResult = { text };
-      for (const [k, v] of values) if (!("error" in out)) out = setRosKey(out.text, node, k.map, k.key, v);
+      for (const [k, v] of values)
+        if (!("error" in out) && k.map !== "file") out = setRosKey(out.text, node, k.map, k.key, v);
       return out;
     });
+  }
+
+  // An edit of what an mcap driver plays, with the sim time such a graph must have: said, as it is the whole graph's
+  private async editPlayed(change: (text: string) => EditResult): Promise<boolean> {
+    let clock = false;
+    const done = await this.edit((text) => {
+      const out = change(text);
+      if (this.subgraphMode || "error" in out) return out;
+      const timed = setSimTime(out.text);
+      clock = "text" in timed && timed.text !== out.text;
+      return timed;
+    });
+    if (done && clock) this.tell("use_sim_time: true is written too: the graph's clock is the recording's");
+    return done;
   }
 
   private async renameNode(from: string, to: string) {
