@@ -117,16 +117,17 @@ export interface GraphBlock {
   hardware?: Record<string, string>; // its hardware:: field -> the robot's entry
   targets: Target[] | null;
   simPorts: SimPort[] | null;
-  // A ROS boundary block's names, as the file writes them (value null: not written yet): a topic per port, or its
-  // service's name and timeout. Empty for any other block, and when the manifest is not known.
+  // What a ROS boundary block or an mcap driver is bound to, as the file writes it (value null: not written yet): a
+  // topic per port, or its service's name and timeout; an mcap driver's recording. Empty for any other block, and when
+  // the manifest is not known.
   ros?: RosName[];
   x: number;
   y: number;
 }
 
-// One name a ROS boundary block takes in the graph: map topics (key: the port) or service (key: name or timeout)
+// One of them: map topics (key: the port), service (key: name or timeout) or file (key: file)
 export interface RosName {
-  map: "topics" | "service";
+  map: "topics" | "service" | "file";
   key: string;
   value: string | null;
 }
@@ -432,7 +433,7 @@ export type FromWebview =
   | { type: "probeRename"; probe: string }
   // restart asks how long to wait first; backoff: what the file has now, to start from
   | { type: "setOnError"; node: string; value: "report" | "restart" | "stop_box"; backoff: string | null }
-  // A ROS boundary block's names (the details' ROS names): the one named, or with none what is not written yet
+  // What a ROS boundary block or an mcap driver is bound to: the one named, or with none what is not written yet
   | { type: "bindRos"; node: string; name: RosName | null }
   // A resource's option from its details: asked for by the host, as the option needs
   | { type: "setResourceOption"; resource: string; key: string }

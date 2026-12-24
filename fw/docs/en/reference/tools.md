@@ -65,7 +65,9 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Seeing what is selected | Click a block, a resource or a group: the **Details** bar at the top right names it, and starts folded. Click the bar to open the details panel; it then stays open for whatever you select next, until you hide it again |
 | Connecting a URI | Right-click a port and choose `Connect a URI...` |
 | Replacing a block | Right-click a block and choose `Replace block...` |
-| Creating a new block | `New block…` in the palette: answer the kind, the name, and each port's name and type in turn; when done it runs `fw scaffold`, opens the generated file, and offers to build immediately. An algorithm's ports menu has "Add an output to a device" (what a device writes); after one, an emergency input is offered, and each command's watchdog is asked at the end; when the file is written from the canvas, an output wired to a device is one of these; a device asks only for the outputs it reads, the inputs it writes and its parameters, then for how often it reads. The kinds parameters, type and hardware write a struct's header, which is not built; hardware's fields can be the robot's entries, and the robot node's `New struct…` asks the same |
+| Creating a new block or type | `New block…` in the palette: choose the kind, then finish it in the [block editor](#the-block-editor). The kinds are the blocks (`algorithm`, `device`, `driver`, `mcap_driver`, `fs_plugin`, the ROS boundary), a behavior tree (`tree`), the types (`type`, `params`, `hardware`, `enum`, `msg`, `service`, `file_validator`), and a sensor that exists only in the world |
+| Changing a block's ports and options | Right-click the block and choose `Edit block…` ([Changing an existing block](#changing-an-existing-block)) |
+| Choosing the recording to replay | Dropped into a box, an mcap driver asks which file it plays and which topic each output plays; later, `Change…` in its details panel, or right-click and choose `Recording and topics...` ([Replay](../concepts/recording.md#replay)) |
 | Creating a control-loop group | Select the group's members (devices and algorithms), then right-click or the toolbar's `New group`, and answer the name, the period and the optional settings; blocks that cannot form a group are refused at once, with the reason. The group is folded into one node on the graph: drag it to move its blocks, drop a block on it to add it, click it for its details panel, double-click it for a tab with only its blocks, where `Take out` in a block's details panel takes it out, and Ctrl+S (Cmd+S) saves the graph ([Control loops](../concepts/control-loop.md#in-the-editor)) |
 | Adding a behavior tree | The "tree" group of the palette lists the tree files under `graphs/`; drag one into a box. Double-click a tree block to open its tree tab |
 | Viewing problems | The Problems panel, or the problem list at the top right of the canvas |
@@ -76,16 +78,74 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Building | **Build** in the toolbar, or `fw: Build` in the command palette: `colcon build` of the project's package, its output in Output, fw build. A good build says so in a notification that stays until closed. Before the first build the bar above the canvas and the palette offer it too |
 | Exporting the launch file | `fw: Export the launch file` in the command palette |
 
-The canvas and the text are two views of one file; the layout is stored separately in `<graph>.layout.json`, one arrangement for Real and one for Sim (Sim's is the `sim` section, left out while it is the same as Real's), and is best version-controlled. Changes to a running graph do not take effect; the canvas indicates that what is running is not this content, and Run must be pressed again. Ports cannot be added to or removed from an existing block on the canvas, because that means changing C++ source.
+The canvas and the text are two views of one file; the layout is stored separately in `<graph>.layout.json`, one arrangement for Real and one for Sim (Sim's is the `sim` section, left out while it is the same as Real's), and is best version-controlled. Changes to a running graph do not take effect; the canvas indicates that what is running is not this content, and Run must be pressed again. A block's ports are declared in its C++ source, not in the graph file: change them with `Edit block…`, and the canvas follows once the package is built again.
 
 A `*.tree.yaml` opens in a tree tab with two views sharing selection and undo: the **control view** shows the node hierarchy, where nodes can be dragged in from the palette and reordered by dragging; the **data view** shows the wiring between keys and ports. A tree's interface can be edited entirely here:
 
 - "+ input" and "+ output" in the toolbar add external inputs and outputs, asking for the name, type and `mode` in turn.
 - Selecting a key in the data view lets the details panel change its type, `mode`, queue and initial value, or its role (a key within the tree, blackboard, input, output).
 - With nothing selected, the details panel shows the `tick` and `sync` settings.
-- `New block…` in the tree tab's palette creates a new BT algorithm.
+- `New block…` in the tree tab's palette creates a new BT algorithm: choose its kind, finish it in the [block editor](#the-block-editor), and once built it is in the palette.
 - XML import and export are `fw: Import BehaviorTree.CPP XML...` in the command palette and `fw: Export as BehaviorTree.CPP XML` in the tree tab's "…" menu.
 
 While a graph runs, both the canvas and the tree tab are colored by status, and a tree block's title shows how long its root has been RUNNING.
+
+### The block editor
+
+Blocks and types are created, and existing registrations changed, on one page. What it edits is a [spec](spec.md), and every change is checked by `fw spec check`, so the choices, errors and previews on the page are those of the command line.
+
+| Opened from | Gives |
+|---|---|
+| `New block…` in the canvas's palette | A new block or type of the kind chosen |
+| `New block…` in the tree tab's palette | A new BT algorithm |
+| The robot node's `New struct…` | A new `hardware` struct; the robot's entries can be added one by one or all at once |
+| `New…` on a group of **fw Library**, in the Explorer | A kind of that group |
+| For a block without source code, `Create this block's source file` in its right-click menu | A new block, its ports filled in from the connections in the graph |
+| `Edit block…` in a block's right-click menu; `Edit in fw Block Editor` above a registration in the source | An existing block or type |
+
+- **On the left is what is being made**: a block's inputs, outputs, resources, calls and services, or a struct's fields, added and removed there.
+- **The right edits the item selected on the left**: a port, a handler, or the block itself (click its title). A struct's fields are edited in the table on the left; the right has only the settings the table has no room for.
+- **Wherever the choices are fixed there is a menu**, with a search bar when it is long. A type's menu lists the types of `fw types`, those of the project that are not built yet too; `New type…` makes one on the spot, and for one not in the list, `C++ type…` takes its C++ name.
+- **What cannot be changed is shown as text**: a type's ID is always `<package>/<Name>`, its namespace the package's, and a file's place follows from the kind and the name.
+- Below, **Problems** lists errors and warnings, and a click on one goes to its field; **Preview** is the full text of the files to be written; **Build** lists the packages that will be added to `CMakeLists.txt` and `package.xml`.
+
+With an error, nothing can be created. With warnings only, it can: they are what is not decided yet, which fw writes as names beginning with `TODO_`, to be changed before it compiles. `Create` only writes the files, and for a block asks whether to build; `Create & Build` builds at once. A block created from the canvas is placed in the graph once it is built, and the ROS boundary and an mcap driver ask for their bindings first.
+
+#### The Handlers table
+
+Each row is a handler, with the signature fw writes; each column is a port.
+
+| Mark | Meaning |
+|---|---|
+| `trig` | This port starts it |
+| `U` | It uses the port (`USES`): a `latest` input, a resource or a call port |
+| `?` | It runs without a value too; the argument is a `fw::Optional` |
+| `E` | It may send it (`EMITS`) |
+
+A handler that comes from a port, the period or a service appears and goes with it, and has no remove button; the others (`ON_EOS`, the lifecycle and so on) are added with `+ Handler`, whose menu has only what can still be added. A port no handler uses is pointed out below the table. A name left empty is given by fw.
+
+#### A type outside its box
+
+A type can be just a C++ struct. It needs a `.msg` only to cross boxes or to be recorded ([Data types](../concepts/types.md)); **Outside its box** chooses one of three:
+
+| Choice | What fw writes |
+|---|---|
+| Stays in its box | The struct and its registration only |
+| Crosses boxes as a .msg | A TypeAdapter in the header as well: the conversions both ways, to fill in |
+| Stays in its box; a tap records it as a .msg | The `VIEW` function in `types/<snake>.cpp`, which makes that `.msg` from the type, to fill in |
+
+#### Changing an existing block
+
+The page reads the registration from the source; **Diff** shows what will change in each file, and nothing is written until `Apply`. fw rewrites only what changes, and always keeps the handlers' bodies:
+
+| Change | Result |
+|---|---|
+| Adding ports or handlers, changing options, renaming a port (graphs, tree files and layouts are updated with it) | Done automatically |
+| Removing a port, switching between `trigger` and `latest` | The registration and signatures are rewritten; where a body still uses it, you change it, and the page lists the places |
+| The kind, the name, function or class | Changed in the source; the page only shows them |
+
+Blocks of installed packages, built-in blocks and registrations fw cannot read open read-only, with the reason.
+
+### Installation
 
 The editor and the viewer are already installed in the Dev Container of a new project. On your machine (the host, when you work over Remote SSH) you install only fw-host: its `fw: New project…` makes projects, and it manages the fw images on your machine and changes a project's fw version. To play back recordings outside the container, also install the viewer on your machine with `code --install-extension`; the commands to install, update, verify and remove them are in [A0.2 The extensions](../example/a0-start.md#a02-the-extensions).

@@ -195,7 +195,7 @@ function boxForNew(root: YAMLMap | null, box: string): string | { error: string 
 }
 
 // newBox: `box` does not exist yet, and comes with the block
-// `bind`: a ROS boundary block's topics or service, written on the same line
+// `bind`: a ROS boundary block's topics or service, or an mcap driver's recording and topics, written on the same line
 export function addBlock(
   text: string,
   box: string | null,
@@ -211,6 +211,7 @@ export function addBlock(
   const inBox = newBox ? boxForNew(p.root!, box!) : boxToUse(p.root!, box);
   if (typeof inBox !== "string") return inBox;
   let more = "";
+  if (bind?.files?.length) more += `, file: ${filesText(bind.files, true)}`;
   if (bind?.topics.length)
     more += `, topics: { ${bind.topics.map(([port, topic]) => `${port}: ${scalarText(topic, true)}`).join(", ")} }`;
   if (bind?.service)
@@ -218,8 +219,17 @@ export function addBlock(
   return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { ${kind}: ${scalarText(type, true)}${more} }`);
 }
 
-// What a ROS boundary block is bound to in the file: its topics by port, and its service. null: no such block.
-export type RosBound = { topics: Map<string, string>; service: { name: string | null; timeout: string | null } | null };
+// One file as it is, several as a list
+const filesText = (files: string[], inFlow: boolean): string =>
+  files.length === 1 ? scalarText(files[0], inFlow) : `[${files.map((f) => scalarText(f, true)).join(", ")}]`;
+
+// What a ROS boundary block or an mcap driver is bound to in the file: its topics by port, its service, its recordings
+// (URIs). null: no such block.
+export type RosBound = {
+  topics: Map<string, string>;
+  service: { name: string | null; timeout: string | null } | null;
+  files: string[];
+};
 export function rosBoundOf(text: string, name: string): RosBound | null {
   const p = parse(text);
   if ("error" in p) return null;
@@ -240,7 +250,42 @@ export function rosBoundOf(text: string, name: string): RosBound | null {
     : str(s) !== null
       ? { name: str(s), timeout: null }
       : null;
-  return { topics, service };
+  const f = pairOf(d.pair.value, "file")?.value;
+  const files = (isSeq(f) ? f.items : [f]).map(str).filter((x) => x !== null);
+  return { topics, service, files };
+}
+
+// An mcap driver's recordings: in place of those it has, or added. Only those lines change.
+export function setPlayedFiles(text: string, name: string, files: string[]): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  if (!d || d.box === null) return { error: `there is no block '${name}' in a box of this file` };
+  if (!isMap(d.pair.value)) return { error: `'${name}' is not written as a map: add its file in the text` };
+  const written = filesText(files, d.pair.value.flow === true);
+  const at = pairOf(d.pair.value, "file");
+  if (!at) return placed(text, p.root!, ["boxes", d.box, "blocks", name], `file: ${written}`);
+  // What is there goes whole, a list of a file a line too: the new one is on the key's own line
+  const start = colonAfter(text, at.key) + 1;
+  return { text: apply(text, [[start, at.value ? Math.max(start, contentEnd(at.value)) : start, " " + written]]) };
+}
+
+// use_sim_time: true, without which a graph with an mcap driver is refused: the clock is the recording's. After
+// ros_distro: (or version:), as the guide writes it.
+export function setSimTime(text: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const at = pairOf(p.root, "use_sim_time");
+  if (at && isScalar(at.value) && at.value.value !== null) {
+    if (at.value.value === true) return { text };
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, "true"]]) };
+  }
+  if (at) return { error: "use_sim_time: is not true or false: change it in the text" };
+  const head = p.root?.flow ? undefined : (pairOf(p.root, "ros_distro") ?? pairOf(p.root, "version"));
+  if (!head) return placed(text, p.root, [], "use_sim_time: true");
+  const pad = " ".repeat(startOf(head.key) - lineStart(text, startOf(head.key)));
+  return { text: apply(text, [insertLine(text, contentEnd(head.value ?? head.key), `${pad}use_sim_time: true`)]) };
 }
 
 // Sets `key` in the block's `topics`, `service` or `sim` map: in place if it is there, added if not. Only those lines change.

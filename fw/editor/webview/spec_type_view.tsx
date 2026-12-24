@@ -1,20 +1,27 @@
-// Type Editor View for all 7 non-block kinds (`params`, `hardware`, `type`, `enum`, `msg`, `service`, `file_validator`)
-// and inline "New type…" sub-view inside Symbol Editor.
+// The left side of a struct's page (params, hardware, type, enum, msg, service, file_validator), and of the inline "New
+// type…" page: all that the struct is built of.
 // Security: pure React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
+import { useMemo } from "react";
 import { Icon } from "../../shared/icons";
-import type { SpecSelection } from "../shared/spec_model";
 import {
-  cloneJson,
-  fieldKindCapabilities,
-  formatFieldValueInput,
+  changeGroup,
+  fieldIsNumber,
+  fieldTypeGroups,
+  fitField,
+  groupsOf,
   hardwareFieldFromRobotEntry,
+  newField,
+  renameGroup,
+} from "../shared/spec_fields";
+import type { Leaves, SpecSelection } from "../shared/spec_model";
+import {
   highestSeverity,
-  isCppExpr,
+  leavesAs,
   moveItem,
   nextPortName,
-  parseFieldValueInput,
   problemsAtPath,
   snakeCase,
+  withLeaves,
 } from "../shared/spec_model";
 import type {
   RobotHardwareCandidate,
@@ -24,862 +31,780 @@ import type {
   SpecServiceRow,
   SpecTypeRow,
 } from "../shared/spec_protocol";
-import { FieldTypeEditor, TypeValueEditor, UnitSelect } from "./spec_widgets";
+import type { SchemaChoice, SpecContext } from "../shared/spec_schema";
+import { itemFields, withKey } from "../shared/spec_schema";
+import {
+  ChoiceSelect,
+  FieldShell,
+  FieldTypeEditor,
+  fieldTypeMenu,
+  FieldValueEditor,
+  NameInput,
+  NumberInput,
+  SearchableSelect,
+  TypeValueEditor,
+  UnitSelect,
+} from "./spec_widgets";
+
+type Item = Record<string, unknown>;
+type Update = (updater: (prev: Item) => Item) => void;
+
+function listOf(spec: Item, key: string): Item[] {
+  return Array.isArray(spec[key]) ? (spec[key] as Item[]) : [];
+}
+function choicesOf(ctx: SpecContext, object: string, key: string): SchemaChoice[] {
+  return itemFields(ctx, object, {}).find((f) => f.name === key)?.choices ?? [];
+}
+
+// ---- Parts of the tables ----
+
+function Section({
+  title,
+  testId,
+  add,
+  children,
+}: {
+  title: string;
+  testId: string;
+  add?: { label: string; testId: string; onAdd: () => void };
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="se-section" data-testid={testId}>
+      <div className="se-section-head">
+        <span>{title}</span>
+        {add && (
+          <button type="button" className="se-btn se-btn-xs" data-testid={add.testId} onClick={add.onAdd}>
+            {add.label}
+          </button>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function RowActions({
+  what,
+  index,
+  count,
+  onMove,
+  onRemove,
+  testId,
+}: {
+  what: string;
+  index: number;
+  count: number;
+  onMove?: (delta: -1 | 1) => void;
+  onRemove: () => void;
+  testId?: string;
+}) {
+  const button = (
+    label: string,
+    icon: "arrowUp" | "arrowDown" | "x",
+    onClick: () => void,
+    off = false,
+    id?: string,
+  ) => (
+    <button
+      type="button"
+      className="se-btn se-btn-icon se-btn-ghost"
+      title={label}
+      aria-label={label}
+      disabled={off}
+      data-testid={id}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+    >
+      <Icon name={icon} size={12} />
+    </button>
+  );
+  return (
+    <>
+      {onMove && button("Move up", "arrowUp", () => onMove(-1), index === 0)}
+      {onMove && button("Move down", "arrowDown", () => onMove(1), index === count - 1)}
+      {button(`Remove ${what}`, "x", onRemove, false, testId)}
+    </>
+  );
+}
+
+// ---- Fields ----
+
+const FIELD_SELECTION = { fields: "field", request: "request", response: "response" } as const;
 
 function FieldTable({
   title,
-  listKey,
-  selKind,
-  specKind,
-  fields,
+  list,
+  ctx,
+  packageName,
+  types,
   selection,
   problems,
-  types,
   onSelect,
-  onUpdateList,
+  onUpdateSpec,
 }: {
   title: string;
-  listKey: "fields" | "request" | "response";
-  selKind: "field" | "request" | "response";
-  specKind: SpecKind;
-  fields: Record<string, unknown>[];
+  list: keyof typeof FIELD_SELECTION;
+  ctx: SpecContext;
+  packageName: string;
+  types: readonly SpecTypeRow[];
   selection: SpecSelection;
   problems: readonly SpecProblem[];
-  types: readonly SpecTypeRow[];
   onSelect: (sel: SpecSelection) => void;
-  onUpdateList: (next: Record<string, unknown>[]) => void;
+  onUpdateSpec: Update;
 }) {
-  const isParams = specKind === "params";
-  const isHardware = specKind === "hardware";
-  const showInit = specKind === "type" || specKind === "service";
+  const kind = ctx.kind as SpecKind;
+  const selKind = FIELD_SELECTION[list];
+  const fields = listOf(ctx.spec, list);
+  const menu = useMemo(() => fieldTypeMenu(fieldTypeGroups(kind, types, packageName)), [kind, types, packageName]);
+  const isParams = kind === "params";
+  const isHardware = kind === "hardware";
+  const value = isParams ? "default" : kind === "type" || kind === "service" ? "init" : null;
+  const groups = isParams ? groupsOf(ctx.spec).map((g) => String(g.name)) : [];
 
-  const addField = () => {
-    const existing = fields.map((f) => String(f.name ?? ""));
-    const newName = nextPortName("field", existing);
-    const entry = fieldKindCapabilities(specKind).defaultFieldEntry(newName);
-    const next = [...cloneJson(fields), entry];
-    onUpdateList(next);
-    onSelect({ kind: selKind, index: next.length - 1 });
+  const update = (index: number, key: string, next: unknown) =>
+    onUpdateSpec((prev) => ({
+      ...prev,
+      [list]: listOf(prev, list).map((f, i) => {
+        if (i !== index) return f;
+        const field = withKey(f, key, next);
+        return key === "type" ? fitField(kind, field) : field;
+      }),
+    }));
+  const move = (index: number, delta: -1 | 1) => {
+    onUpdateSpec((prev) => ({ ...prev, [list]: moveItem(listOf(prev, list), index, delta) }));
+    onSelect({ kind: selKind, index: index + delta });
   };
-
-  const updateRow = (idx: number, patch: Record<string, unknown>) => {
-    const next = cloneJson(fields);
-    next[idx] = { ...next[idx], ...patch };
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined) delete next[idx][k];
-    }
-    onUpdateList(next);
-  };
-
-  const removeRow = (idx: number) => {
-    const next = cloneJson(fields);
-    next.splice(idx, 1);
-    onUpdateList(next);
-    onSelect({ kind: "block" });
-  };
-
-  const moveRow = (idx: number, delta: -1 | 1) => {
-    onUpdateList(moveItem(fields, idx, delta));
-    const target = idx + delta;
-    if (selection.kind === selKind && selection.index === idx && target >= 0 && target < fields.length) {
-      onSelect({ kind: selKind, index: target });
-    }
+  const newGroup = (index: number) => {
+    const name = nextPortName("tuning", groups);
+    onUpdateSpec((prev) => ({
+      ...prev,
+      groups: [...groupsOf(prev), { name }],
+      fields: listOf(prev, "fields").map((f, i) => (i === index ? { ...f, group: name } : f)),
+    }));
   };
 
   return (
-    <div className="se-section" data-testid={`table-${listKey}`}>
-      <div className="se-section-head">
-        <span>
-          {title} ({fields.length})
-        </span>
-        <button type="button" className="se-btn se-btn-xs" data-testid={`add-${listKey}`} onClick={addField}>
-          + Field
-        </button>
-      </div>
+    <Section
+      title={`${title} (${fields.length})`}
+      testId={`table-${list}`}
+      add={{
+        label: "+ Field",
+        testId: `add-${list}`,
+        onAdd: () => {
+          const name = nextPortName(
+            "field",
+            fields.map((f) => String(f.name ?? "")),
+          );
+          onUpdateSpec((prev) => ({ ...prev, [list]: [...listOf(prev, list), newField(kind, name)] }));
+          onSelect({ kind: selKind, index: fields.length });
+        },
+      }}
+    >
       <div className="se-matrix-scroll">
         <table className="se-table">
           <thead>
             <tr>
               <th>Name</th>
               <th>Type</th>
-              {isParams && <th>Default</th>}
-              {showInit && <th>Init</th>}
+              {value && <th>{isParams ? "Default" : "Init"}</th>}
+              {isParams && <th>Range</th>}
+              {isParams && <th>Group</th>}
               {isHardware && <th>Unit</th>}
-              {isParams && <th>Group / Range</th>}
-              <th className="se-table-act">Actions</th>
+              <th className="se-table-act" aria-label="Actions" />
             </tr>
           </thead>
           <tbody>
-            {fields.length === 0 ? (
+            {fields.length === 0 && (
               <tr>
                 <td colSpan={6} className="se-muted">
-                  No fields yet — add a field to get started
+                  No fields yet
                 </td>
               </tr>
-            ) : (
-              fields.map((f, idx) => {
-                const sev = highestSeverity(problemsAtPath(problems, `/${listKey}/${idx}`));
-                const isSel = selection.kind === selKind && selection.index === idx;
-                return (
-                  <tr
-                    key={idx}
-                    className={isSel ? "selected" : ""}
-                    data-testid={`row-${listKey}-${idx}`}
-                    onClick={() => onSelect({ kind: selKind, index: idx })}
-                  >
+            )}
+            {fields.map((f, index) => {
+              const sev = highestSeverity(problemsAtPath(problems, `/${list}/${index}`));
+              const isSel = selection.kind === selKind && selection.index === index;
+              const cell = `cell-${list}-${index}`;
+              const number = fieldIsNumber(f);
+              return (
+                <tr
+                  key={index}
+                  className={isSel ? "selected" : ""}
+                  data-testid={`row-${list}-${index}`}
+                  onClick={() => onSelect({ kind: selKind, index })}
+                >
+                  <td>
+                    <div className="se-field-row">
+                      {sev && <span className={`se-dot se-dot-${sev}`} />}
+                      <input
+                        type="text"
+                        className="se-input se-input-mono"
+                        data-testid={`${cell}-name`}
+                        value={String(f.name ?? "")}
+                        onChange={(e) => update(index, "name", e.target.value)}
+                      />
+                    </div>
+                  </td>
+                  <td>
+                    <FieldTypeEditor
+                      value={f.type}
+                      onChange={(next) => update(index, "type", next)}
+                      menu={menu}
+                      kind={kind}
+                      testId={`${cell}-type`}
+                    />
+                  </td>
+                  {value && (
                     <td>
-                      <div className="se-field-row">
-                        {sev && <span className={`se-dot se-dot-${sev}`} />}
-                        <input
-                          type="text"
-                          className="se-input se-input-mono"
-                          data-testid={`cell-${listKey}-${idx}-name`}
-                          value={String(f.name ?? "")}
-                          onChange={(e) => updateRow(idx, { name: e.target.value })}
-                        />
-                      </div>
-                    </td>
-                    <td>
-                      <FieldTypeEditor
-                        value={f.type}
-                        onChange={(nextType) => updateRow(idx, { type: nextType })}
-                        types={types}
-                        specKind={specKind}
-                        testId={`cell-${listKey}-${idx}-type`}
+                      <FieldValueEditor
+                        value={f[value]}
+                        onChange={(next) => update(index, value, next)}
+                        type={f.type}
+                        placeholder={isParams ? "from the file" : number ? "0" : f.type === "bool" ? "false" : ""}
+                        testId={`${cell}-${value}`}
                       />
                     </td>
-                    {isParams && (
-                      <td>
-                        <div className="se-field-row">
-                          <input
-                            type="text"
-                            className="se-input se-input-mono"
-                            data-testid={`cell-${listKey}-${idx}-default`}
-                            placeholder={isCppExpr(f.default) ? "C++ expression" : "(required)"}
-                            value={formatFieldValueInput(f.default)}
-                            onChange={(e) =>
-                              updateRow(idx, {
-                                default: isCppExpr(f.default)
-                                  ? { cpp: e.target.value }
-                                  : parseFieldValueInput(e.target.value),
-                              })
-                            }
+                  )}
+                  {isParams && (
+                    <td>
+                      {number ? (
+                        <div className="se-field-row se-range">
+                          <NumberInput
+                            value={f.min}
+                            onChange={(next) => update(index, "min", next)}
+                            placeholder="min"
+                            testId={`${cell}-min`}
                           />
-                          {isCppExpr(f.default) && (
-                            <span className="se-chip" title="C++ expression (edit mode in Property Panel)">
-                              {"{cpp}"}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                    )}
-                    {showInit && (
-                      <td>
-                        <div className="se-field-row">
-                          <input
-                            type="text"
-                            className="se-input se-input-mono"
-                            data-testid={`cell-${listKey}-${idx}-init`}
-                            placeholder={isCppExpr(f.init) ? "C++ expression" : "0 / [1, 0]"}
-                            value={formatFieldValueInput(f.init)}
-                            onChange={(e) =>
-                              updateRow(idx, {
-                                init: isCppExpr(f.init)
-                                  ? { cpp: e.target.value }
-                                  : parseFieldValueInput(e.target.value),
-                              })
-                            }
+                          <NumberInput
+                            value={f.max}
+                            onChange={(next) => update(index, "max", next)}
+                            placeholder="max"
+                            testId={`${cell}-max`}
                           />
-                          {isCppExpr(f.init) && (
-                            <span className="se-chip" title="C++ expression (edit mode in Property Panel)">
-                              {"{cpp}"}
-                            </span>
-                          )}
                         </div>
-                      </td>
-                    )}
-                    {isHardware && (
-                      <td>
+                      ) : (
+                        <span className="se-muted">—</span>
+                      )}
+                    </td>
+                  )}
+                  {isParams && (
+                    <td>
+                      <SearchableSelect
+                        testId={`${cell}-group`}
+                        ariaLabel="Group"
+                        value={typeof f.group === "string" ? f.group : ""}
+                        options={groups.map((g) => ({ value: g, label: g }))}
+                        emptyLabel="none"
+                        footerActions={[{ value: NEW_GROUP, label: "+ New group" }]}
+                        minMenuWidth={160}
+                        onChange={(v) => (v === NEW_GROUP ? newGroup(index) : update(index, "group", v || undefined))}
+                      />
+                    </td>
+                  )}
+                  {isHardware && (
+                    <td>
+                      {number ? (
                         <UnitSelect
                           value={typeof f.unit === "string" ? f.unit : ""}
-                          onChange={(u) => updateRow(idx, { unit: u })}
-                          testId={`cell-${listKey}-${idx}-unit`}
+                          onChange={(next) => update(index, "unit", next)}
+                          needed
+                          testId={`${cell}-unit`}
                         />
-                      </td>
-                    )}
-                    {isParams && (
-                      <td className="se-muted">
-                        {[
-                          typeof f.group === "string" && f.group ? `group:${f.group}` : "",
-                          f.min !== undefined || f.max !== undefined ? `[${f.min ?? ""}..${f.max ?? ""}]` : "",
-                          typeof f.key === "string" && f.key ? `key:${f.key}` : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ") || "—"}
-                      </td>
-                    )}
-                    <td className="se-table-act" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        className="se-btn se-btn-icon se-btn-ghost"
-                        disabled={idx === 0}
-                        title="Move up"
-                        aria-label="Move up"
-                        onClick={() => moveRow(idx, -1)}
-                      >
-                        <Icon name="arrowUp" size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="se-btn se-btn-icon se-btn-ghost"
-                        disabled={idx === fields.length - 1}
-                        title="Move down"
-                        aria-label="Move down"
-                        onClick={() => moveRow(idx, 1)}
-                      >
-                        <Icon name="arrowDown" size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="se-btn se-btn-icon se-btn-ghost"
-                        title="Remove field"
-                        aria-label="Remove field"
-                        data-testid={`remove-${listKey}-${idx}`}
-                        onClick={() => removeRow(idx)}
-                      >
-                        <Icon name="x" size={12} />
-                      </button>
+                      ) : (
+                        <span className="se-muted">—</span>
+                      )}
                     </td>
-                  </tr>
-                );
-              })
-            )}
+                  )}
+                  <td className="se-table-act">
+                    <RowActions
+                      what="field"
+                      index={index}
+                      count={fields.length}
+                      onMove={(delta) => move(index, delta)}
+                      onRemove={() => {
+                        onUpdateSpec((prev) => ({ ...prev, [list]: listOf(prev, list).filter((_, i) => i !== index) }));
+                        onSelect({ kind: "block" });
+                      }}
+                      testId={`remove-${list}-${index}`}
+                    />
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
-    </div>
+    </Section>
+  );
+}
+const NEW_GROUP = "__new__";
+
+// ---- The groups of a FW_PARAMS ----
+
+function GroupTable({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Update }) {
+  const groups = groupsOf(ctx.spec);
+  const names = groups.map((g) => String(g.name));
+  const persist = choicesOf(ctx, "group", "persist");
+  return (
+    <Section
+      title={`Groups (${groups.length})`}
+      testId="table-groups"
+      add={{
+        label: "+ Group",
+        testId: "add-group",
+        onAdd: () =>
+          onUpdateSpec((prev) => ({
+            ...prev,
+            groups: [...groupsOf(prev), { name: nextPortName("tuning", names) }],
+          })),
+      }}
+    >
+      {groups.length > 0 && (
+        <div className="se-matrix-scroll">
+          <table className="se-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Fields</th>
+                <th>Persist</th>
+                <th>Apply</th>
+                <th className="se-table-act" aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {groups.map((g, index) => {
+                const name = names[index];
+                const fields = listOf(ctx.spec, "fields").filter((f) => f.group === name);
+                const change = (key: string, value: unknown) =>
+                  onUpdateSpec((prev) => changeGroup(prev, name, (cur) => withKey(cur, key, value)));
+                return (
+                  <tr key={index} data-testid={`row-group-${index}`}>
+                    <td>
+                      <NameInput
+                        value={name}
+                        taken={names.filter((_, i) => i !== index)}
+                        onChange={(next) => onUpdateSpec((prev) => renameGroup(prev, name, next))}
+                        testId={`cell-group-${index}-name`}
+                      />
+                    </td>
+                    <td className="se-muted">
+                      {fields.map((f) => String(f.name)).join(", ") || "none yet: choose it in a field's Group"}
+                    </td>
+                    <td>
+                      <ChoiceSelect
+                        value={g.persist}
+                        choices={persist}
+                        onChange={(next) => change("persist", next)}
+                        emptyLabel="— default —"
+                        testId={`cell-group-${index}-persist`}
+                      />
+                    </td>
+                    <td>
+                      <label className="se-check-label">
+                        <input
+                          type="checkbox"
+                          data-testid={`cell-group-${index}-apply`}
+                          checked={Boolean(g.apply_immediate)}
+                          onChange={(e) => change("apply_immediate", e.target.checked || undefined)}
+                        />
+                        <span>at once</span>
+                      </label>
+                    </td>
+                    <td className="se-table-act">
+                      <RowActions
+                        what="group"
+                        index={index}
+                        count={groups.length}
+                        onRemove={() => onUpdateSpec((prev) => renameGroup(prev, name, undefined))}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
   );
 }
 
-export function TypeEditorStage({
-  spec,
+// ---- What a type is outside its box, and what else it can do ----
+
+const LEAVES: { as: Leaves; id: string; label: string }[] = [
+  { as: null, id: "none", label: "Stays in its box: blocks of one box pass it on as it is" },
+  { as: "wire", id: "wire", label: "Crosses boxes as a .msg, and is recorded as it" },
+  { as: "view", id: "view", label: "Stays in its box; a tap records it as a .msg" },
+];
+
+function LeavesCard({
+  ctx,
   derived,
   problems,
   types,
   services,
-  selection,
-  robotHardware,
-  subView,
-  paramsYamlCreated,
-  canCreateParamsYaml,
-  onSelect,
   onUpdateSpec,
-  onCreateParamsYaml,
 }: {
-  spec: Record<string, unknown>;
+  ctx: SpecContext;
   derived: SpecDerived | null;
   problems: readonly SpecProblem[];
   types: readonly SpecTypeRow[];
   services: readonly SpecServiceRow[];
+  onUpdateSpec: Update;
+}) {
+  const { spec } = ctx;
+  const now = leavesAs(spec);
+  const view = (spec.view ?? {}) as { msg?: unknown; fn?: string };
+  const msg = now === "wire" ? spec.wire : view.msg;
+  const takes = itemFields(ctx, "spec", spec).find((f) => f.name === "wire")?.takes;
+  return (
+    <Section title="Outside its box" testId="type-leaves">
+      <div className="se-type-opts-grid">
+        {LEAVES.map(({ as, id, label }) => (
+          <div key={id} className="se-field">
+            <label className="se-check-label">
+              <input
+                type="radio"
+                name="leaves"
+                data-testid={`leaves-${id}`}
+                checked={now === as}
+                onChange={() => onUpdateSpec((prev) => withLeaves(prev, as, msg ?? { id: "" }))}
+              />
+              <span>{label}</span>
+            </label>
+            {as && now === as && (
+              <div className="se-indent">
+                <TypeValueEditor
+                  value={msg}
+                  onChange={(next) => onUpdateSpec((prev) => withLeaves(prev, as, next))}
+                  types={types}
+                  services={services}
+                  takes={takes}
+                  testId="leaves-msg"
+                />
+                {problemsAtPath(problems, `/${as}`).map((p, i) => (
+                  <div key={i} className={`se-field-problem se-field-problem-${p.severity}`}>
+                    {p.message}
+                  </div>
+                ))}
+                <div className="se-field-desc">
+                  {as === "wire"
+                    ? "fw writes its TypeAdapter into the header: fill in the two conversions."
+                    : "fw writes the function that makes the .msg: fill it in."}
+                </div>
+                {as === "view" && <div className="se-sig-line">{derived?.signatures?.[view.fn ?? ""] ?? view.fn}</div>}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+function TraitsCard({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Update }) {
+  const { spec } = ctx;
+  const check = (key: string, label: string) => (
+    <label className="se-check-label">
+      <input
+        type="checkbox"
+        data-testid={`type-${key}`}
+        checked={Boolean(spec[key])}
+        onChange={(e) => onUpdateSpec((prev) => withKey(prev, key, e.target.checked || undefined))}
+      />
+      <span>{label}</span>
+    </label>
+  );
+  return (
+    <Section title="As a resource" testId="type-traits">
+      <div className="se-type-opts-grid">
+        {check("store", "Kept in a data:// file between runs: fw writes fw_save and fw_load, fill them in")}
+        {check("cow", "Copy on write (FW_COW_TYPE): readers keep their version while a writer changes the next")}
+        <FieldShell label="Tile of a fw::TiledMap">
+          <ChoiceSelect
+            value={spec.tile}
+            choices={choicesOf(ctx, "spec", "tile")}
+            onChange={(next) => onUpdateSpec((prev) => withKey(prev, "tile", next))}
+            emptyLabel="no"
+            testId="type-tile"
+          />
+        </FieldShell>
+      </div>
+    </Section>
+  );
+}
+
+// ---- The values of an enum, and the constants of a .msg ----
+
+function EnumValues({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Update }) {
+  const values = (Array.isArray(ctx.spec.values) ? ctx.spec.values : []).map(String);
+  const set = (next: string[]) => onUpdateSpec((prev) => ({ ...prev, values: next }));
+  return (
+    <Section
+      title={`Values (${values.length})`}
+      testId="table-values"
+      add={{
+        label: "+ Value",
+        testId: "add-enum-value",
+        onAdd: () => set([...values, nextPortName("State", values)]),
+      }}
+    >
+      <div className="se-props-body">
+        {values.map((v, index) => (
+          <div key={index} className="se-field-row">
+            <input
+              type="text"
+              className="se-input se-input-mono"
+              data-testid={`enum-val-${index}`}
+              value={v}
+              onChange={(e) => set(values.map((x, i) => (i === index ? e.target.value : x)))}
+            />
+            <RowActions
+              what="value"
+              index={index}
+              count={values.length}
+              onMove={(delta) => set(moveItem(values, index, delta))}
+              onRemove={() => set(values.filter((_, i) => i !== index))}
+            />
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+function ConstantTable({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Update }) {
+  const constants = listOf(ctx.spec, "constants");
+  const typeChoices = choicesOf(ctx, "constant", "type");
+  const update = (index: number, key: string, value: unknown) =>
+    onUpdateSpec((prev) => ({
+      ...prev,
+      constants: listOf(prev, "constants").map((c, i) => (i === index ? withKey(c, key, value) : c)),
+    }));
+  return (
+    <Section
+      title={`Constants (${constants.length})`}
+      testId="table-constants"
+      add={{
+        label: "+ Constant",
+        testId: "add-constant",
+        onAdd: () => {
+          const name = nextPortName(
+            "MODE",
+            constants.map((c) => String(c.name ?? "")),
+          );
+          onUpdateSpec((prev) => ({
+            ...prev,
+            constants: [...listOf(prev, "constants"), { name, type: "uint8", value: 0 }],
+          }));
+        },
+      }}
+    >
+      {constants.length > 0 && (
+        <div className="se-matrix-scroll">
+          <table className="se-table">
+            <thead>
+              <tr>
+                <th>Name (UPPER_CASE)</th>
+                <th>Type</th>
+                <th>Value</th>
+                <th className="se-table-act" aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {constants.map((c, index) => (
+                <tr key={index}>
+                  <td>
+                    <input
+                      type="text"
+                      className="se-input se-input-mono"
+                      data-testid={`cell-const-${index}-name`}
+                      value={String(c.name ?? "")}
+                      onChange={(e) => update(index, "name", e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <ChoiceSelect
+                      value={c.type}
+                      choices={typeChoices}
+                      onChange={(next) => update(index, "type", next)}
+                      testId={`cell-const-${index}-type`}
+                    />
+                  </td>
+                  <td>
+                    <FieldValueEditor
+                      value={c.value}
+                      onChange={(next) => update(index, "value", next)}
+                      type={c.type}
+                      testId={`cell-const-${index}-value`}
+                    />
+                  </td>
+                  <td className="se-table-act">
+                    <RowActions
+                      what="constant"
+                      index={index}
+                      count={constants.length}
+                      onRemove={() =>
+                        onUpdateSpec((prev) => ({
+                          ...prev,
+                          constants: listOf(prev, "constants").filter((_, i) => i !== index),
+                        }))
+                      }
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+// ---- A file validator: its name is all there is to choose ----
+
+function ValidatorCard({ ctx, derived }: { ctx: SpecContext; derived: SpecDerived | null }) {
+  const name = String(ctx.spec.name ?? "");
+  return (
+    <Section title="The function that checks the file" testId="file-validator-box">
+      <div className="se-type-opts-grid">
+        {Object.values(derived?.signatures ?? {}).map((signature) => (
+          <div key={signature} className="se-sig-line">
+            {signature}
+          </div>
+        ))}
+        <div className="se-field-desc">
+          Fill it in: an empty text when the file is good, else what is wrong with it. fw asks it which backup to
+          restore after a crash. A graph names it at a fw::File resource:
+        </div>
+        <pre className="se-code">
+          {[
+            "resources:",
+            '  db: { plugin: "data://db/run.db", backup_on_open: true, keep: 3,',
+            `        after_crash: restore_last_clean, validate: ${name} }`,
+          ].join("\n")}
+        </pre>
+      </div>
+    </Section>
+  );
+}
+
+// ---- robot.yaml's values as fields of a FW_HARDWARE ----
+
+function RobotImport({
+  ctx,
+  robotHardware,
+  onUpdateSpec,
+}: {
+  ctx: SpecContext;
+  robotHardware: readonly RobotHardwareCandidate[];
+  onUpdateSpec: Update;
+}) {
+  const offered = robotHardware.flatMap((entry) => {
+    const field = hardwareFieldFromRobotEntry(entry);
+    return field ? [{ entry, field }] : [];
+  });
+  const has = new Set(listOf(ctx.spec, "fields").map((f) => f.name));
+  const add = (fields: Item[]) =>
+    onUpdateSpec((prev) => ({
+      ...prev,
+      fields: [...listOf(prev, "fields"), ...fields.filter((f) => !has.has(f.name))],
+    }));
+  if (offered.length === 0) return null;
+  return (
+    <Section
+      title={`From robot.yaml (${offered.length})`}
+      testId="robot-hardware-import"
+      add={{ label: "Import all", testId: "import-all-robot-hw", onAdd: () => add(offered.map((o) => o.field)) }}
+    >
+      <div className="se-peripherals">
+        {offered.map(({ entry, field }) => (
+          <button
+            key={entry.key}
+            type="button"
+            className="se-periph-chip"
+            data-testid={`robot-hw-${entry.key}`}
+            disabled={has.has(entry.key)}
+            onClick={() => add([field])}
+          >
+            <Icon name={has.has(entry.key) ? "check" : "plus"} size={12} />
+            <span>{entry.key}</span>
+            <span className="se-chip">
+              {entry.value}
+              {entry.unit ? ` ${entry.unit}` : ""}
+            </span>
+          </button>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+// ---- The page ----
+
+export function TypeEditorStage({
+  ctx,
+  derived,
+  problems,
+  packageName,
+  types,
+  services,
+  selection,
+  robotHardware,
+  paramsYaml,
+  onSelect,
+  onUpdateSpec,
+}: {
+  ctx: SpecContext;
+  derived: SpecDerived | null;
+  problems: readonly SpecProblem[];
+  packageName: string;
+  types: readonly SpecTypeRow[];
+  services: readonly SpecServiceRow[];
   selection: SpecSelection;
   robotHardware: readonly RobotHardwareCandidate[];
-  subView: boolean;
-  paramsYamlCreated: string | null;
-  canCreateParamsYaml: boolean;
+  paramsYaml: { created: string | null; onCreate: () => void } | null; // offered once the FW_PARAMS is there
   onSelect: (sel: SpecSelection) => void;
-  onUpdateSpec: (updater: (prev: Record<string, unknown>) => Record<string, unknown>) => void;
-  onCreateParamsYaml: () => void;
+  onUpdateSpec: Update;
 }) {
-  const kind = String(spec.kind ?? "type") as SpecKind;
-  const name = String(spec.name ?? "");
-  const fields = (Array.isArray(spec.fields) ? spec.fields : []) as Record<string, unknown>[];
-  const request = (Array.isArray(spec.request) ? spec.request : []) as Record<string, unknown>[];
-  const response = (Array.isArray(spec.response) ? spec.response : []) as Record<string, unknown>[];
-  const groups = (Array.isArray(spec.groups) ? spec.groups : []) as Record<string, unknown>[];
-  const values = (Array.isArray(spec.values) ? spec.values : []).map(String);
-  const constants = (Array.isArray(spec.constants) ? spec.constants : []) as Record<string, unknown>[];
-  const sigEntries = Object.entries(derived?.signatures ?? {});
-
-  const existingFieldNames = new Set(fields.map((f) => String(f.name ?? "")));
-  const importRobotEntry = (entry: RobotHardwareCandidate) => {
-    if (existingFieldNames.has(entry.key)) return;
-    const field = hardwareFieldFromRobotEntry(entry);
-    onUpdateSpec((prev) => ({
-      ...prev,
-      fields: [...(Array.isArray(prev.fields) ? prev.fields : []), field],
-    }));
-  };
-  const importAllRobotEntries = () => {
-    const toAdd = robotHardware
-      .filter((e) => !existingFieldNames.has(e.key))
-      .map((e) => hardwareFieldFromRobotEntry(e));
-    if (toAdd.length === 0) return;
-    onUpdateSpec((prev) => ({
-      ...prev,
-      fields: [...(Array.isArray(prev.fields) ? prev.fields : []), ...toAdd],
-    }));
-  };
-
+  const { kind } = ctx;
+  const yaml = `config/${snakeCase(String(ctx.spec.name || "params"))}.yaml`;
+  const table = (title: string, list: keyof typeof FIELD_SELECTION) => (
+    <FieldTable {...{ title, list, ctx, packageName, types, selection, problems, onSelect, onUpdateSpec }} />
+  );
   return (
     <>
-      {/* Post-create config/<snake>.yaml offer for params */}
-      {!subView && kind === "params" && canCreateParamsYaml && (
+      {paramsYaml && (
         <div className="se-banner se-banner-info" data-testid="params-yaml-offer">
           <span>
-            {paramsYamlCreated
-              ? `Created ${paramsYamlCreated}`
-              : `Generate starter parameter file config/${snakeCase(name || "params")}.yaml?`}
+            {paramsYaml.created ? `Created ${paramsYaml.created}` : `Its values come from a file: write ${yaml}?`}
           </span>
-          {!paramsYamlCreated && (
+          {!paramsYaml.created && (
             <button
               type="button"
               className="se-btn se-btn-xs se-btn-primary"
               data-testid="btn-create-params-yaml"
-              onClick={onCreateParamsYaml}
+              onClick={paramsYaml.onCreate}
             >
-              Create config/{snakeCase(name || "params")}.yaml
+              Create {yaml}
             </button>
           )}
         </div>
       )}
-
-      {/* Robot.yaml one-click hardware import */}
-      {kind === "hardware" && robotHardware.length > 0 && (
-        <div className="se-section" data-testid="robot-hardware-import">
-          <div className="se-section-head">
-            <span>Import from robot.yaml ({robotHardware.length})</span>
-            <button
-              type="button"
-              className="se-btn se-btn-xs"
-              data-testid="import-all-robot-hw"
-              onClick={importAllRobotEntries}
-            >
-              Import all
-            </button>
-          </div>
-          <div className="se-peripherals">
-            {robotHardware.map((entry) => {
-              const added = existingFieldNames.has(entry.key);
-              return (
-                <button
-                  key={entry.key}
-                  type="button"
-                  className="se-periph-chip"
-                  data-testid={`robot-hw-${entry.key}`}
-                  disabled={added}
-                  onClick={() => importRobotEntry(entry)}
-                >
-                  <Icon name={added ? "check" : "plus"} size={12} />
-                  <span>{entry.key}</span>
-                  <span className="se-chip">
-                    {entry.value}
-                    {entry.unit ? ` ${entry.unit}` : ""}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Fields table for type / params / hardware / msg */}
-      {(kind === "type" || kind === "params" || kind === "hardware" || kind === "msg") && (
-        <FieldTable
-          title={kind === "msg" ? "Message Fields (rosidl)" : "Fields"}
-          listKey="fields"
-          selKind="field"
-          specKind={kind}
-          fields={fields}
-          selection={selection}
-          problems={problems}
-          types={types}
-          onSelect={onSelect}
-          onUpdateList={(next) => onUpdateSpec((prev) => ({ ...prev, fields: next }))}
-        />
-      )}
-
-      {/* Service Request & Response dual tables (fw_spec 1.3) */}
-      {kind === "service" && (
-        <>
-          <FieldTable
-            title="Request Fields"
-            listKey="request"
-            selKind="request"
-            specKind="service"
-            fields={request}
-            selection={selection}
-            problems={problems}
-            types={types}
-            onSelect={onSelect}
-            onUpdateList={(next) => onUpdateSpec((prev) => ({ ...prev, request: next }))}
-          />
-          <FieldTable
-            title="Response Fields"
-            listKey="response"
-            selKind="response"
-            specKind="service"
-            fields={response}
-            selection={selection}
-            problems={problems}
-            types={types}
-            onSelect={onSelect}
-            onUpdateList={(next) => onUpdateSpec((prev) => ({ ...prev, response: next }))}
-          />
-        </>
-      )}
-
-      {/* Params Groups Table */}
-      {kind === "params" && (
-        <div className="se-section" data-testid="table-groups">
-          <div className="se-section-head">
-            <span>Parameter Groups ({groups.length})</span>
-            <button
-              type="button"
-              className="se-btn se-btn-xs"
-              data-testid="add-group"
-              onClick={() => {
-                const existing = groups.map((g) => String(g.name ?? ""));
-                const newName = nextPortName("tuning", existing);
-                const next = [...cloneJson(groups), { name: newName, persist: "ask", apply_immediate: false }];
-                onUpdateSpec((prev) => ({ ...prev, groups: next }));
-                onSelect({ kind: "group", index: next.length - 1 });
-              }}
-            >
-              + Group
-            </button>
-          </div>
-          <div className="se-matrix-scroll">
-            <table className="se-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Persist</th>
-                  <th>Apply Immediate</th>
-                  <th className="se-table-act">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {groups.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="se-muted">
-                      Optional — add named parameter groups for PERSIST / APPLY policies
-                    </td>
-                  </tr>
-                ) : (
-                  groups.map((g, idx) => {
-                    const isSel = selection.kind === "group" && selection.index === idx;
-                    return (
-                      <tr
-                        key={idx}
-                        className={isSel ? "selected" : ""}
-                        data-testid={`row-group-${idx}`}
-                        onClick={() => onSelect({ kind: "group", index: idx })}
-                      >
-                        <td>
-                          <input
-                            type="text"
-                            className="se-input se-input-mono"
-                            data-testid={`cell-group-${idx}-name`}
-                            value={String(g.name ?? "")}
-                            onChange={(e) => {
-                              const next = cloneJson(groups);
-                              next[idx] = { ...next[idx], name: e.target.value };
-                              onUpdateSpec((prev) => ({ ...prev, groups: next }));
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <select
-                            className="se-select"
-                            data-testid={`cell-group-${idx}-persist`}
-                            value={typeof g.persist === "string" ? g.persist : ""}
-                            onChange={(e) => {
-                              const next = cloneJson(groups);
-                              if (e.target.value) next[idx] = { ...next[idx], persist: e.target.value };
-                              else delete next[idx].persist;
-                              onUpdateSpec((prev) => ({ ...prev, groups: next }));
-                            }}
-                          >
-                            <option value="">— default —</option>
-                            <option value="ask">ask</option>
-                            <option value="never">never</option>
-                          </select>
-                        </td>
-                        <td>
-                          <label className="se-check-label">
-                            <input
-                              type="checkbox"
-                              data-testid={`cell-group-${idx}-apply`}
-                              checked={Boolean(g.apply_immediate)}
-                              onChange={(e) => {
-                                const next = cloneJson(groups);
-                                if (e.target.checked) next[idx] = { ...next[idx], apply_immediate: true };
-                                else delete next[idx].apply_immediate;
-                                onUpdateSpec((prev) => ({ ...prev, groups: next }));
-                              }}
-                            />
-                            <span>immediate</span>
-                          </label>
-                        </td>
-                        <td className="se-table-act" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            className="se-btn se-btn-icon se-btn-ghost"
-                            title="Remove group"
-                            aria-label="Remove group"
-                            onClick={() => {
-                              const next = cloneJson(groups);
-                              next.splice(idx, 1);
-                              onUpdateSpec((prev) => {
-                                const out = { ...prev };
-                                if (next.length > 0) out.groups = next;
-                                else delete out.groups;
-                                return out;
-                              });
-                              onSelect({ kind: "block" });
-                            }}
-                          >
-                            <Icon name="x" size={12} />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Type Traits & Wire / Adapter / View card */}
-      {kind === "type" && (
-        <div className="se-section" data-testid="type-options-card">
-          <div className="se-section-head">
-            <span>Wire, TypeAdapter, View &amp; Traits</span>
-          </div>
-          <div className="se-type-opts-grid">
-            <div className="se-field">
-              <span className="se-field-label">Wire .msg (cross-box transport)</span>
-              <TypeValueEditor
-                value={spec.wire}
-                onChange={(v) =>
-                  onUpdateSpec((prev) => {
-                    const next = { ...prev };
-                    if (v === undefined) {
-                      delete next.wire;
-                      delete next.adapter;
-                    } else {
-                      next.wire = v;
-                    }
-                    return next;
-                  })
-                }
-                types={types.filter((t) => t.source === "ros")}
-                services={services}
-                testId="type-wire"
-              />
-            </div>
-
-            <div className="se-field">
-              <span className="se-field-label">TypeAdapter</span>
-              <label className="se-check-label">
-                <input
-                  type="checkbox"
-                  data-testid="type-adapter"
-                  checked={Boolean(spec.adapter)}
-                  disabled={!spec.wire}
-                  onChange={(e) =>
-                    onUpdateSpec((prev) => {
-                      const next = { ...prev };
-                      if (e.target.checked) next.adapter = true;
-                      else delete next.adapter;
-                      return next;
-                    })
-                  }
-                />
-                <span>Generate rclcpp::TypeAdapter stub (requires wire .msg)</span>
-              </label>
-            </div>
-
-            <div className="se-field">
-              <span className="se-field-label">Traits</span>
-              <div className="se-field-row">
-                <label className="se-check-label">
-                  <input
-                    type="checkbox"
-                    data-testid="type-cow"
-                    checked={Boolean(spec.cow)}
-                    onChange={(e) =>
-                      onUpdateSpec((prev) => {
-                        const next = { ...prev };
-                        if (e.target.checked) next.cow = true;
-                        else delete next.cow;
-                        return next;
-                      })
-                    }
-                  />
-                  <span>FW_COW_TYPE</span>
-                </label>
-                <label className="se-check-label">
-                  <input
-                    type="checkbox"
-                    data-testid="type-store"
-                    checked={Boolean(spec.store)}
-                    onChange={(e) =>
-                      onUpdateSpec((prev) => {
-                        const next = { ...prev };
-                        if (e.target.checked) next.store = true;
-                        else delete next.store;
-                        return next;
-                      })
-                    }
-                  />
-                  <span>fw_save / fw_load (data://)</span>
-                </label>
-                <select
-                  className="se-select"
-                  data-testid="type-tile"
-                  value={typeof spec.tile === "string" ? spec.tile : ""}
-                  onChange={(e) =>
-                    onUpdateSpec((prev) => {
-                      const next = { ...prev };
-                      if (e.target.value) next.tile = e.target.value;
-                      else delete next.tile;
-                      return next;
-                    })
-                  }
-                >
-                  <option value="">tile: none</option>
-                  <option value="checked">FW_TILE_TYPE (checked)</option>
-                  <option value="unchecked">FW_TILE_UNCHECKED</option>
-                </select>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Enum Values List */}
-      {kind === "enum" && (
-        <div className="se-section" data-testid="table-values">
-          <div className="se-section-head">
-            <span>Enum Values ({values.length})</span>
-            <button
-              type="button"
-              className="se-btn se-btn-xs"
-              data-testid="add-enum-value"
-              onClick={() => {
-                const newVal = nextPortName("State", values);
-                onUpdateSpec((prev) => ({ ...prev, values: [...values, newVal] }));
-              }}
-            >
-              + Value
-            </button>
-          </div>
-          <div className="se-props-body">
-            {values.map((v, idx) => (
-              <div key={idx} className="se-field-row">
-                <input
-                  type="text"
-                  className="se-input se-input-mono"
-                  data-testid={`enum-val-${idx}`}
-                  value={v}
-                  onChange={(e) => {
-                    const next = [...values];
-                    next[idx] = e.target.value;
-                    onUpdateSpec((prev) => ({ ...prev, values: next }));
-                  }}
-                />
-                <button
-                  type="button"
-                  className="se-btn se-btn-icon se-btn-ghost"
-                  disabled={idx === 0}
-                  title="Move up"
-                  aria-label="Move up"
-                  onClick={() => onUpdateSpec((prev) => ({ ...prev, values: moveItem(values, idx, -1) }))}
-                >
-                  <Icon name="arrowUp" size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="se-btn se-btn-icon se-btn-ghost"
-                  disabled={idx === values.length - 1}
-                  title="Move down"
-                  aria-label="Move down"
-                  onClick={() => onUpdateSpec((prev) => ({ ...prev, values: moveItem(values, idx, 1) }))}
-                >
-                  <Icon name="arrowDown" size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="se-btn se-btn-icon se-btn-ghost"
-                  title="Remove value"
-                  aria-label="Remove value"
-                  onClick={() => {
-                    const next = [...values];
-                    next.splice(idx, 1);
-                    onUpdateSpec((prev) => ({ ...prev, values: next }));
-                  }}
-                >
-                  <Icon name="x" size={12} />
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Message Constants Table */}
-      {kind === "msg" && (
-        <div className="se-section" data-testid="table-constants">
-          <div className="se-section-head">
-            <span>Message Constants ({constants.length})</span>
-            <button
-              type="button"
-              className="se-btn se-btn-xs"
-              data-testid="add-constant"
-              onClick={() => {
-                const existing = constants.map((c) => String(c.name ?? ""));
-                const newName = nextPortName("MODE", existing);
-                const next = [...cloneJson(constants), { name: newName, type: "uint8", value: 0 }];
-                onUpdateSpec((prev) => ({ ...prev, constants: next }));
-                onSelect({ kind: "constant", index: next.length - 1 });
-              }}
-            >
-              + Constant
-            </button>
-          </div>
-          <div className="se-matrix-scroll">
-            <table className="se-table">
-              <thead>
-                <tr>
-                  <th>Name (UPPER_CASE)</th>
-                  <th>Type</th>
-                  <th>Value</th>
-                  <th className="se-table-act">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {constants.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="se-muted">
-                      Optional — add rosidl constants (e.g. uint8 MODE_IDLE=0)
-                    </td>
-                  </tr>
-                ) : (
-                  constants.map((c, idx) => (
-                    <tr
-                      key={idx}
-                      className={selection.kind === "constant" && selection.index === idx ? "selected" : ""}
-                      onClick={() => onSelect({ kind: "constant", index: idx })}
-                    >
-                      <td>
-                        <input
-                          type="text"
-                          className="se-input se-input-mono"
-                          data-testid={`cell-const-${idx}-name`}
-                          value={String(c.name ?? "")}
-                          onChange={(e) => {
-                            const next = cloneJson(constants);
-                            next[idx] = { ...next[idx], name: e.target.value };
-                            onUpdateSpec((prev) => ({ ...prev, constants: next }));
-                          }}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          className="se-input se-input-mono"
-                          data-testid={`cell-const-${idx}-type`}
-                          value={String(c.type ?? "")}
-                          onChange={(e) => {
-                            const next = cloneJson(constants);
-                            next[idx] = { ...next[idx], type: e.target.value };
-                            onUpdateSpec((prev) => ({ ...prev, constants: next }));
-                          }}
-                        />
-                      </td>
-                      <td>
-                        <div className="se-field-row">
-                          <input
-                            type="text"
-                            className="se-input se-input-mono"
-                            data-testid={`cell-const-${idx}-value`}
-                            value={formatFieldValueInput(c.value)}
-                            onChange={(e) => {
-                              const next = cloneJson(constants);
-                              next[idx] = {
-                                ...next[idx],
-                                value: isCppExpr(c.value)
-                                  ? { cpp: e.target.value }
-                                  : parseFieldValueInput(e.target.value),
-                              };
-                              onUpdateSpec((prev) => ({ ...prev, constants: next }));
-                            }}
-                          />
-                          {isCppExpr(c.value) && (
-                            <span className="se-chip" title="C++ expression (edit mode in Property Panel)">
-                              {"{cpp}"}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="se-table-act" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="se-btn se-btn-icon se-btn-ghost"
-                          title="Remove constant"
-                          aria-label="Remove constant"
-                          onClick={() => {
-                            const next = cloneJson(constants);
-                            next.splice(idx, 1);
-                            onUpdateSpec((prev) => {
-                              const out = { ...prev };
-                              if (next.length > 0) out.constants = next;
-                              else delete out.constants;
-                              return out;
-                            });
-                            onSelect({ kind: "block" });
-                          }}
-                        >
-                          <Icon name="x" size={12} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* File Validator */}
-      {kind === "file_validator" && (
-        <div className="se-section" data-testid="file-validator-box">
-          <div className="se-section-head">
-            <span>File Validator Function</span>
-          </div>
-          <div className="se-props-body">
-            <div className="se-field">
-              <span className="se-field-label">Function name</span>
-              <input
-                type="text"
-                className="se-input se-input-mono"
-                data-testid="validator-fn-input"
-                value={String(spec.function ?? "")}
-                onChange={(e) => onUpdateSpec((prev) => ({ ...prev, function: e.target.value }))}
-              />
-            </div>
-            {sigEntries.map(([fn, sig]) => (
-              <div key={fn} className="se-sig-line">
-                {sig}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {kind === "hardware" && <RobotImport {...{ ctx, robotHardware, onUpdateSpec }} />}
+      {["type", "params", "hardware", "msg"].includes(kind) && table("Fields", "fields")}
+      {kind === "service" && table("Request", "request")}
+      {kind === "service" && table("Response", "response")}
+      {kind === "params" && <GroupTable {...{ ctx, onUpdateSpec }} />}
+      {kind === "msg" && <ConstantTable {...{ ctx, onUpdateSpec }} />}
+      {kind === "enum" && <EnumValues {...{ ctx, onUpdateSpec }} />}
+      {kind === "type" && <LeavesCard {...{ ctx, derived, problems, types, services, onUpdateSpec }} />}
+      {kind === "type" && <TraitsCard {...{ ctx, onUpdateSpec }} />}
+      {kind === "file_validator" && <ValidatorCard {...{ ctx, derived }} />}
     </>
   );
 }

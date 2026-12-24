@@ -329,7 +329,7 @@ export function parseGraph(
             : {},
         targets: targetsOf(b),
         simPorts: sim?.ports[name] ?? null,
-        ros: kind === "ros" ? rosNamesOf(inManifest, b) : [],
+        ros: kind === "ros" || kind === "driver" ? rosNamesOf(inManifest, b) : [],
         x: 0,
         y: 0,
       });
@@ -504,7 +504,8 @@ function placeWorld(graph: GraphView, layout: Positions) {
   w.y = all.length > 0 ? Math.min(...all.map((n) => n.y)) : 0;
 }
 
-// What a ROS boundary block names in the graph: what its code leaves to the graph, with what the file gives
+// What a ROS boundary block or an mcap driver is bound to in the graph: what its code leaves to it, with what the file
+// gives
 function rosNamesOf(m: ManifestBlock | undefined, b: unknown): RosName[] {
   if (!m) return [];
   const needs = rosNeeds(m);
@@ -515,6 +516,10 @@ function rosNamesOf(m: ManifestBlock | undefined, b: unknown): RosName[] {
   // A topic written in full ({ topic: /x, stamp: ... }) shows its topic
   const topicOf = (v: unknown) => (isMap(v) ? text(v.topic) : text(v));
   const out: RosName[] = needs.topics.map((port) => ({ map: "topics", key: port, value: topicOf(topics[port]) }));
+  if (needs.file) {
+    const files = (Array.isArray(spec.file) ? spec.file : [spec.file]).map(text).filter((f) => f !== null);
+    out.unshift({ map: "file", key: "file", value: files.length > 0 ? files.join(", ") : null });
+  }
   if (needs.service)
     out.push({ map: "service", key: "name", value: isMap(service) ? text(service.name) : text(service) });
   if (needs.service === "in")

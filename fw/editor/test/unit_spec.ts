@@ -11,36 +11,24 @@ import {
   findRegistrationMacros,
   manifestBlockToSpec,
   ORIGIN_KEY,
-  pruneHandlersOnPortRemove,
   stampOriginalNames,
-  syncHandlersOnPortRename,
 } from "../shared/spec_edit_model";
+import { fitHandlers, renameInHandlers } from "../shared/spec_handlers";
 import {
   cleanupSpecForSend,
   createdTypeRef,
   decodeJsonPointer,
   defaultSpecForKind,
-  fieldTypeCandidatesForKind,
   formatDurationValue,
-  formatFieldValueInput,
-  handlerEmitsPort,
-  handlerUsesPort,
-  hardwareFieldFromRobotEntry,
-  kindApplies,
-  materializeHandlers,
   moveItem,
   nextPortName,
   parseDurationText,
-  parseFieldValueInput,
   problemsAtPath,
-  schemaFieldsFor,
   selectionFromPointer,
   snakeCase,
   splitDurationNs,
   switchSpecKind,
-  toggleHandlerMatrix,
   TYPE_EDITOR_KINDS,
-  unknownOptionalSchemaFields,
 } from "../shared/spec_model";
 import type { SpecApplyResult, SpecListItem, SpecProblem, SpecSchema, SpecTypeRow } from "../shared/spec_protocol";
 import {
@@ -53,6 +41,7 @@ import {
   SPEC_MAJOR,
   SPEC_MINOR,
 } from "../shared/spec_protocol";
+import { kindApplies, schemaFieldsFor } from "../shared/spec_schema";
 import { declaredParams, ownHeaders, tagTypes, typeTag } from "../shared/type_tags";
 import { readLayoutExposed, readLayoutRoutes, readLayoutSim, readLayoutText, writeLayoutText } from "../src/layout";
 import {
@@ -521,16 +510,9 @@ test("schemaFieldsFor maps schema definitions to widgets and surfaces newer-mino
   assert.equal(byName.get("init"), "value");
   assert.equal(byName.get("optional"), "boolean");
 
-  const unknown = unknownOptionalSchemaFields(
-    schema,
-    "spec",
-    new Set(["fw_spec", "kind", "name", "inputs", "outputs", "fields", "future_opt"]),
-    "algorithm",
-  );
-  assert.deepEqual(
-    unknown.map((f) => [f.name, f.widget]),
-    [["future_flag", "boolean"]],
-  );
+  const later = schemaFieldsFor(schema, "spec", "algorithm").find((f) => f.name === "future_flag");
+  assert.deepEqual([later?.widget, later?.description], ["boolean", "added in 1.5"]);
+  assert.ok(!schemaFieldsFor(schema, "spec", "type").some((f) => f.name === "future_flag"));
 });
 
 test("JSON pointer navigation maps problem paths to selection and prefix matches child errors", () => {
@@ -548,17 +530,21 @@ test("JSON pointer navigation maps problem paths to selection and prefix matches
   assert.equal(problemsAtPath(problems, "/inputs/0", true).length, 0);
   assert.equal(problemsAtPath(problems, "/inputs/0/watchdog", true).length, 1);
 
-  assert.deepEqual(selectionFromPointer("/inputs/0/watchdog"), { kind: "input", index: 0 });
-  assert.deepEqual(selectionFromPointer("/outputs/1/type"), { kind: "output", index: 1 });
-  assert.deepEqual(selectionFromPointer("/handlers/2/method"), { kind: "handler", index: 2 });
-  assert.deepEqual(selectionFromPointer("/calls/0/srv"), { kind: "call", index: 0 });
-  assert.deepEqual(selectionFromPointer("/name"), { kind: "block" });
+  // A handler is named by what starts it: its place among the spec's changes
+  const spec = { handlers: [{ kind: "eos" }, { kind: "data", triggers: ["cmd"] }, { kind: "reply", call: "reset" }] };
+  assert.deepEqual(selectionFromPointer("/inputs/0/watchdog", spec), { kind: "input", index: 0 });
+  assert.deepEqual(selectionFromPointer("/outputs/1/type", spec), { kind: "output", index: 1 });
+  assert.deepEqual(selectionFromPointer("/handlers/1/method", spec), { kind: "handler", key: "data:cmd" });
+  assert.deepEqual(selectionFromPointer("/handlers/2", spec), { kind: "handler", key: "reply:reset" });
+  assert.deepEqual(selectionFromPointer("/handlers/9", spec), { kind: "block" });
+  assert.deepEqual(selectionFromPointer("/calls/0/srv", spec), { kind: "call", index: 0 });
+  assert.deepEqual(selectionFromPointer("/name", spec), { kind: "block" });
 });
 
 test("defaultSpecForKind covers all 13 block kinds and switchSpecKind preserves compatible fields", () => {
   const schema = sampleSchema("1.3");
   for (const kind of BLOCK_KINDS) {
-    const s = defaultSpecForKind(kind, "my_pkg");
+    const s = defaultSpecForKind(kind);
     assert.equal(s.kind, kind);
     assert.ok(typeof s.name === "string" && s.name.length > 0);
   }
@@ -570,44 +556,14 @@ test("defaultSpecForKind covers all 13 block kinds and switchSpecKind preserves 
     outputs: [{ name: "o", type: { id: "fw/float64" } }],
     handlers: [{ kind: "eos", method: "on_eos" }],
   };
-  const switched = switchSpecKind(cur, "type", schema, "my_pkg");
+  const switched = switchSpecKind(cur, "type", schema);
   assert.equal(switched.kind, "type");
   assert.equal(switched.name, "KeepMe");
   assert.equal(switched.inputs, undefined, "block-only inputs stripped when switching to type");
   assert.equal(switched.handlers, undefined, "stale handlers dropped on kind switch");
 });
 
-test("Handler Matrix helpers materialize checked handlers and toggle uses/optional/emits cleanly (BE6)", () => {
-  const checkedSpec = {
-    handlers: [
-      { kind: "data", method: "on_cmd", triggers: ["cmd"], uses: [{ port: "cfg" }], emits: ["torque"] },
-      { kind: "safe_stop", method: "safe_stop", uses: [{ port: "cfg", optional: true }] },
-    ],
-  };
-  const handlers = materializeHandlers({ kind: "algorithm" }, checkedSpec);
-  assert.equal(handlers.length, 2);
-  assert.deepEqual(handlerUsesPort(handlers[0], "cfg"), { used: true, optional: false });
-  assert.deepEqual(handlerUsesPort(handlers[1], "cfg"), { used: true, optional: true });
-  assert.equal(handlerEmitsPort(handlers[0], "torque"), true);
-
-  // Toggle optional on handler 0 cfg -> becomes optional: true
-  const h1 = toggleHandlerMatrix(handlers, 0, "cfg", "optional");
-  assert.deepEqual(handlerUsesPort(h1[0], "cfg"), { used: true, optional: true });
-
-  // Toggle uses off on handler 0 cfg -> removes cfg from uses
-  const h2 = toggleHandlerMatrix(h1, 0, "cfg", "uses");
-  assert.deepEqual(handlerUsesPort(h2[0], "cfg"), { used: false, optional: false });
-
-  // Toggle optional on an unused port -> adds it as optional: true
-  const h3 = toggleHandlerMatrix(h2, 0, "cfg", "optional");
-  assert.deepEqual(handlerUsesPort(h3[0], "cfg"), { used: true, optional: true });
-
-  // Toggle emits off and back on
-  const h4 = toggleHandlerMatrix(h3, 0, "torque", "emits");
-  assert.equal(handlerEmitsPort(h4[0], "torque"), false);
-  const h5 = toggleHandlerMatrix(h4, 0, "torque", "emits");
-  assert.equal(handlerEmitsPort(h5[0], "torque"), true);
-
+test("a list's order, a fresh port name, and the spec as fw gets it", () => {
   assert.deepEqual(moveItem(["a", "b", "c"], 1, -1), ["b", "a", "c"]);
   assert.equal(nextPortName("in", ["in", "in1"]), "in2");
   const cleaned = cleanupSpecForSend(
@@ -623,6 +579,7 @@ test("security: spec editor webview sources contain zero unsafe DOM sinks or nat
   const webviewFiles = [
     "webview/spec_editor.tsx",
     "webview/spec_property_panel.tsx",
+    "webview/spec_handlers_table.tsx",
     "webview/spec_widgets.tsx",
     "webview/spec_type_view.tsx",
   ];
@@ -649,30 +606,6 @@ test("security: spec editor webview sources contain zero unsafe DOM sinks or nat
 
 // ---- 2a.4 Type Editor & Pin Sub-View unit tests ----
 
-test("hardwareFieldFromRobotEntry converts scalars, units, and numeric/bool lists from robot.yaml", () => {
-  assert.deepEqual(hardwareFieldFromRobotEntry({ key: "wheel_radius", value: "0.08", unit: "m" }), {
-    name: "wheel_radius",
-    type: "float64",
-    unit: "m",
-  });
-  assert.deepEqual(
-    hardwareFieldFromRobotEntry({ key: "imu_rpy", value: "[0.0, 0.0, 1.57]", unit: "rad", isList: true }),
-    { name: "imu_rpy", type: "float64[]", unit: "rad" },
-  );
-  assert.deepEqual(hardwareFieldFromRobotEntry({ key: "flags", value: "[true, false]" }), {
-    name: "flags",
-    type: "bool[]",
-  });
-  assert.deepEqual(hardwareFieldFromRobotEntry({ key: "has_lidar", value: "true" }), {
-    name: "has_lidar",
-    type: "bool",
-  });
-  assert.deepEqual(hardwareFieldFromRobotEntry({ key: "frame_id", value: "base_link" }), {
-    name: "frame_id",
-    type: "string",
-  });
-});
-
 test("createdTypeRef computes exact backfill references for all 6 instantiable non-block kinds (D3)", () => {
   assert.deepEqual(createdTypeRef({ kind: "type", name: "Pose" }, "ekf_nav"), { id: "ekf_nav/Pose" });
   assert.deepEqual(createdTypeRef({ kind: "type", name: "Pose", id: "custom/Pose" }, "ekf_nav"), { id: "custom/Pose" });
@@ -686,18 +619,10 @@ test("createdTypeRef computes exact backfill references for all 6 instantiable n
   assert.equal(createdTypeRef({ kind: "file_validator", name: "sqlite" }, "ekf_nav"), null);
 });
 
-test("field_value parsing/formatting and D2 paramsConfigYamlFromSpec generate valid config YAML", () => {
-  assert.deepEqual(parseFieldValueInput("[1, 0, 0]"), [1, 0, 0]);
-  assert.deepEqual(parseFieldValueInput("[[1, 0], [0, 1]]"), [
-    [1, 0],
-    [0, 1],
-  ]);
-  assert.equal(parseFieldValueInput("true"), true);
-  assert.equal(parseFieldValueInput("2.5"), 2.5);
-  assert.equal(formatFieldValueInput([1, 2]), "[1,2]");
+test("D2 paramsConfigYamlFromSpec generates valid config YAML", () => {
   assert.equal(snakeCase("EkfParams"), "ekf_params");
   for (const k of TYPE_EDITOR_KINDS) {
-    assert.equal(defaultSpecForKind(k, "ws_pkg").kind, k);
+    assert.equal(defaultSpecForKind(k).kind, k);
   }
 
   const out = paramsConfigYamlFromSpec(
@@ -758,27 +683,6 @@ test("schemaFieldsFor filters sub-object fields by x-fw-kinds (guaranteed/coales
     schemaFieldsFor(subSchema, "input", "fs_plugin").map((f) => f.name),
     ["name", "coalesce"],
   );
-});
-
-test("fieldTypeCandidatesForKind excludes fw/* and ROS message types for params and hardware", () => {
-  const sampleTypes = [
-    { id: "fw/float64", source: "fw", wire: null, enum: null },
-    { id: "fw/Float64MultiArray", source: "fw_messages", wire: "std_msgs/msg/Float64MultiArray", enum: null },
-    { id: "std_msgs/msg/Float64MultiArray", source: "ros", wire: "std_msgs/msg/Float64MultiArray", enum: null },
-    { id: "my_pkg/Pose", source: "package", wire: null, enum: null },
-    { id: "my_pkg/Mode", source: "package", wire: null, enum: ["IDLE", "RUN"] },
-    { id: "PidGains", source: "package", wire: null, enum: null },
-  ];
-  assert.deepEqual(fieldTypeCandidatesForKind(sampleTypes, "params"), {
-    label: "Params Structs",
-    ids: ["PidGains"],
-  });
-  assert.equal(fieldTypeCandidatesForKind(sampleTypes, "hardware"), null);
-  assert.equal(fieldTypeCandidatesForKind(sampleTypes, "msg"), null);
-  assert.deepEqual(fieldTypeCandidatesForKind(sampleTypes, "type"), {
-    label: "Project / ROS Types",
-    ids: ["fw/Float64MultiArray", "std_msgs/msg/Float64MultiArray", "my_pkg/Pose", "my_pkg/Mode", "PidGains"],
-  });
 });
 
 test("SpecClient caches types results and deduplicates concurrent clean types fetches", async () => {
@@ -1135,7 +1039,7 @@ test("2b.5 explicit rename tracking stamps origins, never guesses delete+add, sy
       { name: "cfg", type: { id: "fw/float64" }, role: "latest" },
     ],
     outputs: [{ name: "pose", type: { id: "fw/float64" } }],
-    handlers: [{ kind: "data", method: "on_imu", triggers: ["imu"], uses: ["cfg"], emits: ["pose"] }],
+    handlers: [{ kind: "data", method: "on_imu", triggers: ["imu"], uses: [{ port: "cfg" }], emits: ["pose"] }],
   };
   const stamped = stampOriginalNames(loaded);
   assert.deepEqual(computeExplicitRenames(stamped), []);
@@ -1143,7 +1047,7 @@ test("2b.5 explicit rename tracking stamps origins, never guesses delete+add, sy
   // Rename `imu` -> `imu_raw` in place + sync handlers
   const inputs = [...(stamped.inputs as Record<string, unknown>[])];
   inputs[0] = { ...inputs[0], name: "imu_raw" };
-  const renamed = syncHandlersOnPortRename({ ...stamped, inputs }, "imu", "imu_raw");
+  const renamed = renameInHandlers({ ...stamped, inputs }, "imu", "imu_raw");
   assert.deepEqual(computeExplicitRenames(renamed), [{ from: "imu", to: "imu_raw" }]);
   assert.deepEqual((renamed.handlers as Record<string, unknown>[])[0].triggers, ["imu_raw"]);
 
@@ -1160,11 +1064,10 @@ test("2b.5 explicit rename tracking stamps origins, never guesses delete+add, sy
     assert.equal(ORIGIN_KEY in inp, false);
   }
 
-  // Removing a port prunes stale `uses`/`emits`/`triggers`/`call`/`serve` references cleanly
-  const prunedUses = pruneHandlersOnPortRemove(renamed, "cfg");
-  assert.equal("uses" in (prunedUses.handlers as Record<string, unknown>[])[0], false);
-  const prunedTrig = pruneHandlersOnPortRemove(prunedUses, "imu_raw");
-  assert.equal("handlers" in prunedTrig, false);
+  // A port that is gone: no handler uses it, and the one it started goes with it
+  const withoutCfg = fitHandlers({ ...renamed, inputs: [inputs[0]] });
+  assert.equal("uses" in (withoutCfg.handlers as Record<string, unknown>[])[0], false);
+  assert.deepEqual(fitHandlers({ ...withoutCfg, inputs: [] }).handlers, []);
 
   // Service struct Request / Response field renames
   const srv = stampOriginalNames({
@@ -1216,13 +1119,25 @@ test("2b.5 manifestBlockToSpec and buildEditPlanDiffs handle manifest fallback a
     resources: [],
     calls: [],
     serves: [],
-    handlers: [{ name: "on_x", kind: "data", triggers: ["x"], uses: [], emits: ["y"], calls: [], resources: [] }],
+    handlers: [
+      {
+        name: "on_x",
+        kind: "data",
+        triggers: ["x"],
+        uses: [{ port: "p", optional: false }],
+        emits: ["y"],
+        calls: [],
+        resources: [],
+      },
+    ],
     options: { reentrant: true, threads: 2 },
   });
   assert.equal(mspec.kind, "algorithm");
   assert.equal(mspec.form, "class");
   assert.equal((mspec.inputs as unknown[]).length, 1);
-  assert.equal((mspec.handlers as unknown[]).length, 1);
+  assert.deepEqual(mspec.handlers, [
+    { kind: "data", method: "on_x", triggers: ["x"], uses: [{ port: "p" }], emits: ["y"] },
+  ]);
 
   const orig = "// 中文註解\ndouble gain = 1.0;\n";
   const byteCol = Buffer.byteLength("double ", "utf8") + 1;
@@ -1610,12 +1525,12 @@ test("switchSpecKind sanitizes {cpp} field types when switching from type to par
       { name: "a", type: { id: "int32", cpp: "int" } },
     ],
   };
-  const asParams = switchSpecKind(typeSpec, "params", schema, "pkg");
+  const asParams = switchSpecKind(typeSpec, "params", schema);
   assert.deepEqual(asParams.fields, [
     { name: "v", type: "float64" },
     { name: "a", type: "int32" },
   ]);
-  const asHw = switchSpecKind(typeSpec, "hardware", schema, "pkg");
+  const asHw = switchSpecKind(typeSpec, "hardware", schema);
   assert.deepEqual(asHw.fields, [
     { name: "v", type: "float64", unit: "1" },
     { name: "a", type: "int32", unit: "1" },

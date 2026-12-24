@@ -294,6 +294,7 @@ export function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
   // Under the other target it is not there: shown faint. Under sim, a block bound to the world is swapped for a bridge.
   const elsewhere = block.targets !== null && !block.targets.includes(target);
   const bound = target === "sim" && Object.keys(block.sim).length > 0;
+  const plays = (block.ros ?? []).some((n) => n.map === "file"); // an mcap driver
   return (
     <div
       className={`block${block.kind ? ` block-kind-${block.kind}` : ""}${block.actuator ? " block-actuator" : ""}${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${elsewhere ? " block-elsewhere" : ""}${bound ? " block-bound" : ""}${markClass(marks)}`}
@@ -307,15 +308,18 @@ export function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
               ? "Double-click to open the tree"
               : block.kind === "ros"
                 ? "Double-click: bind the topics its code added, or open source. Right-click: ROS topics…"
-                : block.source
-                  ? "Double-click to open source"
-                  : undefined
+                : plays
+                  ? "Double-click: choose the recording and topics it lacks, or open source. Right-click: Recording…"
+                  : block.source
+                    ? "Double-click to open source"
+                    : undefined
       }
       data-vscode-context={JSON.stringify({
         webviewSection: "block",
         node: block.id,
         missing: block.missing,
         ros: block.kind === "ros",
+        plays,
         editable: !block.missing && block.kind !== "tree" && Boolean(block.type),
         nodes: selected && selection.includes(block.id) ? selection : [block.id],
         subgraphView: Boolean(graph?.subgraph),

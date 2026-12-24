@@ -48,7 +48,7 @@ npm run manual
 
 ## 自動測試碰不到的，請手動試
 
-0. **block 的右鍵選單**（S6e）：在 block 空白處按右鍵應有「Replace block...」，只有標著 `not in manifest` 的 block 才多一項「Create this block's source file」；在埠上按右鍵只有「Connect a URI...」。
+0. **block 的右鍵選單**（S6e）：在 block 空白處按右鍵應有「Replace block...」，只有標著 `not in manifest` 的 block 才多一項「Create this block's source file」，只有 mcap driver 才有「Recording and topics...」；在埠上按右鍵只有「Connect a URI...」。
    tree block 上的右鍵選單同樣有「Replace block...」，清單裡樹檔也是候選（M8 S6e）。
    樹分頁標題列的「…」選單應有「Export as BehaviorTree.CPP XML」，大圖分頁沒有（M8 S6e）。
 1. **點 Problems 的項目**：預期會回到畫布、跳不到該行，用右上角按鈕開文字再看。
@@ -135,19 +135,19 @@ npm run manual
 
 ## M6 / M8 補充：只用 UI 定介面
 
-自動測試以假的回答代替 QuickPick 與輸入框，也沒有真的 `colcon build`；以下要手動看。問答的任一題按 Esc 都應該什麼都不寫。
+自動測試以假的回答代替 QuickPick 與輸入框，也沒有真的 `colcon build`；以下要手動看。
 
 **大圖的 `New block…`**（用 `17_empty`；建置那幾步要在有 ROS 的機器或容器裡，見 S7）：
 
-1. **型別選擇器**：加一個輸入時，清單依來源分組（fw、fw messages、package、ROS），打 `std::int32_t` 這種 C++ 名稱也找得到；`fw/float64` 等標著 `in this box only`；最後一項「Other…」可手打，打含空白或 `:` 的會被擋。
-2. **即時驗證**：名字或埠名打 `1abc`、與已有的埠同名時，輸入框下方立刻提示，Enter 不會過。
-3. **角色**：加兩個輸入，逐一選角色；只選一個 sync 時會重問。只有一個觸發來源時才問函式或 class。
-4. **建置**：產生的檔案沒有 `TODO_` 時跳出「Build now」；按下後 Output 的「fw build」有 colcon 的輸出，可取消。成功後面板出現新 block，並放在按 `New block…` 時畫布可見範圍的中心（中心不在框內時問框名）。用到 `fw/Pose` 等 ROS 型別時，訊息列出 `CMakeLists.txt` 要補的那行並有「Open CMakeLists.txt」。
-5. **有 `TODO_` 時**：用「Other…」手打一個不存在的型別，產生的檔案開在旁邊，不問建置。
+1. **種類清單**：分成 Core、Behavior Tree、ROS Boundary、Types、Simulation，每一種附一句說明；打 `record`、`parameters` 這種說明裡的字也找得到。按 Esc 什麼都不開。
+2. **選單**：頁面上每個選單都以鍵盤可用（上下鍵、Enter、Esc），長的有搜尋列；靠近視窗下緣時往上開，不被切掉。型別選單依來源分組，專案自己的排最前面。
+3. **版面**：把側邊欄、終端與視窗縮放到很窄或很矮，左右兩側各自捲動，Handlers 表在自己的框裡左右捲動，名稱與簽名不被切掉。
+4. **建置**：按 `Create`，檔案沒有 `TODO_` 時跳出「Build now」；按下後 Output 的「fw build」有 colcon 的輸出，可取消。成功後面板出現新 block，並放在按 `New block…` 時畫布可見範圍的中心（中心不在框內時問框名）。`Create & Build` 不再問。
+5. **有 `TODO_` 時**：以「C++ type…」寫一個不存在的型別，產生的檔案開在旁邊，不問建置。
 
 **樹分頁的 `New block…`**（用 `23_tree`）：
 
-6. 選 condition 時加埠選單沒有 output、resource 不問讀寫；選 stateful 不問函式或 class。建置後提示從面板拖進樹，樹不會自己多出節點。
+6. 選 condition，頁面沒有輸出、資源固定是 read；選 stateful，Handlers 固定是 start、running、halted。建置後提示從面板拖進樹，樹不會自己多出節點。
 
 **樹的介面**（用 `23_tree` 開 `trees/23_nav.tree.yaml`）：
 
@@ -180,7 +180,7 @@ npm run manual
 4. **New group**：選取 `sc`（框選或 Shift 點選）後按工具列 `New group`：說明沒有每個週期都會執行的成員（沒有會讀的 device 或 PERIOD）；選 `enc` 時右鍵 `New group…` 說明它已在 `loop`。
 5. **詳情面板**：點外框標題，右側列出 period、jitter_warn、rt_priority、cpu 與 Change…；改 period 只動那一行；`Remove group` 後外框消失，block 保留。
 6. **執行中**：Run 之後外框標題出現 `late … · n over`；在 `scale` 裡人為加長時間不會影響 group（它在外面）。外框在有新的遲到或超時時變成實線的警告色。
-7. **New block**：選 algorithm，種類清單沒有 actuator；加埠選單有「Add an output to a device」，加了之後才出現「Add an emergency input」（只出現一次）；這時 Done 沒有命令會要求補上，不問 function / class，每個命令問 watchdog，留空即不設；最後不另外問它寫不寫 device。在畫布上對一個接到 device 的未建置 algorithm 產生檔案，產生的檔案有 `SAFE_STOP`。選 device，加埠選單只有 output（它讀的）、input（它寫的）與參數，沒有 resource；兩者都沒有時 Done 會要求補上；有 output 時最後問讀取的週期，可留空；不問 function / class。
+7. **New block**：選 algorithm，把一個輸出的 `device` 勾起來：標題旁出現 actuator，Handlers 多一列 `safe_stop`，`+ Handler` 裡才有 `emergency`，命令埠才有 watchdog，form 固定為 class 並說明原因。在畫布上對一個接到 device 的未建置 algorithm 產生檔案，這些已經填好。選 device，沒有資源、呼叫與服務；輸出是它讀的、輸入是它寫的，每個寫入的輸入各有一列 `write_<埠>`，`open` 與 `close` 可以移除。
 8. **詳情面板**：點 `arm`，列出 actuator、watchdog `joint 500ms`；點 `enc`，執行中顯示 `opened` 與寫入、讀取的次數。
 
 ## 子圖、已安裝套件與型別卡

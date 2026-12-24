@@ -110,6 +110,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.bindRecording",
+        "title": "Recording and topics...",
+        "category": "fw"
+      },
+      {
         "command": "fw.scaffoldBlock",
         "title": "Create this block's source file",
         "category": "fw"
@@ -316,6 +321,10 @@
           "when": "webviewId == 'fw.graph' && webviewSection == 'block' && ros"
         },
         {
+          "command": "fw.bindRecording",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'block' && plays"
+        },
+        {
           "command": "fw.scaffoldBlock",
           "when": "webviewId == 'fw.graph' && webviewSection == 'block' && missing"
         },
@@ -371,6 +380,10 @@
         },
         {
           "command": "fw.bindRos",
+          "when": "false"
+        },
+        {
+          "command": "fw.bindRecording",
           "when": "false"
         },
         {

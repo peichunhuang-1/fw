@@ -256,7 +256,7 @@ resources:
 |---|---|
 | `after_crash: use_as_is` | 預設。上次未正常關閉時照常使用該檔案，並回報 degraded |
 | `after_crash: restore_last_clean` | 上次未正常關閉時，改用最近一份正常關閉時的備份 |
-| `validate: 名稱` | 挑選備份時以此函式檢查內容；函式以 `FW_REGISTER_FILE_VALIDATOR("名稱", &fn)` 註冊 |
+| `validate: 名稱` | 挑選備份時以此函式檢查內容，不合格的略過；函式為 `std::string fn(const std::filesystem::path& file)`，檔案正確時回傳空字串，否則回傳原因，以 `FW_REGISTER_FILE_VALIDATOR("名稱", &fn)` 註冊（編輯器中 `New block…` 的種類 `file_validator` 寫出它的空殼） |
 | `copy_on_open: true` | 交給 block 一份複本，結束時刪除，原檔不變。適合重播；不可與寫入相關的選項並用 |
 
 崩潰後留下的檔案一律先備份，不會被直接覆蓋。能以埠解決的需求不應使用 `fw::File`：只是要在結束時存檔，`store:` 或 `out://`（[out://](files.md#out)）更為簡單。

@@ -65,6 +65,7 @@ Sessions are managed with `fw rec` and specified by full name or a unique prefix
 fw rec list                               # every session: time, graph, boxes, length, size, state
 fw rec list --since 2d --graph nav_live
 fw rec show 20261114-0843                 # its files and channels; whether its graph and tree files differ from the project now
+fw rec topics bags/drive.mcap             # the topics of any mcap file (it need not be a session): type and number of messages
 fw rec mv 20261114-0843 tuned_r_gps       # renames it (in the same place)
 fw rec note 20261114-0843 "tuned r_gps"   # appends to the session's notes.md
 fw rec recover 20261114-0843              # repairs an interrupted .mcap.partial into a .mcap
@@ -193,9 +194,16 @@ edges:
   - bag.cloud -> deskew.cloud
 ```
 
+In the editor, `file:` and `topics:` are chosen from lists. Dropped into a box, the driver asks in turn:
+
+1. **Which recording it plays**: the files in `bags/`, and the recordings in `out/runs/` (one chosen there is copied into `bags/`); `Browse…` takes a file from elsewhere, `Several files…` more than one, and `Not yet` leaves it for later.
+2. **Which topic each output plays**: only the file's topics of the output's type that can be replayed are listed. A single one is taken without asking; when there is none, the output is named.
+
+`use_sim_time: true` is written along when the graph does not have it yet. To change them later, press `Change…` in the driver's details panel, or right-click it and choose `Recording and topics...`; with another file, the topics that still fit stay as they are.
+
 Compared with the live graph, `nav_replay.graph.yaml` only replaces the `sense` box with this driver; all other blocks and connections are the same. This is a direct benefit of separating wiring from code.
 
-- In a tap recording, channel names are the taps' topic names; an mcap written by `out://` uses the source port (such as `ekf.pose`) as its channel name; an ordinary ROS bag uses topic names.
+- In a tap recording, channel names are the taps' topic names; an mcap written by `out://` uses the source port (such as `ekf.pose`) as its channel name; an ordinary ROS bag uses topic names. `fw rec topics <file>` lists what a file has, each with its type, and which of them cannot be replayed and why.
 - A graph with an mcap driver must set `use_sim_time: true`, and a graph can have only one mcap driver. The clock advances with the time in the file, and the replayed data keeps its original timestamps.
 - `file:` can be a list; several files are played merged by time.
 - Playback is controlled by the driver's parameters: `rate` (playback speed, 1.0 by default) and `lossless` (`false` by default).

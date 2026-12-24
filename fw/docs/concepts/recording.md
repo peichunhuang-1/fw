@@ -65,6 +65,7 @@ session 以 `fw rec` 管理，可用完整名稱或唯一的前綴指定：
 fw rec list                               # 所有 session：時間、圖、框、長度、大小、狀態
 fw rec list --since 2d --graph nav_live
 fw rec show 20261114-0843                 # 其中的檔案與 channel；圖檔、樹檔是否與現在的專案不同
+fw rec topics bags/drive.mcap             # 任何 mcap 檔（不必是 session）的 topic、型別與筆數
 fw rec mv 20261114-0843 tuned_r_gps       # 改名（同一個位置）
 fw rec note 20261114-0843 "tuned r_gps"   # 附加到該 session 的 notes.md
 fw rec recover 20261114-0843              # 把中斷的 .mcap.partial 修復為 .mcap
@@ -193,9 +194,16 @@ edges:
   - bag.cloud -> deskew.cloud
 ```
 
+在編輯器裡，`file:` 與 `topics:` 都用選的。把 driver 拖進框時依序詢問：
+
+1. **播放哪個錄製檔**：`bags/` 裡的檔案，以及 `out/runs/` 的錄製（選了就複製一份到 `bags/`）；`Browse…` 從別處選檔，`Several files…` 選擇多個，`Not yet` 留待之後。
+2. **每個輸出播放哪個 topic**：只列出檔案中型別相符、可以重播的 topic。只有一個時直接採用，一個都沒有時指出是哪個輸出。
+
+圖還沒有 `use_sim_time: true` 時一併寫入。之後要更換，在 driver 的詳情面板按 `Change…`，或按右鍵選 `Recording and topics...`；換了檔案，仍然相符的 topic 保留不變。
+
 `nav_replay.graph.yaml` 與現場的圖相比，只是把 `sense` 框換成了這個 driver，其餘的 block 與連線都相同。這是接線與程式分離的直接效益。
 
-- tap 錄製檔中的 channel 名稱就是 tap 的 topic 名稱；`out://` 寫出的 mcap 以來源埠（如 `ekf.pose`）為 channel 名稱；一般的 ROS bag 則是 topic 名稱。
+- tap 錄製檔中的 channel 名稱就是 tap 的 topic 名稱；`out://` 寫出的 mcap 以來源埠（如 `ekf.pose`）為 channel 名稱；一般的 ROS bag 則是 topic 名稱。`fw rec topics <檔案>` 列出檔案裡有哪些、各是什麼型別，以及哪些不能重播與原因。
 - 使用 mcap driver 的圖必須設定 `use_sim_time: true`，且一張圖只能有一個 mcap driver。時鐘跟隨檔案中的時間前進，重播出的資料保有原本的時間戳記。
 - `file:` 可以是清單，多個檔案依時間合併播放。
 - 播放的行為由 driver 的參數控制：`rate`（播放速度，預設 1.0）與 `lossless`（預設 `false`）。

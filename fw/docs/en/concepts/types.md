@@ -10,6 +10,8 @@ Every type that flows through ports needs a stable name, called its **type ID**.
 4. When a type cannot be serialized but a summary of it should be observable on ROS, give the type a `VIEW`.
 5. When a native type is wanted inside the box and should become a message only across boxes, use a `TypeAdapter`.
 
+The types of 2, 4 and 5 are all the same struct; they differ only in what happens when it leaves its box. In the editor that is one choice of three on the type's page ([The block editor](../reference/tools.md#a-type-outside-its-box)).
+
 ## In-process types
 
 **`types/ekf_state.hpp`, `types/scan.hpp`** (excerpt)

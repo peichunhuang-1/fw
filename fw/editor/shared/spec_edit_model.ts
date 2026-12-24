@@ -108,76 +108,6 @@ export function computeExplicitRenames(spec: Record<string, unknown>): SpecRenam
   return out;
 }
 
-// When a user renames a port in the UI, keep in-memory handler references (`triggers`, `uses`, `emits`, `call`, `serve`)
-// consistent so `fw spec check --edit --rename old=new` validates cleanly on every keystroke.
-export function syncHandlersOnPortRename(
-  spec: Record<string, unknown>,
-  oldName: string,
-  newName: string,
-): Record<string, unknown> {
-  if (!oldName || !newName || oldName === newName) return spec;
-  if (!Array.isArray(spec.handlers)) return spec;
-  const nextHandlers = (spec.handlers as Record<string, unknown>[]).map((h) => {
-    if (!h || typeof h !== "object") return h;
-    const copy: Record<string, unknown> = { ...h };
-    if (Array.isArray(copy.triggers)) {
-      copy.triggers = (copy.triggers as unknown[]).map((t) => (t === oldName ? newName : t));
-    }
-    if (Array.isArray(copy.emits)) {
-      copy.emits = (copy.emits as unknown[]).map((e) => (e === oldName ? newName : e));
-    }
-    if (Array.isArray(copy.uses)) {
-      copy.uses = (copy.uses as unknown[]).map((u) => {
-        if (typeof u === "string") return u === oldName ? newName : u;
-        if (u && typeof u === "object" && (u as Record<string, unknown>).port === oldName) {
-          return { ...(u as Record<string, unknown>), port: newName };
-        }
-        return u;
-      });
-    }
-    if (copy.call === oldName) copy.call = newName;
-    if (copy.serve === oldName) copy.serve = newName;
-    return copy;
-  });
-  return { ...spec, handlers: nextHandlers };
-}
-
-// When a user removes a port in the UI, prune stale references from `handlers` (`triggers`, `uses`, `emits`, `call`,
-// `serve`) so the removed port cannot strand an un-uncheckable dangling reference in the Handler Matrix.
-export function pruneHandlersOnPortRemove(spec: Record<string, unknown>, removedName: string): Record<string, unknown> {
-  if (!removedName || !Array.isArray(spec.handlers)) return spec;
-  const nextHandlers: Record<string, unknown>[] = [];
-  for (const h of spec.handlers as Record<string, unknown>[]) {
-    if (!h || typeof h !== "object") continue;
-    if (h.call === removedName || h.serve === removedName) continue;
-    const copy: Record<string, unknown> = { ...h };
-    if (Array.isArray(copy.triggers)) {
-      const remaining = (copy.triggers as unknown[]).filter((t) => t !== removedName);
-      if (remaining.length === 0) continue;
-      copy.triggers = remaining;
-    }
-    if (Array.isArray(copy.emits)) {
-      const remaining = (copy.emits as unknown[]).filter((e) => e !== removedName);
-      if (remaining.length > 0) copy.emits = remaining;
-      else delete copy.emits;
-    }
-    if (Array.isArray(copy.uses)) {
-      const remaining = (copy.uses as unknown[]).filter((u) => {
-        if (typeof u === "string") return u !== removedName;
-        if (u && typeof u === "object") return (u as Record<string, unknown>).port !== removedName;
-        return true;
-      });
-      if (remaining.length > 0) copy.uses = remaining;
-      else delete copy.uses;
-    }
-    nextHandlers.push(copy);
-  }
-  const out: Record<string, unknown> = { ...spec };
-  if (nextHandlers.length > 0) out.handlers = nextHandlers;
-  else delete out.handlers;
-  return out;
-}
-
 // ---- Manifest -> Read-Only SpecView Fallback ----
 
 export function manifestBlockToSpec(block: ManifestBlockLike): Record<string, unknown> {
@@ -226,7 +156,7 @@ export function manifestBlockToSpec(block: ManifestBlockLike): Record<string, un
       };
       if (h.triggers.length > 0) out.triggers = [...h.triggers];
       if (h.uses.length > 0) {
-        out.uses = h.uses.map((u) => (u.optional ? { port: u.port, optional: true } : u.port));
+        out.uses = h.uses.map((u) => (u.optional ? { port: u.port, optional: true } : { port: u.port }));
       }
       if (h.emits.length > 0) out.emits = [...h.emits];
       return out;
