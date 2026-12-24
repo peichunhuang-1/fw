@@ -466,6 +466,25 @@ check(
 )
 check("<depend>pkg_provider</depend>" in xml_txt, f"consumer package.xml:\n{xml_txt}")
 
+# A file validator: the one source of the consumer's types library, which no block calls into
+for spec in (
+    {"kind": "file_validator", "name": "clean"},
+    {
+        "kind": "algorithm",
+        "name": "KeepDb",
+        "period": {"period": 100000000},
+        "resources": [{"name": "db", "type": {"id": "fw/File"}, "access": "read_write"}],
+    },
+):
+    r = subprocess.run(
+        [fw_bin, "scaffold", "--spec", "-", "--root", cons],
+        input=json.dumps({"fw_spec": "1.3", **spec}),
+        env=installed_env,
+        capture_output=True,
+        text=True,
+    )
+    check(r.returncode == 0, f"fw scaffold --spec {spec['name']} failed: {r.stdout} {r.stderr}")
+
 # Build consumer cleanly against the installed RO .deb prefix!
 cons_b = os.path.join(scratch, "cons_build")
 cons_i = os.path.join(scratch, "cons_install")
@@ -498,6 +517,29 @@ r = run([fw_bin, "check", cons_graph], env=cons_env)
 check(r.returncode == 0, f"fw check with pkg:// tree failed:\n{r.stdout}\n{r.stderr}")
 
 check("package.xml does not name" not in r.stderr, f"a named dependency warned:\n{r.stderr}")
+
+# The validator that a graph names is registered: the consumer's types library is loaded with its blocks
+db_graph = os.path.join(cons, "graphs", "db.graph.yaml")
+with open(db_graph, "w") as f:
+    f.write(
+        """version: 1
+ros_distro: humble
+boxes:
+  main:
+    resources:
+      db: { plugin: "data://db/run.db", backup_on_open: true, keep: 3,
+            after_crash: restore_last_clean, validate: clean }
+    blocks:
+      keep: { algorithm: KeepDb }
+edges:
+  - db -> keep.db
+"""
+    )
+os.makedirs(os.path.join(cons, "data", "db"))
+pathlib.Path(cons, "data", "db", "run.db").write_text("x")
+r = run([fw_bin, "check", db_graph], env=cons_env)
+check(r.returncode == 0, f"fw check with a validator of the package's types/ failed:\n{r.stdout}\n{r.stderr}")
+os.remove(db_graph)
 
 # 4b. An installed package used only in YAML (here a pkg:// tree; a sub-graph or a block type alike) must be a
 # package.xml dependency: nothing links it, so the .deb would install without it. fw check warns, fw pack refuses.
