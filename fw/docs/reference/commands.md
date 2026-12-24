@@ -60,6 +60,7 @@ fw data backups data://<file>
 fw data restore data://<file> --backup <n>
 fw rec list [--graph <g>] [--since <t>] [--all] [--runtime-dir <dir>] [--json]
 fw rec show <session> [--json]
+fw rec topics <file.mcap>... [--json]           任何 mcap 檔裡的 topic：型別、筆數、能不能重播
 fw rec mv <session> <new name>
 fw rec note <session> <text>
 fw rec recover <session>
@@ -84,7 +85,7 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 `fw spec` 與 `fw scaffold --spec` 讀寫 spec：以 JSON 描述 `fw scaffold` 要產生的東西（fw_spec 1.3）。旗標能說的它都能說，旗標說不了的 handler 與選項它也能說；編輯器與 Claude Code 都用它，完整的寫法見 [spec](spec.md)。讀的時候很嚴格：不認得的鍵、用在別的 kind 的鍵都是錯誤，不會默默略過。`fw spec schema` 列出每種 kind 的鍵；`--json` 輸出 JSON Schema。`fw spec check` 從 stdin 讀一份 spec（加 `--stdin-files` 時讀 `{"spec": {...}, "files": {<路徑>: <內容>}}`），說明 `fw scaffold --spec` 會不會寫它：會的話列出 fw 讀到的 spec 與它推導出的東西（形式、是不是致動者、要寫的檔與其完整預覽 `files`、需要的 ROS 套件、每個函式的簽名、class 每個 handler 對每個埠可以勾的格，以及 block 建置後在 manifest 裡的那一筆）；不會的話指出第一個問題在 spec 的哪裡（JSON pointer）與原因。會寫出 `TODO_` 的地方（沒給的角色、存取方式或型別、沒有東西啟動的 function、fw 叫不出名字的型別），以及找不到標頭的型別寫法、`fw types` 沒列出的 `.msg`，只給 warning，`fw scaffold --spec` 仍會寫檔。它不寫任何檔，有錯誤時結束碼為 1。`fw scaffold --spec` 加 `--json` 時改輸出 `{"wrote": [...], "added": [...], "left": [...]}`。
 
-`fw spec show` 把檔案裡的每個註冊讀成 spec，並附上每個部分在檔案中的行與欄。讀不懂的會說明原因：專案自己的巨集、被 `#if` 包住，或是 spec 沒有地方放的寫法。`fw spec list` 列出專案的每個註冊與 struct：種類、名稱、檔案與行，block 是否已建置，以及 show 讀不讀得懂。兩者都只讀不寫；`--stdin-files` 從 stdin 讀 `{"files": {<路徑>: <內容>}}`，也就是編輯器還沒存檔的內容。
+`fw spec show` 把檔案裡的每個註冊讀成 spec，並附上每個部分在檔案中的行與欄。讀不懂的會說明原因：專案自己的巨集、被 `#if` 包住，或是 spec 沒有地方放的寫法。`fw spec list` 列出專案的每個註冊與 struct：種類、名稱、檔案與行，block 是否已建置，以及 show 讀不讀得懂。兩者都只讀不寫；`--stdin-files` 從 stdin 讀 `{"files": {<路徑>: <內容>}}`，也就是編輯器還沒存檔的內容。`fw spec apply` 從 stdin 讀修改後的 spec，只改寫註冊中不同的部分，處理函式的本體不動（[fw spec apply](spec.md#fw-spec-apply)）。
 
 `fw docs`（或 `fw docs --path`）印出隨這個 fw 版本安裝的文件資料夾（`share/fw/docs`；英文版在 `en/`），環境變數 `FW_DOCS_DIR` 可以覆寫。`fw new` 產生的 Claude Code skill（`.claude/skills/fw/SKILL.md`）從這裡讀取文件，因此內容永遠與專案建置所用的框架版本一致。`fw docs generate` 以 Doxygen XML 融合 `FW_REGISTER_TYPE`、`FW_PARAMS`、`FW_HARDWARE`、`FW_ENUM` 與已建置的 manifest，將專案 `types/` 與 `params/` 產生為 ROS Message Wiki 風格的 Markdown、離線可搜尋 HTML 與 `docs_index.json`（預設輸出於 `.fw/docs`）；文件裡的 block、子圖與樹來自套件的 manifest（預設是安裝後的那一份，可用 `--manifest` 指定；`fw_add_blocks()` 用的是這次建置的）。`fw docs list` 與 `fw docs show <id-or-name> [--expand]` 依序搜尋本專案、`AMENT_PREFIX_PATH` 下各套件的 `share/<pkg>/docs/docs_index.json` 與官方內建型別文件（`share/fw/docs/api/`），並支援 `--json` 供 AI Agent 與工具查詢。
 
@@ -100,4 +101,4 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 - `fw_container --exit-with-parent` 也由 `fw launch` 寫進 launch 檔：啟動框的行程沒有停下框就結束時（`ros2 launch` 被強制結束，或 SIGTERM 直接送給它而不是 `fw launch`），框會像收到 SIGTERM 一樣依序停下，不會自己繼續執行。手動啟動而沒有這個選項時，框會比啟動它的行程活得久。
 - `fw_container` 讓記憶體配置器在每個 heap 保留最多 24 MB 已釋放的記憶體，經 DDS 送出的大訊息才不必每次都向系統重新要記憶體。要自己決定時，設定環境變數 `MALLOC_TRIM_THRESHOLD_`、`MALLOC_MMAP_THRESHOLD_`、`MALLOC_TOP_PAD_`、`MALLOC_MMAP_MAX_` 之一，或在 `GLIBC_TUNABLES` 裡設定 `glibc.malloc.*`，`fw_container` 就不改任何一項。
 
-`fw scaffold`、`fw types`、`fw skill --update`、`fw robots`、`fw params`、`fw data` 與 `fw rec` 都接受 `--root <project>`，指定專案的根目錄；未指定時取目前資料夾往上第一個含有 `package.xml` 的資料夾。`fw params diff | commit | discard` 的 URI 可以加上 `#/<路徑>` 只處理檔案的一部分。不帶參數執行 `fw` 會列出所有指令，`fw rec` 會列出它的子指令。
+`fw scaffold`、`fw types`、`fw skill --update`、`fw robots`、`fw params`、`fw data` 與 `fw rec`（`topics` 除外，它只讀指定的檔案）都接受 `--root <project>`，指定專案的根目錄；未指定時取目前資料夾往上第一個含有 `package.xml` 的資料夾。`fw params diff | commit | discard` 的 URI 可以加上 `#/<路徑>` 只處理檔案的一部分。不帶參數執行 `fw` 會列出所有指令，`fw rec` 會列出它的子指令。

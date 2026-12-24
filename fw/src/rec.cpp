@@ -32,6 +32,7 @@
 #include "fw/runtime_dir.hpp"
 #include "fw/sim_protocol.hpp"
 #include "cli_usage.hpp"
+#include "mcap_channels.hpp"
 #include "sha256.hpp"
 #include "text.hpp"
 #include "write_text.hpp"
@@ -159,6 +160,34 @@ FileInfo read_file(const std::string& path, bool with_attachments) {
         off += rec.recordSize();
     }
     return fi;
+}
+
+std::vector<Topic> topics_of(const std::string& path, std::string* error) {
+    mcap::McapReader r;
+    // Without a summary the whole file is read, as an mcap driver does
+    auto st = r.open(path);
+    if (st.ok()) st = r.readSummary(mcap::ReadSummaryMethod::AllowFallbackScan);
+    if (!st.ok()) {
+        *error = st.message;
+        return {};
+    }
+    // By topic and type: a file may have two channels of one
+    std::map<std::pair<std::string, std::string>, Topic> found;
+    for (const auto& [id, c] : r.channels()) {
+        const auto schema = r.schema(c->schemaId);
+        Topic& t = found[{c->topic, schema ? schema->name : std::string()}];
+        t.topic = c->topic;
+        t.type = schema ? schema->name : std::string();
+        t.envelope = t.type == "fw_msgs/msg/Envelope";
+        if (t.unplayable.empty()) t.unplayable = internal::unplayable(*c, t.type);
+        if (const auto& stats = r.statistics()) {
+            const auto n = stats->channelMessageCounts.find(id);
+            if (n != stats->channelMessageCounts.end()) t.messages += n->second;
+        }
+    }
+    std::vector<Topic> out;
+    for (auto& [key, t] : found) out.push_back(std::move(t));
+    return out;
 }
 
 bool locked(const std::string& path) {
@@ -1159,11 +1188,50 @@ int rec_mv(const Project& p, const std::string& arg, const std::string& to) {
     return 0;
 }
 
+// What the files have on each topic: the names an mcap driver's topics: takes. They may be anywhere, not only
+// recordings fw made
+int rec_topics(const std::vector<std::string>& files, bool json) {
+    bool failed = false;
+    std::string o = "[";
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        std::string error;
+        const auto topics = topics_of(files[i], &error);
+        if (!error.empty()) {
+            failed = true;
+            std::fprintf(stderr, "fw rec topics: cannot read %s: %s\n", files[i].c_str(), error.c_str());
+        }
+        if (json) {
+            o += std::string(i ? "," : "") + "{\"file\":" + json_string(files[i]) +
+                 ",\"error\":" + (error.empty() ? "null" : json_string(error)) + ",\"topics\":[";
+            for (std::size_t k = 0; k < topics.size(); ++k) {
+                const auto& t = topics[k];
+                o += std::string(k ? "," : "") + "{\"topic\":" + json_string(t.topic) +
+                     ",\"type\":" + json_string(t.type) + ",\"messages\":" + std::to_string(t.messages) +
+                     ",\"envelope\":" + (t.envelope ? "true" : "false") +
+                     ",\"unplayable\":" + (t.unplayable.empty() ? "null" : json_string(t.unplayable)) + "}";
+            }
+            o += "]}";
+            continue;
+        }
+        if (!error.empty()) continue;
+        if (files.size() > 1) std::printf("%s%s\n", i ? "\n" : "", files[i].c_str());
+        std::vector<std::vector<std::string>> rows{{"TOPIC", "TYPE", "MESSAGES"}};
+        for (const auto& t : topics) rows.push_back({t.topic, t.type, std::to_string(t.messages)});
+        print_table(rows);
+        for (const auto& t : topics)
+            if (!t.unplayable.empty())
+                std::printf("  an mcap driver cannot play %s: it %s\n", t.topic.c_str(), t.unplayable.c_str());
+    }
+    if (json) std::printf("%s]\n", o.c_str());
+    return failed ? 1 : 0;
+}
+
 }  // namespace
 
 const char* const kRecUsage =
     "fw rec list [--graph <name>] [--since <time>] [--all] [--json] [--root <project>] [--runtime-dir <dir>]\n"
     "fw rec show <session> [--json] [--root <project>] [--runtime-dir <dir>]\n"
+    "fw rec topics <file.mcap>... [--json]\n"
     "fw rec mv <session> <new name> [--root <project>] [--runtime-dir <dir>]\n"
     "fw rec note <session> <text> [--root <project>] [--runtime-dir <dir>]\n"
     "fw rec recover <session> [--root <project>] [--runtime-dir <dir>]\n"
@@ -1172,15 +1240,15 @@ const char* const kRecUsage =
     "             [--runtime-dir <dir>]\n";
 
 int rec_command(int argc, char** argv, const std::string& default_root) {
-    // How many arguments each takes, options aside; a note's text is the rest of the line
-    static const std::map<std::string, std::size_t> takes = {{"list", 0},    {"show", 1}, {"mv", 2},   {"note", 2},
-                                                             {"recover", 1}, {"rm", 1},   {"prune", 0}};
+    // How many arguments each takes, options aside; a note's text is the rest of the line, and topics takes more files
+    static const std::map<std::string, std::size_t> takes = {{"list", 0}, {"show", 1},    {"topics", 1}, {"mv", 2},
+                                                             {"note", 2}, {"recover", 1}, {"rm", 1},     {"prune", 0}};
     const std::string sub = argc > 0 ? argv[0] : "", command = "rec " + sub;
     const auto wants = takes.find(sub);
     if (wants == takes.end())
         return bad_usage(kRecUsage, "rec",
                          (argc > 0 ? "there is no '" + sub + "'; there are" : std::string("give its subcommand:")) +
-                             " list, show, mv, note, recover, rm and prune");
+                             " list, show, topics, mv, note, recover, rm and prune");
     const std::string lines = internal::usage_lines(kRecUsage, command);
     std::vector<std::string> args;
     std::string root = default_root, graph, runtime_dir;
@@ -1212,16 +1280,19 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
             if (!*v || *end || n < 0)
                 return bad_usage(kRecUsage, command, std::string("--keep ") + v + ": it takes a number of recordings");
             keep = n;
-        } else if (text || (!starts_with(a, "-") && args.size() < wants->second)) args.push_back(a);
+        } else if (text || (!starts_with(a, "-") && (args.size() < wants->second || sub == "topics")))
+            args.push_back(a);
         else return bad_argument(kRecUsage, command, a);
     }
     if (args.size() < wants->second)
         return bad_usage(kRecUsage, command,
-                         args.empty()  ? "name the recording (fw rec list has them)"
-                         : sub == "mv" ? "give its new name"
-                                       : "give the text");
+                         sub == "topics" ? "name the recording's file"
+                         : args.empty()  ? "name the recording (fw rec list has them)"
+                         : sub == "mv"   ? "give its new name"
+                                         : "give the text");
     if (sub == "prune" && !older && !keep)
         return bad_usage(kRecUsage, command, "say what goes: --older-than or --keep");
+    if (sub == "topics") return rec_topics(args, json);
     // Where recordings may be: the project's, FW_RUNTIME_DIR's, the package's runtime folder;
     // --all: every package's runtime folder; --runtime-dir: only that one
     Project p{root, {}};

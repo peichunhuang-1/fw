@@ -30,6 +30,16 @@ struct FileInfo {
 };
 FileInfo read_file(const std::string& path, bool with_attachments);
 
+// What a recording has on one topic, of one type
+struct Topic {
+    std::string topic, type;  // type: the message's, pkg/msg/Name
+    std::uint64_t messages = 0;
+    bool envelope = false;   // fw's cross-box envelopes: the type of what is in them shows only as they are played
+    std::string unplayable;  // why an mcap driver cannot play it; empty: it can
+};
+// Every topic of a finished or a cut-off file, by name; empty with *error when it cannot be read
+std::vector<Topic> topics_of(const std::string& path, std::string* error);
+
 // A writer holds the file (an exclusive flock while it writes)
 bool locked(const std::string& path);
 

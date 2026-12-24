@@ -119,7 +119,7 @@ const std::vector<Command>& commands() {
                      "fw bt export <tree.yaml> [-o <file.xml>] [--json]\n") +
              fw::rec::kTraceUsage,
          ""},
-        {"rec", kRuntime, "list|show|recover|prune|...", "Manage MCAP recordings", rec, fw::rec::kRecUsage,
+        {"rec", kRuntime, "list|show|topics|recover|...", "Manage MCAP recordings", rec, fw::rec::kRecUsage,
          "time: 2026-11-10, 2026-11-10T08:00, or back from now: 30m, 2h, 3d, 1w. session: its name or a unique prefix.\n"
          "Recordings are looked for in the project's out/runs, FW_RUNTIME_DIR's and ~/.local/share/fw/<package>'s\n"
          "(--all: every package's there); --runtime-dir <dir>: only that folder's.\n"},

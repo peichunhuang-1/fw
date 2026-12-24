@@ -123,9 +123,10 @@ public:
         std::vector<ViewHandler> all = with_fws_own();
         in_order(all);
         if (!own_methods(all)) return false;
-        // Keep the resolved handlers on `r` even if a later uses/emits check fails, so `fw spec check --json`
-        // can still return `derived.matrix` for the editor to tick the missing uses/emits cell.
+        // Kept on r even if a later check fails: fw spec check still gives the rows of the handler matrix, where the
+        // editor ticks the missing cell
         r.handlers = std::move(all);
+        r.handlers_resolved = true;
         return every_port_used();
     }
 
@@ -139,22 +140,9 @@ private:
     // An input's role as fw writes it: one not given triggers a class; a BT leaf's is latest
     std::string role(const ScaffoldPort& p) const { return !p.role.empty() ? p.role : bt ? "latest" : "trigger"; }
 
-    // The handlers the kind has (register.hpp, device.hpp), in fw's order
-    std::vector<std::string> kinds() const {
-        if (plugin) return {"data", "serve", "eos", "configure", "activate", "deactivate", "cleanup", "file_changed"};
-        if (device) return {"read", "data", "configure", "activate", "deactivate", "cleanup"};
-        if (stateful) return {"start", "running", "halted", "configure", "activate", "deactivate", "cleanup"};
-        if (bt) return {"tick", "configure", "activate", "deactivate", "cleanup"};
-        if (actuator)
-            return {"data",      "period",    "reply",    "serve",      "emergency",
-                    "safe_stop", "configure", "activate", "deactivate", "cleanup"};
-        return {"data", "sync",      "sync_timeout", "period",     "reply",  "serve",
-                "eos",  "configure", "activate",     "deactivate", "cleanup"};
-    }
-
     // It is a handler of this kind of block; a reply handler names a call port, a serve handler a serve port
     bool known(const ViewHandler& h) {
-        const std::vector<std::string> has = kinds();
+        const std::vector<std::string> has = handler_kinds(kind, actuator);
         const std::string what = plugin     ? "a filesystem plugin"
                                  : device   ? "a device"
                                  : stateful ? "a stateful action"
@@ -187,9 +175,7 @@ private:
         const ViewHandler& h = r.handlers[n];
         for (std::size_t m = 0; m < n; ++m) {
             const ViewHandler& o = r.handlers[m];
-            if (o.kind != h.kind || (h.kind == "data" && o.triggers != h.triggers) || o.call != h.call ||
-                o.serve != h.serve)
-                continue;
+            if (!same_source(o, h)) continue;
             if (h.kind == "data")
                 return no(h.path + "/triggers/0", fmt("'%s' has a data handler already", h.triggers[0].c_str()));
             if (h.kind == "reply" || h.kind == "serve")
@@ -234,7 +220,7 @@ private:
             for (std::size_t j = 0; j < k; ++j)
                 if (h.uses[j].port == u.port) return no(port_at, fmt("'%s' is used twice", u.port.c_str()));
             if (find_call(r.calls, u.port)) {
-                if (is_lifecycle(h.kind) || h.kind == "eos" || h.kind == "safe_stop")
+                if (!may_call(h.kind))
                     return no(port_at, "the end of the data, the lifecycle and SAFE_STOP cannot use a call port");
                 if (u.optional)
                     return no(u.path + "/optional",
@@ -332,13 +318,8 @@ private:
         std::vector<ViewHandler> all = r.handlers;
         for (auto& d : derived_handlers(r, actuator, period)) {
             const bool taken = std::any_of(r.handlers.begin(), r.handlers.end(),
-                                           [&](const ViewHandler& h) {
-                                               return h.kind == d.kind &&
-                                                      (d.kind != "data" || h.triggers == d.triggers) &&
-                                                      h.call == d.call && h.serve == d.serve;
-                                           }) ||
-                               ((device || plugin) && r.handlers_given &&
-                                (d.kind == "configure" || d.kind == "cleanup"));
+                                           [&](const ViewHandler& h) { return same_source(h, d); }) ||
+                               ((device || plugin) && r.handlers_given && is_lifecycle(d.kind));
             if (!taken) all.push_back(std::move(d));
         }
         return all;
@@ -414,10 +395,19 @@ private:
                     if (!sent(o))
                         return no(o.path, fmt("'%s' is sent by no handler: add it to a handler's emits, or remove it",
                                               o.name.c_str()));
-            for (const auto& c : r.calls)
-                if (!used(c.name))
-                    return no(c.path, fmt("'%s' is used by no handler: add it to the uses of the handler that calls it",
-                                          c.name.c_str()));
+            for (const auto& c : r.calls) {
+                if (used(c.name)) continue;
+                const bool callable = std::any_of(all.begin(), all.end(), [&](const ViewHandler& h) {
+                    return may_call(h.kind) && !(h.kind == "reply" && h.call == c.name);
+                });
+                return no(c.path,
+                          callable
+                              ? fmt("'%s' is used by no handler: add it to the uses of the handler that calls it",
+                                    c.name.c_str())
+                              : fmt("nothing calls '%s': give the block a trigger input, a period or a serve port, "
+                                    "whose handler calls it",
+                                    c.name.c_str()));
+            }
         }
         return true;
     }
@@ -472,11 +462,9 @@ private:
                             !r.handlers.empty()
                                 ? "a function has no handlers: give the form class"
                                 : "a function neither calls nor serves: CALLS and SERVES are a class's");
-            if (!as_class) {
-                as_class = true;
-                out.forced_by = !r.handlers.empty() ? "it has handlers"
-                                                    : "it calls or serves: CALLS and SERVES are a class's";
-            }
+            if (services) out.forced_by = "it calls or serves: CALLS and SERVES are a class's";
+            else if (!as_class) out.forced_by = "it has handlers";
+            as_class = true;
         }
         return true;
     }
@@ -699,7 +687,10 @@ private:
                             fmt("'%s' is %s: a BT leaf's inputs are latest; its tree ticks it, not its data",
                                 w->name.c_str(), w->role.c_str()));
             if (!period.empty()) return fail(r.period_path, "--period: a BT leaf is ticked by its tree", "");
-            if (const auto* w = with_role(resources, "write"); kind == "bt_condition" && w)
+            const auto w = std::find_if(resources.begin(), resources.end(), [](const ScaffoldPort& p) {
+                return p.role == "write" || p.role == "read_write";
+            });
+            if (kind == "bt_condition" && w != resources.end())
                 return fail(
                     w->path,
                     fmt("a condition writes nothing ('%s'); a leaf that writes is a bt_action", w->name.c_str()), "");
@@ -744,13 +735,15 @@ private:
             return fail(w->path,
                         "a sync input is paired with another by time stamp: give two or more, or make it trigger", "");
         }
-        // A spec that leaves its form out is a class when more than one thing starts it
-        if (r.from_spec && r.form.empty() && !as_class) {
-            const auto alone = count("trigger") + (inputs.size() == 1 ? unset : 0) + (syncs > 0 ? 1 : 0) +
+        // A spec that leaves its form out is a class when more than one thing starts it; one that says class is told
+        // why it cannot be a function
+        if (r.from_spec && (r.form.empty() || as_class)) {
+            const auto alone = count("trigger") + (as_class || inputs.size() == 1 ? unset : 0) + (syncs > 0 ? 1 : 0) +
                                (period.empty() ? 0 : 1);
             if (alone > 1) {
                 as_class = true;
-                out.forced_by = fmt("%ld things start it", static_cast<long>(alone));
+                if (r.calls.empty() && r.serves.empty())
+                    out.forced_by = fmt("%ld things start it", static_cast<long>(alone));
             }
         }
         // Not given: the only input triggers it; in a class each input does

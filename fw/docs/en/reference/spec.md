@@ -12,9 +12,10 @@ These commands read and write specs:
 | `fw spec check [--json] [--stdin-files]` | Reads a spec from stdin and says how fw would write it, and whether it can; writes nothing |
 | `fw spec show <file>[#<name>] [--json] [--stdin-files]` | Reads a file's registrations as specs; read only |
 | `fw spec list [--json] [--stdin-files]` | Lists every registration and struct of the project |
+| `fw spec apply <file>[#<name>] [--rename <old>=<new>]... [--json] [--edits] [--stdin-files]` | Reads a changed spec from stdin and rewrites an existing registration or struct |
 | `fw spec schema [--json]` | The keys each kind can have; `--json` gives the JSON Schema |
 
-A spec is used to **create new files** and to **read existing ones**; changing an existing file from a spec is not supported yet.
+It has three uses: to **create new files**, to **read existing ones**, and to **change existing ones** (only what differs is rewritten; see [fw spec apply](#fw-spec-apply)).
 
 ## An example
 
@@ -132,7 +133,7 @@ A new file goes where fw puts its kind:
 
 ### Form
 
-- With no `form`: it is a class when it has handlers, calls or serves, is an actuator, or two or more things start it (trigger inputs, a group of sync inputs, `period`); otherwise a function. `fw spec check`'s `derived.form.forced_by` says why.
+- With no `form`: it is a class when it has handlers, calls or serves, is an actuator, or two or more things start it (trigger inputs, a group of sync inputs, `period`); otherwise a function. `fw spec check`'s `derived.form.forced_by` says why it cannot be a function, with `"form": "class"` written out too.
 - **A function**: one function whose parameters are its inputs, resources and outputs, in order. One thing starts it.
 - **A class with one handler**: with `"form": "class"` and no handler for its data, its handler is `operator()`, and its members keep state; `handlers` lists only its lifecycle callbacks and the like.
 - **A class with several handlers**: one handler per thing that starts it. fw writes its own for what the spec leaves out.
@@ -235,7 +236,7 @@ Trigger ports are in `inputs` too, and a handler names them. fw decides which cl
 | `max_inflight` | `MAX_INFLIGHT(n)` | 1 when left out |
 | `timeout` | `TIMEOUT(t)` | 1 s when left out |
 
-Each call port is used by a handler (in its `uses`), and has a `reply` handler for its replies; fw writes `on_<port>_reply` when the spec has none. Only a class calls ([Call connections](../concepts/calls.md)).
+Each call port is used by a handler (in its `uses`; the handlers fw writes itself use every call port), and has a `reply` handler for its replies; fw writes `on_<port>_reply` when the spec has none. Only a class calls ([Call connections](../concepts/calls.md)).
 
 ### Serves (`serve`)
 
@@ -287,7 +288,7 @@ A handler with no `uses` or `emits` uses nothing and sends nothing. The member f
 
 - A handler that uses a call port calls it: its first parameter is `fw::Context&`.
 - The latest inputs `SAFE_STOP` and `ON_HALTED` use are always `fw::Optional`: fw makes them so when `optional` is not given.
-- What starts the block and has no handler gets fw's own: it uses every latest input and resource, and sends every output. A device's `open` and `close` are added only when `handlers` is not given at all.
+- What starts the block and has no handler gets fw's own: it uses every latest input, resource and call port, and sends every output. A device's `open` and `close` and a filesystem plugin's `configure` are added only when `handlers` is not given at all; `"handlers": []` leaves them out.
 - fw orders the handlers itself, whatever the spec's order.
 
 ### Uses (`use`)
@@ -379,7 +380,7 @@ A group a field names but `groups` does not list has the default options; a grou
 | Key | Meaning |
 |---|---|
 | `name` | The constant's name, in capitals. Required |
-| `type` | A primitive type, such as `int32` or `string`. Required |
+| `type` | One of `bool`, `byte`, `char`, `float32`, `float64`, `int8`…`int64`, `uint8`…`uint64`, `string` and `wstring`. Required |
 | `value` | Its value, a JSON literal. Required |
 
 ## The commands
@@ -392,12 +393,14 @@ Reads a spec from stdin. With `--json`, it prints:
 {
   "fw_spec_check": 1,
   "problems": [],
-  "spec": { "fw_spec": "1.2", "kind": "algorithm", "name": "Smooth", "file": "algorithms/Smooth/Smooth.cpp", "form": "function", "...": "..." },
+  "spec": { "fw_spec": "1.3", "kind": "algorithm", "name": "Smooth", "file": "algorithms/Smooth/Smooth.cpp", "form": "function", "...": "..." },
   "derived": {
     "actuator": false,
     "form": { "value": "function", "forced_by": null },
     "signatures": { "Smooth": "void Smooth(const sensor_msgs::msg::Imu& imu, const demo::FilterParams& params, sensor_msgs::msg::Imu& out)" },
-    "matrix": {},
+    "handlers": [{ "kind": "data", "method": "Smooth", "triggers": ["imu"], "uses": [{ "port": "params" }], "emits": ["out"], "always": true }],
+    "can_add": ["eos", "configure", "activate", "deactivate", "cleanup", "safe_stop"],
+    "matrix": { "Smooth": { "imu": ["trigger"], "params": ["optional"], "out": [] } },
     "manifest": { "name": "Smooth", "kind": "algorithm", "inputs": ["..."], "handlers": ["..."], "...": "..." },
     "writes": ["algorithms/Smooth/Smooth.cpp"],
     "build": ["sensor_msgs"]
@@ -410,8 +413,10 @@ Reads a spec from stdin. With `--json`, it prints:
 | `problems` | The first error, if any, then each warning: `severity` (`error` or `warning`), `path` (a JSON pointer into the spec), `message` |
 | `spec` | The spec as fw reads it, with what it decides (`file`, `form`, fw's own handlers). Given back to `fw spec check`, it gives the same result. `null` when there is an error |
 | `derived.actuator` | Whether it is an actuator |
-| `derived.form` | function or class, and what makes it a class |
+| `derived.form` | function or class, and why it cannot be a function |
 | `derived.signatures` | Each function and member function fw writes, as the file has it |
+| `derived.handlers` | Each handler registered, a function itself and `operator()` included, with the keys of a [handler](#handlers-handler). One with `always` true comes from a port, the period or the kind, and appears and goes with it |
+| `derived.can_add` | The kinds of handlers that can still be added (a function becomes a class with one) |
 | `derived.matrix` | For each handler and each port, the cells that may be ticked: a list of `trigger`, `uses`, `optional`, `emits`; an empty list where none may |
 | `derived.manifest` | The block's entry in its package's manifest once built (shaped as `fw manifest`'s `blocks[]`), for what the spec decides: a type given as `cpp` only, a resource's `cow` and `store`, `source` and a ROS port's defaults are left out; a `{cpp}` value is given as it is. Blocks only |
 | `derived.writes` | The files it writes |
@@ -440,9 +445,34 @@ The exit code is 1 with an error, 0 with warnings only. With `--stdin-files`, st
 
 `fw scaffold --spec <file>`, or `--spec -` for stdin, writes the files of a spec and prints what the flags' `fw scaffold` prints (`wrote ...`, `added ...`), with the warnings on stderr; with `--json`, it prints `{"wrote": [...], "added": [...], "left": [...]}` instead. A spec with an error writes nothing, with exit code 1. It takes `--root <project>`; with any other flag it is a usage error.
 
+### fw spec apply
+
+`fw spec apply <file>[#<name>]` reads a changed spec from stdin, compares it with the registration in the file, and rewrites only what differs; the handlers' bodies are always kept, and with no difference the file is left as it is. `fw spec show` gives the spec as it is now.
+
+- The kind, the name, a type's ID and the form (function, class) cannot be changed.
+- A new name is said with `--rename <old>=<new>`; without it, the old one is removed and a new one added. A port's new name is also written in the graphs and tree files that use the block.
+- `fw spec check --edit <file>[#<name>]` checks whether the changed spec can be used, and writes nothing.
+- `--edits` prints the changes it would make (JSON) and writes nothing; `--json` writes the files and prints the same. With `--stdin-files`, stdin reads `{"spec": {...}, "files": {...}, "renames": [{"from": "...", "to": "..."}]}`.
+
+| Field | Content |
+|---|---|
+| `level` | `auto`: all of it is done. `listed`: the registration and the signatures are rewritten, and `todo` lists the places in the bodies to change by hand. `refused`: it cannot be changed so; `problems` says why, and the exit code is 1 |
+| `edits`, `creates` | Each change: the file, the lines and columns it goes from and to, the new text; and the files created |
+| `renames` | The ports and fields renamed |
+| `todo`, `unmodified_notes` | What is left to do by hand, and the files not updated along |
+| `added` | What was added to `CMakeLists.txt` and `package.xml` |
+
 ### fw spec schema
 
-Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-12), each key with its `description`, `x-fw-clause` (its clause) and `x-fw-kinds` (the kinds a spec's key applies to). The property panel is drawn from it.
+Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-12). The editor's pages are drawn from it, so besides its `description` each key has these notes:
+
+| Note | Meaning |
+|---|---|
+| `x-fw-clause` | Its clause |
+| `x-fw-kinds` | The kinds the key applies to |
+| `x-fw-when` | It applies only when these hold: the values of other keys of the same object, or of a path of the spec (starting with `/`). `queue`, for example, is only for an input whose `role` is trigger or sync |
+| `x-fw-values` | Each value of an enum: what it is, and the kinds and conditions it is for |
+| `x-fw-types` | By kind, the types it takes: a type ID, or `params` (a FW_PARAMS structure), `message` (a `.msg`), `wire` (a type that can cross boxes), `srv` (a `.srv`), `service` (a `.srv` or a service struct of the project's own) |
 
 ## Strict and incomplete
 

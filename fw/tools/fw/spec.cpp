@@ -17,6 +17,7 @@
 #include <cstdarg>
 #include <tuple>
 
+#include "block_text.hpp"
 #include "fw/units.hpp"
 
 namespace fw_cli {
@@ -216,8 +217,13 @@ const std::vector<std::string> kKinds = {
     "hardware",  "type",      "enum",        "msg",          "service",        "file_validator"};
 
 // One key of fw_spec. value: string, integer, number, boolean, strings, any, type, cpp, duration, value,
-// field_type, enum:<a|b>, object:<object>, array:<object>. kinds: the spec's own keys only, the kinds it applies to
-// ("*": all).
+// field_type, enum:<a|b>, object:<object>, array:<object>. kinds: the kinds of spec it applies to ("*": all; empty: its
+// object's).
+// when: where else it applies, as x-fw-when says it: "role=trigger|sync", by the value of another key of the object, or
+// of a path of the spec, where * is any item and derived is what fw spec check gives; "!": any other value; ";" between
+// several, which all hold. types: the types a key takes, by kind, as x-fw-types says them: "tf_output=<ID>|<ID>",
+// "*=params". What they say is for the editor to offer; the rules are in scaffold_block.cpp, and check_fw_spec.py holds
+// the two together.
 struct Key {
     const char* object;
     const char* name;
@@ -226,6 +232,8 @@ struct Key {
     const char* clause;
     const char* doc;
     bool required;
+    const char* when = "";
+    const char* types = "";
 };
 const Key kKeys[] = {
     {"spec", "fw_spec", "string", "*", "", "the version the spec is written in, major.minor", true},
@@ -253,12 +261,12 @@ const Key kKeys[] = {
      "a timer: what starts a function with no trigger input; how often a device reads outside a group", false},
     {"spec", "options", "object:options", "algorithm,bt_action,bt_stateful", "OPTIONS(...)", "the block's options",
      false},
-    {"spec", "params", "type", "driver,fs_plugin", "PARAMS(T)", "its parameters' structure", false},
+    {"spec", "params", "type", "driver,fs_plugin", "PARAMS(T)", "its parameters' structure", false, "", "*=params"},
     {"spec", "prefix", "string", "fs_plugin", "PREFIX(\"x\")", "the URI prefix and folder", false},
     {"spec", "one_instance", "boolean", "fs_plugin", "ONE_INSTANCE", "one instance of a file in the whole graph",
      false},
     {"spec", "srv", "type", "ros_service_in,ros_service_out", "the registration's second argument", "the service type",
-     false},
+     false, "", "*=srv"},
     {"spec", "on_error", "string", "ros_service_in", "the registration's third argument",
      "the function that answers when the call fails", false},
     {"spec", "hints", "object:hints", "driver", "", "what only a new file's body uses; not read back", false},
@@ -266,7 +274,8 @@ const Key kKeys[] = {
     {"spec", "fields", "array:field", "params,hardware,type,msg", "FIELD(...), the struct's members", "its fields",
      false},
     {"spec", "groups", "array:group", "params", "GROUP(...)", "its groups", false},
-    {"spec", "wire", "type", "type", "FW_REGISTER_TYPE's third argument", "the .msg it crosses boxes as", false},
+    {"spec", "wire", "type", "type", "FW_REGISTER_TYPE's third argument", "the .msg it crosses boxes as", false, "",
+     "*=message"},
     {"spec", "adapter", "boolean", "type", "rclcpp::TypeAdapter",
      "its TypeAdapter to the wire .msg: in its header when it is new", false},
     {"spec", "view", "object:view", "type", "VIEW(msg, &fn)", "what a tap records of it", false},
@@ -287,22 +296,26 @@ const Key kKeys[] = {
     {"cpp", "cpp", "string", "", "", "C++ as written; only the build checks it", true},
 
     {"input", "name", "string", "", "the port's name", "the port's name", true},
-    {"input", "type", "type", "", "the port's type", "the type it reads", false},
+    {"input", "type", "type", "", "the port's type", "the type it reads", false, "",
+     "ros_output=wire;tf_output=geometry_msgs/msg/TransformStamped|tf2_msgs/msg/TFMessage"},
     {"input", "role", "enum:trigger|latest|sync|inout", "algorithm,bt_action,bt_stateful,bt_condition,device",
      "trigger, latest, sync, inout",
      "trigger: runs it; latest: the newest value; sync: paired by time; inout: a BT leaf's", false},
-    {"input", "queue", "object:queue", "algorithm,fs_plugin", "QUEUE(n, policy)", "its queue", false},
-    {"input", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", false},
+    {"input", "queue", "object:queue", "algorithm,fs_plugin", "QUEUE(n, policy)", "its queue", false,
+     "role=trigger|sync"},
+    {"input", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", false,
+     "role=trigger"},
     {"input", "init", "value", "algorithm,bt_action,bt_stateful,bt_condition,device", "INIT(v)",
-     "its value before any comes", false},
+     "its value before any comes", false, "role=latest"},
     {"input", "coalesce", "boolean", "fs_plugin", "COALESCE", "only the latest matters", false},
     {"input", "optional", "boolean", "algorithm,bt_action,bt_condition", "fw::Optional<const T&>",
-     "a latest input the one handler of a function or operator() may run without (1.1)", false},
+     "a latest input the one handler of a function or operator() may run without (1.1)", false, "role=latest"},
     {"input", "watchdog", "duration", "algorithm", "WATCHDOG(\"port\", t)",
-     "a command's watchdog: SAFE_STOP when none comes for this long", false},
+     "a command's watchdog: SAFE_STOP when none comes for this long", false, "role=trigger;/derived/actuator=true"},
 
     {"output", "name", "string", "", "the port's name", "the port's name", true},
-    {"output", "type", "type", "", "the port's type", "the type it sends", false},
+    {"output", "type", "type", "", "the port's type", "the type it sends", false, "",
+     "ros_input=wire;mcap_driver=wire"},
     {"output", "stream", "integer", "", "STREAM(n)", "a stream: the depth of the queues it feeds", false},
     {"output", "guaranteed", "boolean", "fs_plugin", "GUARANTEED", "it has a value once configure is done", false},
     {"output", "device", "boolean", "algorithm", "SAFE_STOP's EMITS",
@@ -312,15 +325,16 @@ const Key kKeys[] = {
     {"resource", "type", "type", "", "the resource's type", "the resource's type", false},
     {"resource", "access", "enum:read|write|read_write", "", "read, write, read_write",
      "read with others, write alone; read_write is a fw::File's", false},
-    {"resource", "nonblocking", "boolean", "", "NONBLOCKING", "read without waiting for a writer", false},
+    {"resource", "nonblocking", "boolean", "", "NONBLOCKING", "read without waiting for a writer", false,
+     "access=read;type/id=!fw/File"},
 
     {"call", "name", "string", "", "the call port's name", "the call port's name", true},
-    {"call", "srv", "type", "", "the service type", "the service type", true},
+    {"call", "srv", "type", "", "the service type", "the service type", true, "", "*=service"},
     {"call", "max_inflight", "integer", "", "MAX_INFLIGHT(n)", "calls at once", false},
     {"call", "timeout", "duration", "", "TIMEOUT(t)", "how long a reply may take", false},
 
     {"serve", "name", "string", "", "the serve port's name", "the serve port's name", true},
-    {"serve", "srv", "type", "", "the service type", "the service type", true},
+    {"serve", "srv", "type", "", "the service type", "the service type", true, "", "*=service"},
 
     {"handler", "kind",
      "enum:data|sync|sync_timeout|period|eos|configure|activate|deactivate|cleanup|reply|serve|emergency|safe_stop|read|tick|start|running|halted|file_changed",
@@ -328,29 +342,35 @@ const Key kKeys[] = {
      "ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, ON_EMERGENCY, SAFE_STOP, ON_READ, ON_TICK, ON_START, ON_RUNNING, ON_HALTED, ON_FILE_CHANGED",
      "what runs it", true},
     {"handler", "method", "string", "", "&Cls::method", "the member function", false},
-    {"handler", "triggers", "strings", "", "the ports that run it", "the trigger port, or the sync group", false},
-    {"handler", "period", "duration", "algorithm", "ON_PERIOD(t, ...)", "its timer", false},
-    {"handler", "catchup", "boolean", "algorithm", "catchup", "a missed period is run, not skipped", false},
-    {"handler", "timeout", "duration", "algorithm", "SYNC_TIMEOUT(t, ...)", "how long a sync group waits", false},
+    {"handler", "triggers", "strings", "", "the ports that run it", "the trigger port, or the sync group", false,
+     "kind=data|sync|sync_timeout|emergency"},
+    {"handler", "period", "duration", "algorithm", "ON_PERIOD(t, ...)", "its timer", false, "kind=period"},
+    {"handler", "catchup", "boolean", "algorithm", "catchup", "a missed period is run, not skipped", false,
+     "kind=period"},
+    {"handler", "timeout", "duration", "algorithm", "SYNC_TIMEOUT(t, ...)", "how long a sync group waits", false,
+     "kind=sync_timeout"},
     {"handler", "uses", "array:use", "", "USES(...)", "the latest inputs, resources and call ports it uses", false},
     {"handler", "emits", "strings", "", "EMITS(...)", "the outputs it may send", false},
     {"handler", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning",
-     false},
-    {"handler", "call", "string", "algorithm", "CALLS", "the call port whose replies it handles", false},
-    {"handler", "serve", "string", "algorithm,fs_plugin", "SERVES", "the serve port whose requests it handles", false},
+     false, "kind=data|sync|reply|serve"},
+    {"handler", "call", "string", "algorithm", "CALLS", "the call port whose replies it handles", false, "kind=reply"},
+    {"handler", "serve", "string", "algorithm,fs_plugin", "SERVES", "the serve port whose requests it handles", false,
+     "kind=serve"},
 
     {"use", "port", "string", "", "USES(\"port\")", "a latest input, a resource or a call port", true},
     {"use", "optional", "boolean", "", "fw::Optional", "it may run without a value", false},
 
     {"period", "period", "duration", "", "PERIOD(t)", "the period", true},
-    {"period", "catchup", "boolean", "", "catchup", "a missed period is run, not skipped", false},
+    {"period", "catchup", "boolean", "algorithm", "catchup", "a missed period is run, not skipped", false},
 
     {"options", "threads", "integer", "", "THREADS(n)", "its thread budget", false},
     {"options", "reentrant", "boolean", "algorithm", "FW_REENTRANT", "it may run more than once at a time", false},
     {"options", "restart_process", "boolean", "algorithm", "RESTART_PROCESS", "a restart restarts the whole process",
      false},
-    {"options", "sync_exact", "boolean", "algorithm", "SYNC_EXACT", "a sync group pairs equal times only", false},
-    {"options", "sync_slop", "duration", "algorithm", "SYNC_SLOP(t)", "the widest span a sync group pairs", false},
+    {"options", "sync_exact", "boolean", "algorithm", "SYNC_EXACT", "a sync group pairs equal times only", false,
+     "/inputs/*/role=sync"},
+    {"options", "sync_slop", "duration", "algorithm", "SYNC_SLOP(t)", "the widest span a sync group pairs", false,
+     "/inputs/*/role=sync"},
     {"options", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning",
      false},
 
@@ -379,12 +399,82 @@ const Key kKeys[] = {
     {"group", "persist", "enum:ask|never", "", "PERSIST(ask|never)", "whether a change is offered to be kept", false},
     {"group", "apply_immediate", "boolean", "", "APPLY(immediate)", "a proposal applies at once", false},
 
-    {"view", "msg", "type", "", "VIEW(msg, ...)", "the .msg a tap records", true},
+    {"view", "msg", "type", "", "VIEW(msg, ...)", "the .msg a tap records", true, "", "*=message"},
     {"view", "fn", "string", "", "VIEW(..., &fn)", "the function that makes it", true},
 
     {"constant", "name", "string", "", "the constant's name", "the constant's name", true},
-    {"constant", "type", "string", "", "the constant's type", "the constant's type", true},
+    {"constant", "type",
+     "enum:bool|byte|char|float32|float64|int8|uint8|int16|uint16|int32|uint32|int64|uint64|string|wstring", "",
+     "the constant's type", "the constant's type", true},
     {"constant", "value", "value", "", "the constant's value", "the constant's value", true},
+};
+
+// What a value of an enum key is, for the editor's menus: x-fw-values. kinds and when: where it may be chosen, as a
+// Key's
+struct Value {
+    const char* object;
+    const char* name;
+    const char* value;
+    const char* doc;
+    const char* kinds = "";
+    const char* when = "";
+};
+const Value kValues[] = {
+    {"spec", "kind", "algorithm", "computes: an input, a timer or a call starts it"},
+    {"spec", "kind", "bt_action", "a behavior tree's leaf: does its work in one tick"},
+    {"spec", "kind", "bt_stateful", "a behavior tree's leaf whose work takes many ticks: start, running, halted"},
+    {"spec", "kind", "bt_condition", "a behavior tree's leaf: answers yes or no, writes nothing"},
+    {"spec", "kind", "device", "the hardware itself: reads it each period, writes what it is sent"},
+    {"spec", "kind", "driver", "a source with a loop of its own: a sensor's SDK, a socket"},
+    {"spec", "kind", "mcap_driver", "plays a recording's topics (bags://); no code"},
+    {"spec", "kind", "fs_plugin", "files of a kind, read and written through <prefix>://"},
+    {"spec", "kind", "ros_input", "ROS topics into the graph; no code"},
+    {"spec", "kind", "ros_output", "the graph's data out to ROS topics; no code"},
+    {"spec", "kind", "tf_output", "transforms out to /tf; no code"},
+    {"spec", "kind", "ros_service_in", "a ROS service that outside programs call: a block of the graph answers"},
+    {"spec", "kind", "ros_service_out", "an outside ROS service, for the calls of the graph's blocks; no code"},
+    {"spec", "kind", "params", "parameters, read from a YAML file and changed while it runs"},
+    {"spec", "kind", "hardware", "what the robot is made of: its sizes and limits, from robot.yaml"},
+    {"spec", "kind", "type", "a C++ struct that blocks send each other"},
+    {"spec", "kind", "enum", "a list of names, as a type"},
+    {"spec", "kind", "msg", "a ROS message: msg/<Name>.msg"},
+    {"spec", "kind", "service", "a request and its response in C++, for calls between blocks"},
+    {"spec", "kind", "file_validator", "says whether a file of data:// is good, so that a broken one is not loaded"},
+    {"spec", "form", "function", "one function; nothing is kept between two runs"},
+    {"spec", "form", "class", "members keep state between two runs; it may have several handlers"},
+    {"spec", "tile", "checked", "the build checks that no member shares what may change"},
+    {"spec", "tile", "unchecked", "you vouch for it: a tile is only ever replaced whole"},
+    {"input", "role", "trigger", "each new value runs a handler", "algorithm,device"},
+    {"input", "role", "latest", "the newest value, read when a handler runs"},
+    {"input", "role", "sync", "paired with the other sync inputs by time stamp", "algorithm"},
+    {"input", "role", "inout", "read and written: a key of the behavior tree", "bt_action,bt_stateful"},
+    {"resource", "access", "read", "shared with other readers"},
+    {"resource", "access", "write", "alone", "algorithm,bt_action,bt_stateful", "type/id=!fw/File"},
+    {"resource", "access", "read_write", "a file, read and written", "algorithm,bt_action,bt_stateful",
+     "type/id=fw/File"},
+    {"handler", "kind", "data", "a trigger input has a new value"},
+    {"handler", "kind", "sync", "the sync inputs have values of one time"},
+    {"handler", "kind", "sync_timeout", "the sync inputs did not pair in time"},
+    {"handler", "kind", "period", "the block's period has passed"},
+    {"handler", "kind", "eos", "the data has ended: what to send last"},
+    {"handler", "kind", "configure", "once, before the data flows: load, open, allocate"},
+    {"handler", "kind", "activate", "before each start: reset the state"},
+    {"handler", "kind", "deactivate", "when it stops"},
+    {"handler", "kind", "cleanup", "last: release what configure took"},
+    {"handler", "kind", "reply", "a call's reply has come"},
+    {"handler", "kind", "serve", "a request has come"},
+    {"handler", "kind", "emergency", "one input that can stop what writes the device"},
+    {"handler", "kind", "safe_stop", "makes the hardware safe: at a stop, an emergency, a command that does not come"},
+    {"handler", "kind", "read", "each period: read the hardware"},
+    {"handler", "kind", "tick", "the tree ticks the leaf"},
+    {"handler", "kind", "start", "the leaf's first tick"},
+    {"handler", "kind", "running", "each tick after the first, until it is done"},
+    {"handler", "kind", "halted", "the tree stopped it before it was done"},
+    {"handler", "kind", "file_changed", "another program changed its file"},
+    {"queue", "policy", "drop_oldest", "when full, the oldest goes"},
+    {"queue", "policy", "drop_newest", "when full, the new one goes"},
+    {"group", "persist", "ask", "a change is offered to be written to its file"},
+    {"group", "persist", "never", "a change is never written to its file"},
 };
 
 const Key* find_key(const std::string& object, const std::string& name) {
@@ -405,10 +495,25 @@ std::string pointer(const std::string& key) {
 }
 
 // ---- fw spec schema ----
+// Key's when as x-fw-when: {"role":["trigger","sync"],"type/id":{"not":["fw/File"]}}
+std::string when_json(const std::string& when) {
+    std::vector<std::string> all;
+    for (const auto& condition : split(when, ';')) {
+        const auto eq = condition.find('=');
+        const bool other = condition[eq + 1] == '!';
+        std::vector<std::string> values;
+        for (const auto& v : split(condition.substr(eq + (other ? 2 : 1)), '|'))
+            values.push_back(v == "true" ? v : json_string(v));
+        const std::string list = "[" + joined(values, ",") + "]";
+        all.push_back(json_string(condition.substr(0, eq)) + ":" + (other ? "{\"not\":" + list + "}" : list));
+    }
+    return "{" + joined(all, ",") + "}";
+}
 std::string schema_property(const Key& k) {
     const std::string v = k.value;
     std::string s = "{";
-    if (v == "string" || v == "integer" || v == "number" || v == "boolean") s += "\"type\":\"" + v + "\",";
+    if (v == "integer") s += "\"type\":\"integer\",\"minimum\":1,";  // each counts something there is one of at least
+    else if (v == "string" || v == "number" || v == "boolean") s += "\"type\":\"" + v + "\",";
     else if (v == "strings") s += "\"type\":\"array\",\"items\":{\"type\":\"string\"},";
     else if (v.rfind("enum:", 0) == 0) s += "\"enum\":" + strings_json(split(v.substr(5), '|')) + ",";
     else if (v.rfind("object:", 0) == 0) s += "\"$ref\":\"#/$defs/" + v.substr(7) + "\",";
@@ -416,6 +521,15 @@ std::string schema_property(const Key& k) {
     else if (v != "any") s += "\"$ref\":\"#/$defs/" + v + "\",";
     s += "\"description\":" + json_string(k.doc) + ",\"x-fw-clause\":" + json_string(k.clause);
     if (k.kinds[0] != '\0') s += ",\"x-fw-kinds\":" + strings_json(kinds_of(k));
+    if (k.when[0] != '\0') s += ",\"x-fw-when\":" + when_json(k.when);
+    if (k.types[0] != '\0') s += ",\"x-fw-types\":" + when_json(k.types);
+    std::vector<std::string> values;
+    for (const auto& x : kValues)
+        if (std::string(x.object) == k.object && std::string(x.name) == k.name)
+            values.push_back(json_string(x.value) + ":{\"description\":" + json_string(x.doc) +
+                             (x.kinds[0] ? ",\"x-fw-kinds\":" + strings_json(split(x.kinds, ',')) : "") +
+                             (x.when[0] ? ",\"x-fw-when\":" + when_json(x.when) : "") + "}");
+    if (!values.empty()) s += ",\"x-fw-values\":{" + joined(values, ",") + "}";
     return s + "}";
 }
 std::string schema_json() {
@@ -536,7 +650,7 @@ struct Reader {
         if (n["cpp"] && !spelling(n["cpp"], path + "/cpp", *cpp)) return false;
         if (!n["id"] && !(cpp && n["cpp"])) return fail(path, "a type is given by its ID ('id')");
         if (n["id"] && !string(n["id"], path + "/id", id)) return false;
-        if (n["id"] && id.empty()) return fail(path + "/id", "a type ID is not empty");
+        if (n["id"] && id.empty()) return fail(path + "/id", "no type is given: its ID is empty");
         return true;
     }
     // A C++ spelling of a type: one line, no ; or braces, which would end the declaration it goes in
@@ -1244,18 +1358,117 @@ bool read_spec(const std::string& text, BlockRequest& block, StructRequest& stru
     return read_spec_node(doc, block, structure, is_block, out);
 }
 
-// The cells of a class's handler matrix that may be ticked (the editor draws them, it decides none):
-// for each handler, each port: trigger (its own), uses (a latest input, which may be optional; an inout port, not in
-// the lifecycle; a resource), emits (an output, from a handler that sends)
-std::string matrix_json(const BlockRequest& r) {
+std::vector<std::string> port_names(const std::vector<ScaffoldPort>& ports, const char* role = nullptr) {
+    std::vector<std::string> out;
+    for (const auto& p : ports)
+        if (!role || p.role == role) out.push_back(p.name);
+    return out;
+}
+std::vector<std::string> cat(std::vector<std::string> a, const std::vector<std::string>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+// A handler as a spec has it, without its braces
+std::string handler_keys(const ViewHandler& h) {
+    std::vector<std::string> uses;
+    for (const auto& u : h.uses)
+        uses.push_back("{\"port\":" + json_string(u.port) + (u.optional ? ",\"optional\":true" : "") + "}");
+    auto wait = [](const std::string& chrono) {
+        return chrono == "fw::unbounded" ? std::string("\"unbounded\"") : duration_json(chrono);
+    };
+    return "\"kind\":" + json_string(h.kind) + ",\"method\":" + json_string(h.method) +
+           (h.triggers.empty() ? "" : ",\"triggers\":" + strings_json(h.triggers)) +
+           (uses.empty() ? "" : ",\"uses\":[" + joined(uses, ",") + "]") +
+           (h.emits.empty() ? "" : ",\"emits\":" + strings_json(h.emits)) +
+           (h.period.empty() ? "" : ",\"period\":" + duration_json(h.period)) + (h.catchup ? ",\"catchup\":true" : "") +
+           (h.timeout.empty() ? "" : ",\"timeout\":" + duration_json(h.timeout)) +
+           (h.max_wait.empty() ? "" : ",\"max_wait\":" + wait(h.max_wait)) +
+           (h.call.empty() ? "" : ",\"call\":" + json_string(h.call)) +
+           (h.serve.empty() ? "" : ",\"serve\":" + json_string(h.serve));
+}
+
+// A function's or operator()'s one handler, named after the block or operator(): it USES every latest input, inout port
+// and resource, EMITS every output; a BT leaf's ticks, an algorithm's runs on its trigger inputs, its sync group or its
+// timer
+ViewHandler one_handler(const SpecView& v, bool call_operator) {
+    ViewHandler h;
+    h.method = call_operator ? "operator()" : v.name;
+    std::vector<std::string> syncs;
+    for (const auto& p : v.inputs) {
+        if (p.role == "latest" || p.role == "inout") h.uses.push_back({p.name, p.optional, true, ""});
+        if (p.role == "trigger") h.triggers.push_back(p.name);
+        if (p.role == "sync") syncs.push_back(p.name);
+    }
+    for (const auto& x : v.resources) h.uses.push_back({x.name, false, false, ""});
+    for (const auto& o : v.outputs) h.emits.push_back(o.name);
+    h.kind = is_bt_kind(v.kind) ? "tick" : !h.triggers.empty() ? "data" : !syncs.empty() ? "sync" : "period";
+    if (h.kind == "sync") h.triggers = syncs;
+    if (h.kind == "period") {
+        h.period = v.period;
+        h.catchup = v.period_catchup;
+    }
+    return h;
+}
+bool one_handled(const SpecView& v, bool call_operator) { return v.form == "function" || call_operator; }
+
+// A row of the handler matrix. always: a port, the timer or a tree brings it, so fw writes it whether the spec gives it
+// or not; the others are there because the spec gives them (or, of a device or a plugin, gives none)
+struct MatrixRow {
+    ViewHandler handler;
+    bool always;
+};
+std::vector<MatrixRow> matrix_rows(const BlockRequest& r, const SpecView& v, bool actuator) {
+    std::vector<MatrixRow> rows;
+    if (one_handled(v, r.call_operator)) rows.push_back({one_handler(v, r.call_operator), true});
+    const bool writes_device = std::any_of(r.outputs.begin(), r.outputs.end(),
+                                           [](const ScaffoldPort& o) { return o.role == "device"; });
+    const std::vector<ViewHandler> own = derived_handlers(r, actuator, r.period_cpp);
+    for (const auto& h : r.handlers) {
+        // An emergency handler, and SAFE_STOP with no output that writes a device, are the spec's own
+        const bool always = h.kind != "emergency" && (h.kind != "safe_stop" || writes_device) &&
+                            !is_lifecycle(h.kind) && std::any_of(own.begin(), own.end(), [&](const ViewHandler& o) {
+                                return same_source(o, h);
+                            });
+        rows.push_back({h, always});
+    }
+    return rows;
+}
+// The handlers that can still be added: those that no port, timer or tree brings (to a function: it becomes a class)
+std::vector<std::string> can_add(const BlockRequest& r, bool actuator) {
+    if (!applies(*find_key("spec", "handlers"), r.kind)) return {};
+    auto has = [&](const char* kind) {
+        return std::any_of(r.handlers.begin(), r.handlers.end(), [&](const ViewHandler& h) { return h.kind == kind; });
+    };
+    const auto syncs = port_names(r.inputs, "sync");
+    const auto commands = std::count_if(r.inputs.begin(), r.inputs.end(),
+                                        [](const ScaffoldPort& i) { return i.role.empty() || i.role == "trigger"; });
+    std::vector<std::string> kinds;
+    for (const auto& k : handler_kinds(r.kind, actuator)) {
+        const bool can = k == "sync_timeout" ? !syncs.empty()
+                         : k == "eos"        ? r.kind != "fs_plugin" || !r.inputs.empty() || !r.serves.empty()
+                         : k == "emergency"  ? commands > 1  // one input stops it, another commands it
+                                             : is_lifecycle(k) || k == "file_changed";
+        if (can && !has(k.c_str())) kinds.push_back(k);
+    }
+    // SAFE_STOP makes an algorithm one that writes a device: its commands start it, and it has no eos
+    if (r.kind == "algorithm" && !actuator && commands > 0 && syncs.empty() && !has("eos"))
+        kinds.push_back("safe_stop");
+    return kinds;
+}
+
+// The cells of the matrix that may be ticked (the editor draws them, it decides none): for each row, each port:
+// trigger (its own), uses (a latest input, which may be optional; an inout port, not in the lifecycle; a resource; a
+// call port), emits (an output, from a handler that sends). A function takes them all: only optional may be ticked
+std::string matrix_json(const BlockRequest& r, const std::vector<MatrixRow>& handlers, bool function) {
     const bool bt = is_bt_kind(r.kind), device = r.kind == "device";
     std::vector<std::string> rows;
-    for (const auto& h : r.handlers) {
-        const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" ||
-                               h.kind == "cleanup";
-        const bool sends = !lifecycle && h.kind != "emergency" && h.kind != "safe_stop" && h.kind != "read" &&
-                           !(device && h.kind == "data") &&
+    for (const auto& row : handlers) {
+        const ViewHandler& h = row.handler;
+        const bool lifecycle = is_lifecycle(h.kind);
+        const bool sends = !function && !lifecycle && h.kind != "emergency" && h.kind != "safe_stop" &&
+                           h.kind != "read" && !(device && h.kind == "data") &&
                            r.kind != "fs_plugin";  // a plugin's handlers send with ctx.emit
+        const std::vector<std::string> uses = function ? std::vector<std::string>{} : std::vector<std::string>{"uses"};
         std::vector<std::string> cells;
         auto cell = [&](const std::string& port, std::vector<std::string> can) {
             cells.push_back(json_string(port) + ":" + strings_json(can));
@@ -1266,21 +1479,19 @@ std::string matrix_json(const BlockRequest& r) {
         for (const auto& i : r.inputs) {
             const std::string role = !i.role.empty() ? i.role : bt ? "latest" : "trigger";
             cell(i.name, mine(i.name)       ? std::vector<std::string>{"trigger"}
-                         : role == "latest" ? std::vector<std::string>{"uses", "optional"}
+                         : role == "latest" ? cat(uses, {"optional"})
                                             : std::vector<std::string>{});
         }
         for (const auto& e : r.emergencies)
             cell(e.name, mine(e.name) ? std::vector<std::string>{"trigger"} : std::vector<std::string>{});
-        for (const auto& i : r.inouts)
-            cell(i.name, lifecycle ? std::vector<std::string>{} : std::vector<std::string>{"uses"});
-        for (const auto& x : r.resources) cell(x.name, {"uses"});
-        // A call port: the reply handler's trigger; used by what calls it, not by the end of the data, the lifecycle or
-        // SAFE_STOP. A serve port: its serve handler's trigger only.
-        const bool calls = !lifecycle && h.kind != "eos" && h.kind != "safe_stop";
+        for (const auto& i : r.inouts) cell(i.name, lifecycle ? std::vector<std::string>{} : uses);
+        for (const auto& x : r.resources) cell(x.name, uses);
+        // A call port: the reply handler's trigger, and used by what calls it. A serve port: its serve handler's
+        // trigger only.
         for (const auto& c : r.calls) {
             std::vector<std::string> can;
             if (h.kind == "reply" && h.call == c.name) can.push_back("trigger");
-            if (calls) can.push_back("uses");
+            if (may_call(h.kind)) can.push_back("uses");
             cell(c.name, can);
         }
         for (const auto& x : r.serves)
@@ -1415,23 +1626,6 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
             ",\"call_port\":" + (call.empty() ? "null" : json_string(call)) + ",\"serve_port\":" +
             (serve.empty() ? "null" : json_string(serve)) + ",\"emergency\":" + b(emergency) + "}");
     };
-    // A function's or operator()'s one handler: named after the block or operator(); it USES every latest input and
-    // resource, EMITS every output; a BT leaf's ticks, an algorithm's runs on its trigger inputs, its sync group or its
-    // timer
-    if (v.form == "function" || call_operator) {
-        std::vector<ViewUse> uses;
-        std::vector<std::string> triggers;
-        for (const auto& p : v.inputs) {
-            if (p.role == "latest" || p.role == "inout") uses.push_back({p.name, p.optional, true, ""});
-            if (p.role == "trigger") triggers.push_back(p.name);
-        }
-        for (const auto& x : v.resources) uses.push_back({x.name, false, false, ""});
-        const std::string name = call_operator ? "operator()" : v.name;
-        if (bt) handler(name, "bt_tick", {}, uses, outputs, "", false, "", false, "", "");
-        else if (!triggers.empty() || !syncs.empty())
-            handler(name, "data", triggers.empty() ? syncs : triggers, uses, outputs, "", false, "", false, "", "");
-        else handler(name, "period", {}, uses, outputs, v.period, v.period_catchup, "", false, "", "");
-    }
     static const std::map<std::string, std::string> kinds = {{"data", "data"},
                                                              {"sync", "data"},
                                                              {"sync_timeout", "data"},
@@ -1451,14 +1645,14 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
                                                              {"running", "bt_running"},
                                                              {"halted", "bt_halted"}};
     bool watches = false;
-    for (const auto& h : v.handlers) {
+    std::vector<ViewHandler> all = v.handlers;
+    if (one_handled(v, call_operator)) all.insert(all.begin(), one_handler(v, call_operator));
+    for (const auto& h : all) {
         if (h.kind == "file_changed") {
             watches = true;  // the block's watches_file
             continue;
         }
-        const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" ||
-                               h.kind == "cleanup";
-        if (k == "fs_plugin" && lifecycle) continue;  // in the plugin's own thunk table, not the handlers
+        if (k == "fs_plugin" && is_lifecycle(h.kind)) continue;  // in the plugin's own thunk table, not the handlers
         const auto kind = kinds.find(h.kind);
         if (kind == kinds.end()) continue;
         // SAFE_STOP sends what writes a device; a device's read sends every output (no EMITS)
@@ -1516,9 +1710,17 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
         for (const auto& [fn, sig] : out.signatures) sigs.push_back(json_string(fn) + ":" + json_string(sig));
         s += ",\"signatures\":{" + joined(sigs, ",") + "}";
     }
-    if (is_block)
-        s += ",\"matrix\":" + matrix_json(block) +
-             ",\"manifest\":" + manifest_view(block_view(block, out), block.call_operator);
+    if (is_block) {
+        const SpecView v = block_view(block, out);
+        const auto rows = matrix_rows(block, v, out.actuator);
+        std::vector<std::string> handlers;
+        for (const auto& row : rows)
+            handlers.push_back("{" + handler_keys(row.handler) +
+                               ",\"always\":" + std::string(row.always ? "true" : "false") + "}");
+        s += ",\"handlers\":[" + joined(handlers, ",") + "],\"can_add\":" + strings_json(can_add(block, out.actuator)) +
+             ",\"matrix\":" + matrix_json(block, rows, v.form == "function") +
+             ",\"manifest\":" + manifest_view(v, block.call_operator);
+    }
     std::vector<std::string> writes;
     if (!out.file.empty()) writes.push_back(out.file);
     writes.insert(writes.end(), out.more_files.begin(), out.more_files.end());  // a type's .cpp
@@ -1602,16 +1804,6 @@ std::string type_json(const ViewType& t) {
     if (t.id.empty()) return "{\"cpp\":" + json_string(t.cpp) + "}";
     return "{\"id\":" + json_string(t.id) + (t.cpp.empty() ? "" : ",\"cpp\":" + json_string(t.cpp)) + "}";
 }
-std::vector<std::string> port_names(const std::vector<ScaffoldPort>& ports, const char* role = nullptr) {
-    std::vector<std::string> out;
-    for (const auto& p : ports)
-        if (!role || p.role == role) out.push_back(p.name);
-    return out;
-}
-std::vector<std::string> cat(std::vector<std::string> a, const std::vector<std::string>& b) {
-    a.insert(a.end(), b.begin(), b.end());
-    return a;
-}
 // Ports a handler uses; latest: the latest inputs among them, taken as fw::Optional when optional
 std::vector<ViewUse> use_list(const std::vector<std::string>& ports, const std::vector<std::string>& latest = {},
                               bool optional = false) {
@@ -1638,19 +1830,63 @@ ViewHandler handler(const char* kind, const std::string& method, std::vector<std
 }  // namespace
 
 namespace {
+// fw's own handlers use every latest input and resource and send every output: which one needs which is the block's
+// design. Those that data or the timer starts may call each call port too; in a block nothing else starts, its serve
+// handlers may.
+
+// One for each thing that starts an algorithm by itself: a trigger input, the sync group, the timer
+std::vector<ViewHandler> start_handlers(const BlockRequest& r, const std::string& period,
+                                        const std::vector<std::string>& uses, const std::vector<std::string>& outputs) {
+    std::vector<ViewHandler> out;
+    std::vector<std::string> all = uses;
+    for (const auto& c : r.calls) all.push_back(c.name);
+    for (const auto& i : r.inputs)
+        if (i.role.empty() || i.role == "trigger")
+            out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(all), outputs));
+    if (const auto syncs = port_names(r.inputs, "sync"); !syncs.empty())
+        out.push_back(handler("sync", "on_synced", syncs, use_list(all), outputs));
+    if (!period.empty()) {
+        out.push_back(handler("period", "on_period", {}, use_list(all), outputs, period));
+        out.back().catchup = r.period_catchup;
+    }
+    return out;
+}
 // A reply handler for each call port, a serve handler for each serve port
 void services(const BlockRequest& r, const std::vector<std::string>& uses, const std::vector<std::string>& outputs,
               std::vector<ViewHandler>& out) {
+    std::vector<std::string> serving = uses;
+    if (out.empty())
+        for (const auto& c : r.calls) serving.push_back(c.name);
     for (const auto& c : r.calls) {
         out.push_back(handler("reply", "on_" + c.name + "_reply", {}, use_list(uses), outputs));
         out.back().call = c.name;
     }
     for (const auto& s : r.serves) {
-        out.push_back(handler("serve", "on_" + s.name, {}, use_list(uses), outputs));
+        out.push_back(handler("serve", "on_" + s.name, {}, use_list(serving), outputs));
         out.back().serve = s.name;
     }
 }
 }  // namespace
+
+std::vector<std::string> handler_kinds(const std::string& block_kind, bool actuator) {
+    if (block_kind == "fs_plugin")
+        return {"data", "serve", "eos", "configure", "activate", "deactivate", "cleanup", "file_changed"};
+    if (block_kind == "device") return {"read", "data", "configure", "activate", "deactivate", "cleanup"};
+    if (block_kind == "bt_stateful")
+        return {"start", "running", "halted", "configure", "activate", "deactivate", "cleanup"};
+    if (is_bt_kind(block_kind)) return {"tick", "configure", "activate", "deactivate", "cleanup"};
+    if (actuator)
+        return {"data",      "period",    "reply",    "serve",      "emergency",
+                "safe_stop", "configure", "activate", "deactivate", "cleanup"};
+    return {"data", "sync",      "sync_timeout", "period",     "reply",  "serve",
+            "eos",  "configure", "activate",     "deactivate", "cleanup"};
+}
+bool may_call(const std::string& handler_kind) {
+    return !is_lifecycle(handler_kind) && handler_kind != "eos" && handler_kind != "safe_stop";
+}
+bool same_source(const ViewHandler& a, const ViewHandler& b) {
+    return a.kind == b.kind && (a.kind != "data" || a.triggers == b.triggers) && a.call == b.call && a.serve == b.serve;
+}
 
 std::string handler_method(const std::string& block_kind, const ViewHandler& h) {
     const std::string& k = h.kind;
@@ -1700,35 +1936,15 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
         out.push_back(handler("cleanup", "close", {}, {}, {}));
         return out;
     }
-    if (r.kind != "algorithm") return out;
+    if (r.kind != "algorithm" || (!r.as_class && !actuator)) return out;  // a function has none
     const auto uses = cat(latest, resources);
-    auto timer = [&] {
-        if (period.empty()) return;
-        out.push_back(handler("period", "on_period", {}, use_list(uses), outputs, period));
-        out.back().catchup = r.period_catchup;
-    };
-    if (actuator) {
-        if (!r.call_operator)  // operator() takes its one command
-            for (const auto& i : r.inputs)
-                if (i.role != "latest")
-                    out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(uses), outputs));
-        timer();
-        services(r, uses, outputs, out);
-        if (!r.emergencies.empty())
-            out.push_back(
-                handler("emergency", "on_" + r.emergencies[0].name, {r.emergencies[0].name}, use_list(uses), {}));
-        // It may come before any command: its latest inputs are Optional; what it EMITS is the outputs' device
-        out.push_back(handler("safe_stop", "safe_stop", {}, use_list(uses, latest, true), {}));
-        return out;
-    }
-    if (!r.as_class || r.call_operator) return out;  // a function, or operator()
-    for (const auto& i : r.inputs)
-        if (i.role.empty() || i.role == "trigger")
-            out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(uses), outputs));
-    if (const auto syncs = port_names(r.inputs, "sync"); !syncs.empty())
-        out.push_back(handler("sync", "on_synced", syncs, use_list(uses), outputs));
-    timer();
+    if (!r.call_operator) out = start_handlers(r, period, uses, outputs);  // operator() takes its one start source
     services(r, uses, outputs, out);
+    if (!actuator) return out;
+    if (!r.emergencies.empty())
+        out.push_back(handler("emergency", "on_" + r.emergencies[0].name, {r.emergencies[0].name}, use_list(uses), {}));
+    // It may come before any command: its latest inputs are Optional; what it EMITS is the outputs' device
+    out.push_back(handler("safe_stop", "safe_stop", {}, use_list(uses, latest, true), {}));
     return out;
 }
 
@@ -1897,24 +2113,7 @@ std::string spec_json(const SpecView& v) {
     service_list("serves", v.serves);
     if (!v.handlers.empty()) {
         std::vector<std::string> items;
-        for (const auto& h : v.handlers) {
-            std::vector<std::string> uses;
-            for (const auto& u : h.uses)
-                uses.push_back("{\"port\":" + json_string(u.port) + (u.optional ? ",\"optional\":true" : "") + "}");
-            items.push_back("{\"kind\":" + json_string(h.kind) + ",\"method\":" + json_string(h.method) +
-                            (h.triggers.empty() ? "" : ",\"triggers\":" + strings_json(h.triggers)) +
-                            (uses.empty() ? "" : ",\"uses\":[" + joined(uses, ",") + "]") +
-                            (h.emits.empty() ? "" : ",\"emits\":" + strings_json(h.emits)) +
-                            (h.period.empty() ? "" : ",\"period\":" + duration_json(h.period)) +
-                            (h.catchup ? ",\"catchup\":true" : "") +
-                            (h.timeout.empty() ? "" : ",\"timeout\":" + duration_json(h.timeout)) +
-                            (h.max_wait.empty()
-                                 ? ""
-                                 : ",\"max_wait\":" + (h.max_wait == "fw::unbounded" ? std::string("\"unbounded\"")
-                                                                                     : duration_json(h.max_wait))) +
-                            (h.call.empty() ? "" : ",\"call\":" + json_string(h.call)) +
-                            (h.serve.empty() ? "" : ",\"serve\":" + json_string(h.serve)) + "}");
-        }
+        for (const auto& h : v.handlers) items.push_back("{" + handler_keys(h) + "}");
         s += ",\"handlers\":[" + joined(items, ",") + "]";
     }
     if (!v.period.empty())
@@ -2195,9 +2394,8 @@ int spec(int argc, char** argv) {
              (ok || edit_plan.level == "refused") ? out.warnings : decltype(out.warnings){})
             problems.push_back("{\"severity\":\"warning\",\"path\":" + json_string(path) +
                                ",\"message\":" + json_string(message) + "}");
-        const bool partial_matrix = !ok && is_block && !block.handlers.empty();
-        const bool emit_spec = ok || partial_matrix ||
-                               (has_edit && edit_plan.level == "refused" && out.problem.empty());
+        const bool partial = !ok && is_block && block.handlers_resolved;  // the handler matrix, to mend it in
+        const bool emit_spec = ok || partial || (has_edit && edit_plan.level == "refused" && out.problem.empty());
         std::string extra;
         if (has_edit) {
             extra = ",\"level\":" + json_string(edit_plan.level) + ",\"todo\":" + todos_json(edit_plan.todo);
