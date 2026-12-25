@@ -1478,7 +1478,7 @@ function App() {
                     )}
                   </div>
                   <div className="se-field">
-                    <span className="se-field-label">ROS packages added to CMakeLists.txt / package.xml</span>
+                    <span className="se-field-label">Packages added to CMakeLists.txt / package.xml</span>
                     {derived?.build.length ? (
                       derived.build.map((pkg) => (
                         <div key={pkg} className="se-sig-line">

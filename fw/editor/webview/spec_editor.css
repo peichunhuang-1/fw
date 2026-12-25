@@ -1090,6 +1090,10 @@ textarea {
   min-width: 116px;
 }
 
+.se-value-row > .se-input {
+  min-width: 96px;
+}
+
 .se-field-row > .se-input-size {
   flex: 0 0 56px;
 }
@@ -1330,6 +1334,11 @@ textarea {
   min-width: 72px;
   height: var(--ctl-h-sm);
   border-radius: var(--r-sm);
+}
+
+/* Wide enough for a name, and for what an empty value says ("from the file", "C++ expression"): the table scrolls */
+.se-table .se-input-mono {
+  min-width: 144px;
 }
 
 .se-table .se-input-size {
