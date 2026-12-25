@@ -217,8 +217,9 @@ struct SpecResult {
     std::string file;                     // the file it writes, relative to the project
     std::vector<std::string> more_files;  // and the others: a type's .cpp for its view and store
     std::vector<std::string> packages;    // the ROS packages it needs
-    bool actuator = false;                // it writes a device
-    std::string forced_by;                // why it is a class, when a rule makes it one
+    std::vector<std::pair<std::string, std::string>> fw_packages;  // and the fw packages: {cmake_package, cmake_target}
+    bool actuator = false;                                         // it writes a device
+    std::string forced_by;                                         // why it is a class, when a rule makes it one
     // Each function or member function fw writes: its name and its signature as written
     std::vector<std::pair<std::string, std::string>> signatures;
     // What may not build: a type fw cannot name or find the header of. Where, and why.

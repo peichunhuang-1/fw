@@ -145,6 +145,18 @@ struct GainParams {
 }  // namespace pkg_provider
 
 FW_PARAMS(pkg_provider::GainParams, FIELD(gain, DEFAULT(2.0), RANGE(0.0, 100.0), DESC("Amplification gain")))
+
+struct PlainLimits {  // in no namespace: its ID has no ::
+    double high = 1.0;
+};
+FW_PARAMS(PlainLimits, FIELD(high, DEFAULT(1.0)))
+
+namespace pkg_provider {
+struct AmpHardware {
+    double ratio = 1.0;
+};
+}  // namespace pkg_provider
+FW_HARDWARE(pkg_provider::AmpHardware, FIELD(ratio, UNIT("1")))
 """
     )
 
@@ -155,13 +167,15 @@ with open(os.path.join(prov, "algorithms", "amp", "amp.cpp"), "w") as f:
 #include "params/gain_params.hpp"
 
 namespace {
-void amp(const pkg_provider::SensorSample& in, const pkg_provider::GainParams& p, double& out) {
+void amp(const pkg_provider::SensorSample& in, const pkg_provider::GainParams& p, const PlainLimits&,
+         const pkg_provider::AmpHardware&, double& out) {
     out = in.norm() * p.gain;
 }
 }  // namespace
 
 FW_REGISTER_ALGORITHM(amp,
-    INPUTS(("in", pkg_provider::SensorSample, trigger), ("params", pkg_provider::GainParams, latest)),
+    INPUTS(("in", pkg_provider::SensorSample, trigger), ("params", pkg_provider::GainParams, latest),
+           ("limits", PlainLimits, latest), ("hw", pkg_provider::AmpHardware, latest)),
     OUTPUTS(("out", double)))
 """
     )
@@ -430,6 +444,28 @@ ament_package()
 """
     )
 
+# What the editor asks for before it writes (--edits): a block's and a struct's type of another fw package brings that
+# package into the build's two files, as fw scaffold does by itself
+for spec in (
+    {"kind": "params", "name": "P", "fields": [{"name": "limits", "type": "PlainLimits"}]},
+    {
+        "kind": "algorithm",
+        "name": "A",
+        "inputs": [{"name": "s", "type": {"id": "pkg_provider/SensorSample"}, "role": "trigger"}],
+    },
+):
+    text = json.dumps({"fw_spec": "1.3", **spec})
+    for args, what in ((["scaffold", "--spec", "-", "--edits"], "edits"), (["spec", "check", "--json"], "build")):
+        r = subprocess.run(
+            [fw_bin, *args, "--root", cons], input=text, env=installed_env, capture_output=True, text=True
+        )
+        out = json.loads(r.stdout) if r.stdout.strip() else {}
+        if what == "edits":
+            brought = {e["file"] for e in out.get("edits", [])} == {"CMakeLists.txt", "package.xml"}
+        else:
+            brought = out.get("derived", {}).get("build") == ["pkg_provider"]
+        check(brought, f"fw {' '.join(args)} of {spec['name']}, a type of another package: {r.stdout} {r.stderr}")
+
 # Scaffold a block using the installed provider's type!
 r = run(
     [
@@ -466,8 +502,36 @@ check(
 )
 check("<depend>pkg_provider</depend>" in xml_txt, f"consumer package.xml:\n{xml_txt}")
 
+# fw types says which of an installed package's types are its FW_PARAMS and FW_HARDWARE, for the editor's menus: a
+# struct of the project can then have one as a field, which is built below
+r = run([fw_bin, "types", "--json", "--root", cons], env=installed_env)
+said = {t["id"]: t.get("struct") for t in json.loads(r.stdout)["types"] if t["group"] == "pkg_provider"}
+check(
+    said
+    == {
+        "PlainLimits": "params",
+        "pkg_provider::GainParams": "params",
+        "pkg_provider::AmpHardware": "hardware",
+        "pkg_provider/SensorSample": None,
+    },
+    f"fw types: the structs of an installed package: {said}",
+)
+
 # A file validator: the one source of the consumer's types library, which no block calls into
 for spec in (
+    {
+        "kind": "params",
+        "name": "UseParams",
+        "fields": [{"name": "limits", "type": "PlainLimits"}, {"name": "gains", "type": "pkg_provider::GainParams"}],
+    },
+    {
+        "kind": "algorithm",
+        "name": "UseNested",
+        "inputs": [
+            {"name": "tick", "type": {"id": "fw/bool"}, "role": "trigger"},
+            {"name": "params", "type": {"id": "pkg_consumer::UseParams"}, "role": "latest"},
+        ],
+    },
     {"kind": "file_validator", "name": "clean"},
     {
         "kind": "algorithm",

@@ -144,7 +144,7 @@ FW_REGISTER_ALGORITHM(Smooth,
 
 | 鍵 | 意義 |
 |---|---|
-| `id` | 型別 ID，`fw types` 列出的寫法：`fw/float64`、`sensor_msgs/msg/Imu`、`demo/Goal`。FW_PARAMS 與 FW_HARDWARE 結構的 ID 就是 C++ 名稱，例如 `demo::FilterParams` |
+| `id` | 型別 ID，`fw types` 列出的寫法：`fw/float64`、`sensor_msgs/msg/Imu`、`demo/Goal`。FW_PARAMS 與 FW_HARDWARE 結構的 ID 就是 C++ 名稱，例如 `demo::FilterParams`，不在 namespace 裡的只有名稱 |
 | `cpp` | C++ 的寫法，照原樣寫進檔案 |
 
 - 只給 `id` 就夠了：C++ 名稱與 `#include` 由 `fw types` 決定。
@@ -421,7 +421,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 | `derived.manifest` | 這個 block 建置後在套件 manifest 裡的那一筆（`fw manifest` 的 `blocks[]` 的形狀），只給 spec 決定得了的部分：只給 `cpp` 的型別、資源的 `cow` 與 `store`、`source`、ROS 埠的預設值不給；`{cpp}` 的值照原樣放。只有 block 有 |
 | `derived.writes` | 它會寫的檔 |
 | `derived.files` | 各個將寫出檔案的完整文字預覽（`{ "<相對路徑>": "<內容>" }`） |
-| `derived.build` | 型別需要的 ROS 套件，`fw scaffold` 會補進 `CMakeLists.txt` 與 `package.xml` |
+| `derived.build` | 型別需要的 ROS 套件與其他 fw 套件，`fw scaffold` 會補進 `CMakeLists.txt` 與 `package.xml` |
 
 有錯誤時結束碼是 1，只有 warning 時是 0。加 `--stdin-files` 時，從 stdin 讀 `{"spec": {...}, "files": {"<路徑>": "<內容>"}}` 以一併讀入編輯器尚未存檔的標頭與 `.msg`。沒有 `--json` 時，warning 印在 stderr，最後一行說明它會寫哪個檔，或第一個錯誤在哪裡。`fw spec check` 不寫任何檔。
 

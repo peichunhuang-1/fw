@@ -1468,7 +1468,7 @@ test("installedTypes lists an installed package's documented types, sorted, and 
   }
 });
 
-// The Symbol Editor colours a pin by its type's kind; the port takes them alike, and fw types does not say which
+// The Symbol Editor colours a pin by its type's kind; the port takes them alike
 test("typeTag: hardware and params from their header, messages, enums, built-in values and registered types", () => {
   const row = (r: Partial<SpecTypeRow> & { id: string }): SpecTypeRow => ({
     source: "package",
@@ -1494,7 +1494,10 @@ test("typeTag: hardware and params from their header, messages, enums, built-in 
     "hardware",
   );
   assert.equal(typeTag(row({ id: "pkg::Gains", cpp: "pkg::Gains" }), declared), "params");
-  assert.equal(typeTag(row({ id: "other::Limits", cpp: "other::Limits" }), declared), "params"); // another package's
+  // Another package's: fw says what it is, and its name does not
+  assert.equal(typeTag(row({ id: "OrbMatcherParams", struct: "params" }), declared), "params");
+  assert.equal(typeTag(row({ id: "other::Wheels", struct: "hardware" }), declared), "hardware");
+  assert.equal(typeTag(row({ id: "other::Features", cpp: "other::Features" }), declared), "type");
   assert.equal(typeTag(row({ id: "pkg/Pose", wire: "pkg/msg/Pose" }), declared), "message");
   assert.equal(typeTag(row({ id: "geometry_msgs/msg/Twist", source: "ros" }), declared), "message");
   assert.equal(typeTag(row({ id: "pkg/Mode", enum: ["idle", "run"] }), declared), "enum");

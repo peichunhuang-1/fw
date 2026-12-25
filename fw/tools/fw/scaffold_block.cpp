@@ -933,6 +933,7 @@ private:
     int write_file() {
         std::string text = block_text(r, period, watchdogs, types, out);
         out.packages = types.ros_packages;
+        out.fw_packages = types.fw_packages;
         // What does not build is said with flags as with a spec: a TODO_ found only by reading the file is easy to miss
         out.warnings = type_warnings(r, types, listed, root);
         for (auto& w : todo_warnings(r, text, !out.warnings.empty())) out.warnings.push_back(std::move(w));

@@ -471,6 +471,7 @@ private:
         head += standard_includes(request) + "#include \"fw/fw.hpp\"\n";
         for (const auto& i : types.includes) head += i + "\n";
         out.packages = types.ros_packages;
+        out.fw_packages = types.fw_packages;
         out.files.push_back({out.file, head + text});
         if (!write) return true;
         if (!write_files()) return false;
@@ -504,6 +505,7 @@ private:
         std::string bodies;
         const std::string text = struct_text(decls, view_msg, bodies);
         out.packages = types.ros_packages;
+        out.fw_packages = types.fw_packages;
         if (msg && std::find(out.packages.begin(), out.packages.end(), msg->pkg) == out.packages.end())
             out.packages.push_back(msg->pkg);
         out.files.push_back({out.file, text});
