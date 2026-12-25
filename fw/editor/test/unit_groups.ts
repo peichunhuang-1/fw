@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { InternalNode } from "@xyflow/react";
+import { adoptUserNodes } from "@xyflow/system";
 import type { GraphView } from "../shared/protocol";
 import { WORLD_ID } from "../shared/protocol";
 import type { EditResult } from "../src/graph_edits";
@@ -9,7 +10,7 @@ import { addGroup, groupNames, remove, rename, setGroupBlocks, setGroupKey } fro
 import { parseGraph } from "../src/graph_model";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "../src/group_check";
 import { readManifest } from "../src/manifest";
-import { groupLayout } from "../webview/graph/layout";
+import { groupLayout, toFrames, toGroupFrames, toNodes, toPinEdges } from "../webview/graph/layout";
 import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
 import { HEAD } from "./support";
 
@@ -520,6 +521,38 @@ test("Auto layout in a group's tab: the same places each time, its corner where 
   assert.deepEqual(places[1], places[0], "pressed again");
   assert.deepEqual(places[3], places[2]);
   assert.deepEqual(places[2], places[0]);
+});
+
+// docs/plans/issues/2026-12-25-pin-lines-gone-after-auto-layout.md: React Flow measures where a node's ends are once,
+// and keeps that for a new object of the node only when the object says how large the node is
+test("the frames, made again with every change of a node, keep the ends React Flow measured on them", () => {
+  const full = parseGraph(GROUP_GRAPH + "groups:\n  loop: { period: 2ms, blocks: [e, p] }\n", GROUP_MANIFEST).graph!;
+  const graph = groupOnly(full, "loop")!;
+  const pins = groupPins(full, "loop", {});
+  assert.ok(pins.inputs.length > 0 && pins.outputs.length > 0);
+  // As the canvas gives them to React Flow, a block moved between one time and the next
+  const shown = (dx: number) => {
+    const nodes = toNodes(graph, "loop").map((n, i) => ({
+      ...n,
+      position: { x: i * 300 + dx, y: 0 },
+      measured: { width: 200, height: 80 },
+    }));
+    return [
+      ...toFrames(graph, nodes, null, null, new Set()),
+      ...toGroupFrames(graph, nodes, null, new Set(), pins),
+      ...nodes,
+    ];
+  };
+  const lookup = new Map();
+  adoptUserNodes(shown(0), lookup, new Map());
+  // React Flow has measured them all (updateNodeInternals)
+  for (const n of lookup.values()) n.internals.handleBounds = { source: [], target: [] };
+  const { nodesInitialized } = adoptUserNodes(shown(20), lookup, new Map());
+  const lost = [...lookup.values()].filter((n) => !n.internals.handleBounds).map((n) => n.id);
+  assert.deepEqual(lost, [], "a line to a node without its ends is not drawn");
+  assert.ok(nodesInitialized, "and the view is not fitted while a node is not measured");
+  const joined = toPinEdges("loop", pins).every((e) => lookup.has(e.source) && lookup.has(e.target));
+  assert.ok(joined, "the pins' lines run between nodes that are shown");
 });
 
 test("a group's pins sit at their ports' heights, in their order, never closer than a step, the unmeasured last", () => {
