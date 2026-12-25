@@ -1722,6 +1722,11 @@ body,
   gap: var(--sp-1);
   margin-top: var(--sp-1);
 }
+/* In the node's body, under the hardware's entries: in line with them, and as far from the edge as the head's */
+.world > .world-tools {
+  margin-top: 0;
+  padding: 0 var(--sp-3) var(--sp-2);
+}
 .world-tools .world-robot {
   max-width: 224px;
   overflow: hidden;
@@ -1805,6 +1810,10 @@ body,
 }
 
 .world-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-1);
   margin-top: var(--sp-1);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -1814,8 +1823,8 @@ body,
   white-space: normal;
 }
 
-.world-live .tool {
-  margin-left: var(--sp-1);
+.world-live > div {
+  flex-basis: 100%;
 }
 .world-instance {
   margin-top: var(--sp-1);

@@ -783,9 +783,13 @@ textarea {
   background: var(--ui-bg);
 }
 
-.se-matrix {
+/* Every cell draws its own borders (separate, no space between them): collapsed ones belong to the table, and scroll
+   away from under a cell that stays in place. */
+.se-matrix,
+.se-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: var(--text-sm);
 }
 
@@ -822,12 +826,31 @@ textarea {
   font-weight: var(--weight-normal);
 }
 
-.se-matrix tbody tr {
-  transition: background-color var(--dur-fast) var(--ease-out);
+/* A row's highlight (--row) is painted by its cells, once. A theme's can be see-through: a cell that stays in place
+   while the others scroll under it has the page's color below its own, or they and theirs would show through it. */
+.se-matrix tbody tr,
+.se-table tbody tr {
+  --row: transparent;
 }
 
-.se-matrix tbody tr:hover {
-  background: var(--ui-surface-hover);
+.se-matrix tbody tr:hover,
+.se-table tbody tr:hover {
+  --row: var(--ui-surface-hover);
+}
+
+.se-matrix tbody tr.selected,
+.se-table tbody tr.selected {
+  --row: var(--ui-surface-active);
+}
+
+.se-matrix tbody td,
+.se-table tbody td {
+  background: var(--row);
+}
+
+.se-matrix tbody .se-matrix-handler-cell,
+.se-table tbody .se-table-act {
+  background: linear-gradient(var(--row) 0 0), var(--ui-bg);
 }
 
 .se-matrix .se-matrix-handler-cell {
@@ -835,7 +858,6 @@ textarea {
   left: 0;
   z-index: 1;
   min-width: 220px;
-  background: var(--ui-bg);
   text-align: left;
   cursor: pointer;
 }
@@ -850,12 +872,7 @@ textarea {
   box-shadow: inset 0 -2px 0 var(--ui-error);
 }
 
-.se-matrix tbody tr:hover .se-matrix-handler-cell {
-  background: var(--ui-surface-raised);
-}
-
 .se-matrix tr.selected .se-matrix-handler-cell {
-  background: var(--ui-surface-active);
   box-shadow: inset 2px 0 0 var(--ui-accent);
 }
 
@@ -1295,12 +1312,6 @@ textarea {
   font-weight: var(--weight-medium);
 }
 
-.se-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--text-sm);
-}
-
 .se-table th,
 .se-table td {
   border-bottom: 1px solid var(--ui-border);
@@ -1311,14 +1322,6 @@ textarea {
 
 .se-table tbody tr:last-child td {
   border-bottom: none;
-}
-
-.se-table tbody tr {
-  transition: background-color var(--dur-fast) var(--ease-out);
-}
-
-.se-table tbody tr:hover td {
-  background: var(--ui-surface-hover);
 }
 
 .se-table .se-input,
@@ -1354,10 +1357,6 @@ textarea {
   padding: var(--sp-2);
 }
 
-.se-table tr.selected td {
-  background: var(--ui-surface-active);
-}
-
 .se-table tr.selected td:first-child {
   box-shadow: inset 2px 0 0 var(--ui-accent);
 }
@@ -1368,7 +1367,8 @@ textarea {
   text-align: right !important;
   position: sticky;
   right: 0;
-  background: var(--ui-bg);
+  z-index: 1;
+  border-left: 1px solid var(--ui-border); /* the columns that go under it are cut here */
 }
 
 .se-table th.se-table-act {
