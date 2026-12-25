@@ -131,6 +131,7 @@ const text = (s: TreeSession, selector: string) => s.probe({ action: "text", sel
       () => h.cursor(),
       (t) => t === ms(700),
     );
+    await tab.probe({ action: "click", selector: '#details-toggle[aria-expanded="false"]' });
     await until(
       "its details",
       () => text(tab, "#node-live"),

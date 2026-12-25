@@ -93,7 +93,7 @@ npm run manual
 7. **框的增刪改名**：「New box」新增佔位框；雙擊框名改名；點標題列按 Delete 刪框連同裡面的 block，Cmd+Z 復原。
 8. **跨框連線**：虛線，游標移上去上方顯示 `Crosses boxes: serialized`。
 9. **規則標示**（`21_rule_marks`、`10_cycle`）：出問題的 block、連線、埠變紅或變黃，徽章數字移上去看訊息；右上角按鈕列出全部，點一項會移到該位置並選取。
-10. **詳情**：點一個 block，右下顯示處理函式的 triggers、USES、EMITS。
+10. **詳情**：點一個 block，右上角的 Details 列顯示它的名稱；點開後列出處理函式的 triggers、USES、EMITS。
 11. **自動排版**：「Auto layout」後每個框一條橫帶，不重疊。
 
 ## 連線高亮與欄內順序
@@ -102,7 +102,7 @@ npm run manual
 
 1. **高亮節點**：游標移到 block 上，它進出的線變粗、浮到節點之上，其他線變淡；移開恢復。
 2. **高亮埠**：游標移到一個埠上，只有那個埠的線變粗。
-3. **高亮連線**：游標移到一條線上，只有它變粗。
+3. **高亮連線**：游標移到一條線上，只有它變粗。幾條線很靠近時，變粗的是離游標最近的那條，點下去選取的也是它；線疊在一起時（同一個輸出的幾條線剛出埠處），提示寫 `1 of n lines here`，在原處再點換下一條。
 4. **選取**：點一個 block 或一條線，游標移開後高亮還在；點空白處恢復。
 5. **不擋操作**：高亮時仍能從被線壓住的埠拉新連線，拉線途中其他線不變淡。
 6. **欄內順序**：開檔或按「Auto layout」後，`add_N` 排在 `scale_N` 的正右方，後段的線不交叉（`add` 在檔案裡的順序和 `scale` 相反）。
@@ -127,7 +127,7 @@ npm run manual
 
 1. **從面板插入**（S6b）：把面板的 `positive` 拖到 `Sequence` 的兩個子節點之間，出現插入位置的提示，放開後插在那裡；leaf 卡片底下不是放置位置（leaf 沒有子節點）。
 2. **拖動調換**（S6b）：在 `Sequence` 底下把 `SubTree` 拖到 `Fallback` 前面，順序對調、文字跟著改；Cmd+Z 一次回到原樣，兩個視圖的選取一起跟著動。
-3. **資料視圖拉線**（S6c）：切到 `Data`，從鍵 `x` 拉線到第 1 步新插入的 `positive` 的 `x` 埠，文字寫成 `x: "{x}"`；在它的面板把 `x` 改成 `{y}`，出現隱含的鍵 `y`，選取後在面板的角色選單選 `blackboard`，`y` 寫進 `blackboard:`。
+3. **資料視圖拉線**（S6c）：切到 `Data`，從鍵 `x` 拉線到第 1 步新插入的 `positive` 的 `x` 埠，文字寫成 `x: "{x}"`；點開右上角的 Details 列，在面板把 `x` 改成 `{y}`，出現隱含的鍵 `y`，選取後在面板的角色選單選 `blackboard`，`y` 寫進 `blackboard:`。
 4. **主題**（S6b–S6d）：切換淺色與深色主題，卡片、狀態色、淡色、選取框、連線都要看得清楚。
 5. **真實執行時兩個分頁的顏色**（S6d、S6e）：在有 ROS 的機器上開 `23_tree` 按 Run，雙擊 `nav` 開樹分頁（分頁標題 `23_nav.tree.yaml — nav`，工具列的實例選單選中它）。節點依狀態上色；`positive` 成功後 `Fallback` 底下的 `AlwaysSuccess` 沒被 tick 到，顯示淡色；大圖上 `nav` 的外框是根的狀態，名稱右邊的小點是根的上一個結果。資料視圖選鍵 `x` 時面板有值、寫入次數與框時鐘的秒數。
 6. **雙擊 SubTree 綁定子實例**（S6d）：在上一步的樹分頁雙擊 `SubTree`，開 `23_check.tree.yaml`，標題是 `— nav/check`，顏色是子樹那一份；從檔案總管直接開同一檔則不綁定（實例選單顯示 `Not bound to an instance`）。
@@ -153,9 +153,9 @@ npm run manual
 
 7. **+ input / + output**：工具列在兩個視圖都有。加一個 `trigger` 輸入，問 depth 與 policy；文字裡多一行 `{ type: ..., mode: trigger, queue: { depth: ..., policy: ... } }`，資料視圖出現 ▶ 鍵卡片，可直接拉線到 leaf 的埠。
 8. **sync**：加第一個 `sync` 輸入時接著問 slop 或 exact，加第二個不再問（只有一個 sync 輸入時 `fw check` 會報錯，屬正常）；把兩個的 mode 都改成 `latest` 後，文字裡的 `sync:` 消失。
-9. **詳情面板**：點 ▶ 鍵，改 type 會先確認；改 mode、depth、policy、init 不確認，文字只動那一行。角色選單改成 `blackboard`、再改回 `tree input` 時會確認並重問 mode。
-10. **沒有選取時**：點畫布空白處，右側是 tick 與 sync 面板。tick 打 `abc` 被擋；打 `100ms` 寫進 `tick: { period: 100ms }`，清空後拿掉。
-11. **Problems 跳轉**：再加兩個 sync 輸入，然後在文字裡刪掉 `sync:` 那一行，點 Problems 裡關於 sync 的那一項：回到畫布、取消選取、sync 欄位標亮並取得焦點。
+9. **詳情面板**：點 ▶ 鍵，點開右上角的 Details 列（之後選別的也開著，直到收起）。改 type 會先確認；改 mode、depth、policy、init 不確認，文字只動那一行。角色選單改成 `blackboard`、再改回 `tree input` 時會確認並重問 mode。
+10. **沒有選取時**：點畫布空白處，Details 列寫 `tick and sync`，點開是 tick 與 sync 面板。tick 打 `abc` 被擋；打 `100ms` 寫進 `tick: { period: 100ms }`，清空後拿掉。
+11. **Problems 跳轉**：再加兩個 sync 輸入，然後在文字裡刪掉 `sync:` 那一行，點 Problems 裡關於 sync 的那一項：回到畫布、取消選取、收合的面板自己打開，sync 欄位標亮並取得焦點。
 12. **拉到空白處**：從 leaf 的輸入埠拉到資料視圖的空白處放開，選單沒有「a tree output」；選「a tree input」後照第 7 步的問答，鍵直接接上。
 13. **大圖跟著變**：同時開 `23_tree` 的大圖，在樹分頁加一個輸出（不存檔），大圖上 `nav` 多一個埠。
 14. **主題**：淺色與深色主題下，「+ input」「+ output」按鈕、tick / sync 面板、標亮的欄位都要看得清楚。

@@ -12,7 +12,7 @@ import {
   writeLayoutText,
 } from "../src/layout";
 import type { EdgeFocus } from "../webview/edge_focus";
-import { edgesInFocus, focusOf } from "../webview/edge_focus";
+import { clickedLine, edgesInFocus, focusOf, lineAt } from "../webview/edge_focus";
 import { autoLayout } from "../webview/elk_layout";
 import { freeSpot, NEW_NODE } from "../webview/free_spot";
 import {
@@ -34,40 +34,13 @@ import {
   shownZoom,
 } from "../webview/lens_math";
 import type { Point, Rect } from "../webview/ortho_route";
-import { keptRoute, orthoRoute, routeAll, STUB } from "../webview/ortho_route";
+import { keptRoute, orthoRoute, pathPoints, roundedPath, routeAll, STUB } from "../webview/ortho_route";
 
 test("focus: a node, a port, an edge, and several at once", () => {
   const edges = [
-    {
-      id: "a.o -> b.i",
-      from: "a.o",
-      to: "b.i",
-      source: "a",
-      sourcePort: "o",
-      target: "b",
-      targetPort: "i",
-      crossesBoxes: false,
-    },
-    {
-      id: "a.p -> c.i",
-      from: "a.p",
-      to: "c.i",
-      source: "a",
-      sourcePort: "p",
-      target: "c",
-      targetPort: "i",
-      crossesBoxes: false,
-    },
-    {
-      id: "b.o -> c.j",
-      from: "b.o",
-      to: "c.j",
-      source: "b",
-      sourcePort: "o",
-      target: "c",
-      targetPort: "j",
-      crossesBoxes: false,
-    },
+    { id: "a.o -> b.i", source: "a", sourceHandle: "o", target: "b", targetHandle: "i" },
+    { id: "a.p -> c.i", source: "a", sourceHandle: "p", target: "c", targetHandle: "i" },
+    { id: "b.o -> c.j", source: "b", sourceHandle: "o", target: "c", targetHandle: "j" },
   ];
   const ids = (focus: EdgeFocus[]) => [...edgesInFocus(edges, focus)].sort();
   assert.deepEqual(ids([{ kind: "node", id: "a" }]), ["a.o -> b.i", "a.p -> c.i"], "out of it");
@@ -109,6 +82,86 @@ test("focus: a clicked line stays lit while the mouse is on other things; a sele
     [],
     "nothing selected: nothing lit, the clicked line is gone with its selection",
   );
+});
+
+test("the line the mouse is on: the nearest, and what is lit until another is nearer by more than a hand shakes", () => {
+  const across = (id: string, y: number) => ({
+    id,
+    points: [
+      { x: 0, y },
+      { x: 100, y },
+    ],
+  });
+  // As React Flow gives them, the one drawn last first: 8 px apart, both under the mouse between them
+  const lines = [across("b", 8), across("a", 0)];
+  const on = (y: number, prefer?: (string | null)[], zoom = 1) => lineAt(lines, { x: 50, y }, zoom, prefer)?.id;
+  assert.equal(on(1), "a", "the nearest, not the one on top");
+  assert.equal(on(7), "b");
+  assert.equal(on(4.4, ["a", null]), "a", "in the middle what is lit stays");
+  assert.equal(on(3.6, ["b", null]), "b");
+  assert.equal(on(4.6, ["a", null]), "b", "until another is nearer by more than 1 px");
+  assert.equal(on(5, ["a", null], 0.4), "a", "px of the screen: zoomed out the same 2 px are less than one");
+  assert.equal(on(4, [null, "a"]), "a", "nothing lit: the selected one of those as near");
+  assert.equal(on(50, []), "b", "beside both");
+  assert.equal(lineAt(lines, { x: 500, y: 1 }, 1)?.id, "a", "a line ends where its last point is");
+  assert.equal(lineAt([], { x: 0, y: 0 }, 1), null);
+});
+
+test("lines that lie on each other: clicks select them in turn, and only where they do", () => {
+  // Out of one port together, apart from x = 50 on
+  const fork = (id: string, y: number) => ({
+    id,
+    points: [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 50, y },
+      { x: 100, y },
+    ],
+  });
+  const lines = [fork("c", 60), fork("b", 30), fork("a", 1)];
+  const clicks = (p: Point, zoom = 1) => {
+    const seen: string[] = [];
+    let selected: string | null = null;
+    for (let i = 0; i < 4; i++) {
+      const at = lineAt(lines, p, zoom, [selected])!;
+      selected = clickedLine(at, selected);
+      seen.push(selected);
+    }
+    return seen.join("");
+  };
+  assert.equal(clicks({ x: 20, y: 3 }), "cbac", "on the trunk: each, and round again");
+  assert.equal(clicks({ x: 80, y: 28 }), "bbbb", "past it one line alone: it stays selected");
+  assert.equal(clicks({ x: 50, y: 20 }), "cbcb", "where two of the three still run together");
+  // Where they part, the outer two are farther from each other than from the one between them: all three all the same
+  const ray = (id: string, y: number) => ({
+    id,
+    points: [
+      { x: 0, y: 0 },
+      { x: 10, y },
+    ],
+  });
+  const parting = [ray("x", -1.2), ray("y", 0), ray("z", 1.2)];
+  for (const lit of ["x", "y", "z"])
+    assert.deepEqual(lineAt(parting, { x: 10, y: 0.3 }, 1, [lit]), { id: lit, here: ["x", "y", "z"] });
+  assert.deepEqual(lineAt(lines, { x: 80, y: 0 }, 1)?.here, ["a"]);
+  const at = lineAt(lines, { x: 20, y: 0 }, 1, ["b"])!;
+  assert.deepEqual(at, { id: "b", here: ["c", "b", "a"] }, "the order stays, whichever is lit");
+  assert.equal(clickedLine(at, null), "b", "the first click selects what is lit");
+  assert.equal(clickedLine(at, "c"), "b", "so does one with another selected");
+});
+
+test("a line's points, read back from the path it is drawn as, are where it runs", () => {
+  assert.deepEqual(pathPoints("M 0 0 L 92 0 Q 100 0 100 8 L 100 60"), [
+    { x: 0, y: 0 },
+    { x: 92, y: 0 },
+    { x: 98, y: 2 },
+    { x: 100, y: 8 },
+    { x: 100, y: 60 },
+  ]);
+  const route = orthoRoute({ x: -10.5, y: 0 }, { x: 200, y: 60.25 }, null, null);
+  const back = pathPoints(roundedPath(route));
+  assert.deepEqual([back[0], back[back.length - 1]], [route[0], route[route.length - 1]]);
+  assert.equal(back.length, 2 + 3 * (route.length - 2), "both ends, and three for each corner");
 });
 
 test("the layout file: sorted whole numbers; anything else reads as nothing", () => {

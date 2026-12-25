@@ -439,6 +439,8 @@ export type FromWebview =
   | { type: "setResourceOption"; resource: string; key: string }
   | { type: "answer"; id: number; value: unknown }; // tests only
 
+/** Of a connection: a point of the page it runs through, and the connection that is on top there */
+export type LinePoint = { x: number; y: number; on: string | null };
 export type Probe =
   | { action: "count"; selector: string }
   | { action: "text"; selector: string }
@@ -453,6 +455,8 @@ export type Probe =
   | { action: "onCanvas"; selector: string } // all of it inside the canvas's area
   | { action: "click"; selector: string }
   | { action: "clickAt"; selector: string } // as a hand: on whatever is on top at its middle; says what that was
+  | { action: "mouse"; x: number; y: number; click?: boolean } // as a hand, on whatever is on top at a point of the page
+  | { action: "lines" } // of each connection, by its id, points along it on the page (LinePoint)
   | { action: "dblclick"; selector: string }
   | { action: "drag"; from: string; to: string } // the mouse, from one element's middle to another's
   | { action: "dragBy"; from: string; dx: number; dy: number }

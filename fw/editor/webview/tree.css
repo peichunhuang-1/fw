@@ -176,6 +176,12 @@
   max-width: 100%;
 }
 
+/* Beside its bar is the canvas, and its panel scrolls by itself */
+.tree-side > .details-stack {
+  pointer-events: none;
+  overflow: visible;
+}
+
 .tree-side:empty {
   display: none;
 }

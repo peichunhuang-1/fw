@@ -1,7 +1,7 @@
 // The panels around the canvas: the problems, crashes, parameters, thread budget, Run and the target, and the
-// hints shown while a line is drawn or pointed at
+// hint shown while a line is drawn
 import { Panel, useConnection } from "@xyflow/react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useContext, useEffect, useState } from "react";
 import { Icon } from "../../../shared/icons";
 import type { ParamsResult, PendingGroup } from "../../shared/pending_view";
@@ -544,26 +544,5 @@ function TargetSwitch() {
           : "In the simulated world, the robot's hardware the world's",
       )}
     </span>
-  );
-}
-
-// By the mouse, not in a corner of the canvas: there it went under the toolbar, which a run makes wider. It opens
-// toward the middle of the window, so that it is never cut by the window's edge.
-export function EdgeHint({ at, lines }: { at: { x: number; y: number }; lines: string[] }) {
-  const left = at.x > window.innerWidth / 2;
-  const up = at.y > window.innerHeight / 2;
-  const GAP = 14;
-  const style: CSSProperties = {
-    left: left ? undefined : at.x + GAP,
-    right: left ? window.innerWidth - at.x + GAP : undefined,
-    top: up ? undefined : at.y + GAP,
-    bottom: up ? window.innerHeight - at.y + GAP : undefined,
-  };
-  return (
-    <div id="edge-hint" className="edge-hint" style={style}>
-      {lines.map((l, i) => (
-        <div key={i}>{l}</div>
-      ))}
-    </div>
   );
 }

@@ -1,12 +1,13 @@
 // Lets the tests look at the real page. The page only listens when the extension runs in test mode.
-import type { Probe } from "../shared/protocol";
+import type { LinePoint, Probe } from "../shared/protocol";
 
+type Point = { x: number; y: number };
 const middle = (e: Element) => {
   const r = e.getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 };
 
-function mouse(type: string, at: { x: number; y: number }, target: EventTarget, buttons = 1) {
+function mouse(type: string, at: Point, target: EventTarget, buttons = 1) {
   target.dispatchEvent(
     new MouseEvent(type, {
       bubbles: true,
@@ -23,15 +24,39 @@ function mouse(type: string, at: { x: number; y: number }, target: EventTarget, 
 const frame = () => new Promise((r) => requestAnimationFrame(r));
 
 // A press where it is: detail counts the clicks, as the system does (2 for a double-click's second press)
-function press(target: Element, detail: number) {
-  const at = middle(target);
+function press(target: Element, detail: number, at = middle(target)) {
   const options = { bubbles: true, cancelable: true, view: window, clientX: at.x, clientY: at.y, button: 0, detail };
   target.dispatchEvent(new MouseEvent("mousedown", { ...options, buttons: 1 }));
   target.dispatchEvent(new MouseEvent("mouseup", { ...options, buttons: 0 }));
 }
 
+// As a hand moves it there: React tells what the mouse goes onto and leaves by the element it comes from
+let mouseOn: Element | null = null;
+function moveTo(at: Point): Element | null {
+  const from = mouseOn?.isConnected ? mouseOn : null;
+  const on = document.elementFromPoint(at.x, at.y);
+  const options = { bubbles: true, cancelable: true, view: window, clientX: at.x, clientY: at.y };
+  if (from !== on) {
+    from?.dispatchEvent(new MouseEvent("mouseout", { ...options, relatedTarget: on }));
+    on?.dispatchEvent(new MouseEvent("mouseover", { ...options, relatedTarget: from }));
+  }
+  on?.dispatchEvent(new MouseEvent("mousemove", options));
+  return (mouseOn = on);
+}
+
+const LINE_STEPS = 60;
+function linePoints(line: Element): LinePoint[] {
+  const path = line.querySelector<SVGPathElement>(".react-flow__edge-path")!;
+  const toPage = path.getScreenCTM()!;
+  return Array.from({ length: LINE_STEPS + 1 }, (_, i) => {
+    const { x, y } = path.getPointAtLength((path.getTotalLength() * i) / LINE_STEPS).matrixTransform(toPage);
+    const on = document.elementFromPoint(x, y)?.closest(".react-flow__edge")?.getAttribute("data-id") ?? null;
+    return { x, y, on };
+  });
+}
+
 // What React Flow listens to: down on the element, moves and up where the mouse is
-async function drag(from: Element, to: { x: number; y: number }) {
+async function drag(from: Element, to: Point) {
   const start = middle(from);
   mouse("mousedown", start, from);
   await frame();
@@ -98,6 +123,19 @@ export async function answerProbe(probe: Probe): Promise<unknown> {
     const m = middle(on);
     await paletteDrop(item, m.x, m.y);
     return true;
+  }
+  if (probe.action === "mouse") {
+    const on = moveTo(probe);
+    if (on && probe.click) {
+      press(on, 1, probe);
+      const at = { clientX: probe.x, clientY: probe.y };
+      on.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, detail: 1, ...at }));
+    }
+    return on !== null;
+  }
+  if (probe.action === "lines") {
+    const lines = document.querySelectorAll(".react-flow__edge:not(.edge-lit):not(.edge-raised)");
+    return Object.fromEntries(Array.from(lines, (line) => [line.getAttribute("data-id"), linePoints(line)]));
   }
   const all = document.querySelectorAll<HTMLElement>(probe.selector);
   const first = all[0];

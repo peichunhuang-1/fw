@@ -445,6 +445,12 @@ body,
   stroke: var(--ui-accent);
 }
 
+/* The band along a line that takes the mouse: 20px as React Flow has it, and 14px on the screen where the canvas is
+   zoomed out (--zoom: edge_pick.tsx). Where bands overlap the nearest line has it. */
+.react-flow__edge-interaction {
+  stroke-width: max(20px, calc(14px / var(--zoom, 1)));
+}
+
 .react-flow__node.selected > .block,
 .react-flow__node.selected > .uri {
   border-color: var(--ui-accent);
@@ -1106,6 +1112,11 @@ body,
   align-items: flex-end;
   gap: var(--sp-2);
   min-height: 0;
+  pointer-events: none; /* beside the bar is the canvas */
+}
+
+.details-stack > * {
+  pointer-events: all;
 }
 
 .details-toggle {
@@ -1711,6 +1722,11 @@ body,
   gap: var(--sp-1);
   margin-top: var(--sp-1);
 }
+/* In the node's body, under the hardware's entries: in line with them, and as far from the edge as the head's */
+.world > .world-tools {
+  margin-top: 0;
+  padding: 0 var(--sp-3) var(--sp-2);
+}
 .world-tools .world-robot {
   max-width: 224px;
   overflow: hidden;
@@ -1794,6 +1810,10 @@ body,
 }
 
 .world-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-1);
   margin-top: var(--sp-1);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -1803,8 +1823,8 @@ body,
   white-space: normal;
 }
 
-.world-live .tool {
-  margin-left: var(--sp-1);
+.world-live > div {
+  flex-basis: 100%;
 }
 .world-instance {
   margin-top: var(--sp-1);

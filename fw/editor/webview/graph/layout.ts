@@ -126,6 +126,11 @@ export function boxOfNode(graph: GraphView, id: string): string | null {
 
 type Rect = { x: number; y: number; width: number; height: number };
 
+// A frame is another object with every change of a node. Without measured, ReactFlow forgets where it found the frame's
+// ends (the pins) and measures them again; a new object that comes between the measuring and the render that shows it
+// leaves the frame without ends for good, and no line is drawn to it. When the pins move, PinSide has them measured.
+const sizeOf = ({ width, height }: Rect) => ({ width, height, measured: { width, height } });
+
 // The frame of a box is what is in it, with a margin and its title; the file and the layout hold no place for it. A box
 // with nothing in it sits below the others.
 // side: how far a group's outline is from its blocks at the left and the right. lines: by box, the lines from one of its
@@ -211,8 +216,7 @@ export function toFrames(
       id,
       type: "box",
       position: { x: r.x, y: r.y },
-      width: r.width,
-      height: r.height,
+      ...sizeOf(r),
       zIndex: -1,
       dragHandle: ".box-head",
       connectable: false,
@@ -290,8 +294,7 @@ export function toGroupFrames(
       id: GROUP_ID + id,
       type: "group",
       position: { x: r.x, y: r.y },
-      width: r.width,
-      height: r.height,
+      ...sizeOf(r),
       zIndex: -1,
       dragHandle: ".group-head", // as a box's: its title carries its blocks
       connectable: false,
