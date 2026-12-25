@@ -9,9 +9,10 @@ import type { EditResult } from "../src/graph_edits";
 import { addGroup, groupNames, remove, rename, setGroupBlocks, setGroupKey } from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "../src/group_check";
+import { carriedRoutes } from "../src/layout";
 import { readManifest } from "../src/manifest";
 import { groupLayout, toFrames, toGroupFrames, toNodes, toPinEdges } from "../webview/graph/layout";
-import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
+import { foldGroups, groupOnly, groupPins, movedAsOne, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
 import { HEAD } from "./support";
 
 const GROUP_MANIFEST = (() => {
@@ -442,6 +443,38 @@ test("a group folds into one node with the ports chosen for it and those joined 
   assert.deepEqual(places[0].slice(0, 2), [700, 20], "where it was asked to be");
   assert.deepEqual(places[1], places[0]);
   assert.deepEqual(places[2], places[0]);
+});
+
+test("a group moved as one keeps its lines and its view; its blocks moved apart, or a line to outside, do not", () => {
+  const edges = [
+    { id: "in", source: "a", target: "b" },
+    { id: "out", source: "b", target: "x" },
+  ];
+  const routes: Record<string, [number, number][]> = {
+    in: [
+      [10, 10],
+      [20, 30],
+    ],
+    out: [
+      [30, 30],
+      [90, 90],
+    ],
+  };
+  const before = { a: { x: 0, y: 0 }, b: { x: 20, y: 20 }, x: { x: 90, y: 90 } };
+  const go = (a: number, b: number) => ({ a: { x: a, y: 5 }, b: { x: 20 + b, y: 25 }, x: { x: 0, y: 0 } });
+  const carried = (after: typeof before) => carriedRoutes([["a", "b", "gone"]], edges, routes, before, after);
+  assert.deepEqual(carried(go(100, 100)), {
+    in: [
+      [110, 15],
+      [120, 35],
+    ],
+  });
+  assert.deepEqual(carried(go(100, 130)), {});
+  const shown = Object.entries(before).map(([id, position]) => ({ id, position }));
+  const now = (after: typeof before) => (["a", "b"] as const).map((id) => ({ id, ...after[id] }));
+  assert.deepEqual(movedAsOne(shown, now(go(100, 100))), { dx: 100, dy: 5 });
+  assert.equal(movedAsOne(shown, now(go(100, 130))), null, "apart");
+  assert.equal(movedAsOne(shown, now(before)), null, "not moved");
 });
 
 test("Auto layout in a group's tab: the same places each time, its corner where it was", async () => {

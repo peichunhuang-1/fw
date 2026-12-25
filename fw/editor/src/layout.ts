@@ -17,6 +17,29 @@ export interface Placed {
   edges: Routes;
 }
 
+// The lines that go with a set of nodes moved as one, each set from the same place to another: those between two of its
+// nodes, moved as far. A set whose nodes moved apart keeps none: another of them may be in a line's way.
+export function carriedRoutes(
+  sets: string[][],
+  edges: { id: string; source: string; target: string }[],
+  routes: Routes,
+  before: Positions,
+  after: Positions,
+): Routes {
+  const out: Routes = {};
+  for (const set of sets) {
+    const ids = set.filter((id) => id in before);
+    if (ids.length === 0 || ids.some((id) => !(id in after))) continue;
+    const by = ids.map((id) => [after[id].x - before[id].x, after[id].y - before[id].y]);
+    const [dx, dy] = by[0];
+    if (by.some(([x, y]) => Math.abs(x - dx) > 0.5 || Math.abs(y - dy) > 0.5)) continue;
+    for (const e of edges)
+      if (routes[e.id] && ids.includes(e.source) && ids.includes(e.target))
+        out[e.id] = routes[e.id].map(([x, y]) => [x + dx, y + dy]);
+  }
+  return out;
+}
+
 const sortedNodes = (nodes: Positions): Positions =>
   Object.fromEntries(
     Object.keys(nodes)

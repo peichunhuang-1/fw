@@ -69,5 +69,5 @@ edges:
 - 把 block 拖到節點上：加入 group
 - 點節點：詳情面板，可修改設定，或按 `Remove group` 只刪除 group（成員保留）
 - 選取節點按 Delete：刪除 group 與它的所有成員，以及成員的連線
-- 雙擊節點：開啟 group 的分頁，只顯示成員與成員之間的連線；這裡的 **Auto layout** 只重排成員，group 在圖上的位置不變。在這裡 block 拖到哪裡都只是移動；點 block，在詳情面板按 `Take out` 移出 group
+- 雙擊節點：開啟 group 的分頁，只顯示成員與成員之間的連線；這裡的 **Auto layout** 只重排成員，group 在圖上的位置不變；反過來，在圖上移動 group 或按 Auto layout，分頁裡的排列與連線也不變。在這裡 block 拖到哪裡都只是移動；點 block，在詳情面板按 `Take out` 移出 group
 - 在 group 分頁決定對外的 port：把成員的輸入拉到外框左側的 `+`、輸出拉到右側的 `+`，它就出現在節點上；選取那條線按 Delete 即收回。已連到 group 外的 port 一定顯示（斜體），要先刪掉外面的連線。接點對齊它所接的 port 的高度，跟著 block 沿側邊移動；分頁的 Auto layout 把接點當作外框側邊的 port 一起排，讓它們的線不穿過其他 block。這項選擇存在圖的 `.layout.json`，不在圖檔裡
