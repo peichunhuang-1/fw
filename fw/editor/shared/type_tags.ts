@@ -1,7 +1,7 @@
-// What kind of type a row of fw types is, for the Symbol Editor to colour it (no VS Code imports). Only the editor tells
-// them apart: a port takes a FW_HARDWARE, a FW_PARAMS, a message and a registered type alike, and fw types lists them
-// alike. A row of this project's package names the header that declares it, and its macro there says which of
-// FW_HARDWARE / FW_PARAMS it is; one of another package is a FW_PARAMS (or FW_HARDWARE) when its ID is its C++ name.
+// What kind of type a row of fw types is, for the Symbol Editor to colour it and for the menus that take one kind only
+// (no VS Code imports). A row of this project's package names the header that declares it, and its macro there says
+// which of FW_HARDWARE / FW_PARAMS it is, built or not; one of a built package says it itself (struct). The ID does not
+// tell: a struct in no namespace has an ID without ::, and a registered type can have one with it.
 import type { SpecTypeRow, TypeTag } from "./spec_protocol";
 
 export const TYPE_TAG_LABEL: Record<TypeTag, { short: string; title: string }> = {
@@ -26,11 +26,11 @@ export function declaredParams(text: string): Map<string, "hardware" | "params">
 export function typeTag(row: SpecTypeRow, declared: ReadonlyMap<string, "hardware" | "params">): TypeTag {
   const known = declared.get(row.cpp ?? row.id) ?? declared.get(row.id);
   if (known) return known;
+  if (row.struct) return row.struct;
   if (row.enum && row.enum.length > 0) return "enum";
   if (row.wire) return "message";
   if (row.source === "fw") return "value";
   if (row.source === "ros" || row.id.includes("/msg/")) return "message";
-  if (row.id.includes("::") && !row.id.includes("/")) return "params";
   return "type";
 }
 

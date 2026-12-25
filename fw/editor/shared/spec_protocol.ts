@@ -296,6 +296,7 @@ export interface SpecTypeRow {
   cpp: string | null;
   header: string | null;
   enum: string[] | null;
+  struct?: "params" | "hardware"; // a built package's FW_PARAMS or FW_HARDWARE
   // What kind of type it is, for the editor to colour it only (shared/type_tags.ts): the extension adds it, fw types
   // does not say it, and a port takes every kind alike
   tag?: TypeTag;

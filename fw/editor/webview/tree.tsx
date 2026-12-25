@@ -1215,7 +1215,8 @@ function KeyDetails({ dataKey: key, tree }: { dataKey: DataKey; tree: TreeView }
             id="field-key-mode"
             label="mode"
             value={mode}
-            options={INPUT_MODES.map((m) => [m.value, `${m.label}: ${m.description}`])}
+            options={INPUT_MODES.map((m) => [m.value, m.label])}
+            note={INPUT_MODES.find((m) => m.value === mode)?.description}
             onSet={setPort("mode")}
           />
           {queued(mode) && (
@@ -1510,12 +1511,14 @@ function Choose({
   label,
   value,
   options,
+  note,
   onSet,
 }: {
   id: string;
   label: string;
   value: string;
   options: [string, string][];
+  note?: string; // what the one chosen means: a line of its own, as the menu would cut it
   onSet: (v: string) => void;
 }) {
   const readOnly = useContext(ReadOnlyContext);
@@ -1535,6 +1538,7 @@ function Choose({
           </option>
         ))}
       </select>
+      {note && <span className="tree-field-label">{note}</span>}
     </label>
   );
 }

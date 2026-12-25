@@ -279,6 +279,7 @@ cases = [
     ),
     # Fields: FieldTypes and their values (fw_spec 1.2)
     (spec("type", "T", fields=[{"name": "x", "type": "double"}]), "/fields/0/type", "'double' is not a FieldType"),
+    (spec("type", "T", fields=[{"name": "x", "type": "int[]"}]), "/fields/0/type", "'int[]' is not a FieldType"),
     (spec("type", "T", fields=[{"name": "x", "type": "float64[0]"}]), "/fields/0/type", "its sizes are [] or [N]"),
     (spec("type", "T", fields=[{"name": "x", "type": "float64[3"}]), "/fields/0/type", "its sizes are [] or [N]"),
     (

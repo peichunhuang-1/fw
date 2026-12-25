@@ -6,7 +6,8 @@
 //       msg/*.msg, and the .msg types of the ROS environment (share/<pkg>/msg under AMENT_PREFIX_PATH). With --json,
 //       also lists services (ROS share/<pkg>/srv/*.srv and the project's own service structs with Request/Response).
 //       Each with its group, its .msg form (none: it cannot cross boxes), and its C++ name and header when known; a
-//       type of this project's package has its header only when it is registered in a header file.
+//       type of this project's package has its header only when it is registered in a header file. A built package's
+//       FW_PARAMS or FW_HARDWARE says so ("struct": params or hardware): its ID, a C++ name, does not.
 #include "cli.hpp"
 
 namespace fw_cli {
@@ -73,6 +74,7 @@ std::string types_json(const std::vector<TypeRow>& rows, const std::vector<Servi
         if (!r.cmake_package.empty())
             out += ",\"cmake_package\":" + fw::json_string(r.cmake_package) +
                    ",\"cmake_target\":" + opt(r.cmake_target);
+        if (!r.structure.empty()) out += ",\"struct\":" + fw::json_string(r.structure);
         out += "}";
     }
     out += "\n],\"services\":[";
@@ -176,6 +178,9 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
             errors.push_back(p.manifest_path + ": " + e.what());
             continue;
         }
+        std::map<std::string, std::string> structures;  // of the types below, those that are FW_PARAMS or FW_HARDWARE
+        for (const auto& s : m["params"])
+            structures[s["type"].as<std::string>("")] = s["hardware"].as<bool>(false) ? "hardware" : "params";
         for (const auto& t : m["types"]) {
             const std::string id = t["name"].as<std::string>("");
             if (id.empty()) continue;
@@ -198,6 +203,7 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
                 r.is_enum = true;
                 for (const auto& v : t["enum"]) r.enum_names.push_back(v.as<std::string>());
             }
+            if (const auto s = structures.find(id); s != structures.end()) r.structure = s->second;
             add(std::move(r));
         }
     }

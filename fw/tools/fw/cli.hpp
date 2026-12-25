@@ -276,6 +276,7 @@ struct TypeRow {
     std::vector<std::string> enum_names;
     bool is_enum = false;
     std::string cmake_package = {}, cmake_target = {};  // non-empty for installed external fw packages
+    std::string structure = {};  // params or hardware: a built package's FW_PARAMS or FW_HARDWARE
 };
 // The rows ScaffoldTypes::own takes: a project's own types and those of installed fw packages
 inline void ScaffoldTypes::know(const TypeRow& t) {

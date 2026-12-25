@@ -125,7 +125,10 @@ bool field_shape(const std::string& type, FieldShape& out, std::string& why) {
         i = close + 1;
     }
     if (out.scalar()) return true;
-    // A type ID: <package>/<Name>, <package>/msg/<Name>, or a FW_PARAMS struct's C++ name, its ID
+    // A type ID: <package>/<Name>, <package>/msg/<Name>, or a FW_PARAMS struct's C++ name, its ID, in a namespace or in
+    // none. C++'s own names are no IDs: float64 is meant where double is written.
+    static const std::set<std::string> cpp_names = {"int",  "long",     "short",  "double", "float",
+                                                    "char", "unsigned", "signed", "auto",   "void"};
     auto parts = [&](const std::string& sep) {
         std::size_t at = 0, n = 0;
         for (;; ++n) {
@@ -135,7 +138,9 @@ bool field_shape(const std::string& type, FieldShape& out, std::string& why) {
             at = next + sep.size();
         }
     };
-    if (out.base.find('/') != std::string::npos ? parts("/") : out.base.find("::") != std::string::npos && parts("::"))
+    if (out.base.find('/') != std::string::npos    ? parts("/")
+        : out.base.find("::") != std::string::npos ? parts("::")
+                                                   : is_identifier(out.base) && !cpp_names.count(out.base))
         return true;
     why = fmt(
         "'%s' is not a FieldType: bool, string, int8..int64, uint8..uint64, float32, float64 or a type ID, then [] or [N]",
@@ -1726,8 +1731,10 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
     writes.insert(writes.end(), out.more_files.begin(), out.more_files.end());  // a type's .cpp
     std::vector<std::string> files_kv;
     for (const auto& [rel, content] : out.files) files_kv.push_back(json_string(rel) + ":" + json_string(content));
+    std::vector<std::string> build = out.packages;
+    for (const auto& [p, _] : out.fw_packages) build.push_back(p);
     return s + ",\"writes\":" + strings_json(writes) + ",\"files\":{" + joined(files_kv, ",") +
-           "},\"build\":" + strings_json(out.packages) + "}";
+           "},\"build\":" + strings_json(build) + "}";
 }
 }  // namespace
 
@@ -2261,9 +2268,10 @@ int scaffold_spec(int argc, char** argv) {
             for (const auto& p : out.packages)
                 if (p != "rosidl_default_generators") deps.push_back(p);
             needs = plan_message_build(resolved_root, out.file, deps, unsaved, build_changes);
-        } else if (!out.packages.empty() || out.ros_build) {
+        } else if (!out.packages.empty() || !out.fw_packages.empty() || out.ros_build) {
             ScaffoldTypes st;
             st.ros_packages = out.packages;
+            st.fw_packages = out.fw_packages;
             st.ros = out.ros_build;
             st.image = out.image_build;
             needs = plan_build_needs(resolved_root, st, unsaved, build_changes);

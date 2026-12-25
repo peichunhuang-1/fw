@@ -144,7 +144,7 @@ The type of a port, a resource, a service and `params` is an object:
 
 | Key | Meaning |
 |---|---|
-| `id` | The type ID as `fw types` lists it: `fw/float64`, `sensor_msgs/msg/Imu`, `demo/Goal`. A FW_PARAMS or FW_HARDWARE structure's ID is its C++ name, such as `demo::FilterParams` |
+| `id` | The type ID as `fw types` lists it: `fw/float64`, `sensor_msgs/msg/Imu`, `demo/Goal`. A FW_PARAMS or FW_HARDWARE structure's ID is its C++ name, such as `demo::FilterParams`; one in no namespace has its name alone |
 | `cpp` | Its C++ spelling, written into the file as it is |
 
 - `id` alone is enough: `fw types` gives the C++ name and the `#include`.
@@ -421,7 +421,7 @@ Reads a spec from stdin. With `--json`, it prints:
 | `derived.manifest` | The block's entry in its package's manifest once built (shaped as `fw manifest`'s `blocks[]`), for what the spec decides: a type given as `cpp` only, a resource's `cow` and `store`, `source` and a ROS port's defaults are left out; a `{cpp}` value is given as it is. Blocks only |
 | `derived.writes` | The files it writes |
 | `derived.files` | Full text preview of each file it writes (`{ "<relative path>": "<content>" }`) |
-| `derived.build` | The ROS packages its types need, which `fw scaffold` adds to `CMakeLists.txt` and `package.xml` |
+| `derived.build` | The ROS packages and other fw packages its types need, which `fw scaffold` adds to `CMakeLists.txt` and `package.xml` |
 
 The exit code is 1 with an error, 0 with warnings only. With `--stdin-files`, stdin reads `{"spec": {...}, "files": {"<path>": "<text>"}}` so unsaved headers and `.msg` files in the editor are included. Without `--json`, the warnings go to stderr, and the last line says which file it writes, or where the first error is. `fw spec check` writes no file.
 
