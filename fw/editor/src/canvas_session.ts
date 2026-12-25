@@ -15,7 +15,7 @@ import type { GraphEditor } from "./graph_editor";
 import type { EditResult } from "./graph_edits";
 import { minimalChange } from "./graph_edits";
 import type { Exposed, Placed, Routes } from "./layout";
-import { layoutPath, LayoutWriter, readLayoutFile, writeLayoutText } from "./layout";
+import { carriedRoutes, layoutPath, LayoutWriter, readLayoutFile, writeLayoutText } from "./layout";
 import type { Manifest } from "./manifest";
 import type { Choice, TypeRow } from "./new_block";
 
@@ -120,6 +120,10 @@ export abstract class CanvasSession<ToPage> {
   // A node's id in the layout file, from its id on the canvas; null: one the file does not keep
   protected layoutId(id: string): string | null {
     return id;
+  }
+  // The nodes that have a tab of their own, by tab: moved together, they keep the lines between them
+  protected ownTabs(): string[][] {
+    return [];
   }
 
   get panelCount(): number {
@@ -246,26 +250,31 @@ export abstract class CanvasSession<ToPage> {
 
   protected moved(nodes: { id: string; x: number; y: number }[]) {
     this.fixPositions();
+    const before = { ...this.layout };
     for (const n of nodes) {
       const id = this.layoutId(n.id);
       if (id !== null) this.layout[id] = { x: n.x, y: n.y };
     }
     // A line drawn for where a node was no longer stands
     const ids = new Set(nodes.map((n) => n.id));
-    for (const e of this.edgesNow()) if (ids.has(e.source) || ids.has(e.target)) delete this.routes[e.id];
+    const edges = this.edgesNow();
+    const carried = carriedRoutes(this.ownTabs(), edges, this.routes, before, this.layout);
+    for (const e of edges) if (ids.has(e.source) || ids.has(e.target)) delete this.routes[e.id];
+    Object.assign(this.routes, carried);
     this.keepLayout();
     this.reparse();
   }
 
   // The page places every node (ELK, with the sizes it measured) and draws the lines; what it did not place, which it
-  // had not shown yet, is placed here as before
+  // had not shown yet, is placed here as before. What a tab of its own shows goes along as it is, its lines too.
   protected autoLayout(nodes: { id: string; x: number; y: number }[], routes: Routes) {
+    const before = { ...this.positionsNow(), ...this.layout };
     this.layout = {};
     for (const n of nodes) {
       const id = this.layoutId(n.id);
       if (id !== null) this.layout[id] = { x: n.x, y: n.y };
     }
-    this.routes = { ...routes };
+    this.routes = { ...carriedRoutes(this.ownTabs(), this.edgesNow(), this.routes, before, this.layout), ...routes };
     this.reparse();
     this.fixPositions();
     this.keepLayout();

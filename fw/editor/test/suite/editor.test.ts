@@ -785,6 +785,51 @@ suite("graph editor", () => {
     }
   });
 
+  test("the graph's Auto layout leaves the tab of a sub-graph it places, and its layout file, as they are", async () => {
+    const dir = path.join(root, "graphs", "subgraphs");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `l${++counter}.subgraph.yaml`);
+    fs.writeFileSync(
+      file,
+      "version: 1\nblocks:\n  e: { device: Encoder }\n  a: { algorithm: Arm }\nedges:\n  - e.angle -> a.joint\n",
+    );
+    const inside = vscode.Uri.file(file);
+    const layout = JSON.stringify({ version: 1, nodes: { e: { x: 700, y: 500 }, a: { x: 500, y: 900 } } });
+    fs.writeFileSync(layoutOf(inside), layout);
+    try {
+      const { uri, session } = await open(
+        HEAD + `      rig: { subgraph: subgraphs/${path.basename(file)} }\n      t: { driver: ticker }\n`,
+      );
+      await until(
+        "the instance",
+        () => count(session, node("rig")),
+        (n) => n === 1,
+      );
+      await session.probe({ action: "dblclick", selector: `${node("rig")} .block-head` });
+      const api = await editorApi();
+      const own = (await until("its tab", () => api.session(inside)))!;
+      await until(
+        "its blocks",
+        () => count(own, node("a")),
+        (n) => n === 1,
+      );
+      await settled();
+      const look = async () => [
+        await own.probe({ action: "rect", selector: node("e") }),
+        await own.probe({ action: "rect", selector: node("a") }),
+        (await linesOf(own))["e.angle -> a.joint"].map((p) => [p.x, p.y]),
+      ];
+      const before = await look();
+      await session.probe({ action: "click", selector: "#auto-layout" });
+      await until("laid out", () => fs.existsSync(layoutOf(uri)));
+      await settled();
+      assert.deepEqual(await look(), before);
+      assert.equal(fs.readFileSync(layoutOf(inside), "utf8"), layout);
+    } finally {
+      for (const f of [file, layoutOf(inside)]) fs.rmSync(f, { force: true });
+    }
+  });
+
   test("a drop goes in the box it lands in; outside of them it asks for a new box", async () => {
     const TWO =
       "version: 1\nros_distro: humble\nboxes:\n  one:\n    blocks: {}\n  two:\n    blocks:\n      a: { algorithm: fw/Not }\n";
@@ -2536,6 +2581,68 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.equal(await place(session, "t"), t0, "the rest stays");
     assert.equal(await place(session, "loop:loop"), l0, "and so does the group's node");
     assert.equal(await textOf(uri), text);
+  });
+
+  // How the group's tab looks on the page: its nodes, and the line inside it with every turn, to the pixel
+  const lookOf = async (s: GraphSession) => {
+    const rect = async (id: string) => (await s.probe({ action: "rect", selector: node(id) }, "loop")) as Rect;
+    const line = (await linesOf(s, "loop"))["e.angle -> a.joint"] ?? [];
+    return [await rect("e"), await rect("a"), ...line].map((p) => [Math.round(p.x), Math.round(p.y)]);
+  };
+  const sameLook = (a: number[][], b: number[][]) =>
+    a.length === b.length && a.every((p, i) => Math.abs(p[0] - b[i][0]) <= 2 && Math.abs(p[1] - b[i][1]) <= 2);
+
+  test("the graph's Auto layout, and a drag of the group's node, leave the group's tab as it is: places, lines and view", async () => {
+    const { uri, session } = await open(
+      LOOP + "  - t.tick -> a.joint\ngroups:\n  loop: { period: 2ms, blocks: [e, a] }\n",
+    );
+    await paletteReady(session);
+    // The line inside with a turn of its own, which nothing but a layout would give it; the group far from where the
+    // graph's Auto layout puts it
+    await until(
+      "its node",
+      () => count(session, loop),
+      (n) => n === 1,
+    );
+    await openTab(session);
+    await session.probe({ action: "click", selector: "#auto-layout" }, "loop");
+    type Kept = { nodes: Record<string, { x: number; y: number }>; edges: Record<string, [number, number][]> };
+    const kept = () => JSON.parse(fs.existsSync(layoutOf(uri)) ? fs.readFileSync(layoutOf(uri), "utf8") : "{}") as Kept;
+    const id = "e.angle -> a.joint";
+    const first = await until("its line kept", kept, (l) => !!l.edges?.[id]);
+    const [s, t] = [first.edges[id][0], first.edges[id].at(-1)!];
+    const dip = Math.max(s[1], t[1]) + 160;
+    const away = ([x, y]: [number, number]): [number, number] => [x + 900, y + 700];
+    const nodes = Object.fromEntries(
+      Object.entries(first.nodes).map(([n, p]) => [n, n === "t" ? p : { x: p.x + 900, y: p.y + 700 }]),
+    );
+    const line = [s, [s[0] + 20, s[1]], [s[0] + 20, dip], [t[0] - 20, dip], [t[0] - 20, t[1]], t] as [number, number][];
+    fs.writeFileSync(layoutOf(uri), JSON.stringify({ version: 1, nodes, edges: { [id]: line.map(away) } }));
+    await until(
+      "the group far away",
+      () => placeIn(session, "e"),
+      (p) => !!p && Math.abs(p[0] - nodes.e.x) < 1,
+    );
+    await session.probe({ action: "click", selector: ".react-flow__controls-fitview" }, "loop");
+    await settled();
+    const [look, at] = [await lookOf(session), (await placeIn(session, "e"))!];
+    const same = async (what: string) => {
+      await until(
+        `${what}: the group elsewhere`,
+        () => placeIn(session, "e"),
+        (p) => !!p && Math.abs(p[0] - at[0]) + Math.abs(p[1] - at[1]) > 20,
+      );
+      await settled();
+      const now = await lookOf(session);
+      assert.ok(sameLook(now, look), `${what}: ${JSON.stringify(look)} -> ${JSON.stringify(now)}`);
+      assert.equal((await until("its line kept", kept, (l) => !!l.edges?.[id])).edges[id].length, line.length, what);
+    };
+    await session.probe({ action: "click", selector: "#auto-layout" });
+    await same("Auto layout");
+    at.splice(0, 2, ...(await placeIn(session, "e"))!);
+    await intoView(session, "loop:loop");
+    await session.probe({ action: "dragBy", from: `${loop} .block-head`, dx: 60, dy: 40 });
+    await same("a drag");
   });
 
   // docs/plans/issues/2026-12-25-pin-lines-gone-after-auto-layout.md

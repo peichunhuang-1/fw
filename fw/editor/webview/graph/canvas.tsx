@@ -33,6 +33,7 @@ import {
   isLoopId,
   LOOP_ID,
   loopGroup,
+  movedAsOne,
   unfoldIds,
   unfoldMoves,
 } from "../group_view";
@@ -246,6 +247,12 @@ export function Canvas({
   }
 
   useEffect(() => {
+    // The group moved in the graph: its tab shows its blocks where it showed them
+    const went = focus === null || refit.current ? null : movedAsOne(nodesRef.current, graph.blocks);
+    if (went) {
+      const { x, y, zoom } = flow.getViewport();
+      void flow.setViewport({ x: x - went.dx * zoom, y: y - went.dy * zoom, zoom });
+    }
     setNodes((previous) => keepState(previous, toNodes(graph, focus)));
     setEdges((previous) => {
       const selected = new Set(previous.filter((e) => e.selected).map((e) => e.id));

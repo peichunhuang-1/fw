@@ -2970,6 +2970,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return this.lastGraph?.edges ?? [];
   }
 
+  protected override ownTabs(): string[][] {
+    return (this.lastGraph?.groups ?? []).map((g) => g.blocks);
+  }
+
   // A port of a group's block shown on its folded node, or not: the editor's own, kept with the places
   private expose(group: string, port: string, on: boolean) {
     const now = new Set(this.exposed[group] ?? []);

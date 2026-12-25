@@ -178,7 +178,7 @@ export function groupOnly(graph: GraphView, group: string): GraphView | null {
 }
 
 // Where a folded node goes, its blocks go with it, their corner to where it is: the same place asked for twice gives the
-// same places twice
+// same places twice. By whole numbers, as the layout file keeps them: rounded there, they stay as they are to each other.
 export function unfoldMoves(
   graph: GraphView,
   folded: GraphView,
@@ -189,10 +189,23 @@ export function unfoldMoves(
     if (!isLoopId(m.id)) return [m];
     if (!folded.blocks.some((b) => b.id === m.id)) return [];
     const members = graph.blocks.filter((b) => owner.get(b.id) === m.id);
-    const dx = m.x - Math.min(...members.map((b) => b.x));
-    const dy = m.y - Math.min(...members.map((b) => b.y));
+    const dx = Math.round(m.x - Math.min(...members.map((b) => b.x)));
+    const dy = Math.round(m.y - Math.min(...members.map((b) => b.y)));
     return [m, ...members.map((b) => ({ id: b.id, x: b.x + dx, y: b.y + dy }))];
   });
+}
+
+// How far all of these nodes went from where they are shown, when they went as one; null: they did not move, or apart
+export function movedAsOne(
+  shown: { id: string; position: { x: number; y: number } }[],
+  now: { id: string; x: number; y: number }[],
+): { dx: number; dy: number } | null {
+  const was = new Map(shown.map((n) => [n.id, n.position]));
+  if (now.length === 0 || now.some((n) => !was.has(n.id))) return null;
+  const by = now.map((n) => [n.x - was.get(n.id)!.x, n.y - was.get(n.id)!.y]);
+  const [dx, dy] = by[0];
+  if ((dx === 0 && dy === 0) || by.some(([x, y]) => Math.abs(x - dx) > 0.5 || Math.abs(y - dy) > 0.5)) return null;
+  return { dx, dy };
 }
 
 // What a folded node stands for: its blocks; anything else is itself
