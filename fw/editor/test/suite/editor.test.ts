@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import type { LinePoint } from "../../shared/protocol";
 import type { ReplaceCandidate } from "../../src/block_ports";
 import type { BuildSteps } from "../../src/block_ui";
 import { buildProject } from "../../src/block_ui";
@@ -119,6 +120,23 @@ function mcap(topics: [topic: string, type: string][]): Buffer {
 
 const closeAll = () => vscode.commands.executeCommand("workbench.action.closeAllEditors");
 const count = (s: GraphSession, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
+const attrs = (s: GraphSession, selector: string, name: string, group?: string) =>
+  s.probe({ action: "attrs", selector, name }, group) as Promise<string[]>;
+// The lines as they are drawn, each by points along it. `group`: in that group's tab
+const linesOf = (s: GraphSession, group?: string) =>
+  s.probe({ action: "lines" }, group) as Promise<Record<string, LinePoint[]>>;
+// px from a point to a line
+const far = (p: LinePoint, line: LinePoint[]) =>
+  Math.min(
+    ...line.slice(1).map((b, i) => {
+      const a = line[i];
+      const [dx, dy] = [b.x - a.x, b.y - a.y];
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+    }),
+  );
+const LIT = ".react-flow__edge.edge-lit:not(.edge-pinned)"; // by the mouse, not by a click
+const CHOSEN = ".react-flow__edge.selected";
 // The details open folded (details_fold.tsx): their bar comes with a selection, and opened once they stay open for what
 // is selected next. `group`: in that group's tab
 async function openDetails(s: GraphSession, group?: string) {
@@ -1221,6 +1239,104 @@ suite("graph editor", () => {
     await session.probe({ action: "click", selector: ".react-flow__pane" });
     await until("nothing lit", lit, (n) => n === 0);
     assert.equal(await dim(), 0);
+  });
+
+  // The first block's line goes to the last and the last one's to the first: they turn side by side in one gap
+  test("of lines close to each other the nearest to the mouse is lit, and a click selects what is lit", async () => {
+    const rows = [0, 1, 2, 3];
+    const { uri, session } = await open(
+      HEAD +
+        rows.map((i) => `      s${i}: { algorithm: fw/Not }\n      t${i}: { algorithm: fw/Not }\n`).join("") +
+        "edges:\n" +
+        rows.map((i) => `  - s${i}.out -> t${3 - i}.a\n`).join(""),
+    );
+    await nodesReady(session, 8);
+    const places = rows.flatMap((i) => [
+      [`s${i}`, { x: 0, y: 100 * i }],
+      [`t${i}`, { x: 420, y: 100 * i }],
+    ]);
+    fs.writeFileSync(layoutOf(uri), JSON.stringify({ version: 1, nodes: Object.fromEntries(places) }));
+    await until(
+      "placed",
+      () => place(session, "t3"),
+      (p) => p === "420,300",
+    );
+    await intoView(session, "s0", "s3", "t0", "t3");
+    const lines = await linesOf(session);
+    assert.equal(Object.keys(lines).length, 4);
+    let covered = 0;
+    for (const [id, points] of Object.entries(lines)) {
+      const others = Object.keys(lines).filter((o) => o !== id);
+      const alone = points.filter((p) => p.on !== null && others.every((o) => far(p, lines[o]) > 2));
+      const under = alone.filter((p) => p.on !== id); // exactly on it, and yet another line is what the page has on top
+      if (under.length > 0) covered++;
+      const from = under.length > 0 ? under : alone;
+      const { x, y } = from[Math.floor(from.length / 2)];
+      await session.probe({ action: "mouse", x, y });
+      await until(
+        `${id} lit`,
+        () => attrs(session, LIT, "data-id"),
+        (l) => String(l) === `lit:${id}`,
+        2_000,
+      );
+      await session.probe({ action: "mouse", x, y, click: true });
+      await until(
+        `${id} selected`,
+        () => attrs(session, CHOSEN, "data-id"),
+        (l) => String(l) === id,
+        2_000,
+      );
+    }
+    assert.ok(covered > 0, "no line was covered by another: nothing was tested");
+  });
+
+  test("where lines lie on each other clicks select them in turn, and the hint says so; Delete takes the one selected", async () => {
+    const to = ["b", "c", "d", "e"];
+    const text =
+      HEAD +
+      ["a", ...to].map((b) => `      ${b}: { algorithm: fw/Not }\n`).join("") +
+      "edges:\n" +
+      to.map((b) => `  - a.out -> ${b}.a\n`).join("");
+    const { uri, session } = await open(text);
+    await nodesReady(session, 5);
+    // It draws lines out of one port on each other for as long as they go the same way
+    await session.probe({ action: "click", selector: "#auto-layout" });
+    await until(
+      "laid out",
+      () => fs.existsSync(layoutOf(uri)) && Object.keys(JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")).edges ?? {}),
+      (e) => e !== false && e.length === 4,
+    );
+    await intoView(session, "a", ...to);
+    const lines = await linesOf(session);
+    const [there] = Object.values(lines)
+      .flat()
+      .filter((p) => p.on !== null && Object.values(lines).every((l) => far(p, l) < 0.5 || far(p, l) > 3))
+      .map((p) => ({ ...p, ids: Object.keys(lines).filter((id) => far(p, lines[id]) < 0.5) }))
+      .sort((p, q) => q.ids.length - p.ids.length);
+    const [{ x, y, ids }, n] = [there, there.ids.length];
+    assert.ok(n > 1, "no two lines lie on each other: nothing is tested");
+    const hint = () => session.probe({ action: "text", selector: "#edge-hint" });
+    await session.probe({ action: "mouse", x, y });
+    await until("the hint", hint, (t) => String(t).includes(`1 of ${n} lines here: click again for the next`));
+    const seen: string[] = [];
+    for (let i = 0; i <= n; i++) {
+      await session.probe({ action: "mouse", x, y, click: true });
+      const [id] = await until(
+        "the next one",
+        () => attrs(session, CHOSEN, "data-id"),
+        (l) => l.length === 1 && l[0] !== seen[i - 1],
+        2_000,
+      );
+      seen.push(id);
+      await until("it is the one named", hint, (t) =>
+        String(t).startsWith(`${id.replace("->", "→")}${(i % n) + 1} of ${n} lines here`),
+      );
+    }
+    assert.deepEqual(seen.slice(0, n).sort(), ids.sort(), "each of them");
+    assert.equal(seen[n], seen[0], "and round again");
+    await session.probe({ action: "key", key: "Delete" });
+    await editedTo(uri, (t) => t !== text);
+    assert.equal(await textOf(uri), text.replace(`  - ${seen[n]}\n`, ""));
   });
 
   // ---- Run and Stop: the real fw_agent, and a stand-in for fw launch and its boxes (this build has no ROS) ----
@@ -2420,6 +2536,46 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.equal(await place(session, "t"), t0, "the rest stays");
     assert.equal(await place(session, "loop:loop"), l0, "and so does the group's node");
     assert.equal(await textOf(uri), text);
+  });
+
+  // docs/plans/issues/2026-12-25-pin-lines-gone-after-auto-layout.md
+  test("Auto layout pressed quickly in a group's tab keeps every line, those of the pins too, and they light", async () => {
+    const { uri, session } = await open(
+      LOOP + "  - t.tick -> a.joint\ngroups:\n  loop: { period: 2ms, blocks: [e, a] }\n",
+    );
+    await paletteReady(session);
+    await until(
+      "its node",
+      () => count(session, loop),
+      (n) => n === 1,
+    );
+    fs.writeFileSync(layoutOf(uri), JSON.stringify({ version: 1, nodes: {}, exposed: { loop: ["e.angle"] } }));
+    await until(
+      "e.angle on its node",
+      () => count(session, `${loop} [data-port="e.angle"]`),
+      (n) => n === 1,
+    );
+    await openTab(session);
+    const drawn = async () => (await attrs(session, EDGES, "data-id", "loop")).sort();
+    const all = ["e.angle -> a.joint", "pin:a.joint", "pin:e.angle"];
+    await until("its lines", drawn, (l) => String(l) === String(all));
+    for (let round = 0; round < 15; round++) {
+      for (let i = 0; i < 6; i++) await session.probe({ action: "click", selector: "#auto-layout" }, "loop");
+      await settled();
+      assert.deepEqual(await drawn(), all, `after round ${round}`);
+    }
+    const lines = await linesOf(session, "loop");
+    for (const id of all) {
+      const on = lines[id].filter((p) => p.on !== null);
+      const { x, y } = on[Math.floor(on.length / 2)];
+      await session.probe({ action: "mouse", x, y }, "loop");
+      await until(
+        `${id} lit`,
+        () => attrs(session, LIT, "data-id", "loop"),
+        (l) => String(l) === `lit:${id}`,
+        2_000,
+      );
+    }
   });
 
   test("a group's node moves its blocks together, and leaves the text alone", async () => {

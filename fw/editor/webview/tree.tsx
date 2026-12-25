@@ -55,8 +55,9 @@ import type {
 } from "../shared/tree_protocol";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
 import { DetailsFold } from "./details_fold";
-import { focusOf } from "./edge_focus";
+import { edgesInFocus, focusOf } from "./edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
+import { EdgeHint, lineHint, useEdgePick } from "./edge_pick";
 import { elkLayout } from "./elk_layout";
 import { GlassControls } from "./glass_lens";
 import { OrthoEdgeView } from "./ortho_edge";
@@ -622,6 +623,20 @@ function toDataEdges(d: DataModel, routes: Routes): Edge[] {
   }));
 }
 
+// By the card's name, not its kind: several of a kind can read the same key
+function portName(tree: TreeView, card: string, port: string): string {
+  const node = tree.nodes.find((n) => n.id === card);
+  return `${node?.name ?? node?.kind ?? card}.${port}`;
+}
+
+function lineName(tree: TreeView, id: string): string {
+  const e = tree.data.edges.find((x) => x.id === id);
+  if (!e) return id;
+  const port = portName(tree, e.card, e.port);
+  const other = (e.source === e.card ? e.target : e.source).replace(/^(key|resource):/, "");
+  return e.source === e.card ? `${port} → ${other}` : `${other} → ${port}`;
+}
+
 // The data view placed again: cards, keys and resources in file order, unless another order crosses fewer lines
 function layoutDataView(d: DataModel, internal: (id: string) => InternalNode | undefined) {
   const items = [...d.cards.map((c) => c.id), ...d.keys.map((k) => k.id), ...d.resources.map((r) => r.id)];
@@ -722,7 +737,7 @@ function DataView({
   const initial = useRef(selected);
   const [nodes, setNodes, onNodesChange] = useNodesState<DataNode>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
-  const [hint, setHint] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null); // why the line just drawn is not one
   const dataRef = useRef(tree.data);
   dataRef.current = tree.data;
   useEffect(
@@ -771,22 +786,19 @@ function DataView({
   // A clicked line, and what the mouse is on or else what is selected (a box of them too), comes forward lit, as on the graph. A line
   // that runs back, to what is not to the right of where it starts (an inout's write, a key moved by hand), would go
   // under the cards it passes: it is drawn above them.
-  const [over, setOver] = useState<{ kind: "node" | "edge"; id: string } | null>(null);
+  const [overNode, setOverNode] = useState<string | null>(null);
+  const { over: overLine, mouse, events: lineEvents } = useEdgePick(edges);
   const [connecting, setConnecting] = useState(false);
   const nodePress = useNodePress();
   const lit = useMemo(() => {
     if (connecting) return new Set<string>();
     const focus = focusOf(
-      over,
+      overLine ? { kind: "edge", id: overLine.id } : overNode ? { kind: "node", id: overNode } : null,
       nodes.filter((n) => n.selected).map((n) => n.id),
       edges.filter((e) => e.selected).map((e) => e.id),
     );
-    const nodeIds = new Set(focus.flatMap((f) => (f.kind === "node" ? [f.id] : [])));
-    const edgeIds = new Set(focus.flatMap((f) => (f.kind === "edge" ? [f.id] : [])));
-    return new Set(
-      edges.filter((e) => edgeIds.has(e.id) || nodeIds.has(e.source) || nodeIds.has(e.target)).map((e) => e.id),
-    );
-  }, [nodes, edges, over, connecting]);
+    return edgesInFocus(edges, focus);
+  }, [nodes, edges, overLine, overNode, connecting]);
   const raised = useMemo(() => {
     const x = new Map(nodes.map((n) => [n.id, n.position.x]));
     return new Set(
@@ -794,6 +806,7 @@ function DataView({
     );
   }, [nodes, edges]);
   const shownEdges = useMemo(() => withFocus(edges, lit, raised), [edges, lit, raised]);
+  const hint = overLine && !connecting ? lineHint(overLine, lineName(tree, overLine.id)) : [];
   const isValidConnection = useCallback((c: Connection | Edge) => wireProblem(dataRef.current, c) === null, []);
   // Delete: the selected wires come off their ports; keys, resources and cards go
   useEffect(() => {
@@ -827,10 +840,9 @@ function DataView({
           nodeTypes={dataNodeTypes}
           edgeTypes={dataEdgeTypes}
           onNodesChange={onNodesChange}
-          onNodeMouseEnter={(_, n) => setOver({ kind: "node", id: n.id })}
-          onNodeMouseLeave={() => setOver(null)}
-          onEdgeMouseEnter={(_, e) => setOver({ kind: "edge", id: e.id })}
-          onEdgeMouseLeave={() => setOver(null)}
+          onNodeMouseEnter={(_, n) => setOverNode(n.id)}
+          onNodeMouseLeave={() => setOverNode(null)}
+          {...lineEvents}
           onEdgesChange={(changes) =>
             setEdges((previous) =>
               previous.map((e) => {
@@ -845,7 +857,7 @@ function DataView({
           nodesConnectable={!readOnly}
           isValidConnection={isValidConnection}
           onConnectStart={() => {
-            setHint(null);
+            setRefused(null);
             setConnecting(true);
           }}
           onConnect={(c) => {
@@ -865,7 +877,7 @@ function DataView({
             const from = state.fromHandle;
             if (state.toHandle && from) {
               const [src, dst] = from.type === "source" ? [from, state.toHandle] : [state.toHandle, from];
-              setHint(
+              setRefused(
                 wireProblem(dataRef.current, {
                   source: src.nodeId,
                   sourceHandle: src.id ?? null,
@@ -902,13 +914,14 @@ function DataView({
         >
           <Background />
           <GlassControls />
-          {hint && (
+          {refused && (
             <Panel position="bottom-center" className="hint-panel">
               <div className="wire-hint" id="wire-hint">
-                {hint}
+                {refused}
               </div>
             </Panel>
           )}
+          {hint.length > 0 && <EdgeHint from={mouse.current} lines={hint} />}
         </ReactFlow>
       </KeyProblemContext.Provider>
     </ProblemContext.Provider>
@@ -1153,9 +1166,8 @@ const ROLES: [KeyOrigin, string][] = [
   ["outputs", "tree output"],
 ];
 
-function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel }) {
-  const users = data.edges.filter((e) => e.source === key.id || e.target === key.id);
-  const label = (cardId: string, port: string) => `${data.cards.find((c) => c.id === cardId)?.kind ?? cardId}.${port}`;
+function KeyDetails({ dataKey: key, tree }: { dataKey: DataKey; tree: TreeView }) {
+  const users = tree.data.edges.filter((e) => e.source === key.id || e.target === key.id);
   const setPort = (field: PortField) => (v: string | null) =>
     host.postMessage({ type: "setPort", name: key.name, field, value: v });
   const mode = key.mode ?? "latest";
@@ -1242,7 +1254,7 @@ function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel 
           .filter((e) => e.target === key.id)
           .map((e) => (
             <div key={e.id} className="tree-line">
-              {label(e.card, e.port)}
+              {portName(tree, e.card, e.port)}
             </div>
           ))}
         <div className="palette-section">read by</div>
@@ -1250,7 +1262,7 @@ function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel 
           .filter((e) => e.source === key.id)
           .map((e) => (
             <div key={e.id} className="tree-line">
-              {label(e.card, e.port)}
+              {portName(tree, e.card, e.port)}
             </div>
           ))}
       </div>
@@ -1987,7 +1999,7 @@ function App() {
                         }}
                       >
                         {one && <Details node={one} builtins={builtins} />}
-                        {oneKey && <KeyDetails dataKey={oneKey} data={tree.data} />}
+                        {oneKey && <KeyDetails dataKey={oneKey} tree={tree} />}
                         {oneResource && <ResourceDetails resource={oneResource} />}
                         {settingsShown && (
                           <TreeSettingsPanel settings={tree.settings} keys={tree.data.keys} lit={settingLit} />

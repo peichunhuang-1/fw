@@ -21,6 +21,7 @@ import { DetailsFold } from "../details_fold";
 import type { EdgeFocus } from "../edge_focus";
 import { edgesInFocus, focusOf } from "../edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "../edge_lift";
+import { EdgeHint, lineHint, useEdgePick } from "../edge_pick";
 import { autoLayout } from "../elk_layout";
 import { freeSpot, NEW_NODE } from "../free_spot";
 import { GlassControls } from "../glass_lens";
@@ -91,7 +92,6 @@ import type { ParamsState, ProblemFix } from "./panels";
 import {
   BudgetView,
   CrashList,
-  EdgeHint,
   ParamsOutcome,
   ParamsPanel,
   problemItems,
@@ -178,8 +178,7 @@ export function Canvas({
   const [dropBox, setDropBox] = useState<string | null>(null);
   const [selectedGroups, setSelectedGroups] = useState<Set<string>>(new Set());
   const [dropGroup, setDropGroup] = useState<string | null>(null);
-  const [overEdge, setOverEdge] = useState<string | null>(null);
-  const [hintAt, setHintAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 }); // the mouse, for the edge's hint
+  const { over: overLine, mouse, events: lineEvents } = useEdgePick(edges);
   const [openList, setOpenList] = useState<"problems" | "crashes" | "params" | null>(null); // one at a time: they take the same place
   // A list whose notice went (the last param written, the crashes cleared, the problems fixed) closes: else it would open
   // by itself when its notice comes again
@@ -577,54 +576,52 @@ export function Canvas({
   const lit = useMemo(() => {
     if (connecting) return new Set<string>();
     const over: EdgeFocus | null =
-      overPort ?? (overEdge ? { kind: "edge", id: overEdge } : overNode ? { kind: "node", id: overNode } : null);
+      overPort ?? (overLine ? { kind: "edge", id: overLine.id } : overNode ? { kind: "node", id: overNode } : null);
     const focus = focusOf(
       over,
       nodes.filter((n) => n.selected).map((n) => n.id),
       edges.filter((e) => e.selected).map((e) => e.id),
     );
-    return edgesInFocus(graph.edges, focus);
-  }, [graph, nodes, edges, overPort, overEdge, overNode, connecting]);
+    return edgesInFocus(edges, focus);
+  }, [nodes, edges, overPort, overLine, overNode, connecting]);
   const shownEdges = useMemo(() => withFocus(edges, lit), [edges, lit]);
 
-  const edgeText = (() => {
-    if (!overEdge) return null;
-    const e = graph.edges.find((x) => x.id === overEdge);
+  // What the line under the mouse says: its numbers while it runs, else what there is to know of it, and its problems
+  const hint = ((): string[] => {
+    if (!overLine || connecting) return [];
+    const { id } = overLine;
+    const e = graph.edges.find((x) => x.id === id);
     if (e) {
-      const orig = full.edges.find((x) => x.id === e.id) ?? e;
+      const orig = full.edges.find((x) => x.id === id) ?? e;
       const numbers = edgeLive(full, orig, live);
       const note = numbers ? null : edgeNote(full, orig, target);
-      const lines = [
+      return [
+        ...lineHint(overLine, `${e.from} → ${e.to}`),
         ...(numbers ? [liveEdgeText(numbers)] : note ? [note] : []),
         ...(e.crossesBoxes ? ["Crosses boxes: serialized"] : []),
         ...(index.edges.get(edgeKey(e.from, e.to))?.messages ?? []),
       ];
-      return lines.length > 0 ? lines : null;
     }
-    if (isPinEdge(overEdge)) {
-      const pe = pinEdges.find((x) => x.id === overEdge);
-      const ref = (pe?.data as { port?: string } | undefined)?.port;
-      const dot = ref?.indexOf(".") ?? -1;
-      if (pe && ref && dot > 0) {
-        const block = ref.slice(0, dot),
-          port = ref.slice(dot + 1);
-        const side = isGroupId(pe.source) ? "in" : "out";
-        const numbers = pinEdgeLive(full, block, port, side, live);
-        if (numbers) return [liveEdgeText(numbers)];
-        const note = pinEdgeNote(full, block, port, side, target);
-        if (note) return [note];
-      }
+    const pin = pinEdges.find((x) => x.id === id);
+    if (pin) {
+      const ref = (pin.data as { port: string }).port;
+      const [block, port] = [ref.slice(0, ref.indexOf(".")), ref.slice(ref.indexOf(".") + 1)];
+      const side = isGroupId(pin.source) ? "in" : "out";
+      const numbers = pinEdgeLive(full, block, port, side, live);
+      const note = numbers ? null : pinEdgeNote(full, block, port, side, target);
+      return [...lineHint(overLine, ref), ...(numbers ? [liveEdgeText(numbers)] : note ? [note] : [])];
     }
-    if (overEdge.startsWith(SIM_EDGE)) {
-      const be = bindEdges.find((x) => x.id === overEdge);
-      const bind = (be?.data as { bind?: { node: string; port: string } } | undefined)?.bind;
-      if (be && bind) {
-        const side = be.source === WORLD_ID ? "in" : "out";
-        const numbers = simEdgeLive(full, bind.node, bind.port, side, live);
-        if (numbers) return [liveEdgeText(numbers)];
-      }
+    const binding = bindEdges.find((x) => x.id === id);
+    if (binding) {
+      const { node, port } = (binding.data as { bind: { node: string; port: string } }).bind;
+      const fromWorld = binding.source === WORLD_ID;
+      const numbers = simEdgeLive(full, node, port, fromWorld ? "in" : "out", live);
+      const name = fromWorld
+        ? `${binding.sourceHandle} → ${node}.${port}`
+        : `${node}.${port} → ${binding.targetHandle}`;
+      return [...lineHint(overLine, name), ...(numbers ? [liveEdgeText(numbers)] : [])];
     }
-    return null;
+    return [];
   })();
 
   return (
@@ -642,12 +639,7 @@ export function Canvas({
                   onNodesChange={onShownChange}
                   onNodeMouseEnter={(_, n) => setOverNode(isFrameId(n.id) ? null : n.id)}
                   onNodeMouseLeave={() => setOverNode(null)}
-                  onEdgeMouseEnter={(event, e) => {
-                    setHintAt({ x: event.clientX, y: event.clientY });
-                    setOverEdge(e.id);
-                  }}
-                  onEdgeMouseMove={(event) => setHintAt({ x: event.clientX, y: event.clientY })}
-                  onEdgeMouseLeave={() => setOverEdge(null)}
+                  {...lineEvents}
                   onEdgesChange={(changes) => onEdgesChange(keepLinesOnPress(changes, nodePress.current))}
                   onBeforeDelete={onBeforeDelete}
                   deleteKeyCode={["Backspace", "Delete"]}
@@ -921,7 +913,7 @@ export function Canvas({
                     )}
                   </Panel>
                   <WireHint full={full} held={held} done={() => setHeld(null)} />
-                  {edgeText && <EdgeHint at={hintAt} lines={edgeText} />}
+                  {hint.length > 0 && <EdgeHint from={mouse.current} lines={hint} />}
                 </ReactFlow>
               </LiveContext.Provider>
             </OverPortContext.Provider>

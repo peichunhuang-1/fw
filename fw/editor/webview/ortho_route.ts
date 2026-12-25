@@ -70,6 +70,22 @@ export function roundedPath(points: Point[]): string {
   return `${d} L ${end.x} ${end.y}`;
 }
 
+// The points of a roundedPath, with one more in the middle of each corner's curve
+export function pathPoints(d: string): Point[] {
+  const out: Point[] = [];
+  for (const [, op, args] of d.matchAll(/([MLQ])([^MLQ]*)/g)) {
+    const n = args
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number);
+    if (op === "Q") {
+      const from = out[out.length - 1];
+      out.push({ x: (from.x + 2 * n[0] + n[2]) / 4, y: (from.y + 2 * n[1] + n[3]) / 4 }, { x: n[2], y: n[3] });
+    } else out.push({ x: n[0], y: n[1] });
+  }
+  return out;
+}
+
 // ---- Routing round the nodes, all lines at once ----
 // What a line needs: its ends (s leaves to the right, t comes in from the left), and the nodes at its ends. kept: a line
 // that stands as it is (the last automatic layout's): it is not routed again, only taken into account.

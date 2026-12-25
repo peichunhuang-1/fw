@@ -445,6 +445,12 @@ body,
   stroke: var(--ui-accent);
 }
 
+/* The band along a line that takes the mouse: 20px as React Flow has it, and 14px on the screen where the canvas is
+   zoomed out (--zoom: edge_pick.tsx). Where bands overlap the nearest line has it. */
+.react-flow__edge-interaction {
+  stroke-width: max(20px, calc(14px / var(--zoom, 1)));
+}
+
 .react-flow__node.selected > .block,
 .react-flow__node.selected > .uri {
   border-color: var(--ui-accent);

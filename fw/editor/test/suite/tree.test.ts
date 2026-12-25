@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { LiveSample } from "../../shared/live_stats";
+import type { LinePoint } from "../../shared/protocol";
 import type { TreeStatsJson } from "../../shared/tree_live";
 import type { ReplaceCandidate } from "../../src/block_ports";
 import type { GraphEditor } from "../../src/graph_editor";
@@ -424,6 +425,36 @@ root:
     assert.equal(await count(session, `${node("0")}.selected`), 1, "selected in the control view, selected here");
     assert.equal(await barText(session), "positive");
     assert.deepEqual(session.cspViolations, []);
+  });
+
+  test("the wires of one key that lie on each other are selected in turn by clicks there, each named by its card", async () => {
+    const { session } = await openTree(
+      DATA_TREE.replace("name: p2 }", 'name: p2, x: "{x}" }\n      - positive: { name: p3, x: "{x}" }'),
+    );
+    await paletteReady(session);
+    await named(session);
+    assert.equal(await session.probe({ action: "click", selector: "#view-data" }), true);
+    const lines = (await until(
+      "the wires",
+      () => session.probe({ action: "lines" }),
+      (l) => Object.keys(l as object).length === 3,
+    )) as Record<string, LinePoint[]>;
+    await session.probe({ action: "click", selector: ".react-flow__controls-fitview" });
+    await settled();
+    // Just out of the key they go together
+    const from = ((await session.probe({ action: "lines" })) as typeof lines)[Object.keys(lines)[0]];
+    const { x, y } = from.find((p) => p.on !== null)!;
+    const hint = () => session.probe({ action: "text", selector: "#edge-hint" });
+    const seen = new Set<string>();
+    for (let i = 1; i <= 3; i++) {
+      assert.equal(await session.probe({ action: "mouse", x, y, click: true }), true);
+      const text = String(
+        await until("the hint", hint, (t) => String(t).includes(`${i} of 3 lines here: click again for the next`)),
+      );
+      seen.add(text.replace(/\d of 3 .*/, ""));
+      assert.equal(await count(session, "#data-view .react-flow__edge.selected"), 1);
+    }
+    assert.deepEqual([...seen].sort(), ["x → p2.x", "x → p3.x", "x → positive.x"]);
   });
 
   test("a port let go over empty space gets a key of its name; one of another type is refused", async () => {

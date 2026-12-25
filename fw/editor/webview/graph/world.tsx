@@ -59,6 +59,7 @@ function RobotTools({ world }: { world: GraphWorld }) {
 
 // The robot's hardware: one port, the whole of it, for a FW_HARDWARE input; its entries listed
 function HardwareRows({ world }: { world: GraphWorld }) {
+  const setOverPort = useContext(OverPortContext);
   return (
     <>
       <Unmounted world={world} />
@@ -70,6 +71,8 @@ function HardwareRows({ world }: { world: GraphWorld }) {
             ? `robot://${world.robotName}/hardware: drag it to a block's FW_HARDWARE input`
             : "add the robot to robots: to use its hardware"
         }
+        onMouseEnter={() => setOverPort({ kind: "port", node: WORLD_ID, port: HARDWARE_HANDLE, side: "out" })}
+        onMouseLeave={() => setOverPort(null)}
       >
         <span className="port port-in">hardware</span>
         <span className="port port-out">
@@ -271,7 +274,10 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
           key={r.name}
           data-resource={r.name}
           title={`${r.name}: ${r.actuator ? "an actuator, written by a device's input" : "a sensor, sent by a block's output"} (${r.kind}, ${r.type})`}
-          onMouseEnter={() => setOverPort(null)}
+          onMouseEnter={() =>
+            setOverPort({ kind: "port", node: WORLD_ID, port: r.name, side: r.actuator ? "out" : "in" })
+          }
+          onMouseLeave={() => setOverPort(null)}
         >
           <span className="port port-in">
             {r.actuator ? (

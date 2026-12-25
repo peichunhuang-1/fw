@@ -62,6 +62,7 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Adding a block | Drag it from the left palette onto the canvas. Dropped inside a box, it belongs to that box; dropped outside, you choose one of the boxes or `New box…` |
 | Connecting | Drag from port to port. Type mismatches are refused immediately. An input port takes one connection: a second one into it is drawn but marked as an error (fan-in); connect the second source to another block, or merge the two with `fw/Merge` ([Basics](../concepts/basics.md)) |
 | Deleting, renaming | Select and press Delete; double-click a name to rename it, and related connections are updated as well |
+| Selecting a connection | The connection nearest to the mouse lights up, and a click selects the one that is lit. Where several run over each other, the hint next to the mouse says which of them this is; click again in the same place for the next one |
 | Seeing what is selected | Click a block, a resource or a group, or a node or a key in a tree tab: the **Details** bar at the top right names it, and starts folded. Click the bar to open the details panel; it then stays open for whatever you select next, until you hide it again |
 | Connecting a URI | Right-click a port and choose `Connect a URI...` |
 | Replacing a block | Right-click a block and choose `Replace block...` |
