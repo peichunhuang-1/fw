@@ -119,8 +119,8 @@ function mcap(topics: [topic: string, type: string][]): Buffer {
 
 const closeAll = () => vscode.commands.executeCommand("workbench.action.closeAllEditors");
 const count = (s: GraphSession, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
-// The details open folded (canvas.tsx): their bar comes with a selection, and opened once they stay open for what is
-// selected next. `group`: in that group's tab
+// The details open folded (details_fold.tsx): their bar comes with a selection, and opened once they stay open for what
+// is selected next. `group`: in that group's tab
 async function openDetails(s: GraphSession, group?: string) {
   await until(
     "the details bar",

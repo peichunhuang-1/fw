@@ -4,7 +4,6 @@ import type { Connection, Edge, NodeChange, OnBeforeDelete } from "@xyflow/react
 import { Background, Panel, ReactFlow, useEdgesState, useNodesState, useReactFlow, useStore } from "@xyflow/react";
 import type { DragEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Icon } from "../../../shared/icons";
 import type { Live } from "../../shared/live_stats";
 import {
   dropsOf,
@@ -18,6 +17,7 @@ import {
 import type { GraphView, PaletteItem, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
 import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import { CLICK_SLOP, useClickWait } from "../click_wait";
+import { DetailsFold } from "../details_fold";
 import type { EdgeFocus } from "../edge_focus";
 import { edgesInFocus, focusOf } from "../edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "../edge_lift";
@@ -198,9 +198,6 @@ export function Canvas({
   const [overPort, setOverPort] = useState<EdgeFocus | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [layoutError, setLayoutError] = useState<string | null>(null);
-  // The details folded to their bar, with what is selected still selected: they stay folded until opened again.
-  // Folded when the editor opens: a click selects without covering the canvas, and the bar names what is selected;
-  // opened once, they stay open for what is selected next.
   const [detailsFolded, setDetailsFolded] = useState(true);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -909,39 +906,18 @@ export function Canvas({
                       )}
                     </div>
                     {(onlyBlock || onlyResource || onlyGroup || onlyLoop || probesShown) && (
-                      <div className={`details-stack${detailsFolded ? " details-folded" : ""}`}>
-                        <button
-                          id="details-toggle"
-                          className="details-toggle"
-                          aria-expanded={!detailsFolded}
-                          title={
-                            detailsFolded ? "Show the details" : "Hide the details: what is selected stays selected"
-                          }
-                          onClick={() => setDetailsFolded(!detailsFolded)}
-                        >
-                          <Icon
-                            name={detailsFolded ? "chevronRight" : "chevronDown"}
-                            size={14}
-                            className="details-toggle-mark"
-                          />
-                          <span className="details-toggle-label">{detailsFolded ? "Details" : "Hide details"}</span>
-                          {detailsFolded && (
-                            <span className="details-toggle-name">
-                              {onlyBlock?.label ?? onlyResource?.id ?? (onlyGroup ?? onlyLoop)?.id ?? "Probes"}
-                            </span>
-                          )}
-                        </button>
-                        {!detailsFolded && (
-                          <>
-                            {onlyBlock && <Details block={onlyBlock} />}
-                            {onlyBlock && <HardwareMap block={onlyBlock} />}
-                            {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
-                            {onlyResource && <ResourceDetails resource={onlyResource} />}
-                            {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
-                            {probesShown && <SubgraphProbes />}
-                          </>
-                        )}
-                      </div>
+                      <DetailsFold
+                        name={onlyBlock?.label ?? onlyResource?.id ?? (onlyGroup ?? onlyLoop)?.id ?? "Probes"}
+                        folded={detailsFolded}
+                        fold={setDetailsFolded}
+                      >
+                        {onlyBlock && <Details block={onlyBlock} />}
+                        {onlyBlock && <HardwareMap block={onlyBlock} />}
+                        {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
+                        {onlyResource && <ResourceDetails resource={onlyResource} />}
+                        {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
+                        {probesShown && <SubgraphProbes />}
+                      </DetailsFold>
                     )}
                   </Panel>
                   <WireHint full={full} held={held} done={() => setHeld(null)} />

@@ -1106,6 +1106,11 @@ body,
   align-items: flex-end;
   gap: var(--sp-2);
   min-height: 0;
+  pointer-events: none; /* beside the bar is the canvas */
+}
+
+.details-stack > * {
+  pointer-events: all;
 }
 
 .details-toggle {

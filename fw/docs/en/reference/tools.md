@@ -62,7 +62,7 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Adding a block | Drag it from the left palette onto the canvas. Dropped inside a box, it belongs to that box; dropped outside, you choose one of the boxes or `New box…` |
 | Connecting | Drag from port to port. Type mismatches are refused immediately. An input port takes one connection: a second one into it is drawn but marked as an error (fan-in); connect the second source to another block, or merge the two with `fw/Merge` ([Basics](../concepts/basics.md)) |
 | Deleting, renaming | Select and press Delete; double-click a name to rename it, and related connections are updated as well |
-| Seeing what is selected | Click a block, a resource or a group: the **Details** bar at the top right names it, and starts folded. Click the bar to open the details panel; it then stays open for whatever you select next, until you hide it again |
+| Seeing what is selected | Click a block, a resource or a group, or a node or a key in a tree tab: the **Details** bar at the top right names it, and starts folded. Click the bar to open the details panel; it then stays open for whatever you select next, until you hide it again |
 | Connecting a URI | Right-click a port and choose `Connect a URI...` |
 | Replacing a block | Right-click a block and choose `Replace block...` |
 | Creating a new block or type | `New block…` in the palette: choose the kind, then finish it in the [block editor](#the-block-editor). The kinds are the blocks (`algorithm`, `device`, `driver`, `mcap_driver`, `fs_plugin`, the ROS boundary), a behavior tree (`tree`), the types (`type`, `params`, `hardware`, `enum`, `msg`, `service`, `file_validator`), and a sensor that exists only in the world |
@@ -83,8 +83,8 @@ The canvas and the text are two views of one file; the layout is stored separate
 A `*.tree.yaml` opens in a tree tab with two views sharing selection and undo: the **control view** shows the node hierarchy, where nodes can be dragged in from the palette and reordered by dragging; the **data view** shows the wiring between keys and ports. A tree's interface can be edited entirely here:
 
 - "+ input" and "+ output" in the toolbar add external inputs and outputs, asking for the name, type and `mode` in turn.
-- Selecting a key in the data view lets the details panel change its type, `mode`, queue and initial value, or its role (a key within the tree, blackboard, input, output).
-- With nothing selected, the details panel shows the `tick` and `sync` settings.
+- Select a key in the data view and open the **Details** bar at the top right to change its type, `mode`, queue and initial value, or its role (a key within the tree, blackboard, input, output).
+- With nothing selected, the **Details** bar reads `tick and sync` and opens the tree's `tick` and `sync` settings.
 - `New block…` in the tree tab's palette creates a new BT algorithm: choose its kind, finish it in the [block editor](#the-block-editor), and once built it is in the palette.
 - XML import and export are `fw: Import BehaviorTree.CPP XML...` in the command palette and `fw: Export as BehaviorTree.CPP XML` in the tree tab's "…" menu.
 

@@ -54,6 +54,7 @@ import type {
   TreeView,
 } from "../shared/tree_protocol";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
+import { DetailsFold } from "./details_fold";
 import { focusOf } from "./edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
 import { elkLayout } from "./elk_layout";
@@ -1715,8 +1716,12 @@ function App() {
   const [view, setView] = useState<"control" | "data">("control");
   const [focus, setFocus] = useState<Focus | null>(null);
   const [settingLit, setSettingLit] = useState<{ which: "tick" | "sync"; seq: number } | null>(null);
+  const [detailsFolded, setDetailsFolded] = useState(true);
   const [selected, setSelectedState] = useState<ReadonlySet<string>>(new Set());
-  const setSelected = useCallback((s: Set<string>) => setSelectedState(s), []);
+  const setSelected = useCallback((s: Set<string>) => {
+    setSelectedState(s);
+    if (s.size > 0) setSettingLit(null); // the tree's settings make room, and come back without a field lit
+  }, []);
   const [binding, setBinding] = useState<{ options: BindingOption[]; current: number | null }>({
     options: [],
     current: null,
@@ -1802,14 +1807,18 @@ function App() {
   const one = shown !== null ? tree?.nodes.find((n) => n.id === shown) : undefined;
   const oneKey = shown !== null ? tree?.data.keys.find((k) => k.id === shown) : undefined;
   const oneResource = shown !== null ? tree?.data.resources.find((r) => r.id === shown) : undefined;
+  // Bound to a run, the control view has the key table over it: with the settings too, the two would cover much of the
+  // tree. The settings are the file's, and are there again once the tab follows nothing.
+  const settingsShown = selected.size === 0 && !(view === "control" && live);
   // Keys are nodes only in the data view
   const go = (p: Problem) => {
     if (!tree) return;
     const setting = settingOf(p);
     if (setting) {
-      // The tree's settings show with nothing selected
+      // The tree's settings show with nothing selected, and there is nothing else to look at
       setSelected(new Set());
       setSettingLit((old) => ({ which: setting, seq: (old?.seq ?? 0) + 1 }));
+      setDetailsFolded(false);
       return;
     }
     setFocus((old) => ({
@@ -1968,13 +1977,22 @@ function App() {
                   )}
                   {/* Over the canvas, as tall as what they hold: the canvas keeps its width, and no column is left empty under them */}
                   <div className="tree-side" id="tree-side">
-                    {one && <Details node={one} builtins={builtins} />}
-                    {oneKey && tree && <KeyDetails dataKey={oneKey} data={tree.data} />}
-                    {oneResource && <ResourceDetails resource={oneResource} />}
-                    {/* Bound to a run, the control view has the key table over it: with the settings panel too, the two would cover
-            much of the tree. The settings are the file's, and are there again once the tab follows nothing. */}
-                    {tree && selected.size === 0 && !(view === "control" && live) && (
-                      <TreeSettingsPanel settings={tree.settings} keys={tree.data.keys} lit={settingLit} />
+                    {tree && (one || oneKey || oneResource || settingsShown) && (
+                      <DetailsFold
+                        name={one ? (one.name ?? one.kind) : (oneKey?.name ?? oneResource?.name ?? "tick and sync")}
+                        folded={detailsFolded}
+                        fold={(folded) => {
+                          setDetailsFolded(folded);
+                          setSettingLit(null);
+                        }}
+                      >
+                        {one && <Details node={one} builtins={builtins} />}
+                        {oneKey && <KeyDetails dataKey={oneKey} data={tree.data} />}
+                        {oneResource && <ResourceDetails resource={oneResource} />}
+                        {settingsShown && (
+                          <TreeSettingsPanel settings={tree.settings} keys={tree.data.keys} lit={settingLit} />
+                        )}
+                      </DetailsFold>
                     )}
                     {view === "control" && tree && <KeyTable keys={tree.data.keys} />}
                   </div>

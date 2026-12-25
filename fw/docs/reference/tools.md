@@ -62,7 +62,7 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 加入 block | 從左側面板拖到畫布上。拖進框內即屬於該框；拖到框外時從既有的框中選一個，或選 `New box…` |
 | 連線 | 從埠拖到埠。型別不符時當場拒絕。一個輸入埠只接一條連線：第二條會畫上但標為錯誤（fan-in）；把第二個來源接到另一個 block，或用 `fw/Merge` 合併兩者（[基本概念](../concepts/basics.md)） |
 | 刪除、改名 | 選取後按 Delete；雙擊名稱改名，相關的連線一併更新 |
-| 查看選取的東西 | 點選 block、resource 或群組：右上角的 **Details** 列顯示它的名稱，預設收合。點這一列打開細節面板；打開之後，之後選取的東西也都顯示細節，直到再次收起 |
+| 查看選取的東西 | 點選 block、resource、群組，或樹分頁裡的節點與鍵：右上角的 **Details** 列顯示它的名稱，預設收合。點這一列打開詳情面板；打開之後，之後選取的東西也都顯示詳情，直到再次收起 |
 | 接上 URI | 在埠上按右鍵，選 `Connect a URI...` |
 | 替換 block | 在 block 上按右鍵，選 `Replace block...` |
 | 建立新 block 或型別 | 面板的 `New block…`：先選種類，再到[區塊編輯器](#區塊編輯器)完成。種類包含 block（`algorithm`、`device`、`driver`、`mcap_driver`、`fs_plugin`、ROS 邊界）、行為樹（`tree`）、型別（`type`、`params`、`hardware`、`enum`、`msg`、`service`、`file_validator`），以及只存在於世界的感測器 |
@@ -83,8 +83,8 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 `*.tree.yaml` 以樹分頁開啟，有兩種視圖並共用選取與復原：**控制視圖**顯示節點的階層，可從面板拖入節點、拖動以調整順序；**資料視圖**顯示鍵與埠之間的接線。樹的介面可以完全在此編輯：
 
 - 工具列的「+ input」「+ output」新增對外的輸入與輸出，依序詢問名稱、型別與 `mode`。
-- 在資料視圖選取一個鍵，於詳情面板修改它的型別、`mode`、佇列、初值，或變更它的角色（樹內的鍵、blackboard、輸入、輸出）。
-- 未選取任何東西時，詳情面板顯示 `tick` 與 `sync` 的設定。
+- 在資料視圖選取一個鍵，點開右上角的 **Details** 列，修改它的型別、`mode`、佇列、初值，或變更它的角色（樹內的鍵、blackboard、輸入、輸出）。
+- 未選取任何東西時，**Details** 列寫著 `tick and sync`，點開是這棵樹的 `tick` 與 `sync` 設定。
 - 樹分頁面板的 `New block…` 建立新的 BT algorithm：選擇它的種類，在[區塊編輯器](#區塊編輯器)完成，建置後即出現在面板上。
 - XML 的匯入與匯出分別在命令面板的 `fw: Import BehaviorTree.CPP XML...` 與樹分頁「…」選單的 `fw: Export as BehaviorTree.CPP XML`。
 

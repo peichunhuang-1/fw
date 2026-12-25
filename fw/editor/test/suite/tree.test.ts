@@ -91,6 +91,17 @@ const paletteReady = (s: TreeSession) =>
     (c) => c > 0,
   );
 const settled = () => new Promise((r) => setTimeout(r, 300));
+// The details open folded (details_fold.tsx): opened once, they stay open for what is selected next
+const BAR = "#details-toggle";
+const barText = (s: TreeSession) => s.probe({ action: "text", selector: `${BAR} .details-toggle-name` });
+async function openDetails(s: TreeSession) {
+  await until(
+    "the details bar",
+    () => count(s, BAR),
+    (n) => n === 1,
+  );
+  await s.probe({ action: "click", selector: `${BAR}[aria-expanded="false"]` });
+}
 
 async function undoIfFocused(): Promise<boolean> {
   if (!vscode.window.state.focused) {
@@ -225,6 +236,7 @@ suite("tree editor", () => {
       (t) => t === "Repeat",
     );
     // A built-in opens nothing on a double-click: a click shows its details with no wait for one
+    await openDetails(session);
     const pressed = Date.now();
     assert.equal(await session.probe({ action: "click", selector: card("0") }), true);
     await until(
@@ -235,6 +247,39 @@ suite("tree editor", () => {
     assert.ok(Date.now() - pressed < 150, `a built-in's details waited ${Date.now() - pressed} ms`);
     await session.probe({ action: "type", selector: "#field-num_cycles", text: "5", end: "Enter" });
     await editedTo(uri, (t) => t.includes("num_cycles: 5"));
+  });
+
+  test("the details are folded under a bar that says whose they are; opened, they stay open for what is selected next", async () => {
+    const { session } = await openTree(TREE);
+    await named(session);
+    const says = (what: string) =>
+      until(
+        `the bar of ${what}`,
+        () => barText(session),
+        (t) => t === what,
+      );
+    const panels = () => count(session, "#tree-side .details");
+    await says("tick and sync");
+    assert.equal(await session.probe({ action: "click", selector: card("1") }), true);
+    await says("positive");
+    assert.equal(await panels(), 0, "a click covers nothing");
+    await openDetails(session);
+    await until(
+      "its details",
+      () => session.probe({ action: "text", selector: "#tree-details .tree-details-kind" }),
+      (t) => String(t).startsWith("positive"),
+    );
+    assert.equal(await count(session, `${BAR} .details-toggle-name`), 0, "open, the panel says it");
+    assert.equal(await session.probe({ action: "click", selector: card("2") }), true);
+    await until(
+      "the next one's",
+      () => session.probe({ action: "text", selector: "#tree-details .tree-details-kind" }),
+      (t) => String(t).startsWith("Repeat"),
+    );
+    await session.probe({ action: "click", selector: BAR });
+    await says("Repeat");
+    assert.equal(await panels(), 0);
+    assert.equal(await count(session, `${card("2")}.selected`), 1, "folded, it is still selected");
   });
 
   test("a SubTree opens its tree file and a BT algorithm its source; a parse error keeps the last tree", async () => {
@@ -261,6 +306,7 @@ suite("tree editor", () => {
       (n) => n === 5,
     );
     // A double-click opens the source: its first click selects, and opens no details
+    await openDetails(session);
     assert.equal(await session.probe({ action: "click", selector: card("1") }), true);
     assert.equal(await session.probe({ action: "dblclick", selector: card("1") }), true);
     await new Promise((r) => setTimeout(r, 600));
@@ -376,7 +422,7 @@ root:
       "the selected card's wire comes forward",
     );
     assert.equal(await count(session, `${node("0")}.selected`), 1, "selected in the control view, selected here");
-    assert.equal(await count(session, "#tree-details"), 1);
+    assert.equal(await barText(session), "positive");
     assert.deepEqual(session.cspViolations, []);
   });
 
@@ -450,6 +496,7 @@ root:
     assert.equal(await textOf(uri), before);
     // The panel: latest takes the queue away, init is then set; wake asks for its queue and takes init away
     assert.equal(await session.probe({ action: "click", selector: node("key:x") }), true);
+    await openDetails(session);
     await until(
       "its panel",
       () => count(session, "#field-key-mode"),
@@ -500,6 +547,7 @@ root:
     session.confirm = async (m) => (confirmed.push(m), yes);
     answer(session, []);
     assert.equal(await session.probe({ action: "click", selector: node("key:flag") }), true);
+    await openDetails(session);
     await until(
       "its panel",
       () => count(session, "#field-key-role"),
@@ -567,7 +615,7 @@ root:
     );
   });
 
-  test("with nothing selected the panel shows the tree's tick and sync (C5); fw check's sync error goes there", async () => {
+  test("with nothing selected the details are the tree's tick and sync (C5); fw check's sync error opens them there", async () => {
     const { uri, session } = await openTree(`version: 1
 inputs:
   a: { type: fw/int32, mode: sync }
@@ -576,11 +624,11 @@ root:
   AlwaysSuccess: {}
 `);
     await until(
-      "the settings",
-      () => count(session, "#tree-settings"),
-      (n) => n === 1,
+      "the bar of the settings",
+      () => barText(session),
+      (t) => t === "tick and sync",
     );
-    assert.equal(await count(session, "#sync-needed"), 1);
+    assert.equal(await count(session, "#tree-settings"), 0, "folded");
     await until(
       "fw check's error",
       () => count(session, "#tree-problems"),
@@ -598,6 +646,7 @@ root:
       () => count(session, "#tree-settings .tree-setting-lit #field-sync-slop"),
       (n) => n === 1,
     );
+    assert.equal(await count(session, "#sync-needed"), 1);
     await session.probe({ action: "type", selector: "#field-sync-slop", text: "10ms", end: "Enter" });
     await editedTo(uri, (t) => t.includes("sync: { slop: 10ms }\nroot:"));
     await until(
@@ -641,6 +690,7 @@ root:
       DATA_TREE.replace("positive: { name: p2 }", 'positive: { name: p2, x: "{flag}" }'),
     );
     assert.equal(await session.probe({ action: "click", selector: node("key:flag") }), true);
+    await openDetails(session);
     await until(
       "its panel",
       () => count(session, "#field-key-name"),
@@ -678,6 +728,7 @@ root:
   test("an input with no wire takes a value in the panel", async () => {
     const { uri, session } = await dataView(DATA_TREE);
     assert.equal(await session.probe({ action: "click", selector: node("1") }), true);
+    await openDetails(session);
     await until(
       "its panel",
       () => count(session, "#field-port-x"),
@@ -890,6 +941,7 @@ root:
       assert.equal(await count(tree, "#live-stale"), 0);
       // The numbers of a node, in its panel
       assert.equal(await tree.probe({ action: "click", selector: card("0") }), true);
+      await openDetails(tree);
       await until(
         "its numbers",
         () => tree.probe({ action: "text", selector: "#node-live" }),
@@ -956,7 +1008,7 @@ root:
     };
     try {
       // The trace, on the graph's panel of the behavior block
-      // Once: two clicks in a row would be a double-click, which asks for no details. They open folded (canvas.tsx).
+      // Once: two clicks in a row would be a double-click, which asks for no details. They open folded.
       await until(
         "the click",
         () => r.gs.probe({ action: "click", selector: '.react-flow__node[data-id="nav"]' }),
@@ -999,6 +1051,7 @@ root:
         (t) => /12/.test(String(t)),
       );
       assert.equal(await tree.probe({ action: "click", selector: '.react-flow__node[data-id="key:x"]' }), true);
+      await openDetails(tree);
       await until(
         "its switches",
         () => count(tree, '[data-tap="x/publish"]'),
@@ -1179,6 +1232,7 @@ root:
         (t) => /5/.test(String(t)),
       );
       assert.equal(await ts.probe({ action: "click", selector: '.react-flow__node[data-id="key:x"]' }), true);
+      await openDetails(ts);
       await until(
         "its switches",
         () => count(ts, '[data-tap="x/publish"]'),

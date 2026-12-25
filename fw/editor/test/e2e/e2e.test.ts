@@ -94,7 +94,7 @@ async function open(text = GRAPH): Promise<{ uri: vscode.Uri; session: GraphSess
 
 type Page = Pick<GraphSession | TreeSession, "probe">;
 const count = (s: Page, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
-// The graph's details open folded (canvas.tsx): their bar comes with a selection, and opened they stay open
+// The details open folded (details_fold.tsx): their bar comes with a selection, and opened they stay open
 async function openDetails(s: Page) {
   await until(
     "the details bar",
@@ -463,6 +463,7 @@ suite("the real fw launch", () => {
       (t) => /20/.test(String(t)),
     );
     assert.equal(await tab.probe({ action: "click", selector: '.react-flow__node[data-id="key:pose"]' }), true);
+    await openDetails(tab);
     await clickWhenThere(tab, '[data-tap="pose/publish"]');
     await until("the box says the key's tap is on", () => tapped("_key/pose"));
 
