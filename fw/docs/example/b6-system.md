@@ -16,7 +16,7 @@
 orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  trees=9  docs=yes  (…)
 ```
 
-版本是你的 `orb_slam3_fw` 的 `package.xml` 裡的版本：A1 由 `fw new` 寫的是 `v0.0.1`；範例的 `.deb` 是 `v0.1.0`。
+版本是你的 `orb_slam3_fw` 的 `package.xml` 裡的版本：A1 由 `fw new` 寫的是 `v0.0.1`；範例的 `.deb` 是 `v0.2.0`。
 
 在 Isaac Sim 中實際走到目標，需要能執行 Isaac Sim 的機器（NVIDIA GPU）。測試世界的影像是合成的圖樣，ORB 追蹤不了：在測試世界中這一章只能做到 `fw check`。
 
@@ -126,7 +126,7 @@ ros2 topic pub --once /goal_pose geometry_msgs/msg/PoseStamped \
 
 ORB-SLAM3 初始化後（雙目的第一個影格），`slam.pose` 開始送出，控制器以它為回饋走向目標。目標的座標系是 ORB-SLAM3 的 `odom`：與輪速里程計相同，原點是機器人出發的位置。比較錄下的 `slam.pose`、`odom.pose` 與 `truth.pose`，可以看到輪速里程計的漂移與 SLAM 的修正。
 
-> **未驗證** 這一節在 Isaac Sim 中的執行尚未做過；`fw check` 在 `fw-humble:0.1.0` 的容器中、兩個專案一起建置後通過。
+> **未驗證** 這一節在 Isaac Sim 中的執行尚未做過；`fw check` 在 `fw-humble:0.3.0` 的容器中、兩個專案一起建置後通過。
 
 ## 延伸閱讀
 

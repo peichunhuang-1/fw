@@ -16,7 +16,7 @@ B5 must be done first, and `orb_slam3_fw` must be installed (A6's `.deb`, or bui
 orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  trees=9  docs=yes  (…)
 ```
 
-The version is the one in your `orb_slam3_fw`'s `package.xml`: `v0.0.1` as `fw new` wrote it in A1; the example's `.deb` says `v0.1.0`.
+The version is the one in your `orb_slam3_fw`'s `package.xml`: `v0.0.1` as `fw new` wrote it in A1; the example's `.deb` says `v0.2.0`.
 
 Actually driving to a goal in Isaac Sim needs a machine that runs Isaac Sim (an NVIDIA GPU). The test world's images are synthetic patterns that ORB cannot track: in the test world this chapter only gets as far as `fw check`.
 
@@ -126,7 +126,7 @@ ros2 topic pub --once /goal_pose geometry_msgs/msg/PoseStamped \
 
 Once ORB-SLAM3 has initialized (at the first stereo frame), `slam.pose` starts coming, and the controller drives to the goal with it as feedback. The goal's frame is ORB-SLAM3's `odom`: like the wheel odometry's, its origin is where the robot started. Comparing the recorded `slam.pose`, `odom.pose` and `truth.pose` shows the wheel odometry's drift and the SLAM's correction.
 
-> **Not verified** This section has not been run in Isaac Sim; `fw check` passes in a `fw-humble:0.1.0` container with the two projects built together.
+> **Not verified** This section has not been run in Isaac Sim; `fw check` passes in a `fw-humble:0.3.0` container with the two projects built together.
 
 ## Further reading
 

@@ -112,7 +112,7 @@ session  <session>
 graph    my_slam_job
 state    done
 git      … (with uncommitted changes)
-fw       0.2.0, ABI 13/arm64, sim time
+fw       0.3.0, ABI 14/arm64, sim time
 size     3.6 MB
 
 recordings:
