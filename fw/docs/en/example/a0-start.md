@@ -8,13 +8,13 @@ You need Docker, Node.js, git, VS Code and the Dev Containers extension. fw is b
 
 ## A0.1 The image
 
-Each fw release is a base image on GitHub's container registry, `ghcr.io/peichunhuang-1/fw-humble:<version>` (amd64 and arm64 in one name), and the files of a GitHub Release. The image holds ROS 2 Humble, the framework installed in `/opt/fw`, and the installers of the two VS Code extensions. The image is public: pulling it needs no login. The tutorial names 0.2.0, the release the two example projects are built on (their dev container's `FROM`); a later 0.2 patch release works the same.
+Each fw release is a base image on GitHub's container registry, `ghcr.io/peichunhuang-1/fw-humble:<version>` (amd64 and arm64 in one name), and the files of a GitHub Release. The image holds ROS 2 Humble, the framework installed in `/opt/fw`, and the installers of the two VS Code extensions. The image is public: pulling it needs no login. The tutorial names 0.3.0, the release the two example projects are built on (their dev container's `FROM`); a later 0.3 patch release works the same.
 
 ```bash
-docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
+docker pull ghcr.io/peichunhuang-1/fw-humble:0.3.0
 ```
 
-The two example projects' dev containers start from this image (the `FROM` of their `.devcontainer/Dockerfile`); pulling it now only saves the wait at their first start. The release's page on GitHub has the same fw as files: `fw-humble_0.2.0_amd64.deb` / `_arm64.deb` for a machine without Docker, and the `.vsix` of `fw-editor` and `fw-viewer`, which are in the image already. `gh release download v0.2.0 -R peichunhuang-1/fw` fetches them all. `fw-host`, for your machine, comes from the newest release instead ([A0.2](#a02-the-extensions)).
+The two example projects' dev containers start from this image (the `FROM` of their `.devcontainer/Dockerfile`); pulling it now only saves the wait at their first start. The release's page on GitHub has the same fw as files: `fw-humble_0.3.0_amd64.deb` / `_arm64.deb` for a machine without Docker, and the `.vsix` of `fw-editor` and `fw-viewer`, which are in the image already. `gh release download v0.3.0 -R peichunhuang-1/fw` fetches them all. `fw-host`, for your machine, comes from the newest release instead ([A0.2](#a02-the-extensions)).
 
 To try a change of fw itself, build the image from fw's source instead, in the folder above it:
 
@@ -39,7 +39,7 @@ Nothing needs installing in a project's container: the image's `/usr/local/share
 ```bash
 gh release download -R peichunhuang-1/fw -p 'fw-host-*.vsix'   # the newest release's; built from source: fw/host/dist/fw-host.vsix
 code --install-extension fw-host-*.vsix
-code --install-extension fw-viewer-0.2.0.vsix     # optional: host-side .mcap playback (source: fw/viewer/dist/fw-viewer.vsix)
+code --install-extension fw-viewer-0.3.0.vsix     # optional: host-side .mcap playback (source: fw/viewer/dist/fw-viewer.vsix)
 code --list-extensions --show-versions | grep '^fw\.'
 ```
 
@@ -72,7 +72,7 @@ With a terminal only, enter a project's container with the command below (the GP
 
 ```bash
 docker run --rm -it --network=host --ipc=host --cap-add=SYS_NICE --cap-add=SYS_PTRACE --ulimit rtprio=99 \
-  -u fw -v "$PWD/examples/orb_slam3_fw:/workspaces/orb_slam3_fw" -w /workspaces/orb_slam3_fw ghcr.io/peichunhuang-1/fw-humble:0.2.0 bash
+  -u fw -v "$PWD/examples/orb_slam3_fw:/workspaces/orb_slam3_fw" -w /workspaces/orb_slam3_fw ghcr.io/peichunhuang-1/fw-humble:0.3.0 bash
 ```
 
 ## A0.4 The EuRoC dataset

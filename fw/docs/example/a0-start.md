@@ -8,13 +8,13 @@
 
 ## A0.1 映像
 
-fw 的每個發行版都是 GitHub 容器 registry 上的基底映像 `ghcr.io/peichunhuang-1/fw-humble:<版本>`（同一個名稱涵蓋 amd64 與 arm64），以及 GitHub Release 上的檔案。映像包含 ROS 2 Humble、安裝在 `/opt/fw` 的框架，以及兩個 VS Code 擴充功能的安裝檔。映像是公開的，不需要登入。教學寫的是 0.2.0，也就是兩個範例專案所用的發行版（它們開發容器的 `FROM`）；之後的 0.2 修補版用法相同。
+fw 的每個發行版都是 GitHub 容器 registry 上的基底映像 `ghcr.io/peichunhuang-1/fw-humble:<版本>`（同一個名稱涵蓋 amd64 與 arm64），以及 GitHub Release 上的檔案。映像包含 ROS 2 Humble、安裝在 `/opt/fw` 的框架，以及兩個 VS Code 擴充功能的安裝檔。映像是公開的，不需要登入。教學寫的是 0.3.0，也就是兩個範例專案所用的發行版（它們開發容器的 `FROM`）；之後的 0.3 修補版用法相同。
 
 ```bash
-docker pull ghcr.io/peichunhuang-1/fw-humble:0.2.0
+docker pull ghcr.io/peichunhuang-1/fw-humble:0.3.0
 ```
 
-兩個範例專案的開發容器以這個映像為基底（`.devcontainer/Dockerfile` 的 `FROM`）；現在先拉下來，只是省去第一次啟動時的等待。同一版在 GitHub 的 Release 頁面也有檔案形式的 fw：給沒有 Docker 的機器用的 `fw-humble_0.2.0_amd64.deb`／`_arm64.deb`，以及 `fw-editor`、`fw-viewer` 的 `.vsix`（映像裡已經有）。`gh release download v0.2.0 -R peichunhuang-1/fw` 可一次下載全部。裝在本機的 `fw-host` 則從最新的發行版下載（[A0.2](#a02-擴充功能)）。
+兩個範例專案的開發容器以這個映像為基底（`.devcontainer/Dockerfile` 的 `FROM`）；現在先拉下來，只是省去第一次啟動時的等待。同一版在 GitHub 的 Release 頁面也有檔案形式的 fw：給沒有 Docker 的機器用的 `fw-humble_0.3.0_amd64.deb`／`_arm64.deb`，以及 `fw-editor`、`fw-viewer` 的 `.vsix`（映像裡已經有）。`gh release download v0.3.0 -R peichunhuang-1/fw` 可一次下載全部。裝在本機的 `fw-host` 則從最新的發行版下載（[A0.2](#a02-擴充功能)）。
 
 要試用 fw 本身的修改時，改從 fw 原始碼建出映像，在 fw 原始碼的上一層資料夾執行：
 
@@ -39,7 +39,7 @@ fw/docker/build_base.sh
 ```bash
 gh release download -R peichunhuang-1/fw -p 'fw-host-*.vsix'   # 最新發行版的；由原始碼建置的是 fw/host/dist/fw-host.vsix
 code --install-extension fw-host-*.vsix
-code --install-extension fw-viewer-0.2.0.vsix     # 選用：容器外直接回放 .mcap（原始碼：fw/viewer/dist/fw-viewer.vsix）
+code --install-extension fw-viewer-0.3.0.vsix     # 選用：容器外直接回放 .mcap（原始碼：fw/viewer/dist/fw-viewer.vsix）
 code --list-extensions --show-versions | grep '^fw\.'
 ```
 
@@ -72,7 +72,7 @@ ls examples/        # orb_slam3_fw  diffbot_fw
 
 ```bash
 docker run --rm -it --network=host --ipc=host --cap-add=SYS_NICE --cap-add=SYS_PTRACE --ulimit rtprio=99 \
-  -u fw -v "$PWD/examples/orb_slam3_fw:/workspaces/orb_slam3_fw" -w /workspaces/orb_slam3_fw ghcr.io/peichunhuang-1/fw-humble:0.2.0 bash
+  -u fw -v "$PWD/examples/orb_slam3_fw:/workspaces/orb_slam3_fw" -w /workspaces/orb_slam3_fw ghcr.io/peichunhuang-1/fw-humble:0.3.0 bash
 ```
 
 ## A0.4 EuRoC 資料集

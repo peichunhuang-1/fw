@@ -16,7 +16,7 @@ This chapter uses these things for the first time:
 In VS Code on your machine, run `fw: New project…` (fw-host, [A0.2](a0-start.md#a02-the-extensions)) from the command palette, pick the fw version and a folder, enter the name `diffbot_fw`, then press **Open in Container** (it needs the Dev Containers extension, and offers to install it when it is missing). Without the UI:
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/peichunhuang-1/fw-humble:0.2.0 fw new diffbot_fw
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/peichunhuang-1/fw-humble:0.3.0 fw new diffbot_fw
 code diffbot_fw
 ```
 
