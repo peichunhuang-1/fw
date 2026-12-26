@@ -1,7 +1,7 @@
 // The canvas's nodes and frames, their ids, and the sizes the frames are laid out with
 import type { Node } from "@xyflow/react";
+import type { Pin } from "../../shared/group_view";
 import type { GraphBlock, GraphGroup, GraphResource, GraphUri, GraphWorld } from "../../shared/protocol";
-import type { Pin } from "../group_view";
 
 export type Routes = Record<string, [number, number][]>;
 

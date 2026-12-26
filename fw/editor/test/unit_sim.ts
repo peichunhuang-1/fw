@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
+import { foldGroups, groupOnly, groupPins } from "../shared/group_view";
 import type { GraphView, SimPort } from "../shared/protocol";
 import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
 import { replaceCandidates } from "../src/block_ports";
@@ -24,7 +25,6 @@ import { readManifest } from "../src/manifest";
 import { readWorldProbe, worldResources } from "../src/sim_world";
 import { readSubgraphInfo } from "../src/subgraph_files";
 import { heldOf, wireProblem } from "../webview/graph/layout";
-import { foldGroups, groupOnly, groupPins } from "../webview/group_view";
 import {
   bindProblem,
   hardwareFix,

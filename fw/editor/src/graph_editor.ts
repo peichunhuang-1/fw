@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { parse as parseYaml } from "yaml";
+import { foldedInto, foldGroups, isLoopId } from "../shared/group_view";
 import type { LiveSample, TapRefused, TapSwitch } from "../shared/live_stats";
 import { instanceSample } from "../shared/live_stats";
 import type { ParamsResult, ParamsUnit, PendingGroup, PendingLine } from "../shared/pending_view";
@@ -2962,12 +2963,23 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   // ---- The layout file (CanvasSession keeps it) ----
 
+  // The groups' folded nodes too: placed by their blocks only until something is moved, in the graph or in a tab
   protected positionsNow(): Positions | null {
-    return this.lastGraph ? positionsOf(this.lastGraph) : null;
+    if (!this.lastGraph) return null;
+    const folded = foldGroups(this.lastGraph, this.exposed, this.target).blocks.filter((b) => isLoopId(b.id));
+    return { ...positionsOf(this.lastGraph), ...Object.fromEntries(folded.map(({ id, x, y }) => [id, { x, y }])) };
   }
 
   protected edgesNow() {
     return this.lastGraph?.edges ?? [];
+  }
+
+  // A line between two blocks of a group is in the group's tab, at the blocks; one that leaves it is at the group's node
+  protected override endsOf(e: { source: string; target: string }): [string, string] {
+    if (!this.lastGraph) return [e.source, e.target];
+    const owner = foldedInto(this.lastGraph);
+    const [from, to] = [owner.get(e.source), owner.get(e.target)];
+    return from !== undefined && from === to ? [e.source, e.target] : [from ?? e.source, to ?? e.target];
   }
 
   protected override ownTabs(): string[][] {

@@ -4,6 +4,18 @@ import type { Connection, Edge, NodeChange, OnBeforeDelete } from "@xyflow/react
 import { Background, Panel, ReactFlow, useEdgesState, useNodesState, useReactFlow, useStore } from "@xyflow/react";
 import type { DragEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  foldedInto,
+  foldGroups,
+  groupOnly,
+  groupPins,
+  isLoopId,
+  LOOP_ID,
+  loopGroup,
+  movedAsOne,
+  unfoldIds,
+  unfoldMoves,
+} from "../../shared/group_view";
 import type { Live } from "../../shared/live_stats";
 import {
   dropsOf,
@@ -25,18 +37,6 @@ import { EdgeHint, lineHint, useEdgePick } from "../edge_pick";
 import { autoLayout } from "../elk_layout";
 import { freeSpot, NEW_NODE } from "../free_spot";
 import { GlassControls } from "../glass_lens";
-import {
-  foldedInto,
-  foldGroups,
-  groupOnly,
-  groupPins,
-  isLoopId,
-  LOOP_ID,
-  loopGroup,
-  movedAsOne,
-  unfoldIds,
-  unfoldMoves,
-} from "../group_view";
 import { OrthoEdgeView } from "../ortho_edge";
 import type { Point, Rect as RouteRect, Wire } from "../ortho_route";
 import { keptRoute, routeAll } from "../ortho_route";

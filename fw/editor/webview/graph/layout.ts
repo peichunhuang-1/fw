@@ -2,12 +2,12 @@
 // line being drawn may connect
 import type { Edge, InternalNode } from "@xyflow/react";
 import { Position } from "@xyflow/react";
+import type { Pin } from "../../shared/group_view";
+import { foldedInto, isLoopId, loopGroup } from "../../shared/group_view";
 import type { GraphPort, GraphView, Target, ThreadBudget } from "../../shared/protocol";
 import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import type { Layout } from "../elk_layout";
 import { elkLayout } from "../elk_layout";
-import type { Pin } from "../group_view";
-import { foldedInto, isLoopId, loopGroup } from "../group_view";
 import type { Point } from "../ortho_route";
 import { bindProblem, hardwareProblem, missingAdapter } from "../sim_bind";
 import type { ProblemIndex } from "./contexts";
@@ -47,17 +47,14 @@ export function toPinEdges(group: string, pins: { inputs: Pin[]; outputs: Pin[] 
 }
 
 // Auto layout in a group's tab: its blocks, from the corner they had, so that its node in the graph does not move. The
-// outline is a node with the pins as ports on its sides, so that the blocks go where their lines run. The pins go in as
-// the file has their ports: groupPins gives them by where the blocks are now, and a layout from that is another each time.
+// outline is a node with the pins as ports on its sides, so that the blocks go where their lines run.
 export async function groupLayout(
   graph: GraphView,
   group: string,
   pins: { inputs: Pin[]; outputs: Pin[] },
   internal: (id: string) => InternalNode | undefined,
 ): Promise<Layout> {
-  const file = graph.blocks.flatMap((b) => [...b.inputs, ...b.outputs].map((p) => `${b.id}.${p.name}`));
-  const inFile = (ps: Pin[]) => [...ps].sort((p, q) => file.indexOf(p.port.name) - file.indexOf(q.port.name));
-  const [inputs, outputs] = [inFile(pins.inputs), inFile(pins.outputs)];
+  const { inputs, outputs } = pins;
   const outline = {
     id: GROUP_ID + group,
     members: graph.blocks.map((b) => b.id),

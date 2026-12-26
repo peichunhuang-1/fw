@@ -4,11 +4,11 @@ import type { InternalNode, NodeProps } from "@xyflow/react";
 import { Handle, Position, useStore, useUpdateNodeInternals } from "@xyflow/react";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Icon } from "../../../shared/icons";
+import type { Pin } from "../../shared/group_view";
+import { loopGroup, placePins } from "../../shared/group_view";
 import { formatNs, healthOf } from "../../shared/live_stats";
 import type { GraphBlock, GraphPort, Target } from "../../shared/protocol";
 import { treeRootLive } from "../../shared/tree_live";
-import type { Pin } from "../group_view";
-import { loopGroup, placePins } from "../group_view";
 import type { Marks } from "./contexts";
 import {
   GraphContext,

@@ -121,6 +121,10 @@ export abstract class CanvasSession<ToPage> {
   protected layoutId(id: string): string | null {
     return id;
   }
+  // The nodes a line's ends are at in the layout: its own, but for one folded into another (a group's)
+  protected endsOf(e: { source: string; target: string }): [string, string] {
+    return [e.source, e.target];
+  }
   // The nodes that have a tab of their own, by tab: moved together, they keep the lines between them
   protected ownTabs(): string[][] {
     return [];
@@ -259,7 +263,7 @@ export abstract class CanvasSession<ToPage> {
     const ids = new Set(nodes.map((n) => n.id));
     const edges = this.edgesNow();
     const carried = carriedRoutes(this.ownTabs(), edges, this.routes, before, this.layout);
-    for (const e of edges) if (ids.has(e.source) || ids.has(e.target)) delete this.routes[e.id];
+    for (const e of edges) if (this.endsOf(e).some((id) => ids.has(id))) delete this.routes[e.id];
     Object.assign(this.routes, carried);
     this.keepLayout();
     this.reparse();
