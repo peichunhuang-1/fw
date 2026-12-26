@@ -2645,6 +2645,68 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await same("a drag");
   });
 
+  // Two blocks in the group, each fed from outside: p feeds e, q feeds a
+  const FED =
+    HEAD +
+    ["p", "q", "e", "a"].map((id) => `      ${id}: { algorithm: fw/Not }\n`).join("") +
+    "edges:\n  - p.out -> e.a\n  - q.out -> a.a\ngroups:\n  loop: { period: 2ms, blocks: [e, a] }\n";
+  // How the graph's tab looks: its nodes, the ports of the group's node, and each line with its turns
+  const outsideOf = async (s: GraphSession) => {
+    const rect = async (selector: string) => (await s.probe({ action: "rect", selector })) as Rect;
+    const lines = await linesOf(s);
+    return [
+      ...(await Promise.all([node("p"), node("q"), loop].map(rect))),
+      ...(await Promise.all(["e.a", "a.a"].map((p) => rect(`${loop} [data-port="${p}"]`)))),
+      ...["p.out -> e.a", "q.out -> a.a"].flatMap((id) => lines[id] ?? []),
+    ].map((p) => [Math.round(p.x), Math.round(p.y)]);
+  };
+  for (const arranged of [true, false])
+    test(`what is moved in a group's tab leaves the graph's tab as it is, ${arranged ? "arranged before" : "never arranged"}`, async () => {
+      const { uri, session } = await open(FED);
+      await paletteReady(session);
+      await until(
+        "its node",
+        () => count(session, loop),
+        (n) => n === 1,
+      );
+      if (arranged) {
+        // A line with a turn that nothing but the layout file gives it
+        await session.probe({ action: "click", selector: "#auto-layout" });
+        type Kept = { nodes: object; edges: Record<string, [number, number][]> };
+        const id = "q.out -> a.a";
+        const kept = await until(
+          "laid out",
+          () => JSON.parse(fs.existsSync(layoutOf(uri)) ? fs.readFileSync(layoutOf(uri), "utf8") : "{}") as Kept,
+          (l) => !!l.edges?.[id],
+        );
+        const [s, t] = [kept.edges[id][0], kept.edges[id].at(-1)!];
+        const dip = Math.max(s[1], t[1]) + 150;
+        kept.edges[id] = [s, [s[0] + 20, s[1]], [s[0] + 20, dip], [t[0] - 20, dip], [t[0] - 20, t[1]], t];
+        fs.writeFileSync(layoutOf(uri), JSON.stringify(kept));
+      }
+      await openTab(session);
+      await session.probe({ action: "click", selector: "#auto-layout" }, "loop");
+      await settled();
+      const before = await outsideOf(session);
+      const same = async (what: string) => {
+        await settled();
+        const now = await outsideOf(session);
+        assert.ok(sameLook(now, before), `${what}: ${JSON.stringify(before)} -> ${JSON.stringify(now)}`);
+      };
+      // The block that is above goes below the other, and the corner of the two with it
+      const [e, a] = [(await placeIn(session, "e"))!, (await placeIn(session, "a"))!];
+      const [top, other] = e[1] <= a[1] ? ["e", a] : ["a", e];
+      await session.probe({ action: "dragBy", from: `${node(top)} .block-head`, dx: 40, dy: 260 }, "loop");
+      await until(
+        "the two changed places",
+        () => placeIn(session, top),
+        (p) => !!p && p[1] > other[1],
+      );
+      await same("a drag");
+      await session.probe({ action: "click", selector: "#auto-layout" }, "loop");
+      await same("Auto layout");
+    });
+
   // docs/plans/issues/2026-12-25-pin-lines-gone-after-auto-layout.md
   test("Auto layout pressed quickly in a group's tab keeps every line, those of the pins too, and they light", async () => {
     const { uri, session } = await open(

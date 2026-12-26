@@ -1,8 +1,8 @@
 // Binding a port to the simulated world's resource on the canvas: the rules of fw check's sim
 // target, from what it read (the robot's resources, the ports' .msg forms), so that a line that would not stand is not
 // drawn. fw check still has the last word.
+import { LOOP_ID } from "../shared/group_view";
 import type { GraphBlock, GraphView, WorldResource } from "../shared/protocol";
-import { LOOP_ID } from "./group_view";
 
 // Whether a port may be bound to the world's resource, and why not, from what fw check read
 export function bindProblem(graph: GraphView, node: string, port: string, res: string): string | null {

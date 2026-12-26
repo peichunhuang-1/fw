@@ -1,7 +1,7 @@
 // What a tab shows of the graph. The graph's tab draws each control-loop group as one node, its
 // blocks folded into it; a group's own tab shows its blocks and the lines between them. The file stays as it is.
-import type { GraphBlock, GraphEdge, GraphPort, GraphView, Target } from "../shared/protocol";
-import { LOOP_ID } from "../shared/protocol";
+import type { GraphBlock, GraphEdge, GraphPort, GraphView, Target } from "./protocol";
+import { LOOP_ID } from "./protocol";
 
 export { LOOP_ID };
 export const isLoopId = (id: string) => id.startsWith(LOOP_ID) && !id.includes("://");
@@ -26,7 +26,7 @@ export interface Pin {
   world?: boolean;
   hardware?: boolean;
 }
-const PORT_ROW = 34; // about a port row's height on the canvas
+// In the file's order, as a block's own ports are: where the blocks are in the tab does not change the group's node
 export function groupPins(
   graph: GraphView,
   group: string,
@@ -36,50 +36,41 @@ export function groupPins(
   const owner = foldedInto(graph);
   const chosen = new Set(exposed[group] ?? []);
   const members = graph.blocks.filter((b) => owner.get(b.id) === LOOP_ID + group);
-  // Top to bottom as their ports are, so that the lines from the outline's side do not cross
   const pins = (out: boolean) =>
-    members
-      .flatMap((b) =>
-        (out ? b.outputs : b.inputs).flatMap((p, i): (Pin & { y: number })[] => {
-          const outside = graph.edges.some(
-            (e) =>
-              (out ? e.source === b.id && e.sourcePort === p.name : e.target === b.id && e.targetPort === p.name) &&
-              owner.get(out ? e.target : e.source) !== LOOP_ID + group,
-          );
-          const world =
-            !outside &&
-            target === "sim" &&
-            b.kind === "device" &&
-            (b.simPorts ?? []).some((s) => s.port === p.name && s.dir === (out ? "output" : "input"));
-          // A FW_HARDWARE input: the robot's hardware only feeds it, and the robot is outside every group
-          const hardware = !out && !outside && (p.hardware?.length ?? 0) > 0;
-          const locked = outside || world || hardware;
-          return locked || chosen.has(`${b.id}.${p.name}`)
-            ? [
-                {
-                  port: { ...p, name: `${b.id}.${p.name}` },
-                  locked,
-                  ...(world ? { world } : {}),
-                  ...(hardware ? { hardware } : {}),
-                  y: b.y + i * PORT_ROW,
-                },
-              ]
-            : [];
-        }),
-      )
-      .sort((p, q) => p.y - q.y)
-      .map(({ port, locked, world, hardware }) => ({
-        port,
-        locked,
-        ...(world ? { world } : {}),
-        ...(hardware ? { hardware } : {}),
-      }));
+    members.flatMap((b) =>
+      (out ? b.outputs : b.inputs).flatMap((p): Pin[] => {
+        const outside = graph.edges.some(
+          (e) =>
+            (out ? e.source === b.id && e.sourcePort === p.name : e.target === b.id && e.targetPort === p.name) &&
+            owner.get(out ? e.target : e.source) !== LOOP_ID + group,
+        );
+        const world =
+          !outside &&
+          target === "sim" &&
+          b.kind === "device" &&
+          (b.simPorts ?? []).some((s) => s.port === p.name && s.dir === (out ? "output" : "input"));
+        // A FW_HARDWARE input: the robot's hardware only feeds it, and the robot is outside every group
+        const hardware = !out && !outside && (p.hardware?.length ?? 0) > 0;
+        const locked = outside || world || hardware;
+        return locked || chosen.has(`${b.id}.${p.name}`)
+          ? [
+              {
+                port: { ...p, name: `${b.id}.${p.name}` },
+                locked,
+                ...(world ? { world } : {}),
+                ...(hardware ? { hardware } : {}),
+              },
+            ]
+          : [];
+      }),
+    );
   return { inputs: pins(false), outputs: pins(true) };
 }
 
 // About a node's size on the canvas, to tell whether two overlap
 const NODE_WIDTH = 240;
 const NODE_HEAD = 56;
+const PORT_ROW = 34;
 type Rect = { x: number; y: number; w: number; h: number };
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const blockRect = (b: { x: number; y: number; inputs?: unknown[]; outputs?: unknown[] }): Rect => ({

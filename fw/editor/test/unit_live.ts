@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
+import { foldGroups } from "../shared/group_view";
 import type { BoxStatsJson, Live, LiveSample } from "../shared/live_stats";
 import {
   addSample,
@@ -27,7 +28,6 @@ import type { CrashRecord, GraphView } from "../shared/protocol";
 import { treeRootLive } from "../shared/tree_live";
 import type { BoxInfo } from "../src/agent_client";
 import { readCheckOutput, runningPorts } from "../src/check";
-import { foldGroups } from "../webview/group_view";
 import { boxStats } from "./samples";
 import { parse } from "./support";
 

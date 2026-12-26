@@ -2,6 +2,7 @@
 // reads, binding to the world), a resource's and a group's
 import { useContext } from "react";
 import { Icon } from "../../../shared/icons";
+import { LOOP_ID } from "../../shared/group_view";
 import type { TapSwitch } from "../../shared/live_stats";
 import { blockLive, formatNs, formatRate, resourceLive, tapOf } from "../../shared/live_stats";
 import type {
@@ -14,7 +15,6 @@ import type {
   TapKind,
 } from "../../shared/protocol";
 import { traceTapTarget } from "../../shared/tree_live";
-import { LOOP_ID } from "../group_view";
 import { bindable } from "../sim_bind";
 import { FileTapContext, GraphContext, LiveContext, TapContext } from "./contexts";
 import { host } from "./host";

@@ -2,6 +2,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PageGuard, tellPageErrors } from "../../shared/page_guard";
+import { groupOnly } from "../shared/group_view";
 import type { Live, TapRefused, TapState } from "../shared/live_stats";
 import { addSample, NO_LIVE, removeBox, settleAsked } from "../shared/live_stats";
 import type {
@@ -22,7 +23,6 @@ import type { Routes } from "./graph/model";
 import { Palette } from "./graph/palette";
 import type { ParamsState } from "./graph/panels";
 import { NO_PARAMS } from "./graph/panels";
-import { groupOnly } from "./group_view";
 import { answerProbe } from "./test_probe";
 import "@xyflow/react/dist/style.css";
 import "./style.css";

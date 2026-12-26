@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { InternalNode } from "@xyflow/react";
 import { adoptUserNodes } from "@xyflow/system";
+import { foldGroups, groupOnly, groupPins, movedAsOne, placePins, unfoldIds, unfoldMoves } from "../shared/group_view";
 import type { GraphView } from "../shared/protocol";
 import { WORLD_ID } from "../shared/protocol";
 import type { EditResult } from "../src/graph_edits";
@@ -12,7 +13,6 @@ import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "../sr
 import { carriedRoutes } from "../src/layout";
 import { readManifest } from "../src/manifest";
 import { groupLayout, toFrames, toGroupFrames, toNodes, toPinEdges } from "../webview/graph/layout";
-import { foldGroups, groupOnly, groupPins, movedAsOne, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
 import { HEAD } from "./support";
 
 const GROUP_MANIFEST = (() => {
@@ -443,6 +443,27 @@ test("a group folds into one node with the ports chosen for it and those joined 
   assert.deepEqual(places[0].slice(0, 2), [700, 20], "where it was asked to be");
   assert.deepEqual(places[1], places[0]);
   assert.deepEqual(places[2], places[0]);
+});
+
+test("a group's node has its ports in the file's order, wherever its blocks are in its tab", () => {
+  const full = parseGraph(GROUP_GRAPH + "groups:\n  loop: { period: 2ms, blocks: [e, p] }\n", GROUP_MANIFEST).graph!;
+  const exposed = {
+    loop: full.blocks.flatMap((b) => [...b.inputs, ...b.outputs].map((p) => `${b.id}.${p.name}`)),
+  };
+  const ports = (g: GraphView) => {
+    const node = foldGroups(g, exposed).blocks.find((b) => b.id === "loop:loop")!;
+    return [node.inputs, node.outputs].map((ps) => ps.map((p) => p.name));
+  };
+  const upsideDown = { ...full, blocks: full.blocks.map((b, i) => ({ ...b, y: -500 * i })) };
+  assert.ok(
+    new Set(
+      ports(full)
+        .flat()
+        .map((p) => p.split(".")[0]),
+    ).size === 2,
+    "ports of both blocks",
+  );
+  assert.deepEqual(ports(upsideDown), ports(full));
 });
 
 test("a group moved as one keeps its lines and its view; its blocks moved apart, or a line to outside, do not", () => {
