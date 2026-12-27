@@ -42,6 +42,7 @@
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
 #include "fw/ros/envelope.hpp"
+#include "fw/ros/sim_world.hpp"
 #include "ros_test.hpp"
 
 extern char** environ;
@@ -242,6 +243,17 @@ fw::GraphSpec chain_graph() {
 }
 
 }  // namespace
+
+TEST_CASE(sim_world_of_another_ros_distribution_says_what_to_do) {
+    // A world on another ROS distribution (a Jazzy one, say) is refused before anything of the graph is looked at,
+    // with what to start it with; one that sends no ros_distro, too
+    fw::GraphSpec g;
+    const auto why = fw::ros::check_world(R"({"proto": 1, "op": "world", "ros_distro": "not_a_distro"})", g);
+    CHECK(why.find("the world runs on ROS not_a_distro and this fw is built for ROS ") == 0);
+    CHECK(why.find(": start the world with ROS ") != std::string::npos);
+    const auto none = fw::ros::check_world(R"({"proto": 1, "op": "world"})", g);
+    CHECK(none.find("the world runs on ROS (none)") == 0);
+}
 
 TEST_CASE(envelope_layout_matches_rosidl) {
     const std::vector<std::uint8_t> payload = {0x00, 0x01, 0x00, 0x00, 7, 0, 0, 0};

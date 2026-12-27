@@ -15,7 +15,14 @@ Each of the two contracts carries a version:
 
 A version goes up only for an incompatible change. A new optional field keeps the version; a reader ignores fields it does not know.
 
-The ROS distribution is Humble. The world must use Humble's message definitions (in Isaac Sim, its bundled Humble libraries).
+The ROS distribution is Humble: fw is built for Humble only. The world must use Humble's message definitions (in Isaac Sim, its bundled Humble libraries).
+
+- `ros_distro` in a [world](#world) message is the distribution of the ROS the world actually loaded to talk to fw (its rclpy and message classes), not what its shell says. In a box's [hello](#hello) it is the one fw was built for.
+- How fw_sim and `fw_sim_mock` find theirs, which another world may follow (not part of the contract):
+  - They take the first folder above rclpy's native module (`rclpy._rclpy_pybind11`) whose name is a distribution's (`humble`, `iron`, `jazzy`, `kilted`, `rolling`): `/opt/ros/humble/…`, or Isaac Sim's bundled `…/humble/rclpy/…`. Without one, they take `ROS_DISTRO`.
+  - They refuse to start when the folder and `ROS_DISTRO` name different distributions, when neither names one, and when the one they run on is not one they are tested with.
+  - Isaac Sim's `python.sh` sets `ROS_DISTRO=jazzy` when it is not set, while the libraries it loads for fw are Humble's: fw_sim started by hand there refuses to start unless `ROS_DISTRO=humble` is set first. fw_sim's own launchers set it.
+- A world on another distribution (Jazzy, say) and fw on Humble: the box fails to start with `the world runs on ROS jazzy and this fw is built for ROS humble: start the world with ROS humble's libraries`. When the two distributions do not reach each other at all, the box ends after `connect_timeout` with `no simulated world within 10 s`, whose message names this case too. Either way, start the world with Humble: in fw_sim's shell `source /opt/ros/humble/setup.bash`, in Isaac Sim its bundled Humble libraries.
 
 ## Robot description
 
@@ -191,8 +198,8 @@ Before it activates, an fw box checks:
 
 | Case | Result |
 |---|---|
-| No `/fw_sim/world` within `connect_timeout` (default 10 s) | Fails to start: the world is not open, or `ROS_DOMAIN_ID` or the RMW differ |
-| `proto` or `ros_distro` differ | Fails to start, naming both values |
+| No `/fw_sim/world` within `connect_timeout` (default 10 s) | Fails to start: the world is not open, or `ROS_DOMAIN_ID` or the RMW differ, or the world runs on another ROS distribution |
+| `proto` or `ros_distro` differ | Fails to start, naming both values; for `ros_distro`, also the distribution to start the world with |
 | The instance the graph names does not exist | Fails to start, listing the instances there are |
 | The graph names no instance and the world has more than one robot of this kind | Fails to start, listing the instances to choose from |
 | A sensor or actuator the graph binds to is not in the instance, or is of another kind | Fails to start |

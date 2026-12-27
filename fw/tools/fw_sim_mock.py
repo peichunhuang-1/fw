@@ -28,6 +28,7 @@ import collections
 import json
 import math
 import os
+import pathlib
 import queue
 import re
 import sys
@@ -50,7 +51,9 @@ TOPICS = {
 }
 ROBOTS_ROOT = "/robots"  # the robots root: <ROBOTS_ROOT>/<name> is a robot on both sides
 HOST_ASSETS_REL = ".local/share/fw/assets"  # host path relative to $HOME: robots/ and worlds/
-ROS_DISTRO = "humble"
+# The ROS distributions a folder name is taken for, and the ones this world is tested with (sim-protocol.md)
+KNOWN_DISTROS = ("humble", "iron", "jazzy", "kilted", "rolling")
+SUPPORTED_DISTROS = ("humble",)
 NAME = re.compile(r"^[a-z0-9_]+$")
 
 SENSOR_TYPES = {
@@ -76,6 +79,31 @@ ACTUATOR_TYPES = {
 
 class RobotError(Exception):
     pass
+
+
+def loaded_distro(native, env_distro):
+    """The ROS distribution of the rclpy this process loaded, as sim-protocol.md says a world finds it: the first
+    folder above rclpy's native module (native: its path) whose name is a distribution's, else the shell's
+    ROS_DISTRO (env_distro). Returns (distro, None), or (None, why) when it cannot tell or this world is not for it"""
+    from_path = next((d.name for d in pathlib.Path(native).parents if d.name in KNOWN_DISTROS), None)
+    env_distro = env_distro or None
+    if from_path and env_distro and from_path != env_distro:
+        return None, (
+            f"the rclpy loaded is ROS {from_path}'s ({native}), but ROS_DISTRO is {env_distro}: "
+            f"source /opt/ros/{from_path}/setup.bash alone in a new shell"
+        )
+    distro = from_path or env_distro
+    if not distro:
+        return None, (
+            f"cannot tell which ROS distribution the rclpy loaded ({native}) is: no folder above it is named for one, "
+            "and ROS_DISTRO is not set; source the setup.bash of the ROS it comes from"
+        )
+    if distro not in SUPPORTED_DISTROS:
+        return None, (
+            f"this world runs on ROS {distro}, and is tested only with {', '.join(SUPPORTED_DISTROS)}: "
+            f"start it with ROS {SUPPORTED_DISTROS[0]} (source /opt/ros/{SUPPORTED_DISTROS[0]}/setup.bash)"
+        )
+    return distro, None
 
 
 def load_robot(path):
@@ -505,7 +533,7 @@ class World:
         self.send(
             self.world_pub,
             op="world",
-            ros_distro=ROS_DISTRO,
+            ros_distro=self.args.ros_distro,
             name=self.args.name,
             mode=self.mode,
             proto_minor=2,
@@ -553,8 +581,8 @@ class World:
             elif all(h[1] is not msg for h in self.held):  # its node may not be discovered yet: looked at again
                 self.held.append((time.monotonic(), msg))
         problems = []
-        if m.get("ros_distro") != ROS_DISTRO:
-            problems.append(f"ros_distro {m.get('ros_distro')!r}, the world uses {ROS_DISTRO}")
+        if m.get("ros_distro") != self.args.ros_distro:
+            problems.append(f"ros_distro {m.get('ros_distro')!r}, the world uses {self.args.ros_distro}")
         if m.get("mode") != self.mode:
             problems.append(
                 f"mode {m.get('mode')!r}, the world runs {self.mode}"
@@ -1027,7 +1055,12 @@ def main(argv=None):
             p.error(str(e))
 
     import rclpy
+    from rclpy import _rclpy_pybind11
 
+    distro, why = loaded_distro(_rclpy_pybind11.__file__, os.environ.get("ROS_DISTRO"))
+    if why:
+        p.exit(2, f"fw_sim_mock: {why}\n")
+    args.ros_distro = distro
     rclpy.init()
     commands = queue.Queue()
     threading.Thread(target=read_stdin, args=(commands,), daemon=True).start()

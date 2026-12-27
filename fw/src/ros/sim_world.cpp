@@ -88,7 +88,10 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
                (str(w["proto"]).empty() ? std::string("(none)") : str(w["proto"])) + " and this fw speaks proto " +
                std::to_string(kProto) + " (sim-protocol.md)";
     if (str(w["ros_distro"]) != FW_ROS_DISTRO)
-        return "the world uses ROS " + str(w["ros_distro"]) + " and this fw " FW_ROS_DISTRO;
+        return "the world runs on ROS " +
+               (str(w["ros_distro"]).empty() ? std::string("(none)") : str(w["ros_distro"])) +
+               " and this fw is built for ROS " FW_ROS_DISTRO ": start the world with ROS " FW_ROS_DISTRO
+               "'s libraries (sim-protocol.md, the ROS distribution)";
     if (!g.sim) return "the graph has no sim target (sim:, or a block bound to the world)";
     if (!g.sim_robot()) return "the graph names no robot to drive (robots: <name>: { kind, path })";
     GraphSpec::Robot& robot = *g.sim_robot();
@@ -408,7 +411,8 @@ std::string SimWorld::connect(GraphSpec& g, std::chrono::milliseconds timeout) {
         if (!im.cv.wait_for(l, timeout, [&] { return !im.world.empty(); }))
             return "no simulated world within " + std::to_string(timeout.count() / 1000) +
                    " s (nothing on /fw_sim/world): the world is not open, or its ROS_DOMAIN_ID or RMW differ from this "
-                   "process's";
+                   "process's, or it runs on another ROS distribution than this fw's (" FW_ROS_DISTRO
+                   "), whose messages may not reach it";
         w = im.world;
     }
     auto why = check_world(w, g);

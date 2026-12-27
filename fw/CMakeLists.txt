@@ -703,6 +703,10 @@ if(BUILD_TESTING)
   add_test(NAME sim_mock_motor
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_motor.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(sim_mock_motor PROPERTIES TIMEOUT 60)
+  # Which ROS distribution the mock world says it runs on, and when it refuses to start: no ROS
+  add_test(NAME sim_mock_distro
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_distro.py ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(sim_mock_distro PROPERTIES TIMEOUT 60)
   add_test(NAME fw_bt
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_bt.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_bt_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -1121,7 +1125,7 @@ endif()
 # docker/stress.sh runs again and again on 2 CPUs (CONTRIBUTING.md, "Before a pull request"). Every test has it but
 # the docs' and these, which run no box: a new test has it until it is named here.
 set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
-manifest_ros|rules|line_ends|full_disk|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
+manifest_ros|rules|line_ends|full_disk|viewer_fixture|sim_mock_motor|sim_mock_distro|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
 graph_file|runtime_dir|stats_json|text|memory|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph|docs_parity|audit_verify)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
