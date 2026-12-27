@@ -459,7 +459,17 @@ std::string SimWorld::clock_moves(std::chrono::milliseconds timeout) {
            " s: the world is paused, or does not publish /clock";
 }
 
-const std::string& SimWorld::world() const { return impl_->world; }
+// A ROS thread replaces impl_->world at any time: a reference to it is never handed out
+const std::string& SimWorld::world() const {
+    thread_local std::string snapshot;
+    snapshot = world_json();
+    return snapshot;
+}
+
+std::string SimWorld::world_json() const {
+    std::lock_guard<std::mutex> l(impl_->mu);
+    return impl_->world;
+}
 
 std::optional<SimWorld::Control> SimWorld::next_control() {
     std::lock_guard<std::mutex> l(impl_->mu);

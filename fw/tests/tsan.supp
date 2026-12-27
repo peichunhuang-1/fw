@@ -13,8 +13,12 @@ deadlock:rclcpp::node_interfaces::NodeGraph
 # rclcpp's logging
 race:libspdlog.so
 mutex:libspdlog.so
-# The executor frees a message that a worker thread of fw has let go of: the count in between is an atomic in rclcpp
-race:rclcpp::Executor::execute_subscription
+# The executor frees a message that a worker thread of fw has let go of: the count in between is an atomic in rclcpp.
+# Only the freeing: fw's subscription callbacks run in the executor too, and their races are fw's
+# (docs/plans/issues/2026-12-27-sim-world-getter-race.md)
+race:rclcpp::SerializedMessage::~SerializedMessage
+race:rclcpp::SubscriptionBase::return_serialized_message
+race:std::_Sp_counted_ptr<rclcpp::SerializedMessage*::_M_dispose
 # The same for the answer to a service call, which the thread that asked has let go of. Reading it after that is for
 # the address sanitizer to find
 race:std::_Sp_counted_ptr<*_Response_<*::_M_dispose

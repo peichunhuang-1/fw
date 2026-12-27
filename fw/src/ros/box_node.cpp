@@ -25,8 +25,30 @@ namespace fw::ros {
 namespace {
 // Guards every BoxNode's RosIn subs: set and dropped on ROS threads, read by ros_input_publishers on the lockstep
 // thread. One for all nodes (a node uses it at configure, activate, deactivate, cleanup, and before its first done),
-// not a member: 0.2.x keeps BoxNode's layout of 0.2.0 (docs/concepts/versioning.md)
+// not a member: keeps BoxNode's ABI layout unchanged
 std::mutex ros_ins_mu;
+
+// Each BoxNode's stop_box stop: closing once the node is being destroyed (no stop starts after it), running while a
+// stop's thread has not finished (docs/plans/issues/2026-12-27-box-stopper-on-destroy.md). The fields are guarded by
+// that node's stopper_mu_, the map by stop_states_mu. At file scope, not members: keeps BoxNode's ABI layout. A
+// constructor that throws leaves its entry behind, as a new one: neither flag is set before the node is active
+struct StopState {
+    bool closing = false;
+    bool running = false;
+};
+std::mutex stop_states_mu;
+std::map<const BoxNode*, std::shared_ptr<StopState>> stop_states;
+
+std::shared_ptr<StopState> stop_state_for(const BoxNode* node) {
+    std::lock_guard<std::mutex> lk(stop_states_mu);
+    auto& st = stop_states[node];
+    if (!st) st = std::make_shared<StopState>();
+    return st;
+}
+void erase_stop_state(const BoxNode* node) {
+    std::lock_guard<std::mutex> lk(stop_states_mu);
+    stop_states.erase(node);
+}
 }  // namespace
 namespace {
 
@@ -175,13 +197,30 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
               }
               publish_flow();
           };
-          o.stop_request = [this](const std::string&) {
-              // Not in place: the request comes from the scheduler, and deactivate drains it
-              std::lock_guard<std::mutex> lk(stopper_mu_);
-              if (stopper_.joinable()) stopper_.detach();  // a previous stop has long finished
-              stopper_ = std::thread([this] {
-                  if (get_current_state().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) deactivate();
-              });
+          o.stop_request = [this, st = stop_state_for(this)](const std::string&) {
+              // Not in place: the request comes from the scheduler, and deactivate drains it. One stop at a time and
+              // none once the node is being destroyed, so that no thread that uses this is ever detached; the one
+              // before has finished and is joined
+              std::thread finished;
+              {
+                  std::lock_guard<std::mutex> lk(stopper_mu_);
+                  if (st->closing || st->running) return;
+                  st->running = true;
+                  finished = std::move(stopper_);
+                  stopper_ = std::thread([this, st] {
+                      try {
+                          if (get_current_state().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE)
+                              deactivate();
+                      } catch (const std::exception& e) {
+                          RCLCPP_ERROR(get_logger(), "stop_box: deactivate failed: %s", e.what());
+                      } catch (...) {
+                          RCLCPP_ERROR(get_logger(), "stop_box: deactivate failed with an exception of no known type");
+                      }
+                      std::lock_guard<std::mutex> lk(stopper_mu_);
+                      st->running = false;
+                  });
+              }
+              if (finished.joinable()) finished.join();
           };
           return o;
       }()) {
@@ -211,27 +250,32 @@ void BoxNode::publish_clock(Time t) {
     clock_pub_->publish(m);
     // Another /clock on this ROS domain (a second replay, a simulator, ros2 bag play --clock): every use_sim_time
     // node, this box's included, takes both, and a lossless replay is no longer the same run twice. Looked for
-    // every 2 s of wall time (discovery takes a while), said once. One box per process: the state is the file's.
-    static std::chrono::steady_clock::time_point next_look{};
-    static bool said = false;
-    const auto now = std::chrono::steady_clock::now();
-    if (!said && now >= next_look) {
-        next_look = now + std::chrono::seconds(2);
-        std::string others;
-        try {
-            for (const auto& e : get_publishers_info_by_topic("/clock"))
-                if (e.node_name() != get_name() || e.node_namespace() != get_namespace())
-                    others += (others.empty() ? "" : ", ") + e.node_namespace() +
-                              (e.node_namespace() == "/" ? "" : "/") + e.node_name();
-        } catch (const std::exception&) {  // the graph is being updated: looked at again
-        }
-        if (!others.empty()) {
-            said = true;
-            RCLCPP_WARN(get_logger(),
-                        "another node publishes /clock on this ROS domain (%s): the boxes on simulated time take both "
-                        "clocks, so this replay may drop data and differ from the same run alone; run each replay on "
-                        "its own ROS_DOMAIN_ID",
-                        others.c_str());
+    // every 2 s of wall time (discovery takes a while), said once for the process: the boxes of one process share it
+    // (docs/plans/issues/2026-12-27-publish-clock-static-race.md)
+    static std::atomic<std::int64_t> next_look_ns{0};
+    static std::atomic<bool> said{false};
+    if (!said.load(std::memory_order_relaxed)) {
+        const std::int64_t now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
+        std::int64_t expected = next_look_ns.load(std::memory_order_relaxed);
+        constexpr std::int64_t kTwoSecondsNs = 2'000'000'000LL;
+        if (now_ns >= expected &&
+            next_look_ns.compare_exchange_strong(expected, now_ns + kTwoSecondsNs, std::memory_order_relaxed)) {
+            std::string others;
+            try {
+                for (const auto& e : get_publishers_info_by_topic("/clock"))
+                    if (e.node_name() != get_name() || e.node_namespace() != get_namespace())
+                        others += (others.empty() ? "" : ", ") + e.node_namespace() +
+                                  (e.node_namespace() == "/" ? "" : "/") + e.node_name();
+            } catch (const std::exception&) {  // the graph is being updated: looked at again
+            }
+            if (!others.empty() && !said.exchange(true, std::memory_order_relaxed)) {
+                RCLCPP_WARN(
+                    get_logger(),
+                    "another node publishes /clock on this ROS domain (%s): the boxes on simulated time take both "
+                    "clocks, so this replay may drop data and differ from the same run alone; run each replay on "
+                    "its own ROS_DOMAIN_ID",
+                    others.c_str());
+            }
         }
     }
     if (get_clock()->ros_time_is_active() &&
@@ -584,10 +628,25 @@ void BoxNode::check_eos_deadlines() {
 }
 
 BoxNode::~BoxNode() {
+    std::thread stop;
+    {
+        auto st = stop_state_for(this);
+        std::lock_guard<std::mutex> lk(stopper_mu_);
+        st->closing = true;
+        stop = std::move(stopper_);
+    }
+    if (stop.joinable()) stop.join();
     stop_shm();
     clock_jump_.reset();  // before box_ goes
-    std::lock_guard<std::mutex> lk(stopper_mu_);
-    if (stopper_.joinable()) stopper_.join();
+    // Shut down box_ while closing is true and publishers are still alive, so no worker can spawn another stopper_
+    // or touch destroyed endpoints before member destruction begins.
+    box_.shutdown();
+    close_remote();
+    {
+        std::lock_guard<std::mutex> lk(stopper_mu_);
+        if (stopper_.joinable()) stopper_.join();
+        erase_stop_state(this);
+    }
 }
 
 void BoxNode::publish_diagnostics() {
@@ -1084,16 +1143,18 @@ BoxNode::CallbackReturn BoxNode::on_configure(const rclcpp_lifecycle::State&) {
         if (std::any_of(outs_.begin(), outs_.end(), [](const auto& o) { return o->ring != nullptr; })) publish_flow();
     } catch (const ShmError& e) {
         RCLCPP_ERROR(get_logger(), "configure: %s", e.what());
-        close_remote();
+        // The box (its tap thread, workers and watcher) stops before close_remote() destroys recorder_ and tap_pubs_,
+        // which the tap thread uses (docs/plans/issues/2026-12-27-box-configure-failure-order.md)
         box_.cleanup();
+        close_remote();
         return CallbackReturn::FAILURE;
     } catch (const std::exception& e) {
         RCLCPP_ERROR(get_logger(),
                      "configure: cannot create the box's topics: %s (cross-box topics need fw_msgs "
                      "installed and sourced; ROS boundary topics need their message packages)",
                      e.what());
-        close_remote();
         box_.cleanup();
+        close_remote();
         return CallbackReturn::FAILURE;
     }
     return CallbackReturn::SUCCESS;

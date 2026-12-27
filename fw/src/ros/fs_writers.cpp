@@ -68,6 +68,8 @@ void write_atomic(const std::string& path, const std::string& head, const void* 
 // out://
 class OutPlugin final : public PluginInstance {
 public:
+    ~OutPlugin() override { close_fd(); }
+
     void call(HandlerKind kind, PluginContext&) override {
         if (kind == HandlerKind::cleanup) close();
     }
@@ -126,6 +128,11 @@ private:
         ctx.wrote(cdr.size());
     }
 
+    void close_fd() noexcept {
+        const int fd = std::exchange(fd_, -1);
+        if (fd >= 0) ::close(fd);
+    }
+
     void open(const std::string& path) {
         if (file_) return;
         std::error_code ec;
@@ -134,7 +141,12 @@ private:
         partial_ = path + ".partial";
         fd_ = ::open(partial_.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         if (fd_ < 0) throw std::runtime_error(errno_text("cannot create", partial_));
-        file_.emplace(fd_, partial_);
+        try {
+            file_.emplace(fd_, partial_);
+        } catch (...) {
+            close_fd();
+            throw;
+        }
     }
 
     void sync() {  // a confirmation: the data so far is in the file
@@ -144,12 +156,21 @@ private:
     }
 
     void close() {
-        if (!file_) return;
-        file_->close();
-        sync();
+        if (!file_) {
+            close_fd();
+            return;
+        }
+        std::exception_ptr err;
+        try {
+            file_->close();
+            sync();
+        } catch (...) { err = std::current_exception(); }
         file_.reset();
         channels_.clear();
-        ::close(std::exchange(fd_, -1));
+        const int fd = std::exchange(fd_, -1);
+        const int close_rc = fd >= 0 ? ::close(fd) : 0;
+        if (err) std::rethrow_exception(err);
+        if (close_rc != 0) throw std::runtime_error(errno_text("cannot close", partial_));
         if (::rename(partial_.c_str(), final_.c_str()) != 0)
             throw std::runtime_error(errno_text("cannot rename " + partial_ + " to", final_));
         fsync_dir(final_);

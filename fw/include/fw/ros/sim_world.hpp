@@ -51,8 +51,10 @@ public:
     // realtime: empty once /clock moved within timeout of the call, else why not
     std::string clock_moves(std::chrono::milliseconds timeout = std::chrono::seconds(5));
 
-    // The world's message as JSON, for the checks (empty before connect)
+    // The world's message as JSON, for the checks (empty before connect). world_json() is a copy; world() is a copy
+    // kept per thread, valid until the same thread calls world() again (of any SimWorld)
     const std::string& world() const;
+    std::string world_json() const;
 
     // A reset or start from the world (/fw_sim/control). Only a reset of a newer epoch than the current one counts,
     // and only the start of the epoch being reset; others are dropped.

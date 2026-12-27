@@ -609,6 +609,14 @@ if(BUILD_TESTING)
   target_link_libraries(test_resource_taps PRIVATE fw_core)
   add_test(NAME resource_taps COMMAND test_resource_taps)
 
+  add_executable(test_audit_core tests/test_audit_core.cpp)
+  target_include_directories(test_audit_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(test_audit_core PRIVATE fw_graph fw_doc_engine)
+  target_compile_definitions(test_audit_core PRIVATE FW_BIN_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+  add_dependencies(test_audit_core fw_agent)
+  add_test(NAME audit_core COMMAND test_audit_core)
+  set_tests_properties(audit_core PROPERTIES TIMEOUT 120)
+
   # Manifest and fw_add_blocks(): a sample user package and a library with another ABI
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_subdirectory(tests/sample_pkg)
@@ -923,6 +931,14 @@ if(BUILD_TESTING)
       fw_link_unique(test_ros_writers PRIVATE fw_ros ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
       add_test(NAME ros_writers COMMAND test_ros_writers)
       set_tests_properties(ros_writers PROPERTIES TIMEOUT 120)
+
+      add_executable(test_audit_ros tests/test_audit_ros.cpp)
+      target_include_directories(test_audit_ros PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${FW_TEST_MSG_INCLUDES}
+                                 ${geometry_msgs_INCLUDE_DIRS})
+      fw_link_unique(test_audit_ros PRIVATE fw_ros fw_graph ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES}
+                            mcap_vendor::mcap)
+      add_test(NAME audit_ros COMMAND test_audit_ros)
+      set_tests_properties(audit_ros PROPERTIES TIMEOUT 180)
 
       add_executable(test_ros_mcap tests/test_ros_mcap.cpp)
       target_include_directories(test_ros_mcap PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS})

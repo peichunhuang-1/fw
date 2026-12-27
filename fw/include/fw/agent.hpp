@@ -28,7 +28,7 @@ public:
     bool send(const std::string& line);                    // one JSON message
     bool send_raw(const std::string& bytes);               // as it is (a stream frame)
     bool receive(std::string& line, int timeout_ms = -1);  // false: closed, or no message within the timeout
-    bool closed() const { return closed_; }
+    bool closed() const { return __atomic_load_n(&closed_, __ATOMIC_ACQUIRE); }
     int fd() const { return fd_; }
 
 private:
