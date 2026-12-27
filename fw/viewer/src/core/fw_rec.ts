@@ -2,11 +2,11 @@
 // FW_RUNTIME_DIR's, ~/.local/share/fw/<package>'s), and mv, rm, note and recover. Used when fw is there: the window's
 // PATH, or the project's setup script (fw.setupScript, as the graph editor reads it); without it the view reads the
 // project's out/ alone (sessions.ts). No vscode here: the unit tests run it.
-import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { FW_TIMEOUT_MS, fwOnPath, runFw as runFwShared, sourceSetupScript } from "../../../shared/fw_process";
 
-const TIMEOUT_MS = 30_000;
+export { fwOnPath };
 
 export interface RecSession {
   session: string;
@@ -32,42 +32,10 @@ export interface RecList {
 
 export type Fw = { fw: string; env: NodeJS.ProcessEnv };
 
-// The fw on a PATH, or null
-export function fwOnPath(env: NodeJS.ProcessEnv): string | null {
-  for (const dir of (env.PATH ?? "").split(path.delimiter)) {
-    if (!dir) continue;
-    const f = path.join(dir, "fw");
-    try {
-      fs.accessSync(f, fs.constants.X_OK);
-      if (fs.statSync(f).isFile()) return f;
-    } catch {
-      // not here
-    }
-  }
-  return null;
-}
-
 // The window's environment with the setup script on top, when it is there
-function sourced(script: string): Promise<NodeJS.ProcessEnv | null> {
-  return new Promise((resolve) => {
-    const child = spawn("bash", ["-c", 'source "$0" >&2 && exec env -0', script], {
-      timeout: TIMEOUT_MS,
-      killSignal: "SIGKILL",
-    });
-    let out = "";
-    child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
-    child.stderr.resume();
-    child.on("error", () => resolve(null));
-    child.on("close", (code) => {
-      if (code !== 0) return resolve(null);
-      const env: NodeJS.ProcessEnv = {};
-      for (const entry of out.split("\0")) {
-        const eq = entry.indexOf("=");
-        if (eq > 0) env[entry.slice(0, eq)] = entry.slice(eq + 1);
-      }
-      resolve(env);
-    });
-  });
+async function sourced(script: string): Promise<NodeJS.ProcessEnv | null> {
+  const res = await sourceSetupScript(script, FW_TIMEOUT_MS);
+  return res.env;
 }
 
 // fw and its environment: the window's PATH first, then the setup scripts given (the workspace folders')
@@ -83,21 +51,21 @@ export async function findFw(scripts: string[], base: NodeJS.ProcessEnv = proces
   return null;
 }
 
-function runFw(fw: Fw, args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(fw.fw, args, { cwd, env: fw.env, timeout: TIMEOUT_MS, killSignal: "SIGKILL" });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
-    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
-    child.on("error", (e) => resolve({ code: -1, stdout, stderr: e.message }));
-    child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
-  });
+async function runFw(
+  fw: Fw,
+  args: string[],
+  cwd: string,
+  timeoutMs = FW_TIMEOUT_MS,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const r = await runFwShared(args, { cwd, env: fw.env, program: fw.fw, timeoutMs });
+  if (r.kind === "ended") return { code: r.code ?? -1, stdout: r.stdout, stderr: r.stderr };
+  if (r.kind === "timeout") return { code: -1, stdout: "", stderr: `fw ${args[0] ?? ""} timed out` };
+  return { code: -1, stdout: "", stderr: r.kind === "failed" ? r.message : "fw not found" };
 }
 
 // fw rec list --json of a project; a string: why not
-export async function recList(fw: Fw, root: string): Promise<RecList | string> {
-  const r = await runFw(fw, ["rec", "list", "--json", "--root", root], root);
+export async function recList(fw: Fw, root: string, timeoutMs = FW_TIMEOUT_MS): Promise<RecList | string> {
+  const r = await runFw(fw, ["rec", "list", "--json", "--root", root], root, timeoutMs);
   if (r.code !== 0) return r.stderr.trim() || `fw rec list ended with ${r.code}`;
   try {
     const doc = JSON.parse(r.stdout) as Partial<RecList>;

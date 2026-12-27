@@ -1,0 +1,15 @@
+// The type checks the editor, the viewer and the host share: each package's tsconfig.json extends this and adds
+// only its own lib, jsx, paths, types and include; lint/test_scripts.py fails when one sets an option of this file
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  }
+}

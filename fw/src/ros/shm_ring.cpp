@@ -27,7 +27,13 @@ constexpr std::uint32_t kMagic = 0x32527766;  // "fwR2"
 constexpr std::size_t kNameBytes = 128;
 constexpr std::size_t kKeyBytes = 64;
 constexpr std::uint64_t kCurrent = std::numeric_limits<std::uint64_t>::max();  // Data::end of the current segment
-constexpr std::size_t kPage = 4096;
+std::size_t page_size() {
+    static const std::size_t p = [] {
+        const long v = ::sysconf(_SC_PAGESIZE);
+        return v > 0 ? static_cast<std::size_t>(v) : std::size_t{4096};
+    }();
+    return p;
+}
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<std::uint32_t>::is_always_lock_free,
               "the ring's atomics live in shared memory");
 
@@ -72,7 +78,7 @@ void* create_segment(const std::string& name, std::size_t bytes) {
 
 // Maps an existing segment whole; nullptr (and why) when it is not there
 void* open_segment(const std::string& name, std::size_t& bytes, std::string& why) {
-    const int fd = shm_open(name.c_str(), O_RDWR, 0);
+    const int fd = shm_open(name.c_str(), O_RDWR | O_CLOEXEC, 0);
     if (fd < 0) {
         why = error_text("cannot open shared memory " + name, errno);
         return nullptr;
@@ -147,7 +153,10 @@ struct BufferHeader {
     std::atomic<std::uint64_t> seq;  // 2k+1 while message k is written, 2k+2 while it can be taken
     std::uint64_t size;
 };
-std::size_t pages(std::size_t bytes) { return (bytes + kPage - 1) / kPage * kPage; }
+std::size_t pages(std::size_t bytes) {
+    const std::size_t p = page_size();
+    return (bytes + p - 1) / p * p;
+}
 
 // What a reader may hold: a box has `depth` messages waiting, one being delivered and one it just took. It copies the
 // next one out and lets go of it at once
@@ -262,6 +271,8 @@ void Doorbell::ring() {
 
 Writer::Writer(const std::string& box, std::size_t depth, const std::vector<std::string>& readers)
     : box_(box), name_(new_segment_name(box, "ring")), depth_(depth == 0 ? 1 : depth) {
+    if (name_.size() >= kNameBytes)
+        throw std::runtime_error("box name too long for a shared memory ring segment: " + box);
     for (const auto& k : readers)
         if (k.size() >= kKeyBytes) throw std::runtime_error("reader name too long for a shared memory ring: " + k);
     c_bytes_ = sizeof(Control) + readers.size() * sizeof(ReaderSlot);
@@ -271,7 +282,7 @@ Writer::Writer(const std::string& box, std::size_t depth, const std::vector<std:
     for (std::size_t i = 0; i < readers.size(); ++i) put_name(c_->slots()[i].key, kKeyBytes, readers[i]);
     bells_.resize(readers.size());
     try {
-        grow(kPage);
+        grow(page_size());
     } catch (...) {
         munmap(c_, c_bytes_);
         shm_unlink(name_.c_str());
@@ -302,6 +313,8 @@ void Writer::grow(std::size_t size) {
     const std::size_t head = Data::head_bytes(depth, c_->readers, buffers);
     Segment next;
     next.name = new_segment_name(box_, "data");
+    if (next.name.size() >= kNameBytes)
+        throw std::runtime_error("shared memory data segment name too long: " + next.name);
     next.bytes = head + buffers * buffer_bytes;
     next.buffers.resize(buffers);
     const Created made = create_segment(next.name, next.bytes, head);
@@ -500,6 +513,7 @@ Reader::Reader(const std::string& ring, const std::string& key, const Doorbell& 
     if (i == c_->readers)
         fail("shared memory ring " + ring + " has no reader '" + key + "' (do the boxes run the same graph?)");
     slot_ = i;
+    if (bell.name().size() >= kNameBytes) fail("shared memory doorbell name too long: " + bell.name());
     ReaderSlot& r = c_->slots()[slot_];
     // This box's doorbell (a sequence lock: the writer reads it while it may change)
     std::uint64_t g = r.bell_gen.load(std::memory_order_relaxed);

@@ -1245,9 +1245,14 @@ int main(int argc, char** argv) {
     }
     if (!locked) return 0;  // one runs
     const std::string path = fw::agent_socket_path();
+    sockaddr_un a{};
+    if (path.size() >= sizeof a.sun_path) {
+        log("cannot listen on " + path + ": socket path too long (" + std::to_string(path.size()) + " bytes; limit " +
+            std::to_string(sizeof a.sun_path - 1) + ")");
+        return 1;
+    }
     ::unlink(path.c_str());  // a stale one (its agent is gone: we hold the lock)
     const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-    sockaddr_un a{};
     a.sun_family = AF_UNIX;
     std::strncpy(a.sun_path, path.c_str(), sizeof a.sun_path - 1);
     ::fcntl(fd, F_SETFD, FD_CLOEXEC);

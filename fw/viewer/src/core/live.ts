@@ -447,6 +447,15 @@ export class LiveSession {
   // panels' topics, in a box that came after the panel (a restarted one has another pid: what was watched in the
   // one before is not)
   #boxes(_: LiveBox[]) {
+    // When connected, prune state for boxes that have ended (kept across transient agent disconnects)
+    if (this.#stream.connected) {
+      const alive = new Set(this.boxes().map((b) => b.pid));
+      const pidOf = (k: string) => Number(k.slice(0, k.indexOf("\n")));
+      for (const [k, w] of this.#watching) if (!alive.has(w.pid)) this.#watching.delete(k);
+      for (const k of this.#byPanel) if (!alive.has(pidOf(k))) this.#byPanel.delete(k);
+      for (const k of this.#errors.keys()) if (!alive.has(pidOf(k))) this.#errors.delete(k);
+      for (const k of this.#off) if (!alive.has(pidOf(k))) this.#off.delete(k);
+    }
     for (const t of this.tappables())
       if (t.kind === "trace" && !t.watched && !t.error && !this.#off.has(LiveSession.key(t.pid, t.kind, t.name)))
         void this.watch(t.pid, t.kind, t.name, true);

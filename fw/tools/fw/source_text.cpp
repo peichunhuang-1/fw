@@ -1,45 +1,16 @@
 #include "source_text.hpp"
+#include "../../src/cpp_source.hpp"
 
 #include <algorithm>
 #include <utility>
 
 namespace fw_cli {
 
-bool digit_separator(const std::string& s, std::size_t i) {
-    return s[i] == '\'' && i > 0 && std::isdigit(uc(s[i - 1]));
-}
+bool digit_separator(const std::string& s, std::size_t i) { return fw::internal::is_cpp_digit_separator(s, i); }
 
-std::size_t after_literal(const std::string& s, std::size_t i) {
-    if (s[i] == '"' && i > 0 && s[i - 1] == 'R') {  // R"delim( ... )delim"
-        const auto open = s.find('(', i);
-        if (open == std::string::npos) return s.size();
-        const std::string end = ")" + s.substr(i + 1, open - i - 1) + "\"";
-        const auto close = s.find(end, open);
-        return close == std::string::npos ? s.size() : close + end.size();
-    }
-    for (std::size_t j = i + 1; j < s.size(); ++j) {
-        if (s[j] == '\\') ++j;
-        else if (s[j] == s[i] || s[j] == '\n') return j + 1;
-    }
-    return s.size();
-}
+std::size_t after_literal(const std::string& s, std::size_t i) { return fw::internal::after_cpp_literal(s, i); }
 
-std::string blank_comments(std::string s) {
-    for (std::size_t i = 0; i < s.size();) {
-        if (literal_at(s, i)) {
-            i = after_literal(s, i);
-        } else if (s.compare(i, 2, "//") == 0) {
-            while (i < s.size() && s[i] != '\n') s[i++] = ' ';
-        } else if (s.compare(i, 2, "/*") == 0) {
-            const auto end = s.find("*/", i + 2);
-            for (const std::size_t stop = end == std::string::npos ? s.size() : end + 2; i < stop; ++i)
-                if (s[i] != '\n') s[i] = ' ';
-        } else {
-            ++i;
-        }
-    }
-    return s;
-}
+std::string blank_comments(std::string s) { return fw::internal::blank_cpp_comments(std::move(s)); }
 
 PosIndex::PosIndex(const std::string& text) : starts_{0}, size_(text.size()) {
     for (std::size_t i = 0; i < text.size(); ++i)

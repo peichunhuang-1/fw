@@ -6,6 +6,7 @@
 usage: lint/test_scripts.py
 """
 
+import json
 import os
 import pathlib
 import re
@@ -58,6 +59,12 @@ def ci_changes():
         ("pull_request", ["fw/editor/src/extension.ts"], ({"editor", "lint"}, "", one)),
         ("pull_request", ["fw/shared/icons.tsx"], ({"editor", "lint"}, "", one)),
         ("pull_request", ["fw/viewer/test/fixtures/expected.json"], ({"cpp", "editor"}, "", one)),
+        ("pull_request", ["fw/tests/fixtures/agent_messages.json"], ({"cpp", "editor"}, "", one)),
+        ("pull_request", ["fw/include/fw/sim_protocol.hpp"], ({"cpp", "deb", "editor", "lint"}, "", one)),
+        ("push", ["fw/src/units.cpp"], ({"cpp", "deb", "editor", "examples", "lint"}, "", both)),
+        ("pull_request", ["fw/tests/fixtures/rules/bindings.yaml"], ({"cpp", "editor"}, "", one)),
+        ("pull_request", ["fw/tools/fw/spec.cpp"], ({"cpp", "deb", "lint"}, "", one)),
+        ("pull_request", ["fw/CMakeLists.txt"], ({"cpp", "deb"}, "", one)),
         ("pull_request", ["fw/examples/diffbot_fw"], (set(), "", one)),
         ("push", ["fw/examples/diffbot_fw"], ({"examples"}, "", one)),
         ("pull_request", ["docs/plans/framework/README.md", "README.md", "ui-lab/README.md"], (set(), "", one)),
@@ -77,6 +84,26 @@ def ci_changes():
     _, seen = switches("pull_request", *filter(None, tracked))
     unknown = [line for line in seen.splitlines() if line.startswith("- unknown")]
     check(not unknown, f"every file has a rule in kind() of ci_changes.sh: {unknown}")
+
+    # What the editor's, the viewer's and the host's tests read outside their packages ("../../../tests/...",
+    # path.join(<package>, "../src/...")): a change to it runs those tests too
+    package = re.compile(r"^fw/(editor|viewer|host)/(test|bench)/.*\.tsx?$")
+    read = re.compile(r'"(?:\.\./)+((?:include|src|tests|tools|docs|examples|fw_msgs|cmake)/[^"]+)"')
+    outside = set()
+    for ts in filter(package.match, tracked):
+        for line in (ROOT / ts).read_text().splitlines():
+            if re.match(r"\s*(import|export)\b", line) or ' from "' in line or "import(" in line:
+                continue
+            outside |= {"fw/" + m.rstrip("/") for m in read.findall(line)}
+    check(len(outside) >= 5, f"the reads outside the packages were found: {sorted(outside)}")
+    for target in sorted(outside):
+        files = [f for f in tracked if f == target or f.startswith(target + "/")]
+        check(files, f"{target}, read by a TypeScript test, is in git")
+        for f in files:
+            got = on("pull_request", f)
+            check(
+                {"cpp", "editor"} <= got[0], f"{f} is read by a TypeScript test: it runs C++ and editor, not {got[0]}"
+            )
 
 
 def copy_of_the_version(folder):
@@ -204,8 +231,25 @@ def abi_check(scratch):
         )
 
 
+def tsconfigs():
+    def options(path):
+        text = "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("//"))
+        return json.loads(text)
+
+    base = options(ROOT / "fw/shared/tsconfig.base.json")["compilerOptions"]
+    check(base.get("strict") is True and base.get("noUncheckedIndexedAccess") is True, f"the shared checks: {base}")
+    # Not set to another value in a package until its code passes it
+    pending = {"editor": {"noUncheckedIndexedAccess"}, "viewer": {"noUncheckedIndexedAccess"}}
+    for pkg in ("editor", "viewer", "host"):
+        own = options(ROOT / "fw" / pkg / "tsconfig.json")
+        check(own.get("extends") == "../shared/tsconfig.base.json", f"fw/{pkg}/tsconfig.json extends the shared one")
+        again = set(own["compilerOptions"]) & set(base)
+        check(again == pending.get(pkg, set()), f"fw/{pkg}/tsconfig.json sets the shared options {sorted(again)} again")
+
+
 with tempfile.TemporaryDirectory(prefix="fw_scripts_") as tmp:
     ci_changes()
+    tsconfigs()
     versions(pathlib.Path(tmp))
     abi_check(pathlib.Path(tmp))
 print(f"{failures} failure(s)")

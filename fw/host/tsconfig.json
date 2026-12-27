@@ -1,14 +1,16 @@
 {
+  "extends": "../shared/tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "lib": ["ES2022"],
-    "strict": true,
-    "noUnusedLocals": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "types": ["node", "vscode"]
+    "lib": [
+      "ES2022"
+    ],
+    "types": [
+      "node",
+      "vscode"
+    ]
   },
-  "include": ["src", "test"]
+  "include": [
+    "src",
+    "test"
+  ]
 }

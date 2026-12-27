@@ -76,6 +76,8 @@ target_include_directories(fw_core PUBLIC
 option(FW_WARNINGS_AS_ERRORS "Fail the build of fw and its tests on a compiler warning" OFF)
 set(FW_WARNING_FLAGS
   -Wall -Wextra
+  # A derived class's function that hides a base's virtual overloads: fw's own code only, not a project on fw
+  $<BUILD_INTERFACE:-Woverloaded-virtual>
   # __VA_OPT__ is C++20 syntax; GCC 11 and Clang both accept it in C++17 mode
   $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-c++20-extensions>
   $<BUILD_INTERFACE:$<$<BOOL:${FW_WARNINGS_AS_ERRORS}>:-Werror>>
@@ -245,8 +247,10 @@ target_include_directories(fw PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/fw_generated)
 # fw_agent: the parameter files' only writer; started by whoever needs it
 add_executable(fw_agent tools/fw_agent.cpp)
 target_link_libraries(fw_agent PRIVATE fw_graph ${FW_YAML_TARGET})
-if(DEFINED ENV{ROS_DISTRO})
-  target_compile_definitions(fw PRIVATE FW_ROS_DISTRO="$ENV{ROS_DISTRO}")
+# The ROS distribution fw is built for: what fw check, fw new, fw_container and a box's sim hello say and compare
+set(FW_ROS_DISTRO "$ENV{ROS_DISTRO}")
+if(FW_ROS_DISTRO)
+  target_compile_definitions(fw PRIVATE FW_ROS_DISTRO="${FW_ROS_DISTRO}")
 endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/FwBlocks.cmake)
 
@@ -256,6 +260,10 @@ target_link_libraries(imu_pipeline PRIVATE fw_core)
 # ROS boundary: built only when ROS 2 is available
 find_package(rclcpp_lifecycle QUIET)
 if(rclcpp_lifecycle_FOUND)
+  if(NOT FW_ROS_DISTRO)
+    message(FATAL_ERROR "fw: ROS 2 is found but ROS_DISTRO is not set, so the distribution this fw is built for is "
+                        "unknown: source /opt/ros/<distro>/setup.bash in this shell, then configure again")
+  endif()
   find_package(rclcpp REQUIRED)
   # WireCodec finds the header.stamp position through rosidl introspection
   find_package(rosidl_typesupport_introspection_cpp REQUIRED)
@@ -283,7 +291,7 @@ if(rclcpp_lifecycle_FOUND)
   # the simulator protocol's message types (sim_types.cpp)
   target_include_directories(fw_ros PRIVATE ${sensor_msgs_INCLUDE_DIRS} ${nav_msgs_INCLUDE_DIRS})
   fw_link_unique(fw_ros PRIVATE ${sensor_msgs_LIBRARIES} ${nav_msgs_LIBRARIES})
-  target_compile_definitions(fw_ros PRIVATE FW_VERSION="${PROJECT_VERSION}" FW_ROS_DISTRO="$ENV{ROS_DISTRO}")  # hello (sim_world.cpp)
+  target_compile_definitions(fw_ros PRIVATE FW_VERSION="${PROJECT_VERSION}" FW_ROS_DISTRO="${FW_ROS_DISTRO}")  # hello (sim_world.cpp)
   # TF: fw::TfBuffer, tf_in and tf_buffer
   add_library(fw_tf SHARED src/ros/tf.cpp)
   target_link_libraries(fw_tf PUBLIC fw_ros)
@@ -307,7 +315,7 @@ if(rclcpp_lifecycle_FOUND)
   # fw_container: one box of a graph file; the built-in blocks (fw_tf) are linked in, others are loaded
   add_executable(fw_container tools/fw_container.cpp)
   target_link_libraries(fw_container PRIVATE fw_graph fw_tf)
-  target_compile_definitions(fw_container PRIVATE FW_ROS_DISTRO="$ENV{ROS_DISTRO}")
+  target_compile_definitions(fw_container PRIVATE FW_ROS_DISTRO="${FW_ROS_DISTRO}")
   add_executable(ros_box_demo examples/ros_box_demo.cpp examples/imu_blocks.cpp)
   target_link_libraries(ros_box_demo PRIVATE fw_ros)
   message(STATUS "fw: building the ROS 2 boundary (fw_ros)")
@@ -609,6 +617,19 @@ if(BUILD_TESTING)
   target_link_libraries(test_resource_taps PRIVATE fw_core)
   add_test(NAME resource_taps COMMAND test_resource_taps)
 
+  add_executable(test_audit_core tests/test_audit_core.cpp)
+  target_include_directories(test_audit_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(test_audit_core PRIVATE fw_graph fw_doc_engine)
+  target_compile_definitions(test_audit_core PRIVATE FW_BIN_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+  add_dependencies(test_audit_core fw_agent)
+  add_test(NAME audit_core COMMAND test_audit_core)
+  set_tests_properties(audit_core PROPERTIES TIMEOUT 120)
+
+  add_test(NAME audit_verify
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_audit_verify.py $<TARGET_FILE:fw>
+            ${CMAKE_CURRENT_BINARY_DIR}/audit_verify_scratch ${CMAKE_CURRENT_SOURCE_DIR} "${FW_ROS_DISTRO}")
+  set_tests_properties(audit_verify PROPERTIES TIMEOUT 60)
+
   # Manifest and fw_add_blocks(): a sample user package and a library with another ABI
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_subdirectory(tests/sample_pkg)
@@ -671,13 +692,21 @@ if(BUILD_TESTING)
   add_test(NAME sim_protocol
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_protocol.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(sim_protocol PROPERTIES TIMEOUT 60)
+  # Bilingual docs parity (file pairs, heading hierarchy, code blocks, relative links) and stream framing constants
+  add_test(NAME docs_parity
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs_parity.py ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(docs_parity PROPERTIES TIMEOUT 60)
   # The tests that read docs/ and examples/tutorial.yaml (fw_new: the pages the skill names): all that CI runs for a
   # change to those (.github/ci_changes.sh, ctest -L docs). A new test that reads them gets the label too
-  set_tests_properties(fw_new fw_docs commands_doc spec_doc tutorial sim_protocol PROPERTIES LABELS docs)
+  set_tests_properties(fw_new fw_docs commands_doc spec_doc tutorial sim_protocol docs_parity PROPERTIES LABELS docs)
   # The mock world's motors and encoders: no ROS
   add_test(NAME sim_mock_motor
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_motor.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(sim_mock_motor PROPERTIES TIMEOUT 60)
+  # Which ROS distribution the mock world says it runs on, and when it refuses to start: no ROS
+  add_test(NAME sim_mock_distro
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_distro.py ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(sim_mock_distro PROPERTIES TIMEOUT 60)
   add_test(NAME fw_bt
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_bt.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_bt_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -924,6 +953,14 @@ if(BUILD_TESTING)
       add_test(NAME ros_writers COMMAND test_ros_writers)
       set_tests_properties(ros_writers PROPERTIES TIMEOUT 120)
 
+      add_executable(test_audit_ros tests/test_audit_ros.cpp)
+      target_include_directories(test_audit_ros PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${FW_TEST_MSG_INCLUDES}
+                                 ${geometry_msgs_INCLUDE_DIRS})
+      fw_link_unique(test_audit_ros PRIVATE fw_ros fw_graph ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES}
+                            mcap_vendor::mcap)
+      add_test(NAME audit_ros COMMAND test_audit_ros)
+      set_tests_properties(audit_ros PROPERTIES TIMEOUT 180)
+
       add_executable(test_ros_mcap tests/test_ros_mcap.cpp)
       target_include_directories(test_ros_mcap PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS})
       fw_link_unique(test_ros_mcap PRIVATE fw_ros fw_graph fw_rec ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
@@ -1088,8 +1125,8 @@ endif()
 # docker/stress.sh runs again and again on 2 CPUs (CONTRIBUTING.md, "Before a pull request"). Every test has it but
 # the docs' and these, which run no box: a new test has it until it is named here.
 set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
-manifest_ros|rules|line_ends|full_disk|viewer_fixture|sim_mock_motor|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
-graph_file|runtime_dir|stats_json|text|memory|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph)$")
+manifest_ros|rules|line_ends|full_disk|viewer_fixture|sim_mock_motor|sim_mock_distro|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
+graph_file|runtime_dir|stats_json|text|memory|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph|docs_parity|audit_verify)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
   set(fw_domain 1)

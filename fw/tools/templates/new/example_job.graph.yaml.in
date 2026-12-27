@@ -1,6 +1,6 @@
 # Ends by itself once every block has ended (mode: job); exit code 0 when all went well
 version: 1
-ros_distro: humble
+ros_distro: @ROS_DISTRO@
 mode: job
 boxes:
   main:

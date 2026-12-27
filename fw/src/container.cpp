@@ -716,19 +716,27 @@ public:
 
     bool post(internal::Task work, internal::Task dropped) {
         auto& c = *core_;
-        if (!c.sources_on) return false;
+        // Counted before sources_on is read, both seq_cst, as in ask_tree: deactivate turns sources_on off and then
+        // waits for quiescence, so it either sees this count or this sees sources_on off. Not under ingress_mu
+        // (docs/plans/issues/2026-12-27-ingress-lane-counted-after-check.md)
+        c.outstanding.fetch_add(1, std::memory_order_seq_cst);
+        if (!c.sources_on.load(std::memory_order_seq_cst)) {
+            c.finished_one();
+            return false;
+        }
         internal::Task gone;
         bool start = false;
+        bool extra = false;
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (q_.size() >= depth_) {  // the newest takes the oldest one's place (and its unfinished count)
                 gone = std::move(q_.pop_front().dropped);
-            } else {
-                c.outstanding.fetch_add(1);  // before it is visible: quiescence never misses it
+                extra = true;
             }
             q_.push_back({std::move(work), std::move(dropped)});
             if (!running_) running_ = start = true;
         }
+        if (extra) c.finished_one();
         if (gone) gone();
         if (start) c.pool.post([self = shared_from_this()] { self->run(); });
         return true;
@@ -736,12 +744,20 @@ public:
 
     bool enter() {
         auto& c = *core_;
-        if (!c.sources_on) return false;
-        std::lock_guard<std::mutex> lk(mu_);
-        if (running_) return false;
-        c.outstanding.fetch_add(1);
-        running_ = true;
-        return true;
+        c.outstanding.fetch_add(1, std::memory_order_seq_cst);
+        if (!c.sources_on.load(std::memory_order_seq_cst)) {
+            c.finished_one();
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!running_) {
+                running_ = true;
+                return true;
+            }
+        }
+        c.finished_one();
+        return false;
     }
     void leave() {
         auto& c = *core_;

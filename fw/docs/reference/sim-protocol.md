@@ -15,7 +15,14 @@ fw 與模擬器之間的契約。模擬器那一端（下稱**世界**）負責�
 
 版本只在不相容時遞增；加入新的選填欄位不改版本，讀取的一方忽略不認得的欄位。
 
-ROS 版本固定為 Humble。世界端必須使用 Humble 的訊息定義（Isaac Sim 選用內建的 Humble 函式庫）。
+ROS 版本固定為 Humble：fw 只有 Humble 的建置。世界端必須使用 Humble 的訊息定義（Isaac Sim 選用內建的 Humble 函式庫）。
+
+- [world](#world) 訊息裡的 `ros_distro`，是世界端實際載入、用來和 fw 通訊的那份 ROS（rclpy 與訊息類別）的版本，不是它的 shell 設定的值。框的 [hello](#hello) 裡則是 fw 建置時的版本。
+- fw_sim 與 `fw_sim_mock` 判斷版本的做法如下，其他世界端可以比照（不屬於契約）：
+  - 從 rclpy 的原生模組（`rclpy._rclpy_pybind11`）所在的資料夾往上找，採用第一個名稱是 ROS 版本（`humble`、`iron`、`jazzy`、`kilted`、`rolling`）的資料夾，例如 `/opt/ros/humble/…`，或 Isaac Sim 內建的 `…/humble/rclpy/…`。找不到時採用 `ROS_DISTRO`。
+  - 資料夾和 `ROS_DISTRO` 指出不同的版本、兩者都沒有指出版本，或者執行的版本不在它們測試過的版本之內時，拒絕啟動。
+  - Isaac Sim 的 `python.sh` 在 `ROS_DISTRO` 沒有設定時會設成 `jazzy`，但它為 fw 載入的是 Humble 的函式庫：在那裡手動啟動 fw_sim 時，要先設定 `ROS_DISTRO=humble`，否則它會拒絕啟動。fw_sim 自己的啟動程式會設定它。
+- 世界端是其他版本（例如 Jazzy）、fw 是 Humble 時：框啟動失敗，訊息是 `the world runs on ROS jazzy and this fw is built for ROS humble: start the world with ROS humble's libraries`。兩個版本彼此完全收不到訊息時，框在 `connect_timeout` 後以 `no simulated world within 10 s` 結束，訊息裡也列出這個可能。兩種情況都要改用 Humble 啟動世界：fw_sim 在它的 shell 裡 `source /opt/ros/humble/setup.bash`，Isaac Sim 選用內建的 Humble 函式庫。
 
 ## 機器人描述
 
@@ -191,8 +198,8 @@ fw 的框在 activate 前檢查：
 
 | 狀況 | 結果 |
 |---|---|
-| 等待 `connect_timeout`（預設 10 s）仍沒有 `/fw_sim/world` | 啟動失敗：世界沒有開啟，或 `ROS_DOMAIN_ID`、RMW 不同 |
-| `proto` 或 `ros_distro` 不同 | 啟動失敗，列出兩邊的值 |
+| 等待 `connect_timeout`（預設 10 s）仍沒有 `/fw_sim/world` | 啟動失敗：世界沒有開啟，或 `ROS_DOMAIN_ID`、RMW 不同，或世界端是另一個 ROS 版本 |
+| `proto` 或 `ros_distro` 不同 | 啟動失敗，列出兩邊的值；`ros_distro` 不同時，也說明世界端該用哪個版本啟動 |
 | 圖指定的實例不存在 | 啟動失敗，列出現有的實例 |
 | 圖沒有指定實例，而世界內這種機器人不只一台 | 啟動失敗，列出可選的實例 |
 | 圖上綁定的感測器或致動器不在該實例裡，或種類不同 | 啟動失敗 |

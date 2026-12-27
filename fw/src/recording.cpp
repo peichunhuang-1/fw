@@ -1,6 +1,9 @@
 #include "recording.hpp"
 
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <cstdio>
@@ -11,6 +14,7 @@
 #include <map>
 #include <mutex>
 #include <random>
+#include <vector>
 
 #include "fw/container.hpp"
 
@@ -60,23 +64,46 @@ bool usable_id(const std::string& s) {
     return !s.empty() && s != "." && s != ".." && s.find('/') == std::string::npos && s.find('\0') == std::string::npos;
 }
 
-// Runs a shell command; its stdout, trailing newline removed; false when it failed
-bool run(const std::string& cmd, std::string& out) {
+// Runs a program directly via fork + execvp (no shell); captures stdout with trailing newlines removed.
+bool run_exec(const std::vector<const char*>& argv, std::string& out) {
     out.clear();
-    FILE* f = ::popen(cmd.c_str(), "r");
-    if (!f) return false;
+    int fds[2] = {-1, -1};
+#ifdef __linux__
+    if (::pipe2(fds, O_CLOEXEC) != 0) return false;
+#else
+    if (::pipe(fds) != 0) return false;
+    ::fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    ::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+#endif
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(fds[0]);
+        ::close(fds[1]);
+        return false;
+    }
+    if (pid == 0) {
+        ::close(fds[0]);
+        ::dup2(fds[1], STDOUT_FILENO);
+        ::close(fds[1]);
+        const int devnull = ::open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            ::dup2(devnull, STDERR_FILENO);
+            ::close(devnull);
+        }
+        ::execvp(argv[0], const_cast<char* const*>(argv.data()));
+        ::_exit(127);
+    }
+    ::close(fds[1]);
     char buf[512];
-    std::size_t n;
-    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
-    const int st = ::pclose(f);
+    ssize_t n;
+    while ((n = ::read(fds[0], buf, sizeof buf)) > 0 || (n < 0 && errno == EINTR)) {
+        if (n > 0) out.append(buf, static_cast<std::size_t>(n));
+    }
+    ::close(fds[0]);
+    int st = 0;
+    while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
-    return st == 0;
-}
-
-std::string shell_quote(const std::string& s) {
-    std::string r = "'";
-    for (char c : s) r += c == '\'' ? std::string("'\\''") : std::string(1, c);
-    return r + "'";
+    return WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
 }  // namespace
@@ -140,11 +167,10 @@ std::string next_recording_name(const std::string& box) {
 std::string git_commit(const std::string& root, bool* dirty) {
     if (dirty) *dirty = false;
     std::string out;
-    const std::string g = "git -C " + shell_quote(root) + " ";
-    if (!run(g + "rev-parse HEAD 2>/dev/null", out) || out.empty()) return {};
+    if (!run_exec({"git", "-C", root.c_str(), "rev-parse", "HEAD", nullptr}, out) || out.empty()) return {};
     const std::string commit = out;
     std::string st;
-    if (run(g + "status --porcelain 2>/dev/null", st) && dirty) *dirty = !st.empty();
+    if (run_exec({"git", "-C", root.c_str(), "status", "--porcelain", nullptr}, st) && dirty) *dirty = !st.empty();
     return commit;
 }
 

@@ -109,10 +109,18 @@ int new_project(int argc, char** argv) {
         std::fprintf(stderr, "fw new: %s exists and is not empty; nothing was written\n", root.string().c_str());
         return 1;
     }
+    // The distribution this fw is built for, never the shell's ROS_DISTRO: fw check and fw_container refuse a graph
+    // whose ros_distro is another one
+#ifdef FW_ROS_DISTRO
+    const std::string ros_distro = FW_ROS_DISTRO;
+#else
+    const std::string ros_distro = "humble";
+#endif
     auto subst = [&](std::string t) {
         for (std::size_t p; (p = t.find("@NAME@")) != std::string::npos;) t.replace(p, 6, name);
         for (std::size_t p; (p = t.find("@VERSION@")) != std::string::npos;) t.replace(p, 9, FW_VERSION);
         for (std::size_t p; (p = t.find("@IMAGE@")) != std::string::npos;) t.replace(p, 7, FW_BASE_IMAGE);
+        for (std::size_t p; (p = t.find("@ROS_DISTRO@")) != std::string::npos;) t.replace(p, 12, ros_distro);
         for (std::size_t p; (p = t.find("@ROBOTS@")) != std::string::npos;)
             t.replace(p, 8, fw::sim_protocol::robots_root);
         for (std::size_t p; (p = t.find("@HOST_ASSETS@")) != std::string::npos;)
@@ -130,8 +138,8 @@ int new_project(int argc, char** argv) {
         {"drivers/example_count/example_count.cpp", kExampleCount},  // the folder is the driver's name
         {"drivers/example_pulse/example_pulse.cpp", kExamplePulse},
         {"algorithms/example/example_print.cpp", kExampleAlgorithm},
-        {"graphs/example.graph.yaml", kExampleGraph},
-        {"graphs/example_job.graph.yaml", kExampleJobGraph},
+        {"graphs/example.graph.yaml", subst(kExampleGraph)},
+        {"graphs/example_job.graph.yaml", subst(kExampleJobGraph)},
     };
     for (const char* d :
          {"drivers", "algorithms", "types", "params", "config", "bags", "data", "graphs", "graphs/trees", "systems"})

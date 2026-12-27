@@ -241,6 +241,8 @@ export class AgentStream extends EventEmitter<AgentStreamEvents> {
     if (Array.isArray(r.boxes)) {
       this.#boxes.clear();
       for (const b of r.boxes as LiveBox[]) this.#boxes.set(b.pid, { ...b, tappable: b.tappable ?? [] });
+      // Prune streams for PIDs that died while disconnected so dead boxes are never re-requested
+      for (const [k, w] of this.#watched) if (!this.#boxes.has(w.pid)) this.#watched.delete(k);
       this.emit("boxes", this.boxes());
     }
     for (const w of this.#watched.values())
@@ -276,7 +278,9 @@ export class AgentStream extends EventEmitter<AgentStreamEvents> {
         if (w.pid === b.pid) void this.request({ op: "stream", pid: w.pid, kind: w.kind, name: w.name, on: true });
       this.emit("boxes", this.boxes());
     } else if (op === "box_down") {
-      this.#boxes.delete(m.pid as number);
+      const pid = m.pid as number;
+      this.#boxes.delete(pid);
+      for (const [k, w] of this.#watched) if (w.pid === pid) this.#watched.delete(k);
       this.emit("boxes", this.boxes());
     } else if (op === "tappable") {
       const b = this.#boxes.get(m.pid as number);

@@ -4,6 +4,16 @@
 
 順序的理由：CI 慢多半是因為它一直找到真的 bug，所以先處理 bug 與測試，再加新功能。
 
+## 0.3.1 與 0.4.0（2026-12-27 定）
+
+- **0.3.1（patch）**：稽核修正，與 `ros_distro` 的協定說明（世界端回報實際載入的 ROS；線上傳的值不變）。ABI 不變。
+- **editor 與 viewer 開 `noUncheckedIndexedAccess`**：自己一個 PR，使用者看不到差別，不發版；0.3.1 之後隨時可以合併。
+- **0.4.0（minor）**：fw 的 JSON 改用 nlohmann/json，和第 3、4 組一起發，範例專案只跟一次 minor。
+  - 只換讀 JSON 的地方，YAML 仍用 yaml-cpp。nlohmann 只有標頭：只在 `.cpp` 裡 include，不進公開標頭，`.deb` 不多一個 Depends。
+  - 以 Ubuntu 22.04 的 `nlohmann-json3-dev` 3.10.5 為準，fw-dev 映像加上它；[2026-12-03 計畫](2026-12-03-plan-ux-and-packaging.md)第 1 條「`fw_doc_engine` 僅連結 tinyxml2 與標準庫」改為也可用 nlohmann（只有標頭）。
+  - 以前被寬鬆收下的 JSON（註解、單引號、尾端逗號）之後會被拒絕：寫進 0.4.0 的發行說明。
+- **合併的順序**：發行只在 `main` 上打 tag，所以 0.3.1 正式版打完之前，nlohmann 的 PR 與 0.4 的功能都不合併進 `main`。之後 `main` 就是 0.4 的開發線：nlohmann 的 PR 先合併，第 3、4 組各自從 `main` 開分支，不長在它的分支上。
+
 ## 1. 測試與 CI（已完成，2026-12-20）
 
 1. ui-lab：把還沒跑過的任務跑完（B3 至 B6，在 v0.2.1-rc.2 上），需要時補任務；要不要把畫面放進教學的圖，由 mentor 判斷。結果在 `ui-lab/findings/05` 至 `08`，找到的編輯器問題已修正。
@@ -23,14 +33,16 @@
 - 起因：Humble 的 Fast DDS 2.6 在多個行程同時拆除時崩潰（`fw_job` 偶發失敗；官方 demo node 的 `ros2 launch` 按 Ctrl-C 也會），上游已在 2.14、3.x 修正但拒絕 backport 到 2.6.x。細節與要做的事：[2026-12-21-job-box-crashes-after-eos](issues/2026-12-21-job-box-crashes-after-eos.md)「下一步」。
 - 範圍：fw（`.deb`、映像、預設環境、`fw doctor`、文件）與 fw_sim（world 容器、擴充功能的預設）一起改；屬下一個 minor 版本。和第 3 組的先後由使用者排。
 
-## 3. 手把（gamepad）的 driver block
+## 3. 手把（gamepad）的 driver block（與第 4 組合併成一份計畫，2026-12-23 定方向、未開始：[2026-12-23-plan-learning-and-teleop.md](2026-12-23-plan-learning-and-teleop.md)）
+
+> 調查後改成 device（有寫入的輸入 `feedback`），robot.yaml 新增 `kind: gamepad`；細節以新計畫為準。
 
 - 放在基本套件裡，支援 PS5 與其他常見的手把。
 - 由 config 選手把的種類與 `/dev` 路徑。輸出是一個向量：固定的常用通道（例如 4 軸 + 4 鍵），加上額外的通道。通道的劃分要先調查。
 - diffbot 改成可以遙控；orb_slam3 裝在車上，當作同步實驗的平台。
 - 模擬中可以像使用者的監視攝影機一樣，加上一個手把。
 
-## 4. 學習類 block（LLM、決策模型、RL、JEPA）
+## 4. 學習類 block（LLM、決策模型、RL、JEPA）（與第 3 組合併：[2026-12-23-plan-learning-and-teleop.md](2026-12-23-plan-learning-and-teleop.md)）
 
 - 以黑盒子套件提供，輸入輸出與 adaptor 要設計。
 - 依使用者 2026-12-14 的調查：以 ModelRef URI 描述模型（例如 `lmstudio://<模型>`、`hf://<權重>`，可固定到特定版本，讓同一張圖每次行為一致）；由 Resolver 偵測本地 runtime、必要時拉取、失敗時 fallback；底層三種 Provider：HTTP、gRPC / KServe、行程內。

@@ -15,6 +15,10 @@ const OWN_ERROR = /^error: (.*)$/;
 const PREFIX =
   /^(?:(?:plugin|block) '[^']*'(?: \([^)]*\))?(?: reports error \([^)]*\))?: )?(?:configure: |activate: )?/;
 
+// Strip ANSI CSI color/formatting sequences (e.g. RCUTILS_COLORIZED_OUTPUT=1) before matching launch output
+// eslint-disable-next-line no-control-regex -- intentional ANSI CSI escape strip
+const ANSI_CSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+
 export class LaunchLog {
   readonly failures: BoxFailure[] = [];
   private rest = "";
@@ -27,7 +31,7 @@ export class LaunchLog {
     const lines = (this.rest + text).split(/\r?\n/);
     this.rest = lines.pop()!;
     const before = this.failures.length;
-    for (const line of lines) this.line(line);
+    for (const line of lines) this.line(line.replace(ANSI_CSI, ""));
     return this.failures.length > before;
   }
 

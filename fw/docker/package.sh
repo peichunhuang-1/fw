@@ -7,10 +7,12 @@
 # fw new then names that release's image, X.Y.Z-rc.N. CCACHE_DIR set: compiled through ccache (CI's checks; a release
 # builds without it).
 set -eo pipefail
-source /opt/ros/humble/setup.bash
-PREFIX=/opt/fw
+ROS_DISTRO=${ROS_DISTRO:-humble}
+# shellcheck disable=SC1090  # ROS 2 setup.bash lives under the runtime ROS_DISTRO
+source "/opt/ros/$ROS_DISTRO/setup.bash"
+PREFIX=${FW_PREFIX:-/opt/fw}
 STAGE=/stage
-VERSION=$(sed -n 's/^project(fw VERSION \([0-9.]*\).*/\1/p' /src/CMakeLists.txt)
+VERSION=$(bash /src/docker/version.sh)
 DEB_VERSION=${FW_DEB_VERSION:-$VERSION}
 case "$DEB_VERSION" in "$VERSION" | "$VERSION"~*) ;; *)
     echo "FW_DEB_VERSION=$DEB_VERSION is not fw $VERSION" >&2
@@ -28,7 +30,7 @@ tar -C /src --format=posix --exclude=./build --exclude=./build-tsan --exclude=./
 
 # fw_msgs (the cross-box envelope and EOS state), into the same prefix
 LAUNCHER=(${CCACHE_DIR:+-DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache})
-cmake -S "$W/fw_msgs" -B "$B_MSGS" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DBUILD_TESTING=OFF \
+cmake -S "$W/fw_msgs" -B "$B_MSGS" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DBUILD_TESTING=OFF \
     "${LAUNCHER[@]}" > "$W/msgs.log" 2>&1 \
     || {
         tail -30 "$W/msgs.log"
@@ -41,7 +43,7 @@ cmake --build "$B_MSGS" > "$W/msgs_build.log" 2>&1 || {
 DESTDIR=$STAGE cmake --install "$B_MSGS" > /dev/null
 
 # fw itself, without its tests
-cmake -S "$W" -B "$B_FW" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=$PREFIX \
+cmake -S "$W" -B "$B_FW" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DFW_IMAGE_TAG="$IMAGE_TAG" "${LAUNCHER[@]}" > "$W/fw.log" 2>&1 \
     || {
         tail -30 "$W/fw.log"
@@ -58,15 +60,15 @@ DESTDIR=$STAGE cmake --install "$B_FW" > /dev/null
 # public headers / CMake config (libopencv-core-dev for fw::Image), and the shared libraries' packages
 cd "$STAGE"
 mkdir -p debian && echo "Source: fw" > debian/control
-ELF=$(find .$PREFIX -type f \( -name "*.so*" -o -path "*/bin/*" \) -exec sh -c '[ "$(head -c4 "$1" | tail -c3)" = ELF ] && echo "$1"' _ {} \;)
+ELF=$(find ".$PREFIX" -type f \( -name "*.so*" -o -path "*/bin/*" \) -exec sh -c '[ "$(head -c4 "$1" | tail -c3)" = ELF ] && echo "$1"' _ {} \;)
 # shellcheck disable=SC2086  # ELF is a list of files
 SHLIBS=$(LD_LIBRARY_PATH=$STAGE$PREFIX/lib:$LD_LIBRARY_PATH dpkg-shlibdeps -O -l$STAGE$PREFIX/lib --ignore-missing-info $ELF 2> /dev/null \
     | sed -n 's/^shlibs:Depends=//p')
 rm -rf debian
 # ROS packages carry no shlibs info (dpkg-shlibdeps skips them): the packages owning the ROS libraries the ELF files load
 ROSDEPS=$(for f in $ELF; do LD_LIBRARY_PATH=$STAGE$PREFIX/lib:$LD_LIBRARY_PATH ldd "$f"; done \
-    | sed -n 's|.*=> \(/opt/ros/humble/[^ ]*\).*|\1|p' | sort -u | xargs -r dpkg -S 2> /dev/null | cut -d: -f1 | sort -u \
-    | grep -v '^ros-humble-ros-base$' | paste -sd, - | sed 's/,/, /g')
+    | sed -n "s|.*=> \(/opt/ros/$ROS_DISTRO/[^ ]*\).*|\1|p" | sort -u | xargs -r dpkg -S 2> /dev/null | cut -d: -f1 | sort -u \
+    | grep -v "^ros-$ROS_DISTRO-ros-base\$" | paste -sd, - | sed 's/,/, /g')
 DEVDEPS=""
 if [ -f ".$PREFIX/lib/libfw_image.so" ]; then
     DEVDEPS="libopencv-core-dev"

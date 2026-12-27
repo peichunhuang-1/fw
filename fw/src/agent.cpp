@@ -163,7 +163,7 @@ bool AgentConnection::send_raw(const std::string& out) {
 #endif
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) {
-            closed_ = true;
+            __atomic_store_n(&closed_, true, __ATOMIC_RELEASE);
             return false;
         }
         off += static_cast<std::size_t>(n);
@@ -191,7 +191,7 @@ bool AgentConnection::receive(std::string& line, int timeout_ms) {
         const int r = ::poll(&p, 1, wait);
         if (r < 0 && errno == EINTR) continue;
         if (r < 0) {
-            closed_ = true;
+            __atomic_store_n(&closed_, true, __ATOMIC_RELEASE);
             return false;
         }
         if (r == 0) return false;  // no message in time
@@ -199,7 +199,7 @@ bool AgentConnection::receive(std::string& line, int timeout_ms) {
         const ssize_t n = ::read(fd_, b, sizeof b);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) {
-            closed_ = true;
+            __atomic_store_n(&closed_, true, __ATOMIC_RELEASE);
             return false;
         }
         buf_.append(b, static_cast<std::size_t>(n));

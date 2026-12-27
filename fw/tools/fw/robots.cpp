@@ -317,28 +317,41 @@ int robots_migrate_cmd(const std::string& root_arg) {
                 old_source = old.substr(s + 7, old.find(',', s) - s - 7);
             l.replace(entry_begin, entry_end - entry_begin, fixed_mount);
         } else if (mounts_key != kNone) {
-            auto& l = lines[mounts_key];
-            const auto bracket = l.find('[', l.find("\"mounts\""));
+            // Find the opening '[' of the mounts array on mounts_key's line or on a following non-blank/comment line
+            std::size_t bracket_line = mounts_key;
+            auto bracket = lines[mounts_key].find('[', lines[mounts_key].find("\"mounts\""));
+            if (bracket == kNone) {
+                for (std::size_t j = mounts_key + 1; j < lines.size(); ++j) {
+                    const auto f = lines[j].find_first_not_of(" \t");
+                    if (f == kNone || is_comment_line(lines[j])) continue;
+                    if (lines[j][f] == '[') {
+                        bracket_line = j;
+                        bracket = f;
+                    }
+                    break;
+                }
+            }
             if (bracket == kNone) {
                 std::fprintf(stderr,
-                             "fw robots migrate: %s: the mounts array does not open on its key's line; add %s to "
+                             "fw robots migrate: %s: the mounts array does not open after its key; add %s to "
                              "it by hand\n",
                              file.string().c_str(), quoted_mount.c_str());
                 return 1;
             }
+            auto& l = lines[bracket_line];
             const auto next = l.find_first_not_of(" \t", bracket + 1);
             if (next != kNone && l[next] == ']') {
                 l.insert(bracket + 1, quoted_mount);  // "mounts": []
             } else if (next != kNone && l.compare(next, 2, "//") != 0) {
                 l.insert(bracket + 1, quoted_mount + ", ");  // "mounts": ["a", "b"]
             } else {
-                // One entry a line: a line of its own after the key's, with a comma unless the array is empty
-                std::size_t j = mounts_key + 1;
+                // One entry a line: a line of its own after the opening '[', with a comma unless the array is empty
+                std::size_t j = bracket_line + 1;
                 while (j < lines.size() && (lines[j].find_first_not_of(" \t") == kNone || is_comment_line(lines[j])))
                     ++j;
                 const bool empty = j < lines.size() && lines[j][lines[j].find_first_not_of(" \t")] == ']';
                 const std::string indent = l.substr(0, l.find_first_not_of(" \t")) + "  ";
-                lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(mounts_key + 1),
+                lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(bracket_line + 1),
                              indent + quoted_mount + (empty ? "" : ","));
             }
         } else if (legacy_comment != kNone) {

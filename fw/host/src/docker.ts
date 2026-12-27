@@ -96,5 +96,5 @@ export function lastLine(text: string): string {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
-  return lines.length > 0 ? lines[lines.length - 1] : text.trim();
+  return lines[lines.length - 1] ?? text.trim();
 }

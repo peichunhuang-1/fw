@@ -168,7 +168,10 @@ FileWatcher::FileWatcher(std::vector<std::string> paths, std::function<void(cons
 }
 
 FileWatcher::~FileWatcher() {
-    impl_->stop = true;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        impl_->stop = true;
+    }
     impl_->cv.notify_all();
 #ifdef __linux__
     if (impl_->wake >= 0) {

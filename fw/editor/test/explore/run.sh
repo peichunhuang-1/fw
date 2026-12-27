@@ -55,7 +55,7 @@ chmod +x "$work/bin/"*
 mkdir -m 700 "$work/run"
 export XDG_RUNTIME_DIR=$work/run FW_AGENT_IDLE=3
 
-bad=0 port=8321
+bad=0 port=${PORT:-8321}
 for file in "${files[@]}"; do
     name=$(basename "$file" .yaml)
     project=$work/$name
@@ -64,7 +64,7 @@ for file in "${files[@]}"; do
     printf 'export PATH="%s:%s:$PATH" AMENT_PREFIX_PATH="%s" ROS_DISTRO=humble FW_EXPLORE_PROJECT="%s"\n' \
         "$work/bin" "$FW_BIN_DIR" "$work/sample" "$project" > "$project/install/setup.bash"
     echo "== $file"
-    node ../../dist/test/explore/host.js $port "$project" "graphs/$file" "$seed" > "$work/$name.txt" &
+    node ../../dist/test/explore/host.js "$port" "$project" "graphs/$file" "$seed" > "$work/$name.txt" &
     host=$!
     curl -sf --retry 50 --retry-connrefused --retry-delay 1 -o /dev/null "http://127.0.0.1:$port/shim.js"
     code=0
