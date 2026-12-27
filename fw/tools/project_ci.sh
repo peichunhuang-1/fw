@@ -32,8 +32,12 @@ done
 }
 step() { echo "== $*"; }
 set +u
-source /opt/ros/humble/setup.bash
-source /opt/fw/setup.bash
+ROS_DISTRO=${ROS_DISTRO:-humble}
+FW_PREFIX=${FW_PREFIX:-/opt/fw}
+# shellcheck disable=SC1090  # ROS 2 setup.bash lives under the runtime ROS_DISTRO
+source "/opt/ros/$ROS_DISTRO/setup.bash"
+# shellcheck disable=SC1090  # fw setup.bash lives under the runtime FW_PREFIX
+source "$FW_PREFIX/setup.bash"
 set -u
 LOG=$(mktemp -d)
 

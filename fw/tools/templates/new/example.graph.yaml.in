@@ -1,6 +1,6 @@
 # Runs until stopped (Ctrl-C):  fw launch graphs/example.graph.yaml
 version: 1
-ros_distro: humble
+ros_distro: @ROS_DISTRO@
 boxes:
   main:
     blocks:

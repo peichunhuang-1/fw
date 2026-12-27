@@ -424,9 +424,14 @@ export function activate(context: vscode.ExtensionContext): void {
   void offerOldEditorRemoval(context, runsHere);
 }
 
+function hasLocalFwInstall(): boolean {
+  const prefix = process.env.FW_PREFIX || "/opt/fw";
+  return fs.existsSync(path.join(prefix, "setup.bash")) || fs.existsSync("/opt/fw/setup.bash");
+}
+
 /** An fw editor from before 0.3 installed on this machine: offered for removal, once per its version. */
 async function offerOldEditorRemoval(context: vscode.ExtensionContext, runsHere: boolean): Promise<void> {
-  if (!oldEditorIsLeftover(runsHere, vscode.env.remoteName, fs.existsSync("/opt/fw/setup.bash"))) return;
+  if (!oldEditorIsLeftover(runsHere, vscode.env.remoteName, hasLocalFwInstall())) return;
   const editor = vscode.extensions.getExtension(EDITOR_ID);
   const version = String((editor?.packageJSON as { version?: string } | undefined)?.version ?? "");
   if (!editor || !isOldLocalEditor(version)) return;

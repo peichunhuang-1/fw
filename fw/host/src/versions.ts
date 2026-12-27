@@ -71,9 +71,40 @@ export function isDowngrade(current: string, target: string): boolean {
   return parseSemver(a) !== null && parseSemver(b) !== null && compareSemver(b, a) < 0;
 }
 
+/** Strip JSONC line (`//`) and block (`/* ... *\/`) comments while preserving string literals. */
+function stripJsoncComments(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length;) {
+    const c = text[i];
+    const next = text[i + 1];
+    if (c === '"') {
+      out += c;
+      i++;
+      while (i < text.length) {
+        const ch = text[i++];
+        out += ch;
+        if (ch === "\\" && i < text.length) out += text[i++];
+        else if (ch === '"') break;
+      }
+    } else if (c === "/" && next === "/") {
+      i += 2;
+      while (i < text.length && text[i] !== "\n") i++;
+    } else if (c === "/" && next === "*") {
+      i += 2;
+      while (i + 1 < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+      i += 2;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
 /** The project's devcontainer.json does not mount the fixed robots root yet (fw robots migrate does it); null: none. */
 export function needsRobotsMigrate(devcontainerText: string | null, target: string): boolean {
-  if (devcontainerText === null || devcontainerText.includes(".local/share/fw/assets/robots")) return false;
+  if (devcontainerText === null || stripJsoncComments(devcontainerText).includes(".local/share/fw/assets/robots"))
+    return false;
   const tag = parseSemver(imageTag(target));
   return tag === null || tag.major > 0 || tag.minor >= 3; // fw 0.3 has the fixed root; a local build: likely
 }
@@ -183,8 +214,9 @@ export function parseGitHubReleases(
         const name = typeof asset.name === "string" ? asset.name : "";
         const dl = typeof asset.browser_download_url === "string" ? asset.browser_download_url : "";
         const m = name.match(/^fw-host-(\d+\.\d+\.\d+)\.vsix$/);
-        if (m && dl && (!latestHost || compareSemver(m[1], latestHost.version) > 0)) {
-          latestHost = { version: m[1], downloadUrl: dl, releaseUrl: url };
+        const ver = m?.[1];
+        if (ver && dl && (!latestHost || compareSemver(ver, latestHost.version) > 0)) {
+          latestHost = { version: ver, downloadUrl: dl, releaseUrl: url };
         }
       }
     }
@@ -261,13 +293,14 @@ export function mergeVersionChoices(
   return out;
 }
 
-const DOCKERFILE_FROM_RE = /^(FROM\s+\$\{FW_IMAGE:-)([^}\s]+)(\}.*)$/m;
-const DOCKERFILE_PLAIN_FROM_RE = /^(FROM\s+)(\S*fw-humble:\S+)(.*)$/m;
+const DOCKERFILE_FROM_RE = /^(FROM\s+(?:--\S+\s+)*\$\{FW_IMAGE:-)([^}\s]+)(\}.*)$/m;
+// An fw image's last path segment is fw-<ROS distribution>; its tag is any (a release's version, or a local build's)
+const DOCKERFILE_PLAIN_FROM_RE = /^(FROM\s+(?:--\S+\s+)*)((?:\S*\/)?fw-(?:humble|iron|jazzy|kilted|rolling):\S+)(.*)$/m;
 
 /** Reads the base fw image pinned by `.devcontainer/Dockerfile`, or null if not recognized. */
 export function readDockerfileFwImage(text: string): string | null {
   const m = text.match(DOCKERFILE_FROM_RE) ?? text.match(DOCKERFILE_PLAIN_FROM_RE);
-  return m ? m[2] : null;
+  return m?.[2] ?? null;
 }
 
 /** Replaces the base fw image pinned in `.devcontainer/Dockerfile`, keeping comments and user layers intact. */
@@ -314,7 +347,7 @@ export function parseContainers(stdout: string): { id: string; name: string; run
   return stdout
     .split(/\r?\n/)
     .map((l) => l.trim().split("\t"))
-    .filter((c) => c.length === 3)
+    .filter((c): c is [string, string, string] => c.length === 3)
     .map(([id, name, state]) => ({ id, name, running: state === "running" }));
 }
 

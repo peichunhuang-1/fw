@@ -1,14 +1,14 @@
 # @NAME@
 
-Blocks and graphs for fw @VERSION@ on ROS 2 humble. `fw new` wrote this file; change it as the
+Blocks and graphs for fw @VERSION@ on ROS 2 @ROS_DISTRO@. `fw new` wrote this file; change it as the
 project grows.
 
 ## What you need
 
-- ROS 2 humble and fw @VERSION@, both sourced in every shell that builds or runs this project:
+- ROS 2 @ROS_DISTRO@ and fw @VERSION@, both sourced in every shell that builds or runs this project:
 
   ```bash
-  source /opt/ros/humble/setup.bash
+  source /opt/ros/@ROS_DISTRO@/setup.bash
   source /opt/fw/setup.bash
   ```
 
@@ -80,7 +80,7 @@ and `fw skill --update` renews `.claude/skills/fw/SKILL.md` for the new version.
 
 ## Packaging
 
-`fw pack` makes a `.deb` of this project that `apt-get install` puts under `/opt/ros/humble`. It refuses a
+`fw pack` makes a `.deb` of this project that `apt-get install` puts under `/opt/ros/@ROS_DISTRO@`. It refuses a
 `package.xml` whose maintainer or license still say `TODO`: fill them in first.
 
 ```bash
