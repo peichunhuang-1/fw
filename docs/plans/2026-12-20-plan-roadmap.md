@@ -4,6 +4,16 @@
 
 順序的理由：CI 慢多半是因為它一直找到真的 bug，所以先處理 bug 與測試，再加新功能。
 
+## 0.3.1 與 0.4.0（2026-12-27 定）
+
+- **0.3.1（patch）**：稽核修正，與 `ros_distro` 的協定說明（世界端回報實際載入的 ROS；線上傳的值不變）。ABI 不變。
+- **editor 與 viewer 開 `noUncheckedIndexedAccess`**：自己一個 PR，使用者看不到差別，不發版；0.3.1 之後隨時可以合併。
+- **0.4.0（minor）**：fw 的 JSON 改用 nlohmann/json，和第 3、4 組一起發，範例專案只跟一次 minor。
+  - 只換讀 JSON 的地方，YAML 仍用 yaml-cpp。nlohmann 只有標頭：只在 `.cpp` 裡 include，不進公開標頭，`.deb` 不多一個 Depends。
+  - 以 Ubuntu 22.04 的 `nlohmann-json3-dev` 3.10.5 為準，fw-dev 映像加上它；[2026-12-03 計畫](2026-12-03-plan-ux-and-packaging.md)第 1 條「`fw_doc_engine` 僅連結 tinyxml2 與標準庫」改為也可用 nlohmann（只有標頭）。
+  - 以前被寬鬆收下的 JSON（註解、單引號、尾端逗號）之後會被拒絕：寫進 0.4.0 的發行說明。
+- **合併的順序**：發行只在 `main` 上打 tag，所以 0.3.1 正式版打完之前，nlohmann 的 PR 與 0.4 的功能都不合併進 `main`。之後 `main` 就是 0.4 的開發線：nlohmann 的 PR 先合併，第 3、4 組各自從 `main` 開分支，不長在它的分支上。
+
 ## 1. 測試與 CI（已完成，2026-12-20）
 
 1. ui-lab：把還沒跑過的任務跑完（B3 至 B6，在 v0.2.1-rc.2 上），需要時補任務；要不要把畫面放進教學的圖，由 mentor 判斷。結果在 `ui-lab/findings/05` 至 `08`，找到的編輯器問題已修正。
