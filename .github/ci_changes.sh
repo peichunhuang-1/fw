@@ -26,10 +26,13 @@ kind() {
     case "$1" in
     # The checks themselves, and what every job builds with: everything
     .github/workflows/ci.yml | .github/ci_changes.sh | fw/docker/*) echo all ;;
+    # What fw installs that the editor's tests read as well (lint/test_scripts.py finds every such read): code, editor
+    fw/include/fw/sim_protocol.hpp | fw/src/units.cpp) echo protocol ;;
     # What fw installs: its build, its tests, its package, and the projects on it
     fw/src/* | fw/include/* | fw/tools/* | fw/fw_msgs/* | fw/cmake/* | fw/CMakeLists.txt | fw/third_party/*) echo code ;;
-    # ctest's viewer_fixture compares them with fw_msgs, and the viewer's tests read them
-    fw/viewer/test/fixtures/*) echo fixtures ;;
+    # ctest compares them with fw's C++ (viewer_fixture, agent_messages) or runs fw on them, and the editor's and the
+    # viewer's tests read them
+    fw/viewer/test/fixtures/* | fw/tests/fixtures/agent_messages.json | fw/tests/fixtures/rules/* | fw/tests/fixtures/ekf_nav/graphs/*) echo fixtures ;;
     fw/tests/* | fw/bench/* | fw/examples/*.cpp | fw/examples/*.hpp) echo tests ;;
     # What the docs' tests read (ctest label docs in fw/CMakeLists.txt)
     fw/docs/* | fw/examples/tutorial.yaml) echo docs ;;
@@ -76,15 +79,15 @@ has() {
 on_main() { [ "$EVENT" != pull_request ]; }
 
 cpp=false ctest="" arches='["amd64"]' deb=false editor=false examples=false
-if has all unknown code tests fixtures; then
+if has all unknown code protocol tests fixtures; then
     cpp=true
 elif has docs; then
     cpp=true ctest="-L docs"
 fi
-on_main && has all unknown code tests && arches='["amd64","arm64"]'
-has all unknown code && deb=true
-has all unknown editor fixtures && editor=true
-on_main && has all unknown code examples && examples=true
+on_main && has all unknown code protocol tests && arches='["amd64","arm64"]'
+has all unknown code protocol && deb=true
+has all unknown editor fixtures protocol && editor=true
+on_main && has all unknown code protocol examples && examples=true
 has all unknown && lint=true
 printf 'cpp=%s\nctest=%s\narches=%s\ndeb=%s\neditor=%s\nexamples=%s\nlint=%s\n' \
     "$cpp" "$ctest" "$arches" "$deb" "$editor" "$examples" "$lint"
