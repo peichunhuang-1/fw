@@ -41,10 +41,10 @@ test("parseLocalImages extracts registry and local fw-humble builds and skips un
   ].join("\n");
   const imgs = parseLocalImages(stdout);
   assert.equal(imgs.length, 3);
-  assert.equal(imgs[0].image, `${DEFAULT_IMAGE_REPO}:0.2.1`);
-  assert.equal(imgs[0].localBuild, false);
-  assert.equal(imgs[2].image, "fw-humble:0.3.0");
-  assert.equal(imgs[2].localBuild, true);
+  assert.equal(imgs[0]?.image, `${DEFAULT_IMAGE_REPO}:0.2.1`);
+  assert.equal(imgs[0]?.localBuild, false);
+  assert.equal(imgs[2]?.image, "fw-humble:0.3.0");
+  assert.equal(imgs[2]?.localBuild, true);
 });
 
 test("parseGitHubReleases parses versions, prerelease filtering, and fw-host self-update assets", () => {
@@ -118,7 +118,7 @@ test("mergeVersionChoices merges local and remote, marks latest and installed, a
   );
   const offline = mergeVersionChoices([], []);
   assert.equal(offline.length, 1);
-  assert.equal(offline[0].image, `${DEFAULT_IMAGE_REPO}:latest`);
+  assert.equal(offline[0]?.image, `${DEFAULT_IMAGE_REPO}:latest`);
 });
 
 test("packageNameProblem and dockerNewArgs", () => {

@@ -76,6 +76,8 @@ target_include_directories(fw_core PUBLIC
 option(FW_WARNINGS_AS_ERRORS "Fail the build of fw and its tests on a compiler warning" OFF)
 set(FW_WARNING_FLAGS
   -Wall -Wextra
+  # A derived class's function that hides a base's virtual overloads: fw's own code only, not a project on fw
+  $<BUILD_INTERFACE:-Woverloaded-virtual>
   # __VA_OPT__ is C++20 syntax; GCC 11 and Clang both accept it in C++17 mode
   $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-c++20-extensions>
   $<BUILD_INTERFACE:$<$<BOOL:${FW_WARNINGS_AS_ERRORS}>:-Werror>>

@@ -38,18 +38,18 @@ interface Props {
 }
 
 export class PageGuard extends Component<Props, { error: Error | null }> {
-  state: { error: Error | null } = { error: null };
+  override state: { error: Error | null } = { error: null };
 
   static getDerivedStateFromError(error: unknown) {
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
 
-  componentDidCatch(error: unknown, info: ErrorInfo) {
+  override componentDidCatch(error: unknown, info: ErrorInfo) {
     const e = error instanceof Error ? error : new Error(String(error));
     this.props.tell(`drawing failed: ${e.message}`, `${lines(e.stack)}\n${lines(info.componentStack)}`);
   }
 
-  render() {
+  override render() {
     if (!this.state.error) return this.props.children;
     return (
       <div id="page-error" role="alert">
