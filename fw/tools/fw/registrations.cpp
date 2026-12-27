@@ -1,5 +1,6 @@
 // What a header registers, read from its text: a type is known to the editor before the package is built.
 #include "cli.hpp"
+#include "../../src/cpp_source.hpp"
 
 namespace fw_cli {
 namespace {
@@ -35,8 +36,9 @@ bool is_header(const fs::path& file) {
 
 std::vector<Registration> registrations(const std::string& header) {
     std::vector<Registration> out;
-    std::istringstream in(header);
+    std::istringstream in(fw::internal::blank_cpp_comments_and_raw_strings(header));
     for (std::string line; std::getline(in, line);) {
+        // Registration macros live at column 0 (file scope; check_fw_scaffold.py tests indented lines are ignored).
         // A robot's hardware (FW_HARDWARE) is named as parameters are: by its C++ name
         const bool by_cpp_name = starts_with(line, "FW_PARAMS(") || starts_with(line, "FW_HARDWARE(");
         Registration r;

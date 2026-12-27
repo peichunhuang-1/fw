@@ -180,9 +180,12 @@ export interface RegistrationLensHit {
   line: number; // 0-based line number for vscode.Range
 }
 
-// Blank out // comments, /* ... */ comments, and string literals (preserving newlines) so commented-out macros are ignored.
-function blankCppCommentsAndStrings(text: string): string {
+// Blank out // comments, /* ... */ comments, and string/char/raw-string literals (preserving newlines)
+// so commented-out or literal macros are ignored, while respecting C++14 digit separators (1'000, 0xAB'CD).
+export function blankCppCommentsAndStrings(text: string): string {
   const chars = [...text];
+  const isHexDigit = (ch: string | undefined) => ch !== undefined && /^[0-9a-fA-F]$/.test(ch);
+  const isWord = (ch: string | undefined) => ch !== undefined && /^[A-Za-z0-9_]$/.test(ch);
   for (let i = 0; i < chars.length; i++) {
     const c = chars[i];
     const next = chars[i + 1];
@@ -205,7 +208,40 @@ function blankCppCommentsAndStrings(text: string): string {
         if (chars[i] !== "\n") chars[i] = " ";
         i++;
       }
+    } else if (
+      c === '"' &&
+      i > 0 &&
+      chars[i - 1] === "R" &&
+      (i === 1 ||
+        !isWord(chars[i - 2]) ||
+        chars[i - 2] === "u" ||
+        chars[i - 2] === "U" ||
+        chars[i - 2] === "L" ||
+        chars[i - 2] === "8")
+    ) {
+      // C++11 raw string literal R"delim(...)delim" (may span multiple lines)
+      let open = i + 1;
+      while (open < chars.length && chars[open] !== "(" && chars[open] !== "\n") open++;
+      if (open < chars.length && chars[open] === "(") {
+        const delim = chars.slice(i + 1, open).join("");
+        const endSeq = `)${delim}"`;
+        chars[i] = " ";
+        i++;
+        while (i < chars.length) {
+          if (chars.slice(i, i + endSeq.length).join("") === endSeq) {
+            for (let k = 0; k < endSeq.length; k++) chars[i + k] = " ";
+            i += endSeq.length - 1;
+            break;
+          }
+          if (chars[i] !== "\n") chars[i] = " ";
+          i++;
+        }
+      }
     } else if (c === '"' || c === "'") {
+      // Skip C++14 digit separators like 1'000 or 0xAB'CD (but not u8'x')
+      if (c === "'" && i > 0 && isHexDigit(chars[i - 1]) && !(i >= 2 && chars[i - 2] === "u" && chars[i - 1] === "8")) {
+        continue;
+      }
       const q = c;
       chars[i] = " ";
       i++;

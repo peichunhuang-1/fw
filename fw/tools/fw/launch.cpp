@@ -25,12 +25,16 @@ void forward_signal(int) {
 }
 
 int run_launch(const std::string& file) {
-    char status_path[] = "/tmp/fw-launch-status-XXXXXX";
-    const int fd = mkstemp(status_path);
+    std::error_code tmp_ec;
+    fs::path tmp_dir = fs::temp_directory_path(tmp_ec);
+    if (tmp_ec || tmp_dir.empty()) tmp_dir = "/tmp";
+    std::string status_buf = (tmp_dir / "fw-launch-status-XXXXXX").string();
+    const int fd = mkstemp(status_buf.data());
     if (fd < 0) {
         std::fprintf(stderr, "fw launch: cannot create a status file: %s\n", std::strerror(errno));
         return 1;
     }
+    const char* status_path = status_buf.c_str();
     close(fd);
     setenv("FW_LAUNCH_STATUS", status_path, 1);
     setenv("FW_LAUNCH_PID", std::to_string(getpid()).c_str(), 1);  // the boxes report it: the editor stops us by it

@@ -2,6 +2,7 @@
 // (no VS Code imports). A row of this project's package names the header that declares it, and its macro there says
 // which of FW_HARDWARE / FW_PARAMS it is, built or not; one of a built package says it itself (struct). The ID does not
 // tell: a struct in no namespace has an ID without ::, and a registered type can have one with it.
+import { blankCppCommentsAndStrings } from "./spec_edit_model";
 import type { SpecTypeRow, TypeTag } from "./spec_protocol";
 
 export const TYPE_TAG_LABEL: Record<TypeTag, { short: string; title: string }> = {
@@ -13,10 +14,11 @@ export const TYPE_TAG_LABEL: Record<TypeTag, { short: string; title: string }> =
   value: { short: "VAL", title: "A built-in value type" },
 };
 
-// FW_HARDWARE(cpp, ...) and FW_PARAMS(cpp, ...) at a line's start, as fw types reads them
+// FW_HARDWARE(cpp, ...) and FW_PARAMS(cpp, ...) at a line's start (ignoring comments/strings), as fw types reads them
 export function declaredParams(text: string): Map<string, "hardware" | "params"> {
   const out = new Map<string, "hardware" | "params">();
-  for (const m of text.matchAll(/^FW_(HARDWARE|PARAMS)\(\s*([^,)\s]+)/gm)) {
+  const clean = blankCppCommentsAndStrings(text);
+  for (const m of clean.matchAll(/^FW_(HARDWARE|PARAMS)\(\s*([^,)\s]+)/gm)) {
     if (!out.has(m[2])) out.set(m[2], m[1] === "HARDWARE" ? "hardware" : "params");
   }
   return out;

@@ -1,4 +1,5 @@
 #include "doc_engine.hpp"
+#include "cpp_source.hpp"
 #include "text.hpp"
 #include "write_text.hpp"
 
@@ -633,50 +634,8 @@ struct RegEntry {
     std::vector<DocParamGroup> param_groups;
 };
 
-// Strip comments while preserving string literals and newlines
-std::string strip_comments(const std::string& src) {
-    std::string out;
-    out.reserve(src.size());
-    std::size_t i = 0;
-    while (i < src.size()) {
-        if (src[i] == '"') {
-            out += src[i++];
-            while (i < src.size()) {
-                out += src[i];
-                if (src[i] == '\\' && i + 1 < src.size()) {
-                    ++i;
-                    out += src[i++];
-                    continue;
-                }
-                if (src[i++] == '"') break;
-            }
-        } else if (src[i] == '\'' && i + 1 < src.size()) {
-            out += src[i++];
-            while (i < src.size()) {
-                out += src[i];
-                if (src[i] == '\\' && i + 1 < src.size()) {
-                    ++i;
-                    out += src[i++];
-                    continue;
-                }
-                if (src[i++] == '\'') break;
-            }
-        } else if (i + 1 < src.size() && src[i] == '/' && src[i + 1] == '/') {
-            i += 2;
-            while (i < src.size() && src[i] != '\n') ++i;
-        } else if (i + 1 < src.size() && src[i] == '/' && src[i + 1] == '*') {
-            i += 2;
-            while (i + 1 < src.size() && !(src[i] == '*' && src[i + 1] == '/')) {
-                if (src[i] == '\n') out += '\n';
-                ++i;
-            }
-            if (i + 1 < src.size()) i += 2;
-        } else {
-            out += src[i++];
-        }
-    }
-    return out;
-}
+// Strip comments and raw-string contents using the shared C++ lexical scanner (handles 1'000 and R"(...)")
+std::string strip_comments(const std::string& src) { return internal::blank_cpp_comments_and_raw_strings(src); }
 
 // Split a macro argument list at top-level commas (respecting (), {}, <>, and string literals)
 std::vector<std::string> split_macro_args(std::string_view body) {
