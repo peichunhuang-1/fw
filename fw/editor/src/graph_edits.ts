@@ -2,6 +2,7 @@
 // text, because printing the tree again would touch every line that is aligned by hand.
 import type { Node, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
+import { beforeFirst } from "../../shared/text";
 import type { FileTap, FileTapKind, Target } from "../shared/protocol";
 import type { RosBinding } from "./manifest";
 
@@ -43,7 +44,8 @@ function contentEnd(n: unknown): number {
 
 function parse(text: string) {
   const doc = parseDocument(text);
-  if (doc.errors.length > 0) return { error: `this text is not valid YAML yet: ${doc.errors[0].message}` };
+  const [error] = doc.errors;
+  if (error) return { error: `this text is not valid YAML yet: ${error.message}` };
   if (doc.contents !== null && !isMap(doc.contents)) return { error: "the top of a graph file is a map" };
   return { root: doc.contents as YAMLMap | null };
 }
@@ -86,7 +88,7 @@ function insertInto(text: string, coll: YAMLMap | YAMLSeq, e: Entry): Splice {
   if (coll.flow) {
     const close = text.lastIndexOf(isMap(coll) ? "}" : "]", (coll as unknown as Located).range[1]);
     let end = close;
-    while (/\s/.test(text[end - 1])) end--;
+    while (/\s/.test(text[end - 1] ?? "")) end--;
     const trailingComma = text[end - 1] === ",";
     const item =
       e.path.length === 0
@@ -119,8 +121,8 @@ function place(text: string, root: YAMLMap | null, path: string[], line: string)
     return [end, end, sep + nestedLines({ path, line }, 0, eol) + eol];
   }
   let map = root;
-  for (let i = 0; i < path.length; i++) {
-    const pair = pairOf(map, path[i]);
+  for (const [i, key] of path.entries()) {
+    const pair = pairOf(map, key);
     const rest: Entry = { path: path.slice(i + 1), line };
     if (!pair) return insertInto(text, map, { path: path.slice(i), line });
     if (isEmptyValue(pair.value)) return fill(text, map, pair, rest);
@@ -182,7 +184,8 @@ export function freshName(type: string, taken: Set<string>): string {
 function boxToUse(root: YAMLMap | null, box: string | null): string | { error: string } {
   const boxes = pairOf(root, "boxes")?.value;
   if (box === null) {
-    if (isMap(boxes) && boxes.items.length > 0) return keyOf(boxes.items[0]);
+    const first = isMap(boxes) ? boxes.items[0] : undefined;
+    if (first) return keyOf(first);
     return "main";
   }
   return pairOf(boxes, box) ? box : { error: `there is no box '${box}' in this file` };
@@ -221,7 +224,7 @@ export function addBlock(
 
 // One file as it is, several as a list
 const filesText = (files: string[], inFlow: boolean): string =>
-  files.length === 1 ? scalarText(files[0], inFlow) : `[${files.map((f) => scalarText(f, true)).join(", ")}]`;
+  files.length === 1 ? scalarText(files[0]!, inFlow) : `[${files.map((f) => scalarText(f, true)).join(", ")}]`;
 
 // What a ROS boundary block or an mcap driver is bound to in the file: its topics by port, its service, its recordings
 // (URIs). null: no such block.
@@ -718,7 +721,7 @@ export function recordersOf(text: string): string[] {
 // the instance: the parent graph declares it, in its box.
 const tapNode = (kind: FileTapKind, ref: string) =>
   kind === "key" || kind === "probe" || ((kind === "output" || kind === "trace") && ref.includes("/"))
-    ? ref.split("/")[0]
+    ? beforeFirst(ref, "/")
     : kind === "output"
       ? nodeOf(ref)
       : ref;
@@ -967,14 +970,14 @@ export function remove(text: string, what: Removal): EditResult {
         const trace = pairOf(t, "trace")?.value; // a tree's trace: the block
         const key = pairOf(t, "key")?.value; // a tree's key: block/key
         const probe = pairOf(t, "probe")?.value; // a sub-graph instance's probe: instance/name
-        if (isScalar(probe) && nodes.has(String(probe.value).split("/")[0])) return true;
+        if (isScalar(probe) && nodes.has(beforeFirst(String(probe.value), "/"))) return true;
         if (
           isScalar(output) &&
-          (nodes.has(nodeOf(String(output.value))) || nodes.has(String(output.value).split("/")[0]))
+          (nodes.has(nodeOf(String(output.value))) || nodes.has(beforeFirst(String(output.value), "/")))
         )
           return true;
-        if (isScalar(trace) && nodes.has(String(trace.value).split("/")[0])) return true; // a block, or inside an instance
-        if (isScalar(key) && nodes.has(String(key.value).split("/")[0])) return true;
+        if (isScalar(trace) && nodes.has(beforeFirst(String(trace.value), "/"))) return true; // a block, or inside an instance
+        if (isScalar(key) && nodes.has(beforeFirst(String(key.value), "/"))) return true;
         return isScalar(resource) && nodes.has(String(resource.value));
       }),
     );
@@ -1311,10 +1314,11 @@ const PORT_KEY: Record<string, "to" | "from"> = {
 };
 
 // The value that lists a port's inner ends (a scalar or a list), and the key it is under
-function portEnds(item: Pair, side: string): { value: unknown; key: unknown } {
+// (end: PORT_KEY's value for the side)
+function portEnds(item: Pair, end: "to" | "from"): { value: unknown; key: unknown } {
   const spec = item.value;
   if (isMap(spec)) {
-    const pair = pairOf(spec, PORT_KEY[side]);
+    const pair = pairOf(spec, end);
     return { value: pair?.value, key: pair?.key };
   }
   return { value: spec, key: item.key };
@@ -1334,7 +1338,7 @@ export function addSubgraphPort(text: string, side: string, name: string, end: s
     const item = pairOf(pairOf(ports, s)?.value, name);
     if (!item) continue;
     if (s !== side || key !== "to") return { error: `the sub-graph has a port '${name}' already (${s})` };
-    const { value } = portEnds(item, side);
+    const { value } = portEnds(item, key);
     if (isScalar(value)) {
       if (String(value.value) === end) return { text };
       const r = (value as unknown as Located).range;
@@ -1360,13 +1364,13 @@ export function dropSubgraphPortEnds(
   if ("error" in p) return { error: p.error! };
   const ports = pairOf(p.root, "ports")?.value;
   const splices: Splice[] = [];
-  for (const side of Object.keys(PORT_KEY)) {
+  for (const [side, end] of Object.entries(PORT_KEY)) {
     const sidePair = pairOf(ports, side);
     if (!sidePair || !isMap(sidePair.value)) continue;
     const whole = new Set<unknown>();
     for (const item of sidePair.value.items) {
       const name = keyOf(item);
-      const { value, key } = portEnds(item, side);
+      const { value, key } = portEnds(item, end);
       const goes = (i: unknown) => isScalar(i) && drop(side, name, String(i.value));
       if (isScalar(value)) {
         if (goes(value)) whole.add(item);
@@ -1408,11 +1412,11 @@ export function renameSubgraphPortEnds(text: string, from: string, to: string): 
     const r = (i as unknown as Located).range;
     splices.push([r[0], r[1], scalarText(to + end.slice(from.length), inFlow)]);
   };
-  for (const side of Object.keys(PORT_KEY)) {
+  for (const [side, end] of Object.entries(PORT_KEY)) {
     const sidePair = pairOf(ports, side);
     if (!sidePair || !isMap(sidePair.value)) continue;
     for (const item of sidePair.value.items) {
-      const { value } = portEnds(item, side);
+      const { value } = portEnds(item, end);
       if (isSeq(value)) for (const i of value.items) fix(i, value.flow === true);
       else fix(value, true);
     }
@@ -1425,7 +1429,7 @@ export function renameSubgraphPortEnds(text: string, from: string, to: string): 
     for (const probe of probes.items)
       if (isSeq(probe.value))
         for (const i of probe.value.items) {
-          if (!isScalar(i) || String(i.value).split(".")[0] !== from) continue;
+          if (!isScalar(i) || beforeFirst(String(i.value), ".") !== from) continue;
           const r = (i as unknown as Located).range;
           splices.push([r[0], r[1], scalarText(to + String(i.value).slice(from.length), probe.value.flow === true)]);
         }

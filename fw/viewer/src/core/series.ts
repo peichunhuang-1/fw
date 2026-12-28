@@ -16,7 +16,8 @@ export function mergeSeries(prev: Series | undefined, next: Series): Series | un
   const x = new Float64Array(keep + next.x.length),
     y = new Float64Array(keep + next.y.length);
   const shift = next.shift ?? 0;
-  if (shift) for (let i = 0; i < keep; i++) x[i] = prev.x[from + i] + shift;
+  if (shift)
+    for (let i = 0; i < keep; i++) x[i] = prev.x[from + i]! + shift; // [start, at) is within prev
   else x.set(prev.x.subarray(from, from + keep));
   y.set(prev.y.subarray(from, from + keep));
   x.set(next.x, keep);

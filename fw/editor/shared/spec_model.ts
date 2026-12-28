@@ -133,7 +133,8 @@ export type SpecSelection =
 
 export function selectionFromPointer(ptr: string, spec: Record<string, unknown>): SpecSelection {
   const segs = decodeJsonPointer(ptr);
-  const idx = segs.length >= 2 && /^\d+$/.test(segs[1]) ? Number(segs[1]) : -1;
+  const at = segs[1];
+  const idx = at !== undefined && /^\d+$/.test(at) ? Number(at) : -1;
   if (idx >= 0) {
     switch (segs[0]) {
       case "inputs":
@@ -377,8 +378,7 @@ export function moveItem<T>(items: readonly T[], index: number, delta: -1 | 1): 
   const target = index + delta;
   if (index < 0 || index >= items.length || target < 0 || target >= items.length) return [...items];
   const next = [...items];
-  const [item] = next.splice(index, 1);
-  next.splice(target, 0, item);
+  next.splice(target, 0, ...next.splice(index, 1));
   return next;
 }
 
@@ -398,9 +398,10 @@ export function nextPortName(prefix: string, existing: readonly string[]): strin
 export function snakeCase(name: string): string {
   let out = "";
   for (let i = 0; i < name.length; i++) {
-    const c = name[i];
+    const c = name[i]!,
+      before = name[i - 1];
     if (c >= "A" && c <= "Z") {
-      if (i > 0 && name[i - 1] !== "_" && !(name[i - 1] >= "A" && name[i - 1] <= "Z")) out += "_";
+      if (before !== undefined && before !== "_" && !(before >= "A" && before <= "Z")) out += "_";
       out += c.toLowerCase();
     } else {
       out += c;

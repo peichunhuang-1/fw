@@ -43,7 +43,7 @@ for (const file of files) {
   test(`the rule fixtures: ${file} decides as fw check`, () => {
     if (typeof manifest === "string") return assert.fail(manifest);
     const fixture = parseYaml(fs.readFileSync(path.join(dir, file), "utf8")) as { graph: string; cases: Case[] };
-    const { sim, robots } = said.fixtures[file];
+    const { sim, robots } = said.fixtures[file]!;
     const parsed = parseGraph(fixture.graph, manifest, {}, [], sim, robots);
     assert.ok(parsed.graph, `${file}: ${parsed.error}`);
     const graph = parsed.graph!;

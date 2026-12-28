@@ -185,7 +185,7 @@ suite("live", () => {
       graphs.map((g) => g.label),
       ["front.graph.yaml"],
     );
-    await vscode.commands.executeCommand(graphs[0].command!.command, ...(graphs[0].command!.arguments ?? []));
+    await vscode.commands.executeCommand(graphs[0]!.command!.command, ...(graphs[0]!.command!.arguments ?? []));
     const p: ReplayPanel = await until("the live panel", () => v.__test.panels().find((x) => x.live?.graph === graph));
     await p.ready;
     const r = p.replay!;
@@ -220,18 +220,18 @@ suite("live", () => {
     p.receive({ op: "addPanel", kind: "plot", topic: "/fw/tap/front/odom/out", field: "data" });
     const plot = await until("the plot", () => p.panels!.specs.find((s) => s.kind === "plot")?.id);
     const half = (await plotSeries(r, [{ topic: "/fw/tap/front/odom/out", field: "data" }]))[0];
-    await until("its first half drawn", () => p.panels!.drawn.get(plot)?.kept === half.x.length);
+    await until("its first half drawn", () => p.panels!.drawn.get(plot)?.kept === half!.x.length);
     agent.more("output:odom.out", 1);
     const all = agent.count("/fw/tap/front/odom/out");
     await until("the rest streamed", () =>
       r.channels().some((c) => c.info.topic === "/fw/tap/front/odom/out" && c.info.count === all),
     );
     const w = (await plotSeries(r, [{ topic: "/fw/tap/front/odom/out", field: "data" }]))[0];
-    await until("the rest drawn", () => p.panels!.drawn.get(plot)?.kept === w.x.length);
+    await until("the rest drawn", () => p.panels!.drawn.get(plot)?.kept === w!.x.length);
     const d = p.panels!.drawn.get(plot)!;
-    assert.ok(w.x.length > half.x.length);
+    assert.ok(w!.x.length > half!.x.length);
     assert.ok(
-      Math.abs(Number(d.x0) - w.x[0]) < 1e-9 && Math.abs(Number(d.x1) - w.x[w.x.length - 1]) < 1e-9,
+      Math.abs(Number(d.x0) - w!.x[0]!) < 1e-9 && Math.abs(Number(d.x1) - w!.x[w!.x.length - 1]!) < 1e-9,
       JSON.stringify(d),
     );
     assert.equal(p.panels!.resyncs, 0);

@@ -130,7 +130,7 @@ test("a placed sub-graph is one folded node with the ports its file exposes, typ
       block("left").inputs.map((p) => `${p.role} ${p.name}:${p.type}`),
       ["input config:null", "input goal:a/G", "serve answer:a/Q -> a/R", "resource map:a/M"],
     );
-    assert.equal(block("left").inputs[0].config, true);
+    assert.equal(block("left").inputs[0]!.config, true);
     assert.deepEqual(
       block("left").outputs.map((p) => `${p.role} ${p.name}`),
       ["output route", "call ask"],
@@ -161,12 +161,12 @@ test("a nested instance in a sub-graph file has no config pin; an installed sub-
     const infos = graphSubgraphs(text, graphs, [], null);
     const inFile = parseGraph(text, null, {}, [], null, [], [], infos, true);
     assert.deepEqual(
-      inFile.graph!.blocks[0].inputs.map((p) => p.name),
+      inFile.graph!.blocks[0]!.inputs.map((p) => p.name),
       [],
     );
     const inGraph = parseGraph(text, null, {}, [], null, [], [], infos, false);
     assert.deepEqual(
-      inGraph.graph!.blocks[0].inputs.map((p) => p.name),
+      inGraph.graph!.blocks[0]!.inputs.map((p) => p.name),
       ["config"],
     );
     const share = path.join(dir, "opt", "share", "orb_pkg");
@@ -209,7 +209,9 @@ test("Create Config Overrides writes every file the instance reads, commented ou
   // Uncommenting a key and a value ("# " taken away) gives a valid override
   const line = (l: string) => l.replace(/^# ?/, "");
   const lines = text.split("\n");
-  assert.deepEqual(parseYaml([lines[4], lines[6]].map(line).join("\n")), { "orb_extractor.yaml": { nfeatures: 1200 } });
+  assert.deepEqual(parseYaml([lines[4]!, lines[6]!].map(line).join("\n")), {
+    "orb_extractor.yaml": { nfeatures: 1200 },
+  });
 });
 
 test("the palette lists the project's sub-graphs and installed ones; drops name instances drive_loop, drive_loop_2", () => {
@@ -650,13 +652,13 @@ test("listInstalledTrees offers installed packages' trees by pkg://, the first p
     const refs = listInstalledTrees([path.join(tmp, "ws"), path.join(tmp, "opt")], "mine");
     assert.deepEqual(refs, ["pkg://nav/patrol.tree.yaml", "pkg://nav/sub/dock.tree.yaml"]);
     assert.deepEqual(
-      treePaletteItems(["local.tree.yaml", refs[0]]).map((i) => [i.group, i.name]),
+      treePaletteItems(["local.tree.yaml", refs[0]!]).map((i) => [i.group, i.name]),
       [
         ["tree", "local.tree.yaml"],
         ["nav", "pkg://nav/patrol.tree.yaml"],
       ],
     );
-    assert.equal(treeBlockName(refs[1], new Set()), "dock");
+    assert.equal(treeBlockName(refs[1]!, new Set()), "dock");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

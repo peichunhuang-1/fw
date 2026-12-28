@@ -7,7 +7,7 @@ import * as vscode from "vscode";
 import type { GraphEditor, GraphSession } from "../../src/graph_editor";
 import type { TreeSession } from "../../src/tree_editor";
 
-const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
 const setupScript = path.join(root, "install/setup.bash");
 const GRAPH = `version: 1
 ros_distro: humble
@@ -189,7 +189,7 @@ suite("the real fw launch", () => {
       () => count(session, ".box-state-active"),
       (n) => n === 2,
     );
-    process.kill(boxes[0].pid, "SIGKILL");
+    process.kill(boxes[0]!.pid, "SIGKILL");
     await until(
       "listed",
       () => session.probe({ action: "text", selector: "#crashes-button" }),
@@ -197,7 +197,7 @@ suite("the real fw launch", () => {
     );
     await session.probe({ action: "click", selector: "#crashes-button" });
     const row = String(await session.probe({ action: "text", selector: ".crash" }));
-    assert.ok(row.includes(boxes[0].box) && row.includes(`pid ${boxes[0].pid}`), row);
+    assert.ok(row.includes(boxes[0]!.box) && row.includes(`pid ${boxes[0]!.pid}`), row);
 
     await clickWhenThere(session, "#stop");
     await until("no process left", containers, (c) => c.length === 0);
@@ -208,7 +208,7 @@ suite("the real fw launch", () => {
     );
     assert.deepEqual(
       api.crashesOf(file).map((c) => c.pid),
-      [boxes[0].pid],
+      [boxes[0]!.pid],
       `the other one stopped as asked: ${session.run.recent.slice(-2000)}`,
     );
     assert.equal(await session.probe({ action: "text", selector: "#crashes-button" }), "1 crash");
@@ -872,8 +872,8 @@ suite("the simulated world on the canvas", () => {
       () => asked.length,
       (n) => n === 1,
     );
-    assert.match(asked[0].prompt, /how long a box waits for a step's data/);
-    assert.equal(asked[0].value, undefined);
+    assert.match(asked[0]!.prompt, /how long a box waits for a step's data/);
+    assert.equal(asked[0]!.value, undefined);
     assert.match(String(problem!("2 s")), /a duration with a unit/);
     assert.match(String(problem!("0s")), /greater than 0/);
     assert.equal(problem!(""), null); // empty: the default
@@ -1115,7 +1115,7 @@ boxes:
     const offered: string[][] = [];
     second.session.pick = async (_title: string, choices: { value: string }[]) => {
       offered.push(choices.map((c) => c.value));
-      return choices[0].value as never;
+      return choices[0]!.value as never;
     };
     // The robot's list shows at once and takes the running world's robots below it as they come: here, with all of it
     second.session.pickSoon = async (title, now, later) => second.session.pick(title, [...now, ...(await later)]);
@@ -1128,7 +1128,7 @@ boxes:
     assert.deepEqual(offered[0], ["root:rover", "\0file"]);
     await until("the sim block", doc2, (t) => /\{ sim: \{ \w+: [\w/]+ \}, targets: \[sim\] \}/.test(t));
     assert.ok(
-      offered[1].includes("imu") && !offered[1].includes("wheels"),
+      offered[1]!.includes("imu") && !offered[1]!.includes("wheels"),
       `the robot's sensors, not its actuators: ${offered[1]}`,
     );
     await until(
@@ -1387,7 +1387,7 @@ boxes:
           () => opened.length,
           (n) => n === 1,
         );
-        assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(chassis));
+        assert.equal(fs.realpathSync(opened[0]!), fs.realpathSync(chassis));
         assert.match(
           fs.readFileSync(chassis, "utf8"),
           /double wheel_radius = 0;.*bool has_brake = false;.*std::vector<double> gears;[^]*FW_HARDWARE\(hw_pkg::Chassis/s,
@@ -1397,7 +1397,7 @@ boxes:
           () => told.length,
           (n) => n === 1,
         );
-        assert.match(told[0], /hw_pkg::Chassis is written: .*an input of it takes robot:\/\/rover\/hardware/);
+        assert.match(told[0]!, /hw_pkg::Chassis is written: .*an input of it takes robot:\/\/rover\/hardware/);
         assert.equal(sp1.cspViolations.length, 0);
       } finally {
         sp1.panel.dispose();

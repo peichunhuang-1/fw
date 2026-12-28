@@ -3,6 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { recordingName } from "../../shared/recording";
 import { API_VERSION, type ReplayHandle, type ViewerApi } from "./api";
 import { AgentStream } from "./core/agent_stream";
 import { LiveSession, MB } from "./core/live";
@@ -244,11 +245,7 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
   return {
     apiVersion: API_VERSION,
     openReplay: async (files) => {
-      const p = openPanel(
-        context,
-        files,
-        files.length === 1 ? path.basename(files[0]) : path.basename(path.dirname(files[0])),
-      );
+      const p = openPanel(context, files, recordingName(files));
       await p.ready;
       return handle(p);
     },

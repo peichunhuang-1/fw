@@ -8,7 +8,7 @@ import type { GraphEditor } from "../../src/graph_editor";
 import type { TreeSession } from "../../src/tree_editor";
 import type { ReplayHandle } from "../../src/viewer_link";
 
-const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
 const fixtures = process.env.FW_TEST_VIEWER ?? "";
 const setupScript = path.join(root, "install/setup.bash");
 const ms = (n: number) => 1762862400n * 1000000000n + BigInt(n) * 1000000n;

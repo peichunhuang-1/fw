@@ -52,9 +52,9 @@ edges:
     g.uris.map((u) => u.id),
     ["config://cam.yaml#/left.x", "out://logs/a.mcap"],
   );
-  assert.equal(g.edges[0].source, "config://cam.yaml#/left.x");
-  assert.equal(g.edges[0].sourcePort, null);
-  assert.equal(g.edges[0].targetPort, "params");
+  assert.equal(g.edges[0]!.source, "config://cam.yaml#/left.x");
+  assert.equal(g.edges[0]!.sourcePort, null);
+  assert.equal(g.edges[0]!.targetPort, "params");
 });
 
 test("an edge to something not in the file is left to fw check", () => {
@@ -62,14 +62,14 @@ test("an edge to something not in the file is left to fw check", () => {
     HEAD + "      a: { algorithm: fw/Not }\nedges:\n  - a.out -> ghost.in\n  - no arrow\n  - { from: 1 }\n",
   );
   assert.deepEqual(g.edges, []);
-  assert.deepEqual(g.blocks[0].outputs, []);
+  assert.deepEqual(g.blocks[0]!.outputs, []);
 });
 
 test("text that is valid YAML but not yet a graph shows what there is", () => {
   assert.deepEqual(parse("").blocks, []);
   assert.deepEqual(parse("just text").blocks, []);
   assert.deepEqual(parse("boxes: 3\nedges: {}\n").edges, []);
-  assert.equal(parse("boxes: { m: { blocks: { a: 1 } } }\n").blocks[0].kind, "");
+  assert.equal(parse("boxes: { m: { blocks: { a: 1 } } }\n").blocks[0]!.kind, "");
 });
 
 test("a YAML error is an error, not an empty graph", () => {
@@ -97,7 +97,7 @@ edges:
   assert.equal(x("d"), 0);
   assert.ok(x("b") > x("a") && x("c") > x("b"));
   const firstColumn = g.blocks.filter((b) => b.x === 0);
-  assert.notEqual(firstColumn[0].y, firstColumn[1].y);
+  assert.notEqual(firstColumn[0]!.y, firstColumn[1]!.y);
 });
 
 test("a column changes order when that crosses fewer edges", () => {
@@ -210,7 +210,7 @@ test("a graph of only a cycle gets places too", () => {
   const g = parse(
     HEAD + "      a: { algorithm: x }\n      b: { algorithm: x }\nedges:\n  - a.o -> b.i\n  - b.o -> a.i\n",
   );
-  assert.notEqual(g.blocks[0].x, g.blocks[1].x);
+  assert.notEqual(g.blocks[0]!.x, g.blocks[1]!.x);
 });
 
 test("each box gets a band: frames do not overlap, the columns still follow the flow", () => {
@@ -288,11 +288,11 @@ test("only blocks in two boxes count as crossing; a block's handlers come from t
     "boxes:\n  p:\n    blocks:\n      a: { algorithm: x }\n      b: { algorithm: x, threads: 5 }\nedges:\n  - config://c.yaml -> a.i\n",
     m,
   ).graph!;
-  assert.equal(g.edges[0].crossesBoxes, false);
-  assert.equal(g.blocks[0].threads, 3);
-  assert.equal(g.blocks[1].threads, 5, "the graph's override");
-  assert.equal(g.blocks[0].reentrant, true);
-  assert.deepEqual(g.blocks[0].handlers[0].uses, [{ port: "b", optional: true }]);
+  assert.equal(g.edges[0]!.crossesBoxes, false);
+  assert.equal(g.blocks[0]!.threads, 3);
+  assert.equal(g.blocks[1]!.threads, 5, "the graph's override");
+  assert.equal(g.blocks[0]!.reentrant, true);
+  assert.deepEqual(g.blocks[0]!.handlers[0]!.uses, [{ port: "b", optional: true }]);
 });
 
 test("resources are nodes, whichever box or none, and only what fits one is an edge to it", () => {
@@ -326,8 +326,8 @@ edges:
     g.edges.map((e) => e.id),
     ["r -> a.p", "r.version -> a.v", "f -> a.f"],
   );
-  assert.equal(g.edges[0].sourcePort, null);
-  assert.equal(g.edges[1].sourcePort, "version");
+  assert.equal(g.edges[0]!.sourcePort, null);
+  assert.equal(g.edges[1]!.sourcePort, "version");
   assert.deepEqual(g.boxes, ["m"]);
 });
 
@@ -340,8 +340,8 @@ test("the layout places what it names, and the rest goes below it", () => {
   const pos = new Map(r.graph!.blocks.map((b) => [b.id, [b.x, b.y]]));
   assert.deepEqual(pos.get("a"), [0, 500]);
   assert.equal(pos.get("b")![0], 0);
-  assert.ok(pos.get("b")![1] > 500);
-  assert.ok(pos.get("c")![1] > pos.get("b")![1]);
+  assert.ok(pos.get("b")![1]! > 500);
+  assert.ok(pos.get("c")![1]! > pos.get("b")![1]!);
 });
 
 // The fixture ekf_nav (once the tutorial's example) as it is: robot://<robot>/hardware lines from the robot node, which the layout places on its own

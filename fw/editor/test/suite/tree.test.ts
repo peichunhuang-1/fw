@@ -12,7 +12,7 @@ import type { GraphEditor } from "../../src/graph_editor";
 import type { TreeSession } from "../../src/tree_editor";
 import { boxStats } from "../samples";
 
-const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
 const setupScript = path.join(root, "install/setup.bash");
 let counter = 0;
 
@@ -442,8 +442,8 @@ root:
     await session.probe({ action: "click", selector: ".react-flow__controls-fitview" });
     await settled();
     // Just out of the key they go together
-    const from = ((await session.probe({ action: "lines" })) as typeof lines)[Object.keys(lines)[0]];
-    const { x, y } = from.find((p) => p.on !== null)!;
+    const from = ((await session.probe({ action: "lines" })) as typeof lines)[Object.keys(lines)[0]!];
+    const { x, y } = from!.find((p) => p.on !== null)!;
     const hint = () => session.probe({ action: "text", selector: "#edge-hint" });
     const seen = new Set<string>();
     for (let i = 1; i <= 3; i++) {
@@ -1660,7 +1660,7 @@ root:
           () => opened.length,
           (n) => n === 1,
         );
-        assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(leaf));
+        assert.equal(fs.realpathSync(opened[0]!), fs.realpathSync(leaf));
         const text = fs.readFileSync(leaf, "utf8");
         assert.match(text, /FW_REGISTER_BT_CONDITION\(is_clear,\s+INPUTS\(\("range", double, latest\)\)\);/);
         assert.doesNotMatch(text, /TODO_/);
@@ -1670,8 +1670,8 @@ root:
           (n) => n === 1,
         );
         assert.deepEqual(built, [[root, "leaf_pkg"]]);
-        assert.match(offered[0], /is_clear is written\. Build leaf_pkg now\?/);
-        assert.match(told[0], /is_clear is built: drag it from the palette/);
+        assert.match(offered[0]!, /is_clear is written\. Build leaf_pkg now\?/);
+        assert.match(told[0]!, /is_clear is built: drag it from the palette/);
         await until(
           "in the palette",
           () => session.probe({ action: "count", selector: '[data-item="is_clear"]' }),
@@ -1773,7 +1773,7 @@ root:
       (c) => c === 1,
     );
     assert.deepEqual(told, [`Wrote ${out}.`]);
-    assert.match(confirmed[0], /unsaved changes/);
+    assert.match(confirmed[0]!, /unsaved changes/);
     assert.equal((await vscode.workspace.openTextDocument(uri)).isDirty, false, "saved first");
     assert.equal(defaultPath, uri.fsPath.replace(/\.tree\.yaml$/, ".xml"));
     assert.match(fs.readFileSync(out, "utf8"), /<BehaviorTree ID="t\d+"/);
@@ -1811,7 +1811,7 @@ root:
       () => confirmed.length,
       (c) => c === 1,
     );
-    assert.match(confirmed[0], new RegExp(`Overwrite this tree file\\? imp${n}/`));
+    assert.match(confirmed[0]!, new RegExp(`Overwrite this tree file\\? imp${n}/`));
     await settled();
     assert.equal(fs.readFileSync(imported, "utf8"), "mine\n");
     assert.equal(told.length, 1, "nothing more said");

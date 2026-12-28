@@ -710,7 +710,9 @@ function App() {
   );
 
   const openSubView = (target: SubViewTarget) => {
-    const starter = defaultSpecForKind(target.kinds[0]);
+    const [kind] = target.kinds;
+    if (kind === undefined) return; // offered only with a kind to make
+    const starter = defaultSpecForKind(kind);
     setSubViewTarget(target);
     setSubViewSpec(starter);
     setSubViewSelection({ kind: "block" });
@@ -759,13 +761,15 @@ function App() {
 
   const previewFiles = useMemo(() => Object.entries(derived?.files ?? {}), [derived]);
   useEffect(() => {
-    if (previewFiles.length > 0 && !previewFiles.some(([f]) => f === activePreviewFile)) {
-      setActivePreviewFile(previewFiles[0][0]);
+    const [first] = previewFiles;
+    if (first && !previewFiles.some(([f]) => f === activePreviewFile)) {
+      setActivePreviewFile(first[0]);
     }
   }, [previewFiles, activePreviewFile]);
   useEffect(() => {
-    if (applyDiffs.length > 0 && !applyDiffs.some((d) => d.file === activeDiffFile)) {
-      setActiveDiffFile(applyDiffs[0].file);
+    const [first] = applyDiffs;
+    if (first && !applyDiffs.some((d) => d.file === activeDiffFile)) {
+      setActiveDiffFile(first.file);
     }
   }, [applyDiffs, activeDiffFile]);
 

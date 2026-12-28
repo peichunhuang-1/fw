@@ -11,7 +11,7 @@ async function main() {
   const viewer = path.resolve(__dirname, "../..");
   const e2e = process.argv.includes("--e2e");
   const vsix = process.argv.includes("--vsix")
-    ? path.resolve(process.argv[process.argv.indexOf("--vsix") + 1])
+    ? path.resolve(process.argv[process.argv.indexOf("--vsix") + 1]!)
     : undefined;
   const fixtures = path.join(viewer, "test/fixtures");
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fw-viewer-"));

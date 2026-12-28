@@ -32,9 +32,9 @@ export class PlayClock {
       this.#shownAt = now;
       return;
     }
-    while (this.#lead.length && this.#lead[this.#lead.length - 1].ns <= ns) this.#lead.pop();
+    while (this.#lead.length && this.#lead[this.#lead.length - 1]!.ns <= ns) this.#lead.pop();
     this.#lead.push({ at: now, ns });
-    while (this.#lead[0].at < now - WINDOW_MS) this.#lead.shift();
+    while (this.#lead[0]!.at < now - WINDOW_MS) this.#lead.shift(); // the one just pushed stays
   }
 
   // Where the cursor is; end: the recording's
@@ -44,7 +44,7 @@ export class PlayClock {
     if (!m.playing) return m.t;
     const until = Math.min(now, this.#heard + HOLD_MS);
     const most = Math.max(0, until - this.#shownAt) * 1e6 * m.speed * SLEW;
-    const off = this.#lead[0].ns - this.#shown;
+    const off = (this.#lead[0]?.ns ?? this.#shown) - this.#shown;
     this.#shown += Math.abs(off) > JUMP_MS * 1e6 * m.speed ? off : Math.min(most, Math.max(-most, off));
     this.#shownAt = Math.max(this.#shownAt, until);
     return Math.min(end, this.#shown + until * 1e6 * m.speed);

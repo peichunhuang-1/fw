@@ -49,7 +49,7 @@ function shownErrors(errors: string[]): string[] {
   const reasons = [...new Set(cut.map((m) => m[2]))].join("; ");
   return [
     ...errors.filter((e) => !CUT_OFF.test(e)),
-    `${cut.length} files read up to cutoff (${reasons}): ${cut.map((m) => fileName(m[1])).join(", ")}`,
+    `${cut.length} files read up to cutoff (${reasons}): ${cut.map((m) => fileName(m[1]!)).join(", ")}`,
   ];
 }
 const fileName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -191,6 +191,8 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
   };
   const channelLane = (c: ChannelView, k: number) => {
     const y = k * LANE;
+    const file = init.files[c.file]!.path; // c.file is the index of one of them
+    const [kind] = kindsFor(c.type);
     return (
       <g key={`${c.file}:${c.topic}`}>
         {k % 2 === 1 && <rect className="lane-bg-alt" x={0} y={y} width={width} height={LANE} />}
@@ -201,11 +203,11 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
           y={y + LANE / 2 + 4}
           clipPath="url(#lane-names)"
           data-open={c.topic}
-          onClick={() => kindsFor(c.type)[0] && post({ op: "addPanel", kind: kindsFor(c.type)[0], topic: c.topic })}
+          onClick={() => kind && post({ op: "addPanel", kind, topic: c.topic })}
         >
           {c.topic.replace(/^\/fw\/tap\//, "")}
-          {init.files.length > 1 ? ` · ${fileName(init.files[c.file].path)}` : ""}
-          <title>{`${c.topic} (${c.type}, ${c.count} messages) in ${init.files[c.file].path}\nClick to open panel`}</title>
+          {init.files.length > 1 ? ` · ${fileName(file)}` : ""}
+          <title>{`${c.topic} (${c.type}, ${c.count} messages) in ${file}\nClick to open panel`}</title>
         </text>
         {bars(c.density, y, "msg")}
       </g>
@@ -277,7 +279,7 @@ function Timeline({ init, cursor, target }: { init: Init; cursor: Cursor | undef
 function StateTable({ s, canOpenTree }: { s: StateView; canOpenTree: boolean }) {
   const depth = (n: number) => {
     let d = 0;
-    for (let q = s.nodes[n].parent; q >= 0 && d < 64; q = s.nodes[q]?.parent ?? -1) d++;
+    for (let q = s.nodes[n]?.parent ?? -1; q >= 0 && d < 64; q = s.nodes[q]?.parent ?? -1) d++;
     return d;
   };
   return (

@@ -124,9 +124,9 @@ test("a tree input's or output's questions (C1): type, mode, a queue for trigger
     fields: "{ type: geometry_msgs/PoseStamped, mode: trigger, queue: { depth: 4, policy: drop_oldest } }",
     mode: "trigger",
   });
-  assert.match(a.problems[0]("0")!, /1 or more/, "a depth is 1 or more");
-  assert.ok(a.problems[0]("x"));
-  assert.equal(a.problems[0]("12"), null);
+  assert.match(a.problems[0]!("0")!, /1 or more/, "a depth is 1 or more");
+  assert.ok(a.problems[0]!("x"));
+  assert.equal(a.problems[0]!("12"), null);
   a = scripted(["wake", "1", "drop_newest"]);
   assert.equal(
     (await askPortFields("inputs", "done", "fw/bool", a))?.fields,
@@ -267,7 +267,7 @@ test("a parameter file's first text: each field with its default, what it is in 
       ],
     }),
   );
-  assert.ok(typeof m !== "string" && m.params.get("nav::Noise")?.fields[0].key === "gps");
+  assert.ok(typeof m !== "string" && m.params.get("nav::Noise")?.fields[0]!.key === "gps");
 });
 
 test("the units of FW_HARDWARE are fw's: src/units.cpp's table", () => {

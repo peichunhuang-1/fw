@@ -283,7 +283,7 @@ test("the structure comes from the text, the names from fw check when it read th
       ["2", "MoveTo", "leaf", null],
     ],
   );
-  assert.deepEqual(tree.nodes[0].children, ["0", "1", "2"]);
+  assert.deepEqual(tree.nodes[0]!.children, ["0", "1", "2"]);
   const checked = info([
     ["Sequence", "main"],
     ["AlwaysSuccess", "AlwaysSuccess"],
@@ -298,14 +298,14 @@ test("the structure comes from the text, the names from fw check when it read th
   );
   assert.deepEqual([...takenNames(named)].sort(), ["AlwaysFailure", "AlwaysSuccess", "Inverter", "MoveTo", "main"]);
   const stale = parseTree(BLOCK.replace("      - AlwaysSuccess: {}\n", ""), checked, [], MANIFEST).tree!;
-  assert.equal(stale.nodes[1].name, null, "a structure fw check has not seen yet has no names but the written ones");
+  assert.equal(stale.nodes[1]!.name, null, "a structure fw check has not seen yet has no names but the written ones");
   // A leaf's ports from the manifest, with what is written for them; an InOut port once
-  assert.deepEqual(named.nodes[4].ports, [
+  assert.deepEqual(named.nodes[4]!.ports, [
     { name: "goal", dir: "in", type: "fw/bool", value: '"{goal}"' },
     { name: "n", dir: "inout", type: "fw/int32", value: null },
     { name: "cmd", dir: "out", type: "fw/int32", value: null },
   ]);
-  assert.ok(named.nodes[4].source);
+  assert.ok(named.nodes[4]!.source);
 });
 
 test("the palette has the built-in nodes and the BT algorithms", () => {
@@ -326,7 +326,7 @@ test("the layout goes top to bottom in file order, with drop places around child
   const box = (id: string) => layout.boxes.get(id)!;
   assert.ok(box("0").x < box("1").x && box("1").x < box("2").x, "children left to right in file order");
   assert.ok(box("").y < box("0").y && box("1").y < box("1.0").y, "children under their parent");
-  assert.equal(box("2").height, cardHeight(tree.nodes[4]));
+  assert.equal(box("2").height, cardHeight(tree.nodes[4]!));
   const around = layout.slots.filter((s) => s.parent?.length === 0);
   assert.deepEqual(
     around.map((s) => s.index),
@@ -335,10 +335,10 @@ test("the layout goes top to bottom in file order, with drop places around child
   // The Inverter has its child: no place under it
   assert.equal(layout.slots.filter((s) => s.parent?.join(".") === "1").length, 0);
   const mid = around[2];
-  assert.equal(nearestSlot(layout, { x: mid.x, y: mid.y + 5 }, null), mid);
-  assert.equal(nearestSlot(layout, { x: mid.x, y: mid.y + 5 }, [1]), null, "not where it already is");
-  assert.equal(nearestSlot(layout, { x: mid.x, y: mid.y + 5 }, [2]), null, "nor right next to itself");
-  assert.equal(nearestSlot(layout, { x: mid.x + 2000, y: mid.y }, null), null, "out of reach");
+  assert.equal(nearestSlot(layout, { x: mid!.x, y: mid!.y + 5 }, null), mid);
+  assert.equal(nearestSlot(layout, { x: mid!.x, y: mid!.y + 5 }, [1]), null, "not where it already is");
+  assert.equal(nearestSlot(layout, { x: mid!.x, y: mid!.y + 5 }, [2]), null, "nor right next to itself");
+  assert.equal(nearestSlot(layout, { x: mid!.x + 2000, y: mid!.y }, null), null, "out of reach");
   const empty = layoutTree(parseTree("version: 1\n", null, [], MANIFEST).tree!);
   assert.deepEqual(
     empty.slots.map((s) => s.parent),
@@ -445,7 +445,7 @@ test("the data view: leaves and the built-in nodes that name keys, the keys as d
     d.resources.map((r) => [r.name, r.type]),
     [["map", "nav/Map"]],
   );
-  const plan = d.cards[1].ports;
+  const plan = d.cards[1]!.ports;
   assert.deepEqual(
     plan.map((p) => [p.name, p.dir, p.key, p.literal]),
     [
@@ -455,7 +455,7 @@ test("the data view: leaves and the built-in nodes that name keys, the keys as d
     ],
   );
   assert.deepEqual(
-    d.cards[2].ports.map((p) => [p.name, p.dir, p.key, p.form]),
+    d.cards[2]!.ports.map((p) => [p.name, p.dir, p.key, p.form]),
     [
       ["output_key", "out", "count", "key"],
       ["value", "in", "route", "value"],
@@ -463,7 +463,7 @@ test("the data view: leaves and the built-in nodes that name keys, the keys as d
   );
   // A literal is no wire; an inout port reads and writes its key
   assert.deepEqual(
-    d.cards[3].ports.map((p) => [p.name, p.key, p.literal]),
+    d.cards[3]!.ports.map((p) => [p.name, p.key, p.literal]),
     [
       ["goal", null, "true"],
       ["n", "count", null],
@@ -497,8 +497,8 @@ test("the data view's layout: by what writes what, file order in a column; the l
   // fw check names the nodes; until then a card has no place in the file
   const nameOf = (id: string) => (id === "0.0" ? "Plan" : null);
   const placed = layoutData(tree.data, { "key:goal": { x: 900, y: 40 }, Plan: { x: 5, y: 6 } }, nameOf);
-  assert.deepEqual([placed.keys[0].x, placed.keys[0].y], [900, 40]);
-  assert.deepEqual([placed.cards[1].x, placed.cards[1].y], [5, 6], "a card by its instance name");
+  assert.deepEqual([placed.keys[0]!.x, placed.keys[0]!.y], [900, 40]);
+  assert.deepEqual([placed.cards[1]!.x, placed.cards[1]!.y], [5, 6], "a card by its instance name");
 });
 
 test("the data view's auto layout: ELK places every card, key and resource, the lines in right angles", async () => {
@@ -542,7 +542,7 @@ test("the data view's auto layout: ELK places every card, key and resource, the 
   assert.equal(Object.keys(laid.routes).length, d.edges.length);
   for (const line of Object.values(laid.routes))
     for (let i = 1; i < line.length; i++)
-      assert.ok(line[i][0] === line[i - 1][0] || line[i][1] === line[i - 1][1], "right angles");
+      assert.ok(line[i]![0] === line[i - 1]![0] || line[i]![1] === line[i - 1]![1], "right angles");
 });
 
 test("connecting writes the key as the port takes it; types are checked when both are known", () => {
@@ -788,10 +788,10 @@ test("an instance's numbers: its own nodes and keys by their names in its file, 
   ];
   const root = treeLive(sample(2000, 20, files), sample(1000, 10, files), "nav", "trees/nav.tree.yaml", "aaa", [])!;
   assert.deepEqual(Object.keys(root.nodes), ["main", "approach", "never"]);
-  assert.equal(root.nodes.main.status, "running");
-  assert.equal(root.nodes.main.rate, 10);
-  assert.equal(root.nodes.never.last, null, "never ticked: no dot");
-  assert.equal(root.nodes.never.current, false);
+  assert.equal(root.nodes.main!.status, "running");
+  assert.equal(root.nodes.main!.rate, 10);
+  assert.equal(root.nodes.never!.last, null, "never ticked: no dot");
+  assert.equal(root.nodes.never!.current, false);
   assert.deepEqual(Object.keys(root.keys), ["goal"]);
   assert.equal(root.stale, false);
   const sub = treeLive(sample(2000, 20, files), null, "nav/approach", "trees/go.tree.yaml", "bbb", [
@@ -799,12 +799,12 @@ test("an instance's numbers: its own nodes and keys by their names in its file, 
     { target: "nav.y", which: "record", why: "x" },
   ])!;
   assert.deepEqual(Object.keys(sub.nodes), ["MoveTo", "deep"]);
-  assert.equal(sub.nodes.MoveTo.current, false, "ticked by tick 8, the snapshot is of 9: faded");
-  assert.equal(sub.nodes.MoveTo.last, "success");
-  assert.equal(sub.nodes.MoveTo.rate, null, "one sample: no rate");
-  assert.equal(sub.keys.target.slot, "goal", "the parent's key it is remapped to");
-  assert.deepEqual(sub.keys.target.tap, { record: false, publish: true });
-  assert.equal(sub.keys.own.hasValue, false);
+  assert.equal(sub.nodes.MoveTo!.current, false, "ticked by tick 8, the snapshot is of 9: faded");
+  assert.equal(sub.nodes.MoveTo!.last, "success");
+  assert.equal(sub.nodes.MoveTo!.rate, null, "one sample: no rate");
+  assert.equal(sub.keys.target!.slot, "goal", "the parent's key it is remapped to");
+  assert.deepEqual(sub.keys.target!.tap, { record: false, publish: true });
+  assert.equal(sub.keys.own!.hasValue, false);
   assert.deepEqual(sub.refused, [{ slot: "goal", which: "record", why: "no tap_record" }]);
   assert.equal(
     treeLive(sample(2000, 20, files), null, "nav/approach", "trees/go.tree.yaml", "changed", [])!.stale,
@@ -859,14 +859,14 @@ const STATE: ReplayTreeState = {
 test("a replay's state: the root file's nodes by name, the SubTree's under its instance", () => {
   const root = replayLive(STATE, "nav", {});
   assert.deepEqual(Object.keys(root.nodes), ["main", "ok", "s"]);
-  assert.equal(root.nodes.main.status, "running");
-  assert.equal(root.nodes.ok.current, false, "not ticked by this tick: faded");
-  assert.equal(root.nodes.ok.last, "success");
-  assert.equal(root.nodes.ok.lastTick, 1);
+  assert.equal(root.nodes.main!.status, "running");
+  assert.equal(root.nodes.ok!.current, false, "not ticked by this tick: faded");
+  assert.equal(root.nodes.ok!.last, "success");
+  assert.equal(root.nodes.ok!.lastTick, 1);
   assert.deepEqual(root.replay, { known: true, gapAfter: 0, tick: 2, segment: 1, segments: 1, rootSince: 1 });
   const sub = replayLive(STATE, "nav/s", {});
   assert.deepEqual(Object.keys(sub.nodes), ["inner", "no"]);
-  assert.equal(sub.nodes.no.last, null, "never ticked");
+  assert.equal(sub.nodes.no!.last, null, "never ticked");
   assert.equal(nodeIndex(STATE, "nav/s", "no"), 4);
   assert.equal(nodeIndex(STATE, "nav", "no"), -1);
 });
@@ -888,10 +888,10 @@ test("a replay's keys: the tap's topic, a SubTree's interface key as the parent'
     other: { recorded: false, slot: "other", type: "fw/bool" },
     early: { recorded: true, slot: "early", type: "fw/bool" }, // tapped, nothing yet at the cursor
   });
-  assert.equal(live.keys.goal.value, "7");
-  assert.equal(live.keys.goal.hasValue, true);
-  assert.equal(live.keys.other.recorded, false);
-  assert.equal(live.keys.early.hasValue, false);
+  assert.equal(live.keys.goal!.value, "7");
+  assert.equal(live.keys.goal!.hasValue, true);
+  assert.equal(live.keys.other!.recorded, false);
+  assert.equal(live.keys.early!.hasValue, false);
 });
 
 // ---- The tree's interface ----
@@ -922,7 +922,7 @@ test("the header as written: an input's mode and queue, the tree's tick and sync
   const q =
     "version: 1\ninputs:\n  x: { type: fw/int32, mode: wake, queue: 2 }\ntick:\n  period: 1s\nroot:\n  AlwaysSuccess: {}\n";
   const h2 = readHeader(parseDocument(q).contents as YAMLMap, q);
-  assert.deepEqual(h2.inputs[0].queue, { depth: "2", policy: null }, "queue: 2 is a depth");
+  assert.deepEqual(h2.inputs[0]!.queue, { depth: "2", policy: null }, "queue: 2 is a depth");
   assert.equal(h2.settings.tickPeriod, "1s");
   assert.equal(h2.settings.tickLine, 4);
 });

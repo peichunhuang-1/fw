@@ -4,6 +4,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { beforeFirst } from "../../shared/text";
 import type { LiveSample, TapSwitch } from "../shared/live_stats";
 import type { Positions, Probe, Problem } from "../shared/protocol";
 import { connectProblem, keyNameProblem, layoutIdOf, newKeyFor } from "../shared/tree_data";
@@ -102,6 +103,9 @@ const EDITS = new Set<FromTreeWebview["type"]>([
   "changeRole",
   "setTree",
 ]);
+// The file a replay ran from: a running graph's, or the recording's first
+const replayFile = (h: ReplayHandle): string => (h.live ? (h.graph ?? "") : (h.files[0] ?? ""));
+
 const READ_ONLY = "This tab shows a replay: it takes no edits (choose another binding to edit)";
 const INSTALLED =
   "This tree is installed with its package: it takes no edits here (change it in its own project). " +
@@ -324,7 +328,9 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   }
 
   probe(probe: Probe): Promise<unknown> {
-    return this.probePage([...this.panels][0], probe);
+    const [panel] = this.panels;
+    if (!panel) return Promise.resolve(null);
+    return this.probePage(panel, probe);
   }
 
   private paletteMessage(): ToTreeWebview {
@@ -1034,7 +1040,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     if (same || (!to && !this.binding)) return;
     this.binding = to;
     this.liveNow = this.liveBefore = null;
-    const block = to?.instance.split("/")[0];
+    const block = to ? beforeFirst(to.instance, "/") : undefined;
     // What its box sent last, if it runs: no waiting a second for the next
     for (const sample of this.boundGraph()?.liveBoxes ?? [])
       if (sample.stats.trees.some((t) => t.block === block)) this.liveNow = sample;
@@ -1059,7 +1065,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
 
   liveSample(graph: GraphSession, sample: LiveSample) {
     if (!this.binding || graph.doc.uri.fsPath !== this.binding.graph) return;
-    const block = this.binding.instance.split("/")[0];
+    const block = beforeFirst(this.binding.instance, "/");
     if (!sample.stats.trees.some((t) => t.block === block)) return;
     this.liveBefore = this.liveNow?.pid === sample.pid ? this.liveNow : null;
     this.liveNow = sample;
@@ -1080,7 +1086,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   // The bound block as the graph's taps: write it: slam__tracking runs inside instance slam as slam/tracking
   private get tapBlock(): string | null {
     if (!this.binding || this.replay) return null;
-    return this.binding.instance.split("/")[0].split("__").join("/");
+    return beforeFirst(this.binding.instance, "/").split("__").join("/");
   }
 
   // The key taps written in the bound graph, of the bound block: every run has them
@@ -1346,7 +1352,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     const out: Record<string, string> = {};
     for (const { key, text } of node.settings) {
       const m = /^(["']?)\{\s*([^{}\s]+)\s*\}\1$/.exec(text.trim());
-      if (m) out[key] = keySlot(r.instance, m[2], r.aliases);
+      if (m) out[key] = keySlot(r.instance, m[2]!, r.aliases); // the group is not optional
     }
     return out;
   }
@@ -1388,7 +1394,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   private subtreeRel(tree: string): string {
     const mine = this.rel;
     if (!isInstalledTree(mine) || tree.startsWith("pkg://")) return tree;
-    const pkg = mine!.slice("pkg://".length).split("/")[0];
+    const pkg = beforeFirst(mine!.slice("pkg://".length), "/");
     return `pkg://${pkg}/${tree.startsWith("trees/") ? tree.slice("trees/".length) : tree}`;
   }
 
@@ -1481,7 +1487,7 @@ export class TreeEditor implements vscode.CustomTextEditorProvider {
         const b = h?.blocks().find((x) => x.id === args?.block);
         if (!h || !b) return this.tell("That replay is no longer open.");
         if (!b.tree) return this.tell(`${b.id} recorded no tree file name.`);
-        await this.openReplayTree(h, b.id, b.block, b.tree, {}, h.live ? (h.graph ?? "") : h.files[0], false);
+        await this.openReplayTree(h, b.id, b.block, b.tree, {}, replayFile(h), false);
       }),
       vscode.workspace.onDidChangeTextDocument((e) => this.sessions.get(e.document.uri.toString())?.documentChanged()),
       vscode.workspace.onDidChangeConfiguration((e) => {
@@ -1532,10 +1538,10 @@ export class TreeEditor implements vscode.CustomTextEditorProvider {
   // Where a replay's installed tree (pkg://<pkg>/<rel>) is, with the environment of the project it ran in. Not
   // installed here: the place it would have in the project's install/, so that a recorded copy keeps its pkg:// name
   private async installedFile(h: ReplayHandle, rel: string): Promise<string> {
-    const project = projectRoot(h.live ? (h.graph ?? "") : h.files[0]);
+    const project = projectRoot(replayFile(h));
     const script = this.editor.setupScript(vscode.Uri.file(path.join(project, "package.xml")));
     const env = script === null ? null : await this.editor.env.get(script);
-    const [pkg, ...rest] = rel.slice("pkg://".length).split("/");
+    const [pkg = "", ...rest] = rel.slice("pkg://".length).split("/");
     return (
       installedTreePath(amentPrefixes(env?.env ?? undefined), rel) ??
       path.join(project, "install", "share", pkg, "trees", ...rest)

@@ -19,7 +19,8 @@ export function declaredParams(text: string): Map<string, "hardware" | "params">
   const out = new Map<string, "hardware" | "params">();
   const clean = blankCppCommentsAndStrings(text);
   for (const m of clean.matchAll(/^FW_(HARDWARE|PARAMS)\(\s*([^,)\s]+)/gm)) {
-    if (!out.has(m[2])) out.set(m[2], m[1] === "HARDWARE" ? "hardware" : "params");
+    const cpp = m[2]!; // neither group is optional
+    if (!out.has(cpp)) out.set(cpp, m[1] === "HARDWARE" ? "hardware" : "params");
   }
   return out;
 }

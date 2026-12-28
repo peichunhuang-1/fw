@@ -75,9 +75,9 @@ test("dead box PIDs are pruned and not re-requested after reconnect", async () =
           },
         ],
       };
-      sockets[0].write(`${JSON.stringify({ op: "box_up", info: box })}\n`);
+      sockets[0]!.write(`${JSON.stringify({ op: "box_up", info: box })}\n`);
       await tick(8);
-      sockets[0].write(`${JSON.stringify({ op: "box_down", pid })}\n`);
+      sockets[0]!.write(`${JSON.stringify({ op: "box_down", pid })}\n`);
       await tick(5);
     }
     await tick(60);
@@ -85,7 +85,7 @@ test("dead box PIDs are pruned and not re-requested after reconnect", async () =
     const initialStreams = receivedInitial.filter((m) => m.op === "stream" && m.on === true);
     assert.equal(initialStreams.length, totalCycles, "all 25 boxes were auto-watched while alive");
 
-    sockets[0].destroy();
+    sockets[0]!.destroy();
     for (let i = 0; i < 60 && sockets.length < 2; i++) await tick(20);
     assert.equal(sockets.length, 2, "AgentStream reconnected");
     await tick(80);

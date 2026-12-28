@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { parse as parseYaml } from "yaml";
+import { beforeFirst } from "../../shared/text";
 import { foldedInto, foldGroups, isLoopId } from "../shared/group_view";
 import type { LiveSample, TapRefused, TapSwitch } from "../shared/live_stats";
 import { instanceSample } from "../shared/live_stats";
@@ -727,7 +728,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         ),
     );
     if ("error" in ends) return ends;
-    return dropProbeEntries(ends.text, (entry) => going.has(entry.split(".")[0])); // a probe's taps go with their block
+    return dropProbeEntries(ends.text, (entry) => going.has(beforeFirst(entry, "."))); // a probe's taps go with their block
   }
 
   // A line drawn from a port:// node to an inner port: one more block that input feeds (an output names one)
@@ -986,7 +987,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       return this.openFile(file, source.line);
     }
     if (!node.startsWith("config://")) return;
-    const rel = node.slice("config://".length).split("#", 1)[0].split(":", 1)[0];
+    const rel = beforeFirst(beforeFirst(node.slice("config://".length), "#"), ":");
     if (!rel) return;
     const root = projectRoot(this.doc.uri.fsPath);
     const config = path.resolve(root, "config");
@@ -1196,7 +1197,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     for (const [key, r] of this.refused) {
       if (!running.has(r.pid)) less = this.refused.delete(key) || less;
     }
-    for (const key of this.periods.keys()) if (!running.has(Number(key.split("\0")[0]))) this.periods.delete(key);
+    for (const key of this.periods.keys()) if (!running.has(Number(beforeFirst(key, "\0")))) this.periods.delete(key);
     if (less) this.post(this.tapsMessage(null));
   }
 
@@ -1909,7 +1910,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         // The one the graph would drive, as fw sim world chooses it: the instance it names, else its kind's only one
         const robot = this.simInfo?.name || this.lastGraph?.world.name || "";
         const mine = live.instances.filter((i) => i.robot === robot);
-        live.instance = instance ?? (mine.length === 1 ? mine[0].ns : "");
+        live.instance = instance ?? (mine.length === 1 ? mine[0]!.ns : "");
       }
       const before = JSON.stringify(this.worldNow());
       send({ live, failure: null, looking: false });
@@ -2761,7 +2762,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (asked === null && (stays || files.length === 0)) continue;
       const topic =
         asked === null && fits?.length === 1
-          ? fits[0].topic
+          ? fits[0]!.topic
           : await this.askTopic(`${name}.${port.name}`, port.name, fits, has);
       if (topic === undefined) return undefined;
       topics.push([port.name, topic]);
@@ -2896,7 +2897,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       keys = [chosen.k];
     }
     if (type && rosNeeds(type).file) {
-      const play = await this.askPlayed(node, type, bound, missing ? null : keys[0]);
+      const play = await this.askPlayed(node, type, bound, missing ? null : (keys[0] ?? null));
       if (!play) return;
       await this.editPlayed((text) => {
         let out: EditResult = play.files?.length ? setPlayedFiles(text, node, play.files) : { text };

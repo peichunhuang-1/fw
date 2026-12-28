@@ -18,8 +18,7 @@
       "node",
       "vscode",
       "mocha"
-    ],
-    "noUncheckedIndexedAccess": false
+    ]
   },
   "include": [
     "src",

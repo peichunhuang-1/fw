@@ -238,13 +238,11 @@ def tsconfigs():
 
     base = options(ROOT / "fw/shared/tsconfig.base.json")["compilerOptions"]
     check(base.get("strict") is True and base.get("noUncheckedIndexedAccess") is True, f"the shared checks: {base}")
-    # Not set to another value in a package until its code passes it
-    pending = {"editor": {"noUncheckedIndexedAccess"}, "viewer": {"noUncheckedIndexedAccess"}}
     for pkg in ("editor", "viewer", "host"):
         own = options(ROOT / "fw" / pkg / "tsconfig.json")
         check(own.get("extends") == "../shared/tsconfig.base.json", f"fw/{pkg}/tsconfig.json extends the shared one")
         again = set(own["compilerOptions"]) & set(base)
-        check(again == pending.get(pkg, set()), f"fw/{pkg}/tsconfig.json sets the shared options {sorted(again)} again")
+        check(not again, f"fw/{pkg}/tsconfig.json sets the shared options {sorted(again)} again")
 
 
 with tempfile.TemporaryDirectory(prefix="fw_scripts_") as tmp:

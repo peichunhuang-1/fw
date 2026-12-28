@@ -165,14 +165,14 @@ test("the details: numbers of that block only", () => {
   );
   const d = blockLive(live, "a", "one")!;
   assert.deepEqual(d.outputs, [{ port: "out", rate: 8, count: 8, note: "age p95 2.0 ms, failed to send 2" }]);
-  assert.equal(d.handlers[0].meanNs, 1000);
+  assert.equal(d.handlers[0]!.meanNs, 1000);
   assert.equal(blockLive(live, "a", "two"), null);
   const paired = blockLive(
     addSample(NO_LIVE, sample("one", 1, 1000, { ports: [{ ...port("a", "left", 9), sync_unmatched: 4 }] })),
     "a",
     "one",
   )!;
-  assert.equal(paired.inputs[0].note, "unpaired 4");
+  assert.equal(paired.inputs[0]!.note, "unpaired 4");
 });
 
 test("a sub-graph instance's ports are its inner ports in what runs: an edge's rate, its health, its details and taps", () => {
@@ -231,7 +231,7 @@ test("a sub-graph instance's ports are its inner ports in what runs: an edge's r
 test("in a sub-graph's view, an edge into its output port shows the inner output's rate as it sends", () => {
   const g: GraphView = structuredClone(LIVE_GRAPH);
   g.edges.push({
-    ...g.edges[0],
+    ...g.edges[0]!,
     id: "a.out -> port://pose",
     from: "a.out",
     to: "port://pose",
@@ -251,7 +251,7 @@ test("in a sub-graph's view, an edge into its output port shows the inner output
   assert.equal(edgeLive(g, edge, addSample(NO_LIVE, sample("one", 1, 0, {}))), null, "not sent yet");
   // A call port into port:// (ports.calls)
   g.edges.push({
-    ...g.edges[0],
+    ...g.edges[0]!,
     id: "a.req -> port://req",
     from: "a.req",
     to: "port://req",
@@ -450,9 +450,9 @@ edges:
     ros_services: [{ block: "sub__svc", service: "/r", requests: 3, unanswered: 0, unavailable: 0 }],
   });
   const sliced = instanceSample(prefixed, "sub", "subgraph");
-  assert.equal(sliced.stats.ros_in?.[0].block, "drv");
-  assert.equal(sliced.stats.ros_out?.[0].block, "drv");
-  assert.equal(sliced.stats.ros_services?.[0].block, "svc");
+  assert.equal(sliced.stats.ros_in?.[0]!.block, "drv");
+  assert.equal(sliced.stats.ros_out?.[0]!.block, "drv");
+  assert.equal(sliced.stats.ros_services?.[0]!.block, "svc");
 });
 
 test("live: edgeNote and pinEdgeNote explain sim-retired bridge inputs, target-excluded edges, and subgraph config overrides", () => {
@@ -699,7 +699,7 @@ test("an instance's ports through the instances it places, down to the blocks th
   const old = readCheckOutput(
     JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [{ name: "slam", config: null }] }),
   );
-  assert.deepEqual((old as { instancePorts: { trees?: unknown }[] }).instancePorts[0].trees, {});
+  assert.deepEqual((old as { instancePorts: { trees?: unknown }[] }).instancePorts[0]!.trees, {});
 });
 
 test("a tap shows what was asked for until the statistics say so", () => {
@@ -774,15 +774,15 @@ test("pending lines become groups: this graph's first, marks per group and per l
     ],
   );
   const gains = groups[2];
-  assert.equal(gains.conflict, true, "one line in conflict: the group is, as it is committed whole");
+  assert.equal(gains!.conflict, true, "one line in conflict: the group is, as it is committed whole");
   assert.deepEqual(
-    gains.lines.map((l) => [l.key, l.now, l.conflict, l.proposal]),
+    gains!.lines.map((l) => [l.key, l.now, l.conflict, l.proposal]),
     [
       ["/b", "1", false, false],
       ["/c", null, true, true],
     ],
   );
-  assert.equal(groups[1].persist, false);
+  assert.equal(groups[1]!.persist, false);
   assert.equal(
     new Set(groups.map(unitKey)).size,
     groups.length,

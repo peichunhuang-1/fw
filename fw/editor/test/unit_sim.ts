@@ -115,7 +115,7 @@ test("sim: the world node, the blocks' bindings and targets, and a block only in
   // Before fw check read the robot: the world is there, what it offers is not known yet
   const before = parseGraph(SIM_GRAPH).graph!;
   assert.equal(before.world!.resources, null);
-  assert.equal(before.blocks.find((x) => x.id === "truth")!.outputs[0].type, null);
+  assert.equal(before.blocks.find((x) => x.id === "truth")!.outputs[0]!.type, null);
   // Not placed: left of everything, and as high as the highest: nothing is under it
   const auto = parseGraph(SIM_GRAPH, null, {}, [], SIM).graph!;
   assert.ok(auto.world!.x + 300 < Math.min(...auto.blocks.map((x) => x.x)));
@@ -173,7 +173,7 @@ test("sim: a block only in the world wires to an input whose type decodes from i
   );
   const g = parseGraph(text, m, {}, [], SIM).graph!;
   const out = g.blocks.find((x) => x.id === "sensor")!.outputs[0];
-  assert.deepEqual([out.type, out.decodes], ["sensor_msgs/msg/Imu", ["fw/Imu"]]);
+  assert.deepEqual([out!.type, out!.decodes], ["sensor_msgs/msg/Imu", ["fw/Imu"]]);
   assert.equal(wireProblem(g, g, { source: "sensor", sourceHandle: "imu", target: "fuse", targetHandle: "imu" }), null);
   assert.equal(
     wireProblem(g, g, { source: "sensor", sourceHandle: "imu", target: "fuse", targetHandle: "pose" }),
@@ -491,7 +491,7 @@ test("hardware: each field as fw check read it, the problem a click fixes, and h
       ["max_speed", "rad/s", "max_speed", "", "max_wheel"],
     ],
   );
-  assert.deepEqual(fields[1].filled!.fits, [{ entry: "max_wheel", value: "30" }]);
+  assert.deepEqual(fields[1]!.filled!.fits, [{ entry: "max_wheel", value: "30" }]);
   // a block fw check said nothing of: its fields only
   assert.deepEqual(g.blocks.find((b) => b.id === "pid")!.inputs.find((p) => p.name === "hw")!.hardware, [
     { key: "wheel_radius", unit: "m" },
@@ -522,10 +522,10 @@ test("hardware: each field as fw check read it, the problem a click fixes, and h
   // a mapping to a name the robot has not: the same fix, from its own message
   const misnamed = [
     {
-      ...HW_FILLED[0],
+      ...HW_FILLED[0]!,
       fields: [
-        HW_FILLED[0].fields[0],
-        { ...HW_FILLED[0].fields[1], entry: "max_whel", mapped: true, problem: "the robot has no 'max_whel'" },
+        HW_FILLED[0]!.fields[0]!,
+        { ...HW_FILLED[0]!.fields[1]!, entry: "max_whel", mapped: true, problem: "the robot has no 'max_whel'" },
       ],
     },
   ];
@@ -1022,7 +1022,7 @@ test("sim: the running world as fw sim world says it", () => {
     [live.found, live.name, live.instances.map((i) => i.ns), live.rate, live.ok],
     [true, "isaac", ["r1", "r2"], 490, false],
   );
-  assert.deepEqual(live.instances[0].resources, []);
+  assert.deepEqual(live.instances[0]!.resources, []);
   const none = readWorldProbe(
     '{"fw_sim_world":1,"where":"ROS_DOMAIN_ID 0 (not set), RMW the default","world":null,"problem":"","instance":"","clock":{"count":0,"rate":0.0,"rtf":0.000},"topics":[],"ok":false}',
   );

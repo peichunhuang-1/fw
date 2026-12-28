@@ -209,7 +209,7 @@ test("the table's rows are fw's; a tick makes only its own row the spec's, so a 
     ...FUSE_TABLE,
     rows: [
       ...FUSE_TABLE.rows,
-      { ...FUSE_TABLE.rows[1], key: "data:gps", method: "on_gps", handler: { kind: "data", triggers: ["gps"] } },
+      { ...FUSE_TABLE.rows[1]!, key: "data:gps", method: "on_gps", handler: { kind: "data", triggers: ["gps"] } },
     ],
   };
   assert.deepEqual(keys(third, answered), ["data:imu", "data:scan", "reply:reset", "data:gps"]);
@@ -273,7 +273,7 @@ test("a function: its inputs say what it may run without, and it has a handler o
   assert.deepEqual([one.single, one.method], [true, "Half"]);
   const optional = toggleCell(HALF, HALF_TABLE, one, "b", "optional");
   assert.equal(optional.handlers, undefined);
-  assert.equal((optional.inputs as Spec[])[1].optional, true);
+  assert.equal((optional.inputs as Spec[])[1]!.optional, true);
   assert.deepEqual(row(optional, HALF_TABLE, "data:a").handler.uses, [{ port: "b", optional: true }], "at once");
   assert.deepEqual(toggleCell(optional, HALF_TABLE, one, "b", "optional").inputs, HALF.inputs);
 
@@ -331,8 +331,8 @@ test("handlers follow a port's new name, and only that port's", () => {
     { kind: "reply", call: "reset", emits: ["odom"] },
   ]);
   const called = renameInHandlers(own, "reset", "again").handlers as SpecHandlerItem[];
-  assert.deepEqual(called[0].uses?.[1], { port: "again" });
-  assert.equal(called[2].call, "again");
+  assert.deepEqual(called[0]!.uses?.[1], { port: "again" });
+  assert.equal(called[2]!.call, "again");
   assert.deepEqual(renameInHandlers(FUSE, "pose", "at"), FUSE, "no handlers of its own: fw names them");
   // fw's last rows too, so the table does not lose one until the next answer
   const renamed = renameInTable(FUSE_TABLE, "imu", "imu_raw");
@@ -340,7 +340,7 @@ test("handlers follow a port's new name, and only that port's", () => {
     renamed.rows.map((r) => r.key),
     ["data:imu_raw", "data:scan", "reply:reset"],
   );
-  assert.deepEqual(renamed.rows[0].cells.imu_raw, ["trigger"]);
+  assert.deepEqual(renamed.rows[0]!.cells.imu_raw, ["trigger"]);
   // One port's name after another never takes it over: an input's own copy of the table's row is found by its port
   const inputs = [{ name: "imu_raw", type: F64, role: "trigger" }, ...(FUSE.inputs as Spec[]).slice(1)];
   assert.deepEqual(keys({ ...FUSE, inputs }, renamed), ["data:imu_raw", "data:scan", "reply:reset"]);
@@ -418,7 +418,7 @@ test("an answer without a matrix leaves the table as it was; an older fw's has t
   const older = { matrix: { on_x: { o: ["emits"] } }, signatures: { on_x: "void on_x()" } } as unknown as SpecDerived;
   const t = handlerTable(older, { handlers: [{ kind: "data", method: "on_x", triggers: ["x"] }] }, ["eos"]);
   assert.deepEqual(
-    [t?.rows[0].key, t?.rows[0].signature, t?.rows[0].always, t?.canAdd],
+    [t?.rows[0]!.key, t?.rows[0]!.signature, t?.rows[0]!.always, t?.canAdd],
     ["data:x", "void on_x()", false, ["eos"]],
   );
 });
@@ -636,7 +636,7 @@ test("a new port has the type its kind starts with, and a name no other port has
   assert.deepEqual(newPort("bt_action", "inputs", "in", []).role, "latest");
   assert.deepEqual(newPort("algorithm", "resources", "map", []), { name: "map", type: F64, access: "read" });
   assert.deepEqual(newPort("algorithm", "calls", "call", SERVICES), { name: "call", srv: TRIGGER });
-  assert.deepEqual(newPort("algorithm", "calls", "call", [SERVICES[1]]).srv, { cpp: "pkg::Reset" }, "it has no ID");
+  assert.deepEqual(newPort("algorithm", "calls", "call", [SERVICES[1]!]).srv, { cpp: "pkg::Reset" }, "it has no ID");
   assert.deepEqual(portNames(FUSE), ["imu", "scan", "pose", "odom", "reset"]);
 });
 
@@ -701,8 +701,14 @@ test("the types of a field: those that kind of struct takes, a message by its pa
   assert.deepEqual(bases("params"), ["pkg::Gains"]);
   assert.deepEqual(bases("hardware"), []);
   assert.deepEqual(bases("msg"), ["sensor_msgs/Imu", "Status"]);
+  const odd = fieldTypeGroups("msg", [{ ...TYPES.find((t) => t.id === "pkg/msg/Status")!, id: "Status" }], "pkg");
+  assert.deepEqual(
+    odd.slice(1).flatMap((g) => g.bases.map((b) => b.base)),
+    ["Status"],
+    "an id that is not <pkg>/msg/<name>: as it is",
+  );
   assert.ok(bases("type").includes("pkg/Pose") && !bases("type").includes("fw/float64"));
-  const plain = (kind: SpecKind) => fieldTypeGroups(kind, [], "pkg")[0].bases.map((b) => b.base);
+  const plain = (kind: SpecKind) => fieldTypeGroups(kind, [], "pkg")[0]!.bases.map((b) => b.base);
   assert.ok(plain("msg").includes("byte") && !plain("type").includes("byte"));
   assert.deepEqual(fieldShapes("msg", "string"), ["one", "list", "array", "bounded"]);
   assert.deepEqual(fieldShapes("hardware", "bool"), ["one"]);
@@ -775,9 +781,9 @@ test("parameter groups: a field names one by choosing it, and a new name or an e
   ]);
   const renamed = renameGroup(spec, "speed", "fast");
   assert.deepEqual((renamed.groups as Spec[])[0], { name: "fast", persist: "never" });
-  assert.equal((renamed.fields as Spec[])[0].group, "fast");
+  assert.equal((renamed.fields as Spec[])[0]!.group, "fast");
   const gone = renameGroup(spec, "speed", undefined);
-  assert.equal("group" in (gone.fields as Spec[])[0], false);
+  assert.equal("group" in (gone.fields as Spec[])[0]!, false);
   // fw refuses a group with no fields: it is sent once one is in it
   assert.deepEqual(cleanupSpecForSend({ ...spec, fw_spec: "1.3", name: "Gains" }, SCHEMA).groups, [
     { name: "speed", persist: "never" },

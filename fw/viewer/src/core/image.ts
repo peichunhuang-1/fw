@@ -108,6 +108,7 @@ export function imagePixels(m: RawImage, k = 1): ImageFrame {
   }
   // Each output row: the sums of its k (or fewer, at the edge) input rows by output column and channel, then their
   // means; no division or branch per input pixel
+  // Every index below is under its array's length, from the sizes they are made with
   const out = new Uint8Array(ow * oh * c);
   const sum = new Uint32Array(ow * c);
   for (let oy = 0; oy < oh; oy++) {
@@ -118,19 +119,19 @@ export function imagePixels(m: RawImage, k = 1): ImageFrame {
       for (let o = 0, x = 0; o < ow; o++) {
         const xe = Math.min(w, x + k),
           d = o * c;
-        if (c === 1) for (; x < xe; x++, s++) sum[d] += data[s];
+        if (c === 1) for (; x < xe; x++, s++) sum[d]! += data[s]!;
         else if (c === 3)
           for (; x < xe; x++, s += 3) {
-            sum[d] += data[s];
-            sum[d + 1] += data[s + 1];
-            sum[d + 2] += data[s + 2];
+            sum[d]! += data[s]!;
+            sum[d + 1]! += data[s + 1]!;
+            sum[d + 2]! += data[s + 2]!;
           }
         else
           for (; x < xe; x++, s += 4) {
-            sum[d] += data[s];
-            sum[d + 1] += data[s + 1];
-            sum[d + 2] += data[s + 2];
-            sum[d + 3] += data[s + 3];
+            sum[d]! += data[s]!;
+            sum[d + 1]! += data[s + 1]!;
+            sum[d + 2]! += data[s + 2]!;
+            sum[d + 3]! += data[s + 3]!;
           }
       }
     }
@@ -138,7 +139,7 @@ export function imagePixels(m: RawImage, k = 1): ImageFrame {
     for (let o = 0; o < ow; o++) {
       const n = rows * (Math.min(w, o * k + k) - o * k),
         d = (oy * ow + o) * c;
-      for (let i = 0; i < c; i++) out[d + i] = Math.round(sum[o * c + i] / n);
+      for (let i = 0; i < c; i++) out[d + i] = Math.round(sum[o * c + i]! / n);
     }
   }
   return { ...frame(out), of: [w, h] };
@@ -152,7 +153,7 @@ export function pixelsToRgba(f: ImageFrame): Exclude<ImageFrame, PixelFrame> {
     out = new Uint8ClampedArray(n * 4);
   if (f.channels === 1)
     for (let i = 0, o = 0; i < n; i++, o += 4) {
-      out[o] = out[o + 1] = out[o + 2] = d[i];
+      out[o] = out[o + 1] = out[o + 2] = d[i]!;
       out[o + 3] = 255;
     }
   else {
@@ -160,10 +161,10 @@ export function pixelsToRgba(f: ImageFrame): Exclude<ImageFrame, PixelFrame> {
       r = f.bgr ? 2 : 0,
       bl = f.bgr ? 0 : 2;
     for (let i = 0, s = 0, o = 0; i < n; i++, s += c, o += 4) {
-      out[o] = d[s + r];
-      out[o + 1] = d[s + 1];
-      out[o + 2] = d[s + bl];
-      out[o + 3] = c === 4 ? d[s + 3] : 255;
+      out[o] = d[s + r]!;
+      out[o + 1] = d[s + 1]!;
+      out[o + 2] = d[s + bl]!;
+      out[o + 3] = c === 4 ? d[s + 3]! : 255;
     }
   }
   const { data: _, channels: __, bgr: ___, kind: ____, ...rest } = f;
@@ -181,8 +182,8 @@ function grey(w: number, h: number, k: number, enc: string, at: (x: number, y: n
       const val = at(x, y);
       if (!Number.isFinite(val)) continue;
       const o = Math.floor(y / k) * ow + Math.floor(x / k);
-      v[o] += val;
-      cnt[o]++;
+      v[o]! += val;
+      cnt[o]!++;
     }
   let lo = Infinity,
     hi = -Infinity;
@@ -191,14 +192,14 @@ function grey(w: number, h: number, k: number, enc: string, at: (x: number, y: n
       v[i] = NaN;
       continue;
     }
-    v[i] /= cnt[i];
-    if (v[i] < lo) lo = v[i];
-    if (v[i] > hi) hi = v[i];
+    const mean = (v[i] = v[i]! / cnt[i]!);
+    if (mean < lo) lo = mean;
+    if (mean > hi) hi = mean;
   }
   if (lo > hi) lo = hi = 0;
   const span = hi - lo || 1;
   const out = new Uint8Array(v.length);
-  for (let i = 0; i < v.length; i++) out[i] = Number.isFinite(v[i]) ? Math.round(((v[i] - lo) / span) * 255) : 0;
+  for (let i = 0; i < v.length; i++) out[i] = Number.isFinite(v[i]) ? Math.round(((v[i]! - lo) / span) * 255) : 0;
   return { kind: "pixels", width: ow, height: oh, channels: 1, bgr: false, data: out, encoding: enc, range: [lo, hi] };
 }
 

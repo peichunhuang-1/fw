@@ -145,7 +145,7 @@ test("the timeline: segments, the lost tick, completions, a stamp going back, st
       nav.bt.ticks.filter((t) => t.clockBack).map((t) => [t.segment, t.tick_seq]),
       [[2, 3n]],
     );
-    assert.equal(dock.bt.ticks[0].known, false); // before its tap-on checkpoint: unknown, not a gap
+    assert.equal(dock.bt.ticks[0]!.known, false); // before its tap-on checkpoint: unknown, not a gap
     assert.equal(dock.bt.gaps.length, 0);
     // Steps follow the file order
     assert.equal(nav.bt.stepFrom(ms(100), 1), ms(200));
@@ -168,7 +168,11 @@ test("the timeline: segments, the lost tick, completions, a stamp going back, st
     assert.equal(v?.logTime, ms(150));
     assert.deepEqual(v?.value, { data: 0.15, note: "v150" });
     assert.equal(await r.readChannel("/fw/tap/front/odom/out", ms(-1)), undefined);
-    const d = r.density(r.files[0], [...r.files[0].channels.values()].find((c) => c.topic.endsWith("odom/out"))!.id, 4);
+    const d = r.density(
+      r.files[0]!,
+      [...r.files[0]!.channels.values()].find((c) => c.topic.endsWith("odom/out"))!.id,
+      4,
+    );
     assert.equal(
       d.reduce((a, b) => a + b, 0),
       41,
@@ -195,10 +199,10 @@ test("recordings of a project: sessions, and files outside them", async () => {
       ["20251111-120000_demo"],
     );
     const ses = list.sessions[0];
-    assert.equal(ses.graph, "demo");
-    assert.equal(ses.notes, "first try");
+    assert.equal(ses!.graph, "demo");
+    assert.equal(ses!.notes, "first try");
     assert.deepEqual(
-      ses.files.map((f) => [path.basename(f.path), f.state]),
+      ses!.files.map((f) => [path.basename(f.path), f.state]),
       [
         ["back-11111111.mcap.partial", "unfinished"],
         ["front-0a1b2c3d.mcap", "complete"],
@@ -224,7 +228,7 @@ test("a renamed session keeps the graph and start its first name told (session.y
     fs.writeFileSync(path.join(s, "session.yaml"), "# kept by fw rec mv\ngraph: nav_live\nstart: 1762862400\n");
     fs.writeFileSync(path.join(s, "notes.md"), "- 2025-11-11 12:05 x\n");
     const ses = (await listRecordings(root)).sessions[0];
-    assert.deepEqual([ses.id, ses.graph, ses.start], ["tuned", "nav_live", 1762862400 * 1000]);
+    assert.deepEqual([ses!.id, ses!.graph, ses!.start], ["tuned", "nav_live", 1762862400 * 1000]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -276,9 +280,9 @@ test("the recordings' places: the project's of each folder, then those elsewhere
       [`${home}/a`, "installed", 1, "/w/a"],
     ],
   );
-  assert.equal(placeLabel(places[0], "/home/u"), "a");
-  assert.equal(placeLabel(places[2], "/home/u"), "~/.local/share/fw/a");
-  assert.equal(placeLabel({ ...places[0], kind: "env", folder: null }, "/home/u"), "FW_RUNTIME_DIR");
+  assert.equal(placeLabel(places[0]!, "/home/u"), "a");
+  assert.equal(placeLabel(places[2]!, "/home/u"), "~/.local/share/fw/a");
+  assert.equal(placeLabel({ ...places[0]!, kind: "env", folder: null }, "/home/u"), "FW_RUNTIME_DIR");
   // the same session listed by two folders' fw rec is one
   const twice = placesOf([
     { folder: "/w/a", list: list("/w/a", "a", [ses(`${home}/a/out/runs/2_g`, `${home}/a`, "installed")]) },
@@ -339,7 +343,7 @@ test("a curve downsampled keeps every bucket's min and max", () => {
   assert.ok(d.y.includes(99) && d.y.includes(-99));
   assert.equal(d.x[0], 0);
   assert.equal(d.x[d.x.length - 1], n - 1);
-  for (let i = 1; i < d.x.length; i++) assert.ok(d.x[i] > d.x[i - 1]);
+  for (let i = 1; i < d.x.length; i++) assert.ok(d.x[i]! > d.x[i - 1]!);
   assert.equal(downsample(x.subarray(0, 10), y.subarray(0, 10), 1000).x.length, 10); // under the limit: as it is
 });
 
@@ -499,12 +503,12 @@ test("the panels' frames from sensors.mcap: images, clouds, the tree, json, curv
       { topic: "/pose", field: "pose.nope" },
       { topic: "/odd", field: "x" },
     ]);
-    assert.equal(s[0].total, 21);
-    assert.deepEqual([s[0].x[2], s[0].y[2], s[1].y[20]], [0.1, 0.2, -20]);
-    assert.deepEqual([...s[2].y.slice(0, 3)], [0, 10, 20]);
-    assert.match(s[3].error ?? "", /header.frame_id is not a number/);
-    assert.match(s[4].error ?? "", /pose.nope: not in any message of \/pose/);
-    assert.match(s[5].error ?? "", /no definition/);
+    assert.equal(s[0]!.total, 21);
+    assert.deepEqual([s[0]!.x[2], s[0]!.y[2], s[1]!.y[20]], [0.1, 0.2, -20]);
+    assert.deepEqual([...s[2]!.y.slice(0, 3)], [0, 10, 20]);
+    assert.match(s[3]!.error ?? "", /header.frame_id is not a number/);
+    assert.match(s[4]!.error ?? "", /pose.nope: not in any message of \/pose/);
+    assert.match(s[5]!.error ?? "", /no definition/);
   } finally {
     await r.close();
   }
@@ -597,12 +601,12 @@ test("a frame made of pieces is its own buffer, its data only, as one that came 
       );
     assert.equal(got.length, 2, `pieces of ${step}`);
     assert.deepEqual(
-      [got[0].channel, got[0].logTime, got[1].channel, got[1].logTime, [...got[1].data]],
+      [got[0]!.channel, got[0]!.logTime, got[1]!.channel, got[1]!.logTime, [...got[1]!.data]],
       [2, 42n, 3, 43n, [9, 8]],
     );
-    assert.ok(Buffer.from(got[0].data).equals(Buffer.from(big)), `pieces of ${step}`);
+    assert.ok(Buffer.from(got[0]!.data).equals(Buffer.from(big)), `pieces of ${step}`);
     // Not a view of something larger: kept in the window, it holds no more than itself
-    assert.deepEqual([got[0].data.byteOffset, got[0].data.buffer.byteLength], [0, big.length]);
+    assert.deepEqual([got[0]!.data.byteOffset, got[0]!.data.buffer.byteLength], [0, big.length]);
   }
 });
 
@@ -677,7 +681,7 @@ test("a large-message channel keeps its messages in a ring of its budget: aligne
   const kept: { t: bigint; size: number }[] = [];
   for (let k = 0; k < 60; k++) {
     const size = sizes[k % sizes.length];
-    const d = file.slot(cam, size)!;
+    const d = file.slot(cam, size!)!;
     assert.ok(d && d.length === size && d.buffer === cam.ring && d.byteOffset % 8 === 0, `message ${k}`);
     d.fill(k + 1);
     file.append(cam, { channel: 1, logTime: BigInt(k), data: d });
@@ -772,15 +776,15 @@ async function streamed(file: string, budgets = { channel: 1 << 30, total: 1 << 
     let ch = chans.get(x.c);
     if (!ch) {
       const parts = info.topic.split("/");
-      const port = parts[parts.length - 1];
+      const port = parts[parts.length - 1]!;
       const sc: StreamChannel = {
         id: x.c,
-        box: parts[3],
+        box: parts[3]!,
         pid: 1,
         kind: "output",
         name: info.topic,
         trace: /^_(trace|checkpoint|tree_info)$/.test(port),
-        block: parts[parts.length - 2],
+        block: parts[parts.length - 2]!,
         port,
         topic: info.topic,
         type: info.schemaName,
@@ -854,7 +858,7 @@ function sameBlock(a: BtBlock, x: BtBlock, at: string) {
     at,
   );
   assert.ok(
-    a.events.every((e, i) => e.msg === x.events[i].msg),
+    a.events.every((e, i) => e.msg === x.events[i]!.msg),
     at,
   );
   assert.equal(a.origin, x.origin, at);
@@ -916,7 +920,7 @@ test("a block kept up while its events come and go is the block made of what is 
       get end() {
         return slots.length;
       },
-      at: (n) => slots[n],
+      at: (n) => slots[n]!,
     };
     const status = () => [rnd(4), rnd(4), rnd(4)];
     const add = () => {
@@ -976,7 +980,7 @@ test("a block kept up while its events come and go is the block made of what is 
       const only = cur[0]?.kind === "info" && cur.filter((e) => e.kind === "info").length === 1;
       if (only && cur.length < 2) return undefined;
       const [gone] = cur.splice(only ? 1 : 0, 1);
-      if (only) slots[first + 1] = slots[first];
+      if (only) slots[first + 1] = slots[first]!;
       first++;
       return gone;
     };
@@ -984,7 +988,7 @@ test("a block kept up while its events come and go is the block made of what is 
       cur[0]?.kind === "info" && cur.filter((e) => e.kind === "info").length === 1 ? cur[1] : cur[0];
     const drop = () => {
       if (!dropOne()) return;
-      while (oldest() && oldest().kind !== "checkpoint") dropOne();
+      while (oldest() && oldest()!.kind !== "checkpoint") dropOne();
     };
     let bt: BtBlock | undefined;
     for (let stepNo = 0; stepNo < 80; stepNo++) {
@@ -1049,15 +1053,15 @@ test("a live window's blocks kept up as it moves are what reading it again gives
           if (!ch) {
             const info = f.channels.get(m.c)!;
             const parts = info.topic.split("/");
-            const port = parts[parts.length - 1];
+            const port = parts[parts.length - 1]!;
             const sc: StreamChannel = {
               id: m.c,
-              box: parts[3],
+              box: parts[3]!,
               pid: 1,
               kind: "output",
               name: info.topic,
               trace: /^_(trace|checkpoint|tree_info)$/.test(port),
-              block: parts[parts.length - 2],
+              block: parts[parts.length - 2]!,
               port,
               topic: info.topic,
               type: info.schemaName,
@@ -1202,17 +1206,17 @@ test("a live window's curves and density kept up as it moves are what reading it
       // a few each refresh, b less often
       const m = msgs[(round * 3 + k) % msgs.length];
       t += 7000000n + BigInt(k) * 1000n;
-      live.append(a, { channel: 1, logTime: t, data: m.data });
-      if (k % 2 === 0) live.append(b, { channel: 1, logTime: t + 3n, data: m.data });
+      live.append(a, { channel: 1, logTime: t, data: m!.data });
+      if (k % 2 === 0) live.append(b, { channel: 1, logTime: t + 3n, data: m!.data });
     }
     await r.refresh();
     const got = await plots.series(want),
       expected = await plotSeries(r, want);
     for (let i = 0; i < want.length; i++) {
       assert.deepEqual(
-        { ...got[i], x: [...got[i].x], y: [...got[i].y] },
-        { ...expected[i], x: [...expected[i].x], y: [...expected[i].y] },
-        `round ${round}: ${want[i].topic} ${want[i].field}`,
+        { ...got[i], x: [...got[i]!.x], y: [...got[i]!.y] },
+        { ...expected[i], x: [...expected[i]!.x], y: [...expected[i]!.y] },
+        `round ${round}: ${want[i]!.topic} ${want[i]!.field}`,
       );
     }
     for (const c of r.channels()) {
@@ -1240,7 +1244,7 @@ test("an image made smaller for its panel: each k × k pixels their mean, the ed
   assert.ok(f.kind === "rgba");
   assert.deepEqual([f.width, f.height, f.of], [2, 2, [3, 3]]);
   const px = (i: number) => [i * 10, 100 + i, 200];
-  const mean = (...is: number[]) => [0, 1, 2].map((c) => Math.round(is.reduce((a, i) => a + px(i)[c], 0) / is.length));
+  const mean = (...is: number[]) => [0, 1, 2].map((c) => Math.round(is.reduce((a, i) => a + px(i)[c]!, 0) / is.length));
   const got = [...f.rgba];
   for (const [o, is] of [
     [0, [0, 1, 3, 4]],
@@ -1249,7 +1253,7 @@ test("an image made smaller for its panel: each k × k pixels their mean, the ed
     [3, [8]],
   ] as const) {
     assert.deepEqual(
-      got.slice(o * 4, o * 4 + 3).map((x, c) => Math.abs(x - mean(...is)[c]) <= 1),
+      got.slice(o * 4, o * 4 + 3).map((x, c) => Math.abs(x - mean(...is)[c]!) <= 1),
       [true, true, true],
       `block ${o}`,
     );
@@ -1327,8 +1331,8 @@ test("a cloud packed for the page is its points again within a step, without tho
   const kept = [...Array(n).keys()].filter((i) => i !== 5 && i !== 9);
   kept.forEach((i, j) => {
     for (let a = 0; a < 3; a++)
-      assert.ok(Math.abs(back.xyz[j * 3 + a] - xyz[i * 3 + a]) <= packed.step[a], `point ${i} axis ${a}`);
-    if (Number.isFinite(color[i])) assert.ok(Math.abs(back.color![j] - color[i]) <= packed.colorStep, `colour ${i}`);
+      assert.ok(Math.abs(back.xyz[j * 3 + a]! - xyz[i * 3 + a]!) <= packed.step[a]!, `point ${i} axis ${a}`);
+    if (Number.isFinite(color[i])) assert.ok(Math.abs(back.color![j]! - color[i]!) <= packed.colorStep, `colour ${i}`);
   });
   // Wider than steps of 1 cm keep: the positions as they are
   const wide = packCloud({
@@ -1377,7 +1381,7 @@ test("a live curve kept on the page from its updates is what reading it whole gi
   for (let round = 0; round < 14; round++) {
     for (let k = 0; k < 1 + (round % 4); k++) {
       t += 7000000n;
-      live.append(a, { channel: 1, logTime: t, data: msgs[(round * 3 + k) % msgs.length].data });
+      live.append(a, { channel: 1, logTime: t, data: msgs[(round * 3 + k) % msgs.length]!.data });
     }
     if (round === 6) want = [...want, { topic: "/fw/tap/b/x/pose", field: "pose.pose.position.y" }]; // a line added: kept anew
     if (round === 10) page = []; // the page reloaded: the host is told to send it whole
@@ -1390,12 +1394,12 @@ test("a live curve kept on the page from its updates is what reading it whole gi
     const expected = await plotSeries(r, want);
     for (let i = 0; i < want.length; i++) {
       assert.ok(page[i], `round ${round}: merged`);
-      assert.equal(page[i].x.length, expected[i].x.length, `round ${round}: points of ${want[i].field}`);
-      page[i].x.forEach((v, j) =>
-        assert.ok(Math.abs(v - expected[i].x[j]) < 1e-9, `round ${round}: x[${j}] of ${want[i].field}`),
+      assert.equal(page[i]!.x.length, expected[i]!.x.length, `round ${round}: points of ${want[i]!.field}`);
+      page[i]!.x.forEach((v, j) =>
+        assert.ok(Math.abs(v - expected[i]!.x[j]!) < 1e-9, `round ${round}: x[${j}] of ${want[i]!.field}`),
       );
-      assert.deepEqual([...page[i].y], [...expected[i].y], `round ${round}: y of ${want[i].field}`);
-      assert.equal(page[i].total, expected[i].total);
+      assert.deepEqual([...page[i]!.y], [...expected[i]!.y], `round ${round}: y of ${want[i]!.field}`);
+      assert.equal(page[i]!.total, expected[i]!.total);
     }
   }
   assert.ok(live.dropped > 0, "points left the window");
@@ -1544,13 +1548,13 @@ function played(
     came.push({ at: (free = Math.max(free, h + delay(h))), t: h * speed * 1e6 });
   const out: [number, number][] = [];
   for (let now = 0, i = 0; now < seconds * 1000; now += 33) {
-    for (; i < came.length && came[i].at <= now; i++)
-      clock.receive({ t: came[i].t, playing: true, speed, run: 1 }, came[i].at);
+    for (; i < came.length && came[i]!.at <= now; i++)
+      clock.receive({ t: came[i]!.t, playing: true, speed, run: 1 }, came[i]!.at);
     if (i) out.push([now, clock.at(now, end) / 1e6]);
   }
   return out;
 }
-const steps = (xs: [number, number][]) => xs.slice(1).map((x, i) => x[1] - xs[i][1]);
+const steps = (xs: [number, number][]) => xs.slice(1).map((x, i) => x[1] - xs[i]![1]);
 
 test("playing over a connection that stalls: the page's cursor goes on evenly", () => {
   let n = 7;
@@ -1564,7 +1568,7 @@ test("playing over a connection that stalls: the page's cursor goes on evenly", 
       Math.min(...s) > 29 && Math.max(...s) < 37,
       `${speed}x: steps of ${Math.min(...s)} to ${Math.max(...s)} ms for 33 ms`,
     );
-    const [at, t] = drawn[drawn.length - 1];
+    const [at, t] = drawn[drawn.length - 1]!;
     assert.ok(Math.abs(at - 20 - t / speed) < 25, `${speed}x: ${at - t / speed} ms behind the host`);
   }
 });
@@ -1573,11 +1577,11 @@ test("the page's cursor: latency that grew, a lost connection, the end, moves by
   // From 5 s on every message is 200 ms later: followed within some seconds, and never backwards
   const later = played((h) => (h < 5000 ? 20 : 220), 20);
   assert.ok(Math.min(...steps(later)) > 0);
-  const [at, t] = later[later.length - 1];
+  const [at, t] = later[later.length - 1]!;
   assert.ok(Math.abs(at - 220 - t) < 5, `${at - t} ms behind the host`);
   // Nothing more from 1 s on: it waits, 2 s later
   const lost = played(() => 20, 10, 1, 1e15, 1000);
-  assert.ok(lost[lost.length - 1][1] < 3000);
+  assert.ok(lost[lost.length - 1]![1] < 3000);
   // Back after 6 s: there at once
   const back = played((h) => (h > 1000 && h < 7000 ? 7000 - h : 20), 9);
   assert.ok(back.filter(([x]) => x > 7100).every(([x, y]) => Math.abs(x - 20 - y) < 45));

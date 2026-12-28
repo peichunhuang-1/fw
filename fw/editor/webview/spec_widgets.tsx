@@ -636,7 +636,7 @@ function DurationEditor({
       : { text: split ? String(split.amount) : "", unit: split?.unit ?? "ms" };
   const type = (typed: TypedDuration) => {
     const whole = /^(.*?)\s*(ns|us|ms|min|s|h)$/.exec(typed.text.trim()); // 20ms, typed with its unit
-    const next = whole ? { text: whole[1], unit: whole[2] as DurationUnit } : typed;
+    const next = whole ? { text: whole[1]!, unit: whole[2] as DurationUnit } : typed; // neither group is optional
     setDraft(next);
     const ns = read(next);
     if (ns !== null) onChange(ns);

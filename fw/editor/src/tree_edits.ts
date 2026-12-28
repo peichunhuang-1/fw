@@ -49,6 +49,7 @@ function apply(text: string, start: number, end: number, insert: string): string
 // A node is a map with one pair, { <kind>: <body> }
 interface At {
   item: YAMLMap;
+  head: Pair; // the item's one pair
   kind: string;
   body: unknown;
   // Where the node is written: the root: pair, a parent's children list, or a parent's child: pair
@@ -56,8 +57,9 @@ interface At {
 }
 
 function nodeAt(item: unknown, place: At["place"]): At | null {
-  if (!isMap(item) || item.items.length !== 1) return null;
-  return { item, kind: keyOf(item.items[0]), body: item.items[0].value, place };
+  const head = isMap(item) && item.items.length === 1 ? item.items[0] : undefined;
+  if (!isMap(item) || !head) return null;
+  return { item, head, kind: keyOf(head), body: head.value, place };
 }
 
 function childList(at: At): { seq: YAMLSeq } | { child: Pair } | null {
@@ -84,7 +86,8 @@ function find(root: YAMLMap, path: TreePath): At | null {
 
 function parse(text: string): { root: YAMLMap } | { error: string } {
   const doc = parseDocument(text);
-  if (doc.errors.length > 0) return { error: `this text is not valid YAML yet: ${doc.errors[0].message}` };
+  const [error] = doc.errors;
+  if (error) return { error: `this text is not valid YAML yet: ${error.message}` };
   if (!isMap(doc.contents)) return { error: "the top of a tree file is a map (version, inputs, root, ...)" };
   return { root: doc.contents };
 }
@@ -199,8 +202,9 @@ function insertBlock(
   const at = find(parsed.root, parent);
   if (!at) return { error: "that node is no longer in the file" };
   const kindCol = columnOf(text, range(at.item)[0]);
-  const bodyEnd = isMap(at.body) && at.body.items.length ? contentEnd(at.body) : pairEnd(text, at.item.items[0]);
-  const bodyCol = isMap(at.body) && at.body.items.length ? columnOf(text, range(at.body.items[0].key)[0]) : kindCol + 2;
+  const firstOfBody = isMap(at.body) ? at.body.items[0] : undefined;
+  const bodyEnd = isMap(at.body) && firstOfBody ? contentEnd(at.body) : pairEnd(text, at.head);
+  const bodyCol = firstOfBody ? columnOf(text, range(firstOfBody.key)[0]) : kindCol + 2;
   const item = (col: number) => " ".repeat(col) + "- " + indentRest(node, col + 2);
   if (cls === "decorator") {
     if (pairOf(at.body, "child")) return { error: `${at.kind} is a decorator and already has its child` };
@@ -269,7 +273,7 @@ export function removeNodes(text: string, paths: TreePath[]): EditResult {
   const kept = paths.filter((p) => !paths.some((q) => inside(p, q)));
   // Later ones first, so that the earlier paths still hold
   kept.sort((a, b) => {
-    for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return b[i] - a[i];
+    for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return b[i]! - a[i]!;
     return b.length - a.length;
   });
   for (const p of kept) {
@@ -304,7 +308,7 @@ export function moveNode(
   const node = nodeSource(text, from);
   if (node === null) return { error: "that node is no longer in the file" };
   const fromParent = from.slice(0, -1);
-  const fromIndex = from[from.length - 1];
+  const fromIndex = from[from.length - 1]!; // from is not empty
   const same = fromParent.length === parent.length && fromParent.every((v, i) => parent[i] === v);
   if (same && (index === fromIndex || index === fromIndex + 1)) return { text };
   const removed = removeNodes(text, [from]);
@@ -312,8 +316,9 @@ export function moveNode(
   // Where the parent and the place are once the node is gone
   const target = [...parent];
   const level = fromParent.length;
-  if (target.length > level && fromParent.every((v, i) => target[i] === v) && target[level] > fromIndex)
-    target[level]--;
+  const there = target[level];
+  if (there !== undefined && fromParent.every((v, i) => target[i] === v) && there > fromIndex)
+    target[level] = there - 1;
   const at = same && index > fromIndex ? index - 1 : index;
   return insertNode(removed.text, target, at, node, classes);
 }
@@ -324,7 +329,7 @@ export function moveNode(
 // null: it is not one value
 function readInFlow(typed: string): unknown {
   const { contents, errors } = parseDocument(`{ v: ${typed} }`);
-  return errors.length === 0 && isMap(contents) && contents.items.length === 1 ? contents.items[0].value : null;
+  return errors.length === 0 && isMap(contents) && contents.items.length === 1 ? contents.items[0]!.value : null;
 }
 
 // A value as the user typed it: written as it is when YAML reads it back as that same plain value, quoted otherwise
@@ -351,7 +356,7 @@ export function setNodeKey(text: string, path: TreePath, key: string, value: str
   if ("error" in parsed) return parsed;
   const at = find(parsed.root, path);
   if (!at) return { error: "that node is no longer in the file" };
-  return setInBody(text, at.body, at.item.items[0], key, value === null ? null : valueText(value));
+  return setInBody(text, at.body, at.head, key, value === null ? null : valueText(value));
 }
 
 // Sets (v: the text to write) or removes (v: null) a key of `body`, the value of `owner` (a node's settings, a header
@@ -384,7 +389,7 @@ function setInBody(text: string, body: unknown, owner: Pair, key: string, v: str
       const start = lineStart(text, range(pair!.key)[0]);
       return { text: apply(text, start, nextLine(text, pairEnd(text, pair!)), "") };
     }
-    const col = columnOf(text, range(body.items[0].key)[0]);
+    const col = columnOf(text, range(body.items[0]!.key)[0]); // an empty map was written again above
     return { text: addLines(text, contentEnd(body), " ".repeat(col) + `${key}: ${v}`) };
   }
   // No settings at all (Kind: or Kind: null)
@@ -560,8 +565,9 @@ export function addEntry(text: string, section: Section, name: string, fields: s
     return { text: apply(text, at, at, block) };
   }
   const map = s.value;
-  if (isMap(map) && !map.flow && map.items.length > 0) {
-    const col = columnOf(text, range(map.items[0].key)[0]);
+  const first = isMap(map) && !map.flow ? map.items[0] : undefined;
+  if (isMap(map) && first) {
+    const col = columnOf(text, range(first.key)[0]);
     return { text: addLines(text, contentEnd(map), " ".repeat(col) + line) };
   }
   // Empty or in flow style: written out over lines

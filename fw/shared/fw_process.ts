@@ -87,11 +87,9 @@ export function fwRunProblem(args: string[], run: FwRun): string | null {
     .split("\n")
     .filter((l) => l.startsWith("error: "))
     .map((l) => l.slice(7));
-  return errors.length === 0
-    ? lastLine(run.stderr)
-    : errors.length === 1
-      ? errors[0]
-      : `${errors[0]} (and ${errors.length - 1} more: see Problems)`;
+  const [first, ...more] = errors;
+  if (first === undefined) return lastLine(run.stderr);
+  return more.length === 0 ? first : `${first} (and ${more.length} more: see Problems)`;
 }
 
 export function runFw(

@@ -600,7 +600,8 @@ export class SpecEditorSession {
       return;
     }
     const readFile = (rel: string): string | null => {
-      if (rel in snap.unsaved) return snap.unsaved[rel];
+      const unsaved = snap.unsaved[rel];
+      if (unsaved !== undefined) return unsaved;
       const abs = resolveSafeProjectPath(this.options.root, rel);
       if (!abs) return null;
       try {

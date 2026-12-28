@@ -11,7 +11,7 @@ import { SpecClient } from "../../src/spec_client";
 import type { SpecEditorSession } from "../../src/spec_editor";
 import { applySpecPlan, snapshotOpenProjectDocs } from "../../src/spec_workspace_edit";
 
-const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
 const setupScript = path.join(root, "install/setup.bash");
 
 async function until<T>(
@@ -473,11 +473,11 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
       return {
         rows: await texts(".se-handler-method"),
         ticked: ((await session.probe({ action: "attrs", selector: ticks, name: "data-testid" })) as string[]).sort(),
-        methods: registered.map(([, method]) => method).sort(),
+        methods: registered.map(([, method]) => method!).sort(),
         marked: registered
           .flatMap(([, method, marks]) =>
-            [...marks.matchAll(/(USES|EMITS)\(([^)]*)\)/g)].flatMap(([, mark, ports]) =>
-              [...ports.matchAll(/"(\w+)"/g)].map(([, port]) => `cell-${method}-${port}-${mark.toLowerCase()}`),
+            [...marks!.matchAll(/(USES|EMITS)\(([^)]*)\)/g)].flatMap(([, mark, ports]) =>
+              [...ports!.matchAll(/"(\w+)"/g)].map(([, port]) => `cell-${method}-${port}-${mark!.toLowerCase()}`),
             ),
           )
           .sort(),
@@ -926,8 +926,8 @@ FW_PARAMS(ws_pkg::OfferedParams, FIELD(gain, DEFAULT(1.0)))
       );
       assert.equal(showRes.ok, true);
       if (!showRes.ok) return;
-      const spec = structuredClone(showRes.data.items[0].spec!);
-      (spec.fields as Record<string, unknown>[])[0].default = 0.25;
+      const spec = structuredClone(showRes.data.items[0]!.spec!);
+      (spec.fields as Record<string, unknown>[])[0]!.default = 0.25;
       const applyRes = await api.specClient.apply(
         root,
         envRes.env!,
@@ -1057,9 +1057,9 @@ FW_PARAMS(ws_pkg::OfferedParams, FIELD(gain, DEFAULT(1.0)))
       assert.equal(showRes.ok, true);
       if (!showRes.ok) return;
 
-      const spec = structuredClone(showRes.data.items[0].spec!);
-      (spec.inputs as Record<string, unknown>[])[0].name = "sig_in";
-      (spec.outputs as Record<string, unknown>[])[0].name = "sig_out";
+      const spec = structuredClone(showRes.data.items[0]!.spec!);
+      (spec.inputs as Record<string, unknown>[])[0]!.name = "sig_in";
+      (spec.outputs as Record<string, unknown>[])[0]!.name = "sig_out";
 
       const applyRes = await api.specClient.apply(
         proj,

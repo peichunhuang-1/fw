@@ -298,7 +298,7 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
           [
             `**${s.id}**`,
             `graph ${s.graph || "?"}`,
-            git ? `git ${git.slice(0, 7)}${s.files[0].run?.git_dirty === "true" ? "*" : ""}` : "",
+            git ? `git ${git.slice(0, 7)}${s.files[0]?.run?.git_dirty === "true" ? "*" : ""}` : "",
             unfinished ? "Unfinished files: `fw rec show " + s.id + "` tells whether they are still recording" : "",
             s.notes,
           ]

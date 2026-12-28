@@ -57,7 +57,7 @@ edges:
       ["f", "resource", "fw/File"],
     ],
   );
-  assert.equal(p.inputs[0].trigger, "latest");
+  assert.equal(p.inputs[0]!.trigger, "latest");
   assert.deepEqual(blocks.get("p")!.source, { file: "src/plan.cpp", line: 42, package: "p" });
   assert.deepEqual(
     p.outputs.map((o) => [o.name, o.role, o.generic, o.unknown]),
@@ -69,10 +69,10 @@ edges:
     ],
   );
   assert.equal(blocks.get("x")!.missing, true);
-  assert.equal(blocks.get("x")!.inputs[0].unknown, false);
+  assert.equal(blocks.get("x")!.inputs[0]!.unknown, false);
   assert.equal(blocks.get("tr")!.missing, false, "transports are not in manifests");
-  assert.equal(blocks.get("tr")!.inputs[0].unknown, false);
-  assert.equal(parse(HEAD + "      x: { algorithm: nope }\n").blocks[0].missing, false, "no manifest, nothing to say");
+  assert.equal(blocks.get("tr")!.inputs[0]!.unknown, false);
+  assert.equal(parse(HEAD + "      x: { algorithm: nope }\n").blocks[0]!.missing, false, "no manifest, nothing to say");
 });
 
 // ---- Replacing and scaffolding a block ----
@@ -337,7 +337,7 @@ test("a behavior block's ports come from what fw check read of its tree file, st
   );
   assert.deepEqual(
     treePortsOf(treeInfo("t", { inputs: [{ name: "w", type: "fw/int32", mode: "wake", line: 1, column: 1 }] }))
-      .inputs[0].trigger,
+      .inputs[0]!.trigger,
     "wake",
   );
 });
@@ -413,8 +413,8 @@ test("Replace: tree files are candidates by their interface, and a tree can be r
   ).graph!;
   const w = Object.fromEntries(replaceCandidates(g, manifest, "c", trees).map((c) => [c.name, [c.key, c.why]]));
   assert.deepEqual(w["trees/open.tree.yaml"], ["tree", null], "a type fw check could not tell takes anything");
-  assert.match(w["trees/nav.tree.yaml"][1]!, /no output 'image'/);
-  assert.match(w["trees/broken.tree.yaml"][1]!, /could not read it: .*root: missing/);
+  assert.match(w["trees/nav.tree.yaml"]![1]!, /no output 'image'/);
+  assert.match(w["trees/broken.tree.yaml"]![1]!, /could not read it: .*root: missing/);
   assert.deepEqual(w.cam_replay, ["driver", null]);
 
   const tg = parseGraph(TREE_GRAPH.replace("  - nav.extra -> s.image\n", ""), manifest, {}, [

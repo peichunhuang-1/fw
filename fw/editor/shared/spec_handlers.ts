@@ -119,13 +119,13 @@ export function handlerRows(spec: Spec, table: HandlerTable | null): HandlerRow[
     const at = left.get(row.key);
     left.delete(row.key);
     if (own && at !== undefined) {
-      const handler = own[at];
+      const handler = own[at]!; // left holds indices of own
       out.push({ ...row, handler, own: at, method: handler.method ?? row.method, single: false });
     } else if (row.always ? isBrought(spec, row.handler) : !own) {
       out.push(row.single ? withOptional(spec, row) : row);
     }
   }
-  for (const at of left.values()) if (own) out.push(rowOf(own[at], at));
+  for (const at of left.values()) if (own) out.push(rowOf(own[at]!, at));
   return out;
 }
 
@@ -154,7 +154,8 @@ export function changeHandler(
 ): Spec {
   const handlers = toChange(spec, table);
   const at = handlers.findIndex((h) => handlerKey(h) === row.key);
-  if (at >= 0) handlers[at] = change(handlers[at]);
+  const found = handlers[at];
+  if (found) handlers[at] = change(found);
   else handlers.push(change(asOwn(row.handler)));
   const next: Spec = { ...spec, handlers };
   if (row.handler.kind === "period") delete next.period; // it is in the handler now

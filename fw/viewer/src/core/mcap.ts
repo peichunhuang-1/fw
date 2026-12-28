@@ -55,21 +55,26 @@ class ChannelIndex {
     this.blob = Int32Array.from(blobs);
     this.at = Uint32Array.from(ats);
     let sorted = true;
-    for (let i = 1; i < times.length && sorted; i++) if (times[i] < times[i - 1]) sorted = false;
+    for (let i = 1; i < times.length && sorted; i++) if (times[i]! < times[i - 1]!) sorted = false;
     if (!sorted)
       this.byTime = Uint32Array.from(
-        times.map((_, i) => i).sort((a, b) => (times[a] < times[b] ? -1 : times[a] > times[b] ? 1 : a - b)),
+        times.map((_, i) => i).sort((a, b) => (times[a]! < times[b]! ? -1 : times[a]! > times[b]! ? 1 : a - b)),
       );
   }
   get length(): number {
     return this.logTime.length;
   }
+  // Every position and k is in [0, length)
   timeAt(position: number): bigint {
-    return this.logTime[position];
+    return this.logTime[position]!;
+  }
+  // The position (file order) of the k-th message by logTime
+  byTimeAt(k: number): number {
+    return this.byTime ? this.byTime[k]! : k;
   }
   // The position (file order) of the last message with logTime <= t, or -1
   lastAtOrBefore(t: bigint): number {
-    const key = (k: number) => this.logTime[this.byTime ? this.byTime[k] : k];
+    const key = (k: number) => this.timeAt(this.byTimeAt(k));
     let lo = 0,
       hi = this.length;
     while (lo < hi) {
@@ -78,7 +83,7 @@ class ChannelIndex {
       else hi = mid;
     }
     if (lo === 0) return -1;
-    return this.byTime ? this.byTime[lo - 1] : lo - 1;
+    return this.byTimeAt(lo - 1);
   }
 }
 
@@ -173,8 +178,7 @@ export class McapFile {
         length: a.length,
       });
     const acc = new Map<number, { t: bigint[]; b: number[]; a: number[] }>();
-    for (let k = 0; k < chunks.length; k++) {
-      const c = chunks[k];
+    for (const [k, c] of chunks.entries()) {
       const blob =
         this.#blobs.push({ offset: Number(c.chunkStartOffset), length: Number(c.chunkLength), chunk: true }) - 1;
       if (c.messageIndexLength > 0n) {
@@ -338,8 +342,8 @@ export class McapFile {
       const c = this.channels.get(id);
       if (!c || ix.length === 0) continue;
       c.count = ix.length;
-      const first = ix.byTime ? ix.logTime[ix.byTime[0]] : ix.logTime[0];
-      const last = ix.byTime ? ix.logTime[ix.byTime[ix.length - 1]] : ix.logTime[ix.length - 1];
+      const first = ix.timeAt(ix.byTimeAt(0));
+      const last = ix.timeAt(ix.byTimeAt(ix.length - 1));
       c.start = first;
       c.end = last;
       this.messages += ix.length;
@@ -356,7 +360,7 @@ export class McapFile {
       this.#cache.set(blob, hit);
       return hit;
     }
-    const b = this.#blobs[blob];
+    const b = this.#blobs[blob]!; // a blob an index has
     const bytes = await this.#read(b.offset, b.length);
     let records = bytes;
     if (b.chunk) {
@@ -391,7 +395,7 @@ export class McapFile {
     const ix = this.index.get(channel);
     if (!ix || position < 0 || position >= ix.length)
       throw new Error(`${this.path}: no message ${position} on channel ${channel}`);
-    const records = await this.#records(ix.blob[position]);
+    const records = await this.#records(ix.blob[position]!);
     const r = new McapByteReader(new DataView(records.buffer, records.byteOffset, records.byteLength), ix.at[position]);
     const rec = parseRecord(r, false);
     if (!rec || rec.type !== "Message")
@@ -408,7 +412,7 @@ export class McapFile {
   // The file-order key of a message: comparing two keys compares where the messages are in the file
   fileOrder(channel: number, position: number): [number, number] {
     const ix = this.index.get(channel)!;
-    return [this.#blobs[ix.blob[position]].offset, ix.at[position]];
+    return [this.#blobs[ix.blob[position]!]!.offset, ix.at[position]!];
   }
 
   async attachment(name: string): Promise<Uint8Array | undefined> {

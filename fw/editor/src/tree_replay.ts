@@ -28,7 +28,7 @@ export interface ReplayKeyValue {
 }
 
 const STATUS: LiveStatus[] = ["idle", "running", "success", "failure", "skipped"];
-const statusOf = (n: number): LiveStatus => STATUS[n] ?? "idle";
+const statusOf = (n: number | undefined): LiveStatus => (n === undefined ? undefined : STATUS[n]) ?? "idle";
 
 // The instance's prefix within its block's paths: nav → "", nav/s → "s/"
 function instancePrefix(instance: string): string {
@@ -55,8 +55,8 @@ export function keySlot(instance: string, name: string, aliases: Record<string, 
 export function messageText(v: unknown): string {
   const text = (x: unknown): string => JSON.stringify(x, (_, y) => (typeof y === "bigint" ? y.toString() : y));
   if (v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v)) {
-    const keys = Object.keys(v);
-    if (keys.length === 1) return messageText((v as Record<string, unknown>)[keys[0]]);
+    const fields = Object.values(v);
+    if (fields.length === 1) return messageText(fields[0]);
   }
   if (ArrayBuffer.isView(v)) return `[${(v as unknown as ArrayLike<number>).length} items]`;
   return typeof v === "string" ? v : text(v);

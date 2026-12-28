@@ -1,5 +1,6 @@
 // A parameter file's first text, from the structure that reads it: every field with its default, and what it is in a
 // comment. The manifest has the structures; nothing here is guessed, so a field without a default has no value.
+import { beforeFirst } from "../../shared/text";
 import { snakeCase } from "../shared/spec_model";
 
 export interface ParamsField {
@@ -82,7 +83,7 @@ export function paramsFileText(uses: ParamsUse[], schemas: ReadonlyMap<string, P
 export function configTarget(uri: string): { file: string; scope: string } | null {
   if (!uri.startsWith("config://")) return null;
   const [file, rest = ""] = uri.slice("config://".length).split("#", 2);
-  return file ? { file, scope: rest.split(":", 1)[0].replace(/^\//, "") } : null;
+  return file ? { file, scope: beforeFirst(rest, ":").replace(/^\//, "") } : null;
 }
 
 function yamlDefaultText(v: unknown): string | null {

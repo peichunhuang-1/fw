@@ -15,7 +15,7 @@ export async function exportPackage(setupScript: (uri: vscode.Uri) => string | n
     }
     chosen =
       projects.length === 1
-        ? projects[0].root
+        ? projects[0]!.root
         : (
             await vscode.window.showQuickPick(
               projects.map((p) => ({ label: p.name, description: p.root, root: p.root })),

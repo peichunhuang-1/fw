@@ -13,12 +13,12 @@ export interface BuildProgress {
 // Null when there is none yet (CMake still configuring).
 export function buildProgress(log: string): BuildProgress | null {
   const lines = log.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const make = /^\[\s*(\d+)%\]\s*(.*)$/.exec(lines[i].trim());
-    const ninja = make ? null : /^\[(\d+)\/(\d+)\]\s*(.*)$/.exec(lines[i].trim());
+  for (const line of lines.reverse()) {
+    const make = /^\[\s*(\d+)%\]\s*(.*)$/.exec(line.trim());
+    const ninja = make ? null : /^\[(\d+)\/(\d+)\]\s*(.*)$/.exec(line.trim());
     if (!make && !ninja) continue;
     const percent = make ? Number(make[1]) : Math.round((Number(ninja![1]) / Math.max(1, Number(ninja![2]))) * 100);
-    const what = (make ? make[2] : ninja![3])
+    const what = ((make ? make[2] : ninja![3]) ?? "") // (.*) always takes part
       .replace(/^Building (CXX|C) object (\S+\/)?([^/\s]+?)\.o$/, "Compiling $3")
       .replace(
         /^Linking (CXX|C) (shared module|shared library|executable|static library) (\S+\/)?(\S+)$/,

@@ -82,38 +82,43 @@ export async function plotSeries(
   const key = (w: { topic: string; field: string }) => `${w.topic}\n${w.field}`;
   const topics = [...new Set(wants.map((w) => w.topic))];
   for (const topic of topics) {
-    const fields = wants.filter((w) => w.topic === topic);
-    const parsed = fields.map((w) => parsePath(w.field));
-    const xs: number[][] = fields.map(() => []),
-      ys: number[][] = fields.map(() => []);
-    const bad: (string | undefined)[] = parsed.map((p, i) =>
-      p ? undefined : `'${fields[i].field}' is not a field path`,
-    );
+    const fields = wants
+      .filter((w) => w.topic === topic)
+      .map((w) => {
+        const p = parsePath(w.field);
+        return {
+          w,
+          p,
+          xs: [] as number[],
+          ys: [] as number[],
+          bad: p ? undefined : `'${w.field}' is not a field path`,
+        };
+      });
     try {
       await r.eachMessage(
         topic,
         (logTime, value) => {
           const x = Number(logTime - r.start) / 1e9;
-          parsed.forEach((p, i) => {
-            if (!p) return;
-            const v = getPath(value, p);
+          for (const f of fields) {
+            if (!f.p) continue;
+            const v = getPath(value, f.p);
             const y = asNumber(v);
             if (y !== undefined) {
-              xs[i].push(x);
-              ys[i].push(y);
-            } else if (v !== undefined && !bad[i]) bad[i] = `${fields[i].field} is not a number`;
-          });
+              f.xs.push(x);
+              f.ys.push(y);
+            } else if (v !== undefined && !f.bad) f.bad = `${f.w.field} is not a number`;
+          }
         },
         (done, total) => progress?.(`${topic}: ${Math.floor((100 * done) / total)}%`),
       );
     } catch (e) {
-      fields.forEach((_, i) => (bad[i] ??= (e as Error).message));
+      for (const f of fields) f.bad ??= (e as Error).message;
     }
-    fields.forEach((w, i) => {
-      const d = downsample(Float64Array.from(xs[i]), Float64Array.from(ys[i]), MAX_PLOT_POINTS);
-      const error = xs[i].length === 0 ? (bad[i] ?? `${w.field}: not in any message of ${topic}`) : undefined;
-      out.set(key(w), { topic, field: w.field, x: d.x, y: d.y, total: xs[i].length, ...(error ? { error } : {}) });
-    });
+    for (const { w, xs, ys, bad } of fields) {
+      const d = downsample(Float64Array.from(xs), Float64Array.from(ys), MAX_PLOT_POINTS);
+      const error = xs.length === 0 ? (bad ?? `${w.field}: not in any message of ${topic}`) : undefined;
+      out.set(key(w), { topic, field: w.field, x: d.x, y: d.y, total: xs.length, ...(error ? { error } : {}) });
+    }
   }
   return wants.map((w) => out.get(key(w))!);
 }
@@ -167,8 +172,9 @@ export class LivePlots {
       const ok = await t.update(this.r);
       if (!ok) {
         (await plotSeries(this.r, ws)).forEach((s, i) => {
-          sent.delete(key(ws[i]));
-          out.set(key(ws[i]), s);
+          const w = ws[i]!; // one series for each
+          sent.delete(key(w));
+          out.set(key(w), s);
         });
         continue;
       }
@@ -237,8 +243,9 @@ class LiveTopic {
     const found = r.files.flatMap((f) =>
       [...f.channels.values()].filter((c) => c.topic === this.topic).map((c) => ({ f, c })),
     );
-    if (found.length !== 1 || !found[0].f.seqOf) return found.length === 0;
-    const { f, c } = found[0];
+    const [only] = found;
+    if (found.length !== 1 || !only?.f.seqOf) return found.length === 0;
+    const { f, c } = only;
     const seqOf = f.seqOf?.bind(f);
     if (!seqOf) return false;
     const ix = f.index.get(c.id);
@@ -247,7 +254,7 @@ class LiveTopic {
     if (ix.length && this.#base !== undefined) {
       const oldest = Number(ix.timeAt(0) - this.#base);
       for (const fl of this.fields.values()) {
-        while (fl.head < fl.t.length && fl.t[fl.head] < oldest) fl.head++;
+        while (fl.head < fl.t.length && fl.t[fl.head]! < oldest) fl.head++;
         if (fl.head > 4096 && fl.head * 2 > fl.t.length) {
           fl.t.splice(0, fl.head);
           fl.y.splice(0, fl.head);
@@ -301,8 +308,8 @@ class LiveTopic {
       ys = new Float64Array(n);
     const off = this.#base === undefined ? 0 : Number(this.#base - r.start);
     for (let i = 0; i < n; i++) {
-      xs[i] = (fl.t[i0 + i] + off) / 1e9;
-      ys[i] = fl.y[i0 + i];
+      xs[i] = (fl.t[i0 + i]! + off) / 1e9; // i0 + i < fl.t.length, as long as fl.y
+      ys[i] = fl.y[i0 + i]!;
     }
     const d = down ? downsample(xs, ys, MAX_PLOT_POINTS) : { x: xs, y: ys };
     const error = total === 0 ? (this.#error ?? fl.bad ?? `${field}: not in any message of ${this.topic}`) : undefined;

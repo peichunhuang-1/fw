@@ -3,6 +3,7 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { recordingName } from "../../shared/recording";
 import type { ReplayTreeState } from "./tree_replay";
 
 const VIEWER_ID = "fw.fw-recording-viewer";
@@ -62,7 +63,7 @@ export function replayLabel(h: ReplayHandle): string {
 // A replay's name in a list: its session folder for several files, else the file; a live window's graph
 export function replayName(h: ReplayHandle): string {
   if (h.live) return path.basename(h.graph ?? "");
-  return h.files.length === 1 ? path.basename(h.files[0]) : path.basename(path.dirname(h.files[0]));
+  return recordingName(h.files);
 }
 
 export class ViewerLink {

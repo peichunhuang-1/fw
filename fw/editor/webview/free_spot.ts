@@ -32,7 +32,7 @@ export function freeSpot(
         [i, r],
         [-r, i],
         [r, i],
-      ]) {
+      ] as const) {
         const x = start.x + dx * STEP,
           y = start.y + dy * STEP,
           d = Math.hypot(dx, dy);

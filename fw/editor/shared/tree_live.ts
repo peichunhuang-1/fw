@@ -235,7 +235,7 @@ export function treeLive(
   return {
     pid: now.pid,
     box: now.box,
-    block,
+    block: t.block,
     state: now.state,
     snapshotTick: t.snapshot_tick,
     stale: ran !== sha256,

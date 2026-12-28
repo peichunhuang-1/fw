@@ -98,11 +98,13 @@ export function cloudPoints(c: Cloud, colorField?: string, max = MAX_POINTS): Cl
   if (pick && !cf) return { kind: "error", error: `no field '${pick}' to colour by` };
   if (cf && !TYPES[cf.datatype])
     return { kind: "error", error: `${cf.name} is of type ${cf.datatype}, which is not known` };
+  // Each field read below has a type known: an axis's is FLOAT32 or FLOAT64, the colour's was checked
+  const typeOf = (f: (typeof c.fields)[number]) => TYPES[f.datatype]!;
   const total = c.width * c.height;
   const step = c.point_step;
   // A field must lie within its point: read past it, the last points run off the data (a RangeError, not a frame)
   for (const f of cf ? [...axes, cf] : axes)
-    if (f!.offset + TYPES[f!.datatype].size > step)
+    if (f!.offset + typeOf(f!).size > step)
       return { kind: "error", error: `${f!.name} at byte ${f!.offset} does not fit in a point of ${step} bytes` };
   const need = (c.height - 1) * c.row_step + c.width * step;
   if (total > 0 && c.data.length < need)
@@ -114,8 +116,8 @@ export function cloudPoints(c: Cloud, colorField?: string, max = MAX_POINTS): Cl
   const xyz = new Float32Array(count * 3);
   const color = cf ? new Float32Array(count) : undefined;
   const v = new DataView(c.data.buffer, c.data.byteOffset, c.data.byteLength);
-  const getters = axes.map((f) => [TYPES[f!.datatype].get, f!.offset] as const);
-  const cg = cf ? ([TYPES[cf.datatype].get, cf.offset] as const) : undefined;
+  const getters = axes.map((f) => [typeOf(f!).get, f!.offset] as const);
+  const cg = cf ? ([typeOf(cf).get, cf.offset] as const) : undefined;
   let lo = Infinity,
     hi = -Infinity;
   for (let i = 0; i < count; i++) {
@@ -123,7 +125,10 @@ export function cloudPoints(c: Cloud, colorField?: string, max = MAX_POINTS): Cl
     const row = Math.floor(k / c.width),
       col = k % c.width;
     const o = row * c.row_step + col * step;
-    for (let a = 0; a < 3; a++) xyz[i * 3 + a] = getters[a][0](v, o + getters[a][1]);
+    for (let a = 0; a < 3; a++) {
+      const [get, at] = getters[a]!; // x, y and z
+      xyz[i * 3 + a] = get(v, o + at);
+    }
     if (cg) {
       const x = cg[0](v, o + cg[1]);
       color![i] = x;
@@ -159,10 +164,11 @@ export function packCloud(c: CloudFrame): CloudFrame {
     hx = -Infinity,
     hy = -Infinity,
     hz = -Infinity;
+  // Every index into p, keep, q, the colours and the steps below is under its length: n points, m of them kept
   for (let i = 0; i < n * 3; i += 3) {
-    const x = p[i],
-      y = p[i + 1],
-      z = p[i + 2];
+    const x = p[i]!,
+      y = p[i + 1]!,
+      z = p[i + 2]!;
     if (x - x !== 0 || y - y !== 0 || z - z !== 0) {
       // NaN or infinite
       all = false;
@@ -185,9 +191,9 @@ export function packCloud(c: CloudFrame): CloudFrame {
   if (keep) {
     let j = 0;
     for (let i = 0; i < n; i++) {
-      const x = p[i * 3],
-        y = p[i * 3 + 1],
-        z = p[i * 3 + 2];
+      const x = p[i * 3]!,
+        y = p[i * 3 + 1]!,
+        z = p[i * 3 + 2]!;
       if (!(x - x !== 0 || y - y !== 0 || z - z !== 0)) keep[j++] = i;
     }
   }
@@ -195,7 +201,7 @@ export function packCloud(c: CloudFrame): CloudFrame {
   if (wide) {
     if (keep) {
       xyz = new Float32Array(m * 3);
-      for (let j = 0; j < m; j++) xyz.set(p.subarray(keep[j] * 3, keep[j] * 3 + 3), j * 3);
+      for (let j = 0; j < m; j++) xyz.set(p.subarray(keep[j]! * 3, keep[j]! * 3 + 3), j * 3);
     } else xyz = p;
   } else {
     q = new Int16Array(m * 3);
@@ -203,11 +209,11 @@ export function packCloud(c: CloudFrame): CloudFrame {
       iy = 1 / step[1],
       iz = 1 / step[2];
     for (let j = 0; j < m; j++) {
-      const i = (keep ? keep[j] : j) * 3,
+      const i = (keep ? keep[j]! : j) * 3,
         o = j * 3;
-      q[o] = (((p[i] - lx) * ix + 0.5) | 0) - 32768; // | 0 of what is not negative: its floor
-      q[o + 1] = (((p[i + 1] - ly) * iy + 0.5) | 0) - 32768;
-      q[o + 2] = (((p[i + 2] - lz) * iz + 0.5) | 0) - 32768;
+      q[o] = (((p[i]! - lx) * ix + 0.5) | 0) - 32768; // | 0 of what is not negative: its floor
+      q[o + 1] = (((p[i + 1]! - ly) * iy + 0.5) | 0) - 32768;
+      q[o + 2] = (((p[i + 2]! - lz) * iz + 0.5) | 0) - 32768;
     }
   }
   let color: Uint16Array | undefined;
@@ -217,7 +223,7 @@ export function packCloud(c: CloudFrame): CloudFrame {
     color = new Uint16Array(m);
     const inv = 1 / colorStep;
     for (let j = 0; j < m; j++) {
-      const v = c.color[keep ? keep[j] : j];
+      const v = c.color[keep ? keep[j]! : j]!;
       color[j] = v - v === 0 ? (v - clo) * inv + 0.5 : 0;
     }
   }
@@ -246,14 +252,14 @@ export function unpackCloud(c: CloudFrame): CloudFrame {
     xyz = new Float32Array(n * 3);
     const q = c.q!;
     for (let i = 0; i < n * 3; i++) {
-      const a = i % 3;
-      xyz[i] = c.lo[a] + (q[i] + 32768) * c.step[a];
+      const a = i % 3; // lo and step have one for each axis, q three for each point
+      xyz[i] = c.lo[a]! + (q[i]! + 32768) * c.step[a]!;
     }
   }
   let color: Float32Array | undefined;
   if (c.color) {
     color = new Float32Array(n);
-    for (let i = 0; i < n; i++) color[i] = c.colorLo + c.color[i] * c.colorStep;
+    for (let i = 0; i < n; i++) color[i] = c.colorLo + c.color[i]! * c.colorStep;
   }
   return {
     kind: "points",

@@ -121,8 +121,8 @@ export function scaffoldSpec(graph: GraphView, block: GraphBlock): Record<string
   let params: { id: string } | undefined;
 
   for (const w of wiredPorts(graph, block.id)) {
-    const sure = w.types.length === 1 && !w.types[0].includes(" -> ");
-    const typeObj = sure ? { id: w.types[0] } : undefined;
+    const only = w.types.length === 1 ? w.types[0] : undefined;
+    const typeObj = only !== undefined && !only.includes(" -> ") ? { id: only } : undefined;
     if (w.resource) {
       resources.push({ name: w.name, ...(typeObj ? { type: typeObj } : {}), access: "read" });
     } else if (w.side === "in") {

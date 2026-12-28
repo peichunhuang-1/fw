@@ -54,7 +54,8 @@ export function parseTree(
   layout: Positions = {},
 ): TreeParse {
   const doc = parseDocument(text);
-  if (doc.errors.length > 0) return { tree: null, error: doc.errors[0].message };
+  const [error] = doc.errors;
+  if (error) return { tree: null, error: error.message };
   if (doc.contents !== null && !isMap(doc.contents)) return { tree: null, error: "the top of a tree file is a map" };
   const root = doc.contents as YAMLMap | null;
   const classes = treeClasses(manifest);
@@ -64,9 +65,10 @@ export function parseTree(
     return r ? text.slice(r[0], r[1]).trim() : "";
   };
   const walk = (item: unknown, path: number[], parent: string | null): void => {
-    if (!isMap(item) || item.items.length !== 1) return;
-    const kind = keyOf(item.items[0]);
-    const body = item.items[0].value;
+    const head = isMap(item) && item.items.length === 1 ? item.items[0] : undefined;
+    if (!head) return;
+    const kind = keyOf(head);
+    const body = head.value;
     const id = path.join(".");
     const settings: { key: string; text: string }[] = [];
     let name: string | null = null;
@@ -106,19 +108,20 @@ export function parseTree(
     kids.forEach((c, i) => {
       const before = nodes.length;
       walk(c, [...path, i], id);
-      if (nodes.length > before) node.children.push(nodes[before].id);
+      const child = nodes[before];
+      if (child) node.children.push(child.id);
     });
   };
   const rootPair = root?.items.find((p) => keyOf(p) === "root");
   if (rootPair) walk(rootPair.value, [], null);
 
   // Names from fw check, when it read the same structure (the same kinds in preorder)
-  const named = info && info.nodes.length === nodes.length && info.nodes.every((n, i) => n.kind === nodes[i].kind);
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i];
-    if (named) {
-      n.name = info!.nodes[i].name;
-      if (!classes.has(n.kind)) n.cls = info!.nodes[i].class;
+  const named = info && info.nodes.length === nodes.length && info.nodes.every((n, i) => n.kind === nodes[i]!.kind);
+  for (const [i, n] of nodes.entries()) {
+    const checked = named ? info.nodes[i] : undefined;
+    if (checked) {
+      n.name = checked.name;
+      if (!classes.has(n.kind)) n.cls = checked.class;
     }
     n.ports = portsOf(n, manifest, others);
   }

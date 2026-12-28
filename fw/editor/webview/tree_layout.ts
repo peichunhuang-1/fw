@@ -64,8 +64,9 @@ export function layoutTree(tree: TreeView): TreeLayout {
     depthOf.set(n.id, d);
     rows[d] = Math.max(rows[d] ?? 0, cardHeight(n));
   }
+  // One more than rows: rowTop[d + 1] is under the deepest row
   const rowTop: number[] = [0];
-  for (let d = 1; d <= rows.length; d++) rowTop[d] = rowTop[d - 1] + (rows[d - 1] ?? HEAD) + ROW_GAP;
+  for (const row of rows) rowTop.push(rowTop[rowTop.length - 1]! + (row ?? HEAD) + ROW_GAP);
   // Subtree widths, then places from the left
   const width = new Map<string, number>();
   const measure = (n: TreeNodeView): number => {
@@ -74,12 +75,12 @@ export function layoutTree(tree: TreeView): TreeLayout {
     width.set(n.id, w);
     return w;
   };
-  const root = tree.nodes[0];
+  const root = tree.nodes[0]!; // not empty, as checked above
   measure(root);
   const place = (n: TreeNodeView, left: number) => {
     const w = width.get(n.id)!;
     const d = depthOf.get(n.id)!;
-    boxes.set(n.id, { x: left + (w - CARD_WIDTH) / 2, y: rowTop[d], width: CARD_WIDTH, height: cardHeight(n) });
+    boxes.set(n.id, { x: left + (w - CARD_WIDTH) / 2, y: rowTop[d]!, width: CARD_WIDTH, height: cardHeight(n) });
     const kidsWidth = n.children.reduce((a, c) => a + width.get(c)!, 0) + GAP * Math.max(0, n.children.length - 1);
     let x = left + (w - kidsWidth) / 2;
     for (const c of n.children) {
@@ -92,7 +93,7 @@ export function layoutTree(tree: TreeView): TreeLayout {
   for (const n of tree.nodes) {
     if (!takesChild(n)) continue;
     const d = depthOf.get(n.id)!;
-    const top = rowTop[d + 1];
+    const top = rowTop[d + 1]!;
     const own = boxes.get(n.id)!;
     if (n.children.length === 0) {
       slots.push({ parent: n.path, index: 0, x: own.x + CARD_WIDTH / 2, y: top, height: HEAD });
@@ -100,12 +101,13 @@ export function layoutTree(tree: TreeView): TreeLayout {
     }
     const kids = n.children.map((c) => boxes.get(c)!);
     for (let i = 0; i <= kids.length; i++) {
-      const x =
-        i === 0
-          ? kids[0].x - GAP / 2
-          : i === kids.length
-            ? kids[i - 1].x + CARD_WIDTH + GAP / 2
-            : (kids[i - 1].x + CARD_WIDTH + kids[i].x) / 2;
+      const before = kids[i - 1],
+        after = kids[i]; // at least one of them is there
+      const x = !before
+        ? after!.x - GAP / 2
+        : !after
+          ? before.x + CARD_WIDTH + GAP / 2
+          : (before.x + CARD_WIDTH + after.x) / 2;
       slots.push({ parent: n.path, index: i, x, y: top, height: rows[d + 1] ?? HEAD });
     }
   }
@@ -124,14 +126,15 @@ export function nearestSlot(
 ): Slot | null {
   // A tree with no root has one place, and whatever is dropped becomes the root wherever it is let go: the canvas says
   // "drag a node here" in its middle, and the place itself is at the origin, which need not be in view
-  if (!moving && layout.slots.length === 1 && layout.slots[0].parent === null) return layout.slots[0];
+  const [first] = layout.slots;
+  if (!moving && layout.slots.length === 1 && first?.parent === null) return first;
   let best: Slot | null = null;
   let bestDistance = reach;
   for (const s of layout.slots) {
     if (moving && s.parent && within(s.parent, moving)) continue;
     if (moving && s.parent && moving.length > 0) {
       const parent = moving.slice(0, -1);
-      const i = moving[moving.length - 1];
+      const i = moving[moving.length - 1]!;
       if (parent.length === s.parent.length && within(s.parent, parent) && (s.index === i || s.index === i + 1))
         continue;
     }

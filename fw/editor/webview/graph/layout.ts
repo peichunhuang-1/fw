@@ -29,7 +29,7 @@ import { BOX_ID, EMPTY_BOX, GROUP_ID, GROUP_MARGIN, GROUP_TITLE, isGroupId, MARG
 const PIN_EDGE = "pin:";
 export const isPinEdge = (id: string) => id.startsWith(PIN_EDGE);
 export function toPinEdges(group: string, pins: { inputs: Pin[]; outputs: Pin[] }): Edge[] {
-  const at = (name: string) => [name.slice(0, name.indexOf(".")), name.slice(name.indexOf(".") + 1)];
+  const at = (name: string) => [name.slice(0, name.indexOf(".")), name.slice(name.indexOf(".") + 1)] as const;
   const edge = (p: Pin, out: boolean): Edge => {
     const [block, port] = at(p.port.name);
     return {
@@ -73,7 +73,8 @@ export async function groupLayout(
     })),
   ];
   const laid = await elkLayout([outline], lines, internal);
-  const corner = (ps: { x: number; y: number }[]) => [Math.min(...ps.map((p) => p.x)), Math.min(...ps.map((p) => p.y))];
+  const corner = (ps: { x: number; y: number }[]) =>
+    [Math.min(...ps.map((p) => p.x)), Math.min(...ps.map((p) => p.y))] as const;
   const [was, now] = [corner(graph.blocks), corner(laid.nodes)];
   const [dx, dy] = [was[0] - now[0], was[1] - now[1]];
   return {
@@ -396,9 +397,9 @@ export function sameRoutes(a: Record<string, Point[]>, b: Record<string, Point[]
   const ka = Object.keys(a);
   if (ka.length !== Object.keys(b).length) return false;
   return ka.every((k) => {
-    const p = a[k],
+    const p = a[k]!, // one of a's own keys
       q = b[k];
-    return q !== undefined && p.length === q.length && p.every((pt, i) => pt.x === q[i].x && pt.y === q[i].y);
+    return q !== undefined && p.length === q.length && p.every((pt, i) => pt.x === q[i]!.x && pt.y === q[i]!.y);
   });
 }
 

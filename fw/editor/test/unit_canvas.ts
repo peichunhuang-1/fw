@@ -105,6 +105,9 @@ test("the line the mouse is on: the nearest, and what is lit until another is ne
   assert.equal(on(50, []), "b", "beside both");
   assert.equal(lineAt(lines, { x: 500, y: 1 }, 1)?.id, "a", "a line ends where its last point is");
   assert.equal(lineAt([], { x: 0, y: 0 }, 1), null);
+  const none = { id: "none", points: [] };
+  assert.equal(lineAt([none], { x: 0, y: 0 }, 1), null, "a line of no points is not one the mouse is on");
+  assert.deepEqual(lineAt([none, ...lines], { x: 50, y: 1 }, 1), { id: "a", here: ["a"] }, "nor among others");
 });
 
 test("lines that lie on each other: clicks select them in turn, and only where they do", () => {
@@ -162,6 +165,14 @@ test("a line's points, read back from the path it is drawn as, are where it runs
   const back = pathPoints(roundedPath(route));
   assert.deepEqual([back[0], back[back.length - 1]], [route[0], route[route.length - 1]]);
   assert.equal(back.length, 2 + 3 * (route.length - 2), "both ends, and three for each corner");
+  assert.deepEqual(
+    pathPoints("Q 0 0 4 4 L 4 10"),
+    [
+      { x: 4, y: 4 },
+      { x: 4, y: 10 },
+    ],
+    "a corner with no line before it: its end",
+  );
 });
 
 test("the layout file: sorted whole numbers; anything else reads as nothing", () => {
@@ -268,8 +279,8 @@ test("the layout file keeps the sim target's own places in a section of their ow
 function clearOf(points: Point[], r: Rect): boolean {
   for (let i = 1; i < points.length; i++) {
     const [a, b] = [points[i - 1], points[i]];
-    if (a.x !== b.x && a.y !== b.y) return false;
-    const [x0, x1, y0, y1] = [Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y)];
+    if (a!.x !== b!.x && a!.y !== b!.y) return false;
+    const [x0, x1, y0, y1] = [Math.min(a!.x, b!.x), Math.max(a!.x, b!.x), Math.min(a!.y, b!.y), Math.max(a!.y, b!.y)];
     if (x1 > r.x + 1 && x0 < r.x + r.width - 1 && y1 > r.y + 1 && y0 < r.y + r.height - 1) return false;
   }
   return true;
@@ -288,17 +299,17 @@ test("an edge's line: once halfway forward, round its own node or back to one be
   const node = { x: 0, y: 0, width: 180, height: 100 };
   const self = orthoRoute({ x: 180, y: 80 }, { x: 0, y: 70 }, node, node);
   assert.ok(clearOf(self, node));
-  assert.equal(self[2].y, 100 + STUB);
-  assert.ok(self[1].x > 180 && self[3].x < 0);
+  assert.equal(self[2]!.y, 100 + STUB);
+  assert.ok(self[1]!.x > 180 && self[3]!.x < 0);
   // Nearer the top, round above
-  assert.equal(orthoRoute({ x: 180, y: 20 }, { x: 0, y: 30 }, node, node)[2].y, -STUB);
+  assert.equal(orthoRoute({ x: 180, y: 20 }, { x: 0, y: 30 }, node, node)[2]!.y, -STUB);
   // A second line of the same node goes round further out
   const second = orthoRoute({ x: 180, y: 80 }, { x: 0, y: 70 }, node, node, 1);
-  assert.ok(second[2].y > self[2].y && second[1].x > self[1].x);
+  assert.ok(second[2]!.y > self[2]!.y && second[1]!.x > self[1]!.x);
   // Back to a node just below: through the gap between them, clear of both
   const lower = { x: 0, y: 160, width: 180, height: 100 };
   const back = orthoRoute({ x: 180, y: 50 }, { x: 0, y: 210 }, node, lower);
-  assert.equal(back[2].y, 130);
+  assert.equal(back[2]!.y, 130);
   assert.ok(clearOf(back, node) && clearOf(back, lower));
   // Back to one beside it at the same height: round both
   const left = { x: -300, y: 20, width: 180, height: 60 };
@@ -317,8 +328,8 @@ test("the layout's line stands while its ends are where they were", () => {
   ];
   const kept = keptRoute(route, { x: 180.6, y: 50.4 }, { x: 0, y: 209 })!;
   assert.deepEqual(kept[0], { x: 180.6, y: 50.4 });
-  assert.equal(kept[1].y, 50.4); // still level with its end
-  assert.equal(kept[4].y, 209);
+  assert.equal(kept[1]!.y, 50.4); // still level with its end
+  assert.equal(kept[4]!.y, 209);
   assert.equal(keptRoute(route, { x: 180, y: 80 }, { x: 0, y: 210 }), null); // a node moved
   assert.equal(keptRoute(undefined, { x: 0, y: 0 }, { x: 1, y: 1 }), null);
 });
@@ -386,7 +397,7 @@ test("auto layout: no node on another, boxes round what is in them, loops in rig
   assert.ok(p.x + p.width <= q.x || q.x + q.width <= p.x || p.y + p.height <= q.y || q.y + q.height <= p.y);
   assert.equal(Object.keys(laid.routes).length, 4);
   for (const e of graph.edges) {
-    const line = laid.routes[e.id].map(([x, y]) => ({ x, y }));
+    const line = laid.routes[e.id]!.map(([x, y]) => ({ x, y }));
     const [s, t] = [rect.get(e.source)!, rect.get(e.target)!];
     // Each end where React Flow puts it
     assert.deepEqual(line[0], { x: s.x + 184, y: s.y + 40 }, e.id);
@@ -411,23 +422,23 @@ test("routeAll: every line round the nodes, none on another, short ones straight
   for (const [id, line] of Object.entries(lines)) {
     for (const r of nodes) assert.ok(clearOf(line.slice(1, -1), r), `${id} through a node`);
     // in right angles, out to the right of s and into t from the left
-    line.slice(1).forEach((q, i) => assert.ok(q.x === line[i].x || q.y === line[i].y, `${id} not square`));
-    assert.ok(line[1].x > line[0].x && line[line.length - 2].x < line[line.length - 1].x, id);
+    line.slice(1).forEach((q, i) => assert.ok(q.x === line[i]!.x || q.y === line[i]!.y, `${id} not square`));
+    assert.ok(line[1]!.x > line[0]!.x && line[line.length - 2]!.x < line[line.length - 1]!.x, id);
   }
   // No two lie on each other: the segments between turns of different lines do not overlap on one axis
   const segs = Object.entries(lines).flatMap(([id, ps]) => ps.slice(2, -1).map((q, i) => ({ id, a: ps[i + 1], b: q })));
   for (const p of segs)
     for (const q of segs) {
       if (p.id >= q.id) continue;
-      const vertical = (x: typeof p) => x.a.x === x.b.x;
+      const vertical = (x: typeof p) => x.a!.x === x.b.x;
       if (vertical(p) !== vertical(q)) continue;
-      const [k1, k2] = vertical(p) ? [p.a.x, q.a.x] : [p.a.y, q.a.y];
+      const [k1, k2] = vertical(p) ? [p.a!.x, q.a!.x] : [p.a!.y, q.a!.y];
       const [l1, h1] = vertical(p)
-        ? [Math.min(p.a.y, p.b.y), Math.max(p.a.y, p.b.y)]
-        : [Math.min(p.a.x, p.b.x), Math.max(p.a.x, p.b.x)];
+        ? [Math.min(p.a!.y, p.b.y), Math.max(p.a!.y, p.b.y)]
+        : [Math.min(p.a!.x, p.b.x), Math.max(p.a!.x, p.b.x)];
       const [l2, h2] = vertical(q)
-        ? [Math.min(q.a.y, q.b.y), Math.max(q.a.y, q.b.y)]
-        : [Math.min(q.a.x, q.b.x), Math.max(q.a.x, q.b.x)];
+        ? [Math.min(q.a!.y, q.b.y), Math.max(q.a!.y, q.b.y)]
+        : [Math.min(q.a!.x, q.b.x), Math.max(q.a!.x, q.b.x)];
       assert.ok(Math.abs(k1 - k2) >= 4 || Math.min(h1, h2) - Math.max(l1, l2) <= 1, `${p.id} on ${q.id}`);
     }
   // Two nodes closer than two stubs: straight across
@@ -445,7 +456,7 @@ test("routeAll: every line round the nodes, none on another, short ones straight
   const speed = { x: 1003, y: 600, width: 212, height: 152 },
     motors = { x: 1240, y: 572, width: 230, height: 130 };
   const hw = routeAll([{ id: "hw", s: { x: 700, y: 636 }, t: { x: 1240, y: 636 }, kept: null }], [speed, motors]).hw;
-  assert.ok(clearOf(hw.slice(1, -1), speed), JSON.stringify(hw));
+  assert.ok(clearOf(hw!.slice(1, -1), speed), JSON.stringify(hw));
   // A kept line stays as it is; one that goes far round is routed again
   const kept = [
     { x: 100, y: 30 },
@@ -455,7 +466,7 @@ test("routeAll: every line round the nodes, none on another, short ones straight
     { x: 280, y: 30 },
     { x: 300, y: 30 },
   ];
-  assert.deepEqual(routeAll([{ id: "k", s: kept[0], t: kept[5], kept }], nodes).k, kept);
+  assert.deepEqual(routeAll([{ id: "k", s: kept[0]!, t: kept[5]!, kept }], nodes).k, kept);
   const far = [
     { x: 100, y: 30 },
     { x: 120, y: 30 },
@@ -464,7 +475,7 @@ test("routeAll: every line round the nodes, none on another, short ones straight
     { x: 280, y: 30 },
     { x: 300, y: 30 },
   ];
-  assert.ok(Math.max(...routeAll([{ id: "f", s: far[0], t: far[5], kept: far }], nodes).f.map((p) => p.y)) < 200);
+  assert.ok(Math.max(...routeAll([{ id: "f", s: far[0]!, t: far[5]!, kept: far }], nodes).f!.map((p) => p.y)) < 200);
 });
 
 test("auto layout: the robot's node with the rest, and room between the blocks of a box", async () => {
