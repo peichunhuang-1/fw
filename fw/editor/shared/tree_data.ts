@@ -43,7 +43,7 @@ function readValue(text: string | null): { key: string | null; literal: string |
     // as written
   }
   const m = typeof v === "string" ? KEY_REF.exec(v) : null;
-  return m ? { key: m[1], literal: null } : { key: null, literal: text };
+  return m ? { key: m[1]!, literal: null } : { key: null, literal: text }; // the group is not optional
 }
 
 const unquoted = (text: string) => {

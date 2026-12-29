@@ -54,7 +54,7 @@ const EDGES = ".react-flow__edge:not(.edge-lit)"; // not the copies of those in 
 const EDGE_LINES = `${EDGES} .react-flow__edge-path`;
 const frame = (box: string) => `.box-frame[data-box="${box}"]`;
 
-const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
 const setupScript = path.join(root, "install/setup.bash");
 const extraPrefix = path.join(root, "install");
 let counter = 0;
@@ -130,9 +130,9 @@ const far = (p: LinePoint, line: LinePoint[]) =>
   Math.min(
     ...line.slice(1).map((b, i) => {
       const a = line[i];
-      const [dx, dy] = [b.x - a.x, b.y - a.y];
-      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
-      return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+      const [dx, dy] = [b.x - a!.x, b.y - a!.y];
+      const t = Math.max(0, Math.min(1, ((p.x - a!.x) * dx + (p.y - a!.y) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(p.x - a!.x - t * dx, p.y - a!.y - t * dy);
     }),
   );
 const LIT = ".react-flow__edge.edge-lit:not(.edge-pinned)"; // by the mouse, not by a click
@@ -215,7 +215,7 @@ suite("graph editor", () => {
       () => session.cspViolations,
       (v) => v.length === 1,
     );
-    assert.match(session.cspViolations[0], /^style-src-elem/);
+    assert.match(session.cspViolations[0]!, /^style-src-elem/);
   });
 
   test("URIs, several targets and an edge to nothing are all drawn as far as they make sense", async () => {
@@ -322,10 +322,10 @@ suite("graph editor", () => {
       () => errorsOf(uri).filter((d) => d.code === "R1"),
       (d) => d.length === 1,
     );
-    assert.equal(found[0].source, "fw check");
+    assert.equal(found[0]!.source, "fw check");
     assert.ok(
-      [8, 9].includes(found[0].range.start.line),
-      `the line of an edge on the cycle, not ${found[0].range.start.line}`,
+      [8, 9].includes(found[0]!.range.start.line),
+      `the line of an edge on the cycle, not ${found[0]!.range.start.line}`,
     );
     await until(
       "both edges",
@@ -388,7 +388,7 @@ suite("graph editor", () => {
       () => errorsOf(uri),
       (d) => d.length > 0,
     );
-    assert.ok(errors[0].range.start.line >= 0);
+    assert.ok(errors[0]!.range.start.line >= 0);
     await replaceAll(doc, GOOD);
     await until(
       "the banner gone",
@@ -817,7 +817,7 @@ suite("graph editor", () => {
       const look = async () => [
         await own.probe({ action: "rect", selector: node("e") }),
         await own.probe({ action: "rect", selector: node("a") }),
-        (await linesOf(own))["e.angle -> a.joint"].map((p) => [p.x, p.y]),
+        (await linesOf(own))["e.angle -> a.joint"]!.map((p) => [p.x, p.y]),
       ];
       const before = await look();
       await session.probe({ action: "click", selector: "#auto-layout" });
@@ -1312,11 +1312,11 @@ suite("graph editor", () => {
     let covered = 0;
     for (const [id, points] of Object.entries(lines)) {
       const others = Object.keys(lines).filter((o) => o !== id);
-      const alone = points.filter((p) => p.on !== null && others.every((o) => far(p, lines[o]) > 2));
+      const alone = points.filter((p) => p.on !== null && others.every((o) => far(p, lines[o]!) > 2));
       const under = alone.filter((p) => p.on !== id); // exactly on it, and yet another line is what the page has on top
       if (under.length > 0) covered++;
       const from = under.length > 0 ? under : alone;
-      const { x, y } = from[Math.floor(from.length / 2)];
+      const { x, y } = from[Math.floor(from.length / 2)]!;
       await session.probe({ action: "mouse", x, y });
       await until(
         `${id} lit`,
@@ -1356,9 +1356,9 @@ suite("graph editor", () => {
     const [there] = Object.values(lines)
       .flat()
       .filter((p) => p.on !== null && Object.values(lines).every((l) => far(p, l) < 0.5 || far(p, l) > 3))
-      .map((p) => ({ ...p, ids: Object.keys(lines).filter((id) => far(p, lines[id]) < 0.5) }))
+      .map((p) => ({ ...p, ids: Object.keys(lines).filter((id) => far(p, lines[id]!) < 0.5) }))
       .sort((p, q) => q.ids.length - p.ids.length);
-    const [{ x, y, ids }, n] = [there, there.ids.length];
+    const [{ x, y, ids }, n] = [there!, there!.ids.length];
     assert.ok(n > 1, "no two lines lie on each other: nothing is tested");
     const hint = () => session.probe({ action: "text", selector: "#edge-hint" });
     await session.probe({ action: "mouse", x, y });
@@ -1372,9 +1372,9 @@ suite("graph editor", () => {
         (l) => l.length === 1 && l[0] !== seen[i - 1],
         2_000,
       );
-      seen.push(id);
+      seen.push(id!);
       await until("it is the one named", hint, (t) =>
-        String(t).startsWith(`${id.replace("->", "→")}${(i % n) + 1} of ${n} lines here`),
+        String(t).startsWith(`${id!.replace("->", "→")}${(i % n) + 1} of ${n} lines here`),
       );
     }
     assert.deepEqual(seen.slice(0, n).sort(), ids.sort(), "each of them");
@@ -1565,7 +1565,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     const dir = path.join(projectRoot(uri.fsPath), ".fw", "launch");
     const logs = fs.readdirSync(dir).filter((n) => n.startsWith(path.basename(uri.fsPath)) && n.endsWith(".1.log"));
     assert.equal(logs.length, 1);
-    assert.match(fs.readFileSync(path.join(dir, logs[0]), "utf8"), /the wheels differ/);
+    assert.match(fs.readFileSync(path.join(dir, logs[0]!), "utf8"), /the wheels differ/);
     await clickWhenThere(session, "#stop");
     await until(
       "stopped",
@@ -2590,7 +2590,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     return [await rect("e"), await rect("a"), ...line].map((p) => [Math.round(p.x), Math.round(p.y)]);
   };
   const sameLook = (a: number[][], b: number[][]) =>
-    a.length === b.length && a.every((p, i) => Math.abs(p[0] - b[i][0]) <= 2 && Math.abs(p[1] - b[i][1]) <= 2);
+    a.length === b.length && a.every((p, i) => Math.abs(p[0]! - b[i]![0]!) <= 2 && Math.abs(p[1]! - b[i]![1]!) <= 2);
 
   test("the graph's Auto layout, and a drag of the group's node, leave the group's tab as it is: places, lines and view", async () => {
     const { uri, session } = await open(
@@ -2610,7 +2610,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     const kept = () => JSON.parse(fs.existsSync(layoutOf(uri)) ? fs.readFileSync(layoutOf(uri), "utf8") : "{}") as Kept;
     const id = "e.angle -> a.joint";
     const first = await until("its line kept", kept, (l) => !!l.edges?.[id]);
-    const [s, t] = [first.edges[id][0], first.edges[id].at(-1)!];
+    const [s, t] = [first.edges[id]![0]!, first.edges[id]!.at(-1)!];
     const dip = Math.max(s[1], t[1]) + 160;
     const away = ([x, y]: [number, number]): [number, number] => [x + 900, y + 700];
     const nodes = Object.fromEntries(
@@ -2621,7 +2621,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await until(
       "the group far away",
       () => placeIn(session, "e"),
-      (p) => !!p && Math.abs(p[0] - nodes.e.x) < 1,
+      (p) => !!p && Math.abs(p[0]! - nodes.e!.x) < 1,
     );
     await session.probe({ action: "click", selector: ".react-flow__controls-fitview" }, "loop");
     await settled();
@@ -2630,12 +2630,12 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
       await until(
         `${what}: the group elsewhere`,
         () => placeIn(session, "e"),
-        (p) => !!p && Math.abs(p[0] - at[0]) + Math.abs(p[1] - at[1]) > 20,
+        (p) => !!p && Math.abs(p[0]! - at[0]!) + Math.abs(p[1]! - at[1]!) > 20,
       );
       await settled();
       const now = await lookOf(session);
       assert.ok(sameLook(now, look), `${what}: ${JSON.stringify(look)} -> ${JSON.stringify(now)}`);
-      assert.equal((await until("its line kept", kept, (l) => !!l.edges?.[id])).edges[id].length, line.length, what);
+      assert.equal((await until("its line kept", kept, (l) => !!l.edges?.[id])).edges[id]!.length, line.length, what);
     };
     await session.probe({ action: "click", selector: "#auto-layout" });
     await same("Auto layout");
@@ -2679,7 +2679,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
           () => JSON.parse(fs.existsSync(layoutOf(uri)) ? fs.readFileSync(layoutOf(uri), "utf8") : "{}") as Kept,
           (l) => !!l.edges?.[id],
         );
-        const [s, t] = [kept.edges[id][0], kept.edges[id].at(-1)!];
+        const [s, t] = [kept.edges[id]![0]!, kept.edges[id]!.at(-1)!];
         const dip = Math.max(s[1], t[1]) + 150;
         kept.edges[id] = [s, [s[0] + 20, s[1]], [s[0] + 20, dip], [t[0] - 20, dip], [t[0] - 20, t[1]], t];
         fs.writeFileSync(layoutOf(uri), JSON.stringify(kept));
@@ -2695,12 +2695,12 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
       };
       // The block that is above goes below the other, and the corner of the two with it
       const [e, a] = [(await placeIn(session, "e"))!, (await placeIn(session, "a"))!];
-      const [top, other] = e[1] <= a[1] ? ["e", a] : ["a", e];
+      const [top, other] = e[1]! <= a[1]! ? ["e", a] : ["a", e];
       await session.probe({ action: "dragBy", from: `${node(top)} .block-head`, dx: 40, dy: 260 }, "loop");
       await until(
         "the two changed places",
         () => placeIn(session, top),
-        (p) => !!p && p[1] > other[1],
+        (p) => !!p && p[1]! > other[1]!,
       );
       await same("a drag");
       await session.probe({ action: "click", selector: "#auto-layout" }, "loop");
@@ -2735,8 +2735,8 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     }
     const lines = await linesOf(session, "loop");
     for (const id of all) {
-      const on = lines[id].filter((p) => p.on !== null);
-      const { x, y } = on[Math.floor(on.length / 2)];
+      const on = lines[id]!.filter((p) => p.on !== null);
+      const { x, y } = on[Math.floor(on.length / 2)]!;
       await session.probe({ action: "mouse", x, y }, "loop");
       await until(
         `${id} lit`,
@@ -2767,9 +2767,9 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
       ([e1, a1]) =>
         !!e1 &&
         !!a1 &&
-        Math.abs(e1[0] - e0[0]) > 5 &&
-        Math.abs(e1[0] - e0[0] - (a1[0] - a0[0])) < 1 &&
-        Math.abs(e1[1] - e0[1] - (a1[1] - a0[1])) < 1,
+        Math.abs(e1[0]! - e0[0]!) > 5 &&
+        Math.abs(e1[0]! - e0[0]! - (a1[0]! - a0[0]!)) < 1 &&
+        Math.abs(e1[1]! - e0[1]! - (a1[1]! - a0[1]!)) < 1,
     );
     await settled();
     assert.equal(await textOf(uri), text);
@@ -3666,7 +3666,7 @@ edges:
       () => told.length,
       (n) => n === 1,
     );
-    assert.match(told[0], /^fw launch: wrote /);
+    assert.match(told[0]!, /^fw launch: wrote /);
     assert.match(fs.readFileSync(launch, "utf8"), /fw_container/);
     fs.rmSync(launch);
 
@@ -3763,7 +3763,7 @@ edges:
           () => opened.length,
           (n) => n === 1,
         );
-        assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(params));
+        assert.equal(fs.realpathSync(opened[0]!), fs.realpathSync(params));
         assert.match(
           fs.readFileSync(params, "utf8"),
           /struct FilterParams \{\n    double gain = 0\.5;\n\};[^]*FW_PARAMS\(fresh_pkg::FilterParams,\n          FIELD\(gain, DEFAULT\(0\.5\)\)\)/,
@@ -3773,7 +3773,7 @@ edges:
           () => told.length,
           (n) => n === 1,
         );
-        assert.match(told[0], /fresh_pkg::FilterParams is written/);
+        assert.match(told[0]!, /fresh_pkg::FilterParams is written/);
       } finally {
         spParams.panel.dispose();
       }
@@ -3953,13 +3953,13 @@ edges:
           () => opened.length,
           (n) => n === 1,
         );
-        assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(file));
+        assert.equal(fs.realpathSync(opened[0]!), fs.realpathSync(file));
         const text = fs.readFileSync(file, "utf8");
         assert.match(text, /INPUTS\(\("x", std::int32_t, trigger\)\),\s+OUTPUTS\(\("y", double\)\)/);
         assert.doesNotMatch(text, /TODO_/);
         await editedTo(uri, (t) => /my_filter_1: \{ algorithm: my_filter \}/.test(t));
         assert.deepEqual(built, [[root, "fresh_pkg"]]);
-        assert.match(offered[0], /my_filter is written\. Build fresh_pkg now\?/);
+        assert.match(offered[0]!, /my_filter is written\. Build fresh_pkg now\?/);
         await until(
           "placed in graph",
           () => count(session, node("my_filter_1")),
@@ -3993,7 +3993,7 @@ edges:
           () => told.length,
           (n) => n === 1,
         );
-        assert.match(told[0], /my_other: fill in its TODO_ names/);
+        assert.match(told[0]!, /my_other: fill in its TODO_ names/);
         assert.match(
           fs.readFileSync(path.join(root, "algorithms", "my_other", "my_other.cpp"), "utf8"),
           /TODO_demo_Unknown/,
@@ -4143,7 +4143,10 @@ edges:
       assert.deepEqual(ran, [[path.join(root, "never"), "fresh_pkg", "humble"]]);
       steps.firstEnv = async () => "the project was never built, and this window has no ROS_DISTRO";
       assert.equal(await buildProject(steps), false);
-      assert.match(fails[0], /fresh_pkg was not built: the project was never built, and this window has no ROS_DISTRO/);
+      assert.match(
+        fails[0]!,
+        /fresh_pkg was not built: the project was never built, and this window has no ROS_DISTRO/,
+      );
       assert.equal(ran.length, 1);
     } finally {
       fs.writeFileSync(xml, xmlBefore);
@@ -4419,7 +4422,7 @@ edges:
       // The folder is taken now: nothing opens, and it says why
       await vscode.commands.executeCommand("fw.newProject");
       assert.equal(opened.length, 1);
-      assert.match(told[0], /New project: .*nothing was written/);
+      assert.match(told[0]!, /New project: .*nothing was written/);
 
       // Cancelling either question does nothing
       project.askName = async () => undefined;

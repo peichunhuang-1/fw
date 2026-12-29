@@ -13,7 +13,7 @@ export class NewProject {
         title: "Where to create the project",
         openLabel: "Create here",
       })
-    )?.[0].fsPath;
+    )?.[0]?.fsPath;
   askName = () =>
     vscode.window.showInputBox({ prompt: "Project name (a ROS package name)", validateInput: packageNameProblem });
   tell = (message: string): void => void vscode.window.showErrorMessage(message);

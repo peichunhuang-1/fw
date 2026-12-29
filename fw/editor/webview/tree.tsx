@@ -891,6 +891,7 @@ function DataView({
             if (state.toNode || !from || from.nodeId.includes(":") || !from.id) return;
             const port = from.id.slice(from.id.indexOf(":") + 1);
             const e = "changedTouches" in event ? event.changedTouches[0] : event;
+            if (!e) return;
             const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
             host.postMessage({ type: "newKey", path: pathOf(from.nodeId), port, x: at.x, y: at.y });
           }}
@@ -1816,7 +1817,7 @@ function App() {
   const builtins = useMemo(() => new Map(palette.builtins.map((b) => [b.kind, b])), [palette.builtins]);
   // The details wait out a double-click: the first click of one selects, and opening a file is not asking for details
   // A SubTree opens its file on a double-click and a leaf its source; the rest, keys and resources open nothing
-  const shown = useClickWait(selected.size === 1 ? [...selected][0] : null, (id) => {
+  const shown = useClickWait(selected.size === 1 ? [...selected][0]! : null, (id) => {
     const n = tree?.nodes.find((x) => x.id === id);
     return n !== undefined && (n.cls === "subtree" || n.source);
   });
@@ -1954,7 +1955,7 @@ function App() {
       {replay.bar && (
         <ReplayControls
           bar={replay.bar}
-          node={selected.size === 1 && ![...selected][0].includes(":") ? [...selected][0] : null}
+          node={selected.size === 1 && ![...selected][0]!.includes(":") ? [...selected][0]! : null}
         />
       )}
       <ReadOnlyContext.Provider value={replay.readOnly}>

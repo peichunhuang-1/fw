@@ -258,7 +258,7 @@ test("SpecClient caches schema, disables on major mismatch, and guards unsaved p
     ac.signal,
   );
   assert.equal(chk.ok, true);
-  if (chk.ok) assert.equal(chk.data.problems[0].path, "/name");
+  if (chk.ok) assert.equal(chk.data.problems[0]!.path, "/name");
 
   // Traversal in unsaved files rejected before spawning fw
   const beforeCalls = calls.length;
@@ -391,21 +391,21 @@ test("buildLibraryGroups merges spec list and manifest without duplicates and la
     ["blocks", "types", "params", "hardware"],
   );
 
-  const blocks = groups[0].items;
+  const blocks = groups[0]!.items;
   assert.deepEqual(
     blocks.map((b) => b.name),
     ["Ekf", "HiddenGen", "MacroAlg", "WheelBus"],
   );
-  assert.equal(blocks[0].description, "algorithm");
-  assert.equal(blocks[0].built, true);
-  assert.equal(blocks[1].description, "bt_action (read-only)");
-  assert.equal(blocks[1].manifestOnly, true);
-  assert.equal(blocks[2].description, "algorithm (not built) (read-only)");
-  assert.equal(blocks[2].built, false);
-  assert.equal(blocks[3].description, "device");
-  assert.equal(blocks[3].built, true);
+  assert.equal(blocks[0]!.description, "algorithm");
+  assert.equal(blocks[0]!.built, true);
+  assert.equal(blocks[1]!.description, "bt_action (read-only)");
+  assert.equal(blocks[1]!.manifestOnly, true);
+  assert.equal(blocks[2]!.description, "algorithm (not built) (read-only)");
+  assert.equal(blocks[2]!.built, false);
+  assert.equal(blocks[3]!.description, "device");
+  assert.equal(blocks[3]!.built, true);
 
-  const types = groups[1].items;
+  const types = groups[1]!.items;
   assert.deepEqual(
     types.map((t) => [t.name, t.kind, t.description]),
     [
@@ -417,11 +417,11 @@ test("buildLibraryGroups merges spec list and manifest without duplicates and la
     ],
   );
   assert.deepEqual(
-    groups[2].items.map((p) => p.name),
+    groups[2]!.items.map((p) => p.name),
     ["EkfParams"],
   );
   assert.deepEqual(
-    groups[3].items.map((h) => h.name),
+    groups[3]!.items.map((h) => h.name),
     ["DriveGeometry"],
   );
   assert.equal(isBlockKind("fs_plugin"), true);
@@ -479,7 +479,7 @@ test("duration parsing and formatting convert units <-> ns cleanly and respect u
 
 test("schemaFieldsFor maps schema definitions to widgets and surfaces newer-minor optional fields (BE11)", () => {
   const schema = sampleSchema("1.5");
-  schema.$defs.spec.properties!.future_flag = {
+  schema.$defs.spec!.properties!.future_flag = {
     type: "boolean",
     "x-fw-kinds": ["algorithm"],
     description: "added in 1.5",
@@ -756,7 +756,7 @@ test("validatePlanPaths rejects escaping paths and verifyDocumentVersions catche
   };
   assert.equal(validatePlanPaths("/ws/pkg", basePlan), null);
   assert.match(
-    validatePlanPaths("/ws/pkg", { ...basePlan, edits: [{ ...basePlan.edits[0], file: "../other/pose.hpp" }] }) ?? "",
+    validatePlanPaths("/ws/pkg", { ...basePlan, edits: [{ ...basePlan.edits[0]!, file: "../other/pose.hpp" }] }) ?? "",
     /outside project root/,
   );
   assert.match(
@@ -860,7 +860,7 @@ test("parseApplyOutput and SpecClient.apply / scaffoldEdits enforce root bounds 
     new AbortController().signal,
   );
   assert.equal(okApply.ok, true);
-  assert.deepEqual(calls[0].args, [
+  assert.deepEqual(calls[0]!.args, [
     "spec",
     "apply",
     "types/p.hpp#P",
@@ -879,7 +879,7 @@ test("parseApplyOutput and SpecClient.apply / scaffoldEdits enforce root bounds 
     new AbortController().signal,
   );
   assert.equal(okScaff.ok, true);
-  assert.deepEqual(calls[1].args, [
+  assert.deepEqual(calls[1]!.args, [
     "scaffold",
     "--spec",
     "-",
@@ -1049,7 +1049,7 @@ test("2b.5 explicit rename tracking stamps origins, never guesses delete+add, sy
   inputs[0] = { ...inputs[0], name: "imu_raw" };
   const renamed = renameInHandlers({ ...stamped, inputs }, "imu", "imu_raw");
   assert.deepEqual(computeExplicitRenames(renamed), [{ from: "imu", to: "imu_raw" }]);
-  assert.deepEqual((renamed.handlers as Record<string, unknown>[])[0].triggers, ["imu_raw"]);
+  assert.deepEqual((renamed.handlers as Record<string, unknown>[])[0]!.triggers, ["imu_raw"]);
 
   // Delete `cfg` and add a brand-new `cfg2` (no ORIGIN_KEY) -> MUST NOT guess a rename!
   const deletedAndAdded = {
@@ -1066,7 +1066,7 @@ test("2b.5 explicit rename tracking stamps origins, never guesses delete+add, sy
 
   // A port that is gone: no handler uses it, and the one it started goes with it
   const withoutCfg = fitHandlers({ ...renamed, inputs: [inputs[0]] });
-  assert.equal("uses" in (withoutCfg.handlers as Record<string, unknown>[])[0], false);
+  assert.equal("uses" in (withoutCfg.handlers as Record<string, unknown>[])[0]!, false);
   assert.deepEqual(fitHandlers({ ...withoutCfg, inputs: [] }).handlers, []);
 
   // Service struct Request / Response field renames
@@ -1077,8 +1077,8 @@ test("2b.5 explicit rename tracking stamps origins, never guesses delete+add, sy
     request: [{ name: "mode", type: { id: "int32" } }],
     response: [{ name: "ok", type: { id: "bool" } }],
   });
-  (srv.request as Record<string, unknown>[])[0].name = "calib_mode";
-  (srv.response as Record<string, unknown>[])[0].name = "success";
+  (srv.request as Record<string, unknown>[])[0]!.name = "calib_mode";
+  (srv.response as Record<string, unknown>[])[0]!.name = "success";
   assert.deepEqual(computeExplicitRenames(srv), [
     { from: "Request.mode", to: "Request.calib_mode" },
     { from: "Response.ok", to: "Response.success" },
@@ -1164,13 +1164,13 @@ test("2b.5 manifestBlockToSpec and buildEditPlanDiffs handle manifest fallback a
     new Map([["graphs/g.graph.layout.json", { before: '{\n  "a": 1\n}\n', after: '{\n  "b": 1\n}\n' }]]),
   );
   assert.equal(diffs.length, 3);
-  assert.equal(diffs[0].file, "types/new.hpp");
-  assert.equal(diffs[0].kind, "create");
-  assert.equal(diffs[1].file, "params/p.hpp");
-  assert.equal(diffs[1].added, 1);
-  assert.equal(diffs[1].removed, 1);
-  assert.ok(diffs[1].lines.some((l) => l.kind === "add" && l.text.includes("k_gain")));
-  assert.equal(diffs[2].file, "graphs/g.graph.layout.json");
+  assert.equal(diffs[0]!.file, "types/new.hpp");
+  assert.equal(diffs[0]!.kind, "create");
+  assert.equal(diffs[1]!.file, "params/p.hpp");
+  assert.equal(diffs[1]!.added, 1);
+  assert.equal(diffs[1]!.removed, 1);
+  assert.ok(diffs[1]!.lines.some((l) => l.kind === "add" && l.text.includes("k_gain")));
+  assert.equal(diffs[2]!.file, "graphs/g.graph.layout.json");
 });
 
 // ---- Sub-graphs, trees and installed packages in fw Library ----
@@ -1220,12 +1220,12 @@ test("readInstalledPackages reads fw packages --json and refuses anything else",
   assert.deepEqual(read.prefixes, ["/ws/install", "/opt/ros/humble"]);
   assert.equal(read.packages.length, 2);
   const p = read.packages[1];
-  assert.equal(p.version, "0.2.0");
-  assert.equal(p.abiStatus, "mismatch");
-  assert.deepEqual(p.counts, { blocks: 3, types: 1, subgraphs: 2, trees: 1 });
-  assert.deepEqual(p.shadowed, [{ prefix: "/opt/fw", version: "0.1.0", abiStatus: "ok" }]);
-  assert.equal(p.docsIndex, "/opt/ros/humble/share/pkg_provider/docs/docs_index.json");
-  assert.equal(read.packages[0].docsIndex, null);
+  assert.equal(p!.version, "0.2.0");
+  assert.equal(p!.abiStatus, "mismatch");
+  assert.deepEqual(p!.counts, { blocks: 3, types: 1, subgraphs: 2, trees: 1 });
+  assert.deepEqual(p!.shadowed, [{ prefix: "/opt/fw", version: "0.1.0", abiStatus: "ok" }]);
+  assert.equal(p!.docsIndex, "/opt/ros/humble/share/pkg_provider/docs/docs_index.json");
+  assert.equal(read.packages[0]!.docsIndex, null);
   assert.equal(typeof readInstalledPackages("not json"), "string");
   assert.equal(typeof readInstalledPackages('{"packages":[]}'), "string");
 });
@@ -1238,7 +1238,7 @@ test("otherPackages leaves out the project's own; installedAssets gives pkg:// r
     others.map((p) => p.package),
     ["pkg_provider"],
   );
-  const assets = installedAssets(others[0]);
+  const assets = installedAssets(others[0]!);
   assert.deepEqual(
     assets.map((a) => [a.kind, a.name, a.ref]),
     [
@@ -1248,11 +1248,11 @@ test("otherPackages leaves out the project's own; installedAssets gives pkg:// r
     ],
   );
   assert.equal(
-    assets[1].file,
+    assets[1]!.file,
     path.join("/opt/ros/humble", "share", "pkg_provider", "subgraphs", "drive", "loop.subgraph.yaml"),
   );
   assert.ok(assets.every((a) => a.readOnly && a.package === "pkg_provider"));
-  const tip = packageTooltip(others[0]);
+  const tip = packageTooltip(others[0]!);
   assert.match(tip, /from \/opt\/ros\/humble/);
   assert.match(tip, /ABI: mismatch \(abi 11, this fw 12\)/);
   assert.match(tip, /hides 0\.1\.0 in \/opt\/fw/);
@@ -1277,7 +1277,7 @@ test("projectAssets finds the project's sub-graphs and trees under graphs/", () 
       trees.map((a) => a.ref),
       ["graphs/mission.tree.yaml"],
     );
-    assert.equal(trees[0].package, "ekf_nav");
+    assert.equal(trees[0]!.package, "ekf_nav");
     assert.deepEqual(projectAssets(path.join(root, "missing"), ""), { subgraphs: [], trees: [] });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -1456,12 +1456,12 @@ test("installedTypes lists an installed package's documented types, sorted, and 
         ],
       }),
     );
-    const pkg = { ...read.packages[1], docsIndex: index };
+    const pkg = { ...read.packages[1]!, docsIndex: index };
     assert.deepEqual(
       (installedTypes(pkg) as { id: string }[]).map((t) => t.id),
       ["pkg_provider/Arm", "pkg_provider/Wheel"],
     );
-    assert.equal(installedTypes(read.packages[0]), "No type docs installed");
+    assert.equal(installedTypes(read.packages[0]!), "No type docs installed");
     assert.match(installedTypes({ ...pkg, docsIndex: path.join(dir, "missing.json") }) as string, /^Cannot read /);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1512,9 +1512,9 @@ test("typeTag: hardware and params from their header, messages, enums, built-in 
   ];
   assert.deepEqual(ownHeaders(rows), ["params/gains.hpp", "pkg/msg/c.hpp"]);
   const tagged = tagTypes(rows, declared, new Set(["params/gains.hpp"]));
-  assert.equal(tagged[0].file, "params/gains.hpp");
-  assert.equal(tagged[0].tag, "params");
-  assert.equal(tagged[3].file, undefined);
+  assert.equal(tagged[0]!.file, "params/gains.hpp");
+  assert.equal(tagged[0]!.tag, "params");
+  assert.equal(tagged[3]!.file, undefined);
 });
 
 test("switchSpecKind sanitizes {cpp} field types when switching from type to params/hardware", () => {

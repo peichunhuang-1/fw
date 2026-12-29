@@ -205,22 +205,22 @@ suite("fw viewer over a slow link", () => {
           `${name.padEnd(18)} ${kind.padEnd(6)} ${(ds.length / dt).toFixed(1).padStart(5)} frames/s   round trip p50 ${pct(
             ds.map((d) => d.rtt),
             0.5,
-          )
+          )!
             .toFixed(0)
             .padStart(5)} ms p95 ${pct(
             ds.map((d) => d.rtt),
             0.95,
-          )
+          )!
             .toFixed(0)
             .padStart(5)} ms   behind the cursor p50 ${pct(
             ds.map((d) => d.behind),
             0.5,
-          )
+          )!
             .toFixed(0)
             .padStart(5)} ms p95 ${pct(
             ds.map((d) => d.behind),
             0.95,
-          )
+          )!
             .toFixed(0)
             .padStart(5)} ms   (${shown})`,
         );

@@ -6,6 +6,7 @@
 // (its port, or the block inside it), and the file gets none: what a graph records is its own, not the sub-graph's.
 // No VS Code imports, so unit tests run in Node.
 import { Document, parse as parseYaml } from "yaml";
+import { beforeFirst } from "../../shared/text";
 import type { PortRole } from "../shared/protocol";
 import { addBlock, addEdge, declaredNames, remove, retargetTaps } from "./graph_edits";
 
@@ -45,7 +46,7 @@ function edgePairs(edges: unknown): { from: string; to: string }[] {
   return out;
 }
 
-const nodeOf = (end: string) => (end.includes("://") ? end : end.split(".")[0]);
+const nodeOf = (end: string) => (end.includes("://") ? end : beforeFirst(end, "."));
 const portOf = (end: string) => (end.includes("://") || !end.includes(".") ? "" : end.slice(end.indexOf(".") + 1));
 
 export function extractSubgraph(
@@ -195,7 +196,7 @@ export function extractSubgraph(
   const outputPort = new Map(Object.entries(ports.outputs).map(([port, end]) => [end, port]));
   const retargeted = retargetTaps(text, (field, name) => {
     // A block's output b.p; anything else starts with its block (or a nested instance): b, b/key, j/b.p, j/probe
-    const block = field === "output" && !name.includes("/") ? nodeOf(name) : name.split("/")[0];
+    const block = field === "output" && !name.includes("/") ? nodeOf(name) : beforeFirst(name, "/");
     if (!chosen.has(block)) return null;
     const port = field === "output" ? outputPort.get(name) : undefined;
     return port !== undefined ? `${instance}.${port}` : `${instance}/${name}`;

@@ -75,7 +75,7 @@ export class PanelHost {
     );
     if (!hits.length) return null;
     return path.join(
-      path.dirname(hits[0].fsPath),
+      path.dirname(hits[0]!.fsPath),
       `${g.replace(/\.graph\.ya?ml$/, "").replace(/\.ya?ml$/, "")}.viewer.json`,
     );
   }
@@ -312,7 +312,7 @@ export class PanelHost {
         last = Date.now();
         this.post({ op: "frame", id: s.id, seq: 0, frame: { kind: "plot", series: [], progress: text } });
       });
-      got.forEach((g, i) => this.#series.set(key(missing[i]), g));
+      got.forEach((g, i) => this.#series.set(key(missing[i]!), g)); // one for each
     }
     if (!this.#specs.includes(s)) return;
     this.post({
@@ -388,8 +388,8 @@ export class PanelHost {
       case "movePanel": {
         const i = this.#specs.findIndex((x) => x.id === m.id);
         if (i < 0) return true;
-        const [s] = this.#specs.splice(i, 1);
-        this.#specs.splice(Math.max(0, Math.min(this.#specs.length, m.to)), 0, s);
+        const moved = this.#specs.splice(i, 1);
+        this.#specs.splice(Math.max(0, Math.min(this.#specs.length, m.to)), 0, ...moved);
         this.#changed();
         return true;
       }

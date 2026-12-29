@@ -24,7 +24,7 @@ export const listInstalledTrees = (prefixes: readonly string[], ownPackage: stri
 
 // An installed tree (pkg://<pkg>/<rel>) in the first prefix that has the package, as fw resolves it; null when none does
 export function installedTreePath(prefixes: readonly string[], tree: string): string | null {
-  const [pkg, ...rel] = tree.slice("pkg://".length).split("/");
+  const [pkg = "", ...rel] = tree.slice("pkg://".length).split("/");
   const prefix = prefixes.find((p) => fs.existsSync(path.join(p, "share", pkg)));
   return prefix ? path.join(prefix, "share", pkg, "trees", ...rel) : null;
 }

@@ -20,7 +20,7 @@ export function parseFieldType(text: string): FieldTypeParts | null {
   const [all, base, limit, bounded, size] = m;
   const shape = !all.endsWith("]") ? "one" : bounded ? "bounded" : size ? "array" : "list";
   if (shape === "bounded" && !size) return null;
-  return { base, ...(limit ? { limit: Number(limit) } : {}), shape, ...(size ? { size: Number(size) } : {}) };
+  return { base: base!, ...(limit ? { limit: Number(limit) } : {}), shape, ...(size ? { size: Number(size) } : {}) };
 }
 
 export function formatFieldType({ base, limit, shape, size }: FieldTypeParts): string {
@@ -77,6 +77,7 @@ export function fieldTypeGroups(kind: SpecKind, types: readonly SpecTypeRow[], p
 }
 function messageBase(id: string, packageName: string): string {
   const [pkg, , name] = id.split("/");
+  if (name === undefined) return id; // not <pkg>/msg/<Name>
   return pkg === packageName ? name : `${pkg}/${name}`;
 }
 

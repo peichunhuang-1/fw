@@ -38,7 +38,8 @@ export class LaunchLog {
   private line(line: string) {
     const died = DIED.exec(line);
     if (died) {
-      const [, box, code] = died;
+      const box = died[1]!,
+        code = died[2]!; // neither group is optional
       // A negative one is a signal: a crash, which the canvas shows as one (RunView.crashes)
       if (Number(code) <= 0) return;
       const started = !this.notStarted.has(box);
@@ -52,7 +53,8 @@ export class LaunchLog {
     }
     const from = FROM_BOX.exec(line);
     if (!from) return;
-    const [, box, said] = from;
+    const box = from[1]!,
+      said = from[2]!; // neither group is optional
     if (NOT_STARTED.test(said)) {
       this.notStarted.add(box);
       return;

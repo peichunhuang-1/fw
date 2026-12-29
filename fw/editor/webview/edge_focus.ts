@@ -37,10 +37,13 @@ const ON = 1.5;
 
 /** The point of the line nearest to p, and how far it is */
 function nearest(line: Point[], p: Point): { at: Point; far: number } {
-  let best = { at: line[0], far: Math.hypot(line[0].x - p.x, line[0].y - p.y) };
+  const [first] = line;
+  if (!first) return { at: p, far: Infinity }; // a line of no points is nowhere
+  let best = { at: first, far: Math.hypot(first.x - p.x, first.y - p.y) };
   for (let i = 1; i < line.length; i++) {
-    const a = line[i - 1];
-    const [dx, dy] = [line[i].x - a.x, line[i].y - a.y];
+    const a = line[i - 1]!,
+      b = line[i]!;
+    const [dx, dy] = [b.x - a.x, b.y - a.y];
     const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
     const at = { x: a.x + t * dx, y: a.y + t * dy };
     const far = Math.hypot(at.x - p.x, at.y - p.y);
@@ -55,7 +58,8 @@ export type LineAt = { id: string; here: string[] };
 
 // prefer: the ones to stay on among those as near as the nearest, the first of them there is. What lies there is told
 // from the nearest line, not from the one lit: clicks in one place then go round the same lines, all of them.
-export function lineAt(lines: Line[], p: Point, zoom: number, prefer: (string | null)[] = []): LineAt | null {
+export function lineAt(all: Line[], p: Point, zoom: number, prefer: (string | null)[] = []): LineAt | null {
+  const lines = all.filter((l) => l.points.length > 0); // one of no points is nowhere to be pointed at
   if (lines.length === 0) return null;
   const found = lines.map((l) => ({ ...l, ...nearest(l.points, p) }));
   const least = found.reduce((a, b) => (b.far < a.far ? b : a));
@@ -69,5 +73,5 @@ export function lineAt(lines: Line[], p: Point, zoom: number, prefer: (string | 
 
 /** What a click there selects: what is lit, and if that is the one selected, the next that lies there */
 export function clickedLine(at: LineAt, selected: string | null): string {
-  return at.id === selected ? at.here[(at.here.indexOf(at.id) + 1) % at.here.length] : at.id;
+  return at.id === selected ? (at.here[(at.here.indexOf(at.id) + 1) % at.here.length] ?? at.id) : at.id;
 }

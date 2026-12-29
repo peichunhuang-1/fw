@@ -45,7 +45,7 @@ export function configFilesOf(uris: string[]): Set<string> {
   const files = new Set<string>();
   for (const uri of uris) {
     if (!uri.startsWith("config://")) continue;
-    files.add(uri.slice("config://".length).split("#")[0].split(":")[0]);
+    files.add(uri.slice("config://".length).split("#")[0]!.split(":")[0]!); // split gives one piece at least
   }
   return files;
 }

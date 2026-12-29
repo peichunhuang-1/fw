@@ -336,7 +336,7 @@ taps: []
 test("a move takes the entry's lines along, comments included, and nothing else changes", () => {
   const a = ok(moveToBox(BOXES, ["cam"], "act"));
   assert.ok(a.includes("      motor: { driver: motor }\n      cam:   { driver: stereo }   # left and right\n"));
-  assert.ok(!a.split("act:")[0].includes("cam:"));
+  assert.ok(!a.split("act:")[0]!.includes("cam:"));
   const b = ok(moveToBox(BOXES, ["gate"], "act"));
   assert.ok(
     b.includes(
@@ -367,7 +367,7 @@ test("a move takes the entry's lines along, comments included, and nothing else 
     e.blocks.map((x) => x.box),
     ["act", "act", "act"],
   );
-  assert.equal(e.resources[0].box, "act");
+  assert.equal(e.resources[0]!.box, "act");
 });
 
 test("a move between boxes written on one line", () => {
@@ -630,7 +630,7 @@ test("what an mcap driver plays is read and changed in place: one recording or s
     { map: "topics", key: "imu", value: "/imu" },
     { map: "topics", key: "fix", value: null },
   ]);
-  assert.equal(shown("")![0].value, null, "no recording yet: shown as not set");
+  assert.equal(shown("")![0]!.value, null, "no recording yet: shown as not set");
 });
 
 test("the sim time an mcap driver needs goes near the top once, and a false one is turned round", () => {

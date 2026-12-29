@@ -30,22 +30,25 @@ export function carriedRoutes(
   for (const set of sets) {
     const ids = set.filter((id) => id in before);
     if (ids.length === 0 || ids.some((id) => !(id in after))) continue;
-    const by = ids.map((id) => [after[id].x - before[id].x, after[id].y - before[id].y]);
-    const [dx, dy] = by[0];
+    // Every id is in both, as checked above
+    const by = ids.map((id): [number, number] => [after[id]!.x - before[id]!.x, after[id]!.y - before[id]!.y]);
+    const [dx, dy] = by[0]!;
     if (by.some(([x, y]) => Math.abs(x - dx) > 0.5 || Math.abs(y - dy) > 0.5)) continue;
-    for (const e of edges)
-      if (routes[e.id] && ids.includes(e.source) && ids.includes(e.target))
-        out[e.id] = routes[e.id].map(([x, y]) => [x + dx, y + dy]);
+    for (const e of edges) {
+      const route = routes[e.id];
+      if (route && ids.includes(e.source) && ids.includes(e.target))
+        out[e.id] = route.map(([x, y]) => [x + dx, y + dy]);
+    }
   }
   return out;
 }
 
+// A record's entries in the order sort() puts its keys
+const byKey = <T>(r: Record<string, T>): [string, T][] =>
+  Object.entries(r).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
 const sortedNodes = (nodes: Positions): Positions =>
-  Object.fromEntries(
-    Object.keys(nodes)
-      .sort()
-      .map((id) => [id, { x: Math.round(nodes[id].x), y: Math.round(nodes[id].y) }]),
-  );
+  Object.fromEntries(byKey(nodes).map(([id, n]) => [id, { x: Math.round(n.x), y: Math.round(n.y) }]));
 
 // Sorted and whole numbers, so that a move is one line in a diff; an edge's line on one line of its own.
 // sim: the sim target's own places, when they are not the real target's; without them it has the same.
@@ -66,16 +69,17 @@ export function writeLayoutText(
 function layoutText(nodes: Positions, edges: Routes, exposed: Exposed): string {
   const sorted = sortedNodes(nodes);
   const groups: Exposed = {};
-  for (const g of Object.keys(exposed).sort()) if (exposed[g].length > 0) groups[g] = [...new Set(exposed[g])].sort();
+  for (const [g, ports] of byKey(exposed)) if (ports.length > 0) groups[g] = [...new Set(ports)].sort();
   const text = JSON.stringify(
     { version: 1, nodes: sorted, ...(Object.keys(groups).length > 0 ? { exposed: groups } : {}) },
     null,
     2,
   );
-  const ids = Object.keys(edges).sort();
-  if (ids.length === 0) return text + "\n";
-  const lines = ids.map(
-    (id) => `    ${JSON.stringify(id)}: ${JSON.stringify(edges[id].map(([x, y]) => [Math.round(x), Math.round(y)]))}`,
+  const sortedEdges = byKey(edges);
+  if (sortedEdges.length === 0) return text + "\n";
+  const lines = sortedEdges.map(
+    ([id, route]) =>
+      `    ${JSON.stringify(id)}: ${JSON.stringify(route.map(([x, y]) => [Math.round(x), Math.round(y)]))}`,
   );
   return `${text.slice(0, -2)},\n  "edges": {\n${lines.join(",\n")}\n  }\n}\n`;
 }

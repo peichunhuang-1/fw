@@ -111,10 +111,10 @@ export function foldGroups(
     if (members.length === 0) continue;
     const pins = groupPins(graph, g.id, exposed, target);
     const ports = (out: boolean) => (out ? pins.outputs : pins.inputs).map((p) => p.port);
-    folded.push({
+    const block: GraphBlock = {
       id: LOOP_ID + g.id,
       label: g.id,
-      box: members[0].box,
+      box: members[0]!.box,
       kind: "loop",
       type: g.period ?? "no period",
       source: null,
@@ -134,8 +134,9 @@ export function foldGroups(
       targets: null,
       simPorts: null,
       ...(g.at ?? foldedAt(members, pins.inputs.length, pins.outputs.length, others)),
-    });
-    others.push(blockRect(folded[folded.length - 1]));
+    };
+    folded.push(block);
+    others.push(blockRect(block));
   }
   const edges: GraphEdge[] = [];
   for (const e of graph.edges) {
@@ -193,8 +194,8 @@ export function movedAsOne(
 ): { dx: number; dy: number } | null {
   const was = new Map(shown.map((n) => [n.id, n.position]));
   if (now.length === 0 || now.some((n) => !was.has(n.id))) return null;
-  const by = now.map((n) => [n.x - was.get(n.id)!.x, n.y - was.get(n.id)!.y]);
-  const [dx, dy] = by[0];
+  const by = now.map((n): [number, number] => [n.x - was.get(n.id)!.x, n.y - was.get(n.id)!.y]);
+  const [dx, dy] = by[0]!;
   if ((dx === 0 && dy === 0) || by.some(([x, y]) => Math.abs(x - dx) > 0.5 || Math.abs(y - dy) > 0.5)) return null;
   return { dx, dy };
 }

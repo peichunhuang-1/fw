@@ -190,8 +190,9 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
       if (projects.length === 0) {
         return [{ nodeKind: "message", text: "Open a ROS package folder (package.xml) to view fw Library" }];
       }
-      if (projects.length === 1) {
-        return this.getChildren({ nodeKind: "project", root: projects[0].root, name: projects[0].name });
+      const [only] = projects;
+      if (projects.length === 1 && only) {
+        return this.getChildren({ nodeKind: "project", root: only.root, name: only.name });
       }
       return projects.map((p) => ({ nodeKind: "project", root: p.root, name: p.name }));
     }

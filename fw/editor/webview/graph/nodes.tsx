@@ -228,6 +228,8 @@ function TargetsToggle({ block }: { block: GraphBlock }) {
   const fromFile = JSON.stringify(block.targets);
   const now = sent !== null && sent.from === fromFile ? sent.state : fileState;
   const next = (now + 1) % TARGET_STATES.length;
+  const shown = TARGET_STATES[now]!,
+    then = TARGET_STATES[next]!; // targetState and the steps stay in the list
   useEffect(() => {
     // an edit refused leaves the file as it was: the chip shows the file again
     if (sent === null) return;
@@ -248,16 +250,16 @@ function TargetsToggle({ block }: { block: GraphBlock }) {
   return (
     <button
       className={`targets-toggle nodrag targets-${now}`}
-      data-targets={TARGET_STATES[now].label}
-      title={`${TARGET_STATES[now].title}. Click: ${TARGET_STATES[next].title.toLowerCase()}`}
+      data-targets={shown.label}
+      title={`${shown.title}. Click: ${then.title.toLowerCase()}`}
       onClick={(e) => {
         e.stopPropagation();
         setSent({ from: fromFile, state: next });
-        host.postMessage({ type: "setTargets", node: block.id, targets: TARGET_STATES[next].targets });
+        host.postMessage({ type: "setTargets", node: block.id, targets: then.targets });
       }}
       onDoubleClick={(e) => e.stopPropagation()}
     >
-      {TARGET_STATES[now].label}
+      {shown.label}
     </button>
   );
 }
@@ -598,7 +600,7 @@ function PinSide({ id, pins, side }: { id: string; pins: Pin[]; side: "in" | "ou
         <div
           key={p.port.name}
           className={`group-pin group-pin-${side}${p.locked ? " group-pin-locked" : ""}`}
-          style={{ top: tops[i] - PIN_H / 2 }}
+          style={{ top: (tops[i] ?? PIN_TOP) - PIN_H / 2 }}
           data-pin={p.port.name}
           title={
             p.world

@@ -82,8 +82,9 @@ export function downsample(xs: Float64Array, ys: Float64Array, max: number): { x
   const n = xs.length;
   if (n <= max) return { x: xs, y: ys };
   const buckets = Math.max(1, Math.floor(max / 4));
-  const x0 = xs[0],
-    span = xs[n - 1] - x0 || 1;
+  // n > max >= 0 points: every index below is under n
+  const x0 = xs[0]!,
+    span = xs[n - 1]! - x0 || 1;
   const ox: number[] = [],
     oy: number[] = [];
   let i = 0;
@@ -92,16 +93,16 @@ export function downsample(xs: Float64Array, ys: Float64Array, max: number): { x
     const first = i;
     let lo = i,
       hi = i;
-    while (i < n && xs[i] < end) {
-      if (ys[i] < ys[lo]) lo = i;
-      if (ys[i] > ys[hi]) hi = i;
+    while (i < n && xs[i]! < end) {
+      if (ys[i]! < ys[lo]!) lo = i;
+      if (ys[i]! > ys[hi]!) hi = i;
       i++;
     }
     if (i === first) continue;
     const last = i - 1;
     for (const k of [...new Set([first, lo, hi, last])].sort((a, b) => a - b)) {
-      ox.push(xs[k]);
-      oy.push(ys[k]);
+      ox.push(xs[k]!);
+      oy.push(ys[k]!);
     }
   }
   return { x: Float64Array.from(ox), y: Float64Array.from(oy) };

@@ -131,7 +131,7 @@ function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: Rob
   const s = isMap(root.sim) ? root.sim : null;
   const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
   const entries = isMap(root.robots) ? Object.entries(root.robots) : [];
-  const [rname, r] = entries.length > 0 ? entries[0] : [null, null];
+  const [rname, r] = entries[0] ?? [null, null];
   const rmap = isMap(r) ? r : {};
   const info = robots.find((x) => x.name === rname) ?? (rname === null ? robots[0] : undefined);
   return {
@@ -154,7 +154,7 @@ function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: Rob
 // robot://<robot>/hardware: the robot node's hardware port
 function robotHardwareUri(text: string): string | null {
   const m = /^robot:\/\/([^/#:]+)\/hardware$/.exec(text);
-  return m ? m[1] : null;
+  return m?.[1] ?? null;
 }
 
 // A placed sub-graph's ports, from its file's ports:: drawn on its folded node as a block's. A top-level
@@ -202,7 +202,8 @@ export function parseGraph(
   subgraphPorts = false,
 ): ParsedGraph {
   const doc = parseDocument(text);
-  if (doc.errors.length > 0) return { graph: null, error: doc.errors[0].message };
+  const [error] = doc.errors;
+  if (error) return { graph: null, error: error.message };
   let root: unknown;
   try {
     root = doc.toJS();
@@ -449,6 +450,7 @@ export function parseGraph(
       (b): b is string => typeof b === "string" && blocks.has(b) && !grouped.has(b),
     );
     members.forEach((b) => grouped.add(b));
+    const at = layout[LOOP_ID + id];
     groups.push({
       id,
       period: asText(g.period),
@@ -456,7 +458,7 @@ export function parseGraph(
       jitterWarn: asText(g.jitter_warn),
       rtPriority: int(g.rt_priority),
       cpu: int(g.cpu),
-      ...(layout[LOOP_ID + id] ? { at: { ...layout[LOOP_ID + id] } } : {}),
+      ...(at ? { at: { ...at } } : {}),
     });
   }
 
@@ -487,9 +489,10 @@ export function positionsOf(graph: GraphView): Positions {
 // everything, at the left, out of the way of what flows left to right (and the graph no wider for it).
 function placeWorld(graph: GraphView, layout: Positions) {
   const w = graph.world;
-  if (layout[w.id]) {
-    w.x = layout[w.id].x;
-    w.y = layout[w.id].y;
+  const at = layout[w.id];
+  if (at) {
+    w.x = at.x;
+    w.y = at.y;
     return;
   }
   const all = [...graph.blocks, ...graph.resources, ...graph.uris];
@@ -578,10 +581,13 @@ function placeNodes(graph: GraphView, layout: Positions) {
     graph.resources.filter((r) => r.box === null || !graph.boxes.includes(r.box)),
   ];
   const bottomOf = (n: Placed) => n.y + heightOf(n.id);
-  const fixed = bands.flat().filter((n) => layout[n.id]);
-  for (const n of fixed) {
-    n.x = layout[n.id].x;
-    n.y = layout[n.id].y;
+  const fixed: Placed[] = [];
+  for (const n of bands.flat()) {
+    const at = layout[n.id];
+    if (!at) continue;
+    n.x = at.x;
+    n.y = at.y;
+    fixed.push(n);
   }
   // A band with nodes in place grows from them; one with none starts below everything so far. A new node also goes
   // below any node already in its column, of its own band or another's: bands with nodes in place can lie side by
@@ -671,11 +677,14 @@ function orderColumns(
         .filter((e) => e.from <= gap && e.to > gap)
         .map((e) => {
           const at = (c: number) => startY(e) + ((endY(e) - startY(e)) * (c - e.from)) / (e.to - e.from);
-          return [at(gap), at(gap + 1)];
+          return [at(gap), at(gap + 1)] as const;
         });
       for (let i = 0; i < here.length; i++)
-        for (let j = i + 1; j < here.length; j++)
-          if ((here[i][0] - here[j][0]) * (here[i][1] - here[j][1]) < 0) total++;
+        for (let j = i + 1; j < here.length; j++) {
+          const [p0, p1] = here[i]!,
+            [q0, q1] = here[j]!;
+          if ((p0 - q0) * (p1 - q1) < 0) total++;
+        }
     }
     return total;
   };
@@ -683,9 +692,9 @@ function orderColumns(
   const sortColumn = (c: number, towards: "left" | "right") => {
     for (const band of bands) {
       const slots = band.flatMap((n, i) => (column.get(n.id) === c && movable(n) ? [i] : []));
+      const members = slots.map((i) => band[i]!);
       const key = new Map(
-        slots.map((i) => {
-          const n = band[i];
+        members.map((n) => {
           const wanted =
             towards === "left"
               ? ends.filter((e) => e.edge.target === n.id).map((e) => startY(e) - e.in)
@@ -693,9 +702,9 @@ function orderColumns(
           return [n.id, wanted.length > 0 ? wanted.reduce((a, b) => a + b) / wanted.length : n.y];
         }),
       );
-      const sorted = slots.map((i) => band[i]).sort((a, b) => key.get(a.id)! - key.get(b.id)!);
+      const sorted = members.sort((a, b) => key.get(a.id)! - key.get(b.id)!);
       slots.forEach((slot, i) => {
-        band[slot] = sorted[i];
+        band[slot] = sorted[i]!; // as many as slots
       });
     }
     place();

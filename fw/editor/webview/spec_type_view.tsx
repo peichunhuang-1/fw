@@ -376,7 +376,7 @@ function GroupTable({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Upd
             </thead>
             <tbody>
               {groups.map((g, index) => {
-                const name = names[index];
+                const name = String(g.name); // names[index]
                 const fields = listOf(ctx.spec, "fields").filter((f) => f.group === name);
                 const change = (key: string, value: unknown) =>
                   onUpdateSpec((prev) => changeGroup(prev, name, (cur) => withKey(cur, key, value)));

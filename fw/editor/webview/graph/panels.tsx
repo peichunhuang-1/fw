@@ -317,7 +317,7 @@ export function ParamsPanel({ state, open, toggle }: { state: ParamsState; open:
                     onChange={(e) => tick(ownKeys, e.target.checked)}
                   />
                   config/{file}
-                  {own[0].elsewhere && <span className="params-tag params-elsewhere">not read by this graph</span>}
+                  {own[0]?.elsewhere && <span className="params-tag params-elsewhere">not read by this graph</span>}
                 </label>
                 {own.map((g) => (
                   <div key={unitKey(g)} className="params-group" data-group={`${file}${g.scope}@${g.group}`}>

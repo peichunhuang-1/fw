@@ -6,7 +6,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import { agentSocketPath } from "../../shared/agent_socket";
+import { fwRunProblem } from "../../shared/fw_process";
 import { dockerNewArgs, packageNameProblem } from "../../shared/new_project";
+import { recordingName } from "../../shared/recording";
+import { beforeFirst } from "../../shared/text";
 import type { BoxInfo } from "../src/agent_client";
 import { AgentClient } from "../src/agent_client";
 import { forTarget, readCheckOutput, runCheck } from "../src/check";
@@ -269,7 +272,7 @@ test("the agent's connection: replies in order, pushes apart, and it comes back"
       ["one", "two"],
     );
     assert.deepEqual(pushes, ["stats", "stats"]);
-    sockets[0].write(
+    sockets[0]!.write(
       JSON.stringify({ op: "box_up", info: { box: "b", pid: 2, graph: "/g", sha256: "s", launch_pid: 9 } }) + "\n",
     );
     await until(() => client.boxes.length === 2);
@@ -278,7 +281,7 @@ test("the agent's connection: replies in order, pushes apart, and it comes back"
       ["old"],
       "from the reply",
     );
-    sockets[0].write(
+    sockets[0]!.write(
       JSON.stringify({
         op: "box_down",
         box: "a",
@@ -294,7 +297,7 @@ test("the agent's connection: replies in order, pushes apart, and it comes back"
       "known before anyone is told that the boxes changed",
     );
     for (let pid = 10; pid < 60; ++pid)
-      sockets[0].write(
+      sockets[0]!.write(
         JSON.stringify({
           op: "box_down",
           box: "c",
@@ -304,8 +307,8 @@ test("the agent's connection: replies in order, pushes apart, and it comes back"
         }) + "\n",
       );
     await until(() => client.crashes.at(-1)?.pid === 59);
-    assert.deepEqual([client.crashes.length, client.crashes[0].pid], [50, 10], "as many as the agent keeps");
-    sockets[0].write(
+    assert.deepEqual([client.crashes.length, client.crashes[0]!.pid], [50, 10], "as many as the agent keeps");
+    sockets[0]!.write(
       JSON.stringify({
         op: "box_down",
         box: "d",
@@ -315,13 +318,13 @@ test("the agent's connection: replies in order, pushes apart, and it comes back"
       }) + "\n",
     );
     await until(() => client.crashes.at(-1)?.pid === 60);
-    sockets[0].write(JSON.stringify({ op: "crashes_cleared", graph: "/g" }) + "\n");
+    sockets[0]!.write(JSON.stringify({ op: "crashes_cleared", graph: "/g" }) + "\n");
     await until(() => client.crashes.length === 1);
-    assert.equal(client.crashes[0].graph, "/other", "only that graph's");
+    assert.equal(client.crashes[0]!.graph, "/other", "only that graph's");
 
     // Gone: what is known stays until it is told otherwise, and a question fails at once
     const waiting = client.request({ op: "lost" });
-    sockets[0].destroy();
+    sockets[0]!.destroy();
     server.close();
     await waiting.catch(() => {});
     await until(() => !client.connected);
@@ -470,7 +473,7 @@ const check = (env: NodeJS.ProcessEnv, signal = new AbortController().signal, ti
 test("the check gets the unsaved text and the file's path", async () => {
   const env = fakeFw(`read -r line; printf '{"fw_check":1,"diagnostics":[{"message":"%s %s"}]}' "$line" "$4"; exit 1`);
   const r = await runCheck(path.join(scratch, "a.graph.yaml"), "unsaved\n", env, new AbortController().signal);
-  assert.equal(r.diagnostics?.[0].message, `unsaved ${path.join(scratch, "a.graph.yaml")}`);
+  assert.equal(r.diagnostics?.[0]!.message, `unsaved ${path.join(scratch, "a.graph.yaml")}`);
 });
 
 test("a check that hangs ends at its time limit, holding its pipes or not", async () => {
@@ -665,4 +668,25 @@ test("the output of the last runs is kept, the newest under the name the docs gi
     ["run 5", "run 4", "run 3"],
   );
   fs.rmSync(dir, { recursive: true });
+});
+
+test("why a run of fw failed: its one error, the first of several, else the last line it wrote", () => {
+  const ended = (code: number, stderr: string) => ({ kind: "ended" as const, code, signal: null, stdout: "", stderr });
+  assert.equal(fwRunProblem(["check"], ended(0, "error: not counted")), null);
+  assert.equal(fwRunProblem(["check"], ended(1, "warning: w\nerror: one\n")), "one");
+  assert.equal(
+    fwRunProblem(["check"], ended(1, "error: one\nerror: two\nerror: three")),
+    "one (and 2 more: see Problems)",
+  );
+  assert.equal(fwRunProblem(["check"], ended(2, "first\nlast\n")), "last");
+  assert.equal(fwRunProblem(["check"], { kind: "timeout" }), "fw check did not finish in time");
+});
+
+test("text the editor and the viewer share: what is before a separator, a recording's name", () => {
+  assert.equal(beforeFirst("a.b.c", "."), "a");
+  assert.equal(beforeFirst("abc", "."), "abc");
+  assert.equal(beforeFirst(".b", "."), "");
+  assert.equal(recordingName(["/rec/s1/a.mcap"]), "a.mcap");
+  assert.equal(recordingName(["/rec/s1/a.mcap", "/rec/s1/b.mcap"]), "s1", "several: their session folder");
+  assert.equal(recordingName([]), ".");
 });

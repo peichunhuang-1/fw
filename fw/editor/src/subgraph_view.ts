@@ -14,13 +14,15 @@ type Section = { key: string | null; lines: string[] }; // key null: what comes 
 // The file's lines by top-level section: a line at column 0 that is a key starts one; the lines after it (comments and
 // blank lines too) are in it till the next
 function sections(text: string): Section[] {
-  const out: Section[] = [{ key: null, lines: [] }];
+  const before: Section = { key: null, lines: [] };
+  const out = [before];
+  let now = before;
   for (const line of text.split("\n")) {
     const m = /^([A-Za-z_][A-Za-z0-9_-]*)\s*:(\s|$)/.exec(line);
-    if (m) out.push({ key: m[1], lines: [line] });
-    else out[out.length - 1].lines.push(line);
+    if (m) out.push((now = { key: m[1]!, lines: [line] }));
+    else now.lines.push(line);
   }
-  if (out[0].lines.length === 0) out.shift();
+  if (before.lines.length === 0) out.shift();
   return out;
 }
 
@@ -51,7 +53,7 @@ export function graphToSubgraph(text: string): string | { error: string } {
   const ss = sections(text);
   const i = ss.findIndex((s) => s.key === "boxes");
   if (i < 0) return text;
-  const [head, ...lines] = ss[i].lines;
+  const [head = "", ...lines] = ss[i]!.lines; // a section starts with its key's line
   if (!/^boxes\s*:\s*(#.*)?$/.test(head))
     return { error: "a sub-graph keeps its blocks at its top, not in a box written in one line" };
   const out: string[] = [];

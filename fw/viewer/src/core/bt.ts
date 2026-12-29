@@ -127,21 +127,24 @@ function applyCheckpoint(s: TreeState, c: CheckpointMsg) {
 // meaning it returned SKIPPED (its status unchanged); without one the status it had (RUNNING again, say)
 function applyTrace(s: TreeState, t: TraceMsg): boolean {
   const n = s.status.length;
-  for (let k = 0; k < t.node.length; k++) if (t.node[k] >= n) return false;
-  for (let k = 0; k < t.ticked.length; k++) if (t.ticked[k] >= n) return false;
+  // Every index below is under its list's length, and every node under n, as checked first
+  for (let k = 0; k < t.node.length; k++) if (t.node[k]! >= n) return false;
+  for (let k = 0; k < t.ticked.length; k++) if (t.ticked[k]! >= n) return false;
   if (t.node.length !== t.status.length) return false;
   const before = [...s.status];
   const set = new Map<number, number>();
   for (let k = 0; k < t.node.length; k++) {
-    if (t.status[k] !== SKIPPED) s.status[t.node[k]] = t.status[k];
-    if (t.status[k] !== IDLE) set.set(t.node[k], t.status[k]);
+    const node = t.node[k]!,
+      status = t.status[k]!;
+    if (status !== SKIPPED) s.status[node] = status;
+    if (status !== IDLE) set.set(node, status);
   }
   s.ticked = new Array(n).fill(false);
   for (let k = 0; k < t.ticked.length; k++) {
-    const i = t.ticked[k];
+    const i = t.ticked[k]!;
     s.ticked[i] = true;
     s.last_tick[i] = t.tick_seq;
-    s.result[i] = set.get(i) ?? before[i];
+    s.result[i] = set.get(i) ?? before[i]!;
   }
   if (n && s.status[0] === RUNNING) {
     if (!s.root_since) s.root_since = t.tick_seq;
@@ -232,7 +235,8 @@ function lowerBound<T>(a: T[], n: number, key: (x: T) => number): number {
     hi = a.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (key(a[mid]) < n) lo = mid + 1;
+    if (key(a[mid]!) < n)
+      lo = mid + 1; // mid < hi <= a.length
     else hi = mid;
   }
   return lo;
@@ -250,6 +254,8 @@ export class BtBlock {
   #first: number; // what of the store is walked: [#first, #end)
   #end: number;
   #origin = 0n;
+  // The per-segment lists below, and segments, are as long as #starts: #open adds to each, #append and #dropTo take
+  // from each alike. A segment's index into any of them is in range.
   #starts: number[] = [];
   #snapshots: Snapshot[][] = []; // per segment, after each checkpoint
   #traceEvent: number[][] = []; // per segment: its traces' events
@@ -266,7 +272,8 @@ export class BtBlock {
   constructor(box: string, block: string, events: BtEvent[] | BtEventStore) {
     this.box = box;
     this.block = block;
-    this.#store = Array.isArray(events) ? { first: 0, end: events.length, at: (n) => events[n] } : events;
+    // (asked only for what is in [first, end))
+    this.#store = Array.isArray(events) ? { first: 0, end: events.length, at: (n) => events[n]! } : events;
     this.#first = this.#end = this.#store.first;
     this.#append();
   }
@@ -293,18 +300,18 @@ export class BtBlock {
   }
 
   #segEnd(k: number): number {
-    return k + 1 < this.#starts.length ? this.#starts[k + 1] : this.#end;
+    return this.#starts[k + 1] ?? this.#end;
   }
 
   #setOrigin() {
     const at = (n: number) => this.#store.at(n).stamp;
     for (const te of this.#traceEvent)
-      if (te.length) {
+      if (te[0] !== undefined) {
         this.#origin = at(te[0]);
         return;
       }
     for (const sn of this.#snapshots)
-      if (sn.length) {
+      if (sn[0]) {
         this.#origin = at(sn[0].event);
         return;
       }
@@ -347,7 +354,7 @@ export class BtBlock {
       const w = this.#tail!,
         s = w.s;
       const k = this.#starts.length - 1,
-        seg = this.segments[k];
+        seg = this.segments[k]!;
       const wasKnown = s.known;
       step(s, e, undefined);
       seg.end = e.stamp;
@@ -356,7 +363,7 @@ export class BtBlock {
           seg.start = e.stamp;
           w.start = 1;
         }
-        this.#snapshots[k].push({ event: i, state: clone(s) });
+        this.#snapshots[k]!.push({ event: i, state: clone(s) });
         if (w.gap) {
           w.gap.to = e.stamp;
           w.gap = undefined;
@@ -367,8 +374,8 @@ export class BtBlock {
           w.start = 2;
         }
         w.max = w.max === undefined || e.stamp > w.max ? e.stamp : w.max;
-        this.#traceEvent[k].push(i);
-        this.#traceMax[k].push(w.max);
+        this.#traceEvent[k]!.push(i);
+        this.#traceMax[k]!.push(w.max);
         this.ticks.push({
           event: i,
           tick_seq: e.msg.tick_seq,
@@ -409,17 +416,17 @@ export class BtBlock {
     // A _tree_info there may be the kept one, in the place of what left: nothing known of that place stays
     const cut = st.at(first).kind === "info" ? first + 1 : first;
     let j = -1; // the last segment that starts before it
-    while (j + 1 < this.#starts.length && this.#starts[j + 1] < cut) j++;
+    while (j + 1 < this.#starts.length && this.#starts[j + 1]! < cut) j++;
     let gone = j + 1,
       p = 0,
       q = 0;
     if (j >= 0) {
-      const te = this.#traceEvent[j],
-        sn = this.#snapshots[j];
+      const te = this.#traceEvent[j]!,
+        sn = this.#snapshots[j]!;
       p = lowerBound(te, cut, self);
       q = lowerBound(sn, cut, (x) => x.event);
-      const t0 = p < te.length ? te[p] : Infinity,
-        c0 = q < sn.length ? sn[q].event : Infinity;
+      const t0 = te[p] ?? Infinity,
+        c0 = sn[q]?.event ?? Infinity;
       if (t0 < c0) return false; // starts at a trace: unknown up to the next checkpoint, unlike before
       if (c0 !== Infinity) gone = j; // something of it is left
     }
@@ -449,21 +456,21 @@ export class BtBlock {
     }
     if (gone === j) {
       // segment 0 is now what is left of the one cut
-      const te = this.#traceEvent[0],
-        mx = this.#traceMax[0],
-        sn = this.#snapshots[0];
+      const te = this.#traceEvent[0]!,
+        mx = this.#traceMax[0]!,
+        sn = this.#snapshots[0]!;
       te.splice(0, p);
       mx.splice(0, p);
       sn.splice(0, q);
       let m: bigint | undefined; // the largest stamp counts from here: the same again from where it is the same
-      for (let i = 0; i < te.length; i++) {
-        const stamp = st.at(te[i]).stamp;
+      for (const [i, event] of te.entries()) {
+        const stamp = st.at(event).stamp;
         m = m === undefined || stamp > m ? stamp : m;
         if (mx[i] === m) break;
         mx[i] = m;
       }
       this.#starts[0] = first;
-      const head = sn[0],
+      const head = sn[0]!, // its first checkpoint left is what made gone === j
         n = head.state.status.length;
       this.#counted[0] = { checked: head.state.checked, mismatched: head.state.mismatched };
       head.state.ticked = new Array(n).fill(false);
@@ -476,19 +483,21 @@ export class BtBlock {
         const was = w.known;
         step(w, e, undefined);
         if (e.kind === "checkpoint") {
-          sn[k++].state = clone(w);
+          sn[k++]!.state = clone(w); // a checkpoint of the segment after head: the next of its snapshots
           same = !was;
         } else if (e.kind === "trace") {
           same = was && w.known;
         }
       }
-      if (te.length) this.ticks[0].clockBack = false;
-      this.segments[0].start = st.at(te.length ? te[0] : head.event).stamp;
+      const firstTick = this.ticks[0];
+      if (te.length && firstTick) firstTick.clockBack = false;
+      this.segments[0]!.start = st.at(te[0] ?? head.event).stamp;
       if (this.#starts.length === 1) {
         const t = this.#tail!;
         if (!same) t.s = w;
-        t.max = mx.length ? mx[mx.length - 1] : undefined;
-        t.lastTrace = te.length ? st.at(te[te.length - 1]).stamp : undefined;
+        t.max = mx.at(-1);
+        const lastTrace = te.at(-1);
+        t.lastTrace = lastTrace === undefined ? undefined : st.at(lastTrace).stamp;
         t.start = te.length ? 2 : 1;
       }
     }
@@ -502,19 +511,19 @@ export class BtBlock {
   #locate(target: bigint | undefined): { seg: number; stop: number } {
     let seg = 0;
     // (segments[k].start is the segment's first stamp, kept by its walk)
-    for (let k = 0; k < this.#starts.length; k++) if (target === undefined || this.segments[k].start <= target) seg = k;
+    for (const [k, s] of this.segments.entries()) if (target === undefined || s.start <= target) seg = k;
     let stop = this.#segEnd(seg);
     if (target !== undefined) {
       // The first trace stamped after the target, in file order: the first whose running maximum passes it
-      const mx = this.#traceMax[seg];
+      const mx = this.#traceMax[seg]!;
       let lo = 0,
         hi = mx.length;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (mx[mid] > target) hi = mid;
+        if (mx[mid]! > target) hi = mid;
         else lo = mid + 1;
       }
-      if (lo < mx.length) stop = this.#traceEvent[seg][lo];
+      stop = this.#traceEvent[seg]![lo] ?? stop; // as many as mx
     }
     return { seg, stop };
   }
@@ -523,17 +532,15 @@ export class BtBlock {
   stateAt(target?: bigint): TreeState {
     if (!this.#starts.length) return fresh(this.box, this.block, 0n, 1, 1);
     const { seg, stop } = this.#locate(target);
-    const snaps = this.#snapshots[seg];
-    let lo = lowerBound(snaps, stop, (x) => x.event),
-      hi = 0;
-    const snap = lo > 0 ? snaps[lo - 1] : undefined;
-    const counted = this.#counted[seg];
+    const snaps = this.#snapshots[seg]!;
+    const snap = snaps[lowerBound(snaps, stop, (x) => x.event) - 1];
+    const counted = this.#counted[seg]!;
     const s = snap ? clone(snap.state) : fresh(this.box, this.block, this.#origin, seg + 1, this.#starts.length);
     if (!snap) {
       s.checked = counted.checked;
       s.mismatched = counted.mismatched;
     }
-    for (let i = snap ? snap.event + 1 : this.#starts[seg]; i < stop; i++) step(s, this.#store.at(i), target);
+    for (let i = snap ? snap.event + 1 : this.#starts[seg]!; i < stop; i++) step(s, this.#store.at(i), target);
     s.checked -= counted.checked;
     s.mismatched -= counted.mismatched;
     s.origin = this.#origin;
@@ -541,14 +548,9 @@ export class BtBlock {
     s.segments = this.#starts.length;
     // The tree: the last _tree_info before where the walk stopped (or the first, recorded later)
     const infos = this.#infos;
-    lo = 0;
-    hi = infos.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (infos[mid] < stop) lo = mid + 1;
-      else hi = mid;
-    }
-    const at = infos.length ? this.#store.at(infos[lo > 0 ? lo - 1 : 0]) : undefined;
+    const lo = lowerBound(infos, stop, self);
+    const shown = infos[lo > 0 ? lo - 1 : 0];
+    const at = shown === undefined ? undefined : this.#store.at(shown);
     const info: TreeInfoMsg | undefined = at?.kind === "info" ? at.msg : undefined;
     if (info) {
       s.tree = info.tree;
@@ -568,41 +570,37 @@ export class BtBlock {
   // The tick shown at a time: its index in ticks, or -1 before the first
   tickAt(t: bigint): number {
     const { stop } = this.#locate(t);
-    let lo = 0,
-      hi = this.ticks.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (this.ticks[mid].event < stop) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo - 1;
+    return lowerBound(this.ticks, stop, (x) => x.event) - 1;
   }
 
   // The stamp of the next (+1) or previous (-1) tick in file order from what a time shows
   stepFrom(t: bigint, dir: 1 | -1): bigint | undefined {
     const k = this.tickAt(t);
+    const ticks = this.ticks;
     if (dir > 0) {
-      for (let j = k + 1; j < this.ticks.length; j++) if (this.ticks[j].stamp > t) return this.ticks[j].stamp;
+      for (let j = k + 1; j < ticks.length; j++) if (ticks[j]!.stamp > t) return ticks[j]!.stamp;
     } else {
-      for (let j = k - 1; j >= 0; j--) if (this.ticks[j].stamp < t) return this.ticks[j].stamp;
+      for (let j = k - 1; j >= 0; j--) if (ticks[j]!.stamp < t) return ticks[j]!.stamp;
     }
     return undefined;
   }
 
   // The next (+1) or previous (-1) trace from a time that changes a node's status
   nextChange(node: number, t: bigint, dir: 1 | -1 = 1): bigint | undefined {
-    const changes = (k: number) => {
-      const e = this.#store.at(this.ticks[k].event);
+    const changes = (tick: Tick) => {
+      const e = this.#store.at(tick.event);
       if (e.kind !== "trace") return false;
       for (let i = 0; i < e.msg.node.length; i++)
         if (e.msg.node[i] === node && e.msg.status[i] !== SKIPPED) return true;
       return false;
     };
     if (dir > 0) {
-      for (let k = 0; k < this.ticks.length; k++) if (this.ticks[k].stamp > t && changes(k)) return this.ticks[k].stamp;
+      for (const tick of this.ticks) if (tick.stamp > t && changes(tick)) return tick.stamp;
     } else {
-      for (let k = this.ticks.length - 1; k >= 0; k--)
-        if (this.ticks[k].stamp < t && changes(k)) return this.ticks[k].stamp;
+      for (let k = this.ticks.length - 1; k >= 0; k--) {
+        const tick = this.ticks[k]!;
+        if (tick.stamp < t && changes(tick)) return tick.stamp;
+      }
     }
     return undefined;
   }
@@ -635,7 +633,7 @@ export function stateJson(s: TreeState): Record<string, unknown> {
       kind: s.kind[n] ?? "",
       parent: s.parent[n] ?? -1,
       status: STATUS_NAMES[st],
-      result: STATUS_NAMES[s.result[n]],
+      result: STATUS_NAMES[s.result[n]!], // as long as status
       last_tick: Number(s.last_tick[n]),
       ticked: s.ticked[n],
     })),

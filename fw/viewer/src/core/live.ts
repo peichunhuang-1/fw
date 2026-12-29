@@ -34,21 +34,28 @@ class LiveChannel implements ChannelIndexLike {
   get length(): number {
     return this.times.length - this.head;
   }
+  // Of the message at position p, 0 <= p < length
   timeAt(p: number): bigint {
-    return this.times[this.head + p];
+    return this.times[this.head + p]!;
+  }
+  seqAt(p: number): number {
+    return this.seqs[this.head + p]!;
+  }
+  dataAt(p: number): Uint8Array {
+    return this.datas[this.head + p]!;
   }
   lastAtOrBefore(t: bigint): number {
     let lo = this.head,
       hi = this.times.length; // in arrival order; the box's clock goes forward
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (this.times[mid] <= t) lo = mid + 1;
+      if (this.times[mid]! <= t) lo = mid + 1;
       else hi = mid;
     }
     return lo - 1 - this.head;
   }
   dropOldest(): number {
-    const n = this.datas[this.head].length;
+    const n = this.dataAt(0).length; // called only with a message to drop
     this.datas[this.head] = EMPTY;
     this.values[this.head] = undefined;
     this.head++;
@@ -85,7 +92,7 @@ class TraceEvents implements BtEventStore {
     return this.#base + this.#events.length;
   }
   at(n: number): BtEvent {
-    return this.#events[n - this.#base];
+    return this.#events[n - this.#base]!; // first <= n < end
   }
   push(e: BtEvent, seq: number) {
     this.#events.push(e);
@@ -96,15 +103,16 @@ class TraceEvents implements BtEventStore {
   // (the block's last one, LiveFile's #oldest), which then stands before what is left
   drop(seq: number) {
     const h = this.#head;
+    const here = this.#events[h];
     if (this.#seqs[h] !== seq) {
-      if (this.#seqs[h + 1] !== seq || this.#events[h].kind !== "info") {
+      if (this.#seqs[h + 1] !== seq || here?.kind !== "info") {
         this.bad = true;
         return;
       }
-      if (this.#events[h + 1].kind !== "info") this.nonInfo--;
-      this.#events[h + 1] = this.#events[h];
-      this.#seqs[h + 1] = this.#seqs[h];
-    } else if (this.#events[h].kind !== "info") {
+      if (this.#events[h + 1]!.kind !== "info") this.nonInfo--; // it has the sequence number
+      this.#events[h + 1] = here;
+      this.#seqs[h + 1] = this.#seqs[h]!;
+    } else if (here!.kind !== "info") {
       this.nonInfo--;
     }
     this.#events[h] = undefined as never;
@@ -234,7 +242,7 @@ export class LiveFile implements RecordingSource {
     const ring = ch.ring;
     // The oldest message the ring holds (an older one may be an array of its own, from before the ring)
     const first = () => {
-      for (let i = ch.head; i < ch.datas.length; i++) if (ch.datas[i].buffer === ring) return ch.datas[i];
+      for (let p = 0; p < ch.length; p++) if (ch.dataAt(p).buffer === ring) return ch.dataAt(p);
       return undefined;
     };
     const before = this.messages;
@@ -260,8 +268,8 @@ export class LiveFile implements RecordingSource {
         seq = Infinity;
       for (const x of this.#groups.values()) {
         const c = this.#oldest(x);
-        if (c && c.seqs[c.head] < seq) {
-          seq = c.seqs[c.head];
+        if (c && c.seqAt(0) < seq) {
+          seq = c.seqAt(0);
           oldest = x;
         }
       }
@@ -282,7 +290,7 @@ export class LiveFile implements RecordingSource {
     for (const c of g.channels) {
       if (!c.length) continue;
       if (g.trace && c.port === "_tree_info" && c.length === 1) continue;
-      if (!best || c.seqs[c.head] < best.seqs[best.head]) best = c;
+      if (!best || c.seqAt(0) < best.seqAt(0)) best = c;
     }
     return best;
   }
@@ -297,7 +305,7 @@ export class LiveFile implements RecordingSource {
   }
 
   #drop(c: LiveChannel) {
-    if (c.group.events && BT_KIND[c.port]) c.group.events.drop(c.seqs[c.head]);
+    if (c.group.events && BT_KIND[c.port]) c.group.events.drop(c.seqAt(0));
     const n = c.dropOldest();
     c.group.bytes -= n;
     this.size -= n;
@@ -307,8 +315,8 @@ export class LiveFile implements RecordingSource {
 
   async message(channel: number, position: number): Promise<Message> {
     const c = this.#byId.get(channel)!;
-    const i = c.head + position;
-    return { channel, sequence: c.seqs[i], logTime: c.times[i], publishTime: c.times[i], data: c.datas[i] };
+    const at = c.timeAt(position);
+    return { channel, sequence: c.seqAt(position), logTime: at, publishTime: at, data: c.dataAt(position) };
   }
 
   // A behavior block's trace in the order it came, kept up as the window moves; none: read it from the channels
@@ -323,8 +331,7 @@ export class LiveFile implements RecordingSource {
   }
 
   seqOf(channel: number, position: number): number {
-    const c = this.#byId.get(channel)!;
-    return c.seqs[c.head + position];
+    return this.#byId.get(channel)!.seqAt(position);
   }
 
   // Per bin, by a binary search at each bin's end: the times of a channel are in arrival order, and the box's clock
@@ -349,12 +356,12 @@ export class LiveFile implements RecordingSource {
 
   keyOf(channel: number, position: number): string {
     const c = this.#byId.get(channel)!;
-    return `${channel}:${c.seqs[c.head + position]}`;
+    return `${channel}:${c.seqAt(position)}`;
   }
 
   fileOrder(channel: number, position: number): [number, number] {
     const c = this.#byId.get(channel)!;
-    return [c.seqs[c.head + position], 0];
+    return [c.seqAt(position), 0];
   }
 
   async attachment(): Promise<Uint8Array | undefined> {

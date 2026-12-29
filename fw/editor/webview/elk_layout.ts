@@ -222,9 +222,12 @@ export async function elkLayout(
       points.push(...(points.length === 0 ? [x.startPoint] : []), ...(x.bendPoints ?? []), x.endPoint);
     }
     if (seen.size !== sections.length || points.length < 2) continue;
-    points[0] = { x: points[0].x + (beyond.get(e.sources[0]) ?? 0), y: points[0].y };
-    const last = points.length - 1;
-    points[last] = { x: points[last].x + (beyond.get(e.targets[0]) ?? 0), y: points[last].y };
+    const shift = (node: string | undefined) => (node === undefined ? 0 : (beyond.get(node) ?? 0));
+    const last = points.length - 1,
+      head = points[0]!,
+      tail = points[last]!; // two points at least
+    points[0] = { x: head.x + shift(e.sources[0]), y: head.y };
+    points[last] = { x: tail.x + shift(e.targets[0]), y: tail.y };
     routes[id] = points.map((p) => [p.x - dx, p.y - dy]);
   }
   return { nodes, routes };

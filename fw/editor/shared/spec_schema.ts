@@ -144,8 +144,8 @@ export interface SpecContext {
 }
 
 function valuesAt(from: unknown, path: readonly string[]): unknown[] {
-  if (path.length === 0) return [from];
   const [key, ...rest] = path;
+  if (key === undefined) return [from];
   if (key === "*") return Array.isArray(from) ? from.flatMap((x) => valuesAt(x, rest)) : [];
   return from && typeof from === "object" ? valuesAt((from as Item)[key], rest) : [undefined];
 }
@@ -156,7 +156,9 @@ function holds(ctx: SpecContext, object: string, item: Item, when: SchemaWhen | 
   return Object.entries(when ?? {}).every(([path, want]) => {
     const keys = path.split("/").filter(Boolean);
     const ofSpec = path.startsWith("/");
-    if (ofSpec ? itemOnly : !forKind(ctx.schema.$defs[object]?.properties?.[keys[0]], ctx.kind)) return true;
+    const first = keys[0];
+    const prop = first === undefined ? undefined : ctx.schema.$defs[object]?.properties?.[first];
+    if (ofSpec ? itemOnly : !forKind(prop, ctx.kind)) return true;
     const found = valuesAt(ofSpec ? { ...ctx.spec, derived: ctx.derived } : item, keys);
     return Array.isArray(want) ? found.some((v) => want.includes(v)) : !found.some((v) => want.not.includes(v));
   });
@@ -193,7 +195,8 @@ export function fitItem(ctx: SpecContext, object: string, item: Item): Item {
     if (!forKind(prop, ctx.kind)) delete out[name];
     else if (prop.enum) {
       const choices = choicesOf(ctx, object, out, prop);
-      if (choices.length > 0 && !choices.some((c) => c.value === out[name])) out[name] = choices[0].value;
+      const [fallback] = choices;
+      if (fallback && !choices.some((c) => c.value === out[name])) out[name] = fallback.value;
     }
   }
   for (const [name, prop] of props) if (!holds(ctx, object, out, prop["x-fw-when"], true)) delete out[name];

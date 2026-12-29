@@ -60,7 +60,7 @@ export function buildNeeds(text: string): { todo: boolean; cmake: string | null 
 
 // What fw scaffold added to CMakeLists.txt and package.xml for the file's packages, as it printed it
 export function scaffoldAdded(stdout: string): string[] {
-  return [...stdout.matchAll(/^fw scaffold: ((?:CMakeLists\.txt|package\.xml): added .+)$/gm)].map((m) => m[1]);
+  return [...stdout.matchAll(/^fw scaffold: ((?:CMakeLists\.txt|package\.xml): added .+)$/gm)].map((m) => m[1]!);
 }
 
 // <name> of package.xml

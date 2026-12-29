@@ -10,7 +10,7 @@ import type { ViewerApi } from "../../src/api";
 import type { TestHooks } from "../../src/extension";
 import type { ReplayPanel } from "../../src/panel";
 
-const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
 const graph = path.join(root, "graphs/live.graph.yaml");
 // Not a job: the box stays up after the poses end, until fw launch is stopped
 const GRAPH = `version: 1

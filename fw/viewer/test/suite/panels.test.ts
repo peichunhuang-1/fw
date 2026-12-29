@@ -87,7 +87,7 @@ suite("fw viewer panels", () => {
       ["plot", "pose.pose.position.x+pose.covariance[0]"],
       ["image", "/cam/rgb"],
     ]);
-    assert.equal(p.panels!.specs[0].height, 400);
+    assert.equal(p.panels!.specs[0]!.height, 400);
     assert.equal(p.panels!.specs.length, 7);
   });
 
@@ -111,7 +111,7 @@ suite("fw viewer panels", () => {
     assert.equal(saved.panels[0].id, undefined);
     await until("the project's", () => p.panels!.layoutView().source === "project");
     // Changed here, then back to the project's
-    p.receive({ op: "closePanel", id: p.panels!.specs[0].id });
+    p.receive({ op: "closePanel", id: p.panels!.specs[0]!.id });
     assert.equal(p.panels!.layoutView().source, "personal");
     await vscode.commands.executeCommand("workbench.action.closeAllEditors");
     p = await open(v);

@@ -460,7 +460,7 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
       .map((s) => (s.x.length > PLOT_POINTS ? { ...s, ...downsample(s.x, s.y, PLOT_POINTS) } : s));
     const data =
       good.length === 1
-        ? ([good[0].x, good[0].y] as uPlot.AlignedData)
+        ? ([good[0]!.x, good[0]!.y] as uPlot.AlignedData)
         : good.length
           ? uPlot.join(good.map((s) => [s.x, s.y] as uPlot.AlignedData))
           : ([[], []] as unknown as uPlot.AlignedData);
@@ -502,7 +502,7 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
           setScale: [
             (u, key) => {
               if (key !== "x" || applying) return;
-              const r: [number, number] = [u.scales.x.min ?? 0, u.scales.x.max ?? 1];
+              const r: [number, number] = [u.scales.x?.min ?? 0, u.scales.x?.max ?? 1];
               env.setXRange(r);
             },
           ],
@@ -832,7 +832,7 @@ function CloudPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
       const lo = o.colorMin ?? cloud?.range?.[0] ?? 0,
         hi = o.colorMax ?? cloud?.range?.[1] ?? 1;
       for (let i = 0; i < n; i++) {
-        if (cloud!.color) turbo((cloud!.color[i] - lo) / (hi - lo || 1), colors, i * 3);
+        if (cloud!.color) turbo((cloud!.color[i]! - lo) / (hi - lo || 1), colors, i * 3);
         else colors.set([0.85, 0.85, 0.85], i * 3);
       }
       g.setAttribute("color", new THREE.BufferAttribute(colors, 3));

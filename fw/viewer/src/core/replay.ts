@@ -64,14 +64,18 @@ function blockOf(c: ChannelInfo): { box: string; block: string; port: string } {
 // kept: the blocks made of a source's own events (btEvents) at the last load, by box/block: brought up to date
 // rather than made again
 async function loadBlocks(file: RecordingSource, kept: Map<string, BtBlock>): Promise<BtBlock[]> {
-  const groups = new Map<string, { box: string; block: string; channels: ChannelInfo[] }>();
+  const groups = new Map<
+    string,
+    { box: string; block: string; channels: { c: ChannelInfo; kind: BtEvent["kind"] }[] }
+  >();
   for (const c of file.channels.values()) {
     const b = blockOf(c);
-    if (!SUFFIX[b.port]) continue;
+    const kind = SUFFIX[b.port];
+    if (!kind) continue;
     const key = `${b.box}/${b.block}`;
     let g = groups.get(key);
     if (!g) groups.set(key, (g = { box: b.box, block: b.block, channels: [] }));
-    g.channels.push(c);
+    g.channels.push({ c, kind });
   }
   const out: BtBlock[] = [];
   const was = new Map(kept);
@@ -87,10 +91,9 @@ async function loadBlocks(file: RecordingSource, kept: Map<string, BtBlock>): Pr
       continue;
     }
     const items: { order: [number, number]; kind: BtEvent["kind"]; channel: ChannelInfo; position: number }[] = [];
-    for (const c of g.channels) {
+    for (const { c, kind } of g.channels) {
       const n = file.index.get(c.id)?.length ?? 0;
-      for (let p = 0; p < n; p++)
-        items.push({ order: file.fileOrder(c.id, p), kind: SUFFIX[blockOf(c).port], channel: c, position: p });
+      for (let p = 0; p < n; p++) items.push({ order: file.fileOrder(c.id, p), kind, channel: c, position: p });
     }
     if (!items.some((x) => x.kind !== "info")) continue;
     items.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1]);
@@ -217,7 +220,7 @@ export class Replay {
     const t = this.#cursor;
     // In file order, not by stamp: a clock that went back leaves the stamps unsorted, so no binary search
     if (dir > 0) return c.find((x) => x.stamp > t)?.stamp;
-    for (let i = c.length - 1; i >= 0; i--) if (c[i].stamp < t) return c[i].stamp;
+    for (let i = c.length - 1; i >= 0; i--) if (c[i]!.stamp < t) return c[i]!.stamp;
     return undefined;
   }
 
@@ -286,8 +289,7 @@ export class Replay {
         for (let p = 0; ix && p < ix.length; p++) all.push({ time: ix.timeAt(p), f, c, p });
       }
     all.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
-    for (let i = 0; i < all.length; i++) {
-      const x = all[i];
+    for (const [i, x] of all.entries()) {
       const m = await x.f.message(x.c.id, x.p);
       fn(m.logTime, x.f.value?.(x.c.id, x.p) ?? decoderFor(x.c)(m.data));
       if (progress && (i % 2000 === 1999 || i === all.length - 1)) progress(i + 1, all.length);

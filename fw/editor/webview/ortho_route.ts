@@ -13,12 +13,12 @@ const STANDS = 2; // how far an end may be from where the layout had it, roundin
 export function keptRoute(route: [number, number][] | undefined, s: Point, t: Point): Point[] | null {
   if (!route || route.length < 2) return null;
   const points = route.map(([x, y]) => ({ x, y }));
-  const first = points[0],
-    last = points[points.length - 1];
+  const first = points[0]!,
+    last = points[points.length - 1]!;
   const near = (a: Point, b: Point) => Math.abs(a.x - b.x) <= STANDS && Math.abs(a.y - b.y) <= STANDS;
   if (!near(first, s) || !near(last, t)) return null;
-  for (let i = 1; i < points.length - 1 && points[i].y === first.y; i++) points[i] = { ...points[i], y: s.y };
-  for (let i = points.length - 2; i > 0 && points[i].y === last.y; i--) points[i] = { ...points[i], y: t.y };
+  for (let i = 1; i < points.length - 1 && points[i]!.y === first.y; i++) points[i] = { ...points[i]!, y: s.y };
+  for (let i = points.length - 2; i > 0 && points[i]!.y === last.y; i--) points[i] = { ...points[i]!, y: t.y };
   points[0] = s;
   points[points.length - 1] = t;
   return points;
@@ -52,11 +52,12 @@ export function orthoRoute(s: Point, t: Point, from: Rect | null, to: Rect | nul
 
 // The SVG path through the points, corners rounded as far as the two lines at each allow
 export function roundedPath(points: Point[]): string {
-  const p = points.filter((q, i) => i === 0 || q.x !== points[i - 1].x || q.y !== points[i - 1].y);
-  if (p.length === 0) return "";
-  let d = `M ${p[0].x} ${p[0].y}`;
+  const p = tidyRepeats(points);
+  const start = p[0];
+  if (!start) return "";
+  let d = `M ${start.x} ${start.y}`;
   for (let i = 1; i < p.length - 1; i++) {
-    const [a, b, c] = [p[i - 1], p[i], p[i + 1]];
+    const [a, b, c] = [p[i - 1]!, p[i]!, p[i + 1]!];
     const r = Math.min(RADIUS, Math.hypot(b.x - a.x, b.y - a.y) / 2, Math.hypot(c.x - b.x, c.y - b.y) / 2);
     const towards = (from: Point, to: Point, by: number) => {
       const len = Math.hypot(to.x - from.x, to.y - from.y) || 1;
@@ -66,22 +67,31 @@ export function roundedPath(points: Point[]): string {
       after = towards(b, c, r);
     d += ` L ${before.x} ${before.y} Q ${b.x} ${b.y} ${after.x} ${after.y}`;
   }
-  const end = p[p.length - 1];
+  const end = p[p.length - 1]!;
   return `${d} L ${end.x} ${end.y}`;
+}
+
+// The points less each that is where the one before it is
+function tidyRepeats(points: Point[]): Point[] {
+  return points.filter((q, i) => {
+    const before = points[i - 1];
+    return !before || q.x !== before.x || q.y !== before.y;
+  });
 }
 
 // The points of a roundedPath, with one more in the middle of each corner's curve
 export function pathPoints(d: string): Point[] {
   const out: Point[] = [];
-  for (const [, op, args] of d.matchAll(/([MLQ])([^MLQ]*)/g)) {
-    const n = args
+  for (const [, op, args = ""] of d.matchAll(/([MLQ])([^MLQ]*)/g)) {
+    const [n0 = NaN, n1 = NaN, n2 = NaN, n3 = NaN] = args
       .trim()
       .split(/[\s,]+/)
       .map(Number);
-    if (op === "Q") {
-      const from = out[out.length - 1];
-      out.push({ x: (from.x + 2 * n[0] + n[2]) / 4, y: (from.y + 2 * n[1] + n[3]) / 4 }, { x: n[2], y: n[3] });
-    } else out.push({ x: n[0], y: n[1] });
+    const from = out[out.length - 1];
+    if (op === "Q" && from)
+      out.push({ x: (from.x + 2 * n0 + n2) / 4, y: (from.y + 2 * n1 + n3) / 4 }, { x: n2, y: n3 });
+    else if (op === "Q") out.push({ x: n2, y: n3 });
+    else out.push({ x: n0, y: n1 });
   }
   return out;
 }
@@ -131,7 +141,9 @@ const cuts = (p: Point, q: Point, r: Rect) =>
   Math.min(p.x, q.x) < r.x + r.width &&
   Math.max(p.y, q.y) > r.y &&
   Math.min(p.y, q.y) < r.y + r.height;
-const clear = (ps: Point[], walls: Rect[]) => ps.slice(1).every((q, i) => walls.every((r) => !cuts(ps[i], q, r)));
+// Each segment of a line: the point it starts from and the one it ends at
+const segments = (ps: Point[]): [Point, Point][] => ps.slice(1).map((q, i) => [ps[i]!, q]);
+const clear = (ps: Point[], walls: Rect[]) => segments(ps).every(([p, q]) => walls.every((r) => !cuts(p, q, r)));
 const grow = (r: Rect, by: number): Rect => ({
   x: r.x - by,
   y: r.y - by,
@@ -148,11 +160,15 @@ function search(a: Point, b: Point, walls: Rect[], taken: Taken, extraX: number[
     ...new Set([a.y, b.y, ...extraY, ...walls.flatMap((r) => [r.y, r.y + r.height])].map((v) => Math.round(v * 2) / 2)),
   ].sort((p, q) => p - q);
   // A channel's middle too: lines between two nodes go down the middle of the gap
-  const mids = (vs: number[]) =>
-    vs
-      .slice(1)
-      .map((v, i) => (v + vs[i]) / 2)
-      .filter((_, i) => vs[i + 1] - vs[i] > 2 * NEAR);
+  const mids = (vs: number[]) => {
+    const out: number[] = [];
+    for (let i = 1; i < vs.length; i++) {
+      const lo = vs[i - 1]!,
+        hi = vs[i]!;
+      if (hi - lo > 2 * NEAR) out.push((lo + hi) / 2);
+    }
+    return out;
+  };
   const X = [...new Set([...xs, ...mids(xs)])].sort((p, q) => p - q);
   const Y = [...new Set([...ys, ...mids(ys)])].sort((p, q) => p - q);
   const W = X.length,
@@ -169,7 +185,7 @@ function search(a: Point, b: Point, walls: Rect[], taken: Taken, extraX: number[
       hi = vs.length;
     while (lo < hi) {
       const m = (lo + hi) >> 1;
-      if (vs[m] > v) hi = m;
+      if (vs[m]! > v) hi = m;
       else lo = m + 1;
     }
     return lo;
@@ -189,8 +205,8 @@ function search(a: Point, b: Point, walls: Rect[], taken: Taken, extraX: number[
         const inX = i >= i0 && i < i1,
           inY = j >= j0 && j < j1;
         if (inX && inY) free[i * H + j] = 0;
-        if (inY && i + 1 < W && X[i] >= r.x && X[i + 1] <= r.x + r.width) across[i * H + j] = 0;
-        if (inX && j + 1 < H && Y[j] >= r.y && Y[j + 1] <= r.y + r.height) down[i * H + j] = 0;
+        if (inY && i + 1 < W && X[i]! >= r.x && X[i + 1]! <= r.x + r.width) across[i * H + j] = 0;
+        if (inX && j + 1 < H && Y[j]! >= r.y && Y[j + 1]! <= r.y + r.height) down[i * H + j] = 0;
       }
   }
   const open = (i: number, j: number, i2: number, j2: number) => {
@@ -202,19 +218,23 @@ function search(a: Point, b: Point, walls: Rect[], taken: Taken, extraX: number[
   const N = W * H * 4;
   const cost = new Float64Array(N).fill(Infinity);
   const from = new Int32Array(N).fill(-1);
+  // A binary heap of [estimate, state]; every index below is under heap.length
   const heap: [number, number][] = [];
+  const key = (i: number) => heap[i]![0];
+  const swap = (i: number, k: number) => ([heap[i], heap[k]] = [heap[k]!, heap[i]!]);
   const push = (f: number, s: number) => {
     heap.push([f, s]);
     let i = heap.length - 1;
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if (heap[p][0] <= heap[i][0]) break;
-      [heap[p], heap[i]] = [heap[i], heap[p]];
+      if (key(p) <= key(i)) break;
+      swap(p, i);
       i = p;
     }
   };
+  // Called only while the heap is not empty
   const pop = (): [number, number] => {
-    const top = heap[0],
+    const top = heap[0]!,
       last = heap.pop()!;
     if (heap.length > 0) {
       heap[0] = last;
@@ -223,16 +243,17 @@ function search(a: Point, b: Point, walls: Rect[], taken: Taken, extraX: number[
         const l = 2 * i + 1,
           r = l + 1;
         let m = i;
-        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
-        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (l < heap.length && key(l) < key(m)) m = l;
+        if (r < heap.length && key(r) < key(m)) m = r;
         if (m === i) break;
-        [heap[m], heap[i]] = [heap[i], heap[m]];
+        swap(m, i);
         i = m;
       }
     }
     return top;
   };
-  const h = (i: number, j: number) => Math.abs(X[i] - b.x) + Math.abs(Y[j] - b.y);
+  // X and Y below are indexed only with i in [0, W) and j in [0, H)
+  const h = (i: number, j: number) => Math.abs(X[i]! - b.x) + Math.abs(Y[j]! - b.y);
   const start = (ai * H + aj) * 4 + 0;
   cost[start] = 0;
   push(h(ai, aj), start);
@@ -247,10 +268,11 @@ function search(a: Point, b: Point, walls: Rect[], taken: Taken, extraX: number[
       p = s >> 2,
       i = Math.floor(p / H),
       j = p % H;
-    if (f - h(i, j) > cost[s] + 1e-6) continue;
+    const here = cost[s]!;
+    if (f - h(i, j) > here + 1e-6) continue;
     if (i === bi && j === bj) {
       // From here it goes right, into the port: not after coming in going left
-      const total = d === 1 ? Infinity : cost[s] + (d === 0 ? 0 : BEND);
+      const total = d === 1 ? Infinity : here + (d === 0 ? 0 : BEND);
       if (total < best) {
         best = total;
         end = s;
@@ -259,19 +281,19 @@ function search(a: Point, b: Point, walls: Rect[], taken: Taken, extraX: number[
     }
     for (let nd = 0; nd < 4; nd++) {
       if ((d ^ 1) === nd && d >> 1 === nd >> 1) continue; // no going back
-      const i2 = i + DI[nd],
-        j2 = j + DJ[nd];
+      const i2 = i + DI[nd]!,
+        j2 = j + DJ[nd]!;
       if (i2 < 0 || j2 < 0 || i2 >= W || j2 >= H || !open(i, j, i2, j2)) continue;
-      const pa = { x: X[i], y: Y[j] },
-        pb = { x: X[i2], y: Y[j2] };
+      const pa = { x: X[i]!, y: Y[j]! },
+        pb = { x: X[i2]!, y: Y[j2]! };
       const c =
-        cost[s] +
+        here +
         Math.abs(pb.x - pa.x) +
         Math.abs(pb.y - pa.y) +
         (nd !== d ? BEND : 0) +
         (taken.overlaps(pa, pb) ? SHARED : 0);
       const s2 = (i2 * H + j2) * 4 + nd;
-      if (c < cost[s2] - 1e-6) {
+      if (c < cost[s2]! - 1e-6) {
         cost[s2] = c;
         from[s2] = s;
         push(c + h(i2, j2), s2);
@@ -280,18 +302,21 @@ function search(a: Point, b: Point, walls: Rect[], taken: Taken, extraX: number[
   }
   if (end < 0) return null;
   const path: Point[] = [];
-  for (let s = end; s >= 0; s = from[s]) {
+  for (let s = end; s >= 0; s = from[s]!) {
     const p = s >> 2;
-    path.push({ x: X[Math.floor(p / H)], y: Y[p % H] });
+    path.push({ x: X[Math.floor(p / H)]!, y: Y[p % H]! });
   }
   path.reverse();
-  // Only the turns
-  return path.filter(
-    (q, k) =>
-      k === 0 ||
-      k === path.length - 1 ||
-      !((path[k - 1].x === q.x && q.x === path[k + 1].x) || (path[k - 1].y === q.y && q.y === path[k + 1].y)),
-  );
+  return turnsOnly(path);
+}
+
+// The line's ends and the points where it turns
+function turnsOnly(line: Point[]): Point[] {
+  return line.filter((q, k) => {
+    const before = line[k - 1],
+      after = line[k + 1];
+    return !before || !after || !((before.x === q.x && q.x === after.x) || (before.y === q.y && q.y === after.y));
+  });
 }
 
 // The room round a node, less the side a point is on, so that the point is outside it
@@ -306,13 +331,7 @@ function giveWay(r: Rect, raw: Rect, p: Point): Rect {
 
 // The points where a line turns, its ends kept
 function tidy(line: Point[]): Point[] {
-  const p = line.filter((q, k) => k === 0 || q.x !== line[k - 1].x || q.y !== line[k - 1].y);
-  return p.filter(
-    (q, k) =>
-      k === 0 ||
-      k === p.length - 1 ||
-      !((p[k - 1].x === q.x && q.x === p[k + 1].x) || (p[k - 1].y === q.y && q.y === p[k + 1].y)),
-  );
+  return turnsOnly(tidyRepeats(line));
 }
 
 // Every line, round the nodes: the kept ones as they are, then the others one by one, each keeping off what the ones
@@ -320,10 +339,9 @@ function tidy(line: Point[]): Point[] {
 export function routeAll(wires: Wire[], nodes: Rect[]): Record<string, Point[]> {
   const out: Record<string, Point[]> = {};
   const taken = new Taken();
-  const take = (ps: Point[]) => ps.slice(1).forEach((p, i) => taken.add(ps[i], p));
+  const take = (ps: Point[]) => segments(ps).forEach(([p, q]) => taken.add(p, q));
   // A layout's line that goes far round (ELK does that with a line back across levels) is routed here instead
-  const length = (ps: Point[]) =>
-    ps.slice(1).reduce((n, q, i) => n + Math.abs(q.x - ps[i].x) + Math.abs(q.y - ps[i].y), 0);
+  const length = (ps: Point[]) => segments(ps).reduce((n, [p, q]) => n + Math.abs(q.x - p.x) + Math.abs(q.y - p.y), 0);
   wires = wires.map((w) =>
     w.kept && length(w.kept) > 2 * (Math.abs(w.t.x - w.s.x) + Math.abs(w.t.y - w.s.y)) + 400 ? { ...w, kept: null } : w,
   );
@@ -385,15 +403,16 @@ export function routeAll(wires: Wire[], nodes: Rect[]): Record<string, Point[]> 
 // Lines that run along each other are moved apart, LANE by LANE, round where they were: a segment between two turns
 // moves, the ones at the ends (out of a port and into one) stay. A kept line stays where it is; the others go round it.
 function nudge(lines: Record<string, Point[]>, fixed: Set<string>) {
-  type S = { id: string; k: number; vertical: boolean; at: number; lo: number; hi: number; still: boolean };
+  // ps[k] to ps[k + 1], with 1 <= k < ps.length - 2
+  type S = { ps: Point[]; k: number; vertical: boolean; at: number; lo: number; hi: number; still: boolean };
   const segs: S[] = [];
   for (const [id, ps] of Object.entries(lines))
     for (let k = 1; k < ps.length - 2; k++) {
-      const a = ps[k],
-        b = ps[k + 1];
+      const a = ps[k]!,
+        b = ps[k + 1]!;
       const vertical = a.x === b.x;
       segs.push({
-        id,
+        ps,
         k,
         vertical,
         at: vertical ? a.x : a.y,
@@ -426,20 +445,16 @@ function nudge(lines: Record<string, Point[]>, fixed: Set<string>) {
       const moving = bunch.filter((x) => !x.still);
       if (bunch.length < 2 || moving.length === 0) continue;
       // Ordered so that they cross least: by where they come from
-      moving.sort((p, q) => side(lines[p.id], p.k, vertical) - side(lines[q.id], q.k, vertical) || p.lo - q.lo);
+      moving.sort((p, q) => side(p.ps, p.k, vertical) - side(q.ps, q.k, vertical) || p.lo - q.lo);
       const keepsMiddle = bunch.some((x) => x.still);
       const offsets = keepsMiddle
         ? moving.map((_, i) => (i % 2 === 0 ? 1 : -1) * Math.ceil((i + 1) / 2))
         : moving.map((_, i) => i - (moving.length - 1) / 2);
-      moving.forEach((m, i) => {
-        const ps = lines[m.id];
-        const by = offsets[i] * LANE;
-        if (vertical) {
-          ps[m.k] = { ...ps[m.k], x: ps[m.k].x + by };
-          ps[m.k + 1] = { ...ps[m.k + 1], x: ps[m.k + 1].x + by };
-        } else {
-          ps[m.k] = { ...ps[m.k], y: ps[m.k].y + by };
-          ps[m.k + 1] = { ...ps[m.k + 1], y: ps[m.k + 1].y + by };
+      moving.forEach(({ ps, k }, i) => {
+        const by = offsets[i]! * LANE;
+        for (const n of [k, k + 1]) {
+          const p = ps[n]!;
+          ps[n] = vertical ? { ...p, x: p.x + by } : { ...p, y: p.y + by };
         }
       });
     }
@@ -448,7 +463,8 @@ function nudge(lines: Record<string, Point[]>, fixed: Set<string>) {
 
 // Which way the line comes into the segment from: before it, how far along the other axis
 function side(ps: Point[], k: number, vertical: boolean): number {
-  const a = ps[k - 1],
-    b = ps[k];
-  return vertical ? a.x - b.x + (ps[k + 1].y > b.y ? 0 : 1e4) : a.y - b.y;
+  const a = ps[k - 1]!,
+    b = ps[k]!,
+    c = ps[k + 1]!;
+  return vertical ? a.x - b.x + (c.y > b.y ? 0 : 1e4) : a.y - b.y;
 }

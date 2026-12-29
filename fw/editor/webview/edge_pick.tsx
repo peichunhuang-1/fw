@@ -21,7 +21,7 @@ export function useEdgePick(edges: Edge[]) {
   const [over, setOver] = useState<LineAt | null>(null);
   const mouse = useRef<Point>({ x: 0, y: 0 });
   const selected = edges.filter((e) => e.selected);
-  const now = { lit: over?.id ?? null, selected: selected.length === 1 ? selected[0].id : null };
+  const now = { lit: over?.id ?? null, selected: selected.length === 1 ? selected[0]!.id : null };
   const nowRef = useRef(now);
   nowRef.current = now;
 

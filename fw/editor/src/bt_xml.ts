@@ -46,7 +46,7 @@ export class BtXml {
       return projectRoot(tab.uri.fsPath);
     const folders = vscode.workspace.workspaceFolders ?? [];
     const folder =
-      folders.length === 1 ? folders[0].uri.fsPath : folders.length > 1 ? await this.pickProject() : undefined;
+      folders.length === 1 ? folders[0]!.uri.fsPath : folders.length > 1 ? await this.pickProject() : undefined;
     if (!folder) return undefined;
     const root = projectRoot(path.join(folder, "graphs", "x"));
     return fs.existsSync(path.join(root, "package.xml")) ? root : undefined;
@@ -119,7 +119,7 @@ export class BtXml {
     if (chosen === "Open" && n > 0)
       await vscode.commands.executeCommand(
         "vscode.openWith",
-        vscode.Uri.file(path.join(graphs, r.written[0])),
+        vscode.Uri.file(path.join(graphs, r.written[0]!)), // n > 0 files written
         TREE_VIEW_TYPE,
       );
   }

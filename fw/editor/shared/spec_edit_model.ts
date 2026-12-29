@@ -276,22 +276,17 @@ export function findRegistrationMacros(text: string): RegistrationLensHit[] {
   const rawHits: { macro: string; arg0: string; line: number }[] = [];
   const re = /\b(FW_REGISTER_[A-Z0-9_]+|FW_PARAMS|FW_HARDWARE|FW_ENUM)\s*\(\s*([A-Za-z_][A-Za-z0-9_:]*)/g;
 
-  for (let line = 0; line < lines.length; line++) {
-    const ln = lines[line];
+  for (const [line, ln] of lines.entries()) {
     if (ln.trimStart().startsWith("#")) continue; // skip #define FW_REGISTER_...
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(ln)) !== null) {
-      rawHits.push({ macro: m[1], arg0: m[2], line });
-    }
+    // Both groups always take part in a match
+    for (const m of ln.matchAll(re)) rawHits.push({ macro: m[1]!, arg0: m[2]!, line });
   }
 
   // Collapse paired FW_REGISTER_TYPE(ns::Svc::Request, ...) + FW_REGISTER_TYPE(ns::Svc::Response, ...) into one service lens
   const out: RegistrationLensHit[] = [];
   const skipped = new Set<number>();
-  for (let i = 0; i < rawHits.length; i++) {
+  for (const [i, hit] of rawHits.entries()) {
     if (skipped.has(i)) continue;
-    const hit = rawHits[i];
     if (hit.macro === "FW_REGISTER_TYPE" && hit.arg0.endsWith("::Request")) {
       const base = hit.arg0.slice(0, -"::Request".length);
       const respIdx = rawHits.findIndex(
@@ -348,8 +343,8 @@ export function applyTextEditsInMemory(orig: string, edits: readonly SpecTextEdi
   }
   const toOffset = (pos: SourcePos): number => {
     const line0 = Math.max(0, Math.min(lineStarts.length - 1, pos.line - 1));
-    const start = lineStarts[line0];
-    const nextStart = line0 + 1 < lineStarts.length ? lineStarts[line0 + 1] : orig.length;
+    const start = lineStarts[line0]!; // line0 is clamped into lineStarts, which has one at least
+    const nextStart = lineStarts[line0 + 1] ?? orig.length;
     const lineEnd = nextStart > start && orig[nextStart - 1] === "\n" ? nextStart - 1 : nextStart;
     const lineText = orig.slice(start, lineEnd);
     return start + utf8ByteColToCharIndex(lineText, pos.col);
@@ -386,7 +381,8 @@ function computeUnifiedDiffLines(
   const bMid = b.slice(pre, b.length - suf);
 
   const ops: { kind: "ctx" | "add" | "del"; text: string; aLine: number; bLine: number }[] = [];
-  for (let i = 0; i < pre; i++) ops.push({ kind: "ctx", text: a[i], aLine: i + 1, bLine: i + 1 });
+  // Every index into a, b, aMid, bMid, dp and ops below is under the length its loop checks
+  for (let i = 0; i < pre; i++) ops.push({ kind: "ctx", text: a[i]!, aLine: i + 1, bLine: i + 1 });
 
   // Standard DP LCS on changed middle region (fallback to pure del+add if huge)
   if (aMid.length * bMid.length <= 250_000) {
@@ -394,35 +390,37 @@ function computeUnifiedDiffLines(
     const n = bMid.length;
     const dp: Int32Array[] = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
     for (let i = m - 1; i >= 0; i--) {
+      const row = dp[i]!,
+        below = dp[i + 1]!;
       for (let j = n - 1; j >= 0; j--) {
-        dp[i][j] = aMid[i] === bMid[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        row[j] = aMid[i] === bMid[j] ? below[j + 1]! + 1 : Math.max(below[j]!, row[j + 1]!);
       }
     }
     let i = 0;
     let j = 0;
     while (i < m || j < n) {
       if (i < m && j < n && aMid[i] === bMid[j]) {
-        ops.push({ kind: "ctx", text: aMid[i], aLine: pre + i + 1, bLine: pre + j + 1 });
+        ops.push({ kind: "ctx", text: aMid[i]!, aLine: pre + i + 1, bLine: pre + j + 1 });
         i++;
         j++;
-      } else if (i < m && (j === n || dp[i + 1][j] >= dp[i][j + 1])) {
-        ops.push({ kind: "del", text: aMid[i], aLine: pre + i + 1, bLine: pre + j + 1 });
+      } else if (i < m && (j === n || dp[i + 1]![j]! >= dp[i]![j + 1]!)) {
+        ops.push({ kind: "del", text: aMid[i]!, aLine: pre + i + 1, bLine: pre + j + 1 });
         i++;
       } else {
-        ops.push({ kind: "add", text: bMid[j], aLine: pre + i + 1, bLine: pre + j + 1 });
+        ops.push({ kind: "add", text: bMid[j]!, aLine: pre + i + 1, bLine: pre + j + 1 });
         j++;
       }
     }
   } else {
-    for (let i = 0; i < aMid.length; i++) ops.push({ kind: "del", text: aMid[i], aLine: pre + i + 1, bLine: pre + 1 });
-    for (let j = 0; j < bMid.length; j++)
-      ops.push({ kind: "add", text: bMid[j], aLine: pre + aMid.length + 1, bLine: pre + j + 1 });
+    for (const [i, text] of aMid.entries()) ops.push({ kind: "del", text, aLine: pre + i + 1, bLine: pre + 1 });
+    for (const [j, text] of bMid.entries())
+      ops.push({ kind: "add", text, aLine: pre + aMid.length + 1, bLine: pre + j + 1 });
   }
 
   for (let i = 0; i < suf; i++) {
     ops.push({
       kind: "ctx",
-      text: a[a.length - suf + i],
+      text: a[a.length - suf + i]!,
       aLine: a.length - suf + i + 1,
       bLine: b.length - suf + i + 1,
     });
@@ -432,11 +430,11 @@ function computeUnifiedDiffLines(
   const changedIndices: number[] = [];
   let added = 0;
   let removed = 0;
-  for (let idx = 0; idx < ops.length; idx++) {
-    if (ops[idx].kind === "add") {
+  for (const [idx, op] of ops.entries()) {
+    if (op.kind === "add") {
       added++;
       changedIndices.push(idx);
-    } else if (ops[idx].kind === "del") {
+    } else if (op.kind === "del") {
       removed++;
       changedIndices.push(idx);
     }
@@ -447,8 +445,9 @@ function computeUnifiedDiffLines(
   for (const ci of changedIndices) {
     const start = Math.max(0, ci - context);
     const end = Math.min(ops.length - 1, ci + context);
-    if (ranges.length > 0 && start <= ranges[ranges.length - 1][1] + 1) {
-      ranges[ranges.length - 1][1] = Math.max(ranges[ranges.length - 1][1], end);
+    const last = ranges[ranges.length - 1];
+    if (last && start <= last[1] + 1) {
+      last[1] = Math.max(last[1], end);
     } else {
       ranges.push([start, end]);
     }
@@ -456,11 +455,9 @@ function computeUnifiedDiffLines(
 
   const lines: DiffLine[] = [];
   for (const [s, e] of ranges) {
-    const first = ops[s];
+    const first = ops[s]!; // a range is within ops
     lines.push({ kind: "hunk", text: `@@ -${first.aLine} +${first.bLine} @@` });
-    for (let k = s; k <= e; k++) {
-      lines.push({ kind: ops[k].kind, text: ops[k].text });
-    }
+    for (const op of ops.slice(s, e + 1)) lines.push({ kind: op.kind, text: op.text });
   }
   return { added, removed, lines };
 }

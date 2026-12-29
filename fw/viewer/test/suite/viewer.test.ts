@@ -64,7 +64,7 @@ suite("fw viewer", () => {
     const toPage = p.panels!["post"];
     toPage({ op: "cursor", t: 0, playing: false, speed: 1, run: -1, states: null as never });
     await until("the page to say what failed", () => p.pageErrors.length > 0);
-    assert.match(p.pageErrors[0], /^drawing failed: .*length/);
+    assert.match(p.pageErrors[0]!, /^drawing failed: .*length/);
     // The page draws an init again only if its guard kept a page to press the button on
     p.rendered = undefined;
     toPage({ op: "redraw" });
@@ -117,13 +117,13 @@ suite("fw viewer", () => {
       items.map((i) => i.label),
       ["20251111-120000_demo", "Live"],
     );
-    assert.match(String(items[0].description), /demo · front.*unfinished · first try/);
+    assert.match(String(items[0]!.description), /demo · front.*unfinished · first try/);
     const files = await v.__test.recordings.getChildren(top[0]);
     assert.deepEqual(
       files.map((i) => v.__test.recordings.getTreeItem(i).label),
       ["back-11111111.mcap.partial", "front-0a1b2c3d.mcap"],
     );
-    await vscode.commands.executeCommand(items[0].command!.command, ...(items[0].command!.arguments ?? []));
+    await vscode.commands.executeCommand(items[0]!.command!.command, ...(items[0]!.command!.arguments ?? []));
     const p = await until("the session's panel", () => v.__test.panels().find((x) => x.paths.length === 2));
     const r = (await p.ready)!;
     await until("the page to draw", () => p.rendered);

@@ -169,7 +169,7 @@ function PortPanel({ list, index, props }: { list: PortList; index: number; prop
   const change = (f: SchemaFieldDescriptor, value: unknown) =>
     onUpdateSpec((prev) => {
       const ports = [...(prev[list] as Spec[])];
-      ports[index] = fitItem({ ...ctx, spec: prev }, object, withKey(ports[index], f.name, value));
+      ports[index] = fitItem({ ...ctx, spec: prev }, object, withKey(ports[index]!, f.name, value)); // port is there
       return fitHandlers({ ...prev, [list]: ports });
     });
   // Which handlers may run without it is in their table

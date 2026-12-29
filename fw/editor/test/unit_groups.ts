@@ -261,19 +261,19 @@ test("an actuator's watchdogs as they apply: the registered ones, overridden or 
   );
   assert.ok(typeof m !== "string");
   const block = (line: string) => parseGraph(HEAD + line + "edges: []\n", m).graph!.blocks[0];
-  assert.deepEqual(block("      w: { algorithm: W }\n").watchdogs, [{ port: "cmd", time: "200ms" }]);
-  assert.ok(block("      w: { algorithm: W }\n").actuator);
+  assert.deepEqual(block("      w: { algorithm: W }\n")!.watchdogs, [{ port: "cmd", time: "200ms" }]);
+  assert.ok(block("      w: { algorithm: W }\n")!.actuator);
   const b = block("      w: { algorithm: W, watchdog: { cmd: 0, trim: 50ms } }\n");
-  assert.deepEqual(b.watchdogs, [
+  assert.deepEqual(b!.watchdogs, [
     { port: "cmd", time: "0" },
     { port: "trim", time: "50ms" },
   ]);
   const a = block("      a: { algorithm: A }\n");
-  assert.ok(!a.actuator && a.watchdogs.length === 0, "an algorithm without SAFE_STOP is no actuator");
-  assert.equal(block("      d: { device: D }\n").actuate, null);
+  assert.ok(!a!.actuator && a!.watchdogs.length === 0, "an algorithm without SAFE_STOP is no actuator");
+  assert.equal(block("      d: { device: D }\n")!.actuate, null);
   const d = block("      d: { device: D, actuate: true }\n");
-  assert.equal(d.actuate, true);
-  assert.ok(d.kind === "device" && d.canRestart);
+  assert.equal(d!.actuate, true);
+  assert.ok(d!.kind === "device" && d!.canRestart);
 });
 
 test("a group folds into one node with the ports chosen for it and those joined outside; its tab has its blocks; its moves are theirs", () => {
@@ -352,23 +352,23 @@ test("a group folds into one node with the ports chosen for it and those joined 
     ["x", "loop:loop"],
   );
   const loop = folded.blocks[1];
-  assert.deepEqual([loop.x, loop.y, loop.box, loop.kind], [100, 40, "b", "loop"]);
+  assert.deepEqual([loop!.x, loop!.y, loop!.box, loop!.kind], [100, 40, "b", "loop"]);
   // a.joint is fed only from inside, e.spare is not chosen: neither is on it; a.stop and e.angle are joined to outside
   assert.deepEqual(
-    loop.inputs.map((p) => p.name),
+    loop!.inputs.map((p) => p.name),
     ["a.stop"],
   );
   assert.deepEqual(
-    loop.outputs.map((p) => p.name),
+    loop!.outputs.map((p) => p.name),
     ["e.angle"],
   );
   const chosen = foldGroups(graph, { loop: ["e.spare", "a.joint"] }).blocks[1];
   assert.deepEqual(
-    chosen.inputs.map((p) => p.name),
+    chosen!.inputs.map((p) => p.name),
     ["a.joint", "a.stop"],
   );
   assert.deepEqual(
-    chosen.outputs.map((p) => p.name),
+    chosen!.outputs.map((p) => p.name),
     ["e.angle", "e.spare"],
   );
   const pins = groupPins(graph, "loop", { loop: ["e.spare"] });
@@ -420,7 +420,7 @@ test("a group folds into one node with the ports chosen for it and those joined 
     blocks: [
       block("e", 100, 300, [], ["angle", "spare"]),
       block("a", 400, 40, ["joint", "stop"], []),
-      graph.blocks[2],
+      graph.blocks[2]!,
       k,
     ],
   };
@@ -440,7 +440,7 @@ test("a group folds into one node with the ports chosen for it and those joined 
     const node = foldGroups(now).blocks.find((b) => b.id === "loop:loop")!;
     return [node.x, node.y, ...now.blocks.flatMap((b) => [b.x, b.y])];
   });
-  assert.deepEqual(places[0].slice(0, 2), [700, 20], "where it was asked to be");
+  assert.deepEqual(places[0]!.slice(0, 2), [700, 20], "where it was asked to be");
   assert.deepEqual(places[1], places[0]);
   assert.deepEqual(places[2], places[0]);
 });
@@ -539,7 +539,7 @@ test("Auto layout in a group's tab: the same places each time, its corner where 
     unknown: false,
   });
   const blocks = parsed.graph.blocks.map((b) => {
-    const [inputs, outputs] = names[b.type.slice(b.type.lastIndexOf("/") + 1)];
+    const [inputs, outputs] = names[b.type.slice(b.type.lastIndexOf("/") + 1)]!;
     return { ...b, inputs: inputs.map((p) => port(p, "input")), outputs: outputs.map((p) => port(p, "output")) };
   });
   let now = groupOnly({ ...parsed.graph, blocks } as GraphView, "loop")!;

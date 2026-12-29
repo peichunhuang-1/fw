@@ -401,9 +401,9 @@ export function Canvas({
       graph.blocks.find((b) => b.id === id)?.box ?? graph.resources.find((r) => r.id === id)?.box ?? null;
     for (const e of graph.edges) {
       const box = boxOf(e.source);
-      if (box === null || box !== boxOf(e.target) || !auto[e.id] || dragged.has(e.source) || dragged.has(e.target))
-        continue;
-      out.set(box, [...(out.get(box) ?? []), auto[e.id]]);
+      const route = auto[e.id];
+      if (box === null || box !== boxOf(e.target) || !route || dragged.has(e.source) || dragged.has(e.target)) continue;
+      out.set(box, [...(out.get(box) ?? []), route]);
     }
     return out;
   }, [graph, auto, draggedKey]);
@@ -549,7 +549,7 @@ export function Canvas({
 
   const only = useMemo(() => {
     const on = nodes.filter((n) => n.selected);
-    return on.length === 1 && selectedBoxes.size === 0 && selectedGroups.size === 0 ? on[0] : null;
+    return on.length === 1 && selectedBoxes.size === 0 && selectedGroups.size === 0 ? on[0]! : null;
   }, [nodes, selectedBoxes, selectedGroups]);
   const onlyGroup =
     selectedGroups.size === 1 && selectedBoxes.size === 0 && !nodes.some((n) => n.selected)

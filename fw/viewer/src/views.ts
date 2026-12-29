@@ -1,5 +1,5 @@
 // What the replay page is sent, built from a replay without VS Code
-import * as path from "node:path";
+import { recordingName } from "../../shared/recording";
 import { stateJson, STATUS_NAMES } from "./core/bt";
 import type { Replay } from "./core/replay";
 import type { BlockView, ChannelView, FileView, StateView, ToPage } from "./protocol";
@@ -50,11 +50,11 @@ export function initView(r: Replay, paths: string[]): Extract<ToPage, { op: "ini
         .filter((t) => t.clockBack)
         .slice(0, MARKS)
         .map((t) => rel(t.stamp)),
-      completions: b.bt.completions.slice(0, MARKS).map((c) => ({ t: rel(c.stamp), result: STATUS_NAMES[c.result] })),
+      completions: b.bt.completions.slice(0, MARKS).map((c) => ({ t: rel(c.stamp), result: STATUS_NAMES[c.result]! })), // SUCCESS or FAILURE
       ticks: b.bt.ticks.length,
     };
   });
-  const title = paths.length === 1 ? path.basename(paths[0]) : path.basename(path.dirname(paths[0]));
+  const title = recordingName(paths);
   return {
     op: "init",
     title,
