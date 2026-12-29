@@ -1,6 +1,6 @@
 # 測試 `fw_sim_lockstep` 偶發失敗：run `e` 收到的讀值晚了 1.38 s
 
-> 狀態：**未查明（2026-12-20）**。CI 出現一次，本機 140 次未重現。測試的觀察端收到的第一筆讀值是 1392 ms（應為 12 ms）；世界與框都沒有回報遺失，其他檢查都通過。先加上診斷：讀值不同時印出兩次執行的整串時間戳記、是否倒退、世界與 `ctl` 的 log；CI 的 C++ 測試失敗時上傳各測試 scratch 目錄的 log（artifact `ctest-logs-<arch>`）。下次出現時由此判斷。
+> 狀態：**未查明（2026-12-20；2026-12-29 第二次出現，見文末）**。CI 出現一次，本機 140 次未重現。測試的觀察端收到的第一筆讀值是 1392 ms（應為 12 ms）；世界與框都沒有回報遺失，其他檢查都通過。先加上診斷：讀值不同時印出兩次執行的整串時間戳記、是否倒退、世界與 `ctl` 的 log；CI 的 C++ 測試失敗時上傳各測試 scratch 目錄的 log（artifact `ctest-logs-<arch>`）。下次出現時由此判斷。
 
 ## 現象
 
@@ -27,3 +27,21 @@ run `e`（[2026-12-19-sim-first-data-before-match](2026-12-19-sim-first-data-bef
 - `docker/test.sh`：有 `/logs` 目錄且 ctest 失敗時，複製 `LastTest.log` 與各測試 `*_scratch/*.log`。
 - `.github/workflows/ci.yml`：C++ 測試失敗時上傳上述 log（artifact `ctest-logs-<arch>`，保留 14 天）。
 - 本機驗證：故意讓 run `e` 的比較失敗，輸出如上，`/logs` 中有 `fw_sim_lockstep_scratch/{a..e}.{world,plan,ctl}.log` 與 `LastTest.log`。
+
+## 第二次出現（2026-12-29）
+
+本機 `docker/stress.sh`（2 核、兩項並行、每項 10 次）跑 PR3（nlohmann/json，分支 `feat/nlohmann-json`）時，`fw_sim_lockstep` 第 5 次失敗，這次是 run `b`（抖動、世界以 realtime 開啟、由 hello 改為 lockstep）：
+
+```text
+FAIL: the same readings in both runs:
+they part at reading 0 of 120/120: [((12000000, ...), (22000000, ...)), ((22000000, ...), (32000000, ...)), ...]
+stamps going back: a [], b []
+```
+
+上次加的診斷派上用場：
+
+- run `b` 的觀察者收到的第一筆是 22 ms（應為 12 ms），之後每 10 ms 一筆、與 run `a` 整段錯開一筆；時間戳記沒有倒退，不是前一個 run 留下的讀值。
+- 世界與 `ctl` 的 log 沒有遺失回報；`b.world.log` 依序是 `mode: realtime -> lockstep`、`start`（epoch 1）、兩個 hello、reset（epoch 2）。
+- 與 run `e` 那次同型：只有觀察者的讀值整段晚了，世界與框照協定前進。這次只晚一筆，較像觀察者（測試自己的節點）晚收到第一筆，而非框或世界少走一步。
+
+與 PR3 的關係：PR3 把 `src/ros/sim_world.cpp` 讀世界訊息的程式從 yaml-cpp 改成 nlohmann，但對合法訊息走的判斷相同（`proto` 比的是 "1"、`epoch` 與 `sent` 是 mock 給的整數）。單獨壓測 `stress.sh 30 -R '^fw_sim_lockstep$'`：PR3 分支 30 次、`main`（`14b3f68`）30 次，皆通過。仍未查明；下一步可在觀察者訂閱配對後才讓框開始（或記下觀察者的配對時間），看第一筆是否還會晚。
