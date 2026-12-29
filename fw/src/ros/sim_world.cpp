@@ -18,11 +18,11 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
 #include <std_msgs/msg/string.hpp>
-#include <yaml-cpp/yaml.h>
 
 #include "fw/robot_file.hpp"
 #include "fw/robot_hardware.hpp"
 #include "fw/sim_protocol.hpp"
+#include "../json.hpp"
 #include "../text.hpp"
 
 #ifndef FW_VERSION
@@ -67,7 +67,14 @@ WorldSubscriptions subscribe_world(rclcpp::Node& node, std::function<void(const 
     return s;
 }
 
-std::string str(const YAML::Node& n) { return n && n.IsScalar() ? n.Scalar() : std::string(); }
+using internal::Json;
+using internal::list_of;
+using internal::member;
+using internal::need_num;
+using internal::parse_json;
+
+// A member as a text: a string as it is, a number as JSON writes it, else empty
+std::string str(const Json& j, const char* key) { return internal::text_of(j, key); }
 
 std::string list(const std::vector<std::string>& v) {
     std::string s;
@@ -78,18 +85,19 @@ std::string list(const std::vector<std::string>& v) {
 }  // namespace
 
 std::string check_world(const std::string& world_json, GraphSpec& g) {
-    YAML::Node w;
-    try {
-        w = YAML::Load(world_json);
-    } catch (const YAML::Exception& e) { return std::string("the world's /fw_sim/world is not JSON: ") + e.what(); }
-    if (!w.IsMap() || str(w["op"]) != "world") return "the world's /fw_sim/world is not a world message (op: world)";
-    if (str(w["proto"]) != std::to_string(kProto))
+    std::string not_json;
+    const auto parsed = parse_json(world_json, &not_json);
+    if (!parsed) return "the world's /fw_sim/world is not JSON: " + not_json;
+    const Json& w = *parsed;
+    if (!w.is_object() || str(w, "op") != "world")
+        return "the world's /fw_sim/world is not a world message (op: world)";
+    if (str(w, "proto") != std::to_string(kProto))
         return "the world speaks protocol proto " +
-               (str(w["proto"]).empty() ? std::string("(none)") : str(w["proto"])) + " and this fw speaks proto " +
+               (str(w, "proto").empty() ? std::string("(none)") : str(w, "proto")) + " and this fw speaks proto " +
                std::to_string(kProto) + " (sim-protocol.md)";
-    if (str(w["ros_distro"]) != FW_ROS_DISTRO)
+    if (str(w, "ros_distro") != FW_ROS_DISTRO)
         return "the world runs on ROS " +
-               (str(w["ros_distro"]).empty() ? std::string("(none)") : str(w["ros_distro"])) +
+               (str(w, "ros_distro").empty() ? std::string("(none)") : str(w, "ros_distro")) +
                " and this fw is built for ROS " FW_ROS_DISTRO ": start the world with ROS " FW_ROS_DISTRO
                "'s libraries (sim-protocol.md, the ROS distribution)";
     if (!g.sim) return "the graph has no sim target (sim:, or a block bound to the world)";
@@ -98,20 +106,18 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     // The mode is not checked here: the world takes the graph's from the box's hello (SimWorld::mode_taken)
 
     // The robot it drives: the one the graph or --instance names, else the world's only one of its kind
-    YAML::Node chosen;
-    bool found = false;
+    const Json* found = nullptr;
     std::vector<std::string> all, same;
-    if (w["instances"] && w["instances"].IsSequence())
-        for (const auto& i : w["instances"]) {
-            const std::string ns = str(i["ns"]);
-            all.push_back(ns + " (" + str(i["robot"]) + ")");
-            if (str(i["robot"]) == robot.kind) same.push_back(ns);
-            if (!robot.instance.empty() && ns == robot.instance) chosen.reset(i), found = true;
-        }
+    for (const auto& i : list_of(w, "instances")) {
+        const std::string ns = str(i, "ns");
+        all.push_back(ns + " (" + str(i, "robot") + ")");
+        if (str(i, "robot") == robot.kind) same.push_back(ns);
+        if (!robot.instance.empty() && ns == robot.instance) found = &i;
+    }
     if (!robot.instance.empty()) {
         if (!found) return "the world has no robot '" + robot.instance + "' (it has " + list(all) + ")";
-        if (str(chosen["robot"]) != robot.kind)
-            return "the world's '" + robot.instance + "' is a " + str(chosen["robot"]) + ", and the graph drives a " +
+        if (str(*found, "robot") != robot.kind)
+            return "the world's '" + robot.instance + "' is a " + str(*found, "robot") + ", and the graph drives a " +
                    robot.kind;
     } else {
         if (same.empty()) return "the world has no " + robot.kind + " (it has " + list(all) + ")";
@@ -119,23 +125,22 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
             return "the world has several " + robot.kind + ": " + list(same) + "; name one (robots: " + robot.name +
                    ": { instance } in the graph, or fw launch --instance)";
         robot.instance = same[0];
-        for (const auto& i : w["instances"])
-            if (str(i["ns"]) == robot.instance) chosen.reset(i);
+        for (const auto& i : list_of(w, "instances"))
+            if (str(i, "ns") == robot.instance) found = &i;
     }
-    const auto version = chosen["fw_robot"].as<int>(0);
+    const Json& chosen = *found;  // one of w's instances: same[0] is one
+    const auto version = internal::num_or<int>(chosen, "fw_robot", 0);
     if (version < sim_protocol::fw_robot_oldest || version > sim_protocol::fw_robot)
-        return "the world's '" + robot.instance + "' is described with fw_robot " + str(chosen["fw_robot"]) +
+        return "the world's '" + robot.instance + "' is described with fw_robot " + str(chosen, "fw_robot") +
                "; this fw reads fw_robot " + std::to_string(sim_protocol::fw_robot_oldest) + " to " +
                std::to_string(sim_protocol::fw_robot);
-    // Its hardware: as its robot.yaml writes it; none and {} are the same. Read as robot.yaml is.
+    // Its hardware: as its robot.yaml writes it; none and {} are the same. Read as robot.yaml is: a robot file whose
+    // hardware is the world's JSON, which YAML reads as it is (a flow mapping; strings in double quotes)
     {
-        YAML::Emitter out;
-        out << YAML::BeginMap << YAML::Key << "fw_robot" << YAML::Value << sim_protocol::fw_robot << YAML::Key << "name"
-            << YAML::Value << (robot.kind.empty() ? std::string("robot") : robot.kind);
-        if (chosen["hardware"] && chosen["hardware"].IsMap())
-            out << YAML::Key << "hardware" << YAML::Value << chosen["hardware"];
-        out << YAML::EndMap;
-        auto r = parse_robot_text(out.c_str(), "the world's '" + robot.instance + "'");
+        std::string text = "fw_robot: " + std::to_string(sim_protocol::fw_robot) +
+                           "\nname: " + json_string(robot.kind.empty() ? std::string("robot") : robot.kind) + "\n";
+        if (member(chosen, "hardware").is_object()) text += "hardware: " + member(chosen, "hardware").dump() + "\n";
+        auto r = parse_robot_text(text, "the world's '" + robot.instance + "'");
         if (!r.robot)
             return "the world's '" + robot.instance +
                    "' hardware: " + (r.errors.empty() ? std::string("cannot be read") : r.errors[0]);
@@ -147,23 +152,26 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
         auto rel = [&](const std::string& t, const std::string& fallback) {
             return t.rfind(prefix, 0) == 0 ? t.substr(prefix.size()) : fallback;
         };
-        if (chosen["sensors"] && chosen["sensors"].IsMap())
-            for (const auto& kv : chosen["sensors"]) {
-                const std::string n = kv.first.Scalar(), kind = str(kv.second["kind"]);
-                robot.resources[n] = {kind, str(kv.second["type"]), rel(str(kv.second["topic"]), n), false};
-                if (kind == "camera" || kind == "depth")
-                    robot.resources[n + "/camera_info"] = {"camera_info", "sensor_msgs/msg/CameraInfo",
-                                                           n + "/camera_info", false};
-            }
-        if (chosen["actuators"] && chosen["actuators"].IsMap())
-            for (const auto& kv : chosen["actuators"]) {
-                const std::string n = kv.first.Scalar(), kind = str(kv.second["kind"]);
-                robot.resources[n] = {kind, str(kv.second["type"]), rel(str(kv.second["topic"]), n + "/cmd"), true};
-            }
-        if (chosen["truth"] && chosen["truth"].IsMap())
-            for (const auto& kv : chosen["truth"])
-                robot.resources["truth/" + kv.first.Scalar()] = {
-                    "truth", "nav_msgs/msg/Odometry", rel(str(kv.second), "truth/" + kv.first.Scalar()), false};
+        // The members of an object member of the instance (sensors, actuators, truth); none when it is not one
+        auto each = [&](const char* group, auto&& f) {
+            const Json& o = member(chosen, group);
+            if (o.is_object())
+                for (auto kv = o.begin(); kv != o.end(); ++kv) f(kv.key(), kv.value());
+        };
+        each("sensors", [&](const std::string& n, const Json& v) {
+            const std::string kind = str(v, "kind");
+            robot.resources[n] = {kind, str(v, "type"), rel(str(v, "topic"), n), false};
+            if (kind == "camera" || kind == "depth")
+                robot.resources[n + "/camera_info"] = {"camera_info", "sensor_msgs/msg/CameraInfo", n + "/camera_info",
+                                                       false};
+        });
+        each("actuators", [&](const std::string& n, const Json& v) {
+            robot.resources[n] = {str(v, "kind"), str(v, "type"), rel(str(v, "topic"), n + "/cmd"), true};
+        });
+        each("truth", [&](const std::string& n, const Json& v) {
+            const std::string topic = v.is_string() ? v.get<std::string>() : std::string();
+            robot.resources["truth/" + n] = {"truth", "nav_msgs/msg/Odometry", rel(topic, "truth/" + n), false};
+        });
         robot.described = true;
         std::set<std::string> unknown;
         for (const auto& b : g.blocks)
@@ -180,8 +188,7 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
 
     // What the graph binds is what the world built
     auto kind_in = [&](const char* group, const std::string& name) -> std::string {
-        const auto n = chosen[group];
-        return n && n.IsMap() && n[name] ? str(n[name]["kind"]) : std::string();
+        return str(member(member(chosen, group), name), "kind");
     };
     std::set<std::string> missing;
     for (const auto& b : g.blocks) {
@@ -194,8 +201,8 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
             const auto& r = it->second;
             std::string have;
             if (r.kind == "truth") {
-                const auto t = chosen["truth"];
-                if (!t || !t.IsMap() || !t[res.substr(6)]) missing.insert("'" + res + "' (block '" + b.name + "')");
+                if (!internal::has(member(chosen, "truth"), res.substr(6)))
+                    missing.insert("'" + res + "' (block '" + b.name + "')");
                 continue;
             }
             if (r.kind == "camera_info") {
@@ -224,10 +231,16 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
 struct SimWorld::Impl {
     // "sent" of reset and step: how many messages the world published on each topic since the epoch began
     using Sent = std::map<std::string, std::uint64_t>;
-    static std::optional<Sent> sent_of(const YAML::Node& m) {
-        if (!m["sent"] || !m["sent"].IsMap()) return std::nullopt;
+    // Throws (std::runtime_error) on a count that is not one: the message is not read
+    static std::optional<Sent> sent_of(const Json& m) {
+        const Json& sent = member(m, "sent");
+        if (!sent.is_object()) return std::nullopt;
         Sent out;
-        for (const auto& kv : m["sent"]) out[kv.first.Scalar()] = kv.second.as<std::uint64_t>();
+        for (auto kv = sent.begin(); kv != sent.end(); ++kv) {
+            if (!internal::fits<std::uint64_t>(kv.value()))
+                throw std::runtime_error("sent: '" + kv.key() + "' is not a count");
+            out[kv.key()] = kv.value().get<std::uint64_t>();
+        }
         return out;
     }
 
@@ -268,18 +281,17 @@ struct SimWorld::Impl {
     Container* waiting = nullptr;
 
     void on_step(const std::string& text) {
-        YAML::Node m;
-        try {
-            m = YAML::Load(text);
-        } catch (const YAML::Exception&) { return; }
-        if (!m.IsMap() || str(m["proto"]) != std::to_string(kProto) || str(m["op"]) != "step") return;
+        const auto parsed = parse_json(text);
+        if (!parsed) return;
+        const Json& m = *parsed;
+        if (str(m, "proto") != std::to_string(kProto) || str(m, "op") != "step") return;
         Step st;
         try {
-            st.epoch = m["epoch"].as<std::int64_t>();
-            st.k = m["k"].as<std::int64_t>();
-            st.t_ns = m["t_ns"].as<std::int64_t>();
+            st.epoch = need_num<std::int64_t>(m, "epoch");
+            st.k = need_num<std::int64_t>(m, "k");
+            st.t_ns = need_num<std::int64_t>(m, "t_ns");
             st.sent = sent_of(m).value_or(Sent{});
-        } catch (const YAML::Exception&) { return; }
+        } catch (const std::runtime_error&) { return; }
         std::lock_guard<std::mutex> l(mu);
         step = std::move(st);
         ++steps;
@@ -316,18 +328,17 @@ struct SimWorld::Impl {
         hello_pub->publish(m);
     }
     void control(const std::string& text) {
-        YAML::Node c;
-        try {
-            c = YAML::Load(text);
-        } catch (const YAML::Exception&) { return; }
-        if (!c.IsMap() || str(c["proto"]) != std::to_string(kProto) || !c["epoch"]) return;
+        const auto parsed = parse_json(text);
+        if (!parsed) return;
+        const Json& c = *parsed;
+        if (str(c, "proto") != std::to_string(kProto) || !internal::has(c, "epoch")) return;
         std::int64_t e = 0;
         std::optional<Sent> sent;
         try {
-            e = c["epoch"].as<std::int64_t>();
+            e = need_num<std::int64_t>(c, "epoch");
             sent = sent_of(c);
-        } catch (const YAML::Exception&) { return; }
-        const std::string op = str(c["op"]);
+        } catch (const std::runtime_error&) { return; }
+        const std::string op = str(c, "op");
         std::function<void()> w;
         {
             std::lock_guard<std::mutex> l(mu);
@@ -418,11 +429,11 @@ std::string SimWorld::connect(GraphSpec& g, std::chrono::milliseconds timeout) {
     auto why = check_world(w, g);
     if (why.empty()) {
         im.ns = g.sim_robot()->instance;  // check_world: there is one, and it chose the instance
-        try {
-            const auto n = YAML::Load(w)["epoch"];
+        // check_world read it: it is JSON
+        if (const auto n = parse_json(w); n && internal::fits<std::int64_t>(member(*n, "epoch"))) {
             std::lock_guard<std::mutex> l(im.mu);
-            if (n) im.epoch = std::max(im.epoch, n.as<std::int64_t>());
-        } catch (const YAML::Exception&) {}
+            im.epoch = std::max(im.epoch, member(*n, "epoch").get<std::int64_t>());
+        }
     }
     return why;
 }
@@ -439,13 +450,13 @@ std::string SimWorld::mode_taken(std::chrono::milliseconds timeout) {
     std::unique_lock<std::mutex> l(im.mu);
     std::string runs;
     const bool ok = im.cv.wait_for(l, timeout, [&] {  // the world's message is kept current (subscribe_world)
-        try {
-            const auto w = YAML::Load(im.world);
-            runs = str(w["mode"]);
-            if (runs != im.mode) return false;
-            if (w["epoch"]) im.epoch = std::max(im.epoch, w["epoch"].as<std::int64_t>());  // into lockstep: a new one
-            return true;
-        } catch (const YAML::Exception&) { return false; }
+        const auto w = parse_json(im.world);
+        if (!w) return false;
+        runs = str(*w, "mode");
+        if (runs != im.mode) return false;
+        if (internal::fits<std::int64_t>(member(*w, "epoch")))  // into lockstep: a new one
+            im.epoch = std::max(im.epoch, member(*w, "epoch").get<std::int64_t>());
+        return true;
     });
     if (ok) return "";
     return "the world runs " + (runs.empty() ? std::string("(no mode)") : runs) + " and did not take the graph's " +

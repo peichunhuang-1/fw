@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(fw VERSION 0.3.1 LANGUAGES CXX)
+project(fw VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -94,8 +94,16 @@ if(TARGET yaml-cpp::yaml-cpp)
 else()
   set(FW_YAML_TARGET yaml-cpp)
 endif()
+# JSON that fw reads (src/json.hpp): nlohmann/json, header-only and included in .cpp files only, so nothing of it is in
+# fw's headers, its ABI or the .deb's Depends. 3.10.5 is Ubuntu 22.04's (nlohmann-json3-dev); macOS: brew
+find_package(nlohmann_json 3.10 QUIET)
+if(NOT nlohmann_json_FOUND)
+  message(FATAL_ERROR "fw needs nlohmann/json 3.10 or later (reading JSON): apt install nlohmann-json3-dev, or brew install nlohmann-json")
+endif()
+set(FW_JSON_TARGET nlohmann_json::nlohmann_json)
+
 add_library(fw_graph SHARED src/graph_file.cpp src/subgraph_file.cpp src/robot_file.cpp src/tree_file.cpp src/package_index.cpp src/package_deps.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/robot_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
-target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
+target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET} ${FW_JSON_TARGET})
 
 # BT.CPP XML import / export: tinyxml2 (Humble's tinyxml2_vendor depends on libtinyxml2-dev; macOS:
 # brew), only in the fw tool, so fw_graph, fw_container and block libraries do not need it
@@ -106,7 +114,7 @@ if(NOT FW_TINYXML2_INCLUDE_DIR OR NOT FW_TINYXML2_LIBRARY)
 endif()
 add_library(fw_bt_xml STATIC src/bt_xml.cpp)
 target_include_directories(fw_bt_xml PRIVATE ${FW_TINYXML2_INCLUDE_DIR})
-target_link_libraries(fw_bt_xml PUBLIC fw_graph PRIVATE ${FW_YAML_TARGET} ${FW_TINYXML2_LIBRARY})
+target_link_libraries(fw_bt_xml PUBLIC fw_graph PRIVATE ${FW_YAML_TARGET} ${FW_JSON_TARGET} ${FW_TINYXML2_LIBRARY})
 target_compile_options(fw_bt_xml PRIVATE ${FW_WARNING_FLAGS})
 
 # Stage 1: standalone Doxygen XML + registration doc engine and host generator (zero circular dependency with fw CLI).
@@ -116,7 +124,7 @@ if(NOT FW_DOXYGEN_EXECUTABLE)
 endif()
 add_library(fw_doc_engine STATIC src/doc_engine.cpp)
 target_include_directories(fw_doc_engine PRIVATE ${FW_TINYXML2_INCLUDE_DIR})
-target_link_libraries(fw_doc_engine PRIVATE ${FW_TINYXML2_LIBRARY})
+target_link_libraries(fw_doc_engine PRIVATE ${FW_TINYXML2_LIBRARY} ${FW_JSON_TARGET})
 target_compile_options(fw_doc_engine PRIVATE ${FW_WARNING_FLAGS})
 target_compile_definitions(fw_doc_engine PRIVATE FW_DOXYGEN_EXECUTABLE="${FW_DOXYGEN_EXECUTABLE}")
 
@@ -212,7 +220,7 @@ add_executable(fw
 )
 add_executable(fw::fw ALIAS fw)
 add_dependencies(fw fw_builtin_docs)
-target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec fw_doc_engine ${FW_YAML_TARGET})
+target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec fw_doc_engine ${FW_YAML_TARGET} ${FW_JSON_TARGET})
 target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")
 # The base image fw new names: the release of this fw on the registry. FW_IMAGE_TAG is the version's tag
 # (docker/package.sh sets it for a pre-release, 0.2.0-rc.1); not a cached default, so a new version is not left behind
@@ -246,7 +254,7 @@ endforeach()
 target_include_directories(fw PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/fw_generated)
 # fw_agent: the parameter files' only writer; started by whoever needs it
 add_executable(fw_agent tools/fw_agent.cpp)
-target_link_libraries(fw_agent PRIVATE fw_graph ${FW_YAML_TARGET})
+target_link_libraries(fw_agent PRIVATE fw_graph ${FW_JSON_TARGET})  # the parameter files through fw_graph
 # The ROS distribution fw is built for: what fw check, fw new, fw_container and a box's sim hello say and compare
 set(FW_ROS_DISTRO "$ENV{ROS_DISTRO}")
 if(FW_ROS_DISTRO)
@@ -287,7 +295,7 @@ if(rclcpp_lifecycle_FOUND)
                              ${geometry_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
   fw_link_unique(fw_ros PUBLIC fw_core ${rclcpp_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES}
                         ${tf2_msgs_LIBRARIES} ${geometry_msgs_LIBRARIES} ${diagnostic_msgs_LIBRARIES})
-  fw_link_unique(fw_ros PRIVATE mcap_vendor::mcap ament_index_cpp::ament_index_cpp ${FW_YAML_TARGET} fw_graph)  # robot.yaml, robot:// (sim_world.cpp)
+  fw_link_unique(fw_ros PRIVATE mcap_vendor::mcap ament_index_cpp::ament_index_cpp ${FW_JSON_TARGET} fw_graph)  # robot.yaml and robot:// through fw_graph, the world's JSON (sim_world.cpp)
   # the simulator protocol's message types (sim_types.cpp)
   target_include_directories(fw_ros PRIVATE ${sensor_msgs_INCLUDE_DIRS} ${nav_msgs_INCLUDE_DIRS})
   fw_link_unique(fw_ros PRIVATE ${sensor_msgs_LIBRARIES} ${nav_msgs_LIBRARIES})
@@ -583,11 +591,15 @@ if(BUILD_TESTING)
   add_executable(test_damaged_files tests/test_damaged_files.cpp)
   target_link_libraries(test_damaged_files PRIVATE fw_graph fw_bt_xml fw_rec ${FW_MCAP_TARGET})
   add_test(NAME damaged_files COMMAND test_damaged_files ${CMAKE_CURRENT_SOURCE_DIR})
+  add_executable(test_json tests/test_json.cpp)  # src/json.hpp: how fw reads JSON
+  target_link_libraries(test_json PRIVATE ${FW_JSON_TARGET})
+  target_compile_options(test_json PRIVATE ${FW_WARNING_FLAGS})
+  add_test(NAME json COMMAND test_json)
   add_executable(test_pending tests/test_pending.cpp)
   target_link_libraries(test_pending PRIVATE fw_graph)
   add_test(NAME pending COMMAND test_pending)
   add_executable(test_agent tests/test_agent.cpp)
-  target_link_libraries(test_agent PRIVATE fw_graph ${FW_YAML_TARGET})
+  target_link_libraries(test_agent PRIVATE fw_graph ${FW_YAML_TARGET} ${FW_JSON_TARGET})
   target_compile_definitions(test_agent PRIVATE FW_BIN_DIR="$<TARGET_FILE_DIR:fw>"
                              FW_AGENT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/agent_messages.json")
   add_dependencies(test_agent fw fw_agent)

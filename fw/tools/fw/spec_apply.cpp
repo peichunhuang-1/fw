@@ -95,63 +95,46 @@ void add_build_edits(const BuildNeeds& needs, const std::vector<BuildFileChange>
 namespace {
 std::string joined_csv(const std::vector<std::string>& items) { return joined(items, ","); }
 
-bool yaml_equal(const YAML::Node& a, const YAML::Node& b) {
-    if (a.Type() != b.Type()) return false;
-    switch (a.Type()) {
-        case YAML::NodeType::Null:
-        case YAML::NodeType::Undefined: return true;
-        case YAML::NodeType::Scalar: {
-            if (a.Scalar() == b.Scalar()) return true;
-            // Compare unquoted JSON numbers numerically (e.g. 0 vs 0.0, 1 vs 1.0)
-            if (a.Tag() != "!" && b.Tag() != "!" && json_number(a.Scalar()) && json_number(b.Scalar())) {
-                try {
-                    return std::stod(a.Scalar()) == std::stod(b.Scalar());
-                } catch (...) {}
-            }
-            return false;
+// Two documents mean the same: objects with the same names, in any order, and the same values; arrays item by item; a
+// number by its value (0 and 0.0 are one, Json's ==)
+bool same_meaning(const Json& a, const Json& b) {
+    if (a.is_object() && b.is_object()) {
+        if (a.size() != b.size()) return false;
+        for (auto kv = a.begin(); kv != a.end(); ++kv) {
+            const Json* o = find_member(b, kv.key());
+            if (!o || !same_meaning(kv.value(), *o)) return false;
         }
-        case YAML::NodeType::Sequence:
-            if (a.size() != b.size()) return false;
-            for (std::size_t i = 0; i < a.size(); ++i)
-                if (!yaml_equal(a[i], b[i])) return false;
-            return true;
-        case YAML::NodeType::Map: {
-            if (a.size() != b.size()) return false;
-            for (const auto& kv : a) {
-                const std::string k = kv.first.Scalar();
-                if (!b[k] || !yaml_equal(kv.second, b[k])) return false;
-            }
-            return true;
-        }
+        return true;
     }
-    return false;
+    if (a.is_array() && b.is_array()) {
+        if (a.size() != b.size()) return false;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (!same_meaning(a[i], b[i])) return false;
+        return true;
+    }
+    return a == b;
 }
 
-// Normalize a spec_json() document to compare two specs by meaning: ignore file & hints, and normalize unordered
-// port/handler collections by their identity keys while preserving field/constant/value order.
-YAML::Node normalize_spec_node(const std::string& json_text) {
-    YAML::Node root = YAML::Load(json_text);
-    if (!root.IsMap()) return root;
-    root.remove("file");
-    root.remove("hints");
+// A spec_json() document to compare two specs by meaning (same_meaning): file and
+// hints left out, and the ports and handlers, whose order means nothing, keyed by what names them; the order of
+// fields, constants and values is kept. None when the text is not JSON, which is equal to nothing
+std::optional<Json> normalize_spec_node(const std::string& json_text) {
+    auto root = parse_json(json_text);
+    if (!root || !root->is_object()) return root;
+    root->erase("file");
+    root->erase("hints");
     for (const char* key : {"inputs", "outputs", "resources", "calls", "serves"}) {
-        if (root[key] && root[key].IsSequence()) {
-            YAML::Node by_name(YAML::NodeType::Map);
-            for (const YAML::Node& item : root[key]) {
-                if (item.IsMap() && item["name"]) by_name[item["name"].Scalar()] = YAML::Clone(item);
-            }
-            root[key] = by_name;
-        }
+        if (!member(*root, key).is_array()) continue;
+        Json by_name = Json::object();
+        for (const auto& item : list_of(*root, key))
+            if (member(item, "name").is_string()) by_name[need_str(item, "name")] = item;
+        (*root)[key] = std::move(by_name);
     }
-    if (root["handlers"] && root["handlers"].IsSequence()) {
-        YAML::Node by_key(YAML::NodeType::Map);
-        for (const YAML::Node& h : root["handlers"]) {
-            if (h.IsMap() && h["kind"]) {
-                const std::string k = h["kind"].Scalar() + ":" + (h["method"] ? h["method"].Scalar() : "");
-                by_key[k] = YAML::Clone(h);
-            }
-        }
-        root["handlers"] = by_key;
+    if (member(*root, "handlers").is_array()) {
+        Json by_key = Json::object();
+        for (const auto& h : list_of(*root, "handlers"))
+            if (member(h, "kind").is_string()) by_key[need_str(h, "kind") + ":" + str_or(h, "method")] = h;
+        (*root)["handlers"] = std::move(by_key);
     }
     return root;
 }
@@ -277,9 +260,9 @@ void classify_edit(const Shown& old_shown, const std::string& file_text, const S
 
     // Semantic no-op -> 0 edits, level "auto"
     if (renames.empty()) {
-        const YAML::Node old_norm = normalize_spec_node(old_shown.spec);
-        const YAML::Node new_norm = normalize_spec_node(spec_json(new_view));
-        if (yaml_equal(old_norm, new_norm)) {
+        const auto old_norm = normalize_spec_node(old_shown.spec);
+        const auto new_norm = normalize_spec_node(spec_json(new_view));
+        if (old_norm && new_norm && same_meaning(*old_norm, *new_norm)) {
             plan.level = "auto";
             is_noop = true;
             return;
@@ -484,42 +467,42 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
     };
 
     if (stdin_files) {
-        YAML::Node env;
-        try {
-            env = YAML::Load(text);
-        } catch (const YAML::Exception& e) {
-            refuse(plan, "", fmt("--stdin-files: not JSON: %s", e.what()));
+        std::string why;
+        const auto parsed = parse_json(text, &why);
+        if (!parsed) {
+            refuse(plan, "", "--stdin-files: not JSON: " + why);
             return emit(1);
         }
-        std::string why;
-        if (!env.IsMap() || !env["spec"]) {
+        const Json& env = *parsed;
+        if (!has(env, "spec")) {
             refuse(plan, "", "--stdin-files reads {\"spec\": {...}, \"files\": {...}, \"renames\": [...]}");
             return emit(1);
         }
-        if (env["files"] && !read_files_map(env["files"], resolved_root, unsaved, why)) {
+        if (has(env, "files") && !read_files_map(member(env, "files"), resolved_root, unsaved, why)) {
             refuse(plan, "", "--stdin-files: " + why);
             return emit(1);
         }
-        if (env["renames"] && env["renames"].IsSequence()) {
-            for (const auto& rn : env["renames"]) {
-                if (!rn.IsMap() || !rn["from"] || !rn["to"]) {
-                    refuse(plan, "", "--stdin-files: each rename must be {\"from\": ..., \"to\": ...}");
-                    return emit(1);
-                }
-                renames.push_back({rn["from"].as<std::string>(), rn["to"].as<std::string>()});
-            }
-        }
-        block.unsaved_files = structure.unsaved_files = unsaved;
-        ok = parse_spec_node(env["spec"], block, structure, is_block, out);
-    } else {
-        YAML::Node doc;
-        try {
-            doc = YAML::Load(text);
-        } catch (const YAML::Exception& e) {
-            refuse(plan, "", fmt("not valid YAML/JSON: %s", e.what()));
+        if (has(env, "renames") && !member(env, "renames").is_array()) {
+            refuse(plan, "", "--stdin-files: renames is a list of {\"from\": ..., \"to\": ...}");
             return emit(1);
         }
-        ok = parse_spec_node(doc, block, structure, is_block, out);
+        for (const auto& rn : list_of(env, "renames")) {
+            if (!member(rn, "from").is_string() || !member(rn, "to").is_string()) {
+                refuse(plan, "", "--stdin-files: each rename must be {\"from\": ..., \"to\": ...}");
+                return emit(1);
+            }
+            renames.push_back({need_str(rn, "from"), need_str(rn, "to")});
+        }
+        block.unsaved_files = structure.unsaved_files = unsaved;
+        ok = parse_spec_node(member(env, "spec"), block, structure, is_block, out);
+    } else {
+        std::string why;
+        const auto doc = parse_json(text, &why);
+        if (!doc) {
+            refuse(plan, "", "the spec is not JSON: " + why);
+            return emit(1);
+        }
+        ok = parse_spec_node(*doc, block, structure, is_block, out);
     }
 
     if (!ok) {

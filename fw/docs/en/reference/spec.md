@@ -49,7 +49,9 @@ FW_REGISTER_ALGORITHM(Smooth,
 
 ## The envelope (`spec`)
 
-A spec is one JSON object. Each kind can have the keys below; a key on another kind is an error. `fw spec schema` lists this table too.
+A spec is one JSON object, read as strict JSON (RFC 8259): a comment, a trailing comma or a string in single quotes is an error. Each kind can have the keys below; a key on another kind is an error. `fw spec schema` lists this table too.
+
+A number is written into the C++ as the shortest text that reads back as the same number: `1.50` is written `1.5`, and `1e3` is written `1000.0`. A whole number is written as it is given.
 
 | Key | For | Meaning |
 |---|---|---|

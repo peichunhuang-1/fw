@@ -49,7 +49,9 @@ FW_REGISTER_ALGORITHM(Smooth,
 
 ## 外層（`spec`）
 
-一份 spec 是一個 JSON 物件。各 kind 能用的鍵如下，用在別的 kind 是錯誤；`fw spec schema` 也列出這張表。
+一份 spec 是一個 JSON 物件，以嚴格的 JSON（RFC 8259）讀取：註解、結尾多一個逗號、單引號字串都是錯誤。各 kind 能用的鍵如下，用在別的 kind 是錯誤；`fw spec schema` 也列出這張表。
+
+數字寫進 C++ 時，用讀回來仍是同一個數的最短寫法：`1.50` 寫成 `1.5`，`1e3` 寫成 `1000.0`。整數照給的寫。
 
 | 鍵 | 用於 | 意義 |
 |---|---|---|

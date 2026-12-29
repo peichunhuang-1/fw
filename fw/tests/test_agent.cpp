@@ -25,6 +25,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../src/json.hpp"
 #include "box_test.hpp"
 #include "check.hpp"
 #include "fw/agent.hpp"
@@ -39,6 +40,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
+using fw::internal::Json;
 using fwtest::wait_until;
 struct Gain {
     double k = 0;
@@ -563,25 +565,25 @@ TEST_CASE(a_client_that_stops_reading_is_disconnected_and_holds_up_nobody) {
 
 namespace {
 // A subscriber's next pushed message with this op, skipping the others; undefined when none comes in time
-YAML::Node next_push(fw::AgentConnection& c, const std::string& op, std::chrono::milliseconds limit = 5000ms) {
+Json next_push(fw::AgentConnection& c, const std::string& op, std::chrono::milliseconds limit = 5000ms) {
     const auto end = std::chrono::steady_clock::now() + limit;
     std::string line;
     while (std::chrono::steady_clock::now() < end) {
         if (!c.receive(line, 100)) continue;
-        YAML::Node m = YAML::Load(line);
-        if (m["op"] && m["op"].as<std::string>() == op) return m;
+        Json m = Json::parse(line);
+        if (m.value("op", std::string()) == op) return m;
     }
-    return YAML::Node(YAML::NodeType::Undefined);
+    return Json();
 }
-YAML::Node reply_of(fw::AgentConnection& c, std::chrono::milliseconds limit = 5000ms) {
+Json reply_of(fw::AgentConnection& c, std::chrono::milliseconds limit = 5000ms) {
     const auto end = std::chrono::steady_clock::now() + limit;
     std::string line;
     while (std::chrono::steady_clock::now() < end) {
         if (!c.receive(line, 100)) continue;
-        YAML::Node m = YAML::Load(line);
-        if (!m["op"]) return m;  // pushes have an op, replies do not
+        Json m = Json::parse(line);
+        if (!m.contains("op")) return m;  // pushes have an op, replies do not
     }
-    return YAML::Node(YAML::NodeType::Undefined);
+    return Json();
 }
 std::string tap_request(long pid, const std::string& what, bool publish) {
     return "{\"op\":\"tap\",\"pid\":" + std::to_string(pid) + "," + what +
@@ -629,37 +631,37 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
     ::unsetenv("FW_LAUNCH_PID");
 
     auto sub = connected();
-    YAML::Node boxes;
+    Json boxes;
     CHECK(wait_until([&] {  // until the link said hello
         CHECK(sub->send("{\"op\":\"subscribe\"}"));
         boxes = reply_of(*sub);
         return boxes["boxes"].size() == 1;
     }));
-    CHECK(boxes["boxes"][0]["box"].as<std::string>() == "seen" && boxes["boxes"][0]["pid"].as<long>() == ::getpid());
-    CHECK(boxes["boxes"][0]["graph"].as<std::string>() == "/g.graph.yaml" &&
-          boxes["boxes"][0]["sha256"].as<std::string>() == "abc123");
-    CHECK(boxes["boxes"][0]["launch_pid"].as<long>() == 4242);
-    CHECK(boxes["boxes"][0]["session"].as<std::string>() == "/p/out/runs/20260101-000000_g");
+    CHECK(boxes["boxes"][0]["box"].get<std::string>() == "seen" && boxes["boxes"][0]["pid"].get<long>() == ::getpid());
+    CHECK(boxes["boxes"][0]["graph"].get<std::string>() == "/g.graph.yaml" &&
+          boxes["boxes"][0]["sha256"].get<std::string>() == "abc123");
+    CHECK(boxes["boxes"][0]["launch_pid"].get<long>() == 4242);
+    CHECK(boxes["boxes"][0]["session"].get<std::string>() == "/p/out/runs/20260101-000000_g");
 
     auto s = next_push(*sub, "stats");
-    CHECK(s.IsDefined() && s["box"].as<std::string>() == "seen" && s["pid"].as<long>() == ::getpid());
-    CHECK(s["state"].as<std::string>() == "active" && s["stats"]["box_health"].as<std::string>() == "ok");
-    CHECK(s["stats"]["outputs"][0]["block"].as<std::string>() == "r" &&
-          s["stats"]["outputs"][0]["age"]["mean_ns"].as<long>() == 0);
+    CHECK(!s.is_null() && s["box"].get<std::string>() == "seen" && s["pid"].get<long>() == ::getpid());
+    CHECK(s["state"].get<std::string>() == "active" && s["stats"]["box_health"].get<std::string>() == "ok");
+    CHECK(s["stats"]["outputs"][0]["block"].get<std::string>() == "r" &&
+          s["stats"]["outputs"][0]["age"]["mean_ns"].get<long>() == 0);
     CHECK(s["stats"]["taps"].size() == 0);
 
     // About once a second, and it says so through a lifecycle change
     const auto t0 = std::chrono::steady_clock::now();
-    CHECK(next_push(*sub, "stats").IsDefined() && next_push(*sub, "stats").IsDefined());
+    CHECK(!next_push(*sub, "stats").is_null() && !next_push(*sub, "stats").is_null());
     const auto two = std::chrono::steady_clock::now() - t0;
     CHECK(two > 800ms && two < 3500ms);
     CHECK(c.deactivate() == fw::Result::ok && c.cleanup() == fw::Result::ok);
-    CHECK(wait_until([&] { return next_push(*sub, "stats")["state"].as<std::string>() == "unconfigured"; }));
+    CHECK(wait_until([&] { return next_push(*sub, "stats")["state"].get<std::string>() == "unconfigured"; }));
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
 
     // Nobody listening: nothing is pushed
     CHECK(sub->send("{\"op\":\"unsubscribe\"}"));
-    CHECK(reply_of(*sub)["ok"].as<bool>());
+    CHECK(reply_of(*sub)["ok"].get<bool>());
     std::string line;
     CHECK(!sub->receive(line, 1500));
 
@@ -670,13 +672,13 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
     auto lost = raw_box("lost", 777, &told);
     CHECK(has(told, "stats_on"));
     auto up = next_push(*sub, "box_up");
-    CHECK(up.IsDefined() && up["info"]["box"].as<std::string>() == "lost" && up["info"]["launch_pid"].IsNull());
+    CHECK(!up.is_null() && up["info"]["box"].get<std::string>() == "lost" && up["info"]["launch_pid"].is_null());
     lost.reset();
     auto down = next_push(*sub, "box_down");
-    CHECK(down.IsDefined() && down["pid"].as<long>() == 777 && down["crashed"].as<bool>());
+    CHECK(!down.is_null() && down["pid"].get<long>() == 777 && down["crashed"].get<bool>());
     link.reset();  // says goodbye
     down = next_push(*sub, "box_down");
-    CHECK(down.IsDefined() && down["box"].as<std::string>() == "seen" && !down["crashed"].as<bool>());
+    CHECK(!down.is_null() && down["box"].get<std::string>() == "seen" && !down["crashed"].get<bool>());
     c.deactivate();
     c.cleanup();
 }
@@ -688,7 +690,7 @@ TEST_CASE(a_tap_switch_goes_through_and_a_refusal_comes_back_as_it_is) {
     fw::AgentLink link("tapped", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc", &c, {}, ""});
     auto ed = connected();
     const long me = ::getpid();
-    YAML::Node r;
+    Json r;
     CHECK(wait_until([&] {
         CHECK(ed->send("{\"op\":\"subscribe\"}"));
         r = reply_of(*ed);
@@ -697,34 +699,34 @@ TEST_CASE(a_tap_switch_goes_through_and_a_refusal_comes_back_as_it_is) {
 
     CHECK(ed->send(tap_request(me, "\"output\":\"r.g\"", true)));
     r = reply_of(*ed);
-    CHECK(r["ok"].as<bool>());
+    CHECK(r["ok"].get<bool>());
     const auto taps = c.stats().taps;
     CHECK(taps.size() == 1 && taps[0].publish && !taps[0].record);
     CHECK(wait_until([&] {
         auto s = next_push(*ed, "stats");
-        return s["stats"]["taps"].size() == 1 && s["stats"]["taps"][0]["publish"].as<bool>();
+        return s["stats"]["taps"].size() == 1 && s["stats"]["taps"][0]["publish"].get<bool>();
     }));
     CHECK(ed->send(tap_request(me, "\"output\":\"r.g\"", false)));
-    CHECK(reply_of(*ed)["ok"].as<bool>());
+    CHECK(reply_of(*ed)["ok"].get<bool>());
 
     const auto refused = c.set_tap("r.nope", false, true);
     CHECK(!refused.empty());
     CHECK(ed->send(tap_request(me, "\"output\":\"r.nope\"", true)));
     r = reply_of(*ed);
-    CHECK(!r["ok"].as<bool>() && r["error"].as<std::string>() == refused);
+    CHECK(!r["ok"].get<bool>() && r["error"].get<std::string>() == refused);
 
     const auto no_resource = c.set_resource_tap("nope", false, true, 1s);
     CHECK(!no_resource.empty());
     CHECK(ed->send(tap_request(me, "\"resource\":\"nope\",\"period_s\":1", true)));
     r = reply_of(*ed);
-    CHECK(!r["ok"].as<bool>() && r["error"].as<std::string>() == no_resource);
+    CHECK(!r["ok"].get<bool>() && r["error"].get<std::string>() == no_resource);
 
     CHECK(ed->send(tap_request(99999999, "\"output\":\"r.g\"", true)));
     r = reply_of(*ed);
-    CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "no running box has pid 99999999"));
+    CHECK(!r["ok"].get<bool>() && has(r["error"].get<std::string>(), "no running box has pid 99999999"));
     CHECK(ed->send(tap_request(me, "\"output\":\"r.g\",\"resource\":\"x\"", true)));
     r = reply_of(*ed);
-    CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "an output, a resource, a trace or a key"));
+    CHECK(!r["ok"].get<bool>() && has(r["error"].get<std::string>(), "an output, a resource, a trace or a key"));
     c.cleanup();
 }
 
@@ -739,7 +741,7 @@ const fw::WireCodec gain_codec{&gain_to_cdr, &no_from_cdr};
 struct Viewer {
     std::unique_ptr<fw::AgentConnection> c = connected();
     std::string buf;
-    std::vector<YAML::Node> lines;
+    std::vector<Json> lines;
     std::vector<fw::detail::StreamMessage> frames;
     bool closed = false;  // the agent's end of the connection
     bool send(const std::string& l) { return c->send(l); }
@@ -754,7 +756,7 @@ struct Viewer {
             fw::detail::StreamMessage m;
             while (fw::detail::take_message(buf, m)) {
                 if (m.frame) frames.push_back(m);
-                else lines.push_back(YAML::Load(m.line));
+                else lines.push_back(Json::parse(m.line));
             }
             if (f()) return true;
             if (std::chrono::steady_clock::now() >= end) return false;
@@ -771,15 +773,13 @@ struct Viewer {
         }
     }
     // The next answer; without one, what happened is printed
-    YAML::Node reply() {
-        YAML::Node r;
+    Json reply() {
+        Json r;
         const auto t0 = std::chrono::steady_clock::now();
         const bool got = until([&] {
             for (auto it = lines.begin(); it != lines.end(); ++it)
-                if (!(*it)["op"]) {
-                    // A copy: a YAML::Node is a reference, and erase assigns the next line over this one, which
-                    // would make r that next line (a push arriving right behind the answer)
-                    r = YAML::Clone(*it);
+                if (!(*it).contains("op")) {
+                    r = *it;  // a copy, before erase moves the next line into its place
                     lines.erase(it);
                     return true;
                 }
@@ -792,10 +792,10 @@ struct Viewer {
         if (!got) std::fflush(stdout);
         return r;
     }
-    YAML::Node line_with(const std::string& op) {
+    Json line_with(const std::string& op) {
         for (const auto& l : lines)
-            if (l["op"] && l["op"].as<std::string>() == op) return l;
-        return YAML::Node(YAML::NodeType::Undefined);
+            if (l.value("op", std::string()) == op) return l;
+        return Json();
     }
 };
 std::string stream_request(long pid, const std::string& kind, const std::string& name, bool on) {
@@ -843,28 +843,28 @@ TEST_CASE(a_viewer_watches_a_stream_while_anybody_watches) {
     }));
     v.lines.clear();
     CHECK(v.send(stream_request(me, "output", "r.g", true)));
-    CHECK(v.reply()["ok"].as<bool>());
+    CHECK(v.reply()["ok"].get<bool>());
     CHECK(streams(c, "g"));
     c.push("r.x", fw::make_msg(7, fw::Time{1}));
     CHECK(v.until([&] { return v.frames.size() == 1; }));
     const auto ch = v.line_with("channel");
-    CHECK(ch.IsDefined() && ch["id"].as<int>() == 1 && ch["box"].as<std::string>() == "streamy" &&
-          ch["pid"].as<long>() == me);
-    CHECK(ch["topic"].as<std::string>() == "/fw/tap/box/r/g" && ch["type"].as<std::string>() == "test_msgs/msg/Gain");
-    CHECK(ch["schema"].as<std::string>() == "float64 k\n" && ch["kind"].as<std::string>() == "output" &&
-          ch["name"].as<std::string>() == "r.g");
-    CHECK(!ch["trace"].as<bool>() && ch["encoding"].as<std::string>() == "cdr");
+    CHECK(!ch.is_null() && ch["id"].get<int>() == 1 && ch["box"].get<std::string>() == "streamy" &&
+          ch["pid"].get<long>() == me);
+    CHECK(ch["topic"].get<std::string>() == "/fw/tap/box/r/g" && ch["type"].get<std::string>() == "test_msgs/msg/Gain");
+    CHECK(ch["schema"].get<std::string>() == "float64 k\n" && ch["kind"].get<std::string>() == "output" &&
+          ch["name"].get<std::string>() == "r.g");
+    CHECK(!ch["trace"].get<bool>() && ch["encoding"].get<std::string>() == "cdr");
     if (v.frames.size() == 1) CHECK(v.frames[0].channel == 1 && payload(v.frames[0]) == 7 && v.frames[0].log_time > 0);
 
     // A second watcher: its own channel line; one stops, the other still gets them; both gone: the box stops
     auto w = std::make_unique<Viewer>();
     CHECK(w->send(stream_request(me, "output", "r.g", true)));
-    CHECK(w->reply()["ok"].as<bool>());
+    CHECK(w->reply()["ok"].get<bool>());
     c.push("r.x", fw::make_msg(8, fw::Time{2}));
     CHECK(v.until([&] { return v.frames.size() == 2; }) && w->until([&] { return w->frames.size() == 1; }));
-    CHECK(w->line_with("channel").IsDefined() && payload(w->frames[0]) == 8 && payload(v.frames[1]) == 8);
+    CHECK(!w->line_with("channel").is_null() && payload(w->frames[0]) == 8 && payload(v.frames[1]) == 8);
     CHECK(v.send(stream_request(me, "output", "r.g", false)));
-    CHECK(v.reply()["ok"].as<bool>());
+    CHECK(v.reply()["ok"].get<bool>());
     c.push("r.x", fw::make_msg(9, fw::Time{3}));
     CHECK(w->until([&] { return w->frames.size() == 2; }));
     CHECK(!v.until([&] { return v.frames.size() > 2; }, 300ms));
@@ -875,18 +875,18 @@ TEST_CASE(a_viewer_watches_a_stream_while_anybody_watches) {
     // Refusals come back as the box says them; a box that is not there
     CHECK(v.send(stream_request(me, "output", "r.nope", true)));
     auto r = v.reply();
-    CHECK(!r["ok"].as<bool>() &&
-          r["error"].as<std::string>() == c.set_stream(fw::Container::StreamKind::output, "r.nope", true));
+    CHECK(!r["ok"].get<bool>() &&
+          r["error"].get<std::string>() == c.set_stream(fw::Container::StreamKind::output, "r.nope", true));
     CHECK(v.send(stream_request(me, "nonsense", "r.g", true)));
-    CHECK(has(v.reply()["error"].as<std::string>(), "unknown stream kind"));
+    CHECK(has(v.reply()["error"].get<std::string>(), "unknown stream kind"));
     CHECK(v.send(stream_request(99999999, "output", "r.g", true)));
-    CHECK(has(v.reply()["error"].as<std::string>(), "no running box has pid"));
+    CHECK(has(v.reply()["error"].get<std::string>(), "no running box has pid"));
 
     // The link going away and coming back: nobody watches the new connection
     CHECK(v.send(stream_request(me, "output", "r.g", true)));
-    CHECK(v.reply()["ok"].as<bool>());
+    CHECK(v.reply()["ok"].get<bool>());
     link.reset();
-    CHECK(v.until([&] { return v.line_with("box_down").IsDefined(); }));
+    CHECK(v.until([&] { return !v.line_with("box_down").is_null(); }));
     link = std::make_unique<fw::AgentLink>("streamy", [](const std::string&) {}, control);
     CHECK(wait_until([&] { return !streams(c, "g"); }));
     link.reset();
@@ -942,11 +942,11 @@ TEST_CASE(a_stream_queue_keeps_order_and_budgets) {
     // The agent ends such a connection (the box may well run on: no crash), and serves the others
     auto sub = connected();
     CHECK(sub->send("{\"op\":\"subscribe\"}"));
-    CHECK(reply_of(*sub)["ok"].as<bool>());
+    CHECK(reply_of(*sub)["ok"].get<bool>());
     auto odd = raw_box("odd", 5150);
     CHECK(odd->send(std::string("\0\x03\0\0\0abc", 8)));  // send adds a line end, which is never reached
     const auto down = next_push(*sub, "box_down");
-    CHECK(down.IsDefined() && down["pid"].as<long>() == 5150 && !down["crashed"].as<bool>());
+    CHECK(!down.is_null() && down["pid"].get<long>() == 5150 && !down["crashed"].get<bool>());
     CHECK(has(read(fs::path(fw::agent_dir()) / "agent.log"),
               "box 'odd' (pid 5150) sent a frame of a length that cannot be"));
 }
@@ -961,7 +961,7 @@ TEST_CASE(a_tap_on_a_box_that_does_not_answer_ends_and_keeps_replies_in_order) {
     CHECK(other->send(diff_request()));
     CHECK(other->receive(line, 1000) && has(line, "\"lines\""));  // nobody else waits
     auto r = reply_of(*ed);
-    CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "'mute' did not answer"));
+    CHECK(!r["ok"].get<bool>() && has(r["error"].get<std::string>(), "'mute' did not answer"));
     CHECK(ed->receive(line, 2000) && has(line, "\"lines\""));
     CHECK(box->receive(line, 2000) && has(line, "\"tap\""));  // the first one, or the wait below would stop at it
 
@@ -972,7 +972,7 @@ TEST_CASE(a_tap_on_a_box_that_does_not_answer_ends_and_keeps_replies_in_order) {
     }));
     box.reset();  // not 3 s: nobody is left to answer
     r = reply_of(*ed, 1000ms);
-    CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "'mute' ended before it answered"));
+    CHECK(!r["ok"].get<bool>() && has(r["error"].get<std::string>(), "'mute' ended before it answered"));
 }
 
 // Statistics are the first to go, so they alone never cost a slow subscriber its connection
@@ -1017,14 +1017,14 @@ void a_new_agent() {
         return c != nullptr && agent_pid() != old;
     }));
 }
-YAML::Node crashes_now() {
+Json crashes_now() {
     auto c = connected();
     CHECK(c->send("{\"op\":\"subscribe\"}"));
     return reply_of(*c)["crashes"];
 }
-bool lists_pid(const YAML::Node& crashes, long pid) {
+bool lists_pid(const Json& crashes, long pid) {
     for (const auto& c : crashes)
-        if (c["pid"].as<long>() == pid) return true;
+        if (c.at("pid").get<long>() == pid) return true;
     return false;
 }
 }  // namespace
@@ -1034,29 +1034,30 @@ bool lists_pid(const YAML::Node& crashes, long pid) {
 TEST_CASE(a_crash_is_told_and_kept_but_a_goodbye_or_a_hang_up_is_not_one) {
     auto sub = connected();
     CHECK(sub->send("{\"op\":\"subscribe\"}"));
-    CHECK(reply_of(*sub)["ok"].as<bool>());
+    CHECK(reply_of(*sub)["ok"].get<bool>());
 
     const long before = static_cast<long>(std::time(nullptr));
     auto gone = raw_box("gone", 31337, nullptr, "/g/a.graph.yaml");
     gone.reset();
     auto down = next_push(*sub, "box_down");
-    CHECK(down.IsDefined() && down["crashed"].as<bool>());
-    CHECK(down["crash"]["box"].as<std::string>() == "gone" && down["crash"]["pid"].as<long>() == 31337);
-    CHECK(down["crash"]["graph"].as<std::string>() == "/g/a.graph.yaml");
-    CHECK(down["crash"]["time"].as<long>() >= before && down["crash"]["time"].as<long>() <= before + 60);
+    CHECK(!down.is_null() && down["crashed"].get<bool>());
+    CHECK(down["crash"]["box"].get<std::string>() == "gone" && down["crash"]["pid"].get<long>() == 31337);
+    CHECK(down["crash"]["graph"].get<std::string>() == "/g/a.graph.yaml");
+    CHECK(down["crash"]["time"].get<long>() >= before && down["crash"]["time"].get<long>() <= before + 60);
 
     {
         fw::AgentLink polite("polite", [](const std::string&) {});
-        CHECK(next_push(*sub, "box_up").IsDefined());
+        CHECK(!next_push(*sub, "box_up").is_null());
     }
     down = next_push(*sub, "box_down");
-    CHECK(down.IsDefined() && !down["crashed"].as<bool>() && !down["crash"]);
+    CHECK(!down.is_null() && !down["crashed"].get<bool>() && !down.contains("crash"));
 
     auto flood = raw_box("flood", 31338);
     flood->send(
         std::string(17 * 1024 * 1024, 'x'));  // longer than the agent takes: it may fail halfway, as it hangs up
     down = next_push(*sub, "box_down");
-    CHECK(down.IsDefined() && down["pid"].as<long>() == 31338 && !down["crashed"].as<bool>() && !down["crash"]);
+    CHECK(!down.is_null() && down["pid"].get<long>() == 31338 && !down["crashed"].get<bool>() &&
+          !down.contains("crash"));
     CHECK(has(read(fs::path(fw::agent_dir()) / "agent.log"), "box 'flood' (pid 31338) was disconnected by the agent"));
 
     auto listed = crashes_now();
@@ -1074,19 +1075,19 @@ TEST_CASE(clearing_takes_only_that_graphs_crashes_and_tells_the_subscribers) {
 
     auto window = connected();
     CHECK(window->send("{\"op\":\"subscribe\"}"));
-    CHECK(reply_of(*window)["ok"].as<bool>());
+    CHECK(reply_of(*window)["ok"].get<bool>());
     auto asks = connected();
     CHECK(asks->send("{\"op\":\"clear_crashes\",\"graph\":\"/g/mine.graph.yaml\"}"));
-    CHECK(reply_of(*asks)["ok"].as<bool>());
+    CHECK(reply_of(*asks)["ok"].get<bool>());
     const auto told = next_push(*window, "crashes_cleared");
-    CHECK(told.IsDefined() && told["graph"].as<std::string>() == "/g/mine.graph.yaml");
+    CHECK(!told.is_null() && told["graph"].get<std::string>() == "/g/mine.graph.yaml");
     auto listed = crashes_now();
     CHECK(!lists_pid(listed, 41001) && lists_pid(listed, 41002));
 
     CHECK(asks->send("{\"op\":\"clear_crashes\",\"graph\":\"/g/none.graph.yaml\"}"));
-    CHECK(reply_of(*asks)["ok"].as<bool>());
+    CHECK(reply_of(*asks)["ok"].get<bool>());
     CHECK(asks->send("{\"op\":\"clear_crashes\"}"));  // which graph is never guessed
-    CHECK(!reply_of(*asks)["ok"].as<bool>());
+    CHECK(!reply_of(*asks)["ok"].get<bool>());
     CHECK(lists_pid(crashes_now(), 41002));
 
     window.reset();
@@ -1112,7 +1113,8 @@ TEST_CASE(a_panel_takes_exactly_the_groups_it_names_and_every_change_is_told) {
     const auto left = [&](fw::AgentConnection& c) {
         CHECK(c.send("{\"op\":\"diff\"," + head.substr(0, head.size() - 1) + "}"));
         std::string keys;
-        for (const auto& l : reply_of(c)["lines"]) keys += l["key"].as<std::string>();
+        const Json r = reply_of(c);  // held: the loop reads into it
+        for (const auto& l : r.at("lines")) keys += l.at("key").get<std::string>();
         return keys;
     };
     std::ofstream(project / "config" / "keep.yaml") << "k: 1\n";  // a box holds the agent up for the whole case
@@ -1125,15 +1127,15 @@ TEST_CASE(a_panel_takes_exactly_the_groups_it_names_and_every_change_is_told) {
 
     auto window = connected();
     CHECK(window->send("{\"op\":\"subscribe\"}"));
-    CHECK(reply_of(*window)["ok"].as<bool>());
+    CHECK(reply_of(*window)["ok"].get<bool>());
     auto asks = connected();
 
     // The default group alone: an empty field in the older form would have taken all three
     CHECK(asks->send("{\"op\":\"commit\"," + head + "\"units\":[" + unit("") + "]}"));
     auto r = reply_of(*asks);
-    CHECK(r["ok"].as<bool>() && r["written"].size() == 1);
+    CHECK(r["ok"].get<bool>() && r["written"].size() == 1);
     auto told = next_push(*window, "pending_changed");
-    CHECK(told.IsDefined() && told["root"].as<std::string>() == fs::weakly_canonical(project).string());
+    CHECK(!told.is_null() && told["root"].get<std::string>() == fs::weakly_canonical(project).string());
     CHECK(has(read(project / "config" / "u.yaml"), "a: 10\nb: 2\nc: 3\n"));
     CHECK(left(*asks) == "/b/c");
 
@@ -1146,7 +1148,7 @@ TEST_CASE(a_panel_takes_exactly_the_groups_it_names_and_every_change_is_told) {
 
     CHECK(asks->send("{\"op\":\"discard\"," + head + "\"units\":[" + unit("gains") + "]}"));
     CHECK(reply_of(*asks)["lines"].size() == 1);
-    CHECK(next_push(*window, "pending_changed").IsDefined());
+    CHECK(!next_push(*window, "pending_changed").is_null());
     CHECK(left(*asks) == "/c");
 
     // Two groups of a file in one request: one change of the file, one copy of what it was
@@ -1162,7 +1164,7 @@ TEST_CASE(a_panel_takes_exactly_the_groups_it_names_and_every_change_is_told) {
     const int before = copies();
     CHECK(asks->send("{\"op\":\"commit\"," + head + "\"units\":[" + unit("gains") + "," + unit("other") + "]}"));
     CHECK(reply_of(*asks)["written"].size() == 2);
-    CHECK(next_push(*window, "pending_changed").IsDefined());
+    CHECK(!next_push(*window, "pending_changed").is_null());
     CHECK(copies() == before + 1);
     CHECK(has(read(project / "config" / "u.yaml"), "a: 10\nb: 20\nc: 30\n"));
 
@@ -1170,14 +1172,14 @@ TEST_CASE(a_panel_takes_exactly_the_groups_it_names_and_every_change_is_told) {
     CHECK(wait_until([&] {
         return params("set config://keep.yaml#/k 2.5").code == 0;
     }));  // also: a link without a container hears it while stats are on
-    CHECK(next_push(*window, "pending_changed").IsDefined());
+    CHECK(!next_push(*window, "pending_changed").is_null());
     CHECK(params("discard").code == 0);
-    CHECK(next_push(*window, "pending_changed").IsDefined());
+    CHECK(!next_push(*window, "pending_changed").is_null());
     CHECK(asks->send(
         "{\"op\":\"propose\",\"id\":1," + head + "\"path\":\"" + (project / "config" / "keep.yaml").string() +
         "\",\"entries\":[{\"key\":\"/k\",\"value\":\"7\",\"base\":\"1\",\"scope\":\"\",\"group\":\"\",\"persist\":true,\"apply\":false}]}"));
-    CHECK(next_push(*asks, "proposed").IsDefined());
-    CHECK(next_push(*window, "pending_changed").IsDefined());
+    CHECK(!next_push(*asks, "proposed").is_null());
+    CHECK(!next_push(*window, "pending_changed").is_null());
     CHECK(params("discard").code == 0);
     CHECK(c.deactivate() == fw::Result::ok && c.cleanup() == fw::Result::ok);
 }
@@ -1195,12 +1197,12 @@ TEST_CASE(the_crash_file_keeps_the_latest_and_survives_lines_that_cannot_be_read
     alive.reset();
     a_new_agent();
     auto listed = crashes_now();
-    CHECK(listed.size() == 50 && listed[0]["pid"].as<long>() == 11 && listed[49]["pid"].as<long>() == 60);
+    CHECK(listed.size() == 50 && listed[0]["pid"].get<long>() == 11 && listed[49]["pid"].get<long>() == 60);
     const auto lines_in_file = [] {
         std::istringstream all(read(crash_file()));
         std::size_t n = 0;
         for (std::string line; std::getline(all, line); ++n)
-            CHECK(!YAML::Load(line)["box"].as<std::string>().empty() && line.back() == '}');
+            CHECK(!Json::parse(line)["box"].get<std::string>().empty() && line.back() == '}');
         return n;
     };
     CHECK(lines_in_file() == 50);
@@ -1209,32 +1211,29 @@ TEST_CASE(the_crash_file_keeps_the_latest_and_survives_lines_that_cannot_be_read
     next.reset();
     CHECK(wait_until([&] { return has_quiet(read(crash_file()), "777001"); }));
     listed = crashes_now();
-    CHECK(listed.size() == 50 && listed[0]["pid"].as<long>() == 12 && listed[49]["pid"].as<long>() == 777001);
+    CHECK(listed.size() == 50 && listed[0]["pid"].get<long>() == 12 && listed[49]["pid"].get<long>() == 777001);
     CHECK(lines_in_file() == 50);
     fs::remove(crash_file());
 }
 
 namespace {
 // A message's fields and their JSON kinds, names sorted; an array is the shape of its first item
-std::string shape_of(const YAML::Node& n, const std::string& indent) {
-    if (n.IsMap()) {
+std::string shape_of(const Json& n, const std::string& indent) {
+    if (n.is_object()) {
         std::vector<std::string> keys;
-        for (const auto& kv : n) keys.push_back(kv.first.as<std::string>());
+        for (auto kv = n.begin(); kv != n.end(); ++kv) keys.push_back(kv.key());
         std::sort(keys.begin(), keys.end());
         std::string out = "{";
         for (std::size_t i = 0; i < keys.size(); ++i)
             out += std::string(i ? "," : "") + "\n" + indent + "  " + fw::json_string(keys[i]) + ": " +
-                   shape_of(n[keys[i]], indent + "  ");
+                   shape_of(n.at(keys[i]), indent + "  ");
         return out + (keys.empty() ? "}" : "\n" + indent + "}");
     }
-    if (n.IsSequence()) return n.size() == 0 ? "[]" : "[" + shape_of(n[0], indent) + "]";
-    if (n.IsNull()) return "\"null\"";
-    const std::string text = n.Scalar();
-    if (n.Tag() == "!") return "\"string\"";  // quoted
-    if (text == "true" || text == "false") return "\"boolean\"";
-    char* end = nullptr;
-    std::strtod(text.c_str(), &end);
-    return !text.empty() && *end == 0 ? "\"number\"" : "\"string\"";
+    if (n.is_array()) return n.empty() ? "[]" : "[" + shape_of(n.at(0), indent) + "]";
+    if (n.is_null()) return "\"null\"";
+    if (n.is_string()) return "\"string\"";
+    if (n.is_boolean()) return "\"boolean\"";
+    return "\"number\"";
 }
 }  // namespace
 
@@ -1261,13 +1260,13 @@ TEST_CASE(the_messages_the_extensions_read_are_as_their_fixture_says) {
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     const long me = ::getpid();
 
-    std::vector<std::pair<std::string, YAML::Node>> seen;
+    std::vector<std::pair<std::string, Json>> seen;
     Viewer v;
     CHECK(v.send("{\"op\":\"subscribe\"}"));
-    CHECK(v.reply()["ok"].as<bool>());
+    CHECK(v.reply()["ok"].get<bool>());
     const auto pushed = [&](const std::string& op) {
-        CHECK(v.until([&] { return v.line_with(op).IsDefined(); }));
-        seen.emplace_back(op, YAML::Clone(v.line_with(op)));
+        CHECK(v.until([&] { return !v.line_with(op).is_null(); }));
+        seen.emplace_back(op, v.line_with(op));
     };
 
     ::setenv("FW_LAUNCH_PID", "4242", 1);
@@ -1279,14 +1278,14 @@ TEST_CASE(the_messages_the_extensions_read_are_as_their_fixture_says) {
     pushed("tappable");
     pushed("stats");
     CHECK(v.send(stream_request(me, "output", "r.g", true)));
-    CHECK(v.reply()["ok"].as<bool>());
+    CHECK(v.reply()["ok"].get<bool>());
     c.push("r.x", fw::make_msg(2, fw::Time{2}));  // the channel is told with its first frame
     pushed("channel");
     raw_box("shape_lost", 424242, nullptr, "/shape.graph.yaml").reset();  // without goodbye: a crash
     CHECK(v.until([&] {
         for (const auto& l : v.lines)
-            if (l["op"] && l["op"].as<std::string>() == "box_down" && l["crash"])
-                return seen.emplace_back("box_down", YAML::Clone(l)), true;
+            if (l.value("op", std::string()) == "box_down" && l.contains("crash"))
+                return seen.emplace_back("box_down", l), true;
         return false;
     }));
     CHECK(v.send("{\"op\":\"subscribe\"}"));
@@ -1297,7 +1296,7 @@ TEST_CASE(the_messages_the_extensions_read_are_as_their_fixture_says) {
     seen.emplace_back("discard (reply)", v.reply());
     pushed("pending_changed");
     CHECK(v.send("{\"op\":\"clear_crashes\",\"graph\":\"/shape.graph.yaml\"}"));
-    CHECK(v.reply()["ok"].as<bool>());
+    CHECK(v.reply()["ok"].get<bool>());
     pushed("crashes_cleared");
     link.reset();
     CHECK(c.deactivate() == fw::Result::ok && c.cleanup() == fw::Result::ok);

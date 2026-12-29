@@ -651,19 +651,18 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
 std::optional<std::string> read_stdin_files(CheckInput& in) {
     std::stringstream ss;
     ss << std::cin.rdbuf();
-    YAML::Node doc;
-    try {
-        doc = YAML::Load(ss.str());
-    } catch (const YAML::Exception& e) { return std::string("--stdin-files: stdin is not JSON: ") + e.what(); }
-    if (!doc.IsMap()) return "--stdin-files: stdin is a JSON object {\"graph\": ..., \"files\": {...}}";
-    for (const auto& kv : doc) {
-        const std::string k = kv.first.Scalar();
-        if (k == "graph" && !in.tree_only && kv.second.IsScalar()) {
-            in.graph_text = kv.second.Scalar();
-        } else if (k == "files" && kv.second.IsMap()) {
-            for (const auto& f : kv.second) {
-                if (!f.second.IsScalar()) return "--stdin-files: files maps a path (relative to graphs/) to its text";
-                in.tree_texts[f.first.Scalar()] = f.second.Scalar();
+    std::string why;
+    const auto doc = parse_json(ss.str(), &why);
+    if (!doc) return "--stdin-files: stdin is not JSON: " + why;
+    if (!doc->is_object()) return "--stdin-files: stdin is a JSON object {\"graph\": ..., \"files\": {...}}";
+    for (auto kv = doc->begin(); kv != doc->end(); ++kv) {
+        const std::string& k = kv.key();
+        if (k == "graph" && !in.tree_only && kv.value().is_string()) {
+            in.graph_text = kv.value().get<std::string>();
+        } else if (k == "files" && kv.value().is_object()) {
+            for (auto f = kv.value().begin(); f != kv.value().end(); ++f) {
+                if (!f.value().is_string()) return "--stdin-files: files maps a path (relative to graphs/) to its text";
+                in.tree_texts[f.key()] = f.value().get<std::string>();
             }
         } else {
             return "--stdin-files: unexpected '" + k +

@@ -36,24 +36,21 @@ int data(int argc, char** argv) {
     }
     const std::string path = fw::data::data_path(root, uri);
     std::string error;
-    const YAML::Node r = agent_request(sub == "backups"
-                                           ? "{\"op\":\"data_backups\",\"path\":" + fw::json_string(path) + "}"
-                                           : "{\"op\":\"data_restore\",\"path\":" + fw::json_string(path) +
-                                                 ",\"backup\":" + std::to_string(*backup) + "}",
-                                       error);
-    if (!error.empty() || !r["ok"] || !r["ok"].as<bool>()) {
-        std::fprintf(stderr, "fw data %s: %s\n", sub.c_str(),
-                     error.empty() ? r["error"].as<std::string>().c_str() : error.c_str());
+    const auto r = agent_request(sub == "backups" ? "{\"op\":\"data_backups\",\"path\":" + fw::json_string(path) + "}"
+                                                  : "{\"op\":\"data_restore\",\"path\":" + fw::json_string(path) +
+                                                        ",\"backup\":" + std::to_string(*backup) + "}",
+                                 error);
+    if (!r || !bool_or(*r, "ok")) {
+        std::fprintf(stderr, "fw data %s: %s\n", sub.c_str(), r ? str_or(*r, "error").c_str() : error.c_str());
         return 1;
     }
     if (sub == "restore") {
-        std::printf("%s\n", r["note"].as<std::string>().c_str());
+        std::printf("%s\n", need_str(*r, "note").c_str());
         return 0;
     }
     std::size_t n = 0;
-    for (const auto& b : r["backups"])  // newest first: the number restore takes
-        std::printf("%zu  %s  %s\n", n++, b["name"].as<std::string>().c_str(),
-                    b["clean"].as<bool>() ? "clean" : "after_crash");
+    for (const auto& b : list_of(*r, "backups"))  // newest first: the number restore takes
+        std::printf("%zu  %s  %s\n", n++, need_str(b, "name").c_str(), need_bool(b, "clean") ? "clean" : "after_crash");
     if (n == 0) std::printf("no backups of %s\n", path.c_str());
     return 0;
 }

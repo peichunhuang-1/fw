@@ -125,7 +125,7 @@ fw 與 `fw_sim` 共用的機器人與世界放在主機固定的根目錄 `~/.lo
 
 ## 控制訊息
 
-控制訊息一律是 `std_msgs/msg/String`，內容為一個 JSON 物件，必有 `"proto": 1` 與 `"op"`。使用 String 是為了讓世界端不必另外建置 fw 的訊息套件。
+控制訊息一律是 `std_msgs/msg/String`，內容為一個 JSON 物件，必有 `"proto": 1` 與 `"op"`。它以嚴格的 JSON（RFC 8259）讀取：帶註解、結尾多一個逗號或有 `NaN` 的訊息不會被讀，而 `/fw_sim/world` 不是 JSON 時，box 不會在這個世界裡啟動，並說明原因。使用 String 是為了讓世界端不必另外建置 fw 的訊息套件。
 
 | topic | 方向 | QoS | `op` |
 |---|---|---|---|

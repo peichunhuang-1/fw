@@ -1,5 +1,6 @@
 #include "doc_engine.hpp"
 #include "cpp_source.hpp"
+#include "json.hpp"
 #include "text.hpp"
 #include "write_text.hpp"
 
@@ -28,8 +29,16 @@ namespace fw::doc {
 namespace {
 
 namespace fs = std::filesystem;
+using internal::bool_or;
+using internal::Json;
+using internal::list_of;
+using internal::member;
+using internal::num_or;
+using internal::parse_json;
 using internal::read_text;
 using internal::starts_with;
+using internal::str_or;
+using internal::strings_of;
 using internal::trim;
 using tinyxml2::XMLDocument;
 using tinyxml2::XMLElement;
@@ -272,247 +281,8 @@ TempDir make_temp_dir(const char* prefix) {
     return td;
 }
 
-// ---- Minimal self-contained JSON parser (for docs_index.json and optional fw_manifest.json) ----
-
-struct JsonVal {
-    enum class Kind { null_v, bool_v, num_v, str_v, arr_v, obj_v } kind = Kind::null_v;
-    bool b = false;
-    double n = 0;
-    std::string s;
-    std::vector<JsonVal> arr;
-    std::map<std::string, JsonVal> obj;
-
-    const JsonVal* get(const std::string& k) const {
-        if (kind != Kind::obj_v) return nullptr;
-        const auto it = obj.find(k);
-        return it == obj.end() ? nullptr : &it->second;
-    }
-    std::string str(const std::string& k, const std::string& def = {}) const {
-        const auto* v = get(k);
-        return (v && v->kind == Kind::str_v) ? v->s : def;
-    }
-    bool boolean(const std::string& k, bool def = false) const {
-        const auto* v = get(k);
-        return (v && v->kind == Kind::bool_v) ? v->b : def;
-    }
-    int integer(const std::string& k, int def = 0) const {
-        const auto* v = get(k);
-        return (v && v->kind == Kind::num_v) ? static_cast<int>(v->n) : def;
-    }
-};
-
-class JsonParser {
-public:
-    explicit JsonParser(std::string_view src) : src_(src) {}
-
-    bool parse(JsonVal& out, std::string& err) {
-        skip_ws();
-        if (!parse_val(out, err)) return false;
-        skip_ws();
-        if (pos_ != src_.size()) {
-            err = "trailing characters in JSON";
-            return false;
-        }
-        return true;
-    }
-
-private:
-    std::string_view src_;
-    std::size_t pos_ = 0;
-
-    void skip_ws() {
-        while (pos_ < src_.size() && std::isspace(static_cast<unsigned char>(src_[pos_]))) ++pos_;
-    }
-
-    bool parse_val(JsonVal& out, std::string& err) {
-        skip_ws();
-        if (pos_ >= src_.size()) {
-            err = "unexpected end of JSON";
-            return false;
-        }
-        char c = src_[pos_];
-        if (c == '{') return parse_obj(out, err);
-        if (c == '[') return parse_arr(out, err);
-        if (c == '"') {
-            out.kind = JsonVal::Kind::str_v;
-            return parse_str(out.s, err);
-        }
-        if (c == 't' && src_.substr(pos_, 4) == "true") {
-            pos_ += 4;
-            out.kind = JsonVal::Kind::bool_v;
-            out.b = true;
-            return true;
-        }
-        if (c == 'f' && src_.substr(pos_, 5) == "false") {
-            pos_ += 5;
-            out.kind = JsonVal::Kind::bool_v;
-            out.b = false;
-            return true;
-        }
-        if (c == 'n' && src_.substr(pos_, 4) == "null") {
-            pos_ += 4;
-            out.kind = JsonVal::Kind::null_v;
-            return true;
-        }
-        if (c == '-' || std::isdigit(static_cast<unsigned char>(c))) return parse_num(out, err);
-        err = std::string("unexpected JSON char '") + c + "'";
-        return false;
-    }
-
-    bool parse_str(std::string& out, std::string& err) {
-        if (pos_ >= src_.size() || src_[pos_] != '"') {
-            err = "expected '\"'";
-            return false;
-        }
-        ++pos_;
-        out.clear();
-        while (pos_ < src_.size()) {
-            char c = src_[pos_++];
-            if (c == '"') return true;
-            if (c == '\\') {
-                if (pos_ >= src_.size()) {
-                    err = "unterminated escape";
-                    return false;
-                }
-                char e = src_[pos_++];
-                switch (e) {
-                    case '"': out += '"'; break;
-                    case '\\': out += '\\'; break;
-                    case '/': out += '/'; break;
-                    case 'b': out += '\b'; break;
-                    case 'f': out += '\f'; break;
-                    case 'n': out += '\n'; break;
-                    case 'r': out += '\r'; break;
-                    case 't': out += '\t'; break;
-                    case 'u': {
-                        if (pos_ + 4 > src_.size()) {
-                            err = "short \\u escape";
-                            return false;
-                        }
-                        unsigned cp = 0;
-                        for (int i = 0; i < 4; ++i) {
-                            char h = src_[pos_++];
-                            cp <<= 4;
-                            if (h >= '0' && h <= '9') cp |= static_cast<unsigned>(h - '0');
-                            else if (h >= 'a' && h <= 'f') cp |= static_cast<unsigned>(h - 'a' + 10);
-                            else if (h >= 'A' && h <= 'F') cp |= static_cast<unsigned>(h - 'A' + 10);
-                            else {
-                                err = "invalid hex in \\u";
-                                return false;
-                            }
-                        }
-                        if (cp < 0x80) out += static_cast<char>(cp);
-                        else if (cp < 0x800) {
-                            out += static_cast<char>(0xC0 | (cp >> 6));
-                            out += static_cast<char>(0x80 | (cp & 0x3F));
-                        } else {
-                            out += static_cast<char>(0xE0 | (cp >> 12));
-                            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-                            out += static_cast<char>(0x80 | (cp & 0x3F));
-                        }
-                        break;
-                    }
-                    default: out += e; break;
-                }
-            } else {
-                out += c;
-            }
-        }
-        err = "unterminated string";
-        return false;
-    }
-
-    bool parse_num(JsonVal& out, std::string& err) {
-        const std::size_t start = pos_;
-        if (src_[pos_] == '-') ++pos_;
-        while (pos_ < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_]))) ++pos_;
-        if (pos_ < src_.size() && src_[pos_] == '.') {
-            ++pos_;
-            while (pos_ < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_]))) ++pos_;
-        }
-        if (pos_ < src_.size() && (src_[pos_] == 'e' || src_[pos_] == 'E')) {
-            ++pos_;
-            if (pos_ < src_.size() && (src_[pos_] == '+' || src_[pos_] == '-')) ++pos_;
-            while (pos_ < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_]))) ++pos_;
-        }
-        const std::string num_s(src_.substr(start, pos_ - start));
-        char* endp = nullptr;
-        out.n = std::strtod(num_s.c_str(), &endp);
-        if (!endp || endp != num_s.c_str() + num_s.size()) {
-            err = "invalid number: " + num_s;
-            return false;
-        }
-        out.kind = JsonVal::Kind::num_v;
-        return true;
-    }
-
-    bool parse_arr(JsonVal& out, std::string& err) {
-        ++pos_;  // '['
-        out.kind = JsonVal::Kind::arr_v;
-        skip_ws();
-        if (pos_ < src_.size() && src_[pos_] == ']') {
-            ++pos_;
-            return true;
-        }
-        for (;;) {
-            JsonVal elem;
-            if (!parse_val(elem, err)) return false;
-            out.arr.push_back(std::move(elem));
-            skip_ws();
-            if (pos_ >= src_.size()) {
-                err = "unterminated array";
-                return false;
-            }
-            if (src_[pos_] == ']') {
-                ++pos_;
-                return true;
-            }
-            if (src_[pos_] != ',') {
-                err = "expected ',' or ']'";
-                return false;
-            }
-            ++pos_;
-        }
-    }
-
-    bool parse_obj(JsonVal& out, std::string& err) {
-        ++pos_;  // '{'
-        out.kind = JsonVal::Kind::obj_v;
-        skip_ws();
-        if (pos_ < src_.size() && src_[pos_] == '}') {
-            ++pos_;
-            return true;
-        }
-        for (;;) {
-            skip_ws();
-            std::string key;
-            if (!parse_str(key, err)) return false;
-            skip_ws();
-            if (pos_ >= src_.size() || src_[pos_] != ':') {
-                err = "expected ':'";
-                return false;
-            }
-            ++pos_;
-            JsonVal val;
-            if (!parse_val(val, err)) return false;
-            out.obj[std::move(key)] = std::move(val);
-            skip_ws();
-            if (pos_ >= src_.size()) {
-                err = "unterminated object";
-                return false;
-            }
-            if (src_[pos_] == '}') {
-                ++pos_;
-                return true;
-            }
-            if (src_[pos_] != ',') {
-                err = "expected ',' or '}'";
-                return false;
-            }
-            ++pos_;
-        }
-    }
-};
+// docs_index.json and a package's fw_manifest.json are read with nlohmann/json (json.hpp): a member that is missing
+// or of another type is its default, as fw has always read them
 
 // ---- Plain `//` comment fallback helper (for existing fw headers) ----
 
@@ -1249,40 +1019,31 @@ DocType build_nested_struct_type(const ParsedStruct& ps, const ParsedDoxygen& do
     return nt;
 }
 
-std::vector<std::string> strings_of(const JsonVal& object, const char* key) {
-    std::vector<std::string> out;
-    if (const auto* arr = object.get(key); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& s : arr->arr)
-            if (s.kind == JsonVal::Kind::str_v) out.push_back(s.s);
-    return out;
-}
-
 // What the package's fw_manifest.json adds, when there is one: the types' wire types and views, the blocks, and the
 // sub-graphs and trees it installs
 void fuse_manifest_json(const fs::path& manifest_path, DocIndex& idx) {
     std::string text;
     if (!read_text(manifest_path, text)) return;
-    JsonVal root;
-    std::string err;
-    JsonParser parser(text);
-    if (!parser.parse(root, err) || root.kind != JsonVal::Kind::obj_v) return;
+    const auto parsed = parse_json(text);
+    if (!parsed || !parsed->is_object()) return;
+    const Json& root = *parsed;
 
     std::map<std::string, std::size_t> by_id;
     for (std::size_t i = 0; i < idx.types.size(); ++i) by_id[idx.types[i].id] = i;
 
-    if (const auto* mtypes = root.get("types"); mtypes && mtypes->kind == JsonVal::Kind::arr_v) {
-        for (const auto& mt : mtypes->arr) {
-            const std::string id = mt.str("name");
+    if (const Json& mtypes = member(root, "types"); mtypes.is_array()) {
+        for (const auto& mt : mtypes) {
+            const std::string id = str_or(mt, "name");
             const auto it = by_id.find(id);
             if (it == by_id.end()) continue;
             DocType& dt = idx.types[it->second];
-            if (const std::string w = mt.str("wire"); !w.empty()) {
+            if (const std::string w = str_or(mt, "wire"); !w.empty()) {
                 dt.wire = w;
                 dt.cross_box = true;
                 if (dt.ros_package.empty()) dt.ros_package = ros_pkg_of_wire(w);
             }
-            if (mt.get("stamped")) dt.stamped = mt.boolean("stamped", dt.stamped);
-            if (const std::string v = mt.str("view"); !v.empty()) dt.view = v;
+            dt.stamped = bool_or(mt, "stamped", dt.stamped);
+            if (const std::string v = str_or(mt, "view"); !v.empty()) dt.view = v;
         }
     }
 
@@ -1291,19 +1052,19 @@ void fuse_manifest_json(const fs::path& manifest_path, DocIndex& idx) {
 
     // Extract blocks and build Used By reverse index
     std::map<std::string, std::set<std::string>> used_by;
-    if (const auto* blocks = root.get("blocks"); blocks && blocks->kind == JsonVal::Kind::arr_v) {
-        for (const auto& b : blocks->arr) {
+    if (const Json& blocks = member(root, "blocks"); blocks.is_array()) {
+        for (const auto& b : blocks) {
             DocBlock db;
-            db.name = b.str("name");
+            db.name = str_or(b, "name");
             db.package = idx.package;
-            db.kind = b.str("kind");
+            db.kind = str_or(b, "kind");
             auto read_ports = [&](const char* key, std::vector<DocBlockPort>& dst) {
-                if (const auto* arr = b.get(key); arr && arr->kind == JsonVal::Kind::arr_v) {
-                    for (const auto& p : arr->arr) {
+                if (const Json& arr = member(b, key); arr.is_array()) {
+                    for (const auto& p : arr) {
                         DocBlockPort bp;
-                        bp.name = p.str("name");
-                        bp.type = p.str("type");
-                        bp.role = p.str("role");
+                        bp.name = str_or(p, "name");
+                        bp.type = str_or(p, "type");
+                        bp.role = str_or(p, "role");
                         if (!bp.type.empty()) used_by[bp.type].insert(db.name + "." + bp.name);
                         dst.push_back(std::move(bp));
                     }
@@ -1490,77 +1251,80 @@ void write_type_json(const DocType& t, std::ostringstream& out) {
     out << "]}";
 }
 
-DocField field_from_json(const JsonVal& j) {
+DocField field_from_json(const Json& j) {
     DocField f;
-    f.name = j.str("name");
-    f.cpp_type = j.str("cpp_type");
-    if (const auto* d = j.get("default"); d && d->kind == JsonVal::Kind::str_v) {
+    f.name = str_or(j, "name");
+    f.cpp_type = str_or(j, "cpp_type");
+    if (const Json& d = member(j, "default"); d.is_string()) {
         f.has_default = true;
-        f.default_value = d->s;
+        f.default_value = d.get<std::string>();
     }
-    f.ref_cpp = j.str("ref_cpp");
-    f.description = j.str("description");
-    f.unit = j.str("unit");
-    if (const auto* r = j.get("range"); r && r->kind == JsonVal::Kind::arr_v && r->arr.size() >= 2) {
+    f.ref_cpp = str_or(j, "ref_cpp");
+    f.description = str_or(j, "description");
+    f.unit = str_or(j, "unit");
+    if (const Json& r = member(j, "range"); r.is_array() && r.size() >= 2) {
         f.has_range = true;
-        if (r->arr[0].kind == JsonVal::Kind::str_v) f.range_min = r->arr[0].s;
-        if (r->arr[1].kind == JsonVal::Kind::str_v) f.range_max = r->arr[1].s;
+        if (r[0].is_string()) f.range_min = r[0].get<std::string>();
+        if (r[1].is_string()) f.range_max = r[1].get<std::string>();
     }
-    f.key = j.str("key");
-    f.group = j.str("group");
-    f.persist = j.str("persist");
-    f.apply_immediate = j.boolean("apply_immediate");
+    f.key = str_or(j, "key");
+    f.group = str_or(j, "group");
+    f.persist = str_or(j, "persist");
+    f.apply_immediate = bool_or(j, "apply_immediate");
     return f;
 }
 
-DocEnum enum_from_json(const JsonVal& j) {
+DocEnum enum_from_json(const Json& j) {
     DocEnum en;
-    en.name = j.str("name");
-    en.cpp = j.str("cpp");
-    en.underlying_type = j.str("underlying_type");
-    en.strong = j.boolean("strong", true);
-    en.description = j.str("description");
-    if (const auto* arr = j.get("values"); arr && arr->kind == JsonVal::Kind::arr_v) {
-        for (const auto& v : arr->arr) en.values.push_back({v.str("name"), v.str("value"), v.str("description")});
+    en.name = str_or(j, "name");
+    en.cpp = str_or(j, "cpp");
+    en.underlying_type = str_or(j, "underlying_type");
+    en.strong = bool_or(j, "strong", true);
+    en.description = str_or(j, "description");
+    if (const Json& arr = member(j, "values"); arr.is_array()) {
+        for (const auto& v : arr)
+            en.values.push_back({str_or(v, "name"), str_or(v, "value"), str_or(v, "description")});
     }
     return en;
 }
 
-DocType type_from_json(const JsonVal& j) {
+DocType type_from_json(const Json& j) {
     DocType t;
-    t.id = j.str("id");
-    t.name = j.str("name");
-    t.package = j.str("package");
-    t.group = j.str("group");
-    t.kind = j.str("kind");
-    t.cpp = j.str("cpp");
-    t.header = j.str("header");
-    t.cmake_target = j.str("cmake_target");
-    t.ros_package = j.str("ros_package");
-    t.wire = j.str("wire");
-    t.view = j.str("view");
-    t.stamped = j.boolean("stamped");
-    t.cross_box = j.boolean("cross_box");
-    t.cow = j.boolean("cow");
-    t.tile = j.boolean("tile");
-    t.description = j.str("description");
-    if (const auto* arr = j.get("fields"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& f : arr->arr) t.fields.push_back(field_from_json(f));
-    if (const auto* arr = j.get("nested_enums"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& e : arr->arr) t.nested_enums.push_back(enum_from_json(e));
-    if (const auto* arr = j.get("nested_types"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& nt : arr->arr) t.nested_types.push_back(type_from_json(nt));
-    if (const auto* arr = j.get("methods"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& m : arr->arr)
-            t.methods.push_back({m.str("name"), m.str("signature"), m.str("return_type"), m.str("description")});
-    if (const auto* arr = j.get("param_groups"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& g : arr->arr)
-            t.param_groups.push_back({g.str("name"), g.str("persist", "ask"), g.boolean("apply_immediate")});
-    if (const auto* arr = j.get("enum_values"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& v : arr->arr) t.enum_values.push_back({v.str("name"), v.str("value"), v.str("description")});
-    if (const auto* arr = j.get("used_by"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& u : arr->arr)
-            if (u.kind == JsonVal::Kind::str_v) t.used_by.push_back(u.s);
+    t.id = str_or(j, "id");
+    t.name = str_or(j, "name");
+    t.package = str_or(j, "package");
+    t.group = str_or(j, "group");
+    t.kind = str_or(j, "kind");
+    t.cpp = str_or(j, "cpp");
+    t.header = str_or(j, "header");
+    t.cmake_target = str_or(j, "cmake_target");
+    t.ros_package = str_or(j, "ros_package");
+    t.wire = str_or(j, "wire");
+    t.view = str_or(j, "view");
+    t.stamped = bool_or(j, "stamped");
+    t.cross_box = bool_or(j, "cross_box");
+    t.cow = bool_or(j, "cow");
+    t.tile = bool_or(j, "tile");
+    t.description = str_or(j, "description");
+    if (const Json& arr = member(j, "fields"); arr.is_array())
+        for (const auto& f : arr) t.fields.push_back(field_from_json(f));
+    if (const Json& arr = member(j, "nested_enums"); arr.is_array())
+        for (const auto& e : arr) t.nested_enums.push_back(enum_from_json(e));
+    if (const Json& arr = member(j, "nested_types"); arr.is_array())
+        for (const auto& nt : arr) t.nested_types.push_back(type_from_json(nt));
+    if (const Json& arr = member(j, "methods"); arr.is_array())
+        for (const auto& m : arr)
+            t.methods.push_back(
+                {str_or(m, "name"), str_or(m, "signature"), str_or(m, "return_type"), str_or(m, "description")});
+    if (const Json& arr = member(j, "param_groups"); arr.is_array())
+        for (const auto& g : arr)
+            t.param_groups.push_back({str_or(g, "name"), str_or(g, "persist", "ask"), bool_or(g, "apply_immediate")});
+    if (const Json& arr = member(j, "enum_values"); arr.is_array())
+        for (const auto& v : arr)
+            t.enum_values.push_back({str_or(v, "name"), str_or(v, "value"), str_or(v, "description")});
+    if (const Json& arr = member(j, "used_by"); arr.is_array())
+        for (const auto& u : arr)
+            if (u.is_string()) t.used_by.push_back(u.get<std::string>());
     return t;
 }
 
@@ -1974,33 +1738,34 @@ std::string to_json(const DocIndex& idx) {
 }
 
 bool parse_index_json(const std::string& json_text, DocIndex& out, std::string& error) {
-    JsonVal root;
-    JsonParser parser(json_text);
-    if (!parser.parse(root, error)) return false;
-    if (root.kind != JsonVal::Kind::obj_v) {
+    const auto parsed = parse_json(json_text, &error);
+    if (!parsed) return false;
+    const Json& root = *parsed;
+    if (!root.is_object()) {
         error = "docs_index.json root must be a JSON object";
         return false;
     }
     out = DocIndex{};
-    out.schema_version = root.integer("fw_docs", 1);
-    out.package = root.str("package");
-    out.version = root.str("version");
-    out.fw_version = root.str("fw_version");
-    if (const auto* arr = root.get("types"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& t : arr->arr) out.types.push_back(type_from_json(t));
-    if (const auto* arr = root.get("aliases"); arr && arr->kind == JsonVal::Kind::arr_v)
-        for (const auto& a : arr->arr)
-            out.aliases.push_back({a.str("name"), a.str("cpp"), a.str("target"), "", a.str("description")});
-    if (const auto* arr = root.get("blocks"); arr && arr->kind == JsonVal::Kind::arr_v) {
-        for (const auto& b : arr->arr) {
+    out.schema_version = num_or<int>(root, "fw_docs", 1);
+    out.package = str_or(root, "package");
+    out.version = str_or(root, "version");
+    out.fw_version = str_or(root, "fw_version");
+    if (const Json& arr = member(root, "types"); arr.is_array())
+        for (const auto& t : arr) out.types.push_back(type_from_json(t));
+    if (const Json& arr = member(root, "aliases"); arr.is_array())
+        for (const auto& a : arr)
+            out.aliases.push_back(
+                {str_or(a, "name"), str_or(a, "cpp"), str_or(a, "target"), "", str_or(a, "description")});
+    if (const Json& arr = member(root, "blocks"); arr.is_array()) {
+        for (const auto& b : arr) {
             DocBlock db;
-            db.name = b.str("name");
-            db.package = b.str("package");
-            db.kind = b.str("kind");
-            db.description = b.str("description");
+            db.name = str_or(b, "name");
+            db.package = str_or(b, "package");
+            db.kind = str_or(b, "kind");
+            db.description = str_or(b, "description");
             auto rp = [&](const char* k, std::vector<DocBlockPort>& dst) {
-                if (const auto* pa = b.get(k); pa && pa->kind == JsonVal::Kind::arr_v)
-                    for (const auto& p : pa->arr) dst.push_back({p.str("name"), p.str("type"), p.str("role")});
+                if (const Json& pa = member(b, k); pa.is_array())
+                    for (const auto& p : pa) dst.push_back({str_or(p, "name"), str_or(p, "type"), str_or(p, "role")});
             };
             rp("inputs", db.inputs);
             rp("outputs", db.outputs);

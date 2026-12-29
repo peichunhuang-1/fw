@@ -79,7 +79,7 @@ flowchart TD
 
 1. **消除硬編碼官方型別表（無循環依賴的兩階段 SSOT 生成）**
    - 現況痛點：`fw/tools/fw/scaffold.cpp` 中的 `fw_messages()` 為手動維護清單；若直接用正在建置的 `fw` CLI 生成 `builtin_types.inc` 則會產生首次建置循環依賴。
-   - 改進方式：將文件與型別提取核心獨立為 `fw_doc_engine`（僅連結 `tinyxml2` 與標準庫）及輕量建置工具 `fw_docgen`。在 `fw/CMakeLists.txt` 中先建置 `fw_docgen`，以 `CMAKE_CONFIGURE_DEPENDS` 監看 `include/fw/ros/msgs/*.hpp`、`include/fw/bt_msgs.hpp`、`include/fw/file.hpp` 等公開標頭，執行 Doxygen + `fw_docgen --builtin` 自動產生 `fw_generated/builtin_types.inc` 與 `share/fw/docs/`，再編譯連結 `fw_doc_engine` 的 `fw` CLI。
+   - 改進方式：將文件與型別提取核心獨立為 `fw_doc_engine`（僅連結 `tinyxml2`、只有標頭的 nlohmann/json 與標準庫）及輕量建置工具 `fw_docgen`。在 `fw/CMakeLists.txt` 中先建置 `fw_docgen`，以 `CMAKE_CONFIGURE_DEPENDS` 監看 `include/fw/ros/msgs/*.hpp`、`include/fw/bt_msgs.hpp`、`include/fw/file.hpp` 等公開標頭，執行 Doxygen + `fw_docgen --builtin` 自動產生 `fw_generated/builtin_types.inc` 與 `share/fw/docs/`，再編譯連結 `fw_doc_engine` 的 `fw` CLI。
 2. **Sub-Graph 於解析期展平（Zero-Duplication Semantics）**
    - Sub-Graph 在進入 `fw/src/validate.cpp` 與 `Container` 之前即展平為標準 `GraphSpec`。
    - 未來新增任何 block 種類、埠選項（`QUEUE`、`WATCHDOG`、`FW_HARDWARE` 單位、`sim:` 感測器、`tap`）或檢查規則時，Sub-Graph **無需重複實作驗證或排程即可自動繼承**。
@@ -216,7 +216,7 @@ edges:
 > - **編譯期註冊與 `fw_manifest.json` 負責語意真相**：`TypeId`、ROS Wire `.msg`、Stamped 規則、`VIEW`、`FW_COW_TYPE` / `FW_TILE_TYPE`、`FW_PARAMS`（`DEFAULT`/`RANGE`/`UNIT`/`DESC`/`GROUP`/`PERSIST`/`APPLY`）、`FW_HARDWARE`（`UNIT`/`DESC`）、可用性與 `Used By` 反向索引。
 
 **兩階段無循環建置（Bootstrap-Safe）**：
-1. **`fw_doc_engine`（靜態庫）+ `fw_docgen`（獨立建置工具）**：僅依賴 `fw` 既有連結的 `tinyxml2` 與 C++ 標準庫，不依賴 `fw_graph` 或 `fw` CLI。
+1. **`fw_doc_engine`（靜態庫）+ `fw_docgen`（獨立建置工具）**：僅依賴 `fw` 既有連結的 `tinyxml2`、只有標頭的 nlohmann/json（讀 JSON，2026-12-29 起；見 [roadmap](2026-12-20-plan-roadmap.md)「0.3.1 與 0.4.0」）與 C++ 標準庫，不依賴 `fw_graph` 或 `fw` CLI。
 2. **Stage 1**：建置 `fw` 時先編譯 `fw_docgen`，對 `include/fw/**` 執行 Doxygen（產出 XML）+ `fw_docgen --builtin`，產生：
    - `fw_generated/builtin_types.inc`（供 `fw` CLI 編譯使用，徹底移除 `scaffold.cpp` 的硬編碼 `fw_messages()`）。
    - `share/fw/docs/docs_index.json` 與官方型別 Wiki（Markdown / HTML）。

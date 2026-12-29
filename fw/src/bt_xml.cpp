@@ -17,6 +17,7 @@
 
 #include "fw/agent.hpp"
 #include "fw/tree_file.hpp"
+#include "json.hpp"
 #include "text.hpp"
 #include "tree_nodes.hpp"
 #include "write_text.hpp"
@@ -1208,24 +1209,24 @@ std::string type_id_of_cpp(const std::string& raw) {
 
 Catalog catalog_from_manifests(const std::vector<std::string>& manifests) {
     Catalog c;
+    using internal::bool_or;
+    using internal::list_of;
+    using internal::member;
+    using internal::str_or;
     for (const auto& json : manifests) {
-        YAML::Node m;
-        try {
-            m = YAML::Load(json);
-        } catch (const YAML::Exception&) { continue; }
-        if (!m.IsMap() || !m["blocks"] || !m["blocks"].IsSequence()) continue;
-        for (const auto& b : m["blocks"]) {
-            if (!b["bt_kind"] || b["bt_kind"].Scalar() == "none" || !b["name"]) continue;
+        const auto m = internal::parse_json(json);
+        if (!m) continue;
+        for (const auto& b : list_of(*m, "blocks")) {
+            const std::string kind = str_or(b, "bt_kind");
+            if (kind.empty() || kind == "none" || !member(b, "name").is_string()) continue;
             Leaf l;
-            l.bt_kind = b["bt_kind"].Scalar();
-            if (b["inputs"])
-                for (const auto& p : b["inputs"])
-                    l.ports.push_back({p["name"].Scalar(), p["type"] ? p["type"].Scalar() : "",
-                                       p["inout"] && p["inout"].as<bool>(false) ? PortDir::inout : PortDir::in});
-            if (b["outputs"])
-                for (const auto& p : b["outputs"])
-                    l.ports.push_back({p["name"].Scalar(), p["type"] ? p["type"].Scalar() : "", PortDir::out});
-            c.emplace(b["name"].Scalar(), std::move(l));
+            l.bt_kind = kind;
+            for (const auto& p : list_of(b, "inputs"))
+                l.ports.push_back(
+                    {str_or(p, "name"), str_or(p, "type"), bool_or(p, "inout") ? PortDir::inout : PortDir::in});
+            for (const auto& p : list_of(b, "outputs"))
+                l.ports.push_back({str_or(p, "name"), str_or(p, "type"), PortDir::out});
+            c.emplace(str_or(b, "name"), std::move(l));
         }
     }
     return c;

@@ -9,11 +9,10 @@
 #include <set>
 #include <sstream>
 
-#include <yaml-cpp/yaml.h>
-
 #include "fw/loader.hpp"
 #include "fw/manifest.hpp"
 #include "fw/registry.hpp"
+#include "json.hpp"
 #include "text.hpp"
 #include "tree_nodes.hpp"
 
@@ -21,16 +20,22 @@ namespace fw {
 namespace {
 
 namespace fs = std::filesystem;
+using internal::Json;
+using internal::list_of;
+using internal::member;
+using internal::need_str;
+using internal::num_or;
+using internal::str_or;
+using internal::strings_of;
 
-void check_manifest_abi(const YAML::Node& m, std::string& status, std::string& detail) {
-    if (!m["abi"] || !m["abi"].IsMap()) {
+void check_manifest_abi(const Json& m, std::string& status, std::string& detail) {
+    const Json& abi = member(m, "abi");
+    if (!abi.is_object()) {
         status = "unknown";
         return;
     }
-    const auto abi = m["abi"];
-    const long long ver = abi["version"] ? abi["version"].as<long long>(-1) : -1;
-    const std::string arch = abi["arch"] ? abi["arch"].as<std::string>("") : "";
-    const std::string comp = abi["compiler"] ? abi["compiler"].as<std::string>("") : "";
+    const long long ver = num_or<long long>(abi, "version", -1);
+    const std::string arch = str_or(abi, "arch"), comp = str_or(abi, "compiler");
     if (ver == static_cast<long long>(kAbiTag.version) && arch == kAbiTag.arch && comp == kAbiTag.compiler) {
         status = "ok";
         return;
@@ -72,14 +77,11 @@ PackageIndex read_package_index(const std::string* prefixes) {
                 sh.abi_status = "unknown";
                 std::string raw;
                 if (internal::read_text(mf_path, raw)) {
-                    try {
-                        const YAML::Node sm = YAML::Load(raw);
-                        if (sm.IsMap()) {
-                            if (sm["version"] && sm["version"].IsScalar()) sh.version = sm["version"].as<std::string>();
-                            std::string detail;
-                            check_manifest_abi(sm, sh.abi_status, detail);
-                        }
-                    } catch (const std::exception&) {}
+                    if (const auto sm = internal::parse_json(raw); sm && sm->is_object()) {
+                        sh.version = str_or(*sm, "version");
+                        std::string detail;
+                        check_manifest_abi(*sm, sh.abi_status, detail);
+                    }
                 }
                 idx.packages[seen_it->second].shadowed.push_back(std::move(sh));
                 continue;
@@ -90,38 +92,33 @@ PackageIndex read_package_index(const std::string* prefixes) {
             pm.manifest_path = mf_path;
             internal::read_text(pm.manifest_path, pm.json);  // not there: empty, an error below
             try {
-                const YAML::Node m = YAML::Load(pm.json);
-                if (!m.IsMap() || !m["libraries"] || !m["libraries"].IsSequence())
-                    throw std::runtime_error("not an fw manifest");
-                pm.manifest_version = m["fw_manifest"] ? m["fw_manifest"].as<int>(1) : 1;
-                if (m["version"] && m["version"].IsScalar()) pm.version = m["version"].as<std::string>();
+                std::string why;
+                const auto parsed = internal::parse_json(pm.json, &why);
+                if (!parsed) throw std::runtime_error("not JSON: " + why);
+                const Json& m = *parsed;
+                if (!member(m, "libraries").is_array()) throw std::runtime_error("not an fw manifest");
+                pm.manifest_version = num_or<int>(m, "fw_manifest", 1);
+                pm.version = str_or(m, "version");
                 check_manifest_abi(m, pm.abi_status, pm.abi_detail);
-                if (m["cmake"] && m["cmake"].IsMap()) {
-                    if (m["cmake"]["package"] && m["cmake"]["package"].IsScalar())
-                        pm.cmake_package = m["cmake"]["package"].as<std::string>();
-                    if (m["cmake"]["types_target"] && m["cmake"]["types_target"].IsScalar())
-                        pm.cmake_types_target = m["cmake"]["types_target"].as<std::string>();
-                }
-                if (m["types"] && m["types"].IsSequence()) pm.type_count = m["types"].size();
-                auto read_str_seq = [&](const char* key, std::vector<std::string>& dst) {
-                    if (m[key] && m[key].IsSequence())
-                        for (const auto& item : m[key])
-                            if (item.IsScalar()) dst.push_back(item.as<std::string>());
-                };
-                read_str_seq("subgraphs", pm.subgraphs);
-                read_str_seq("trees", pm.trees);
-                read_str_seq("graphs", pm.graphs);
-                if (m["docs"] && m["docs"].IsMap() && m["docs"]["index"] && m["docs"]["index"].IsScalar()) {
-                    const fs::path dp = fs::path(prefix) / m["docs"]["index"].as<std::string>();
+                const Json& cmake = member(m, "cmake");
+                pm.cmake_package = str_or(cmake, "package");
+                pm.cmake_types_target = str_or(cmake, "types_target");
+                if (member(m, "types").is_array()) pm.type_count = member(m, "types").size();
+                for (auto& s : strings_of(m, "subgraphs")) pm.subgraphs.push_back(std::move(s));
+                for (auto& s : strings_of(m, "trees")) pm.trees.push_back(std::move(s));
+                for (auto& s : strings_of(m, "graphs")) pm.graphs.push_back(std::move(s));
+                if (const Json& index = member(member(m, "docs"), "index"); index.is_string()) {
+                    const fs::path dp = fs::path(prefix) / index.get<std::string>();
                     if (fs::is_regular_file(dp, ec)) pm.docs_index = dp.string();
                 } else {
                     const fs::path dp = fs::path(prefix) / "share" / pkg / "docs" / "docs_index.json";
                     if (fs::is_regular_file(dp, ec)) pm.docs_index = dp.string();
                 }
-                for (const auto& lib : m["libraries"]) {
-                    const std::string path = (fs::path(prefix) / lib["path"].as<std::string>()).string();
-                    for (const auto& b : lib["blocks"]) {
-                        const std::string name = b.as<std::string>();
+                for (const auto& lib : list_of(m, "libraries")) {
+                    const std::string path = (fs::path(prefix) / need_str(lib, "path")).string();
+                    for (const auto& b : list_of(lib, "blocks")) {
+                        if (!b.is_string()) throw std::runtime_error("a library's blocks are not names");
+                        const std::string name = b.get<std::string>();
                         pm.blocks[name] = path;
                         auto [it, fresh] = block_owner.emplace(name, pkg);
                         if (!fresh)
@@ -129,21 +126,15 @@ PackageIndex read_package_index(const std::string* prefixes) {
                                                  "' and '" + pkg + "'; block names must be unique");
                     }
                 }
-                if (m["blocks"] && m["blocks"].IsSequence())
-                    for (const auto& b : m["blocks"]) {
-                        if (!b["kind"] || b["kind"].as<std::string>() != "fs_plugin" || !b["prefix"] ||
-                            !b["prefix"].IsScalar())
-                            continue;
-                        const std::string plug_prefix = b["prefix"].as<std::string>(),
-                                          name = b["name"].as<std::string>();
-                        if (auto lib = pm.blocks.find(name); lib != pm.blocks.end())
-                            pm.plugins[plug_prefix] = lib->second;
-                        auto [it, fresh] = prefix_owner.emplace(plug_prefix, pkg);
-                        if (!fresh && it->second != pkg)
-                            idx.errors.push_back("filesystem plugin prefix " + plug_prefix +
-                                                 ":// is declared by two packages, '" + it->second + "' and '" + pkg +
-                                                 "'");
-                    }
+                for (const auto& b : list_of(m, "blocks")) {
+                    if (str_or(b, "kind") != "fs_plugin" || !member(b, "prefix").is_string()) continue;
+                    const std::string plug_prefix = need_str(b, "prefix"), name = need_str(b, "name");
+                    if (auto lib = pm.blocks.find(name); lib != pm.blocks.end()) pm.plugins[plug_prefix] = lib->second;
+                    auto [it, fresh] = prefix_owner.emplace(plug_prefix, pkg);
+                    if (!fresh && it->second != pkg)
+                        idx.errors.push_back("filesystem plugin prefix " + plug_prefix +
+                                             ":// is declared by two packages, '" + it->second + "' and '" + pkg + "'");
+                }
             } catch (const std::exception& e) {
                 idx.errors.push_back("package '" + pkg + "': cannot read its manifest " + pm.manifest_path + " (" +
                                      e.what() + "); rebuild the package");

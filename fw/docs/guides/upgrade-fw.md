@@ -34,6 +34,16 @@ fw skill --update    # 更新 .claude/skills/fw/SKILL.md，使它指向新版的
 
 主機上裝了 fw-host（[開始](../example/a0-start.md)）的話，主機上的 **fw: Upgrade project…** 會幫你改那行 `FROM`；要換到較舊的版本時會先問你。
 
+## 從 0.3 升到 0.4：JSON 以嚴格方式讀取
+
+fw 0.4 把收到的每份 JSON 都當成嚴格的 JSON（RFC 8259）讀取；fw 0.3 會放過一些不嚴格的 JSON。fw、fw editor 和 fw sim 寫出來的本來就是嚴格的，所以專案不需要改。會出現錯誤的是你手寫或用自己的腳本產生的：
+
+- 給 `fw scaffold --spec`、`fw spec apply` 的 spec，以及 `--stdin-files` 的 JSON；
+- 自己的程式送給 fw_agent 的訊息；
+- 自己的模擬器在 `/fw_sim/*` 上的訊息（[模擬器協定](../reference/sim-protocol.md)）。
+
+註解、結尾多一個逗號、單引號字串和 `NaN` 現在都是錯誤；要求數字的地方給字串（例如 `"5"`）也不會被當成數字讀。spec 裡的數字寫進 C++ 時也改用最短寫法（`1.50` 寫成 `1.5`），值不變。
+
 ## 從 0.2 升到 0.3：Cyclone DDS
 
 fw 0.3 改用 Cyclone DDS，而不是 ROS 2 Humble 預設的 Fast DDS（[RMW](../concepts/boxes-ros.md#rmw)）。專案的開發容器以 0.3 的映像重建後就會使用它，專案本身不用改。與 fw 交換資料的外部 ROS 節點也要一起換（`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`），fw sim 的 `fwSim.rmw` 也是：搭配 fw 0.3 的 fw sim 版本起，它預設就是 Cyclone DDS。要繼續用 Fast DDS，在 `devcontainer.json` 的 `containerEnv` 設定 `RMW_IMPLEMENTATION=rmw_fastrtps_cpp`。
