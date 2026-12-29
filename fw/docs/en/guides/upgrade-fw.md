@@ -34,6 +34,16 @@ The development container's base image (`.devcontainer/`) is fw's release of a v
 
 With fw-host installed ([Getting started](../example/a0-start.md)), **fw: Upgrade project…** on the host changes that `FROM` line for you. It asks before going to an older version.
 
+## From 0.3 to 0.4: JSON is read strictly
+
+fw 0.4 reads every JSON it is given as strict JSON (RFC 8259); fw 0.3 let some JSON that is not strict through. What fw, fw editor and fw sim write is strict already, so a project needs no change. What you write by hand or from a script of your own is where an error can appear:
+
+- a spec for `fw scaffold --spec` or `fw spec apply`, and the JSON of `--stdin-files`;
+- the messages a program of your own sends to fw_agent;
+- the messages of a simulator of your own on `/fw_sim/*` ([Simulator protocol](../reference/sim-protocol.md)).
+
+A comment, a trailing comma, a string in single quotes and `NaN` are errors now, and a number given as a string (`"5"` where a number is asked) is not read as the number. A number in a spec is also written into the C++ in its shortest form (`1.50` as `1.5`): the value is the same.
+
 ## From 0.2 to 0.3: Cyclone DDS
 
 fw 0.3 uses Cyclone DDS instead of Fast DDS, ROS 2 Humble's default ([The RMW](../concepts/boxes-ros.md#the-rmw)). A project gets it when its dev container is rebuilt on the 0.3 image: nothing in the project changes. ROS nodes outside fw that exchange data with it should switch too (`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`), and so does fw sim's `fwSim.rmw`, whose default is Cyclone DDS from the version that goes with fw 0.3. To keep Fast DDS, set `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` in `devcontainer.json`'s `containerEnv`.

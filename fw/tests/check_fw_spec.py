@@ -127,6 +127,10 @@ p = project("strict")
 before = files(p)
 cases = [
     ("{", "", "not JSON"),
+    # Strict JSON only (RFC 8259): what yaml-cpp, which read specs before fw 0.4, let through
+    ('{"fw_spec": "1.0", "kind": "algorithm", "name": "X",}', "", "not JSON"),
+    ("{'fw_spec': '1.0', 'kind': 'algorithm', 'name': 'X'}", "", "not JSON"),
+    ('{"fw_spec": "1.0", "kind": "algorithm", "name": "X"} // a note', "", "not JSON"),
     ("[]", "", "a JSON object"),
     (json.dumps({"kind": "algorithm", "name": "X"}), "/fw_spec", "'fw_spec' is missing"),
     (json.dumps({"fw_spec": "2.0", "kind": "algorithm", "name": "X"}), "/fw_spec", "reads fw_spec 1"),
@@ -1565,6 +1569,22 @@ code, out = checked(spec("params", "Gains", fields=[{"name": "k", "type": "float
 check(
     out["spec"]["fields"] == [{"name": "k", "type": "float64", "default": 3.0}] and out["spec"]["namespace"] == "proj",
     f"a params spec as fw reads it: {out['spec']}",
+)
+# A number is written as the shortest text that reads back the same; a whole number as it is given
+q = project("numbers")
+r = run(
+    "scaffold",
+    "--spec",
+    "-",
+    cwd=q,
+    stdin='{"fw_spec": "1.0", "kind": "params", "name": "Num", "fields": ['
+    '{"name": "k", "type": "float64", "default": 1.50, "min": 0.10, "max": 1e1}, '
+    '{"name": "n", "type": "int32", "default": 12}]}',
+)
+written = files(q).get("params/num.hpp", b"").decode()
+check(
+    r.returncode == 0 and "1.5" in written and "1.50" not in written and "RANGE(0.1, 10.0)" in written and "12" in written,
+    f"a spec's numbers in the C++: {r.stdout} {r.stderr} {written}",
 )
 # Handlers as given: what a handler leaves out is none; fw's own for each start source none takes
 code, out = checked(

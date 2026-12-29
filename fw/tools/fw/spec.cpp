@@ -601,27 +601,30 @@ struct Reader {
         out.problem = why;
         return false;
     }
-    // JSON's own types, as yaml-cpp reads JSON: a string is quoted (tag "!"), a number or true / false is plain
-    static bool quoted(const YAML::Node& n) { return n.IsScalar() && n.Tag() == "!"; }
-    static bool plain(const YAML::Node& n) { return n.IsScalar() && n.Tag() != "!"; }
-    bool string(const YAML::Node& n, const std::string& path, std::string& v) {
+    // JSON's own types: a string is quoted, a number or true / false is plain
+    static bool quoted(const Json& n) { return n.is_string(); }
+    static bool plain(const Json& n) { return n.is_number() || n.is_boolean(); }
+    // A string's text; a number's as JSON writes it, the shortest that reads back the same (1.50 is 1.5, 1e3 is
+    // 1000.0; a whole number as it was given); true or false
+    static std::string text(const Json& n) { return n.is_string() ? n.get<std::string>() : n.dump(); }
+    bool string(const Json& n, const std::string& path, std::string& v) {
         if (!quoted(n)) return fail(path, "expected a string");
-        v = n.Scalar();
+        v = n.get<std::string>();
         return true;
     }
-    bool boolean(const YAML::Node& n, const std::string& path, bool& v) {
-        if (!plain(n) || (n.Scalar() != "true" && n.Scalar() != "false")) return fail(path, "expected true or false");
-        v = n.Scalar() == "true";
+    bool boolean(const Json& n, const std::string& path, bool& v) {
+        if (!n.is_boolean()) return fail(path, "expected true or false");
+        v = n.get<bool>();
         return true;
     }
     // A JSON number, as its text (RANGE's bounds)
-    bool number(const YAML::Node& n, const std::string& path, std::string& v) {
-        if (!plain(n) || !json_number(n.Scalar())) return fail(path, "expected a number");
-        v = n.Scalar();
+    bool number(const Json& n, const std::string& path, std::string& v) {
+        if (!n.is_number()) return fail(path, "expected a number");
+        v = text(n);
         return true;
     }
-    bool integer(const YAML::Node& n, const std::string& path, long long& v) {
-        const std::string s = plain(n) ? n.Scalar() : "";
+    bool integer(const Json& n, const std::string& path, long long& v) {
+        const std::string s = n.is_number_integer() ? text(n) : "";
         const std::size_t sign = !s.empty() && s[0] == '-' ? 1 : 0;
         if (s.size() <= sign || s.size() > sign + 18 ||
             !std::all_of(s.begin() + static_cast<long>(sign), s.end(), [](unsigned char c) { return std::isdigit(c); }))
@@ -630,11 +633,11 @@ struct Reader {
         return true;
     }
     // A map's keys against kKeys: one it does not have, one of another kind; then the ones it must have
-    bool keys(const YAML::Node& n, const std::string& object, const std::string& path) {
-        if (!n.IsMap()) return fail(path.empty() ? "" : path, "expected an object");
+    bool keys(const Json& n, const std::string& object, const std::string& path) {
+        if (!n.is_object()) return fail(path.empty() ? "" : path, "expected an object");
         const bool top = object == "spec";
-        for (const auto& kv : n) {
-            const std::string key = kv.first.Scalar();
+        for (auto kv = n.begin(); kv != n.end(); ++kv) {
+            const std::string& key = kv.key();
             const std::string at = path + "/" + pointer(key);
             const Key* k = find_key(object, key);
             if (!k) return fail(at, fmt("unknown key '%s'", key.c_str()));
@@ -642,33 +645,33 @@ struct Reader {
                 return fail(at, fmt("'%s' does not apply to a %s", key.c_str(), kind.c_str()));
         }
         for (const auto& k : kKeys)
-            if (object == k.object && k.required && (!top || applies(k, kind)) && !n[k.name])
+            if (object == k.object && k.required && (!top || applies(k, kind)) && !has(n, k.name))
                 return fail(path, fmt("'%s' is missing", k.name));
         return true;
     }
     // A type: its ID, and its spelling (cpp) where a key takes one: written as it is
-    bool type(const YAML::Node& n, const std::string& path, std::string& id, std::string* cpp = nullptr,
+    bool type(const Json& n, const std::string& path, std::string& id, std::string* cpp = nullptr,
               const char* why_id = nullptr) {
         if (!keys(n, "type", path)) return false;
-        if (n["cpp"] && !cpp)
+        if (has(n, "cpp") && !cpp)
             return fail(path + "/cpp", fmt("fw writes %s's C++ itself: give its ID only", why_id ? why_id : "it"));
-        if (n["cpp"] && !spelling(n["cpp"], path + "/cpp", *cpp)) return false;
-        if (!n["id"] && !(cpp && n["cpp"])) return fail(path, "a type is given by its ID ('id')");
-        if (n["id"] && !string(n["id"], path + "/id", id)) return false;
-        if (n["id"] && id.empty()) return fail(path + "/id", "no type is given: its ID is empty");
+        if (has(n, "cpp") && !spelling(member(n, "cpp"), path + "/cpp", *cpp)) return false;
+        if (!has(n, "id") && !(cpp && has(n, "cpp"))) return fail(path, "a type is given by its ID ('id')");
+        if (has(n, "id") && !string(member(n, "id"), path + "/id", id)) return false;
+        if (has(n, "id") && id.empty()) return fail(path + "/id", "no type is given: its ID is empty");
         return true;
     }
     // A C++ spelling of a type: one line, no ; or braces, which would end the declaration it goes in
-    bool spelling(const YAML::Node& n, const std::string& path, std::string& cpp) {
+    bool spelling(const Json& n, const std::string& path, std::string& cpp) {
         if (!string(n, path, cpp)) return false;
         if (cpp.empty() || cpp.find_first_of("\n\r;{}") != std::string::npos)
             return fail(path, "a type's C++ is one line, without ; { or }");
         return true;
     }
     // ns above 0, as a std::chrono expression; or C++ as written ({"cpp": ...}), which only the build checks
-    bool duration(const YAML::Node& n, const std::string& path, std::string& chrono, bool unbounded = false) {
-        if (n.IsMap()) return keys(n, "cpp", path) && string(n["cpp"], path + "/cpp", chrono);
-        if (unbounded && quoted(n) && n.Scalar() == "unbounded") {
+    bool duration(const Json& n, const std::string& path, std::string& chrono, bool unbounded = false) {
+        if (n.is_object()) return keys(n, "cpp", path) && string(member(n, "cpp"), path + "/cpp", chrono);
+        if (unbounded && quoted(n) && text(n) == "unbounded") {
             chrono = "fw::unbounded";
             return true;
         }
@@ -678,43 +681,44 @@ struct Reader {
         return true;
     }
     // A value (INIT, a default): a JSON literal as its C++ literal, or C++ as written ({"cpp": ...})
-    bool value(const YAML::Node& n, const std::string& path, std::string& cpp) {
-        if (n.IsMap()) return keys(n, "cpp", path) && string(n["cpp"], path + "/cpp", cpp);
-        if (!n.IsScalar())
+    bool value(const Json& n, const std::string& path, std::string& cpp) {
+        if (n.is_object()) return keys(n, "cpp", path) && string(member(n, "cpp"), path + "/cpp", cpp);
+        if (!quoted(n) && !plain(n))
             return fail(path, "expected a value: a number, true or false, a string, or {\"cpp\": \"...\"}");
         if (plain(n)) {
-            cpp = n.Scalar();
+            cpp = text(n);
             return true;
         }
-        cpp = json_string(n.Scalar());  // a JSON string's escapes are C++'s (\" \\ \n \t \uXXXX aside)
+        cpp = json_string(text(n));  // a JSON string's escapes are C++'s (\" \\ \n \t \uXXXX aside)
         if (cpp.find("\\u") != std::string::npos)
             return fail(path, "a string with \\u escapes is not written by this fw yet; give {\"cpp\": ...}");
         return true;
     }
     template <class F>
-    bool each(const YAML::Node& list, const std::string& path, F&& f) {
+    // A list's items; none when it is left out (nullptr, find_member()), but null is not a list
+    bool each(const Json* list, const std::string& path, F&& f) {
         if (!list) return true;
-        if (!list.IsSequence()) return fail(path, "expected a list");
-        for (std::size_t i = 0; i < list.size(); ++i)
-            if (!f(list[i], path + "/" + std::to_string(i))) return false;
+        if (!list->is_array()) return fail(path, "expected a list");
+        for (std::size_t i = 0; i < list->size(); ++i)
+            if (!f((*list)[i], path + "/" + std::to_string(i))) return false;
         return true;
     }
 };
 
-bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
+bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
     r.from_spec = true;
     r.kind = rd.kind;
-    if (!rd.string(doc["name"], "/name", r.name)) return false;
-    if (doc["file"] && !rd.string(doc["file"], "/file", r.file)) return false;
-    if (doc["form"]) {
-        if (!rd.string(doc["form"], "/form", r.form)) return false;
+    if (!rd.string(member(doc, "name"), "/name", r.name)) return false;
+    if (has(doc, "file") && !rd.string(member(doc, "file"), "/file", r.file)) return false;
+    if (has(doc, "form")) {
+        if (!rd.string(member(doc, "form"), "/form", r.form)) return false;
         if (r.form != "function" && r.form != "class") return rd.fail("/form", "a function or a class");
         r.as_class = r.form == "class";
     }
     // A port's name: a C++ name, its own within the block
     std::vector<std::string> names;
-    auto port = [&](const YAML::Node& p, const std::string& at, const char* object, ScaffoldPort& out) {
-        if (!rd.keys(p, object, at) || !rd.string(p["name"], at + "/name", out.name)) return false;
+    auto port = [&](const Json& p, const std::string& at, const char* object, ScaffoldPort& out) {
+        if (!rd.keys(p, object, at) || !rd.string(member(p, "name"), at + "/name", out.name)) return false;
         if (!is_identifier(out.name))
             return rd.fail(at + "/name",
                            fmt("'%s' cannot be a port's name: letters, digits and _, not starting with a digit",
@@ -724,36 +728,36 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
                            fmt("port '%s' is given twice: a block's ports have names of their own", out.name.c_str()));
         names.push_back(out.name);
         out.path = at;
-        return !p["type"] || rd.type(p["type"], at + "/type", out.type, &out.cpp);
+        return !has(p, "type") || rd.type(member(p, "type"), at + "/type", out.type, &out.cpp);
     };
-    if (!rd.each(doc["inputs"], "/inputs", [&](const YAML::Node& p, const std::string& at) {
+    if (!rd.each(find_member(doc, "inputs"), "/inputs", [&](const Json& p, const std::string& at) {
             ScaffoldPort in;
             if (!port(p, at, "input", in)) return false;
-            if (p["role"]) {
-                if (!rd.string(p["role"], at + "/role", in.role)) return false;
+            if (has(p, "role")) {
+                if (!rd.string(member(p, "role"), at + "/role", in.role)) return false;
                 if (in.role != "trigger" && in.role != "latest" && in.role != "sync" && in.role != "inout")
                     return rd.fail(at + "/role", "an input is trigger, latest, sync or inout");
             }
-            if (p["watchdog"]) {
+            if (has(p, "watchdog")) {
                 std::string chrono;
-                if (!rd.duration(p["watchdog"], at + "/watchdog", chrono)) return false;
+                if (!rd.duration(member(p, "watchdog"), at + "/watchdog", chrono)) return false;
                 r.watchdogs.push_back({in.name, chrono, at + "/watchdog"});
             }
-            if (p["queue"]) {
+            if (has(p, "queue")) {
                 long long depth = 0;
-                if (!rd.keys(p["queue"], "queue", at + "/queue") ||
-                    !rd.integer(p["queue"]["depth"], at + "/queue/depth", depth) ||
-                    !rd.string(p["queue"]["policy"], at + "/queue/policy", in.queue_policy))
+                if (!rd.keys(member(p, "queue"), "queue", at + "/queue") ||
+                    !rd.integer(member(member(p, "queue"), "depth"), at + "/queue/depth", depth) ||
+                    !rd.string(member(member(p, "queue"), "policy"), at + "/queue/policy", in.queue_policy))
                     return false;
                 if (depth < 1) return rd.fail(at + "/queue/depth", "a queue holds one or more");
                 if (in.queue_policy != "drop_oldest" && in.queue_policy != "drop_newest")
                     return rd.fail(at + "/queue/policy", "drop_oldest or drop_newest");
                 in.queue_depth = std::to_string(depth);
             }
-            if (p["max_wait"] && !rd.duration(p["max_wait"], at + "/max_wait", in.max_wait, true)) return false;
-            if (p["init"] && !rd.value(p["init"], at + "/init", in.init)) return false;
-            if (p["optional"] && !rd.boolean(p["optional"], at + "/optional", in.optional)) return false;
-            if (p["coalesce"] && !rd.boolean(p["coalesce"], at + "/coalesce", in.coalesce)) return false;
+            if (has(p, "max_wait") && !rd.duration(member(p, "max_wait"), at + "/max_wait", in.max_wait, true)) return false;
+            if (has(p, "init") && !rd.value(member(p, "init"), at + "/init", in.init)) return false;
+            if (has(p, "optional") && !rd.boolean(member(p, "optional"), at + "/optional", in.optional)) return false;
+            if (has(p, "coalesce") && !rd.boolean(member(p, "coalesce"), at + "/coalesce", in.coalesce)) return false;
             if (in.optional && in.role == "inout")
                 return rd.fail(at + "/optional", "optional is a latest input's; an inout port is fw::InOut<T>&");
             if (in.role == "inout") {
@@ -765,16 +769,16 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             return true;
         }))
         return false;
-    if (!rd.each(doc["outputs"], "/outputs", [&](const YAML::Node& p, const std::string& at) {
+    if (!rd.each(find_member(doc, "outputs"), "/outputs", [&](const Json& p, const std::string& at) {
             ScaffoldPort out;
             if (!port(p, at, "output", out)) return false;
             bool device = false;
-            if (p["device"] && !rd.boolean(p["device"], at + "/device", device)) return false;
+            if (has(p, "device") && !rd.boolean(member(p, "device"), at + "/device", device)) return false;
             if (device) out.role = "device";
-            if (p["guaranteed"] && !rd.boolean(p["guaranteed"], at + "/guaranteed", out.guaranteed)) return false;
-            if (p["stream"]) {
+            if (has(p, "guaranteed") && !rd.boolean(member(p, "guaranteed"), at + "/guaranteed", out.guaranteed)) return false;
+            if (has(p, "stream")) {
                 long long n = 0;
-                if (!rd.integer(p["stream"], at + "/stream", n)) return false;
+                if (!rd.integer(member(p, "stream"), at + "/stream", n)) return false;
                 if (n < 1) return rd.fail(at + "/stream", "a stream holds one or more");
                 out.stream = std::to_string(n);
             }
@@ -783,8 +787,8 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
         }))
         return false;
     // Call and serve ports: a name of their own, and a .srv
-    auto service = [&](const YAML::Node& p, const std::string& at, const char* object, CallPort& c) {
-        if (!rd.keys(p, object, at) || !rd.string(p["name"], at + "/name", c.name)) return false;
+    auto service = [&](const Json& p, const std::string& at, const char* object, CallPort& c) {
+        if (!rd.keys(p, object, at) || !rd.string(member(p, "name"), at + "/name", c.name)) return false;
         if (!is_identifier(c.name))
             return rd.fail(
                 at + "/name",
@@ -794,56 +798,57 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
                            fmt("port '%s' is given twice: a block's ports have names of their own", c.name.c_str()));
         names.push_back(c.name);
         c.path = at;
-        return rd.type(p["srv"], at + "/srv", c.srv, &c.srv_cpp);
+        return rd.type(member(p, "srv"), at + "/srv", c.srv, &c.srv_cpp);
     };
-    if (!rd.each(doc["calls"], "/calls", [&](const YAML::Node& p, const std::string& at) {
+    if (!rd.each(find_member(doc, "calls"), "/calls", [&](const Json& p, const std::string& at) {
             CallPort c;
             if (!service(p, at, "call", c)) return false;
-            if (p["max_inflight"]) {
+            if (has(p, "max_inflight")) {
                 long long n = 0;
-                if (!rd.integer(p["max_inflight"], at + "/max_inflight", n)) return false;
+                if (!rd.integer(member(p, "max_inflight"), at + "/max_inflight", n)) return false;
                 if (n < 1) return rd.fail(at + "/max_inflight", "MAX_INFLIGHT is one call or more");
                 c.max_inflight = std::to_string(n);
             }
-            if (p["timeout"] && !rd.duration(p["timeout"], at + "/timeout", c.timeout)) return false;
+            if (has(p, "timeout") && !rd.duration(member(p, "timeout"), at + "/timeout", c.timeout)) return false;
             r.calls.push_back(std::move(c));
             return true;
         }))
         return false;
-    if (!rd.each(doc["serves"], "/serves", [&](const YAML::Node& p, const std::string& at) {
+    if (!rd.each(find_member(doc, "serves"), "/serves", [&](const Json& p, const std::string& at) {
             CallPort c;
             if (!service(p, at, "serve", c)) return false;
             r.serves.push_back(std::move(c));
             return true;
         }))
         return false;
-    if (const YAML::Node o = doc["options"]) {
+    if (const Json* op = find_member(doc, "options")) {
+        const Json& o = *op;
         SpecOptions& x = r.options;
         if (!rd.keys(o, "options", "/options")) return false;
         x.given = true;
         r.options_path = "/options";
-        if (o["threads"]) {
+        if (has(o, "threads")) {
             long long n = 0;
-            if (!rd.integer(o["threads"], "/options/threads", n)) return false;
+            if (!rd.integer(member(o, "threads"), "/options/threads", n)) return false;
             if (n < 1) return rd.fail("/options/threads", "THREADS is one thread or more");
             x.threads = std::to_string(n);
         }
-        if (o["reentrant"] && !rd.boolean(o["reentrant"], "/options/reentrant", x.reentrant)) return false;
-        if (o["restart_process"] && !rd.boolean(o["restart_process"], "/options/restart_process", x.restart_process))
+        if (has(o, "reentrant") && !rd.boolean(member(o, "reentrant"), "/options/reentrant", x.reentrant)) return false;
+        if (has(o, "restart_process") && !rd.boolean(member(o, "restart_process"), "/options/restart_process", x.restart_process))
             return false;
-        if (o["sync_exact"] && !rd.boolean(o["sync_exact"], "/options/sync_exact", x.sync_exact)) return false;
-        if (o["sync_slop"] && !rd.duration(o["sync_slop"], "/options/sync_slop", x.sync_slop)) return false;
-        if (o["max_wait"] && !rd.duration(o["max_wait"], "/options/max_wait", x.max_wait, true)) return false;
+        if (has(o, "sync_exact") && !rd.boolean(member(o, "sync_exact"), "/options/sync_exact", x.sync_exact)) return false;
+        if (has(o, "sync_slop") && !rd.duration(member(o, "sync_slop"), "/options/sync_slop", x.sync_slop)) return false;
+        if (has(o, "max_wait") && !rd.duration(member(o, "max_wait"), "/options/max_wait", x.max_wait, true)) return false;
     }
-    if (!rd.each(doc["resources"], "/resources", [&](const YAML::Node& p, const std::string& at) {
+    if (!rd.each(find_member(doc, "resources"), "/resources", [&](const Json& p, const std::string& at) {
             ScaffoldPort res;
             if (!port(p, at, "resource", res)) return false;
-            if (p["access"]) {
-                if (!rd.string(p["access"], at + "/access", res.role)) return false;
+            if (has(p, "access")) {
+                if (!rd.string(member(p, "access"), at + "/access", res.role)) return false;
                 if (res.role != "read" && res.role != "write" && res.role != "read_write")
                     return rd.fail(at + "/access", "a resource is read, write or read_write");
             }
-            if (p["nonblocking"] && !rd.boolean(p["nonblocking"], at + "/nonblocking", res.nonblocking)) return false;
+            if (has(p, "nonblocking") && !rd.boolean(member(p, "nonblocking"), at + "/nonblocking", res.nonblocking)) return false;
             r.resources.push_back(std::move(res));
             return true;
         }))
@@ -857,16 +862,16 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
         "deactivate", "cleanup", "reply",        "serve",  "emergency",   "safe_stop", "read",
         "tick",       "start",   "running",      "halted", "file_changed"};
     std::string period_handler;
-    r.handlers_given = static_cast<bool>(doc["handlers"]);
-    if (!rd.each(doc["handlers"], "/handlers", [&](const YAML::Node& h, const std::string& at) {
+    r.handlers_given = has(doc, "handlers");
+    if (!rd.each(find_member(doc, "handlers"), "/handlers", [&](const Json& h, const std::string& at) {
             ViewHandler v;
             v.path = at;
-            if (!rd.keys(h, "handler", at) || !rd.string(h["kind"], at + "/kind", v.kind)) return false;
+            if (!rd.keys(h, "handler", at) || !rd.string(member(h, "kind"), at + "/kind", v.kind)) return false;
             if (std::find(handler_kinds.begin(), handler_kinds.end(), v.kind) == handler_kinds.end())
                 return rd.fail(at + "/kind", fmt("unknown handler kind '%s': %s", v.kind.c_str(),
                                                  joined(handler_kinds, ", ").c_str()));
-            if (h["method"]) {
-                if (!(v.has_method = rd.string(h["method"], at + "/method", v.method))) return false;
+            if (has(h, "method")) {
+                if (!(v.has_method = rd.string(member(h, "method"), at + "/method", v.method))) return false;
                 if (!is_identifier(v.method))
                     return rd.fail(
                         at + "/method",
@@ -874,31 +879,31 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
                             v.method.c_str()));
             }
             auto names = [&](const char* key, std::vector<std::string>& out) {
-                return rd.each(h[key], at + "/" + key, [&](const YAML::Node& s, const std::string& s_at) {
+                return rd.each(find_member(h, key), at + "/" + key, [&](const Json& s, const std::string& s_at) {
                     std::string x;
                     if (!rd.string(s, s_at, x)) return false;
                     out.push_back(std::move(x));
                     return true;
                 });
             };
-            if (h["triggers"] && !(v.has_triggers = names("triggers", v.triggers))) return false;
-            if (h["emits"] && !names("emits", v.emits)) return false;
-            if (!rd.each(h["uses"], at + "/uses", [&](const YAML::Node& u, const std::string& u_at) {
+            if (has(h, "triggers") && !(v.has_triggers = names("triggers", v.triggers))) return false;
+            if (has(h, "emits") && !names("emits", v.emits)) return false;
+            if (!rd.each(find_member(h, "uses"), at + "/uses", [&](const Json& u, const std::string& u_at) {
                     ViewUse use;
                     use.path = u_at;
-                    if (!rd.keys(u, "use", u_at) || !rd.string(u["port"], u_at + "/port", use.port)) return false;
-                    if (u["optional"] &&
-                        !(use.has_optional = rd.boolean(u["optional"], u_at + "/optional", use.optional)))
+                    if (!rd.keys(u, "use", u_at) || !rd.string(member(u, "port"), u_at + "/port", use.port)) return false;
+                    if (has(u, "optional") &&
+                        !(use.has_optional = rd.boolean(member(u, "optional"), u_at + "/optional", use.optional)))
                         return false;
                     v.uses.push_back(std::move(use));
                     return true;
                 }))
                 return false;
-            if ((v.kind == "data" || v.kind == "emergency") && !h["triggers"])
+            if ((v.kind == "data" || v.kind == "emergency") && !has(h, "triggers"))
                 return rd.fail(at, fmt("a %s handler names its trigger input (triggers)", v.kind.c_str()));
-            if (h["period"]) {
+            if (has(h, "period")) {
                 if (v.kind != "period") return rd.fail(at + "/period", "only a period handler has a period");
-                if (!rd.duration(h["period"], at + "/period", v.period)) return false;
+                if (!rd.duration(member(h, "period"), at + "/period", v.period)) return false;
                 if (!period_handler.empty()) return rd.fail(at, "a class has one period handler");
                 period_handler = at;
                 r.period_cpp = v.period;
@@ -906,32 +911,32 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             } else if (v.kind == "period") {
                 return rd.fail(at, "a period handler gives its period");
             }
-            if (h["catchup"]) {
+            if (has(h, "catchup")) {
                 if (v.kind != "period") return rd.fail(at + "/catchup", "only a period handler has catchup");
-                if (!rd.boolean(h["catchup"], at + "/catchup", v.catchup)) return false;
+                if (!rd.boolean(member(h, "catchup"), at + "/catchup", v.catchup)) return false;
                 r.period_catchup = v.catchup;
             }
-            if (h["timeout"]) {
+            if (has(h, "timeout")) {
                 if (v.kind != "sync_timeout")
                     return rd.fail(at + "/timeout", "only a sync_timeout handler has a timeout");
-                if (!rd.duration(h["timeout"], at + "/timeout", v.timeout)) return false;
+                if (!rd.duration(member(h, "timeout"), at + "/timeout", v.timeout)) return false;
             } else if (v.kind == "sync_timeout") {
                 return rd.fail(at, "a sync_timeout handler gives its timeout");
             }
-            if (h["max_wait"]) {
+            if (has(h, "max_wait")) {
                 if (v.kind != "data" && v.kind != "sync" && v.kind != "reply" && v.kind != "serve")
                     return rd.fail(at + "/max_wait",
                                    "MAX_WAIT is a data, sync, reply or serve handler's (ON, ON_SYNC, CALLS, SERVES)");
-                if (!rd.duration(h["max_wait"], at + "/max_wait", v.max_wait, true)) return false;
+                if (!rd.duration(member(h, "max_wait"), at + "/max_wait", v.max_wait, true)) return false;
             }
             // A reply handler's call port, a serve handler's serve port
             for (const auto& [key, kind, port] :
                  {std::tuple<const char*, const char*, std::string*>{"call", "reply", &v.call},
                   std::tuple<const char*, const char*, std::string*>{"serve", "serve", &v.serve}}) {
-                if (h[key]) {
+                if (has(h, key)) {
                     if (v.kind != kind)
                         return rd.fail(at + "/" + key, fmt("only a %s handler has a %s port", kind, key));
-                    if (!rd.string(h[key], at + "/" + key, *port)) return false;
+                    if (!rd.string(member(h, key), at + "/" + key, *port)) return false;
                 } else if (v.kind == kind) {
                     return rd.fail(at, fmt("a %s handler names its %s port (%s)", kind, key, key));
                 }
@@ -955,46 +960,46 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             return true;
         }))
         return false;
-    if (doc["period"]) {
+    if (has(doc, "period")) {
         if (!period_handler.empty())
             return rd.fail("/period", "the period is given twice: here and in a period handler");
-        if (!rd.keys(doc["period"], "period", "/period") ||
-            !rd.duration(doc["period"]["period"], "/period/period", r.period_cpp))
+        if (!rd.keys(member(doc, "period"), "period", "/period") ||
+            !rd.duration(member(member(doc, "period"), "period"), "/period/period", r.period_cpp))
             return false;
         r.period_path = "/period/period";
-        if (doc["period"]["catchup"] && !rd.boolean(doc["period"]["catchup"], "/period/catchup", r.period_catchup))
+        if (has(member(doc, "period"), "catchup") && !rd.boolean(member(member(doc, "period"), "catchup"), "/period/catchup", r.period_catchup))
             return false;
     }
     // A ROS service's .srv, and ROS_SERVICE_IN's function that answers a call that does not end ok
-    if (doc["srv"]) {
-        if (!rd.type(doc["srv"], "/srv", r.srv, nullptr, "a ROS service's .srv")) return false;
+    if (has(doc, "srv")) {
+        if (!rd.type(member(doc, "srv"), "/srv", r.srv, nullptr, "a ROS service's .srv")) return false;
         r.srv_path = "/srv/id";
     }
-    if (doc["on_error"]) {
-        if (!rd.string(doc["on_error"], "/on_error", r.on_error)) return false;
+    if (has(doc, "on_error")) {
+        if (!rd.string(member(doc, "on_error"), "/on_error", r.on_error)) return false;
         if (!is_identifier(r.on_error))
             return rd.fail("/on_error",
                            fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit",
                                r.on_error.c_str()));
     }
-    if (doc["params"] && r.kind == "fs_plugin") {  // a filesystem plugin's PARAMS(T), beside its write ports
-        if (!rd.type(doc["params"], "/params", r.plugin_params, &r.plugin_params_cpp)) return false;
+    if (has(doc, "params") && r.kind == "fs_plugin") {  // a filesystem plugin's PARAMS(T), beside its write ports
+        if (!rd.type(member(doc, "params"), "/params", r.plugin_params, &r.plugin_params_cpp)) return false;
         r.plugin_params_path = "/params/id";
-    } else if (doc["params"]) {  // a driver's PARAMS(T): fw scaffold's input params
+    } else if (has(doc, "params")) {  // a driver's PARAMS(T): fw scaffold's input params
         std::string id, cpp;
-        if (!rd.type(doc["params"], "/params", id, &cpp)) return false;
+        if (!rd.type(member(doc, "params"), "/params", id, &cpp)) return false;
         r.inputs.insert(r.inputs.begin(), scaffold_port("params", id, "", "/params"));
         r.inputs.front().cpp = cpp;
     }
-    if (doc["prefix"]) {
-        if (!rd.string(doc["prefix"], "/prefix", r.prefix)) return false;
+    if (has(doc, "prefix")) {
+        if (!rd.string(member(doc, "prefix"), "/prefix", r.prefix)) return false;
         r.prefix_path = "/prefix";
     }
-    if (doc["one_instance"] && !rd.boolean(doc["one_instance"], "/one_instance", r.one_instance)) return false;
-    if (doc["hints"]) {
-        if (!rd.keys(doc["hints"], "hints", "/hints")) return false;
-        if (doc["hints"]["loop_period"]) {
-            if (!rd.duration(doc["hints"]["loop_period"], "/hints/loop_period", r.period_cpp)) return false;
+    if (has(doc, "one_instance") && !rd.boolean(member(doc, "one_instance"), "/one_instance", r.one_instance)) return false;
+    if (has(doc, "hints")) {
+        if (!rd.keys(member(doc, "hints"), "hints", "/hints")) return false;
+        if (has(member(doc, "hints"), "loop_period")) {
+            if (!rd.duration(member(member(doc, "hints"), "loop_period"), "/hints/loop_period", r.period_cpp)) return false;
             r.period_path = "/hints/loop_period";
         }
     }
@@ -1023,15 +1028,15 @@ std::string integer_literal(const std::string& base, const std::string& v, std::
 }
 
 // A field's value: a literal of its type, a list's as a JSON array, or C++ as written
-bool field_value(Reader& rd, const YAML::Node& v, const std::string& at, const FieldShape* shape, std::size_t dims,
+bool field_value(Reader& rd, const Json& v, const std::string& at, const FieldShape* shape, std::size_t dims,
                  std::string& out) {
-    if (v.IsMap()) {
-        if (!rd.keys(v, "cpp", at) || !rd.string(v["cpp"], at + "/cpp", out)) return false;
+    if (v.is_object()) {
+        if (!rd.keys(v, "cpp", at) || !rd.string(member(v, "cpp"), at + "/cpp", out)) return false;
         return !out.empty() || rd.fail(at + "/cpp", "C++ as written is not empty");
     }
     if (!shape) return rd.fail(at, "a field given only in C++ takes its value in C++ ({\"cpp\": ...})");
     if (dims > 0) {
-        if (!v.IsSequence()) return rd.fail(at, "a list's value is a JSON array, or C++ ({\"cpp\": ...})");
+        if (!v.is_array()) return rd.fail(at, "a list's value is a JSON array, or C++ ({\"cpp\": ...})");
         const std::string& n = shape->dims[dims - 1];
         if (!n.empty() && v.size() > std::stoul(n))
             return rd.fail(at, fmt("%zu values for %s of them", v.size(), n.c_str()));
@@ -1042,7 +1047,7 @@ bool field_value(Reader& rd, const YAML::Node& v, const std::string& at, const F
         return true;
     }
     const std::string& b = shape->base;
-    if (v.IsSequence()) return rd.fail(at, fmt("a %s is one value, not a list", b.c_str()));
+    if (v.is_array()) return rd.fail(at, fmt("a %s is one value, not a list", b.c_str()));
     if (!shape->scalar()) return rd.fail(at, fmt("a value of %s is written in C++ ({\"cpp\": ...})", b.c_str()));
     if (b == "string" ? !Reader::quoted(v) : !Reader::plain(v))
         return rd.fail(at, fmt("a %s's value is %s", b.c_str(),
@@ -1055,8 +1060,8 @@ bool field_value(Reader& rd, const YAML::Node& v, const std::string& at, const F
     out = flag ? field_literal(b == "int32"  ? "int"
                                : b[0] == 'f' ? "double"
                                              : b,
-                               v.Scalar(), why)
-               : integer_literal(b, v.Scalar(), why);
+                               Reader::text(v), why)
+               : integer_literal(b, Reader::text(v), why);
     return !out.empty() || rd.fail(at, why);
 }
 
@@ -1066,23 +1071,23 @@ bool one_line(Reader& rd, const std::string& v, const std::string& at, const cha
            rd.fail(at, fmt("%s is one line of text", what));
 }
 // A default's numbers within RANGE (fw checks it when the YAML is read, so a default outside never loads)
-bool in_range(Reader& rd, const YAML::Node& v, const std::string& at, double lo, double hi, const std::string& range) {
-    if (v.IsSequence()) {
+bool in_range(Reader& rd, const Json& v, const std::string& at, double lo, double hi, const std::string& range) {
+    if (v.is_array()) {
         for (std::size_t i = 0; i < v.size(); ++i)
             if (!in_range(rd, v[i], at + "/" + std::to_string(i), lo, hi, range)) return false;
         return true;
     }
-    if (!Reader::plain(v) || v.Scalar() == "true" || v.Scalar() == "false") return true;  // C++ ({cpp}) is the build's
-    const double d = std::stod(v.Scalar());
-    return (d >= lo && d <= hi) || rd.fail(at, fmt("%s is outside RANGE(%s)", v.Scalar().c_str(), range.c_str()));
+    if (!v.is_number()) return true;  // C++ ({cpp}) is the build's
+    const double d = v.get<double>();
+    return (d >= lo && d <= hi) || rd.fail(at, fmt("%s is outside RANGE(%s)", Reader::text(v).c_str(), range.c_str()));
 }
 
 // A msg: its fields as .msg writes them, and its constants
-bool read_msg(Reader& rd, const YAML::Node& doc, StructRequest& r) {
-    if (!rd.each(doc["fields"], "/fields", [&](const YAML::Node& p, const std::string& at) {
+bool read_msg(Reader& rd, const Json& doc, StructRequest& r) {
+    if (!rd.each(find_member(doc, "fields"), "/fields", [&](const Json& p, const std::string& at) {
             StructField f;
             f.path = at;
-            if (!rd.keys(p, "field", at) || !rd.string(p["name"], at + "/name", f.name)) return false;
+            if (!rd.keys(p, "field", at) || !rd.string(member(p, "name"), at + "/name", f.name)) return false;
             if (!msg_field_name(f.name))
                 return rd.fail(
                     at + "/name",
@@ -1091,28 +1096,28 @@ bool read_msg(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                         f.name.c_str()));
             if (std::any_of(r.fields.begin(), r.fields.end(), [&](const StructField& o) { return o.name == f.name; }))
                 return rd.fail(at + "/name", fmt("field '%s' is given twice", f.name.c_str()));
-            if (p["type"].IsMap())
+            if (member(p, "type").is_object())
                 return rd.fail(
                     at + "/type",
                     "a .msg field's type is written as .msg writes it: float64, geometry_msgs/Pose, float64[3]");
-            if (!rd.string(p["type"], at + "/type", f.type)) return false;
+            if (!rd.string(member(p, "type"), at + "/type", f.type)) return false;
             std::string package, why;
             if (!msg_field_type(f.type, "", package, why)) return rd.fail(at + "/type", why);
             for (const char* k : {"default", "init"})
-                if (p[k])
+                if (has(p, k))
                     return rd.fail(at + "/" + k,
                                    "a .msg field's default value (float64 x 1.0) is not written by this fw");
             for (const char* k : {"min", "max", "desc", "key", "group", "unit"})
-                if (p[k]) return rd.fail(at + "/" + k, fmt("%s is a parameter's or a FW_HARDWARE field's", k));
+                if (has(p, k)) return rd.fail(at + "/" + k, fmt("%s is a parameter's or a FW_HARDWARE field's", k));
             r.fields.push_back(std::move(f));
             return true;
         }))
         return false;
-    return rd.each(doc["constants"], "/constants", [&](const YAML::Node& c, const std::string& at) {
+    return rd.each(find_member(doc, "constants"), "/constants", [&](const Json& c, const std::string& at) {
         MsgConstant x;
         x.path = at;
-        if (!rd.keys(c, "constant", at) || !rd.string(c["name"], at + "/name", x.name) ||
-            !rd.string(c["type"], at + "/type", x.type))
+        if (!rd.keys(c, "constant", at) || !rd.string(member(c, "name"), at + "/name", x.name) ||
+            !rd.string(member(c, "type"), at + "/type", x.type))
             return false;
         if (!msg_constant_name(x.name))
             return rd.fail(
@@ -1122,10 +1127,11 @@ bool read_msg(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                     x.name.c_str()));
         if (std::any_of(r.constants.begin(), r.constants.end(), [&](const MsgConstant& o) { return o.name == x.name; }))
             return rd.fail(at + "/name", fmt("constant '%s' is given twice", x.name.c_str()));
-        const YAML::Node v = c["value"];
-        if (!v.IsScalar()) return rd.fail(at + "/value", "a constant's value is a number, true or false, or a string");
+        const Json& v = member(c, "value");
+        if (!Reader::quoted(v) && !Reader::plain(v))
+            return rd.fail(at + "/value", "a constant's value is a number, true or false, or a string");
         std::string why;
-        x.value = msg_constant_value(x.type, v.Scalar(), Reader::quoted(v), why);
+        x.value = msg_constant_value(x.type, Reader::text(v), Reader::quoted(v), why);
         if (x.value.empty())
             return rd.fail(why.rfind("type:", 0) == 0 ? at + "/type" : at + "/value",
                            why.substr(why.rfind("type:", 0) == 0 ? 6 : 0));
@@ -1134,21 +1140,21 @@ bool read_msg(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     });
 }
 
-bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
+bool read_struct(Reader& rd, const Json& doc, StructRequest& r) {
     r.from_spec = true;
     r.kind = rd.kind;
-    if (!rd.string(doc["name"], "/name", r.name)) return false;
-    if (doc["file"] && !rd.string(doc["file"], "/file", r.file)) return false;
-    if (doc["namespace"] && !rd.string(doc["namespace"], "/namespace", r.ns)) return false;
-    if (doc["id"] && !rd.string(doc["id"], "/id", r.id)) return false;
-    if (doc["function"] && !rd.string(doc["function"], "/function", r.function)) return false;
+    if (!rd.string(member(doc, "name"), "/name", r.name)) return false;
+    if (has(doc, "file") && !rd.string(member(doc, "file"), "/file", r.file)) return false;
+    if (has(doc, "namespace") && !rd.string(member(doc, "namespace"), "/namespace", r.ns)) return false;
+    if (has(doc, "id") && !rd.string(member(doc, "id"), "/id", r.id)) return false;
+    if (has(doc, "function") && !rd.string(member(doc, "function"), "/function", r.function)) return false;
     if (r.kind == "msg") return read_msg(rd, doc, r);
     const bool params = r.kind == "params", hardware = r.kind == "hardware", service = r.kind == "service";
-    auto read_fields = [&](const YAML::Node& list, const std::string& list_path, std::vector<StructField>& dst) {
-        return rd.each(list, list_path, [&](const YAML::Node& p, const std::string& at) {
+    auto read_fields = [&](const Json* list, const std::string& list_path, std::vector<StructField>& dst) {
+        return rd.each(list, list_path, [&](const Json& p, const std::string& at) {
             StructField f;
             f.path = at;
-            if (!rd.keys(p, "field", at) || !rd.string(p["name"], at + "/name", f.name)) return false;
+            if (!rd.keys(p, "field", at) || !rd.string(member(p, "name"), at + "/name", f.name)) return false;
             if (!is_identifier(f.name))
                 return rd.fail(at + "/name",
                                fmt("'%s' cannot be a field's name: letters, digits and _, not starting with a digit",
@@ -1157,10 +1163,10 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                 return rd.fail(at + "/name", fmt("field '%s' is given twice", f.name.c_str()));
             // Its type: a FieldType, or {id, cpp} with the file's spelling, written as it is
             std::string type_at = at + "/type";
-            if (p["type"].IsMap()) {
-                if (!rd.type(p["type"], type_at, f.type, &f.cpp)) return false;
+            if (member(p, "type").is_object()) {
+                if (!rd.type(member(p, "type"), type_at, f.type, &f.cpp)) return false;
                 if (!f.type.empty()) type_at += "/id";
-            } else if (!rd.string(p["type"], type_at, f.type)) {
+            } else if (!rd.string(member(p, "type"), type_at, f.type)) {
                 return false;
             }
             FieldShape shape;
@@ -1183,7 +1189,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                     return rd.fail(type_at, "a FW_HARDWARE field is a number, bool, string or a list of numbers");
             }
             const bool number = shaped && shape.number();
-            const YAML::Node def = p["default"], init = p["init"], unit = p["unit"];
+            const Json *def = find_member(p, "default"), *init = find_member(p, "init"), *unit = find_member(p, "unit");
             if (def && !params)
                 return rd.fail(
                     at + "/default",
@@ -1194,41 +1200,41 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                 return rd.fail(at + "/init",
                                fmt("init is a type's member's first value; a %s's field %s", r.kind.c_str(),
                                    params ? "has a default" : "has none: its value comes from the robot"));
-            if (const YAML::Node v = def ? def : init)
-                if (!field_value(rd, v, at + (def ? "/default" : "/init"), shaped ? &shape : nullptr, shape.dims.size(),
+            if (const Json* v = def ? def : init)
+                if (!field_value(rd, *v, at + (def ? "/default" : "/init"), shaped ? &shape : nullptr, shape.dims.size(),
                                  f.value))
                     return false;
             if (unit) {
                 if (!params && !hardware)
                     return rd.fail(at + "/unit", "a unit is a parameter's or a FW_HARDWARE field's (UNIT)");
-                if (!rd.string(unit, at + "/unit", f.unit) || !one_line(rd, f.unit, at + "/unit", "a unit"))
+                if (!rd.string(*unit, at + "/unit", f.unit) || !one_line(rd, f.unit, at + "/unit", "a unit"))
                     return false;
             }
             // A parameter's options: RANGE, DESC, KEY, its GROUP
             if (!params && !hardware)
                 for (const char* k : {"min", "max", "desc", "key", "group"})
-                    if (p[k]) return rd.fail(at + "/" + k, fmt("%s is a parameter's or a FW_HARDWARE field's", k));
-            if (hardware && (p["min"] || p["max"]))
-                return rd.fail(at + (p["min"] ? "/min" : "/max"),
+                    if (has(p, k)) return rd.fail(at + "/" + k, fmt("%s is a parameter's or a FW_HARDWARE field's", k));
+            if (hardware && (has(p, "min") || has(p, "max")))
+                return rd.fail(at + (has(p, "min") ? "/min" : "/max"),
                                "a FW_HARDWARE field has no RANGE: the robot's value is what it is");
-            if (hardware && p["group"])
+            if (hardware && has(p, "group"))
                 return rd.fail(at + "/group", "FW_HARDWARE takes FIELDs only: no GROUP (it is never persisted or set)");
-            if (p["min"] || p["max"]) {
-                if (!p["min"] || !p["max"]) return rd.fail(at, "RANGE takes both min and max");
-                if (!rd.number(p["min"], at + "/min", f.min) || !rd.number(p["max"], at + "/max", f.max)) return false;
+            if (has(p, "min") || has(p, "max")) {
+                if (!has(p, "min") || !has(p, "max")) return rd.fail(at, "RANGE takes both min and max");
+                if (!rd.number(member(p, "min"), at + "/min", f.min) || !rd.number(member(p, "max"), at + "/max", f.max)) return false;
                 if (!shaped || !shape.number())
                     return rd.fail(at + "/min", "RANGE applies to numbers (and lists of numbers)");
                 if (std::stod(f.min) > std::stod(f.max))
                     return rd.fail(at + "/min", fmt("min (%s) is above max (%s)", f.min.c_str(), f.max.c_str()));
                 if (def &&
-                    !in_range(rd, def, at + "/default", std::stod(f.min), std::stod(f.max), f.min + ", " + f.max))
+                    !in_range(rd, *def, at + "/default", std::stod(f.min), std::stod(f.max), f.min + ", " + f.max))
                     return false;
             }
-            if (p["desc"] &&
-                (!rd.string(p["desc"], at + "/desc", f.desc) || !one_line(rd, f.desc, at + "/desc", "DESC")))
+            if (has(p, "desc") &&
+                (!rd.string(member(p, "desc"), at + "/desc", f.desc) || !one_line(rd, f.desc, at + "/desc", "DESC")))
                 return false;
-            if (p["key"]) {
-                if (!rd.string(p["key"], at + "/key", f.key) || !one_line(rd, f.key, at + "/key", "a YAML key"))
+            if (has(p, "key")) {
+                if (!rd.string(member(p, "key"), at + "/key", f.key) || !one_line(rd, f.key, at + "/key", "a YAML key"))
                     return false;
                 if (f.key.empty()) return rd.fail(at + "/key", "a YAML key is not empty");
             }
@@ -1238,8 +1244,8 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                     return rd.fail(
                         at + (f.key.empty() ? "/name" : "/key"),
                         fmt("the YAML key '%s' is given twice (field %s's)", yaml_key.c_str(), o.name.c_str()));
-            if (p["group"]) {
-                if (!rd.string(p["group"], at + "/group", f.group) ||
+            if (has(p, "group")) {
+                if (!rd.string(member(p, "group"), at + "/group", f.group) ||
                     !one_line(rd, f.group, at + "/group", "a group's name"))
                     return false;
                 if (f.group.empty())
@@ -1258,25 +1264,25 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
         });
     };
     if (service)
-        return read_fields(doc["request"], "/request", r.request) &&
-               read_fields(doc["response"], "/response", r.response);
-    if (!read_fields(doc["fields"], "/fields", r.fields)) return false;
+        return read_fields(find_member(doc, "request"), "/request", r.request) &&
+               read_fields(find_member(doc, "response"), "/response", r.response);
+    if (!read_fields(find_member(doc, "fields"), "/fields", r.fields)) return false;
     // FW_PARAMS's GROUPs: each named by a field; one a field names and the list does not has the defaults
-    if (!rd.each(doc["groups"], "/groups", [&](const YAML::Node& g, const std::string& at) {
+    if (!rd.each(find_member(doc, "groups"), "/groups", [&](const Json& g, const std::string& at) {
             ViewGroup x;
             x.path = at;
-            if (!rd.keys(g, "group", at) || !rd.string(g["name"], at + "/name", x.name) ||
+            if (!rd.keys(g, "group", at) || !rd.string(member(g, "name"), at + "/name", x.name) ||
                 !one_line(rd, x.name, at + "/name", "a group's name"))
                 return false;
             if (x.name.empty()) return rd.fail(at + "/name", "a group has a name");
             if (std::any_of(r.groups.begin(), r.groups.end(), [&](const ViewGroup& o) { return o.name == x.name; }))
                 return rd.fail(at + "/name", fmt("group '%s' is given twice", x.name.c_str()));
-            if (g["persist"]) {
-                if (!rd.string(g["persist"], at + "/persist", x.persist)) return false;
+            if (has(g, "persist")) {
+                if (!rd.string(member(g, "persist"), at + "/persist", x.persist)) return false;
                 if (x.persist != "ask" && x.persist != "never")
                     return rd.fail(at + "/persist", "PERSIST is ask or never");
             }
-            if (g["apply_immediate"] && !rd.boolean(g["apply_immediate"], at + "/apply_immediate", x.apply_immediate))
+            if (has(g, "apply_immediate") && !rd.boolean(member(g, "apply_immediate"), at + "/apply_immediate", x.apply_immediate))
                 return false;
             if (std::none_of(r.fields.begin(), r.fields.end(), [&](const StructField& f) { return f.group == x.name; }))
                 return rd.fail(at, fmt("group '%s' has no field: a GROUP lists its fields", x.name.c_str()));
@@ -1285,22 +1291,23 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
         }))
         return false;
     // A type's VIEW, FW_COW_TYPE, FW_TILE_*, fw_save / fw_load; an enum's values
-    if (const YAML::Node v = doc["view"]) {
-        if (!rd.keys(v, "view", "/view") || !rd.type(v["msg"], "/view/msg", r.view_msg, nullptr, "a view's .msg") ||
-            !rd.string(v["fn"], "/view/fn", r.view_fn))
+    if (const Json* vp = find_member(doc, "view")) {
+        const Json& v = *vp;
+        if (!rd.keys(v, "view", "/view") || !rd.type(member(v, "msg"), "/view/msg", r.view_msg, nullptr, "a view's .msg") ||
+            !rd.string(member(v, "fn"), "/view/fn", r.view_fn))
             return false;
         r.view_path = "/view";
     }
-    if (doc["cow"] && !rd.boolean(doc["cow"], "/cow", r.cow)) return false;
-    if (doc["tile"]) {
-        if (!rd.string(doc["tile"], "/tile", r.tile)) return false;
+    if (has(doc, "cow") && !rd.boolean(member(doc, "cow"), "/cow", r.cow)) return false;
+    if (has(doc, "tile")) {
+        if (!rd.string(member(doc, "tile"), "/tile", r.tile)) return false;
         if (r.tile != "checked" && r.tile != "unchecked")
             return rd.fail("/tile", "a tile is checked (FW_TILE_TYPE) or unchecked (FW_TILE_UNCHECKED)");
     }
-    if (doc["store"] && !rd.boolean(doc["store"], "/store", r.store)) return false;
+    if (has(doc, "store") && !rd.boolean(member(doc, "store"), "/store", r.store)) return false;
     if (r.kind == "enum") {
-        if (!doc["values"]) return rd.fail("/values", "an enum has its values (FW_ENUM's names)");
-        if (!rd.each(doc["values"], "/values", [&](const YAML::Node& n, const std::string& at) {
+        if (!has(doc, "values")) return rd.fail("/values", "an enum has its values (FW_ENUM's names)");
+        if (!rd.each(find_member(doc, "values"), "/values", [&](const Json& n, const std::string& at) {
                 std::string x;
                 if (!rd.string(n, at, x)) return false;
                 if (!is_identifier(x))
@@ -1315,13 +1322,13 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             return false;
         if (r.values.empty() || r.values.size() > 24) return rd.fail("/values", "FW_ENUM takes 1 to 24 names");
     }
-    if (doc["wire"]) {
-        if (!rd.type(doc["wire"], "/wire", r.to, nullptr, "a wire .msg")) return false;
+    if (has(doc, "wire")) {
+        if (!rd.type(member(doc, "wire"), "/wire", r.to, nullptr, "a wire .msg")) return false;
         r.to_path = "/wire/id";
     }
-    if (doc["adapter"]) {
+    if (has(doc, "adapter")) {
         bool adapter = true;
-        if (!rd.boolean(doc["adapter"], "/adapter", adapter)) return false;
+        if (!rd.boolean(member(doc, "adapter"), "/adapter", adapter)) return false;
         if (!adapter)
             return rd.fail(
                 "/adapter",
@@ -1332,19 +1339,19 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
 }
 
 // A parsed JSON node as a request; false and the first problem when it cannot be
-bool read_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
+bool read_spec_node(const Json& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
                     SpecResult& out) {
     Reader rd{out, ""};
-    if (!doc || !doc.IsMap()) return rd.fail("", "a spec is a JSON object");
+    if (!doc.is_object()) return rd.fail("", "a spec is a JSON object");
     std::string version;
-    if (!doc["fw_spec"])
+    if (!has(doc, "fw_spec"))
         return rd.fail("/fw_spec", "'fw_spec' is missing: the version the spec is written in, as \"1.0\"");
-    if (!rd.string(doc["fw_spec"], "/fw_spec", version)) return false;
+    if (!rd.string(member(doc, "fw_spec"), "/fw_spec", version)) return false;
     if (version.rfind("1.", 0) != 0 || version.size() == 2 ||
         !std::all_of(version.begin() + 2, version.end(), [](unsigned char c) { return std::isdigit(c); }))
         return rd.fail("/fw_spec", fmt("this fw reads fw_spec 1 (%s), not %s", kVersion, version.c_str()));
-    if (!doc["kind"]) return rd.fail("/kind", "'kind' is missing");
-    if (!rd.string(doc["kind"], "/kind", rd.kind)) return false;
+    if (!has(doc, "kind")) return rd.fail("/kind", "'kind' is missing");
+    if (!rd.string(member(doc, "kind"), "/kind", rd.kind)) return false;
     if (std::find(kKinds.begin(), kKinds.end(), rd.kind) == kKinds.end())
         return rd.fail("/kind", fmt("unknown kind '%s'", rd.kind.c_str()));
     if (!rd.keys(doc, "spec", "")) return false;
@@ -1356,11 +1363,10 @@ bool read_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& s
 bool read_spec(const std::string& text, BlockRequest& block, StructRequest& structure, bool& is_block,
                SpecResult& out) {
     Reader rd{out, ""};
-    YAML::Node doc;
-    try {
-        doc = YAML::Load(text);
-    } catch (const YAML::Exception& e) { return rd.fail("", fmt("the spec is not JSON: %s", e.what())); }
-    return read_spec_node(doc, block, structure, is_block, out);
+    std::string why;
+    const auto doc = parse_json(text, &why);
+    if (!doc) return rd.fail("", "the spec is not JSON: " + why);
+    return read_spec_node(*doc, block, structure, is_block, out);
 }
 
 std::vector<std::string> port_names(const std::vector<ScaffoldPort>& ports, const char* role = nullptr) {
@@ -2188,7 +2194,7 @@ std::string spec_json(const SpecView& v) {
     return s + "}";
 }
 
-bool parse_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
+bool parse_spec_node(const Json& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
                      SpecResult& out) {
     return read_spec_node(doc, block, structure, is_block, out);
 }
@@ -2221,19 +2227,17 @@ int scaffold_spec(int argc, char** argv) {
     std::map<std::string, std::string> unsaved;
     bool parsed = false;
     if (stdin_files) {
-        YAML::Node env;
-        try {
-            env = YAML::Load(text);
-            std::string why;
-            if (!env.IsMap() || !env["spec"]) {
-                out.problem = "--stdin-files reads {\"spec\": {...}, \"files\": {<path>: <text>}}";
-            } else if (env["files"] && !read_files_map(env["files"], resolved_root, unsaved, why)) {
-                out.problem = "--stdin-files: " + why;
-            } else {
-                block.unsaved_files = structure.unsaved_files = unsaved;
-                parsed = read_spec_node(env["spec"], block, structure, is_block, out);
-            }
-        } catch (const YAML::Exception& e) { out.problem = fmt("--stdin-files: not JSON: %s", e.what()); }
+        std::string why;
+        if (const auto env = parse_json(text, &why); !env) {
+            out.problem = "--stdin-files: not JSON: " + why;
+        } else if (!has(*env, "spec")) {
+            out.problem = "--stdin-files reads {\"spec\": {...}, \"files\": {<path>: <text>}}";
+        } else if (has(*env, "files") && !read_files_map(member(*env, "files"), resolved_root, unsaved, why)) {
+            out.problem = "--stdin-files: " + why;
+        } else {
+            block.unsaved_files = structure.unsaved_files = unsaved;
+            parsed = read_spec_node(member(*env, "spec"), block, structure, is_block, out);
+        }
     } else {
         parsed = read_spec(text, block, structure, is_block, out);
     }
@@ -2333,30 +2337,19 @@ int spec(int argc, char** argv) {
     std::vector<RenamePair> renames = cli_renames;
     const std::string resolved_root = root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
     if (stdin_files) {
-        YAML::Node env;
-        bool parsed = true;
-        try {
-            env = YAML::Load(text);
-        } catch (const YAML::Exception& e) {
-            out.problem = fmt("--stdin-files: not JSON: %s", e.what());
-            parsed = false;
-        }
-        if (parsed) {
-            std::string why;
-            if (!env.IsMap() || !env["spec"] || !env["files"]) {
-                out.problem = "--stdin-files reads {\"spec\": {...}, \"files\": {<path>: <text>}}";
-            } else if (!read_files_map(env["files"], resolved_root, unsaved, why)) {
-                out.problem = "--stdin-files: " + why;
-            } else {
-                if (env["renames"] && env["renames"].IsSequence()) {
-                    for (const auto& rn : env["renames"]) {
-                        if (rn.IsMap() && rn["from"] && rn["to"])
-                            renames.push_back({rn["from"].as<std::string>(), rn["to"].as<std::string>()});
-                    }
-                }
-                block.unsaved_files = structure.unsaved_files = unsaved;
-                ok = read_spec_node(env["spec"], block, structure, is_block, out);
-            }
+        std::string why;
+        if (const auto env = parse_json(text, &why); !env) {
+            out.problem = "--stdin-files: not JSON: " + why;
+        } else if (!has(*env, "spec") || !has(*env, "files")) {
+            out.problem = "--stdin-files reads {\"spec\": {...}, \"files\": {<path>: <text>}}";
+        } else if (!read_files_map(member(*env, "files"), resolved_root, unsaved, why)) {
+            out.problem = "--stdin-files: " + why;
+        } else {
+            for (const auto& rn : list_of(*env, "renames"))
+                if (member(rn, "from").is_string() && member(rn, "to").is_string())
+                    renames.push_back({need_str(rn, "from"), need_str(rn, "to")});
+            block.unsaved_files = structure.unsaved_files = unsaved;
+            ok = read_spec_node(member(*env, "spec"), block, structure, is_block, out);
         }
     } else {
         ok = read_spec(text, block, structure, is_block, out);

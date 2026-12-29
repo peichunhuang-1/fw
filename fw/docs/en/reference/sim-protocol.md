@@ -125,7 +125,7 @@ One `fw launch` connects to one instance. Under the sim target an fw box runs in
 
 ## Control messages
 
-Every control message is a `std_msgs/msg/String` holding one JSON object, which always has `"proto": 1` and `"op"`. String is used so the world does not have to build fw's message packages.
+Every control message is a `std_msgs/msg/String` holding one JSON object, which always has `"proto": 1` and `"op"`. It is read as strict JSON (RFC 8259): a message with a comment, a trailing comma or `NaN` in it is not read, and when `/fw_sim/world` is not JSON a box does not start in the world, and says why. String is used so the world does not have to build fw's message packages.
 
 | topic | direction | QoS | `op` |
 |---|---|---|---|

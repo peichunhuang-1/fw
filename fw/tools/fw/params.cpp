@@ -5,21 +5,22 @@
 namespace fw_cli {
 namespace {
 // fw_agent's answer to a set, said; its exit code. committed_to: where fw params commit writes the value
-int print_set(const YAML::Node& r, const std::string& error, const std::string& uri, const std::string& value,
-              const char* committed_to) {
-    if (!r) {
+int print_set(const std::optional<Json>& answer, const std::string& error, const std::string& uri,
+              const std::string& value, const char* committed_to) {
+    if (!answer) {
         std::fprintf(stderr, "fw params set: %s\n", error.c_str());
         return 1;
     }
-    if (!r["ok"].as<bool>()) {
-        if (r["error"]) std::fprintf(stderr, "fw params set: %s\n", r["error"].as<std::string>().c_str());
-        for (const auto& e : r["errors"]) std::fprintf(stderr, "fw params set: %s\n", e.as<std::string>().c_str());
+    const Json& r = *answer;
+    if (!need_bool(r, "ok")) {
+        if (has(r, "error")) std::fprintf(stderr, "fw params set: %s\n", need_str(r, "error").c_str());
+        for (const auto& e : list_of(r, "errors")) std::fprintf(stderr, "fw params set: %s\n", e.get<std::string>().c_str());
         return 1;
     }
-    const std::string group = r["group"].as<std::string>();
+    const std::string group = need_str(r, "group");
     std::printf("%s = %s: applied, pending (group '%s'); ", uri.c_str(), value.c_str(),
                 group.empty() ? "(default)" : group.c_str());
-    if (r["persist"].as<bool>()) std::printf("fw params commit writes it to %s\n", committed_to);
+    if (need_bool(r, "persist")) std::printf("fw params commit writes it to %s\n", committed_to);
     else std::printf("PERSIST(never): never written to the file\n");
     return 0;
 }
@@ -116,46 +117,47 @@ int params(int argc, char** argv) {
     }
     const std::string req = "{\"op\":" + fw::json_string(sub) + "," + base + ",\"file\":" + fw::json_string(file) +
                             ",\"scope\":" + fw::json_string(scope) + ",\"group\":" + fw::json_string(group) + "}";
-    const auto r = agent_request(req, error);
-    if (!r) {
+    const auto answer = agent_request(req, error);
+    if (!answer) {
         std::fprintf(stderr, "fw params %s: %s\n", sub.c_str(), error.c_str());
         return 1;
     }
-    if (r["error"]) {
-        std::fprintf(stderr, "fw params %s: %s\n", sub.c_str(), r["error"].as<std::string>().c_str());
+    const Json& r = *answer;
+    if (has(r, "error")) {
+        std::fprintf(stderr, "fw params %s: %s\n", sub.c_str(), need_str(r, "error").c_str());
         return 1;
     }
     if (sub == "diff") {
-        if (r["lines"].size() == 0) std::printf("no pending changes\n");
+        if (member(r, "lines").size() == 0) std::printf("no pending changes\n");
         std::string last;
-        for (const auto& l : r["lines"]) {
+        for (const auto& l : list_of(r, "lines")) {
             const std::string w = where_of(l);
             if (w != last) std::printf("%s\n", w.c_str());
             last = w;
-            std::printf("  %s: %s -> %s", l["key"].as<std::string>().c_str(),
-                        l["now"].IsNull() ? "(not in the file)" : l["now"].as<std::string>().c_str(),
-                        l["value"].as<std::string>().c_str());
-            if (l["conflict"].as<bool>()) std::printf("   CONFLICT: the file changed since this was set");
-            if (!l["persist"].as<bool>()) std::printf("   (PERSIST(never): not saved)");
-            if (l["applied"] && !l["applied"].as<bool>())
+            std::printf("  %s: %s -> %s", need_str(l, "key").c_str(),
+                        member(l, "now").is_null() ? "(not in the file)" : need_str(l, "now").c_str(),
+                        need_str(l, "value").c_str());
+            if (need_bool(l, "conflict")) std::printf("   CONFLICT: the file changed since this was set");
+            if (!need_bool(l, "persist")) std::printf("   (PERSIST(never): not saved)");
+            if (has(l, "applied") && !need_bool(l, "applied"))
                 std::printf("   (proposed by an algorithm: takes effect when committed)");
             std::printf("\n");
         }
         return 0;
     }
     if (sub == "commit") {
-        for (const auto& l : r["written"])
-            std::printf("written: config/%s %s = %s\n", l["file"].as<std::string>().c_str(),
-                        l["key"].as<std::string>().c_str(), l["value"].as<std::string>().c_str());
-        for (const auto& n : r["notes"]) std::printf("note: %s\n", n.as<std::string>().c_str());
-        for (const auto& e : r["refused"]) std::fprintf(stderr, "not committed: %s\n", e.as<std::string>().c_str());
-        if (r["written"].size() == 0 && r["refused"].size() == 0) std::printf("nothing to commit\n");
-        return r["refused"].size() == 0 ? 0 : 1;
+        for (const auto& l : list_of(r, "written"))
+            std::printf("written: config/%s %s = %s\n", need_str(l, "file").c_str(),
+                        need_str(l, "key").c_str(), need_str(l, "value").c_str());
+        for (const auto& n : list_of(r, "notes")) std::printf("note: %s\n", n.get<std::string>().c_str());
+        for (const auto& e : list_of(r, "refused")) std::fprintf(stderr, "not committed: %s\n", e.get<std::string>().c_str());
+        if (member(r, "written").size() == 0 && member(r, "refused").size() == 0) std::printf("nothing to commit\n");
+        return member(r, "refused").size() == 0 ? 0 : 1;
     }
-    for (const auto& l : r["lines"])
-        std::printf("discarded: config/%s %s (%s)\n", l["file"].as<std::string>().c_str(),
-                    l["key"].as<std::string>().c_str(), l["value"].as<std::string>().c_str());
-    if (r["lines"].size() == 0) std::printf("nothing to discard\n");
+    for (const auto& l : list_of(r, "lines"))
+        std::printf("discarded: config/%s %s (%s)\n", need_str(l, "file").c_str(),
+                    need_str(l, "key").c_str(), need_str(l, "value").c_str());
+    if (member(r, "lines").size() == 0) std::printf("nothing to discard\n");
     return 0;
 }
 }  // namespace fw_cli

@@ -57,18 +57,29 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#include <yaml-cpp/yaml.h>
 
 #include "fw/agent.hpp"
 #include "fw/data_file.hpp"
 #include "fw/detail/stream_queue.hpp"
 #include "fw/pending.hpp"
+#include "../src/json.hpp"
 #include "../src/text.hpp"
 
 namespace {
 
 namespace fs = std::filesystem;
 using fw::json_string;
+using fw::internal::has;
+using fw::internal::Json;
+using fw::internal::list_of;
+using fw::internal::member;
+using fw::internal::need;
+using fw::internal::need_bool;
+using fw::internal::need_num;
+using fw::internal::need_str;
+using fw::internal::num_or;
+using fw::internal::parse_json;
+using fw::internal::str_or;
 using fw::internal::strings_json;
 
 void log(const std::string& m) {
@@ -154,9 +165,9 @@ public:
         for (std::string line; std::getline(lines, line);) {
             std::string read, graph;
             try {
-                const YAML::Node m = YAML::Load(line);
-                graph = m["graph"].as<std::string>();
-                read = crash_json(m["box"].as<std::string>(), m["pid"].as<long>(), graph, m["time"].as<long>());
+                const Json m = parse_json(line).value_or(Json());
+                graph = need_str(m, "graph");
+                read = crash_json(need_str(m, "box"), need_num<long>(m, "pid"), graph, need_num<long>(m, "time"));
             } catch (const std::exception&) {}
             as_read = as_read && read == line;
             if (read.empty()) continue;
@@ -436,10 +447,10 @@ private:
     }
 
     // stream {pid, kind, name, on}: a viewer starts or stops watching; the box streams while anybody watches
-    void stream(Client& c, const YAML::Node& m) {
-        const StreamKey k{m["pid"].as<long>(), m["kind"].as<std::string>(), m["name"].as<std::string>()};
+    void stream(Client& c, const Json& m) {
+        const StreamKey k{need_num<long>(m, "pid"), need_str(m, "kind"), need_str(m, "name")};
         Client* b = box_of(std::get<0>(k));
-        if (!m["on"].as<bool>()) {
+        if (!need_bool(m, "on")) {
             c.watching.erase(k);
             if (b && !watched_by_others(k, &c)) send(*b, stream_line("stream", k, 0, false));
             send(c, "{\"ok\":true}");
@@ -467,19 +478,19 @@ private:
     }
 
     // A box announced a channel of its streams
-    void take_channel(Client& box, const YAML::Node& m) {
+    void take_channel(Client& box, const Json& m) {
         Client::Channel ch;
-        ch.kind = m["kind"].as<std::string>();
-        ch.name = m["name"].as<std::string>();
-        ch.trace = m["trace"].as<bool>();
+        ch.kind = need_str(m, "kind");
+        ch.name = need_str(m, "name");
+        ch.trace = need_bool(m, "trace");
         for (auto [f, v] : {std::pair{"block", &ch.block},
                             {"port", &ch.port},
                             {"topic", &ch.topic},
                             {"type", &ch.type},
                             {"schema", &ch.schema},
                             {"encoding", &ch.encoding}})
-            *v = m[f] ? m[f].as<std::string>() : "";
-        box.channels[m["tap"].as<std::uint32_t>()] = std::move(ch);
+            *v = str_or(m, f);
+        box.channels[need_num<std::uint32_t>(m, "tap")] = std::move(ch);
     }
 
     // A box's streamed message to everyone watching it, renumbered per client; announced to each the first time
@@ -601,14 +612,15 @@ private:
     }
 
     // A box's files (and what it already applied: an agent started again learns it here)
-    static void take_data(Client& c, const YAML::Node& data) {
+    static void take_data(Client& c, const Json& data) {
+        if (!data.is_array() && !data.is_null()) throw std::runtime_error("'data' is not a list");  // none: empty
         c.data.clear();
-        for (const auto& p : data) c.data.insert(canon(p.as<std::string>()));
+        for (const auto& p : data) c.data.insert(canon(p.get<std::string>()));
     }
 
     // fw data restore: only while no box holds the file (a running box's file belongs to its plugin)
-    void data_restore(Client& c, const YAML::Node& m) {
-        std::string path = m["path"].as<std::string>();
+    void data_restore(Client& c, const Json& m) {
+        std::string path = need_str(m, "path");
         std::string key = canon(path);
         if (key.size() > 1 && key.back() == '/') key.pop_back();
         for (const auto& o : clients_)
@@ -620,7 +632,7 @@ private:
                 return;
             }
         std::string note;
-        const std::string why = fw::data::restore_backup(path, m["backup"].as<std::size_t>(), note);
+        const std::string why = fw::data::restore_backup(path, need_num<std::size_t>(m, "backup"), note);
         if (!why.empty()) {
             send(c, "{\"ok\":false,\"error\":" + json_string(why) + "}");
             return;
@@ -629,14 +641,15 @@ private:
         send(c, "{\"ok\":true,\"note\":" + json_string(note) + "}");
     }
 
-    static void take_files(Client& c, const YAML::Node& files) {
+    static void take_files(Client& c, const Json& files) {
+        if (!files.is_array() && !files.is_null()) throw std::runtime_error("'files' is not a list");  // none: empty
         c.roots.clear();
         for (const auto& f : files) {
-            const std::string path = f["path"].as<std::string>(), key = canon(path);
-            c.roots[key] = f["root"].as<std::string>();
+            const std::string path = need_str(f, "path"), key = canon(path);
+            c.roots[key] = need_str(f, "root");
             c.path_as_sent[key] = path;
-            if (f["overlay"])
-                for (const auto& e : f["overlay"]) c.applied[key][e[0].as<std::string>()] = e[1].as<std::string>();
+            if (has(f, "overlay"))
+                for (const auto& e : list_of(f, "overlay")) c.applied[key][e.at(0).get<std::string>()] = e.at(1).get<std::string>();
         }
     }
 
@@ -668,16 +681,16 @@ private:
         return r;
     }
 
-    static fw::PendingFilter filter_of(const YAML::Node& m) {
+    static fw::PendingFilter filter_of(const Json& m) {
         fw::PendingFilter f;
-        if (m["file"]) f.file = m["file"].as<std::string>();
-        if (m["scope"]) f.scope = m["scope"].as<std::string>();
-        if (m["group"]) f.group = m["group"].as<std::string>();
-        if (m["units"]) {
+        if (has(m, "file")) f.file = need_str(m, "file");
+        if (has(m, "scope")) f.scope = need_str(m, "scope");
+        if (has(m, "group")) f.group = need_str(m, "group");
+        if (has(m, "units")) {
             f.only.emplace();
-            for (const auto& u : m["units"])
+            for (const auto& u : list_of(m, "units"))
                 f.only->insert(
-                    {u["file"].as<std::string>(), u["scope"].as<std::string>(), u["group"].as<std::string>()});
+                    {need_str(u, "file"), need_str(u, "scope"), need_str(u, "group")});
         }
         return f;
     }
@@ -706,14 +719,14 @@ private:
     }
 
     void handle(Client& c, const std::string& line) {
-        YAML::Node m;
-        try {
-            m = YAML::Load(line);
-        } catch (const std::exception& e) {
-            send(c, "{\"ok\":false,\"error\":" + json_string(std::string("not JSON: ") + e.what()) + "}");
+        std::string why;
+        const auto parsed = parse_json(line, &why);
+        if (!parsed) {
+            send(c, "{\"ok\":false,\"error\":" + json_string("not JSON: " + why) + "}");
             return;
         }
-        const std::string op = m["op"] ? m["op"].as<std::string>() : "";
+        const Json& m = *parsed;
+        const std::string op = str_or(m, "op");
         const auto it = ops().find(op);
         if (it == ops().end() || (it->second.box_only && c.role != "box")) {
             send(c, "{\"ok\":false,\"error\":" + json_string("unknown request '" + op + "'") + "}");
@@ -726,7 +739,7 @@ private:
 
     // Every request and what a box says, by its op: the protocol's one list on this side
     struct Op {
-        void (Agent::*run)(Client&, const YAML::Node&);
+        void (Agent::*run)(Client&, const Json&);
         bool box_only = false;  // from anything else it is an unknown request
     };
     static const std::map<std::string, Op>& ops() {
@@ -754,17 +767,17 @@ private:
         return t;
     }
 
-    void hello(Client& c, const YAML::Node& m) {
-        c.role = m["role"] ? m["role"].as<std::string>() : "";
-        c.box = m["box"] ? m["box"].as<std::string>() : "";
-        c.pid = m["pid"] ? m["pid"].as<long>() : 0;
-        if (m["files"]) take_files(c, m["files"]);
-        if (m["data"]) take_data(c, m["data"]);
-        take_overrides(c, m["overrides"]);
-        c.graph = m["graph"] ? m["graph"].as<std::string>() : "";
-        c.sha256 = m["sha256"] ? m["sha256"].as<std::string>() : "";
-        c.session = m["session"] ? m["session"].as<std::string>() : "";
-        c.launch_pid = m["launch_pid"] && !m["launch_pid"].IsNull() ? m["launch_pid"].as<long>() : 0;
+    void hello(Client& c, const Json& m) {
+        c.role = str_or(m, "role");
+        c.box = str_or(m, "box");
+        c.pid = num_or<long>(m, "pid");
+        if (has(m, "files")) take_files(c, member(m, "files"));
+        if (has(m, "data")) take_data(c, member(m, "data"));
+        take_overrides(c, member(m, "overrides"));
+        c.graph = str_or(m, "graph");
+        c.sha256 = str_or(m, "sha256");
+        c.session = str_or(m, "session");
+        c.launch_pid = num_or<long>(m, "launch_pid");
         if (c.role == "box") {
             log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") connected");
             push("{\"op\":\"box_up\",\"info\":" + box_json(c) + "}");
@@ -772,42 +785,42 @@ private:
         }
     }
 
-    void files(Client& c, const YAML::Node& m) {
-        take_files(c, m["files"]);
-        if (m["data"]) take_data(c, m["data"]);
-        take_overrides(c, m["overrides"]);
+    void files(Client& c, const Json& m) {
+        take_files(c, member(m, "files"));
+        if (has(m, "data")) take_data(c, member(m, "data"));
+        take_overrides(c, member(m, "overrides"));
     }
 
-    static void take_overrides(Client& c, const YAML::Node& list) {
+    static void take_overrides(Client& c, const Json& list) {
         c.overrides.clear();
-        if (list)
+        if (list.is_array())
             for (const auto& o : list)
-                c.overrides[{o["instance"].as<std::string>(), o["file"].as<std::string>()}] = {
-                    o["path"].as<std::string>(), o["pointer"].as<std::string>()};
+                c.overrides[{need_str(o, "instance"), need_str(o, "file")}] = {
+                    need_str(o, "path"), need_str(o, "pointer")};
     }
 
-    void bye(Client& c, const YAML::Node&) { c.bye = true; }
+    void bye(Client& c, const Json&) { c.bye = true; }
 
-    void data_backups(Client& c, const YAML::Node& m) {
+    void data_backups(Client& c, const Json& m) {
         std::string list = "[";
-        for (const auto& b : fw::data::list_backups(m["path"].as<std::string>()))
+        for (const auto& b : fw::data::list_backups(need_str(m, "path")))
             list += std::string(list.size() > 1 ? "," : "") + "{\"name\":" + json_string(b.name) +
                     ",\"clean\":" + (b.clean ? "true" : "false") + "}";
         send(c, "{\"ok\":true,\"backups\":" + list + "]}");
     }
 
-    void diff(Client& c, const YAML::Node& m) {
+    void diff(Client& c, const Json& m) {
         std::string lines = "[";
         bool first = true;
-        for (const auto& l : fw::diff_pending(m["root"].as<std::string>(), filter_of(m))) {
+        for (const auto& l : fw::diff_pending(need_str(m, "root"), filter_of(m))) {
             lines += std::string(first ? "" : ",") + line_json(l);
             first = false;
         }
         send(c, "{\"ok\":true,\"lines\":" + lines + "]}");
     }
 
-    void commit(Client& c, const YAML::Node& m) {
-        const std::string root = m["root"].as<std::string>();
+    void commit(Client& c, const Json& m) {
+        const std::string root = need_str(m, "root");
         const auto r = fw::commit_pending(root, filter_of(m));
         unapply(root, r.written);  // the file has these values now: nothing changes in the boxes
         std::string written = "[";
@@ -817,8 +830,8 @@ private:
         if (!r.written.empty()) pending_changed(root);
     }
 
-    void discard(Client& c, const YAML::Node& m) {
-        const std::string root = m["root"].as<std::string>();
+    void discard(Client& c, const Json& m) {
+        const std::string root = need_str(m, "root");
         const auto gone = fw::discard_pending(root, filter_of(m));
         unapply(root, gone);  // back to the file's values
         std::string lines = "[";
@@ -827,7 +840,7 @@ private:
         if (!gone.empty()) pending_changed(root);
     }
 
-    void subscribe(Client& c, const YAML::Node&) {
+    void subscribe(Client& c, const Json&) {
         c.subscribed = true;
         std::string boxes = "[";
         for (const auto& b : clients_)
@@ -836,43 +849,43 @@ private:
         update_stats_wanted();
     }
 
-    void unsubscribe(Client& c, const YAML::Node&) {
+    void unsubscribe(Client& c, const Json&) {
         c.subscribed = false;
         send(c, "{\"ok\":true}");
         update_stats_wanted();
     }
 
-    void clear_crashes(Client& c, const YAML::Node& m) {
-        const std::string graph = m["graph"].as<std::string>();
+    void clear_crashes(Client& c, const Json& m) {
+        const std::string graph = need_str(m, "graph");
         crashes_.clear(graph);
         push("{\"op\":\"crashes_cleared\",\"graph\":" + json_string(graph) + "}");  // every window showing them
         send(c, "{\"ok\":true}");
     }
 
-    void tappable(Client& c, const YAML::Node& m) {
-        c.tappable = tappable_json(m["items"]);
+    void tappable(Client& c, const Json& m) {
+        c.tappable = tappable_json(member(m, "items"));
         push("{\"op\":\"tappable\",\"box\":" + json_string(c.box) + ",\"pid\":" + std::to_string(c.pid) +
              ",\"items\":" + c.tappable + "}");
     }
 
     // An algorithm's proposal, from a box: its keys go to the pending layer; those that apply now (APPLY(immediate),
     // PERSIST(never)) reach every box reading the file, the others take effect once committed
-    void propose(Client& c, const YAML::Node& m) {
-        const std::string id = m["id"].as<std::string>();
+    void propose(Client& c, const Json& m) {
+        const std::string id = need(m, "id").dump();  // written back as it came
         try {
-            const std::string root = m["root"].as<std::string>(), path = m["path"].as<std::string>();
+            const std::string root = need_str(m, "root"), path = need_str(m, "path");
             const std::string file = canon(path), rel = file_under_config(root, path);
             auto entries = fw::read_pending(root, rel);
             std::vector<std::pair<std::string, std::string>> now;  // applied: key -> value
-            for (const auto& x : m["entries"]) {
+            for (const auto& x : list_of(m, "entries")) {
                 fw::PendingEntry e;
-                e.key = x["key"].as<std::string>();
-                e.value = x["value"].as<std::string>();
-                if (x["base"] && !x["base"].IsNull()) e.base = x["base"].as<std::string>();
-                e.scope = x["scope"].as<std::string>();
-                e.group = x["group"].as<std::string>();
-                e.persist = x["persist"].as<bool>();
-                e.applied = x["apply"].as<bool>();
+                e.key = need_str(x, "key");
+                e.value = need_str(x, "value");
+                if (!member(x, "base").is_null()) e.base = need_str(x, "base");
+                e.scope = need_str(x, "scope");
+                e.group = need_str(x, "group");
+                e.persist = need_bool(x, "persist");
+                e.applied = need_bool(x, "apply");
                 auto it = std::find_if(entries.begin(), entries.end(), [&](const auto& p) { return p.key == e.key; });
                 if (it != entries.end()) {  // a key keeps the base it was first made against; the latest value wins
                     e.base = it->base;
@@ -884,7 +897,7 @@ private:
                 if (e.applied) now.emplace_back(e.key, e.value);
             }
             fw::write_pending(root, rel, entries);
-            log("box '" + c.box + "' proposed " + std::to_string(m["entries"].size()) + " value(s) of " + path);
+            log("box '" + c.box + "' proposed " + std::to_string(member(m, "entries").size()) + " value(s) of " + path);
             if (!now.empty())
                 for (auto& b : clients_)
                     if (b->role == "box" && b->fd >= 0 && b->roots.count(file)) {
@@ -907,7 +920,7 @@ private:
             long id;
             bool answered = false;
             bool gave_up = false;
-            YAML::Node answer;
+            Json answer;
         };
         Client* requester;  // null once it left: the change still goes through, as it would have had it stayed
         std::string root, path, file, key, value;
@@ -915,14 +928,14 @@ private:
         std::chrono::steady_clock::time_point deadline;
     };
 
-    void set(Client& c, const YAML::Node& m) {
+    void set(Client& c, const Json& m) {
         auto s = std::make_unique<SetRequest>();
         s->requester = &c;
-        s->root = m["root"].as<std::string>();
-        s->path = m["path"].as<std::string>();
-        s->key = m["key"].as<std::string>();
-        if (m["instance"]) {  // instance:config://<file>#/key: the key in that instance's overrides file
-            const std::string inst = m["instance"].as<std::string>(), file = m["file"].as<std::string>();
+        s->root = need_str(m, "root");
+        s->path = need_str(m, "path");
+        s->key = need_str(m, "key");
+        if (has(m, "instance")) {  // instance:config://<file>#/key: the key in that instance's overrides file
+            const std::string inst = need_str(m, "instance"), file = need_str(m, "file");
             const Client* box = nullptr;
             for (const auto& b : clients_)
                 if (b->role == "box" && b->fd >= 0 && b->overrides.count({inst, file})) box = b.get();
@@ -941,7 +954,7 @@ private:
             s->path = path;
             s->key = pointer + s->key;
         }
-        s->value = m["value"].as<std::string>();
+        s->value = need_str(m, "value");
         s->file = canon(s->path);
         s->deadline = std::chrono::steady_clock::now() + kCheckTimeout;
         for (auto& b : clients_)
@@ -973,8 +986,8 @@ private:
     }
 
     // A box's answer; a late one finds no set: its request already gave up
-    void checked(Client& box, const YAML::Node& m) {
-        const long id = m["id"].as<long>();
+    void checked(Client& box, const Json& m) {
+        const long id = need_num<long>(m, "id");
         for (auto& s : sets_)
             for (auto& h : s->holders)
                 if (h.id == id && h.box == &box && !h.answered) {
@@ -997,48 +1010,49 @@ private:
     };
 
     // A box's tappable list as JSON again (its own text is not forwarded unread: it is a request's payload)
-    static std::string tappable_json(const YAML::Node& items) {
+    static std::string tappable_json(const Json& items) {
+        if (!items.is_array() && !items.is_null()) throw std::runtime_error("'items' is not a list");  // none: empty
         std::string out = "[";
         for (const auto& t : items) {
-            out += std::string(out.size() > 1 ? "," : "") + "{\"kind\":" + json_string(t["kind"].as<std::string>()) +
-                   ",\"name\":" + json_string(t["name"].as<std::string>()) +
-                   ",\"topic\":" + json_string(t["topic"].as<std::string>()) +
-                   ",\"type\":" + json_string(t["type"].as<std::string>());
-            if (t["period"]) out += std::string(",\"period\":") + (t["period"].as<bool>() ? "true" : "false");
+            out += std::string(out.size() > 1 ? "," : "") + "{\"kind\":" + json_string(need_str(t, "kind")) +
+                   ",\"name\":" + json_string(need_str(t, "name")) +
+                   ",\"topic\":" + json_string(need_str(t, "topic")) +
+                   ",\"type\":" + json_string(need_str(t, "type"));
+            if (has(t, "period")) out += std::string(",\"period\":") + (need_bool(t, "period") ? "true" : "false");
             out += "}";
         }
         return out + "]";
     }
 
-    void tap(Client& c, const YAML::Node& m) {
-        const long pid = m["pid"].as<long>();
+    void tap(Client& c, const Json& m) {
+        const long pid = need_num<long>(m, "pid");
         const auto it = std::find_if(clients_.begin(), clients_.end(),
                                      [&](const auto& b) { return b->role == "box" && b->fd >= 0 && b->pid == pid; });
         if (it == clients_.end()) {
             send(c, "{\"ok\":false,\"error\":" + json_string("no running box has pid " + std::to_string(pid)) + "}");
             return;
         }
-        if (static_cast<int>(static_cast<bool>(m["output"])) + static_cast<bool>(m["resource"]) +
-                static_cast<bool>(m["trace"]) + static_cast<bool>(m["key"]) !=
+        if (static_cast<int>(has(m, "output")) + has(m, "resource") +
+                has(m, "trace") + has(m, "key") !=
             1) {
             send(c, "{\"ok\":false,\"error\":\"a tap names one of an output, a resource, a trace or a key\"}");
             return;
         }
         const long id = ++next_id_;
         std::string line = "{\"op\":\"tap\",\"id\":" + std::to_string(id) +
-                           ",\"record\":" + (m["record"].as<bool>() ? "true" : "false") +
-                           ",\"publish\":" + (m["publish"].as<bool>() ? "true" : "false");
+                           ",\"record\":" + (need_bool(m, "record") ? "true" : "false") +
+                           ",\"publish\":" + (need_bool(m, "publish") ? "true" : "false");
         for (const char* k : {"output", "resource", "trace", "key"})
-            if (m[k]) line += std::string(",\"") + k + "\":" + json_string(m[k].as<std::string>());
-        if (m["period_s"]) line += ",\"period_s\":" + std::to_string(m["period_s"].as<double>());
+            if (has(m, k)) line += std::string(",\"") + k + "\":" + json_string(need_str(m, k));
+        if (has(m, "period_s")) line += ",\"period_s\":" + std::to_string(need_num<double>(m, "period_s"));
         c.busy = true;
         taps_.push_back({&c, it->get(), id, std::chrono::steady_clock::now() + kCheckTimeout});
         send(**it, line + "}");  // registered first: a failed send finds it in client_gone
     }
 
-    void tapped(Client& box, const YAML::Node& m) {
-        const long id = m["id"].as<long>();
-        const std::string why = m["error"].as<std::string>();
+    void tapped(Client& box, const Json& m) {
+        const long id = need_num<long>(m, "id");
+        const std::string why = need_str(m, "error");
         end_taps([&](const TapRequest& t) { return t.id == id && t.box == &box; },
                  [&](const TapRequest& t) {
                      if (t.stream && why.empty() && t.requester) {
@@ -1144,18 +1158,18 @@ private:
         auto reply = [&](const std::string& line) { answer_waiting(s.requester, line); };
         try {
             std::vector<std::string> errors;
-            YAML::Node first;
+            Json first;
             bool held = false;
             for (const auto& h : s.holders) {
                 if (h.gave_up) {
                     errors.push_back("box '" + h.name + "' did not answer");
                     continue;
                 }
-                if (!h.answer["held"].as<bool>()) continue;
+                if (!need_bool(h.answer, "held")) continue;
                 if (!held) first = h.answer;
                 held = true;
-                for (const auto& e : h.answer["errors"])
-                    errors.push_back("box '" + h.name + "': " + e.as<std::string>());
+                for (const auto& e : list_of(h.answer, "errors"))
+                    errors.push_back("box '" + h.name + "': " + e.get<std::string>());
             }
             if (!held && errors.empty()) errors.push_back("no running box reads " + s.key + " of " + s.path);
             if (!errors.empty()) {
@@ -1169,10 +1183,10 @@ private:
             fw::PendingEntry e;
             e.key = s.key;
             e.value = s.value;
-            if (first["base"] && !first["base"].IsNull()) e.base = first["base"].as<std::string>();
-            e.scope = first["scope"].as<std::string>();
-            e.group = first["group"].as<std::string>();
-            e.persist = first["persist"].as<bool>();
+            if (!member(first, "base").is_null()) e.base = need_str(first, "base");
+            e.scope = need_str(first, "scope");
+            e.group = need_str(first, "group");
+            e.persist = need_bool(first, "persist");
             if (it != entries.end()) {
                 e.base = it->base;
                 *it = e;

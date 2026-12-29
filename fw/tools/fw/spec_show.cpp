@@ -1681,17 +1681,16 @@ namespace {
 // cannot be read
 bool stdin_files_of(const std::string& root, std::map<std::string, std::string>& files, std::string& why) {
     const std::string text(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>{});
-    try {
-        const YAML::Node doc = YAML::Load(text);
-        if (!doc.IsMap() || !doc["files"] || !doc["files"].IsMap()) {
-            why = "--stdin-files reads {\"files\": {<path>: <text>}}";
-            return false;
-        }
-        return read_files_map(doc["files"], root, files, why);
-    } catch (const YAML::Exception& e) {
-        why = std::string("--stdin-files: not JSON: ") + e.what();
+    const auto doc = parse_json(text, &why);
+    if (!doc) {
+        why = "--stdin-files: not JSON: " + why;
         return false;
     }
+    if (!member(*doc, "files").is_object()) {
+        why = "--stdin-files reads {\"files\": {<path>: <text>}}";
+        return false;
+    }
+    return read_files_map(member(*doc, "files"), root, files, why);
 }
 std::string root_of(const std::string& root) {
     return root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);

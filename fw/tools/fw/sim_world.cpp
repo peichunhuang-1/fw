@@ -51,12 +51,8 @@ static int sim_world(int argc, char** argv) {
                               (rmw && *rmw ? rmw : "the default");
     const bool topics_ok = std::all_of(p.topics.begin(), p.topics.end(), [](const auto& t) { return t.peers > 0; });
     // A lockstep world waits for its boxes' done before it steps: a still /clock is how it is, not a pause
-    const bool lockstep = [&] {
-        try {
-            const auto w = YAML::Load(p.world);
-            return w.IsMap() && w["mode"] && w["mode"].IsScalar() && w["mode"].Scalar() == "lockstep";
-        } catch (const YAML::Exception&) { return false; }
-    }();
+    const Json w = parse_json(p.world).value_or(Json());  // what the world says of itself; null when it is not JSON
+    const bool lockstep = str_or(w, "mode") == "lockstep";
     const bool ok = !p.world.empty() && (p.clocks > 0 || lockstep) && p.problem.empty() && topics_ok;
     if (json) {
         std::string topics;
@@ -69,7 +65,7 @@ static int sim_world(int argc, char** argv) {
         std::printf(
             "{\"fw_sim_world\":1,\"where\":%s,\"world\":%s,\"problem\":%s,\"instance\":%s,\"clock\":{\"count\":%zu,%s},"
             "\"topics\":[%s],\"ok\":%s}\n",
-            fw::json_string(where).c_str(), p.world.empty() ? "null" : p.world.c_str(),
+            fw::json_string(where).c_str(), w.dump().c_str(),
             fw::json_string(p.problem).c_str(), fw::json_string(p.instance).c_str(), p.clocks, rates, topics.c_str(),
             ok ? "true" : "false");
         return ok ? 0 : 1;
@@ -81,25 +77,27 @@ static int sim_world(int argc, char** argv) {
             timeout_s, where.c_str());
         return 1;
     }
-    YAML::Node w;
-    try {
-        w = YAML::Load(p.world);
-    } catch (const YAML::Exception&) {}
-    auto str = [](const YAML::Node& n) { return n && n.IsScalar() ? n.Scalar() : std::string("?"); };
-    std::printf("world '%s': proto %s, %s, ROS %s, epoch %s (%s)\n", str(w["name"]).c_str(), str(w["proto"]).c_str(),
-                str(w["mode"]).c_str(), str(w["ros_distro"]).c_str(), str(w["epoch"]).c_str(), where.c_str());
-    if (w["instances"] && w["instances"].IsSequence())
-        for (const auto& i : w["instances"]) {
-            std::string res;
-            for (const char* group : {"sensors", "actuators", "truth"})
-                if (i[group] && (i[group].IsMap() || i[group].IsSequence()))
-                    for (const auto& r : i[group])
-                        res += (res.empty() ? "" : ", ") +
-                               std::string(std::strcmp(group, "truth") == 0 ? "truth/" : "") +
-                               (i[group].IsMap() ? r.first.Scalar() : r.Scalar());
-            std::printf("  %s (%s): %s\n", str(i["ns"]).c_str(), str(i["robot"]).c_str(),
-                        res.empty() ? "nothing built yet" : res.c_str());
+    // A string as it is, a number or true/false as its text, anything else '?'
+    auto str = [](const Json& j, const char* key) {
+        const Json& n = member(j, key);
+        return n.is_string() ? n.get<std::string>() : n.is_primitive() && !n.is_null() ? n.dump() : std::string("?");
+    };
+    std::printf("world '%s': proto %s, %s, ROS %s, epoch %s (%s)\n", str(w, "name").c_str(), str(w, "proto").c_str(),
+                str(w, "mode").c_str(), str(w, "ros_distro").c_str(), str(w, "epoch").c_str(), where.c_str());
+    for (const auto& i : list_of(w, "instances")) {
+        std::string res;
+        for (const char* group : {"sensors", "actuators", "truth"}) {
+            const std::string pre = std::strcmp(group, "truth") == 0 ? "truth/" : "";
+            const Json& g = member(i, group);
+            if (g.is_object())
+                for (auto r = g.begin(); r != g.end(); ++r) res += (res.empty() ? "" : ", ") + pre + r.key();
+            else
+                for (const auto& r : list_of(i, group))
+                    if (r.is_string()) res += (res.empty() ? "" : ", ") + pre + r.get<std::string>();
         }
+        std::printf("  %s (%s): %s\n", str(i, "ns").c_str(), str(i, "robot").c_str(),
+                    res.empty() ? "nothing built yet" : res.c_str());
+    }
     if (p.clocks == 0 && lockstep) std::printf("/clock: still: in lockstep the world steps when its boxes are done\n");
     else if (p.clocks == 0) std::printf("/clock: nothing in 2 s: the world is paused, or does not publish it\n");
     else std::printf("/clock: %.0f per second, %.2f x real time\n", p.clock_rate, p.rtf);

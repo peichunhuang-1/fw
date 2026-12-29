@@ -35,30 +35,29 @@ bool is_under_root(const std::string& root, const std::string& rel) {
     return t.size() > b.size() && t.compare(0, b.size(), b) == 0;
 }
 
-bool read_files_map(const YAML::Node& node, const std::string& root, std::map<std::string, std::string>& files,
+bool read_files_map(const Json& node, const std::string& root, std::map<std::string, std::string>& files,
                     std::string& why) {
-    if (!node || !node.IsMap()) {
+    if (!node.is_object()) {
         why = "files must be an object mapping relative paths to text";
         return false;
     }
-    for (const auto& kv : node) {
-        if (!kv.first.IsScalar() || !kv.second.IsScalar()) {
+    for (auto kv = node.begin(); kv != node.end(); ++kv) {
+        if (!kv.value().is_string()) {
             why = "each entry of files must map a path string to file text";
             return false;
         }
-        const std::string key = kv.first.Scalar();
+        const std::string& key = kv.key();
         if (!is_under_root(root, key)) {
             why = "file path '" + key + "' is outside the project root";
             return false;
         }
-        files[fs::path(key).lexically_normal().generic_string()] = kv.second.Scalar();
+        files[fs::path(key).lexically_normal().generic_string()] = kv.value().get<std::string>();
     }
     return true;
 }
 
-// No answer: an undefined node (a default YAML::Node is a defined null, which !r would not catch), and error says why
-YAML::Node agent_request(const std::string& request, std::string& error) {
-    const YAML::Node none(YAML::NodeType::Undefined);
+std::optional<Json> agent_request(const std::string& request, std::string& error) {
+    const std::nullopt_t none = std::nullopt;
     std::string line;
     // Twice at most: an agent exiting idle may have taken the connection into its backlog and closed it unread.
     // Only a closed connection is tried again, not one that stays silent.
@@ -71,17 +70,15 @@ YAML::Node agent_request(const std::string& request, std::string& error) {
             return none;
         }
     }
-    try {
-        return YAML::Load(line);
-    } catch (const std::exception& e) {
-        error = std::string("fw_agent's answer is not JSON: ") + e.what();
-        return none;
-    }
+    std::string why;
+    auto answer = parse_json(line, &why);
+    if (!answer) error = "fw_agent's answer is not JSON: " + why;
+    return answer;
 }
 
-std::string where_of(const YAML::Node& l) {
-    const std::string scope = l["scope"].as<std::string>(), group = l["group"].as<std::string>();
-    return "config/" + l["file"].as<std::string>() + (scope.empty() ? "" : "#" + scope) + " group '" +
+std::string where_of(const Json& l) {
+    const std::string scope = need_str(l, "scope"), group = need_str(l, "group");
+    return "config/" + need_str(l, "file") + (scope.empty() ? "" : "#" + scope) + " group '" +
            (group.empty() ? "(default)" : group) + "'";
 }
 }  // namespace fw_cli

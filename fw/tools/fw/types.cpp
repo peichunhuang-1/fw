@@ -169,26 +169,26 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
     // registration's file is relative to the package root, which is on the include path (fw_add_blocks)
     const auto idx = fw::read_package_index();
     errors.insert(errors.end(), idx.errors.begin(), idx.errors.end());
-    std::vector<std::pair<std::string, YAML::Node>> later;  // .msg types: after the ROS scan
+    std::vector<std::pair<std::string, std::string>> later;  // .msg types (package, ID): after the ROS scan
     for (const auto& p : idx.packages) {
-        YAML::Node m;
-        try {
-            m = YAML::Load(p.json);
-        } catch (const std::exception& e) {
-            errors.push_back(p.manifest_path + ": " + e.what());
+        std::string why;
+        const auto parsed = parse_json(p.json, &why);
+        if (!parsed) {
+            errors.push_back(p.manifest_path + ": " + why);
             continue;
         }
+        const Json& m = *parsed;
         std::map<std::string, std::string> structures;  // of the types below, those that are FW_PARAMS or FW_HARDWARE
-        for (const auto& s : m["params"])
-            structures[s["type"].as<std::string>("")] = s["hardware"].as<bool>(false) ? "hardware" : "params";
-        for (const auto& t : m["types"]) {
-            const std::string id = t["name"].as<std::string>("");
+        for (const auto& s : list_of(m, "params"))
+            structures[str_or(s, "type")] = bool_or(s, "hardware") ? "hardware" : "params";
+        for (const auto& t : list_of(m, "types")) {
+            const std::string id = str_or(t, "name");
             if (id.empty()) continue;
             if (id.find("/msg/") != std::string::npos || id.find("/srv/") != std::string::npos) {
-                later.emplace_back(p.package, t);
+                later.emplace_back(p.package, id);
                 continue;
             }
-            auto str = [&](const char* k) { return t[k] && !t[k].IsNull() ? t[k].as<std::string>() : std::string(); };
+            auto str = [&](const char* k) { return str_or(t, k); };
             TypeRow r{id, "package", p.package, str("wire"), str("cpp"), "", {}, false, "", ""};
             const std::string file = str("file");
             const std::string pub_hdr = str("public_header");
@@ -199,9 +199,9 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
                 r.cmake_package = p.cmake_package.empty() ? p.package : p.cmake_package;
                 r.cmake_target = p.cmake_types_target.empty() ? (r.cmake_package + "::types") : p.cmake_types_target;
             }
-            if (t["enum"] && t["enum"].IsSequence()) {
+            if (member(t, "enum").is_array()) {
                 r.is_enum = true;
-                for (const auto& v : t["enum"]) r.enum_names.push_back(v.as<std::string>());
+                r.enum_names = strings_of(t, "enum");
             }
             if (const auto s = structures.find(id); s != structures.end()) r.structure = s->second;
             add(std::move(r));
@@ -222,8 +222,8 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
         }
     });
     for (const auto& i : ros_interfaces("msg", seen)) rows.push_back(message_row(i.pkg, i.name, i.pkg));
-    for (const auto& [pkg, t] : later) {  // a .msg type no prefix has (the environment changed since the build)
-        const std::string id = t["name"].as<std::string>(), p = id.substr(0, id.find('/'));
+    for (const auto& [pkg, id] : later) {  // a .msg type no prefix has (the environment changed since the build)
+        const std::string p = id.substr(0, id.find('/'));
         add(message_row(p, id.substr(id.rfind('/') + 1), p));
     }
     declared_messages(root, own, unsaved, add);
@@ -241,15 +241,12 @@ std::vector<ServiceRow> collect_services(const std::string& root, const std::map
 
     const auto idx = fw::read_package_index();
     for (const auto& p : idx.packages) {
-        YAML::Node m;
-        try {
-            m = YAML::Load(p.json);
-        } catch (const std::exception&) { continue; }
-        for (const auto& b : m["blocks"]) {
+        const auto m = parse_json(p.json);
+        if (!m) continue;
+        for (const auto& b : list_of(*m, "blocks")) {
             for (const char* key : {"calls", "serves"}) {
-                if (!b[key] || !b[key].IsSequence()) continue;
-                for (const auto& c : b[key]) {
-                    const std::string req = c["request"].as<std::string>(""), res = c["response"].as<std::string>("");
+                for (const auto& c : list_of(b, key)) {
+                    const std::string req = str_or(c, "request"), res = str_or(c, "response");
                     if (req.empty() || res.empty()) continue;
                     if (p.package == own) built_own.insert({req, res});
                     if (req.find("/srv/") != std::string::npos && req.size() > 8 &&
@@ -305,16 +302,15 @@ int types(int argc, char** argv) {
     std::map<std::string, std::string> unsaved;
     if (stdin_files) {
         const std::string text(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>{});
-        try {
-            const YAML::Node doc = YAML::Load(text);
-            std::string why;
-            if (!doc.IsMap() || !read_files_map(doc["files"], root, unsaved, why)) {
-                std::fprintf(stderr, "fw types: --stdin-files: %s\n",
-                             why.empty() ? "reads {\"files\": {<path>: <text>}}" : why.c_str());
-                return 1;
-            }
-        } catch (const YAML::Exception& e) {
-            std::fprintf(stderr, "fw types: --stdin-files: not JSON: %s\n", e.what());
+        std::string why;
+        const auto doc = parse_json(text, &why);
+        if (!doc) {
+            std::fprintf(stderr, "fw types: --stdin-files: not JSON: %s\n", why.c_str());
+            return 1;
+        }
+        if (!doc->is_object() || !read_files_map(member(*doc, "files"), root, unsaved, why)) {
+            std::fprintf(stderr, "fw types: --stdin-files: %s\n",
+                         why.empty() ? "reads {\"files\": {<path>: <text>}}" : why.c_str());
             return 1;
         }
     }

@@ -48,6 +48,7 @@
 #include "../../src/bt_xml.hpp"
 #include "../../src/package_xml.hpp"
 #include "../../src/rec.hpp"
+#include "../../src/json.hpp"
 #include "../../src/text.hpp"
 #include "../../src/write_text.hpp"
 
@@ -55,7 +56,21 @@ namespace fw_cli {
 using fw::internal::ament_prefixes;
 using fw::internal::ends_with;
 using fw::internal::joined;
+using fw::internal::bool_or;
+using fw::internal::find_member;
+using fw::internal::has;
+using fw::internal::Json;
 using fw::internal::json_string;
+using fw::internal::list_of;
+using fw::internal::member;
+using fw::internal::need;
+using fw::internal::need_bool;
+using fw::internal::need_num;
+using fw::internal::need_str;
+using fw::internal::num_or;
+using fw::internal::parse_json;
+using fw::internal::str_or;
+using fw::internal::strings_of;
 using fw::internal::read_text;
 using fw::internal::split;
 using fw::internal::starts_with;
@@ -111,10 +126,11 @@ std::string project_root_from(const fs::path& start);
 // True when rel is a relative path staying strictly inside root (normalized, trailing separator check)
 bool is_under_root(const std::string& root, const std::string& rel);
 // Reads a JSON map {"<rel>": "<text>"} and validates every key stays under root
-bool read_files_map(const YAML::Node& node, const std::string& root, std::map<std::string, std::string>& files,
+bool read_files_map(const Json& node, const std::string& root, std::map<std::string, std::string>& files,
                     std::string& why);
-YAML::Node agent_request(const std::string& request, std::string& error);
-std::string where_of(const YAML::Node& l);
+// fw_agent's answer; none, and why in error, when there is no answer or it is not JSON
+std::optional<Json> agent_request(const std::string& request, std::string& error);
+std::string where_of(const Json& l);
 
 // scaffold.cpp
 bool is_identifier(const std::string& s);

@@ -25,12 +25,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <yaml-cpp/yaml.h>
-
 #include "fw/config_source.hpp"
 #include "fw/container.hpp"
 #include "fw/data_file.hpp"
 #include "fw/detail/stream_queue.hpp"
+#include "json.hpp"
 #include "text.hpp"
 
 extern char** environ;
@@ -38,6 +37,17 @@ extern char** environ;
 namespace fw {
 
 namespace fs = std::filesystem;
+using internal::has;
+using internal::Json;
+using internal::list_of;
+using internal::member;
+using internal::need;
+using internal::need_bool;
+using internal::need_num;
+using internal::need_str;
+using internal::num_or;
+using internal::parse_json;
+using internal::str_or;
 
 std::string agent_dir() {
     const char* x = std::getenv("XDG_RUNTIME_DIR");
@@ -453,29 +463,38 @@ struct AgentLink::Impl {
     // version) is left out and said: an exception leaving the link thread would end the process
     void handle(AgentConnection& c, const std::string& line) {
         try {
-            handle_message(c, YAML::Load(line));
+            std::string why;
+            const auto m = parse_json(line, &why);
+            if (!m) throw std::runtime_error("not JSON: " + why);
+            handle_message(c, *m);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "fw: a message from fw_agent was not understood (%s): %.200s\n", e.what(),
                          line.c_str());
         }
     }
 
-    void handle_message(AgentConnection& c, const YAML::Node& m) {
-        const std::string op = m["op"] ? m["op"].as<std::string>() : "";
+    // The request's id, written back as it came
+    static std::string id_of(const Json& m) { return need(m, "id").dump(); }
+
+    void handle_message(AgentConnection& c, const Json& m) {
+        const std::string op = str_or(m, "op");
         if (op == "check") {
-            const auto r = config_check_set(m["path"].as<std::string>(), m["key"].as<std::string>(),
-                                            m["value"].as<std::string>());
+            const auto r = config_check_set(need_str(m, "path"), need_str(m, "key"), need_str(m, "value"));
             std::string errs = "[";
             for (std::size_t i = 0; i < r.errors.size(); ++i) errs += (i ? "," : "") + json_string(r.errors[i]);
             errs += "]";
-            send(c, "{\"op\":\"checked\",\"id\":" + m["id"].as<std::string>() + ",\"held\":" +
-                        (r.held ? "true" : "false") + ",\"errors\":" + errs + ",\"scope\":" + json_string(r.scope) +
-                        ",\"group\":" + json_string(r.group) + ",\"persist\":" + (r.persist ? "true" : "false") +
+            send(c, "{\"op\":\"checked\",\"id\":" + id_of(m) + ",\"held\":" + (r.held ? "true" : "false") +
+                        ",\"errors\":" + errs + ",\"scope\":" + json_string(r.scope) + ",\"group\":" +
+                        json_string(r.group) + ",\"persist\":" + (r.persist ? "true" : "false") +
                         ",\"base\":" + (r.has_base ? json_string(r.base) : "null") + "}");
         } else if (op == "overlay") {
             std::vector<std::pair<std::string, std::string>> entries;
-            for (const auto& e : m["entries"]) entries.emplace_back(e[0].as<std::string>(), e[1].as<std::string>());
-            const std::string path = m["path"].as<std::string>();
+            for (const auto& e : list_of(m, "entries")) {
+                if (!e.is_array() || e.size() != 2 || !e[0].is_string() || !e[1].is_string())
+                    throw std::runtime_error("an overlay entry is not [key, value], two strings");
+                entries.emplace_back(e[0].get<std::string>(), e[1].get<std::string>());
+            }
+            const std::string path = need_str(m, "path");
             try {
                 config_set_overlay(path, entries);
             } catch (const std::exception& e) {
@@ -490,34 +509,32 @@ struct AgentLink::Impl {
             stats_wanted = false;
         } else if (op == "tap") {
             std::string why;
-            const bool record = m["record"].as<bool>(), publish = m["publish"].as<bool>();
+            const bool record = need_bool(m, "record"), publish = need_bool(m, "publish");
             if (!control.container) why = "box '" + box + "' has no control channel";
-            else if (m["output"]) why = control.container->set_tap(m["output"].as<std::string>(), record, publish);
-            else if (m["trace"]) why = control.container->set_trace_tap(m["trace"].as<std::string>(), record, publish);
-            else if (m["key"]) why = control.container->set_key_tap(m["key"].as<std::string>(), record, publish);
+            else if (has(m, "output")) why = control.container->set_tap(need_str(m, "output"), record, publish);
+            else if (has(m, "trace")) why = control.container->set_trace_tap(need_str(m, "trace"), record, publish);
+            else if (has(m, "key")) why = control.container->set_key_tap(need_str(m, "key"), record, publish);
             else
                 why = control.container->set_resource_tap(
-                    m["resource"].as<std::string>(), record, publish,
-                    std::chrono::duration_cast<Duration>(
-                        std::chrono::duration<double>(m["period_s"] ? m["period_s"].as<double>() : 0.0)));
-            send(c, "{\"op\":\"tapped\",\"id\":" + m["id"].as<std::string>() + ",\"error\":" + json_string(why) + "}");
+                    need_str(m, "resource"), record, publish,
+                    std::chrono::duration_cast<Duration>(std::chrono::duration<double>(num_or<double>(m, "period_s"))));
+            send(c, "{\"op\":\"tapped\",\"id\":" + id_of(m) + ",\"error\":" + json_string(why) + "}");
         } else if (op == "stream") {  // a viewer watches it, or nobody does any more
             std::string why;
             Container::StreamKind k;
             if (!control.container) why = "box '" + box + "' has no control channel";
-            else if (!kind_of(m["kind"].as<std::string>(), k))
-                why = "unknown stream kind '" + m["kind"].as<std::string>() + "'";
-            else why = control.container->set_stream(k, m["name"].as<std::string>(), m["on"].as<bool>());
-            send(c, "{\"op\":\"tapped\",\"id\":" + m["id"].as<std::string>() + ",\"error\":" + json_string(why) + "}");
+            else if (!kind_of(need_str(m, "kind"), k)) why = "unknown stream kind '" + need_str(m, "kind") + "'";
+            else why = control.container->set_stream(k, need_str(m, "name"), need_bool(m, "on"));
+            send(c, "{\"op\":\"tapped\",\"id\":" + id_of(m) + ",\"error\":" + json_string(why) + "}");
         } else if (op == "resend") {  // a new watcher, or one whose trace lost messages
             Container::StreamKind k;
-            if (control.container && kind_of(m["kind"].as<std::string>(), k))
-                control.container->stream_resend(k, m["name"].as<std::string>());
+            if (control.container && kind_of(need_str(m, "kind"), k))
+                control.container->stream_resend(k, need_str(m, "name"));
         } else if (op == "proposed") {
             std::lock_guard<std::mutex> lk(mu);
-            const long id = m["id"].as<long>();
+            const long id = need_num<long>(m, "id");
             if (!awaited.count(id)) return;  // its propose gave up waiting: kept, it would stay for good
-            answered[id] = m["ok"].as<bool>() ? std::string() : m["error"].as<std::string>();
+            answered[id] = need_bool(m, "ok") ? std::string() : need_str(m, "error");
             cv.notify_all();
         }
     }
