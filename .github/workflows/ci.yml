@@ -250,3 +250,20 @@ jobs:
           FW_DEV_IMAGE=$DEV FW_PKG_VOLUME='' fw/docker/build_base.sh amd64
       - name: the projects, built and tested on it
         run: fw/docker/ci_examples.sh
+
+  # The one check the rule on main requires (RELEASING.md, "Once, before the first release", item 6). A job the
+  # change does not need is skipped, and a skipped matrix job reports its name unexpanded
+  # ("C++ build and tests (${{ matrix.arch }})"), so a rule naming the jobs themselves waited for ever on a pull
+  # request that touched no C++. This job always runs and fails when any job failed or was cancelled.
+  passed:
+    name: ci passed
+    needs: [changes, lint, cpp, editor-viewer, deb, examples]
+    if: always()
+    runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          bad=$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key): \(.value.result)"' <<< "$RESULTS")
+          [ -z "$bad" ] || { echo "::error::$(echo "$bad" | paste -sd ' ' -) (a skipped job is fine)"; exit 1; }

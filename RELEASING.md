@@ -71,8 +71,8 @@ On GitHub, in each of the three repositories unless it says otherwise:
    so a pull request's code would run on that machine, and GitHub's runners cost a public repository nothing.
    **Settings > General > Pull requests: Collaborators only**, and **Settings > Actions > General**: require approval
    for fork pull request workflows from all external contributors.
-6. **Settings > Rules**: on `main`, require the `ci` checks to pass before merging; on tags `v*`, only you may create
-   them. All three repositories have them (rulesets need a public repository or GitHub Pro).
+6. **Settings > Rules**: on `main`, require the check `ci passed` (only that one: the other jobs run only when a change
+   needs them, CONTRIBUTING.md) before merging; on tags `v*`, only you may create them. All three repositories have them (rulesets need a public repository or GitHub Pro).
 7. fw only, on the packages `fw-humble` and `fw-dev` (github.com > your profile > Packages): **Package settings >
    Change visibility: Public**, so that anyone pulls them without logging in, a fork's pull request too.
 
