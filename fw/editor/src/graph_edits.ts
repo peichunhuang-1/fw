@@ -1,10 +1,12 @@
 // Changes to a graph file from the canvas. The syntax tree only finds the place; the change is made to those lines of
 // text, because printing the tree again would touch every line that is aligned by hand.
-import type { Node, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
-import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
+import type { Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { beforeFirst } from "../../shared/text";
 import type { FileTap, FileTapKind, Target } from "../shared/protocol";
 import type { RosBinding } from "./manifest";
+import type { Located, Splice } from "./yaml_spans";
+import { appendTo, apply, contentEnd, cut, itemSpan, lineStart, movedEntry, nextLine, startOf } from "./yaml_spans";
 
 export type EditResult = { text: string } | { error: string };
 
@@ -12,35 +14,10 @@ export function emptyGraphText(rosDistro: string): string {
   return `version: 1\nros_distro: ${scalarText(rosDistro, false)}\nboxes:\n  main:\n    blocks: {}\nedges: []\n`;
 }
 
-type Splice = [start: number, end: number, text: string];
-type Located = Node & { range: [number, number, number] };
-
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const BOX_NAME = /^[A-Za-z][A-Za-z0-9_]*$/; // a segment of a ROS name
 
-function apply(text: string, splices: Splice[]): string {
-  // Later ones first, so that the earlier offsets still hold; at one offset, in the order given
-  for (const [start, end, s] of [...splices].sort((a, b) => b[0] - a[0]))
-    text = text.slice(0, start) + s + text.slice(end);
-  return text;
-}
-
-const lineStart = (text: string, at: number) => text.lastIndexOf("\n", at - 1) + 1;
-function nextLine(text: string, at: number): number {
-  const nl = text.indexOf("\n", at);
-  return nl < 0 ? text.length : nl + 1;
-}
 const eolOf = (text: string) => (text.includes("\r\n") ? "\r\n" : "\n");
-const startOf = (n: unknown) => (n as Located).range[0];
-
-// Where the node's own text ends. A block collection's range also takes in the comments after it.
-function contentEnd(n: unknown): number {
-  if ((isMap(n) || isSeq(n)) && !n.flow && n.items.length > 0) {
-    const last = n.items[n.items.length - 1] as Pair | Node;
-    return isMap(n) ? contentEnd((last as Pair).value ?? (last as Pair).key) : contentEnd(last);
-  }
-  return (n as Located).range[1];
-}
 
 function parse(text: string) {
   const doc = parseDocument(text);
@@ -84,21 +61,17 @@ function insertLine(text: string, after: number, line: string): Splice {
   return [at, at, (endsLine || at === 0 ? "" : eol) + line + eol];
 }
 
-function insertInto(text: string, coll: YAMLMap | YAMLSeq, e: Entry): Splice {
+function insertInto(text: string, coll: YAMLMap | YAMLSeq, e: Entry): Splice[] {
   if (coll.flow) {
-    const close = text.lastIndexOf(isMap(coll) ? "}" : "]", (coll as unknown as Located).range[1]);
-    let end = close;
-    while (/\s/.test(text[end - 1] ?? "")) end--;
-    const trailingComma = text[end - 1] === ",";
     const item =
       e.path.length === 0
         ? e.line.replace(/^- /, "")
         : `${e.path[0]}: ${nestedFlow({ path: e.path.slice(1), line: e.line })}`;
-    return [end, end, `${trailingComma ? " " : ", "}${item}`];
+    return appendTo(text, coll, item);
   }
   const at = contentEnd(coll);
   const column = startOf(coll) - lineStart(text, startOf(coll));
-  return insertLine(text, at, nestedLines(e, column, eolOf(text)));
+  return [insertLine(text, at, nestedLines(e, column, eolOf(text)))];
 }
 
 function fill(text: string, parent: YAMLMap, pair: Pair, e: Entry): Splice {
@@ -113,19 +86,19 @@ function fill(text: string, parent: YAMLMap, pair: Pair, e: Entry): Splice {
   return insertLine(text, colon, lines);
 }
 
-function place(text: string, root: YAMLMap | null, path: string[], line: string): Splice | string {
+function place(text: string, root: YAMLMap | null, path: string[], line: string): Splice[] | string {
   if (!root || root.items.length === 0) {
     const eol = eolOf(text);
     const end = text.length;
     const sep = end === 0 || text.endsWith("\n") ? "" : eol;
-    return [end, end, sep + nestedLines({ path, line }, 0, eol) + eol];
+    return [[end, end, sep + nestedLines({ path, line }, 0, eol) + eol]];
   }
   let map = root;
   for (const [i, key] of path.entries()) {
     const pair = pairOf(map, key);
     const rest: Entry = { path: path.slice(i + 1), line };
     if (!pair) return insertInto(text, map, { path: path.slice(i), line });
-    if (isEmptyValue(pair.value)) return fill(text, map, pair, rest);
+    if (isEmptyValue(pair.value)) return [fill(text, map, pair, rest)];
     if (isSeq(pair.value) && rest.path.length === 0) return insertInto(text, pair.value, rest);
     if (!isMap(pair.value)) return `'${path.slice(0, i + 1).join(".")}' is not the kind of value the canvas can add to`;
     if (rest.path.length === 0) return insertInto(text, pair.value, rest);
@@ -136,7 +109,7 @@ function place(text: string, root: YAMLMap | null, path: string[], line: string)
 
 function placed(text: string, root: YAMLMap | null, path: string[], line: string): EditResult {
   const s = place(text, root, path, line);
-  return typeof s === "string" ? { error: s } : { text: apply(text, [s]) };
+  return typeof s === "string" ? { error: s } : { text: apply(text, s) };
 }
 
 // What the names in the file are, wherever they are declared
@@ -793,7 +766,7 @@ export function setTap(
       return { text: apply(text, [[start, end, "true"]]) };
     }
     if (at) return { error: `the tap's ${which} is not true or false: change it in the text` };
-    return { text: apply(text, [insertInto(text, item, { path: [], line: `${which}: true` })]) };
+    return { text: apply(text, insertInto(text, item, { path: [], line: `${which}: true` })) };
   }
   return {
     text: at
@@ -844,29 +817,9 @@ export function nodeOf(endpoint: string): string {
   return dot < 0 ? endpoint : endpoint.slice(0, dot);
 }
 
-// Takes items out of a collection, leaving every other line alone; when nothing stays it says so with [] or {}
+// Takes items out of a collection, with what each owns of the text (yaml_spans.ts)
 function dropItems(text: string, coll: YAMLMap | YAMLSeq, key: unknown, drop: (item: unknown) => boolean): Splice[] {
-  const items = coll.items as unknown[];
-  const kept = items.filter((i) => !drop(i));
-  if (kept.length === items.length) return [];
-  const startOfItem = (i: unknown) => (isMap(coll) ? startOf((i as Pair).key) : startOf(i));
-  const endOfItem = (i: unknown) => (isMap(coll) ? contentEnd((i as Pair).value ?? (i as Pair).key) : contentEnd(i));
-  if (coll.flow) {
-    const inner = kept.map((i) => text.slice(startOfItem(i), endOfItem(i))).join(", ");
-    const r = (coll as unknown as Located).range;
-    if (isMap(coll)) return [[r[0], r[1], kept.length > 0 ? `{ ${inner} }` : "{}"]];
-    return [[r[0], r[1], `[${inner}]`]];
-  }
-  const out: Splice[] = [];
-  for (const i of items) {
-    if (!drop(i)) continue;
-    out.push([lineStart(text, startOfItem(i)), nextLine(text, endOfItem(i)), ""]);
-  }
-  if (kept.length === 0) {
-    const colon = colonAfter(text, key);
-    out.push([colon + 1, colon + 1, isMap(coll) ? " {}" : " []"]);
-  }
-  return out;
+  return cut(text, coll, key, drop);
 }
 
 // Which targets of an edge are left, as changes to its text
@@ -1039,17 +992,17 @@ export function renameBox(text: string, from: string, to: string): EditResult {
   return { text: apply(text, [[r[0], r[1], to]]) };
 }
 
-// Anything on the way to the new place written between { } means the entry has to fit on one line
-function endsInFlow(root: YAMLMap | null, path: string[]): boolean {
+// Anything on the way to the new place written between { } means the entry goes inside it: the first such collection
+function flowOnTheWay(root: YAMLMap | null, path: string[]): YAMLMap | YAMLSeq | null {
   let map: unknown = root;
   for (const part of path) {
-    if (!isMap(map)) return false;
-    if (map.flow) return true;
+    if (!isMap(map)) return null;
+    if (map.flow) return map;
     const pair = pairOf(map, part);
-    if (!pair) return false;
+    if (!pair) return null;
     map = pair.value;
   }
-  return (isMap(map) || isSeq(map)) && map.flow === true && map.items.length > 0;
+  return (isMap(map) || isSeq(map)) && map.flow === true && map.items.length > 0 ? map : null;
 }
 
 function moveOne(text: string, name: string, box: string): EditResult {
@@ -1061,34 +1014,30 @@ function moveOne(text: string, name: string, box: string): EditResult {
   if (from.box === box) return { text };
   if (!pairOf(pairOf(root, "boxes")?.value, box)) return { error: `there is no box '${box}' in this file` };
 
-  const start = startOf(from.pair.key);
-  const end = contentEnd(from.pair.value ?? from.pair.key);
+  // What it owns goes with it, written as the place it goes to writes (yaml_spans.ts)
   const path = ["boxes", box, from.section];
-  let entry: string;
-  const value = from.pair.value;
-  if (endsInFlow(root, path)) {
-    const flowValue =
-      (isMap(value) || isSeq(value)) && value.flow
-        ? text.slice(startOf(value), end).replace(/\s*\r?\n\s*/g, " ")
-        : stringify((value as Node).toJSON(), { collectionStyle: "flow", lineWidth: 0 }).trim();
-    entry = `${name}: ${flowValue}`;
-  } else if (from.owner.flow) {
-    entry = text.slice(start, end).replace(/\s*\r?\n\s*/g, " ");
-  } else {
-    // Its lines as they are, a comment on them included, with the first at no indentation
-    const column = start - lineStart(text, start);
-    const stop = nextLine(text, end);
-    entry = text
-      .slice(start, stop)
-      .replace(/\r?\n$/, "")
-      .split(/\r?\n/)
-      .map((l, i) => (i === 0 ? l : l.slice(Math.min(column, l.length - l.trimStart().length))))
-      .join("\n");
-  }
-  const target = place(text, root, path, entry);
+  const span = itemSpan(text, from.owner, from.pair);
+  const target = place(text, root, path, movedEntry(text, from.owner, span, flowOnTheWay(root, path)));
   if (typeof target === "string") return { error: target };
   // At the same offset the taking out comes first: it applies to the text as it is (see apply)
-  return { text: apply(text, [...dropItems(text, from.owner, from.ownerKey, (i) => i === from.pair), target]) };
+  return { text: apply(text, [...dropItems(text, from.owner, from.ownerKey, (i) => i === from.pair), ...target]) };
+}
+
+// What the blocks own of comments (yaml_spans.ts), for what writes them elsewhere: Extract to Subgraph…
+export function blockComments(
+  text: string,
+  names: readonly string[],
+): Map<string, { above: string[]; commented: boolean }> {
+  const out = new Map<string, { above: string[]; commented: boolean }>();
+  const p = parse(text);
+  if ("error" in p) return out;
+  for (const d of declared(p.root!)) {
+    const name = keyOf(d.pair);
+    if (d.section !== "blocks" || !names.includes(name)) continue;
+    const span = itemSpan(text, d.owner, d.pair);
+    out.set(name, { above: span.above, commented: span.commented });
+  }
+  return out;
 }
 
 export function moveToBox(text: string, names: string[], box: string): EditResult {
@@ -1347,7 +1296,7 @@ export function addSubgraphPort(text: string, side: string, name: string, end: s
     if (isSeq(value)) {
       if (value.items.some((i) => isScalar(i) && String(i.value) === end)) return { text };
       return {
-        text: apply(text, [insertInto(text, value, { path: [], line: `- ${scalarText(end, value.flow === true)}` })]),
+        text: apply(text, insertInto(text, value, { path: [], line: `- ${scalarText(end, value.flow === true)}` })),
       };
     }
     return { error: `port '${name}' is not written as the canvas can add to` };
@@ -1477,9 +1426,10 @@ export function addProbeEntries(text: string, probe: string, entries: string[]):
     } else if (isSeq(item.value)) {
       if (item.value.items.some((i) => isScalar(i) && String(i.value) === e)) continue;
       r = {
-        text: apply(text, [
+        text: apply(
+          text,
           insertInto(text, item.value, { path: [], line: `- ${scalarText(e, item.value.flow === true)}` }),
-        ]),
+        ),
       };
     } else {
       return { error: `probe '${probe}' is not a list: change it in the text` };

@@ -663,3 +663,24 @@ test("listInstalledTrees offers installed packages' trees by pkg://, the first p
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("extracting blocks takes their comments to the file: on their lines and the lines right above them", () => {
+  const text = `version: 1
+boxes:
+  a:
+    blocks:
+      # the wheel loop, tuned on the bench
+      pid:
+        algorithm: Pid   # PI only
+        params: config://pid.yaml
+      y: { algorithm: Y }
+`;
+  const r = extractSubgraph(text, ["pid"], "loop", "loop.subgraph.yaml", () => "input");
+  assert.ok(!("error" in r), "error" in r ? r.error : "");
+  assert.match(r.subgraph, /# the wheel loop, tuned on the bench\n\s*pid:/);
+  assert.match(r.subgraph, /# PI only\n/);
+  assert.deepEqual((parseYaml(r.subgraph) as { blocks: unknown }).blocks, {
+    pid: { algorithm: "Pid", params: "config://pid.yaml" },
+  });
+  assert.ok(!r.graph.includes("#"), r.graph);
+});

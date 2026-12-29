@@ -5,10 +5,11 @@
 // only of them, move into the file. The graph's taps of the chosen blocks stay the graph's: they name the instance
 // (its port, or the block inside it), and the file gets none: what a graph records is its own, not the sub-graph's.
 // No VS Code imports, so unit tests run in Node.
-import { Document, parse as parseYaml } from "yaml";
+import type { Scalar, YAMLMap } from "yaml";
+import { Document, isScalar, parse as parseYaml, parseDocument } from "yaml";
 import { beforeFirst } from "../../shared/text";
 import type { PortRole } from "../shared/protocol";
-import { addBlock, addEdge, declaredNames, remove, retargetTaps } from "./graph_edits";
+import { addBlock, addEdge, blockComments, declaredNames, remove, retargetTaps } from "./graph_edits";
 
 // What a block's port is, as the canvas knows it from the manifest: null when it cannot be told (an input, then)
 export type PortRoleOf = (block: string, port: string) => PortRole | null;
@@ -171,11 +172,22 @@ export function extractSubgraph(
   if (Object.keys(ports.serves).length) portsOut.serves = flowMap(ports.serves, "to");
   const content: Record<string, unknown> = { version: 1 };
   if (description) content.description = description;
-  content.blocks = Object.fromEntries(names.map((n) => [n, blocks[n]]));
+  // A block's comments go with it: one that has any is copied as written, with them (the others as before); the lines
+  // right above it come out of the graph and go above it in the file
+  const comments = blockComments(text, names);
+  const commented = (n: string) => comments.get(n)?.commented === true;
+  const source = names.some(commented) ? parseDocument(text) : null;
+  content.blocks = Object.fromEntries(
+    names.map((n) => [n, commented(n) ? source!.getIn(["boxes", box, "blocks", n], true) : blocks[n]]),
+  );
   if (Object.keys(groups).length) content.groups = groups;
   if (inner.length) content.edges = inner;
   if (Object.keys(portsOut).length) content.ports = portsOut;
   const doc = new Document(content);
+  for (const item of (doc.get("blocks", true) as YAMLMap).items) {
+    const above = isScalar(item.key) ? comments.get(String((item.key as Scalar).value))?.above : undefined;
+    if (above?.length) (item.key as Scalar).commentBefore = above.map((l) => l.replace(/^#/, "")).join("\n");
+  }
   // One line per block, group and port, as a graph file writes them
   const flowAt = (path: string[], depth: number) => {
     const node = doc.getIn(path, true) as { items?: { value?: { flow?: boolean } }[] } | undefined;
