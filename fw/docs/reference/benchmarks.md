@@ -10,7 +10,7 @@ fw 的原始碼附有一組基準測試（`fw/bench/`），量測框架本身的
 - 必須是 Release 建置。Debug 建置的數字不具比較價值，`run_bench.py` 會拒絕執行（`--allow-debug` 可強制執行，報告會標記）。
 - 數字屬於執行的機器。不同機器、不同核心設定或容器內外的結果不能直接比較，報告附有機器的指紋以供判斷。
 - 跨框測試（`bench_crossbox`）需要 ROS 2 與 `fw_msgs` 的環境（`source` 工作區的 `install/setup.bash`）。
-- 與 ros2_control 的對照（`bench_ros2_control`）只在裝有 ros2_control 時建置（`sudo apt install ros-humble-controller-manager ros-humble-realtime-tools`），否則 `run_bench.py` 把它標記為 `skipped` 並附原因。
+- 與 ros2_control 的對照（`bench_ros2_control`）只在裝有 ros2_control 時建置（`sudo apt install ros-humble-controller-manager ros-humble-realtime-tools`；fw 的開發映像檔 `fw/docker/Dockerfile` 已包含），否則 `run_bench.py` 把它標記為 `skipped` 並附原因。
 
 在容器內執行時，必須給予量測所需的權限，否則對應的案例會標記為 `skipped` 並附原因：
 

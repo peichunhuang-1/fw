@@ -10,7 +10,7 @@ fw's source tree includes a benchmark suite (`fw/bench/`) that measures the fram
 - The build must be Release. Numbers from a Debug build are not comparable, and `run_bench.py` refuses to run on one (`--allow-debug` forces it, and the report records this).
 - The numbers belong to the machine that produced them. Results from different machines, kernel settings, or from inside and outside a container cannot be compared directly. Each report carries the machine's fingerprint, so you can check whether two runs are comparable.
 - The cross-box benchmark (`bench_crossbox`) needs ROS 2 and `fw_msgs` (source the workspace's `install/setup.bash`).
-- The comparison with ros2_control (`bench_ros2_control`) is built only when ros2_control is installed (`sudo apt install ros-humble-controller-manager ros-humble-realtime-tools`). Otherwise `run_bench.py` reports it as `skipped`, with the reason.
+- The comparison with ros2_control (`bench_ros2_control`) is built only when ros2_control is installed (`sudo apt install ros-humble-controller-manager ros-humble-realtime-tools`; fw's development image `fw/docker/Dockerfile` has it). Otherwise `run_bench.py` reports it as `skipped`, with the reason.
 
 In a container, grant the permissions the measurements need. Without them, the affected cases are reported as `skipped`, with the reason:
 
