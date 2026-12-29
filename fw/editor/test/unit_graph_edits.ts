@@ -796,3 +796,66 @@ test("setBoxKey writes, changes and takes out a box's workers", () => {
   assert.ok(!("error" in gone) && !gone.text.includes("workers"), "error" in gone ? gone.error : gone.text);
   assert.match((setBoxKey(text, "nope", "workers", "2") as { error: string }).error, /no box 'nope'/);
 });
+
+// A comment in a { } runs to the end of its line: lines joined around it lose what follows, and the file no longer reads
+test("a move keeps the comments of what it moves, and never joins a line that has one", () => {
+  const head = "version: 1\nboxes:\n  a:\n    blocks:\n";
+  const flowB = "  b:\n    blocks: { x: { algorithm: X } }\n";
+  const blockB = "  b:\n    blocks:\n      x: { algorithm: X }\n";
+  const moved = (text: string) => {
+    const t = ok(moveToBox(text, ["pid"], "b"));
+    const g = parseYaml(t) as { boxes: Record<string, { blocks: Record<string, unknown> }> };
+    assert.deepEqual(g.boxes.b!.blocks.pid, { algorithm: "Pid", params: "config://pid.yaml" }, t);
+    assert.ok(!("pid" in g.boxes.a!.blocks), t);
+    return t;
+  };
+  const pidLines = "      pid:\n        algorithm: Pid   # the wheel loop\n        params: config://pid.yaml\n";
+  const pidFlow = "      pid: { algorithm: Pid,   # the wheel loop\n             params: config://pid.yaml }\n";
+  // Into a box written on one line: written as lines, from lines or from a { } over lines
+  for (const pid of [pidLines, pidFlow])
+    assert.match(moved(head + pid + "      y: { algorithm: Y }\n" + flowB), /# the wheel loop\n/);
+  // Out of a box written on one line, over lines
+  const fromFlow =
+    "version: 1\nboxes:\n  a:\n    blocks: { pid: { algorithm: Pid,  # loop\n      params: config://pid.yaml }, y: { algorithm: Y } }\n" +
+    blockB;
+  assert.match(moved(fromFlow), /# loop\n/);
+  // What follows it on its line, and the comment lines right above it
+  const after = moved(
+    head +
+      "      pid: { algorithm: Pid, params: config://pid.yaml }   # the wheel loop\n      y: { algorithm: Y }\n" +
+      flowB,
+  );
+  assert.match(after, /# the wheel loop\n/);
+  for (const b of [flowB, blockB]) {
+    const t = moved(
+      head +
+        "      y: { algorithm: Y }\n      # the wheel loop\n      # PI only\n      pid: { algorithm: Pid, params: config://pid.yaml }\n" +
+        b,
+    );
+    assert.match(t.split("  b:")[1]!, /# the wheel loop\n\s*# PI only\n\s*pid:/, t);
+    assert.ok(!t.split("  b:")[0]!.includes("#"), t);
+  }
+  // A comment with a blank line under it is about more than the block: it stays
+  const header = moved(
+    head +
+      "      # sensors\n\n      pid: { algorithm: Pid, params: config://pid.yaml }\n      y: { algorithm: Y }\n" +
+      blockB,
+  );
+  assert.ok(header.split("  b:")[0]!.includes("# sensors"), header);
+});
+
+test("taking items out of a { } written over lines keeps the comments of the ones that stay", () => {
+  const g = (b: string) => `version: 1\nboxes:\n  a:\n    blocks: ${b}\n`;
+  const blocks = (t: string) => (parseYaml(t) as { boxes: { a: { blocks: Record<string, unknown> } } }).boxes.a.blocks;
+  const three = g(
+    "{ x: { algorithm: X },  # the camera\n      pid: { algorithm: Pid },  # the loop\n      y: { algorithm: Y } }",
+  );
+  const a = ok(remove(three, { nodes: ["pid"], edges: [] }));
+  assert.deepEqual(Object.keys(blocks(a)), ["x", "y"], a);
+  assert.match(a, /# the camera\n/);
+  assert.ok(!a.includes("# the loop"), a);
+  const b = ok(remove(three, { nodes: ["pid", "y"], edges: [] }));
+  assert.deepEqual(Object.keys(blocks(b)), ["x"], b);
+  assert.match(b, /# the camera\n/);
+  assert.equal(ok(remove(three, { nodes: ["x", "pid", "y"], edges: [] })), g("{}"));
+});

@@ -4,6 +4,8 @@
 
 Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `m`, `h`); a bare number is an error.
 
+An edit on the canvas changes only the lines it is about; the rest of the text, its alignment and its comments stay as they are. An item (a block, a resource, an edge, a group and so on) owns the comments on its lines and the comment lines right above it (no blank line between, indented at least as far as it): moved to another box or extracted into a sub-graph, it takes them with it; deleted, they go with it. A comment with a blank line under it belongs to no item and stays where it is.
+
 **Top level**
 
 | Key | Required | Meaning |
