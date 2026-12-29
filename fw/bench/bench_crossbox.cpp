@@ -1,6 +1,8 @@
 // Suite 1C: connections between boxes in processes of their own on one machine:
-// fw's shared memory link (profile prod), fw over DDS (profile dev), and plain rclcpp pub/sub with the same message
-// as the reference. Not a ctest (its numbers are the machine's); bench/run_bench.py runs it.
+// fw's shared memory link (profile prod), fw over DDS (profile dev), plain rclcpp pub/sub on the default RMW
+// (rclcpp), plain rclcpp on Fast DDS with its built-in SHM transport (rclcpp_fastdds), and plain rclcpp on
+// Cyclone DDS + Iceoryx shared memory (rclcpp_iceoryx, when iox-roudi is on PATH). Not a ctest (its numbers are
+// the machine's); bench/run_bench.py runs it.
 //
 // The payload is a sensor_msgs/Image of the case's size, its bytes not zero (no zero pages) and its first 16 bytes
 // the send time on CLOCK_MONOTONIC (the same clock in every process of the machine) and a sequence number. One-way
@@ -32,10 +34,16 @@
 // sender and one receiver with size_64b_1000hz of the same transport: (memory_kb - its memory_kb) / the message size,
 // the copies of a message the transport keeps alive. shm_files_highest against shm_files_at_end of a varying size shows
 // whether the ring's old segments are released when it grows. CPU (Suite 3B): each process's CPU time over the window,
-// per second and per message it sent or received (sender_cpu_us_per_msg, receiver_cpu_us_per_msg). quick runs a subset
+// per second and per message it sent or received (sender_cpu_us_per_msg, receiver_cpu_us_per_msg). Whether a
+// transport carried the messages in shared memory or over the network (Linux): the bytes every network interface
+// sent in the window (the loopback one, and the one DDS multicasts on), per message sent and as a share of the
+// message size (network_bytes_per_msg, network_share). A transport meant to use shared memory that shows a share
+// near 1 or more sent the messages over UDP, and the report says so in a note. Other traffic of the machine in the
+// window counts too: in a container there is next to none. quick runs a subset
 // (one size of each order, no restart_sender) for 3 s each; standard every case for 15 s each.
 //
-//   bench_crossbox [--profile quick|standard] [--seconds S] [--cases name,...] [--transports shm,ros,rclcpp]
+//   bench_crossbox [--profile quick|standard] [--seconds S] [--cases name,...]
+//                  [--transports shm,ros,rclcpp,rclcpp_fastdds,rclcpp_iceoryx]
 //
 // The processes are this program again (--role ...), coordinated through files in a scratch folder: each receiver
 // writes <dir>/<name>.seen at its first message; the parent then writes <dir>/window (start and end of the measured
@@ -261,9 +269,10 @@ void write_result() {
     std::ofstream(R.dir + "/" + R.name + ".json") << o.str() << "\n";
 }
 
-// A process of the case: its box (fw) or its plain node (rclcpp), until the parent says stop
+// A process of the case: its box (fw) or its plain node (rclcpp*), until the parent says stop
 int run_process() {
-    if (R.transport != "rclcpp") fw::internal::keep_freed_memory();  // as fw_container; a plain node has glibc's way
+    const bool is_rclcpp = R.transport.rfind("rclcpp", 0) == 0;
+    if (!is_rclcpp) fw::internal::keep_freed_memory();  // as fw_container; a plain node has glibc's way
     rclcpp::init(0, nullptr);
     std::thread window(watch_window);
     window.detach();
@@ -273,7 +282,7 @@ int run_process() {
     if (R.role == "send") box = box_name("tx");
     else if (R.role == "relay") box = box_name("mid");
     else box = box_name("rx" + std::to_string(R.index));
-    if (R.transport == "rclcpp") {
+    if (is_rclcpp) {
         auto node = std::make_shared<rclcpp::Node>(box);
         const std::string topic = "/" + R.prefix + "data";
         rclcpp::Publisher<RosImage>::SharedPtr pub;
@@ -336,12 +345,46 @@ struct Case {
     int receivers = 1;
     bool chain = false;
     std::string restart;  // "", receiver, sender
-    std::vector<std::string> transports{"shm", "ros", "rclcpp"};
+    std::vector<std::string> transports{"shm", "ros", "rclcpp", "rclcpp_fastdds", "rclcpp_iceoryx"};
     bool quick = true;
 };
 
+std::string find_on_path(const std::string& bin) {
+    const char* path = std::getenv("PATH");
+    if (!path) return {};
+    std::stringstream ss(path);
+    for (std::string dir; std::getline(ss, dir, ':');) {
+        if (dir.empty()) continue;
+        const std::string full = dir + "/" + bin;
+        if (::access(full.c_str(), X_OK) == 0) return full;
+    }
+    return {};
+}
+
+// Builds a child environment from environ with key=value overrides applied
+std::vector<std::string> make_env(const std::vector<std::pair<std::string, std::string>>& overrides) {
+    std::vector<std::string> env;
+    for (char** p = environ; p && *p; ++p) {
+        const std::string entry(*p);
+        const auto eq = entry.find('=');
+        const std::string key = eq == std::string::npos ? entry : entry.substr(0, eq);
+        bool replaced = false;
+        for (const auto& [k, v] : overrides) {
+            if (key == k) {
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) env.push_back(entry);
+    }
+    for (const auto& [k, v] : overrides)
+        if (!v.empty()) env.push_back(k + "=" + v);
+    return env;
+}
+
 pid_t spawn(const char* self, const Case& c, const std::string& transport, const std::string& dir,
-            const std::string& prefix, const std::string& role, const std::string& name, int index) {
+            const std::string& prefix, const std::string& role, const std::string& name, int index,
+            const std::vector<std::pair<std::string, std::string>>& env_overrides) {
     std::vector<std::string> a = {self,
                                   "--role",
                                   role,
@@ -370,9 +413,56 @@ pid_t spawn(const char* self, const Case& c, const std::string& transport, const
     std::vector<char*> argv;
     for (auto& s : a) argv.push_back(s.data());
     argv.push_back(nullptr);
+    std::vector<std::string> env_strs = make_env(env_overrides);
+    std::vector<char*> envp;
+    for (auto& s : env_strs) envp.push_back(s.data());
+    envp.push_back(nullptr);
     pid_t pid = 0;
-    if (posix_spawn(&pid, "/proc/self/exe", nullptr, nullptr, argv.data(), environ) != 0) return 0;
+    if (posix_spawn(&pid, "/proc/self/exe", nullptr, nullptr, argv.data(), envp.data()) != 0) return 0;
     return pid;
+}
+
+// Starts iox-roudi with pools large enough for multi-MB images; returns its pid or 0 on failure
+pid_t start_roudi(const std::string& roudi_bin, const std::string& cfg_path) {
+    {
+        std::ofstream out(cfg_path);
+        out << "[general]\n"
+               "version = 1\n"
+               "\n"
+               "[[segment]]\n"
+               "[[segment.mempool]]\n"
+               "size = 1024\n"
+               "count = 1024\n"
+               "[[segment.mempool]]\n"
+               "size = 16384\n"
+               "count = 256\n"
+               "[[segment.mempool]]\n"
+               "size = 524288\n"
+               "count = 128\n"
+               "[[segment.mempool]]\n"
+               "size = 16777216\n"
+               "count = 24\n";
+    }
+    std::vector<std::string> a = {roudi_bin, "-c", cfg_path, "-l", "error"};
+    std::vector<char*> argv;
+    for (auto& s : a) argv.push_back(s.data());
+    argv.push_back(nullptr);
+    pid_t pid = 0;
+    if (posix_spawn(&pid, roudi_bin.c_str(), nullptr, nullptr, argv.data(), environ) != 0) return 0;
+    std::this_thread::sleep_for(400ms);
+    return pid;
+}
+
+void stop_roudi(pid_t pid) {
+    if (pid <= 0) return;
+    kill(pid, SIGTERM);
+    int status = 0;
+    for (int k = 0; k < 100; ++k) {
+        if (waitpid(pid, &status, WNOHANG) == pid) return;
+        std::this_thread::sleep_for(50ms);
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, &status, 0);
 }
 
 std::string read_file(const std::string& p) {
@@ -385,6 +475,23 @@ std::string read_file(const std::string& p) {
 }
 
 // A number field of a result file's JSON (the files are this program's own, one object per line)
+// The bytes every network interface has sent so far (Linux), -1 when unknown. Sent, not received: a multicast
+// looped back to this machine's own readers is counted as sent on its interface, not as received
+double network_bytes() {
+    std::ifstream in("/proc/net/dev");
+    double sum = -1;
+    for (std::string line; std::getline(in, line);) {
+        const auto colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        std::istringstream rest(line.substr(colon + 1));
+        double v[9] = {};  // received: bytes packets errs drop fifo frame compressed multicast; sent: bytes
+        bool ok = true;
+        for (double& x : v) ok = ok && static_cast<bool>(rest >> x);
+        if (ok) sum = std::max(sum, 0.0) + v[8];
+    }
+    return sum;
+}
+
 double field(const std::string& json, const std::string& key) {
     const auto at = json.find("\"" + key + "\":");
     return at == std::string::npos ? 0 : std::atof(json.c_str() + at + key.size() + 3);
@@ -419,10 +526,21 @@ std::string run_case(const char* self, const Case& c, const std::string& transpo
     fs::remove_all(dir);
     fs::create_directories(dir);
     const std::string prefix = "bxb" + std::to_string(getpid()) + "n" + std::to_string(serial) + "_";
+    std::vector<std::pair<std::string, std::string>> env_overrides;
+    if (transport == "rclcpp_fastdds") {
+        env_overrides.emplace_back("RMW_IMPLEMENTATION", "rmw_fastrtps_cpp");
+        env_overrides.emplace_back("CYCLONEDDS_URI", "");
+    } else if (transport == "rclcpp_iceoryx") {
+        const std::string xml_path = dir + "/cyclonedds_iceoryx.xml";
+        std::ofstream(xml_path) << "<CycloneDDS><Domain><SharedMemory><Enable>true</Enable>"
+                                   "<LogLevel>fatal</LogLevel></SharedMemory></Domain></CycloneDDS>\n";
+        env_overrides.emplace_back("RMW_IMPLEMENTATION", "rmw_cyclonedds_cpp");
+        env_overrides.emplace_back("CYCLONEDDS_URI", "file://" + xml_path);
+    }
     const auto shm_before = shm_files();
     std::map<std::string, pid_t> procs;  // name -> pid
     auto start = [&](const std::string& role, const std::string& name, int index) {
-        procs[name] = spawn(self, c, transport, dir, prefix, role, name, index);
+        procs[name] = spawn(self, c, transport, dir, prefix, role, name, index, env_overrides);
     };
     for (int i = 0; i < c.receivers; ++i) start("recv", "recv" + std::to_string(i), i);
     if (c.chain) start("relay", "relay", 0);
@@ -458,6 +576,8 @@ std::string run_case(const char* self, const Case& c, const std::string& transpo
     const std::int64_t from = fb::mono_ns() + 200'000'000;
     const std::int64_t to = from + static_cast<std::int64_t>(seconds * 1e9);
     std::ofstream(dir + "/window") << from << " " << to << "\n";
+    fb::sleep_until_ns(from);
+    const double net_from = network_bytes();
     std::int64_t restarted_at = 0;
     if (!c.restart.empty()) {
         fb::sleep_until_ns(from + (to - from) / 3);
@@ -480,6 +600,7 @@ std::string run_case(const char* self, const Case& c, const std::string& transpo
         shm_files_end = p.shm_fw_files;
         std::this_thread::sleep_for(100ms);
     }
+    const double net_to = network_bytes();
     fb::sleep_until_ns(to + 300'000'000);
     finish();
     // What the processes report
@@ -520,6 +641,10 @@ std::string run_case(const char* self, const Case& c, const std::string& transpo
         if (a > 10 && b != std::string::npos && b > a) latency_line = j.substr(a, b - a);
         m.raw("latency", latency_line.empty() ? "{}" : latency_line);
     }
+    if (net_from >= 0 && net_to >= net_from && sent > 0) {
+        const double per_msg = (net_to - net_from) / sent;
+        m.add("network_bytes_per_msg", per_msg).add("network_share", per_msg / double(c.size));
+    }
     const double expected = sent * c.receivers;
     if (c.restart.empty()) m.add("loss_ratio", expected > 0 ? std::max(0.0, 1.0 - received / expected) : 0.0);
     if (restarted_at) {
@@ -551,7 +676,7 @@ std::vector<std::string> split(const std::string& s) {
 int parent(const char* self, int argc, char** argv) {
     double seconds = 3;
     bool standard = false;
-    std::vector<std::string> only, transports{"shm", "ros", "rclcpp"};
+    std::vector<std::string> only, transports{"shm", "ros", "rclcpp", "rclcpp_fastdds", "rclcpp_iceoryx"};
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
         const char* v = argv[i + 1];
@@ -571,7 +696,8 @@ int parent(const char* self, int argc, char** argv) {
     if (!fb::release_build()) rep.note("not a Release build: numbers are not comparable");
     constexpr std::size_t KB = 1024, MB = 1024 * 1024;
     std::vector<Case> cases;
-    const std::vector<std::string> all{"shm", "ros", "rclcpp"}, fw_only{"shm", "ros"};
+    const std::vector<std::string> all{"shm", "ros", "rclcpp", "rclcpp_fastdds", "rclcpp_iceoryx"},
+        fw_only{"shm", "ros"};
     auto add = [&](const char* name, std::size_t size, std::size_t size2, int rate, int receivers, bool chain,
                    const char* restart, const std::vector<std::string>& ts, bool quick) {
         Case c;
@@ -604,12 +730,25 @@ int parent(const char* self, int argc, char** argv) {
             "--shm-size=1g)");
     int failed = 0, serial = 0;
     std::map<std::string, double> memory;  // case_transport -> memory_kb
+    const bool want_iceoryx = std::find(transports.begin(), transports.end(), "rclcpp_iceoryx") != transports.end();
+    const std::string roudi_bin = want_iceoryx ? find_on_path("iox-roudi") : std::string{};
+    const std::string roudi_cfg =
+        (fs::temp_directory_path() / ("fw_bench_roudi_" + std::to_string(getpid()) + ".toml")).string();
+    pid_t roudi_pid = 0;
+    if (want_iceoryx && !roudi_bin.empty()) {
+        roudi_pid = start_roudi(roudi_bin, roudi_cfg);
+        if (roudi_pid <= 0) rep.note("iox-roudi failed to start; skipping rclcpp_iceoryx");
+    }
     for (const auto& c : cases) {
         if (only.empty() ? (!standard && !c.quick) : std::find(only.begin(), only.end(), c.name) == only.end())
             continue;
         for (const auto& t : c.transports) {
             if (std::find(transports.begin(), transports.end(), t) == transports.end()) continue;
             const std::string name = c.name + "_" + t;
+            if (t == "rclcpp_iceoryx" && roudi_pid <= 0) {
+                rep.skip_case(name, "iox-roudi not available", "crossbox");
+                continue;
+            }
             std::string error;
             const std::string m = run_case(self, c, t, c.restart.empty() ? seconds : std::max(seconds, 9.0), ++serial,
                                            error);
@@ -628,10 +767,19 @@ int parent(const char* self, int argc, char** argv) {
                         field(latency_line, "max_ns") / 1e3, field(m, "loss_ratio"),
                         error.empty() ? "" : ("  (" + error + ")").c_str());
             std::fflush(stdout);
+            // (small messages are left out: DDS's own heartbeats and discovery are then a share of them too)
+            if (c.size >= 4096 && (t == "shm" || t == "rclcpp_fastdds" || t == "rclcpp_iceoryx")) {
+                const auto at = m.find("\"network_share\":");
+                if (at != std::string::npos && field(m.substr(at), "network_share") > 0.5)
+                    rep.note(name + ": the messages went over the network (UDP), not shared memory");
+            }
             rep.add_case(name, m, "crossbox");
             memory[name] = field(m.substr(m.find("\"memory_kb\":")), "memory_kb");
         }
     }
+    stop_roudi(roudi_pid);
+    std::error_code ec;
+    fs::remove(roudi_cfg, ec);
     // Memory amplification per transport, against its 64 B case (one sender, one receiver)
     for (const auto& t : transports) {
         const auto base = memory.find("size_64b_1000hz_" + t);

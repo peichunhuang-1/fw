@@ -16,8 +16,10 @@
 //       100 Hz with rt_priority 70 and 2 ms of work; a block outside any group, on the box's workers, holds the same
 //       resource for 300 us at 500 Hz: the first loop's chain latency shows how long it waits for that holder
 //   G7  as G4, every thread of the box on the last CPU; a driver outside the group, of normal priority, sends the
-//       loop's PID a setpoint every 50 us. When the loop takes the CPU from it while it hands one over, the loop needs
-//       what the driver holds and the noise wants the CPU: the largest chain latency shows how long that takes
+//       loop's PID a setpoint without pause. When the loop takes the CPU from it while it hands one over, the loop
+//       needs what the driver holds and the noise wants the CPU: the largest chain latency shows how long that takes
+//   G8  as G4, the loop's PID also sends each cycle's output to a block outside the group, on the box's workers (how
+//       a loop publishes its state; bench_ros2_control's R2C_G8 does it with realtime_tools::RealtimePublisher)
 //
 // The noise: one thread per CPU at normal priority, each burning CPU and sweeping 4 MB of memory, and in the box a
 // driver that feeds a worker block 150 us of work every 200 us. run_bench.py may add stress-ng outside the process.
@@ -37,12 +39,12 @@
 //   fw_stats         the box's own GroupStats for the group (mean / p95 / max of start_delay and cycle_time,
 //                    late_starts, overruns, skipped), to compare with
 // A case that needs a permission the process does not have (SCHED_FIFO, a negative nice, mlockall, a CPU) is
-// reported skipped with the reason, as are G3-G7 off Linux.
+// reported skipped with the reason, as are G3-G8 off Linux.
 //
-//   bench_group_rt [--profile quick|standard] [--rates 100,500,1000] [--cases G0,...,G7] [--seconds S]
+//   bench_group_rt [--profile quick|standard] [--rates 100,500,1000] [--cases G0,...,G8] [--seconds S]
 //                  [--cycles N] [--work-us U]
 //
-// quick: 3 s per case (24 cases, about 1.5 min); standard: 40 s per case (about 17 min). --cycles N runs N cycles
+// quick: 3 s per case (27 cases, about 1.7 min); standard: 40 s per case (about 19 min). --cycles N runs N cycles
 // per case instead (100,000 for a p99.99 that means something: about 100 s per case at 1 kHz).
 
 #include <sys/mman.h>
@@ -141,6 +143,7 @@ struct Slot {
 Slot slots[2];
 
 std::atomic<std::int64_t> work_ns{20'000};
+std::atomic<int> last_state{0};
 
 void spin_wall(std::int64_t ns) {
     const std::int64_t end = fb::mono_ns() + ns;
@@ -196,6 +199,8 @@ void pid_setpoint(const int& x, const int& target, int& y) {
     fb::burn_cpu(work_ns.load(std::memory_order_relaxed));
     y = x + target;
 }
+// G8: what the loop sends out, taken on the box's workers
+void state_out(const int& x) { last_state.store(x, std::memory_order_relaxed); }
 void pid_slow(const int& x, int& y) {
     fb::burn_cpu(2'000'000);
     y = x;
@@ -241,6 +246,7 @@ FW_REGISTER_ALGORITHM(pid_setpoint,
                       INPUTS(("x", int, trigger, QUEUE(4, drop_oldest)), ("target", int, latest, INIT(0))),
                       OUTPUTS(("y", int)));
 FW_REGISTER_DRIVER(setpoint_src, OUTPUTS(("out", int)));
+FW_REGISTER_ALGORITHM(state_out, INPUTS(("x", int, trigger, QUEUE(8, drop_oldest))));
 FW_REGISTER_ALGORITHM(pid_slow, INPUTS(("x", int, trigger, QUEUE(4, drop_oldest))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM_CLASS(Motor, OUTPUTS(("out", int)),
                             ON(("cmd", int, trigger, QUEUE(4, drop_oldest)), &Motor::on_cmd, EMITS("out")),
@@ -288,7 +294,7 @@ private:
 
 struct Options {
     std::vector<int> rates{100, 500, 1000};
-    std::vector<std::string> cases{"G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7"};
+    std::vector<std::string> cases{"G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"};
     double seconds = 3;
     std::uint64_t cycles = 0;  // instead of seconds when set
     double warmup_s = 0.5;
@@ -321,17 +327,22 @@ std::string fw_stats_json(const fw::GroupStats& g) {
 
 std::string slot_json(const Slot& s) {
     const fb::RusageProbe f = s.last_ru - s.first_ru;
+    const std::int64_t cpu_ns = f.user_ns + f.system_ns;
+    const std::uint64_t cyc = s.measured.load();
+    const double span_s = double(cyc) * double(s.period_ns) / 1e9;
     return fb::Json::Object()
         .add("period_ns", s.period_ns)
-        .add("cycles", s.measured.load())
+        .add("cycles", cyc)
         .raw("start_delay", s.start_delay.json())
         .raw("chain_latency", s.chain.json())
         .raw("inter_cycle_gap", s.gap.json())
         .add("late_starts", s.start_delay.above(s.period_ns / 10))
+        .add("thread_cpu_ms_per_s", span_s > 0 ? double(cpu_ns) / 1e6 / span_s : 0.0)
+        .add("thread_cpu_us_per_cycle", cyc > 0 ? double(cpu_ns) / 1e3 / double(cyc) : 0.0)
         .add("minflt", f.minflt)
         .add("majflt", f.majflt)
         .add("nivcsw", f.nivcsw)
-        .add("p9999_meaningful", s.measured.load() >= 10000)
+        .add("p9999_meaningful", cyc >= 10000)
         .add("phase", s.phase_source)
         .str();
 }
@@ -426,7 +437,7 @@ fw::GraphSpec loop_graph(const std::string& c, int hz) {
     loop.period = fw::Duration(std::chrono::nanoseconds(1'000'000'000 / hz));
     loop.blocks = {"arm", "pid", "m"};
     loop.jitter_warn = 1e6;  // no late-start warnings from the box: they would only add noise to the output
-    if (c == "G4" || c == "G5" || g7) loop.rt_priority = 80;
+    if (c == "G4" || c == "G5" || g7 || c == "G8") loop.rt_priority = 80;
     if (c == "G5") {
         loop.cpu = last_cpu();
         box.priority.lock_memory = true;
@@ -437,6 +448,7 @@ fw::GraphSpec loop_graph(const std::string& c, int hz) {
         loop.cpu = last_cpu();
         g.add("target", "setpoint_src").connect("target.out", "pid.target");
     }
+    if (c == "G8") g.add("state", "state_out").connect("pid.y", "state.x");
     if (g6) {
         loop.rt_priority = 85;
         g.add("arm_b", "ArmB").add("pid_b", "pid_slow").add("m_b", "Motor");
@@ -462,7 +474,7 @@ fw::GraphSpec loop_graph(const std::string& c, int hz) {
 fw::BoxPriority needs(const std::string& c) {
     fw::BoxPriority p;
     if (c == "G3") p.nice = -10;
-    if (c == "G4" || c == "G6") p.realtime = 85;
+    if (c == "G4" || c == "G6" || c == "G8") p.realtime = 85;
     if (c == "G5" || c == "G7") {
         p.realtime = 80;
         p.cpus = {last_cpu()};
@@ -593,8 +605,8 @@ int main(int argc, char** argv) {
         if (hz <= 0) continue;
         for (const auto& c : o.cases) {
             const std::string name = c + "_" + std::to_string(hz) + "hz";
-            if (c.size() != 2 || c[0] != 'G' || c[1] < '0' || c[1] > '7') {
-                std::fprintf(stderr, "bench_group_rt: no case %s (G0 .. G7)\n", c.c_str());
+            if (c.size() != 2 || c[0] != 'G' || c[1] < '0' || c[1] > '8') {
+                std::fprintf(stderr, "bench_group_rt: no case %s (G0 .. G8)\n", c.c_str());
                 return 2;
             }
             if (c != "G0" && c != "G1" && c != "G2")

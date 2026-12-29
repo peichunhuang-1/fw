@@ -10,6 +10,7 @@ fw's source tree includes a benchmark suite (`fw/bench/`) that measures the fram
 - The build must be Release. Numbers from a Debug build are not comparable, and `run_bench.py` refuses to run on one (`--allow-debug` forces it, and the report records this).
 - The numbers belong to the machine that produced them. Results from different machines, kernel settings, or from inside and outside a container cannot be compared directly. Each report carries the machine's fingerprint, so you can check whether two runs are comparable.
 - The cross-box benchmark (`bench_crossbox`) needs ROS 2 and `fw_msgs` (source the workspace's `install/setup.bash`).
+- The comparison with ros2_control (`bench_ros2_control`) is built only when ros2_control is installed (`sudo apt install ros-humble-controller-manager ros-humble-realtime-tools`). Otherwise `run_bench.py` reports it as `skipped`, with the reason.
 
 In a container, grant the permissions the measurements need. Without them, the affected cases are reported as `skipped`, with the reason:
 
@@ -19,8 +20,8 @@ docker run --cap-add SYS_NICE --ulimit rtprio=99 --ulimit memlock=-1 --shm-size=
 
 | Option | Needed for |
 |---|---|
-| `--cap-add SYS_NICE --ulimit rtprio=99` | SCHED_FIFO and negative nice values (`bench_group_rt` G3–G7, the control loop in `bench_cpu_burst`) |
-| `--ulimit memlock=-1` | `lock_memory` (`mlockall`, G5) |
+| `--cap-add SYS_NICE --ulimit rtprio=99` | SCHED_FIFO and negative nice values (`bench_group_rt` G3–G8, `bench_ros2_control` G4–G8, the control loop in `bench_cpu_burst`) |
+| `--ulimit memlock=-1` | `lock_memory` (`mlockall`, G5 of both) |
 | `--shm-size=1g` | The `link: shm` ring for multi-MB messages. 8 MB messages take 16–24 MB, and more than Docker's default of 64 MB when the receiver lags, so messages are lost |
 
 ## Running
@@ -44,8 +45,9 @@ Every run starts with `calibrate`, which checks the instruments against known ev
 |---|---|---|
 | `calibrate` | `bench_calibrate` | The host's wake-up latency; the instruments' error |
 | `group_rt` | `bench_group_rt` | Start delay of a control-loop group, and what its priority settings achieve |
-| `intrabox` | `bench_intrabox` | Latency of connections inside a box: chains, fan-out, `ON_SYNC`, calls, resources, backpressure |
-| `crossbox` | `bench_crossbox` | Connections between boxes: latency, memory and CPU of `link: shm`, `link: ros` and plain `rclcpp` |
+| `ros2_control` | `bench_ros2_control` | The same control loop run by ros2_control, to compare with `group_rt` |
+| `intrabox` | `bench_intrabox` | Latency of connections inside a box: chains, fan-out, `ON_SYNC`, calls, resources, backpressure; the same graphs with `rclcpp` nodes |
+| `crossbox` | `bench_crossbox` | Connections between boxes: latency, memory and CPU of `link: shm`, `link: ros` and plain `rclcpp` (on Cyclone DDS, on Fast DDS, and on Cyclone DDS with iceoryx) |
 | `memory_audit` | `bench_memory_audit` | Zero copy, duplicated resources, COW retention, the tap queue's memory bound, the memory of each block |
 | `memory_soak` | `bench_memory_soak` | Memory leaks over a long run (`soak` profile only) |
 | `cpu_preload` | `bench_cpu_preload` | The cost of each start-up stage |
@@ -100,7 +102,7 @@ If the `p50` of `os_baseline` is already several hundred µs (common with Docker
 
 ### Real time: `group_rt`
 
-Cases are named `G<n>_<rate>hz`. `G0`–`G7` form a matrix of priority settings:
+Cases are named `G<n>_<rate>hz`. `G0`–`G8` form a matrix of priority settings:
 - G0 is the OS baseline.
 - G1 and G2 use default scheduling.
 - G3 uses `nice`.
@@ -108,6 +110,7 @@ Cases are named `G<n>_<rate>hz`. `G0`–`G7` form a matrix of priority settings:
 - G5 adds CPU pinning and `lock_memory` to G4.
 - G6 has two groups, and a resource shared with an ordinary block.
 - G7 has an ordinary thread on the same CPU that sends data to a member of the group without pause.
+- G8 is G4 with a member of the group sending each cycle's output to a block outside the group, the way a loop publishes its state.
 
 | Metric | Meaning |
 |---|---|
@@ -121,9 +124,14 @@ Compare G4 with G0 first. If their `start_delay` `p99` values are close, the fra
 
 ### Latency inside and between boxes: `intrabox`, `crossbox`
 
-In `intrabox`, `baseline` is the same chain done as plain function calls: the floor without any scheduling. Subtract it from another case's `latency` to get the framework's scheduling cost. `wait` is the box's `PortStats` wait from runnable to handler start; it shows whether there are enough workers. `loss_ratio` is expected to be above 0 only in the backpressure cases.
+In `intrabox`, `baseline` is the same chain done as plain function calls: the floor without any scheduling. Subtract it from another case's `latency` to get the framework's scheduling cost. `wait` is the box's `PortStats` wait from runnable to handler start; it shows whether there are enough workers. `loss_ratio` is expected to be above 0 only in the backpressure cases. `cpu_ms_per_s` and `cpu_us_per_msg` are the whole process's CPU. The `rclcpp_` cases are described under [Against ROS 2](#against-ros-2).
 
-Each `crossbox` case runs over three transports: `shm`, `ros` and `rclcpp`. `rclcpp` is plain ROS 2 with the same message, for reference.
+Each `crossbox` case runs over five transports:
+- `shm`: fw's `link: shm`.
+- `ros`: fw's `link: ros`.
+- `rclcpp`: plain ROS 2 with the same message, on the default RMW (Cyclone DDS).
+- `rclcpp_fastdds`: the same on Fast DDS, with its shared memory transport on, as by default.
+- `rclcpp_iceoryx`: the same on Cyclone DDS with its shared memory (iceoryx) on. The case starts `iox-roudi` itself, and is `skipped` when it is not on `PATH`.
 
 | Metric | Meaning |
 |---|---|
@@ -132,7 +140,52 @@ Each `crossbox` case runs over three transports: `shm`, `ros` and `rclcpp`. `rcl
 | `memory_kb`, `memory_amplification_<transport>` | The sum of every process's PSS, and how many copies of each message stay in memory, relative to the same transport's 64 B case |
 | `shm_kb_highest`, `shm_files_highest`, `shm_files_at_end` | Use of `/dev/shm/fw.*`. In the `varsize` cases the value at the end should be no higher than the highest: when the ring grows, its old segments must be released |
 | `sender_cpu_us_per_msg`, `receiver_cpu_us_per_msg` | CPU time per message in the sending and receiving processes |
+| `network_bytes_per_msg`, `network_share` | The bytes all network interfaces sent during the window (the loopback one, and the one DDS multicasts on), per message sent and as a share of the message size. A transport that really uses shared memory has a share near 0. Near 1 or more, the messages went over UDP; for `shm`, `rclcpp_fastdds` and `rclcpp_iceoryx` with messages of 4 kB or more, the report then says so in `notes` |
 | `reconnect_ms` | `restart_*` cases only: from the killed process's restart to its first message. This includes process start, ROS initialization, configure/activate and discovery |
+
+### Against ROS 2
+
+`ros2_control`, and the `rclcpp_` cases of `intrabox` and `crossbox`, run the same work as an fw case the way ROS 2 does it. Each is paired with an fw case: the same work, load, rate, number of threads and permissions, and the same metrics. Compare a pair only within one report: both sides ran on the same host, one right after the other.
+
+#### The control loop: `ros2_control` against `group_rt`
+
+`bench_ros2_control` runs `group_rt`'s loop (read, 20 µs of PID, write) in ros2_control: a `SystemInterface` is the device, a `ControllerInterface` is the PID, and a `ControllerManager` runs them. The loop's thread is a copy of the one in `ros2_control_node` (Humble, controller_manager 2.54). Its real-time settings are that node's parameters `thread_priority`, `cpu_affinity` and `lock_memory`. The noise is `group_rt`'s. Inside the process, where `group_rt`'s box has a driver that gives its workers 150 µs of work every 200 µs, a timer on the controller manager's executor does the same.
+
+| Case | fw counterpart | What ros2_control does |
+|---|---|---|
+| `R2C_G1`, `R2C_G2` | `G1`, `G2` | Default scheduling, without and with the noise |
+| `R2C_G4` | `G4` | `thread_priority: 80` (SCHED_FIFO) |
+| `R2C_G5` | `G5` | `G4`, plus `cpu_affinity` on the last CPU and `lock_memory` |
+| `R2C_G7` | `G7` | Everything on the last CPU. A normal thread writes the setpoint without pause into a `realtime_tools::RealtimeBuffer`, and the controller reads it |
+| `R2C_G7_sub` | `G7` | The same, but the setpoint arrives on a topic every 50 µs, and the controller's subscription writes it into the buffer |
+| `R2C_G8` | `G8` | Each cycle, the controller publishes its state through a `realtime_tools::RealtimePublisher` |
+
+`G3` (the box's `nice`) and `G6` (two loops and a resource shared with a block outside them) have no ros2_control counterpart.
+
+The metrics are `group_rt`'s. Where the two sides work differently, read them as follows:
+
+- **Waking early.** An fw group wakes a little before each cycle and waits the rest awake ([Jitter and overruns](../concepts/control-loop.md#jitter-and-overruns)), so its `start_delay` can be lower than `G0`, the host's own wake-up latency. ros2_control sleeps until the cycle's time, so its `start_delay` cannot be lower than `G0`. That waiting costs CPU, which `thread_cpu_us_per_cycle` shows: compare the two together.
+- **Timer slack.** A thread with default scheduling (`G1`, `G2`) sleeps up to 50 µs longer than asked: that is Linux's timer slack. Under SCHED_FIFO there is none.
+- **Missed periods.** When a cycle starts too late, ros2_control runs the periods it missed back to back (`caught_up`), whereas an fw group skips them (`fw_stats.skipped`). After a long delay, ros2_control's next few cycles are also late, and `inter_cycle_gap` gets very short.
+- **`R2C_G7`'s setpoint.** `RealtimeBuffer::readFromRT` does not wait: while the writer holds the buffer, the controller reads the previous setpoint. Its `chain_latency` therefore cannot show a wait; what it gives up instead is the newest value. In fw's `G7`, the loop waits for the value the driver is handing over, and `chain_latency` shows how long.
+- **Default settings.** `ros2_control_node`'s default `thread_priority` is 50; the benchmark sets 80, like `G4`. That node turns `lock_memory` on by default only on a PREEMPT_RT kernel. When permissions are missing, `ros2_control_node` itself only warns and runs anyway; the benchmark reports such a case as `skipped` instead.
+
+#### Inside one process: the `rclcpp_` cases of `intrabox`
+
+Each `rclcpp_` case is the fw case of the same name, built with `rclcpp` nodes in one process with `use_intra_process_comms(true)`. The source publishes from a thread of its own, at the same rate. Chains pass `UniquePtr`, which moves the message instead of copying it. Fan-out uses `ConstSharedPtr`, so all subscriptions share one message. Both are rclcpp's fastest path for these graphs.
+
+| Case | Executor | fw counterpart |
+|---|---|---|
+| `rclcpp_chain_<n>` | `MultiThreadedExecutor`, 2 threads | `chain_<n>` (2 workers) |
+| `rclcpp_fanout_<n>` | `MultiThreadedExecutor`, 4 threads | `fanout_<n>` (4 workers) |
+| `rclcpp_workers_<n>` | `MultiThreadedExecutor`, n threads | `workers_<n>` |
+| `rclcpp_chain_<n>_static`, `rclcpp_fanout_8_static` | `StaticSingleThreadedExecutor` | rclcpp's best case in Humble: one thread, and the wait set is not rebuilt each time. The thread count is not the same as the fw case's |
+
+`cpu_ms_per_s` and `cpu_us_per_msg` are the whole process's CPU. For rclcpp, that includes the DDS threads it starts even when every message stays in the process. The `rclcpp_` cases have no `wait` and no `deactivate_ms`, because stopping an executor is not the same as deactivating a box.
+
+#### Between processes: the `rclcpp*` transports of `crossbox`
+
+Before comparing latency, check `network_share`. On one machine, DDS sends either over the network interfaces, which stays on the machine, or through shared memory. Other network traffic on the machine during the window counts too; in a container there is almost none. A share near 0 means the messages went through shared memory; near 1 or more, over UDP. A transport named after shared memory is not always using it: whether it can depends on the message type, its size and the transport's own settings. The report says which happened in each case.
 
 ### Memory: `memory_audit`, `memory_soak`
 
@@ -214,7 +267,9 @@ If `B0` itself skips more than 5% of its periods, the report says so in `notes`.
 | Symptom | Cause and remedy |
 |---|---|
 | Every tail latency is several hundred µs or more | Virtualization, or a kernel without PREEMPT_RT. Check `os_baseline` under `calibrate`. Firm real-time conclusions need a physical machine |
-| G3–G7 are all `skipped` | The container lacks the `SYS_NICE`, `rtprio` or `memlock` permissions |
+| G3–G8 (and `R2C_G4`–`R2C_G8`) are all `skipped` | The container lacks the `SYS_NICE`, `rtprio` or `memlock` permissions |
+| `ros2_control` is `skipped` as `not built` | ros2_control is not installed; see [Requirements](#requirements) |
+| `rclcpp_iceoryx` is `skipped` | `iox-roudi` is not on `PATH` (it comes with `ros-humble-iceoryx-posh`) |
 | `link: shm` loses large messages | `/dev/shm` is too small; see [Requirements](#requirements) |
 | Two `quick` runs differ widely | Other load on the host, or CPU frequency scaling. Compare `standard` runs, or several runs |
 | A thread that does only tens of µs of work (for example `fw:grp-<g>`) shows bursts of several ms, or more CPU in one window than the window is long | In a virtual machine, time the host takes from a vCPU is charged to the guest thread that was running (steal), and the burst monitor cannot tell it apart. Confirm on a physical machine |
