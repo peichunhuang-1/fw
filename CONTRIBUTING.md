@@ -6,7 +6,9 @@ Releases are [RELEASING.md](RELEASING.md).
 ## How a change reaches main
 
 - **By pull request**, merged once `ci` passes: everything CI checks (all but the first row of the table below).
-  A rule on `main` (RELEASING.md, "Once, before the first release", item 6) requires the checks; never merge on red.
+  A rule on `main` (RELEASING.md, "Once, before the first release", item 6) requires the job `ci passed`, which
+  waits for every other job and fails when one failed; a job the change does not need is skipped and counts as
+  passed. Never merge on red.
 - **Pushed straight to `main`**, or by pull request if you like: what CI runs nothing for. That covers plans and
   notes (`docs/`), the UI lab (`ui-lab/`), agents' settings (`.claude/`, `.mcp.json`) and the notes at the top
   (`*.md`).
@@ -33,6 +35,7 @@ says the same. A change that touches several rows runs what each needs.
 | Job | What it checks | Minutes (December 2026) |
 |---|---|---|
 | what the change needs | the table above, and that every shell script is executable | under 1, on every run |
+| ci passed | that no other job failed or was cancelled; the one check the rule on `main` requires | under 1, on every run |
 | style | `lint/lint.sh`: the layout and the simple rules of C++, TypeScript, Python and shell (["Style"](#style)); `lint/test_scripts.py`: that the scripts behind this table, the version numbers and the ABI check do what they say | under 1 |
 | C++ (amd64; arm64 on `main`) | the build in `fw-dev` (a compiler warning fails it), then ctest: every test, or the 6 with the label `docs` | 11–15 each, most of it the tests |
 | `.deb` | the package, installed and run in a plain ROS 2 Humble (`accept.sh`); its ABI against the first release of the minor version the source is on (`abi_check.sh`) | 4–12 |
