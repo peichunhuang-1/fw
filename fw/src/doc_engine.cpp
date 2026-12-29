@@ -36,9 +36,9 @@ using internal::member;
 using internal::num_or;
 using internal::parse_json;
 using internal::read_text;
+using internal::starts_with;
 using internal::str_or;
 using internal::strings_of;
-using internal::starts_with;
 using internal::trim;
 using tinyxml2::XMLDocument;
 using tinyxml2::XMLElement;
@@ -1019,7 +1019,6 @@ DocType build_nested_struct_type(const ParsedStruct& ps, const ParsedDoxygen& do
     return nt;
 }
 
-
 // What the package's fw_manifest.json adds, when there is one: the types' wire types and views, the blocks, and the
 // sub-graphs and trees it installs
 void fuse_manifest_json(const fs::path& manifest_path, DocIndex& idx) {
@@ -1283,7 +1282,8 @@ DocEnum enum_from_json(const Json& j) {
     en.strong = bool_or(j, "strong", true);
     en.description = str_or(j, "description");
     if (const Json& arr = member(j, "values"); arr.is_array()) {
-        for (const auto& v : arr) en.values.push_back({str_or(v, "name"), str_or(v, "value"), str_or(v, "description")});
+        for (const auto& v : arr)
+            en.values.push_back({str_or(v, "name"), str_or(v, "value"), str_or(v, "description")});
     }
     return en;
 }
@@ -1314,12 +1314,14 @@ DocType type_from_json(const Json& j) {
         for (const auto& nt : arr) t.nested_types.push_back(type_from_json(nt));
     if (const Json& arr = member(j, "methods"); arr.is_array())
         for (const auto& m : arr)
-            t.methods.push_back({str_or(m, "name"), str_or(m, "signature"), str_or(m, "return_type"), str_or(m, "description")});
+            t.methods.push_back(
+                {str_or(m, "name"), str_or(m, "signature"), str_or(m, "return_type"), str_or(m, "description")});
     if (const Json& arr = member(j, "param_groups"); arr.is_array())
         for (const auto& g : arr)
             t.param_groups.push_back({str_or(g, "name"), str_or(g, "persist", "ask"), bool_or(g, "apply_immediate")});
     if (const Json& arr = member(j, "enum_values"); arr.is_array())
-        for (const auto& v : arr) t.enum_values.push_back({str_or(v, "name"), str_or(v, "value"), str_or(v, "description")});
+        for (const auto& v : arr)
+            t.enum_values.push_back({str_or(v, "name"), str_or(v, "value"), str_or(v, "description")});
     if (const Json& arr = member(j, "used_by"); arr.is_array())
         for (const auto& u : arr)
             if (u.is_string()) t.used_by.push_back(u.get<std::string>());
@@ -1752,7 +1754,8 @@ bool parse_index_json(const std::string& json_text, DocIndex& out, std::string& 
         for (const auto& t : arr) out.types.push_back(type_from_json(t));
     if (const Json& arr = member(root, "aliases"); arr.is_array())
         for (const auto& a : arr)
-            out.aliases.push_back({str_or(a, "name"), str_or(a, "cpp"), str_or(a, "target"), "", str_or(a, "description")});
+            out.aliases.push_back(
+                {str_or(a, "name"), str_or(a, "cpp"), str_or(a, "target"), "", str_or(a, "description")});
     if (const Json& arr = member(root, "blocks"); arr.is_array()) {
         for (const auto& b : arr) {
             DocBlock db;

@@ -754,7 +754,8 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
                     return rd.fail(at + "/queue/policy", "drop_oldest or drop_newest");
                 in.queue_depth = std::to_string(depth);
             }
-            if (has(p, "max_wait") && !rd.duration(member(p, "max_wait"), at + "/max_wait", in.max_wait, true)) return false;
+            if (has(p, "max_wait") && !rd.duration(member(p, "max_wait"), at + "/max_wait", in.max_wait, true))
+                return false;
             if (has(p, "init") && !rd.value(member(p, "init"), at + "/init", in.init)) return false;
             if (has(p, "optional") && !rd.boolean(member(p, "optional"), at + "/optional", in.optional)) return false;
             if (has(p, "coalesce") && !rd.boolean(member(p, "coalesce"), at + "/coalesce", in.coalesce)) return false;
@@ -775,7 +776,8 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
             bool device = false;
             if (has(p, "device") && !rd.boolean(member(p, "device"), at + "/device", device)) return false;
             if (device) out.role = "device";
-            if (has(p, "guaranteed") && !rd.boolean(member(p, "guaranteed"), at + "/guaranteed", out.guaranteed)) return false;
+            if (has(p, "guaranteed") && !rd.boolean(member(p, "guaranteed"), at + "/guaranteed", out.guaranteed))
+                return false;
             if (has(p, "stream")) {
                 long long n = 0;
                 if (!rd.integer(member(p, "stream"), at + "/stream", n)) return false;
@@ -834,11 +836,15 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
             x.threads = std::to_string(n);
         }
         if (has(o, "reentrant") && !rd.boolean(member(o, "reentrant"), "/options/reentrant", x.reentrant)) return false;
-        if (has(o, "restart_process") && !rd.boolean(member(o, "restart_process"), "/options/restart_process", x.restart_process))
+        if (has(o, "restart_process") &&
+            !rd.boolean(member(o, "restart_process"), "/options/restart_process", x.restart_process))
             return false;
-        if (has(o, "sync_exact") && !rd.boolean(member(o, "sync_exact"), "/options/sync_exact", x.sync_exact)) return false;
-        if (has(o, "sync_slop") && !rd.duration(member(o, "sync_slop"), "/options/sync_slop", x.sync_slop)) return false;
-        if (has(o, "max_wait") && !rd.duration(member(o, "max_wait"), "/options/max_wait", x.max_wait, true)) return false;
+        if (has(o, "sync_exact") && !rd.boolean(member(o, "sync_exact"), "/options/sync_exact", x.sync_exact))
+            return false;
+        if (has(o, "sync_slop") && !rd.duration(member(o, "sync_slop"), "/options/sync_slop", x.sync_slop))
+            return false;
+        if (has(o, "max_wait") && !rd.duration(member(o, "max_wait"), "/options/max_wait", x.max_wait, true))
+            return false;
     }
     if (!rd.each(find_member(doc, "resources"), "/resources", [&](const Json& p, const std::string& at) {
             ScaffoldPort res;
@@ -848,7 +854,8 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
                 if (res.role != "read" && res.role != "write" && res.role != "read_write")
                     return rd.fail(at + "/access", "a resource is read, write or read_write");
             }
-            if (has(p, "nonblocking") && !rd.boolean(member(p, "nonblocking"), at + "/nonblocking", res.nonblocking)) return false;
+            if (has(p, "nonblocking") && !rd.boolean(member(p, "nonblocking"), at + "/nonblocking", res.nonblocking))
+                return false;
             r.resources.push_back(std::move(res));
             return true;
         }))
@@ -891,7 +898,8 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
             if (!rd.each(find_member(h, "uses"), at + "/uses", [&](const Json& u, const std::string& u_at) {
                     ViewUse use;
                     use.path = u_at;
-                    if (!rd.keys(u, "use", u_at) || !rd.string(member(u, "port"), u_at + "/port", use.port)) return false;
+                    if (!rd.keys(u, "use", u_at) || !rd.string(member(u, "port"), u_at + "/port", use.port))
+                        return false;
                     if (has(u, "optional") &&
                         !(use.has_optional = rd.boolean(member(u, "optional"), u_at + "/optional", use.optional)))
                         return false;
@@ -967,7 +975,8 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
             !rd.duration(member(member(doc, "period"), "period"), "/period/period", r.period_cpp))
             return false;
         r.period_path = "/period/period";
-        if (has(member(doc, "period"), "catchup") && !rd.boolean(member(member(doc, "period"), "catchup"), "/period/catchup", r.period_catchup))
+        if (has(member(doc, "period"), "catchup") &&
+            !rd.boolean(member(member(doc, "period"), "catchup"), "/period/catchup", r.period_catchup))
             return false;
     }
     // A ROS service's .srv, and ROS_SERVICE_IN's function that answers a call that does not end ok
@@ -995,11 +1004,13 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
         if (!rd.string(member(doc, "prefix"), "/prefix", r.prefix)) return false;
         r.prefix_path = "/prefix";
     }
-    if (has(doc, "one_instance") && !rd.boolean(member(doc, "one_instance"), "/one_instance", r.one_instance)) return false;
+    if (has(doc, "one_instance") && !rd.boolean(member(doc, "one_instance"), "/one_instance", r.one_instance))
+        return false;
     if (has(doc, "hints")) {
         if (!rd.keys(member(doc, "hints"), "hints", "/hints")) return false;
         if (has(member(doc, "hints"), "loop_period")) {
-            if (!rd.duration(member(member(doc, "hints"), "loop_period"), "/hints/loop_period", r.period_cpp)) return false;
+            if (!rd.duration(member(member(doc, "hints"), "loop_period"), "/hints/loop_period", r.period_cpp))
+                return false;
             r.period_path = "/hints/loop_period";
         }
     }
@@ -1201,8 +1212,8 @@ bool read_struct(Reader& rd, const Json& doc, StructRequest& r) {
                                fmt("init is a type's member's first value; a %s's field %s", r.kind.c_str(),
                                    params ? "has a default" : "has none: its value comes from the robot"));
             if (const Json* v = def ? def : init)
-                if (!field_value(rd, *v, at + (def ? "/default" : "/init"), shaped ? &shape : nullptr, shape.dims.size(),
-                                 f.value))
+                if (!field_value(rd, *v, at + (def ? "/default" : "/init"), shaped ? &shape : nullptr,
+                                 shape.dims.size(), f.value))
                     return false;
             if (unit) {
                 if (!params && !hardware)
@@ -1221,7 +1232,9 @@ bool read_struct(Reader& rd, const Json& doc, StructRequest& r) {
                 return rd.fail(at + "/group", "FW_HARDWARE takes FIELDs only: no GROUP (it is never persisted or set)");
             if (has(p, "min") || has(p, "max")) {
                 if (!has(p, "min") || !has(p, "max")) return rd.fail(at, "RANGE takes both min and max");
-                if (!rd.number(member(p, "min"), at + "/min", f.min) || !rd.number(member(p, "max"), at + "/max", f.max)) return false;
+                if (!rd.number(member(p, "min"), at + "/min", f.min) ||
+                    !rd.number(member(p, "max"), at + "/max", f.max))
+                    return false;
                 if (!shaped || !shape.number())
                     return rd.fail(at + "/min", "RANGE applies to numbers (and lists of numbers)");
                 if (std::stod(f.min) > std::stod(f.max))
@@ -1282,7 +1295,8 @@ bool read_struct(Reader& rd, const Json& doc, StructRequest& r) {
                 if (x.persist != "ask" && x.persist != "never")
                     return rd.fail(at + "/persist", "PERSIST is ask or never");
             }
-            if (has(g, "apply_immediate") && !rd.boolean(member(g, "apply_immediate"), at + "/apply_immediate", x.apply_immediate))
+            if (has(g, "apply_immediate") &&
+                !rd.boolean(member(g, "apply_immediate"), at + "/apply_immediate", x.apply_immediate))
                 return false;
             if (std::none_of(r.fields.begin(), r.fields.end(), [&](const StructField& f) { return f.group == x.name; }))
                 return rd.fail(at, fmt("group '%s' has no field: a GROUP lists its fields", x.name.c_str()));
@@ -1293,7 +1307,8 @@ bool read_struct(Reader& rd, const Json& doc, StructRequest& r) {
     // A type's VIEW, FW_COW_TYPE, FW_TILE_*, fw_save / fw_load; an enum's values
     if (const Json* vp = find_member(doc, "view")) {
         const Json& v = *vp;
-        if (!rd.keys(v, "view", "/view") || !rd.type(member(v, "msg"), "/view/msg", r.view_msg, nullptr, "a view's .msg") ||
+        if (!rd.keys(v, "view", "/view") ||
+            !rd.type(member(v, "msg"), "/view/msg", r.view_msg, nullptr, "a view's .msg") ||
             !rd.string(member(v, "fn"), "/view/fn", r.view_fn))
             return false;
         r.view_path = "/view";
@@ -1339,8 +1354,7 @@ bool read_struct(Reader& rd, const Json& doc, StructRequest& r) {
 }
 
 // A parsed JSON node as a request; false and the first problem when it cannot be
-bool read_spec_node(const Json& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
-                    SpecResult& out) {
+bool read_spec_node(const Json& doc, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out) {
     Reader rd{out, ""};
     if (!doc.is_object()) return rd.fail("", "a spec is a JSON object");
     std::string version;
@@ -2194,8 +2208,7 @@ std::string spec_json(const SpecView& v) {
     return s + "}";
 }
 
-bool parse_spec_node(const Json& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
-                     SpecResult& out) {
+bool parse_spec_node(const Json& doc, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out) {
     return read_spec_node(doc, block, structure, is_block, out);
 }
 

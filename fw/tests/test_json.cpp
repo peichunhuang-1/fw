@@ -58,14 +58,15 @@ TEST_CASE(list_of_gives_an_array_only) {
 
 TEST_CASE(a_value_of_another_type_is_the_default) {
     const auto j = *parse_json(R"({"s": "5", "b": true, "n": 5})");
-    CHECK(str_or(j, "s") == "5" && str_or(j, "n", "def") == "def");  // a number is not a string
+    CHECK(str_or(j, "s") == "5" && str_or(j, "n", "def") == "def");    // a number is not a string
     CHECK(num_or<int>(j, "s", -1) == -1 && num_or<int>(j, "n") == 5);  // nor a string a number
     CHECK(bool_or(j, "b") && !bool_or(j, "n") && bool_or(j, "n", true));
     CHECK(text_of(j, "n") == "5" && text_of(j, "s") == "5" && text_of(j, "b") == "true" && text_of(j, "gone").empty());
 }
 
 TEST_CASE(an_integer_is_a_whole_number_its_type_holds) {
-    const auto j = *parse_json(R"({"half": 1.5, "two": 2.0, "neg": -1, "big": 4294967296, "max": 18446744073709551615})");
+    const auto j = *parse_json(
+        R"({"half": 1.5, "two": 2.0, "neg": -1, "big": 4294967296, "max": 18446744073709551615})");
     CHECK(!fits<int>(member(j, "half")) && fits<double>(member(j, "half")));
     CHECK(!fits<int>(member(j, "two")));  // 2.0 is written as a fraction
     CHECK(fits<int>(member(j, "neg")) && !fits<unsigned>(member(j, "neg")) && !fits<std::uint64_t>(member(j, "neg")));

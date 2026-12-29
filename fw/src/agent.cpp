@@ -484,8 +484,8 @@ struct AgentLink::Impl {
             for (std::size_t i = 0; i < r.errors.size(); ++i) errs += (i ? "," : "") + json_string(r.errors[i]);
             errs += "]";
             send(c, "{\"op\":\"checked\",\"id\":" + id_of(m) + ",\"held\":" + (r.held ? "true" : "false") +
-                        ",\"errors\":" + errs + ",\"scope\":" + json_string(r.scope) + ",\"group\":" +
-                        json_string(r.group) + ",\"persist\":" + (r.persist ? "true" : "false") +
+                        ",\"errors\":" + errs + ",\"scope\":" + json_string(r.scope) +
+                        ",\"group\":" + json_string(r.group) + ",\"persist\":" + (r.persist ? "true" : "false") +
                         ",\"base\":" + (r.has_base ? json_string(r.base) : "null") + "}");
         } else if (op == "overlay") {
             std::vector<std::pair<std::string, std::string>> entries;

@@ -1583,7 +1583,11 @@ r = run(
 )
 written = files(q).get("params/num.hpp", b"").decode()
 check(
-    r.returncode == 0 and "1.5" in written and "1.50" not in written and "RANGE(0.1, 10.0)" in written and "12" in written,
+    r.returncode == 0
+    and "1.5" in written
+    and "1.50" not in written
+    and "RANGE(0.1, 10.0)" in written
+    and "12" in written,
     f"a spec's numbers in the C++: {r.stdout} {r.stderr} {written}",
 )
 # Handlers as given: what a handler leaves out is none; fw's own for each start source none takes

@@ -65,9 +65,8 @@ static int sim_world(int argc, char** argv) {
         std::printf(
             "{\"fw_sim_world\":1,\"where\":%s,\"world\":%s,\"problem\":%s,\"instance\":%s,\"clock\":{\"count\":%zu,%s},"
             "\"topics\":[%s],\"ok\":%s}\n",
-            fw::json_string(where).c_str(), w.dump().c_str(),
-            fw::json_string(p.problem).c_str(), fw::json_string(p.instance).c_str(), p.clocks, rates, topics.c_str(),
-            ok ? "true" : "false");
+            fw::json_string(where).c_str(), w.dump().c_str(), fw::json_string(p.problem).c_str(),
+            fw::json_string(p.instance).c_str(), p.clocks, rates, topics.c_str(), ok ? "true" : "false");
         return ok ? 0 : 1;
     }
     if (p.world.empty()) {

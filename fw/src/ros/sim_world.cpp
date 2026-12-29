@@ -89,7 +89,8 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     const auto parsed = parse_json(world_json, &not_json);
     if (!parsed) return "the world's /fw_sim/world is not JSON: " + not_json;
     const Json& w = *parsed;
-    if (!w.is_object() || str(w, "op") != "world") return "the world's /fw_sim/world is not a world message (op: world)";
+    if (!w.is_object() || str(w, "op") != "world")
+        return "the world's /fw_sim/world is not a world message (op: world)";
     if (str(w, "proto") != std::to_string(kProto))
         return "the world speaks protocol proto " +
                (str(w, "proto").empty() ? std::string("(none)") : str(w, "proto")) + " and this fw speaks proto " +
@@ -200,7 +201,8 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
             const auto& r = it->second;
             std::string have;
             if (r.kind == "truth") {
-                if (!internal::has(member(chosen, "truth"), res.substr(6))) missing.insert("'" + res + "' (block '" + b.name + "')");
+                if (!internal::has(member(chosen, "truth"), res.substr(6)))
+                    missing.insert("'" + res + "' (block '" + b.name + "')");
                 continue;
             }
             if (r.kind == "camera_info") {

@@ -396,8 +396,7 @@ void plan_cross_file_renames(const std::string& root, const Shown& old_shown, co
 std::string apply_plan_json(const EditPlan& plan);
 std::string todos_json(const std::vector<ApplyTodo>& todos);
 // Shared spec parser helper (spec.cpp -> spec_apply.cpp)
-bool parse_spec_node(const Json& doc, BlockRequest& block, StructRequest& structure, bool& is_block,
-                     SpecResult& out);
+bool parse_spec_node(const Json& doc, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out);
 int spec_apply(const std::string& target, bool json, bool stdin_files, bool edits_only,
                const std::vector<RenamePair>& cli_renames, const std::string& root);
 }  // namespace fw_cli

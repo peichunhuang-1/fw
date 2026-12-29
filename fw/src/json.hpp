@@ -84,8 +84,7 @@ bool fits(const Json& v) {
         if constexpr (std::is_signed_v<N>)
             return x >= static_cast<std::int64_t>(std::numeric_limits<N>::min()) &&
                    x <= static_cast<std::int64_t>(std::numeric_limits<N>::max());
-        else
-            return x >= 0;
+        else return x >= 0;
     } else {
         static_assert(std::is_floating_point_v<N>, "a number is read as an integer or a floating type");
         return v.is_number();

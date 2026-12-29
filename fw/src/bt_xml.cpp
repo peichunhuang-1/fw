@@ -1224,7 +1224,8 @@ Catalog catalog_from_manifests(const std::vector<std::string>& manifests) {
             for (const auto& p : list_of(b, "inputs"))
                 l.ports.push_back(
                     {str_or(p, "name"), str_or(p, "type"), bool_or(p, "inout") ? PortDir::inout : PortDir::in});
-            for (const auto& p : list_of(b, "outputs")) l.ports.push_back({str_or(p, "name"), str_or(p, "type"), PortDir::out});
+            for (const auto& p : list_of(b, "outputs"))
+                l.ports.push_back({str_or(p, "name"), str_or(p, "type"), PortDir::out});
             c.emplace(str_or(b, "name"), std::move(l));
         }
     }

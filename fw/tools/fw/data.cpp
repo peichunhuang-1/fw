@@ -36,11 +36,10 @@ int data(int argc, char** argv) {
     }
     const std::string path = fw::data::data_path(root, uri);
     std::string error;
-    const auto r = agent_request(sub == "backups"
-                                           ? "{\"op\":\"data_backups\",\"path\":" + fw::json_string(path) + "}"
-                                           : "{\"op\":\"data_restore\",\"path\":" + fw::json_string(path) +
-                                                 ",\"backup\":" + std::to_string(*backup) + "}",
-                                       error);
+    const auto r = agent_request(sub == "backups" ? "{\"op\":\"data_backups\",\"path\":" + fw::json_string(path) + "}"
+                                                  : "{\"op\":\"data_restore\",\"path\":" + fw::json_string(path) +
+                                                        ",\"backup\":" + std::to_string(*backup) + "}",
+                                 error);
     if (!r || !bool_or(*r, "ok")) {
         std::fprintf(stderr, "fw data %s: %s\n", sub.c_str(), r ? str_or(*r, "error").c_str() : error.c_str());
         return 1;

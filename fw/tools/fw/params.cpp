@@ -14,7 +14,8 @@ int print_set(const std::optional<Json>& answer, const std::string& error, const
     const Json& r = *answer;
     if (!need_bool(r, "ok")) {
         if (has(r, "error")) std::fprintf(stderr, "fw params set: %s\n", need_str(r, "error").c_str());
-        for (const auto& e : list_of(r, "errors")) std::fprintf(stderr, "fw params set: %s\n", e.get<std::string>().c_str());
+        for (const auto& e : list_of(r, "errors"))
+            std::fprintf(stderr, "fw params set: %s\n", e.get<std::string>().c_str());
         return 1;
     }
     const std::string group = need_str(r, "group");
@@ -147,16 +148,17 @@ int params(int argc, char** argv) {
     }
     if (sub == "commit") {
         for (const auto& l : list_of(r, "written"))
-            std::printf("written: config/%s %s = %s\n", need_str(l, "file").c_str(),
-                        need_str(l, "key").c_str(), need_str(l, "value").c_str());
+            std::printf("written: config/%s %s = %s\n", need_str(l, "file").c_str(), need_str(l, "key").c_str(),
+                        need_str(l, "value").c_str());
         for (const auto& n : list_of(r, "notes")) std::printf("note: %s\n", n.get<std::string>().c_str());
-        for (const auto& e : list_of(r, "refused")) std::fprintf(stderr, "not committed: %s\n", e.get<std::string>().c_str());
+        for (const auto& e : list_of(r, "refused"))
+            std::fprintf(stderr, "not committed: %s\n", e.get<std::string>().c_str());
         if (member(r, "written").size() == 0 && member(r, "refused").size() == 0) std::printf("nothing to commit\n");
         return member(r, "refused").size() == 0 ? 0 : 1;
     }
     for (const auto& l : list_of(r, "lines"))
-        std::printf("discarded: config/%s %s (%s)\n", need_str(l, "file").c_str(),
-                    need_str(l, "key").c_str(), need_str(l, "value").c_str());
+        std::printf("discarded: config/%s %s (%s)\n", need_str(l, "file").c_str(), need_str(l, "key").c_str(),
+                    need_str(l, "value").c_str());
     if (member(r, "lines").size() == 0) std::printf("nothing to discard\n");
     return 0;
 }

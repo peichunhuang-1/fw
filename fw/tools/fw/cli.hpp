@@ -54,11 +54,11 @@
 
 namespace fw_cli {
 using fw::internal::ament_prefixes;
-using fw::internal::ends_with;
-using fw::internal::joined;
 using fw::internal::bool_or;
+using fw::internal::ends_with;
 using fw::internal::find_member;
 using fw::internal::has;
+using fw::internal::joined;
 using fw::internal::Json;
 using fw::internal::json_string;
 using fw::internal::list_of;
@@ -69,12 +69,12 @@ using fw::internal::need_num;
 using fw::internal::need_str;
 using fw::internal::num_or;
 using fw::internal::parse_json;
-using fw::internal::str_or;
-using fw::internal::strings_of;
 using fw::internal::read_text;
 using fw::internal::split;
 using fw::internal::starts_with;
+using fw::internal::str_or;
 using fw::internal::strings_json;
+using fw::internal::strings_of;
 using fw::internal::trim;
 using fw::internal::write_text;
 using fw::internal::write_texts;

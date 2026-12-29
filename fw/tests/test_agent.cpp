@@ -40,8 +40,8 @@ using namespace std::chrono_literals;
 
 namespace {
 
-using fwtest::wait_until;
 using fw::internal::Json;
+using fwtest::wait_until;
 struct Gain {
     double k = 0;
 };
@@ -1056,7 +1056,8 @@ TEST_CASE(a_crash_is_told_and_kept_but_a_goodbye_or_a_hang_up_is_not_one) {
     flood->send(
         std::string(17 * 1024 * 1024, 'x'));  // longer than the agent takes: it may fail halfway, as it hangs up
     down = next_push(*sub, "box_down");
-    CHECK(!down.is_null() && down["pid"].get<long>() == 31338 && !down["crashed"].get<bool>() && !down.contains("crash"));
+    CHECK(!down.is_null() && down["pid"].get<long>() == 31338 && !down["crashed"].get<bool>() &&
+          !down.contains("crash"));
     CHECK(has(read(fs::path(fw::agent_dir()) / "agent.log"), "box 'flood' (pid 31338) was disconnected by the agent"));
 
     auto listed = crashes_now();

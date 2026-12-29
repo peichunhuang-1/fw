@@ -127,16 +127,14 @@ PackageIndex read_package_index(const std::string* prefixes) {
                     }
                 }
                 for (const auto& b : list_of(m, "blocks")) {
-                        if (str_or(b, "kind") != "fs_plugin" || !member(b, "prefix").is_string()) continue;
-                        const std::string plug_prefix = need_str(b, "prefix"), name = need_str(b, "name");
-                        if (auto lib = pm.blocks.find(name); lib != pm.blocks.end())
-                            pm.plugins[plug_prefix] = lib->second;
-                        auto [it, fresh] = prefix_owner.emplace(plug_prefix, pkg);
-                        if (!fresh && it->second != pkg)
-                            idx.errors.push_back("filesystem plugin prefix " + plug_prefix +
-                                                 ":// is declared by two packages, '" + it->second + "' and '" + pkg +
-                                                 "'");
-                    }
+                    if (str_or(b, "kind") != "fs_plugin" || !member(b, "prefix").is_string()) continue;
+                    const std::string plug_prefix = need_str(b, "prefix"), name = need_str(b, "name");
+                    if (auto lib = pm.blocks.find(name); lib != pm.blocks.end()) pm.plugins[plug_prefix] = lib->second;
+                    auto [it, fresh] = prefix_owner.emplace(plug_prefix, pkg);
+                    if (!fresh && it->second != pkg)
+                        idx.errors.push_back("filesystem plugin prefix " + plug_prefix +
+                                             ":// is declared by two packages, '" + it->second + "' and '" + pkg + "'");
+                }
             } catch (const std::exception& e) {
                 idx.errors.push_back("package '" + pkg + "': cannot read its manifest " + pm.manifest_path + " (" +
                                      e.what() + "); rebuild the package");

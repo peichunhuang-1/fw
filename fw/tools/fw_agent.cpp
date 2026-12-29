@@ -57,7 +57,6 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-
 #include "fw/agent.hpp"
 #include "fw/data_file.hpp"
 #include "fw/detail/stream_queue.hpp"
@@ -649,7 +648,8 @@ private:
             c.roots[key] = need_str(f, "root");
             c.path_as_sent[key] = path;
             if (has(f, "overlay"))
-                for (const auto& e : list_of(f, "overlay")) c.applied[key][e.at(0).get<std::string>()] = e.at(1).get<std::string>();
+                for (const auto& e : list_of(f, "overlay"))
+                    c.applied[key][e.at(0).get<std::string>()] = e.at(1).get<std::string>();
         }
     }
 
@@ -689,8 +689,7 @@ private:
         if (has(m, "units")) {
             f.only.emplace();
             for (const auto& u : list_of(m, "units"))
-                f.only->insert(
-                    {need_str(u, "file"), need_str(u, "scope"), need_str(u, "group")});
+                f.only->insert({need_str(u, "file"), need_str(u, "scope"), need_str(u, "group")});
         }
         return f;
     }
@@ -795,8 +794,8 @@ private:
         c.overrides.clear();
         if (list.is_array())
             for (const auto& o : list)
-                c.overrides[{need_str(o, "instance"), need_str(o, "file")}] = {
-                    need_str(o, "path"), need_str(o, "pointer")};
+                c.overrides[{need_str(o, "instance"), need_str(o, "file")}] = {need_str(o, "path"),
+                                                                               need_str(o, "pointer")};
     }
 
     void bye(Client& c, const Json&) { c.bye = true; }
@@ -1015,8 +1014,7 @@ private:
         std::string out = "[";
         for (const auto& t : items) {
             out += std::string(out.size() > 1 ? "," : "") + "{\"kind\":" + json_string(need_str(t, "kind")) +
-                   ",\"name\":" + json_string(need_str(t, "name")) +
-                   ",\"topic\":" + json_string(need_str(t, "topic")) +
+                   ",\"name\":" + json_string(need_str(t, "name")) + ",\"topic\":" + json_string(need_str(t, "topic")) +
                    ",\"type\":" + json_string(need_str(t, "type"));
             if (has(t, "period")) out += std::string(",\"period\":") + (need_bool(t, "period") ? "true" : "false");
             out += "}";
@@ -1032,9 +1030,7 @@ private:
             send(c, "{\"ok\":false,\"error\":" + json_string("no running box has pid " + std::to_string(pid)) + "}");
             return;
         }
-        if (static_cast<int>(has(m, "output")) + has(m, "resource") +
-                has(m, "trace") + has(m, "key") !=
-            1) {
+        if (static_cast<int>(has(m, "output")) + has(m, "resource") + has(m, "trace") + has(m, "key") != 1) {
             send(c, "{\"ok\":false,\"error\":\"a tap names one of an output, a resource, a trace or a key\"}");
             return;
         }
