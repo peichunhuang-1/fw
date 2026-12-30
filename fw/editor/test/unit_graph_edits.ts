@@ -18,6 +18,7 @@ import {
   replaceBlock,
   rosBoundOf,
   setBoxKey,
+  setEdgeQos,
   setOnError,
   setPlayedFiles,
   setResourceKey,
@@ -858,4 +859,63 @@ test("taking items out of a { } written over lines keeps the comments of the one
   assert.deepEqual(Object.keys(blocks(b)), ["x"], b);
   assert.match(b, /# the camera\n/);
   assert.equal(ok(remove(three, { nodes: ["x", "pid", "y"], edges: [] })), g("{}"));
+});
+
+test("a connection's QoS: in place, out of a list of targets, and taken out", () => {
+  const ok = (r: EditResult) => {
+    if ("error" in r) throw new Error(r.error);
+    return r.text;
+  };
+  const rel = { reliability: "reliable" as const, depth: 8 };
+  const none = { reliability: null, depth: null };
+  assert.equal(
+    ok(setEdgeQos("edges:\n  - a.o -> b.i   # mine\n", "a.o", "b.i", rel)),
+    "edges:\n  - { from: a.o, to: b.i, qos: { reliability: reliable, depth: 8 } }   # mine\n",
+  );
+  assert.equal(
+    ok(
+      setEdgeQos("edges:\n  - from: a.o\n    to: b.i\n    link: ros\n", "a.o", "b.i", { reliability: null, depth: 4 }),
+    ),
+    "edges:\n  - from: a.o\n    to: b.i\n    link: ros\n    qos: { depth: 4 }\n",
+  );
+  const set = "edges:\n  - { from: a.o, to: b.i, qos: { depth: 4 } }\n";
+  assert.equal(
+    ok(setEdgeQos(set, "a.o", "b.i", rel)),
+    "edges:\n  - { from: a.o, to: b.i, qos: { reliability: reliable, depth: 8 } }\n",
+  );
+  assert.equal(ok(setEdgeQos(set, "a.o", "b.i", none)), "edges:\n  - { from: a.o, to: b.i }\n");
+  // A field left out stays as written; null takes that one out
+  assert.equal(
+    ok(setEdgeQos(set, "a.o", "b.i", { reliability: "best_effort" })),
+    "edges:\n  - { from: a.o, to: b.i, qos: { reliability: best_effort, depth: 4 } }\n",
+  );
+  const both = "edges:\n  - { from: a.o, to: b.i, qos: { reliability: reliable, depth: 4 } }\n";
+  assert.equal(
+    ok(setEdgeQos(both, "a.o", "b.i", { depth: null })),
+    "edges:\n  - { from: a.o, to: b.i, qos: { reliability: reliable } }\n",
+  );
+  assert.equal(ok(setEdgeQos("edges:\n  - a.o -> b.i\n", "a.o", "b.i", none)), "edges:\n  - a.o -> b.i\n");
+  // One of several: its own edge; the others as they were
+  const list = ok(setEdgeQos("edges:\n  - a.o -> [b.i, c.i]\n", "a.o", "c.i", rel));
+  assert.deepEqual(parseYaml(list), {
+    edges: ["a.o -> [b.i]", { from: "a.o", to: "c.i", qos: { reliability: "reliable", depth: 8 } }],
+  });
+  const linked = ok(
+    setEdgeQos("edges:\n  - { from: a.o, to: [b.i, c.i], link: shm, qos: { depth: 2 } }\n", "a.o", "b.i", none),
+  );
+  assert.deepEqual(parseYaml(linked), {
+    edges: [
+      { from: "a.o", to: ["c.i"], link: "shm", qos: { depth: 2 } },
+      { from: "a.o", to: "b.i", link: "shm" },
+    ],
+  });
+  assert.equal(
+    ok(setEdgeQos("edges: [a.o -> b.i]\n", "a.o", "b.i", rel)),
+    "edges: [{ from: a.o, to: b.i, qos: { reliability: reliable, depth: 8 } }]\n",
+  );
+  assert.ok("error" in setEdgeQos("edges:\n  - a.o -> b.i\n", "a.o", "x.i", rel), "no such edge");
+  assert.ok(
+    "error" in setEdgeQos("edges:\n  - a.o -> b.i\n", "a.o", "b.i", { reliability: null, depth: 0 }),
+    "depth 1 or more",
+  );
 });

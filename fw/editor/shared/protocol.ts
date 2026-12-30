@@ -225,6 +225,22 @@ export interface GraphEdge {
   target: string;
   targetPort: string | null;
   crossesBoxes: boolean; // both ends are in boxes, not the same one: the data is serialized
+  qos?: EdgeQos; // a connection between boxes, once fw check resolved it
+}
+
+export type Reliability = "reliable" | "best_effort";
+// A connection between boxes as fw check resolved it: its QoS, the graph's override of it, and how far an override may
+// go. An output's STREAM(n) needs reliable with depth n or more, a job is always reliable, and into a latest input
+// the depth is 1 and best_effort is only warned about
+export interface EdgeQos {
+  reliability: Reliability;
+  depth: number;
+  latest: boolean;
+  override: { reliability: Reliability | null; depth: number | null } | null;
+  stream: number | null;
+  job: boolean;
+  link: "ros" | "shm" | null; // written on it; otherwise the run's profile decides
+  toBox: string;
 }
 
 // fw check's result, as it gives it
@@ -433,6 +449,9 @@ export type FromWebview =
   | { type: "probeRename"; probe: string }
   // restart asks how long to wait first; backoff: what the file has now, to start from
   | { type: "setOnError"; node: string; value: "report" | "restart" | "stop_box"; backoff: string | null }
+  // A connection's qos: in the graph: a field left out stays as written, null takes it out (with both, the QoS its
+  // ports give)
+  | { type: "setEdgeQos"; from: string; to: string; reliability?: Reliability | null; depth?: number | null }
   // What a ROS boundary block or an mcap driver is bound to: the one named, or with none what is not written yet
   | { type: "bindRos"; node: string; name: RosName | null }
   // A resource's option from its details: asked for by the host, as the option needs

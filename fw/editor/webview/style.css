@@ -1234,6 +1234,27 @@ body,
   border-color: var(--ui-error);
 }
 
+.details-number {
+  color: var(--vscode-input-foreground, var(--ui-fg));
+  background: var(--vscode-input-background, var(--ui-bg));
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-sm);
+  font: inherit;
+  font-size: var(--text-xs);
+  height: var(--ctl-h-sm);
+  width: 5em;
+  padding: 0 var(--sp-2);
+}
+
+.details-number.tool-error {
+  color: var(--ui-error);
+  border-color: var(--ui-error);
+}
+
+.details-connection + .details-connection {
+  margin-top: var(--sp-2);
+}
+
 .details-link {
   background: none;
   border: none;

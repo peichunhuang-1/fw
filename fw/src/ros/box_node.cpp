@@ -226,7 +226,13 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
       }()) {
     data_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
     diag_pub_ = rclcpp::create_publisher<diagnostic_msgs::msg::DiagnosticArray>(*this, "/diagnostics", rclcpp::QoS(10));
-    diag_timer_ = create_wall_timer(std::chrono::seconds(1), [this] { publish_diagnostics(); }, data_group_);
+    diag_timer_ = create_wall_timer(
+        std::chrono::seconds(1),
+        [this] {
+            publish_diagnostics();
+            publish_flow();  // the numbers sent so far: a receiver counts what never arrived (count_unarrived)
+        },
+        data_group_);
     // Simulated time: every /clock update reaches PERIOD. A jump callback runs after the node's clock took
     // the new time (a /clock subscription of our own might run before it); any change counts as a jump here.
     rcl_jump_threshold_t any;
@@ -402,10 +408,16 @@ void BoxNode::on_flow(const std::string& source, const rclcpp::SerializedMessage
         return;
     }
     std::vector<std::size_t> ended;
+    std::vector<Unarrived> unarrived;
     {
         std::lock_guard<std::mutex> lk(flow_mu_);
         flows_[source] = std::move(outs);
         apply_flow(source, ended);
+        count_unarrived(source, unarrived);
+    }
+    for (const auto& u : unarrived) {
+        if (u.lost) box_.note_remote(u.index, RemoteEvent::lost, u.lost);
+        if (!u.warning.empty()) RCLCPP_WARN(get_logger(), "%s", u.warning.c_str());
     }
     for (auto i : ended) box_.remote_input_ended(i);  // without flow_mu_: it may end our outputs (publish_flow)
     check_links(source);
@@ -559,6 +571,52 @@ void BoxNode::apply_flow(const std::string& source, std::vector<std::size_t>& en
     }
 }
 
+// A message has this long to arrive after its sender's flow state counted it, before it counts as lost: states come
+// once a second, so it is the number of the state before that is compared, if that one is at least this old
+constexpr auto kUnarrivedAfter = std::chrono::milliseconds(500);
+
+void BoxNode::count_unarrived(const std::string& source, std::vector<Unarrived>& out) {
+    const auto it = flows_.find(source);
+    if (it == flows_.end() || box_.state_now() != LifecycleState::active) return;
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto& st : it->second) {
+        for (auto& in : ins_) {
+            // A latest input keeps only the newest message: what it skips is not loss. An ended one is the EOS's
+            if (in->ep.topic != st.topic || in->ep.latest || in->eos_reported) continue;
+            auto& e = in->expect;
+            if (!e.set || e.run != st.run) {  // the first state since subscribing, or a new process of the sender
+                e = {};
+                e.set = true;
+                e.run = st.run;
+                e.base = e.counted = e.prev = st.sent;  // what it sent before is not counted here
+                e.prev_at = now;
+                continue;
+            }
+            if (now - e.prev_at < kUnarrivedAfter) continue;  // the state before is kept: it is compared later
+            const std::uint64_t due = e.prev, covered = std::max(e.arrived, e.counted);
+            const std::uint64_t since = due > e.counted ? due - e.counted : 0;  // due since the last check
+            e.prev = st.sent;
+            e.prev_at = now;
+            if (due <= covered) continue;
+            const std::uint64_t lost = due - covered;
+            e.counted = due;
+            std::string warning;
+            if (!e.warned && 2 * lost >= since) {  // most of what it sent: no ordinary loss of best_effort
+                e.warned = true;
+                const bool reliable = in->ep.reliability == Reliability::reliable;
+                warning = in->ep.topic + ": " + std::to_string(lost) + " of the " + std::to_string(since) +
+                          " messages box '" + source + "' sent did not arrive" +
+                          (reliable ? std::string(" (reliable)")
+                                    : std::string(" (best_effort: a large message is lost whole when one of its UDP "
+                                                  "fragments is; make the connection reliable, use link: shm on one "
+                                                  "machine, or give the socket a larger receive buffer)")) +
+                          "; further losses are counted, not logged";
+            }
+            out.push_back({in->index, lost, std::move(warning)});
+        }
+    }
+}
+
 void BoxNode::In::note_seen(std::uint64_t run, std::uint64_t seq) {
     if (seen[0].run == run) {
         seen[0].seq = std::max(seen[0].seq, seq);
@@ -607,8 +665,10 @@ void BoxNode::check_eos_deadlines() {
                 waiting = true;
                 continue;
             }
-            const auto seen = in->seen_of(in->eos_target->run);
-            const auto missing = in->eos_target->seq > seen ? in->eos_target->seq - seen : 0;
+            const auto run = in->eos_target->run, target = in->eos_target->seq, seen = in->seen_of(run);
+            auto missing = target > seen ? target - seen : 0;
+            // What count_unarrived counted already is not counted again
+            if (in->expect.set && in->expect.run == run) missing -= in->expect.counted_of(seen, target);
             in->eos_reported = true;
             if (in->ep.latest) {  // only its last message matters, and what a latest input skips is not loss
                 late.push_back({in->index, in->ep.topic + ": its last message did not arrive within eos_timeout; "
@@ -952,6 +1012,10 @@ std::string BoxNode::tap_file() const {
 void BoxNode::subscribe(const std::shared_ptr<In>& in) {
     // The callback holds the In, so a callback still running while the box is cleaned up stays valid
     if (!in->lane) in->lane = box_.ingress_lane(in->ep.depth);
+    {
+        std::lock_guard<std::mutex> lk(flow_mu_);
+        in->expect = {};  // what never arrived counts from the sender's next flow state
+    }
     if (in->ep.link == Link::shm) {  // its ring, once its sender named it (the shm thread starts the sequence over)
         {
             std::lock_guard<std::mutex> lk(shm_mu_);
@@ -1076,8 +1140,19 @@ void BoxNode::receive(const std::shared_ptr<In>& in, In::Seen& last, shm::Messag
     }
     // Sequence: a gap is loss on the way; a new run id means the sender was restarted and counts afresh. A
     // latest subscription keeps only the newest message, so what it skips is not loss
-    if (!in->ep.latest && last.seq && last.run == v.run && v.seq > last.seq + 1)
-        box_.note_remote(in->index, RemoteEvent::lost, v.seq - last.seq - 1);
+    std::uint64_t lost = 0;
+    if (!in->ep.latest) {
+        std::lock_guard<std::mutex> lk(flow_mu_);
+        auto& e = in->expect;
+        const bool counting = e.set && e.run == v.run;
+        if (last.seq && last.run == v.run && v.seq > last.seq + 1) {
+            lost = v.seq - last.seq - 1;
+            // Of the gap, what count_unarrived counted already (the messages after the last one that arrived)
+            if (counting) lost -= e.counted_of(last.seq, v.seq - 1);
+        }
+        if (counting) e.arrived = std::max(e.arrived, v.seq);
+    }
+    if (lost) box_.note_remote(in->index, RemoteEvent::lost, lost);
     last = {v.run, v.seq};
     if (deliver_here(*in, m.size, [&] { deliver(*in, m); })) return;
     auto work = [this, in, m] { deliver(*in, m); };

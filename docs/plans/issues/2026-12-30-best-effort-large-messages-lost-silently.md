@@ -1,6 +1,6 @@
 # best_effort 的跨框連線傳大訊息：整則遺失，一則都沒收到時 fw 不出聲
 
-> 狀態：**未修正，待決定**（2026-12-30）。查 benchmark 的記憶體時發現。文件已說明這件事與處理方式（`fw/docs/concepts/boxes-ros.md` 的「跨框連線」，兩種語言）。`bench_crossbox` 改為各傳輸同一個 QoS，另有 `size_6mb_30hz_best_effort`。fw 要不要主動提醒，以及怎麼提醒，還沒決定。
+> 狀態：**已修正（2026-12-30），做法 2**。查 benchmark 的記憶體時發現。傳送的框每秒發布一次流程狀態，接收的框拿其中的序號與收到的比，把沒到的計為 `lost`，大部分沒到時警告一次（`BoxNode::count_unarrived`）。`receive()` 的缺口與 EOS 的計數不重複計入。新測試：`ros_boxes` 的 `what_never_arrives_counts_as_lost`，沒有修正時在 `lost() == 7` 失敗。同一個分支也讓編輯器能看與改每條跨框連線的 QoS（block 的 details、`fw check --json` 的 `connections`）。文件：`concepts/boxes-ros.md`、`reference/commands.md`，兩種語言。
 
 ## 現象
 
@@ -36,7 +36,7 @@ docker run --rm --shm-size=1g -v <cache>:/cache fw-dev:humble bash -c '
 
 使用者用 `link: ros`、預設 QoS 跨框傳影像或點雲時，接收端一忙就可能大量遺失，甚至全部遺失。全部遺失時，fw 的統計與 log 什麼都看不出來，只會覺得「下游沒動」。
 
-## 可選的做法（待決定）
+## 可選的做法（選了 2）
 
 1. **只靠文件**：維持現狀，也就是現在的做法。
 2. **執行時提醒**：best_effort 的遠端輸入在一段時間內收到的則數，遠少於傳送端在流程狀態中報告的序號時，記為 `lost` 並警告一次。流程狀態（`publish_flow`）已經帶著每個輸出的 `seq`，但目前只在 configure、新的一輪開始、輸出結束時才送出。這個做法需要它在執行中也定期送出。細節見下一節。
@@ -64,3 +64,32 @@ EOS 已經這樣做（`check_eos_deadlines()` 中 `eos_target->seq - seen`，記
 ### 結論與測試
 
 做法 2 能直接解決「一則都沒收到時不出聲」，和既有的 `lost`、EOS 機制一致，而且不用改格式。不論選哪一種，修正都要附上一個沒有修正就失敗的測試。例如在 `ros_boxes` 中，用小的 socket 緩衝區（Cyclone 的 `SocketReceiveBufferSize`）與 best_effort 傳大訊息，要求 `lost` 大於 0 並出現警告。
+
+## 修正
+
+- **傳送端**：`diag_timer_`（每秒）也呼叫 `publish_flow()`。
+- **接收端**：`on_flow` 在 `flow_mu_` 下呼叫 `count_unarrived()`。
+  - 以同一個 run 第一次收到的流程狀態為起點；之後每則狀態到時，比的是**上一則**狀態的序號，而且要相隔至少 500 ms，讓還在路上的有時間到。
+  - 比的對象是 `receive()` 記下的最高序號。
+  - 遺失數一律記入；遺失超過那段時間所送的一半時，警告一次（每次訂閱一次）。
+  - `subscribe()` 時重設；`latest` 輸入與已結束的輸入不算。
+- **不重複計數**：`receive()` 的序號缺口扣掉 `count_unarrived()` 已計的部分；EOS 的 `check_eos_deadlines()` 也一樣。
+- **已知的極端情況**：被計為遺失的訊息若隔了一秒多才到，會被多算（計數只會增加）。
+
+## 驗證
+
+- `ros_boxes`、`ros_boxes_shm` 通過。
+- 只把 `box_node.cpp`／`.hpp` 還原、保留新測試時，`what_never_arrives_counts_as_lost` 失敗（`lost() == 7`）。
+- 完整 ctest 與壓力測試的結果見 PR。
+
+## 修正中發現的錯誤（壓力測試，2026-12-30）
+
+`fw/docker/stress.sh 50 -R '^(ros_boxes|...)$'` 中，`ros_boxes` 與 `ros_boxes_shm` 的 `eos_late_receiver_gets_the_current_state` 失敗：`lost` 為 0，應為 5。
+
+- **原因**：`Expect::counted` 同時當作起點（訂閱前送的，不計）與「已計為遺失」。
+  - 傳送端在接收端訂閱前就已結束時，第一則流程狀態把 `counted` 設成 5。
+  - EOS 的 `check_eos_deadlines()` 就把這 5 則當作已計，不再計入。
+  - `receive()` 扣除缺口時也一樣：最後收到的那則在起點之前時，會多扣。
+- **只在負載下出現的原因**：要等接收的框已啟用之後，第一則流程狀態才到，`count_unarrived` 才會設起點。
+- **修正**：起點另存為 `base`，只扣與 (base, counted] 重疊的部分。
+- **測試**：`ros_boxes` 的 `what_was_sent_before_the_first_state_counts_at_the_end`。它用 raw publisher 決定流程狀態的時機，沒有修正時必定失敗。
