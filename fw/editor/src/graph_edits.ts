@@ -633,6 +633,85 @@ export function addEdge(text: string, from: string, to: string): EditResult {
   return placed(text, p.root!, ["edges"], `- ${scalarText(`${from} -> ${to}`, inFlow)}`);
 }
 
+// A connection's qos: in the graph. A field left out stays as written, null takes it out; with neither left the
+// qos: goes, and the QoS is the one its ports give. An edge of that one target gets it in place ('a -> b' is written as
+// { from, to, qos } for it); a target written with others, whose qos would be theirs too, moves to an edge of its own
+// with the same link
+export interface EdgeQosChange {
+  reliability?: "reliable" | "best_effort" | null;
+  depth?: number | null;
+}
+export function setEdgeQos(text: string, from: string, to: string, qos: EdgeQosChange): EditResult {
+  if (qos.depth !== undefined && qos.depth !== null && (!Number.isInteger(qos.depth) || qos.depth < 1))
+    return { error: "a connection's depth is a whole number, 1 or more" };
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const pair = pairOf(p.root, "edges");
+  const edges = pair?.value;
+  const item = isSeq(edges)
+    ? edges.items.find((i) => {
+        const e = readEdge(i);
+        return e?.from === from && e.to.some((t) => t.text === to);
+      })
+    : undefined;
+  if (!item || !isSeq(edges)) return { error: `there is no edge ${from} -> ${to} in this file` };
+  const e = readEdge(item)!;
+  const written = isMap(item) ? pairOf(item, "qos")?.value : undefined;
+  const reliability =
+    qos.reliability === undefined ? scalarString(pairOf(written, "reliability")?.value) : qos.reliability;
+  const depth = qos.depth === undefined ? scalarString(pairOf(written, "depth")?.value) : qos.depth;
+  const fields = [
+    ...(reliability !== null ? [`reliability: ${reliability}`] : []),
+    ...(depth !== null ? [`depth: ${depth}`] : []),
+  ];
+  const value = fields.length > 0 ? `{ ${fields.join(", ")} }` : null;
+  if (e.to.length > 1) {
+    if (!value && !(isMap(item) && pairOf(item, "qos"))) return { text }; // nothing written to take out
+    // Out of the others, into one of its own; the others keep their qos
+    const link = isMap(item) ? scalarString(pairOf(item, "link")?.value) : null;
+    const parts = [
+      `from: ${scalarText(from, true)}`,
+      `to: ${scalarText(to, true)}`,
+      ...(value ? [`qos: ${value}`] : []),
+      ...(link ? [`link: ${link}`] : []),
+    ];
+    const out = apply(
+      text,
+      dropFromEdges(text, p.root!, (f, t) => f === from && t === to),
+    );
+    const again = parse(out);
+    if ("error" in again) return { error: again.error! };
+    const inFlow = isSeq(pairOf(again.root, "edges")?.value) && (pairOf(again.root, "edges")!.value as YAMLSeq).flow;
+    return placed(out, again.root!, ["edges"], inFlow ? `{ ${parts.join(", ")} }` : `- { ${parts.join(", ")} }`);
+  }
+  if (isScalar(item)) {
+    if (!value) return { text }; // nothing written to take out
+    const [start, end] = (item as unknown as Located).range;
+    return {
+      text: apply(text, [
+        [start, end, `{ from: ${scalarText(from, true)}, to: ${scalarText(to, true)}, qos: ${value} }`],
+      ]),
+    };
+  }
+  const map = item as YAMLMap;
+  const at = pairOf(map, "qos");
+  if (!value)
+    return at
+      ? {
+          text: apply(
+            text,
+            dropItems(text, map, null, (i) => keyOf(i as Pair) === "qos"),
+          ),
+        }
+      : { text };
+  if (at) {
+    const v = at.value as Located | null;
+    const colon = colonAfter(text, at.key);
+    return { text: apply(text, [[colon + 1, v ? v.range[1] : colon + 1, ` ${value}`]]) };
+  }
+  return { text: apply(text, insertInto(text, map, { path: [], line: `qos: ${value}` })) };
+}
+
 // ---- Taps ----
 
 const TAP_KINDS: FileTapKind[] = ["output", "resource", "trace", "key", "probe"];

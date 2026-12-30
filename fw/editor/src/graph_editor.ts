@@ -49,6 +49,7 @@ import { buildProject, waitFor } from "./block_ui";
 import type { BtXml } from "./bt_xml";
 import { CanvasSession } from "./canvas_session";
 import type {
+  CheckConnection,
   CheckDiagnostic,
   HardwareInfo,
   InstanceConfig,
@@ -91,6 +92,7 @@ import {
   replaceRobot,
   rosBoundOf,
   setBoxKey,
+  setEdgeQos,
   setGroupBlocks,
   setGroupKey,
   setHardwareMap,
@@ -237,6 +239,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private subFiles: SubFile[] = [];
   private instancePorts: InstancePorts[] = []; // the instances' ports in flattened names, as fw check last read them  // the sub-graph files the box's sha256 takes, as fw check last read them
   private hardwareInfos: HardwareInfo[] = []; // how the robot fills each FW_HARDWARE input, as fw check read it
+  private connections: CheckConnection[] = []; // the cross-box connections' QoS, as fw check last resolved them
   private target: Target = "real"; // what the canvas shows and Run runs
   private worldLive: WorldLiveMessage = { type: "worldLive", live: null, failure: null, looking: false }; // the running world, under sim
   private worldTimer: NodeJS.Timeout | undefined;
@@ -631,6 +634,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
           break;
         case "setOnError":
           void this.setOnError(m.node, m.value, m.backoff);
+          break;
+        case "setEdgeQos":
+          void this.edit((text) => setEdgeQos(text, m.from, m.to, { reliability: m.reliability, depth: m.depth }));
           break;
         case "bindRos":
           void this.bindRos(m.node, m.name);
@@ -1104,6 +1110,27 @@ export class GraphSession extends CanvasSession<ToWebview> {
         if (b.subgraph && ports) b.subgraph.ports = ports;
         const probes = b.subgraph ? this.instancePorts.find((i) => i.name === b.id)?.probes : undefined;
         if (b.subgraph && probes && Object.keys(probes).length > 0) b.subgraph.probes = probes;
+      }
+      // A connection between boxes: its QoS, as fw check resolved it (an instance's port stands for the inner ones)
+      const blockOf = new Map(parsed.graph.blocks.map((b) => [b.id, b]));
+      for (const e of parsed.graph.edges) {
+        if (!e.crossesBoxes || e.sourcePort === null || e.targetPort === null) continue;
+        const src = blockOf.get(e.source)?.subgraph?.ports;
+        const dst = blockOf.get(e.target)?.subgraph?.ports;
+        const from = src ? src.outputs[e.sourcePort] : `${e.source}.${e.sourcePort}`;
+        const to = dst ? (dst.inputs[e.targetPort] ?? []) : [`${e.target}.${e.targetPort}`];
+        const c = this.connections.find((x) => x.from === from && to.includes(x.to));
+        if (c)
+          e.qos = {
+            reliability: c.reliability,
+            depth: c.depth,
+            latest: c.latest,
+            override: c.override,
+            stream: c.stream,
+            job: c.job,
+            link: c.link,
+            toBox: c.to_box,
+          };
       }
       this.markUnmounted(parsed.graph);
       this.lastGraph = parsed.graph;
@@ -3180,6 +3207,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         subgraphs: this.instanceConfigs,
         subFiles: this.subFiles,
         instancePorts: this.instancePorts,
+        connections: this.connections,
       });
     const subFilesChanged = JSON.stringify(outcome.subFiles) !== JSON.stringify(this.subFiles);
     this.subFiles = outcome.subFiles;
@@ -3190,8 +3218,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
       JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos) ||
       JSON.stringify(outcome.hardware) !== JSON.stringify(this.hardwareInfos) ||
       JSON.stringify(outcome.subgraphs) !== JSON.stringify(this.instanceConfigs) ||
-      JSON.stringify(outcome.instancePorts) !== JSON.stringify(this.instancePorts);
+      JSON.stringify(outcome.instancePorts) !== JSON.stringify(this.instancePorts) ||
+      JSON.stringify(outcome.connections) !== JSON.stringify(this.connections);
     this.instancePorts = outcome.instancePorts;
+    this.connections = outcome.connections;
     this.treeInfos = outcome.trees;
     this.simInfo = outcome.sim;
     this.robotInfos = outcome.robots;

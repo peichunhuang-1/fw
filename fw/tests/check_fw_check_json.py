@@ -95,6 +95,42 @@ check(len(over) == 1 and over[0]["boxes"] == ["p", "q"], f"over the budget names
 code, doc = run("--stdin", text=GOOD + "edges:\n  - a.nope -> b.a\n")
 check(doc["budget"] is None, "no budget from a graph that does not resolve: {}".format(doc["budget"]))
 
+# Each cross-box connection's QoS as resolved, with the graph's override and the limits of one; none in one box
+crossing = (
+    "version: 1\nros_distro: humble\nboxes:\n  p:\n    blocks:\n      a: { algorithm: fw/Not }\n"
+    "      c: { algorithm: fw/Not }\n  q:\n    blocks:\n      b: { algorithm: fw/Not }\n"
+    "      d: { algorithm: fw/And }\nedges:\n  - a.out -> b.a\n"
+    "  - { from: c.out, to: d.a, qos: { reliability: reliable, depth: 5 } }\n  - a.out -> d.b\n"
+)
+code, doc = run("--stdin", text=crossing)
+conns = {(c["from"], c["to"]): c for c in doc.get("connections", [])}
+check(set(conns) == {("a.out", "b.a"), ("c.out", "d.a"), ("a.out", "d.b")}, f"the cross-box connections: {conns}")
+plain, over, latest = conns.get(("a.out", "b.a"), {}), conns.get(("c.out", "d.a"), {}), conns.get(("a.out", "d.b"), {})
+check(
+    plain.get("reliability") == "best_effort"
+    and plain.get("depth") == 1
+    and plain.get("override") is None
+    and plain.get("from_box") == "p"
+    and plain.get("to_box") == "q"
+    and plain.get("link") is None
+    and plain.get("stream") is None
+    and plain.get("latest") is False
+    and plain.get("job") is False,
+    f"a plain output into a queue: best_effort, the queue's depth: {plain}",
+)
+check(
+    over.get("reliability") == "reliable"
+    and over.get("depth") == 5
+    and over.get("override") == {"reliability": "reliable", "depth": 5},
+    f"the graph's override: {over}",
+)
+check(
+    latest.get("latest") is True and latest.get("reliability") == "reliable" and latest.get("depth") == 1,
+    f"into a latest input: {latest}",
+)
+code, doc = run("--stdin", text=GOOD + "edges:\n  - a.out -> b.a\n")
+check(doc.get("connections") == [], "no connection crosses boxes in one box: {}".format(doc.get("connections")))
+
 # A parse error has the line; nothing later runs
 code, doc = run("--stdin", text="version: 1\nros_distro: humble\nbogus: 1\n")
 check(

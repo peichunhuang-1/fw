@@ -406,7 +406,7 @@ void check_blocks(const GraphSpec& g, const Model& m, LoadReport& report) {
 }
 
 // Cross-box connections
-void check_cross_box_connections(const Model& m, LoadReport& report) {
+void check_cross_box_connections(const GraphSpec& g, const Model& m, LoadReport& report) {
     // (source output, receiving box, into latest inputs) -> its first connection: those share one subscription
     std::map<std::tuple<std::size_t, std::size_t, std::string, bool>, std::size_t> one_subscription;
     for (std::size_t e = 0; e < m.edges.size(); ++e) {
@@ -417,6 +417,22 @@ void check_cross_box_connections(const Model& m, LoadReport& report) {
         const std::string ref = "connection '" + m.names[edge.from.block] + "." + out.name + " -> " +
                                 m.names[edge.to.block] + "." + in.name + "' (box '" + m.box[edge.from.block] +
                                 "' -> '" + m.box[edge.to.block] + "')";
+        {  // its QoS, for fw check --json
+            const auto q = connection_qos(m, e, g.mode);
+            ConnectionQos c;
+            c.from = m.names[edge.from.block] + "." + out.name;
+            c.to = m.names[edge.to.block] + "." + in.name;
+            c.from_box = m.box[edge.from.block];
+            c.to_box = m.box[edge.to.block];
+            c.link = m.edge_link[e];
+            c.reliability = q.reliability;
+            c.depth = q.depth;
+            c.latest = q.latest;
+            c.overridden = m.edge_qos[e];
+            if (out.stream) c.stream = static_cast<std::size_t>(*out.stream);
+            c.job = g.mode == Mode::job;
+            report.connections.push_back(std::move(c));
+        }
         {  // one subscription, one transport: the same link, or none, on each of them
             const auto [it, fresh] = one_subscription.emplace(
                 std::make_tuple(edge.from.block, edge.from.port, m.box[edge.to.block], in.trigger == Trigger::latest),
@@ -1195,7 +1211,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
     check_devices(m, report);
     check_lockstep_order(g, m, report);
     check_blocks(g, m, report);
-    check_cross_box_connections(m, report);
+    check_cross_box_connections(g, m, report);
     check_ros_boundary(g, m, report);
     check_threads(g, m, report);
     check_taps(g, m, report);

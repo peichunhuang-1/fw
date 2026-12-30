@@ -1972,6 +1972,36 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.equal(await count(session, "#details-backoff"), 0);
   });
 
+  test("a connection to another box shows its QoS in the block's details, and the menu and depth write qos:", async () => {
+    const TWO =
+      "version: 1\nros_distro: humble\nboxes:\n  p:\n    blocks:\n      a: { algorithm: fw/Not }\n" +
+      "  q:\n    blocks:\n      b: { algorithm: fw/Not }\nedges:\n  - a.out -> b.a\n";
+    const { uri, session } = await open(TWO);
+    await paletteReady(session);
+    await session.probe({ action: "click", selector: node("a") });
+    await openDetails(session);
+    const menu = "[data-edge-reliability]";
+    const chosen = (v: string) => count(session, `${menu} option[value="${v}"]:checked`);
+    await until(
+      "its QoS, from its ports, once fw check read the graph",
+      () => chosen("best_effort"),
+      (n) => n === 1,
+    );
+    assert.equal(await count(session, "[data-edge-qos-default]"), 0, "nothing written: no Default");
+    await session.probe({ action: "select", selector: menu, value: "reliable" });
+    await editedTo(uri, (t) => t.endsWith("  - { from: a.out, to: b.a, qos: { reliability: reliable } }\n"));
+    // The depth keeps the reliability written, whether or not fw check has read it yet
+    await session.probe({ action: "type", selector: "[data-edge-depth]", text: "4", end: "Enter" });
+    await editedTo(uri, (t) => t.endsWith("  - { from: a.out, to: b.a, qos: { reliability: reliable, depth: 4 } }\n"));
+    await until(
+      "shown as written",
+      () => chosen("reliable"),
+      (n) => n === 1,
+    );
+    await clickWhenThere(session, "[data-edge-qos-default]");
+    await editedTo(uri, (t) => t.endsWith("  - { from: a.out, to: b.a }\n"));
+  });
+
   test("a resource tap asks how often, and only when it does not know", async () => {
     useFakeLaunch();
     const { session } = await open(LIVE);

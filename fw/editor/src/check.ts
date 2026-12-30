@@ -1,6 +1,6 @@
 // fw check --json in a child process, so that a block crashing while it loads stays there
 import * as path from "node:path";
-import type { Elsewhere, Problem, SimPort, Target, ThreadBudget, WorldResource } from "../shared/protocol";
+import type { Elsewhere, Problem, Reliability, SimPort, Target, ThreadBudget, WorldResource } from "../shared/protocol";
 import type { TreeInfo } from "../shared/tree_info";
 import { FW_TIMEOUT_MS, lastLine, runFw } from "./fw_process";
 
@@ -73,6 +73,21 @@ export interface InstancePorts {
   trees?: Record<string, string>; // its own behavior blocks (flattened) -> the tree file each runs (pkg://... when installed)
 }
 
+// A cross-box connection's QoS as fw check resolved it (flattened names, block.port)
+export interface CheckConnection {
+  from: string;
+  to: string;
+  from_box: string;
+  to_box: string;
+  link: "ros" | "shm" | null;
+  reliability: Reliability;
+  depth: number;
+  latest: boolean;
+  override: { reliability: Reliability | null; depth: number | null } | null;
+  stream: number | null;
+  job: boolean;
+}
+
 export interface CheckResult {
   diagnostics: CheckDiagnostic[];
   budget: ThreadBudget | null; // none when the graph does not resolve
@@ -84,6 +99,7 @@ export interface CheckResult {
   // Every sub-graph file the graph places, in the order fw takes them for the graph's sha256 (the box's)
   subFiles: SubFile[];
   instancePorts: InstancePorts[]; // every instance, nested ones too
+  connections: CheckConnection[]; // the cross-box connections, as resolved
   targetsChecked: string[]; // the targets fw checked; none when its checks did not run
   // The graph file read (fw gives its sha256): when it did not, sim, robots, hardware and subgraphs say nothing of the
   // graph, which the editor keeps from the last check that read it
@@ -101,6 +117,7 @@ export type CheckOutcome =
       subgraphs: null;
       subFiles: null;
       instancePorts: null;
+      connections: null;
       targetsChecked: null;
       graphRead: null;
       failure: string;
@@ -116,6 +133,7 @@ export function readCheckOutput(stdout: string): CheckResult | string {
     robots?: RobotInfo[];
     hardware?: HardwareInfo[];
     targets_checked?: string[];
+    connections?: CheckConnection[];
     sha256?: string;
     sub_files?: SubFile[];
     subgraphs?: {
@@ -161,6 +179,7 @@ export function readCheckOutput(stdout: string): CheckResult | string {
       probes: s.probes ?? {},
       trees: s.trees ?? {},
     })),
+    connections: Array.isArray(doc.connections) ? doc.connections : [],
     targetsChecked: Array.isArray(doc.targets_checked) ? doc.targets_checked : [],
     graphRead: doc.sha256 !== "",
   };
@@ -254,6 +273,7 @@ async function runCheckWith(
     subgraphs: null,
     subFiles: null,
     instancePorts: null,
+    connections: null,
     targetsChecked: null,
     graphRead: null,
     failure,
