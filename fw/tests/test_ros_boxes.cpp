@@ -497,6 +497,100 @@ TEST_CASE(eos_after_the_sender_restarted) {
     b->shutdown();
 }
 
+TEST_CASE(what_never_arrives_counts_as_lost) {
+    // The sender's flow state says how many it sent: those after the last one that arrived, which no later message
+    // shows as a gap, are lost too. Over best_effort a large message whose UDP fragment was dropped never arrives,
+    // and when none does there is no gap at all
+    // (docs/plans/issues/2026-12-30-best-effort-large-messages-lost-silently.md)
+    clear_got();
+    fw::GraphSpec g;
+    g.box("na");
+    g.box("nb").eos_timeout = 1s;
+    g.add("r", "relay", "na").add("k", "EosSink", "nb").connect("r.y", "k.x");
+    auto b = dds_box(g, "nb");  // its sender is a raw DDS publisher
+    auto raw = rclcpp::Node::make_shared("unarrived_sender");
+    auto pub = raw->create_generic_publisher("/fw/na/r/y", fw::ros::kEnvelopeType, rclcpp::QoS(64).reliable());
+    rclcpp::QoS fq{rclcpp::KeepLast(1)};
+    fq.reliable().transient_local();
+    auto flow = raw->create_generic_publisher("/fw/na/flow", fw::ros::kFlowType, fq);
+    rclcpp::executors::MultiThreadedExecutor exec;
+    exec.add_node(b->get_node_base_interface());
+    exec.add_node(raw);
+    std::thread th([&] { exec.spin(); });
+    CHECK(b->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    CHECK(b->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+    CHECK(wait_until([&] { return pub->get_subscription_count() == 1 && flow->get_subscription_count() == 1; }));
+    constexpr std::uint64_t run = 7;
+    auto send = [&](std::uint64_t seq) {
+        rclcpp::SerializedMessage content;
+        Int32 v = i32(int(seq));
+        rclcpp::Serialization<Int32>().serialize_message(&v, &content);
+        const auto& c = content.get_rcl_serialized_message();
+        rclcpp::SerializedMessage m;
+        fw::ros::encode_envelope(m, 5, run, "std_msgs/msg/Int32", c.buffer, c.buffer_length);
+        fw::ros::set_envelope_seq(m, seq);
+        pub->publish(m);
+    };
+    auto state = [&](std::uint64_t sent, bool ended = false) {
+        rclcpp::SerializedMessage f;
+        fw::ros::encode_flow(f, "na", {{"/fw/na/r/y", ended, sent, run, true, ""}});
+        flow->publish(f);
+        std::this_thread::sleep_for(700ms);  // longer than a message is given to arrive
+    };
+    auto lost = [&] {
+        const auto st = b->box().stats();
+        return st.remote_in.empty() ? std::uint64_t(99) : st.remote_in[0].lost;
+    };
+    state(2);  // the first state: the 2 sent before it are not counted
+    for (std::uint64_t k = 3; k <= 5; ++k) send(k);
+    CHECK(wait_until([&] { return got_of("eos_sink").size() == 3; }));
+    state(12);
+    CHECK(lost() == 0);  // 12 was said just now: those may still come
+    state(12);
+    CHECK(wait_until([&] { return lost() == 7; }));  // 6 to 12 never arrived
+    send(13);                                        // the gap from 5 to 13 is the 7 counted already
+    CHECK(wait_until([&] { return got_of("eos_sink").size() == 4; }));
+    CHECK(lost() == 7);
+    state(14, true);  // ended after 14, which never comes: the end counts it, once
+    CHECK(wait_until([&] { return b->box().eos_done(); }, 5000ms));
+    CHECK(lost() == 8);
+    exec.cancel();
+    th.join();
+    b->shutdown();
+}
+
+TEST_CASE(what_was_sent_before_the_first_state_counts_at_the_end) {
+    // The sender ended before this box subscribed, and its first flow state comes once the box is active: what it sent
+    // before is not counted as never arriving, but the end still counts it as lost, once
+    // (docs/plans/issues/2026-12-30-best-effort-large-messages-lost-silently.md, found under stress)
+    clear_got();
+    fw::GraphSpec g;
+    g.box("pa");
+    g.box("pb").eos_timeout = 1s;
+    g.add("r", "relay", "pa").add("k", "EosSink", "pb").connect("r.y", "k.x");
+    auto b = dds_box(g, "pb");
+    auto raw = rclcpp::Node::make_shared("ended_sender");
+    rclcpp::QoS fq{rclcpp::KeepLast(1)};
+    fq.reliable().transient_local();
+    auto flow = raw->create_generic_publisher("/fw/pa/flow", fw::ros::kFlowType, fq);
+    rclcpp::executors::MultiThreadedExecutor exec;
+    exec.add_node(b->get_node_base_interface());
+    exec.add_node(raw);
+    std::thread th([&] { exec.spin(); });
+    CHECK(b->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    CHECK(b->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+    CHECK(wait_until([&] { return flow->get_subscription_count() == 1; }));
+    rclcpp::SerializedMessage f;
+    fw::ros::encode_flow(f, "pa", {{"/fw/pa/r/y", true, 5, 9, true, ""}});  // ended after 5, none of them here
+    flow->publish(f);
+    CHECK(wait_until([&] { return b->box().eos_done(); }, 5000ms));
+    const auto st = b->box().stats();
+    CHECK(!st.remote_in.empty() && st.remote_in[0].lost == 5);
+    exec.cancel();
+    th.join();
+    b->shutdown();
+}
+
 // The data executor reads the box's inputs while a transition takes them away
 // (docs/plans/issues/2026-12-23-cleanup-while-senders-speak.md)
 TEST_CASE(a_box_is_cleaned_up_while_its_senders_speak) {
