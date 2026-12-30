@@ -133,6 +133,8 @@ Each `crossbox` case runs over five transports:
 - `rclcpp_fastdds`: the same on Fast DDS, with its shared memory transport on, as by default.
 - `rclcpp_iceoryx`: the same on Cyclone DDS with its shared memory (iceoryx) on. The case starts `iox-roudi` itself, and is `skipped` when it is not on `PATH`.
 
+Every connection has the same QoS on every transport: reliable, depth 8, as `rclcpp::QoS(8)`. On its own, fw would make this graph's connection best_effort, because it is a plain output into a queue (see [Cross-box connections](../concepts/boxes-ros.md#cross-box-connections)). The benchmark therefore overrides the QoS on each connection. `size_6mb_30hz_best_effort` repeats the 6 MB case over best_effort, depth 8, on the four DDS transports; `shm` has no QoS of its own. The metric `qos` says which QoS a case used.
+
 | Metric | Meaning |
 |---|---|
 | `latency` | One-way latency (both ends use the same `CLOCK_MONOTONIC`) |
@@ -186,6 +188,8 @@ Each `rclcpp_` case is the fw case of the same name, built with `rclcpp` nodes i
 #### Between processes: the `rclcpp*` transports of `crossbox`
 
 Before comparing latency, check `network_share`. On one machine, DDS sends either over the network interfaces, which stays on the machine, or through shared memory. Other network traffic on the machine during the window counts too; in a container there is almost none. A share near 0 means the messages went through shared memory; near 1 or more, over UDP. A transport named after shared memory is not always using it: whether it can depends on the message type, its size and the transport's own settings. The report says which happened in each case.
+
+In `size_6mb_30hz_best_effort`, a transport that goes over UDP loses a whole message whenever one of its fragments is lost, and nothing is sent again. Its `loss_ratio` therefore shows how close the receiving socket's buffer is to full. That depends on the host and on the load, so it is not a property of the transport. Linux counts the dropped packets in `RcvbufErrors` on the `Udp:` line of `/proc/net/snmp`. Over reliable, the same drops show as a longer tail latency instead, while the lost fragments are sent again.
 
 ### Memory: `memory_audit`, `memory_soak`
 
@@ -271,6 +275,7 @@ If `B0` itself skips more than 5% of its periods, the report says so in `notes`.
 | `ros2_control` is `skipped` as `not built` | ros2_control is not installed; see [Requirements](#requirements) |
 | `rclcpp_iceoryx` is `skipped` | `iox-roudi` is not on `PATH` (it comes with `ros-humble-iceoryx-posh`) |
 | `link: shm` loses large messages | `/dev/shm` is too small; see [Requirements](#requirements) |
+| The `_best_effort` case loses most messages, or receives none | The receiving socket's buffer fills, and over best_effort a lost UDP fragment loses the whole message. See [Cross-box connections](../concepts/boxes-ros.md#cross-box-connections) |
 | Two `quick` runs differ widely | Other load on the host, or CPU frequency scaling. Compare `standard` runs, or several runs |
 | A thread that does only tens of µs of work (for example `fw:grp-<g>`) shows bursts of several ms, or more CPU in one window than the window is long | In a virtual machine, time the host takes from a vCPU is charged to the guest thread that was running (steal), and the burst monitor cannot tell it apart. Confirm on a physical machine |
 | Memory numbers near 0 | The test data is zero or constant. fw's benchmarks avoid this; your own tests should too |

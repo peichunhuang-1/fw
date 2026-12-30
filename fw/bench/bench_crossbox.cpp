@@ -10,6 +10,8 @@
 //
 //   size_64b_1000hz, size_4kb_200hz, size_256kb_30hz, size_6mb_30hz, size_12mb_10hz
 //                      1 -> 1, per transport (shm, ros, rclcpp)
+//   size_6mb_30hz_best_effort
+//                      as size_6mb_30hz, over best_effort, on the DDS transports only
 //   fanout4_64b_1000hz, fanout4_256kb_30hz
 //                      1 -> 4 receivers, each in a process of its own
 //   chain3_64b_1000hz  box a -> box b (forwards) -> box c: the latency adds up over two links (shm, ros)
@@ -21,6 +23,11 @@
 //                      start, ROS init, the box's configure / activate and discovery included), the longest gap the
 //                      receiver saw, and /dev/shm/fw.* left behind once every process has ended. Their window is at
 //                      least 9 s, so that the new process has about 6 s to come back
+//
+// Every connection has the same QoS on every transport: reliable, depth 8 (rclcpp::QoS(8)); best_effort, depth 8 in
+// the _best_effort case. fw's connections set it in the graph (a connection's qos override): on its own fw would take
+// best_effort for a plain output into a queue, and the comparison with a reliable rclcpp node would not be like with
+// like.
 //
 // The shared memory link takes two or three messages of /dev/shm while the receiver keeps up, and twice its queue
 // length (8) when it does not: with 8 MB messages more than a container gives unless asked (Docker: --shm-size=1g). A
@@ -102,6 +109,7 @@ struct Role {
     bool chain = false;
     std::size_t size = 64, size2 = 0;  // size2: alternate with it
     int rate = 1000;
+    bool best_effort = false;  // the connection's QoS: reliable (the default), or best_effort; depth 8 either way
     std::int64_t spawned = 0;  // when the parent started this process (monotonic)
 };
 Role R;
@@ -215,6 +223,19 @@ namespace {
 
 std::string box_name(const std::string& what) { return R.prefix + what; }
 
+// The QoS of every connection, the same as the plain rclcpp node's: depth 8, reliable unless the case says
+// best_effort. Set on each connection (the graph's override), so that fw does not take its own default for a plain
+// output into a queue, best_effort
+fw::QosOverride case_qos() {
+    return fw::QosOverride{R.best_effort ? fw::Reliability::best_effort : fw::Reliability::reliable, 8};
+}
+rclcpp::QoS case_rclcpp_qos() {
+    rclcpp::QoS q(8);
+    if (R.best_effort) q.best_effort();
+    else q.reliable();
+    return q;
+}
+
 // The case's graph: src in box tx, then (chain) fwd in box mid, then a sink per receiver in rx<i>
 fw::GraphSpec case_graph() {
     fw::GraphSpec g;
@@ -224,13 +245,13 @@ fw::GraphSpec case_graph() {
     std::string from = "src.out";
     if (R.chain) {
         g.box(box_name("mid"));
-        g.add("fwd", "xb_fwd", box_name("mid")).connect(from, "fwd.x");
+        g.add("fwd", "xb_fwd", box_name("mid")).connect(from, "fwd.x", case_qos());
         from = "fwd.y";
     }
     for (int i = 0; i < R.receivers; ++i) {
         const std::string b = box_name("rx" + std::to_string(i)), s = "sink" + std::to_string(i);
         g.box(b);
-        g.add(s, "xb_sink", b).connect(from, s + ".x");
+        g.add(s, "xb_sink", b).connect(from, s + ".x", case_qos());
     }
     return g;
 }
@@ -287,8 +308,9 @@ int run_process() {
         const std::string topic = "/" + R.prefix + "data";
         rclcpp::Publisher<RosImage>::SharedPtr pub;
         rclcpp::Subscription<RosImage>::SharedPtr sub;
-        if (R.role == "send") pub = node->create_publisher<RosImage>(topic, rclcpp::QoS(8));
-        else sub = node->create_subscription<RosImage>(topic, rclcpp::QoS(8), [](const RosImage& m) { S.arrive(m); });
+        if (R.role == "send") pub = node->create_publisher<RosImage>(topic, case_rclcpp_qos());
+        else
+            sub = node->create_subscription<RosImage>(topic, case_rclcpp_qos(), [](const RosImage& m) { S.arrive(m); });
         rclcpp::executors::SingleThreadedExecutor exec;
         exec.add_node(node);
         std::thread spin([&] { exec.spin(); });
@@ -345,6 +367,7 @@ struct Case {
     int receivers = 1;
     bool chain = false;
     std::string restart;  // "", receiver, sender
+    bool best_effort = false;
     std::vector<std::string> transports{"shm", "ros", "rclcpp", "rclcpp_fastdds", "rclcpp_iceoryx"};
     bool quick = true;
 };
@@ -408,6 +431,8 @@ pid_t spawn(const char* self, const Case& c, const std::string& transport, const
                                   std::to_string(c.rate),
                                   "--chain",
                                   c.chain ? "1" : "0",
+                                  "--best-effort",
+                                  c.best_effort ? "1" : "0",
                                   "--spawned",
                                   std::to_string(fb::mono_ns())};
     std::vector<char*> argv;
@@ -607,7 +632,7 @@ std::string run_case(const char* self, const Case& c, const std::string& transpo
     fb::Json::Object m;
     m.add("transport", transport).add("size", std::uint64_t(c.size)).add("rate_hz", c.rate).add("seconds", seconds);
     if (c.size2) m.add("size2", std::uint64_t(c.size2));
-    m.add("receivers", c.receivers).add("chain", c.chain);
+    m.add("receivers", c.receivers).add("chain", c.chain).add("qos", c.best_effort ? "best_effort" : "reliable");
     double sent = 0, received = 0, pss_kb = 0;
     std::vector<std::string> recvs;
     for (const auto& [name, pid] : procs) {
@@ -697,7 +722,7 @@ int parent(const char* self, int argc, char** argv) {
     constexpr std::size_t KB = 1024, MB = 1024 * 1024;
     std::vector<Case> cases;
     const std::vector<std::string> all{"shm", "ros", "rclcpp", "rclcpp_fastdds", "rclcpp_iceoryx"},
-        fw_only{"shm", "ros"};
+        fw_only{"shm", "ros"}, dds_only{"ros", "rclcpp", "rclcpp_fastdds", "rclcpp_iceoryx"};
     auto add = [&](const char* name, std::size_t size, std::size_t size2, int rate, int receivers, bool chain,
                    const char* restart, const std::vector<std::string>& ts, bool quick) {
         Case c;
@@ -717,6 +742,10 @@ int parent(const char* self, int argc, char** argv) {
     add("size_256kb_30hz", 256 * KB, 0, 30, 1, false, "", all, true);
     add("size_6mb_30hz", 1920 * 1080 * 3, 0, 30, 1, false, "", all, true);
     add("size_12mb_10hz", 12 * MB, 0, 10, 1, false, "", all, false);
+    // The same 6 MB over best_effort (the shared memory link has no QoS of its own: left out). A message larger than a
+    // UDP datagram is sent in fragments, and one fragment lost loses the whole message, with no resend
+    add("size_6mb_30hz_best_effort", 1920 * 1080 * 3, 0, 30, 1, false, "", dds_only, true);
+    cases.back().best_effort = true;
     add("fanout4_64b_1000hz", 64, 0, 1000, 4, false, "", all, true);
     add("fanout4_256kb_30hz", 256 * KB, 0, 30, 4, false, "", all, false);
     add("chain3_64b_1000hz", 64, 0, 1000, 1, true, "", fw_only, true);
@@ -817,6 +846,7 @@ int main(int argc, char** argv) {
                 else if (a == "--size2") R.size2 = std::stoull(v);
                 else if (a == "--rate") R.rate = std::stoi(v);
                 else if (a == "--chain") R.chain = v == "1";
+                else if (a == "--best-effort") R.best_effort = v == "1";
                 else if (a == "--spawned") R.spawned = std::stoll(v);
             }
             fb::name_thread("bench:" + R.role);

@@ -59,6 +59,12 @@ edges:
   - { from: ekf.pose, to: ros.pose, qos: { reliability: reliable, depth: 10 } }
 ```
 
+A large message, such as an image or a point cloud, travels over DDS in many UDP fragments. Over best_effort, one lost fragment loses the whole message, and nothing is sent again. Fragments are lost when the receiving socket's buffer fills, for example while the receiving process is busy. Then most messages, or all of them, can go missing. When none arrives at all, the receiver has no gap in the sequence to count as loss. Linux counts these drops in `RcvbufErrors` on the `Udp:` line of `/proc/net/snmp`. Setting the `MALLOC_*` variables yourself (see [fw_container](../reference/commands.md)) makes this more likely: each large message then costs the receiver more. For large messages, do one of these:
+
+- On one machine, use `link: shm`.
+- Make the connection reliable: override it as above, or declare `STREAM(n)` on the upstream output. A lost fragment is then sent again.
+- Give the receiving socket a larger buffer. With Cyclone DDS, the default RMW, set `CYCLONEDDS_URI` to `<CycloneDDS><Domain><Internal><SocketReceiveBufferSize min="4MB"/></Internal></Domain></CycloneDDS>`. The kernel's `net.core.rmem_max` must allow that size.
+
 Connecting an in-process type to another box is a load error; the message suggests putting the two blocks in the same box or having the upstream output a `.msg` version.
 
 ### Fast same-machine connections

@@ -125,6 +125,8 @@ python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only R
 - `rclcpp_fastdds`：同上，改用 Fast DDS，並依其預設開啟共享記憶體傳輸。
 - `rclcpp_iceoryx`：同上，使用 Cyclone DDS 並開啟其共享記憶體（iceoryx）。這個案例自行啟動 `iox-roudi`；`PATH` 上沒有它時標記為 `skipped`。
 
+每條連線在每種傳輸上的 QoS 都相同：reliable、深度 8，與 `rclcpp::QoS(8)` 一樣。若不指定，fw 會把這張圖的連線設為 best_effort，因為它是一般輸出接到佇列（見[跨框連線](../concepts/boxes-ros.md#跨框連線)）。所以這個 benchmark 在每條連線上覆寫 QoS。`size_6mb_30hz_best_effort` 以 best_effort、深度 8 重跑 6 MB 的案例，只在四種 DDS 傳輸上跑；`shm` 沒有自己的 QoS。指標 `qos` 註明案例用的是哪一種。
+
 | 指標 | 意義 |
 |---|---|
 | `latency` | 單向延遲（兩端使用同一個 `CLOCK_MONOTONIC`） |
@@ -178,6 +180,8 @@ python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only R
 #### 行程之間：`crossbox` 的 `rclcpp*` 傳輸
 
 比較延遲之前，先看 `network_share`。在同一台機器上，DDS 不是經由網路介面傳送（封包不會離開這台機器），就是經由共享記憶體。量測期間機器上其他的網路流量也會算進去；在容器內幾乎沒有。比例接近 0 表示訊息走共享記憶體；接近 1 或更多，表示走 UDP。以共享記憶體為名的傳輸不一定真的用上了它：能不能用，取決於訊息型別、大小與該傳輸自身的設定。每個案例實際走哪一條，報告中都看得到。
+
+在 `size_6mb_30hz_best_effort` 中，走 UDP 的傳輸只要遺失一個片段，整則訊息就遺失，也不會重送。所以它的 `loss_ratio` 反映的是接收端 socket 的緩衝區離滿有多近。這取決於主機與負載，不是傳輸本身的性質。Linux 把丟掉的封包記在 `/proc/net/snmp` 中 `Udp:` 那一行的 `RcvbufErrors`。在 reliable 下，同樣的丟棄會重送遺失的片段，所以顯現為較長的尾端延遲。
 
 ### 記憶體：`memory_audit`、`memory_soak`
 
@@ -259,6 +263,7 @@ python3 bench/compare_bench.py before.json after.json [--threshold 10] [--only R
 | `ros2_control` 標記為 `skipped`，原因是 `not built` | 沒有安裝 ros2_control，見[前提](#前提) |
 | `rclcpp_iceoryx` 標記為 `skipped` | `PATH` 上沒有 `iox-roudi`（它隨 `ros-humble-iceoryx-posh` 提供） |
 | `link: shm` 的大訊息遺失 | `/dev/shm` 太小，見[前提](#前提) |
+| `_best_effort` 案例遺失大部分訊息，或一則都沒收到 | 接收端 socket 的緩衝區滿了，而在 best_effort 下遺失一個 UDP 片段就遺失整則訊息。見[跨框連線](../concepts/boxes-ros.md#跨框連線) |
 | 兩次 `quick` 的結果差距很大 | 主機的其他負載、CPU 的頻率調整。以 `standard` 或多跑幾次再比較 |
 | 只做數十 µs 工作的執行緒（例如 `fw:grp-<g>`）出現數 ms 的 burst，或單一視窗的 CPU 超過視窗長度 | 虛擬機中，主機搶走 vCPU 的時間會計入客體執行緒的 CPU（steal），Burst 偵測器無法區分。以實體機確認 |
 | 記憶體數字接近 0 | 測試資料是零或常數；fw 的測試已避免，自行撰寫的測試也應避免 |
