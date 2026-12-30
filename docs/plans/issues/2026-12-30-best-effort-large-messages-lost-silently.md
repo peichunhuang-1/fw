@@ -1,0 +1,47 @@
+# best_effort 的跨框連線傳大訊息：整則遺失，一則都沒收到時 fw 不出聲
+
+> 狀態：**未修正，待決定**（2026-12-30）。查 benchmark 的記憶體時發現。文件已說明這件事與處理方式（`fw/docs/concepts/boxes-ros.md` 的「跨框連線」，兩種語言）。`bench_crossbox` 改為各傳輸同一個 QoS，另有 `size_6mb_30hz_best_effort`。fw 要不要主動提醒，以及怎麼提醒，還沒決定。
+
+## 現象
+
+`bench_crossbox` 的 `size_6mb_30hz`（sensor_msgs/Image 6 MB、30 Hz，`link: ros`）在設了 `MALLOC_TRIM_THRESHOLD_=131072` 時一則都沒收到，連跑 3 次都一樣：送出 120–180 則，收到 0 則。這時接收的 box 正常啟用，沒有任何警告，遠端輸入的 `lost` 也是 0。
+
+## 原因
+
+- **連線是 best_effort。** 案例的上游是一般輸出（不是 `STREAM`），接到 `QUEUE(8)`，依推導規則（`fw/src/model.hpp` 的 `connection_qos`）是 best_effort、深度 8。
+- **一個片段遺失，整則就遺失。** DDS 把 6 MB 拆成上百個 UDP 片段；best_effort 遺失任一片段，整則就沒了，也不重送。
+- **socket 緩衝區滿了就丟片段。** 接收端 socket 的緩衝區滿時，kernel 會丟片段，記在 `/proc/net/snmp` 的 `Udp: RcvbufErrors`。
+- **這個變數讓接收端變慢。** 設了它，`keep_freed_memory()` 就不再設定配置器，每則 6 MB 都向系統重新要記憶體，接收的執行緒因而變慢，緩衝區就滿了。這一點是推論：沒有量 page fault，只量到結果。
+- **一則都沒收到時，fw 無從計數。** fw 只在收到的兩則之間發現序號缺口時記 `lost`，或在 EOS 時與傳送端報的最後序號比對。所以一則都沒收到，或只收到第一則時，什麼也記不到。
+
+這不是 fw 獨有的問題：plain rclcpp 用同樣的 QoS 結果相同。
+
+| 4 s，6 MB、30 Hz | `ros` reliable | rclcpp reliable | `ros` best_effort | rclcpp best_effort | RcvbufErrors |
+|---|---|---|---|---|---|
+| 預設 | p50 2.6 ms，沒遺失 | p50 2.5 ms，沒遺失 | p50 2.8 ms，沒遺失 | p50 3.4 ms，沒遺失 | +2,787 |
+| `MALLOC_TRIM_THRESHOLD_=131072` | p50 29 ms，遺失 1.7% | p50 43 ms，沒遺失 | **0 則** | **0 則** | +737,063 |
+| 同上，Cyclone 的 `SocketReceiveBufferSize min="4MB"` | p50 8.9 ms，沒遺失 | p50 7.0 ms，沒遺失 | — | — | +0 |
+
+（最後一列是更早一次的量測，當時 fw 的連線仍是 best_effort，rclcpp 是 reliable。）在預設環境下，Fast DDS 用 best_effort 傳 6 MB，也有 72% 遺失（`size_6mb_30hz_best_effort_rclcpp_fastdds`）。
+
+## 重現
+
+```bash
+docker run --rm --shm-size=1g -v <cache>:/cache fw-dev:humble bash -c '
+  source /opt/ros/humble/setup.bash; source /cache/ws/install/setup.bash; cd /cache/b
+  MALLOC_TRIM_THRESHOLD_=131072 ./bench_crossbox --cases size_6mb_30hz_best_effort --transports ros,rclcpp --seconds 4'
+```
+
+## 影響
+
+使用者用 `link: ros`、預設 QoS 跨框傳影像或點雲時，接收端一忙就可能大量遺失，甚至全部遺失。全部遺失時，fw 的統計與 log 什麼都看不出來，只會覺得「下游沒動」。
+
+## 可選的做法（待決定）
+
+1. **只靠文件**：維持現狀，也就是現在的做法。
+2. **執行時提醒**：best_effort 的遠端輸入在一段時間內收到的則數，遠少於傳送端在流程狀態中報告的序號時，記為 `lost` 並警告一次。流程狀態（`publish_flow`）已經帶著每個輸出的 `seq`，但目前只在 configure、新的一輪開始、輸出結束時才送出。這個做法需要它在執行中也定期送出。
+3. **看 kernel 的計數**：box 定期讀 `RcvbufErrors`，有增加時警告一次。但這是整台機器的計數，分不出是哪條連線，也可能是別的程式造成的。
+4. **載入時提醒**：已知為大型的型別（`sensor_msgs/Image`、`PointCloud2`……）走 best_effort 的 `link: ros` 時給 warning。但型別的大小在執行時才知道，清單也不完整。
+5. **改預設**：跨框一律 reliable。這會改變既有圖的行為：慢的接收端會讓傳送端排隊。按 RELEASING.md 的規則，這屬於圖檔行為的變更，要在 minor 版本做。
+
+2 能直接解決「一則都沒收到時不出聲」，和既有的 `lost`、EOS 機制也一致，但要動流程狀態的格式。不論選哪一種，修正都要附上一個沒有修正就失敗的測試。例如在 `ros_boxes` 中，用小的 socket 緩衝區與 best_effort 傳大訊息，要求 `lost` 大於 0 或出現警告。
