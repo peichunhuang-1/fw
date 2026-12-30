@@ -29,6 +29,7 @@ import {
   replaceRobot,
   retargetTaps,
   setBoxKey,
+  setEdgeQos,
   setGroupBlocks,
   setGroupKey,
   setHardwareMap,
@@ -154,6 +155,25 @@ const CASES: [string, (t: string) => EditResult, string[]][] = [
   ["rename a resource", (t) => rename(t, "map", "grid"), []],
   ["replaceBlock", (t) => replaceBlock(t, "gate", "driver", "X"), []],
   ["addEdge", (t) => addEdge(t, "cam.left", "motor.x"), []],
+  [
+    "setEdgeQos on an edge of one target",
+    (t) => setEdgeQos(t, "cam.left", "gate.in", { reliability: "reliable", depth: 8 }),
+    [],
+  ],
+  [
+    "setEdgeQos on one of its targets",
+    (t) => setEdgeQos(t, "gate.out", "pid.x", { reliability: "reliable", depth: null }),
+    [],
+  ],
+  ["setEdgeQos on a { from, to }", (t) => setEdgeQos(t, "cam.right", "gate.d", { reliability: null, depth: 4 }), []],
+  [
+    "setEdgeQos, then taken out",
+    (t) => {
+      const r = setEdgeQos(t, "cam.right", "gate.d", { reliability: "best_effort", depth: 4 });
+      return "error" in r ? r : setEdgeQos(r.text, "cam.right", "gate.d", { reliability: null, depth: null });
+    },
+    [],
+  ],
   ["setTap on", (t) => setTap(t, "output", "gate.out", "publish", true), []],
   ["setTap off", (t) => setTap(t, "output", "gate.out", "record", false), ["tap"]],
   ["setOnError", (t) => setOnError(t, "gate", "restart", "1s"), []],

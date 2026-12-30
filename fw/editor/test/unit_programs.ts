@@ -353,6 +353,7 @@ test("reading fw check's output", () => {
     subgraphs: [],
     subFiles: [],
     instancePorts: [],
+    connections: [],
     targetsChecked: [],
     graphRead: true,
   });
@@ -367,6 +368,7 @@ test("reading fw check's output", () => {
     subgraphs: [],
     subFiles: [],
     instancePorts: [],
+    connections: [],
     targetsChecked: [],
     graphRead: true,
   });
@@ -374,6 +376,27 @@ test("reading fw check's output", () => {
   assert.equal(
     (readCheckOutput('{"fw_check":1,"sha256":"","diagnostics":[],"sim":null}') as { graphRead: boolean }).graphRead,
     false,
+  );
+  // Each cross-box connection's QoS, as fw check resolved it
+  const connections = [
+    {
+      from: "a.out",
+      to: "b.in",
+      from_box: "p",
+      to_box: "q",
+      link: null,
+      reliability: "reliable",
+      depth: 8,
+      latest: false,
+      override: { reliability: "reliable", depth: null },
+      stream: null,
+      job: false,
+    },
+  ];
+  assert.deepEqual(
+    (readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], connections })) as { connections: unknown })
+      .connections,
+    connections,
   );
   const subFiles = [{ file: "/p/graphs/subgraphs/c.subgraph.yaml", sha256: "abc" }];
   assert.deepEqual(

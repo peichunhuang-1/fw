@@ -59,6 +59,14 @@ edges:
   - { from: ekf.pose, to: ros.pose, qos: { reliability: reliable, depth: 10 } }
 ```
 
+在 fw editor 中選取一個 block，它的 details 會在 **To other boxes** 下列出它到其他框的每條連線，以及該連線實際使用的 QoS，來自它的埠或圖中的 `qos:`。`reliability` 選單與 `depth` 欄位會在該連線寫入 `qos:`，**Default** 則將它移除。埠不容許的選項無法選擇：`STREAM(n)` 輸出之後或 `mode: job` 的圖中的 `best_effort`、小於 `n` 的深度，以及接到 `latest` 輸入時 1 以外的深度。與其他目標寫在一起的目標（`a.out -> [b.in, c.in]`）會移到一條自己的 edge，因為寫在那裡的 `qos:` 也會套用到其他目標。`fw check` 讀過圖之後才會顯示 QoS。
+
+影像、點雲這類大訊息經 DDS 傳送時，會拆成許多 UDP 片段。在 best_effort 下，只要遺失一個片段，整則訊息就遺失，也不會重送。接收端的 socket 緩衝區滿了（例如接收的行程正忙）就會丟片段，這時大部分甚至全部的訊息都可能不見。接收的框會把它們計為 `lost`：收到的兩則之間缺的，以及最後收到的那則之後缺的，一則都沒收到時也一樣；傳送的框每秒回報一次送了幾則。某段時間內傳送端送出的大部分都沒收到時，接收的框會在 log 中警告一次。Linux 會把這類丟棄記在 `/proc/net/snmp` 中 `Udp:` 那一行的 `RcvbufErrors`。自行設定 `MALLOC_*` 變數（見 [fw_container](../reference/commands.md)）會讓每則大訊息在接收端的成本變高，更容易發生這種情況。傳送大訊息時，擇一處理：
+
+- 在同一台機器上，使用 `link: shm`。
+- 讓連線改為 reliable：照上面的方式覆寫，或在上游輸出宣告 `STREAM(n)`。遺失的片段會再送一次。
+- 加大接收端 socket 的緩衝區。使用預設的 RMW Cyclone DDS 時，把 `CYCLONEDDS_URI` 設為 `<CycloneDDS><Domain><Internal><SocketReceiveBufferSize min="4MB"/></Internal></Domain></CycloneDDS>`。核心的 `net.core.rmem_max` 必須容許這個大小。
+
 把行程內型別接到另一個框是載入錯誤，訊息會建議把兩個 block 放進同一個框，或讓上游輸出一個 `.msg` 版本。
 
 ### 同機快速連線

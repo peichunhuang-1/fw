@@ -22,15 +22,24 @@
 //   backpressure_drop_oldest, backpressure_drop_newest
 //                      a consumer that needs twice the time between messages, behind QUEUE(8, ...): the delivered
 //                      messages' latency, the share lost, and that the box still stops in time (deactivate_ms)
+//   rclcpp_chain_1/5/10, rclcpp_fanout_4/8, rclcpp_workers_1/4/<2 x cores>   (when built with fw_ros)
+//                      the same graphs as rclcpp nodes in one process with use_intra_process_comms(true), in a
+//                      MultiThreadedExecutor of as many threads as the fw case has workers (2 for chains, 4 for
+//                      fan-out, n for workers_n): chains pass UniquePtr (moved, not copied), fan-out ConstSharedPtr
+//                      (one message shared by every subscription), the source publishes from a thread of its own
+//   rclcpp_chain_1/5/10_static, rclcpp_fanout_8_static
+//                      the same in a StaticSingleThreadedExecutor, rclcpp's fastest executor in Humble: one thread,
+//                      and the wait set is not built again each time. rclcpp's best case, not the same thread count
 //
 // Per case: e2e latency (p50 / p95 / p99 / p99.9 / max, HDR-style), inter-arrival jitter at the measured sink
-// (|gap - period|), messages sent and received, the loss ratio, and the box's PortStats wait (runnable -> handler
-// start, the scheduler's delay; mean / p95 / max) of the measured input. Queue depth is not observable from outside
-// the box; the loss ratio and the scheduler delay stand for it.
+// (|gap - period|), messages sent and received, the loss ratio, the process's CPU (cpu_ms_per_s, cpu_us_per_msg;
+// for rclcpp this includes the DDS threads the process starts), and (for fw cases) the box's PortStats wait (runnable
+// -> handler start, the scheduler's delay; mean / p95 / max) of the measured input. Queue depth is not observable from
+// outside the box; the loss ratio and the scheduler delay stand for it.
 //
 //   bench_intrabox [--profile quick|standard] [--seconds S] [--rate HZ] [--cases name,...]
 //
-// quick: 3 s per case (about 1.5 min); standard: 20 s per case (about 8 min).
+// quick: 3 s per case (about 1.5 min, 2.5 with the rclcpp cases); standard: 20 s per case (about 8 min, 13 with them).
 
 #include <algorithm>
 #include <array>
@@ -47,6 +56,10 @@
 
 #include "bench_common.hpp"
 #include "fw/fw.hpp"
+#if defined(FW_BENCH_ROS)
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/int64.hpp>
+#endif
 
 namespace fb = fw::bench;
 using namespace std::chrono_literals;
@@ -418,9 +431,14 @@ std::string run_case(Case& c, double seconds, int default_rate, std::string& err
     }
     std::this_thread::sleep_for(300ms);
     rec.reset();
+    const auto ru0 = fb::probe_rusage();
+    const std::int64_t wall0 = fb::mono_ns();
     measuring = true;
     std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
     measuring = false;
+    const std::int64_t wall_ns = fb::mono_ns() - wall0;
+    const auto ru = fb::probe_rusage() - ru0;
+    const std::int64_t cpu_ns = ru.user_ns + ru.system_ns;
     const fw::BoxStats st = box.stats();
     const std::int64_t t0 = fb::mono_ns();
     box.deactivate();
@@ -438,6 +456,8 @@ std::string run_case(Case& c, double seconds, int default_rate, std::string& err
         .add("received", rec.received)
         .add("fanout", c.fanout)
         .add("loss_ratio", loss)
+        .add("cpu_ms_per_s", wall_ns > 0 ? double(cpu_ns) / 1e6 / (double(wall_ns) / 1e9) : 0.0)
+        .add("cpu_us_per_msg", rec.received > 0 ? double(cpu_ns) / 1e3 / double(rec.received) : 0.0)
         .add("deactivate_ms", double(deactivate_ns) / 1e6);
     if (rec.calls_ok || rec.calls_failed) m.add("calls_ok", rec.calls_ok).add("calls_failed", rec.calls_failed);
     for (const auto& cs : st.calls)
@@ -477,6 +497,163 @@ std::string baseline(double seconds, int rate) {
     }
     return fb::Json::Object().add("rate_hz", rate).add("hops", 10).raw("e2e", e2e.json()).str();
 }
+
+#if defined(FW_BENCH_ROS)
+struct RclcppCase {
+    enum class Kind { chain, fanout, workers };
+    std::string name;
+    Kind kind = Kind::chain;
+    int param = 1;  // hops for chain, sinks for fanout, threads for workers
+    std::size_t threads = 2;
+    int fanout = 1;
+    bool static_executor = false;  // StaticSingleThreadedExecutor instead of a MultiThreadedExecutor of `threads`
+};
+
+// The same graphs with rclcpp nodes in one process, use_intra_process_comms(true) (see the header)
+std::string run_rclcpp_case(const RclcppCase& c, double seconds, int rate, std::string& error) {
+    using Msg = std_msgs::msg::Int64;
+    rate_hz = rate;
+    rec.reset();
+
+    const rclcpp::NodeOptions opts = rclcpp::NodeOptions().use_intra_process_comms(true);
+    const rclcpp::QoS qos(64);
+    const std::string pfx = "/bench_ip_" + c.name + "/";
+
+    std::vector<rclcpp::Node::SharedPtr> nodes;
+    std::vector<rclcpp::Publisher<Msg>::SharedPtr> pubs;
+    std::vector<rclcpp::Subscription<Msg>::SharedPtr> subs;
+
+    auto src_node = std::make_shared<rclcpp::Node>("src_" + c.name, opts);
+    nodes.push_back(src_node);
+    auto src_pub = src_node->create_publisher<Msg>(pfx + "src", qos);
+    pubs.push_back(src_pub);
+
+    if (c.kind == RclcppCase::Kind::chain) {
+        std::string prev = pfx + "src";
+        for (int i = 0; i < c.param; ++i) {
+            auto n = std::make_shared<rclcpp::Node>("h" + std::to_string(i) + "_" + c.name, opts);
+            const std::string next = pfx + "h" + std::to_string(i);
+            auto p = n->create_publisher<Msg>(next, qos);
+            auto s = n->create_subscription<Msg>(prev, qos, [p](Msg::UniquePtr msg) { p->publish(std::move(msg)); });
+            nodes.push_back(n);
+            pubs.push_back(p);
+            subs.push_back(s);
+            prev = next;
+        }
+        auto sink_node = std::make_shared<rclcpp::Node>("sink_" + c.name, opts);
+        auto sink_sub = sink_node->create_subscription<Msg>(prev, qos,
+                                                            [](Msg::UniquePtr msg) { rec.arrive(msg->data, true); });
+        nodes.push_back(sink_node);
+        subs.push_back(sink_sub);
+    } else if (c.kind == RclcppCase::Kind::fanout) {
+        for (int i = 0; i < c.param; ++i) {
+            auto n = std::make_shared<rclcpp::Node>("s" + std::to_string(i) + "_" + c.name, opts);
+            const bool is_main = (i == 0);
+            auto s = n->create_subscription<Msg>(
+                pfx + "src", qos, [is_main](Msg::ConstSharedPtr msg) { rec.arrive(msg->data, is_main); });
+            nodes.push_back(n);
+            subs.push_back(s);
+        }
+    } else {
+        // 4 parallel chains of 3 hops with 20 us work each, fed by src
+        for (int k = 0; k < 4; ++k) {
+            std::string prev = pfx + "src";
+            for (int i = 0; i < 3; ++i) {
+                auto n = std::make_shared<rclcpp::Node>(
+                    "c" + std::to_string(k) + "h" + std::to_string(i) + "_" + c.name, opts);
+                const std::string next = pfx + "c" + std::to_string(k) + "h" + std::to_string(i);
+                auto p = n->create_publisher<Msg>(next, qos);
+                if (i == 0) {
+                    // Fanout from src: ConstSharedPtr avoids N-1 copies at src, then allocate once per branch
+                    auto s = n->create_subscription<Msg>(prev, qos, [p](Msg::ConstSharedPtr msg) {
+                        fb::burn_cpu(20'000);
+                        auto out = std::make_unique<Msg>();
+                        out->data = msg->data;
+                        p->publish(std::move(out));
+                    });
+                    subs.push_back(s);
+                } else {
+                    auto s = n->create_subscription<Msg>(prev, qos, [p](Msg::UniquePtr msg) {
+                        fb::burn_cpu(20'000);
+                        p->publish(std::move(msg));
+                    });
+                    subs.push_back(s);
+                }
+                nodes.push_back(n);
+                pubs.push_back(p);
+                prev = next;
+            }
+            auto sn = std::make_shared<rclcpp::Node>("s" + std::to_string(k) + "_" + c.name, opts);
+            const bool is_main = (k == 0);
+            auto ss = sn->create_subscription<Msg>(prev, qos,
+                                                   [is_main](Msg::UniquePtr msg) { rec.arrive(msg->data, is_main); });
+            nodes.push_back(sn);
+            subs.push_back(ss);
+        }
+    }
+
+    std::unique_ptr<rclcpp::Executor> exec;
+    if (c.static_executor) exec = std::make_unique<rclcpp::executors::StaticSingleThreadedExecutor>();
+    else exec = std::make_unique<rclcpp::executors::MultiThreadedExecutor>(rclcpp::ExecutorOptions(), c.threads);
+    for (const auto& n : nodes) exec->add_node(n);
+    std::thread spin_thread([&] { exec->spin(); });
+
+    std::atomic<bool> stop_src{false};
+    std::thread src_thread([&] {
+        fb::name_thread("bench:rclcpp_src");
+        const std::int64_t period = 1'000'000'000 / std::max(1, rate);
+        std::int64_t next = fb::mono_ns() + period;
+        while (!stop_src.load(std::memory_order_relaxed)) {
+            fb::sleep_until_ns(next);
+            next += period;
+            if (next < fb::mono_ns()) next = fb::mono_ns() + period;
+            if (stop_src.load(std::memory_order_relaxed)) break;
+            if (measuring.load(std::memory_order_relaxed)) {
+                std::lock_guard<std::mutex> lk(rec.mu);
+                ++rec.sent;
+            }
+            auto msg = std::make_unique<Msg>();
+            msg->data = fb::mono_ns();
+            src_pub->publish(std::move(msg));
+        }
+    });
+
+    std::this_thread::sleep_for(300ms);
+    rec.reset();
+    const auto ru0 = fb::probe_rusage();
+    const std::int64_t wall0 = fb::mono_ns();
+    measuring = true;
+    std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+    measuring = false;
+    const std::int64_t wall_ns = fb::mono_ns() - wall0;
+    const auto ru = fb::probe_rusage() - ru0;
+    const std::int64_t cpu_ns = ru.user_ns + ru.system_ns;
+
+    // no deactivate_ms: stopping an executor is not what deactivating a box is
+    stop_src.store(true, std::memory_order_relaxed);
+    src_thread.join();
+    exec->cancel();
+    spin_thread.join();
+
+    std::lock_guard<std::mutex> lk(rec.mu);
+    const double expected = double(rec.sent) * c.fanout;
+    const double loss = expected > 0 ? std::max(0.0, 1.0 - double(rec.received) / expected) : 0.0;
+    fb::Json::Object m;
+    m.add("rate_hz", rate)
+        .add("seconds", seconds)
+        .raw("e2e", rec.e2e.json())
+        .raw("inter_arrival_jitter", rec.jitter.json())
+        .add("sent", rec.sent)
+        .add("received", rec.received)
+        .add("fanout", c.fanout)
+        .add("loss_ratio", loss)
+        .add("cpu_ms_per_s", wall_ns > 0 ? double(cpu_ns) / 1e6 / (double(wall_ns) / 1e9) : 0.0)
+        .add("cpu_us_per_msg", rec.received > 0 ? double(cpu_ns) / 1e3 / double(rec.received) : 0.0)
+        .add("executor", c.static_executor ? "StaticSingleThreaded" : "MultiThreaded x" + std::to_string(c.threads));
+    if (rec.received == 0) error = "nothing arrived";
+    return m.str();
+}
+#endif
 
 std::vector<std::string> split(const std::string& s) {
     std::vector<std::string> out;
@@ -547,6 +724,40 @@ int main(int argc, char** argv) {
         std::printf("%-26s e2e %s\n", c.name.c_str(), rec.e2e.line().c_str());
         rep.add_case(c.name, m, "intrabox");
     }
+#if defined(FW_BENCH_ROS)
+    using K = RclcppCase::Kind;
+    std::vector<RclcppCase> rclcpp_cases;
+    for (int h : {1, 5, 10}) rclcpp_cases.push_back({"rclcpp_chain_" + std::to_string(h), K::chain, h, 2, 1});
+    for (int n : {4, 8}) rclcpp_cases.push_back({"rclcpp_fanout_" + std::to_string(n), K::fanout, n, 4, n});
+    for (std::size_t w : {std::size_t(1), std::size_t(4), std::size_t(2 * cores)})
+        rclcpp_cases.push_back({"rclcpp_workers_" + std::to_string(w), K::workers, int(w), w, 4});
+    for (int h : {1, 5, 10})
+        rclcpp_cases.push_back({"rclcpp_chain_" + std::to_string(h) + "_static", K::chain, h, 1, 1, true});
+    rclcpp_cases.push_back({"rclcpp_fanout_8_static", K::fanout, 8, 1, 8, true});
+    bool rclcpp_inited = false;
+    for (const auto& c : rclcpp_cases) {
+        if (!wanted(c.name)) continue;
+        if (!rclcpp_inited) {
+            rclcpp::init(0, nullptr);
+            rclcpp_inited = true;
+        }
+        std::string error;
+        const std::string m = run_rclcpp_case(c, seconds, rate, error);
+        if (m.empty()) {
+            ++failed;
+            std::printf("%-26s FAILED: %s\n", c.name.c_str(), error.c_str());
+            rep.skip_case(c.name, "failed: " + error, "intrabox");
+            continue;
+        }
+        if (!error.empty()) {
+            ++failed;
+            rep.note(c.name + ": " + error);
+        }
+        std::printf("%-26s e2e %s\n", c.name.c_str(), rec.e2e.line().c_str());
+        rep.add_case(c.name, m, "intrabox");
+    }
+    if (rclcpp_inited) rclcpp::shutdown();
+#endif
     rep.emit();
     return failed ? 1 : 0;
 }

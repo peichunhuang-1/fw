@@ -131,6 +131,23 @@ private:
         std::uint64_t seen_of(std::uint64_t run) const;
         std::chrono::steady_clock::time_point eos_deadline;
         bool eos_reported = false;
+        // Loss of what never arrived (flow_mu_): the number the sender's flow state gave a while ago against the
+        // highest one that arrived. A gap between two messages that arrived is counted by receive(); this counts the
+        // messages after the last one that arrived, which no later message shows. One run of the sender, from the
+        // first flow state since subscribing (base: earlier messages are not counted here); counted: what did not
+        // arrive of (base, counted] is counted lost
+        struct Expect {
+            bool set = false;
+            std::uint64_t run = 0, base = 0, counted = 0, arrived = 0;
+            // Of the messages (from, to], how many this counted already
+            std::uint64_t counted_of(std::uint64_t from, std::uint64_t to) const {
+                const auto lo = std::max(from, base), hi = std::min(to, counted);
+                return hi > lo ? hi - lo : 0;
+            }
+            std::uint64_t prev = 0;                         // the number of the state before
+            std::chrono::steady_clock::time_point prev_at;  // when that state came
+            bool warned = false;
+        } expect;
     };
 
     struct RosOut {
@@ -215,7 +232,8 @@ private:
     // Health: /diagnostics on every change and once a second (a plain publisher: also while inactive, e.g.
     // after a stop_box stop); stop_box runs the lifecycle deactivate on a thread of its own
     void publish_diagnostics();
-    // EOS across boxes: our outputs' state on /fw/<box>/flow, the senders' states we receive
+    // EOS across boxes: our outputs' state on /fw/<box>/flow, the senders' states we receive. Published on every
+    // change and once a second, so that a receiver can count what never arrived (count_unarrived)
     void publish_flow();
     void on_flow(const std::string& source, const rclcpp::SerializedMessage& m);
     // mode: job: subscribes, then waits for the boxes that receive from this one; false: do not start
@@ -226,6 +244,14 @@ private:
     void apply_flow(const std::string& source, std::vector<std::size_t>& ended);
     bool check_eos(In& in);
     void check_eos_deadlines();
+    // flow_mu_ held: the messages of the source's last state that never arrived, counted as lost; the counts and
+    // warnings are given after it is released
+    struct Unarrived {
+        std::size_t index;
+        std::uint64_t lost;
+        std::string warning;  // empty: none
+    };
+    void count_unarrived(const std::string& source, std::vector<Unarrived>& out);
     std::mutex flow_mu_;
     std::shared_ptr<rclcpp::GenericPublisher> flow_pub_;
     std::vector<std::shared_ptr<rclcpp::GenericSubscription>> flow_subs_;

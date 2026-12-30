@@ -71,6 +71,7 @@ fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target
     fw::LoadReport report;
     report.budget = real.budget;
     report.tree_keys = real.tree_keys;
+    report.connections = real.connections;                         // the target does not change which boxes talk
     auto add = [&](fw::Diagnostic d, const std::string& target) {  // target: "" when both found it
         if (only_in) {
             only_in->resize(report.diagnostics.size());
@@ -332,6 +333,30 @@ std::string sub_files_json(const fw::GraphFile& gf) {
     return out + "]";
 }
 
+// Each cross-box connection's QoS as resolved: what the editor shows and lets the graph override
+std::string connections_json(const std::vector<fw::ConnectionQos>& cs) {
+    const auto rel = [](fw::Reliability r) {
+        return fw::json_string(r == fw::Reliability::reliable ? "reliable" : "best_effort");
+    };
+    std::string out = "[";
+    for (std::size_t i = 0; i < cs.size(); ++i) {
+        const auto& c = cs[i];
+        std::string over = "null";
+        if (c.overridden)
+            over = std::string("{\"reliability\":") +
+                   (c.overridden->reliability ? rel(*c.overridden->reliability) : "null") +
+                   ",\"depth\":" + (c.overridden->depth ? std::to_string(*c.overridden->depth) : "null") + "}";
+        out += std::string(i ? "," : "") + "{\"from\":" + fw::json_string(c.from) + ",\"to\":" + fw::json_string(c.to) +
+               ",\"from_box\":" + fw::json_string(c.from_box) + ",\"to_box\":" + fw::json_string(c.to_box) +
+               ",\"link\":" + (c.link ? fw::json_string(fw::to_string(*c.link)) : std::string("null")) +
+               ",\"reliability\":" + rel(c.reliability) + ",\"depth\":" + std::to_string(c.depth) +
+               ",\"latest\":" + (c.latest ? "true" : "false") + ",\"override\":" + over +
+               ",\"stream\":" + (c.stream ? std::to_string(*c.stream) : std::string("null")) +
+               ",\"job\":" + (c.job ? "true" : "false") + "}";
+    }
+    return out + "]";
+}
+
 std::string budget_json(const std::optional<fw::ThreadBudget>& b) {
     if (!b) return "null";
     std::string boxes;
@@ -551,6 +576,7 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
     const fw::GraphFile* graph = nullptr;      // set once the graph parsed
     std::vector<std::string> targets_checked;  // set once the load-time checks ran
     std::vector<std::string> only_in;  // per diagnostic of all: the one target that found it, or "" (all checked)
+    std::string connections = "[]";    // once the load-time checks ran
     auto finish = [&](const std::string& sha, const std::vector<fw::Diagnostic>& all, const std::string& budget,
                       const std::string& trees, const std::string& sim = "null", const std::string& robots = "[]",
                       const std::string& hardware = "[]") {
@@ -565,7 +591,7 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"sim\":" + sim + ",\"robots\":" + robots +
                ",\"hardware\":" + hardware + ",\"subgraphs\":" + (graph ? subgraphs_json(*graph) : std::string("[]")) +
                ",\"sub_files\":" + (graph ? sub_files_json(*graph) : std::string("[]")) +
-               ",\"targets_checked\":" + strings_json(targets_checked) +
+               ",\"targets_checked\":" + strings_json(targets_checked) + ",\"connections\":" + connections +
                ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
         if (!emit(out)) return 1;
         return ok ? 0 : 1;
@@ -639,6 +665,7 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
                 gf.locate(d);
                 all.push_back(std::move(d));
             }
+            connections = connections_json(report.connections);
             checked = std::move(report);
         }
     }

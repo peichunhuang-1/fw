@@ -59,6 +59,14 @@ edges:
   - { from: ekf.pose, to: ros.pose, qos: { reliability: reliable, depth: 10 } }
 ```
 
+In fw editor, select a block: its details list each of its connections to other boxes under **To other boxes**, with the QoS it travels with, which comes from its ports or from the graph's `qos:`. The `reliability` menu and the `depth` field write `qos:` on that connection, and **Default** takes it out. What the ports do not allow cannot be chosen: `best_effort` behind a `STREAM(n)` output or in a `mode: job` graph, a depth below `n`, and a depth other than 1 into a `latest` input. A target written with others (`a.out -> [b.in, c.in]`) moves to an edge of its own, because `qos:` there would apply to the others too. The QoS shows once `fw check` has read the graph.
+
+A large message, such as an image or a point cloud, travels over DDS in many UDP fragments. Over best_effort, one lost fragment loses the whole message, and nothing is sent again. Fragments are lost when the receiving socket's buffer fills, for example while the receiving process is busy. Then most messages, or all of them, can go missing. The receiving box counts them as `lost`. It counts those between two messages that did arrive, and those after the last one that did, also when none arrives at all: the sending box reports once a second how many it sent. When most of what a sender sent in that time did not arrive, the receiving box warns once in its log. Linux counts these drops in `RcvbufErrors` on the `Udp:` line of `/proc/net/snmp`. Setting the `MALLOC_*` variables yourself (see [fw_container](../reference/commands.md)) makes this more likely: each large message then costs the receiver more. For large messages, do one of these:
+
+- On one machine, use `link: shm`.
+- Make the connection reliable: override it as above, or declare `STREAM(n)` on the upstream output. A lost fragment is then sent again.
+- Give the receiving socket a larger buffer. With Cyclone DDS, the default RMW, set `CYCLONEDDS_URI` to `<CycloneDDS><Domain><Internal><SocketReceiveBufferSize min="4MB"/></Internal></Domain></CycloneDDS>`. The kernel's `net.core.rmem_max` must allow that size.
+
 Connecting an in-process type to another box is a load error; the message suggests putting the two blocks in the same box or having the upstream output a `.msg` version.
 
 ### Fast same-machine connections

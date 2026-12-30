@@ -1,6 +1,6 @@
 // The details panel of what is selected: a block's (its taps, numbers, settings, ROS names, the robot's hardware it
 // reads, binding to the world), a resource's and a group's
-import { useContext } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Icon } from "../../../shared/icons";
 import { LOOP_ID } from "../../shared/group_view";
 import type { TapSwitch } from "../../shared/live_stats";
@@ -8,10 +8,12 @@ import { blockLive, formatNs, formatRate, resourceLive, tapOf } from "../../shar
 import type {
   FileTapKind,
   GraphBlock,
+  GraphEdge,
   GraphGroup,
   GraphResource,
   HardwareEntryView,
   HardwareField as HardwareFieldView,
+  Reliability,
   TapKind,
 } from "../../shared/protocol";
 import { traceTapTarget } from "../../shared/tree_live";
@@ -492,6 +494,146 @@ function DeviceDetails({ block }: { block: GraphBlock }) {
   );
 }
 
+// Its connections to other boxes, each with the QoS it travels with as fw check resolved it, from its ports or the
+// graph's qos:. Only what the ports allow can be chosen: an output's STREAM(n) needs reliable with depth n or more, a
+// job is always reliable, and into a latest input the depth is 1
+function BlockConnections({ block }: { block: GraphBlock }) {
+  const out = (useContext(GraphContext)?.edges ?? []).filter((e) => e.source === block.id && e.crossesBoxes);
+  if (out.length === 0) return null;
+  return (
+    <div id="details-connections" className="details-live">
+      <div className="details-name">To other boxes</div>
+      {out.map((e) => (
+        <ConnectionQos key={e.id} edge={e} />
+      ))}
+    </div>
+  );
+}
+
+function ConnectionQos({ edge }: { edge: GraphEdge }) {
+  const q = edge.qos;
+  const head = (
+    <div className="stat-row">
+      <span className="details-key">out</span> {edge.sourcePort} → {edge.to}
+      {q && (
+        <span className="block-type">
+          {" "}
+          box {q.toBox}
+          {q.link ? ` · link: ${q.link}` : ""}
+        </span>
+      )}
+    </div>
+  );
+  if (!q)
+    return (
+      <div className="details-connection" data-edge-qos={edge.id}>
+        {head}
+        <div className="block-type">Its QoS shows once fw check has read the graph</div>
+      </div>
+    );
+  const over = q.override;
+  // Only what changed: the file's qos: keeps the rest, also when fw check has not read the last change yet
+  const send = (change: { reliability?: Reliability | null; depth?: number | null }) =>
+    host.postMessage({ type: "setEdgeQos", from: edge.from, to: edge.to, ...change });
+  const reliableOnly = q.job
+    ? "mode: job: every connection between boxes is reliable"
+    : q.stream !== null
+      ? `The output declares STREAM(${q.stream}): every item must arrive, so it is reliable`
+      : undefined;
+  return (
+    <div className="details-connection" data-edge-qos={edge.id}>
+      {head}
+      <div className="stat-row">
+        <label title={reliableOnly ?? "reliable: what is lost is sent again; best_effort: it is not"}>
+          <span className="details-key">reliability</span>{" "}
+          <select
+            className="details-select"
+            data-edge-reliability={edge.id}
+            value={q.reliability}
+            disabled={q.job}
+            onChange={(e) => e.target.value !== q.reliability && send({ reliability: e.target.value as Reliability })}
+          >
+            <option value="reliable">reliable</option>
+            <option value="best_effort" disabled={reliableOnly !== undefined} title={reliableOnly}>
+              best_effort
+            </option>
+          </select>
+        </label>{" "}
+        <label
+          title={
+            q.latest
+              ? "Into a latest input: only the last value is kept"
+              : q.stream !== null
+                ? `How many messages wait for the receiver: ${q.stream} or more (STREAM(${q.stream}))`
+                : "How many messages wait for the receiver"
+          }
+        >
+          <span className="details-key">depth</span>{" "}
+          {q.latest ? (
+            "1"
+          ) : (
+            <DepthInput id={edge.id} value={q.depth} min={q.stream ?? 1} onCommit={(d) => send({ depth: d })} />
+          )}
+        </label>{" "}
+        {over ? (
+          <button
+            className="tool details-change"
+            data-edge-qos-default={edge.id}
+            title="Take the graph's qos: out: the QoS its ports give"
+            onClick={() => send({ reliability: null, depth: null })}
+          >
+            Default
+          </button>
+        ) : (
+          <span className="block-type">from its ports</span>
+        )}
+      </div>
+      {q.reliability === "best_effort" && (
+        <div className="stat-note">
+          {q.latest
+            ? "best_effort into a latest input: a box that starts later may get no value"
+            : "best_effort: a lost message is not sent again, and a large one is lost whole when one of its UDP fragments is"}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// A whole number of at least min, written when it is left or Enter is pressed
+function DepthInput({
+  id,
+  value,
+  min,
+  onCommit,
+}: {
+  id: string;
+  value: number;
+  min: number;
+  onCommit: (n: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const fits = (t: string) => Number.isInteger(Number(t)) && Number(t) >= min;
+  const commit = (t: string) => {
+    if (fits(t) && Number(t) !== value) onCommit(Number(t));
+    else setText(String(value));
+  };
+  return (
+    <input
+      type="number"
+      min={min}
+      step={1}
+      className={`details-number${fits(text) ? "" : " tool-error"}`}
+      data-edge-depth={id}
+      aria-label="depth"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={(e) => commit(e.currentTarget.value)}
+      onKeyDown={(e) => e.key === "Enter" && commit(e.currentTarget.value)}
+    />
+  );
+}
+
 // Its control-loop group, and the way out of it: dragging it out of the outline only widens the outline
 function BlockGroup({ block }: { block: GraphBlock }) {
   const group = useContext(GraphContext)?.groups.find((g) => g.blocks.includes(block.id));
@@ -738,6 +880,7 @@ export function Details({ block }: { block: GraphBlock }) {
       {block.actuator && <ActuatorDetails block={block} />}
       {block.kind === "device" && <DeviceDetails block={block} />}
       <BlockGroup block={block} />
+      <BlockConnections block={block} />
       <BlockNumbers block={block} />
       <BlockFileTaps block={block} />
       {block.handlers.length === 0 && block.kind === "tree" && (

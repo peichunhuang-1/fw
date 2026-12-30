@@ -422,6 +422,20 @@ struct ThreadBudget {
     std::vector<Box> boxes;
 };
 
+// A cross-box connection as the checks resolved it (fw check --json gives them to the editor): its QoS, what the graph
+// overrides of it, and how far an override may go
+struct ConnectionQos {
+    std::string from, to;  // block.port, as the whole graph names them (a sub-graph's blocks: instance/block)
+    std::string from_box, to_box;
+    std::optional<Link> link;  // written on the connection; otherwise the run's profile decides
+    Reliability reliability = Reliability::best_effort;
+    std::size_t depth = 0;
+    bool latest = false;                    // into a latest input: transient_local, depth 1
+    std::optional<QosOverride> overridden;  // the graph's qos: on it
+    std::optional<std::size_t> stream;      // the output's STREAM(n): an override may not go below reliable, depth n
+    bool job = false;                       // mode: job: always reliable
+};
+
 struct LoadReport {
     std::vector<std::string> errors;
     std::vector<std::string> warnings;
@@ -430,6 +444,7 @@ struct LoadReport {
     // Behavior blocks' tree files (relative to graphs/): each key's type ID as the checks settled it, empty when not
     // known (fw check --json gives them to the editor)
     std::map<std::string, std::map<std::string, std::string>> tree_keys;
+    std::vector<ConnectionQos> connections;  // once the graph resolved
     bool ok() const { return errors.empty(); }
     void error(Where where, std::string message) {
         errors.push_back(message);

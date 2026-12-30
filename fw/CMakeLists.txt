@@ -409,8 +409,29 @@ if(BUILD_TESTING)
   target_link_libraries(bench_calibrate PRIVATE Threads::Threads)
   add_executable(bench_group_rt bench/bench_group_rt.cpp)  # Suite 1A: control-loop groups and their priorities
   target_link_libraries(bench_group_rt PRIVATE fw_core)
+  # Optional head-to-head comparison against ros2_control (built only when ros2_control packages are installed)
+  find_package(controller_manager QUIET)
+  find_package(realtime_tools QUIET)
+  if(TARGET fw_ros AND controller_manager_FOUND AND realtime_tools_FOUND)
+    find_package(hardware_interface REQUIRED)
+    find_package(controller_interface REQUIRED)
+    find_package(controller_manager_msgs REQUIRED)
+    find_package(lifecycle_msgs REQUIRED)
+    add_executable(bench_ros2_control bench/bench_ros2_control.cpp)
+    target_include_directories(bench_ros2_control PRIVATE ${std_msgs_INCLUDE_DIRS} ${lifecycle_msgs_INCLUDE_DIRS}
+                               ${controller_manager_msgs_INCLUDE_DIRS})
+    fw_link_unique(bench_ros2_control PRIVATE controller_manager::controller_manager
+                   hardware_interface::hardware_interface controller_interface::controller_interface
+                   realtime_tools::realtime_tools ${std_msgs_LIBRARIES} ${lifecycle_msgs_LIBRARIES}
+                   ${controller_manager_msgs_LIBRARIES} Threads::Threads)
+  endif()
   add_executable(bench_intrabox bench/bench_intrabox.cpp)  # Suite 1B: connections inside one box
   target_link_libraries(bench_intrabox PRIVATE fw_core)
+  if(TARGET fw_ros)
+    target_include_directories(bench_intrabox PRIVATE ${std_msgs_INCLUDE_DIRS})
+    fw_link_unique(bench_intrabox PRIVATE fw_ros ${std_msgs_LIBRARIES})
+    target_compile_definitions(bench_intrabox PRIVATE FW_BENCH_ROS)
+  endif()
   # Suite 2A: memory of large data inside one box; with fw::Image when fw_image is built
   # Suite 3A: a box's start, stage by stage; it loads block libraries of 1, 10 and 50 blocks made here
   foreach(n 1 10 50)
