@@ -74,7 +74,7 @@ edges:
 
 框架以信封上的時間戳記進行 `sync` 配對與延遲統計。ROS 訊息內的 `header.stamp` 屬於訊息內容，框架在圖內不會讀取或修改它；只有在 ROS 邊界上才依設定互相轉換（[ROS topic](boxes-ros.md#ros-topic)）。
 
-時鐘一律使用 ROS 2 的時鐘。重播 mcap 檔時設定 `use_sim_time: true`，計時器與時間戳記即依錄製時的時間前進。
+時鐘一律使用 ROS 2 的時鐘。重播 mcap 檔時設定 `use_sim_time: true`，計時器與時間戳記即依錄製時的時間前進。在 fw editor 中，不選取任何東西時打開右上角的 **Details** 列，就是圖本身的設定，`use_sim_time` 在那裡勾選。
 
 ## 執行緒與重入
 

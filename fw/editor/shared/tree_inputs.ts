@@ -1,5 +1,4 @@
-// A tree input's modes and a queue's policies: the tree page lists them, the extension's questions ask them
-// (tree_header.ts)
+// A tree input's modes: the tree page lists them, the extension's questions ask them (tree_header.ts)
 
 export type InputMode = "trigger" | "latest" | "sync" | "wake";
 export const INPUT_MODES: { value: InputMode; label: string; description: string }[] = [
@@ -15,9 +14,3 @@ export const INPUT_MODES: { value: InputMode; label: string; description: string
 export const isInputMode = (m: string | null): m is InputMode => INPUT_MODES.some((c) => c.value === m);
 // A trigger or wake input needs its queue (the framework does not choose how many may wait)
 export const queued = (mode: string | null) => mode === "trigger" || mode === "wake";
-
-export type QueuePolicy = "drop_oldest" | "drop_newest";
-export const POLICIES: { value: QueuePolicy; label: string; description: string }[] = [
-  { value: "drop_oldest", label: "drop_oldest", description: "a full queue drops its oldest item" },
-  { value: "drop_newest", label: "drop_newest", description: "a full queue drops the item that arrives" },
-];

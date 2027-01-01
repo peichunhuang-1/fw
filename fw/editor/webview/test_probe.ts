@@ -152,6 +152,8 @@ export async function answerProbe(probe: Probe): Promise<unknown> {
       return first?.getAttribute(probe.name) ?? null;
     case "attrs":
       return Array.from(all, (e) => e.getAttribute(probe.name));
+    case "value":
+      return first && "value" in first ? first.value : null;
     case "rect": {
       const r = first?.getBoundingClientRect();
       return r ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;

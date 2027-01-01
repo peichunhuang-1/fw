@@ -473,7 +473,8 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 | `x-fw-clause` | 對應的子句 |
 | `x-fw-kinds` | 這個鍵適用的 kind |
 | `x-fw-when` | 只在這些條件成立時適用：同一個物件其他鍵的值，或 spec 裡某個路徑（以 `/` 開頭）的值。例如 `queue` 只用於 `role` 是 trigger 或 sync 的輸入 |
-| `x-fw-values` | 列舉的每個值：說明，以及它適用的 kind 與條件 |
+| `x-fw-why` | `x-fw-when` 的某個條件不成立時，為什麼不能用：編輯器把它變灰並寫出這句，沒有這個註記的就不顯示。例如 `sync_exact` 為 true 時的 `sync_slop` |
+| `x-fw-values` | 列舉的每個值：說明，以及它適用的 kind、條件與原因（同上）。型別的鍵則列出 `fw types` 沒有的型別，例如資源的 `fw/File` |
 | `x-fw-types` | 依 kind 列出收哪些型別：型別 ID，或 `params`（FW_PARAMS 結構）、`message`（`.msg`）、`wire`（能跨框的型別）、`srv`（`.srv`）、`service`（`.srv` 或專案自己的服務 struct） |
 
 ## 嚴格與不完整

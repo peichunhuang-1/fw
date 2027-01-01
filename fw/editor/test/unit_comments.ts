@@ -36,6 +36,7 @@ import {
   setInstance,
   setOnError,
   setPlayedFiles,
+  setQueue,
   setResourceKey,
   setRobot,
   setRosKey,
@@ -68,6 +69,12 @@ boxes:
         algorithm: fw/Gate   #@gate
         #@gate
         init: { when: true }
+        queue:   #@gate,queue
+          #@gate,queued-in
+          in: 4   #@gate,queued-in
+          d:   #@gate,queued-d
+            depth: 8   #@gate,queued-d
+            policy: drop_newest   #@gate,queued-d
       wheels: { device: WheelBus, sim: { speeds: joints } }   #@wheels
       goal: { ros: goal_in, topics: { goal: /goal } }   #@goal
     resources:
@@ -111,7 +118,9 @@ boxes:
   sense: { workers: 2,   #@sense
     blocks: { cam: { driver: Stereo },   #@cam
       gate: { algorithm: fw/Gate,   #@gate
-        init: { when: true } },
+        init: { when: true },   #@gate
+        queue: { in: 4,   #@gate,queued-in
+          d: { depth: 8, policy: drop_newest } } },   #@gate
       wheels: { device: WheelBus, sim: { speeds: joints } },
       goal: { ros: goal_in, topics: { goal: /goal } } },
     resources: { map: { type: sample/Counts } } }   #@sense
@@ -128,6 +137,9 @@ probes: { chain: [gate.out, cam] }   #@chain
 ports: { inputs: { cmd: { to: motor.cmd } },   #@cmd
   outputs: { o: { from: gate.out } } }
 `;
+
+// One edit, then another on what it gives
+const then = (r: EditResult, next: (text: string) => EditResult): EditResult => ("error" in r ? r : next(r.text));
 
 // [what it does, the edit, the names it takes out]
 const CASES: [string, (t: string) => EditResult, string[]][] = [
@@ -168,10 +180,10 @@ const CASES: [string, (t: string) => EditResult, string[]][] = [
   ["setEdgeQos on a { from, to }", (t) => setEdgeQos(t, "cam.right", "gate.d", { reliability: null, depth: 4 }), []],
   [
     "setEdgeQos, then taken out",
-    (t) => {
-      const r = setEdgeQos(t, "cam.right", "gate.d", { reliability: "best_effort", depth: 4 });
-      return "error" in r ? r : setEdgeQos(r.text, "cam.right", "gate.d", { reliability: null, depth: null });
-    },
+    (t) =>
+      then(setEdgeQos(t, "cam.right", "gate.d", { reliability: "best_effort", depth: 4 }), (set) =>
+        setEdgeQos(set, "cam.right", "gate.d", { reliability: null, depth: null }),
+      ),
     [],
   ],
   ["setTap on", (t) => setTap(t, "output", "gate.out", "publish", true), []],
@@ -196,6 +208,19 @@ const CASES: [string, (t: string) => EditResult, string[]][] = [
   ["setHardwareMap", (t) => setHardwareMap(t, "pid", "max_speed", "max_motor"), []],
   ["addSimBlock", (t) => addSimBlock(t, "sense", "truth", "pose", "truth/base_link"), []],
   ["setSimTime", (t) => setSimTime(t), []],
+  ["setSimTime, then off", (t) => then(setSimTime(t), (on) => setSimTime(on, false)), []],
+  ["setQueue on a block with none", (t) => setQueue(t, "pid", "x", { depth: 4, policy: "drop_newest" }), []],
+  ["setQueue on another input", (t) => setQueue(t, "gate", "e", { depth: 4 }), []],
+  ["setQueue on a depth", (t) => setQueue(t, "gate", "in", { depth: 2 }), []],
+  ["setQueue on a depth, with a policy", (t) => setQueue(t, "gate", "in", { depth: 4, policy: "drop_newest" }), []],
+  ["setQueue on a map", (t) => setQueue(t, "gate", "d", { depth: 2, policy: "drop_oldest" }), []],
+  ["setQueue on a map, its policy out", (t) => setQueue(t, "gate", "d", { depth: 8, policy: null }), ["queued-d"]],
+  ["setQueue off", (t) => setQueue(t, "gate", "d", null), ["queued-d"]],
+  [
+    "setQueue off, the last one",
+    (t) => then(setQueue(t, "gate", "d", null), (one) => setQueue(one, "gate", "in", null)),
+    ["queue", "queued-d", "queued-in"],
+  ],
   ["setPlayedFiles", (t) => setPlayedFiles(t, "cam", ["a.mcap"]), []],
   ["retargetTaps", (t) => retargetTaps(t, (_, n) => (n === "gate.out" ? "gate.o2" : null)), []],
   ["addProbeEntries", (t) => addProbeEntries(t, "chain", ["pid"]), []],

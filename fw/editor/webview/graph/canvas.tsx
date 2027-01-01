@@ -51,7 +51,15 @@ import {
   SelectionContext,
   TargetContext,
 } from "./contexts";
-import { Details, GroupDetails, HardwareMap, ResourceDetails, SimBinding, SubgraphProbes } from "./details";
+import {
+  Details,
+  GraphSettings,
+  GroupDetails,
+  HardwareMap,
+  ResourceDetails,
+  SimBinding,
+  SubgraphProbes,
+} from "./details";
 import { host } from "./host";
 import type { Held } from "./layout";
 import {
@@ -570,13 +578,11 @@ export function Canvas({
     only !== null && only.id === detailsFor && only.type === "loop"
       ? (graph.groups.find((g) => g.id === loopGroup(only.id)) ?? null)
       : null;
-  // A sub-graph's probes show when nothing is selected
-  const probesShown =
-    Boolean(graph.subgraph) &&
-    Object.keys(graph.probes ?? {}).length > 0 &&
-    !nodes.some((n) => n.selected) &&
-    selectedBoxes.size === 0 &&
-    selectedGroups.size === 0;
+  // With nothing selected: the graph's own settings (not in a group's tab, which shows a part of it), or a sub-graph's
+  // probes
+  const nothing = !nodes.some((n) => n.selected) && selectedBoxes.size === 0 && selectedGroups.size === 0;
+  const settingsShown = nothing && focus === null && graph.simTime !== undefined;
+  const probesShown = nothing && Boolean(graph.subgraph) && Object.keys(graph.probes ?? {}).length > 0;
 
   // A clicked line, and what the mouse is on or else what is selected; see focusOf. A node with no edges brings
   // nothing forward and dims nothing.
@@ -904,9 +910,14 @@ export function Canvas({
                         </div>
                       )}
                     </div>
-                    {(onlyBlock || onlyResource || onlyGroup || onlyLoop || probesShown) && (
+                    {(onlyBlock || onlyResource || onlyGroup || onlyLoop || settingsShown || probesShown) && (
                       <DetailsFold
-                        name={onlyBlock?.label ?? onlyResource?.id ?? (onlyGroup ?? onlyLoop)?.id ?? "Probes"}
+                        name={
+                          onlyBlock?.label ??
+                          onlyResource?.id ??
+                          (onlyGroup ?? onlyLoop)?.id ??
+                          (settingsShown ? "Graph" : "Probes")
+                        }
                         folded={detailsFolded}
                         fold={setDetailsFolded}
                       >
@@ -915,6 +926,7 @@ export function Canvas({
                         {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
                         {onlyResource && <ResourceDetails resource={onlyResource} />}
                         {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
+                        {settingsShown && <GraphSettings />}
                         {probesShown && <SubgraphProbes />}
                       </DetailsFold>
                     )}

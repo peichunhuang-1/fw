@@ -58,6 +58,10 @@ What fw is and where things are: [README.md](README.md). Read these before chang
 Rules that are easy to miss:
 
 - A change users can see changes `fw/docs/` too, in both languages, page for page.
+- Every change to a feature or to the UI: check whether the step-by-step tutorial and the docs about that UI
+  need updating, and update them. The tutorial is in `~/Desktop/code/tutorial` for now (the maintainer's own git:
+  edit it, never commit there); it is to move into `fw/docs/`. Look for its notes (⚠️, 📝, 💡) and screenshots
+  that describe what changed; `docs/plans/2026-12-26-plan-small-fixes.md` maps each small fix to its notes.
 - A test that fails now and then is a bug: write a note in `docs/plans/issues/` and a row in
   `docs/plans/framework/07-08-risks-open-items.md` before fixing it, and reproduce it under load
   (`fw/docker/stress.sh`). A fix of a race comes with a test that fails without it.

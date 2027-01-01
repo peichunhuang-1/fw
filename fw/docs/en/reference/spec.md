@@ -473,7 +473,8 @@ Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-1
 | `x-fw-clause` | Its clause |
 | `x-fw-kinds` | The kinds the key applies to |
 | `x-fw-when` | It applies only when these hold: the values of other keys of the same object, or of a path of the spec (starting with `/`). `queue`, for example, is only for an input whose `role` is trigger or sync |
-| `x-fw-values` | Each value of an enum: what it is, and the kinds and conditions it is for |
+| `x-fw-why` | Why it cannot be used when one of the conditions of `x-fw-when` does not hold: the editor shows it greyed with this text, and does not show one without the note. `sync_slop` while `sync_exact` is true, for example |
+| `x-fw-values` | Each value of an enum: what it is, and the kinds, conditions and reasons (as above) it is for. Of a type key, the types `fw types` does not list, such as a resource's `fw/File` |
 | `x-fw-types` | By kind, the types it takes: a type ID, or `params` (a FW_PARAMS structure), `message` (a `.msg`), `wire` (a type that can cross boxes), `srv` (a `.srv`), `service` (a `.srv` or a service struct of the project's own) |
 
 ## Strict and incomplete

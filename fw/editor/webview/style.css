@@ -1251,7 +1251,8 @@ body,
   border-color: var(--ui-error);
 }
 
-.details-connection + .details-connection {
+.details-connection + .details-connection,
+.details-input + .details-input {
   margin-top: var(--sp-2);
 }
 
@@ -1387,7 +1388,8 @@ body,
   margin-top: 2px;
 }
 
-.tap-switch {
+.tap-switch,
+.details-check {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
@@ -1395,7 +1397,8 @@ body,
   cursor: pointer;
 }
 
-.tap-switch input {
+.tap-switch input,
+.details-check input {
   margin: 0;
   accent-color: var(--ui-accent);
 }

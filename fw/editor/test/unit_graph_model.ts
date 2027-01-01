@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
+import type { SubgraphInfo } from "../shared/subgraph_info";
 import { emptyGraphText } from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
 import { readManifest } from "../src/manifest";
@@ -293,6 +294,113 @@ test("only blocks in two boxes count as crossing; a block's handlers come from t
   assert.equal(g.blocks[1]!.threads, 5, "the graph's override");
   assert.equal(g.blocks[0]!.reentrant, true);
   assert.deepEqual(g.blocks[0]!.handlers[0]!.uses, [{ port: "b", optional: true }]);
+});
+
+// Inputs that wait in a queue and inputs that no block feeds, and what can feed them
+const port = (name: string, type: string, more: object = {}) => ({ name, type, ...more });
+const block = (name: string, kind: string, inputs: object[], outputs: object[] = [], more: object = {}) => ({
+  ...{ name, kind, inputs, outputs, calls: [], serves: [], resources: [], handlers: [], ...more },
+});
+const INPUTS = readManifest(
+  JSON.stringify({
+    fw_manifest: 2,
+    packages: [
+      {
+        package: "p",
+        blocks: [
+          block(
+            "Slam",
+            "algorithm",
+            [
+              port("scan", "a/Scan", { trigger: "trigger", queue: { depth: 4, policy: "drop_newest" } }),
+              port("odom", "a/Odom", { trigger: "trigger", queue: null }),
+              port("left", "a/Image", { trigger: "sync" }),
+              port("map", "a/Map", { trigger: "latest" }),
+              port("params", "p/SlamParams", { trigger: "latest", params: "p::SlamParams" }),
+              port("robot", "p/Wheels", { trigger: "latest", params: "p::Wheels" }),
+              port("tf", "fw/TfBuffer", { trigger: "latest" }),
+            ],
+            [port("pose", "a/Odom", { stream: 16 })],
+          ),
+          block("bag", "driver", [port("params", "fw/McapPlay", { params: "fw::ros::McapPlay", trigger: "latest" })]),
+          block("maps", "fs_plugin", [], [port("map", "a/Map")], { prefix: "maps" }),
+          block("odoms", "fs_plugin", [], [port("odom", "a/Odom", { stream: 32 })], { prefix: "odoms" }),
+          block("odom_out", "ros_output", [port("odom", "a/Odom", { trigger: "trigger" })]),
+        ],
+        params: [
+          { type: "p::SlamParams", fields: [] },
+          { type: "p::Wheels", hardware: true, fields: [] },
+        ],
+      },
+    ],
+    builtin: [],
+  }),
+);
+function inputsOf(blocks: string, edges = "", subgraphs: SubgraphInfo[] = [], inSubgraph = false) {
+  assert.ok(typeof INPUTS !== "string", String(INPUTS));
+  const r = parseGraph(`${HEAD}${blocks}edges: [${edges}]\n`, INPUTS, {}, [], null, [], [], subgraphs, inSubgraph);
+  assert.ok(r.graph, r.error ?? "");
+  const of = new Map(r.graph.blocks.map((b) => [b.id, new Map(b.inputs.map((p) => [p.name, p]))]));
+  return (at: string) => of.get(at.split(".")[0]!)!.get(at.split(".")[1]!)!;
+}
+
+test("an input's queue, and what gives it: the graph, its block's QUEUE, the STREAM(n) that feeds it, or fw", () => {
+  const SLAM = "      a: { algorithm: Slam }\n";
+  const alone = inputsOf(SLAM);
+  const own = { depth: 4, policy: "drop_newest", from: "block" };
+  const usual = { depth: 1, policy: "drop_oldest", from: "default" };
+  assert.deepEqual(alone("a.scan").queue, { ...own, without: own });
+  assert.deepEqual(alone("a.odom").queue, { ...usual, without: usual });
+  assert.equal(alone("a.left").queue?.depth, 10, "a sync input");
+  for (const p of ["map", "params", "robot", "tf"]) assert.equal(alone(`a.${p}`).queue, undefined, `${p} is latest`);
+
+  const fed = inputsOf(`${SLAM}      b: { algorithm: Slam }\n`, "b.pose -> a.odom, b.pose -> a.scan");
+  const stream = { depth: 16, policy: "drop_oldest", from: "stream", of: "b.pose" };
+  assert.deepEqual(fed("a.odom").queue, { ...stream, without: stream });
+  assert.deepEqual(fed("a.scan").queue, { ...own, without: own }, "its QUEUE comes before the STREAM(n)");
+  assert.equal(inputsOf(SLAM, "odoms://x.csv -> a.odom")("a.odom").queue?.depth, 32, "a plugin's STREAM(n)");
+
+  const over = inputsOf("      a: { algorithm: Slam, queue: { scan: 9, odom: { depth: 3, policy: drop_newest } } }\n");
+  assert.deepEqual(over("a.scan").queue, { depth: 9, policy: "drop_newest", from: "graph", without: own });
+  assert.deepEqual(over("a.odom").queue, { depth: 3, policy: "drop_newest", from: "graph", without: usual });
+
+  // Through a sub-graph: an instance's output has the STREAM(n) of the inner one; in the sub-graph's own file, what its
+  // port is connected to is another file's
+  const nav: SubgraphInfo = {
+    ...{ ref: "nav.subgraph.yaml", file: null, package: null, description: "", blocks: 1, problem: null },
+    ...{ inputs: [], calls: [], serves: [], resources: [], sim: [] },
+    outputs: [{ name: "out", type: "a/Odom", inner: ["x.pose"], stream: 16 }],
+  };
+  const placed = inputsOf(`${SLAM}      n: { subgraph: nav.subgraph.yaml }\n`, "n.out -> a.odom", [nav])("a.odom");
+  assert.deepEqual(placed.queue, { ...stream, of: "n.out", without: { ...stream, of: "n.out" } });
+  const inner = inputsOf(`${SLAM}ports: { inputs: { in: { to: a.odom } } }\n`, "", [], true)("a.odom").queue!;
+  assert.deepEqual([inner.depth, inner.without.from, inner.without.of], [1, "port", "port://in"]);
+  const ros = inputsOf("      o: { ros: odom_out }\n");
+  assert.equal(ros("o.odom").queue, undefined, "a ROS output has none that the graph can set");
+});
+
+test("an input that no block feeds says what does; a latest one whose type a file has says which files", () => {
+  const SLAM = "      a: { algorithm: Slam }\n";
+  const at = inputsOf(SLAM);
+  const sources = ["params", "robot", "tf", "map", "scan"].map((p) => at(`a.${p}`).source?.tag);
+  assert.deepEqual(sources, ["params", "hardware", "tf", undefined, undefined]);
+  assert.equal(at("a.params").source?.from, "config://");
+  assert.deepEqual(at("a.map").files, ["maps://"]);
+  assert.equal(at("a.odom").files, undefined, "a trigger input waits for data, not for a file");
+  assert.equal(inputsOf(SLAM, "maps://x.pgm -> a.map")("a.map").files, undefined, "connected: nothing to say");
+});
+
+test("a graph's use_sim_time, and the mcap driver that keeps it on; a sub-graph has none of its own", () => {
+  assert.ok(typeof INPUTS !== "string");
+  const time = (text: string, subgraph = false) =>
+    parseGraph(text, INPUTS as Exclude<typeof INPUTS, string>, {}, [], null, [], [], [], subgraph).graph!.simTime;
+  const SLAM = `${HEAD}      a: { algorithm: Slam }\n`;
+  const BAG = `${HEAD}      play: { driver: bag }\n`;
+  assert.deepEqual(time(SLAM), { on: false, fixed: null });
+  assert.deepEqual(time(`use_sim_time: true\n${SLAM}`), { on: true, fixed: null });
+  assert.match(time(`use_sim_time: true\n${BAG}`)!.fixed!, /^play plays a recording/);
+  assert.equal(time(BAG)!.on, false, "not written yet: it can be turned on");
+  assert.equal(time(SLAM, true), undefined);
 });
 
 test("resources are nodes, whichever box or none, and only what fits one is an edge to it", () => {

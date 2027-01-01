@@ -419,7 +419,12 @@ const message = (text: string, ...rest: unknown[]) =>
   );
 
 export const window = {
-  tabGroups: { all: [{ viewColumn: ViewColumn.One }], activeTabGroup: { activeTab: tab } },
+  tabGroups: {
+    all: [{ viewColumn: ViewColumn.One, tabs: [] }],
+    activeTabGroup: { activeTab: tab },
+    onDidChangeTabs: nothing,
+    onDidChangeTabGroups: nothing,
+  },
   activeTextEditor: undefined,
   showInformationMessage: message,
   showWarningMessage: message,
@@ -459,6 +464,7 @@ export const window = {
     return nothing();
   },
   registerTreeDataProvider: nothing,
+  registerWebviewPanelSerializer: nothing,
   showTextDocument: (document: TextDocument) =>
     Promise.resolve({ document, selection: new Selection(0, 0, 0, 0), revealRange() {} }),
   withProgress: (_options: unknown, task: (progress: unknown, cancel: unknown) => unknown) =>

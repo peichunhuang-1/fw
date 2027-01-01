@@ -141,8 +141,14 @@ const counts = new Map<string, number>(); // what the page asked for, and how of
 const count = (what: string) => counts.set(what, (counts.get(what) ?? 0) + 1);
 let blocks: string[] = []; // that the page was told of and that stand outside groups: each has to be on it
 
+const kept = new Map<string, unknown>();
 activate({
   subscriptions: [],
+  workspaceState: {
+    keys: () => [...kept.keys()],
+    get: (key: string) => kept.get(key),
+    update: async (key: string, value: unknown) => void (value === undefined ? kept.delete(key) : kept.set(key, value)),
+  },
   extensionUri: standin.Uri.file(editor),
   extension: { packageJSON: packageJson },
   extensionMode: standin.ExtensionMode.Production,

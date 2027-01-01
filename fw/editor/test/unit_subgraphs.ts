@@ -90,6 +90,7 @@ test("a placed sub-graph is one folded node with the ports its file exposes, typ
     const typed = (ps: { name: string; type: string | null }[]) => ps.map((p) => `${p.name}:${p.type}`);
     assert.deepEqual(typed(info.inputs), ["goal:a/G"]);
     assert.deepEqual(typed(info.outputs), ["route:a/O"]);
+    assert.equal(info.outputs[0]!.stream, 8);
     assert.deepEqual(typed(info.resources), ["map:a/M"]);
     assert.deepEqual(typed(info.calls), ["ask:a/Q -> a/R"]);
     assert.deepEqual(typed(info.serves), ["answer:a/Q -> a/R"]);
@@ -97,6 +98,7 @@ test("a placed sub-graph is one folded node with the ports its file exposes, typ
     const outer = readSubgraphInfo("pkg://nav_pkg/outer.subgraph.yaml", graphs, null, [prefix], m);
     assert.equal(outer.package, "nav_pkg");
     assert.deepEqual(typed(outer.outputs), ["out:a/O"]); // through the nested one, found next to it
+    assert.equal(outer.outputs[0]!.stream, 8);
     assert.match(readSubgraphInfo("loop.subgraph.yaml", graphs, null, [], m).problem ?? "", /^$/); // the file itself reads
     const loopInner = readSubgraphInfo(
       "loop.subgraph.yaml",

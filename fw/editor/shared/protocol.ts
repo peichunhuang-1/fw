@@ -1,6 +1,8 @@
 // What the extension host and the page in the webview say to each other
+import type { InputSource } from "./input_source";
 import type { LiveSample, TapRefused, TapSwitch } from "./live_stats";
 import type { ParamsResult, ParamsUnit, PendingGroup } from "./pending_view";
+import type { InputQueue, QueuePolicy } from "./queues";
 
 export type TapKind = "output" | "resource" | "trace" | "key";
 
@@ -42,6 +44,9 @@ export interface GraphPort {
   // An output of a block only in the world: the fw types its message decodes into (their .msg form is it). An input
   // of one of them takes it, as fw check's sim target gives the port the type of the inputs it feeds
   decodes?: string[];
+  queue?: InputQueue; // of a trigger or sync input of a block that the graph can give one: what it has, and from where
+  source?: InputSource; // what gives an input its value, where that is not a block
+  files?: string[]; // the filesystem plugins' prefixes that can feed an input (maps://), while nothing is connected to it
 }
 
 // A FW_HARDWARE input's field and, once fw check read the robot's hardware, how the robot fills it
@@ -289,6 +294,8 @@ export interface GraphView {
   world: GraphWorld; // its robot, for both targets; none: not chosen yet
   // A sub-graph file: it drives no robot of its own, so no robot node; the graph that places it does
   subgraph?: boolean;
+  // Its use_sim_time; fixed: why it has to stay on. Not of a sub-graph: its time is that of the graph that places it
+  simTime?: { on: boolean; fixed: string | null };
   // A sub-graph's probes as its file writes them (a sub-graph's view only): name -> block.port or block (a trace)
   probes?: Record<string, string[]>;
   // Why this file is shown only (an installed package's sub-graph); absent: it can be edited
@@ -452,6 +459,9 @@ export type FromWebview =
   // A connection's qos: in the graph: a field left out stays as written, null takes it out (with both, the QoS its
   // ports give)
   | { type: "setEdgeQos"; from: string; to: string; reliability?: Reliability | null; depth?: number | null }
+  // An input's queue: in the graph: no policy leaves it as written, null is the block's own; queue null takes it out
+  | { type: "setQueue"; node: string; port: string; queue: { depth: number; policy?: QueuePolicy | null } | null }
+  | { type: "setSimTime"; on: boolean }
   // What a ROS boundary block or an mcap driver is bound to: the one named, or with none what is not written yet
   | { type: "bindRos"; node: string; name: RosName | null }
   // A resource's option from its details: asked for by the host, as the option needs
@@ -467,6 +477,7 @@ export type Probe =
   | { action: "style"; selector: string; property: string }
   | { action: "attr"; selector: string; name: string }
   | { action: "attrs"; selector: string; name: string } // of each one found
+  | { action: "value"; selector: string } // what a field holds
   | { action: "rect"; selector: string } // where it is on the page
   | { action: "hover"; selector: string }
   | { action: "unhover"; selector: string }

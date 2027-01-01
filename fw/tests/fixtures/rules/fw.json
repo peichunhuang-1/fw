@@ -649,6 +649,244 @@
       "ros": null
      },
      {
+      "name": "JointPair",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "a",
+        "type": "sensor_msgs/msg/JointState",
+        "trigger": "sync",
+        "inout": false,
+        "queue": null,
+        "coalesce": false,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       },
+       {
+        "name": "b",
+        "type": "sensor_msgs/msg/JointState",
+        "trigger": "sync",
+        "inout": false,
+        "queue": null,
+        "coalesce": false,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "JointPair",
+        "kind": "data",
+        "triggers": [
+         "a",
+         "b"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "watches_file": false,
+      "ros": null
+     },
+     {
+      "name": "JointQueue",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "x",
+        "type": "sensor_msgs/msg/JointState",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": {
+         "depth": 4,
+         "policy": "drop_newest"
+        },
+        "coalesce": false,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "JointQueue",
+        "kind": "data",
+        "triggers": [
+         "x"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "watches_file": false,
+      "ros": null
+     },
+     {
+      "name": "JointSink",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "x",
+        "type": "sensor_msgs/msg/JointState",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "coalesce": false,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "JointSink",
+        "kind": "data",
+        "triggers": [
+         "x"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "watches_file": false,
+      "ros": null
+     },
+     {
+      "name": "Joints",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [],
+      "outputs": [
+       {
+        "name": "joints",
+        "type": "sensor_msgs/msg/JointState",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       },
+       {
+        "name": "burst",
+        "type": "sensor_msgs/msg/JointState",
+        "stream": 8,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "Joints",
+        "kind": "period",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": {
+         "period_ns": 5000000,
+         "catchup": false
+        },
+        "uses": [],
+        "emits": [
+         "joints",
+         "burst"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "watches_file": false,
+      "ros": null
+     },
+     {
       "name": "Periodic",
       "kind": "algorithm",
       "bt_kind": "none",
@@ -1087,6 +1325,10 @@
    ]
   },
   "groups.yaml": {
+   "sim": null,
+   "robots": []
+  },
+  "queues.yaml": {
    "sim": null,
    "robots": []
   },

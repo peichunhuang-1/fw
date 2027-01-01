@@ -39,6 +39,7 @@ import { readPackageName } from "./library_model";
 import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
 import type { Asker, LeafKind, TypeRow } from "./new_block";
 import { readTypes } from "./new_block";
+import { inTestReach } from "./testing";
 import type { KeyParams, PortRef } from "./tree_edits";
 import {
   addEntry,
@@ -1591,7 +1592,7 @@ export class TreeEditor implements vscode.CustomTextEditorProvider {
       `img-src ${webview.cspSource} data:`,
     ].join("; ");
     const file = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(dist, name));
-    const testing = this.context.extensionMode === vscode.ExtensionMode.Test;
+    const testing = inTestReach(this.context);
     return `<!doctype html>
 <html lang="en">
 <head>

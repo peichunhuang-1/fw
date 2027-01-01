@@ -2,6 +2,7 @@
 // a struct. No VS Code and no fw: the answers and the schema here are as fw gives them, only shorter.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { defaultQueue, queueInWords } from "../shared/queues";
 import {
   changeGroup,
   fieldIsNumber,
@@ -22,11 +23,14 @@ import type { HandlerRow, HandlerTable } from "../shared/spec_handlers";
 import {
   addHandler,
   asFunction,
+  backToOperator,
+  bringsHandler,
   changeHandler,
   fitHandlers,
   handlerPath,
   handlerRows,
   handlerTable,
+  operatorHint,
   optionalToUses,
   periodOf,
   removeHandler,
@@ -252,6 +256,31 @@ test("a row goes with what brings it, before fw has answered; the others are the
   assert.deepEqual(cleanupSpecForSend(none, SCHEMA).handlers, [], "and fw is told so");
 });
 
+test("what brings a handler is known before fw answers for it, also when the check finds an error first", () => {
+  const block = (more: Spec): Spec => ({ kind: "algorithm", name: "B", form: "class", ...more });
+  const input = (role?: string, name = "in"): Spec => ({ inputs: [{ name, type: F64, ...(role ? { role } : {}) }] });
+  assert.equal(bringsHandler(block({})), false, "a class with nothing");
+  assert.equal(bringsHandler(block(input("latest"))), false, "a latest input starts nothing");
+  assert.equal(bringsHandler(block({ outputs: [{ name: "o", type: F64 }] })), false, "nor does an output");
+  // fw stops at the lone sync input, and gives no rows: not for the trigger input beside it either
+  const lone = block({ inputs: [...(input("sync").inputs as Spec[]), ...(input("trigger", "in1").inputs as Spec[])] });
+  assert.deepEqual(handlerRows(lone, null), []);
+  for (const spec of [
+    lone,
+    block(input("sync")),
+    block(input()), // trigger is the role of an input that gives none
+    block(input("trigger", "")), // its name is being typed
+    block({ period: { period: 20_000_000 } }),
+    block({ calls: [{ name: "c", type: "x/srv/Y" }] }),
+    block({ serves: [{ name: "s", type: "x/srv/Y" }] }),
+    { kind: "device", name: "D", outputs: [{ name: "o", type: F64 }] },
+    { kind: "fs_plugin", name: "F", inputs: [{ name: "w", type: F64 }] },
+    { kind: "bt_condition", name: "C" },
+  ]) {
+    assert.equal(bringsHandler(spec), true, JSON.stringify(spec));
+  }
+});
+
 test("a handler is added next to fw's own ones, which then stay as they are", () => {
   const more = addHandler(DEVICE, DEVICE_TABLE, "activate");
   assert.deepEqual(more.handlers, [{ kind: "configure" }, { kind: "cleanup" }, { kind: "activate" }]);
@@ -393,6 +422,129 @@ test("a period is the block's, or its period handler's once that is the spec's o
   assert.deepEqual(keys(withPeriod(timed, undefined), t), []);
 });
 
+test("a function that nothing starts yet has a row; a class, and what fw has refused since, have none", () => {
+  const empty: Spec = { fw_spec: "1.3", kind: "algorithm", name: "New", inputs: [], outputs: [] };
+  const t = table(answer("function", [{ kind: "period", method: "New", always: true }], { New: {} }));
+  assert.deepEqual(keys(empty, t), ["period"], "the function itself");
+  assert.deepEqual(keys({ ...empty, form: "class" }, t), [], "a class has no handler until something starts it");
+  assert.deepEqual(keys({ ...empty, outputs: [{ name: "o", type: F64, device: true }] }, t), [], "nor has an actuator");
+  // A class whose period goes: no row is left, and the table says so
+  const timed: Spec = { ...empty, form: "class", period: { period: 5 } };
+  const answered = table(
+    answer("class", [{ kind: "period", method: "operator()", period: 5, always: true }], { "operator()": {} }),
+  );
+  assert.deepEqual(keys(timed, answered), ["period"]);
+  assert.deepEqual(keys(withPeriod(timed, undefined), answered), []);
+  // A device that has lost its last output has nothing to read
+  assert.deepEqual(keys({ ...DEVICE, outputs: [] }, DEVICE_TABLE), ["configure", "cleanup"]);
+});
+
+// ---- operator() ----
+
+// A class of two trigger inputs, each with its handler, as the user changes one of them
+const TWO: Spec = {
+  fw_spec: "1.3",
+  kind: "algorithm",
+  name: "Two",
+  form: "class",
+  inputs: [
+    { name: "a", type: F64, role: "trigger" },
+    { name: "c", type: F64, role: "trigger" },
+    { name: "b", type: F64, role: "latest" },
+  ],
+  outputs: [{ name: "o", type: F64 }],
+};
+const TAKES_ALL = { uses: [{ port: "b" }], emits: ["o"] };
+const TWO_TABLE = table(
+  answer(
+    "class",
+    (["a", "c"] as const).map((port) => ({
+      kind: "data",
+      method: `on_${port}`,
+      triggers: [port],
+      ...TAKES_ALL,
+      always: true,
+    })),
+    { on_a: { b: ["uses", "optional"], o: ["emits"] }, on_c: { b: ["uses", "optional"], o: ["emits"] } },
+    NOT_BY_PORTS,
+  ),
+);
+const without = (spec: Spec, port: string): Spec =>
+  fitHandlers({ ...spec, inputs: (spec.inputs as Spec[]).filter((p) => p.name !== port) });
+const named = (spec: Spec, key: string, method: string | undefined): Spec =>
+  changeHandler(spec, TWO_TABLE, row(spec, TWO_TABLE, key), (h) => {
+    const { method: _method, ...rest } = h;
+    return method ? { ...rest, method } : rest;
+  });
+
+test("the last handler left goes back to operator() when it was not named, or has fw's name", () => {
+  const optional = toggleCell(TWO, TWO_TABLE, row(TWO, TWO_TABLE, "data:a"), "b", "optional");
+  assert.equal(handlersOf(optional)?.length, 1, "a handler of the spec's own");
+  assert.equal(backToOperator(TWO, optional), optional, "two things start it");
+  const one = backToOperator(optional, without(optional, "c"));
+  assert.deepEqual(one.handlers, [], "fw writes operator() for none");
+  assert.deepEqual((one.inputs as Spec[])[1], { name: "b", type: F64, role: "latest", optional: true }, "said by b");
+  const fws = named(TWO, "data:a", "on_a");
+  assert.deepEqual(backToOperator(fws, without(fws, "c")).handlers, []);
+  // What else had a handler, or started it: a call, a serve port, the period, a timeout of the sync group
+  const sync = (TWO.inputs as Spec[]).map((p) => (p.name === "b" ? p : { ...p, role: "sync" }));
+  const starts: [string, Spec, Spec][] = [
+    ["a call goes", { ...without(TWO, "c"), calls: [{ name: "x", srv: TRIGGER }] }, without(TWO, "c")],
+    ["a serve port goes", { ...without(TWO, "c"), serves: [{ name: "x", srv: TRIGGER }] }, without(TWO, "c")],
+    ["the period goes", { ...without(TWO, "c"), period: { period: 5 } }, without(TWO, "c")],
+  ];
+  for (const [what, before, after] of starts) {
+    const handlers = [{ kind: "data", triggers: ["a"], emits: ["o"] }]; // b left out, which no other handler has
+    const both = { ...before, handlers };
+    assert.equal(backToOperator(TWO, both), both, `before ${what}`);
+    assert.deepEqual(backToOperator(both, { ...after, handlers }).handlers, [], what);
+  }
+  const pair = { kind: "sync", ...TAKES_ALL };
+  const waits = { ...TWO, inputs: sync, handlers: [pair, { kind: "sync_timeout", timeout: 5 }] };
+  assert.equal(backToOperator(TWO, waits), waits, "a group with a timeout has both handlers");
+  assert.deepEqual(backToOperator(waits, { ...waits, handlers: [pair] }).handlers, []);
+  // Its period is the block's again
+  const timed = { ...without(without(TWO, "a"), "c"), handlers: [{ kind: "period", period: 5, catchup: true }] };
+  const both = { ...timed, inputs: TWO.inputs };
+  assert.deepEqual(backToOperator(both, timed).period, { period: 5, catchup: true });
+});
+
+test("a handler the user named keeps its name, and goes back to operator() once that is taken away", () => {
+  const take = named(TWO, "data:a", "take");
+  const one = without(take, "c");
+  assert.equal(backToOperator(take, one), one);
+  assert.match(operatorHint(one, row(one, TWO_TABLE, "data:a")) ?? "", /clear its name and it is operator\(\)/);
+  const cleared = named(one, "data:a", undefined);
+  assert.deepEqual(backToOperator(one, cleared).handlers, []);
+  // Every port is what the hint says it takes: one left to another handler too
+  const eos = { kind: "eos", uses: [{ port: "b" }], emits: ["o"] };
+  const shared = { ...one, handlers: [{ kind: "data", triggers: ["a"], method: "take", emits: ["o"] }, eos] };
+  assert.equal(backToOperator(one, shared), shared);
+  assert.deepEqual(backToOperator(shared, named(shared, "data:a", undefined)).handlers, [eos]);
+  assert.equal(operatorHint(take, row(take, TWO_TABLE, "data:a")), null, "another input starts it too");
+  assert.equal(operatorHint(TWO, row(TWO, TWO_TABLE, "data:a")), null);
+});
+
+test("a port left out stays so while another handler has it, or until the user ticks it again", () => {
+  // The last data goes out at the end only
+  const eos = { kind: "eos", uses: [{ port: "b" }], emits: ["o"] };
+  const ends = { ...TWO, handlers: [{ kind: "data", triggers: ["a"], uses: [{ port: "b" }] }, eos] };
+  const one = without(ends, "c");
+  assert.equal(backToOperator(ends, one), one);
+  assert.match(operatorHint(one, row(one, TWO_TABLE, "data:a")) ?? "", /with every port ticked/);
+  // Unticked where one thing starts it: not ticked again behind the user's back
+  const alone = without(TWO, "c");
+  const unticked = toggleCell(alone, TWO_TABLE, row(alone, TWO_TABLE, "data:a"), "b", "uses");
+  assert.equal(backToOperator(alone, unticked), unticked);
+  const again = toggleCell(unticked, TWO_TABLE, row(unticked, TWO_TABLE, "data:a"), "b", "uses");
+  assert.deepEqual(backToOperator(unticked, again).handlers, []);
+  // No other handler has it: fw refuses a port that none uses
+  const left = toggleCell(TWO, TWO_TABLE, row(TWO, TWO_TABLE, "data:a"), "b", "uses");
+  assert.deepEqual(backToOperator(left, without(left, "c")).handlers, []);
+  const ended = { ...left, handlers: [...handlersOf(left)!, { kind: "eos" }] };
+  assert.deepEqual(backToOperator(ended, without(ended, "c")).handlers, [{ kind: "eos" }], "the others stay");
+});
+
 test("a call that no handler uses: fw says so at its port, and the table says where to tick it", () => {
   const ports = [{ name: "reset", path: "/calls/0" }];
   const problem = { severity: "error", path: "/calls/0", message: "'reset' is used by no handler" } as const;
@@ -458,6 +610,7 @@ const SCHEMA: SpecSchema = {
         calls: { ...LIST, "x-fw-kinds": ["algorithm"] },
         handlers: { ...LIST, "x-fw-kinds": ["algorithm", "bt_action", "device"] },
         period: { $ref: "#/$defs/period", "x-fw-kinds": ["algorithm", "device"] },
+        options: { $ref: "#/$defs/options", "x-fw-kinds": ["algorithm"] },
         fields: { ...LIST, "x-fw-kinds": ["type", "params"] },
         groups: { ...LIST, "x-fw-kinds": ["params"] },
         wire: { $ref: "#/$defs/type", "x-fw-kinds": ["type"], "x-fw-types": { "*": ["message"] } },
@@ -468,6 +621,17 @@ const SCHEMA: SpecSchema = {
       properties: {
         period: { $ref: "#/$defs/duration" },
         catchup: { type: "boolean", "x-fw-kinds": ["algorithm"] },
+      },
+    },
+    options: {
+      type: "object",
+      properties: {
+        sync_exact: { type: "boolean", "x-fw-when": { "/inputs/*/role": ["sync"] } },
+        sync_slop: {
+          $ref: "#/$defs/duration",
+          "x-fw-when": { "/inputs/*/role": ["sync"], sync_exact: { not: [true] } },
+          "x-fw-why": { sync_exact: "there is no slop" },
+        },
       },
     },
     input: {
@@ -495,13 +659,21 @@ const SCHEMA: SpecSchema = {
       type: "object",
       properties: {
         name: { type: "string" },
-        type: { $ref: "#/$defs/type" },
+        type: { $ref: "#/$defs/type", "x-fw-values": { "fw/File": { description: "a file" } } },
         access: {
           enum: ["read", "write", "read_write"],
           "x-fw-values": {
             read: { description: "a snapshot" },
-            write: { description: "it changes it", "x-fw-when": { "type/id": { not: ["fw/File"] } } },
-            read_write: { description: "both", "x-fw-when": { "type/id": ["fw/File"] } },
+            write: {
+              description: "it changes it",
+              "x-fw-when": { "type/id": { not: ["fw/File"] } },
+              "x-fw-why": { "type/id": "not of a file" },
+            },
+            read_write: {
+              description: "both",
+              "x-fw-when": { "type/id": ["fw/File"] },
+              "x-fw-why": { "type/id": "of a file only" },
+            },
           },
         },
         nonblocking: { type: "boolean", "x-fw-when": { access: ["read"], "type/id": { not: ["fw/File"] } } },
@@ -529,6 +701,8 @@ const context = (kind: string, spec: Spec = {}, derived: Partial<SpecDerived> | 
   derived: derived as SpecDerived | null,
 });
 const shown = (ctx: SpecContext, object: string, item: Spec) => itemFields(ctx, object, item).map((f) => f.name);
+const fieldOf = (ctx: SpecContext, object: string, item: Spec, key: string) =>
+  itemFields(ctx, object, item).find((f) => f.name === key);
 
 test("a panel shows the keys that apply to the item, and those that have a value", () => {
   const alg = context("algorithm", {}, { actuator: false });
@@ -554,9 +728,7 @@ test("a panel shows the keys that apply to the item, and those that have a value
 
 test("a menu has what can be chosen there: by kind, by the item itself, and the value it has", () => {
   const choices = (ctx: SpecContext, object: string, item: Spec, key: string) =>
-    itemFields(ctx, object, item)
-      .find((f) => f.name === key)
-      ?.choices?.map((c) => c.value);
+    fieldOf(ctx, object, item, key)?.choices?.flatMap((c) => (c.off ? [] : [c.value]));
   assert.deepEqual(choices(context("algorithm"), "input", {}, "role"), ["trigger", "latest", "sync"]);
   assert.deepEqual(choices(context("device"), "input", {}, "role"), ["trigger", "latest"]);
   assert.deepEqual(choices(context("bt_action"), "input", {}, "role"), ["latest", "inout"]);
@@ -571,8 +743,40 @@ test("a menu has what can be chosen there: by kind, by the item itself, and the 
   assert.equal(valueNote(SCHEMA, "resource", "access", "newer"), "");
 });
 
+test("what does not apply is greyed where fw says why, and is not there where it does not", () => {
+  const paired = context("algorithm", { inputs: [{ name: "a", role: "sync" }] });
+  const slop = (ctx: SpecContext, options: Spec) => fieldOf(ctx, "options", options, "sync_slop");
+  assert.equal(slop(paired, {})?.off, undefined);
+  assert.equal(slop(paired, { sync_exact: true })?.off, "there is no slop");
+  assert.equal(slop(paired, { sync_exact: true, sync_slop: 5 })?.off, undefined, "one that is there can be taken away");
+  assert.deepEqual(shown(context("algorithm"), "options", { sync_exact: true }), ["sync_exact"], "nothing is paired");
+  const offs = (item: Spec) =>
+    fieldOf(context("algorithm"), "resource", item, "access")?.choices?.map((c) => [c.value, c.off]);
+  const file = { type: { id: "fw/File" } };
+  assert.deepEqual(offs(file), [
+    ["read", undefined],
+    ["write", "not of a file"],
+    ["read_write", undefined],
+  ]);
+  assert.deepEqual(offs({ type: F64 })?.at(-1), ["read_write", "of a file only"]);
+  assert.deepEqual(
+    offs({ type: F64, access: "read_write" })?.at(-1),
+    ["read_write", undefined],
+    "fw says what is wrong",
+  );
+});
+
+test("a type's menu has the types that fw types does not list, from the schema", () => {
+  const of = (object: string) => fieldOf(context("algorithm"), object, {}, "type")?.choices;
+  assert.deepEqual(of("resource"), [{ value: "fw/File", description: "a file" }]);
+  assert.deepEqual(of("input"), []);
+});
+
 test("an item fits after a change of it: a choice that is gone gives way, and what no longer applies goes", () => {
   const alg = context("algorithm");
+  assert.deepEqual(fitItem(alg, "options", { sync_exact: true, sync_slop: 5 }), { sync_exact: true });
+  assert.deepEqual(fitItem(alg, "options", { sync_slop: 5 }), { sync_slop: 5 });
+  assert.equal(fitItem(alg, "resource", { type: F64, access: "read_write" }).access, "read");
   assert.deepEqual(fitItem(alg, "input", { name: "x", role: "latest", queue: { depth: 1 } }), {
     name: "x",
     role: "latest",
@@ -626,6 +830,14 @@ test("a type menu has the types its key takes, the project's own first; and what
   assert.deepEqual(kindsToMake(["params"]), ["params"]);
   assert.deepEqual(kindsToMake(["service"]), ["service"]);
   assert.deepEqual(kindsToMake(["srv"]), [], "fw writes no .srv");
+});
+
+// ---- Queues ----
+
+test("the queue of an input that gives none, in words", () => {
+  assert.equal(queueInWords(defaultQueue("trigger")), "depth 1, only the newest value is kept");
+  assert.equal(queueInWords(defaultQueue("sync")), "depth 10, drop_oldest");
+  assert.equal(queueInWords({ depth: 1, policy: "drop_newest" }), "depth 1, drop_newest");
 });
 
 // ---- Ports, and the change of kind ----

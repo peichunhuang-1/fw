@@ -1,5 +1,5 @@
 // The rule fixtures' algorithms (tests/fixtures/rules): what a group's cycle may call (an input's trigger, PERIOD, an
-// actuator and its emergency input), and what keeps its own timing (CALLS, SERVES, ON_SYNC)
+// actuator and its emergency input), what keeps its own timing (CALLS, SERVES, ON_SYNC), and a queue a block declares
 #include <sensor_msgs/msg/joint_state.hpp>
 
 #include "fw/fw.hpp"
@@ -14,6 +14,12 @@ void Periodic(int& y) { y = 1; }
 void Alarm(bool& alarm) { alarm = false; }
 void Sink(const int&) {}
 void Syncer(const int&, const int&) {}
+
+// A message, so that they can be in boxes apart, where fw check says how deep each input's queue is
+void Joints(JointState&, JointState&) {}
+void JointSink(const JointState&) {}
+void JointQueue(const JointState&) {}
+void JointPair(const JointState&, const JointState&) {}
 
 struct Actuator {
     void on_cmd(const int& v, fw::Optional<int>& out) { out = v; }
@@ -46,6 +52,10 @@ FW_REGISTER_ALGORITHM(Periodic, OUTPUTS(("y", int)), PERIOD(5ms));
 FW_REGISTER_ALGORITHM(Alarm, OUTPUTS(("alarm", bool)), PERIOD(5ms));
 FW_REGISTER_ALGORITHM(Sink, INPUTS(("x", int, trigger)));
 FW_REGISTER_ALGORITHM(Syncer, INPUTS(("a", int, sync), ("b", int, sync)));
+FW_REGISTER_ALGORITHM(Joints, OUTPUTS(("joints", JointState), ("burst", JointState, STREAM(8))), PERIOD(5ms));
+FW_REGISTER_ALGORITHM(JointSink, INPUTS(("x", JointState, trigger)));
+FW_REGISTER_ALGORITHM(JointQueue, INPUTS(("x", JointState, trigger, QUEUE(4, drop_newest))));
+FW_REGISTER_ALGORITHM(JointPair, INPUTS(("a", JointState, sync), ("b", JointState, sync)));
 FW_REGISTER_ALGORITHM_CLASS(Actuator, OUTPUTS(("out", int)), ON(("cmd", int, trigger), &Actuator::on_cmd, EMITS("out")),
                             SAFE_STOP(&Actuator::safe_stop, EMITS("out")));
 FW_REGISTER_ALGORITHM_CLASS(EstopActuator, OUTPUTS(("out", int)),

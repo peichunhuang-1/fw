@@ -181,7 +181,7 @@ TF is published with `FW_REGISTER_TF_OUTPUT`, whose input is a `geometry_msgs::m
 FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamped, trigger)));
 ```
 
-TF is read with the built-in `tf_in` (a ROS boundary block with outputs `tf` and `tf_static`) and `tf_buffer` (an algorithm whose output `buffer` has type `fw::TfBuffer`). A block that needs to look up transforms receives the buffer on a `latest` port and calls `tf.lookup("map", "base_link", time)`; on failure the result carries an `error`.
+TF is read with the built-in `tf_in` (a ROS boundary block with outputs `tf` and `tf_static`) and `tf_buffer` (an algorithm whose output `buffer` has type `fw::TfBuffer`). A block that needs to look up transforms receives the buffer on a `latest` port and calls `tf.lookup("map", "base_link", time)`; on failure the result carries an `error`. Its file includes `fw/ros/tf.hpp`, and the package links `fw::tf`: `fw_add_blocks(LIBRARIES fw::tf)`.
 
 ## Priority and crash handling
 

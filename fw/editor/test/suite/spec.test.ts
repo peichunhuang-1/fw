@@ -10,6 +10,7 @@ import type { LibraryNode } from "../../src/library_view";
 import { SpecClient } from "../../src/spec_client";
 import type { SpecEditorSession } from "../../src/spec_editor";
 import { applySpecPlan, snapshotOpenProjectDocs } from "../../src/spec_workspace_edit";
+import { installPackage, manifestBlock } from "./package";
 
 const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
 const setupScript = path.join(root, "install/setup.bash");
@@ -455,6 +456,323 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
       assert.equal(session.cspViolations.length, 0);
     } finally {
       session.panel.dispose();
+    }
+  });
+
+  test("a block with no handler says so; its one handler is operator() again unless it has a name of its own", async () => {
+    const session = await openSymbolEditor(await editorApi());
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const click = (testId: string) => session.probe({ action: "click", selector: at(testId) });
+    const input = (testId: string, value: string) => session.probe({ action: "input", selector: at(testId), value });
+    const text = (selector: string) => session.probe({ action: "text", selector });
+    const head = `${at("handler-matrix")} .se-section-head > span`;
+    const rows = () => session.probe({ action: "texts", selector: ".se-handler-method" }) as Promise<string[]>;
+    const code = async () => String(await text(at("preview-code")));
+    const role = (value: string) => session.probe({ action: "select", selector: at("prop-input-role"), value });
+    const until1 = (what: string, want: string[]) =>
+      until(what, rows, (r) => JSON.stringify(r) === JSON.stringify(want));
+    try {
+      await input("name-input", "One");
+      await until1("a function that nothing starts yet", ["One"]);
+      await click("form-class");
+      await until(
+        "no handler in a class",
+        () => text(head),
+        (t) => t === "Handlers (0)",
+      );
+      assert.match(String(await text(at("no-handlers"))), /add a trigger or sync input/);
+      await settled();
+      assert.equal(await text(head), "Handlers (0)", "fw's answer is an error, which brings no row back");
+
+      // A period, and none again: the section stays
+      await input("prop-block-period-period-amount", "50");
+      await until1("the period starts it", ["operator()"]);
+      await input("prop-block-period-period-amount", "");
+      await until(
+        "no handler again",
+        () => text(head),
+        (t) => t === "Handlers (0)",
+      );
+
+      // A sync input alone is an error that fw finds before it gets to the handlers, to the trigger input's beside it too
+      await click("add-input");
+      await until1("one input", ["operator()"]);
+      await role("sync");
+      await click("add-input");
+      await settled();
+      assert.equal(await text(head), "Handlers (0)");
+      assert.match(String(await text(at("no-handlers"))), /once the errors under Problems are fixed/);
+
+      // Two inputs: each handler can be named. With one left, a name of the user's own stays until it is taken away.
+      await click("pin-in-0");
+      await role("trigger");
+      await until1("two inputs", ["on_in", "on_in1"]);
+      await click("handler-row-0");
+      await input("prop-handler-method", "take");
+      await until1("named", ["take", "on_in1"]);
+      await click("remove-input-1");
+      await until1("the name stays", ["take"]);
+      const hint = await until("what to do for operator()", () => text(at("handler-hint-0")));
+      assert.match(String(hint), /clear its name and it is operator\(\)/);
+      await until("registered", code, (c) => c.includes("&One::take"));
+      await click("handler-row-0");
+      await input("prop-handler-method", "");
+      await settled();
+      assert.equal(await session.probe({ action: "count", selector: at("prop-handler-method") }), 1, "still typing");
+      await session.probe({ action: "leave", selector: at("prop-handler-method") });
+      await until1("without a name", ["operator()"]);
+      await until("written so", code, (c) => /void operator\(\)\(/.test(c) && !c.includes("ON("));
+
+      // One the user did not name goes back by itself
+      await click("add-input");
+      await click("add-output");
+      await until1("two inputs again", ["on_in", "on_in1"]);
+      await click("cell-on_in-out-emits");
+      await click("cell-on_in-out-emits");
+      await click("remove-input-1");
+      await until1("one left", ["operator()"]);
+      assert.equal(await session.probe({ action: "count", selector: at("handler-hint-0") }), 0);
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+    }
+  });
+
+  test("what fw does not take is greyed with its reason, a file is among the types, and an input says its queue", async () => {
+    const session = await openSymbolEditor(await editorApi());
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const click = (selector: string) => session.probe({ action: "click", selector });
+    const select = (testId: string, value: string) => session.probe({ action: "select", selector: at(testId), value });
+    const text = async (selector: string) => String(await session.probe({ action: "text", selector }));
+    const disabled = (selector: string) => session.probe({ action: "disabled", selector });
+    const option = (value: string) => `.se-combo-menu [data-value="${value}"]`;
+    const greyed = async (value: string) => {
+      const attr = await session.probe({ action: "attr", selector: option(value), name: "aria-disabled" });
+      return [attr === "true", await disabled(option(value))]; // disabled, a press on it would take the keys off the menu
+    };
+    const openMenu = (testId: string) => click(`${at(testId)} .se-combo-trigger`);
+    const good = (what: string, code: RegExp) =>
+      until(
+        what,
+        async () => ({ problems: await text(at("problems-count")), code: await text(at("preview-code")) }),
+        (s) => s.problems === "0E / 0W" && code.test(s.code),
+      );
+    try {
+      await session.probe({ action: "input", selector: at("name-input"), value: "Paired" });
+      for (const index of [0, 1]) {
+        await click(at("add-input"));
+        await click(at(`pin-in-${index}`));
+        assert.match(await text(at("prop-input-queue-default")), /: depth 1, only the newest value is kept; n when/);
+        await select("prop-input-role", "sync");
+        assert.match(await text(at("prop-input-queue-default")), /: depth 10, drop_oldest; n when/);
+      }
+      await click(at("prop-input-queue"));
+      assert.equal(await session.probe({ action: "count", selector: at("prop-input-queue-default") }), 0);
+      await good("its own queue", /QUEUE\(16, drop_oldest\)/);
+
+      // A slop, which goes with sync_exact, and is greyed beside it
+      const slop = "prop-block-options-sync_slop";
+      await click(at("symbol-header"));
+      await session.probe({ action: "input", selector: at(`${slop}-amount`), value: "5" });
+      await good("a slop", /SYNC_SLOP\(std::chrono::milliseconds\(5\)\)/);
+      await click(at("prop-block-options-sync_exact"));
+      await until("greyed", () => disabled(at(`${slop}-off`)), Boolean);
+      assert.match(await text(`.se-field:has(> ${at(`${slop}-off`)})`), /pairs equal times only/);
+      const exact = await good("equal times only", /SYNC_EXACT/);
+      assert.ok(!exact.code.includes("SYNC_SLOP"), exact.code);
+
+      // A shared resource is read or write, a file read or read_write
+      await click(at("add-resource"));
+      await openMenu("prop-resource-access");
+      assert.match(await text(option("read_write")), /for a fw\/File only/);
+      await click(option("read_write"));
+      assert.equal(await session.probe({ action: "value", selector: at("prop-resource-access") }), "read");
+      assert.deepEqual(
+        [await greyed("read_write"), await greyed("write")],
+        [
+          [true, false],
+          [false, false],
+        ],
+      );
+      await click(option("write"));
+      await openMenu("prop-resource-type-select");
+      assert.match(await text(option("fw/File")), /a file that a library reads and writes itself/);
+      await click(option("fw/File"));
+      await until(
+        "a file is not written alone",
+        () => session.probe({ action: "value", selector: at("prop-resource-access") }),
+        (v) => v === "read",
+      );
+      await openMenu("prop-resource-access");
+      assert.deepEqual(
+        [await greyed("read_write"), await greyed("write")],
+        [
+          [false, false],
+          [true, false],
+        ],
+      );
+      await click(option("read_write"));
+      await good("the file", /fw::File/);
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+    }
+  });
+
+  test("an input that no block feeds is marked with what gives it, and one that a file can give says so", async () => {
+    const plugin = { prefix: "notes", outputs: [{ name: "count", type: "fw/int32" }] };
+    const prefix = path.join(root, "install");
+    const given = installPackage(prefix, "given_pkg", [manifestBlock("Notes", "fs_plugin", plugin)]);
+    writeSetup([prefix]);
+    const structs = path.join(root, "params/given.hpp");
+    fs.mkdirSync(path.dirname(structs), { recursive: true });
+    fs.writeFileSync(
+      structs,
+      `#pragma once
+#include "fw/fw.hpp"
+namespace ws_pkg {
+struct GivenGains { double p = 1.0; };
+struct GivenWheels { double radius = 0; };
+}
+FW_PARAMS(ws_pkg::GivenGains, FIELD(p, DEFAULT(1.0)))
+FW_HARDWARE(ws_pkg::GivenWheels, FIELD(radius, UNIT("m")))
+`,
+    );
+    const session = await openSymbolEditor(await editorApi());
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const probe = (action: "click" | "text", testId: string) => session.probe({ action, selector: at(testId) });
+    const select = (testId: string, value: string) => session.probe({ action: "select", selector: at(testId), value });
+    const count = (selector: string) => session.probe({ action: "count", selector });
+    const note = (words: RegExp) =>
+      until(
+        String(words),
+        () => session.probe({ action: "text", selector: ".se-props .se-props-note" }),
+        (t) => words.test(String(t)),
+      );
+    const add = async (index: number) => {
+      await probe("click", "add-input");
+      await probe("click", `pin-in-${index}`);
+      await select("prop-input-role", "latest");
+    };
+    try {
+      for (const [index, [id, source, words]] of (
+        [
+          ["ws_pkg::GivenGains", "params", /a config file gives them/],
+          ["ws_pkg::GivenWheels", "hardware", /robot:\/\//],
+        ] as const
+      ).entries()) {
+        await add(index);
+        await select("prop-input-type-select", id);
+        await note(words);
+        assert.equal(await count(`${at(`pin-in-${index}`)} [data-source="${source}"]`), 1);
+        assert.equal(await count(`${at(`pin-in-${index}`)} .se-tag-label`), 0, "one mark, not two");
+      }
+      await add(2);
+      await select("prop-input-type-select", "__cpp__"); // the menu's "C++ as written"
+      await session.probe({ action: "input", selector: at("prop-input-type-cpp"), value: "fw::TfBuffer" });
+      await note(/tf_buffer/);
+      assert.equal(await count(`${at("pin-in-2")} [data-source="tf"]`), 1);
+
+      // A plugin reads notes://<file> into a fw/int32
+      await add(3);
+      await select("prop-input-type-select", "fw/int32");
+      await note(/notes:\/\/<file>/);
+      assert.equal(await count(`${at("pin-in-3")} .source-mark`), 0, "a block can give it as well");
+      await select("prop-input-role", "trigger");
+      await until(
+        "a trigger input waits for data, not for a file",
+        () => count(".se-props .se-props-note"),
+        (n) => n === 0,
+      );
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+      given.remove();
+      fs.rmSync(structs, { force: true });
+      writeSetup();
+    }
+  });
+
+  test("a tab closed with what no file has asks first: kept, it is there as it was; discarded or created, it is gone", async () => {
+    const api = await editorApi();
+    const manager = api.specEditor!;
+    const { discards } = manager;
+    const asked: string[] = [];
+    let answer = false;
+    manager.discards = async (what, detail) => {
+      asked.push(`${what}. ${detail}`);
+      return answer;
+    };
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const shows = (
+      session: SpecEditorSession,
+      what: string,
+      testId: string,
+      want: unknown,
+      action: "value" | "count",
+    ) =>
+      until(
+        what,
+        () => session.probe({ action, selector: at(testId) }),
+        (v) => v === want,
+      );
+    const name = (session: SpecEditorSession, value: string) =>
+      session.probe({ action: "input", selector: at("name-input"), value });
+    try {
+      const untouched = await openSymbolEditor(api);
+      untouched.panel.dispose();
+      await settled();
+      assert.deepEqual(asked, [], "nothing was changed");
+
+      const first = await openSymbolEditor(api);
+      await name(first, "Halfway");
+      await first.probe({ action: "click", selector: at("add-input") });
+      await first.probe({ action: "select", selector: at("prop-input-type-select"), value: "__new__" });
+      await shows(first, "the New type page", "subview-bar", 1, "count");
+      assert.equal(first.unsaved?.newType, undefined, "it is as it started");
+      await name(first, "HalfPose");
+      await until("known at once", () => first.unsaved?.newType?.spec.name === "HalfPose");
+      first.panel.dispose();
+      const again = (await until(
+        "open again",
+        () => manager.lastSession,
+        (s) => s !== null && s !== first,
+      ))!;
+      assert.deepEqual(asked, ["the new algorithm 'Halfway'. It is not created: no file has it."]);
+      assert.equal(again.tell, first.tell, "it tells who opened the first");
+      await shows(again, "the New type page, as it was", "name-input", "HalfPose", "value");
+      await again.probe({ action: "click", selector: at("btn-subview-back") });
+      await shows(again, "the block under it", "name-input", "Halfway", "value");
+      assert.equal(await again.probe({ action: "count", selector: at("pin-in-0") }), 1);
+      await until(
+        "fw's answer for it",
+        () => again.probe({ action: "text", selector: at("preview-code") }),
+        (t) => /FW_REGISTER_ALGORITHM\(Halfway/.test(String(t)),
+      );
+      answer = true;
+      again.panel.dispose();
+      await until("asked again", () => asked.length === 2);
+      await settled();
+      assert.equal(manager.lastSession, null, "gone");
+
+      const whole = await openSymbolEditor(api);
+      await name(whole, "WholeBlock");
+      await whole.probe({ action: "click", selector: at("add-input") });
+      await until(
+        "it can be created",
+        () => whole.probe({ action: "text", selector: at("preview-code") }),
+        (t) => /FW_REGISTER_ALGORITHM\(WholeBlock,\s*INPUTS/.test(String(t)),
+      );
+      createdFiles.push(path.join(root, "algorithms/WholeBlock"));
+      await whole.probe({ action: "click", selector: at("btn-create") });
+      await shows(whole, "created", "created-banner", 1, "count");
+      await until("a file has it", () => whole.unsaved === null);
+      assert.equal(whole.kept.options.editTarget, "algorithms/WholeBlock/WholeBlock.cpp#WholeBlock");
+      whole.panel.dispose();
+      await settled();
+      assert.equal(asked.length, 2, "nothing to ask");
+    } finally {
+      manager.discards = discards;
     }
   });
 
@@ -1261,6 +1579,90 @@ suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
       assert.equal(session!.cspViolations.length, 0);
     } finally {
       session!.panel.dispose();
+    }
+  });
+
+  test("a closed edit that is not applied comes back with its renames, and says when its file has changed since", async () => {
+    const manager = (await editorApi()).specEditor!;
+    const { discards } = manager;
+    const rel = "algorithms/offset.cpp";
+    const inputs = ['("in_x", double, trigger)', '("bias", double, latest)'];
+    const write = (registered: string) =>
+      fs.writeFileSync(path.join(proj, rel), `#include <fw/fw.hpp>\n${registered}`, "utf8");
+    const one = `void Offset(const double& in_x, double& out_y) { out_y = in_x; }
+FW_REGISTER_ALGORITHM(Offset, INPUTS(${inputs[0]}), OUTPUTS(("out_y", double)));
+`;
+    const two = `void Offset(const double& in_x, const double& bias, double& out_y) { out_y = in_x + bias; }
+FW_REGISTER_ALGORITHM(Offset, INPUTS(${inputs.join(", ")}), OUTPUTS(("out_y", double)));
+`;
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const asked: string[] = [];
+    const told: string[] = [];
+    // Closes the tab while its file is changed to `text`, and goes on with it
+    const closeAndKeep = async (session: SpecEditorSession, text: string): Promise<SpecEditorSession> => {
+      manager.discards = async (what, detail) => {
+        asked.push(`${what}. ${detail}`);
+        write(text);
+        return false;
+      };
+      session.panel.dispose();
+      const next = await until(
+        "open again",
+        () => manager.lastSession,
+        (s) => s !== null && s !== session,
+      );
+      await until("ready", () => next!.isReady);
+      return next!;
+    };
+    const renamed = (session: SpecEditorSession) =>
+      until(
+        "the rename, of what the file has",
+        () => session.probe({ action: "text", selector: at("diff-code") }),
+        (t) => /-.*in_x.*\+.*\braw\b/s.test(String(t)),
+      );
+    const changed = (session: SpecEditorSession) =>
+      session.probe({ action: "count", selector: at("external-change-banner") });
+    write(one);
+    let session = manager.openEditTarget(proj, `${rel}#Offset`);
+    session.tell = (m) => void told.push(m);
+    try {
+      await until("ready", () => session.isReady);
+      await session.probe({ action: "click", selector: at("pin-in-0") });
+      await session.probe({ action: "input", selector: at("prop-input-name"), value: "raw" });
+      await renamed(session);
+
+      session = await closeAndKeep(session, one);
+      await renamed(session);
+      assert.equal(await changed(session), 0, "the file is as it was");
+
+      session = await closeAndKeep(session, two);
+      await until(
+        "the file is another",
+        () => changed(session),
+        (n) => n === 1,
+      );
+      assert.equal(await session.probe({ action: "text", selector: at("name-text") }), "Offset");
+      await session.probe({ action: "click", selector: at("btn-reload-source") });
+      await until(
+        "the file's inputs",
+        () => session.probe({ action: "count", selector: '[data-testid^="pin-in-"]' }),
+        (n) => n === 2,
+      );
+      await until("nothing of its own", () => session.unsaved === null);
+
+      // An edit that its file does not take any more
+      await session.probe({ action: "click", selector: at("remove-input-1") });
+      await until("a change", () => session.unsaved !== null);
+      assert.deepEqual(told, []);
+      session = await closeAndKeep(session, "#define PORTS INPUTS()\nFW_REGISTER_ALGORITHM(Offset, PORTS);\n");
+      assert.match(told.join(), /^Cannot go on with the changes to 'Offset': .*PORTS/);
+      assert.equal(session.unsaved, null);
+      assert.equal(await session.probe({ action: "attr", selector: ".se-root", name: "data-readonly" }), "true");
+      assert.deepEqual([...new Set(asked)], ["the changes to 'Offset'. They are not applied: no file has them."]);
+    } finally {
+      manager.discards = discards;
+      session.panel.dispose();
+      fs.rmSync(path.join(proj, rel));
     }
   });
 

@@ -1,6 +1,7 @@
 // The graph file as the canvas shows it. This is not a second parser: anything fw check would reject is shown as
 // far as it makes sense or left out, and fw check says what is wrong.
 import { parseDocument } from "yaml";
+import { inputSource, prefixesFor } from "../shared/input_source";
 import type {
   GraphBlock,
   GraphEdge,
@@ -16,11 +17,13 @@ import type {
   Target,
 } from "../shared/protocol";
 import { HARDWARE_HANDLE, LOOP_ID, WORLD_ID } from "../shared/protocol";
+import type { QueueOverride } from "../shared/queues";
+import { inputQueue, POLICIES } from "../shared/queues";
 import type { SubgraphInfo, SubgraphPortInfo } from "../shared/subgraph_info";
 import type { TreeInfo } from "../shared/tree_info";
 import type { HardwareInfo, RobotInfo, SimInfo } from "./check";
 import type { Manifest, ManifestBlock } from "./manifest";
-import { FILE_RESOURCE, rosNeeds } from "./manifest";
+import { FILE_RESOURCE, filePlugins, isMcapDriver, rosNeeds } from "./manifest";
 
 const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree", "subgraph"];
 const TREE_STATUS = "fw/BtStatus"; // what a behavior block's built-in status output carries
@@ -111,6 +114,17 @@ function watchdogsOf(m: ManifestBlock | undefined, graph: unknown): { port: stri
       out.set(p.name, p.watchdog_ns % 1_000_000 === 0 ? `${p.watchdog_ns / 1_000_000}ms` : `${p.watchdog_ns}ns`);
   for (const [port, t] of Object.entries(isMap(graph) ? graph : {})) out.set(port, String(t));
   return [...out].map(([port, time]) => ({ port, time }));
+}
+
+// A block's queue: as the file writes it, a depth or { depth, policy } per input
+function queuesOf(b: unknown): Map<string, QueueOverride> {
+  const out = new Map<string, QueueOverride>();
+  for (const [port, q] of Object.entries(isMap(b) && isMap(b.queue) ? b.queue : {})) {
+    const depth = isMap(q) ? q.depth : q;
+    const policy = isMap(q) ? POLICIES.find((p) => p.value === q.policy)?.value : undefined;
+    if (typeof depth === "number") out.set(port, { depth, ...(policy ? { policy } : {}) });
+  }
+  return out;
 }
 
 // A block's sim: as the file writes it: port -> resource
@@ -214,6 +228,7 @@ export function parseGraph(
   const { boxes, edges: edgeList, resources: topResources, groups: groupMap } = root as Record<string, unknown>;
 
   const blocks = new Map<string, GraphBlock>();
+  const queues = new Map<string, Map<string, QueueOverride>>(); // by block: its queue:
   const resources = new Map<string, GraphResource>();
   const readResources = (box: string | null, list: unknown) => {
     for (const [name, r] of Object.entries(isMap(list) ? list : {})) {
@@ -269,6 +284,7 @@ export function parseGraph(
               }),
             }
           : null;
+      queues.set(name, queuesOf(b));
       blocks.set(name, {
         id: name,
         label: name,
@@ -439,6 +455,47 @@ export function parseGraph(
     }
   }
 
+  // What the manifest says of a block's inputs, with the graph: the queue of each that waits in one, what gives those
+  // that no block feeds, and the plugins that could feed one that nothing is connected to
+  const registered = (b: GraphBlock) =>
+    b.kind !== "tree" && b.kind !== "subgraph" ? manifest?.blocks.get(b.type) : undefined;
+  const plugins = filePlugins(manifest?.blocks.values() ?? []);
+  const streamOf = (e: GraphEdge, type: string | null): number | null => {
+    const from = blocks.get(e.source);
+    if (from?.kind === "subgraph")
+      return subgraphs.find((s) => s.ref === from.type)?.outputs.find((o) => o.name === e.sourcePort)?.stream ?? null;
+    if (from) return registered(from)?.outputs.find((o) => o.name === e.sourcePort)?.stream ?? null;
+    const plugin = [...(manifest?.blocks.values() ?? [])].find(
+      (b) => b.kind === "fs_plugin" && e.source.startsWith(`${b.prefix}://`) && b.outputs.some((o) => o.type === type),
+    );
+    return plugin?.outputs.find((o) => o.type === type)?.stream ?? null;
+  };
+  for (const b of blocks.values()) {
+    const m = registered(b);
+    for (const p of b.inputs) {
+      const declared = p.role === "input" ? m?.inputs.find((x) => x.name === p.name) : undefined;
+      if (!m || !declared) continue;
+      const into = edges.find((e) => e.target === b.id && e.targetPort === p.name);
+      const hardware = declared.params ? manifest?.params.get(declared.params)?.hardware : undefined;
+      const source = inputSource(p.type, declared.params ? (hardware ? "hardware" : "params") : null);
+      if (source) p.source = source;
+      else if (p.trigger === "latest" && !into) {
+        const files = prefixesFor(p.type, plugins);
+        if (files.length > 0) p.files = files;
+      }
+      // A ROS output publishes what it is given, and has no queue
+      if (b.kind !== "ros" && (p.trigger === "trigger" || p.trigger === "sync")) {
+        const stream = into ? streamOf(into, p.type) : null;
+        p.queue = inputQueue(p.trigger, {
+          graph: queues.get(b.id)?.get(p.name),
+          block: declared.queue,
+          stream: into && stream ? { depth: stream, of: into.from } : null,
+          port: into?.source.startsWith(PORT_SCHEME) ? into.source : null,
+        });
+      }
+    }
+  }
+
   // Groups: what fw check would refuse is shown as far as it makes sense; it says what is wrong
   const groups: GraphGroup[] = [];
   const asText = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : null);
@@ -462,6 +519,15 @@ export function parseGraph(
     });
   }
 
+  const player = [...blocks.values()].find((b) => {
+    const m = registered(b);
+    return m !== undefined && isMcapDriver(m);
+  });
+  const simTime = {
+    on: (root as Record<string, unknown>).use_sim_time === true,
+    fixed: player ? `${player.id} plays a recording: the graph's clock is the recording's` : null,
+  };
+
   const graph: GraphView = {
     boxes: boxNames,
     blocks: [...blocks.values()],
@@ -470,7 +536,7 @@ export function parseGraph(
     edges,
     groups,
     world,
-    ...(subgraphPorts ? { subgraph: true } : {}),
+    ...(subgraphPorts ? { subgraph: true } : { simTime }),
   };
   placeNodes(graph, layout);
   placeWorld(graph, layout);

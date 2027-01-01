@@ -2880,7 +2880,8 @@ for name, rest, why in (
 
 
 # 7. What the schema says for the editor's menus (x-fw-when, x-fw-values, x-fw-types) is what fw spec check holds: a key or
-# a value is refused at its place where the schema says that it does not apply, and there only
+# a value is refused at its place where the schema says that it does not apply, and there only. A reason (x-fw-why) is of
+# one of its conditions.
 def holds(when, at):
     """Whether a condition holds; at: the values it asks for, by name"""
     return all((at.get(k) not in v["not"]) if isinstance(v, dict) else (at.get(k) in v) for k, v in when.items())
@@ -3000,15 +3001,19 @@ for hk in ("data", "sync", "sync_timeout", "period", "eos", *LIFE, "reply", "ser
             handlers=[{**given, key: value}],
         )
 # The options that pair sync inputs; a device's period, which has no catchup
-for key, value in {"sync_exact": True, "sync_slop": 1000000}.items():
-    for inputs in ([IN2[0]], SYNC):
+for key, value, other, tries in (
+    ("sync_exact", True, {}, ([IN2[0]], SYNC)),
+    ("sync_slop", 1000000, {}, ([IN2[0]], SYNC)),
+    ("sync_slop", 1000000, {"sync_exact": True}, (SYNC,)),
+):
+    for inputs in tries:
         agrees(
-            holds(notes("options", key)["x-fw-when"], {"/inputs/*/role": inputs[0]["role"]}),
+            holds(notes("options", key)["x-fw-when"], {"/inputs/*/role": inputs[0]["role"], **other}),
             "algorithm",
             f"/options/{key}",
-            f"options.{key} with {inputs}",
+            f"options.{key} with {inputs} and {other}",
             inputs=inputs,
-            options={key: value},
+            options={key: value, **other},
         )
 for kind, rest in {"algorithm": {}, "device": {"outputs": [{"name": "s", "type": F}]}}.items():
     agrees(
@@ -3075,13 +3080,25 @@ for (obj, key), places in {
 for obj, d in schema["$defs"].items():
     for key, prop in d.get("properties", {}).items():
         values = prop.get("x-fw-values")
-        if values is not None:
+        for what, note in {key: prop, **(values or {})}.items():
+            reasons = note.get("x-fw-why", {})
+            check(
+                set(reasons) <= set(note.get("x-fw-when", {})) and all(reasons.values()),
+                f"{obj}.{key}: the reasons of {what} are of its conditions: {reasons}",
+            )
+        if values is not None and (obj, key) != ("resource", "type"):
             check(
                 list(values) == prop["enum"] or sorted(values) == sorted(prop["enum"]),
                 f"{obj}.{key}: a note for each value: {sorted(set(prop['enum']) ^ set(values))}",
             )
         elif "enum" in prop:
             check((obj, key) == ("constant", "type"), f"{obj}.{key}'s values have no notes")
+# A type that a key takes and fw types does not list: the editor has it from here
+listed = {t["id"] for t in json.loads(run("types", "--json", cwd=p).stdout)["types"]}
+for tid in notes("resource", "type")["x-fw-values"]:
+    check(bool(listed) and tid not in listed, f"fw types does not list {tid}")
+    res = {"name": "m", "type": T(tid), "access": "read"}
+    agrees(True, "algorithm", "/resources/0", f"a resource of {tid}", inputs=[IN2[0]], resources=[res])
 # A count is at least 1, and the schema says so of each: an editor takes no other number
 COUNTS = {
     ("output", "stream"): ("/outputs/0/stream", lambda n: {"outputs": [{"name": "o", "type": F, "stream": n}]}),

@@ -1,0 +1,38 @@
+:root {
+  --source-params: color-mix(in srgb, var(--vscode-charts-purple, #986ee2) 78%, var(--ui-surface));
+  --source-hardware: color-mix(in srgb, var(--vscode-charts-orange, #d29922) 82%, var(--ui-surface));
+  --source-tf: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 82%, var(--ui-surface));
+}
+
+.source-params {
+  --source-color: var(--source-params);
+}
+.source-hardware {
+  --source-color: var(--source-hardware);
+}
+.source-tf {
+  --source-color: var(--source-tf);
+}
+
+.source-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--ui-fg-secondary);
+  white-space: nowrap;
+}
+
+.source-mark::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--source-color);
+  flex-shrink: 0;
+}
+
+.source-from {
+  color: var(--ui-fg-muted);
+}

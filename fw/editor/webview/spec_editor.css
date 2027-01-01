@@ -555,10 +555,10 @@ textarea {
 
 /* Calibrated muted tag rails (hardware, params, message, type, enum, value) */
 .se-tag-hardware {
-  --se-tag-color: color-mix(in srgb, var(--vscode-charts-orange, #d29922) 82%, var(--ui-surface));
+  --se-tag-color: var(--source-hardware);
 }
 .se-tag-params {
-  --se-tag-color: color-mix(in srgb, var(--vscode-charts-purple, #986ee2) 78%, var(--ui-surface));
+  --se-tag-color: var(--source-params);
 }
 .se-tag-message {
   --se-tag-color: color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 80%, var(--ui-surface));
@@ -640,8 +640,9 @@ textarea {
 
 .se-pin-name-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-2);
+  column-gap: var(--sp-2);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
@@ -903,6 +904,13 @@ textarea {
   word-break: break-word;
 }
 
+.se-handler-hint {
+  font-size: var(--text-xs);
+  line-height: var(--lh-xs);
+  color: var(--ui-fg-muted);
+  margin-top: var(--sp-1);
+}
+
 .se-matrix-cell-controls {
   display: inline-flex;
   align-items: center;
@@ -1062,6 +1070,14 @@ textarea {
   font-size: var(--text-xs);
   line-height: var(--lh-xs);
   color: var(--ui-fg-muted);
+}
+
+.se-off {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+  opacity: 0.5;
 }
 
 .se-field-row {
@@ -1561,6 +1577,12 @@ textarea {
 .se-combo-opt:hover,
 .se-combo-opt-active {
   background: var(--ui-surface-hover);
+}
+
+.se-combo-opt[aria-disabled="true"] {
+  color: var(--ui-fg-muted);
+  background: transparent;
+  cursor: default;
 }
 
 .se-combo-opt-selected {

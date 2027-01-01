@@ -1,7 +1,9 @@
 // fw manifest: what blocks exist on this machine, for the palette and the ports on the canvas
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { FilePlugin } from "../shared/input_source";
 import type { PaletteItem } from "../shared/protocol";
+import type { Queue } from "../shared/queues";
 import { lastLine, runFw } from "./fw_process";
 import type { ParamsSchema } from "./params_template";
 
@@ -13,6 +15,8 @@ interface ManifestPort {
   params?: string | null;
   inout?: boolean; // a BT algorithm's fw::InOut<T>
   watchdog_ns?: number | null; // an actuator's WATCHDOG
+  queue?: Queue | null; // an input's QUEUE
+  stream?: number | null; // an output's STREAM(n)
 }
 interface ManifestCall {
   name: string;
@@ -42,11 +46,12 @@ export interface ManifestBlock {
   resources: { name: string; type: string; file?: boolean }[];
   handlers?: ManifestHandler[];
   options?: { reentrant?: boolean; threads?: number; restart_process?: boolean };
+  prefix?: string | null; // a filesystem plugin's
   ros?: { defaults?: Record<string, { topic?: string }>; tf_output?: boolean } | null; // a ROS boundary block's own bindings
 }
 
 // An mcap driver is a driver whose parameters are the play settings
-const isMcapDriver = (b: ManifestBlock) =>
+export const isMcapDriver = (b: ManifestBlock) =>
   b.kind === "driver" && b.inputs.some((p) => p.name === "params" && p.params === "fw::ros::McapPlay");
 
 // What a block must be given in the graph before fw check takes it. A ROS boundary block: a topic for each port its type
@@ -80,6 +85,12 @@ export interface Manifest {
   // to an input whose type decodes from it, as fw check's sim target does
   wires?: Map<string, string>;
 }
+
+// The filesystem plugins, by what they read files into
+export const filePlugins = (blocks: Iterable<ManifestBlock>): FilePlugin[] =>
+  [...blocks].flatMap((b) =>
+    b.kind === "fs_plugin" && b.prefix ? [{ prefix: b.prefix, types: b.outputs.map((o) => o.type) }] : [],
+  );
 
 const isBtBlock = (b: ManifestBlock) => b.bt_kind !== undefined && b.bt_kind !== "none";
 

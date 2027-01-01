@@ -1,8 +1,9 @@
-// The details panel of what is selected: a block's (its taps, numbers, settings, ROS names, the robot's hardware it
-// reads, binding to the world), a resource's and a group's
+// The details panel of what is selected: a block's (its taps, numbers, settings, inputs, ROS names, the robot's hardware
+// it reads, binding to the world), a resource's and a group's; with nothing selected, the graph's own settings
 import { useContext, useEffect, useState } from "react";
 import { Icon } from "../../../shared/icons";
 import { LOOP_ID } from "../../shared/group_view";
+import { filesInWords } from "../../shared/input_source";
 import type { TapSwitch } from "../../shared/live_stats";
 import { blockLive, formatNs, formatRate, resourceLive, tapOf } from "../../shared/live_stats";
 import type {
@@ -10,14 +11,18 @@ import type {
   GraphBlock,
   GraphEdge,
   GraphGroup,
+  GraphPort,
   GraphResource,
   HardwareEntryView,
   HardwareField as HardwareFieldView,
   Reliability,
   TapKind,
 } from "../../shared/protocol";
+import type { InputQueue, QueuePolicy } from "../../shared/queues";
+import { POLICIES, queueInWords, queueOrigin } from "../../shared/queues";
 import { traceTapTarget } from "../../shared/tree_live";
 import { bindable } from "../sim_bind";
+import { SourceMark } from "../source_mark";
 import { FileTapContext, GraphContext, LiveContext, TapContext } from "./contexts";
 import { host } from "./host";
 
@@ -494,6 +499,87 @@ function DeviceDetails({ block }: { block: GraphBlock }) {
   );
 }
 
+// Its inputs: what gives each its value where that is no block, and the queue of each that waits in one
+const WITH_INPUTS = ["algorithm", "driver", "device"];
+function BlockInputs({ block }: { block: GraphBlock }) {
+  const inputs = block.inputs.filter((p) => p.role === "input" && !p.unknown);
+  if (!WITH_INPUTS.includes(block.kind) || inputs.length === 0) return null;
+  return (
+    <div id="details-inputs" className="details-live">
+      <div className="details-name">Inputs</div>
+      {inputs.map((p) => (
+        <div className="details-input" data-input={`${block.id}.${p.name}`} key={p.name}>
+          <div className="stat-row">
+            <span className="details-key">in</span> {p.name}{" "}
+            {p.source ? <SourceMark source={p.source} /> : <span className="block-type">{p.trigger}</span>}
+          </div>
+          {p.files && <div className="stat-note">{filesInWords(p.files)}</div>}
+          {p.queue && <QueueChoice block={block} port={p} queue={p.queue} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Written in the graph's queue: as it is changed. The depth alone keeps the policy its block gives it.
+function QueueChoice({ block, port, queue: q }: { block: GraphBlock; port: GraphPort; queue: InputQueue }) {
+  const fixed = useContext(GraphContext)?.readOnly;
+  const at = `${block.id}.${port.name}`;
+  const send = (queue: { depth: number; policy?: QueuePolicy | null } | null) =>
+    host.postMessage({ type: "setQueue", node: block.id, port: port.name, queue });
+  return (
+    <div className="stat-row">
+      <label
+        title={
+          fixed ??
+          (port.trigger === "sync"
+            ? "How many items wait for the ones they match; the least depth among the sync inputs counts for them all"
+            : "How many items wait for the handler")
+        }
+      >
+        <span className="details-key">queue</span>{" "}
+        <DepthInput
+          mark={{ "data-queue-depth": at }}
+          value={q.depth}
+          disabled={Boolean(fixed)}
+          onCommit={(depth) => send({ depth })}
+        />
+      </label>{" "}
+      <select
+        className="details-select"
+        data-queue-policy={at}
+        aria-label="queue policy"
+        title={fixed ?? POLICIES.find((p) => p.value === q.policy)?.description}
+        value={q.policy}
+        disabled={Boolean(fixed)}
+        onChange={(e) => {
+          const policy = e.target.value as QueuePolicy;
+          send({ depth: q.depth, policy: policy === q.without.policy ? null : policy });
+        }}
+      >
+        {POLICIES.map((p) => (
+          <option key={p.value} value={p.value} title={p.description}>
+            {p.label}
+          </option>
+        ))}
+      </select>{" "}
+      {q.from === "graph" ? (
+        <button
+          className="tool details-change"
+          data-queue-default={at}
+          title={`Take the graph's queue: out: ${queueInWords(q.without)} (${queueOrigin(q.without)})`}
+          disabled={Boolean(fixed)}
+          onClick={() => send(null)}
+        >
+          Default
+        </button>
+      ) : (
+        <span className="block-type">{queueOrigin(q.without)}</span>
+      )}
+    </div>
+  );
+}
+
 // Its connections to other boxes, each with the QoS it travels with as fw check resolved it, from its ports or the
 // graph's qos:. Only what the ports allow can be chosen: an output's STREAM(n) needs reliable with depth n or more, a
 // job is always reliable, and into a latest input the depth is 1
@@ -572,7 +658,12 @@ function ConnectionQos({ edge }: { edge: GraphEdge }) {
           {q.latest ? (
             "1"
           ) : (
-            <DepthInput id={edge.id} value={q.depth} min={q.stream ?? 1} onCommit={(d) => send({ depth: d })} />
+            <DepthInput
+              mark={{ "data-edge-depth": edge.id }}
+              value={q.depth}
+              min={q.stream ?? 1}
+              onCommit={(d) => send({ depth: d })}
+            />
           )}
         </label>{" "}
         {over ? (
@@ -601,14 +692,16 @@ function ConnectionQos({ edge }: { edge: GraphEdge }) {
 
 // A whole number of at least min, written when it is left or Enter is pressed
 function DepthInput({
-  id,
+  mark,
   value,
-  min,
+  min = 1,
+  disabled = false,
   onCommit,
 }: {
-  id: string;
+  mark: Record<`data-${string}`, string>;
   value: number;
-  min: number;
+  min?: number;
+  disabled?: boolean;
   onCommit: (n: number) => void;
 }) {
   const [text, setText] = useState(String(value));
@@ -624,9 +717,10 @@ function DepthInput({
       min={min}
       step={1}
       className={`details-number${fits(text) ? "" : " tool-error"}`}
-      data-edge-depth={id}
+      {...mark}
       aria-label="depth"
       value={text}
+      disabled={disabled}
       onChange={(e) => setText(e.target.value)}
       onBlur={(e) => commit(e.currentTarget.value)}
       onKeyDown={(e) => e.key === "Enter" && commit(e.currentTarget.value)}
@@ -856,6 +950,34 @@ export function SubgraphProbes() {
   );
 }
 
+// The graph's own settings, when nothing is selected
+export function GraphSettings() {
+  const time = useContext(GraphContext)?.simTime;
+  if (!time) return null;
+  return (
+    <div id="graph-settings" className="details">
+      <div className="details-title">Graph</div>
+      <label className="details-check">
+        <input
+          type="checkbox"
+          id="use-sim-time"
+          checked={time.on}
+          disabled={time.on && time.fixed !== null}
+          onChange={(e) => host.postMessage({ type: "setSimTime", on: e.target.checked })}
+        />
+        use_sim_time
+      </label>
+      <div className="stat-note">
+        {time.fixed ??
+          (time.on
+            ? "The time is what /clock says, as ros2 bag play --clock publishes it: with nobody publishing it, no period starts"
+            : "The time is the computer's. On, it is what /clock says, as ros2 bag play --clock publishes it")}
+      </div>
+      <div className="stat-note">Under the sim target the world gives the time, on or off.</div>
+    </div>
+  );
+}
+
 export function Details({ block }: { block: GraphBlock }) {
   const list = (label: string, items: string[]) =>
     items.length > 0 ? (
@@ -880,6 +1002,7 @@ export function Details({ block }: { block: GraphBlock }) {
       {block.actuator && <ActuatorDetails block={block} />}
       {block.kind === "device" && <DeviceDetails block={block} />}
       <BlockGroup block={block} />
+      <BlockInputs block={block} />
       <BlockConnections block={block} />
       <BlockNumbers block={block} />
       <BlockFileTaps block={block} />

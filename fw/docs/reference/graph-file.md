@@ -44,7 +44,7 @@
 | 鍵 | 適用 | 意義 |
 |---|---|---|
 | `threads` | algorithm | 覆寫 `THREADS` |
-| `queue` | 輸入埠 | `{ 埠: 深度 }` 或 `{ 埠: { depth: n, policy: drop_oldest } }` |
+| `queue` | `trigger`、`sync` 埠 | `{ 埠: 深度 }` 或 `{ 埠: { depth: n, policy: drop_oldest } }`；只寫深度時策略不變（[佇列](../concepts/algorithm-function.md#佇列)） |
 | `max_wait` | 輸入埠 | `{ 埠: 50ms }` 或 `{ 埠: unbounded }` |
 | `input_timeout` | `trigger`、`sync` 埠 | `{ 埠: 2s }`；超過此時間沒有資料時轉為 degraded，資料恢復後回到 ok（[input_timeout](../concepts/health.md#input_timeout)） |
 | `on_error` | | 見下與 [on_error](../concepts/health.md#on_error進入-error-之後) |

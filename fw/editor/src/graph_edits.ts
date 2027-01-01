@@ -4,6 +4,7 @@ import type { Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { beforeFirst } from "../../shared/text";
 import type { FileTap, FileTapKind, Target } from "../shared/protocol";
+import type { QueuePolicy } from "../shared/queues";
 import type { RosBinding } from "./manifest";
 import type { Located, Splice } from "./yaml_spans";
 import { appendTo, apply, contentEnd, cut, itemSpan, lineStart, movedEntry, nextLine, startOf } from "./yaml_spans";
@@ -247,11 +248,20 @@ export function setPlayedFiles(text: string, name: string, files: string[]): Edi
 }
 
 // use_sim_time: true, without which a graph with an mcap driver is refused: the clock is the recording's. After
-// ros_distro: (or version:), as the guide writes it.
-export function setSimTime(text: string): EditResult {
+// ros_distro: (or version:), as the guide writes it. Off is the default, so it is taken out rather than written.
+export function setSimTime(text: string, on = true): EditResult {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const at = pairOf(p.root, "use_sim_time");
+  if (!on)
+    return at
+      ? {
+          text: apply(
+            text,
+            dropItems(text, p.root!, null, (i) => i === at),
+          ),
+        }
+      : { text };
   if (at && isScalar(at.value) && at.value.value !== null) {
     if (at.value.value === true) return { text };
     const [start, end] = (at.value as unknown as Located).range;
@@ -412,6 +422,66 @@ export function setHardwareMap(text: string, name: string, field: string, entry:
   return setBlockMapKey(text, name, "hardware", field, entry);
 }
 
+// An input's queue: in the graph, over the one its block gives it. A depth alone keeps the block's policy. policy: left
+// out it stays as written, null takes it out. null takes the input out of queue:, and queue: with its last input.
+export interface QueueChange {
+  depth: number;
+  policy?: QueuePolicy | null;
+}
+export function setQueue(text: string, name: string, port: string, queue: QueueChange | null): EditResult {
+  if (queue === null) return dropBlockMapKey(text, name, "queue", port);
+  if (!Number.isInteger(queue.depth) || queue.depth < 1)
+    return { error: "a queue's depth is a whole number, 1 or more" };
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  if (!d || d.box === null) return { error: `there is no block '${name}' in a box of this file` };
+  if (!isMap(d.pair.value)) return { error: `'${name}' is not written as a map: add its queue in the text` };
+  const all = pairOf(d.pair.value, "queue");
+  if (all && !isEmptyValue(all.value) && !isMap(all.value))
+    return { error: `${name}.queue is not a map: change it in the text` };
+  const at = pairOf(all?.value, port);
+  const depth = String(queue.depth);
+  const path = ["boxes", d.box, "blocks", name, "queue"];
+  if (isMap(at?.value) && at.value.items.length > 0) {
+    let out: EditResult = { text };
+    const fields = { depth, ...(queue.policy !== undefined ? { policy: queue.policy } : {}) };
+    for (const [key, value] of Object.entries(fields))
+      if (!("error" in out)) out = setField(out.text, [...path, port], key, value);
+    return out;
+  }
+  const value = queue.policy ? `{ depth: ${depth}, policy: ${queue.policy} }` : depth;
+  if (at && !isEmptyValue(at.value)) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, value]]) };
+  }
+  return at
+    ? { error: `${name}.queue.${port} has no value: change it in the text` }
+    : placed(text, p.root!, path, `${port}: ${value}`);
+}
+
+// One key of the map at `path`, which is there: set in place or added; null takes it out
+function setField(text: string, path: string[], key: string, value: string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  let map: unknown = p.root;
+  for (const k of path) map = pairOf(map, k)?.value;
+  const at = pairOf(map, key);
+  if (value === null)
+    return {
+      text: at
+        ? apply(
+            text,
+            dropItems(text, map as YAMLMap, null, (i) => i === at),
+          )
+        : text,
+    };
+  if (!at) return placed(text, p.root!, path, `${key}: ${value}`);
+  if (!isScalar(at.value)) return { error: `${path.slice(3).join(".")}.${key} is not a single value` };
+  const [start, end] = (at.value as unknown as Located).range;
+  return { text: apply(text, [[start, end, value]]) };
+}
+
 // One key of a block's map (its sim: or hardware:): set in place or added; null takes it out, and the map with its last
 function setBlockMapKey(
   text: string,
@@ -420,7 +490,9 @@ function setBlockMapKey(
   key: string,
   value: string | null,
 ): EditResult {
-  if (value !== null) return setRosKey(text, name, map, key, value);
+  return value === null ? dropBlockMapKey(text, name, map, key) : setRosKey(text, name, map, key, value);
+}
+function dropBlockMapKey(text: string, name: string, map: "sim" | "hardware" | "queue", key: string): EditResult {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);

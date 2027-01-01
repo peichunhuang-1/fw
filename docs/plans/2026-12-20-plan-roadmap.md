@@ -33,6 +33,11 @@
 - 起因：Humble 的 Fast DDS 2.6 在多個行程同時拆除時崩潰（`fw_job` 偶發失敗；官方 demo node 的 `ros2 launch` 按 Ctrl-C 也會），上游已在 2.14、3.x 修正但拒絕 backport 到 2.6.x。細節與要做的事：[2026-12-21-job-box-crashes-after-eos](issues/2026-12-21-job-box-crashes-after-eos.md)「下一步」。
 - 範圍：fw（`.deb`、映像、預設環境、`fw doctor`、文件）與 fw_sim（world 容器、擴充功能的預設）一起改；屬下一個 minor 版本。和第 3 組的先後由使用者排。
 
+## 2.8 小修與文件整理（進行中：[2026-12-26-plan-small-fixes.md](2026-12-26-plan-small-fixes.md)）
+
+- 起因：全功能實測 `fw` 並逐頁重整中文文件（`fw/docs/`）的過程中，收集到的框架／編輯器小修項目與文件補強清單。
+- 排在第 3 組（手把與學習類 block）之前；細節與清單見 [2026-12-26-plan-small-fixes.md](2026-12-26-plan-small-fixes.md)。
+
 ## 3. 手把（gamepad）的 driver block（與第 4 組合併成一份計畫，2026-12-23 定方向、未開始：[2026-12-23-plan-learning-and-teleop.md](2026-12-23-plan-learning-and-teleop.md)）
 
 > 調查後改成 device（有寫入的輸入 `feedback`），robot.yaml 新增 `kind: gamepad`；細節以新計畫為準。
