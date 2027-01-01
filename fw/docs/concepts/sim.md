@@ -205,6 +205,7 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
   ```
 
 - 執行中途才啟動的框，從它看到的第一個 step 起算。
+- 世界與框只互相等待，不等圖外旁聽的節點。用 `ros2 bag record` 之類的工具錄下一次執行時，偶爾（約每 100 次啟動一次）會少了某個框最先送出的幾則：那時工具還沒有連上。要從第一則開始的紀錄，用 fw 自己的錄製（[錄製檔](recording.md#錄製檔)）：它在框裡寫檔，不需要連線。或等工具收到第一則之後，再讓世界 reset，從新的 epoch 開始比對。
 
 ## 時間
 
@@ -234,6 +235,6 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 - robot 節點的 **New struct…** 寫出一個 `FW_HARDWARE` 結構，在[區塊編輯器](../reference/tools.md#區塊編輯器)裡完成：**From robot.yaml** 列出機器人的項目，可以逐一或全部加入，每個欄位用它的名字與單位（名字相同，block 就不必寫 `hardware:`），也可以自己加欄位。**New block…** 的種類 **hardware** 開啟同一個頁面。
 - 每張圖的畫布上都有 robot 節點。還沒選機器人時，它寫 `No robot configured (required for Sim)`。節點上有 **Add robot…**（已有機器人時是 **Change robot…**；同命令面板的 **fw: Add robot… / Change robot…**）：列出共用的 `/robots/<kind>` 機器人（由 `fw_sim` 管理）、執行中世界的機器人、以及任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。清單立刻出現；執行中世界的機器人等世界回應（幾秒，清單在忙）才加在最下面，原本反白的那一項不會跳開。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；`sim:` 舊的 `robot` 與 `instance` 會拿掉（寫在那裡的 instance 留給這台機器人）。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
 - 新專案會自動把主機固定的 `~/.local/share/fw/assets/robots` 唯讀掛在 `/robots`。若開啟舊專案而這個 container 還沒掛載 `/robots`，且圖的機器人在 `/robots` 之下（或有 `robot://` 線而沒有資料夾）時，robot 節點顯示 **not mounted** 與 **Update .devcontainer…** 按鈕，hardware 埠寫 not mounted，編輯器也跳出一次警告，按下去就執行 `fw robots migrate` 寫入固定掛載並提議 Rebuild Container；`fw check` 則是錯誤。
-- 有 `sim:` 的圖裡，每個 block 的型別列上有一個小切換鈕，顯示它存在於哪裡：**real+sim**、**real** 或 **sim**。點一下換到下一個，並寫入它的 `targets:`（兩者都有時拿掉 `targets:`）。不在目前 target 的 block 以虛線框、淡色顯示，但切換鈕維持清楚，可以直接點回來。只存在於世界的 block 顯示固定的 **sim**，不能點：它沒有種類可以在機器人上執行。在畫布上，它的接腳可以連到型別由該訊息解碼而來的輸入（例如 `sensor_msgs/msg/Image` 連到 `fw::Image`），規則與 `fw check` 相同。它的綁定就是它的接腳，因此刪除最後一條綁定線時，block 會一起刪除，連同它的連線與 tap（可以復原）。要建立這種 block，從機器人節點把一個 sensor 拖到畫布的空白處，或用 New block 的 from the world (sim only)：兩者都一次建立 block 並綁定該 sensor。圖檔有錯誤而 `fw check` 無法讀取時，機器人節點保留上一次讀取到的資源與綁定線。工具列的 Run 寫出會執行哪個 target（**Run · real** 或 **Run · sim**）。
+- 圖裡（子圖除外）每個 block 的型別列上有一個小切換鈕，顯示它存在於哪裡：**real+sim**、**real** 或 **sim**。點一下換到下一個，並寫入它的 `targets:`（兩者都有時拿掉 `targets:`）。不在目前 target 的 block 以虛線框、淡色顯示，但切換鈕維持清楚，可以直接點回來。只存在於世界的 block 顯示固定的 **sim**，不能點：它沒有種類可以在機器人上執行。在畫布上，它的接腳可以連到型別由該訊息解碼而來的輸入（例如 `sensor_msgs/msg/Image` 連到 `fw::Image`），規則與 `fw check` 相同。它的綁定就是它的接腳，因此刪除最後一條綁定線時，block 會一起刪除，連同它的連線與 tap（可以復原）。要建立這種 block，從機器人節點把一個 sensor 拖到畫布的空白處，或用 New block 的 from the world (sim only)：兩者都一次建立 block 並綁定該 sensor。圖檔有錯誤而 `fw check` 無法讀取時，機器人節點保留上一次讀取到的資源與綁定線。工具列的 Run 寫出會執行哪個 target（**Run · real** 或 **Run · sim**）。
 
 world 節點的位置和其他節點一樣存在 layout 檔，Real 與 Sim 各有一份排版。
