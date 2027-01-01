@@ -24,6 +24,7 @@ import {
   renameInHandlers,
   renameInTable,
   toggleCell,
+  withFileHandlers,
 } from "../shared/spec_handlers";
 import type { PortList, SpecSelection } from "../shared/spec_model";
 import {
@@ -741,13 +742,13 @@ function App() {
           if (!prev) return prev;
           const changed = updater(prev);
           // The handlers of a file are its own: only a new block's go back to fw
-          const next = editMode ? changed : backToOperator(prev, changed);
+          const next = editMode && saved ? withFileHandlers(changed, saved) : backToOperator(prev, changed);
           scheduleCheck(next, schema, false);
           return next;
         });
       }
     },
-    [inSubView, readOnly, editMode, schema, scheduleCheck],
+    [inSubView, readOnly, editMode, saved, schema, scheduleCheck],
   );
 
   const openSubView = (target: SubViewTarget) => {

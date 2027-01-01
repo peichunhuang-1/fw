@@ -2062,6 +2062,7 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
     if (!r.plugin_params.empty() || !r.plugin_params_cpp.empty()) v.params = {r.plugin_params, r.plugin_params_cpp};
     v.options = r.options;
     v.handlers = r.handlers;  // as scaffold_block resolved them
+    v.handlers_given = r.handlers_given;
     return v;
 }
 
@@ -2400,8 +2401,7 @@ int spec(int argc, char** argv) {
             out.problem = why;
             edit_plan.level = "refused";
         } else {
-            block.edit_mode = structure.edit_mode = true;
-            block.edit_file = structure.edit_file = rel_file;
+            edit_in_place(old_shown, rel_file, block, structure);
         }
     }
     if (ok) {

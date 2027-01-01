@@ -48,6 +48,10 @@ A comment, a trailing comma, a string in single quotes and `NaN` are errors now,
 
 The 0.4 image has clangd, and a project made by `fw new` installs its extension, so VS Code completes fw's functions ([Build and run](../concepts/project.md#build-and-run)). In a project made by an earlier fw, add `"llvm-vs-code-extensions.vscode-clangd"` to `customizations.vscode.extensions` in `.devcontainer/devcontainer.json`, then run **Dev Containers: Rebuild Container** and build once. If Microsoft's C/C++ extension is installed too, set `"C_Cpp.intelliSenseEngine": "disabled"`, or both complete the same code.
 
+## From 0.3 to 0.4: fw spec apply refuses a spec that would lose handlers
+
+This is only for people and scripts that write specs themselves: fw editor always gives the handlers. Given a spec without `handlers` for a class or device that exists, fw 0.3 put empty handlers of its own in place of the file's, or took out an input declared only in `ON(...)`. fw 0.4 refuses the change and leaves the file as it is. Its `problems` list what to put in `handlers`: add that and apply it again ([fw spec apply](../reference/spec.md#fw-spec-apply)).
+
 ## From 0.2 to 0.3: Cyclone DDS
 
 fw 0.3 uses Cyclone DDS instead of Fast DDS, ROS 2 Humble's default ([The RMW](../concepts/boxes-ros.md#the-rmw)). A project gets it when its dev container is rebuilt on the 0.3 image: nothing in the project changes. ROS nodes outside fw that exchange data with it should switch too (`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`), and so does fw sim's `fwSim.rmw`, whose default is Cyclone DDS from the version that goes with fw 0.3. To keep Fast DDS, set `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` in `devcontainer.json`'s `containerEnv`.

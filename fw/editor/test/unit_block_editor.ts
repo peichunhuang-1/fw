@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultQueue, queueInWords } from "../shared/queues";
+import { stampOriginalNames } from "../shared/spec_edit_model";
 import {
   changeGroup,
   fieldIsNumber,
@@ -38,6 +39,7 @@ import {
   renameInTable,
   toggleCell,
   unusedPorts,
+  withFileHandlers,
   withPeriod,
 } from "../shared/spec_handlers";
 import {
@@ -543,6 +545,86 @@ test("a port left out stays so while another handler has it, or until the user t
   assert.deepEqual(backToOperator(left, without(left, "c")).handlers, []);
   const ended = { ...left, handlers: [...handlersOf(left)!, { kind: "eos" }] };
   assert.deepEqual(backToOperator(ended, without(ended, "c")).handlers, [{ kind: "eos" }], "the others stay");
+});
+
+// ---- The handlers of a file ----
+
+// A class of a file, as fw spec show gives it: each handler with its method
+const ON_A = { kind: "data", method: "take", triggers: ["a"], uses: [{ port: "b", optional: true }], emits: ["o"] };
+const ON_C = { kind: "data", method: "on_c", triggers: ["c"], emits: ["o"] };
+const ON_EOS = { kind: "eos", method: "finish" };
+const IN_FILE: Spec = stampOriginalNames({ ...TWO, handlers: [ON_A, ON_C, ON_EOS] });
+// As the page changes a file's spec
+const changed = (spec: Spec, change: Spec, file = IN_FILE): Spec =>
+  withFileHandlers(fitHandlers({ ...spec, ...change }), file);
+const withRole = (spec: Spec, port: string, role: string): Spec => ({
+  inputs: (spec.inputs as Spec[]).map((p) => (p.name === port ? { ...p, role } : p)),
+});
+
+test("a file's own handler comes back with what starts it", () => {
+  assert.equal(withFileHandlers(IN_FILE, IN_FILE), IN_FILE, "nothing has gone");
+  const read = changed(IN_FILE, withRole(IN_FILE, "c", "latest"));
+  assert.deepEqual(handlersOf(read), [ON_A, ON_EOS]);
+  assert.deepEqual(handlersOf(changed(read, withRole(read, "c", "trigger"))), [ON_A, ON_EOS, ON_C], "its method too");
+  // A port removed and added again; its own ports may have other names by then, or be gone
+  const inputs = (IN_FILE.inputs as Spec[]).filter((p) => p.name !== "a");
+  const gone = renameInHandlers(
+    changed(IN_FILE, { inputs: inputs.map((p) => (p.name === "b" ? { ...p, name: "gain" } : p)) }),
+    "b",
+    "gain",
+  );
+  const again = changed(gone, { inputs: [...(gone.inputs as Spec[]), { name: "a", type: F64, role: "trigger" }] });
+  assert.deepEqual(handlersOf(again)?.at(-1), { ...ON_A, uses: [{ port: "gain", optional: true }] });
+  const silent = changed(read, { ...withRole(read, "c", "trigger"), outputs: [] });
+  assert.deepEqual(handlersOf(silent)?.at(-1), { kind: "data", method: "on_c", triggers: ["c"] });
+  // One that the user took out stays out, and so does one of a new port that fw names
+  const ended = removeHandler(IN_FILE, TWO_TABLE, row(IN_FILE, TWO_TABLE, "eos"));
+  assert.equal(withFileHandlers(ended, IN_FILE), ended);
+  const more = { inputs: [...(IN_FILE.inputs as Spec[]), { name: "d", type: F64, role: "trigger" }] };
+  assert.deepEqual(handlersOf(changed(IN_FILE, more)), IN_FILE.handlers);
+});
+
+test("a file's period, sync group, device and call bring their handlers back", () => {
+  const tick = { kind: "period", method: "tick", period: 5, catchup: true, emits: ["o"] };
+  const timed: Spec = { ...IN_FILE, handlers: [ON_A, ON_C, tick] };
+  const still = withFileHandlers(withPeriod(timed, undefined), timed);
+  assert.deepEqual(handlersOf(still), [ON_A, ON_C]);
+  const again = withFileHandlers(withPeriod(still, { period: 20 }), timed);
+  assert.deepEqual(handlersOf(again)?.at(-1), { kind: "period", method: "tick", period: 20, emits: ["o"] });
+  assert.equal("period" in again, false, "the period is in its handler");
+
+  const pair = { kind: "sync", method: "on_pair", emits: ["o"] };
+  const synced = { inputs: (IN_FILE.inputs as Spec[]).map((p) => ({ ...p, role: "sync" })) };
+  const group: Spec = { ...IN_FILE, ...synced, handlers: [pair] };
+  const apart = changed(group, { inputs: IN_FILE.inputs }, group);
+  assert.deepEqual(handlersOf(apart), [], "two inputs start it: fw writes their handlers");
+  assert.deepEqual(handlersOf(changed(apart, synced, group)), [pair]);
+
+  const halt = { kind: "safe_stop", method: "halt" };
+  const motor: Spec = { ...IN_FILE, outputs: [{ name: "o", type: F64, device: true }], handlers: [ON_A, ON_C, halt] };
+  const moved = { ...motor, outputs: TWO.outputs, handlers: [ON_A, ON_C] };
+  assert.equal(withFileHandlers(moved, motor), moved);
+  assert.deepEqual(handlersOf(changed(moved, { outputs: motor.outputs }, motor))?.at(-1), halt);
+
+  const replied = { kind: "reply", method: "was_reset", call: "reset" };
+  const calls: Spec = { ...IN_FILE, calls: [{ name: "reset", srv: TRIGGER }], handlers: [ON_A, ON_C, replied] };
+  const quiet = changed(calls, { calls: [] }, calls);
+  assert.deepEqual(handlersOf(quiet), [ON_A, ON_C]);
+  assert.deepEqual(handlersOf(changed(quiet, { calls: calls.calls }, calls))?.at(-1), replied);
+});
+
+test("the one start left in a file whose clauses declare them has a handler: no clause declares operator()'s", () => {
+  const one: Spec = { ...IN_FILE, inputs: (IN_FILE.inputs as Spec[]).slice(1), handlers: [ON_C] };
+  const other = { inputs: [{ name: "z", type: F64, role: "trigger" }, (IN_FILE.inputs as Spec[])[2]] };
+  const all = { uses: [{ port: "b" }], emits: ["o"] };
+  assert.deepEqual(handlersOf(changed(one, other, one)), [{ kind: "data", triggers: ["z"], ...all }]);
+  const timed = withPeriod(changed(one, { inputs: other.inputs.slice(1) }, one), { period: 5 });
+  assert.deepEqual(handlersOf(withFileHandlers(timed, one)), [{ kind: "period", ...all, period: 5 }]);
+  // operator() in the file: its spec names the other handlers only
+  const called: Spec = { ...one, handlers: [ON_EOS] };
+  assert.deepEqual(handlersOf(changed(called, other, called)), [ON_EOS]);
+  const bare = { ...one, handlers: undefined };
+  assert.equal(withFileHandlers(bare, bare), bare);
 });
 
 test("a call that no handler uses: fw says so at its port, and the table says where to tick it", () => {

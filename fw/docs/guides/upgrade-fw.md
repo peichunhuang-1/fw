@@ -48,6 +48,10 @@ fw 0.4 把收到的每份 JSON 都當成嚴格的 JSON（RFC 8259）讀取；fw 
 
 0.4 的映像內建 clangd，`fw new` 建立的專案會安裝它的擴充套件，所以 VS Code 能自動完成 fw 的函式（[建置與執行](../concepts/project.md#建置與執行)）。較早的 fw 建立的專案，在 `.devcontainer/devcontainer.json` 的 `customizations.vscode.extensions` 加上 `"llvm-vs-code-extensions.vscode-clangd"`，再執行 **Dev Containers: Rebuild Container** 並建置一次。若也裝了 Microsoft 的 C/C++ 擴充套件，把 `"C_Cpp.intelliSenseEngine"` 設為 `"disabled"`，否則同一份程式會有兩套自動完成。
 
+## 從 0.3 升到 0.4：fw spec apply 拒絕會弄丟 handler 的 spec
+
+只和自己寫 spec 的人或腳本有關；fw editor 送出的 spec 一定寫明 handler。對已有的 class 或 device 套用沒有寫 `handlers` 的 spec，fw 0.3 會把檔案裡的 handler 換成空的，或拿掉只宣告在 `ON(...)` 裡的輸入。fw 0.4 拒絕這樣的修改，檔案不變，並在 `problems` 列出要放進 `handlers` 的內容：補上後再套用一次（[fw spec apply](../reference/spec.md#fw-spec-apply)）。
+
 ## 從 0.2 升到 0.3：Cyclone DDS
 
 fw 0.3 改用 Cyclone DDS，而不是 ROS 2 Humble 預設的 Fast DDS（[RMW](../concepts/boxes-ros.md#rmw)）。專案的開發容器以 0.3 的映像重建後就會使用它，專案本身不用改。與 fw 交換資料的外部 ROS 節點也要一起換（`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`），fw sim 的 `fwSim.rmw` 也是：搭配 fw 0.3 的 fw sim 版本起，它預設就是 Cyclone DDS。要繼續用 Fast DDS，在 `devcontainer.json` 的 `containerEnv` 設定 `RMW_IMPLEMENTATION=rmw_fastrtps_cpp`。

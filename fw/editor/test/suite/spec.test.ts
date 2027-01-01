@@ -1582,6 +1582,66 @@ suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
     }
   });
 
+  test("an input of a file that changes and is set back has its own handler again, and its replacement has one", async () => {
+    const manager = (await editorApi()).specEditor!;
+    const rel = "algorithms/two.cpp";
+    fs.writeFileSync(
+      path.join(proj, rel),
+      `#include <fw/fw.hpp>
+class Two {
+public:
+    void take(const double& a, fw::Optional<double>& out) { out = a; }
+    void on_b(const double& b, fw::Optional<double>& out) { out = -b; }
+};
+FW_REGISTER_ALGORITHM_CLASS(Two,
+    OUTPUTS(("out", double)),
+    ON(("a", double, trigger), &Two::take, EMITS("out")),
+    ON(("b", double, trigger), &Two::on_b, EMITS("out")));
+`,
+      "utf8",
+    );
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const session = manager.openEditTarget(proj, `${rel}#Two`);
+    const click = (testId: string) => session.probe({ action: "click", selector: at(testId) });
+    const shown = async () => ({
+      rows: ((await session.probe({ action: "texts", selector: ".se-handler-method" })) as string[]).join(" "),
+      level: await session.probe({ action: "attr", selector: ".se-root", name: "data-level" }),
+      apply: await session.probe({ action: "text", selector: at("btn-apply") }),
+      off: await session.probe({ action: "disabled", selector: at("btn-apply") }),
+      problems: await session.probe({ action: "text", selector: at("problems-count") }),
+    });
+    const role = (value: string) =>
+      session.probe({ action: "select", selector: at("prop-input-role"), value }).then(settled);
+    const agree = (what: string, rows: string, apply: string) =>
+      until(what, shown, (s) => s.rows === rows && s.apply === apply && s.problems === "0E / 0W");
+    try {
+      await until("ready", () => session.isReady);
+      await agree("as the file has it", "take on_b", "No changes");
+      await click("pin-in-0");
+      await role("latest");
+      // No handler reads it then, which fw has an error for
+      await until("take goes with its trigger", shown, (s) => s.rows === "on_b" && s.problems === "1E / 0W");
+      await role("trigger");
+      await agree("set back", "take on_b", "No changes");
+
+      // Neither of them: one input starts it, as the file writes what does
+      await click("remove-input-0");
+      await click("remove-input-0");
+      await click("add-input");
+      const other = await until("another input alone", shown, (s) => s.rows === "on_in" && s.off === false);
+      assert.equal(other.problems, "0E / 0W");
+      await click("btn-apply");
+      await until("applied", () => session.probe({ action: "count", selector: at("applied-banner") }));
+      const text = (await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(proj, rel)))).getText();
+      assert.match(text, /ON\(\("in", double, trigger\), &Two::on_in, EMITS\("out"\)\)/);
+      assert.match(text, /void on_in\(const double& in, /);
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+      fs.rmSync(path.join(proj, rel));
+    }
+  });
+
   test("a closed edit that is not applied comes back with its renames, and says when its file has changed since", async () => {
     const manager = (await editorApi()).specEditor!;
     const { discards } = manager;

@@ -454,6 +454,7 @@ The exit code is 1 with an error, 0 with warnings only. With `--stdin-files`, st
 - The kind, the name, a type's ID and the form (function, class) cannot be changed.
 - A new name is said with `--rename <old>=<new>`; without it, the old one is removed and a new one added. A port's new name is also written in the graphs and tree files that use the block.
 - In a class whose `ON(...)` and `ON_SYNC(...)` clauses declare its inputs, a spec that leaves one trigger input (or one sync group) and no handler for it is refused, because the input would be lost. `problems` gives what to put in `handlers`, as the file has it: add it and apply again.
+- A spec without `handlers`, or without the handler of something that always has one (an input that triggers it, a device's read, `SAFE_STOP`), is refused when the file has one of its own there: fw would write an empty one in its place. `problems` gives the file's. To take out a handler that is there by choice, such as `ON_CONFIGURE`, give the others, or `"handlers": []` when there are none.
 - `fw spec check --edit <file>[#<name>]` checks whether the changed spec can be used, and writes nothing.
 - `--edits` prints the changes it would make (JSON) and writes nothing; `--json` writes the files and prints the same. With `--stdin-files`, stdin reads `{"spec": {...}, "files": {...}, "renames": [{"from": "...", "to": "..."}]}`.
 

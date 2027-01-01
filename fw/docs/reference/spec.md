@@ -454,6 +454,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 - 種類、名稱、型別 ID 與形式（function、class）不能改。
 - 改名要以 `--rename <舊>=<新>` 說明，否則是移除舊的、加入新的。埠的新名稱一併寫進用到這個 block 的圖與樹檔。
 - class 的輸入宣告在 `ON(...)`、`ON_SYNC(...)` 裡時，spec 若只剩一個 trigger 輸入（或一個 sync 組）而沒有給它 handler，會拒絕修改，否則這個輸入會消失。`problems` 寫出要放進 `handlers` 的內容（照檔案裡原有的），補上後再套用一次。
+- spec 沒寫 `handlers`，或漏了一定要有的 handler（觸發它的輸入、device 的讀取、`SAFE_STOP`），而檔案裡有自己的，會拒絕修改，否則 fw 會換成空的。`problems` 列出檔案裡的 handler。要拿掉自己加的 handler（例如 `ON_CONFIGURE`），寫出其他的就好；沒有其他的就寫 `"handlers": []`。
 - `fw spec check --edit <檔案>[#<名稱>]` 檢查修改後的 spec 能不能用，不寫檔。
 - `--edits` 輸出將做的修改（JSON）而不寫檔；`--json` 寫檔並輸出同樣的內容。加 `--stdin-files` 時從 stdin 讀 `{"spec": {...}, "files": {...}, "renames": [{"from": "...", "to": "..."}]}`。
 

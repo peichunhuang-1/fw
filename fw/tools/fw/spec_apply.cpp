@@ -230,6 +230,12 @@ bool load_edit_target(const std::string& root, const std::string& target,
     return true;
 }
 
+void edit_in_place(const Shown& shown, const std::string& rel_file, BlockRequest& block, StructRequest& structure) {
+    block.edit_mode = structure.edit_mode = true;
+    block.edit_file = structure.edit_file = rel_file;
+    if (structure.function.empty()) structure.function = shown.view.function;
+}
+
 void classify_edit(const Shown& old_shown, const std::string& file_text, const SpecView& new_view,
                    const std::vector<RenamePair>& renames, EditPlan& plan, bool& is_noop) {
     is_noop = false;
@@ -275,7 +281,7 @@ void classify_edit(const Shown& old_shown, const std::string& file_text, const S
 
     // Refuse editing a FW_PARAMS field's default if its member initializer and DEFAULT(...) disagreed
     check_params_dual_defaults(old_shown, file_text, new_view, renames, plan);
-    if (is_block_kind(old_v.kind)) refuse_lost_input(old_shown, new_view, plan);
+    if (is_block_kind(old_v.kind)) refuse_left_out(old_shown, new_view, plan);
     if (plan.level == "refused") return;
 
     // Listed edits (method body kept; the compiler flags the references left)
@@ -520,8 +526,7 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
     }
 
     block.root = structure.root = root;
-    block.edit_mode = structure.edit_mode = true;
-    block.edit_file = structure.edit_file = rel_file;
+    edit_in_place(old_shown, rel_file, block, structure);
     const int check_rc = is_block ? scaffold_block(block, false, out) : scaffold_struct_request(structure, false, out);
     if (check_rc != 0) {
         refuse(plan, out.path, out.problem);
