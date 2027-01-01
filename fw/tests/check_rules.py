@@ -1,8 +1,9 @@
-"""The editor's group and binding rules decide as fw check does: the cases of
+"""The editor's group, binding and queue rules decide as fw check does: the cases of
 tests/fixtures/rules (README.md there). For each case fw check --json runs, as the editor runs it (both targets), on
-the graph with the case's group or binding written in. The case is refused when that has an error the graph alone
-does not have, and fw: names a part of it. editor/test/unit_rules.ts runs the editor's side of the same cases, from
-fw.json: what fw says of the blocks and of each graph, which this test checks is current.
+the graph with the case's group, binding or queue written in. The case is refused when that has an error the graph
+alone does not have, and fw: names a part of it; a queue's has the depth it names. editor/test/unit_rules.ts runs the
+editor's side of the same cases, from fw.json: what fw says of the blocks and of each graph, which this test checks is
+current.
 
 usage: check_rules.py [--write] <fw> <build dir> <scratch dir> <source dir>
   --write  writes fw.json again: after a change to tests/rules_pkg, to a fixture's graph or to its robot
@@ -98,12 +99,20 @@ for file in sorted(f for f in os.listdir(fixtures) if f.endswith(".yaml")):
     said["fixtures"][file] = {"sim": relative(before["sim"]), "robots": relative(before["robots"])}
     for c in fixture["cases"]:
         what = "{}: {}".format(file, c.get("case"))
-        check(
-            c.get("expect") in ("ok", "refused") and ("group" in c) != ("bind" in c),
-            f"{what}: a case is a group or a bind, and expect: ok or refused",
-        )
-        check(c.get("expect") == "ok" or ("fw" in c and "editor" in c), f"{what}: a refused case names fw: and editor:")
+        check(sum(k in c for k in ("group", "bind", "queue")) == 1, f"{what}: a case is a group, a bind or a queue")
         doc = copy.deepcopy(base)
+        if "queue" in c:
+            name, port = c["queue"]["port"].split(".")
+            if "graph" in c["queue"]:
+                block(doc, name)["queue"] = {port: c["queue"]["graph"]}
+            out = fw_check(stem + ".case", doc)
+            cases += 1
+            check(not errors(out), f"{what}: fw check refuses it: {sorted(errors(out))}")
+            depths = [q["depth"] for q in out["connections"] if q["to"] == c["queue"]["port"]]
+            check(depths == [c.get("depth")], f"{what}: fw check gives its connection {depths}, not {c.get('depth')}")
+            continue
+        check(c.get("expect") in ("ok", "refused"), f"{what}: expect: ok or refused")
+        check(c.get("expect") == "ok" or ("fw" in c and "editor" in c), f"{what}: a refused case names fw: and editor:")
         if "group" in c:
             groups = doc.get("groups") or {}
             doc["groups"] = groups

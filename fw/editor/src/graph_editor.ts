@@ -99,6 +99,7 @@ import {
   setInstance,
   setOnError,
   setPlayedFiles,
+  setQueue,
   setResourceKey,
   setRobot,
   setRosKey,
@@ -637,6 +638,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
           break;
         case "setEdgeQos":
           void this.edit((text) => setEdgeQos(text, m.from, m.to, { reliability: m.reliability, depth: m.depth }));
+          break;
+        case "setQueue":
+          void this.edit((text) => setQueue(text, m.node, m.port, m.queue));
+          break;
+        case "setSimTime":
+          void this.edit((text) => setSimTime(text, m.on));
           break;
         case "bindRos":
           void this.bindRos(m.node, m.name);

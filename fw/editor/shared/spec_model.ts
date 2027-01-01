@@ -1,9 +1,12 @@
 // The spec the block editor edits: its first form for each kind, its ports and names, its values as text, where fw's
 // problems point (no React, no Node or VS Code imports).
+import type { InputSource } from "./input_source";
+import { inputSource } from "./input_source";
+import { FIRST_QUEUE } from "./queues";
 import { stripOriginKeys } from "./spec_edit_model";
 import { fieldsForKind, groupsInUse, isCppExpr } from "./spec_fields";
 import { handlerKeyAt, periodOf } from "./spec_handlers";
-import type { SpecKind, SpecProblem, SpecSchema, SpecServiceRow } from "./spec_protocol";
+import type { SpecKind, SpecProblem, SpecSchema, SpecServiceRow, SpecTypeRow } from "./spec_protocol";
 import { filterSpecBySchema, SPEC_VERSION } from "./spec_protocol";
 import type { SpecContext } from "./spec_schema";
 import { fitItem, kindApplies } from "./spec_schema";
@@ -246,8 +249,18 @@ export function portNames(spec: Record<string, unknown>): string[] {
   );
 }
 
-// What fw gives a queue that says nothing of its own
-const DEFAULT_QUEUE = { depth: 16, policy: "drop_oldest" };
+// The row of fw types a type reference names, for its tag and its file: none for a {cpp} spelling or an ID not listed
+export function typeRowOf(t: unknown, types: readonly SpecTypeRow[]): SpecTypeRow | undefined {
+  const id = (t as { id?: string } | undefined)?.id;
+  return id ? types.find((r) => r.id === id) : undefined;
+}
+
+// What gives an input its value where that is no block, as its type says
+export function portSource(port: Record<string, unknown>, types: readonly SpecTypeRow[]): InputSource | null {
+  const t = port.type as { id?: string; cpp?: string } | undefined;
+  const tag = typeRowOf(t, types)?.tag;
+  return inputSource(t?.id ?? t?.cpp, tag === "params" || tag === "hardware" ? tag : null);
+}
 
 // A port as "+ Input" and the like add it: of the type the kind starts with
 export function newPort(
@@ -266,7 +279,7 @@ export function newPort(
   if (list === "inputs") {
     if (kind.startsWith("bt_")) port.role = "latest";
     else if (kind === "algorithm" || kind === "device") port.role = "trigger";
-    else if (kind === "fs_plugin") port.queue = { ...DEFAULT_QUEUE };
+    else if (kind === "fs_plugin") port.queue = { ...FIRST_QUEUE }; // it has to have one
   }
   return port;
 }
@@ -299,7 +312,7 @@ export function switchSpecKind(
         const object = PORT_LISTS[k as PortList];
         next[k] = v.map((p) => {
           const port = fitItem(ctx, object, p as Record<string, unknown>);
-          return k === "inputs" && newKind === "fs_plugin" ? { queue: { ...DEFAULT_QUEUE }, ...port } : port;
+          return k === "inputs" && newKind === "fs_plugin" ? { queue: { ...FIRST_QUEUE }, ...port } : port;
         });
       }
     } else {

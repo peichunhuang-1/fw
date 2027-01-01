@@ -2,6 +2,8 @@
 // built on the left: here are the few keys that its tables leave out, and what fw makes of it.
 // Security: 100% React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
 import { Icon } from "../../shared/icons";
+import type { FilePlugin } from "../shared/input_source";
+import { filesInWords, prefixesFor } from "../shared/input_source";
 import type { HandlerRow } from "../shared/spec_handlers";
 import { fitHandlers, handlerPath, periodOf, triggerNames, withPeriod } from "../shared/spec_handlers";
 import type { PortList, SpecSelection } from "../shared/spec_model";
@@ -10,6 +12,7 @@ import {
   formatDurationValue,
   PORT_LISTS,
   portNames,
+  portSource,
   problemsAtPath,
   withErrorFunction,
 } from "../shared/spec_model";
@@ -80,10 +83,12 @@ export interface SpecPropertyPanelProps {
   block: boolean; // or a struct
   selection: SpecSelection;
   rows: readonly HandlerRow[]; // of the Handlers table
+  hintOf: (row: HandlerRow) => string | null;
   checked: SpecCheckResult | null;
   packageName: string;
   types: readonly SpecTypeRow[];
   services: readonly SpecServiceRow[];
+  plugins: readonly FilePlugin[];
   problems: readonly SpecProblem[];
   readOnly: boolean;
   wherePos: SourcePos | null;
@@ -159,8 +164,16 @@ function Panel({
 
 // ---- A block ----
 
+// What gives an input its value: where that is no block, or a file as well as a block
+function givenBy(port: Spec, types: readonly SpecTypeRow[], plugins: readonly FilePlugin[]): string | undefined {
+  const source = portSource(port, types);
+  if (source) return source.note;
+  const files = port.role === "latest" ? prefixesFor((port.type as { id?: string } | undefined)?.id, plugins) : [];
+  return files.length > 0 ? filesInWords(files) : undefined;
+}
+
 function PortPanel({ list, index, props }: { list: PortList; index: number; props: SpecPropertyPanelProps }) {
-  const { ctx, types, services, problems, onUpdateSpec, onRenamePort, onNewType } = props;
+  const { ctx, types, services, plugins, problems, onUpdateSpec, onRenamePort, onNewType } = props;
   const object = PORT_LISTS[list];
   const port = (ctx.spec[list] as Spec[] | undefined)?.[index];
   if (!port) return <BlockPanel {...props} />;
@@ -174,8 +187,9 @@ function PortPanel({ list, index, props }: { list: PortList; index: number; prop
     });
   // Which handlers may run without it is in their table
   const fields = itemFields(ctx, object, port).filter((f) => f.name !== "optional");
+  const note = list === "inputs" ? givenBy(port, types, plugins) : undefined;
   return (
-    <Panel title={`${PORT_TITLES[list]}: ${name}`} props={props}>
+    <Panel title={`${PORT_TITLES[list]}: ${name}`} note={note} props={props}>
       {fields.map((f) => {
         const said = problemsAtPath(problems, `${path}/${f.name}`);
         const testId = `prop-${object}-${f.name}`;
@@ -197,6 +211,7 @@ function PortPanel({ list, index, props }: { list: PortList; index: number; prop
             key={`${path}/${f.name}`}
             ctx={ctx}
             field={f}
+            item={port}
             value={port[f.name]}
             onChange={(v) => change(f, v)}
             types={types}
@@ -212,9 +227,10 @@ function PortPanel({ list, index, props }: { list: PortList; index: number; prop
 }
 
 function HandlerPanel({ row, props }: { row: HandlerRow; props: SpecPropertyPanelProps }) {
-  const { ctx, types, services, problems, onSelect, onChangeHandler } = props;
+  const { ctx, types, services, problems, hintOf, onSelect, onChangeHandler } = props;
   const h = row.handler;
   const path = handlerPath(row);
+  const own = row.own >= 0 ? h.method : undefined; // the name the spec gives it
   const change = (key: string, value: unknown) => onChangeHandler(row, (cur) => withKey(cur, key, value));
   const fields = itemFields(ctx, "handler", h)
     .filter((f) => !HANDLER_ELSEWHERE.has(f.name))
@@ -251,14 +267,18 @@ function HandlerPanel({ row, props }: { row: HandlerRow; props: SpecPropertyPane
       )}
       {fields.map((f) =>
         f.name === "method" ? (
-          <FieldShell key="method" label="method" problems={path ? problemsAtPath(problems, `${path}/method`) : []}>
-            <input
-              type="text"
-              className="se-input se-input-mono"
-              data-testid="prop-handler-method"
-              placeholder={row.method}
-              value={row.own >= 0 ? (h.method ?? "") : ""}
-              onChange={(e) => change("method", e.target.value || undefined)}
+          <FieldShell
+            key={`${row.key}/method`}
+            label="method"
+            description={hintOf(row) ?? undefined}
+            problems={path ? problemsAtPath(problems, `${path}/method`) : []}
+          >
+            <NameInput
+              value={own ?? ""}
+              onChange={(name) => change("method", name)}
+              onClear={() => change("method", undefined)}
+              placeholder={own ? "left empty, fw names it" : row.method}
+              testId="prop-handler-method"
             />
           </FieldShell>
         ) : (

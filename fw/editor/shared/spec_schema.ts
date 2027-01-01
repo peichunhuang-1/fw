@@ -1,6 +1,6 @@
 // fw's schema (fw spec schema --json), as the editor's panels read it: the keys of each object, and what fw takes where
-// (x-fw-kinds, x-fw-when, x-fw-values, x-fw-types). The editor offers that and nothing else, and has no rule of its own:
-// fw spec check judges. No React, no VS Code imports.
+// (x-fw-kinds, x-fw-when, x-fw-why, x-fw-values, x-fw-types). The editor offers that and nothing else, and has no rule of
+// its own: fw spec check judges. No React, no VS Code imports.
 import type {
   SchemaProperty,
   SchemaValue,
@@ -38,6 +38,7 @@ export type SchemaWidget =
 export interface SchemaChoice {
   value: string;
   description: string;
+  off?: string; // why it cannot be chosen here: it is shown greyed
 }
 
 export interface SchemaFieldDescriptor {
@@ -48,8 +49,9 @@ export interface SchemaFieldDescriptor {
   clause: string;
   description: string;
   refName?: string;
-  choices?: SchemaChoice[]; // of an enum: those that can be chosen there
+  choices?: SchemaChoice[]; // of an enum: those that can be chosen there; of a type: those fw types does not list
   takes?: string[]; // the types it takes, as x-fw-types says them; none: any
+  off?: string; // why it cannot be set here: it is shown greyed
 }
 
 function refTarget(ref?: string): string | null {
@@ -150,10 +152,10 @@ function valuesAt(from: unknown, path: readonly string[]): unknown[] {
   return from && typeof from === "object" ? valuesAt((from as Item)[key], rest) : [undefined];
 }
 
-// Whether an x-fw-when holds. A condition on a key that the kind does not have asks nothing of it. itemOnly: what
-// depends on the rest of the spec counts as holding.
-function holds(ctx: SpecContext, object: string, item: Item, when: SchemaWhen | undefined, itemOnly = false): boolean {
-  return Object.entries(when ?? {}).every(([path, want]) => {
+// The conditions of an x-fw-when that do not hold. One on a key that the kind does not have asks nothing of it.
+// itemOnly: what depends on the rest of the spec counts as holding.
+function unmet(ctx: SpecContext, object: string, item: Item, when: SchemaWhen | undefined, itemOnly = false): string[] {
+  const holds = ([path, want]: [string, SchemaWhen[string]]) => {
     const keys = path.split("/").filter(Boolean);
     const ofSpec = path.startsWith("/");
     const first = keys[0];
@@ -161,29 +163,43 @@ function holds(ctx: SpecContext, object: string, item: Item, when: SchemaWhen | 
     if (ofSpec ? itemOnly : !forKind(prop, ctx.kind)) return true;
     const found = valuesAt(ofSpec ? { ...ctx.spec, derived: ctx.derived } : item, keys);
     return Array.isArray(want) ? found.some((v) => want.includes(v)) : !found.some((v) => want.not.includes(v));
-  });
+  };
+  return Object.entries(when ?? {}).flatMap((condition) => (holds(condition) ? [] : [condition[0]]));
+}
+
+// What a key or a value is in an item: null where it does not apply; else why it cannot be set, "" when it can. One that
+// does not apply is off, and not gone, where fw says why of each condition that fails (x-fw-why).
+function offIn(ctx: SpecContext, object: string, item: Item, note: SchemaValue | undefined): string | null {
+  const failed = unmet(ctx, object, item, note?.["x-fw-when"]);
+  const whys = failed.map((path) => note?.["x-fw-why"]?.[path]);
+  return whys.every(Boolean) ? (whys[0] ?? "") : null;
 }
 
 function choicesOf(ctx: SpecContext, object: string, item: Item, prop: SchemaProperty): SchemaChoice[] {
   const notes = prop["x-fw-values"] ?? {};
-  return (prop.enum ?? [])
-    .filter((v) => forKind(notes[v], ctx.kind) && holds(ctx, object, item, notes[v]?.["x-fw-when"]))
-    .map((value) => ({ value, description: notes[value]?.description ?? "" }));
+  return (prop.enum ?? Object.keys(notes)).flatMap((value) => {
+    const off = forKind(notes[value], ctx.kind) ? offIn(ctx, object, item, notes[value]) : null;
+    return off === null ? [] : [{ value, description: notes[value]?.description ?? "", ...(off && { off }) }];
+  });
 }
 
-// The keys of an item to show: those that apply to it, and any that has a value (fw says what is wrong with it), each
-// with the choices and the types it takes
+// The keys of an item to show: those that apply to it or are off, and any that has a value (fw says what is wrong with
+// it), each with the choices and the types it takes
 export function itemFields(ctx: SpecContext, object: string, item: Item): SchemaFieldDescriptor[] {
-  return schemaFieldsFor(ctx.schema, object, ctx.kind)
-    .filter((f) => item[f.name] !== undefined || holds(ctx, object, item, f.prop["x-fw-when"]))
-    .map((f) => {
-      const choices = f.prop.enum && choicesOf(ctx, object, item, f.prop);
-      const now = item[f.name];
-      if (choices && typeof now === "string" && now && !choices.some((c) => c.value === now))
-        choices.push({ value: now, description: "" });
-      const types = f.prop["x-fw-types"];
-      return { ...f, choices, takes: types?.[ctx.kind] ?? types?.["*"] };
-    });
+  return schemaFieldsFor(ctx.schema, object, ctx.kind).flatMap((f) => {
+    const now = item[f.name];
+    const off = now === undefined ? offIn(ctx, object, item, f.prop) : "";
+    if (off === null) return [];
+    const choices = choicesOf(ctx, object, item, f.prop);
+    if (f.prop.enum && typeof now === "string" && now) {
+      const chosen = choices.find((c) => c.value === now);
+      if (chosen)
+        delete chosen.off; // it is there: fw says what is wrong with it
+      else choices.push({ value: now, description: "" });
+    }
+    const types = f.prop["x-fw-types"];
+    return [{ ...f, choices, takes: types?.[ctx.kind] ?? types?.["*"], ...(off && { off }) }];
+  });
 }
 
 // An item after one of its keys has changed: a choice that can no longer be made gives way to the first that can, and
@@ -194,12 +210,12 @@ export function fitItem(ctx: SpecContext, object: string, item: Item): Item {
   for (const [name, prop] of props) {
     if (!forKind(prop, ctx.kind)) delete out[name];
     else if (prop.enum) {
-      const choices = choicesOf(ctx, object, out, prop);
+      const choices = choicesOf(ctx, object, out, prop).filter((c) => !c.off);
       const [fallback] = choices;
       if (fallback && !choices.some((c) => c.value === out[name])) out[name] = fallback.value;
     }
   }
-  for (const [name, prop] of props) if (!holds(ctx, object, out, prop["x-fw-when"], true)) delete out[name];
+  for (const [name, prop] of props) if (unmet(ctx, object, out, prop["x-fw-when"], true).length > 0) delete out[name];
   return out;
 }
 

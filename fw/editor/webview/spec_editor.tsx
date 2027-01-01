@@ -4,16 +4,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon } from "../../shared/icons";
 import { PageGuard, tellPageErrors } from "../../shared/page_guard";
+import type { FilePlugin } from "../shared/input_source";
 import { computeExplicitRenames, stampOriginalNames } from "../shared/spec_edit_model";
 import type { HandlerRow, HandlerTable } from "../shared/spec_handlers";
 import {
   addHandler,
   asFunction,
+  backToOperator,
+  bringsHandler,
   changeHandler,
   fitHandlers,
   handlerKeyAt,
   handlerRows,
   handlerTable,
+  operatorHint,
   optionalToUses,
   periodOf,
   removeHandler,
@@ -32,10 +36,12 @@ import {
   newPort,
   nextPortName,
   portNames,
+  portSource,
   problemsAtPath,
   selectionFromPointer,
   switchSpecKind,
   TYPE_EDITOR_KINDS,
+  typeRowOf,
   withName,
 } from "../shared/spec_model";
 import type {
@@ -60,6 +66,7 @@ import { BLOCK_KIND_GROUPS } from "../shared/spec_protocol";
 import type { SpecContext } from "../shared/spec_schema";
 import { canInclude, handlerKinds, kindApplies, kindNote, ownFirst, valueNote } from "../shared/spec_schema";
 import { TYPE_TAG_LABEL } from "../shared/type_tags";
+import { SourceMark } from "./source_mark";
 import type { TableColumn } from "./spec_handlers_table";
 import { HandlersTable } from "./spec_handlers_table";
 import type { SubViewTarget } from "./spec_property_panel";
@@ -117,6 +124,11 @@ async function runSpecProbe(probe: SpecProbe): Promise<unknown> {
       first.dispatchEvent(new Event("input", { bubbles: true }));
       return true;
     }
+    case "leave": {
+      // As React hears it: a page without the window's focus gets no event of its own
+      first?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      return Boolean(first);
+    }
     case "select": {
       if (!first) return false;
       if (first.hasAttribute("data-searchable-select")) {
@@ -144,12 +156,6 @@ function withPort(spec: Item, list: PortList, index: number, change: Item): Item
 
 function applySubViewRef(parent: Item, target: SubViewTarget, ref: { id?: string; cpp?: string }): Item {
   return target.list ? withPort(parent, target.list, target.index, { [target.key]: ref }) : { ...parent, params: ref };
-}
-
-// The row of fw types a type reference names, for its tag and its file: none for a {cpp} spelling or an ID not listed
-function typeRowOf(t: unknown, types: readonly SpecTypeRow[]): SpecTypeRow | undefined {
-  const id = t && typeof t === "object" ? (t as { id?: string }).id : undefined;
-  return id ? types.find((r) => r.id === id) : undefined;
 }
 
 // A pin's mark of what its type is (hardware, params, message...): quiet dot + mono label instead of loud bordered chip.
@@ -350,6 +356,7 @@ function Pins({
       {ports.length === 0 && <div className="se-muted">No {title.toLowerCase()}</div>}
       {ports.map((port, index) => {
         const row = typeRowOf(port.type, types);
+        const source = list === "inputs" ? portSource(port, types) : null;
         const isSel = selection.kind === word && selection.index === index;
         return (
           <div
@@ -367,7 +374,7 @@ function Pins({
               <div className="se-pin-name-line">
                 <Severity problems={problems} path={`/${list}/${index}`} />
                 <span>{String(port.name ?? "")}</span>
-                <TypeTagChip row={row} />
+                {source ? <SourceMark source={source} /> : <TypeTagChip row={row} />}
               </div>
               <div className="se-pin-type">
                 {shortTypeLabel(port.type)}
@@ -443,6 +450,7 @@ function App() {
   const [spec, setSpec] = useState<Record<string, unknown> | null>(null);
   const [allTypes, setTypes] = useState<SpecTypeRow[]>([]);
   const [allServices, setServices] = useState<SpecServiceRow[]>([]);
+  const [plugins, setPlugins] = useState<FilePlugin[]>([]);
   const [packageName, setPackageName] = useState("");
   const [newerMinor, setNewerMinor] = useState(false);
   const [robotHardware, setRobotHardware] = useState<RobotHardwareCandidate[]>([]);
@@ -632,6 +640,8 @@ function App() {
       } else if (data.type === "types") {
         setTypes(data.types);
         setServices(data.services);
+      } else if (data.type === "plugins") {
+        setPlugins(data.plugins);
       } else if (data.type === "created") {
         setCreating(false);
         setActionError(null);
@@ -700,7 +710,9 @@ function App() {
         if (editMode) vscodeApi.postMessage({ type: "dirtyState", dirty: true });
         setSpec((prev) => {
           if (!prev) return prev;
-          const next = updater(prev);
+          const changed = updater(prev);
+          // The handlers of a file are its own: only a new block's go back to fw
+          const next = editMode ? changed : backToOperator(prev, changed);
           scheduleCheck(next, schema, false);
           return next;
         });
@@ -800,6 +812,9 @@ function App() {
   const form = activeSpec.form === "class" ? "class" : (ctx.derived?.form?.value ?? "function");
   const forcedBy = ctx.derived?.form?.forced_by ?? null;
   const rows = isBlock && has("handlers") ? handlerRows(activeSpec, known?.table ?? null) : [];
+  const hintOf = (row: HandlerRow) => (editMode ? null : operatorHint(activeSpec, row));
+  const signatures = Object.values(derived?.signatures ?? {});
+  const answered = known !== null || (checkResult !== null && !checking); // until then, no rows is not that there are none
   const columns: TableColumn[] = COLUMNS.flatMap(({ list, group }) =>
     portsOf(activeSpec, list).map((p, i) => ({ name: String(p.name ?? ""), path: `/${list}/${i}`, group })),
   );
@@ -1261,9 +1276,25 @@ function App() {
                   </div>
                 </div>
 
-                {rows.length > 0 && (
+                {rows.length === 0 && signatures.length > 0 ? (
+                  <div className="se-section" data-testid="signatures-box">
+                    <div className="se-section-head">
+                      <span>Its function</span>
+                    </div>
+                    <div className="se-sig-list">
+                      {signatures.map((sig) => (
+                        <div key={sig} className="se-sig-line">
+                          {sig}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : has("handlers") && (rows.length > 0 || answered) ? (
                   <HandlersTable
+                    kind={kind}
                     rows={rows}
+                    brought={bringsHandler(activeSpec)}
+                    hintOf={hintOf}
                     canAdd={known?.table.canAdd ?? []}
                     columns={columns}
                     problems={problems}
@@ -1283,21 +1314,7 @@ function App() {
                       setActiveSelection({ kind: "block" });
                     }}
                   />
-                )}
-                {rows.length === 0 && Object.keys(derived?.signatures ?? {}).length > 0 && (
-                  <div className="se-section" data-testid="signatures-box">
-                    <div className="se-section-head">
-                      <span>Its function</span>
-                    </div>
-                    <div className="se-sig-list">
-                      {Object.values(derived?.signatures ?? {}).map((sig) => (
-                        <div key={sig} className="se-sig-line">
-                          {sig}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                ) : null}
               </>
             )}
           </div>
@@ -1506,10 +1523,12 @@ function App() {
             block={isBlock}
             selection={activeSelection}
             rows={rows}
+            hintOf={hintOf}
             checked={checkResult}
             packageName={packageName}
             types={types}
             services={services}
+            plugins={plugins}
             problems={problems}
             readOnly={isReadOnlyActive}
             wherePos={selectedWherePos}

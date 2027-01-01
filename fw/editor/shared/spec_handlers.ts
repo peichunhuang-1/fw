@@ -38,6 +38,9 @@ export function triggerNames(spec: Spec): string[] {
     .filter((p) => p.name && roleOf(p, spec.kind) === "trigger")
     .map((p) => String(p.name));
 }
+function hasSync(spec: Spec): boolean {
+  return portsOf(spec, "inputs").some((p) => p.role === "sync");
+}
 function ownHandlers(spec: Spec): SpecHandlerItem[] | null {
   return Array.isArray(spec.handlers) ? (spec.handlers as SpecHandlerItem[]) : null;
 }
@@ -91,16 +94,22 @@ function isBrought(spec: Spec, h: SpecHandlerItem): boolean {
     case "data":
       return triggerNames(spec).includes(h.triggers?.[0] ?? "") && emergencyInput(spec) !== h.triggers?.[0];
     case "sync":
-      return portsOf(spec, "inputs").some((p) => p.role === "sync");
+      return hasSync(spec);
     case "reply":
       return hasPort(spec, "calls", h.call);
     case "serve":
       return hasPort(spec, "serves", h.serve);
-    case "period": // with no period it stands for a block that nothing starts
-      return h.period === undefined || periodOf(spec) !== undefined;
+    case "read":
+      return portsOf(spec, "outputs").length > 0;
+    case "period": // with no period it is the function that nothing starts yet: a class has no such handler
+      return periodOf(spec) !== undefined || (h.period === undefined && !mustBeClass(spec));
     default:
       return true;
   }
+}
+// A class by choice, or because it writes a device
+function mustBeClass(spec: Spec): boolean {
+  return spec.form === "class" || portsOf(spec, "outputs").some((p) => p.device);
 }
 
 // A function's, and operator()'s, inputs say themselves which it may run without
@@ -127,6 +136,19 @@ export function handlerRows(spec: Spec, table: HandlerTable | null): HandlerRow[
   }
   for (const at of left.values()) if (own) out.push(rowOf(own[at]!, at));
   return out;
+}
+
+// Whether a port, the period or the tree brings a handler. With no row then, fw found an error before it got to them.
+export function bringsHandler(spec: Spec): boolean {
+  const has = (key: string) => portsOf(spec, key).length > 0;
+  return (
+    String(spec.kind).startsWith("bt_") ||
+    portsOf(spec, "inputs").some((p) => ["trigger", "sync"].includes(roleOf(p, spec.kind))) ||
+    periodOf(spec) !== undefined ||
+    has("calls") ||
+    has("serves") ||
+    (spec.kind === "device" && has("outputs"))
+  );
 }
 
 // ---- Changes: each gives the changed spec ----
@@ -231,21 +253,16 @@ function emergencyInput(spec: Spec): string | undefined {
 export function fitHandlers(spec: Spec): Spec {
   const own = ownHandlers(spec);
   if (!own) return spec;
-  const names = (key: string, roles?: string[]) =>
-    portsOf(spec, key)
-      .filter((p) => !roles || roles.includes(roleOf(p, spec.kind)))
-      .map((p) => p.name);
-  const used = new Set([...names("inputs", ["latest", "inout"]), ...names("resources"), ...names("calls")]);
-  const sent = new Set([...names("outputs"), ...names("inputs", ["inout"])]);
+  const { used, sent } = portsToTake(spec);
   const handlers = own
     .filter((h) => (h.kind === "period" ? true : h.kind === "emergency" ? startsOne(spec, h) : isBrought(spec, h)))
-    .filter((h) => h.kind !== "sync_timeout" || names("inputs", ["sync"]).length > 0)
+    .filter((h) => h.kind !== "sync_timeout" || hasSync(spec))
     .map((h) => {
       const { uses, emits, ...rest } = h;
       const next: SpecHandlerItem = rest;
       if (h.kind === "sync" || h.kind === "sync_timeout") delete next.triggers;
-      const nextUses = (uses ?? []).filter((u) => used.has(u.port));
-      const nextEmits = (emits ?? []).filter((e) => sent.has(e));
+      const nextUses = (uses ?? []).filter((u) => used.includes(u.port));
+      const nextEmits = (emits ?? []).filter((e) => sent.includes(e));
       if (nextUses.length > 0) next.uses = nextUses;
       if (nextEmits.length > 0) next.emits = nextEmits;
       return next;
@@ -254,6 +271,17 @@ export function fitHandlers(spec: Spec): Spec {
 }
 function startsOne(spec: Spec, h: SpecHandlerItem): boolean {
   return triggerNames(spec).includes(h.triggers?.[0] ?? "");
+}
+// The ports a handler can use, and those it can send
+function portsToTake(spec: Spec): { used: string[]; sent: string[] } {
+  const names = (key: string, roles?: string[]) =>
+    portsOf(spec, key)
+      .filter((p) => !roles || roles.includes(roleOf(p, spec.kind)))
+      .map((p) => String(p.name));
+  return {
+    used: [...names("inputs", ["latest", "inout"]), ...names("resources"), ...names("calls")],
+    sent: [...names("outputs"), ...names("inputs", ["inout"])],
+  };
 }
 
 // ---- A port's name ----
@@ -306,17 +334,81 @@ export function withPeriod(spec: Spec, period: Spec | undefined): Spec {
 
 // ---- Its form ----
 
-// One function again: what its one handler said moves back to the block and its inputs
-export function asFunction(spec: Spec, table: HandlerTable | null): Spec {
+// What these handlers say, said by the block and its inputs: its period, and what it may run without
+function saidByBlock(spec: Spec, handlers: readonly SpecHandlerItem[]): Spec {
   const period = periodOf(spec);
-  const optional = new Set(
-    handlerRows(spec, table).flatMap((r) => (r.handler.uses ?? []).filter((u) => u.optional).map((u) => u.port)),
-  );
-  const { form: _form, handlers: _handlers, period: _period, ...next } = spec;
+  const optional = handlers.flatMap((h) => (h.uses ?? []).filter((u) => u.optional).map((u) => u.port));
+  const { period: _period, ...next } = spec;
   if (Array.isArray(spec.inputs)) {
-    next.inputs = portsOf(spec, "inputs").map((p) => (optional.has(String(p.name)) ? { ...p, optional: true } : p));
+    next.inputs = portsOf(spec, "inputs").map((p) =>
+      optional.includes(String(p.name)) ? { ...p, optional: true } : p,
+    );
   }
   return period ? { ...next, period } : next;
+}
+
+// One function again
+export function asFunction(spec: Spec, table: HandlerTable | null): Spec {
+  const rows = handlerRows(spec, table).map((r) => r.handler);
+  const { form: _form, handlers: _handlers, ...next } = saidByBlock(spec, rows);
+  return next;
+}
+
+// ---- operator(): what fw writes for an algorithm's class that one thing starts, when the spec gives it no handler ----
+
+// The handler of the one thing that starts the block, by its key; null where fw writes no operator() (its rule:
+// choose_call_operator in tools/fw/scaffold_block.cpp)
+function loneStart(spec: Spec): string | null {
+  if (spec.kind !== "algorithm" || portsOf(spec, "calls").length > 0 || portsOf(spec, "serves").length > 0) return null;
+  if (ownHandlers(spec)?.some((h) => h.kind === "sync_timeout" || h.kind === "emergency")) return null;
+  const starts = triggerNames(spec).map((port) => `data:${port}`);
+  if (hasSync(spec)) starts.push("sync");
+  if (periodOf(spec)) starts.push("period");
+  return starts.length === 1 ? starts[0]! : null;
+}
+function loneHandler(spec: Spec): SpecHandlerItem | undefined {
+  const key = loneStart(spec);
+  // operator() has no MAX_WAIT of its own
+  return key === null ? undefined : ownHandlers(spec)?.find((h) => handlerKey(h) === key && h.max_wait === undefined);
+}
+// fw's name for it while it has none (handler_method in tools/fw/spec.cpp)
+function namedByFw(h: SpecHandlerItem): boolean {
+  const name = h.kind === "data" ? `on_${h.triggers?.[0]}` : h.kind === "sync" ? "on_synced" : "on_period";
+  return h.method === undefined || h.method === name;
+}
+// The ports it leaves out: operator() takes them all
+function leftOut(spec: Spec, h: SpecHandlerItem): string[] {
+  const { used, sent } = portsToTake(spec);
+  return [
+    ...used.filter((port) => !h.uses?.some((u) => u.port === port)),
+    ...sent.filter((port) => !h.emits?.includes(port)),
+  ];
+}
+
+// The spec after a change of the user's, its one handler fw's operator() again where that is what it comes to: another
+// handler has just gone and this one was not named, its name has just been taken away, or it has every port again. A
+// name the user gave stays, and so does a port left to another handler.
+export function backToOperator(before: Spec, spec: Spec): Spec {
+  const h = loneHandler(spec);
+  if (!h) return spec;
+  const others = (ownHandlers(spec) ?? []).filter((x) => x !== h);
+  const left = leftOut(spec, h);
+  const cleared = !h.method && ownHandlers(before)?.some((x) => handlerKey(x) === handlerKey(h) && x.method);
+  const alone = loneStart(before) === null && namedByFw(h) && !others.some((x) => left.some((port) => takes(x, port)));
+  const whole = !h.method && left.length === 0;
+  return cleared || alone || whole ? { ...saidByBlock(spec, [h]), handlers: others } : spec;
+}
+function takes(h: SpecHandlerItem, port: string): boolean {
+  return Boolean(h.uses?.some((u) => u.port === port) || h.emits?.includes(port));
+}
+
+// What to do for operator(), beside the handler that could be it
+export function operatorHint(spec: Spec, row: HandlerRow): string | null {
+  const h = loneHandler(spec);
+  if (!h || row.own < 0 || row.key !== handlerKey(h)) return null;
+  return h.method
+    ? "Only this starts the block: clear its name and it is operator(), which takes every port"
+    : "Only this starts the block: with every port ticked it is operator()";
 }
 
 // ---- What fw says of a handler, by its place in the spec's handlers ----

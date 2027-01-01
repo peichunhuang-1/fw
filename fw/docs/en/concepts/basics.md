@@ -74,7 +74,7 @@ Every piece of data carries a timestamp (`fw::Time`, in nanoseconds). It is stor
 
 The framework uses the envelope timestamp for `sync` matching and latency statistics. The `header.stamp` inside a ROS message is part of the message content; the framework neither reads nor modifies it inside the graph, and converts between the two only at the ROS boundary, as configured ([ROS topics](boxes-ros.md#ros-topics)).
 
-The clock is always the ROS 2 clock. When replaying an mcap file, set `use_sim_time: true`; timers and timestamps then advance with the recorded time.
+The clock is always the ROS 2 clock. When replaying an mcap file, set `use_sim_time: true`; timers and timestamps then advance with the recorded time. In fw editor, open the **Details** bar at the top right with nothing selected: it has the graph's own settings, and `use_sim_time` is ticked there.
 
 ## Threads and reentrancy
 

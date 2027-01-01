@@ -94,7 +94,7 @@ async function open(text = GRAPH): Promise<{ uri: vscode.Uri; session: GraphSess
 
 type Page = Pick<GraphSession | TreeSession, "probe">;
 const count = (s: Page, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
-// The details open folded (details_fold.tsx): their bar comes with a selection, and opened they stay open
+// The details open folded (details_fold.tsx): their bar names what is selected, or the graph, and opened they stay open
 async function openDetails(s: Page) {
   await until(
     "the details bar",

@@ -227,8 +227,9 @@ const std::vector<std::string> kKinds = {
 // when: where else it applies, as x-fw-when says it: "role=trigger|sync", by the value of another key of the object, or
 // of a path of the spec, where * is any item and derived is what fw spec check gives; "!": any other value; ";" between
 // several, which all hold. types: the types a key takes, by kind, as x-fw-types says them: "tf_output=<ID>|<ID>",
-// "*=params". What they say is for the editor to offer; the rules are in scaffold_block.cpp, and check_fw_spec.py holds
-// the two together.
+// "*=params". why: "<one of when's keys>=<text>", why it does not apply where that one does not hold: the editor shows
+// it greyed there, with the text, as x-fw-why says; without it, it is not shown. What they say is for the editor to
+// offer; the rules are in scaffold_block.cpp, and check_fw_spec.py holds the two together.
 struct Key {
     const char* object;
     const char* name;
@@ -239,6 +240,7 @@ struct Key {
     bool required;
     const char* when = "";
     const char* types = "";
+    const char* why = "";
 };
 const Key kKeys[] = {
     {"spec", "fw_spec", "string", "*", "", "the version the spec is written in, major.minor", true},
@@ -375,7 +377,7 @@ const Key kKeys[] = {
     {"options", "sync_exact", "boolean", "algorithm", "SYNC_EXACT", "a sync group pairs equal times only", false,
      "/inputs/*/role=sync"},
     {"options", "sync_slop", "duration", "algorithm", "SYNC_SLOP(t)", "the widest span a sync group pairs", false,
-     "/inputs/*/role=sync"},
+     "/inputs/*/role=sync;sync_exact=!true", "", "sync_exact=sync_exact pairs equal times only: there is no slop"},
     {"options", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning",
      false},
 
@@ -414,8 +416,8 @@ const Key kKeys[] = {
     {"constant", "value", "value", "", "the constant's value", "the constant's value", true},
 };
 
-// What a value of an enum key is, for the editor's menus: x-fw-values. kinds and when: where it may be chosen, as a
-// Key's
+// What a value of an enum key is, for the editor's menus: x-fw-values. kinds, when and why: where it may be chosen, as
+// a Key's. Of a type key: a type it takes that fw types does not list.
 struct Value {
     const char* object;
     const char* name;
@@ -423,6 +425,7 @@ struct Value {
     const char* doc;
     const char* kinds = "";
     const char* when = "";
+    const char* why = "";
 };
 const Value kValues[] = {
     {"spec", "kind", "algorithm", "computes: an input, a timer or a call starts it"},
@@ -453,10 +456,12 @@ const Value kValues[] = {
     {"input", "role", "latest", "the newest value, read when a handler runs"},
     {"input", "role", "sync", "paired with the other sync inputs by time stamp", "algorithm"},
     {"input", "role", "inout", "read and written: a key of the behavior tree", "bt_action,bt_stateful"},
+    {"resource", "type", "fw/File", "a file that a library reads and writes itself"},
     {"resource", "access", "read", "shared with other readers"},
-    {"resource", "access", "write", "alone", "algorithm,bt_action,bt_stateful", "type/id=!fw/File"},
+    {"resource", "access", "write", "alone", "algorithm,bt_action,bt_stateful", "type/id=!fw/File",
+     "type/id=a fw/File is read or read_write"},
     {"resource", "access", "read_write", "a file, read and written", "algorithm,bt_action,bt_stateful",
-     "type/id=fw/File"},
+     "type/id=fw/File", "type/id=for a fw/File only: a shared resource is read or write"},
     {"handler", "kind", "data", "a trigger input has a new value"},
     {"handler", "kind", "sync", "the sync inputs have values of one time"},
     {"handler", "kind", "sync_timeout", "the sync inputs did not pair in time"},
@@ -514,6 +519,11 @@ std::string when_json(const std::string& when) {
     }
     return "{" + joined(all, ",") + "}";
 }
+// Key's why as x-fw-why: {"sync_exact":"..."}
+std::string why_json(const std::string& why) {
+    const auto eq = why.find('=');
+    return "{" + json_string(why.substr(0, eq)) + ":" + json_string(why.substr(eq + 1)) + "}";
+}
 std::string schema_property(const Key& k) {
     const std::string v = k.value;
     std::string s = "{";
@@ -527,13 +537,15 @@ std::string schema_property(const Key& k) {
     s += "\"description\":" + json_string(k.doc) + ",\"x-fw-clause\":" + json_string(k.clause);
     if (k.kinds[0] != '\0') s += ",\"x-fw-kinds\":" + strings_json(kinds_of(k));
     if (k.when[0] != '\0') s += ",\"x-fw-when\":" + when_json(k.when);
+    if (k.why[0] != '\0') s += ",\"x-fw-why\":" + why_json(k.why);
     if (k.types[0] != '\0') s += ",\"x-fw-types\":" + when_json(k.types);
     std::vector<std::string> values;
     for (const auto& x : kValues)
         if (std::string(x.object) == k.object && std::string(x.name) == k.name)
             values.push_back(json_string(x.value) + ":{\"description\":" + json_string(x.doc) +
                              (x.kinds[0] ? ",\"x-fw-kinds\":" + strings_json(split(x.kinds, ',')) : "") +
-                             (x.when[0] ? ",\"x-fw-when\":" + when_json(x.when) : "") + "}");
+                             (x.when[0] ? ",\"x-fw-when\":" + when_json(x.when) : "") +
+                             (x.why[0] ? ",\"x-fw-why\":" + why_json(x.why) : "") + "}");
     if (!values.empty()) s += ",\"x-fw-values\":{" + joined(values, ",") + "}";
     return s + "}";
 }

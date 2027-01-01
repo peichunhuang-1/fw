@@ -4,7 +4,7 @@ import { Icon } from "../../shared/icons";
 import type { CellMark, HandlerRow, TablePort } from "../shared/spec_handlers";
 import { handlerPath, startsWith, unusedPorts } from "../shared/spec_handlers";
 import { highestSeverity, problemsAtPath } from "../shared/spec_model";
-import type { SpecProblem, SpecSchema } from "../shared/spec_protocol";
+import type { SpecKind, SpecProblem, SpecSchema } from "../shared/spec_protocol";
 import { valueNote } from "../shared/spec_schema";
 import { SearchableSelect } from "./spec_widgets";
 
@@ -71,8 +71,19 @@ const TICK = {
   emits: () => "tick E in the row of the handler that sends it",
 };
 
+// What brings a handler, for a block that has nothing that does: a BT leaf always has one
+const BRINGS: Partial<Record<SpecKind, string>> = {
+  algorithm: "Nothing runs it yet: add a trigger or sync input, a serve port, or a period.",
+  device: "Nothing runs it yet: an output brings the handler that reads it, a trigger input the one that writes it.",
+  fs_plugin: "An input or a serve port brings its handler. The others are under + Handler.",
+};
+const AFTER_ERRORS = "Its handlers show here once the errors under Problems are fixed.";
+
 export function HandlersTable({
+  kind,
   rows,
+  brought,
+  hintOf,
   canAdd,
   columns,
   problems,
@@ -84,7 +95,10 @@ export function HandlersTable({
   onAdd,
   onRemove,
 }: {
+  kind: SpecKind;
   rows: readonly HandlerRow[];
+  brought: boolean; // something in the block brings a handler
+  hintOf: (row: HandlerRow) => string | null;
   canAdd: readonly string[];
   columns: readonly TableColumn[];
   problems: readonly SpecProblem[];
@@ -115,83 +129,97 @@ export function HandlersTable({
           />
         )}
       </div>
-      <div className="se-matrix-scroll">
-        <table className="se-matrix">
-          <thead>
-            <tr>
-              <th className="se-matrix-handler-cell">Handler</th>
-              {columns.map((c) => (
-                <th key={c.path} className={unused.some((u) => u.path === c.path) ? "se-matrix-unused" : undefined}>
-                  <div>{c.name}</div>
-                  <div className="se-matrix-port-group">{c.group}</div>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, i) => {
-              const path = handlerPath(row);
-              const sev = path && highestSeverity(problemsAtPath(problems, path));
-              const kind = row.handler.kind;
-              return (
-                <tr key={row.key} className={selected === row.key ? "selected" : ""}>
-                  <td
-                    className="se-matrix-handler-cell"
-                    data-testid={`handler-row-${i}`}
-                    onClick={() => onSelect(row.key)}
-                  >
-                    <div className="se-handler-row-head">
-                      <span className="se-handler-head-left">
-                        {sev && <span className={`se-dot se-dot-${sev}`} />}
-                        <span className="se-chip" title={valueNote(schema, "handler", "kind", kind)}>
-                          {kind}
-                        </span>
-                        <span className="se-handler-method">{row.method}</span>
-                      </span>
-                      {!readOnly && !row.always && (
-                        <button
-                          type="button"
-                          className="se-btn se-btn-icon se-btn-ghost"
-                          title="Remove handler"
-                          aria-label="Remove handler"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRemove(row);
-                          }}
-                        >
-                          <Icon name="x" size={12} />
-                        </button>
-                      )}
-                    </div>
-                    {row.signature && <div className="se-handler-sig">{row.signature}</div>}
-                  </td>
+      {rows.length === 0 ? (
+        <div className="se-section-foot se-muted" data-testid="no-handlers">
+          {brought ? AFTER_ERRORS : (!readOnly && BRINGS[kind]) || "It has no handler"}
+        </div>
+      ) : (
+        <>
+          <div className="se-matrix-scroll">
+            <table className="se-matrix">
+              <thead>
+                <tr>
+                  <th className="se-matrix-handler-cell">Handler</th>
                   {columns.map((c) => (
-                    <Cell
-                      key={c.path}
-                      row={row}
-                      port={c.name}
-                      readOnly={readOnly}
-                      onToggle={(mark) => onToggle(row, c.name, mark)}
-                    />
+                    <th key={c.path} className={unused.some((u) => u.path === c.path) ? "se-matrix-unused" : undefined}>
+                      <div>{c.name}</div>
+                      <div className="se-matrix-port-group">{c.group}</div>
+                    </th>
                   ))}
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <div className="se-section-foot">
-        {!readOnly &&
-          unused.map((u) => (
-            <div key={u.path} className="se-hint" data-testid={`unused-${u.name}`}>
-              <b>{u.name}</b>: {TICK[u.mark](columns.find((c) => c.path === u.path)!)}
+              </thead>
+              <tbody>
+                {rows.map((row, i) => {
+                  const path = handlerPath(row);
+                  const sev = path && highestSeverity(problemsAtPath(problems, path));
+                  const runs = row.handler.kind;
+                  const hint = hintOf(row);
+                  return (
+                    <tr key={row.key} className={selected === row.key ? "selected" : ""}>
+                      <td
+                        className="se-matrix-handler-cell"
+                        data-testid={`handler-row-${i}`}
+                        onClick={() => onSelect(row.key)}
+                      >
+                        <div className="se-handler-row-head">
+                          <span className="se-handler-head-left">
+                            {sev && <span className={`se-dot se-dot-${sev}`} />}
+                            <span className="se-chip" title={valueNote(schema, "handler", "kind", runs)}>
+                              {runs}
+                            </span>
+                            <span className="se-handler-method">{row.method}</span>
+                          </span>
+                          {!readOnly && !row.always && (
+                            <button
+                              type="button"
+                              className="se-btn se-btn-icon se-btn-ghost"
+                              title="Remove handler"
+                              aria-label="Remove handler"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRemove(row);
+                              }}
+                            >
+                              <Icon name="x" size={12} />
+                            </button>
+                          )}
+                        </div>
+                        {row.signature && <div className="se-handler-sig">{row.signature}</div>}
+                        {hint && (
+                          <div className="se-handler-hint" data-testid={`handler-hint-${i}`}>
+                            {hint}
+                          </div>
+                        )}
+                      </td>
+                      {columns.map((c) => (
+                        <Cell
+                          key={c.path}
+                          row={row}
+                          port={c.name}
+                          readOnly={readOnly}
+                          onToggle={(mark) => onToggle(row, c.name, mark)}
+                        />
+                      ))}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="se-section-foot">
+            {!readOnly &&
+              unused.map((u) => (
+                <div key={u.path} className="se-hint" data-testid={`unused-${u.name}`}>
+                  <b>{u.name}</b>: {TICK[u.mark](columns.find((c) => c.path === u.path)!)}
+                </div>
+              ))}
+            <div className="se-muted">
+              trig: runs it · U: uses it · ?: runs without it too · E: may send it. A handler without × comes with its
+              port, the period or the tree, and goes with it.
             </div>
-          ))}
-        <div className="se-muted">
-          trig: runs it · U: uses it · ?: runs without it too · E: may send it. A handler without × comes with its port,
-          the period or the tree, and goes with it.
-        </div>
-      </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

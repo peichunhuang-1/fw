@@ -44,7 +44,7 @@ An edit on the canvas changes only the lines it is about; the rest of the text, 
 | Key | Applies to | Meaning |
 |---|---|---|
 | `threads` | algorithm | Overrides `THREADS` |
-| `queue` | Input ports | `{ port: depth }` or `{ port: { depth: n, policy: drop_oldest } }` |
+| `queue` | `trigger` and `sync` ports | `{ port: depth }` or `{ port: { depth: n, policy: drop_oldest } }`; a depth alone leaves the policy as it is ([Queues](../concepts/algorithm-function.md#queues)) |
 | `max_wait` | Input ports | `{ port: 50ms }` or `{ port: unbounded }` |
 | `input_timeout` | `trigger` and `sync` ports | `{ port: 2s }`; becomes degraded when no data arrives for this long, and ok again when data resumes ([input_timeout](../concepts/health.md#input_timeout)) |
 | `on_error` | | See below and [on_error](../concepts/health.md#on_error-after-entering-error) |

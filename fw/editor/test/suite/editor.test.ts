@@ -10,6 +10,7 @@ import { buildProject } from "../../src/block_ui";
 import type { GraphEditor, GraphSession } from "../../src/graph_editor";
 import { NEW_ONE } from "../../src/graph_editor";
 import { projectRoot } from "../../src/graph_run";
+import { installPackage, manifestBlock } from "./package";
 
 const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
 const GOOD = HEAD + "      a: { algorithm: fw/Not }\n      b: { algorithm: fw/Not }\nedges:\n  - a.out -> b.a\n";
@@ -137,8 +138,8 @@ const far = (p: LinePoint, line: LinePoint[]) =>
   );
 const LIT = ".react-flow__edge.edge-lit:not(.edge-pinned)"; // by the mouse, not by a click
 const CHOSEN = ".react-flow__edge.selected";
-// The details open folded (details_fold.tsx): their bar comes with a selection, and opened once they stay open for what
-// is selected next. `group`: in that group's tab
+// The details open folded (details_fold.tsx): their bar names what is selected, or the graph, and opened once they stay
+// open for what is selected next. `group`: in that group's tab
 async function openDetails(s: GraphSession, group?: string) {
   await until(
     "the details bar",
@@ -1972,6 +1973,113 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.equal(await count(session, "#details-backoff"), 0);
   });
 
+  test("a block's details show its inputs: what gives each, and its queue, which writes queue: and goes back", async () => {
+    const input = (name: string, type: string, params: string | null = null) => ({
+      ...{ name, type, trigger: "latest", params },
+    });
+    const given = installPackage(
+      extraPrefix,
+      "given_pkg",
+      [
+        manifestBlock("steered", "algorithm", {
+          inputs: [
+            input("gains", "given_pkg/Gains", "given_pkg::Gains"),
+            input("wheels", "given_pkg/Wheels", "given_pkg::Wheels"),
+            input("tf", "fw/TfBuffer"),
+            input("plan", "given_pkg/Plan"),
+          ],
+        }),
+        manifestBlock("plans", "fs_plugin", { prefix: "plans", outputs: [{ name: "plan", type: "given_pkg/Plan" }] }),
+      ],
+      [
+        { type: "given_pkg::Gains", hardware: false, groups: [], fields: [] },
+        { type: "given_pkg::Wheels", hardware: true, groups: [], fields: [] },
+      ],
+    );
+    try {
+      const BLOCKS = "      s: { algorithm: scale }\n      arm: { algorithm: Arm }\n      to: { algorithm: steered }\n";
+      const { uri, session } = await open(`${HEAD}${BLOCKS}edges:\n  - s.y -> arm.joint\n`);
+      await paletteReady(session);
+      const shown = async (id: string) => {
+        await session.probe({ action: "click", selector: node(id) });
+        await openDetails(session);
+        await until(
+          `${id}'s inputs`,
+          () => count(session, `#details-inputs [data-input^="${id}."]`),
+          (n) => n > 0,
+        );
+      };
+      const says = (input: string) => session.probe({ action: "text", selector: `[data-input="${input}"]` });
+      const depth = (input: string) => session.probe({ action: "value", selector: `[data-queue-depth="${input}"]` });
+      const policy = (v: string) => count(session, `[data-queue-policy="s.x"] option[value="${v}"]:checked`);
+
+      await shown("s");
+      assert.match(String(await says("s.x")), /trigger.*from its QUEUE/);
+      assert.deepEqual([await depth("s.x"), await policy("drop_newest")], ["4", 1]);
+      assert.equal(await count(session, '[data-queue-depth="s.gain"]'), 0, "a latest input has no queue");
+      assert.equal(await count(session, "[data-queue-default]"), 0, "nothing written: no Default");
+      await session.probe({ action: "type", selector: '[data-queue-depth="s.x"]', text: "6", end: "Enter" });
+      await editedTo(uri, (t) => t.includes("      s: { algorithm: scale, queue: { x: 6 } }\n"));
+      await session.probe({ action: "select", selector: '[data-queue-policy="s.x"]', value: "drop_oldest" });
+      await editedTo(uri, (t) => t.includes("scale, queue: { x: { depth: 6, policy: drop_oldest } } }\n"));
+      await until(
+        "shown as written",
+        () => policy("drop_oldest"),
+        (n) => n === 1,
+      );
+      await clickWhenThere(session, '[data-queue-default="s.x"]');
+      await editedTo(uri, (t) => t.includes(BLOCKS));
+      await until(
+        "its block's again",
+        () => depth("s.x"),
+        (d) => d === "4",
+      );
+
+      await shown("arm");
+      assert.equal(await depth("arm.joint"), "8");
+      assert.match(String(await says("arm.joint")), /from STREAM\(8\) of s\.y/);
+      await shown("to");
+      for (const [name, source] of [
+        ["gains", "params"],
+        ["wheels", "hardware"],
+        ["tf", "tf"],
+      ])
+        assert.equal(await count(session, `[data-input="to.${name}"] [data-source="${source}"]`), 1, name);
+      assert.match(String(await says("to.plan")), /latest.*plans:\/\/<file>/);
+    } finally {
+      given.remove();
+    }
+  });
+
+  test("with nothing selected the details are the graph's: use_sim_time is turned on and off there", async () => {
+    const text = HEAD + "      a: { algorithm: fw/Not }\n";
+    const { uri, session } = await open(text);
+    await paletteReady(session);
+    await openDetails(session);
+    const tick = "#graph-settings #use-sim-time";
+    await until(
+      "off",
+      () => count(session, `${tick}:not(:checked)`),
+      (n) => n === 1,
+    );
+    await session.probe({ action: "click", selector: tick });
+    await editedTo(uri, (t) => t === text.replace("ros_distro: humble\n", "ros_distro: humble\nuse_sim_time: true\n"));
+    await until(
+      "on",
+      () => count(session, `${tick}:checked:not(:disabled)`),
+      (n) => n === 1,
+    );
+    await session.probe({ action: "click", selector: tick });
+    await editedTo(uri, (t) => t === text);
+    await session.probe({ action: "click", selector: node("a") });
+    await until(
+      "a block's details in their place",
+      () => count(session, "#details"),
+      (n) => n === 1,
+    );
+    assert.equal(await count(session, "#graph-settings"), 0);
+  });
+
   test("a connection to another box shows its QoS in the block's details, and the menu and depth write qos:", async () => {
     const TWO =
       "version: 1\nros_distro: humble\nboxes:\n  p:\n    blocks:\n      a: { algorithm: fw/Not }\n" +
@@ -3062,7 +3170,8 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
       String(await session.probe({ action: "attr", selector: '[data-port="a.a"]', name: "title" })),
       /not connected/,
     );
-    assert.equal(await count(session, "#details-toggle"), 0);
+    const bar = () => session.probe({ action: "text", selector: "#details-toggle .details-toggle-name" });
+    assert.equal(await bar(), "Graph", "nothing selected");
     await until(
       "measured",
       () => session.probe({ action: "rect", selector: node("a") }) as Promise<Rect>,
@@ -3071,7 +3180,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.ok(await session.probe({ action: "dragBy", from: node("a"), dx: 40, dy: 60 }));
     await settled();
     assert.equal(await count(session, ".react-flow__node.selected"), 0, "a drag selects nothing");
-    assert.equal(await count(session, "#details-toggle"), 0, "a drag opens no details");
+    assert.equal(await bar(), "Graph", "a drag opens no details");
     await session.probe({ action: "click", selector: node("a") });
     await openDetails(session);
     await until(
@@ -3894,47 +4003,13 @@ edges:
     const xml = path.join(root, "package.xml");
     const xmlBefore = fs.readFileSync(xml, "utf8");
     fs.writeFileSync(xml, "<package><name>fresh_pkg</name></package>\n");
-    const abi = JSON.parse(
-      fs.readFileSync(path.join(process.env.FW_TEST_SAMPLE!, "share/fw_sample/fw_manifest.json"), "utf8"),
-    ).abi;
     const built: string[][] = [];
     let buildFails = false;
-    const madeBlock = (name: string, kind: string, more: object = {}) => ({
-      name,
-      kind,
-      source: null,
-      inputs: [],
-      outputs: [],
-      calls: [],
-      resources: [],
-      serves: [],
-      handlers: [],
-      options: {},
-      prefix: null,
-      one_instance: false,
-      ros: null,
-      ...more,
-    });
-    const blocks = [madeBlock("my_filter", "algorithm")];
+    const blocks = [manifestBlock("my_filter", "algorithm")];
     session.build = async (workspace, pkg) => {
       built.push([workspace, pkg]);
       if (buildFails) return { kind: "ended", code: 2, signal: null, stdout: "", stderr: "Failed   <<< fresh_pkg" };
-      const index = path.join(extraPrefix, "share", "ament_index", "resource_index", "fw_blocks");
-      fs.mkdirSync(index, { recursive: true });
-      fs.writeFileSync(path.join(index, "fresh_pkg"), "");
-      fs.mkdirSync(path.join(extraPrefix, "share", "fresh_pkg"), { recursive: true });
-      fs.writeFileSync(
-        path.join(extraPrefix, "share", "fresh_pkg", "fw_manifest.json"),
-        JSON.stringify({
-          fw_manifest: 1,
-          package: "fresh_pkg",
-          abi,
-          libraries: [],
-          types: [],
-          blocks,
-          params: [],
-        }),
-      );
+      installPackage(extraPrefix, "fresh_pkg", blocks);
       return { kind: "ended", code: 0, signal: null, stdout: "Summary: 1 package finished\n", stderr: "" };
     };
     const openBlockEditor = async (kind: string) => {
@@ -4120,14 +4195,14 @@ edges:
       const played = { name: "params", type: "fw::ros::McapPlay", params: "fw::ros::McapPlay", role: "latest" };
       const ros = { mode: "topic", topics: [] };
       for (const [kind, name, block, wants] of [
-        ["ros_input", "bool_in", madeBlock("bool_in", "ros_input", { outputs: [scan], ros }), /\{ ros: bool_in\b/],
+        ["ros_input", "bool_in", manifestBlock("bool_in", "ros_input", { outputs: [scan], ros }), /\{ ros: bool_in\b/],
         [
           "mcap_driver",
           "bool_bag",
-          madeBlock("bool_bag", "driver", { inputs: [played], outputs: [scan] }),
+          manifestBlock("bool_bag", "driver", { inputs: [played], outputs: [scan] }),
           /\{ driver: bool_bag\b/,
         ],
-        ["fs_plugin", "bool_files", madeBlock("bool_files", "fs_plugin", { prefix: "bools" }), null],
+        ["fs_plugin", "bool_files", manifestBlock("bool_files", "fs_plugin", { prefix: "bools" }), null],
       ] as const) {
         blocks.push(block);
         session.ask = async (_prompt, _placeHolder, _problem, value) => value ?? "";
@@ -4314,43 +4389,9 @@ edges:
     const { session } = await open(GOOD);
     await paletteReady(session);
     assert.equal(await count(session, '.palette-item[data-item="fresh_block"]'), 0);
-    const share = path.join(extraPrefix, "share", "fresh_pkg");
-    fs.mkdirSync(share, { recursive: true });
-    const manifest = path.join(share, "fw_manifest.json");
-    const abi = JSON.parse(
-      fs.readFileSync(path.join(process.env.FW_TEST_SAMPLE!, "share/fw_sample/fw_manifest.json"), "utf8"),
-    ).abi;
-    const block = {
-      name: "fresh_block",
-      kind: "driver",
-      source: null,
-      inputs: [],
-      outputs: [],
-      calls: [],
-      resources: [],
-      serves: [],
-      handlers: [],
-      options: {},
-      prefix: null,
-      one_instance: false,
-      ros: null,
-    };
+    const install = () => installPackage(extraPrefix, "fresh_pkg", [manifestBlock("fresh_block", "driver")]);
     try {
-      const index = path.join(extraPrefix, "share", "ament_index", "resource_index", "fw_blocks");
-      fs.mkdirSync(index, { recursive: true });
-      fs.writeFileSync(path.join(index, "fresh_pkg"), "");
-      fs.writeFileSync(
-        manifest,
-        JSON.stringify({
-          fw_manifest: 1,
-          package: "fresh_pkg",
-          abi,
-          libraries: [],
-          types: [],
-          blocks: [block],
-          params: [],
-        }),
-      );
+      const { manifest } = install();
       await until(
         "the new block",
         () => count(session, '.palette-item[data-item="fresh_block"]'),
@@ -4367,18 +4408,7 @@ edges:
         () => count(session, NODES),
         (n) => n === 2,
       );
-      fs.writeFileSync(
-        manifest,
-        JSON.stringify({
-          fw_manifest: 1,
-          package: "fresh_pkg",
-          abi,
-          libraries: [],
-          types: [],
-          blocks: [block],
-          params: [],
-        }),
-      );
+      install();
       await until(
         "the reason gone",
         () => count(session, "#manifest-status"),

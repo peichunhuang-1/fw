@@ -11,6 +11,7 @@ import type { ReplaceCandidate } from "../../src/block_ports";
 import type { GraphEditor } from "../../src/graph_editor";
 import type { TreeSession } from "../../src/tree_editor";
 import { boxStats } from "../samples";
+import { installPackage, manifestBlock } from "./package";
 
 const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
 const setupScript = path.join(root, "install/setup.bash");
@@ -1578,44 +1579,13 @@ root:
     const xmlBefore = fs.readFileSync(xml, "utf8");
     fs.writeFileSync(xml, "<package><name>leaf_pkg</name></package>\n");
     const prefix = path.join(root, "install");
-    const abi = JSON.parse(
-      fs.readFileSync(path.join(process.env.FW_TEST_SAMPLE!, "share/fw_sample/fw_manifest.json"), "utf8"),
-    ).abi;
     const built: string[][] = [];
+    let installed: ReturnType<typeof installPackage> | undefined;
     session.build = async (workspace, pkg) => {
       built.push([workspace, pkg]);
-      const block = {
-        name: "is_clear",
-        kind: "algorithm",
-        bt_kind: "condition",
-        source: null,
-        inputs: [],
-        outputs: [],
-        calls: [],
-        resources: [],
-        serves: [],
-        handlers: [],
-        options: {},
-        prefix: null,
-        one_instance: false,
-        ros: null,
-      };
-      const index = path.join(prefix, "share", "ament_index", "resource_index", "fw_blocks");
-      fs.mkdirSync(index, { recursive: true });
-      fs.writeFileSync(path.join(index, "leaf_pkg"), "");
-      fs.mkdirSync(path.join(prefix, "share", "leaf_pkg"), { recursive: true });
-      fs.writeFileSync(
-        path.join(prefix, "share", "leaf_pkg", "fw_manifest.json"),
-        JSON.stringify({
-          fw_manifest: 1,
-          package: "leaf_pkg",
-          abi,
-          libraries: [],
-          types: [],
-          blocks: [block],
-          params: [],
-        }),
-      );
+      installed = installPackage(prefix, "leaf_pkg", [
+        manifestBlock("is_clear", "algorithm", { bt_kind: "condition" }),
+      ]);
       return { kind: "ended", code: 0, signal: null, stdout: "", stderr: "" };
     };
     const leaf = path.join(root, "algorithms", "is_clear", "is_clear.cpp");
@@ -1730,8 +1700,7 @@ root:
       assert.equal(built.length, 1, "follow was not built: not asked to");
     } finally {
       fs.writeFileSync(xml, xmlBefore);
-      fs.rmSync(path.join(prefix, "share", "leaf_pkg"), { recursive: true, force: true });
-      fs.rmSync(path.join(prefix, "share", "ament_index", "resource_index", "fw_blocks", "leaf_pkg"), { force: true });
+      installed?.remove();
       for (const d of ["algorithms/is_clear", "algorithms/follow"])
         fs.rmSync(path.join(root, d), { recursive: true, force: true });
     }

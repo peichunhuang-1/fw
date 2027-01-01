@@ -33,7 +33,7 @@ import { layoutPath } from "./layout";
 import { readPackageName } from "./library_model";
 import type { LibraryEntry } from "./library_view";
 import type { ManifestBlock } from "./manifest";
-import { runManifest } from "./manifest";
+import { filePlugins, runManifest } from "./manifest";
 import { buildNeeds } from "./new_block";
 import { paramsConfigYamlFromSpec } from "./params_template";
 import { collectUnsavedProjectFiles, isUnderProjectRoot, normalizeProjectRel } from "./spec_client";
@@ -544,6 +544,10 @@ export class SpecEditorSession {
         this.post({ type: "types", types: this.tagged(res.data.types), services: res.data.services });
       });
     }
+    void runManifest(this.options.root, env, ac.signal).then(({ manifest }) => {
+      if (this.disposed || ac.signal.aborted || !manifest) return;
+      this.post({ type: "plugins", plugins: filePlugins(manifest.blocks.values()) });
+    });
     if (!loadedEdit?.readOnly) {
       await this.runCheck(0, initialSpec, []);
     }

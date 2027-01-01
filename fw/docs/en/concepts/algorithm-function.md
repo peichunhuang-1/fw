@@ -133,7 +133,9 @@ match: { algorithm: scan_match, queue: { scan: 8 } }
 match: { algorithm: scan_match, queue: { scan: { depth: 8, policy: drop_newest } } }
 ```
 
-Dropped values are counted in the port's statistics, shown in the editor's details panel.
+In fw editor, select the block: its details list each input's queue under **Inputs**, and where it comes from: the block's `QUEUE`, the upstream's `STREAM(n)`, or fw's default. Changing the depth or the policy writes `queue:` in the graph, and **Default** takes it out.
+
+Dropped values are counted in the port's statistics, shown in the details panel too.
 
 ## Periodic execution
 

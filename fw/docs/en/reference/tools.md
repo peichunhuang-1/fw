@@ -75,6 +75,8 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Starting and stopping | Run and Stop in the toolbar; output appears in the terminal below |
 | Statistics and taps | While it runs, select a block to view each port's rate and count and switch taps in the details panel at the top right; hover over a connection to see its rate. A colored connection has dropped data |
 | Parameters and crash records | The parameter panel and crash list in the toolbar |
+| Setting an input's queue | Select the block and change the depth and the policy under **Inputs** in its details panel: this writes `queue:` in the graph, and `Default` takes it out ([Queues](../concepts/algorithm-function.md#queues)) |
+| Taking the time from `/clock` | With nothing selected, the **Details** bar reads `Graph`: open it and tick `use_sim_time`. With an mcap driver in the graph it cannot be turned off |
 | Setting a box's threads | Double-click the thread count in the box's header (`2 threads`): it asks for the box's `workers` (empty: 2) |
 | Building | **Build** in the toolbar, or `fw: Build` in the command palette: `colcon build` of the project's package, its output in Output, fw build. A good build says so in a notification that stays until closed. Before the first build the bar above the canvas and the palette offer it too |
 | Exporting the launch file | `fw: Export the launch file` in the command palette |
@@ -108,6 +110,8 @@ Blocks and types are created, and existing registrations changed, on one page. W
 - **The right edits the item selected on the left**: a port, a handler, or the block itself (click its title). A struct's fields are edited in the table on the left; the right has only the settings the table has no room for.
 - **Wherever the choices are fixed there is a menu**, with a search bar when it is long. A type's menu lists the types of `fw types`, those of the project that are not built yet too; `New type…` makes one on the spot, and for one not in the list, `C++ type…` takes its C++ name.
 - **What cannot be changed is shown as text**: a type's ID is always `<package>/<Name>`, its namespace the package's, and a file's place follows from the kind and the name.
+- **What is of no use now is greyed**, with the reason beside it: `sync_slop` once `sync_exact` is ticked, for example, or `read_write`, which only a `fw/File` takes.
+- **An input that no other block feeds is marked**: parameters (`params`, from `config://`), the robot's hardware values (`hardware`, from `robot://`), transforms (`TF`, from the built-in `tf_buffer`). **Inputs** in the details panel of the canvas has the same marks. Where a filesystem plugin can read an input's type, its `<prefix>://` is named as well.
 - Below, **Problems** lists errors and warnings, and a click on one goes to its field; **Preview** is the full text of the files to be written; **Build** lists the packages that will be added to `CMakeLists.txt` and `package.xml`.
 
 With an error, nothing can be created. With warnings only, it can: they are what is not decided yet, which fw writes as names beginning with `TODO_`, to be changed before it compiles. `Create` only writes the files, and for a block asks whether to build; `Create & Build` builds at once. A block created from the canvas is placed in the graph once it is built, and the ROS boundary and an mcap driver ask for their bindings first.
@@ -123,7 +127,11 @@ Each row is a handler, with the signature fw writes; each column is a port.
 | `?` | It runs without a value too; the argument is a `fw::Optional` |
 | `E` | It may send it (`EMITS`) |
 
-A handler that comes from a port, the period or a service appears and goes with it, and has no remove button; the others (`ON_EOS`, the lifecycle and so on) are added with `+ Handler`, whose menu has only what can still be added. A port no handler uses is pointed out below the table. A name left empty is given by fw.
+A handler that comes from a port, the period or a service appears and goes with it, and has no remove button; the others (`ON_EOS`, the lifecycle and so on) are added with `+ Handler`, whose menu has only what can still be added. With no handler yet, it says what to add to get one, or that an error has to be fixed before they can be listed.
+
+An algorithm's handler that comes by itself uses every `latest` input and resource and may send every output: untick what it does not need. Once you have changed a handler (a mark or its name), a port you add later is not ticked in its row; tick it there yourself. A port no handler uses is pointed out below the table.
+
+A name left empty is given by fw; when only one thing starts an algorithm's class, a handler with no name and every port ticked is `operator()`.
 
 #### A type outside its box
 

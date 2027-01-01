@@ -21,6 +21,7 @@ import {
   setEdgeQos,
   setOnError,
   setPlayedFiles,
+  setQueue,
   setResourceKey,
   setRosKey,
   setSimTime,
@@ -646,6 +647,16 @@ test("the sim time an mcap driver needs goes near the top once, and a false one 
   assert.ok("error" in setSimTime(`use_sim_time: [true]\n${rest}`));
 });
 
+test("use_sim_time turned off is taken out: off is the default", () => {
+  const off = (text: string) => ok(setSimTime(text, false));
+  const head = "version: 1\nros_distro: humble  # here\n";
+  const rest = "boxes:\n  main:\n    blocks: {}\n";
+  assert.equal(off(`${head}use_sim_time: true\n${rest}`), head + rest);
+  assert.equal(off(`${head}use_sim_time: false\n${rest}`), head + rest);
+  assert.equal(off(head + rest), head + rest, "nothing written: nothing to take out");
+  assert.equal(off(ok(setSimTime(head + rest))), head + rest, "on, then off");
+});
+
 test("on_error is set from the panel: report is taken out, and the restart keys go with anything but restart", () => {
   const ok = (r: EditResult) => {
     assert.ok(!("error" in r), JSON.stringify(r));
@@ -859,6 +870,41 @@ test("taking items out of a { } written over lines keeps the comments of the one
   assert.deepEqual(Object.keys(blocks(b)), ["x"], b);
   assert.match(b, /# the camera\n/);
   assert.equal(ok(remove(three, { nodes: ["x", "pid", "y"], edges: [] })), g("{}"));
+});
+
+test("an input's queue: written in the block's queue:, its depth and its policy apart, and taken out", () => {
+  const B = "boxes:\n  main:\n    blocks:\n";
+  const a = (rest: string) => `${B}      a: { algorithm: x${rest} }   # mine\n`;
+  const set = (text: string, queue: Parameters<typeof setQueue>[3], port = "i") => ok(setQueue(text, "a", port, queue));
+  assert.equal(set(a(""), { depth: 4 }), a(", queue: { i: 4 }"));
+  assert.equal(set(a(""), { depth: 4, policy: null }), a(", queue: { i: 4 }"), "its block's policy is not written");
+  assert.equal(set(a(""), { depth: 4, policy: "drop_newest" }), a(", queue: { i: { depth: 4, policy: drop_newest } }"));
+  // What is left out stays as written
+  const both = a(", queue: { i: { depth: 4, policy: drop_newest }, j: 2 }");
+  assert.equal(set(both, { depth: 9 }), a(", queue: { i: { depth: 9, policy: drop_newest }, j: 2 }"));
+  assert.equal(set(both, { depth: 4, policy: null }), a(", queue: { i: { depth: 4 }, j: 2 }"));
+  assert.equal(
+    set(both, { depth: 4, policy: "drop_oldest" }),
+    a(", queue: { i: { depth: 4, policy: drop_oldest }, j: 2 }"),
+  );
+  // A depth alone, as the short form has it
+  const short = a(", queue: { i: 4 }");
+  assert.equal(set(short, { depth: 2 }), a(", queue: { i: 2 }"));
+  assert.equal(set(short, { depth: 4, policy: "drop_newest" }), a(", queue: { i: { depth: 4, policy: drop_newest } }"));
+  assert.equal(set(short, { depth: 2 }, "j"), a(", queue: { i: 4, j: 2 }"));
+  // Taken out, and queue: with its last input
+  assert.equal(set(both, null), a(", queue: { j: 2 }"));
+  assert.equal(set(short, null), a(""));
+  assert.equal(set(a(""), null), a(""));
+  const lines = `${B}      a:\n        algorithm: x\n        queue:\n          # why\n          i:\n            depth: 4   # items\n`;
+  assert.equal(
+    set(lines, { depth: 8, policy: "drop_newest" }),
+    lines.replace("4   # items", "8   # items\n            policy: drop_newest"),
+  );
+  for (const depth of [0, -1, 1.5, Number.NaN])
+    assert.ok("error" in setQueue(a(""), "a", "i", { depth }), String(depth));
+  assert.ok("error" in setQueue(a(""), "nope", "i", { depth: 1 }), "no such block");
+  assert.ok("error" in setQueue(a(", queue: 3"), "a", "i", { depth: 1 }), "queue: is not a map");
 });
 
 test("a connection's QoS: in place, out of a list of targets, and taken out", () => {

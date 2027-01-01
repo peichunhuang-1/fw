@@ -1,4 +1,4 @@
-// The editor's group and binding rules decide as fw check does: the cases of
+// The editor's group, binding and queue rules decide as fw check does: the cases of
 // tests/fixtures/rules (README.md there), on each graph as the canvas has it from what fw says of it (fw.json, which the
 // ctest rules keeps current). fw check's side of the same cases is tests/check_rules.py.
 import assert from "node:assert/strict";
@@ -6,11 +6,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
 import { parse as parseYaml } from "yaml";
+import type { QueuePolicy } from "../shared/queues";
 import type { RobotInfo, SimInfo } from "../src/check";
+import { setQueue } from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
 import { groupNameProblem, groupProblem } from "../src/group_check";
 import { readManifest } from "../src/manifest";
 import { bindProblem } from "../webview/sim_bind";
+import { ok } from "./support";
 
 interface Case {
   case: string;
@@ -21,6 +24,8 @@ interface Case {
   expect: "ok" | "refused";
   fw?: string;
   editor?: string;
+  queue?: { port: string; graph?: number | { depth: number; policy: QueuePolicy } };
+  depth?: number;
 }
 
 const dir = path.join(path.resolve(__dirname, "../.."), "../tests/fixtures/rules");
@@ -44,12 +49,24 @@ for (const file of files) {
     if (typeof manifest === "string") return assert.fail(manifest);
     const fixture = parseYaml(fs.readFileSync(path.join(dir, file), "utf8")) as { graph: string; cases: Case[] };
     const { sim, robots } = said.fixtures[file]!;
-    const parsed = parseGraph(fixture.graph, manifest, {}, [], sim, robots);
-    assert.ok(parsed.graph, `${file}: ${parsed.error}`);
-    const graph = parsed.graph!;
+    const read = (text: string) => {
+      const parsed = parseGraph(text, manifest, {}, [], sim, robots);
+      assert.ok(parsed.graph, `${file}: ${parsed.error}`);
+      return parsed.graph!;
+    };
+    const graph = read(fixture.graph);
     assert.ok(fixture.cases.length > 0);
     for (const c of fixture.cases) {
       const what = `${file}: ${c.case}`;
+      if (c.queue) {
+        const [block, port] = c.queue.port.split(".") as [string, string];
+        const over = typeof c.queue.graph === "number" ? { depth: c.queue.graph } : c.queue.graph;
+        const changed = over ? read(ok(setQueue(fixture.graph, block, port, over))) : graph;
+        const queue = changed.blocks.find((b) => b.id === block)?.inputs.find((p) => p.name === port)?.queue;
+        assert.equal(queue?.depth, c.depth, what);
+        if (over && "policy" in over) assert.equal(queue?.policy, over.policy, what);
+        continue;
+      }
       let problem: string | null;
       if (c.group) {
         problem =
@@ -66,7 +83,7 @@ for (const file of files) {
             .map(([port, res]) => bindProblem(graph, block, port, res))
             .find((p) => p !== null) ?? null;
       } else {
-        return assert.fail(`${what}: a case is a group or a bind`);
+        return assert.fail(`${what}: a case is a group, a bind or a queue`);
       }
       if (c.expect === "ok") assert.equal(problem, null, what);
       else {

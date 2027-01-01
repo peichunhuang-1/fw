@@ -1,0 +1,44 @@
+# How deep an input's queue is: what the editor shows in a block's details (inputQueue, editor/shared/queues.ts) and what
+# fw gives it (queues, src/resolve.cpp): the graph's queue:, else the block's QUEUE, else the STREAM(n) that feeds it,
+# else a default. fw check says it as the depth of a connection between two boxes. README.md says how the cases are run.
+graph: |
+  version: 1
+  ros_distro: humble
+  boxes:
+    near:
+      blocks:
+        arm: { algorithm: Joints }
+    far:
+      blocks:
+        sink: { algorithm: JointSink }
+        queued: { algorithm: JointQueue }
+        pair: { algorithm: JointPair }
+        streamed: { algorithm: JointSink }
+  edges:
+    - arm.joints -> sink.x
+    - arm.joints -> queued.x
+    - arm.joints -> pair.a
+    - arm.joints -> pair.b
+    - arm.burst -> streamed.x
+cases:
+  - case: a trigger input, nothing said
+    queue: { port: sink.x }
+    depth: 1
+  - case: a sync input, nothing said
+    queue: { port: pair.a }
+    depth: 10
+  - case: the block's QUEUE
+    queue: { port: queued.x }
+    depth: 4
+  - case: fed by a STREAM(8)
+    queue: { port: streamed.x }
+    depth: 8
+  - case: the graph's depth, where nothing else is said
+    queue: { port: sink.x, graph: 3 }
+    depth: 3
+  - case: the graph's depth over the block's QUEUE
+    queue: { port: queued.x, graph: 6 }
+    depth: 6
+  - case: the graph's depth and policy
+    queue: { port: pair.b, graph: { depth: 2, policy: drop_newest } }
+    depth: 2

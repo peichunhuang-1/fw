@@ -1,5 +1,6 @@
 // Shared protocol and schema types between the extension host and the spec editor webview.
 // Pure TypeScript: no Node or VS Code imports so both extension host and browser webview can share it.
+import type { FilePlugin } from "./input_source";
 
 export const SPEC_MAJOR = 1;
 export const SPEC_MINOR = 3;
@@ -63,6 +64,7 @@ export interface SchemaValue {
   description?: string;
   "x-fw-kinds"?: string[];
   "x-fw-when"?: SchemaWhen;
+  "x-fw-why"?: Record<string, string>; // why it does not apply where that condition of x-fw-when does not hold
 }
 
 export interface SchemaProperty {
@@ -77,7 +79,8 @@ export interface SchemaProperty {
   "x-fw-clause"?: string;
   "x-fw-kinds"?: string[];
   "x-fw-when"?: SchemaWhen;
-  "x-fw-values"?: Record<string, SchemaValue>;
+  "x-fw-why"?: Record<string, string>;
+  "x-fw-values"?: Record<string, SchemaValue>; // of an enum; of a type: those it takes that fw types does not list
   "x-fw-types"?: Record<string, string[]>; // by kind, or "*": message, wire, srv, service, params, or type IDs
 }
 
@@ -344,6 +347,7 @@ export type SpecProbe =
   | { action: "disabled"; selector: string }
   | { action: "click"; selector: string }
   | { action: "input"; selector: string; value: string }
+  | { action: "leave"; selector: string } // the box that was typed in
   | { action: "select"; selector: string; value: string }
   | { action: "breakPolicy" };
 
@@ -418,6 +422,7 @@ export type ToSpecWebview =
       types: SpecTypeRow[];
       services: SpecServiceRow[];
     }
+  | { type: "plugins"; plugins: FilePlugin[] }
   | {
       type: "created";
       result: SpecScaffoldResult;

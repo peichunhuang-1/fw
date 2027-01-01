@@ -75,6 +75,8 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 啟動與停止 | 工具列的 Run 與 Stop，輸出顯示於下方的終端 |
 | 統計與 tap | 執行中點選 block，在右上的詳情面板查看各埠的速率與筆數並開關 tap；滑鼠停在連線上可看它的速率。連線變色表示丟過資料 |
 | 參數與崩潰紀錄 | 工具列的參數面板與崩潰清單 |
+| 設定輸入的佇列 | 選取 block，在詳情面板的 **Inputs** 修改深度與策略：寫入圖的 `queue:`，`Default` 將它移除（[佇列](../concepts/algorithm-function.md#佇列)） |
+| 使用 `/clock` 的時間 | 不選取任何東西時，**Details** 列寫著 `Graph`：打開它，勾選 `use_sim_time`。圖上有 mcap driver 時不能關掉 |
 | 設定框的執行緒 | 雙擊框標題列上的執行緒數（`2 threads`）：詢問框的 `workers`（留空：2） |
 | 建置 | 工具列的 **Build**，或命令面板的 `fw: Build`：對專案的套件執行 `colcon build`，輸出在 Output 的 fw build。建置成功時會跳出通知，直到手動關閉。第一次建置之前，畫布上方的提示列與 palette 也提供這個按鈕 |
 | 匯出 launch 檔 | 命令面板的 `fw: Export the launch file` |
@@ -108,6 +110,8 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 - **右側編輯左側選取的那一項**：一個埠、一個 handler，或 block 本身（點它的標題）。結構的欄位直接在左側的表格編輯，右側只有表格放不下的設定。
 - **選項固定的都是選單**，較長的附搜尋列。型別選單列出 `fw types` 的型別，包含專案裡尚未建置的；`New type…` 當場建立一個，清單上沒有的以 `C++ type…` 寫出 C++ 名稱。
 - **不能改的只以文字顯示**：型別 ID 一律是 `<套件>/<名稱>`，命名空間一律是套件的，檔案的位置由種類與名稱決定。
+- **現在用不到的變灰**，旁邊寫原因：例如 `sync_exact` 勾選後的 `sync_slop`，或只有 `fw/File` 能選的 `read_write`。
+- **不由其他 block 供應的輸入有標記**：參數（`params`，來自 `config://`）、機器人的硬體數值（`hardware`，來自 `robot://`）、座標轉換（`TF`，來自內建的 `tf_buffer`）。畫布上詳情面板的 **Inputs** 用同樣的標記。有 filesystem plugin 能讀出某個輸入的型別時，也寫出它的 `<前綴>://`。
 - 下方的 **Problems** 列出錯誤與警告，點一則即跳到它的欄位；**Preview** 是將寫出的檔案全文；**Build** 列出將補進 `CMakeLists.txt` 與 `package.xml` 的套件。
 
 有錯誤時不能建立。只有警告時可以：那是還沒決定的部分，fw 寫成 `TODO_` 開頭的名稱，修改後才能編譯。`Create` 只寫檔，是 block 時再詢問是否建置；`Create & Build` 直接建置。從畫布建立的 block 建置成功後放進圖裡，ROS 邊界與 mcap driver 先詢問它們的綁定。
@@ -123,7 +127,11 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | `?` | 沒有值時也執行，參數寫成 `fw::Optional` |
 | `E` | 可以送出（`EMITS`） |
 
-由埠、週期或服務而來的 handler 隨它們出現與消失，沒有移除鈕；其他的（`ON_EOS`、生命週期等）以 `+ Handler` 加入，選單只列出還能加的。沒有 handler 使用的埠會提示在表格下方。名稱留空時由 fw 命名。
+由埠、週期或服務而來的 handler 隨它們出現與消失，沒有移除鈕；其他的（`ON_EOS`、生命週期等）以 `+ Handler` 加入，選單只列出還能加的。還沒有 handler 時，這裡寫出加入什麼會帶來一個；有錯誤而無法列出時，寫出要先修正錯誤。
+
+algorithm 中自己出現的 handler 使用每個 `latest` 輸入與資源，也可以送出每個輸出，不需要的就取消勾選。改過一個 handler（記號或名稱）之後，再加的埠不會自動勾在那一列，要自己勾。沒有 handler 使用的埠會提示在表格下方。
+
+名稱留空時由 fw 命名；algorithm 的 class 只有一個觸發來源時，沒有命名、也勾了全部埠的 handler 就是 `operator()`。
 
 #### 型別離開框時
 

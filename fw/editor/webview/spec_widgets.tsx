@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../shared/icons";
+import { defaultQueue, FIRST_QUEUE, queueInWords } from "../shared/queues";
 import type { FieldShape, FieldTypeGroup } from "../shared/spec_fields";
 import {
   fieldShapes,
@@ -147,6 +148,7 @@ export interface SearchableSelectOption {
   value: string;
   label: string;
   note?: string; // what it is, under its name; searched too
+  off?: string; // why it cannot be chosen: greyed, with this in place of the note
 }
 
 export interface SearchableSelectGroup {
@@ -235,7 +237,7 @@ export function SearchableSelect({
   const matchesOption = useCallback(
     (opt: SearchableSelectOption, groupLabel = ""): boolean => {
       if (tokens.length === 0) return true;
-      const hay = `${opt.label} ${opt.value} ${opt.note ?? ""} ${groupLabel}`.toLowerCase();
+      const hay = `${opt.label} ${opt.value} ${opt.off ?? opt.note ?? ""} ${groupLabel}`.toLowerCase();
       return tokens.every((tok) => hay.includes(tok));
     },
     [tokens],
@@ -261,11 +263,12 @@ export function SearchableSelect({
   }, [typed, other, options, groups]);
 
   // Every entry in the order it is drawn in
-  const visibleItems = useMemo(() => {
+  const visibleItems = useMemo<SearchableSelectOption[]>(() => {
     const empty = emptyLabel && includeEmptyOption && tokens.length === 0 ? [{ value: "", label: emptyLabel }] : [];
     const grouped = filteredGroups.flatMap((g) => g.options);
     return [...empty, ...filteredFlat, ...grouped, ...(asTyped ? [asTyped] : []), ...(footerActions ?? [])];
   }, [emptyLabel, includeEmptyOption, tokens.length, filteredFlat, filteredGroups, asTyped, footerActions]);
+  const choosable = visibleItems.flatMap((o, i) => (o.off ? [] : [i])); // the places of those that can be chosen
 
   const computePosition = useCallback(() => {
     const el = triggerRef.current;
@@ -364,9 +367,10 @@ export function SearchableSelect({
     };
   }, [open, showSearch, computePosition, closeMenu]);
 
+  const firstHit = tokens.length > 0 ? (choosable[0] ?? -1) : -1;
   useEffect(() => {
-    setActiveIdx(tokens.length > 0 && visibleItems.length > 0 ? 0 : -1);
-  }, [tokens.length, visibleItems.length]);
+    setActiveIdx(firstHit);
+  }, [firstHit, tokens.length, visibleItems.length]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
@@ -378,32 +382,25 @@ export function SearchableSelect({
     }
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIdx((prev) => {
-        const next = visibleItems.length === 0 ? -1 : (prev + 1) % visibleItems.length;
-        return next;
-      });
+      setActiveIdx((prev) => choosable.find((i) => i > prev) ?? choosable[0] ?? -1);
       return;
     }
     if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIdx((prev) => {
-        if (visibleItems.length === 0) return -1;
-        return prev <= 0 ? visibleItems.length - 1 : prev - 1;
-      });
+      setActiveIdx((prev) => choosable.filter((i) => i < prev).at(-1) ?? choosable.at(-1) ?? -1);
       return;
     }
     if (e.key === "Enter") {
       e.preventDefault();
-      const idx = activeIdx >= 0 ? activeIdx : visibleItems.length > 0 ? 0 : -1;
-      if (idx >= 0 && visibleItems[idx]) {
-        selectValue(visibleItems[idx].value);
-      }
+      const item = visibleItems[activeIdx >= 0 ? activeIdx : (choosable[0] ?? -1)];
+      if (item && !item.off) selectValue(item.value);
     }
   };
 
   let drawn = 0;
   const entry = (opt: SearchableSelectOption, look = "") => {
     const idx = drawn++;
+    const off = Boolean(opt.off);
     const selected = value === opt.value ? " se-combo-opt-selected" : "";
     return (
       <button
@@ -412,12 +409,17 @@ export function SearchableSelect({
         role="option"
         data-value={opt.value}
         aria-selected={value === opt.value}
+        aria-disabled={off} // not disabled: a press on a disabled button takes the focus, and the keys, off the menu
         className={`se-combo-opt${look}${selected}${activeIdx === idx ? " se-combo-opt-active" : ""}`}
-        onMouseEnter={() => setActiveIdx(idx)}
-        onClick={() => selectValue(opt.value)}
+        onMouseEnter={() => {
+          if (!off) setActiveIdx(idx);
+        }}
+        onClick={() => {
+          if (!off) selectValue(opt.value);
+        }}
       >
         <span className="se-combo-opt-label">{opt.label}</span>
-        {opt.note && <span className="se-combo-opt-note">{opt.note}</span>}
+        {(opt.off ?? opt.note) && <span className="se-combo-opt-note">{opt.off ?? opt.note}</span>}
       </button>
     );
   };
@@ -453,7 +455,16 @@ export function SearchableSelect({
 
       {open &&
         createPortal(
-          <div ref={menuRef} className="se-combo-menu" style={menuStyle} role="listbox" onKeyDown={handleKeyDown}>
+          <div
+            ref={menuRef}
+            className="se-combo-menu"
+            style={menuStyle}
+            role="listbox"
+            onKeyDown={handleKeyDown}
+            onMouseDown={(e) => {
+              if (e.target !== searchRef.current) e.preventDefault(); // the keys stay with the menu
+            }}
+          >
             {showSearch && (
               <div className="se-combo-search-wrap">
                 <Icon name="search" size={13} className="se-combo-search-icon" />
@@ -522,6 +533,18 @@ function byGroup(rows: readonly { id: string | null; cpp: string | null; group: 
   for (const row of rows) groups.set(row.group, [...(groups.get(row.group) ?? []), typeLabel(row)]);
   return [...groups].map(([label, options]) => ({ label, options }));
 }
+// Those fw types does not list, in the group of their package's others
+function withMore(groups: SearchableSelectGroup[], more: readonly SchemaChoice[]): SearchableSelectGroup[] {
+  const out = [...groups];
+  for (const { value, description } of more) {
+    const label = value.split("/")[0]!;
+    const option = { value, label: value, note: description };
+    const at = out.findIndex((g) => g.label === label);
+    if (at < 0) out.push({ label, options: [option] });
+    else out[at] = { label, options: [option, ...out[at]!.options] };
+  }
+  return out;
+}
 const isTypeId = (text: string) => /^[A-Za-z_]\w*(\/\w+)+$|^[A-Za-z_]\w*(::\w+)+$/.test(text);
 
 export function TypeValueEditor({
@@ -530,6 +553,7 @@ export function TypeValueEditor({
   types,
   services,
   takes,
+  more = [],
   isService = false,
   optional = false,
   onNewType,
@@ -540,6 +564,7 @@ export function TypeValueEditor({
   types: readonly SpecTypeRow[];
   services: readonly SpecServiceRow[];
   takes?: string[]; // the types it takes, as x-fw-types says them; none: any
+  more?: readonly SchemaChoice[]; // those it takes that fw types does not list
   isService?: boolean;
   optional?: boolean; // whether there may be none
   onNewType?: () => void;
@@ -550,7 +575,10 @@ export function TypeValueEditor({
     () => (isService ? servicesTaken(services, takes) : typesTaken(types, takes)),
     [isService, services, types, takes],
   );
-  const groups = useMemo(() => byGroup(listed), [listed]);
+  const groups = withMore(
+    useMemo(() => byGroup(listed), [listed]),
+    more,
+  );
   const own = isService && obj.cpp !== undefined && listed.some((s) => s.id === null && s.cpp === obj.cpp);
   const cppMode = !obj.id && obj.cpp !== undefined && !own;
   const what = isService ? "service" : "type";
@@ -997,19 +1025,24 @@ function JsonFieldEditor({
   );
 }
 
-// ---- A name of a list: a port's, a group's ----
+// ---- A name of a list: a port's, a group's, a handler's ----
 
 // What goes by a name follows it as it is typed. So a text that cannot be one yet stays here: an empty one, and one that
-// another of the list has.
+// another of the list has. A name that can be taken away (onClear) goes when its box is left empty: on the way to
+// another name it is empty too.
 export function NameInput({
   value,
-  taken,
+  taken = [],
   onChange,
+  onClear,
+  placeholder,
   testId,
 }: {
   value: string;
-  taken: readonly string[]; // the others' names
+  taken?: readonly string[]; // the others' names
   onChange: (name: string) => void;
+  onClear?: () => void;
+  placeholder?: string;
   testId?: string;
 }) {
   const [text, setText] = useState(value);
@@ -1023,6 +1056,7 @@ export function NameInput({
         type="text"
         className={`se-input se-input-mono${clash ? " se-input-error" : ""}`}
         data-testid={testId}
+        placeholder={placeholder}
         value={text}
         onFocus={() => {
           before.current = value;
@@ -1032,8 +1066,12 @@ export function NameInput({
           setText(next);
           if (next && !taken.includes(next)) onChange(next);
         }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
         onBlur={() => {
           if (text === value) return;
+          if (!text && onClear) return onClear();
           setText(before.current);
           onChange(before.current);
         }}
@@ -1111,17 +1149,19 @@ function QueueEditor({
   value,
   onChange,
   needed,
+  role,
   policies,
   testId,
 }: {
   value: unknown;
   onChange: (next: unknown) => void;
   needed: boolean;
+  role: string | undefined; // the input's: what it has without one
   policies: readonly SchemaChoice[];
   testId?: string;
 }) {
   const given = typeof value === "object" && value !== null ? (value as { depth?: number; policy?: string }) : null;
-  const queue = { depth: 16, policy: "drop_oldest", ...given };
+  const queue = { ...FIRST_QUEUE, ...given };
   return (
     <>
       {!needed && (
@@ -1132,8 +1172,13 @@ function QueueEditor({
             checked={given !== null}
             onChange={(e) => onChange(e.target.checked ? queue : undefined)}
           />
-          <span>its own size and policy (else 16, drop_oldest)</span>
+          <span>its own size and policy</span>
         </label>
+      )}
+      {!needed && !given && (
+        <div className="se-field-desc" data-testid={testId ? `${testId}-default` : undefined}>
+          Without it: {queueInWords(defaultQueue(role))}; n when the upstream declares STREAM(n)
+        </div>
       )}
       {(needed || given) && (
         <div className="se-field-row">
@@ -1170,7 +1215,7 @@ export function ChoiceSelect({
   testId?: string;
 }) {
   const options = useMemo(
-    () => choices.map((c) => ({ value: c.value, label: c.value, note: c.description })),
+    () => choices.map((c) => ({ value: c.value, label: c.value, note: c.description, off: c.off })),
     [choices],
   );
   return (
@@ -1194,6 +1239,7 @@ const NEEDS_A_CHOICE = new Set(["role", "access"]);
 export function SchemaFieldControl({
   ctx,
   field,
+  item,
   value,
   onChange,
   types,
@@ -1204,6 +1250,7 @@ export function SchemaFieldControl({
 }: {
   ctx: SpecContext;
   field: SchemaFieldDescriptor;
+  item?: Record<string, unknown>; // what it is a key of
   value: unknown;
   onChange: (next: unknown) => void;
   types: readonly SpecTypeRow[];
@@ -1212,26 +1259,32 @@ export function SchemaFieldControl({
   onNewType?: () => void;
   testId?: string;
 }) {
-  if (field.widget === "boolean") {
-    return (
-      <FieldShell label={field.name} clause={field.clause} problems={problems}>
-        <label className="se-check-label">
-          <input
-            type="checkbox"
-            data-testid={testId}
-            checked={Boolean(value)}
-            onChange={(e) => onChange(e.target.checked ? true : undefined)}
-          />
-          <span>{field.description || field.name}</span>
-        </label>
-      </FieldShell>
-    );
-  }
-  // Of a choice, what is chosen means: the menu has the others
+  const isTick = field.widget === "boolean";
+  // Of a choice, what is chosen means: the menu has the others. A tick has its text beside it
   const chosen = field.choices?.find((c) => c.value === value)?.description;
+  const says = isTick ? undefined : chosen || field.description;
+  const control = isTick ? (
+    <label className="se-check-label">
+      <input
+        type="checkbox"
+        data-testid={testId}
+        checked={Boolean(value)}
+        onChange={(e) => onChange(e.target.checked ? true : undefined)}
+      />
+      <span>{field.description || field.name}</span>
+    </label>
+  ) : (
+    <SchemaControl {...{ ctx, field, item, value, onChange, types, services, onNewType, testId }} />
+  );
   return (
-    <FieldShell label={field.name} clause={field.clause} description={chosen || field.description} problems={problems}>
-      <SchemaControl {...{ ctx, field, value, onChange, types, services, onNewType, testId }} />
+    <FieldShell label={field.name} clause={field.clause} description={field.off ?? says} problems={problems}>
+      {field.off ? (
+        <fieldset className="se-off" data-testid={testId ? `${testId}-off` : undefined} disabled>
+          {control}
+        </fieldset>
+      ) : (
+        control
+      )}
     </FieldShell>
   );
 }
@@ -1239,6 +1292,7 @@ export function SchemaFieldControl({
 function SchemaControl({
   ctx,
   field,
+  item,
   value,
   onChange,
   types,
@@ -1297,6 +1351,7 @@ function SchemaControl({
           types={types}
           services={services}
           takes={field.takes}
+          more={field.choices}
           isService={field.name === "srv"}
           optional={field.name === "params"}
           onNewType={onNewType}
@@ -1309,6 +1364,7 @@ function SchemaControl({
           value={value}
           onChange={onChange}
           needed={ctx.kind === "fs_plugin"} // its files are read as fast as they come: QUEUE is not left out
+          role={typeof item?.role === "string" ? item.role : undefined}
           policies={itemFields(ctx, "queue", {}).find((f) => f.name === "policy")?.choices ?? []}
           testId={testId}
         />
@@ -1348,6 +1404,7 @@ function ObjectControl({
         const props = {
           ctx,
           field: f,
+          item,
           value: item[f.name],
           onChange: (v: unknown) => set(f.name, v),
           types,

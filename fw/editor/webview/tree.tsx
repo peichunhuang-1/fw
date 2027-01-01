@@ -20,6 +20,7 @@ import { PageGuard, tellPageErrors } from "../../shared/page_guard";
 import type { TapState, TapSwitch } from "../shared/live_stats";
 import { formatNs, formatRate } from "../shared/live_stats";
 import type { Problem } from "../shared/protocol";
+import { POLICIES } from "../shared/queues";
 import {
   cardRows,
   connectProblem,
@@ -30,7 +31,7 @@ import {
   resHandle,
   RESOURCE_IN,
 } from "../shared/tree_data";
-import { INPUT_MODES, POLICIES, queued } from "../shared/tree_inputs";
+import { INPUT_MODES, queued } from "../shared/tree_inputs";
 import type { KeyLive, NodeLive, TreeLive } from "../shared/tree_live";
 import { stampText } from "../shared/tree_live";
 import type {

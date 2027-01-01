@@ -28,7 +28,7 @@ export const MANIFEST = JSON.stringify({
           source: { file: "src/plan.cpp", line: 42 },
           inputs: [{ name: "g", type: "a/G", trigger: "latest" }],
           outputs: [
-            { name: "o", type: "a/O" },
+            { name: "o", type: "a/O", stream: 8 },
             { name: "t", type: "T", generic: true },
           ],
           calls: [{ name: "c", request: "a/Q", response: "a/R" }],

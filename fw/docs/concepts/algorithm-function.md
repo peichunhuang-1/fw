@@ -133,7 +133,9 @@ match: { algorithm: scan_match, queue: { scan: 8 } }
 match: { algorithm: scan_match, queue: { scan: { depth: 8, policy: drop_newest } } }
 ```
 
-被丟棄的筆數計入該埠的統計，可在編輯器的詳情面板查看。
+在 fw editor 中選取這個 block，詳情面板的 **Inputs** 列出每個輸入埠的佇列與它從哪裡來：block 的 `QUEUE`、上游的 `STREAM(n)`，或 fw 的預設。修改深度或策略就寫入圖的 `queue:`，**Default** 則將它移除。
+
+被丟棄的筆數計入該埠的統計，同樣在詳情面板查看。
 
 ## 定時執行
 

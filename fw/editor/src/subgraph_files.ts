@@ -141,14 +141,14 @@ export function readSubgraphInfo(
   // The type of an inner block.port, by what kind of port it is
   type Side = "inputs" | "outputs" | "resources" | "calls" | "serves";
   // generic: the inner port's type is its block's T, which fits anything until the graph settles it
-  type Typed = { type: string; generic: boolean };
+  type Typed = { type: string; generic: boolean; stream?: number };
   const typeOf = (end: string, side: Side): Typed | null => {
     const dot = end.indexOf(".");
     if (dot <= 0) return null;
     const block = end.slice(0, dot);
     const port = end.slice(dot + 1);
-    const typed = (p: { type: string | null; generic?: boolean } | undefined): Typed | null =>
-      p?.type ? { type: p.type, generic: p.generic === true } : null;
+    const typed = (p: { type: string | null; generic?: boolean; stream?: number | null } | undefined): Typed | null =>
+      p?.type ? { type: p.type, generic: p.generic === true, ...(p.stream ? { stream: p.stream } : {}) } : null;
     const sub = nestedOf(block);
     if (sub) return typed(sub[side].find((p) => p.name === port));
     const b = inner.get(block);
@@ -177,7 +177,13 @@ export function readSubgraphInfo(
       // connected to the same data
       const typed = ends.map((e) => typeOf(e, side)).filter((t): t is Typed => t !== null);
       const t = typed.find((x) => !x.generic) ?? typed[0];
-      return { name, type: t?.type ?? null, inner: ends, ...(t?.generic ? { generic: true } : {}) };
+      return {
+        name,
+        type: t?.type ?? null,
+        inner: ends,
+        ...(t?.generic ? { generic: true } : {}),
+        ...(t?.stream ? { stream: t.stream } : {}),
+      };
     });
   return {
     ref,
