@@ -8,6 +8,10 @@ started. A message the world sent and that never arrives holds its step for step
 run goes on. A world that subscribes to the boxes' done and commands only after their hello loses neither: a box's
 first done waits for them.
 
+Lockstep waits for the world and the boxes, not for an observer: what a box sends before DDS matched this node is lost
+to it. So the box keeps its readings for whoever comes later (transient_local), and this node comes later in every run,
+once they have begun (docs/plans/issues/2027-01-01-sim-observer-misses-first-messages.md).
+
 usage: check_fw_sim_lockstep.py <fw> <fw_container> <build dir> <scratch dir> <source dir>
 """
 
@@ -21,7 +25,7 @@ import time
 
 import rclpy
 from checks import check, finish
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Imu, JointState
 
 fw, fw_container, build_dir, scratch, source = sys.argv[1:6]
@@ -61,7 +65,7 @@ boxes:
     blocks:
       act:      {{ algorithm: JsCmd }}
       wheels:   {{ device: WheelJs, sim: {{ speeds: joints, cmd: wheels }} }}
-      seen:     {{ ros: js_out, topics: {{ js: /fwsim/speeds }} }}
+      seen:     {{ ros: js_out, topics: {{ js: {{ topic: /fwsim/speeds, qos: {{ durability: transient_local, depth: 10000 }} }} }} }}
       imu:      {{ driver: imu_serial, sim: {{ imu: imu }} }}
       imu_seen: {{ ros: imu_out, topics: {{ imu: /fwsim/imu }} }}
 edges:
@@ -84,7 +88,7 @@ for g in (graph, graph_late):
 rclpy.init()
 node = rclpy.create_node("fw_sim_lockstep_test")
 got = {"speeds": [], "imu": []}
-node.create_subscription(JointState, "/fwsim/speeds", lambda m: got["speeds"].append(m), QoSProfile(depth=1000))
+KEPT = QoSProfile(depth=10000, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 node.create_subscription(Imu, "/fwsim/imu", lambda m: got["imu"].append(m), QoSProfile(depth=1000))
 
 
@@ -104,10 +108,8 @@ def readings(msgs):
 
 
 def differ(x, y, tag):
-    """Why the readings of run a and of run `tag` differ, for a failure CI met once and this machine did not
-    (docs/plans/issues/2026-12-20-sim-lockstep-readings-late.md): where they part, the stamps of both runs (one that
-    goes back: readings of an earlier run read in this one), and the end of the logs of both runs' world and ctl box.
-    CI keeps the whole logs (the artifact ctest-logs-<arch>)."""
+    """Why the readings of run a and of run `tag` differ: where they part, the stamps of both runs, and the end of the
+    logs of both runs' world and ctl box. CI keeps the whole logs (the artifact ctest-logs-<arch>)."""
 
     def back(r):
         return [i for i in range(1, len(r)) if r[i][0] < r[i - 1][0]]
@@ -215,15 +217,17 @@ def run(tag, resets=(), jitter=False, drop=None, opens="lockstep", late=0, unmat
         )
         for b in ("plan", "ctl")
     ]
-    after = []
+    after, seen = [], None
     try:
+        # The first readings have gone out: the box's other output is ten messages on
+        check(spin_until(lambda: len(got["imu"]) >= 10, 90), f"{tag}: imu through the driver's bridge")
+        seen = node.create_subscription(JointState, "/fwsim/speeds", lambda m: got["speeds"].append(m), KEPT)
         check(
             spin_until(lambda: len(got["speeds"]) >= N, 90),
             f"{tag}: {len(got['speeds'])} readings through the device bridge\n{''.join(pathlib.Path(log).read_text()[-2000:] for log in logs.values())}",
         )
         first = readings(got["speeds"])
         check(any(any(p != 0 for p in r[1]) for r in first), f"{tag}: the wheels moved: {first[-3:]}")
-        check(len(got["imu"]) > 0, f"{tag}: imu through the driver's bridge")
         for how in resets:
             after.append(start_over(tag, world, how))
         for b in boxes:
@@ -236,8 +240,9 @@ def run(tag, resets=(), jitter=False, drop=None, opens="lockstep", late=0, unmat
                 b.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 b.kill()
-        if blind:
-            node.destroy_subscription(blind)
+        for sub in (seen, blind):
+            if sub:
+                node.destroy_subscription(sub)
         try:
             world.stdin.write("quit\n")
             world.stdin.flush()

@@ -9,10 +9,11 @@ runs on real Isaac Sim, where the world is started by hand (the fw_sim extension
   s6  reset (realtime): s5's loop; while the rover drives the world is told to reset. The box stops (its stop value
       of 0 reaches the wheels before the next epoch's commands) and starts again, and the loop drives the rover 1 m
       from where the world put it.
-  s7  lockstep: s5's loop under sim: mode: lockstep, two epochs (a reset between). Every truth step gets exactly one
-      command, the one GoAhead computes from that step's truth (computed here too); the stop value at the reset
-      arrives in the first epoch (rule 9); the two epochs are compared, the world's truth and fw's commands.
-      The world must run in lockstep.
+  s7  lockstep: s5's loop under sim: mode: lockstep, two epochs after a short first one (a reset between each two).
+      Every truth step gets exactly one command, the one GoAhead computes from that step's truth (computed here too);
+      the stop value at a reset arrives in the epoch it ends (rule 9); the epochs are compared, the world's truth and
+      fw's commands. The first epoch ends once this node hears the box: lockstep waits for the boxes, not for an
+      observer, which misses what went out before DDS matched it. The world must run in lockstep.
 
 s6 and s7 tell the world to reset: --mock by the mock's stdin, else on the world's control channel --world-ctl
 (host:port, default 127.0.0.1:47812, the fw_sim test world's): {"id": 1, "cmd": "reset"}, answered by its id.
@@ -25,8 +26,6 @@ usage: check_fw_isaac.py --stage s1|s2|s3|s5|s6|s7 --fw <fw> --fw-container <fw_
 """
 
 import argparse
-import contextlib
-import json
 import math
 import os
 import pathlib
@@ -87,7 +86,9 @@ GRAPHS["s6"] = GRAPHS["s7"] = GRAPHS["s5"]
 EDGES["s6"] = EDGES["s7"] = EDGES["s5"]
 EXPECT["s6"] = EXPECT["s7"] = EXPECT["s5"]
 GOAL, NEAR, SIM_SECONDS = 1.0, 0.1, 12.0  # s5-s7: how far ahead, how near it must end, how long in the world's time
-RESET_AT = 1.5  # s6: the world's time in the first epoch when it is told to reset, the rover on its way
+# s6, s7: the world's time in the first epoch when it is told to reset: in s6 the rover is on its way; for s7 it is more
+# than the second by which epoch_parts tells two epochs apart
+RESET_AT = 1.5
 
 a = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 a.add_argument("--stage", choices=["s1", "s2", "s3", "s5", "s6", "s7"], required=True)
@@ -114,10 +115,10 @@ args = a.parse_args()
 
 # s1-s3 each keep the stages before them; s5 is a graph of its own (its controller is the wheels' only writer)
 LOOP = args.stage in ("s5", "s6", "s7")  # the closed loop: a graph of its own
-EPOCHS = 2 if args.stage in ("s6", "s7") else 1
+EPOCHS = {"s6": 2, "s7": 3}.get(args.stage, 1)  # the first of several is cut short (RESET_AT)
 stages = [args.stage] if LOOP else ["s1", "s2", "s3"][: ["s1", "s2", "s3"].index(args.stage) + 1]
 if LOOP and args.seconds == 10:
-    args.seconds = 120 * EPOCHS
+    args.seconds = 240 if EPOCHS > 1 else 120
 failures = []
 
 
@@ -198,10 +199,11 @@ def epoch_parts(cmds):
 
 
 def lockstep_pairs(eps, cmds):
-    """s7: each step's truth got exactly one command, GoAhead's answer to it; and the two epochs alike"""
+    """s7: after the first epoch each step's truth got exactly one command, GoAhead's answer to it; and the epochs are
+    alike, the first from where this node came in"""
     parts = epoch_parts(cmds)
     split = [[m for m in part if m.header.frame_id != "stop"] for part in parts]  # the answers to the truth
-    check(len(split) >= 2, f"s7: commands in {len(split)} epoch(s)")
+    check(len(split) == len(eps), f"s7: commands in {len(split)} epoch(s)")
     if len(split) != len(eps):  # where the commands' stamps went back, as they arrived (stamp: speeds)
         k, cuts = 0, []
         for part in parts[:-1]:
@@ -211,7 +213,7 @@ def lockstep_pairs(eps, cmds):
             f"s7: {len(split)} parts of the commands for {len(eps)} epochs: {[f'{len(p)} ({stamp(p[0]):.3f}..{stamp(p[-1]):.3f})' for p in parts]}; about each cut: {[[f'{stamp(m):.3f}: {[round(v, 3) for v in m.velocity][:2]}' for m in cmds[max(0, c - 3) : c + 3]] for c in cuts]}",
             flush=True,
         )
-    for i, (truth, mine) in enumerate(zip(eps, split)):
+    for i, (truth, mine) in enumerate(zip(eps[1:], split[1:]), 1):
         by = {}
         for m in mine:
             by.setdefault(round(stamp(m), 6), []).append(m)
@@ -224,15 +226,15 @@ def lockstep_pairs(eps, cmds):
             not missing and not twice,
             f"s7: epoch {i}: one command per truth step ({len(steps)} steps; {len(missing)} without one, {missing[:3]}; {len(twice)} with several, {twice[:3]})",
         )
-        if i == 0:
+        if i < len(eps) - 1:  # a reset ends it
             if args.reset_unseen:
                 check(steps[-1] not in by, f"s7: the last step before the reset ({steps[-1]:.3f}) has no answer")
             # One, of 0, after every answer; stamped with the last step or the one before it: the box's clock (epoch_parts)
-            stops = [k for k, m in enumerate(parts[0]) if m.header.frame_id == "stop"]
-            at_end = parts[0][-1]
+            stops = [k for k, m in enumerate(parts[i]) if m.header.frame_id == "stop"]
+            at_end = parts[i][-1]
             check(
-                stops == [len(parts[0]) - 1] and not any(at_end.velocity) and round(stamp(at_end), 6) in steps[-2:],
-                f"s7: the stop value at the reset arrives in the first epoch, once, at its end (rule 9) ({len(stops)}; the last command is of {stamp(at_end):.3f})",
+                stops == [len(parts[i]) - 1] and not any(at_end.velocity) and round(stamp(at_end), 6) in steps[-2:],
+                f"s7: epoch {i}: the stop value at the reset arrives in it, once, at its end (rule 9) ({len(stops)}; the last command is of {stamp(at_end):.3f})",
             )
         want = go_ahead(truth)
         off = [
@@ -244,23 +246,26 @@ def lockstep_pairs(eps, cmds):
             not off,
             f"s7: epoch {i}: every command is GoAhead's answer to that step's truth ({len(off)} differ; first {off[:1]})",
         )
-    if len(eps) >= 2:
-        n = min(len(eps[0]), len(eps[1]))
 
-        def pose(m):
-            return (stamp(m), m.pose.pose.position.x, m.pose.pose.position.y, m.pose.pose.orientation.z)
-
-        same_world = [pose(m) for m in eps[0][:n]] == [pose(m) for m in eps[1][:n]]
-        first = next((k for k in range(n) if pose(eps[0][k]) != pose(eps[1][k])), None)
+    def alike(what, a, b):
+        """Two epochs' (stamp, values), step for step, from a's first step on and as far as both go"""
+        b = b[next((k for k, x in enumerate(b) if a and x[0] == a[0][0]), len(b)) :]
+        n = min(len(a), len(b))
+        first = next((k for k in range(n) if a[k] != b[k]), None)
         check(
-            same_world,
-            f"s7: the world's truth is the same in both epochs, step for step ({n} steps; {'all alike' if first is None else f'first differs at step {first}: {pose(eps[0][first])} vs {pose(eps[1][first])}'})",
+            n > 0 and first is None,
+            f"s7: {what}, step for step ({n} steps; {'all alike' if first is None else f'first differs at step {first}: {a[first]} vs {b[first]}'})",
         )
-        if len(split) >= 2:
-            a = [(round(stamp(m), 6), list(m.velocity)) for m in split[0]]
-            b = [(round(stamp(m), 6), list(m.velocity)) for m in split[1]]
-            k = min(len(a), len(b))
-            check(a[:k] == b[:k], f"s7: fw's commands are the same in both epochs ({k} compared)")
+
+    poses = [
+        [(stamp(m), m.pose.pose.position.x, m.pose.pose.position.y, m.pose.pose.orientation.z) for m in truth]
+        for truth in eps
+    ]
+    told = [[(round(stamp(m), 6), *m.velocity) for m in part] for part in split]
+    for i in range(1, len(eps)):
+        alike(f"the world's truth is the same in epochs {i - 1} and {i}", poses[i - 1], poses[i])
+        if i < len(told):
+            alike(f"fw's commands are the same in epochs {i - 1} and {i}", told[i - 1], told[i])
 
 
 scratch = tempfile.mkdtemp(prefix="fw-isaac-")
@@ -354,46 +359,38 @@ try:
     ns = args.instance or "r1"
     epochs = [[]]  # the world's truth per epoch (its time starts over at a reset)
     cmds = []  # what the wheels were told, in order
-    # s7: the world takes lockstep from the box's hello (sim-protocol.md, hello) and starts a new epoch from step 0;
-    # its truth from before, in realtime, is not the run's
-    lockstep_seen, started = [False], [args.stage != "s7"]
-    if args.stage == "s7":
-        from rclpy.qos import DurabilityPolicy
-        from std_msgs.msg import String
-
-        def on_world(m):
-            with contextlib.suppress(ValueError):
-                lockstep_seen[0] = lockstep_seen[0] or json.loads(m.data).get("mode") == "lockstep"
-
-        node.create_subscription(
-            String,
-            "/fw_sim/world",
-            on_world,
-            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL),
-        )
+    deep = QoSProfile(depth=10000, reliability=ReliabilityPolicy.RELIABLE)
+    truth_topic = f"/{ns}/truth/base_link"
     if LOOP:
 
         def on_truth(m):
-            if not started[0]:
-                if not (lockstep_seen[0] and stamp(m) < 0.01):  # from the new epoch's first steps on
-                    return
-                started[0] = True
             if epochs[-1] and stamp(m) < stamp(epochs[-1][-1]):
                 epochs.append([])
             epochs[-1].append(m)
 
-        deep = QoSProfile(depth=10000, reliability=ReliabilityPolicy.RELIABLE)
-        truth_topic = f"/{ns}/truth/base_link"
         node.create_subscription(Odometry, truth_topic, on_truth, deep)
-        node.create_subscription(JointState, f"/{ns}/wheels/cmd", lambda m: cmds.append(m), deep)
 
     def sim_seconds():
         t = epochs[-1]
         return stamp(t[-1]) - stamp(t[0]) if len(t) > 1 else 0.0
 
-    def reset_world():
+    def drives():
+        """The truth says that the rover moves: the box's first commands have gone out"""
+        v = epochs[-1][-1].twist.twist.linear if epochs[-1] else None
+        return v is not None and math.hypot(v.x, v.y) > 0.05
+
+    def over(asked):
+        """Whether the epoch after `asked` resets ran as long as it should"""
+        if asked > 0 or EPOCHS == 1:
+            return sim_seconds() >= SIM_SECONDS
+        # The first of several. In s7 it goes on until this node hears the box (at most a minute): lockstep waits for no
+        # observer, and what went out before DDS matched this node is lost to it
+        # (docs/plans/issues/2027-01-01-sim-observer-misses-first-messages.md)
+        return sim_seconds() >= (RESET_AT if args.stage != "s7" or cmds else 60)
+
+    def reset_world(unseen):
         if world:
-            world.stdin.write(f"late {truth_topic} 0.3\nreset unseen\n" if args.reset_unseen else "reset\n")
+            world.stdin.write(f"late {truth_topic} 0.3\nreset unseen\n" if unseen else "reset\n")
             world.stdin.flush()
             return "the mock: reset"
         import json
@@ -412,21 +409,25 @@ try:
             return f"FAILED: {e}"
 
     asked = 0  # resets asked for
-    late = args.reset_unseen  # till the new epoch begins
+    listening = False  # to the commands
+    late = False  # the truth, for an unseen reset: till the new epoch begins
     while time.monotonic() < end and box.poll() is None:
         rclpy.spin_once(node, timeout_sec=0.05)
-        if late and len(epochs) > 1:
+        # s7: late on purpose: this node misses the first commands in every run, not in one of a hundred
+        if LOOP and not listening and (args.stage != "s7" or drives()):
+            listening = True
+            node.create_subscription(JointState, f"/{ns}/wheels/cmd", lambda m: cmds.append(m), deep)
+        if late and len(epochs) > asked:
             late = False
             world.stdin.write(f"late {truth_topic} 0\n")
             world.stdin.flush()
-        if (
-            LOOP
-            and len(epochs) > asked
-            and sim_seconds() >= (RESET_AT if args.stage == "s6" and asked == 0 else SIM_SECONDS)
-        ):
-            if len(epochs) >= EPOCHS:
+        if LOOP and len(epochs) > asked and over(asked):
+            if asked == EPOCHS - 1:
                 break
-            said = reset_world()
+            if args.stage == "s7" and asked == 0:
+                del epochs[:-1]  # before the box's hello, when a world in realtime took lockstep and started over
+            late = args.reset_unseen and asked == EPOCHS - 2
+            said = reset_world(late)
             asked += 1
             print(f"reset after {sim_seconds():.1f} s of the world's time: {said}", flush=True)
             check(not said.startswith("FAILED"), f"the world takes the reset at {args.world_ctl}: {said}")
@@ -470,7 +471,7 @@ try:
             f"{len(epochs)} epoch(s) of the world seen ({', '.join(f'{stamp(e[-1]) - stamp(e[0]):.1f} s' for e in epochs if e)})",
         )
         for i, truth in enumerate(epochs[:EPOCHS]):
-            if len(truth) > 1 and not (args.stage == "s6" and i == 0):  # s6's first epoch is cut short
+            if len(truth) > 1 and not (EPOCHS > 1 and i == 0):  # the first of several is cut short
                 arrive(truth, f"epoch {i}" if EPOCHS > 1 else "s5")
     if args.stage == "s6" and len(epochs) >= 2:
         # The stop value at the reset (SAFE_STOP at deactivate): the last command before the next epoch's is 0, the
@@ -499,8 +500,8 @@ try:
             f"s6: zero commands: {[round(stamp(m), 3) for m in cmds if m.velocity and not any(m.velocity)][:10]}",
             flush=True,
         )
-    if args.stage == "s7" and len(epochs) >= 2:
-        lockstep_pairs(epochs[:2], cmds)
+    if args.stage == "s7" and len(epochs) >= EPOCHS:
+        lockstep_pairs(epochs[:EPOCHS], cmds)
     node.destroy_node()
     rclpy.shutdown()
 except SystemExit:
