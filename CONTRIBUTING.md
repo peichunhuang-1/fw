@@ -41,6 +41,7 @@ says the same. A change that touches several rows runs what each needs.
 | `.deb` | the package, installed and run in a plain ROS 2 Humble (`accept.sh`); its ABI against the first release of the minor version the source is on (`abi_check.sh`) | 4–12 |
 | editor | the editor's and the viewer's typecheck, unit tests and `.vsix` | 1 |
 | examples | diffbot_fw and orb_slam3_fw built and tested on this fw | 22–32 |
+| fw's copy of the ROS image (`main` only, with the `.deb`) | nothing: it refreshes the copy on ghcr.io that the other jobs start from (`fw/docker/ros_image.sh`), and only warns when it cannot | under 1 |
 
 Why the table is as it is:
 
@@ -161,8 +162,8 @@ before a release. So run the tests that can race on this machine first, the way 
    `[FAIL]` and the case's name.
 2. **The network** (pulling an image, apt's mirrors, rosdep, GitHub's raw files): the scripts try again on their
    own. `apt-get update` and rosdep try 5 times, 15 s apart (the Dockerfiles, `accept.sh`, `compat.sh`,
-   `project_ci.sh`); the ROS image's pull tries 6 times, waiting longer each time (`ros_image.sh`). One that still
-   fails is an outage: *Re-run failed jobs* later.
+   `project_ci.sh`); the ROS image is pulled from fw's copy on ghcr.io, or else from Amazon's registry, 6 times,
+   waiting longer each time (`ros_image.sh`). One that still fails is an outage: *Re-run failed jobs* later.
 3. **A test that fails now and then** is a bug in fw or in the test until shown otherwise, never "CI being flaky".
    - Write it down first: the job's link, the architecture and the `[FAIL]` lines, in a note in `docs/plans/issues/`
      (the notes there show the form: what was seen, the cause, the fix, how it was checked), and a row for it in

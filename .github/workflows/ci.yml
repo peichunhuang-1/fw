@@ -21,6 +21,8 @@ permissions:
 
 env:
   DEV_REPO: ghcr.io/${{ github.repository_owner }}/fw-dev
+  # fw's copy of the ROS image, which fw/docker/ros_image.sh asks first; the job ros-mirror keeps it up to date
+  ROS_MIRROR: ghcr.io/${{ github.repository_owner }}/ros
 
 jobs:
   changes:
@@ -251,13 +253,33 @@ jobs:
       - name: the projects, built and tested on it
         run: fw/docker/ci_examples.sh
 
+  # Copies the ROS image to ghcr.io when it changed (fw/docker/ros_image.sh says why). A pull request only reads the
+  # copy. When the registry refuses, the copy an earlier push made stays and serves every job, so this only warns
+  ros-mirror:
+    name: fw's copy of the ROS image
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.deb == 'true'
+    runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: fw/docker/ros_image.sh --mirror || echo "::warning::$ROS_MIRROR was not refreshed (the log says why)"
+
   # The one check the rule on main requires (RELEASING.md, "Once, before the first release", item 6). A job the
   # change does not need is skipped, and a skipped matrix job reports its name unexpanded
   # ("C++ build and tests (${{ matrix.arch }})"), so a rule naming the jobs themselves waited for ever on a pull
   # request that touched no C++. This job always runs and fails when any job failed or was cancelled.
   passed:
     name: ci passed
-    needs: [changes, lint, cpp, editor-viewer, deb, examples]
+    needs: [changes, lint, cpp, editor-viewer, deb, examples, ros-mirror]
     if: always()
     runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
     timeout-minutes: 5

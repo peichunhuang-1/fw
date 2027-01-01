@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The repository's own scripts do what CONTRIBUTING.md and RELEASING.md say: which jobs a change runs
-(.github/ci_changes.sh), the version and its bump (fw/docker/version.sh, bump_version.sh), and what the ABI check
-(fw/docker/abi_check.sh) refuses. Needs git, npm and dpkg-deb; no container and no network.
+(.github/ci_changes.sh), the version and its bump (fw/docker/version.sh, bump_version.sh), what the ABI check
+(fw/docker/abi_check.sh) refuses, and where the ROS image comes from (fw/docker/ros_image.sh). Needs git, npm and
+dpkg-deb; no container and no network.
 
 usage: lint/test_scripts.py
 """
@@ -79,6 +80,15 @@ def ci_changes():
         got = on(event, *paths)
         check(got == want, f"ci_changes.sh {event} {paths}: {got}, not {want}")
     check(run(".github/ci_changes.sh", "release").returncode == 2, "an unknown event is refused")
+
+    # The rule on main requires "ci passed" only, so a job it does not wait for could fail unseen
+    jobs = (ROOT / ".github/workflows/ci.yml").read_text().split("\njobs:\n")[1]
+    waited = re.search(r"^  passed:\n.*?^    needs: \[(.*?)\]", jobs, re.M | re.S)[1].split(", ")
+    others = set(re.findall(r"^  ([\w-]+):$", jobs, re.M)) - {"passed"}
+    check(
+        len(others) >= 7 and set(waited) == others,
+        f"ci passed waits for {sorted(waited)}, the jobs are {sorted(others)}",
+    )
 
     tracked = run("git", "ls-files").stdout.split("\n")
     _, seen = switches("pull_request", *filter(None, tracked))
@@ -231,6 +241,82 @@ def abi_check(scratch):
         )
 
 
+# Docker as ros_image.sh uses it: each call is a line of $LOG. REFUSED has the images whose registry refuses them, each
+# as often as it is there; DIGESTS says which digest an image has ("<image>=<digest> ...")
+FAKE_DOCKER = r"""#!/bin/bash
+echo "$*" >> "$LOG"
+image=${@: -1}
+if grep -qxF -- "$image" "$REFUSED"; then
+    n=$(grep -nxF -- "$image" "$REFUSED" | head -1 | cut -d: -f1)
+    sed -i "${n}d" "$REFUSED"
+    echo "toomanyrequests: Data limit exceeded" >&2
+    exit 1
+fi
+case "$*" in
+*" inspect "*) for d in $DIGESTS; do [ "${d%%=*}" != "$image" ] || { echo "${d#*=}"; exit 0; }; done; exit 1 ;;
+esac
+"""
+
+
+def ros_image(scratch):
+    folder = scratch / "ros"
+    (folder / "bin").mkdir(parents=True)
+    for name, text in (("docker", FAKE_DOCKER), ("sleep", '#!/bin/bash\necho "sleep $*" >> "$LOG"\n')):
+        (folder / "bin" / name).write_text(text)
+        (folder / "bin" / name).chmod(0o755)
+
+    froms = {
+        f: re.findall(r"^FROM (\S+)", (ROOT / "fw/docker" / f).read_text(), re.M)
+        for f in ("Dockerfile", "Dockerfile.base")
+    }
+    image = froms["Dockerfile.base"][0]
+    check(froms["Dockerfile"] == [image], f"both images start FROM the one ros_image.sh pulls: {froms}")
+    repository = "ghcr.io/o/ros"
+    copy = f"{repository}:{image.rsplit(':', 1)[1]}"
+
+    def script(*args, mirror=repository, refused=(), digests=""):
+        log, refuse = folder / "log", folder / "refused"
+        log.write_text("")
+        refuse.write_text("".join(f"{i}\n" for i in refused))
+        env = {"PATH": f"{folder}/bin:{os.environ['PATH']}", "LOG": str(log), "REFUSED": str(refuse)}
+        r = run(ROOT / "fw/docker/ros_image.sh", *args, env=env | {"DIGESTS": digests, "ROS_MIRROR": mirror})
+        return r.returncode, r.stdout.strip(), r.stderr, log.read_text().splitlines()
+
+    def waits(calls):
+        return [int(c.split()[1]) for c in calls if c.startswith("sleep ")]
+
+    code, out, _, calls = script(mirror="")
+    check((code, out, calls) == (0, image, [f"pull -q {image}"]), f"without a copy, the image itself: {calls}")
+    code, out, _, calls = script("--platform", "linux/arm64")
+    want = [f"pull -q --platform linux/arm64 {copy}", f"tag {copy} {image}"]
+    check((code, out, calls) == (0, image, want), f"the copy, under the name the Dockerfiles have: {calls}")
+    code, out, err, calls = script(refused=[copy])
+    check((code, out, calls) == (0, image, [f"pull -q {copy}", f"pull -q {image}"]), f"no copy yet: {calls}")
+    check(copy in err, f"it says which one is missing: {err}")
+    code, out, _, calls = script(refused=[copy, image] * 2)
+    check((code, out, waits(calls)) == (0, image, [10, 20]), f"both refuse twice, then answer: {calls}")
+    code, out, err, calls = script(refused=[copy, image] * 6)
+    check((code, out, waits(calls)) == (1, "", [10, 20, 30, 40, 50]), f"both refuse 6 times: {code} '{out}' {calls}")
+    check("failed 6 times" in err, err)
+
+    create = f"buildx imagetools create -t {copy} {image}"
+    for digests, copied in (
+        (f"{image}=sha256:new {copy}=sha256:old", True),
+        (f"{image}=sha256:new", True),  # the first time
+        (f"{image}=sha256:new {copy}=sha256:new", False),
+    ):
+        code, out, err, calls = script("--mirror", digests=digests)
+        check((code, out, create in calls) == (0, "", copied), f"--mirror, {digests}: {code} {calls} {err}")
+    code, _, err, calls = script("--mirror", refused=[image] * 12)
+    check(code == 1 and create not in calls, f"--mirror, and the registry refuses: {code} {calls}")
+    check(script("--mirror", mirror="")[0] == 2, "--mirror needs ROS_MIRROR")
+
+    for workflow in ("ci.yml", "release.yml"):
+        text = (ROOT / ".github/workflows" / workflow).read_text()
+        named = re.search(r"^  ROS_MIRROR: ghcr\.io/\$\{\{ github\.repository_owner \}\}/ros(\s|$)", text, re.M)
+        check(named, f"{workflow} asks fw's copy first")
+
+
 def tsconfigs():
     def options(path):
         text = "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("//"))
@@ -250,5 +336,6 @@ with tempfile.TemporaryDirectory(prefix="fw_scripts_") as tmp:
     tsconfigs()
     versions(pathlib.Path(tmp))
     abi_check(pathlib.Path(tmp))
+    ros_image(pathlib.Path(tmp))
 print(f"{failures} failure(s)")
 sys.exit(1 if failures else 0)
