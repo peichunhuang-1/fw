@@ -32,13 +32,21 @@ LibraryLoad load_library(const std::string& path) {
     const auto errors_before = reg.errors().size();
 
     // Libraries stay loaded for the life of the process: descriptors point into them.
-    if (!dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL)) {
+    void* const lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!lib) {
         const char* e = dlerror();
         const std::string what = e ? e : "unknown error";
         if (const auto v = anchor_version(what))
             r.errors.push_back("cannot load '" + path + "': built against fw ABI " + *v + ", the framework is ABI " +
                                std::to_string(kAbiVersion) + "; rebuild it with this framework version (" + what + ")");
         else r.errors.push_back("cannot load '" + path + "': " + what);
+        return r;
+    }
+    // It brings libfw_testing (src/testing.cpp): built with a test's fake contexts
+    if (dlsym(lib, "fw_testing_marker")) {
+        r.errors.push_back("cannot load '" + path +
+                           "': it links fw::testing, which is for tests only; take it (and fw/testing.hpp) out of the "
+                           "blocks, and build the test with fw_add_test()");
         return r;
     }
     for (const auto& n : reg.names())

@@ -28,6 +28,11 @@ source install/setup.bash
 Each new shell sources `install/setup.bash` again (after the two above). A block that is not built is not in
 `fw manifest`, and `fw check` says so.
 
+## Test
+
+`colcon test` runs the tests that `CMakeLists.txt` adds with `fw_add_test()`, and `colcon test-result --verbose` says what
+failed. `guides/testing.md` in `fw docs --path` shows how to write one: it calls a block without running a graph.
+
 ## Check and run
 
 ```bash

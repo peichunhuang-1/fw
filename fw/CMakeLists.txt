@@ -85,6 +85,12 @@ set(FW_WARNING_FLAGS
 target_compile_options(fw_core PUBLIC ${FW_WARNING_FLAGS})
 add_library(fw::core ALIAS fw_core)
 set_target_properties(fw_core PROPERTIES EXPORT_NAME core)
+# The fake contexts of a project's tests (fw/testing.hpp): fw_add_test() links it, fw_add_blocks() refuses it
+add_library(fw_testing SHARED src/testing.cpp)
+target_link_libraries(fw_testing PUBLIC fw_core)
+target_compile_definitions(fw_testing PRIVATE FW_TESTING)
+add_library(fw::testing ALIAS fw_testing)
+set_target_properties(fw_testing PROPERTIES EXPORT_NAME testing)
 
 # The fw command line tool and fw_add_blocks()
 # Graph files and the package index: yaml-cpp, kept out of fw_core (block libraries link fw_core)
@@ -360,7 +366,7 @@ endif()
 # ---- Install: /opt/fw is an ament prefix; find_package(fw) gives fw::core, fw::ros, fw::tf, fw::image, fw::fw
 # (the CLI) and fw_add_blocks() ----
 include(CMakePackageConfigHelpers)
-set(FW_INSTALL_TARGETS fw_core fw_graph fw fw_agent)
+set(FW_INSTALL_TARGETS fw_core fw_testing fw_graph fw fw_agent)
 foreach(t fw_ros fw_tf fw_image fw_container)
   if(TARGET ${t})
     list(APPEND FW_INSTALL_TARGETS ${t})
@@ -547,9 +553,18 @@ if(BUILD_TESTING)
     target_link_options(test_old_abi_blocks PRIVATE -Wl,-undefined,dynamic_lookup)
   endif()
   target_compile_definitions(test_loader PRIVATE FW_TEST_PLUGIN="$<TARGET_FILE:test_plugin_blocks>"
-                                                 FW_TEST_OLD_ABI_PLUGIN="$<TARGET_FILE:test_old_abi_blocks>")
-  add_dependencies(test_loader test_plugin_blocks test_old_abi_blocks)
+                                                 FW_TEST_OLD_ABI_PLUGIN="$<TARGET_FILE:test_old_abi_blocks>"
+                                                 FW_TEST_TESTING_PLUGIN="$<TARGET_FILE:test_testing_blocks>")
+  add_dependencies(test_loader test_plugin_blocks test_old_abi_blocks test_testing_blocks)
   add_test(NAME loader COMMAND test_loader)
+  # fw::testing: the fakes themselves, and a block library that links them all the same (the loader refuses it)
+  add_library(test_testing_blocks MODULE tests/testing_blocks.cpp)
+  target_link_libraries(test_testing_blocks PRIVATE fw_testing)
+  target_compile_definitions(test_testing_blocks PRIVATE FW_TESTING)
+  add_executable(test_testing tests/test_testing.cpp)
+  target_link_libraries(test_testing PRIVATE fw_testing)
+  target_compile_definitions(test_testing PRIVATE FW_TESTING)
+  add_test(NAME testing COMMAND test_testing)
   add_executable(test_period tests/test_period.cpp)
   target_link_libraries(test_period PRIVATE fw_core)
   add_test(NAME period COMMAND test_period)
@@ -1069,6 +1084,10 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_build.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_build_scratch ${CMAKE_CURRENT_BINARY_DIR})
       set_tests_properties(fw_spec_build PROPERTIES TIMEOUT 1200)
+      add_test(NAME fw_add_test
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_add_test.py $<TARGET_FILE:fw>
+                "${fw_odd_scratch}/fw_add_test" ${CMAKE_CURRENT_BINARY_DIR})
+      set_tests_properties(fw_add_test PROPERTIES TIMEOUT 600)
       # The difference test: fw spec check decides as building and loading do; what
       # compiles (fw's tests, the test packages, ekf_nav) it takes, what compile_fail has it refuses
       add_test(NAME fw_spec_diff
@@ -1157,7 +1176,7 @@ endif()
 # The label timing: the tests whose result can depend on timing (threads, clocks, processes, DDS), which
 # docker/stress.sh runs again and again on 2 CPUs (CONTRIBUTING.md, "Before a pull request"). Every test has it but
 # the docs' and these, which run no box: a new test has it until it is named here.
-set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
+set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_add_test|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
 manifest_ros|rules|line_ends|full_disk|viewer_fixture|sim_mock_motor|sim_mock_distro|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
 graph_file|runtime_dir|stats_json|text|memory|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph|docs_parity|audit_verify)$")
 if(BUILD_TESTING)

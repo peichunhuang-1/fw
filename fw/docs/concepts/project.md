@@ -16,6 +16,7 @@ demo/
 ├── devices/                       device（serial bus、馬達驅動器等實體連線），子資料夾可自由安排
 ├── types/, params/                自訂型別、參數結構
 ├── filesystem/plugins/            自訂的檔案 plugin
+├── tests/                         block 的測試（見「測試 block」）
 ├── config/  bags/  data/          config://、bags://、data:// 對應的資料夾
 ├── graphs/*.graph.yaml            圖檔
 ├── graphs/*.graph.layout.json     畫布上各節點的位置，Real 與 Sim 各一份（圖編輯器寫出；不影響執行）

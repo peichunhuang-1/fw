@@ -16,6 +16,7 @@ demo/
 ├── devices/                       devices (serial buses, motor drivers and other hardware connections); subfolders may be arranged freely
 ├── types/, params/                custom types, parameter structs
 ├── filesystem/plugins/            custom file plugins
+├── tests/                         tests of the blocks (see Testing blocks)
 ├── config/  bags/  data/          the folders of config://, bags:// and data://
 ├── graphs/*.graph.yaml            graph files
 ├── graphs/*.graph.layout.json     where the canvas places each graph's nodes, for Real and for Sim (written by the graph editor; does not change a run)

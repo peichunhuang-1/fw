@@ -1,4 +1,4 @@
-# fw_add_blocks(): builds a package's types and blocks.
+# fw_add_blocks(): builds a package's types and blocks. fw_add_test() (at the end): a test of them.
 #
 #   fw_add_blocks([PACKAGE <name>] [SOURCE_DIR <dir>] [LIBRARIES <lib>...] [INSTALL_COMPONENT <component>]
 #                 [NO_LAUNCH] [NO_DOCS])
@@ -43,6 +43,34 @@ function(fw_link_unique target)
   target_link_libraries(${target} ${out})
 endfunction()
 
+# Stops the build when what a block library links brings fw::testing, the fake contexts of tests, however deep
+function(_fw_refuse_testing package)
+  set(left ${ARGN})
+  set(seen "")
+  while(left)
+    list(POP_FRONT left l)
+    if(l MATCHES "^(fw::testing|fw_testing)$")
+      message(FATAL_ERROR "fw_add_blocks(${package}): LIBRARIES brings fw::testing, which is for tests only: a block "
+                          "library with it is refused when it is loaded. Take it out, and build the tests with fw_add_test().")
+    endif()
+    if(l IN_LIST seen OR NOT TARGET "${l}")
+      continue()
+    endif()
+    list(APPEND seen ${l})
+    get_target_property(type ${l} TYPE)
+    foreach(property INTERFACE_LINK_LIBRARIES LINK_LIBRARIES)
+      if(property STREQUAL "LINK_LIBRARIES" AND type STREQUAL "INTERFACE_LIBRARY")
+        continue()
+      endif()
+      get_target_property(next ${l} ${property})
+      if(next)
+        string(REGEX REPLACE "\\$<LINK_ONLY:([^>]*)>" "\\1" next "${next}")
+        list(APPEND left ${next})
+      endif()
+    endforeach()
+  endwhile()
+endfunction()
+
 function(_fw_add_blocks_impl)
   cmake_parse_arguments(FW "NO_LAUNCH;NO_DOCS" "PACKAGE;SOURCE_DIR;INSTALL_COMPONENT" "LIBRARIES" ${ARGN})
   if(FW_UNPARSED_ARGUMENTS)
@@ -57,6 +85,8 @@ function(_fw_add_blocks_impl)
   if(NOT FW_INSTALL_COMPONENT)
     set(FW_INSTALL_COMPONENT ${FW_PACKAGE})
   endif()
+
+  _fw_refuse_testing(${FW_PACKAGE} ${FW_LIBRARIES})
 
   set(type_sources "")
   foreach(dir types params)
@@ -296,3 +326,33 @@ macro(fw_add_blocks)
     unset(_FW_EXPORT_TARGETS_NAME)
   endif()
 endmacro()
+
+# fw_add_test(<name> <source>... [LIBRARIES <library>...]): a test of this project's blocks, after fw_add_blocks(). The
+# test includes a block's .cpp and calls its functions with the fake contexts of fw/testing.hpp, which only such a
+# test has. It is a GoogleTest (ament_cmake_gtest): colcon test runs it. It links what the blocks link.
+function(fw_add_test name)
+  if(DEFINED BUILD_TESTING AND NOT BUILD_TESTING)
+    return()
+  endif()
+  cmake_parse_arguments(FW "" "" "LIBRARIES" ${ARGN})
+  if(NOT FW_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR "fw_add_test(${name}): give its source, e.g. fw_add_test(${name} tests/${name}.cpp)")
+  endif()
+  if(NOT FW_BLOCKS_TARGET)
+    message(FATAL_ERROR "fw_add_test(${name}): call it after fw_add_blocks(), whose blocks it tests")
+  endif()
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(${name} ${FW_UNPARSED_ARGUMENTS})
+  if(NOT TARGET ${name})
+    return()  # no GoogleTest: ament_add_gtest said so
+  endif()
+  get_target_property(includes ${FW_BLOCKS_TARGET} INCLUDE_DIRECTORIES)
+  get_target_property(libraries ${FW_BLOCKS_TARGET} LINK_LIBRARIES)
+  target_include_directories(${name} PRIVATE ${includes})
+  target_compile_definitions(${name} PRIVATE FW_TESTING)
+  target_link_libraries(${name} ${libraries} fw::testing ${FW_LIBRARIES})
+  if(NOT APPLE)
+    # This build's <pkg>_fw_types before the one a sourced install/ has on LD_LIBRARY_PATH
+    target_link_options(${name} PRIVATE -Wl,--disable-new-dtags)
+  endif()
+endfunction()

@@ -1,5 +1,6 @@
 # find_package(fw): the installed framework. Targets fw::core, fw::graph, fw::fw (the CLI) and, built with
-# ROS 2, fw::ros and fw::tf (and fw::image with OpenCV core); fw_add_blocks() builds a package's blocks.
+# ROS 2, fw::ros and fw::tf (and fw::image with OpenCV core); fw_add_blocks() builds a package's blocks, fw_add_test()
+# its tests, with fw::testing.
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
 if(@FW_HAS_ROS@)

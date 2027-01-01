@@ -59,4 +59,12 @@ TEST_CASE(older_abi_library_rejected_at_load) {
     }
 }
 
+TEST_CASE(library_with_the_fakes_of_tests_rejected) {
+    auto r = fw::load_library(FW_TEST_TESTING_PLUGIN);
+    CHECK(!r.ok);
+    CHECK(r.blocks.empty());
+    CHECK(r.errors.size() == 1);
+    if (!r.errors.empty()) CHECK(r.errors[0].find("links fw::testing, which is for tests only") != std::string::npos);
+}
+
 int main() { return fwtest::run_all(); }

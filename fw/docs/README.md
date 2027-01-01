@@ -58,6 +58,7 @@ A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪
 |---|---|
 | [在測試世界裡執行圖](guides/sim-world.md) | 開世界、在圖裡綁定、檢查與執行 |
 | [升級 fw](guides/upgrade-fw.md) | 重建專案、確認套件與圖、更新開發容器 |
+| [測試 block](guides/testing.md) | `fw_add_test()`、context 的替身、測試 device、一起測試幾個 block |
 | [除錯](guides/debugging.md) | 從哪裡著手、紀錄檔、gdb、回報問題 |
 
 ## 概念
@@ -128,6 +129,7 @@ A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪
 | block 出錯時自動重啟或停止 | [on_error](concepts/health.md#on_error進入-error-之後)、[優先權與崩潰處理](concepts/boxes-ros.md#優先權與崩潰處理) |
 | 解讀詳情面板的統計 | [執行時的統計](concepts/tools-agent.md#執行時的統計) |
 | 量測框架的延遲、記憶體與 CPU 成本 | [基準測試](reference/benchmarks.md) |
+| 不執行圖就測試一個 block | [測試 block](guides/testing.md) |
 | 處理函式未執行、建置或檢查失敗 | [除錯](guides/debugging.md)、[錯誤訊息](reference/errors.md) |
 | 讓 Claude Code 讀取本文件 | `fw docs --path`、[指令](reference/commands.md) |
 | 查圖檔某個鍵的意思 | [圖檔](reference/graph-file.md) |
