@@ -1,62 +1,80 @@
 # 小修與文件整理計畫（手把之前）
 
-> 狀態：2026-12-26 建立，**收集中（未開始實作）**。排在 [2026-12-20 中長期計畫](2026-12-20-plan-roadmap.md) 的第 2.5 組之後、第 3 組（手把與學習類 block）之前。
+> 狀態：2026-12-26 建立。**S2、S4–S13 已實作（2027-01-01）**，S14–S23 待使用者讀過再定，S24–S29 是實作時查到的候選，S30–S34 與第 3 節的教學是使用者 2027-01-01 讀完文件後提出的。排在 [2026-12-20 中長期計畫](2026-12-20-plan-roadmap.md) 的第 2.5 組之後、第 3 組（手把與學習類 block）之前。
 >
 > 來源：使用者逐頁檢閱中文文件（`fw/docs/`）並全功能實測 `fw` 時記錄的缺口、易用性小修與文件重整項目。中文文件定案後，依規範逐頁同步英文版（`fw/docs/en/`）。
 
 ## 1. 框架與編輯器小修
 
+> **順序（2026-12-30 定，2027-01-01 分成三個 PR）**：①S5 單獨一個（它擋的是之後每個 PR 的 CI）；②S2、S4、S6–S13；③S14 之後的各列。「**完成**」寫的是做成的樣子，和原先的說明不同時以它為準。
+
 | # | 來源頁 | 項目 | 說明 |
 |---|---|---|---|
-| S1 | `concepts/basics.md` | 單一 block 支援多組獨立 `sync`（多個 `ON_SYNC`） | 目前一個 block 至多只能有一組 `sync` 埠（函式與 class 形式皆然），無法在同一 block 內宣告兩組彼此獨立的配對（例如 `(a, b)` 與 `(c, d)`）。評估於 class 形式支援多組 `ON_SYNC`（及各自對應的 `SYNC_TIMEOUT` / `SYNC_SLOP`）。 |
-| S2 | `concepts/basics.md` | `fw editor` UI 支援切換 `use_sim_time` | 目前 `fw editor` 僅在加入 mcap driver 時自動寫入 `use_sim_time: true`，畫布／圖層級細節面板沒有開關可手動切換 `use_sim_time`。在編輯器圖屬性面板補上切換開關。 |
-| S3 | `concepts/basics.md` | `fw::Context` 查詢例外／錯誤次數 | 目前 `fw::Context` 僅有 `call`、`report`、`threads`，block 程式碼無法直接取得框架統計的例外次數（exception count），只能自行在 `try/catch` 內維護計數器。評估是否在 `fw::Context` 補提供例外次數（或統計視窗內次數）查詢 API。 |
-| S4 | `concepts/algorithm-function.md` | `fw editor` 圖編輯器支援實例 `queue:` 覆寫 | 目前 **Block 編輯器（New Block / Spec Editor）** 與行為樹編輯器可在介面設定 `queue`（depth / policy），但**圖編輯器**的實例詳情面板無法覆寫個別實例的 `queue:`（只能手改 `.graph.yaml`）。在圖編輯器詳情面板補上實例 `queue` 覆寫介面。 |
-| S5 | CI（#52、#53，2026-12-30） | ROS base image 映像到 ghcr.io | Dockerfile 一改，fw-dev image 的 hash 就變，推上 main 前每個 PR 的 C++ 與 .deb job 都要自己 build，build 前由 `fw/docker/ros_image.sh` 從 public.ecr.aws 匿名拉 `ros:humble-ros-base`。#52、#53 連續被拒（`toomanyrequests: Data limit exceeded`，不是以前的 `Rate exceeded`，疑為匿名流量配額；GitHub runner 共用 IP，重試幾分鐘多半無效）。做法：base image 映像一份到自己的 ghcr.io（CI 以 `GITHUB_TOKEN` 登入，push 到 main 時更新），`ros_image.sh` 先拉 ghcr、拉不到再退回 ECR，取回後 tag 成 `Dockerfile.base` 的 `FROM` 名稱。要一併確認 arm64 與 `build_base.sh`、`test_all.sh` 的用法。 |
+| S1 | `concepts/basics.md` | （移出）單一 block 多組 `sync` | 2026-12-30 移到 [多組 sync 與例外次數查詢](2026-12-30-plan-sync-groups-and-exception-count.md) §1：要改 ABI，不是小修 |
+| S2 | `concepts/basics.md` | `fw editor` UI 支援切換 `use_sim_time` | 目前 `fw editor` 僅在加入 mcap driver 時自動寫入 `use_sim_time: true`，畫布／圖層級細節面板沒有開關可手動切換 `use_sim_time`。在編輯器圖屬性面板補上切換開關。 **完成（2027-01-01）**：什麼都沒選取時，右上角的 **Details** 列就是圖的設定（寫著 `Graph`），`use_sim_time` 在那裡勾；有 mcap driver 時不能關，並寫出是哪個 block 要它；子圖檔沒有這一列（時間由放它的圖決定）。 |
+| S3 | `concepts/basics.md` | （移出）`fw::Context` 查詢例外次數 | 2026-12-30 移到 [多組 sync 與例外次數查詢](2026-12-30-plan-sync-groups-and-exception-count.md) §2：`Context` 加虛擬函式會改 vtable，只能進 minor 版本 |
+| S4 | `concepts/algorithm-function.md` | `fw editor` 圖編輯器支援實例 `queue:` 覆寫 | 目前 **Block 編輯器（New Block / Spec Editor）** 與行為樹編輯器可在介面設定 `queue`（depth / policy），但**圖編輯器**的實例詳情面板無法覆寫個別實例的 `queue:`（只能手改 `.graph.yaml`）。在圖編輯器詳情面板補上實例 `queue` 覆寫介面。 **完成（2027-01-01）**：實例的 Details 有 **Inputs**，列出每個 trigger、sync 輸入的佇列與它從哪裡來（圖、block 的 `QUEUE`、上游的 `STREAM(n)`、預設）；改了就寫 `queue:`，**Default** 移除它。規則與 fw 用同一組 fixture 檢查（`tests/fixtures/rules/queues.yaml`）。 |
+| S5 | CI（#52、#53，2026-12-30） | ROS base image 映像到 ghcr.io | Dockerfile 一改，fw-dev image 的 hash 就變，推上 main 前每個 PR 的 C++ 與 .deb job 都要自己 build，build 前由 `fw/docker/ros_image.sh` 從 public.ecr.aws 匿名拉 `ros:humble-ros-base`。#52、#53 連續被拒（`toomanyrequests: Data limit exceeded`，不是以前的 `Rate exceeded`，疑為匿名流量配額；GitHub runner 共用 IP，重試幾分鐘多半無效）。做法：base image 映像一份到自己的 ghcr.io（CI 以 `GITHUB_TOKEN` 登入，push 到 main 時更新），`ros_image.sh` 先拉 ghcr、拉不到再退回 ECR，取回後 tag 成 `Dockerfile.base` 的 `FROM` 名稱。要一併確認 arm64 與 `build_base.sh`、`test_all.sh` 的用法。 **完成（2027-01-01，分支 `ci/ros-image-mirror`）**：`ci.yml` 的 `ros-mirror` job 以 digest 把所有架構原樣複製到 ghcr 的 `ros` package；`ros_image.sh` 先用本機已有的、再拉 ghcr、最後才退回 ECR。第一次要在 GitHub 上跑一次，並把 package 設成公開（RELEASING.md）。 |
 
 ### New Block 試用紀錄（2026-12-30，使用者從零試用 algorithm；教學草稿在 `~/Desktop/code/tutorial`）
 
-> **每列修完時**：教學（`~/Desktop/code/tutorial`，使用者自己的 git）裡對應的提醒要一起刪掉或改寫，否則教學描述的是已經不存在的畫面；截圖若拍到被修掉的現象也要重拍。下表是目前的對應：
+> **每列修完時**：教學（`~/Desktop/code/tutorial`，使用者自己的 git）裡對應的提醒要一起刪掉或改寫，否則教學描述的是已經不存在的畫面；截圖若拍到被修掉的現象也要重拍。下表是目前的對應，之後新增的列若教學也有對應提醒，加進此表。
 >
-> | 列 | 教學位置 |
-> |---|---|
-> | S9 | 02 §1 ⚠️（reload／關分頁會丟） |
-> | S11 | 02 §6 內文（sync_exact 時 slop 被忽略） |
-> | S12 | 02 §8 內文（打 `fw/File` 再按 Use 'fw/File'） |
-> | S13 | 02 §4 ⚠️（else 16 是錯的） |
-> | S14 | 07 §7 📝（說明列了 trigger、sync） |
-> | S15 | 07 §10 ⚠️（切 bt_condition 默默丟輸出） |
-> | S16 | 07 §14 ⚠️ 與 💡（「renaming」訊息、改走 Data 視圖） |
-> | S17 | 08 §9 📝（忽略 No handlers known） |
-> | S18 | 08 §6 📝（選單沒有 fw::TransformStamped） |
-> | S19 | 09 §8 ⚠️（兩個 false）、截圖 `service_bool_init.png` |
-> | S20 | 09 §9 Persist 表格（default 與 ask 相同）、截圖 `params_persist_menu.png` |
-> | S21 | 09 §2 ⚠️（切 kind 表單重來）、09 §10 ⚠️（desc 被帶過去） |
-> | S22 | 09 §11 ⚠️（rundb_validator.cpp） |
-> | S23 | 09 §4 ⚠️（no type is given）、截圖 `type_crosses_boxes.png` |
->
-> S6、S7、S8、S10 教學沒有寫到，修完不必動教學。之後新增的列若教學也有對應提醒，加進此表。
+> | 列 | 教學位置 | 狀態 |
+> |---|---|---|
+> | S2 | 05 §5 ⚠️（use_sim_time 由編輯器加） | 已改寫 |
+> | S4 | 02 §4.1 queue（圖上的實例可以另設） | 已改寫 |
+> | S6 | 02 §3、§6、§7 的圖與文字（一開始沒有 handler；只有一個來源時是 `operator()`；新資源自動勾 U）、03 §7（移除輸出時 `read` 立刻消失） | 已改寫、圖已重拍 |
+> | S7 | 沒有寫到 | — |
+> | S8 | 02 §10 ℹ️（名稱怎麼回到 `operator()`） | 已改寫 |
+> | S9 | 02 §1 ℹ️（reload 與關分頁） | 已改寫 |
+> | S10 | 02 §5.2（三種標記的表、圖 `params_input.png`） | 已改寫、加圖 |
+> | S11 | 02 §6 內文（sync_exact 時 slop 變灰） | 已改寫 |
+> | S12 | 02 §7.1 內文、圖 `resource_access_menu.png`、`resource_file_access_menu.png` | 已改寫、圖已重拍 |
+> | S13 | 02 §4.1 queue、圖 `trigger_input_editor.png`、`add_two_trigger.png`、`actuator_watchdog.png` | 已改寫、圖已重拍 |
+> | S14 | 07 §7 📝（說明列了 trigger、sync） | |
+> | S15 | 07 §10 ⚠️（切 bt_condition 默默丟輸出） | **決定（2027-01-01）**：切換時提示丟了什麼；成本不高的話，切回 action 時帶回。 |
+> | S16 | 07 §14 ⚠️ 與 💡（「renaming」訊息、改走 Data 視圖） | **決定（2027-01-01）**：(1)–(5) 都在這次做。 |
+> | S17 | 08 §9 📝（忽略 No handlers known） | |
+> | S18 | 08 §6 📝（選單沒有 `fw::TransformStamped`） | |
+> | S19 | 09 §8 ⚠️（兩個 false）、截圖 `service_bool_init.png` | |
+> | S20 | 09 §9 Persist 表格（default 與 ask 相同）、截圖 `params_persist_menu.png` | |
+> | S21 | 09 §2 ⚠️（切 kind 表單重來）、09 §10 ⚠️（desc 被帶過去） | **決定（2027-01-01）**：成本不高的話 desc 也帶過去。 |
+> | S22 | 09 §11 ⚠️（rundb_validator.cpp） | **決定（2027-01-01）**：之後建立的照 snake case，已經存在的檔案不改名。 |
+> | S23 | 09 §4 ⚠️（no type is given）、截圖 `type_crosses_boxes.png` | |
+> | S24 | 02 §5.2 ⚠️（`fw::TfBuffer` 要自己打、自己加 include 與函式庫） | **決定（2027-01-01）**：做，放進這次。 |
 
 | # | 項目 | 現象 | 查到的原因與方向 |
 |---|---|---|---|
-| S6 | Handlers 沒有列時整塊消失 | algorithm 切到 class、加上 period 會多一列 handler；把 period 的值刪掉後，Handlers 整個區塊直接不見，不是顯示 `Handlers (0)`。操作可以讓它回來，但會嚇到人 | `webview/spec_editor.tsx` 只在 `rows.length > 0` 時畫 `HandlersTable`（否則只在有 signatures 時畫「Its function」）。改成永遠顯示區塊，沒有列時寫 `Handlers (0)` 與「加一個 trigger 輸入、period，或從 + Handler 加」 |
-| S7 | function 切到 class 時誤報 `Handlers (1)` | 空的 algorithm 從 function 切到 class，表上有一列 `period MyAlgorithm`，但 class 一開始沒有 `operator()`；Problems 有對應的警告 | function 時 fw 回的列是「沒有東西啟動它」的佔位（`period` 而且沒有 period 值，`shared/spec_handlers.ts` 的 `isBrought` 把它算成有）；切換後沿用。切 form 時要以 class 的答案重算，或這種佔位列在 class 不顯示 |
-| S8 | 單一 trigger 的 handler 名稱回不去 `operator()` | 只有一個 trigger 時 handler 是 `operator()`、不能命名（對）。加第二個 trigger 後可以改原本那列的名稱；刪掉第二個 trigger 後，只剩一個 trigger，名稱卻還是改過的，清空名稱也回不去 `operator()`，只能切 function 再切回 class | 改名把 handler 寫進 spec 自己的 `handlers`（`handlerRows` 對 spec 自己的列一律 `single: false`），之後沒有規則把它還原。要在不覆蓋舊檔使用者命名的前提下修：只剩一個 trigger 且名稱被清空（或仍是 fw 給的預設 `on_<port>`）時，拿掉 spec 的那一列，回到 fw 的 `operator()`；開舊檔時不自動改。補 unit 與 e2e 測試 |
-| S9 | New Block 在視窗 reload 後消失 | 做到一半去吃飯，回來 VS Code reload 了，New Block 整個不見 | 草稿只在 webview 的記憶體。方向：webview `setState` + `registerWebviewPanelSerializer`，reload 後還原分頁與內容；另在擴充功能的 `workspaceState`（或容器內暫存檔）存最後一份草稿，Create 之後刪掉。不寫進專案。另外（2026-12-30 實測）：關掉 New Block 分頁時也不問就丟掉，沒存的分頁關閉前要問（VS Code 的 dirty 狀態） |
-| S10 | algorithm 的輸入看不出是 latest 還是參數 | driver 唯一的輸入就是參數，一看就知道；algorithm 的參數輸入與一般 latest 輸入在埠列表上長得一樣 | 埠列表與埠的面板：型別是參數（params）的 latest 輸入標成「params（config://）」，與一般 latest 分開顯示，說明它從參數檔來 |
-| S11 | `sync_exact` 勾了以後 slop 仍可改 | 勾 exact 後 `SYNC_SLOP` 還能輸入 | 照 UI 原則「顯示不能改的」：exact 時 slop 變灰並寫原因（或隱藏）；載入時若兩者並存要報錯或警告 |
-| S12 | Resource 的 access 只有 read、write | 右側面板標題寫 `read, write, read_write`，下拉卻只有兩個 | 不是遺漏：`read_write` 只給 `fw/File`（`tools/fw/scaffold_block.cpp`：「read_write is for fw::File; a shared resource is read or write」），共用資源只有讀或寫。介面要說清楚：標題只列這個型別可用的值，或把 `read_write` 列出但變灰並寫「只有 fw/File」。另外（2026-12-30 實測）：resource 的型別選單裡沒有 `fw/File`，要在搜尋框打 `fw/File` 再按「Use “fw/File”」才選得到；選了之後 access 才變成 read、read_write。`fw/File` 要列在選單裡（並說明它是給第三方函式庫自己讀寫的檔案） |
-| S13 | trigger 輸入的 queue 勾選框寫錯預設值 | 未勾時標籤寫「its own size and policy (else 16, drop_oldest)」，但執行時未宣告 `QUEUE` 的埠是深度 1（sync 10、上游 `STREAM(n)` 時 n；`src/resolve.cpp`、`descriptor.hpp:132`、docs `algorithm-function.md#queues`）。16 只是勾下去時填入的初值（`editor/webview/spec_widgets.tsx:1124,1135`） | 標籤改寫實際預設（「else 1, the newest; sync 10; STREAM(n) upstream」或依埠角色顯示），並與 docs 用同一句；加單元測試鎖住文字與 resolve 的預設一致。2026-12-30 寫教學時發現 |
-| S14 | BT leaf 輸入角色的說明寫錯 | bt_action 的輸入角色選單只有 latest、inout，說明文字卻寫「trigger, latest, sync, inout」 | 說明只列這個 kind 可用的角色（與選單同一個來源產生），加單元測試鎖住兩者一致。2026-12-30 寫教學時發現 |
+| S6 | Handlers 沒有列時整塊消失 | algorithm 切到 class、加上 period 會多一列 handler；把 period 的值刪掉後，Handlers 整個區塊直接不見，不是顯示 `Handlers (0)`。操作可以讓它回來，但會嚇到人 | `webview/spec_editor.tsx` 只在 `rows.length > 0` 時畫 `HandlersTable`（否則只在有 signatures 時畫「Its function」）。改成永遠顯示區塊，沒有列時寫 `Handlers (0)` 與「加一個 trigger 輸入、period，或從 + Handler 加」 **完成（2027-01-01）**：區塊一直在；沒有列時寫加什麼會帶來 handler，已經有東西會帶來、只是檢查出錯時，寫「先修正 Problems 的錯誤」。 |
+| S7 | function 切到 class 時誤報 `Handlers (1)` | 空的 algorithm 從 function 切到 class，表上有一列 `period MyAlgorithm`，但 class 一開始沒有 `operator()`；Problems 有對應的警告 | function 時 fw 回的列是「沒有東西啟動它」的佔位（`period` 而且沒有 period 值，`shared/spec_handlers.ts` 的 `isBrought` 把它算成有）；切換後沿用。切 form 時要以 class 的答案重算，或這種佔位列在 class 不顯示 **完成（2027-01-01）**：佔位列只在 function 顯示，空的 class 是 `Handlers (0)`。 |
+| S8 | 單一 trigger 的 handler 名稱回不去 `operator()` | 只有一個 trigger 時 handler 是 `operator()`、不能命名（對）。加第二個 trigger 後可以改原本那列的名稱；刪掉第二個 trigger 後，只剩一個 trigger，名稱卻還是改過的，清空名稱也回不去 `operator()`，只能切 function 再切回 class | 改名把 handler 寫進 spec 自己的 `handlers`（`handlerRows` 對 spec 自己的列一律 `single: false`），之後沒有規則把它還原。要在不覆蓋舊檔使用者命名的前提下修：只剩一個 trigger 且名稱被清空（或仍是 fw 給的預設 `on_<port>`）時，拿掉 spec 的那一列，回到 fw 的 `operator()`；開舊檔時不自動改。補 unit 與 e2e 測試 **決定（2026-12-30）**：使用者自己取的名字保留，不自動改回；只在名稱被清空或仍是 fw 預設的 `on_<port>` 時回到 `operator()`，其他情況在那列旁提示「單一 trigger 可用 operator()：清空名稱」。 **完成（2027-01-01）**：照決定；sync 與 period 也一樣，只要啟動它的只剩一樣。名稱清空後，離開欄位時才換回。 |
+| S9 | New Block 在視窗 reload 後消失 | 做到一半去吃飯，回來 VS Code reload 了，New Block 整個不見 | 草稿只在 webview 的記憶體。方向：webview `setState` + `registerWebviewPanelSerializer`，reload 後還原分頁與內容；另在擴充功能的 `workspaceState`（或容器內暫存檔）存最後一份草稿，Create 之後刪掉。不寫進專案。另外（2026-12-30 實測）：關掉 New Block 分頁時也不問就丟掉，沒存的分頁關閉前要問（VS Code 的 dirty 狀態） **決定（2026-12-30）**：做，且只有一個來源：草稿由擴充功能存在 `workspaceState`（webview 每次修改後延遲約 1 秒送出，依分頁 id 分開），`registerWebviewPanelSerializer` 只負責 reload 後重開分頁、從 `workspaceState` 取回內容，不另用 webview 的 `setState`（避免兩份互相覆蓋）。這樣 reload 與 VS Code 當掉都救得回來。Create 或確認丟棄後刪掉；超過 7 天的草稿自動清掉；取回時 spec 解析不了（例如升級 fw 後格式變了）就丟棄並告知。關分頁時有未建立內容要先問。 **完成（2027-01-01）**：照決定，差別有三：(1) webview 的 `setState` 只放分頁的 id，內容仍只有 `workspaceState` 一份；(2) VS Code 不讓擴充功能在 webview 分頁關閉「之前」問，所以關掉之後立即問，**Keep Editing** 以原來的內容重開；(3) 對 Edit block 未套用的修改也有效，7 天只算沒跟著視窗回來的分頁。只重新啟動擴充功能時 VS Code 留下的分頁不再有反應，關掉後會問是否重開（寫在 docs）。以真的 reload、強制關閉 VS Code、重啟容器驗過（`editor/test/restart`）。 |
+| S10 | algorithm 的輸入看不出是 latest 還是參數 | driver 唯一的輸入就是參數，一看就知道；algorithm 的參數輸入與一般 latest 輸入在埠列表上長得一樣 | 埠列表與埠的面板：型別是參數（params）的 latest 輸入標成「params（config://）」，與一般 latest 分開顯示，說明它從參數檔來 **決定（2026-12-30）**：做，並一起標其他「不是從別的 block、而是從別處來」的輸入：`FW_PARAMS` 型別標 **params**（`config://`）；`FW_HARDWARE` 型別標 **hardware**（`robot://<robot>/hardware`，只能從這裡來）；`fw::TfBuffer` 標 **TF**（接內建 `tf_buffer` 的 `buffer`）；型別與專案中某個 fs_plugin 的型別相同的 latest 輸入，提示「可由 `<prefix>://` 供應」。圖編輯器的實例 Details 也用同一套標記。 **完成（2027-01-01）**：照決定（`shared/input_source.ts`）。查到 `fw::TfBuffer` 本身在編輯器裡還不好用，見 S24。 |
+| S11 | `sync_exact` 勾了以後 slop 仍可改 | 勾 exact 後 `SYNC_SLOP` 還能輸入 | 照 UI 原則「顯示不能改的」：exact 時 slop 變灰並寫原因（或隱藏）；載入時若兩者並存要報錯或警告 **決定（2026-12-30）**：變灰（不隱藏），旁邊寫「exact 時不用 slop」。 **完成（2027-01-01）**：照決定；原因寫在 schema（`x-fw-why`），所有「現在不能用」的欄位與選項都用同一套。兩者並存時 fw 本來就拒絕。 |
+| S12 | Resource 的 access 只有 read、write | 右側面板標題寫 `read, write, read_write`，下拉卻只有兩個 | 不是遺漏：`read_write` 只給 `fw/File`（`tools/fw/scaffold_block.cpp`：「read_write is for fw::File; a shared resource is read or write」），共用資源只有讀或寫。介面要說清楚：標題只列這個型別可用的值，或把 `read_write` 列出但變灰並寫「只有 fw/File」。另外（2026-12-30 實測）：resource 的型別選單裡沒有 `fw/File`，要在搜尋框打 `fw/File` 再按「Use “fw/File”」才選得到；選了之後 access 才變成 read、read_write。`fw/File` 要列在選單裡（並說明它是給第三方函式庫自己讀寫的檔案） **決定（2026-12-30）**：照上面兩點做（`fw/File` 列進選單；read_write 永遠列出，非 `fw/File` 時變灰並說明）。 **完成（2027-01-01）**：照決定；`fw/File` 時變灰的是 write。 |
+| S13 | trigger 輸入的 queue 勾選框寫錯預設值 | 未勾時標籤寫「its own size and policy (else 16, drop_oldest)」，但執行時未宣告 `QUEUE` 的埠是深度 1（sync 10、上游 `STREAM(n)` 時 n；`src/resolve.cpp`、`descriptor.hpp:132`、docs `algorithm-function.md#queues`）。16 只是勾下去時填入的初值（`editor/webview/spec_widgets.tsx:1124,1135`） | 標籤改寫實際預設（「else 1, the newest; sync 10; STREAM(n) upstream」或依埠角色顯示），並與 docs 用同一句；加單元測試鎖住文字與 resolve 的預設一致。2026-12-30 寫教學時發現 **完成（2027-01-01）**：勾選框寫「its own size and policy」，下面一行依角色寫出沒有它時的深度（trigger 1、sync 10、上游 `STREAM(n)` 時 n）；預設值與圖編輯器同一個來源（`shared/queues.ts`），和 fw 用同一組 fixture 檢查。 |
+| S14 | BT leaf 輸入角色的說明寫錯 | bt_action 的輸入角色選單只有 latest、inout，說明文字卻寫「trigger, latest, sync, inout」。algorithm 也一樣：選單沒有 inout，說明卻有 | 說明只列這個 kind 可用的角色（與選單同一個來源產生），加單元測試鎖住兩者一致。2026-12-30 寫教學時發現 |
 | S15 | 切到 bt_condition 時默默丟掉輸出與 inout | bt_action 有輸出、有 inout 輸入，切成 bt_condition 後輸出消失、inout 變 latest，沒有任何提示 | condition 不能有輸出、只有 latest 輸入是對的，但要說出來：切換前或切換後提示「bt_condition 沒有輸出：已移除 X；inout 改成 latest」，或可還原（切回 action 時帶回） |
 | S16 | 行為樹：leaf 的埠是自由文字、隱含 key 轉 tree input 很難 | (1) leaf Details 的埠是文字框，`{key}` 才是接 key，打錯就變常數；(2) 打 `{battery}` 生出隱含 key 後，「+ input battery」被拒，訊息是誤導的「there is a key 'battery' already: renaming to it would make the two one」；(3) 要從 Data 視圖把 key 的 role 改成 tree input，型別 quick pick 沒有預選（埠明明是 fw/float64）；(4) key 細節的 `type` 是自由文字框；(5) 錯誤消失後 tree 分頁仍顯示「!」 | (1) 埠欄位改成「key 選單 / 常數」兩種模式（選單列出現有 key 與「新 key…」）；(2) 已有同名隱含 key 時，「+ input」直接把它升格為 tree input（或訊息改成教使用者怎麼做）；(3) 型別預選埠的型別；(4) type 用型別選單；(5) 分頁標記跟著問題數更新。依 UI 原則：已知值用選單 |
 | S17 | 邊界 block 的 Details 顯示「No handlers known: is it in the manifest?」 | 圖上 ros_input（imu_in_1）的 Details 出現這句，像是出錯 | ros_input / ros_output / tf_output / ros_service_* 本來就沒有 handler：這幾個 kind 不顯示這句（或改寫成「no code: a ROS boundary block」） |
-| S18 | tf_output 型別選單沒有 `fw::TransformStamped` | 選單只有 `geometry_msgs/msg/TransformStamped`、`tf2_msgs/msg/TFMessage`，diffbot 範例卻用 `fw::TransformStamped` | 選單補上 `fw/TransformStamped`（確認 type ID）並加測試；或在 docs 說明兩者差別 |
+| S18 | tf_output 型別選單沒有 `fw::TransformStamped` | 選單只有 `geometry_msgs/msg/TransformStamped`、`tf2_msgs/msg/TFMessage`，diffbot 範例卻用 `fw::TransformStamped` | 選單補上 `fw/TransformStamped`（確認 type ID）並加測試；或在 docs 說明兩者差別。查到（2026-12-30）：`fw::TransformStamped`（`fw/include/fw/ros/msgs/geometry.hpp`）的 wire 是 `geometry_msgs/msg/TransformStamped`，執行時的檢查（`src/validate.cpp:521`）看 wire，所以本來就接受；只有編輯器選單用 type ID 篩。改成選單以 wire 篩：列出 wire 是這兩種的所有型別（含 TypeAdapter 的），並加測試；其他「依 wire 限制」的選單一併檢查 |
 | S19 | service 的 bool 欄位 Init 選單有兩個 `false` | New Type → service → Response 的 `ok: bool`，Init 選單列「false, true, false」 | 預設值被當成一個選項又加了一次；去重，並檢查 type / params 的 bool Init 是否同樣 |
 | S20 | params 的 Persist 選單「— default —」與「ask」是同一件事 | 選 ask 後產生的程式碼不變（`scaffold_struct.cpp:650` 只寫 `PERSIST(never)`） | 只留 ask（標成預設）與 never 兩項，或「— default — (ask)」一項；照 UI 原則，同一件事只有一個地方 |
 | S21 | 切換 kind 時欄位殘留 | params → hardware 時欄位的 desc（"proportional gain"）帶過去；enum → msg 時 values 全丟、改給預設欄位，沒提示 | 規則一致：能對應的欄位（name、type、desc）帶過去，不能帶的在 Problems 或提示中說明；加 e2e 測試 |
 | S22 | file_validator 的檔名不照 snake case | Name `RunDb` → `types/rundb_validator.cpp`、函式 `rundb_ok`；其他 kind 都是 `run_db` | 與其他 kind 用同一個 snake case 函式；舊檔不改名 |
 | S23 | type 選「Crosses boxes as a .msg」後的錯誤看不出要做什麼 | New Type → type → 選「Crosses boxes as a .msg, and is recorded as it」，還沒選 message 時 Problems 寫「no type is given: its ID is empty」，沒說是哪個欄位、要去哪裡選 | 訊息改成說明要做的事（例如「choose the message it crosses as」），Problems 的路徑指向單選鈕下方的 message 選單，點了能跳過去；該選單未選時直接標紅。教學 `09_new_types` §4 的 ⚠️ 屆時刪掉。2026-12-30 寫教學時發現 |
+| S24 | 型別選單沒有 `fw::TfBuffer` | 要接 `tf_buffer` 的 block，型別選單找不到 `fw::TfBuffer`；用「C++ type…」自己打，寫出的檔案也建不起來 | `fw types` 不列它：它在 `fw/ros/tf.hpp`（`fw/fw.hpp` 不含），程式碼在 `fw::tf`。目前要手動加 `#include "fw/ros/tf.hpp"` 與 `fw_add_blocks(LIBRARIES fw::tf)`（2027-01-01 寫進 `concepts/boxes-ros.md` 與教學）。方向：`fw types` 列出它，scaffold 像 ROS 型別一樣自己加 include 與連結。2026-12-31 做 S10 時查到，**待定** |
+| S25 | New Block 右側面板有水平捲軸 | 顯示 block 自己的屬性時，面板底部出現水平捲軸 | `max_wait` 那一列有一顆隱藏的 `{cpp}` 按鈕，仍佔寬度，讓面板多出約 20 px。拿掉它佔的位置。2026-12-31 在 UI lab 看到，**待定** |
+| S26 | New Block 開著時新增的型別不會出現 | 分頁開著時，手寫一個新的 `FW_REGISTER_TYPE` 標頭，型別選單沒有它，要關掉分頁再開 | 型別清單只在開分頁與「+ New type…」之後讀（`src/spec_editor.ts` 的 `refreshTypes`）。方向：打開型別選單時或 `types/`、`params/` 的檔案變動時重讀。2026-12-31 在 UI lab 看到，**待定** |
+| S27 | `fw spec apply` 會默默丟掉輸入 | 對已有的 class 套用 `handlers: []` 而輸入只剩一個的 spec，會刪掉所有 `ON(...)`，連同只在 `ON` 裡宣告的輸入；沒有任何提示 | 介面走不到這裡（編輯器不會送出這樣的 spec），只有自己寫 spec 的人（含 Claude Code）會遇到。方向：剩下的輸入改寫成 `INPUTS(...)` 與 `operator()`，或拒絕並說明。2026-12-30 做 S8 時查到，**待定** **決定（2027-01-01）**：拒絕，並寫出怎麼改 spec 才能套用（例如把剩下的輸入寫進 `inputs`，或明寫 handler），讓寫 spec 的人（含 agent）修正後照樣用 `fw spec apply`。 |
+| S28 | New Block 開在圖旁邊時按鈕被切掉 | 從圖的「+ New block…」開出的分頁在右半邊（1440×900 的視窗約 690 px 寬），卡片只剩約 300 px：「Inputs (0)」折成兩行、`+ Input` 超出欄位，`+ Output` 右邊被切掉 | 卡片固定三欄，不隨寬度改排。方向：窄的時候輸入、輸出改成上下排（container query），或把右側面板移到下面。2027-01-01 在 UI lab 看到，原本就這樣，**待定** |
+| S29 | lockstep 下用外部工具錄檔會漏掉開頭 | 用 `ros2 bag record` 之類的外部節點錄 lockstep 的執行，約每 100 次啟動有一次少了框最先送出的幾則；兩次執行拿來比對時，會以為結果不同 | lockstep 只等世界與框，不等旁聽者（原因與量測在 `issues/2027-01-01-sim-observer-misses-first-messages.md`，隨分支 `test/sim-observer-first-messages` 進來）。[sim.md](../../fw/docs/concepts/sim.md) 的 lockstep 一節沒有寫。方向：加一段說明，並寫出完整記錄的做法：用 fw 自己的錄製（在框內寫檔），或等錄製端收到第一則之後讓世界 reset。2027-01-01 壓測時查到，**待定** |
+| S30 | block 的程式碼打 `ctx.` 沒有自動完成 | 使用者不知道 `ctx` 底下有什麼；教學與文件只零散提到幾個 | 查到（2027-01-01）：新專案的 dev container 只裝 fw 的兩個擴充功能，沒有 C++ 語言伺服器；`CMakeLists.txt` 也沒有 `CMAKE_EXPORT_COMPILE_COMMANDS`，所以 VS Code 完全不認得 fw 的標頭。方向：範本加 clangd（或 C/C++ 擴充功能）與 compile_commands，`fw new` 與既有專案都要；`Context`、`DriverContext`、`PluginContext`、`ReadContext` 的每個函式補上一行說明（自動完成會顯示）。另見教學 T2。2027-01-01 使用者提出，**待定** |
+| S31 | 大螢幕上 New Block 的卡片很小、邊緣大片空白 | 寬的視窗裡，左上方加輸入輸出的卡片維持原寸，右側與下方留很大空白；沒有其他內容的 block（例如 mcap driver）最明顯 | 卡片寬度固定。方向：卡片隨可用寬度伸展（有上限），內容少時置中或縮小留白；與 S28（太窄）一起用同一套版面規則處理。2027-01-01 使用者提出，**待定** |
+| S32 | ROS 邊界 block 的選項只能手改圖檔 | topic 的 `qos`、ros_input / ros_output 的 `stamp`、tf_output 的 `static`、服務的 `name` 與 `timeout`，Details 只能改 topic 名稱 | 照 UI 原則「選項固定的用選單」：在 Details 每個埠下加這些欄位（qos 用 #53 跨框連線的同一組元件，stamp 與 static 用選單，timeout 用時間欄位），寫入時保留註解（加進 `unit_comments.ts` 的 CASES）。教學 08 §10 屆時改成截圖。2027-01-01 使用者提出，**待定** |
+| S33 | 寫入檔案的 plugin 沒有安全寫入 | 寫入埠的 handler 直接對 `ctx.path()` 用 fstream 寫；寫到一半當掉，檔案就是壞的，也沒有備份。`fw::File` 資源有 `backup_on_open`、`after_crash`，`out://` 用 `write_file`（寫完並 fsync），plugin 卻都沒有 | 要決定 fw 幫到哪裡：(a) 只在文件說清楚，由 plugin 自己寫暫存檔再 rename；(b) `PluginContext` 提供安全寫入（先寫暫存檔，eos 時 fsync 再 rename），或套用 `fw::File` 的備份選項。(b) 可能改 ABI（`PluginContext` 加虛擬函式），只能進 minor。另見教學 T5。2027-01-01 使用者提出，**待定** **決定（2027-01-01）**：這次做 (a)，文件寫清楚 plugin 自己要怎麼寫才不會寫壞檔案；(b) 記在 [多組 sync 與例外次數查詢](2026-12-30-plan-sync-groups-and-exception-count.md) 那份要改 ABI 的計畫。 |
+| S34 | block 沒辦法寫單元測試 | 只有 function 形式的 algorithm 能直接呼叫；class、driver、plugin、device 的函式都要傳入 `ctx`，fw 沒有測試用的替身，只能寫整張圖的組合測試 | **決定（2027-01-01）**：做。`fw/testing.hpp` 提供四種 context（`Context`、`DriverContext`、`PluginContext`、`ReadContext`）的替身：依 block 的註冊建好，記下送出、回報、呼叫了什麼，參數由測試給，`sleep_for`、`sleep_period` 不睡而讓時間往前跳。只實作公開的介面，執行環境不加任何入口，不改既有類別（不影響 ABI），進 0.4.0。限縮在測試，四層：(1) 獨立的 `fw::testing`，`fw/fw.hpp` 不含；(2) 只有新的 `fw_add_test()` 能連結它，`fw_add_blocks()` 的函式庫連到它就建置失敗並說明；(3) 沒有 `FW_TESTING` 時標頭直接編譯錯誤，只有 `fw_add_test()` 定義它；(4) 它的函式庫帶標記，`fw_container` 載入 block 函式庫時見到就拒絕。文件寫明 device 的測試要讓程式透過介面碰硬體，測試時換成假的。教學每章的 block 都附這種單元測試（T0） |
 
 ## 2. 文件重整與補強（依頁面記錄）
 
@@ -65,6 +83,7 @@
 - **去除 AI 味與高密度規則堆疊**：降低抽象密度，先講清楚用途與最小例子，再講規則，結構朝 ROS 2 Docs 靠攏。
 - **概念篇不依賴過時範例專案（如 `ekf_nav`）**：`concepts/` 盡可能不引用外部範例專案的特定程式碼，需要示範時直接附一段自給自足的最小範例或 pseudo code。
 - **盡可能附上介面截圖，順便反查 UI 缺口**：提到建立 block、設定埠／佇列／選項或操作圖檔時，盡量附上對應的 `fw editor` / Block 編輯器截圖，藉此強迫檢查是否仍有「只能改文字、無法用介面設定」的功能缺口，查到就補進上表小修計畫。
+- **現有的圖一起重拍**：`fw/docs/img/` 的 8 張是 v0.2.1 時拍的。文字引用的部分都還對得上，但 S2、S4 之後畫面多了東西：`b3-startup-taps.png` 的詳情少了 **Inputs**，`b3-new-group.png` 少了寫著 `Graph` 的 **Details** 列。
 
 ### `fw/docs/concepts/basics.md`
 
@@ -85,7 +104,7 @@
 6. **錯誤處理程式範例**：補上兩種寫法的對照範例：
    - 直接 `throw` → 框架捕捉並轉 `degraded`，不中止行程。
    - 自行 `try { ... } catch (...) { ctx.report(fw::Health::error, "..."); }` → 明確回報 `error` 以觸發 `on_error` 處置。
-   - （若 S3 實作，補上取得 exception count 的用法；否則註明可自行在 `try/catch` 維護計數。）
+   - （例外次數查詢已移到 [另一份計畫](2026-12-30-plan-sync-groups-and-exception-count.md) §2；在它實作前，註明可自行在 `try/catch` 維護計數，實作後補上用法。）
 7. **生命週期圖解與差異說明**（同步檢視 `algorithm-class.md` 的生命週期表格）：補上 `Unconfigured ↔ Inactive ↔ Active` 狀態流轉，並直接對照兩種情境：
    - **一般單次執行**（實機啟動到 Ctrl-C、或跑一次 mcap job）：確實只是線性跑一次 `configure → activate → running → (eos) → deactivate → cleanup`。
    - **會反覆 `deactivate ↔ activate`（不重建實例、不重跑 `ON_CONFIGURE`）的三種情境**：
@@ -120,7 +139,7 @@
    - `Context 與平行運算` 的 `optimize`（位姿圖最佳化）
 4. **佇列章節補上介面說明**：
    - 說明在 **Block 編輯器（New Block）** 裡可以直接於 UI 設定預設 `queue`（depth 與 `drop_oldest` / `drop_newest`）並附圖。
-   - 圖上針對單一實例覆寫 `queue:` 目前僅能改 YAML，已列入小修計畫 `S4`（做完後同步補上圖編輯器截圖）。
+   - 圖上針對單一實例覆寫 `queue:`：在圖編輯器選取 block，於 Details 的 **Inputs** 修改（`S4`，2027-01-01 完成；文字已寫進這一頁，截圖在重整時補上）。
 5. **其他選項補上介面截圖**：標明 `SYNC_EXACT`、`SYNC_SLOP`、`MAX_WAIT`、`THREADS`、`FW_REENTRANT`、`RESTART_PROCESS` 各自在介面哪裡設定（實測若發現有無法在介面改的選項，補列入小修計畫）。
 
 ### `fw/docs/concepts/algorithm-class.md`
@@ -132,3 +151,29 @@
    - Block 編輯器（Spec Editor）可設定 `MAX_WAIT`（含 `fw::unbounded`）；
    - 圖檔上的單一實例覆寫（`max_wait: { port: 50ms }`）目前僅支援手改 `.graph.yaml`（不列入 UI 小修），在文件中註明並把觸發門檻、診斷解讀與設定方式說明仔細。
 5. **「生命週期回呼與資料結束」補上 `activate` / `deactivate` 觸發機制**：不預設讀者熟悉 ROS 2 Lifecycle Node，明講一般單次執行與會反覆 `deactivate ↔ activate` 的三種情境（`ros2 lifecycle set`、`fw_sim` reset、`on_error: stop_box`），與 `basics.md` 互相呼應。
+
+### `fw/docs/concepts/device.md`
+
+1. **說明為什麼 device 沒有 `CALLS` / `SERVES`，並給替代方案**（2026-12-30 使用者讀 device 頁時問到；只補文件，不改設計、不另做評估）：
+   - 原因：device 只代表那條實體連線，邏輯在致動者（換成模擬的 device 時邏輯照跑）；它的讀、寫、生命週期互斥，寫入在送出端執行緒當場執行、讀取每週期一次，隨時進來的 serve 請求會佔住它、讓控制迴圈的寫入等待；control-loop group 的成員本來就不可有 `CALLS` / `SERVES`；重播（圖上有 mcap driver）與 `mode: job` 時 device 不被呼叫，serve 永遠不會回應；device 沒有 `SAFE_STOP`，直接動硬體的 serve 會繞過致動者的停機與 watchdog。
+   - 替代方案（在致動者做）：一次性命令（歸零、校正）由致動者 `SERVES`，收到請求後從輸出送命令到 device 的另一個寫通道（`ON(("home", ...))`）；查詢硬體狀態（韌體版本、溫度）由 device 在讀取時當輸出送出，需要時由 algorithm 以 latest 接住並 `SERVES` 回答；要「做完才回」時，致動者等 device 下一次讀到的結果再回覆。各附最小範例。
+   - 中英兩份；`algorithm-class.md` 的致動者段落連過來。
+
+## 3. 教學（`~/Desktop/code/tutorial`，之後移進 `fw/docs/`）
+
+> 2027-01-01 使用者讀完文件與教學後提出。兩條大原則，適用每一章：
+>
+> - **A. 能用圖配文就用。** 描述介面的段落尤其如此：在編輯器裡做的步驟給截圖，YAML 只當「它寫了什麼」附在後面。介面做不到、只能手改檔案的，是介面的缺口（列進第 1 節）。
+> - **B. 除了一步一步按按鈕，每章最後有一個真的能跑、看得到效果的 block**，各章的 block 鬆散地串成一張圖；不必每章都放圖，自然就好。動手前先提出每章的 demo 給使用者同意（草案見下表的 T0）。
+
+| # | 章 | 項目 | 說明 |
+|---|---|---|---|
+| T0 | 全部 | 每章一個專門教學用的 block，附測試 | **決定（2027-01-01）**：不串成故事，每章一個獨立的小 block，後面的章可以重用前面的。放在 `fw/examples/` 的新範例專案，ctest 與 CI 都跑，教學貼的程式碼與能跑的一致。單元測試用 S34 的替身，組合測試用 `mode: job` 的小圖（讀檔、寫 `out://`、與預期檔比對）；device 在 job 模式不被呼叫，用一般的圖跑幾秒。02 `moving_average`（最近 N 筆的平均，N 從參數）；03 `sim_motor`（程式裡的一階馬達：寫目標速度、每 10 ms 讀回）；04 `sine_source`（正弦波，送滿 N 筆就 eos）；05 `sine_replay`（重播 04 的錄檔，筆數與數值相同）；06 `csv://`（讀寫 CSV，與 02 組成 CSV → 平均 → CSV）；07 `threshold` 樹（condition `above`、action `count`，比對每次的 status）；08 `avg_in`、`avg_out` 與 `reset` 服務（Python 送、收、呼叫）；09 `AverageParams`、`MotorSpec`（hardware）、`Mode`（enum）、`Sample.msg`、`Reset` 服務、CSV 的 file_validator，由用到它們的 block 一起測 |
+| T1 | 04 §3 | driver 的參數怎麼接 config 檔：只有 YAML | 改成在圖上操作的截圖：把 block 放進圖、從 palette 或右鍵接 `config://`、選檔案；YAML 附在後面 |
+| T2 | 新的一章 | `ctx` 能做什麼 | 四種 context（algorithm 的 `Context`、driver、plugin、device 的讀取）各有什麼函式、什麼時候能用（例如 `parallel_for` 裡不能用 `ctx`）；與 S30 的自動完成一起做 |
+| T3 | 05 §5 | mcap driver 放進圖：只有文字與 YAML | 兩個詢問（選錄檔、選 topic）與 **Change…** 都截圖；錄檔的 topic 怎麼對到輸出埠寫清楚：埠依型別列出可播的 topic、三種來源的 channel 名稱怎麼讀、同型別多個 topic 時怎麼選、之後怎麼改 |
+| T4 | 05 §6、09 §9、§10 | 參數與 hardware 怎麼接：只有 YAML | 同 T1：`config://`、`robot://<robot>/hardware` 在圖上怎麼接，截圖 |
+| T5 | 06 §1、§6 | 為什麼要寫 plugin，而不是在 block 裡自己用 fstream | 說清楚 fw 幫了什麼：檔案放在哪（前綴就是專案資料夾，路徑由 fw 解析、打包時一起帶走）、誰可以讀（多個 block 共用一份）、變動時重讀、寫入有佇列與 degraded、錄製與重播看得到；以及目前沒有做的（寫到一半當掉的保護，S33）。內容依 S33 的決定 |
+| T6 | 07 §15 | tree 放進圖：只有 YAML | 截圖：從 palette 拖進 tree、把上游的輸出接到它的 `battery`、看它的 `status` |
+| T7 | 08 §10 | ROS 邊界的選項：只有 YAML | 依 S32，做好後改成截圖 |
+| T8 | 09 §11 | file_validator 怎麼用：只有 YAML | 截圖：在圖上的 `fw::File` 資源 Details 選 `validate`（若介面沒有，列進第 1 節） |
