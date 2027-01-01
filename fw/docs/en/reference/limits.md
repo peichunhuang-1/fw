@@ -11,7 +11,12 @@
 - Playback is limited to behavior trees and data recorded by taps. Graph-level statistics (drop counts, latencies, health) and lifecycle events are not recorded.
 - Live streaming uses a fixed 16 MB queue per channel on the box side. When the viewer cannot keep up, ordinary channels drop their oldest data, while behavior trees resend a checkpoint and mark the gap.
 - The editor has no parameter forms; parameters are changed with `fw params` or by editing the YAML directly.
-- The editor edits only the structure of a graph; options of blocks, boxes and resources are filled in text mode; `taps:` can be checked in the details panel when nothing runs, while `checkpoint` and key taps are still written in text ([B1.4](../example/b1-robot-sim.md#b14-the-first-graph)). The build button is only on the graph canvas, not on the tree tab ([A1.1](../example/a1-bag-driver.md#a11-building)).
+- These settings of a graph cannot be changed on the canvas yet, and are written in text mode ([Graph file](graph-file.md)):
+  - of a box, all but `workers`: `priority`, `on_crash` and `stop_timeout`, for example;
+  - of a block, `threads`, `max_wait`, `input_timeout`, `watchdog`, `actuate`, `period`, `max_restarts`, `restart_window`, and a built-in block's `op` and `init`;
+  - a resource's `copy_on_open` and `validate`, a connection's `link`, and the `queue` of a write to a resource;
+  - the graph's `mode` and `cores`, and a tap's `checkpoint`.
+- The build button is only on the graph canvas, not on the tree tab ([A1.1](../example/a1-bag-driver.md#a11-building)).
 - When a behavior tree goes through export, editing in Groot2 and re-import, whether Groot2 keeps fw's comments has not been verified ([Interoperating with BehaviorTree.CPP and Groot](../concepts/behavior-tree.md#interoperating-with-behaviortreecpp-and-groot)).
 
 The following features are covered by automated tests, but the examples of this documentation do not run them; when using them, consult the listed headers or tests:

@@ -76,8 +76,9 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 統計與 tap | 執行中點選 block，在右上的詳情面板查看各埠的速率與筆數並開關 tap；滑鼠停在連線上可看它的速率。連線變色表示丟過資料 |
 | 參數與崩潰紀錄 | 工具列的參數面板與崩潰清單 |
 | 設定輸入的佇列 | 選取 block，在詳情面板的 **Inputs** 修改深度與策略：寫入圖的 `queue:`，`Default` 將它移除（[佇列](../concepts/algorithm-function.md#佇列)） |
+| 設定 ROS 的 topic 與 service | 選取 ROS 邊界 block：詳情面板列出它的 topic 或 service，`Change…` 改名稱，選項在名稱下面：topic 的 `stamp`、`reliability`、`depth`、`durability`；TF 輸出的 `/tf` 或 `/tf_static`；由外部呼叫的 service 的 `timeout` 與 `max_inflight`。和預設值相同的不寫進圖檔（[ROS topic](../concepts/boxes-ros.md#ros-topic)） |
 | 使用 `/clock` 的時間 | 不選取任何東西時，**Details** 列寫著 `Graph`：打開它，勾選 `use_sim_time`。圖上有 mcap driver 時不能關掉 |
-| 設定框的執行緒 | 雙擊框標題列上的執行緒數（`2 threads`）：詢問框的 `workers`（留空：2） |
+| 設定框的執行緒 | 雙擊框標題列上的執行緒數（`2 threads`；空的框寫著 `workers`）：詢問框的 `workers`（留空：2） |
 | 建置 | 工具列的 **Build**，或命令面板的 `fw: Build`：對專案的套件執行 `colcon build`，輸出在 Output 的 fw build。建置成功時會跳出通知，直到手動關閉。第一次建置之前，畫布上方的提示列與 palette 也提供這個按鈕 |
 | 匯出 launch 檔 | 命令面板的 `fw: Export the launch file` |
 

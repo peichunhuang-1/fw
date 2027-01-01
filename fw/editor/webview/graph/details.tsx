@@ -15,11 +15,13 @@ import type {
   GraphResource,
   HardwareEntryView,
   HardwareField as HardwareFieldView,
-  Reliability,
+  RosName,
   TapKind,
 } from "../../shared/protocol";
 import type { InputQueue, QueuePolicy } from "../../shared/queues";
 import { POLICIES, queueInWords, queueOrigin } from "../../shared/queues";
+import type { Durability, Reliability, RosStamp, RosTopic, TopicChange } from "../../shared/ros_topics";
+import { STAMPS } from "../../shared/ros_topics";
 import { traceTapTarget } from "../../shared/tree_live";
 import { bindable } from "../sim_bind";
 import { SourceMark } from "../source_mark";
@@ -372,18 +374,59 @@ export function ResourceDetails({ resource }: { resource: GraphResource }) {
   );
 }
 
-// What the block does once it is in error: written in the file as the choice is made. A value fw check does not
-// know stays shown, so the choice does not hide what the file says.
-const ON_ERROR: [string, string][] = [
-  ["report", "report (default)"],
-  ["stop_box", "stop_box"],
-  ["restart", "restart"],
-];
+// One of the values that fw knows, written in the file as it is chosen; what there is where the file says nothing is
+// marked, once, in its place. A value that fw does not know stays shown, so that the menu does not hide what the file
+// says. off: why one cannot be chosen.
+interface Known {
+  value: string;
+  title?: string;
+  off?: string;
+}
+function Choice({
+  mark,
+  name,
+  title,
+  value,
+  byDefault,
+  options,
+  disabled = false,
+  onChoose,
+}: {
+  mark: Record<string, string>;
+  name: string;
+  title?: string;
+  value: string;
+  byDefault?: string;
+  options: readonly Known[];
+  disabled?: boolean;
+  onChoose: (value: string) => void;
+}) {
+  const known = options.some((o) => o.value === value);
+  const text = (v: string) => (v === byDefault ? `${v} (default)` : v);
+  return (
+    <label title={title}>
+      <span className="details-key">{name}</span>{" "}
+      <select
+        {...mark}
+        className={known ? "details-select" : "details-select tool-error"}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => e.target.value !== value && onChoose(e.target.value)}
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value} disabled={!!o.off && o.value !== value} title={o.off ?? o.title}>
+            {text(o.value)}
+          </option>
+        ))}
+        {!known && <option value={value}>{value} (not known)</option>}
+      </select>
+    </label>
+  );
+}
+
+// What the block does once it is in error
 function OnErrorChoice({ block }: { block: GraphBlock }) {
   const value = block.onError ?? "report";
-  const options = ON_ERROR.some(([v]) => v === value)
-    ? ON_ERROR
-    : [...ON_ERROR, [value, `${value} (not known)`] as [string, string]];
   const send = (v: string, backoff: string | null) =>
     host.postMessage({ type: "setOnError", node: block.id, value: v as "report" | "restart" | "stop_box", backoff });
   const restartWhy =
@@ -392,26 +435,19 @@ function OnErrorChoice({ block }: { block: GraphBlock }) {
       : "This block declares RESTART_PROCESS: only its box's process can be restarted";
   return (
     <div className="details-on-error">
-      <label title="What happens once this block is in error; degraded does not set it off">
-        <span className="details-key">on_error</span>{" "}
-        <select
-          id="details-on-error"
-          className="details-select"
-          value={value}
-          onChange={(e) => e.target.value !== value && send(e.target.value, block.restartBackoff)}
-        >
-          {options.map(([v, text]) => (
-            <option
-              key={v}
-              value={v}
-              disabled={v === "restart" && !block.canRestart && value !== "restart"}
-              title={v === "restart" && !block.canRestart ? restartWhy : undefined}
-            >
-              {text}
-            </option>
-          ))}
-        </select>
-      </label>
+      <Choice
+        mark={{ id: "details-on-error" }}
+        name="on_error"
+        title="What happens once this block is in error; degraded does not set it off"
+        value={value}
+        byDefault="report"
+        options={[
+          { value: "report" },
+          { value: "stop_box" },
+          { value: "restart", off: block.canRestart ? undefined : restartWhy },
+        ]}
+        onChoose={(v) => send(v, block.restartBackoff)}
+      />
       {value === "restart" && (
         <button
           id="details-backoff"
@@ -538,8 +574,9 @@ function QueueChoice({ block, port, queue: q }: { block: GraphBlock; port: Graph
         }
       >
         <span className="details-key">queue</span>{" "}
-        <DepthInput
+        <CountInput
           mark={{ "data-queue-depth": at }}
+          label="depth"
           value={q.depth}
           disabled={Boolean(fixed)}
           onCommit={(depth) => send({ depth })}
@@ -630,21 +667,15 @@ function ConnectionQos({ edge }: { edge: GraphEdge }) {
     <div className="details-connection" data-edge-qos={edge.id}>
       {head}
       <div className="stat-row">
-        <label title={reliableOnly ?? "reliable: what is lost is sent again; best_effort: it is not"}>
-          <span className="details-key">reliability</span>{" "}
-          <select
-            className="details-select"
-            data-edge-reliability={edge.id}
-            value={q.reliability}
-            disabled={q.job}
-            onChange={(e) => e.target.value !== q.reliability && send({ reliability: e.target.value as Reliability })}
-          >
-            <option value="reliable">reliable</option>
-            <option value="best_effort" disabled={reliableOnly !== undefined} title={reliableOnly}>
-              best_effort
-            </option>
-          </select>
-        </label>{" "}
+        <Choice
+          mark={{ "data-edge-reliability": edge.id }}
+          name="reliability"
+          title={reliableOnly ?? "reliable: what is lost is sent again; best_effort: it is not"}
+          value={q.reliability}
+          disabled={q.job}
+          options={[{ value: "reliable" }, { value: "best_effort", off: reliableOnly }]}
+          onChoose={(v) => send({ reliability: v as Reliability })}
+        />{" "}
         <label
           title={
             q.latest
@@ -658,8 +689,9 @@ function ConnectionQos({ edge }: { edge: GraphEdge }) {
           {q.latest ? (
             "1"
           ) : (
-            <DepthInput
+            <CountInput
               mark={{ "data-edge-depth": edge.id }}
+              label="depth"
               value={q.depth}
               min={q.stream ?? 1}
               onCommit={(d) => send({ depth: d })}
@@ -691,14 +723,16 @@ function ConnectionQos({ edge }: { edge: GraphEdge }) {
 }
 
 // A whole number of at least min, written when it is left or Enter is pressed
-function DepthInput({
+function CountInput({
   mark,
+  label,
   value,
   min = 1,
   disabled = false,
   onCommit,
 }: {
   mark: Record<`data-${string}`, string>;
+  label: string;
   value: number;
   min?: number;
   disabled?: boolean;
@@ -718,13 +752,71 @@ function DepthInput({
       step={1}
       className={`details-number${fits(text) ? "" : " tool-error"}`}
       {...mark}
-      aria-label="depth"
+      aria-label={label}
       value={text}
       disabled={disabled}
       onChange={(e) => setText(e.target.value)}
       onBlur={(e) => commit(e.currentTarget.value)}
       onKeyDown={(e) => e.key === "Enter" && commit(e.currentTarget.value)}
     />
+  );
+}
+
+// How long: a number and its unit, written when the number is left, Enter is pressed or another unit is chosen.
+// What the file has in another form stays in the title, until one is written.
+const UNITS = ["us", "ms", "s"];
+function TimeInput({
+  mark,
+  label,
+  value,
+  onCommit,
+}: {
+  mark: Record<`data-${string}`, string>;
+  label: string;
+  value: string | null;
+  onCommit: (time: string) => void;
+}) {
+  const [, n = "", u = "s"] = /^(\d+\.?\d*|\.\d+)([a-z]+)$/.exec(value ?? "") ?? [];
+  const [text, setText] = useState(n);
+  const [unit, setUnit] = useState(u);
+  useEffect(() => {
+    setText(n);
+    setUnit(u);
+  }, [n, u]);
+  const fits = (t: string) => Number(t) > 0;
+  const commit = (t: string, in_: string) => {
+    if (!fits(t)) setText(n);
+    else if (t + in_ !== value) onCommit(`${Number(t)}${in_}`);
+  };
+  return (
+    <>
+      <input
+        type="number"
+        min={0}
+        step="any"
+        className={`details-number${fits(text) ? "" : " tool-error"}`}
+        {...mark}
+        aria-label={label}
+        title={value !== null && n === "" ? `the file says ${value}` : undefined}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={(e) => commit(e.currentTarget.value, unit)}
+        onKeyDown={(e) => e.key === "Enter" && commit(e.currentTarget.value, unit)}
+      />{" "}
+      <select
+        className="details-select"
+        aria-label={`${label}'s unit`}
+        value={unit}
+        onChange={(e) => {
+          setUnit(e.target.value);
+          if (fits(text)) commit(text, e.target.value);
+        }}
+      >
+        {(UNITS.includes(unit) ? UNITS : [...UNITS, unit]).map((x) => (
+          <option key={x}>{x}</option>
+        ))}
+      </select>
+    </>
   );
 }
 
@@ -748,25 +840,192 @@ function BlockGroup({ block }: { block: GraphBlock }) {
 }
 
 // What a ROS boundary block or an mcap driver is bound to in the graph: a topic per port, its service, its recording;
-// one not written yet is red, and Set… or Change… asks for it, as the right-click's ROS topics… or Recording… does
+// one not written yet is red, and Set… or Change… asks for it, as the right-click's ROS topics… or Recording… does. Under
+// a topic are its options.
 function RosNames({ block }: { block: GraphBlock }) {
   return (
     <div id="details-ros" className="details-live">
-      {block.ros!.map((n) => {
-        const label = n.map === "service" ? `service ${n.key}` : n.map === "file" ? "recording" : n.key;
-        return (
-          <div className="stat-row" key={`${n.map}.${n.key}`}>
-            <span className="details-key">{label}</span> {n.value ?? <span className="tool-error">not set</span>}{" "}
-            <button
-              className="tool details-change"
-              data-ros-name={`${n.map}.${n.key}`}
-              onClick={() => host.postMessage({ type: "bindRos", node: block.id, name: n })}
-            >
-              {n.value === null ? "Set…" : "Change…"}
-            </button>
+      {block.ros!.map((n) =>
+        n.map === "service" && n.key !== "name" ? (
+          <ServiceOption key={n.key} block={block} name={n} />
+        ) : (
+          <div className="details-topic" key={`${n.map}.${n.key}`}>
+            {!n.tf && <BoundName block={block} name={n} />}
+            {n.tf && <TfTopic block={block} port={n.key} isStatic={n.tf.static} />}
+            {n.topic && <TopicOptions block={block} port={n.key} topic={n.topic} />}
           </div>
-        );
-      })}
+        ),
+      )}
+    </div>
+  );
+}
+
+function BoundName({ block, name: n }: { block: GraphBlock; name: RosName }) {
+  const label = n.map === "service" ? `service ${n.key}` : n.map === "file" ? "recording" : n.key;
+  const own = n.topic?.without.topic;
+  return (
+    <div className="stat-row">
+      <span className="details-key">{label}</span>{" "}
+      {n.value ??
+        (own ? (
+          <>
+            {own} <span className="block-type">(the block's own)</span>
+          </>
+        ) : (
+          <span className="tool-error">not set</span>
+        ))}{" "}
+      <button
+        className="tool details-change"
+        data-ros-name={`${n.map}.${n.key}`}
+        onClick={() => host.postMessage({ type: "bindRos", node: block.id, name: n })}
+      >
+        {n.value === null && !own ? "Set…" : "Change…"}
+      </button>
+    </div>
+  );
+}
+
+// A TF output's port: which of the two topics of TF it is for, whose QoS is fixed
+function TfTopic({ block, port, isStatic }: { block: GraphBlock; port: string; isStatic: boolean }) {
+  return (
+    <div className="stat-row">
+      <Choice
+        mark={{ "data-topic-static": `${block.id}.${port}` }}
+        name={port}
+        value={isStatic ? "/tf_static" : "/tf"}
+        byDefault="/tf"
+        options={[
+          { value: "/tf", title: "Transforms that change: each is sent as it comes" },
+          { value: "/tf_static", title: "Transforms that stay: who subscribes later gets them too (static: true)" },
+        ]}
+        onChoose={(v) =>
+          host.postMessage({
+            type: "setTopicOptions",
+            node: block.id,
+            port,
+            change: { static: v === "/tf_static" ? true : null },
+          })
+        }
+      />
+    </div>
+  );
+}
+
+// A ROS input's or output's topic: how the time of its data goes with the header's, and its QoS, each as it applies. The
+// default, chosen, takes the option out of the file.
+function TopicOptions({ block, port, topic: t }: { block: GraphBlock; port: string; topic: RosTopic }) {
+  const at = `${block.id}.${port}`;
+  const send = (change: TopicChange) => host.postMessage({ type: "setTopicOptions", node: block.id, port, change });
+  const { stamp, reliability, depth, durability } = t.written;
+  const [usual] = t.stamps;
+  const orNull = <T extends string>(value: string, byDefault: T): T | null =>
+    value === byDefault ? null : (value as T);
+  return (
+    <>
+      {(t.stamps.length > 1 || stamp !== null) && (
+        <div className="stat-row details-option">
+          <Choice
+            mark={{ "data-topic-stamp": at }}
+            name="stamp"
+            title={STAMPS[(stamp ?? usual) as RosStamp]}
+            value={stamp ?? usual ?? ""}
+            byDefault={usual}
+            options={t.stamps.map((s) => ({ value: s, title: STAMPS[s] }))}
+            onChoose={(v) => send({ stamp: v === usual ? null : (v as RosStamp) })}
+          />
+        </div>
+      )}
+      {t.stamps.length === 1 && stamp === null && (
+        <div className="stat-row details-option" data-topic-stamp={at} title={STAMPS[usual!]}>
+          <span className="details-key">stamp</span> {usual}{" "}
+          <span className="block-type">(its type has no header)</span>
+        </div>
+      )}
+      <div className="stat-row details-option">
+        <Choice
+          mark={{ "data-topic-reliability": at }}
+          name="reliability"
+          title={
+            t.dir === "in"
+              ? "reliable: what is lost is sent again, but nothing comes from a publisher that is best_effort, as many sensors are; best_effort: takes what either sends"
+              : "reliable: what is lost is sent again; best_effort: it is not, and a subscriber that asks for reliable gets nothing"
+          }
+          value={reliability ?? t.without.reliability}
+          byDefault={t.without.reliability}
+          options={[{ value: "reliable" }, { value: "best_effort" }]}
+          onChoose={(v) => send({ reliability: orNull(v, t.without.reliability) as Reliability | null })}
+        />
+      </div>
+      <div className="stat-row details-option">
+        <label title={t.dir === "in" ? "How many messages wait to be taken" : "How many messages wait to be sent"}>
+          <span className="details-key">depth</span>{" "}
+          <CountInput
+            mark={{ "data-topic-depth": at }}
+            label="depth"
+            value={depth ?? t.without.depth}
+            onCommit={(n) => send({ depth: n === t.without.depth ? null : n })}
+          />
+        </label>{" "}
+        <DefaultCount written={depth} value={t.without.depth} />
+      </div>
+      <div className="stat-row details-option">
+        <Choice
+          mark={{ "data-topic-durability": at }}
+          name="durability"
+          title={
+            t.dir === "in"
+              ? "transient_local: also what a publisher kept from before this box subscribed, as of a map; only a publisher that is transient_local too sends here then"
+              : "transient_local: the last messages are kept for who subscribes later"
+          }
+          value={durability ?? t.without.durability}
+          byDefault={t.without.durability}
+          options={[{ value: "volatile" }, { value: "transient_local" }]}
+          onChoose={(v) => send({ durability: orNull(v, t.without.durability) as Durability | null })}
+        />
+      </div>
+    </>
+  );
+}
+
+// Beside a number's field: that it is the default, or what the default is, which takes it out of the file
+function DefaultCount({ written, value }: { written: number | null; value: number }) {
+  return <span className="block-type">{written === null ? "(default)" : `(default: ${value})`}</span>;
+}
+
+// What a ROS service in the graph has apart from its name: how long a call may take, which fw does not choose, and how
+// many may wait for their answer at once
+function ServiceOption({ block, name: n }: { block: GraphBlock; name: RosName }) {
+  const mark = { "data-service-option": `${block.id}.${n.key}` };
+  const send = (value: string | null) =>
+    host.postMessage({
+      type: "setServiceOption",
+      node: block.id,
+      key: n.key as "timeout" | "max_inflight",
+      value,
+    });
+  return (
+    <div className="stat-row details-option">
+      <label
+        title={
+          n.key === "timeout"
+            ? "How long the graph may take to answer a call from outside; after it the call has failed"
+            : "How many calls from outside may wait for their answer at once; one more is refused (busy)"
+        }
+      >
+        <span className="details-key">{n.key}</span>{" "}
+        {n.key === "timeout" ? (
+          <TimeInput mark={mark} label={n.key} value={n.value} onCommit={send} />
+        ) : (
+          <CountInput
+            mark={mark}
+            label={n.key}
+            value={Number(n.value ?? 1)}
+            onCommit={(count) => send(count === 1 ? null : String(count))}
+          />
+        )}
+      </label>{" "}
+      {n.key === "max_inflight" && <DefaultCount written={n.value === null ? null : Number(n.value)} value={1} />}
+      {n.key === "timeout" && n.value === null && <span className="tool-error">not set</span>}
     </div>
   );
 }
@@ -978,6 +1237,17 @@ export function GraphSettings() {
   );
 }
 
+// Why it shows no handlers: most kinds have none of their own, and only the rest should have some
+function withoutHandlers(block: GraphBlock): string {
+  if (block.kind === "tree") return "A behavior tree: double-click to open it";
+  if (block.kind === "subgraph") return "A sub-graph: double-click to open it";
+  if (block.kind === "" && Object.keys(block.sim).length > 0)
+    return "Only in the world: it has no code, its ports are bound to the world (sim:)";
+  if (block.kind === "driver" && !block.missing) return "A driver: it has no handlers, it sends from its own thread";
+  if (block.kind === "ros" && !block.missing) return "A ROS boundary: it has no handlers, fw receives and sends for it";
+  return "No handlers known: is it in the manifest?";
+}
+
 export function Details({ block }: { block: GraphBlock }) {
   const list = (label: string, items: string[]) =>
     items.length > 0 ? (
@@ -1006,18 +1276,7 @@ export function Details({ block }: { block: GraphBlock }) {
       <BlockConnections block={block} />
       <BlockNumbers block={block} />
       <BlockFileTaps block={block} />
-      {block.handlers.length === 0 && block.kind === "tree" && (
-        <div className="block-type">A behavior tree: double-click to open it</div>
-      )}
-      {block.handlers.length === 0 && block.kind !== "tree" && (
-        <div className="block-type">
-          {block.kind === "driver"
-            ? "A driver: it has no handlers, it sends from its own thread"
-            : block.kind === "" && Object.keys(block.sim).length > 0
-              ? "Only in the world: it has no code, its ports are bound to the world (sim:)"
-              : "No handlers known: is it in the manifest?"}
-        </div>
-      )}
+      {block.handlers.length === 0 && <div className="block-type">{withoutHandlers(block)}</div>}
       {block.handlers.map((h) => (
         <div className="details-handler" key={h.name}>
           <div className="details-name">

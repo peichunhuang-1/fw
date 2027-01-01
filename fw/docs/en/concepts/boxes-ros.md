@@ -136,6 +136,8 @@ sub: { ros: scan_in, topics: { scan: { topic: /scan, qos: { reliability: best_ef
 
 When an input's `header.stamp` is 0, the framework does not switch to the receive time on its own, because that would decide for the user to mix two clocks. For such a source, set `stamp: header_or_receive` explicitly.
 
+Without `qos`, a topic is reliable and volatile, with depth 10. In fw editor, select the block: its details panel has these options under each topic, `stamp`, `reliability`, `depth` and `durability`. Choosing one writes it in the graph file, and choosing the default takes it out.
+
 Data flows only between activate and deactivate, and a ROS input refuses what arrives outside that. An input whose `qos` has `durability: transient_local`, such as `tf_in`'s `/tf_static`, gets the messages a publisher keeps only once, when it first matches that publisher. Like a cross-box `latest` input, it therefore subscribes when the box activates and unsubscribes when it deactivates. Those messages then arrive on every activation, even when the box was configured some time before it was activated.
 
 ### Receiving threads
@@ -172,9 +174,9 @@ FW_REGISTER_ROS_SERVICE_IN(nav_reset_in, std_srvs::srv::Trigger, &reset_failed);
 reset: { ros: nav_reset_in, service: { name: /nav/reset, timeout: 2s } }
 ```
 
-A ROS service has no channel for reporting errors, so `ROS_SERVICE_IN` can take a function that fills in the response when the call inside the graph does not end with `ok`; without it, the external caller receives no response, and `fw check` warns. The `timeout` of `service:` is required for `ROS_SERVICE_IN`; the timeout and concurrency of `ROS_SERVICE_OUT` belong to the caller's `CALLS` and are not written here.
+A ROS service has no channel for reporting errors, so `ROS_SERVICE_IN` can take a function that fills in the response when the call inside the graph does not end with `ok`; without it, the external caller receives no response, and `fw check` warns. The `timeout` of `service:` is required for `ROS_SERVICE_IN`; `max_inflight` is how many calls from outside may wait for their response at once, 1 by default, and one more ends with `busy`. Both belong to the caller's `CALLS` for `ROS_SERVICE_OUT` and are not written here.
 
-TF is published with `FW_REGISTER_TF_OUTPUT`, whose input is a `geometry_msgs::msg::TransformStamped`; with `topics: { port: { static: true } }` in the graph, it publishes to `/tf_static`.
+TF is published with `FW_REGISTER_TF_OUTPUT`, whose input is a `geometry_msgs::msg::TransformStamped`, a `tf2_msgs::msg::TFMessage`, or a type with one of them as its `.msg` form, such as `fw::TransformStamped`. With `topics: { port: { static: true } }` in the graph, it publishes to `/tf_static`; in fw editor, the details panel has the choice of `/tf` or `/tf_static`.
 
 ```cpp
 #include "fw/ros/tf.hpp"

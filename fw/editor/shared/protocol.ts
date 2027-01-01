@@ -3,6 +3,7 @@ import type { InputSource } from "./input_source";
 import type { LiveSample, TapRefused, TapSwitch } from "./live_stats";
 import type { ParamsResult, ParamsUnit, PendingGroup } from "./pending_view";
 import type { InputQueue, QueuePolicy } from "./queues";
+import type { Reliability, RosTopic, TopicChange } from "./ros_topics";
 
 export type TapKind = "output" | "resource" | "trace" | "key";
 
@@ -130,11 +131,13 @@ export interface GraphBlock {
   y: number;
 }
 
-// One of them: map topics (key: the port), service (key: name or timeout) or file (key: file)
+// One of them: map topics (key: the port), service (key: name, timeout or max_inflight) or file (key: file)
 export interface RosName {
   map: "topics" | "service" | "file";
   key: string;
   value: string | null;
+  topic?: RosTopic; // of a ROS input's or output's port: its options
+  tf?: { static: boolean }; // of a TF output's port, which names no topic: on /tf, or on /tf_static
 }
 
 export interface GraphResource {
@@ -233,7 +236,6 @@ export interface GraphEdge {
   qos?: EdgeQos; // a connection between boxes, once fw check resolved it
 }
 
-export type Reliability = "reliable" | "best_effort";
 // A connection between boxes as fw check resolved it: its QoS, the graph's override of it, and how far an override may
 // go. An output's STREAM(n) needs reliable with depth n or more, a job is always reliable, and into a latest input
 // the depth is 1 and best_effort is only warned about
@@ -464,6 +466,9 @@ export type FromWebview =
   | { type: "setSimTime"; on: boolean }
   // What a ROS boundary block or an mcap driver is bound to: the one named, or with none what is not written yet
   | { type: "bindRos"; node: string; name: RosName | null }
+  // The options of a ROS boundary's topic, and those of its service; null: taken out
+  | { type: "setTopicOptions"; node: string; port: string; change: TopicChange }
+  | { type: "setServiceOption"; node: string; key: "timeout" | "max_inflight"; value: string | null }
   // A resource's option from its details: asked for by the host, as the option needs
   | { type: "setResourceOption"; resource: string; key: string }
   | { type: "answer"; id: number; value: unknown }; // tests only

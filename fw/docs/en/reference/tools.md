@@ -76,8 +76,9 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Statistics and taps | While it runs, select a block to view each port's rate and count and switch taps in the details panel at the top right; hover over a connection to see its rate. A colored connection has dropped data |
 | Parameters and crash records | The parameter panel and crash list in the toolbar |
 | Setting an input's queue | Select the block and change the depth and the policy under **Inputs** in its details panel: this writes `queue:` in the graph, and `Default` takes it out ([Queues](../concepts/algorithm-function.md#queues)) |
+| Setting a ROS topic or service | Select the ROS boundary block: its details panel lists its topics or its service. `Change…` gives another name, and the options are below the name: a topic's `stamp`, `reliability`, `depth` and `durability`; `/tf` or `/tf_static` for a TF output; `timeout` and `max_inflight` for a service called from outside. What is the same as the default is not written in the graph ([ROS topics](../concepts/boxes-ros.md#ros-topics)) |
 | Taking the time from `/clock` | With nothing selected, the **Details** bar reads `Graph`: open it and tick `use_sim_time`. With an mcap driver in the graph it cannot be turned off |
-| Setting a box's threads | Double-click the thread count in the box's header (`2 threads`): it asks for the box's `workers` (empty: 2) |
+| Setting a box's threads | Double-click the thread count in the box's header (`2 threads`; an empty box has `workers` there): it asks for the box's `workers` (empty: 2) |
 | Building | **Build** in the toolbar, or `fw: Build` in the command palette: `colcon build` of the project's package, its output in Output, fw build. A good build says so in a notification that stays until closed. Before the first build the bar above the canvas and the palette offer it too |
 | Exporting the launch file | `fw: Export the launch file` in the command palette |
 

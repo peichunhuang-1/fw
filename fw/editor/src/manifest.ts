@@ -4,9 +4,11 @@ import * as path from "node:path";
 import type { FilePlugin } from "../shared/input_source";
 import type { PaletteItem } from "../shared/protocol";
 import type { Queue } from "../shared/queues";
+import type { TopicQos } from "../shared/ros_topics";
 import { lastLine, runFw } from "./fw_process";
 import type { ParamsSchema } from "./params_template";
 
+type NullableQos = { [K in keyof TopicQos]?: TopicQos[K] | null };
 interface ManifestPort {
   name: string;
   type: string;
@@ -47,7 +49,8 @@ export interface ManifestBlock {
   handlers?: ManifestHandler[];
   options?: { reentrant?: boolean; threads?: number; restart_process?: boolean };
   prefix?: string | null; // a filesystem plugin's
-  ros?: { defaults?: Record<string, { topic?: string }>; tf_output?: boolean } | null; // a ROS boundary block's own bindings
+  // A ROS boundary block's own bindings
+  ros?: { defaults?: Record<string, { topic?: string; qos?: NullableQos }>; tf_output?: boolean } | null;
 }
 
 // An mcap driver is a driver whose parameters are the play settings
@@ -84,6 +87,7 @@ export interface Manifest {
   // Each type's .msg form (none: in-process), from the packages' types: a block only in the world gives its message
   // to an input whose type decodes from it, as fw check's sim target does
   wires?: Map<string, string>;
+  stamped?: Map<string, boolean>; // of each of those types: it has a header at the top
 }
 
 // The filesystem plugins, by what they read files into
@@ -119,7 +123,7 @@ export function readManifest(stdout: string): Manifest | string {
       package: string;
       blocks: ManifestBlock[];
       params?: ParamsSchema[];
-      types?: { name: string; wire: string | null }[];
+      types?: { name: string; wire: string | null; stamped?: boolean }[];
     }[];
     builtin?: ManifestBlock[];
     bt_builtins?: BtBuiltin[];
@@ -147,10 +151,14 @@ export function readManifest(stdout: string): Manifest | string {
   };
   const params = new Map<string, ParamsSchema>();
   const wires = new Map<string, string>();
+  const stamped = new Map<string, boolean>();
   for (const p of doc.packages) {
     read(p.package, p.blocks);
     for (const s of Array.isArray(p.params) ? p.params : []) if (!params.has(s.type)) params.set(s.type, s);
-    for (const t of Array.isArray(p.types) ? p.types : []) if (t.wire && !wires.has(t.name)) wires.set(t.name, t.wire);
+    for (const t of Array.isArray(p.types) ? p.types : []) {
+      if (t.wire && !wires.has(t.name)) wires.set(t.name, t.wire);
+      if (typeof t.stamped === "boolean" && !stamped.has(t.name)) stamped.set(t.name, t.stamped);
+    }
   }
   read("built-in", doc.builtin);
   for (const [type, group] of resourceTypes) palette.push({ group, section: "resource", key: "resource", name: type });
@@ -161,6 +169,7 @@ export function readManifest(stdout: string): Manifest | string {
     btBlocks,
     params,
     wires,
+    stamped,
   };
 }
 

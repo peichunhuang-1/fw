@@ -103,11 +103,13 @@ import {
   setResourceKey,
   setRobot,
   setRosKey,
+  setServiceOption,
   setSimBinding,
   setSimKey,
   setSimTime,
   setTap,
   setTargets,
+  setTopicOptions,
   subgraphPortSide,
   tapsOf,
 } from "./graph_edits";
@@ -648,6 +650,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
           break;
         case "bindRos":
           void this.bindRos(m.node, m.name);
+          break;
+        case "setTopicOptions":
+          void this.edit((text) => setTopicOptions(text, m.node, m.port, m.change));
+          break;
+        case "setServiceOption":
+          void this.edit((text) => setServiceOption(text, m.node, m.key, m.value));
           break;
         case "setResourceOption":
           void this.setResourceOption(m.resource, m.key);

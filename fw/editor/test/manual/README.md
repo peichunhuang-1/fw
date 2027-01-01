@@ -93,7 +93,7 @@ npm run manual
 7. **框的增刪改名**：「New box」新增佔位框；雙擊框名改名；點標題列按 Delete 刪框連同裡面的 block，Cmd+Z 復原。
 8. **跨框連線**：虛線，游標移上去上方顯示 `Crosses boxes: serialized`。
 9. **規則標示**（`21_rule_marks`、`10_cycle`）：出問題的 block、連線、埠變紅或變黃，徽章數字移上去看訊息；右上角按鈕列出全部，點一項會移到該位置並選取。
-10. **詳情**：點一個 block，右上角的 Details 列顯示它的名稱；點開後列出處理函式的 triggers、USES、EMITS。
+10. **詳情**：點一個 block，右上角的 Details 列顯示它的名稱；點開後列出處理函式的 triggers、USES、EMITS。ROS 邊界 block 則是每個 topic 的名稱與 `stamp`、`reliability`、`depth`、`durability`，一項一列、名稱對齊，欄位不和它的名稱分開。
 11. **自動排版**：「Auto layout」後每個框一條橫帶，不重疊。
 
 ## 連線高亮與欄內順序

@@ -1211,6 +1211,16 @@ body,
   font-size: var(--text-xs);
 }
 
+/* A name and its field stay on one line: where a row is full, both go to the next */
+.stat-row > label {
+  white-space: nowrap;
+}
+
+/* One option to a row, the names in a column: as wide as the longest, max_inflight */
+.details-option .details-key {
+  min-width: 84px;
+}
+
 .details-on-error {
   display: flex;
   align-items: center;
@@ -1252,6 +1262,7 @@ body,
 }
 
 .details-connection + .details-connection,
+.details-topic + .details-topic,
 .details-input + .details-input {
   margin-top: var(--sp-2);
 }

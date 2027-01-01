@@ -19,6 +19,7 @@ import type {
 import { HARDWARE_HANDLE, LOOP_ID, WORLD_ID } from "../shared/protocol";
 import type { QueueOverride } from "../shared/queues";
 import { inputQueue, POLICIES } from "../shared/queues";
+import { stampsOf, TOPIC_QOS } from "../shared/ros_topics";
 import type { SubgraphInfo, SubgraphPortInfo } from "../shared/subgraph_info";
 import type { TreeInfo } from "../shared/tree_info";
 import type { HardwareInfo, RobotInfo, SimInfo } from "./check";
@@ -346,7 +347,7 @@ export function parseGraph(
             : {},
         targets: targetsOf(b),
         simPorts: sim?.ports[name] ?? null,
-        ros: kind === "ros" || kind === "driver" ? rosNamesOf(inManifest, b) : [],
+        ros: kind === "ros" || kind === "driver" ? rosNamesOf(manifest, type, b) : [],
         x: 0,
         y: 0,
       });
@@ -574,8 +575,9 @@ function placeWorld(graph: GraphView, layout: Positions) {
 }
 
 // What a ROS boundary block or an mcap driver is bound to in the graph: what its code leaves to it, with what the file
-// gives
-function rosNamesOf(m: ManifestBlock | undefined, b: unknown): RosName[] {
+// gives; of a boundary's topics their options too
+function rosNamesOf(manifest: Manifest | null, type: string, b: unknown): RosName[] {
+  const m = manifest?.blocks.get(type);
   if (!m) return [];
   const needs = rosNeeds(m);
   const spec = isMap(b) ? b : {};
@@ -584,7 +586,37 @@ function rosNamesOf(m: ManifestBlock | undefined, b: unknown): RosName[] {
   const service = spec.service;
   // A topic written in full ({ topic: /x, stamp: ... }) shows its topic
   const topicOf = (v: unknown) => (isMap(v) ? text(v.topic) : text(v));
-  const out: RosName[] = needs.topics.map((port) => ({ map: "topics", key: port, value: topicOf(topics[port]) }));
+  const dir = m.kind === "ros_input" ? "in" : m.kind === "ros_output" ? "out" : null;
+  const out: RosName[] = dir
+    ? (dir === "in" ? m.outputs : m.inputs).map(({ name, type }) => {
+        const has = topics[name];
+        const own = m.ros?.defaults?.[name];
+        const at = isMap(has) ? has : {};
+        const qos = isMap(at.qos) ? at.qos : {};
+        if (m.ros?.tf_output) return { map: "topics", key: name, value: null, tf: { static: at.static === true } };
+        return {
+          map: "topics",
+          key: name,
+          value: topicOf(has),
+          topic: {
+            dir,
+            stamps: stampsOf(dir, manifest?.stamped?.get(type) ?? null),
+            written: {
+              stamp: text(at.stamp),
+              reliability: text(qos.reliability),
+              depth: Number.isInteger(qos.depth) ? Number(qos.depth) : null,
+              durability: text(qos.durability),
+            },
+            without: {
+              topic: own?.topic || null,
+              reliability: own?.qos?.reliability ?? TOPIC_QOS.reliability,
+              depth: own?.qos?.depth ?? TOPIC_QOS.depth,
+              durability: own?.qos?.durability ?? TOPIC_QOS.durability,
+            },
+          },
+        };
+      })
+    : needs.topics.map((port) => ({ map: "topics", key: port, value: topicOf(topics[port]) }));
   if (needs.file) {
     const files = (Array.isArray(spec.file) ? spec.file : [spec.file]).map(text).filter((f) => f !== null);
     out.unshift({ map: "file", key: "file", value: files.length > 0 ? files.join(", ") : null });
@@ -592,7 +624,8 @@ function rosNamesOf(m: ManifestBlock | undefined, b: unknown): RosName[] {
   if (needs.service)
     out.push({ map: "service", key: "name", value: isMap(service) ? text(service.name) : text(service) });
   if (needs.service === "in")
-    out.push({ map: "service", key: "timeout", value: isMap(service) ? text(service.timeout) : null });
+    for (const key of ["timeout", "max_inflight"])
+      out.push({ map: "service", key, value: isMap(service) ? text(service[key]) : null });
   return out;
 }
 
