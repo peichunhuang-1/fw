@@ -1,6 +1,6 @@
 // Reusable schema-driven controls and inline JSX SVG pin glyphs for the Spec Editor.
 // Security: 100% React JSX auto-escaping; zero dangerouslySetInnerHTML / innerHTML; zero alert/confirm/prompt/console.log.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../shared/icons";
 import { defaultQueue, FIRST_QUEUE, queueInWords } from "../shared/queues";
@@ -17,7 +17,9 @@ import type { DurationUnit } from "../shared/spec_model";
 import {
   formatDurationValue,
   FW_UNITS,
+  highestSeverity,
   parseDurationText,
+  problemsAtPath,
   serviceRef,
   splitDurationNs,
   UNIT_NS,
@@ -91,29 +93,55 @@ export function FieldShell({
   label,
   clause,
   description,
-  problems,
+  path,
+  problems = [],
   children,
 }: {
-  label: string;
+  label?: string;
   clause?: string;
   description?: string;
-  problems?: readonly SpecProblem[];
+  path?: string; // of what it sets in the spec: what fw says of that is here, and a click on it there comes here
+  problems?: readonly SpecProblem[]; // the spec's
   children: React.ReactNode;
 }) {
+  const said = path === undefined ? [] : problemsAtPath(problems, path);
   return (
-    <div className="se-field">
-      <div className="se-field-label-row">
-        <span className="se-field-label">{label}</span>
-        {clause && <span className="se-field-clause">{clause}</span>}
-      </div>
+    <div className={`se-field${errorClass(said)}`} data-path={path}>
+      {label && (
+        <div className="se-field-label-row">
+          <span className="se-field-label">{label}</span>
+          {clause && <span className="se-field-clause">{clause}</span>}
+        </div>
+      )}
       {children}
       {description && <div className="se-field-desc">{description}</div>}
-      {problems?.map((p, i) => (
+      {said.map((p, i) => (
         <div key={i} className={`se-field-problem se-field-problem-${p.severity}`}>
           {p.message}
         </div>
       ))}
     </div>
+  );
+}
+function errorClass(said: readonly SpecProblem[]): string {
+  return highestSeverity(said) === "error" ? " se-field-error" : "";
+}
+
+// The same in a cell of a table, which says what is wrong when the pointer is on it
+export function FieldCell({
+  path,
+  problems,
+  children,
+}: {
+  path: string;
+  problems: readonly SpecProblem[];
+  children: React.ReactNode;
+}) {
+  const said = problemsAtPath(problems, path);
+  return (
+    <td className={errorClass(said).trim()} data-path={path} title={said.map((p) => p.message).join("\n")}>
+      {children}
+    </td>
   );
 }
 
@@ -173,6 +201,7 @@ export function SearchableSelect({
   testId,
   minMenuWidth = 220,
   alignRight = false,
+  onOpen,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -190,6 +219,7 @@ export function SearchableSelect({
   testId?: string;
   minMenuWidth?: number;
   alignRight?: boolean;
+  onOpen?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -200,8 +230,11 @@ export function SearchableSelect({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+  // What is chosen already changes nothing
+  const chooseRef = useRef<(next: string) => void>(() => {});
+  chooseRef.current = (next) => {
+    if (next !== value) onChange(next);
+  };
 
   const totalOptions = useMemo(() => {
     let count = options?.length ?? 0;
@@ -302,10 +335,11 @@ export function SearchableSelect({
     }
   }, [minMenuWidth, alignRight]);
 
-  const openMenu = useCallback(() => {
+  const openMenu = () => {
     computePosition();
     setOpen(true);
-  }, [computePosition]);
+    onOpen?.();
+  };
 
   const closeMenu = useCallback(() => {
     setOpen(false);
@@ -316,7 +350,7 @@ export function SearchableSelect({
   const selectValue = useCallback(
     (nextVal: string) => {
       closeMenu();
-      onChangeRef.current(nextVal);
+      chooseRef.current(nextVal);
       triggerRef.current?.focus({ preventScroll: true });
     },
     [closeMenu],
@@ -329,7 +363,7 @@ export function SearchableSelect({
     const handler = (ev: Event) => {
       const detail = (ev as CustomEvent<{ value?: string }>).detail;
       if (detail && typeof detail.value === "string") {
-        onChangeRef.current(detail.value);
+        chooseRef.current(detail.value);
       }
     };
     el.addEventListener("fw-probe-select", handler);
@@ -545,6 +579,9 @@ function withMore(groups: SearchableSelectGroup[], more: readonly SchemaChoice[]
   }
   return out;
 }
+// A menu of types is of the files as they are: it asks for them again as it opens
+export const RereadTypes = createContext<() => void>(() => {});
+
 const isTypeId = (text: string) => /^[A-Za-z_]\w*(\/\w+)+$|^[A-Za-z_]\w*(::\w+)+$/.test(text);
 
 export function TypeValueEditor({
@@ -581,7 +618,8 @@ export function TypeValueEditor({
   );
   const own = isService && obj.cpp !== undefined && listed.some((s) => s.id === null && s.cpp === obj.cpp);
   const cppMode = !obj.id && obj.cpp !== undefined && !own;
-  const what = isService ? "service" : "type";
+  const what = isService ? "service" : takes?.join() === "message" ? "message" : "type";
+  const reread = useContext(RereadTypes);
   const footer = [
     ...(onNewType ? [{ value: NEW, label: `+ New ${what}…` }] : []),
     ...(takes ? [] : [cppAction]), // of a key that takes only some, fw writes the C++ itself
@@ -623,6 +661,7 @@ export function TypeValueEditor({
       footerActions={footer}
       other={isTypeId}
       minMenuWidth={300}
+      onOpen={reread}
       onChange={(v) => {
         if (v === NEW) onNewType?.();
         else if (!v) onChange(undefined);
@@ -686,7 +725,8 @@ function DurationEditor({
               onBlur={() => setDraft((d) => (d?.text.trim() ? null : d))} // a unit chosen first stays
             />
             <select
-              className="se-select"
+              className="se-select se-select-unit"
+              aria-label="Unit"
               data-testid={testId ? `${testId}-unit` : undefined}
               value={unit}
               onChange={(e) => type({ text, unit: e.target.value as DurationUnit })}
@@ -773,6 +813,7 @@ export function FieldTypeEditor({
   kind: SpecKind;
   testId: string;
 }) {
+  const reread = useContext(RereadTypes);
   const spelled = typeof value === "object" && value !== null ? (value as { id?: string; cpp?: string }) : null;
   const text = spelled ? (spelled.id ?? "") : typeof value === "string" ? value : "";
   const parts = parseFieldType(text);
@@ -812,6 +853,7 @@ export function FieldTypeEditor({
         other={kind === "msg" ? (t) => /^[A-Za-z]\w*\/[A-Za-z]\w*$/.test(t) : undefined}
         footerActions={kind === "type" || kind === "service" ? [cppAction] : undefined}
         minMenuWidth={260}
+        onOpen={reread}
         onChange={(v) => (v === CPP ? onChange({ cpp: "" }) : change({ base: v }))}
       />
       {parts && shapes.length > 1 && (
@@ -848,7 +890,7 @@ export function FieldValueEditor({
   value: unknown;
   onChange: (next: unknown) => void;
   type?: unknown; // the field's
-  placeholder?: string;
+  placeholder?: string; // what it is without one
   testId?: string;
 }) {
   const cppMode = isCppExpr(value);
@@ -860,10 +902,10 @@ export function FieldValueEditor({
         <select
           className="se-select"
           data-testid={testId}
-          value={value === undefined ? "" : String(value)}
+          value={value === undefined ? (placeholder === "false" ? "false" : "") : String(value)}
           onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value === "true")}
         >
-          <option value="">{placeholder ?? "—"}</option>
+          {placeholder !== "false" && <option value="">{placeholder ?? "—"}</option>}
           <option value="true">true</option>
           <option value="false">false</option>
         </select>
@@ -1205,28 +1247,37 @@ export function ChoiceSelect({
   value,
   choices,
   onChange,
+  byDefault,
   emptyLabel,
   testId,
 }: {
   value: unknown;
   choices: readonly SchemaChoice[];
   onChange: (next: string | undefined) => void;
-  emptyLabel?: string; // none: one has to be chosen
+  byDefault?: unknown; // the choice fw takes when none is made: making it is to make none
+  emptyLabel?: string; // none of these, where that is a choice; with neither, one has to be chosen
   testId?: string;
 }) {
   const options = useMemo(
-    () => choices.map((c) => ({ value: c.value, label: c.value, note: c.description, off: c.off })),
-    [choices],
+    () =>
+      choices.map((c) => ({
+        value: c.value,
+        label: c.value === byDefault ? `${c.value} (default)` : c.value,
+        note: c.description,
+        off: c.off,
+      })),
+    [choices, byDefault],
   );
+  const chosen = value ?? byDefault;
   return (
     <SearchableSelect
       testId={testId}
-      value={typeof value === "string" ? value : ""}
+      value={typeof chosen === "string" ? chosen : ""}
       options={options}
       placeholder={emptyLabel ? undefined : "— choose —"}
-      emptyLabel={emptyLabel}
+      emptyLabel={byDefault === undefined ? emptyLabel : undefined}
       minMenuWidth={260}
-      onChange={(v) => onChange(v || undefined)}
+      onChange={(v) => onChange(v === byDefault || !v ? undefined : v)}
     />
   );
 }
@@ -1244,6 +1295,7 @@ export function SchemaFieldControl({
   onChange,
   types,
   services,
+  path,
   problems,
   onNewType,
   testId,
@@ -1255,6 +1307,7 @@ export function SchemaFieldControl({
   onChange: (next: unknown) => void;
   types: readonly SpecTypeRow[];
   services: readonly SpecServiceRow[];
+  path?: string; // of the key in the spec, as FieldShell has it
   problems?: readonly SpecProblem[];
   onNewType?: () => void;
   testId?: string;
@@ -1274,10 +1327,17 @@ export function SchemaFieldControl({
       <span>{field.description || field.name}</span>
     </label>
   ) : (
-    <SchemaControl {...{ ctx, field, item, value, onChange, types, services, onNewType, testId }} />
+    <SchemaControl {...{ ctx, field, item, value, onChange, types, services, path, problems, onNewType, testId }} />
   );
+  const keysSay = isObject(field); // each has its own problems under it
   return (
-    <FieldShell label={field.name} clause={field.clause} description={field.off ?? says} problems={problems}>
+    <FieldShell
+      label={field.name}
+      clause={field.clause}
+      description={field.off ?? says}
+      path={path}
+      problems={keysSay ? problems?.filter((p) => p.path === path) : problems}
+    >
       {field.off ? (
         <fieldset className="se-off" data-testid={testId ? `${testId}-off` : undefined} disabled>
           {control}
@@ -1289,6 +1349,11 @@ export function SchemaFieldControl({
   );
 }
 
+// Drawn as its keys are (ObjectControl)
+function isObject(field: SchemaFieldDescriptor): boolean {
+  return ["period", "options", "hints", "view", "object"].includes(field.widget) && Boolean(field.refName);
+}
+
 function SchemaControl({
   ctx,
   field,
@@ -1297,10 +1362,14 @@ function SchemaControl({
   onChange,
   types,
   services,
+  path,
+  problems,
   onNewType,
   testId,
 }: Parameters<typeof SchemaFieldControl>[0]) {
   const text = typeof value === "string" ? value : "";
+  if (isObject(field))
+    return <ObjectControl {...{ ctx, field, value, onChange, types, services, path, problems, testId }} />;
   switch (field.widget) {
     case "enum":
       return (
@@ -1308,6 +1377,7 @@ function SchemaControl({
           value={value}
           choices={field.choices ?? []}
           onChange={onChange}
+          byDefault={field.prop.default}
           emptyLabel={field.required || NEEDS_A_CHOICE.has(field.name) ? undefined : "— default —"}
           testId={testId}
         />
@@ -1369,12 +1439,6 @@ function SchemaControl({
           testId={testId}
         />
       );
-    case "period":
-    case "options":
-    case "hints":
-    case "view":
-    case "object":
-      if (field.refName) return <ObjectControl {...{ ctx, field, value, onChange, types, services, testId }} />;
   }
   return <JsonFieldEditor value={value} onChange={onChange} testId={testId} />;
 }
@@ -1387,6 +1451,8 @@ function ObjectControl({
   onChange,
   types,
   services,
+  path,
+  problems,
   testId,
 }: Parameters<typeof SchemaFieldControl>[0]) {
   const object = field.refName ?? "";
@@ -1409,11 +1475,15 @@ function ObjectControl({
           onChange: (v: unknown) => set(f.name, v),
           types,
           services,
+          path: path === undefined ? undefined : `${path}/${f.name}`,
+          problems,
           testId: testId ? `${testId}-${f.name}` : undefined,
         };
         // period.period: its label is over it already
         return f.name === field.name ? (
-          <SchemaControl key={f.name} {...props} />
+          <FieldShell key={f.name} path={props.path} problems={problems}>
+            <SchemaControl {...props} />
+          </FieldShell>
         ) : (
           <SchemaFieldControl key={f.name} {...props} />
         );

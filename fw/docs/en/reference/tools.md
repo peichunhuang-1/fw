@@ -107,12 +107,13 @@ Blocks and types are created, and existing registrations changed, on one page. W
 | `Edit block…` in a block's right-click menu; `Edit in fw Block Editor` above a registration in the source | An existing block or type |
 
 - **On the left is what is being made**: a block's inputs, outputs, resources, calls and services, or a struct's fields, added and removed there.
-- **The right edits the item selected on the left**: a port, a handler, or the block itself (click its title). A struct's fields are edited in the table on the left; the right has only the settings the table has no room for.
+- **The right edits the item selected on the left**: a port, a handler, or the block itself (click its title). A struct's fields are edited in the table on the left; the right has only the settings the table has no room for. On a narrow page (beside a graph, for example) this part is below the block instead.
+- **The kind can be changed until it is created**: what the new kind has too (the name, ports, fields, descriptions) stays. What it cannot have is listed at the top of the page under `Left out`, and is back once the old kind is chosen again.
 - **Wherever the choices are fixed there is a menu**, with a search bar when it is long. A type's menu lists the types of `fw types`, those of the project that are not built yet too; `New type…` makes one on the spot, and for one not in the list, `C++ type…` takes its C++ name.
 - **What cannot be changed is shown as text**: a type's ID is always `<package>/<Name>`, its namespace the package's, and a file's place follows from the kind and the name.
 - **What is of no use now is greyed**, with the reason beside it: `sync_slop` once `sync_exact` is ticked, for example, or `read_write`, which only a `fw/File` takes.
 - **An input that no other block feeds is marked**: parameters (`params`, from `config://`), the robot's hardware values (`hardware`, from `robot://`), transforms (`TF`, from the built-in `tf_buffer`). **Inputs** in the details panel of the canvas has the same marks. Where a filesystem plugin can read an input's type, its `<prefix>://` is named as well.
-- Below, **Problems** lists errors and warnings, and a click on one goes to its field; **Preview** is the full text of the files to be written; **Build** lists the packages that will be added to `CMakeLists.txt` and `package.xml`.
+- Below (on a wide page, beside the block), **Problems** lists errors and warnings, and a click on one goes to its field; **Preview** is the full text of the files to be written; **Build** lists the packages that will be added to `CMakeLists.txt` and `package.xml`.
 
 With an error, nothing can be created. With warnings only, it can: they are what is not decided yet, which fw writes as names beginning with `TODO_`, to be changed before it compiles. `Create` only writes the files, and for a block asks whether to build; `Create & Build` builds at once. A block created from the canvas is placed in the graph once it is built, and the ROS boundary and an mcap driver ask for their bindings first.
 
@@ -150,6 +151,8 @@ A type can be just a C++ struct. It needs a `.msg` only to cross boxes or to be 
 | Stays in its box | The struct and its registration only |
 | Crosses boxes as a .msg | A TypeAdapter in the header as well: the conversions both ways, to fill in |
 | Stays in its box; a tap records it as a .msg | The `VIEW` function in `types/<snake>.cpp`, which makes that `.msg` from the type, to fill in |
+
+For the last two, choose the `.msg` in the **Message** menu below the choice; until then it is an error.
 
 #### Changing an existing block
 

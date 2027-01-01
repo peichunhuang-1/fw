@@ -391,9 +391,9 @@ function leftOut(spec: Spec, h: SpecHandlerItem): string[] {
 
 // The spec after a change of the user's, its one handler fw's operator() again where that is what it comes to: another
 // handler has just gone and this one was not named, its name has just been taken away, or it has every port again. A
-// name the user gave stays, and so does a port left to another handler.
+// name the user gave stays, and so does a port left to another handler. Of a spec of another kind no handler has gone.
 export function backToOperator(before: Spec, spec: Spec): Spec {
-  const h = loneHandler(spec);
+  const h = before.kind === spec.kind ? loneHandler(spec) : undefined;
   if (!h) return spec;
   const others = (ownHandlers(spec) ?? []).filter((x) => x !== h);
   const left = leftOut(spec, h);

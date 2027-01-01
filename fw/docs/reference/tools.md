@@ -107,12 +107,13 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | block 右鍵的 `Edit block…`；原始碼中註冊上方的 `Edit in fw Block Editor` | 既有的 block 或型別 |
 
 - **左側是要建立的東西**：block 的輸入、輸出、資源、呼叫與服務，或結構的欄位，在此加入與移除。
-- **右側編輯左側選取的那一項**：一個埠、一個 handler，或 block 本身（點它的標題）。結構的欄位直接在左側的表格編輯，右側只有表格放不下的設定。
+- **右側編輯左側選取的那一項**：一個埠、一個 handler，或 block 本身（點它的標題）。結構的欄位直接在左側的表格編輯，右側只有表格放不下的設定。頁面窄的時候（例如和圖並排），這一塊移到 block 的下方。
+- **建立之前可以換種類**：新的種類也有的（名稱、埠、欄位、說明）留著；不能有的列在頁面上方的 `Left out`，換回原來的種類就回來。
 - **選項固定的都是選單**，較長的附搜尋列。型別選單列出 `fw types` 的型別，包含專案裡尚未建置的；`New type…` 當場建立一個，清單上沒有的以 `C++ type…` 寫出 C++ 名稱。
 - **不能改的只以文字顯示**：型別 ID 一律是 `<套件>/<名稱>`，命名空間一律是套件的，檔案的位置由種類與名稱決定。
 - **現在用不到的變灰**，旁邊寫原因：例如 `sync_exact` 勾選後的 `sync_slop`，或只有 `fw/File` 能選的 `read_write`。
 - **不由其他 block 供應的輸入有標記**：參數（`params`，來自 `config://`）、機器人的硬體數值（`hardware`，來自 `robot://`）、座標轉換（`TF`，來自內建的 `tf_buffer`）。畫布上詳情面板的 **Inputs** 用同樣的標記。有 filesystem plugin 能讀出某個輸入的型別時，也寫出它的 `<前綴>://`。
-- 下方的 **Problems** 列出錯誤與警告，點一則即跳到它的欄位；**Preview** 是將寫出的檔案全文；**Build** 列出將補進 `CMakeLists.txt` 與 `package.xml` 的套件。
+- 下方（很寬的頁面上是 block 的旁邊）的 **Problems** 列出錯誤與警告，點一則即跳到它的欄位；**Preview** 是將寫出的檔案全文；**Build** 列出將補進 `CMakeLists.txt` 與 `package.xml` 的套件。
 
 有錯誤時不能建立。只有警告時可以：那是還沒決定的部分，fw 寫成 `TODO_` 開頭的名稱，修改後才能編譯。`Create` 只寫檔，是 block 時再詢問是否建置；`Create & Build` 直接建置。從畫布建立的 block 建置成功後放進圖裡，ROS 邊界與 mcap driver 先詢問它們的綁定。
 
@@ -150,6 +151,8 @@ algorithm 中自己出現的 handler 使用每個 `latest` 輸入與資源，也
 | Stays in its box | 只有結構與註冊 |
 | Crosses boxes as a .msg | 標頭裡再加上 TypeAdapter：兩個方向的轉換函式，內容待填 |
 | Stays in its box; a tap records it as a .msg | `types/<snake>.cpp` 裡的 `VIEW` 函式，由型別算出那個 `.msg`，內容待填 |
+
+後兩項接著在下面的 **Message** 選單選那個 `.msg`；選了之前是錯誤。
 
 #### 修改既有的 block
 

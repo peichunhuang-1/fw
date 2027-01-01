@@ -76,6 +76,7 @@ export interface SchemaProperty {
   items?: SchemaProperty;
   oneOf?: SchemaProperty[];
   minimum?: number;
+  default?: unknown; // what fw takes when none is given
   description?: string;
   "x-fw-clause"?: string;
   "x-fw-kinds"?: string[];
@@ -358,6 +359,10 @@ export type SpecProbe =
   | { action: "value"; selector: string }
   | { action: "checked"; selector: string }
   | { action: "disabled"; selector: string }
+  | { action: "focused"; selector: string } // whether the keys go to it, or to something in it
+  | { action: "width"; selector: string }
+  | { action: "height"; selector: string }
+  | { action: "overflow"; selector: string } // by how many pixels its content is wider than it
   | { action: "click"; selector: string }
   | { action: "input"; selector: string; value: string }
   | { action: "leave"; selector: string } // the box that was typed in

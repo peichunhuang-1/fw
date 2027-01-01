@@ -35,6 +35,7 @@ import type { SchemaChoice, SpecContext } from "../shared/spec_schema";
 import { itemFields, withKey } from "../shared/spec_schema";
 import {
   ChoiceSelect,
+  FieldCell,
   FieldShell,
   FieldTypeEditor,
   fieldTypeMenu,
@@ -52,8 +53,9 @@ type Update = (updater: (prev: Item) => Item) => void;
 function listOf(spec: Item, key: string): Item[] {
   return Array.isArray(spec[key]) ? (spec[key] as Item[]) : [];
 }
-function choicesOf(ctx: SpecContext, object: string, key: string): SchemaChoice[] {
-  return itemFields(ctx, object, {}).find((f) => f.name === key)?.choices ?? [];
+function keyOf(ctx: SpecContext, object: string, key: string): { choices: SchemaChoice[]; byDefault?: unknown } {
+  const field = itemFields(ctx, object, {}).find((f) => f.name === key);
+  return { choices: field?.choices ?? [], byDefault: field?.prop.default };
 }
 
 // ---- Parts of the tables ----
@@ -225,7 +227,8 @@ function FieldTable({
               </tr>
             )}
             {fields.map((f, index) => {
-              const sev = highestSeverity(problemsAtPath(problems, `/${list}/${index}`));
+              const at = `/${list}/${index}`;
+              const sev = highestSeverity(problemsAtPath(problems, at));
               const isSel = selection.kind === selKind && selection.index === index;
               const cell = `cell-${list}-${index}`;
               const number = fieldIsNumber(f);
@@ -236,7 +239,7 @@ function FieldTable({
                   data-testid={`row-${list}-${index}`}
                   onClick={() => onSelect({ kind: selKind, index })}
                 >
-                  <td>
+                  <FieldCell path={`${at}/name`} problems={problems}>
                     <div className="se-field-row">
                       {sev && <span className={`se-dot se-dot-${sev}`} />}
                       <input
@@ -247,8 +250,8 @@ function FieldTable({
                         onChange={(e) => update(index, "name", e.target.value)}
                       />
                     </div>
-                  </td>
-                  <td>
+                  </FieldCell>
+                  <FieldCell path={`${at}/type`} problems={problems}>
                     <FieldTypeEditor
                       value={f.type}
                       onChange={(next) => update(index, "type", next)}
@@ -256,9 +259,9 @@ function FieldTable({
                       kind={kind}
                       testId={`${cell}-type`}
                     />
-                  </td>
+                  </FieldCell>
                   {value && (
-                    <td>
+                    <FieldCell path={`${at}/${value}`} problems={problems}>
                       <FieldValueEditor
                         value={f[value]}
                         onChange={(next) => update(index, value, next)}
@@ -266,10 +269,10 @@ function FieldTable({
                         placeholder={isParams ? "from the file" : number ? "0" : f.type === "bool" ? "false" : ""}
                         testId={`${cell}-${value}`}
                       />
-                    </td>
+                    </FieldCell>
                   )}
                   {isParams && (
-                    <td>
+                    <FieldCell path={`${at}/min`} problems={problems}>
                       {number ? (
                         <div className="se-field-row se-range">
                           <NumberInput
@@ -288,10 +291,10 @@ function FieldTable({
                       ) : (
                         <span className="se-muted">—</span>
                       )}
-                    </td>
+                    </FieldCell>
                   )}
                   {isParams && (
-                    <td>
+                    <FieldCell path={`${at}/group`} problems={problems}>
                       <SearchableSelect
                         testId={`${cell}-group`}
                         ariaLabel="Group"
@@ -302,10 +305,10 @@ function FieldTable({
                         minMenuWidth={160}
                         onChange={(v) => (v === NEW_GROUP ? newGroup(index) : update(index, "group", v || undefined))}
                       />
-                    </td>
+                    </FieldCell>
                   )}
                   {isHardware && (
-                    <td>
+                    <FieldCell path={`${at}/unit`} problems={problems}>
                       {number ? (
                         <UnitSelect
                           value={typeof f.unit === "string" ? f.unit : ""}
@@ -316,7 +319,7 @@ function FieldTable({
                       ) : (
                         <span className="se-muted">—</span>
                       )}
-                    </td>
+                    </FieldCell>
                   )}
                   <td className="se-table-act">
                     <RowActions
@@ -347,7 +350,7 @@ const NEW_GROUP = "__new__";
 function GroupTable({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Update }) {
   const groups = groupsOf(ctx.spec);
   const names = groups.map((g) => String(g.name));
-  const persist = choicesOf(ctx, "group", "persist");
+  const persist = keyOf(ctx, "group", "persist");
   return (
     <Section
       title={`Groups (${groups.length})`}
@@ -396,7 +399,7 @@ function GroupTable({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Upd
                     <td>
                       <ChoiceSelect
                         value={g.persist}
-                        choices={persist}
+                        {...persist}
                         onChange={(next) => change("persist", next)}
                         emptyLabel="— default —"
                         testId={`cell-group-${index}-persist`}
@@ -477,24 +480,25 @@ function LeavesCard({
             </label>
             {as && now === as && (
               <div className="se-indent">
-                <TypeValueEditor
-                  value={msg}
-                  onChange={(next) => onUpdateSpec((prev) => withLeaves(prev, as, next))}
-                  types={types}
-                  services={services}
-                  takes={takes}
-                  testId="leaves-msg"
-                />
-                {problemsAtPath(problems, `/${as}`).map((p, i) => (
-                  <div key={i} className={`se-field-problem se-field-problem-${p.severity}`}>
-                    {p.message}
-                  </div>
-                ))}
-                <div className="se-field-desc">
-                  {as === "wire"
-                    ? "fw writes its TypeAdapter into the header: fill in the two conversions."
-                    : "fw writes the function that makes the .msg: fill it in."}
-                </div>
+                <FieldShell
+                  label="Message"
+                  path={`/${as}`}
+                  problems={problems}
+                  description={
+                    as === "wire"
+                      ? "fw writes its TypeAdapter into the header: fill in the two conversions."
+                      : "fw writes the function that makes the .msg: fill it in."
+                  }
+                >
+                  <TypeValueEditor
+                    value={msg}
+                    onChange={(next) => onUpdateSpec((prev) => withLeaves(prev, as, next))}
+                    types={types}
+                    services={services}
+                    takes={takes}
+                    testId="leaves-msg"
+                  />
+                </FieldShell>
                 {as === "view" && <div className="se-sig-line">{derived?.signatures?.[view.fn ?? ""] ?? view.fn}</div>}
               </div>
             )}
@@ -505,28 +509,36 @@ function LeavesCard({
   );
 }
 
-function TraitsCard({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Update }) {
+interface TableProps {
+  ctx: SpecContext;
+  problems: readonly SpecProblem[];
+  onUpdateSpec: Update;
+}
+
+function TraitsCard({ ctx, problems, onUpdateSpec }: TableProps) {
   const { spec } = ctx;
   const check = (key: string, label: string) => (
-    <label className="se-check-label">
-      <input
-        type="checkbox"
-        data-testid={`type-${key}`}
-        checked={Boolean(spec[key])}
-        onChange={(e) => onUpdateSpec((prev) => withKey(prev, key, e.target.checked || undefined))}
-      />
-      <span>{label}</span>
-    </label>
+    <FieldShell path={`/${key}`} problems={problems}>
+      <label className="se-check-label">
+        <input
+          type="checkbox"
+          data-testid={`type-${key}`}
+          checked={Boolean(spec[key])}
+          onChange={(e) => onUpdateSpec((prev) => withKey(prev, key, e.target.checked || undefined))}
+        />
+        <span>{label}</span>
+      </label>
+    </FieldShell>
   );
   return (
     <Section title="As a resource" testId="type-traits">
       <div className="se-type-opts-grid">
         {check("store", "Kept in a data:// file between runs: fw writes fw_save and fw_load, fill them in")}
         {check("cow", "Copy on write (FW_COW_TYPE): readers keep their version while a writer changes the next")}
-        <FieldShell label="Tile of a fw::TiledMap">
+        <FieldShell label="Tile of a fw::TiledMap" path="/tile" problems={problems}>
           <ChoiceSelect
             value={spec.tile}
-            choices={choicesOf(ctx, "spec", "tile")}
+            {...keyOf(ctx, "spec", "tile")}
             onChange={(next) => onUpdateSpec((prev) => withKey(prev, "tile", next))}
             emptyLabel="no"
             testId="type-tile"
@@ -539,7 +551,7 @@ function TraitsCard({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Upd
 
 // ---- The values of an enum, and the constants of a .msg ----
 
-function EnumValues({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Update }) {
+function EnumValues({ ctx, problems, onUpdateSpec }: TableProps) {
   const values = (Array.isArray(ctx.spec.values) ? ctx.spec.values : []).map(String);
   const set = (next: string[]) => onUpdateSpec((prev) => ({ ...prev, values: next }));
   return (
@@ -554,31 +566,33 @@ function EnumValues({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Upd
     >
       <div className="se-props-body">
         {values.map((v, index) => (
-          <div key={index} className="se-field-row">
-            <input
-              type="text"
-              className="se-input se-input-mono"
-              data-testid={`enum-val-${index}`}
-              value={v}
-              onChange={(e) => set(values.map((x, i) => (i === index ? e.target.value : x)))}
-            />
-            <RowActions
-              what="value"
-              index={index}
-              count={values.length}
-              onMove={(delta) => set(moveItem(values, index, delta))}
-              onRemove={() => set(values.filter((_, i) => i !== index))}
-            />
-          </div>
+          <FieldShell key={index} path={`/values/${index}`} problems={problems}>
+            <div className="se-field-row">
+              <input
+                type="text"
+                className="se-input se-input-mono"
+                data-testid={`enum-val-${index}`}
+                value={v}
+                onChange={(e) => set(values.map((x, i) => (i === index ? e.target.value : x)))}
+              />
+              <RowActions
+                what="value"
+                index={index}
+                count={values.length}
+                onMove={(delta) => set(moveItem(values, index, delta))}
+                onRemove={() => set(values.filter((_, i) => i !== index))}
+              />
+            </div>
+          </FieldShell>
         ))}
       </div>
     </Section>
   );
 }
 
-function ConstantTable({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: Update }) {
+function ConstantTable({ ctx, problems, onUpdateSpec }: TableProps) {
   const constants = listOf(ctx.spec, "constants");
-  const typeChoices = choicesOf(ctx, "constant", "type");
+  const type = keyOf(ctx, "constant", "type");
   const update = (index: number, key: string, value: unknown) =>
     onUpdateSpec((prev) => ({
       ...prev,
@@ -617,7 +631,7 @@ function ConstantTable({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: 
             <tbody>
               {constants.map((c, index) => (
                 <tr key={index}>
-                  <td>
+                  <FieldCell path={`/constants/${index}/name`} problems={problems}>
                     <input
                       type="text"
                       className="se-input se-input-mono"
@@ -625,23 +639,23 @@ function ConstantTable({ ctx, onUpdateSpec }: { ctx: SpecContext; onUpdateSpec: 
                       value={String(c.name ?? "")}
                       onChange={(e) => update(index, "name", e.target.value)}
                     />
-                  </td>
-                  <td>
+                  </FieldCell>
+                  <FieldCell path={`/constants/${index}/type`} problems={problems}>
                     <ChoiceSelect
                       value={c.type}
-                      choices={typeChoices}
+                      {...type}
                       onChange={(next) => update(index, "type", next)}
                       testId={`cell-const-${index}-type`}
                     />
-                  </td>
-                  <td>
+                  </FieldCell>
+                  <FieldCell path={`/constants/${index}/value`} problems={problems}>
                     <FieldValueEditor
                       value={c.value}
                       onChange={(next) => update(index, "value", next)}
                       type={c.type}
                       testId={`cell-const-${index}-value`}
                     />
-                  </td>
+                  </FieldCell>
                   <td className="se-table-act">
                     <RowActions
                       what="constant"
@@ -800,10 +814,10 @@ export function TypeEditorStage({
       {kind === "service" && table("Request", "request")}
       {kind === "service" && table("Response", "response")}
       {kind === "params" && <GroupTable {...{ ctx, onUpdateSpec }} />}
-      {kind === "msg" && <ConstantTable {...{ ctx, onUpdateSpec }} />}
-      {kind === "enum" && <EnumValues {...{ ctx, onUpdateSpec }} />}
+      {kind === "msg" && <ConstantTable {...{ ctx, problems, onUpdateSpec }} />}
+      {kind === "enum" && <EnumValues {...{ ctx, problems, onUpdateSpec }} />}
       {kind === "type" && <LeavesCard {...{ ctx, derived, problems, types, services, onUpdateSpec }} />}
-      {kind === "type" && <TraitsCard {...{ ctx, onUpdateSpec }} />}
+      {kind === "type" && <TraitsCard {...{ ctx, problems, onUpdateSpec }} />}
       {kind === "file_validator" && <ValidatorCard {...{ ctx, derived }} />}
     </>
   );

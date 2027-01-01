@@ -191,6 +191,9 @@ export function itemFields(ctx: SpecContext, object: string, item: Item): Schema
     const off = now === undefined ? offIn(ctx, object, item, f.prop) : "";
     if (off === null) return [];
     const choices = choicesOf(ctx, object, item, f.prop);
+    // A clause that is the choices themselves has those that can be chosen here
+    const open = choices.flatMap((c) => (c.off ? [] : [c.value]));
+    const clause = f.clause === f.prop.enum?.join(", ") ? open.join(", ") : f.clause;
     if (f.prop.enum && typeof now === "string" && now) {
       const chosen = choices.find((c) => c.value === now);
       if (chosen)
@@ -198,7 +201,7 @@ export function itemFields(ctx: SpecContext, object: string, item: Item): Schema
       else choices.push({ value: now, description: "" });
     }
     const types = f.prop["x-fw-types"];
-    return [{ ...f, choices, takes: types?.[ctx.kind] ?? types?.["*"], ...(off && { off }) }];
+    return [{ ...f, clause, choices, takes: types?.[ctx.kind] ?? types?.["*"], ...(off && { off }) }];
   });
 }
 
@@ -226,13 +229,14 @@ export function withKey<T extends Item>(item: T, key: string, value: unknown): T
   return next;
 }
 
-// ---- The types a key takes: x-fw-types' message, wire, params, or IDs ----
+// ---- The types a key takes: x-fw-types' message, wire, params, or IDs (of the type, or of the .msg it crosses as) ----
 
 export function typesTaken(types: readonly SpecTypeRow[], takes: readonly string[] | undefined): SpecTypeRow[] {
   if (!takes) return [...types];
   return types.filter(
     (t) =>
       takes.includes(t.id) ||
+      (t.wire !== null && takes.includes(t.wire)) ||
       (takes.includes("message") && t.source === "ros") ||
       (takes.includes("wire") && Boolean(t.wire)) ||
       (takes.includes("params") && t.tag === "params"),

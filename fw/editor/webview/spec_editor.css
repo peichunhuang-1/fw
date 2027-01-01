@@ -112,6 +112,11 @@ textarea {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+  min-width: 0;
+}
+
+.se-top-group > .se-input {
+  min-width: 0;
 }
 
 .se-top-label {
@@ -125,19 +130,26 @@ textarea {
   font-size: var(--text-sm);
 }
 
-.se-top-spacer {
+/* The path and the page's buttons, at the end of the bar's last row. The path asks for little room and has what is left
+   (its title says it all): a long one does not move the buttons to another row. */
+.se-top-actions {
   flex: 1;
-  min-width: var(--sp-3);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
 }
 
 .se-target-path {
+  flex: 1 1 auto;
+  width: 40px;
+  text-align: right;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--ui-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 320px;
 }
 
 /* ---- Inputs & Buttons ---- */
@@ -173,6 +185,11 @@ textarea {
 }
 
 .se-input-error {
+  border-color: var(--ui-error);
+}
+
+/* What an error of fw's is of. The controls of an object's keys have their own. */
+.se-field-error :is(.se-input, .se-select, .se-textarea):not(.se-subbox *) {
   border-color: var(--ui-error);
 }
 
@@ -348,45 +365,57 @@ textarea {
   background: var(--ui-warn);
 }
 
-/* ---- Main 2-column Workspace ---- */
+/* ---- Main: the stage, the drawer and the properties ----
+   The drawer is under the stage and has the height that the stage leaves; the properties are beside both. A page that
+   is too narrow for that has the properties between the two, a wide one the drawer beside the stage. */
 .se-main {
   flex: 1;
   min-height: 0;
-  display: flex;
+  display: grid;
+  grid-template:
+    "stage properties" fit-content(calc(100% - min(224px, 40%)))
+    "drawer properties" minmax(0, 1fr) / minmax(0, 1fr) 336px;
   overflow: hidden;
 }
 
-.se-left {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+@media (max-width: 879px) {
+  .se-main {
+    grid-template:
+      "stage" fit-content(42%)
+      "properties" minmax(0, 1fr)
+      "drawer" 25% / minmax(0, 1fr);
+  }
+
+  /* A type is made in the stage, and has few properties besides */
+  .se-main-type {
+    grid-template-rows: minmax(0, 1fr) fit-content(30%) 25%;
+  }
+}
+
+@media (min-width: 1600px) {
+  .se-main {
+    grid-template: "stage drawer properties" minmax(0, 1fr) / minmax(0, 5fr) minmax(0, 4fr) 336px;
+  }
 }
 
 .se-stage {
-  flex: 1;
-  min-height: 0;
+  grid-area: stage;
   overflow-y: auto;
   padding: var(--sp-4) var(--sp-5);
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: var(--sp-4);
 }
 
 .se-stage > * {
   flex-shrink: 0;
+  width: 100%;
+  max-width: 1200px;
 }
 
 /* ---- KiCad-style Symbol Box (Hero Schematic Surface) ---- */
-.se-symbol-wrap {
-  display: flex;
-  justify-content: center;
-}
-
 .se-symbol-box {
-  width: 100%;
-  max-width: 860px;
   background: var(--ui-surface);
   border: 1px solid var(--ui-border-strong);
   border-radius: var(--r-lg);
@@ -459,6 +488,44 @@ textarea {
 
 .se-pin-col-out {
   border-left: 1px solid var(--ui-border);
+}
+
+@media (max-width: 499px) {
+  .se-symbol-body {
+    flex-direction: column;
+  }
+
+  .se-symbol-body > * {
+    flex: none;
+  }
+
+  .se-pin-col-in {
+    border-right: none;
+    border-bottom: 1px solid var(--ui-border);
+  }
+
+  .se-pin-col-out {
+    border-left: none;
+    border-top: 1px solid var(--ui-border);
+  }
+
+  /* Down to the narrowest that VS Code makes an editor, 220 px: what has no room in its row goes under it */
+  .se-topbar .se-top-actions {
+    flex-basis: 100%;
+  }
+
+  .se-main :is(.se-tabs, .se-field-label-row, .se-value-row),
+  .se-topbar .se-top-actions {
+    flex-wrap: wrap;
+  }
+
+  .se-main .se-tabs {
+    height: auto;
+  }
+
+  .se-main .se-field-clause {
+    overflow-wrap: anywhere;
+  }
 }
 
 .se-col-title {
@@ -973,10 +1040,9 @@ textarea {
   opacity: 0.4;
 }
 
-/* ---- Right Sidebar: Schema-driven Property Panel ---- */
+/* ---- Schema-driven Property Panel ---- */
 .se-props {
-  width: 336px;
-  flex-shrink: 0;
+  grid-area: properties;
   border-left: 1px solid var(--ui-border);
   background: var(--ui-surface-sunken);
   display: flex;
@@ -986,7 +1052,7 @@ textarea {
 
 .se-props-head {
   min-height: 36px;
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-1) var(--sp-3);
   border-bottom: 1px solid var(--ui-border);
   font-weight: var(--weight-medium);
   font-size: var(--text-sm);
@@ -1009,6 +1075,35 @@ textarea {
 
 .se-props-body > * {
   flex-shrink: 0;
+}
+
+/* Under the stage: the whole panel scrolls, its name stays, and its fields are in as many columns as there is room for */
+@media (max-width: 879px) {
+  .se-props {
+    display: block;
+    overflow-y: auto;
+    border-left: none;
+    border-top: 1px solid var(--ui-border);
+  }
+
+  .se-props-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--ui-surface-sunken);
+  }
+
+  .se-props-body {
+    display: block;
+    overflow: visible;
+    columns: 300px;
+    column-gap: var(--sp-4);
+  }
+
+  .se-props-body > * {
+    break-inside: avoid;
+    margin-bottom: var(--sp-3);
+  }
 }
 
 .se-props-note {
@@ -1106,6 +1201,11 @@ textarea {
   min-width: 116px;
 }
 
+.se-value-row > .se-select-unit {
+  flex: 0 0 64px;
+  min-width: 64px;
+}
+
 .se-value-row > .se-input {
   min-width: 96px;
 }
@@ -1168,15 +1268,21 @@ textarea {
   accent-color: var(--ui-accent);
 }
 
-/* ---- Bottom Drawer: Problems / Diff / Preview / Build ---- */
+/* ---- Drawer: Problems / Diff / Preview / Build ---- */
 .se-bottom {
-  height: 224px;
-  max-height: 40%;
-  flex-shrink: 0;
+  grid-area: drawer;
   border-top: 1px solid var(--ui-border);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   background: var(--ui-bg);
+}
+
+@media (min-width: 1600px) {
+  .se-bottom {
+    border-top: none;
+    border-left: 1px solid var(--ui-border);
+  }
 }
 
 .se-tabs {
@@ -1202,6 +1308,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
+  white-space: nowrap;
   transition:
     color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out);

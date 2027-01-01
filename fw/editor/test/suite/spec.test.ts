@@ -213,6 +213,12 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
     return session;
   }
 
+  // The window with nothing beside the page to come, whatever the tests before it left open
+  async function emptyWindow() {
+    for (const what of ["closeAllEditors", "closeSidebar", "closeAuxiliaryBar"])
+      await vscode.commands.executeCommand(`workbench.action.${what}`);
+  }
+
   test("a page that fails to draw says why, tells the log, and draws again", async () => {
     const session = await openSymbolEditor(await editorApi());
     const count = (selector: string) => session.probe({ action: "count", selector });
@@ -777,6 +783,192 @@ FW_HARDWARE(ws_pkg::GivenWheels, FIELD(radius, UNIT("m")))
   });
 
   // The table is the spec over fw's last answer, the code is fw's alone: they agree after every step, in any order
+  test("another kind says what it leaves out, and the kind that has it brings it back", async () => {
+    const session = await openSymbolEditor(await editorApi());
+    const at = (id: string) => `[data-testid="${id}"]`;
+    const click = (id: string) => session.probe({ action: "click", selector: at(id) });
+    const choose = (id: string, value: string) => session.probe({ action: "select", selector: at(id), value });
+    const count = (selector: string) => session.probe({ action: "count", selector });
+    const left = (what: string, lines: string[]) =>
+      until(
+        what,
+        () => session.probe({ action: "texts", selector: `${at("left-by-kind")} .se-todo-item` }),
+        (t) => JSON.stringify(t) === JSON.stringify(lines),
+      );
+    try {
+      await choose("kind-select", "bt_action");
+      await session.probe({ action: "input", selector: at("name-input"), value: "Dock" });
+      await click("add-output");
+      await click("add-input");
+      await until(
+        "the input's roles",
+        () => count(at("prop-input-role")),
+        (n) => n === 1,
+      );
+      await choose("prop-input-role", "inout");
+      await left("nothing is left out", []);
+
+      await choose("kind-select", "bt_condition");
+      await left("a condition sends nothing", ["outputs: out", "role inout (now latest): in"]);
+      assert.equal(await count(at("pin-out-0")), 0);
+      await until(
+        "a condition that fw takes",
+        () => session.probe({ action: "text", selector: at("preview-code") }),
+        (t) => String(t).includes("FW_REGISTER_BT_CONDITION(Dock"),
+      );
+      await click("left-by-kind-dismiss");
+      await left("dismissed", []);
+
+      await choose("kind-select", "bt_action");
+      await until(
+        "the action is as it was",
+        () => session.probe({ action: "text", selector: at("preview-code") }),
+        (t) => /FW_REGISTER_BT_ACTION\(Dock[^;]*inout[^;]*OUTPUTS\(\("out"/.test(String(t)),
+      );
+      await left("it has all of it", []);
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+    }
+  });
+
+  test("a menu of types has those of the files as they are when it is opened", async () => {
+    const session = await openSymbolEditor(await editorApi());
+    const file = path.join(root, "types/late_type.hpp");
+    const menu = '[data-testid="prop-input-type-select"] .se-combo-trigger';
+    const offered = () =>
+      session.probe({ action: "attrs", selector: ".se-combo-list .se-combo-opt", name: "data-value" });
+    createdFiles.push(file);
+    try {
+      await session.probe({ action: "click", selector: '[data-testid="add-input"]' });
+      await until(
+        "the input's type",
+        () => session.probe({ action: "count", selector: menu }),
+        (n) => n === 1,
+      );
+      await session.probe({ action: "click", selector: menu });
+      const before = (await until("the types", offered, (v) => (v as string[]).includes("fw/float64"))) as string[];
+      assert.ok(!before.includes("ws_pkg/LateType"));
+      await session.probe({ action: "click", selector: menu }); // closed
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        `#pragma once
+#include "fw/fw.hpp"
+namespace ws_pkg { struct LateType { double x = 0; }; }
+FW_REGISTER_TYPE(ws_pkg::LateType, "ws_pkg/LateType")
+`,
+      );
+      await session.probe({ action: "click", selector: menu });
+      await until("the new one", offered, (v) => (v as string[]).includes("ws_pkg/LateType"));
+    } finally {
+      session.panel.dispose();
+    }
+  });
+
+  test("what the right panel has is as wide as it", async () => {
+    await emptyWindow();
+    const session = await openSymbolEditor(await editorApi());
+    const wider = () => session.probe({ action: "overflow", selector: ".se-props-body" });
+    const count = (selector: string) => session.probe({ action: "count", selector });
+    try {
+      await session.probe({ action: "click", selector: '[data-testid="add-input"]' });
+      await until(
+        "the input's MAX_WAIT",
+        () => count('[data-testid="prop-input-max_wait-unit"]'),
+        (n) => n === 1,
+      );
+      assert.equal(await wider(), 0, "an input");
+      await session.probe({ action: "click", selector: '[data-testid="symbol-header"]' });
+      for (const kind of ["algorithm", "bt_action", "bt_stateful", "device", "driver", "fs_plugin", "ros_service_in"]) {
+        await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: kind });
+        await until(
+          kind,
+          () => session.probe({ action: "text", selector: ".se-props-head" }),
+          (t) => String(t).startsWith(kind),
+        );
+        assert.equal(await wider(), 0, kind);
+      }
+    } finally {
+      session.panel.dispose();
+    }
+  });
+
+  test("a page of any width cuts nothing: the properties are under a narrow one's block, the code beside a wide one's", async () => {
+    await emptyWindow();
+    const session = await openSymbolEditor(await editorApi());
+    const width = (selector: string) => session.probe({ action: "width", selector }) as Promise<number>;
+    const add = (list: string) => session.probe({ action: "click", selector: `[data-testid="add-${list}"]` });
+    const settings = vscode.workspace.getConfiguration("window");
+    const wide = async () => ({
+      page: await width(".se-main"),
+      stage: await width(".se-stage"),
+      drawer: await width(".se-bottom"),
+      properties: await width(".se-props"),
+    });
+    type Wide = Awaited<ReturnType<typeof wide>>;
+    const under = (w: Wide) => w.stage === w.page && w.properties === w.page && w.drawer === w.page;
+    // How many editors there are side by side, the window's zoom, which makes the page as wide as on another screen, and
+    // where things are then
+    const pages: [string, number, number, (w: Wide) => boolean][] = [
+      ["as narrow as VS Code makes an editor", 3, 5, (w) => w.page < 250 && under(w)],
+      ["very narrow", 1, 5, (w) => w.page > 250 && w.page < 500 && under(w)],
+      ["narrow", 1, 3, (w) => w.page > 500 && under(w)],
+      ["of a usual width", 1, 0, (w) => w.stage + w.properties === w.page && w.drawer === w.stage],
+      ["wide", 1, -4, (w) => Math.abs(w.stage + w.drawer + w.properties - w.page) < 2],
+    ];
+    const sideBySide = (editors: number) =>
+      vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: Array(editors).fill({}) });
+    try {
+      for (const list of ["input", "input", "input", "output", "resource"]) await add(list);
+      await until(
+        "the ports",
+        () => session.probe({ action: "count", selector: "[data-testid^=pin-]" }),
+        (n) => n === 4,
+      );
+      for (const [name, editors, zoom, placed] of pages) {
+        await sideBySide(editors);
+        await settings.update("zoomLevel", zoom, vscode.ConfigurationTarget.Global);
+        await until(`a page that is ${name}`, wide, placed);
+        for (const box of [
+          ".se-topbar",
+          ".se-stage",
+          ".se-pin-col-in",
+          ".se-pin-col-out",
+          ".se-tabs",
+          ".se-props-body",
+        ])
+          assert.equal(await session.probe({ action: "overflow", selector: box }), 0, `${box}, ${name}`);
+      }
+    } finally {
+      session.panel.dispose();
+      await sideBySide(1);
+      await settings.update("zoomLevel", undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  test("on a narrow page a type's fields have the height that its few properties leave", async () => {
+    await emptyWindow();
+    const session = (await editorApi()).specEditor!.openNewType(root, { initialKind: "type" });
+    const settings = vscode.workspace.getConfiguration("window");
+    const size = (action: "width" | "height", selector: string) =>
+      session.probe({ action, selector }) as Promise<number>;
+    try {
+      await until("the page", () => session.isReady);
+      await settings.update("zoomLevel", 3, vscode.ConfigurationTarget.Global);
+      await until(
+        "the properties under the fields",
+        async () => (await size("width", ".se-props")) - (await size("width", ".se-main")),
+        (by) => by === 0,
+      );
+      const [page, stage] = [await size("height", ".se-main"), await size("height", ".se-stage")];
+      assert.ok(stage > 0.44 * page, `${stage} of ${page}`);
+    } finally {
+      session.panel.dispose();
+      await settings.update("zoomLevel", undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
   test("the Handlers table says what the code registers, whatever is added, removed and renamed", async () => {
     const session = await openSymbolEditor(await editorApi());
     const at = (testId: string) => `[data-testid="${testId}"]`;
@@ -897,6 +1089,7 @@ FW_HARDWARE(ws_pkg::GivenWheels, FIELD(radius, UNIT("m")))
 });
 
 suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
+  const at = (id: string) => `[data-testid="${id}"]`;
   const createdFiles: string[] = [];
   let origPackageXml: string | null = null;
   let origCmake: string | null = null;
@@ -1053,6 +1246,75 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       assert.equal(session.cspViolations.length, 0);
     } finally {
       session.panel.dispose();
+    }
+  });
+
+  test("a choice is there once, the default one too; and a problem is marked where it is, and goes there", async () => {
+    writeSetup(["/opt/ros/humble"]); // for a .msg to choose
+    const session = (await editorApi()).specEditor!.openNewType(root, { initialKind: "type" });
+    const choose = (id: string, value: string) => session.probe({ action: "select", selector: at(id), value });
+    const click = (selector: string) => session.probe({ action: "click", selector });
+    const texts = (selector: string) => session.probe({ action: "texts", selector });
+    const code = (what: string, ok: (t: string) => boolean) =>
+      until(
+        what,
+        () => session.probe({ action: "text", selector: at("preview-code") }),
+        (t) => ok(String(t)),
+      );
+    const there = (selector: string, n = 1) =>
+      until(
+        selector,
+        () => session.probe({ action: "count", selector }),
+        (m) => m === n,
+      );
+    try {
+      await until("type editor ready", () => session.isReady);
+      await there(at("leaves-wire"));
+      const message = '[data-path="/wire"]';
+      await click(at("leaves-wire"));
+      await there(`${message}.se-field-error`);
+      assert.match(String(await session.probe({ action: "text", selector: message })), /choose the \.msg it crosses/);
+      await click(at("tab-problems"));
+      await click(at("problem-item-0"));
+      await until("the message's menu", () => session.probe({ action: "focused", selector: message }));
+      await choose("leaves-msg-select", "geometry_msgs/msg/Pose");
+      await there(`${message}.se-field-error`, 0);
+      // A member's: the cell of the table that it is of
+      const name = '[data-path="/fields/0/name"]';
+      await session.probe({ action: "input", selector: at("cell-fields-0-name"), value: "2x" });
+      await there(`${name}.se-field-error`);
+      await click(at("problem-item-0"));
+      await until("the member's name", () => session.probe({ action: "focused", selector: name }));
+      await session.probe({ action: "input", selector: at("cell-fields-0-name"), value: "x" });
+
+      await click(at("tab-preview"));
+      await choose("kind-select", "service");
+      const ok = at("cell-response-0-init");
+      await there(ok);
+      assert.deepEqual(await texts(`${ok} option`), ["true", "false"]);
+      assert.equal(await session.probe({ action: "value", selector: ok }), "false", "what it is without one");
+      await choose("cell-response-0-init", "true");
+      await code("it starts as true", (t) => /bool ok = true/.test(t));
+      await choose("cell-response-0-init", "false");
+      await code("and false", (t) => /bool ok = false/.test(t));
+
+      await choose("kind-select", "params");
+      await there(at("add-group"));
+      await click(at("add-group"));
+      await choose("cell-fields-0-group", "tuning");
+      const persist = `${at("cell-group-0-persist")} .se-combo-trigger`;
+      assert.equal(await session.probe({ action: "text", selector: persist }), "ask (default)");
+      await click(persist);
+      assert.deepEqual(await texts(".se-combo-list .se-combo-opt-label"), ["ask (default)", "never"]);
+      await click(persist);
+      await choose("cell-group-0-persist", "never");
+      await code("never", (t) => t.includes("PERSIST(never)"));
+      await choose("cell-group-0-persist", "ask");
+      await code("ask, as without it", (t) => t.includes('GROUP("tuning"') && !t.includes("PERSIST"));
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+      writeSetup();
     }
   });
 

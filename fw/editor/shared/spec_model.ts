@@ -4,12 +4,10 @@ import type { InputSource } from "./input_source";
 import { inputSource } from "./input_source";
 import { FIRST_QUEUE } from "./queues";
 import { stripOriginKeys } from "./spec_edit_model";
-import { fieldsForKind, groupsInUse, isCppExpr } from "./spec_fields";
-import { handlerKeyAt, periodOf } from "./spec_handlers";
+import { groupsInUse, isCppExpr } from "./spec_fields";
+import { handlerKeyAt } from "./spec_handlers";
 import type { SpecKind, SpecProblem, SpecSchema, SpecServiceRow, SpecTypeRow } from "./spec_protocol";
 import { filterSpecBySchema, SPEC_VERSION } from "./spec_protocol";
-import type { SpecContext } from "./spec_schema";
-import { fitItem, kindApplies } from "./spec_schema";
 
 export const TYPE_EDITOR_KINDS: readonly SpecKind[] = [
   "type",
@@ -120,6 +118,13 @@ export function highestSeverity(problems: readonly SpecProblem[]): "error" | "wa
   return null;
 }
 
+// Of the paths that have a control on the page, the one a problem goes to: its own, or that of what it is in
+export function nearestPath(paths: readonly string[], of: string): string | undefined {
+  return paths
+    .filter((path) => of === path || of.startsWith(`${path}/`))
+    .reduce<string | undefined>((best, path) => (path.length > (best?.length ?? 0) ? path : best), undefined);
+}
+
 export type SpecSelection =
   | { kind: "block" }
   | { kind: "input"; index: number }
@@ -169,7 +174,7 @@ export function selectionFromPointer(ptr: string, spec: Record<string, unknown>)
   return { kind: "block" };
 }
 
-// ---- A new spec, and the change of its kind ----
+// ---- A new spec ----
 
 export function defaultSpecForKind(kind: SpecKind): Record<string, unknown> {
   const base: Record<string, unknown> = { fw_spec: SPEC_VERSION, kind, name: "" };
@@ -286,41 +291,6 @@ export function newPort(
 // A service as a spec names it: a .srv by its ID, one of the project's own by its C++
 export function serviceRef(row: SpecServiceRow): { id: string } | { cpp: string } {
   return row.id ? { id: row.id } : { cpp: row.cpp ?? "" };
-}
-
-export function switchSpecKind(
-  current: Record<string, unknown>,
-  newKind: SpecKind,
-  schema: SpecSchema,
-): Record<string, unknown> {
-  const next = defaultSpecForKind(newKind);
-  const ctx: SpecContext = { schema, kind: newKind, spec: current, derived: null };
-  // Not what only the old kind's file says, nor what it began with
-  const notKept = ["fw_spec", "kind", "file", "id", "namespace", "form", "handlers", "view", "on_error", "function"];
-  const began = defaultSpecForKind(current.kind as SpecKind) ?? {};
-  const from: Record<string, unknown> = { ...current, period: periodOf(current) };
-  for (const [k, v] of Object.entries(from)) {
-    if (notKept.includes(k) || v === undefined || v === "" || !kindApplies(schema, k, newKind)) continue;
-    if (JSON.stringify(v) === JSON.stringify(began[k])) continue;
-    if (k === "fields") {
-      next.fields = fieldsForKind(newKind, v as Record<string, unknown>[]);
-    } else if (k === "period" || k === "options") {
-      next[k] = fitItem(ctx, k, v as Record<string, unknown>);
-    } else if (k in PORT_LISTS) {
-      // An empty list is no choice of the user's: the kind's first ports stay
-      if (Array.isArray(v) && v.length > 0) {
-        const object = PORT_LISTS[k as PortList];
-        next[k] = v.map((p) => {
-          const port = fitItem(ctx, object, p as Record<string, unknown>);
-          return k === "inputs" && newKind === "fs_plugin" ? { queue: { ...FIRST_QUEUE }, ...port } : port;
-        });
-      }
-    } else {
-      next[k] = v;
-    }
-  }
-  if (newKind === "ros_service_in") return withErrorFunction(next, true);
-  return next;
 }
 
 // ---- The functions fw writes for a spec: named after it ----
