@@ -146,14 +146,8 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
     auto add = [&](TypeRow r) {
         if (seen.insert(r.id).second) rows.push_back(std::move(r));
     };
-    // fw's own: the built-in numeric types (in-process), then the fw types of the common .msg (fw/ros/msgs)
-    for (const auto& [id, cpp] : std::vector<std::pair<std::string, std::string>>{{"fw/bool", "bool"},
-                                                                                  {"fw/int32", "std::int32_t"},
-                                                                                  {"fw/int64", "std::int64_t"},
-                                                                                  {"fw/float32", "float"},
-                                                                                  {"fw/float64", "double"},
-                                                                                  {"fw/string", "std::string"}})
-        add({id, "fw", "fw", "", cpp, "", {}, false});
+    // fw's own: the types that stay in the box, then the fw types of the common .msg (fw/ros/msgs)
+    for (const auto& o : fw_own_types()) add({o.id, "fw", "fw", "", o.cpp, o.header, {}, false});
     for (const auto& group : fw_messages())
         for (const auto& n : group.names)
             add({"fw/" + n,

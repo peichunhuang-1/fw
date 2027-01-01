@@ -339,7 +339,7 @@ private:
 
     // The packages its fields' types come from, in the build's two files
     void needs_of_types() {
-        if (types.ros_packages.empty() && types.fw_packages.empty()) return;
+        if (!types.links_anything()) return;
         const BuildNeeds needs = add_build_needs(root, types);
         add_needs(needs);
         if (!r.json_out) print_needs(needs);

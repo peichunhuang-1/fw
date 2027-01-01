@@ -142,6 +142,11 @@ struct FwMessages {
     std::vector<std::string> names;
 };
 const std::vector<FwMessages>& fw_messages();
+// fw's own port types that are not messages: they stay in the box. Header and library empty: fw/fw.hpp has them
+struct FwOwnType {
+    std::string id, cpp, header, library;
+};
+const std::vector<FwOwnType>& fw_own_types();
 // Writes a new file of the project (rel to its root) and says so unless quiet; false, with why on stderr, when it
 // cannot
 bool write_new_file(const std::string& root, const std::string& rel, const std::string& text, bool quiet);
@@ -149,14 +154,18 @@ struct TypeRow;
 struct ScaffoldTypes {
     std::vector<std::string> includes, ros_packages;
     std::vector<std::pair<std::string, std::string>>
-        fw_packages;     // installed fw packages: {cmake_package, cmake_target}
-    bool image = false;  // fw::Image also links fw::image
-    bool ros = false;    // it links fw::ros whatever its types: a ROS boundary, an mcap driver
+        fw_packages;                        // installed fw packages: {cmake_package, cmake_target}
+    std::vector<std::string> fw_libraries;  // fw's own libraries its types need besides fw::ros: fw::image, fw::tf
+    bool ros = false;                       // it links fw::ros whatever its types: a ROS boundary, an mcap driver
     // This project's and installed fw packages' types (C++ name and header), by type ID
     std::map<std::string, std::pair<std::string, std::string>> own;
     // External installed fw package metadata by type ID: {cmake_package, cmake_target}
     std::map<std::string, std::pair<std::string, std::string>> own_pkg;
     void know(const TypeRow& t);  // a type as fw types lists it
+    // Whether CMakeLists.txt or package.xml must change for it
+    bool links_anything() const {
+        return !ros_packages.empty() || !fw_packages.empty() || !fw_libraries.empty() || ros;
+    }
 
     void needs(std::vector<std::string>& list, const std::string& item) {
         if (std::find(list.begin(), list.end(), item) == list.end()) list.push_back(item);
@@ -170,19 +179,20 @@ struct ScaffoldTypes {
 
     // Only a name that says what it is in C++; the rest would be a guess, so it does not compile
     std::string cpp(const std::string& type) {
-        static const std::vector<std::pair<std::string, std::string>> builtin = {
-            {"fw/bool", "bool"},     {"fw/int32", "std::int32_t"}, {"fw/int64", "std::int64_t"},
-            {"fw/float32", "float"}, {"fw/float64", "double"},     {"fw/string", "std::string"},
-            {"fw/File", "fw::File"}};  // a file resource; fw/fw.hpp declares it
-        for (const auto& [id, name] : builtin)
-            if (id == type) return name;
+        if (type == "fw/File") return "fw::File";  // a file resource; fw/fw.hpp declares it
+        for (const auto& t : fw_own_types())
+            if (t.id == type) {
+                if (!t.header.empty()) needs(includes, "#include \"" + t.header + "\"");
+                if (!t.library.empty()) needs(fw_libraries, t.library);
+                return t.cpp;
+            }
         if (type.rfind("fw/", 0) == 0) {
             const std::string message = type.substr(3);
             for (const auto& group : fw_messages())
                 if (std::find(group.names.begin(), group.names.end(), message) != group.names.end()) {
                     needs(includes, "#include \"fw/ros/msgs/" + group.header + ".hpp\"");
                     needs(ros_packages, group.package);
-                    if (group.header == "image") image = true;
+                    if (group.header == "image") needs(fw_libraries, "fw::image");
                     return "fw::" + message;
                 }
         }

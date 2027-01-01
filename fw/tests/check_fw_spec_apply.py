@@ -105,6 +105,21 @@ def copy_test_pkg(pkg_name):
     return q
 
 
+def spec_of(target, root):
+    return json.loads(run("spec", "show", target, "--json", cwd=root).stdout)["items"][0]["spec"]
+
+
+def applied(path, target, root, spec, what, *args):
+    """Applies a spec; the file then compiles and says what the spec says."""
+    r = run("spec", "apply", target, "--json", *args, cwd=root, stdin=json.dumps(spec))
+    check(r.returncode == 0, f"{what}: {r.stdout}{r.stderr}")
+    ok, err = compiles(path, root)
+    check(ok, f"{what}: it does not compile: {err}")
+    now = spec_of(target, root)
+    check(now == spec, f"{what}: the file says {json.dumps(now)}, the spec {json.dumps(spec)}")
+    return path.read_text(encoding="utf-8")
+
+
 def main():
     if SCRATCH.exists():
         shutil.rmtree(SCRATCH)
@@ -448,6 +463,14 @@ def main():
         )
         ok, err = compiles(fn_path, p_fn)
         check(ok, f"edited ScaleFn failed to compile: {err}")
+
+        # A type of fw's own that is not in fw/fw.hpp: its header and its library
+        spec = spec_of(f"{fn_rel}#ScaleFn", p_fn)
+        spec["inputs"].append({"name": "tf", "type": {"id": "fw/TfBuffer"}, "role": "latest"})
+        fn_after = applied(fn_path, f"{fn_rel}#ScaleFn", p_fn, spec, "ScaleFn takes fw::TfBuffer")
+        check('#include "fw/ros/tf.hpp"' in fn_after, f"ScaleFn does not include fw::TfBuffer's header: {fn_after}")
+        cmake = (p_fn / "CMakeLists.txt").read_text(encoding="utf-8")
+        check("fw_add_blocks(LIBRARIES fw::ros ${sensor_msgs_TARGETS} fw::tf)" in cmake, f"ScaleFn: fw::tf: {cmake}")
 
     # ---- 9. Class block add trigger input + ON_PERIOD handler (<chrono> + stubs) + compile ----
     p_cls = make_project("cls_edit")

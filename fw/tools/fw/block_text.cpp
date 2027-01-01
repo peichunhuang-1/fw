@@ -20,15 +20,18 @@ bool is_lifecycle(const std::string& kind) {
 }
 
 std::string ros_needs(const ScaffoldTypes& types) {
-    if (types.ros_packages.empty() && types.fw_packages.empty() && !types.ros) return {};
-    if (types.ros_packages.empty() && types.fw_packages.empty())
-        return "// CMakeLists.txt needs fw_add_blocks(LIBRARIES fw::ros).\n";
+    if (!types.links_anything()) return {};
+    if (types.ros_packages.empty() && types.fw_packages.empty()) {
+        std::string libs = types.ros ? " fw::ros" : "";
+        for (const auto& l : types.fw_libraries) libs += " " + l;
+        return "// CMakeLists.txt needs fw_add_blocks(LIBRARIES" + libs + ").\n";
+    }
     std::vector<std::string> all_pkgs = types.ros_packages;
     for (const auto& [p, _] : types.fw_packages)
         if (std::find(all_pkgs.begin(), all_pkgs.end(), p) == all_pkgs.end()) all_pkgs.push_back(p);
     std::string vars;
     if (types.ros || !types.ros_packages.empty()) vars += " fw::ros";
-    if (types.image) vars += " fw::image";
+    for (const auto& l : types.fw_libraries) vars += " " + l;
     for (const auto& p : types.ros_packages) vars += " ${" + p + "_TARGETS}";
     for (const auto& [_, target] : types.fw_packages) vars += " " + target;
     return "// CMakeLists.txt needs find_package() of " + joined(all_pkgs, ", ") + " and fw_add_blocks(LIBRARIES" +

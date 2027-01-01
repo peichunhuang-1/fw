@@ -30,6 +30,16 @@ SPECS = [
         "inputs": [{"name": "a", "type": T("fw/float64")}, {"name": "b", "type": T("fw/int32")}],
         "resources": [{"name": "m", "type": T("fw/float64")}],
     },
+    # A type of fw's own with a header and a library: fw/ros/tf.hpp, fw::tf
+    {
+        "kind": "algorithm",
+        "name": "LooksUp",
+        "inputs": [
+            {"name": "a", "type": T("fw/float64"), "role": "trigger"},
+            {"name": "tf", "type": T("fw/TfBuffer"), "role": "latest"},
+        ],
+        "outputs": [{"name": "o", "type": T("fw/float64")}],
+    },
     {
         "kind": "algorithm",
         "name": "Tick",

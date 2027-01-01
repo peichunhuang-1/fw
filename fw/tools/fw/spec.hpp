@@ -228,8 +228,9 @@ struct SpecResult {
     std::vector<std::pair<std::string, std::string>> files;
     // Written relative files and build changes, for fw scaffold --spec --json
     std::vector<std::string> wrote, added, left;
-    // Whether the scaffolded block needs ROS / image build linkage (for --edits)
-    bool ros_build = false, image_build = false;
+    // What the scaffolded block links besides its packages' targets (for --edits): fw::ros, fw's own libraries
+    bool ros_build = false;
+    std::vector<std::string> fw_libraries;
 };
 
 // A FieldType: bool, string, int8..int64, uint8..uint64, float32, float64, a type ID; then [] (a list) or

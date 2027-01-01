@@ -118,8 +118,8 @@ bool with_finds(std::string& text, std::size_t before, const std::vector<std::st
 // CMakeLists.txt with the packages found and linked; as it was, with the reason in `needs.left`, when it has not one
 // fw_add_blocks() to add them to or no find_package() to put theirs after
 std::string cmake_with(const std::string& before, const std::vector<std::string>& ros_packages,
-                       const std::vector<std::pair<std::string, std::string>>& fw_packages, bool need_ros, bool image,
-                       BuildNeeds& needs) {
+                       const std::vector<std::pair<std::string, std::string>>& fw_packages, bool need_ros,
+                       const std::vector<std::string>& fw_libraries, BuildNeeds& needs) {
     std::string text = before;
     std::vector<std::string> found, linked;  // what was added, in the file's order
     const auto leave = [&](const std::string& why) {
@@ -133,7 +133,7 @@ std::string cmake_with(const std::string& before, const std::vector<std::string>
 
     std::vector<std::string> libraries;
     if (need_ros || !ros_packages.empty()) libraries.push_back("fw::ros");
-    if (image) libraries.push_back("fw::image");
+    libraries.insert(libraries.end(), fw_libraries.begin(), fw_libraries.end());
     for (const auto& p : ros_packages) libraries.push_back("${" + p + "_TARGETS}");
     for (const auto& [_, target] : fw_packages) libraries.push_back(target);
     with_libraries(text, call, libraries, linked);
@@ -349,9 +349,9 @@ BuildNeeds plan_build_needs(const std::string& root, const ScaffoldTypes& types,
             cmake_calls(cmake_text, "rosidl_generate_interfaces").empty())
             needs.left.push_back("CMakeLists.txt was not changed for " + own +
                                  "'s own messages: it has no rosidl_generate_interfaces()");
-        const std::string now = packages.empty() && fw_pkgs.empty() && !types.ros
+        const std::string now = packages.empty() && fw_pkgs.empty() && types.fw_libraries.empty() && !types.ros
                                     ? cmake_text
-                                    : cmake_with(cmake_text, packages, fw_pkgs, types.ros, types.image, needs);
+                                    : cmake_with(cmake_text, packages, fw_pkgs, types.ros, types.fw_libraries, needs);
         if (now != cmake_text) changes.push_back({"CMakeLists.txt", cmake_text, now});
     }
     if (xml_pkgs.empty()) return needs;

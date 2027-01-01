@@ -49,6 +49,19 @@ const std::vector<FwMessages>& fw_messages() {
     return table;
 }
 
+const std::vector<FwOwnType>& fw_own_types() {
+    static const std::vector<FwOwnType> table = {
+        {"fw/bool", "bool", "", ""},
+        {"fw/int32", "std::int32_t", "", ""},
+        {"fw/int64", "std::int64_t", "", ""},
+        {"fw/float32", "float", "", ""},
+        {"fw/float64", "double", "", ""},
+        {"fw/string", "std::string", "", ""},
+        {"fw/TfBuffer", "fw::TfBuffer", "fw/ros/tf.hpp", "fw::tf"},  // what the built-in tf_buffer gives
+    };
+    return table;
+}
+
 // --period: a whole number and its unit, as a std::chrono expression; empty when it is not one
 std::string chrono_period(const std::string& v) {
     static const std::vector<std::pair<std::string, std::string>> units = {
