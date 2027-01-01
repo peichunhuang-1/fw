@@ -73,8 +73,10 @@ On GitHub, in each of the three repositories unless it says otherwise:
    for fork pull request workflows from all external contributors.
 6. **Settings > Rules**: on `main`, require the check `ci passed` (only that one: the other jobs run only when a change
    needs them, CONTRIBUTING.md) before merging; on tags `v*`, only you may create them. All three repositories have them (rulesets need a public repository or GitHub Pro).
-7. fw only, on the packages `fw-humble` and `fw-dev` (github.com > your profile > Packages): **Package settings >
-   Change visibility: Public**, so that anyone pulls them without logging in, a fork's pull request too.
+7. fw only, on the packages `fw-humble`, `fw-dev` and `ros` (github.com > your profile > Packages): **Package
+   settings > Change visibility: Public**, so that anyone pulls them without logging in, a fork's pull request too.
+   `ros` is CI's copy of the ROS image (`fw/docker/ros_image.sh`); the first push to `main` with the job *fw's copy
+   of the ROS image* makes it.
 
 fw's images are public: pulling them needs no login. The projects publish no images, only their `.deb`.
 

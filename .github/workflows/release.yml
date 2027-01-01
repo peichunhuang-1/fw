@@ -28,6 +28,7 @@ env:
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
   IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/fw-humble
   DEV_REPO: ghcr.io/${{ github.repository_owner }}/fw-dev
+  ROS_MIRROR: ghcr.io/${{ github.repository_owner }}/ros  # fw's copy of the ROS image (ci.yml, ros-mirror)
 
 jobs:
   check:
