@@ -46,7 +46,7 @@ A comment, a trailing comma, a string in single quotes and `NaN` are errors now,
 
 ## From 0.3 to 0.4: C++ completion
 
-The 0.4 image has clangd, and a project made by `fw new` installs its extension, so VS Code completes fw's functions ([Build and run](../concepts/project.md#build-and-run)). In a project made by an earlier fw, add `"llvm-vs-code-extensions.vscode-clangd"` to `customizations.vscode.extensions` in `.devcontainer/devcontainer.json`, then run **Dev Containers: Rebuild Container** and build once. If Microsoft's C/C++ extension is installed too, set `"C_Cpp.intelliSenseEngine": "disabled"`, or both complete the same code.
+The 0.4 image has clangd, and a project made by `fw new` installs its extension, so VS Code completes fw's functions ([Build and run](../concepts/project.md#build-and-run)). In a project made by an earlier fw, fw editor asks whether to add it when a C++ file is first opened (once in a project): press **Add clangd**, and it is written in `.devcontainer/devcontainer.json` and installed at once; then build once. To do it by hand, add `"llvm-vs-code-extensions.vscode-clangd"` to `customizations.vscode.extensions` there, run **Dev Containers: Rebuild Container** and build once. If Microsoft's C/C++ extension is installed too, set `"C_Cpp.intelliSenseEngine": "disabled"`, or both complete the same code.
 
 ## From 0.3 to 0.4: fw spec apply refuses a spec that would lose handlers
 

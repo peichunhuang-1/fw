@@ -4587,6 +4587,55 @@ edges:
     }
   });
 
+  test("clangd is offered once to a project whose dev container does not install it, as a C++ file is shown", async () => {
+    const completion = (await editorApi()).cppCompletion!;
+    const dir = path.join(root, ".devcontainer");
+    const file = path.join(dir, "devcontainer.json");
+    const list = (ids: string[]) =>
+      `{\n  // the robot's own\n  "customizations": { "vscode": {\n    "extensions": [\n` +
+      `${ids.map((id) => `      "${id}"`).join(",\n")}\n    ] } }\n}\n`;
+    const fws = ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix"];
+    const source = (name: string) => {
+      const cpp = path.join(root, `${name}.cpp`);
+      fs.writeFileSync(cpp, "int main() {}\n");
+      return vscode.window.showTextDocument(vscode.Uri.file(cpp));
+    };
+    const said: string[] = [];
+    const installs: string[] = [];
+    let here = true;
+    const own = { say: completion.say, installed: completion.installed, install: completion.install };
+    completion.say = async (m, ...actions) => (said.push(m), actions[0]);
+    completion.installed = (id) => here && id === "ms-vscode.cpptools";
+    completion.install = async (id) => void installs.push(id);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, list([...fws, "anthropic.claude-code"]));
+      await source("first");
+      await new Promise((r) => setTimeout(r, 300));
+      assert.deepEqual(said, [], "another extension completes C++ already");
+      here = false;
+      await source("second");
+      await until(
+        "it is installed",
+        () => said.length,
+        (n) => n === 2,
+      );
+      assert.match(said[0]!, /C\+\+ completion .*\/devcontainer\.json and install it here/);
+      const clangd = "llvm-vs-code-extensions.vscode-clangd";
+      assert.deepEqual(installs, [clangd]);
+      assert.equal(fs.readFileSync(file, "utf8"), list([...fws, clangd, "anthropic.claude-code"]));
+      fs.writeFileSync(file, list(fws));
+      await source("third");
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(said.length, 2, "asked once in a workspace");
+    } finally {
+      Object.assign(completion, own);
+      await closeAll();
+      fs.rmSync(dir, { recursive: true });
+      for (const name of ["first", "second", "third"]) fs.rmSync(path.join(root, `${name}.cpp`), { force: true });
+    }
+  });
+
   test("the graph opens as text from its canvas", async () => {
     const { uri } = await open(GOOD);
     await vscode.commands.executeCommand("fw.openAsText");

@@ -46,7 +46,7 @@ fw 0.4 把收到的每份 JSON 都當成嚴格的 JSON（RFC 8259）讀取；fw 
 
 ## 從 0.3 升到 0.4：C++ 自動完成
 
-0.4 的映像內建 clangd，`fw new` 建立的專案會安裝它的擴充套件，所以 VS Code 能自動完成 fw 的函式（[建置與執行](../concepts/project.md#建置與執行)）。較早的 fw 建立的專案，在 `.devcontainer/devcontainer.json` 的 `customizations.vscode.extensions` 加上 `"llvm-vs-code-extensions.vscode-clangd"`，再執行 **Dev Containers: Rebuild Container** 並建置一次。若也裝了 Microsoft 的 C/C++ 擴充套件，把 `"C_Cpp.intelliSenseEngine"` 設為 `"disabled"`，否則同一份程式會有兩套自動完成。
+0.4 的映像內建 clangd，`fw new` 建立的專案會安裝它的擴充套件，所以 VS Code 能自動完成 fw 的函式（[建置與執行](../concepts/project.md#建置與執行)）。較早的 fw 建立的專案，第一次打開 C++ 檔時 fw editor 會問要不要加上它（每個專案只問一次）：按 **Add clangd**，它寫進 `.devcontainer/devcontainer.json` 並當場安裝，再建置一次即可。也可以自己在 `customizations.vscode.extensions` 加上 `"llvm-vs-code-extensions.vscode-clangd"`，執行 **Dev Containers: Rebuild Container** 並建置一次。若也裝了 Microsoft 的 C/C++ 擴充套件，把 `"C_Cpp.intelliSenseEngine"` 設為 `"disabled"`，否則同一份程式會有兩套自動完成。
 
 ## 從 0.3 升到 0.4：fw spec apply 拒絕會弄丟 handler 的 spec
 
