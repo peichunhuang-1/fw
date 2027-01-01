@@ -54,9 +54,9 @@ bool duration_same(const std::string& a, const std::string& b) {
     return duration_json(a) == duration_json(b);
 }
 
+// What a port's tuple says: not its device and watchdog, which clauses of their own say (SAFE_STOP, WATCHDOG)
 bool port_same_ignoring_name(const ViewPort& a, const ViewPort& b) {
-    return type_same(a.type, b.type) && a.role == b.role && a.device == b.device &&
-           duration_same(a.watchdog, b.watchdog) && a.queue_depth == b.queue_depth &&
+    return type_same(a.type, b.type) && a.role == b.role && a.queue_depth == b.queue_depth &&
            a.queue_policy == b.queue_policy && duration_same(a.max_wait, b.max_wait) && a.init == b.init &&
            a.stream == b.stream && a.nonblocking == b.nonblocking && a.optional == b.optional &&
            a.coalesce == b.coalesce && a.guaranteed == b.guaranteed;
@@ -623,6 +623,7 @@ public:
     void run() {
         know_types();
         place_triggers();
+        stop_outputs();
         port_lists();
         single_clauses();
         watchdogs();
@@ -656,6 +657,32 @@ private:
     void place_triggers() {
         inline_triggers_ = triggers_in_clauses(shown_, new_);
         call_operator_ = new_.kind == "algorithm" && new_.form == "class" && !inline_triggers_;
+    }
+
+    // What SAFE_STOP EMITS is the outputs that write a device: a spec says so on the outputs, and its handler names
+    // none. Here both handlers name them, in the order of the file's clause, then of the outputs
+    void stop_outputs() {
+        std::vector<std::string> sent, now;
+        if (const std::size_t ci = clause("SAFE_STOP"); ci < shown_.clauses.size())
+            for (const auto& arg : shown_.clauses[ci].args)
+                if (starts_with(text(arg), "EMITS")) sent = quoted_names(arg);
+        for (const auto& port : sent)
+            if (const ViewPort* o = find_port(new_.outputs, renamed(port)); o && o->device) now.push_back(o->name);
+        for (const auto& o : new_.outputs)
+            if (o.device && std::find(now.begin(), now.end(), o.name) == now.end()) now.push_back(o.name);
+        for (auto* view : {&old_, &new_})
+            for (auto& h : view->handlers)
+                if (h.kind == "safe_stop") h.emits = view == &old_ ? sent : now;
+    }
+    std::vector<std::string> quoted_names(const SourceSpan& s) const {
+        std::vector<std::string> out;
+        for (std::size_t i = s.start; i < s.end; ++i)
+            if (blanked_[i] == '"') {
+                const std::size_t end = after_literal(blanked_, i);
+                out.push_back(raw_.substr(i + 1, end - i - 2));
+                i = end - 1;
+            }
+        return out;
     }
 
     // ---- Clauses ----
@@ -1014,7 +1041,7 @@ private:
     const std::string& raw_;
     const std::string blanked_;
     const PosIndex at_;
-    const SpecView &old_, &new_;
+    SpecView old_, new_;
     const std::map<std::string, std::string>& unsaved_;
     EditPlan& plan_;
     std::map<std::string, std::string> renamed_to_, renamed_from_;

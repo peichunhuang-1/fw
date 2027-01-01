@@ -271,6 +271,58 @@ def check_lost_inputs():
     check(r.returncode == 0, f"a sync handler without triggers names its group: {r.stdout}")
 
 
+DRIVE = """#include "fw/fw.hpp"
+
+class Drive {
+public:
+    void on_v(const double& v, fw::Optional<double>& left, fw::Optional<double>& right) { left = right = v; }
+};
+FW_REGISTER_ALGORITHM_CLASS(Drive,
+    OUTPUTS(("left", double /* rad/s */), ("right", double)),
+    ON(("v", double, trigger /* m/s */), &Drive::on_v, EMITS("left", "right")));
+"""
+
+
+def check_stop_outputs():
+    """SAFE_STOP EMITS the outputs that a spec marks device, whether the file has a SAFE_STOP or not."""
+    p = make_project("stop_outputs")
+    path, target = p / "algorithms/drive.cpp", "algorithms/drive.cpp#Drive"
+    path.write_text(DRIVE, encoding="utf-8")
+    spec = spec_of(target, p)
+
+    spec["outputs"][1]["device"] = True
+    spec["handlers"].append({"kind": "safe_stop", "method": "stop"})
+    text = applied(path, target, p, spec, "an output marked device")
+    check('SAFE_STOP(&Drive::stop, EMITS("right"))' in text, f"SAFE_STOP sends the output marked device: {text}")
+    check("void stop(fw::StopReason why, fw::Optional<double>& right)" in text, f"its function takes it: {text}")
+
+    # What nobody changed stays as it is written: a tuple when only its output is marked or its input is watched, and
+    # SAFE_STOP with its comment
+    path.write_text(
+        text.replace(
+            "fw::StopReason why, fw::Optional<double>& right", "fw::StopReason, fw::Optional<double>& r"
+        ).replace('EMITS("right"))', '/* the brake */ EMITS("right"))'),
+        encoding="utf-8",
+    )
+    spec["inputs"][0]["watchdog"] = 500000000
+    text = applied(path, target, p, spec, "a watchdog")
+    check('SAFE_STOP(&Drive::stop, /* the brake */ EMITS("right"))' in text, f"a watchdog rewrote SAFE_STOP: {text}")
+    spec["outputs"][0]["device"] = True
+    text = applied(path, target, p, spec, "another output marked")
+    check('SAFE_STOP(&Drive::stop, EMITS("right", "left"))' in text, f"the file's order stays: {text}")
+    check(
+        "void stop(fw::StopReason, fw::Optional<double>& r, fw::Optional<double>& left)" in text,
+        f"its own parameters stay: {text}",
+    )
+    for line in DRIVE.splitlines()[7:9]:
+        check(line.rstrip(");,") in text, f"marking an output or a watchdog rewrote '{line}': {text}")
+
+    del spec["outputs"][1]["device"]
+    text = applied(path, target, p, spec, "the mark taken off")
+    check('SAFE_STOP(&Drive::stop, EMITS("left"))' in text, f"SAFE_STOP no longer sends it: {text}")
+    check("void stop(fw::StopReason, fw::Optional<double>& left)" in text, f"nor does its function take it: {text}")
+
+
 def main():
     if SCRATCH.exists():
         shutil.rmtree(SCRATCH)
@@ -1231,6 +1283,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         check(not (p_sc / "algorithms/ImuNorm/ImuNorm.cpp").exists(), "scaffold --edits must NOT write to disk!")
 
     check_lost_inputs()
+    check_stop_outputs()
     finish()
 
 
