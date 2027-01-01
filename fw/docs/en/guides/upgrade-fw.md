@@ -44,6 +44,10 @@ fw 0.4 reads every JSON it is given as strict JSON (RFC 8259); fw 0.3 let some J
 
 A comment, a trailing comma, a string in single quotes and `NaN` are errors now, and a number given as a string (`"5"` where a number is asked) is not read as the number. A number in a spec is also written into the C++ in its shortest form (`1.50` as `1.5`): the value is the same.
 
+## From 0.3 to 0.4: C++ completion
+
+The 0.4 image has clangd, and a project made by `fw new` installs its extension, so VS Code completes fw's functions ([Build and run](../concepts/project.md#build-and-run)). In a project made by an earlier fw, add `"llvm-vs-code-extensions.vscode-clangd"` to `customizations.vscode.extensions` in `.devcontainer/devcontainer.json`, then run **Dev Containers: Rebuild Container** and build once. If Microsoft's C/C++ extension is installed too, set `"C_Cpp.intelliSenseEngine": "disabled"`, or both complete the same code.
+
 ## From 0.2 to 0.3: Cyclone DDS
 
 fw 0.3 uses Cyclone DDS instead of Fast DDS, ROS 2 Humble's default ([The RMW](../concepts/boxes-ros.md#the-rmw)). A project gets it when its dev container is rebuilt on the 0.3 image: nothing in the project changes. ROS nodes outside fw that exchange data with it should switch too (`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`), and so does fw sim's `fwSim.rmw`, whose default is Cyclone DDS from the version that goes with fw 0.3. To keep Fast DDS, set `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` in `devcontainer.json`'s `containerEnv`.

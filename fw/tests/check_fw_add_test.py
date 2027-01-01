@@ -3,6 +3,7 @@
 check_fw_add_test.py <fw> <scratch> <fw's build directory>
 """
 
+import json
 import os
 import pathlib
 import shutil
@@ -69,8 +70,14 @@ def build(name, lines, *options, last=20):
 (project / "libs").mkdir()
 (project / "libs/solver.cpp").write_text("int solve() { return 1; }\n")
 WITH_TEST = "fw_add_blocks()\nfw_add_test(test_count tests/test_count.cpp)"
-at, said, _ = build("ok", WITH_TEST)
+at, said, out = build("ok", "add_library(solver STATIC libs/solver.cpp)\n" + WITH_TEST)
 check(at == "ok" and "100% tests passed" in said, f"{at}: {said}")
+# What clangd completes with: how a block, a test (with FW_TESTING) and a library of the project's own are compiled
+compiled = {pathlib.Path(c["file"]).name: c["command"] for c in json.loads((out / "compile_commands.json").read_text())}
+check({"example_count.cpp", "test_count.cpp", "solver.cpp"} <= set(compiled), f"compile_commands.json: {compiled}")
+check("-DFW_TESTING" in compiled.get("test_count.cpp", ""), f"a test is compiled as a test: {compiled}")
+at, said, out = build("quiet", "set(CMAKE_EXPORT_COMPILE_COMMANDS OFF)\nfw_add_blocks()")
+check(not (out / "compile_commands.json").exists(), f"a project can leave compile_commands.json out: {at}: {said}")
 at, said, _ = build("wrong", WITH_TEST, last=21)
 check(at == "test" and "counts_and_ends" in said, f"a test that does not hold fails: {at}: {said}")
 at, said, out = build("off", WITH_TEST, "-DBUILD_TESTING=OFF")

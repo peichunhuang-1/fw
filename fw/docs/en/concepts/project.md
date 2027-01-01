@@ -53,6 +53,8 @@ In VS Code the same steps are buttons. Open `graphs/example.graph.yaml` (it open
 
 Each line is what a block prints itself: `example_print:` is the text of `algorithms/example/example_print.cpp`, and `[fw_container_main-1]` before it is the process of the box `main`, shared by all its blocks. Two blocks of the same algorithm therefore print the same kind of line, interleaved. To see what one block receives, select it on the canvas while the graph runs: the details panel lists each input with its rate and count (`in n` `2.0 /s · 14`), and hovering over a connection shows its rate. `int` values cannot be shown in fw viewer, which then lists no streams ([tap](recording.md#tap)).
 
+In the dev container, VS Code completes C++ with clangd: after `ctx.` it lists every function of the context with its parameters, and hovering over a function shows what it does. clangd reads how each file is compiled from `build/compile_commands.json`, which `colcon build` writes: until the first build it cannot find `fw/fw.hpp` and underlines it. A new file is completed right away, and right after opening a file the list can take a few seconds to fill. To leave the file out, `set(CMAKE_EXPORT_COMPILE_COMMANDS OFF)` before `fw_add_blocks()`.
+
 Development consists of repeating these four steps. A change to each of the three kinds of files calls for a different action:
 
 | What changes | Where | Afterwards |

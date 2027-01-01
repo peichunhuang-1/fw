@@ -49,6 +49,7 @@ public:
     void emit(std::string_view port, T value, Time stamp) {
         slot(port, type_id<T>()) = std::move(make_msg(std::move(value), stamp)).any();
     }
+    // The same, for an existing message with its own envelope (zero copy)
     template <class T>
     void emit(std::string_view port, Msg<T> msg) {
         slot(port, type_id<T>()) = std::move(msg).any();
@@ -57,7 +58,7 @@ public:
     // Its data ended (a simulated device, a file): what it emitted in this call is sent, then it is not read again
     void eos() { inv_.eos = true; }
 
-    // Health, as fw::Context::report
+    // Reports the device's health, as fw::Context::report
     void report(Health h, std::string message) {
         if (inv_.ctx) inv_.ctx->report(h, std::move(message));
     }

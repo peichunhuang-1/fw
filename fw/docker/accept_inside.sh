@@ -18,6 +18,20 @@ colcon build > /tmp/colcon.log 2>&1 || {
 }
 source install/setup.bash
 
+step "C++ completion: the build says how each file is compiled, and clangd reads a block with it"
+[ -s build/compile_commands.json ] || {
+    echo "colcon build left no build/compile_commands.json"
+    exit 1
+}
+reads() {
+    clangd --check="$PWD/$1" > /tmp/clangd.log 2>&1 || {
+        echo "clangd cannot read $1"
+        grep '^E' /tmp/clangd.log
+        exit 1
+    }
+}
+reads drivers/example_count/example_count.cpp
+
 step "a shell finds fw by itself"
 [ "$(bash -ic 'command -v fw' 2> /dev/null)" = /opt/fw/bin/fw ]
 
@@ -96,7 +110,7 @@ if [ "$rc" != 0 ] || ! grep -q "example_print: done after 20 value(s)" /tmp/job.
     exit 1
 fi
 
-step "a test of a block (docs/guides/testing.md): fw_add_test and colcon test"
+step "a test of a block (docs/guides/testing.md): fw_add_test, colcon test, and clangd reads it"
 mkdir -p tests
 cat > tests/test_example_count.cpp << 'EOF'
 #include "drivers/example_count/example_count.cpp"  // the block itself
@@ -119,3 +133,4 @@ if ! { colcon build && colcon test && colcon test-result; } > /tmp/test.log 2>&1
     cat /tmp/test.log
     exit 1
 fi
+reads tests/test_example_count.cpp
