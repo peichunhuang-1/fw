@@ -145,6 +145,7 @@ import {
   subgraphPaletteItems,
 } from "./subgraph_files";
 import { graphToSubgraph, isSubgraphFile, SUBGRAPH_BOX, subgraphToGraph } from "./subgraph_view";
+import { tabIcon } from "./tab_icon";
 import { inTestReach } from "./testing";
 import type { TreeEditor } from "./tree_editor";
 import { treeRelative } from "./tree_editor";
@@ -457,6 +458,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   attach(panel: vscode.WebviewPanel) {
     this.panels.add(panel);
+    panel.iconPath = tabIcon("graph");
     // The tab's title bar shows this graph's target while one of its tabs is in front
     panel.onDidChangeViewState(() => this.showTitleTarget());
     this.showTitleTarget();

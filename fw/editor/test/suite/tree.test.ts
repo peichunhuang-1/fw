@@ -563,11 +563,14 @@ root:
       () => session.probe({ action: "text", selector: "#edit-error" }),
       (t) => /1 or more/.test(String(t)),
     );
-    // Its type is the tree's interface: asked first
+    // Its type, chosen from fw's types, is the tree's interface: asked first
     const confirmed: string[] = [];
     session.confirm = async (m) => (confirmed.push(m), true);
-    await session.probe({ action: "type", selector: "#field-key-type", text: "fw/int64", end: "Enter" });
+    const offered: unknown[] = [];
+    session.pickType = async (title, _types, now) => (offered.push(title, now), "fw/int64");
+    assert.equal(await session.probe({ action: "click", selector: "#field-key-type" }), true);
     await editedTo(uri, (t) => t.includes("  x: { type: fw/int64, mode: wake"));
+    assert.deepEqual(offered, ["The type of key 'x'", "fw/int32"], "the list begins at the one it has");
     assert.match(confirmed.join(), /interface/);
     assert.deepEqual(session.cspViolations, []);
   });
@@ -757,22 +760,141 @@ root:
     assert.ok((await textOf(uri)).includes("blackboard: {}"), "the last key leaves an empty map");
   });
 
-  test("an input with no wire takes a value in the panel", async () => {
+  test("a port's menu in its node's panel: a constant, a key, a new key; then + input makes that key an input", async () => {
     const { uri, session } = await dataView(DATA_TREE);
     assert.equal(await session.probe({ action: "click", selector: node("1") }), true);
     await openDetails(session);
+    const menu = "#field-port-x";
+    const choose = (value: string) => session.probe({ action: "select", selector: menu, value });
+    const shows = (value: string) =>
+      until(
+        `the menu at '${value}'`,
+        () => session.probe({ action: "value", selector: menu }),
+        (v) => v === value,
+      );
+    await shows("");
+    assert.deepEqual(await session.probe({ action: "texts", selector: `${menu} optgroup option` }), [
+      "flag: fw/bool",
+      "x: fw/int32",
+    ]);
+    const flag = (name: string) =>
+      session.probe({ action: "attr", selector: `${menu} option[value="flag"]`, name }) as Promise<string | null>;
+    assert.notEqual(await flag("disabled"), null, "a key of another type is greyed");
+    assert.equal(await flag("title"), "x is fw/int32, key 'flag' is fw/bool");
+    // A constant is typed under the menu: until then the file is as it was
+    await choose("=");
     await until(
-      "its panel",
-      () => count(session, "#field-port-x"),
+      "the constant's field",
+      () => count(session, "#field-const-x"),
       (n) => n === 1,
     );
-    await session.probe({ action: "type", selector: "#field-port-x", text: "3", end: "Enter" });
+    assert.equal(await textOf(uri), DATA_TREE);
+    await session.probe({ action: "type", selector: "#field-const-x", text: "3", end: "Enter" });
     await editedTo(uri, (t) => t.includes("positive: { name: p2, x: 3 }"));
     await until(
       "the value on the card",
       () => session.probe({ action: "text", selector: node("1") }),
       (t) => String(t).includes("x = 3"),
     );
+    await shows("=");
+    await choose("x");
+    await editedTo(uri, (t) => t.includes('positive: { name: p2, x: "{x}" }'));
+    await shows("x");
+    assert.equal(await count(session, "#field-const-x"), 0);
+    // A new key: its name is asked, then what kind it is. Not declared, it has the port's type
+    const asked = answer(session, ["start", "implicit"]);
+    await choose("+");
+    await editedTo(uri, (t) => t.includes('positive: { name: p2, x: "{start}" }'));
+    assert.deepEqual(asked, ["The name of the new key for x", "The new key 'start' for x"]);
+    await until(
+      "its key card",
+      () => session.probe({ action: "text", selector: node("key:start") }),
+      (t) => String(t).includes("fw/int32"),
+    );
+    // Offered as a new input, it becomes one by its name, with the type that it has
+    const become = answer(session, ["start", "latest", ""]);
+    assert.equal(await session.probe({ action: "click", selector: ".tree-toolbar .add-input" }), true);
+    await editedTo(uri, (t) => t.includes("  start: { type: fw/int32, mode: latest }\n"));
+    assert.equal(become.length, 3, "its name from a menu, its mode and its init; not its type");
+    await shows("start");
+    await choose("");
+    await editedTo(uri, (t) => t.includes("positive: { name: p2 }"));
+    assert.deepEqual(session.cspViolations, []);
+  });
+
+  test("a SubTree's panel connects its tree's inputs and resources: a resource of the port's name needs nothing written", async () => {
+    const own = "resources:\n  grid: { type: fw/string }\n";
+    treeFile(`version: 1\ninputs:\n  x: { type: fw/int32 }\n${own}root:\n  positive: { x: "{x}" }\n`, "ported");
+    const { uri, session } = await openTree(
+      DATA_TREE.replace("root:\n", `${own}  other: { type: fw/string }\n  count: { type: fw/int32 }\nroot:\n`).replace(
+        "positive: { name: p2 }",
+        "SubTree: { tree: trees/ported.tree.yaml, name: s }",
+      ),
+    );
+    await paletteReady(session);
+    await named(session);
+    await openDetails(session);
+    assert.equal(await session.probe({ action: "click", selector: card("1") }), true);
+    await until(
+      "its ports",
+      () => session.probe({ action: "texts", selector: "#tree-details .palette-section" }),
+      (t) => JSON.stringify(t) === '["inputs","resources"]',
+    );
+    const grid = "#field-port-grid";
+    assert.deepEqual(await session.probe({ action: "texts", selector: `${grid} option` }), [
+      "grid, by its name",
+      "new resource…",
+      "grid: fw/string",
+      "other: fw/string",
+      "count: fw/int32",
+    ]);
+    assert.notEqual(
+      await session.probe({ action: "attr", selector: `${grid} option[value="count"]`, name: "disabled" }),
+      null,
+    );
+    await session.probe({ action: "select", selector: grid, value: "other" });
+    await editedTo(uri, (t) => t.includes('name: s, grid: "{other}" }'));
+    const asked = answer(session, ["second"]);
+    await session.probe({ action: "select", selector: grid, value: "+" });
+    await editedTo(uri, (t) => t.includes("  second: { type: fw/string }\n") && t.includes('grid: "{second}"'));
+    assert.deepEqual(asked, ["The name of the new resource for grid"]);
+    await session.probe({ action: "select", selector: "#field-port-x", value: "x" });
+    await editedTo(uri, (t) => t.includes('grid: "{second}", x: "{x}" }'));
+  });
+
+  test("a built-in node's key and its true or false are menus too; what is required has no way to none", async () => {
+    const { uri, session } = await openTree(
+      DATA_TREE.replace(
+        "      - positive: { name: p2 }\n",
+        "      - RunOnce: { child: { AlwaysSuccess: {} } }\n" +
+          "      - SkipUnlessUpdated: { entry: x, child: { AlwaysSuccess: {} } }\n",
+      ),
+    );
+    await paletteReady(session);
+    await named(session);
+    await openDetails(session);
+    const value = (selector: string, is: string) =>
+      until(
+        `${selector} at '${is}'`,
+        () => session.probe({ action: "value", selector }),
+        (v) => v === is,
+      );
+    assert.equal(await session.probe({ action: "click", selector: card("1") }), true);
+    await value("#field-then_skip", "true");
+    await session.probe({ action: "select", selector: "#field-then_skip", value: "false" });
+    await editedTo(uri, (t) => t.includes("then_skip: false"));
+    await value("#field-then_skip", "false");
+    await session.probe({ action: "select", selector: "#field-then_skip", value: "true" });
+    await editedTo(uri, (t) => !t.includes("then_skip"));
+    assert.equal(await session.probe({ action: "click", selector: card("2") }), true);
+    await value("#field-port-entry", "x");
+    assert.deepEqual(await session.probe({ action: "texts", selector: "#field-port-entry option" }), [
+      "new key…",
+      "flag: fw/bool",
+      "x: fw/int32",
+    ]);
+    await session.probe({ action: "select", selector: "#field-port-entry", value: "flag" });
+    await editedTo(uri, (t) => t.includes("SkipUnlessUpdated: { entry: flag,"));
   });
 
   // ---- What runs: the samples come as a box sends them, once in a while; no agent needed for that ----

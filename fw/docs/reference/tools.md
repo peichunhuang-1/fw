@@ -86,8 +86,9 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 
 `*.tree.yaml` 以樹分頁開啟，有兩種視圖並共用選取與復原：**控制視圖**顯示節點的階層，可從面板拖入節點、拖動以調整順序；**資料視圖**顯示鍵與埠之間的接線。樹的介面可以完全在此編輯：
 
-- 工具列的「+ input」「+ output」新增對外的輸入與輸出，依序詢問名稱、型別與 `mode`。
-- 在資料視圖選取一個鍵，點開右上角的 **Details** 列，修改它的型別、`mode`、佇列、初值，或變更它的角色（樹內的鍵、blackboard、輸入、輸出）。
+- 選取一個節點，點開右上角的 **Details** 列：它的每個埠是一個選單，列出樹的鍵（資源埠列出樹的 `resources:`），型別不合的變灰，滑鼠移上去寫出原因。`a constant` 改填一個常數，`new key…` 當場建立一個鍵並接上。
+- 工具列的「+ input」「+ output」新增對外的輸入與輸出，「+ blackboard」新增樹自己的變數。節點已經用到、樹還沒有宣告的鍵列在選單上，選了就宣告它，型別和用它的埠相同；`a new key…` 則詢問名稱與型別。輸入接著詢問 `mode`。
+- 在資料視圖選取一個鍵，點開 **Details** 列，修改它的名稱、型別、`mode`、佇列與初值，或變更它的角色（樹內的鍵、blackboard、輸入、輸出）。
 - 未選取任何東西時，**Details** 列寫著 `tick and sync`，點開是這棵樹的 `tick` 與 `sync` 設定。
 - 樹分頁面板的 `New block…` 建立新的 BT algorithm：選擇它的種類，在[區塊編輯器](#區塊編輯器)完成，建置後即出現在面板上。
 - XML 的匯入與匯出分別在命令面板的 `fw: Import BehaviorTree.CPP XML...` 與樹分頁「…」選單的 `fw: Export as BehaviorTree.CPP XML`。

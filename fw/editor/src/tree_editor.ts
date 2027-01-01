@@ -7,7 +7,16 @@ import * as vscode from "vscode";
 import { beforeFirst } from "../../shared/text";
 import type { LiveSample, TapSwitch } from "../shared/live_stats";
 import type { Positions, Probe, Problem } from "../shared/protocol";
-import { connectProblem, keyNameProblem, layoutIdOf, newKeyFor } from "../shared/tree_data";
+import {
+  connectProblem,
+  declarable,
+  declaredNameProblem,
+  freeKeyName,
+  layoutIdOf,
+  newKeyFor,
+  newNameProblem,
+  renameProblem,
+} from "../shared/tree_data";
 import type { TreeInfo } from "../shared/tree_info";
 import { isInputMode, queued } from "../shared/tree_inputs";
 import type { TreeLive } from "../shared/tree_live";
@@ -39,6 +48,7 @@ import { readPackageName } from "./library_model";
 import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
 import type { Asker, LeafKind, TypeRow } from "./new_block";
 import { readTypes } from "./new_block";
+import { tabIcon } from "./tab_icon";
 import { inTestReach } from "./testing";
 import type { KeyParams, PortRef } from "./tree_edits";
 import {
@@ -88,13 +98,14 @@ const EDITS = new Set<FromTreeWebview["type"]>([
   "remove",
   "set",
   "connect",
+  "connectThrough",
   "disconnect",
   "newKey",
   "renameKey",
   "removeKey",
   "removeResource",
-  "declareKey",
-  "setKey",
+  "keyType",
+  "setInit",
   "moved",
   "autoLayout",
   "newBlock",
@@ -152,10 +163,11 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
   pickLeafKind = async () =>
     (await vscode.window.showQuickPick(LEAF_KINDS, { title: "What kind of BT algorithm" }))?.scaffold;
-  // Questions in an input box, as the graph editor asks them
-  askChecked = (prompt: string, placeHolder: string, problem: (value: string) => string | null) =>
+  // Questions in an input box, as the graph editor asks them; value: what it begins with
+  askChecked = (prompt: string, placeHolder: string, problem: (value: string) => string | null, value?: string) =>
     vscode.window.showInputBox({
       prompt,
+      value,
       placeHolder: exampleHint(placeHolder),
       validateInput: (v) => problem(v) ?? undefined,
     });
@@ -196,6 +208,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   attach(panel: vscode.WebviewPanel, onClose: () => void) {
     this.panels.add(panel);
     panel.title = this.title;
+    panel.iconPath = tabIcon("tree");
     panel.webview.onDidReceiveMessage((m: FromTreeWebview) => {
       // An installed tree takes its key taps (only what runs changes); a replay has none
       if (this.readOnly && EDITS.has(m.type) && !(m.type === "tap" && !this.replay && !this.isRecorded)) {
@@ -246,7 +259,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
           void this.disconnect(m.path, m.port);
           break;
         case "newKey":
-          void this.newKey(m.path, m.port, m.x, m.y);
+          void this.newKey(m.path, m.port, m.at);
           break;
         case "renameKey":
           void this.renameKey(m.from, m.to);
@@ -257,11 +270,11 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
         case "removeResource":
           void this.edit((text) => removeResource(text, m.name, this.portsOn(m.name)));
           break;
-        case "declareKey":
-          void this.declareKey(m.name);
+        case "keyType":
+          void this.keyType(m.name);
           break;
-        case "setKey":
-          void this.setKey(m.name, m.field, m.value);
+        case "setInit":
+          void this.setInit(m.name, m.value);
           break;
         case "addPort":
           void this.addPort(m.section);
@@ -502,14 +515,8 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     const p = this.portOf(nodePath, port);
     const data = this.data;
     if (!p || !data) return this.refuse("that port is no longer in the file");
-    if (p.dir === "resource") {
-      const r = data.resources.find((x) => x.name === key);
-      if (r && p.type && r.type && p.type !== r.type)
-        return this.refuse(`${port} is ${p.type}, resource '${key}' is ${r.type}`);
-    } else {
-      const problem = connectProblem(data, nodePath.join("."), port, key);
-      if (problem) return this.refuse(problem);
-    }
+    const problem = connectProblem(data, nodePath.join("."), port, key);
+    if (problem) return this.refuse(problem);
     await this.edit((text) => connectPort(text, nodePath, port, key, p.form));
   }
 
@@ -548,11 +555,21 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     );
   }
 
-  // A port dragged to empty space: a key of its name, or a resource for a resource port
-  private async newKey(nodePath: number[], port: string, x: number, y: number) {
+  // A new key for a port, or a resource for a resource port. Let go over empty space (at) the port gets the one of its
+  // name, placed there; from its menu (null), which has those there are, the name is asked
+  private async newKey(nodePath: number[], port: string, at: { x: number; y: number } | null) {
     const p = this.portOf(nodePath, port);
     const data = this.data;
     if (!p || !data) return this.refuse("that port is no longer in the file");
+    const asked = async (what: string, taken: readonly { name: string }[]) => {
+      const name = await this.askChecked(
+        `The name of the new ${what} for ${port}`,
+        port,
+        (v) => newNameProblem(v.trim(), taken),
+        freeKeyName(port, taken),
+      );
+      return name?.trim() ? { name: name.trim(), exists: false } : null;
+    };
     if (p.dir === "resource") {
       const asKeys = data.resources.map((r) => ({
         id: r.id,
@@ -563,16 +580,18 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
         init: null,
         line: r.line,
       }));
-      const choice = newKeyFor(p, asKeys);
+      const choice = at ? newKeyFor(p, asKeys) : await asked("resource", asKeys);
+      if (!choice) return;
       if (!choice.exists && !p.type)
         return this.refuse(`the type of ${port} is not known, so a resource for it cannot be declared`);
-      this.placeNew(`resource:${choice.name}`, x, y);
+      if (at) this.placeNew(`resource:${choice.name}`, at.x, at.y);
       return this.edit((text) => {
         const added = choice.exists ? { text } : addEntry(text, "resources", choice.name, `{ type: ${p.type} }`);
         return "error" in added ? added : connectPort(added.text, nodePath, port, choice.name, null);
       });
     }
-    const choice = newKeyFor(p, data.keys);
+    const choice = at ? newKeyFor(p, data.keys) : await asked("key", data.keys);
+    if (!choice) return;
     if (choice.exists) return void this.edit((text) => connectPort(text, nodePath, port, choice.name, p.form));
     // What kind of key it is
     const kind = await this.pick(`The new key '${choice.name}' for ${port}`, keyKinds(p.dir));
@@ -594,7 +613,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       if (!type) return;
       fields = `{ type: ${type} }`;
     }
-    this.placeNew(`key:${choice.name}`, x, y);
+    if (at) this.placeNew(`key:${choice.name}`, at.x, at.y);
     await this.edit((text) =>
       chain(text, [
         (t) => (kind === "implicit" ? { text: t } : addEntry(t, kind, choice.name, fields)),
@@ -610,9 +629,9 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     return {
       pick: (title, choices) => this.pick(title, choices),
       ask: async (prompt, placeHolder, problem) => this.askChecked(prompt, placeHolder, problem),
-      pickType: async (title) => {
+      pickType: async (title, now) => {
         types ??= await this.types();
-        return types ? this.pickType(title, types) : undefined;
+        return types ? this.pickType(title, types, now) : undefined;
       },
     };
   }
@@ -655,18 +674,45 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     }
   }
 
-  // A tree input or output, by its questions; or a key of the tree's own blackboard: (its type, and an init if any)
+  // A tree input or output, by its questions; or a key of the tree's own blackboard: (its type, and an init if any). A
+  // key that the nodes name and nothing declares becomes it, of the type it has: those are offered first
   private async addPort(section: "inputs" | "outputs" | "blackboard") {
     const data = this.data;
     if (!data) return this.refuse("this text is not a tree yet");
-    if (section === "blackboard") {
-      const name = (
-        await this.askChecked("The tree's new blackboard key: a variable of the tree, kept between ticks", "wp", (v) =>
-          keyNameProblem(v.trim(), data.keys, null),
+    const asker = this.asker();
+    const [title, example, why] = {
+      inputs: ["The tree's new input", "goal", "nothing in the tree writes it"],
+      outputs: ["The tree's new output", "cmd", "the tree writes it"],
+      blackboard: [
+        "The tree's new blackboard key: a variable of the tree, kept between ticks",
+        "wp",
+        "not declared yet",
+      ],
+    }[section] as [string, string, string];
+    const keys = declarable(data, section);
+    const chosen =
+      keys.length === 0
+        ? ""
+        : await asker.pick(title, [
+            ...keys.map((k) => ({
+              value: k.name,
+              label: k.name,
+              description: `${k.type ?? "type not known"}: ${why}`,
+            })),
+            { value: "", label: "a new key…", description: "its name is asked" },
+          ]);
+    if (chosen === undefined) return;
+    const name =
+      chosen ||
+      (
+        await asker.ask(section === "blackboard" ? title : `${title}: its name is its key's`, example, (v) =>
+          declaredNameProblem(v.trim(), data.keys),
         )
       )?.trim();
-      if (!name) return;
-      const type = await this.asker().pickType(`The type of key '${name}'`);
+    if (!name) return;
+    const known = data.keys.find((k) => k.name === name)?.type ?? null;
+    if (section === "blackboard") {
+      const type = known ?? (await asker.pickType(`The type of key '${name}'`));
       if (!type) return;
       const init = (
         await this.askChecked("Its value at the start (init), as YAML; empty: the type's default", "0", (v) =>
@@ -678,16 +724,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
       await this.edit((text) => addEntry(text, "blackboard", name, fields));
       return;
     }
-    const name = (
-      await this.askChecked(
-        `The tree's new ${section === "inputs" ? "input" : "output"}: its name is its key's`,
-        section === "inputs" ? "goal" : "cmd",
-        (v) => keyNameProblem(v.trim(), data.keys, null),
-      )
-    )?.trim();
-    if (!name) return;
-    const asker = this.asker();
-    const got = await askPortFields(section, name, null, asker);
+    const got = await askPortFields(section, name, known, asker);
     if (!got) return;
     const sync = got.mode === "sync" && !this.hasSync() ? await askSync(asker) : null;
     if (sync === undefined) return;
@@ -699,24 +736,41 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     );
   }
 
-  // An input's or output's fields from its panel. Its type is the tree's interface: asked first, as a rename is
-  private async setPort(name: string, field: PortField, value: string | null) {
+  // The type of a key that is declared, chosen as a new one's is. An input's or output's is the tree's interface: asked
+  // first, as a rename is
+  private async keyType(name: string) {
     const key = this.headerKey(name);
-    if (!key || (key.origin !== "inputs" && key.origin !== "outputs"))
-      return this.refuse(`'${name}' is no longer one of the tree's inputs or outputs`);
+    if (!key || key.origin === "implicit") return this.refuse(`'${name}' is no longer declared in this tree`);
     const section = key.origin;
-    if (field === "type") {
-      if (value === null) return this.refuse(`${name} needs a type`);
-      if (value.trim() === key.type) return;
-      const ok = await this.confirmOnce(
-        `type|${name}|${value.trim()}`,
+    const type = await this.asker().pickType(`The type of key '${name}'`, key.type);
+    if (!type || type === key.type) return;
+    if (
+      section !== "blackboard" &&
+      !(await this.confirm(
         `'${name}' is one of this tree's ${section}: changing its type changes the tree's interface. ${NOT_FOLLOWED}`,
         "Change",
-      );
-      if (ok) await this.edit((text) => setEntryField(text, section, name, "type", value));
+      ))
+    )
       return;
-    }
-    if (section !== "inputs") return this.refuse(`an output has a type only`);
+    await this.edit((text) => setEntryField(text, section, name, "type", type));
+  }
+
+  // What a blackboard key or a latest input holds until something writes it
+  private async setInit(name: string, value: string | null) {
+    const key = this.headerKey(name);
+    if (!key || (key.origin !== "blackboard" && key.origin !== "inputs"))
+      return this.refuse(`'${name}' is no longer a blackboard key or an input of this tree`);
+    const section = key.origin;
+    const mode = key.mode ?? "latest";
+    if (section === "inputs" && mode !== "latest")
+      return this.refuse(`init applies to latest inputs; ${name} is ${mode}`);
+    await this.edit((text) => setEntryField(text, section, name, "init", value));
+  }
+
+  // An input's mode and queue from its panel
+  private async setPort(name: string, field: PortField, value: string | null) {
+    const key = this.headerKey(name);
+    if (key?.origin !== "inputs") return this.refuse(`'${name}' is no longer one of the tree's inputs`);
     const mode = key.mode ?? "latest";
     if (field === "mode") {
       const to = value ?? "latest";
@@ -740,11 +794,6 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
           (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : dropStaleSync(t)),
         ]),
       );
-      return;
-    }
-    if (field === "init") {
-      if (mode !== "latest") return this.refuse(`init applies to latest inputs; ${name} is ${mode}`);
-      await this.edit((text) => setEntryField(text, "inputs", name, "init", value));
       return;
     }
     if (!queued(mode)) return this.refuse(`a queue applies to trigger and wake inputs; ${name} is ${mode}`);
@@ -848,7 +897,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     const data = this.data;
     const key = data?.keys.find((k) => k.name === from);
     if (!data || !key) return this.refuse(`there is no key '${from}' any more`);
-    const problem = keyNameProblem(to, data.keys, from);
+    const problem = renameProblem(to, data.keys, from);
     if (problem) return this.refuse(problem);
     if (from === to) return;
     if (key.origin === "inputs" || key.origin === "outputs") {
@@ -862,20 +911,6 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     }
     const done = await this.edit((text) => renameKey(text, from, to, this.keyParams(), this.resourcePorts()));
     if (done) this.moveLayoutEntry(`key:${from}`, `key:${to}`);
-  }
-
-  // An implicit key written into blackboard:, its type the one inferred, or asked for
-  private async declareKey(name: string) {
-    const key = this.data?.keys.find((k) => k.name === name);
-    if (!key) return this.refuse(`there is no key '${name}' any more`);
-    const type = key.type ?? (await this.asker().pickType(`The type of key '${name}'`));
-    if (!type) return;
-    await this.edit((text) => addEntry(text, "blackboard", name, `{ type: ${type} }`));
-  }
-
-  private async setKey(name: string, field: "type" | "init", value: string | null) {
-    if (field === "type" && value === null) return this.refuse("a blackboard key needs a type");
-    await this.edit((text) => setEntryField(text, "blackboard", name, field, value));
   }
 
   // ---- The layout file (CanvasSession keeps it) ----

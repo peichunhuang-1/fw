@@ -46,6 +46,15 @@ function readValue(text: string | null): { key: string | null; literal: string |
   return m ? { key: m[1]!, literal: null } : { key: null, literal: text }; // the group is not optional
 }
 
+// What a key is in its tree, as the page's menus and the questions say it
+export const ROLES: [KeyOrigin, string][] = [
+  ["implicit", "a key of this tree (implicit)"],
+  ["blackboard", "blackboard"],
+  ["inputs", "tree input"],
+  ["outputs", "tree output"],
+];
+export const roleText = (origin: KeyOrigin) => ROLES.find(([o]) => o === origin)![1];
+
 const unquoted = (text: string) => {
   try {
     const doc = parseDocument(text);
@@ -280,6 +289,14 @@ export function dataModel(
         });
     }
   }
+  // fw check knows these types once a graph runs the tree. Found as it does: of what writes the key, else what reads it
+  const typed = cards.flatMap((c) => c.ports).filter((p) => p.dir !== "resource" && p.type !== null);
+  for (const k of keys.values()) {
+    if (k.origin !== "implicit" || k.type !== null) continue;
+    const users = typed.filter((p) => p.key === k.name);
+    const from = users.find((p) => p.dir !== "in") ?? users[0];
+    if (from) Object.assign(k, { type: from.type, inferred: true });
+  }
   return { cards, keys: [...keys.values()], resources, edges };
 }
 
@@ -369,20 +386,28 @@ export function layoutData(model: DataModel, layout: Positions, nameOf: (cardId:
 
 // ---- Choosing ----
 
-// What is wrong with connecting the card's port to the key: the types, and SetBlackboard's value and output_key
-// being of one type. Everything else is fw check's.
+// What is wrong with connecting the card's port to the key (a resource port: to the resource) of this name: the types,
+// and SetBlackboard's value and output_key being of one type. Everything else is fw check's.
 export function connectProblem(
-  data: { keys: readonly DataKey[]; cards: readonly Omit<DataCard, "x" | "y">[] },
+  data: {
+    keys: readonly DataKey[];
+    resources: readonly DataResource[];
+    cards: readonly Omit<DataCard, "x" | "y">[];
+  },
   cardId: string,
   portName: string,
-  keyName: string,
+  name: string,
 ): string | null {
   const card = data.cards.find((c) => c.id === cardId);
   const port = card?.ports.find((p) => p.name === portName);
   if (!card || !port) return null;
-  const key = data.keys.find((k) => k.name === keyName);
+  if (port.dir === "resource") {
+    const resource = data.resources.find((r) => r.name === name);
+    return resource ? typeProblem(port, resource, "resource") : null;
+  }
+  const key = data.keys.find((k) => k.name === name);
   if (!key) return null;
-  const direct = typeProblem(port, key);
+  const direct = typeProblem(port, key, "key");
   if (direct) return direct;
   if (card.kind === "SetBlackboard" && (port.name === "value" || port.name === "output_key")) {
     const other = card.ports.find((p) => p.name === (port.name === "value" ? "output_key" : "value"));
@@ -396,31 +421,68 @@ export function connectProblem(
 // Only that the two types differ, both known; every other rule is fw check's
 function typeProblem(
   port: { name: string; type: string | null },
-  key: { name: string; type: string | null },
+  to: { name: string; type: string | null },
+  what: "key" | "resource",
 ): string | null {
-  if (!port.type || !key.type || port.type === key.type) return null;
-  return `${port.name} is ${port.type}, key '${key.name}' is ${key.type}`;
+  if (!port.type || !to.type || port.type === to.type) return null;
+  return `${port.name} is ${port.type}, ${what} '${to.name}' is ${to.type}`;
+}
+
+// A key's name that is not taken: this one, or it numbered (status is the behavior block's output)
+export function freeKeyName(name: string, keys: readonly { name: string }[]): string {
+  const taken = new Set([...keys.map((k) => k.name), "status"]);
+  if (!taken.has(name)) return name;
+  for (let i = 2; ; i++) if (!taken.has(`${name}_${i}`)) return `${name}_${i}`;
 }
 
 // A new key for a port dragged to empty space: the port's name, or the key of that name when its type fits; past
-// what is taken otherwise (status is the behavior block's output)
+// what is taken otherwise
 export function newKeyFor(
   port: { name: string; type: string | null },
   keys: readonly DataKey[],
 ): { name: string; exists: boolean } {
-  const fits = (k: DataKey) => typeProblem(port, k) === null;
+  const fits = (k: DataKey) => typeProblem(port, k, "key") === null;
   const same = keys.find((k) => k.name === port.name);
   if (same && fits(same)) return { name: same.name, exists: true };
-  const taken = new Set([...keys.map((k) => k.name), "status"]);
-  if (!taken.has(port.name)) return { name: port.name, exists: false };
-  for (let i = 2; ; i++) if (!taken.has(`${port.name}_${i}`)) return { name: `${port.name}_${i}`, exists: false };
+  return { name: freeKeyName(port.name, keys), exists: false };
 }
 
-export function keyNameProblem(name: string, keys: readonly DataKey[], from: string | null): string | null {
+function nameProblem(name: string): string | null {
   if (!KEY_NAME.test(name)) return `'${name}' is not a key name: letters, digits and _, starting with a letter`;
   if (name === "status")
     return "status is the behavior block's built-in output (the root's result); choose another name";
+  return null;
+}
+
+// Another name for the key from
+export function renameProblem(name: string, keys: readonly DataKey[], from: string): string | null {
   if (name !== from && keys.some((k) => k.name === name))
     return `there is a key '${name}' already: renaming to it would make the two one`;
-  return null;
+  return nameProblem(name);
+}
+
+// A new key's for a port, or a resource's
+export function newNameProblem(name: string, taken: readonly { name: string }[]): string | null {
+  if (taken.some((k) => k.name === name)) return `there is a '${name}' already: the port's menu has it`;
+  return nameProblem(name);
+}
+
+// A new input's, output's or blackboard key's: a new name, or that of a key nothing declares, which becomes it
+export function declaredNameProblem(name: string, keys: readonly DataKey[]): string | null {
+  const own = keys.find((k) => k.name === name);
+  if (own && own.origin !== "implicit")
+    return `there is a key '${name}' already (${roleText(own.origin)}): its Details, in the Data view, change its role`;
+  return nameProblem(name);
+}
+
+// The keys that can become a new input (what nothing in the tree writes), an output (what something does) or a
+// blackboard key (any): those nothing declares
+export function declarable(
+  data: { keys: readonly DataKey[]; edges: readonly DataEdge[] },
+  section: "inputs" | "outputs" | "blackboard",
+): DataKey[] {
+  const written = new Set(data.edges.map((e) => e.target));
+  return data.keys.filter(
+    (k) => k.origin === "implicit" && (section === "blackboard" || written.has(k.id) === (section === "outputs")),
+  );
 }

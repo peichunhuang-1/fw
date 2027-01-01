@@ -86,8 +86,9 @@ The canvas and the text are two views of one file; the layout is stored separate
 
 A `*.tree.yaml` opens in a tree tab with two views sharing selection and undo: the **control view** shows the node hierarchy, where nodes can be dragged in from the palette and reordered by dragging; the **data view** shows the wiring between keys and ports. A tree's interface can be edited entirely here:
 
-- "+ input" and "+ output" in the toolbar add external inputs and outputs, asking for the name, type and `mode` in turn.
-- Select a key in the data view and open the **Details** bar at the top right to change its type, `mode`, queue and initial value, or its role (a key within the tree, blackboard, input, output).
+- Select a node and open the **Details** bar at the top right: each of its ports is a menu of the tree's keys (for a resource port, the tree's `resources:`). Those of another type are greyed, and the mouse over one says why. `a constant` takes a value instead, and `new key…` makes a key and connects it.
+- "+ input" and "+ output" in the toolbar add external inputs and outputs, "+ blackboard" a variable of the tree's own. A key that nodes use and the tree does not declare yet is in the menu: choosing it declares it, with the type of the port that uses it; `a new key…` asks for a name and a type. An input's `mode` is asked next.
+- Select a key in the data view and open the **Details** bar to change its name, type, `mode`, queue and initial value, or its role (a key within the tree, blackboard, input, output).
 - With nothing selected, the **Details** bar reads `tick and sync` and opens the tree's `tick` and `sync` settings.
 - `New block…` in the tree tab's palette creates a new BT algorithm: choose its kind, finish it in the [block editor](#the-block-editor), and once built it is in the palette.
 - XML import and export are `fw: Import BehaviorTree.CPP XML...` in the command palette and `fw: Export as BehaviorTree.CPP XML` in the tree tab's "…" menu.

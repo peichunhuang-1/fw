@@ -50,7 +50,7 @@ export abstract class CanvasSession<ToPage> {
         { title },
       )
     )?.value;
-  pickType = (title: string, types: TypeRow[]) => pickTypeRow(title, types);
+  pickType = (title: string, types: TypeRow[], now?: string | null) => pickTypeRow(title, types, now);
   confirmBuild = async (message: string, actions: string[]) =>
     vscode.window.showInformationMessage(message, ...actions);
   build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
