@@ -88,7 +88,7 @@ A number is written into the C++ as the shortest text that reads back as the sam
 | `constants` | msg | The `.msg`'s constants; see [Constants](#constants-constant) |
 | `request` | service | The service's `struct Request` fields; see [Fields](#fields-field) |
 | `response` | service | The service's `struct Response` fields; see [Fields](#fields-field) |
-| `function` | file_validator | The function that checks a file; left out, its name plus `_ok` |
+| `function` | file_validator | The function that checks a file; left out, `<snake>_ok`: `run_db_ok` for `RunDb` |
 | `derived` | all | What `fw spec check` derives; ignored when given back to fw |
 
 A new file goes where fw puts its kind:
@@ -477,7 +477,8 @@ Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-1
 | `x-fw-when` | It applies only when these hold: the values of other keys of the same object, or of a path of the spec (starting with `/`). `queue`, for example, is only for an input whose `role` is trigger or sync |
 | `x-fw-why` | Why it cannot be used when one of the conditions of `x-fw-when` does not hold: the editor shows it greyed with this text, and does not show one without the note. `sync_slop` while `sync_exact` is true, for example |
 | `x-fw-values` | Each value of an enum: what it is, and the kinds, conditions and reasons (as above) it is for. Of a type key, the types `fw types` does not list, such as a resource's `fw/File` |
-| `x-fw-types` | By kind, the types it takes: a type ID, or `params` (a FW_PARAMS structure), `message` (a `.msg`), `wire` (a type that can cross boxes), `srv` (a `.srv`), `service` (a `.srv` or a service struct of the project's own) |
+| `x-fw-types` | By kind, the types it takes: a type ID (and the types whose `.msg` form it is: `geometry_msgs/msg/TransformStamped` also takes `fw/TransformStamped`), or `params` (a FW_PARAMS structure), `message` (a `.msg`), `wire` (a type that can cross boxes), `srv` (a `.srv`), `service` (a `.srv` or a service struct of the project's own) |
+| `default` | The value when the key is not given, for an enum that has it among its values: the editor marks it as the default, and choosing it gives none. `ask` of `persist`, for example |
 
 ## Strict and incomplete
 

@@ -522,10 +522,6 @@ private:
                 return fail(
                     i.path, "",
                     "a ROS output's port options are not written by this fw yet; its QoS is the graph's (topics:)");
-            if (kind == "tf_output" && i.type != "geometry_msgs/msg/TransformStamped" &&
-                i.type != "tf2_msgs/msg/TFMessage")
-                return fail(i.path + "/type", "",
-                            "a TF output's ports are geometry_msgs/msg/TransformStamped or tf2_msgs/msg/TFMessage");
         }
         return true;
     }
@@ -888,22 +884,31 @@ private:
         // This project's own types (fw types): the header that declares one is included. What could not be read leaves
         // those types unknown, which does not compile, so it is not an error here.
         std::vector<std::string> unread;
-        std::set<std::string> in_process;  // the types with no .msg form (fw types: in-process)
+        std::map<std::string, std::string> wires{{"fw/File", ""}};  // the .msg each type crosses as; empty: none
         for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
             listed.insert(t.id);
             types.know(t);
-            if (t.wire.empty()) in_process.insert(t.id);
+            wires.emplace(t.id, t.wire);
         }
         canonical_types(r, types);
-        // A ROS topic carries a .msg: a type with no .msg form cannot cross it (register.hpp's all_wire)
-        if (boundary)
-            for (const auto* list : {&inputs, &outputs})
-                for (const auto& p : *list)
-                    if (in_process.count(p.type) || p.type == "fw/File")
-                        return fail(
-                            p.path + "/type", "",
-                            fmt("%s has no .msg form (fw types: in-process); a ROS topic carries a .msg, or a type registered with one",
-                                p.type.c_str()));
+        if (!boundary) return true;
+        // A ROS topic carries a .msg: a type with no .msg form cannot cross it (register.hpp's all_wire), and /tf has
+        // messages of its own (src/validate.cpp)
+        for (const auto* list : {&inputs, &outputs})
+            for (const auto& p : *list) {
+                const auto known = wires.find(p.type);
+                const std::string& wire = known == wires.end() ? p.type : known->second;
+                if (known != wires.end() && wire.empty())
+                    return fail(
+                        p.path + "/type", "",
+                        fmt("%s has no .msg form (fw types: in-process); a ROS topic carries a .msg, or a type registered with one",
+                            p.type.c_str()));
+                if (kind == "tf_output" && wire != "geometry_msgs/msg/TransformStamped" &&
+                    wire != "tf2_msgs/msg/TFMessage")
+                    return fail(p.path + "/type", "",
+                                "a TF output's ports are geometry_msgs/msg/TransformStamped or tf2_msgs/msg/TFMessage, "
+                                "or a type registered with one of them (fw/TransformStamped)");
+            }
         return true;
     }
 

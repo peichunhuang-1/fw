@@ -94,6 +94,9 @@ for o in (
 for o, d in schema["$defs"].items():
     for k, p in d.get("properties", {}).items():
         check("description" in p and "x-fw-clause" in p, f"{o}.{k} has its notes")
+        for v, note in p.get("x-fw-values", {}).items():
+            if "enum" in p and ("x-fw-kinds" in note or "x-fw-when" in note):
+                check(v not in p["description"], f"{o}.{k}: its text names {v}, which not every block can have: {p}")
         if o == "spec":
             check(set(p["x-fw-kinds"]) <= set(schema["x-fw-kinds"]), f"spec.{k}'s kinds are kinds")
 check(schema["$defs"]["spec"]["required"] == ["fw_spec", "kind", "name"], "a spec must have fw_spec, kind and name")
@@ -163,7 +166,17 @@ cases = [
         "/inputs/0/type/cpp",
         "a type's C++ is one line",
     ),
-    (spec("algorithm", "X", inputs=[{"name": "a", "type": {"id": ""}}]), "/inputs/0/type/id", "no type is given"),
+    # ... and one not chosen yet: what there is to choose
+    (
+        spec("algorithm", "X", inputs=[{"name": "a", "type": {"id": ""}}]),
+        "/inputs/0/type/id",
+        "choose the type it reads",
+    ),
+    (spec("driver", "X", params={"id": ""}), "/params/id", "choose its parameters' structure"),
+    (spec("ros_service_out", "X", srv={"id": ""}), "/srv/id", "choose the service type"),
+    (spec("type", "X", wire={"id": ""}), "/wire/id", "choose the .msg it crosses boxes as"),
+    (spec("type", "X", view={"msg": {"id": ""}, "fn": "f"}), "/view/msg/id", "choose the .msg a tap records"),
+    (spec("type", "X", fields=[{"name": "a", "type": {"id": ""}}]), "/fields/0/type/id", "choose the member's type"),
     (
         spec("ros_service_out", "X", srv={"id": "std_srvs/srv/Trigger", "cpp": "Trigger"}),
         "/srv/cpp",
@@ -1425,6 +1438,7 @@ rules = [
         "/inputs/0/type",
         "a TF output's ports are",
     ),
+    (spec("tf_output", "X", inputs=[{"name": "a", "type": T("fw/Pose")}]), "/inputs/0/type", "a TF output's ports are"),
     (
         spec("ros_input", "X", outputs=[{"name": "o", "type": T("fw/float64")}]),
         "/outputs/0/type",
@@ -1797,6 +1811,12 @@ check(
     and out["derived"]["signatures"] == {"site_db_ok": "std::string site_db_ok(const std::filesystem::path& file)"},
     f"a file validator: {out}",
 )
+for name, snake in (("RunDb", "run_db"), ("IMULog.v2", "imu_log_v2")):
+    code, out = checked(spec("file_validator", name), p)
+    check(
+        (out["spec"]["file"], out["spec"]["function"]) == (f"types/{snake}_validator.cpp", f"{snake}_ok"),
+        f"a file validator's file and function are in snake case, as the others': {out}",
+    )
 # Fields (fw_spec 1.2): any FieldType, a list's value as a JSON array; a spelling stays only where
 # it is not fw's, and one that has a FieldType is given it, as fw spec show gives them
 FIELDS = [
@@ -3031,10 +3051,13 @@ SORTS = {
     "params": "proj::NotesParams",
     "in_process": "proj/NotesType",
     "tf": "tf2_msgs/msg/TFMessage",
+    "adapted": "fw/Imu",
+    "adapted_tf": "fw/TransformStamped",
 }
+WIRES = {t["id"]: t["wire"] for t in json.loads(run("types", "--json", cwd=p).stdout)["types"]}
 TAKEN = {
     "message": ("message", "tf"),
-    "wire": ("message", "tf"),
+    "wire": ("message", "tf", "adapted", "adapted_tf"),
     "srv": ("srv",),
     "service": ("srv",),
     "params": ("params",),
@@ -3075,7 +3098,7 @@ for (obj, key), places in {
         for sort, tid in SORTS.items():
             if sort == "srv" and "wire" in takes:
                 continue  # a service is not a port's type: fw types does not list it as one, and fw warns
-            can = tid in takes or any(sort in TAKEN.get(t, ()) for t in takes)
+            can = tid in takes or WIRES.get(tid) in takes or any(sort in TAKEN.get(t, ()) for t in takes)
             agrees(can, kind, where, f"{obj}.{key} = {tid} ({sort}) on a {kind}", **rest(T(tid)))
 for obj, d in schema["$defs"].items():
     for key, prop in d.get("properties", {}).items():
@@ -3099,6 +3122,14 @@ for tid in notes("resource", "type")["x-fw-values"]:
     check(bool(listed) and tid not in listed, f"fw types does not list {tid}")
     res = {"name": "m", "type": T(tid), "access": "read"}
     agrees(True, "algorithm", "/resources/0", f"a resource of {tid}", inputs=[IN2[0]], resources=[res])
+# What fw takes a choice for when none is given: the schema's default of it
+FIELD = {"name": "x", "type": "float64", "group": "g"}
+_, out = checked(spec("params", "Notes", fields=[FIELD], groups=[{"name": "g"}]), p)
+given = out["spec"]["groups"][0]["persist"]
+check(
+    notes("group", "persist").get("default") == given,
+    f"a group's persist by default: {given}, {notes('group', 'persist')}",
+)
 # A count is at least 1, and the schema says so of each: an editor takes no other number
 COUNTS = {
     ("output", "stream"): ("/outputs/0/stream", lambda n: {"outputs": [{"name": "o", "type": F, "stream": n}]}),

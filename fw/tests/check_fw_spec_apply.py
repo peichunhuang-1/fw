@@ -1381,6 +1381,15 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         ok, err = compiles(fv_path, p_st)
         check(ok, f"file_validator failed to compile: {err}")
 
+    # ... and a spec that does not name the function keeps the file's, whatever fw would name it
+    fv_before = fv_path.read_text(encoding="utf-8")
+    del fv_spec["function"]
+    sr_fv = run("spec", "apply", f"{fv_rel}#map_v1", "--json", cwd=p_st, stdin=json.dumps(fv_spec))
+    check(
+        json.loads(sr_fv.stdout)["level"] == "auto" and fv_path.read_text(encoding="utf-8") == fv_before,
+        f"a file_validator's function that the spec leaves out stays: {sr_fv.stdout}",
+    )
+
     # 21) fw scaffold --spec - --edits --json --stdin-files: writes nothing, gives the files to create and the build edits
     p_sc = make_project("scaffold_edits_2b3")
     unsaved_cmake = (p_sc / "CMakeLists.txt").read_text(encoding="utf-8") + "\n# unsaved comment\n"
