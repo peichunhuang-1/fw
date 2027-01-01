@@ -17,7 +17,9 @@
   "extensionKind": [
     "workspace"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onWebviewPanel:fw.specEditor"
+  ],
   "contributes": {
     "keybindings": [
       {

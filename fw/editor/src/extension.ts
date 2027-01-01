@@ -8,7 +8,8 @@ import { NewProject } from "./new_project";
 import { exportPackage } from "./package_export";
 import type { OpenSpecEditorArgs } from "./spec_codelens";
 import { SpecCodeLensProvider } from "./spec_codelens";
-import { SpecEditorManager } from "./spec_editor";
+import { SPEC_VIEW_TYPE, SpecEditorManager } from "./spec_editor";
+import { inTestReach } from "./testing";
 import { TreeEditor } from "./tree_editor";
 import { showTypeDoc, TYPE_DOC_SCHEME, TypeDocProvider } from "./type_doc";
 
@@ -43,6 +44,7 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.window.registerCustomEditorProvider(TREE_VIEW_TYPE, editor.trees, {
       supportsMultipleEditorsPerDocument: true,
     }),
+    vscode.window.registerWebviewPanelSerializer(SPEC_VIEW_TYPE, specEditor),
     vscode.languages.registerCodeLensProvider(
       [
         { scheme: "file", language: "cpp" },
@@ -156,5 +158,5 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.newGraph", () => editor.newGraph()),
     vscode.commands.registerCommand("fw.newProject", () => editor.newProject?.run()),
   );
-  return context.extensionMode === vscode.ExtensionMode.Test ? editor : undefined;
+  return inTestReach(context) ? editor : undefined;
 }

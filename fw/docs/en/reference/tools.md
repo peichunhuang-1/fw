@@ -116,6 +116,14 @@ Blocks and types are created, and existing registrations changed, on one page. W
 
 With an error, nothing can be created. With warnings only, it can: they are what is not decided yet, which fw writes as names beginning with `TODO_`, to be changed before it compiles. `Create` only writes the files, and for a block asks whether to build; `Create & Build` builds at once. A block created from the canvas is placed in the graph once it is built, and the ROS boundary and an mcap driver ask for their bindings first.
 
+What is not created (or not applied) yet is kept by the editor in VS Code's workspace state, not in the project:
+
+- **When the window reloads, or VS Code crashes and is opened again**, the tab is back with what it held, less the changes of the last second at most. About a tab that VS Code had no time to write down, the editor asks when it next starts (when a graph is opened, for example) whether to open it again; after seven days it is dropped.
+- **Closing such a tab** asks at once after it closed: `Keep Editing` opens it again as it was, `Discard` drops it.
+- **When only the extensions restart** (`Restart Extensions`), the tabs VS Code leaves no longer respond: close them, and the editor asks whether to open them again.
+
+The tab of a block that was created already comes back as its `Edit block…`; if the block was not in the graph yet, drag it in from the palette once it is built.
+
 #### The Handlers table
 
 Each row is a handler, with the signature fw writes; each column is a port.

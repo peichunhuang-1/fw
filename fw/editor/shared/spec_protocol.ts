@@ -1,6 +1,7 @@
 // Shared protocol and schema types between the extension host and the spec editor webview.
 // Pure TypeScript: no Node or VS Code imports so both extension host and browser webview can share it.
 import type { FilePlugin } from "./input_source";
+import type { PortList } from "./spec_model";
 
 export const SPEC_MAJOR = 1;
 export const SPEC_MINOR = 3;
@@ -336,6 +337,18 @@ export interface RobotHardwareCandidate {
 
 export type SpecEditorMode = "symbol" | "type";
 
+// What the inline "New type…" page makes a type for
+export type SubViewTarget = { label: string; kinds: SpecKind[] } & (
+  { list: PortList; index: number; key: "type" | "srv" } | { list: null; key: "params" }
+);
+
+// What a tab holds and no file has: of a new block all of it once it is changed, of an edit the block as it is to be
+// (its ports with the names they came with, spec_edit_model.ts)
+export interface SpecDraft {
+  spec: Record<string, unknown>;
+  newType?: { target: SubViewTarget; spec: Record<string, unknown> }; // the "New type…" page that is open over it
+}
+
 export type SpecProbe =
   | { action: "count"; selector: string }
   | { action: "text"; selector: string }
@@ -383,6 +396,7 @@ export type ToSpecWebview =
       readOnly?: boolean;
       readOnlyReason?: string | null;
       fromManifest?: boolean;
+      draft?: SpecDraft | null; // the tab is opened again: what it held
     }
   | {
       type: "reloaded";
@@ -449,7 +463,7 @@ export type FromSpecWebview =
   | { type: "previewApply"; seq: number; spec: Record<string, unknown>; renames?: SpecRenamePair[] }
   | { type: "apply"; spec: Record<string, unknown>; renames?: SpecRenamePair[]; buildAfter: boolean }
   | { type: "reloadFromSource" }
-  | { type: "dirtyState"; dirty: boolean }
+  | { type: "draft"; draft: SpecDraft | null } // after every change; null: nothing that is not in a file
   | { type: "create"; spec: Record<string, unknown>; buildAfter: boolean; subView?: boolean }
   | { type: "createParamsYaml"; spec: Record<string, unknown> }
   | { type: "refreshTypes" }

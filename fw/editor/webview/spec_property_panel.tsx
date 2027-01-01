@@ -20,21 +20,16 @@ import type {
   SourcePos,
   SpecCheckResult,
   SpecHandlerItem,
-  SpecKind,
   SpecProblem,
   SpecServiceRow,
   SpecTypeRow,
+  SubViewTarget,
 } from "../shared/spec_protocol";
 import type { SchemaFieldDescriptor, SpecContext } from "../shared/spec_schema";
 import { fitItem, itemFields, kindNote, kindsToMake, schemaFieldsFor, valueNote, withKey } from "../shared/spec_schema";
 import { FieldShell, NameInput, SchemaFieldControl, SearchableSelect } from "./spec_widgets";
 
 type Spec = Record<string, unknown>;
-
-// What the inline "New type…" page makes a type for
-export type SubViewTarget = { label: string; kinds: SpecKind[] } & (
-  { list: PortList; index: number; key: "type" | "srv" } | { list: null; key: "params" }
-);
 
 const PORT_TITLES: Record<PortList, string> = {
   inputs: "Input",

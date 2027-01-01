@@ -1,0 +1,13 @@
+{
+  "name": "fw-restart-test",
+  "publisher": "fw",
+  "version": "0.0.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./index.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ]
+}

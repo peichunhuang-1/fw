@@ -693,6 +693,89 @@ FW_HARDWARE(ws_pkg::GivenWheels, FIELD(radius, UNIT("m")))
     }
   });
 
+  test("a tab closed with what no file has asks first: kept, it is there as it was; discarded or created, it is gone", async () => {
+    const api = await editorApi();
+    const manager = api.specEditor!;
+    const { discards } = manager;
+    const asked: string[] = [];
+    let answer = false;
+    manager.discards = async (what, detail) => {
+      asked.push(`${what}. ${detail}`);
+      return answer;
+    };
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const shows = (
+      session: SpecEditorSession,
+      what: string,
+      testId: string,
+      want: unknown,
+      action: "value" | "count",
+    ) =>
+      until(
+        what,
+        () => session.probe({ action, selector: at(testId) }),
+        (v) => v === want,
+      );
+    const name = (session: SpecEditorSession, value: string) =>
+      session.probe({ action: "input", selector: at("name-input"), value });
+    try {
+      const untouched = await openSymbolEditor(api);
+      untouched.panel.dispose();
+      await settled();
+      assert.deepEqual(asked, [], "nothing was changed");
+
+      const first = await openSymbolEditor(api);
+      await name(first, "Halfway");
+      await first.probe({ action: "click", selector: at("add-input") });
+      await first.probe({ action: "select", selector: at("prop-input-type-select"), value: "__new__" });
+      await shows(first, "the New type page", "subview-bar", 1, "count");
+      assert.equal(first.unsaved?.newType, undefined, "it is as it started");
+      await name(first, "HalfPose");
+      await until("known at once", () => first.unsaved?.newType?.spec.name === "HalfPose");
+      first.panel.dispose();
+      const again = (await until(
+        "open again",
+        () => manager.lastSession,
+        (s) => s !== null && s !== first,
+      ))!;
+      assert.deepEqual(asked, ["the new algorithm 'Halfway'. It is not created: no file has it."]);
+      assert.equal(again.tell, first.tell, "it tells who opened the first");
+      await shows(again, "the New type page, as it was", "name-input", "HalfPose", "value");
+      await again.probe({ action: "click", selector: at("btn-subview-back") });
+      await shows(again, "the block under it", "name-input", "Halfway", "value");
+      assert.equal(await again.probe({ action: "count", selector: at("pin-in-0") }), 1);
+      await until(
+        "fw's answer for it",
+        () => again.probe({ action: "text", selector: at("preview-code") }),
+        (t) => /FW_REGISTER_ALGORITHM\(Halfway/.test(String(t)),
+      );
+      answer = true;
+      again.panel.dispose();
+      await until("asked again", () => asked.length === 2);
+      await settled();
+      assert.equal(manager.lastSession, null, "gone");
+
+      const whole = await openSymbolEditor(api);
+      await name(whole, "WholeBlock");
+      await whole.probe({ action: "click", selector: at("add-input") });
+      await until(
+        "it can be created",
+        () => whole.probe({ action: "text", selector: at("preview-code") }),
+        (t) => /FW_REGISTER_ALGORITHM\(WholeBlock,\s*INPUTS/.test(String(t)),
+      );
+      createdFiles.push(path.join(root, "algorithms/WholeBlock"));
+      await whole.probe({ action: "click", selector: at("btn-create") });
+      await shows(whole, "created", "created-banner", 1, "count");
+      await until("a file has it", () => whole.unsaved === null);
+      assert.equal(whole.kept.options.editTarget, "algorithms/WholeBlock/WholeBlock.cpp#WholeBlock");
+      whole.panel.dispose();
+      await settled();
+      assert.equal(asked.length, 2, "nothing to ask");
+    } finally {
+      manager.discards = discards;
+    }
+  });
+
   // The table is the spec over fw's last answer, the code is fw's alone: they agree after every step, in any order
   test("the Handlers table says what the code registers, whatever is added, removed and renamed", async () => {
     const session = await openSymbolEditor(await editorApi());
@@ -1496,6 +1579,90 @@ suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
       assert.equal(session!.cspViolations.length, 0);
     } finally {
       session!.panel.dispose();
+    }
+  });
+
+  test("a closed edit that is not applied comes back with its renames, and says when its file has changed since", async () => {
+    const manager = (await editorApi()).specEditor!;
+    const { discards } = manager;
+    const rel = "algorithms/offset.cpp";
+    const inputs = ['("in_x", double, trigger)', '("bias", double, latest)'];
+    const write = (registered: string) =>
+      fs.writeFileSync(path.join(proj, rel), `#include <fw/fw.hpp>\n${registered}`, "utf8");
+    const one = `void Offset(const double& in_x, double& out_y) { out_y = in_x; }
+FW_REGISTER_ALGORITHM(Offset, INPUTS(${inputs[0]}), OUTPUTS(("out_y", double)));
+`;
+    const two = `void Offset(const double& in_x, const double& bias, double& out_y) { out_y = in_x + bias; }
+FW_REGISTER_ALGORITHM(Offset, INPUTS(${inputs.join(", ")}), OUTPUTS(("out_y", double)));
+`;
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const asked: string[] = [];
+    const told: string[] = [];
+    // Closes the tab while its file is changed to `text`, and goes on with it
+    const closeAndKeep = async (session: SpecEditorSession, text: string): Promise<SpecEditorSession> => {
+      manager.discards = async (what, detail) => {
+        asked.push(`${what}. ${detail}`);
+        write(text);
+        return false;
+      };
+      session.panel.dispose();
+      const next = await until(
+        "open again",
+        () => manager.lastSession,
+        (s) => s !== null && s !== session,
+      );
+      await until("ready", () => next!.isReady);
+      return next!;
+    };
+    const renamed = (session: SpecEditorSession) =>
+      until(
+        "the rename, of what the file has",
+        () => session.probe({ action: "text", selector: at("diff-code") }),
+        (t) => /-.*in_x.*\+.*\braw\b/s.test(String(t)),
+      );
+    const changed = (session: SpecEditorSession) =>
+      session.probe({ action: "count", selector: at("external-change-banner") });
+    write(one);
+    let session = manager.openEditTarget(proj, `${rel}#Offset`);
+    session.tell = (m) => void told.push(m);
+    try {
+      await until("ready", () => session.isReady);
+      await session.probe({ action: "click", selector: at("pin-in-0") });
+      await session.probe({ action: "input", selector: at("prop-input-name"), value: "raw" });
+      await renamed(session);
+
+      session = await closeAndKeep(session, one);
+      await renamed(session);
+      assert.equal(await changed(session), 0, "the file is as it was");
+
+      session = await closeAndKeep(session, two);
+      await until(
+        "the file is another",
+        () => changed(session),
+        (n) => n === 1,
+      );
+      assert.equal(await session.probe({ action: "text", selector: at("name-text") }), "Offset");
+      await session.probe({ action: "click", selector: at("btn-reload-source") });
+      await until(
+        "the file's inputs",
+        () => session.probe({ action: "count", selector: '[data-testid^="pin-in-"]' }),
+        (n) => n === 2,
+      );
+      await until("nothing of its own", () => session.unsaved === null);
+
+      // An edit that its file does not take any more
+      await session.probe({ action: "click", selector: at("remove-input-1") });
+      await until("a change", () => session.unsaved !== null);
+      assert.deepEqual(told, []);
+      session = await closeAndKeep(session, "#define PORTS INPUTS()\nFW_REGISTER_ALGORITHM(Offset, PORTS);\n");
+      assert.match(told.join(), /^Cannot go on with the changes to 'Offset': .*PORTS/);
+      assert.equal(session.unsaved, null);
+      assert.equal(await session.probe({ action: "attr", selector: ".se-root", name: "data-readonly" }), "true");
+      assert.deepEqual([...new Set(asked)], ["the changes to 'Offset'. They are not applied: no file has them."]);
+    } finally {
+      manager.discards = discards;
+      session.panel.dispose();
+      fs.rmSync(path.join(proj, rel));
     }
   });
 

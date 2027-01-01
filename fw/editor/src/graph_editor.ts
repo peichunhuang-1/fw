@@ -143,6 +143,7 @@ import {
   subgraphPaletteItems,
 } from "./subgraph_files";
 import { graphToSubgraph, isSubgraphFile, SUBGRAPH_BOX, subgraphToGraph } from "./subgraph_view";
+import { inTestReach } from "./testing";
 import type { TreeEditor } from "./tree_editor";
 import { treeRelative } from "./tree_editor";
 import {
@@ -3566,7 +3567,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
       `img-src ${webview.cspSource} data:`,
     ].join("; ");
     const file = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(dist, name));
-    const testing = this.context.extensionMode === vscode.ExtensionMode.Test;
+    const testing = inTestReach(this.context);
     return `<!doctype html>
 <html lang="en">
 <head>

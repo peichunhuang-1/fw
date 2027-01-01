@@ -10,9 +10,9 @@ import { defaultSpecForKind } from "../shared/spec_model";
 import type {
   FromSpecWebview,
   LibraryGroupId,
-  RobotHardwareCandidate,
   SourcePos,
   SpecApplyResult,
+  SpecDraft,
   SpecEditorMode,
   SpecKind,
   SpecProbe,
@@ -38,23 +38,15 @@ import { buildNeeds } from "./new_block";
 import { paramsConfigYamlFromSpec } from "./params_template";
 import { collectUnsavedProjectFiles, isUnderProjectRoot, normalizeProjectRel } from "./spec_client";
 import { resolveSafeProjectPath } from "./spec_edits_pure";
+import type { KeptTab, SpecTabOptions } from "./spec_tabs";
+import { draftInWords, SpecTabs } from "./spec_tabs";
 import { applySpecPlan, renameLayoutText, snapshotOpenProjectDocs } from "./spec_workspace_edit";
+import { inTestReach } from "./testing";
 
-const SPEC_VIEW_TYPE = "fw.specEditor";
+export const SPEC_VIEW_TYPE = "fw.specEditor";
 
-export interface OpenSpecOptions {
-  root: string;
-  mode: SpecEditorMode;
-  initialKind?: SpecKind;
-  initialSpec?: Record<string, unknown>;
-  title?: string;
+export interface OpenSpecOptions extends SpecTabOptions {
   viewColumn?: vscode.ViewColumn;
-  robotHardware?: RobotHardwareCandidate[];
-  // 2b.5 edit mode / read-only manifest view options
-  editTarget?: string;
-  fallbackManifest?: ManifestBlock;
-  readOnlyReason?: string;
-  externalSource?: { file: string; line: number };
   onCreated?: (spec: Record<string, unknown>, result: SpecScaffoldResult) => void | Promise<void>;
   onApplied?: (spec: Record<string, unknown>, plan: SpecApplyResult) => void | Promise<void>;
   onBuilt?: (spec: Record<string, unknown>, result: SpecScaffoldResult) => void | Promise<void>;
@@ -62,9 +54,22 @@ export interface OpenSpecOptions {
   firstEnv?: () => Promise<NodeJS.ProcessEnv | string>;
 }
 
+function toKeep(options: OpenSpecOptions): SpecTabOptions {
+  const { viewColumn: _at, onCreated: _c, onApplied: _a, onBuilt: _b, onError: _e, firstEnv: _f, ...kept } = options;
+  return kept;
+}
+
+// A tab that is opened again, by its ID: in the panel VS Code gives back with the window, or in one of its own
+interface TabAgain {
+  id: string;
+  tab: Pick<KeptTab, "draft" | "source">;
+  panel?: vscode.WebviewPanel;
+}
+
 const PROBE_TIMEOUT_MS = 10_000;
 const INIT_TYPES_WAIT_MS = 250;
 const RELOAD_DEBOUNCE_MS = 250;
+const TABS_SETTLE_MS = 1_000;
 
 interface LoadedEditState {
   mode: SpecEditorMode;
@@ -78,6 +83,7 @@ interface LoadedEditState {
 }
 
 export class SpecEditorSession {
+  readonly id: string; // the page has it too, and VS Code gives it back with the panel
   readonly panel: vscode.WebviewPanel;
   readonly cspViolations: string[] = [];
   readonly pageErrors: string[] = []; // what the page could not draw, or threw (fw/shared/page_guard.tsx)
@@ -93,8 +99,12 @@ export class SpecEditorSession {
   // Edit-mode state
   private editSourceFile: string | null = null;
   private editSourceLine = 1;
-  private webviewDirty = false;
   private applying = false;
+  // What the page holds and no file has; and, of an edit, the spec of the file that it is a change of
+  private draft: SpecDraft | null;
+  private source: string | undefined;
+  private made: { target: string; name: string } | null = null; // the block it has created
+  private column: vscode.ViewColumn | undefined;
   private reloadTimer: NodeJS.Timeout | undefined;
   private disposables: vscode.Disposable[] = [];
 
@@ -125,21 +135,28 @@ export class SpecEditorSession {
     private readonly context: vscode.ExtensionContext,
     private readonly editor: GraphEditor,
     readonly options: OpenSpecOptions,
+    private readonly onChange: (session: SpecEditorSession) => void, // of what there is to keep
     private readonly onClose: (session: SpecEditorSession) => void,
+    again?: TabAgain,
   ) {
+    this.id = again?.id ?? crypto.randomUUID();
+    this.draft = again?.tab.draft ?? null;
+    this.source = again?.tab.source;
     const dist = vscode.Uri.joinPath(context.extensionUri, "dist");
     const title = options.title ?? (options.mode === "symbol" ? "New Block" : "New Type");
-    this.panel = vscode.window.createWebviewPanel(
-      SPEC_VIEW_TYPE,
-      title,
-      options.viewColumn ?? vscode.ViewColumn.Active,
-      {
-        enableScripts: true,
+    const page = { enableScripts: true, localResourceRoots: [dist] };
+    this.panel =
+      again?.panel ??
+      vscode.window.createWebviewPanel(SPEC_VIEW_TYPE, title, options.viewColumn ?? vscode.ViewColumn.Active, {
+        ...page,
         retainContextWhenHidden: true,
-        localResourceRoots: [dist],
-      },
-    );
+      });
+    // One that VS Code gives back has those it had when the window ended
+    this.panel.title = title;
+    this.panel.webview.options = page;
     this.panel.webview.html = this.renderHtml(this.panel.webview, dist);
+    this.column = this.panel.viewColumn;
+    this.panel.onDidChangeViewState(() => (this.column = this.panel.viewColumn));
     this.panel.webview.onDidReceiveMessage((msg: FromSpecWebview) => {
       void this.handleMessage(msg);
     });
@@ -172,6 +189,26 @@ export class SpecEditorSession {
 
   get editKey(): string | null {
     return this.options.editTarget ? `${this.options.root}::${this.options.editTarget}` : null;
+  }
+
+  // What would be lost with the tab
+  get unsaved(): SpecDraft | null {
+    return this.draft;
+  }
+
+  // What opens the tab again. One that has created its block, and holds nothing since, is an edit of that block.
+  get kept(): Omit<KeptTab, "at"> {
+    const { options, draft, source, made } = this;
+    if (!made || draft) return { options: toKeep(options), draft, source };
+    const { root, mode } = options;
+    return { options: { root, mode, editTarget: made.target, title: `Edit ${made.name}` }, draft: null };
+  }
+
+  // A tab in this one's place, for who opened this one
+  openedAgain(open: (options: OpenSpecOptions, again: TabAgain) => SpecEditorSession): SpecEditorSession {
+    const { tell, confirmBuild, build, openFile, id, draft, source } = this;
+    const next = open({ ...this.options, viewColumn: this.column }, { id, tab: { draft, source } });
+    return Object.assign(next, { tell, confirmBuild, build, openFile });
   }
 
   dispose() {
@@ -207,7 +244,7 @@ export class SpecEditorSession {
       "frame-ancestors 'none'",
     ].join("; ");
     const file = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(dist, name));
-    const testing = this.context.extensionMode === vscode.ExtensionMode.Test;
+    const testing = inTestReach(this.context);
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -216,7 +253,7 @@ export class SpecEditorSession {
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <link rel="stylesheet" href="${file("spec_editor.css")}">
 </head>
-<body${testing ? " data-probe" : ""}>
+<body data-tab="${this.id}"${testing ? " data-probe" : ""}>
 <div id="root"></div>
 <script nonce="${nonce}" src="${file("spec_editor.js")}"></script>
 </body>
@@ -301,8 +338,9 @@ export class SpecEditorSession {
       await this.reloadFromSource();
       return;
     }
-    if (msg.type === "dirtyState") {
-      this.webviewDirty = msg.dirty;
+    if (msg.type === "draft") {
+      this.draft = msg.draft;
+      this.onChange(this);
       return;
     }
     if (msg.type === "refreshTypes") {
@@ -332,7 +370,7 @@ export class SpecEditorSession {
     this.reloadTimer = setTimeout(() => {
       this.reloadTimer = undefined;
       if (this.disposed || this.applying) return;
-      if (this.webviewDirty) {
+      if (this.draft) {
         if (this.editSourceFile) this.post({ type: "externalChange", file: this.editSourceFile });
       } else {
         void this.reloadFromSource();
@@ -428,7 +466,8 @@ export class SpecEditorSession {
     const ac = new AbortController();
     const loaded = await this.loadEditTargetFromShow(env, ac.signal);
     if (!loaded || this.disposed) return;
-    this.webviewDirty = false;
+    this.draft = null;
+    this.source = JSON.stringify(loaded.spec);
     this.post({
       type: "reloaded",
       spec: loaded.spec,
@@ -516,6 +555,12 @@ export class SpecEditorSession {
       const nm = typeof initialSpec.name === "string" && initialSpec.name ? initialSpec.name : "Block";
       this.panel.title = loadedEdit.readOnly ? `${nm} (Read-only)` : `Edit ${nm}`;
     }
+    if (this.draft && loadedEdit?.readOnly) {
+      this.tell(`Cannot go on with ${draftInWords(this.options, this.draft)}: ${loadedEdit.readOnlyReason}`);
+      this.draft = null;
+    }
+    const before = this.source;
+    if (loadedEdit) this.source = JSON.stringify(loadedEdit.spec);
 
     this.post({
       type: "init",
@@ -535,7 +580,10 @@ export class SpecEditorSession {
       readOnly: loadedEdit?.readOnly ?? false,
       readOnlyReason: loadedEdit?.readOnlyReason ?? null,
       fromManifest: loadedEdit?.fromManifest ?? false,
+      draft: this.draft,
     });
+    if (this.draft && before !== this.source && this.editSourceFile)
+      this.post({ type: "externalChange", file: this.editSourceFile });
     this.ready = true;
 
     if (!typesResolvedInInit) {
@@ -548,9 +596,7 @@ export class SpecEditorSession {
       if (this.disposed || ac.signal.aborted || !manifest) return;
       this.post({ type: "plugins", plugins: filePlugins(manifest.blocks.values()) });
     });
-    if (!loadedEdit?.readOnly) {
-      await this.runCheck(0, initialSpec, []);
-    }
+    if (!loadedEdit?.readOnly && !this.draft) await this.runCheck(0, initialSpec, []); // of a draft the page asks for it
   }
 
   private async runCheck(
@@ -680,7 +726,7 @@ export class SpecEditorSession {
       }
       if (!appliedPlan) return;
 
-      this.webviewDirty = false;
+      this.draft = null;
       this.editor.specClient.invalidateTypes();
       this.editor.library?.refresh();
 
@@ -688,6 +734,7 @@ export class SpecEditorSession {
       const reloaded = await this.loadEditTargetFromShow(env, new AbortController().signal);
       const nextSpec = reloaded?.spec ?? spec;
       const nextWhere = reloaded?.where ?? {};
+      this.source = JSON.stringify(nextSpec);
       this.post({
         type: "applied",
         edited: appliedEdited,
@@ -795,6 +842,8 @@ export class SpecEditorSession {
       this.post({ type: "created", result: appliedResult, spec, subView: true });
       return;
     }
+    const [first] = appliedResult.wrote;
+    if (first) this.made = { target: `${first}#${String(spec.name)}`, name: String(spec.name) };
     this.post({ type: "created", result: appliedResult, spec, subView: false });
 
     await this.options.onCreated?.(spec, appliedResult);
@@ -900,14 +949,45 @@ export class SpecEditorSession {
   }
 }
 
-export class SpecEditorManager implements vscode.Disposable {
+// A tab's page ends with the window, and VS Code asks nothing before it closes one: the tabs are kept here
+// (spec_tabs.ts), to be opened again with the window, and after a tab is closed with what no file has.
+export class SpecEditorManager implements vscode.Disposable, vscode.WebviewPanelSerializer {
   private readonly openSessions = new Set<SpecEditorSession>();
   private lastOpened: SpecEditorSession | null = null;
+  private readonly tabs: SpecTabs;
+  private readonly notBack: Set<string>; // the tabs of the last window that are not open in this one
+  private readonly tabListeners: vscode.Disposable[] = [];
+  private settling: NodeJS.Timeout | undefined;
+  private stopping = false;
+
+  // What is asked of the user. Tests answer in their place: VS Code refuses a dialog there.
+  discards = async (what: string, detail: string): Promise<boolean> => {
+    const keep: vscode.MessageItem = { title: "Keep Editing", isCloseAffordance: true };
+    const discard: vscode.MessageItem = { title: "Discard" };
+    const asked = await vscode.window.showWarningMessage(`Discard ${what}?`, { modal: true, detail }, keep, discard);
+    return asked?.title === discard.title;
+  };
+  opensLost = async (what: string): Promise<boolean | undefined> => {
+    const asked = await vscode.window.showWarningMessage(`VS Code stopped before ${what}.`, "Open Again", "Discard");
+    return asked && asked === "Open Again";
+  };
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly editor: GraphEditor,
-  ) {}
+  ) {
+    this.tabs = new SpecTabs(context.workspaceState, (e) =>
+      editor.log.appendLine(`the block editor's tabs are not kept: ${String(e)}`),
+    );
+    this.notBack = new Set(this.tabs.ids());
+    if (this.notBack.size === 0) return;
+    const settle = () => this.settle();
+    this.tabListeners.push(
+      vscode.window.tabGroups.onDidChangeTabs(settle),
+      vscode.window.tabGroups.onDidChangeTabGroups(settle),
+    );
+    this.settle();
+  }
 
   get sessions(): SpecEditorSession[] {
     return [...this.openSessions];
@@ -917,14 +997,75 @@ export class SpecEditorManager implements vscode.Disposable {
     return this.lastOpened;
   }
 
-  open(options: OpenSpecOptions): SpecEditorSession {
-    const session = new SpecEditorSession(this.context, this.editor, options, (closed) => {
-      this.openSessions.delete(closed);
-      if (this.lastOpened === closed) this.lastOpened = null;
-    });
+  open(options: OpenSpecOptions, again?: TabAgain): SpecEditorSession {
+    const keep = (s: SpecEditorSession) => this.tabs.keep(s.id, s.kept);
+    const closed = (s: SpecEditorSession) => void this.closed(s);
+    const session = new SpecEditorSession(this.context, this.editor, options, keep, closed, again);
     this.openSessions.add(session);
     this.lastOpened = session;
+    this.notBack.delete(session.id);
+    keep(session);
     return session;
+  }
+
+  // The tab is gone by now: kept, it is opened again as it was
+  private async closed(session: SpecEditorSession): Promise<void> {
+    this.openSessions.delete(session);
+    if (this.lastOpened === session) this.lastOpened = null;
+    if (this.stopping) return; // it comes back with the window
+    const { unsaved, options } = session;
+    const detail = options.editTarget
+      ? "They are not applied: no file has them."
+      : "It is not created: no file has it.";
+    if (!unsaved || (await this.discards(draftInWords(options, unsaved), detail))) this.tabs.drop(session.id);
+    else session.openedAgain((again, tab) => this.open(again, tab));
+  }
+
+  // ---- The tabs of the last window ----
+
+  // VS Code gives a tab back when it is first shown
+  async deserializeWebviewPanel(panel: vscode.WebviewPanel, state: unknown): Promise<void> {
+    const id = String((state as { tab?: unknown } | undefined)?.tab);
+    const tab = this.tabs.get(id);
+    const there = this.sessions.find((s) => s.id === id); // opened anew before this one was shown
+    if (tab && !there) {
+      this.open(tab.options, { id, tab, panel });
+      return;
+    }
+    const { title } = panel;
+    panel.dispose();
+    there?.reveal();
+    if (tab !== null) return;
+    this.tabs.drop(id);
+    void vscode.window.showWarningMessage(
+      `The tab '${title}' cannot be opened again: another version of the fw editor kept it, and this one cannot read it.`,
+    );
+  }
+
+  // VS Code may stop before it wrote down its last tabs. Which are lost is known once it has none of ours left that it
+  // did not give back: a tab it has not shown yet is not lost. It is asked when the tabs have stood still for a while,
+  // since a new tab is among them a little after its session.
+  private settle() {
+    clearTimeout(this.settling);
+    this.settling = setTimeout(() => {
+      const there = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter(isSpecTab).length;
+      if (vscode.window.tabGroups.all.length === 0 || there > this.openSessions.size) return;
+      this.forgetListeners();
+      for (const { id, tab, draft } of this.tabs.lost(this.notBack)) void this.askAboutLost(id, tab, draft);
+      this.notBack.clear();
+    }, TABS_SETTLE_MS);
+  }
+
+  private async askAboutLost(id: string, tab: KeptTab, draft: SpecDraft): Promise<void> {
+    const what = draftInWords(tab.options, draft);
+    const opens = await this.opensLost(tab.options.editTarget ? `${what} were applied` : `${what} was created`);
+    if (opens) this.open(tab.options, { id, tab });
+    else if (opens === false) this.tabs.drop(id);
+    // Not answered: asked again with the next window
+  }
+
+  private forgetListeners() {
+    for (const l of this.tabListeners.splice(0)) l.dispose();
   }
 
   openNewBlock(root: string, extra?: Partial<Omit<OpenSpecOptions, "root" | "mode">>): SpecEditorSession {
@@ -964,6 +1105,12 @@ export class SpecEditorManager implements vscode.Disposable {
         return s;
       }
     }
+    // A tab of the last window that was not shown yet: this one takes its place
+    for (const id of this.notBack) {
+      const tab = this.tabs.get(id);
+      if (tab && tab.options.root === root && tab.options.editTarget === target)
+        return this.open({ ...tab.options, ...extra }, { id, tab });
+    }
     const hash = target.indexOf("#");
     const name = hash >= 0 ? target.slice(hash + 1) : path.basename(target);
     return this.open({
@@ -1002,9 +1149,16 @@ export class SpecEditorManager implements vscode.Disposable {
   }
 
   dispose() {
+    this.stopping = true;
+    clearTimeout(this.settling);
+    this.forgetListeners();
+    this.tabs.dispose();
     for (const s of [...this.openSessions]) {
       s.panel.dispose();
     }
     this.openSessions.clear();
   }
 }
+
+const isSpecTab = (t: vscode.Tab) =>
+  t.input instanceof vscode.TabInputWebview && t.input.viewType.endsWith(SPEC_VIEW_TYPE);

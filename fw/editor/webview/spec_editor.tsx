@@ -60,6 +60,7 @@ import type {
   SpecSchema,
   SpecServiceRow,
   SpecTypeRow,
+  SubViewTarget,
   ToSpecWebview,
 } from "../shared/spec_protocol";
 import { BLOCK_KIND_GROUPS } from "../shared/spec_protocol";
@@ -69,7 +70,6 @@ import { TYPE_TAG_LABEL } from "../shared/type_tags";
 import { SourceMark } from "./source_mark";
 import type { TableColumn } from "./spec_handlers_table";
 import { HandlersTable } from "./spec_handlers_table";
-import type { SubViewTarget } from "./spec_property_panel";
 import { blockFields, PORT_LIST_OF, SpecPropertyPanel } from "./spec_property_panel";
 import { TypeEditorStage } from "./spec_type_view";
 import { InputPinIcon, OutputPinIcon, SearchableSelect } from "./spec_widgets";
@@ -77,11 +77,15 @@ import "./spec_editor.css";
 
 interface VsCodeApi {
   postMessage(msg: FromSpecWebview): void;
+  setState(state: { tab?: string }): void;
 }
 declare function acquireVsCodeApi(): VsCodeApi;
 const vscodeApi: VsCodeApi = acquireVsCodeApi();
+// Which tab this is, for VS Code to say when it gives the tab back with the window. What the tab holds the extension
+// keeps (the draft messages).
+vscodeApi.setState({ tab: document.body.dataset.tab });
 
-// ---- Test probe executor (active ONLY when body has data-probe in ExtensionMode.Test) ----
+// ---- Test probe executor (active only where body has data-probe: src/testing.ts) ----
 
 async function runSpecProbe(probe: SpecProbe): Promise<unknown> {
   if (probe.action === "breakPolicy") {
@@ -448,6 +452,7 @@ function App() {
   const [mode, setMode] = useState<SpecEditorMode>("symbol");
   const [schema, setSchema] = useState<SpecSchema | null>(null);
   const [spec, setSpec] = useState<Record<string, unknown> | null>(null);
+  const [saved, setSaved] = useState<Record<string, unknown> | null>(null); // as it was given or created: another is in no file
   const [allTypes, setTypes] = useState<SpecTypeRow[]>([]);
   const [allServices, setServices] = useState<SpecServiceRow[]>([]);
   const [plugins, setPlugins] = useState<FilePlugin[]>([]);
@@ -479,6 +484,7 @@ function App() {
   // Inline "New type…" sub-view pushed from a Symbol Editor pin
   const [subViewTarget, setSubViewTarget] = useState<SubViewTarget | null>(null);
   const [subViewSpec, setSubViewSpec] = useState<Record<string, unknown> | null>(null);
+  const [subViewStart, setSubViewStart] = useState<Record<string, unknown> | null>(null);
   const [subViewSelection, setSubViewSelection] = useState<SpecSelection>({ kind: "block" });
 
   const [checkResult, setCheckResult] = useState<SpecCheckResult | null>(null);
@@ -499,6 +505,7 @@ function App() {
   const initializedRef = useRef(false);
   const schemaRef = useRef<SpecSchema | null>(null);
   const specRef = useRef<Record<string, unknown> | null>(null);
+  const sentRef = useRef<Record<string, unknown> | null>(null); // the spec that Create sent
   const packageNameRef = useRef("");
   const subViewTargetRef = useRef<SubViewTarget | null>(null);
   const editModeRef = useRef(false);
@@ -522,6 +529,15 @@ function App() {
   useEffect(() => {
     readOnlyRef.current = readOnly;
   }, [readOnly]);
+
+  // What is here and in no file goes with this page: the extension keeps it
+  useEffect(() => {
+    if (!saved || !spec) return;
+    const newType =
+      subViewTarget && subViewSpec !== subViewStart ? { target: subViewTarget, spec: subViewSpec! } : null;
+    const draft = spec !== saved || newType ? { spec, ...(newType && { newType }) } : null;
+    vscodeApi.postMessage({ type: "draft", draft });
+  }, [saved, spec, subViewTarget, subViewSpec, subViewStart]);
 
   // The extension has given another spec, and checks it itself
   const startOver = useCallback(() => {
@@ -564,11 +580,14 @@ function App() {
       if (data.type === "init") {
         const isEdit = Boolean(data.editMode);
         const isRo = Boolean(data.readOnly);
+        const start = isEdit && !isRo ? stampOriginalNames(data.spec) : data.spec;
+        const newType = data.draft?.newType;
         startOver();
         setKnown(null);
         setMode(data.mode);
         setSchema(data.schema);
-        setSpec(isEdit && !isRo ? stampOriginalNames(data.spec) : data.spec);
+        setSaved(start);
+        setSpec(data.draft?.spec ?? start);
         setTypes(data.types);
         setServices(data.services);
         setPackageName(data.packageName);
@@ -589,13 +608,19 @@ function App() {
         setAppliedInfo(null);
         setFatalError(null);
         setSelection({ kind: "block" });
-        setSubViewTarget(null);
-        setSubViewSpec(null);
+        setSubViewTarget(newType?.target ?? null);
+        setSubViewSpec(newType?.spec ?? null);
+        setSubViewStart(null);
         if (isEdit && !isRo) setBottomTab("diff");
         initializedRef.current = true;
+        editModeRef.current = isEdit; // the check below goes by them
+        readOnlyRef.current = isRo;
+        if (data.draft) scheduleCheck(newType?.spec ?? data.draft.spec, data.schema, Boolean(newType));
       } else if (data.type === "reloaded") {
+        const start = data.readOnly ? data.spec : stampOriginalNames(data.spec);
         startOver();
-        setSpec(data.readOnly ? data.spec : stampOriginalNames(data.spec));
+        setSaved(start);
+        setSpec(start);
         setWhereMap(whereByKey(data.spec, data.where));
         setReadOnly(data.readOnly);
         setReadOnlyReason(data.readOnlyReason);
@@ -615,6 +640,8 @@ function App() {
         if (derived && table) setKnown({ table, derived });
         const moved = table && specRef.current && !subViewTargetRef.current && optionalToUses(specRef.current, table);
         if (moved) {
+          const before = specRef.current;
+          setSaved((was) => (was === before ? moved : was)); // no change of the user's
           setSpec(moved);
           scheduleCheck(moved, schemaRef.current);
           return; // what fw says of the spec as it was is not shown
@@ -631,8 +658,10 @@ function App() {
         setApplying(false);
         setActionError(null);
         setExternalChangeFile(null);
+        const start = stampOriginalNames(data.spec);
         startOver();
-        setSpec(stampOriginalNames(data.spec));
+        setSaved(start);
+        setSpec(start);
         setWhereMap(whereByKey(data.spec, data.where));
         setApplyPlan(null);
         setApplyDiffs([]);
@@ -659,6 +688,7 @@ function App() {
             return updated;
           });
         } else {
+          setSaved(sentRef.current);
           setCreated(data.result);
           setParamsYamlCreated(null);
         }
@@ -707,7 +737,6 @@ function App() {
         });
       } else {
         setAppliedInfo(null);
-        if (editMode) vscodeApi.postMessage({ type: "dirtyState", dirty: true });
         setSpec((prev) => {
           if (!prev) return prev;
           const changed = updater(prev);
@@ -727,6 +756,7 @@ function App() {
     const starter = defaultSpecForKind(kind);
     setSubViewTarget(target);
     setSubViewSpec(starter);
+    setSubViewStart(starter);
     setSubViewSelection({ kind: "block" });
     setCheckResult(null);
     scheduleCheck(starter, schema, true);
@@ -857,6 +887,7 @@ function App() {
     if (hasErrors || checking || creating) return;
     setCreating(true);
     setActionError(null);
+    sentRef.current = spec;
     const cleaned = cleanupSpecForSend(activeSpec, schema);
     vscodeApi.postMessage({ type: "create", spec: cleaned, buildAfter, subView: inSubView });
   };
