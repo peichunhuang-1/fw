@@ -536,6 +536,67 @@ std::string detect_clause_indent(const std::string& raw, const Shown& shown) {
     return "    ";
 }
 
+// Whether the inputs that start a handler are written in its clause (ON, ON_EMERGENCY, ON_SYNC) or in INPUTS
+bool triggers_in_clauses(const Shown& shown, const SpecView& now) {
+    if (now.kind == "device" || now.kind == "fs_plugin") return true;
+    if (now.kind != "algorithm" || now.form != "class") return false;
+    return std::any_of(shown.clauses.begin(), shown.clauses.end(),
+                       [](const ClauseSpan& c) {
+                           return c.word == "ON" || c.word == "ON_SYNC" || c.word == "ON_EMERGENCY" ||
+                                  c.word == "ON_PERIOD";
+                       }) ||
+           std::any_of(now.handlers.begin(), now.handlers.end(), [](const ViewHandler& h) {
+               return h.kind == "data" || h.kind == "sync" || h.kind == "emergency" || h.kind == "period";
+           });
+}
+bool starts(const ViewPort& input) { return input.role == "trigger" || input.role == "sync"; }
+// The handler whose clause declares an input; null: none, so it stands in INPUTS. SYNC_TIMEOUT declares nothing,
+// though its handler has the sync group as its triggers
+const ViewHandler* declared_by(const std::vector<ViewHandler>& handlers, const ViewPort& input) {
+    for (const auto& h : handlers)
+        if ((h.kind == "data" || h.kind == "emergency" || h.kind == "sync") &&
+            std::find(h.triggers.begin(), h.triggers.end(), input.name) != h.triggers.end())
+            return &h;
+    return nullptr;
+}
+// A file's handlers for the ports that a changed spec still has, by their names now
+std::vector<ViewHandler> kept_handlers(const SpecView& before, const SpecView& now,
+                                       const std::map<std::string, std::string>& renamed_to) {
+    std::vector<std::string> group;
+    for (const auto& i : now.inputs)
+        if (i.role == "sync") group.push_back(i.name);
+    const auto usable = [&](const std::string& port) {
+        const ViewPort* in = find_port(now.inputs, port);
+        return in ? !starts(*in) : find_port(now.resources, port) || find_call(now.calls, port);
+    };
+    std::vector<ViewHandler> out;
+    for (ViewHandler h : before.handlers) {
+        for (auto* name : {&h.call, &h.serve}) *name = map_rename(*name, renamed_to);
+        for (auto* list : {&h.triggers, &h.emits})
+            for (auto& port : *list) port = map_rename(port, renamed_to);
+        if (h.kind == "sync" || h.kind == "sync_timeout") h.triggers = group;
+
+        const ViewPort* first = h.triggers.empty() ? nullptr : find_port(now.inputs, h.triggers[0]);
+        const bool data = h.kind == "data" || h.kind == "emergency",
+                   synced = h.kind == "sync" || h.kind == "sync_timeout";
+        if ((data && !(first && first->role == "trigger")) || (synced && !first) ||
+            (h.kind == "reply" && !find_call(now.calls, h.call)) ||
+            (h.kind == "serve" && !find_call(now.serves, h.serve)))
+            continue;
+        std::vector<ViewUse> uses;
+        for (ViewUse u : h.uses) {
+            u.port = map_rename(u.port, renamed_to);
+            if (usable(u.port)) uses.push_back(std::move(u));
+        }
+        h.uses = std::move(uses);
+        h.emits.erase(std::remove_if(h.emits.begin(), h.emits.end(),
+                                     [&](const std::string& port) { return !find_port(now.outputs, port); }),
+                      h.emits.end());
+        out.push_back(std::move(h));
+    }
+    return out;
+}
+
 // The part of a block's text that a changed spec changes. A method's body is never deleted, a C++ parameter never
 // renamed.
 class BlockRewrite {
@@ -592,21 +653,9 @@ private:
     }
     static bool given(const ViewType& t) { return !t.id.empty() || !t.cpp.empty(); }
 
-    // Whether the inputs that trigger a handler are written in its clause (ON, ON_EMERGENCY, ON_SYNC) or in INPUTS
     void place_triggers() {
-        const bool class_algorithm = new_.kind == "algorithm" && new_.form == "class";
-        const bool in_clauses = std::any_of(shown_.clauses.begin(), shown_.clauses.end(),
-                                            [](const ClauseSpan& c) {
-                                                return c.word == "ON" || c.word == "ON_SYNC" ||
-                                                       c.word == "ON_EMERGENCY" || c.word == "ON_PERIOD";
-                                            }) ||
-                                (class_algorithm &&
-                                 std::any_of(new_.handlers.begin(), new_.handlers.end(), [](const ViewHandler& h) {
-                                     return h.kind == "data" || h.kind == "sync" || h.kind == "emergency" ||
-                                            h.kind == "period";
-                                 }));
-        inline_triggers_ = new_.kind == "device" || new_.kind == "fs_plugin" || (class_algorithm && in_clauses);
-        call_operator_ = class_algorithm && !in_clauses;
+        inline_triggers_ = triggers_in_clauses(shown_, new_);
+        call_operator_ = new_.kind == "algorithm" && new_.form == "class" && !inline_triggers_;
     }
 
     // ---- Clauses ----
@@ -979,6 +1028,38 @@ private:
 };
 
 }  // namespace
+
+void refuse_lost_input(const Shown& old_shown, const SpecView& new_view, EditPlan& plan) {
+    if (!triggers_in_clauses(old_shown, new_view)) return;
+    const SpecView& old_v = old_shown.view;
+    std::map<std::string, std::string> renamed_to, renamed_from;
+    for (const auto& rn : plan.port_renames) {
+        renamed_to[rn.from] = rn.to;
+        renamed_from[rn.to] = rn.from;
+    }
+    // fw writes its own handlers for several starts: only one of them, an input or the sync group, can have none
+    std::vector<std::string> lost;
+    std::size_t at = 0;  // the first one in inputs
+    for (std::size_t i = 0; i < new_view.inputs.size(); ++i) {
+        const ViewPort& now = new_view.inputs[i];
+        if (!starts(now) || declared_by(new_view.handlers, now)) continue;
+        const ViewPort* before = find_port(old_v.inputs, map_rename(now.name, renamed_from));
+        if (before && starts(*before) && !declared_by(old_v.handlers, *before)) continue;  // in INPUTS, where it stays
+        if (lost.empty()) at = i;
+        lost.push_back(now.name);
+    }
+    if (lost.empty()) return;
+
+    std::vector<ViewHandler> handlers = kept_handlers(old_v, new_view, renamed_to);
+    if (!declared_by(handlers, new_view.inputs[at])) handlers.insert(handlers.begin(), operator_as_handler(new_view));
+    std::vector<std::string> items;
+    for (const auto& h : handlers) items.push_back(handler_json(h));
+    refuse(
+        plan, "/inputs/" + std::to_string(at),
+        fmt("'%s' would be lost: this file declares what starts a handler in that handler's clause, and the spec has "
+            "no handler for it. Give these in handlers: [%s]",
+            joined(lost, "', '").c_str(), joined(items, ",").c_str()));
+}
 
 void plan_block_edits(const std::string& root, const Shown& old_shown, const std::string& raw, const SpecView& new_view,
                       const std::map<std::string, std::string>& unsaved, EditPlan& plan) {

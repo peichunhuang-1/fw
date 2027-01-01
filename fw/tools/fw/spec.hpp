@@ -301,9 +301,12 @@ bool same_source(const ViewHandler& a, const ViewHandler& b);
 std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, const std::string& period);
 // A handler's member function when a spec does not name it, as derived_handlers names it
 std::string handler_method(const std::string& block_kind, const ViewHandler& h);
+// What operator() does, as a handler with the name fw gives one: its start, every use and every output
+ViewHandler operator_as_handler(const SpecView& v);
 SpecView block_view(const BlockRequest& r, const SpecResult& out);
 SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::string& pkg);
 std::string spec_json(const SpecView& v);
+std::string handler_json(const ViewHandler& h);  // one of its handlers
 // A std::chrono expression or literal (20ms) in ns; otherwise {"cpp": ...}
 std::string duration_json(const std::string& chrono);
 int scaffold_spec(int argc, char** argv);
