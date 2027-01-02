@@ -105,6 +105,224 @@ def copy_test_pkg(pkg_name):
     return q
 
 
+# Blocks whose inputs are declared in their handlers' clauses: see check_lost_inputs
+TWO = """#include "fw/fw.hpp"
+
+class Two {
+public:
+    void on_a(const double& a, fw::Optional<double>& y) { y = a; }
+    void on_b(const double& b, const double& gain, fw::Optional<double>& y, fw::Optional<double>& z) { y = b; }
+};
+FW_REGISTER_ALGORITHM_CLASS(Two,
+    INPUTS(("gain", double, latest)),
+    OUTPUTS(("y", double), ("z", double)),
+    ON(("a", double, trigger), &Two::on_a, EMITS("y")),
+    ON(("b", double, trigger), &Two::on_b, USES("gain"), EMITS("y", "z")));
+"""
+PAIR = """#include "fw/fw.hpp"
+
+class Pair {
+public:
+    void on_pair(const double& a, const double& b, fw::Optional<double>& y) { y = a + b; }
+    void on_c(const double& c, fw::Optional<double>& y) { y = c; }
+    void open() {}
+};
+FW_REGISTER_ALGORITHM_CLASS(Pair,
+    OUTPUTS(("y", double)),
+    ON_SYNC((("a", double), ("b", double)), &Pair::on_pair, EMITS("y")),
+    ON(("c", double, trigger), &Pair::on_c, EMITS("y")),
+    ON_CONFIGURE(&Pair::open));
+"""
+CLOCKED = """#include <chrono>
+
+#include "fw/fw.hpp"
+
+class Clocked {
+public:
+    void on_a(const double& a) { last_ = a; }
+    void on_period(fw::Optional<double>& y) { y = last_; }
+
+private:
+    double last_ = 0;
+};
+FW_REGISTER_ALGORITHM_CLASS(Clocked,
+    OUTPUTS(("y", double)),
+    ON(("a", double, trigger), &Clocked::on_a),
+    ON_PERIOD(std::chrono::milliseconds(10), &Clocked::on_period, EMITS("y")));
+"""
+MOTOR = """#include "fw/fw.hpp"
+
+class Motor {
+public:
+    void on_v(const double& v, fw::Optional<double>& out) { out = v; }
+    bool on_stop(const bool& estop) { return estop; }
+    void halt(fw::StopReason, fw::Optional<double>& out) { out = 0; }
+};
+FW_REGISTER_ALGORITHM_CLASS(Motor,
+    OUTPUTS(("out", double)),
+    ON(("v", double, trigger), &Motor::on_v, EMITS("out")),
+    ON_EMERGENCY(("estop", bool, trigger), &Motor::on_stop),
+    SAFE_STOP(&Motor::halt, EMITS("out")));
+"""
+
+
+def spec_of(target, root):
+    return json.loads(run("spec", "show", target, "--json", cwd=root).stdout)["items"][0]["spec"]
+
+
+def applied(path, target, root, spec, what, *args):
+    """Applies a spec; the file then compiles and says what the spec says."""
+    r = run("spec", "apply", target, "--json", *args, cwd=root, stdin=json.dumps(spec))
+    check(r.returncode == 0, f"{what}: {r.stdout}{r.stderr}")
+    ok, err = compiles(path, root)
+    check(ok, f"{what}: it does not compile: {err}")
+    now = spec_of(target, root)
+    check(now == spec, f"{what}: the file says {json.dumps(now)}, the spec {json.dumps(spec)}")
+    return path.read_text(encoding="utf-8")
+
+
+def check_lost_inputs():
+    """A file whose handlers' clauses declare its inputs, and a spec that leaves one start and no handler for it: check
+    and apply refuse it, and it applies with the handlers that the problem gives."""
+    p = make_project("lost_inputs")
+
+    def left(*names):
+        return lambda spec: spec.update(inputs=[i for i in spec["inputs"] if i["name"] in names])
+
+    def renamed(spec):
+        left("a", "b")(spec)
+        spec["inputs"][0]["name"] = "left"
+
+    def no_gain_no_z(spec):
+        left("b")(spec)
+        spec["outputs"] = [o for o in spec["outputs"] if o["name"] != "z"]
+
+    def replaced(spec):
+        left("gain")(spec)
+        spec["inputs"].append({"name": "c", "type": {"id": "fw/float64"}, "role": "trigger"})
+
+    def synced(spec):
+        left("a", "b")(spec)
+        for i in spec["inputs"]:
+            i["role"] = "sync"
+
+    on_b = {"kind": "data", "method": "on_b", "triggers": ["b"], "uses": [{"port": "gain"}], "emits": ["y", "z"]}
+    on_pair = {"kind": "sync", "method": "on_pair", "triggers": ["a", "b"], "emits": ["y"]}
+    on_v = {"kind": "data", "method": "on_v", "triggers": ["v"], "emits": ["out"]}
+    opened, halt = {"kind": "configure", "method": "open"}, {"kind": "safe_stop", "method": "halt"}
+    # A file, what its changed spec leaves, where the problem is, and the handlers it gives
+    cases = [
+        ("Two", TWO, "a trigger input", left("b", "gain"), 1, [on_b]),
+        ("Two", TWO, "a trigger input, what its handler used and sent partly gone", no_gain_no_z, 0,
+         [{"kind": "data", "method": "on_b", "triggers": ["b"], "emits": ["y"]}]),
+        ("Two", TWO, "a trigger input the file does not have", replaced, 1,
+         [{"kind": "data", "method": "on_c", "triggers": ["c"], "uses": [{"port": "gain"}], "emits": ["y", "z"]}]),
+        ("Two", TWO, "its trigger inputs, as a sync group", synced, 0,
+         [{"kind": "sync", "method": "on_synced", "triggers": ["a", "b"], "emits": ["y", "z"]}]),
+        ("Pair", PAIR, "the sync group", left("a", "b"), 0, [on_pair, opened]),
+        ("Pair", PAIR, "the sync group with a renamed input", renamed, 0,
+         [{**on_pair, "triggers": ["left", "b"]}, opened]),
+        ("Clocked", CLOCKED, "its trigger input, the timer being a handler's", left("a"), 0,
+         [{"kind": "data", "method": "on_a", "triggers": ["a"]},
+          {"kind": "period", "method": "on_period", "emits": ["y"], "period": 10000000}]),
+        ("Motor", MOTOR, "the command", left("v"), 0, [on_v, halt]),
+        ("Motor", MOTOR, "the emergency input", left("estop"), 0,
+         [{"kind": "emergency", "method": "on_stop", "triggers": ["estop"]}, halt]),
+    ]  # fmt: skip
+    for name, source, what, change, index, handlers in cases:
+        what = f"{name}, left with {what}"
+        path, target = p / f"algorithms/{name.lower()}.cpp", f"algorithms/{name.lower()}.cpp#{name}"
+        path.write_text(source, encoding="utf-8")
+        spec = spec_of(target, p)
+        change(spec)
+        names = ["--rename", "a=left"] if change is renamed else []
+        for none in ([], None):
+            spec["handlers"] = none
+            if none is None:
+                del spec["handlers"]
+            for command in (["check", "--json", "--edit", target], ["apply", target, "--json"]):
+                r = run("spec", *command, *names, cwd=p, stdin=json.dumps(spec))
+                said = json.loads(r.stdout)
+                problem = said["problems"][0] if len(said["problems"]) == 1 else {"path": None, "message": ""}
+                given = json.loads(problem["message"].partition("in handlers: ")[2] or "null")
+                check(
+                    (r.returncode, said["level"], said["todo"], problem["path"], given)
+                    == (1, "refused", [], f"/inputs/{index}", handlers),
+                    f"{what}: fw spec {command[0]} gives the handlers to add: {said}",
+                )
+            check(path.read_text(encoding="utf-8") == source, f"{what}: a refused spec changed the file")
+        spec["handlers"] = handlers
+        if spec["inputs"][0]["name"] != "estop":
+            applied(path, target, p, spec, what, *names)
+            continue
+        # An emergency input stops an actuator, which needs a command as well: never the input itself
+        r = run("spec", "apply", target, "--json", cwd=p, stdin=json.dumps(spec))
+        said = json.loads(r.stdout)["problems"]
+        check(r.returncode == 1 and [x["path"] for x in said] == ["/inputs"], f"{what}: {said}")
+        check("needs a command" in said[0]["message"], f"{what}: {said}")
+
+    # A sync handler's triggers are the sync group, said or not
+    path = p / "algorithms/pair.cpp"
+    path.write_text(PAIR, encoding="utf-8")
+    spec = spec_of("algorithms/pair.cpp#Pair", p)
+    left("a", "b")(spec)
+    spec["handlers"] = [{"kind": "sync", "method": "on_pair", "emits": ["y"]}]
+    r = run("spec", "apply", "algorithms/pair.cpp#Pair", "--json", cwd=p, stdin=json.dumps(spec))
+    check(r.returncode == 0, f"a sync handler without triggers names its group: {r.stdout}")
+
+
+DRIVE = """#include "fw/fw.hpp"
+
+class Drive {
+public:
+    void on_v(const double& v, fw::Optional<double>& left, fw::Optional<double>& right) { left = right = v; }
+};
+FW_REGISTER_ALGORITHM_CLASS(Drive,
+    OUTPUTS(("left", double /* rad/s */), ("right", double)),
+    ON(("v", double, trigger /* m/s */), &Drive::on_v, EMITS("left", "right")));
+"""
+
+
+def check_stop_outputs():
+    """SAFE_STOP EMITS the outputs that a spec marks device, whether the file has a SAFE_STOP or not."""
+    p = make_project("stop_outputs")
+    path, target = p / "algorithms/drive.cpp", "algorithms/drive.cpp#Drive"
+    path.write_text(DRIVE, encoding="utf-8")
+    spec = spec_of(target, p)
+
+    spec["outputs"][1]["device"] = True
+    spec["handlers"].append({"kind": "safe_stop", "method": "stop"})
+    text = applied(path, target, p, spec, "an output marked device")
+    check('SAFE_STOP(&Drive::stop, EMITS("right"))' in text, f"SAFE_STOP sends the output marked device: {text}")
+    check("void stop(fw::StopReason why, fw::Optional<double>& right)" in text, f"its function takes it: {text}")
+
+    # What nobody changed stays as it is written: a tuple when only its output is marked or its input is watched, and
+    # SAFE_STOP with its comment
+    path.write_text(
+        text.replace(
+            "fw::StopReason why, fw::Optional<double>& right", "fw::StopReason, fw::Optional<double>& r"
+        ).replace('EMITS("right"))', '/* the brake */ EMITS("right"))'),
+        encoding="utf-8",
+    )
+    spec["inputs"][0]["watchdog"] = 500000000
+    text = applied(path, target, p, spec, "a watchdog")
+    check('SAFE_STOP(&Drive::stop, /* the brake */ EMITS("right"))' in text, f"a watchdog rewrote SAFE_STOP: {text}")
+    spec["outputs"][0]["device"] = True
+    text = applied(path, target, p, spec, "another output marked")
+    check('SAFE_STOP(&Drive::stop, EMITS("right", "left"))' in text, f"the file's order stays: {text}")
+    check(
+        "void stop(fw::StopReason, fw::Optional<double>& r, fw::Optional<double>& left)" in text,
+        f"its own parameters stay: {text}",
+    )
+    for line in DRIVE.splitlines()[7:9]:
+        check(line.rstrip(");,") in text, f"marking an output or a watchdog rewrote '{line}': {text}")
+
+    del spec["outputs"][1]["device"]
+    text = applied(path, target, p, spec, "the mark taken off")
+    check('SAFE_STOP(&Drive::stop, EMITS("left"))' in text, f"SAFE_STOP no longer sends it: {text}")
+    check("void stop(fw::StopReason, fw::Optional<double>& left)" in text, f"nor does its function take it: {text}")
+
+
 def main():
     if SCRATCH.exists():
         shutil.rmtree(SCRATCH)
@@ -448,6 +666,14 @@ def main():
         )
         ok, err = compiles(fn_path, p_fn)
         check(ok, f"edited ScaleFn failed to compile: {err}")
+
+        # A type of fw's own that is not in fw/fw.hpp: its header and its library
+        spec = spec_of(f"{fn_rel}#ScaleFn", p_fn)
+        spec["inputs"].append({"name": "tf", "type": {"id": "fw/TfBuffer"}, "role": "latest"})
+        fn_after = applied(fn_path, f"{fn_rel}#ScaleFn", p_fn, spec, "ScaleFn takes fw::TfBuffer")
+        check('#include "fw/ros/tf.hpp"' in fn_after, f"ScaleFn does not include fw::TfBuffer's header: {fn_after}")
+        cmake = (p_fn / "CMakeLists.txt").read_text(encoding="utf-8")
+        check("fw_add_blocks(LIBRARIES fw::ros ${sensor_msgs_TARGETS} fw::tf)" in cmake, f"ScaleFn: fw::tf: {cmake}")
 
     # ---- 9. Class block add trigger input + ON_PERIOD handler (<chrono> + stubs) + compile ----
     p_cls = make_project("cls_edit")
@@ -1056,6 +1282,8 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         check(len(scd.get("added", [])) >= 2, f"scaffold --edits missing added summary: {scd}")
         check(not (p_sc / "algorithms/ImuNorm/ImuNorm.cpp").exists(), "scaffold --edits must NOT write to disk!")
 
+    check_lost_inputs()
+    check_stop_outputs()
     finish()
 
 

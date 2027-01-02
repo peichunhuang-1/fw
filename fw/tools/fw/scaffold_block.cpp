@@ -940,9 +940,9 @@ private:
         // The packages its types come from: added to the build's two files (dry-run when !write so preview matches);
         // the file says what it needs only when they could not be
         out.ros_build = types.ros;
-        out.image_build = types.image;
+        out.fw_libraries = types.fw_libraries;
         BuildNeeds needs;
-        if (!types.ros_packages.empty() || !types.fw_packages.empty() || types.ros) {
+        if (types.links_anything()) {
             if (write) {
                 needs = add_build_needs(root, types);
             } else {

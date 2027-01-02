@@ -49,13 +49,16 @@ public:
     // The end of this driver's data: nothing may be emitted afterwards (emit throws); return from run() next
     virtual void eos() = 0;
 
-    // For type-erased drivers such as the mcap driver: the binding (nullptr for other drivers), waiting for the box to
-    // be idle (lossless replay; false once stopping), the ROS clock it drives (/clock), and lossless mode
+    // For replay drivers such as the mcap driver: what the graph binds to it; nullptr for other drivers
     virtual const ReplayBinding* replay() const { return nullptr; }
+    // For replay drivers: waits for the box to be idle (lossless replay); false once stopping
     virtual bool wait_idle() { return ok(); }
+    // For replay drivers: sets the ROS clock the driver drives (/clock)
     virtual void publish_clock(Time) {}
+    // For replay drivers: lossless mode, in which the driver's own box drops no message
     virtual void set_lossless(bool) {}
-    // Emits a message of output `output` whose payload has the port's type (no type check: the caller decoded it)
+    // For replay drivers: emits a message of output `output` whose payload has the port's type (no type check: the
+    // caller decoded it)
     void emit_message(std::size_t output, AnyMsg msg) { emit_any(output, std::move(msg)); }
 
     // Emits a new message with an explicit timestamp (the sensor sampling time)
@@ -72,9 +75,10 @@ public:
         emit_any(i, std::move(msg).any());
     }
 
+    // What the driver's registration declares: its name and ports
     virtual const BlockDescriptor& descriptor() const = 0;
 
-    // The current value of the PARAMS port
+    // The current value of the PARAMS port: ctx.params<MyParams>()
     template <class T>
     Msg<T> params() const {
         const auto& in = descriptor().inputs;

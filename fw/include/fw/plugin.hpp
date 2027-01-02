@@ -56,16 +56,20 @@ class PluginContext {
 public:
     virtual ~PluginContext() = default;
 
-    virtual const std::string& uri() const = 0;  // as the graph writes it, e.g. config://cam.yaml#/left
+    // The URI as the graph writes it, e.g. config://cam.yaml#/left
+    virtual const std::string& uri() const = 0;
     // The file it names: <project root>/<prefix>/<path>, with {box} (the box's name) and {start} (the system time of
     // this configure, YYYYmmdd-HHMMSS) filled in
     virtual const std::string& path() const = 0;
-    virtual const std::string& fragment() const = 0;  // the JSON Pointer after #, without it; empty when none
+    // The JSON Pointer after #, without it; empty when none
+    virtual const std::string& fragment() const = 0;
+    // What the plugin's registration declares: its name and ports
     virtual const BlockDescriptor& descriptor() const = 0;
     // The input this instance feeds (a factory-made plugin such as config:// decodes for its parameter type)
     virtual const InputPortDesc& target() const = 0;
 
-    virtual const std::string& root() const = 0;  // the project root
+    // The project root
+    virtual const std::string& root() const = 0;
 
     // Reports the plugin's health; writes a warning to the box's log. A write that failed reports degraded or
     // error with the reason (it is the plugin's last error in the statistics)
@@ -78,8 +82,11 @@ public:
         std::string name;
         const OutputPortDesc* port = nullptr;
     };
+    // What feeds this write port (by its index)
     virtual Source source(std::size_t input) const = 0;
-    virtual Time now() const = 0;  // the box's ROS clock
+    // The time on the box's ROS clock
+    virtual Time now() const = 0;
+    // Writes a warning to the box's log; the health stays as it is
     virtual void warn(const std::string& message) = 0;
     // The same context for the plugin's own threads, valid until its ON_CLEANUP returned
     virtual std::shared_ptr<PluginContext> keep() const = 0;
@@ -87,7 +94,7 @@ public:
     // when none
     virtual const ConfigOverrides* overrides() const { return nullptr; }
 
-    // The current value of the PARAMS port
+    // The current value of the PARAMS port: ctx.params<MyParams>()
     template <class T>
     Msg<T> params() const {
         for (const auto& in : descriptor().inputs)

@@ -27,6 +27,7 @@ void refuse(EditPlan& plan, const std::string& path, const std::string& message)
     plan.creates.clear();
     plan.rename_instances.clear();
     plan.rename_prefix.clear();
+    plan.todo.clear();
     plan.problems.push_back({"error", path, message});
 }
 
@@ -274,6 +275,7 @@ void classify_edit(const Shown& old_shown, const std::string& file_text, const S
 
     // Refuse editing a FW_PARAMS field's default if its member initializer and DEFAULT(...) disagreed
     check_params_dual_defaults(old_shown, file_text, new_view, renames, plan);
+    if (is_block_kind(old_v.kind)) refuse_lost_input(old_shown, new_view, plan);
     if (plan.level == "refused") return;
 
     // Listed edits (method body kept; the compiler flags the references left)

@@ -173,6 +173,29 @@ check(
     and "LIBRARIES fw::ros fw::image ${sensor_msgs_TARGETS}" in text,
     text,
 )
+# fw::TfBuffer, from the built-in tf_buffer: its header, and fw::tf, which brings fw::ros with it
+run(
+    "look",
+    "--kind",
+    "algorithm",
+    "--input",
+    "tf=fw/TfBuffer:latest",
+    "--input",
+    "tick=fw/Empty:trigger",
+    "--root",
+    project,
+)
+text = pathlib.Path(project, "algorithms", "look", "look.cpp").read_text()
+check(
+    '#include "fw/ros/tf.hpp"' in text
+    and "const fw::TfBuffer& tf" in text
+    and "LIBRARIES fw::ros fw::tf ${std_msgs_TARGETS}" in text
+    and "TODO_" not in text,
+    text,
+)
+run("look_only", "--kind", "algorithm", "--input", "tf=fw/TfBuffer", "--root", project)
+text = pathlib.Path(project, "algorithms", "look_only", "look_only.cpp").read_text()
+check("// CMakeLists.txt needs fw_add_blocks(LIBRARIES fw::tf).\n" in text, text)
 # Case tells them apart: fw/int32 is a plain int, fw/Int32 the message. An fw/ name it does not know is not guessed
 run(
     "cases",
@@ -797,6 +820,14 @@ check(
 )
 check("  <depend>geometry_msgs</depend>\n  <depend>sensor_msgs</depend>\n  <depend>nav_msgs</depend>\n" in xml, xml)
 check(cmake.count("fw::ros") == 2 and cmake.count("find_package(geometry_msgs") == 1, cmake)  # once in the comment
+# fw::TfBuffer: fw::tf only, no package to find or depend on
+before_xml = xml
+r = run("lookup", "--kind", "algorithm", "--input", "tf=fw/TfBuffer", "--root", root)
+cmake, xml = both(root)
+check("${nav_msgs_TARGETS} fw::tf)" in cmake and xml == before_xml, cmake)
+check("fw scaffold: CMakeLists.txt: added fw::tf to fw_add_blocks(LIBRARIES)" in r.stdout, r.stdout)
+text = pathlib.Path(root, "algorithms", "lookup", "lookup.cpp").read_text()
+check("CMakeLists.txt needs" not in text, text)
 
 # Libraries on lines of their own stay so, with the other arguments where they were
 root = deps_project(
@@ -936,6 +967,14 @@ check(
 check(
     rows.get("deps/Goal", {}).get("cpp") == "deps::Goal" and rows["deps/Goal"]["wire"] is None,
     str(rows.get("deps/Goal")),
+)
+# fw's own that stay in the box: fw::TfBuffer with its header, so the editor's menu has it
+check(
+    rows.get("fw/TfBuffer", {}).get("cpp") == "fw::TfBuffer"
+    and rows["fw/TfBuffer"]["header"] == "fw/ros/tf.hpp"
+    and rows["fw/TfBuffer"]["wire"] is None
+    and rows["fw/float64"]["header"] is None,
+    str(rows.get("fw/TfBuffer")),
 )
 pathlib.Path(root, "types", "by_hand.hpp").write_text(
     '#pragma once\n// FW_REGISTER_TYPE(deps::Old, "deps/Old")\n  FW_REGISTER_TYPE(deps::Indented, "deps/Indented")\n'

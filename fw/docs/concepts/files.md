@@ -135,4 +135,49 @@ edges:
 
 寫入埠必須宣告 `QUEUE`，因為丟棄資料意味著檔案內容不完整；有任何資料被丟棄時 plugin 轉為 degraded。目標資料夾（此例為 `traj/`）要事先建立。
 
+### 寫入時不弄壞檔案
+
+`ctx.path()` 就是真正的檔案，fw 不會擋在中間：plugin 對它做了什麼就是什麼。上面的 `TrajWriter` 一開檔就清空上一次執行留下的檔案，寫到一半當掉則留下不完整的檔案。有 fw 保護的只有這些寫入：
+
+| 誰在寫 | fw 做了什麼 |
+|---|---|
+| `out://`、`state://` | 先寫 `<檔案>.partial`，完整後才改名 |
+| 資源的 `store:` | 同上：當掉後，上一次存好的檔案還在 |
+| `fw::File`（`data://`） | 當掉留下的檔案先備份才開檔；設了 `backup_on_open` 則每次啟動都備份（[資源](resources.md)） |
+| 自己寫的 plugin | 沒有：要由 plugin 自己做 |
+
+在 plugin 裡照 fw 的做法：先寫到另一個檔案，完整後才改成真正的名稱。新檔案完成之前，舊檔案一直都在：
+
+```cpp
+struct SafeTrajWriter {
+    std::ofstream f;
+    std::string partial;
+    void on_n(fw::PluginContext& ctx, const int& n) {
+        if (!f.is_open()) {  // at the first value: a run that writes nothing leaves the old file
+            partial = ctx.path() + ".partial";
+            std::filesystem::create_directories(std::filesystem::path(partial).parent_path());
+            f.open(partial);
+        }
+        f << n << "\n";
+        if (!f) return ctx.report(fw::Health::error, "cannot write " + partial);  // a full disk, for example
+        ctx.wrote(sizeof(n));
+    }
+    void on_cleanup(fw::PluginContext& ctx) {
+        if (!f.is_open()) return;
+        f.close();
+        if (!f) return ctx.report(fw::Health::error, partial + " is incomplete");  // the old file stays
+        std::filesystem::rename(partial, ctx.path());
+    }
+};
+
+FW_REGISTER_FS_PLUGIN(SafeTrajWriter, PREFIX("safe_traj"),
+    ON(("n", int, trigger, QUEUE(256, drop_newest)), &SafeTrajWriter::on_n),
+    ON_CLEANUP(&SafeTrajWriter::on_cleanup));
+```
+
+- 在 `ON_CLEANUP` 改名，圖被停止時它也會執行；`ON_EOS` 只在資料結束時執行。
+- 寫入後與關檔後都檢查 stream，失敗就 `report`：stream 失敗時不會自己出聲，執行看起來會一切正常。
+- `.partial` 要與檔案放在同一個資料夾：同一個檔案系統裡的改名會一步取代舊檔。
+- 這足以應付程式當掉。要連斷電也安全，改名前先對 `.partial` 做 `fsync`。
+
 呼叫者需要確認資料已經寫入磁碟時，以呼叫連線搭配 `fw::WriteFile<T>` 取代單純的輸出，用法見 `fw/include/fw/write_file.hpp`。

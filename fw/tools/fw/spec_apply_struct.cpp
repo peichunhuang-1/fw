@@ -556,7 +556,7 @@ public:
             if (!(kind == "service" ? service() : structure())) return;
         }
         if (!add_edits(plan_, shown_.file, raw_, edits_)) return;
-        if (types_.ros_packages.empty() && types_.fw_packages.empty() && !types_.ros) return;
+        if (!types_.links_anything()) return;
         std::vector<BuildFileChange> changes;
         const auto needs = plan_build_needs(root_, types_, unsaved_, changes);
         add_build_edits(needs, changes, plan_);

@@ -58,6 +58,7 @@ The two projects are in [`fw/examples/orb_slam3_fw/`](../../examples/orb_slam3_f
 |---|---|
 | [Running a graph in a test world](guides/sim-world.md) | Start the world, bind the graph, check and run |
 | [Upgrading fw](guides/upgrade-fw.md) | Rebuild the project, check its packages and graphs, update the dev container |
+| [Testing blocks](guides/testing.md) | `fw_add_test()`, the fake contexts, testing a device, several blocks together |
 | [Debugging](guides/debugging.md) | Where to start, log files, gdb, reporting a problem |
 
 ## Concepts
@@ -128,6 +129,7 @@ Most code snippets in the concept pages come from [`fw/tests/fixtures/ekf_nav/`]
 | Restart or stop a block automatically on error | [on_error](concepts/health.md#on_error-after-entering-error), [Priority and crash handling](concepts/boxes-ros.md#priority-and-crash-handling) |
 | Understand the statistics in the details panel | [Runtime statistics](concepts/tools-agent.md#runtime-statistics) |
 | Measure the framework's latency, memory and CPU cost | [Benchmarks](reference/benchmarks.md) |
+| Test a block without running a graph | [Testing blocks](guides/testing.md) |
 | A handler never runs; the build or check fails | [Debugging](guides/debugging.md), [Error messages](reference/errors.md) |
 | Look up a key of the graph file | [Graph file](reference/graph-file.md) |
 | Let Claude Code read this documentation | `fw docs --path`, [Commands](reference/commands.md) |

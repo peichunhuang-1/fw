@@ -1941,6 +1941,12 @@ std::string handler_method(const std::string& block_kind, const ViewHandler& h) 
     return "on_" + k;  // on_sync_timeout, on_period, on_eos, on_configure, on_activate, on_deactivate, on_cleanup
 }
 
+ViewHandler operator_as_handler(const SpecView& v) {
+    ViewHandler h = one_handler(v, true);
+    h.method = handler_method(v.kind, h);
+    return h;
+}
+
 // What scaffold.cpp writes (scaffold_text, actuator_scaffold_text, device_scaffold_text, bt_scaffold_text), in the
 // order of its clauses
 std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, const std::string& period) {
@@ -2108,6 +2114,8 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
     return v;
 }
 
+std::string handler_json(const ViewHandler& h) { return "{" + handler_keys(h) + "}"; }
+
 std::string spec_json(const SpecView& v) {
     std::string s = "{\"fw_spec\":\"" + std::string(kVersion) + "\",\"kind\":" + json_string(v.kind) +
                     ",\"name\":" + json_string(v.name) + ",\"file\":" + json_string(v.file);
@@ -2152,7 +2160,7 @@ std::string spec_json(const SpecView& v) {
     service_list("serves", v.serves);
     if (!v.handlers.empty()) {
         std::vector<std::string> items;
-        for (const auto& h : v.handlers) items.push_back("{" + handler_keys(h) + "}");
+        for (const auto& h : v.handlers) items.push_back(handler_json(h));
         s += ",\"handlers\":[" + joined(items, ",") + "]";
     }
     if (!v.period.empty())
@@ -2297,12 +2305,12 @@ int scaffold_spec(int argc, char** argv) {
             for (const auto& p : out.packages)
                 if (p != "rosidl_default_generators") deps.push_back(p);
             needs = plan_message_build(resolved_root, out.file, deps, unsaved, build_changes);
-        } else if (!out.packages.empty() || !out.fw_packages.empty() || out.ros_build) {
+        } else if (!out.packages.empty() || !out.fw_packages.empty() || !out.fw_libraries.empty() || out.ros_build) {
             ScaffoldTypes st;
             st.ros_packages = out.packages;
             st.fw_packages = out.fw_packages;
             st.ros = out.ros_build;
-            st.image = out.image_build;
+            st.fw_libraries = out.fw_libraries;
             needs = plan_build_needs(resolved_root, st, unsaved, build_changes);
         }
         for (const auto& ch : build_changes) plan.edits.push_back(diff_to_edit(ch.rel, ch.before, ch.after));

@@ -16,6 +16,7 @@ demo/
 ├── devices/                       device（serial bus、馬達驅動器等實體連線），子資料夾可自由安排
 ├── types/, params/                自訂型別、參數結構
 ├── filesystem/plugins/            自訂的檔案 plugin
+├── tests/                         block 的測試（見「測試 block」）
 ├── config/  bags/  data/          config://、bags://、data:// 對應的資料夾
 ├── graphs/*.graph.yaml            圖檔
 ├── graphs/*.graph.layout.json     畫布上各節點的位置，Real 與 Sim 各一份（圖編輯器寫出；不影響執行）
@@ -51,6 +52,8 @@ fw launch graphs/example.graph.yaml      # Ctrl-C 停止
 在 VS Code 裡，同樣的步驟是按鈕：開啟 `graphs/example.graph.yaml`（以圖編輯器開啟），按畫布工具列的 **Build**（建置期間有一則通知；結束後輸出在 Output 面板的 **fw build**），再按 **Run · real**。輸出出現在名為 `fw: example.graph.yaml` 的終端機，按 **Stop** 結束。**Real** 是預設的目標：沒有機器人的圖就在本機執行；**Sim** 需要機器人（[模擬](sim.md)）。
 
 每一行都是 block 自己印的：`example_print:` 是 `algorithms/example/example_print.cpp` 寫的字，前面的 `[fw_container_main-1]` 是框 `main` 的行程，框內所有 block 共用。所以同一個 algorithm 的兩個 block 印出同樣的行，彼此交錯。要看某個 block 收到什麼，在執行中於畫布上點選它：詳情面板列出每個輸入的速率與筆數（`in n` `2.0 /s · 14`）；滑鼠停在連線上則顯示它的速率。`int` 的值無法在 fw viewer 顯示，那裡因此不列任何 stream（[tap](recording.md#tap)）。
+
+在開發容器裡，VS Code 以 clangd 自動完成 C++：打出 `ctx.` 後會列出這個 context 的每個函式與參數，滑鼠停在函式上則顯示它的作用。clangd 從 `build/compile_commands.json` 得知每個檔案怎麼編譯，這個檔案由 `colcon build` 產生：第一次建置之前它找不到 `fw/fw.hpp`，會畫上底線。新建的檔案馬上就能自動完成；剛開啟檔案時，清單可能要幾秒才會完整。不想產生這個檔案，在 `fw_add_blocks()` 之前加 `set(CMAKE_EXPORT_COMPILE_COMMANDS OFF)`。
 
 開發即反覆進行這四個步驟。三種檔案的修改各自對應不同的動作：
 

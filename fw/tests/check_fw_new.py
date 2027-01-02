@@ -92,6 +92,7 @@ assert config["mounts"] == [
 assert config["customizations"]["vscode"]["extensions"] == [
     "/usr/local/share/fw/fw-editor.vsix",
     "/usr/local/share/fw/fw-viewer.vsix",
+    "llvm-vs-code-extensions.vscode-clangd",
     "anthropic.claude-code",
 ]
 

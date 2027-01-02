@@ -181,7 +181,7 @@ TF 的發布使用 `FW_REGISTER_TF_OUTPUT`，輸入為 `geometry_msgs::msg::Tran
 FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamped, trigger)));
 ```
 
-讀取 TF 則使用內建的 `tf_in`（ROS 邊界，輸出 `tf` 與 `tf_static`）與 `tf_buffer`（algorithm，輸出型別為 `fw::TfBuffer` 的 `buffer`）。需要查詢座標轉換的 block 以 `latest` 埠接收 buffer，再呼叫 `tf.lookup("map", "base_link", time)`；回傳值在失敗時帶有 `error`。該檔案要 `#include "fw/ros/tf.hpp"`，套件要連結 `fw::tf`：`fw_add_blocks(LIBRARIES fw::tf)`。
+讀取 TF 則使用內建的 `tf_in`（ROS 邊界，輸出 `tf` 與 `tf_static`）與 `tf_buffer`（algorithm，輸出型別為 `fw::TfBuffer` 的 `buffer`）。需要查詢座標轉換的 block 以 `latest` 埠接收 buffer，再呼叫 `tf.lookup("map", "base_link", time)`；回傳值在失敗時帶有 `error`。該檔案要 `#include "fw/ros/tf.hpp"`，套件要連結 `fw::tf`：`fw_add_blocks(LIBRARIES fw::tf)`。埠的型別選 `fw/TfBuffer` 時，編輯器與 `fw scaffold` 會自動加上這兩項。
 
 ## 優先權與崩潰處理
 

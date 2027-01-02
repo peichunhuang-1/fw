@@ -228,8 +228,9 @@ struct SpecResult {
     std::vector<std::pair<std::string, std::string>> files;
     // Written relative files and build changes, for fw scaffold --spec --json
     std::vector<std::string> wrote, added, left;
-    // Whether the scaffolded block needs ROS / image build linkage (for --edits)
-    bool ros_build = false, image_build = false;
+    // What the scaffolded block links besides its packages' targets (for --edits): fw::ros, fw's own libraries
+    bool ros_build = false;
+    std::vector<std::string> fw_libraries;
 };
 
 // A FieldType: bool, string, int8..int64, uint8..uint64, float32, float64, a type ID; then [] (a list) or
@@ -300,9 +301,12 @@ bool same_source(const ViewHandler& a, const ViewHandler& b);
 std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, const std::string& period);
 // A handler's member function when a spec does not name it, as derived_handlers names it
 std::string handler_method(const std::string& block_kind, const ViewHandler& h);
+// What operator() does, as a handler with the name fw gives one: its start, every use and every output
+ViewHandler operator_as_handler(const SpecView& v);
 SpecView block_view(const BlockRequest& r, const SpecResult& out);
 SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::string& pkg);
 std::string spec_json(const SpecView& v);
+std::string handler_json(const ViewHandler& h);  // one of its handlers
 // A std::chrono expression or literal (20ms) in ns; otherwise {"cpp": ...}
 std::string duration_json(const std::string& chrono);
 int scaffold_spec(int argc, char** argv);

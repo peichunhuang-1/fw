@@ -135,4 +135,49 @@ edges:
 
 A write port must declare a `QUEUE`, because dropped data means an incomplete file; the plugin becomes degraded when any data is dropped. The target folder (`traj/` here) must exist beforehand.
 
+### Writing without damaging a file
+
+`ctx.path()` is the real file, and fw does not stand between it and the plugin: what the plugin does to it is done. `TrajWriter` above empties the file of the last run as soon as it opens it, and a crash halfway leaves a file cut short. Only some writes are protected by fw:
+
+| Who writes | What fw does |
+|---|---|
+| `out://`, `state://` | Writes `<file>.partial` and renames it when it is complete |
+| A resource's `store:` | The same: after a crash, the file saved last is still there |
+| `fw::File` (`data://`) | Backs up what a crash left before anything opens it; with `backup_on_open`, also at every start ([Resources](resources.md)) |
+| A plugin of your own | Nothing: the plugin has to do it |
+
+Do in a plugin what fw does: write another file, and give it the real name once it is complete. The old file is then there until the new one is:
+
+```cpp
+struct SafeTrajWriter {
+    std::ofstream f;
+    std::string partial;
+    void on_n(fw::PluginContext& ctx, const int& n) {
+        if (!f.is_open()) {  // at the first value: a run that writes nothing leaves the old file
+            partial = ctx.path() + ".partial";
+            std::filesystem::create_directories(std::filesystem::path(partial).parent_path());
+            f.open(partial);
+        }
+        f << n << "\n";
+        if (!f) return ctx.report(fw::Health::error, "cannot write " + partial);  // a full disk, for example
+        ctx.wrote(sizeof(n));
+    }
+    void on_cleanup(fw::PluginContext& ctx) {
+        if (!f.is_open()) return;
+        f.close();
+        if (!f) return ctx.report(fw::Health::error, partial + " is incomplete");  // the old file stays
+        std::filesystem::rename(partial, ctx.path());
+    }
+};
+
+FW_REGISTER_FS_PLUGIN(SafeTrajWriter, PREFIX("safe_traj"),
+    ON(("n", int, trigger, QUEUE(256, drop_newest)), &SafeTrajWriter::on_n),
+    ON_CLEANUP(&SafeTrajWriter::on_cleanup));
+```
+
+- Rename in `ON_CLEANUP`, which also runs when the graph is stopped; `ON_EOS` runs only when the data ends.
+- Check the stream after writing and after closing, and `report` the failure: a stream that fails says nothing by itself, and the run would look healthy.
+- The `.partial` must be in the same folder as the file: a rename within one file system replaces the file in one step.
+- This is enough for a crash of the process. To be safe from a power cut too, `fsync` the `.partial` before the rename.
+
 When the caller needs to confirm that data has reached the disk, use a call connection with `fw::WriteFile<T>` instead of a plain output; see `fw/include/fw/write_file.hpp`.

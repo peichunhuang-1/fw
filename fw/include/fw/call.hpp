@@ -172,7 +172,8 @@ public:
     // The block's thread budget (THREADS), for OpenMP / TBB and fw::parallel_for
     virtual std::size_t threads() const = 0;
 
-    // fw::parallel_for's implementation: runs chunk(lo, hi) over [begin, end) on the block's pool and this thread
+    // Use fw::parallel_for(ctx, begin, end, fn) instead; this is its implementation: runs chunk(lo, hi) over [begin,
+    // end) on the block's pool and this thread
     virtual void parallel_chunks(std::size_t begin, std::size_t end, std::size_t grain,
                                  const std::function<void(std::size_t, std::size_t)>& chunk) = 0;
 
