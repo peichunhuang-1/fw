@@ -88,6 +88,10 @@ Status slow(fw::Optional<const int&> x) {
     return Status::SUCCESS;
 }
 Status boom() { throw std::runtime_error("boom"); }
+Status thrown(fw::Context& ctx) {  // what the tree's leaves have thrown
+    ev("thrown " + std::to_string(ctx.exceptions().total));
+    return Status::SUCCESS;
+}
 Status mkstat(const int& x, fw::BtStatus& s) {
     s = fw::BtStatus{Status::SUCCESS, static_cast<std::uint64_t>(x), 0};
     return Status::SUCCESS;
@@ -175,6 +179,7 @@ FW_REGISTER_BT_ACTION(twice, INPUTS(("x", int, latest)), OUTPUTS(("y", int)));
 FW_REGISTER_BT_CONDITION(nonzero, INPUTS(("x", int, latest)));
 FW_REGISTER_BT_ACTION(slow, INPUTS(("x", int, latest)));
 FW_REGISTER_BT_ACTION(boom);
+FW_REGISTER_BT_ACTION(thrown);
 FW_REGISTER_BT_ACTION(mkstat, INPUTS(("x", int, latest)), OUTPUTS(("s", fw::BtStatus)));
 FW_REGISTER_BT_ACTION_CLASS(Hold, INPUTS(("done", bool, latest)), OUTPUTS(("cmd", int)), ON_START(&Hold::start),
                             ON_RUNNING(&Hold::running, USES("done")), ON_HALTED(&Hold::halted, EMITS("cmd")));
@@ -770,6 +775,14 @@ TEST_CASE(leaf_exceptions_and_restart) {
         CHECK(h && h->health == fw::Health::degraded);
         const auto* ts = tree_stats(s, "nav");
         CHECK(ts && ts->nodes.size() == 3 && ts->nodes[1].path == "boom");
+    }
+    {  // A leaf reads what the whole tree has thrown
+        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\n",
+                      "Fallback: { children: [ { boom: {} }, { thrown: {} } ] }");
+        Box b(graph(t, false));
+        for (int k = 1; k <= 3; ++k) b.push("nav.a", k, k);
+        CHECK(b.idle());
+        CHECK(is("thrown", "thrown 1 thrown 2 thrown 3"));
     }
     {  // on_error: restart: the leaves go and come back (configure, activate)
         auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\n", "Life: {}");

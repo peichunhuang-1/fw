@@ -53,6 +53,7 @@ colcon test-result --verbose
 | `fw::Reply<Srv>` | `FakeReply<Srv>(request, response)`，或 `(request, fw::CallStatus::timeout)` | | |
 | `fw::Responder<Srv>` | `FakeRequest<Srv> q(request)`，再用 `q.request()` 與 `q.responder()` | | `q.status()`、`q.response()`、`q.error()` |
 
+- `FakeReadContext`、`FakeContext`、`FakePluginContext` 另有 `set_exceptions({<total>, <recent>})`，之後 `ctx.exceptions()` 給的就是這組值。
 - 都在 `fw::testing` 裡。`sent` 給出一串 `fw::Msg<T>`：`*m` 是值，`m.stamp()` 是它的時間。
 - 替身知道 block 的註冊內容，執行時會被拒絕的，在這裡也以同樣的例外拒絕：沒宣告的埠、型別不符的值、處理函式的 `USES` 沒列的呼叫、`ctx.eos()` 之後再送的值。
 - 一直跑到被停止的 driver 要設 `stop_at`：到了那個時間，`ctx.ok()` 與睡眠函式就回傳 `false`。沒設時，driver 在自己的時間過一小時後被停止。

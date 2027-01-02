@@ -57,7 +57,9 @@ struct Recorder {
             writer_threads.insert(std::this_thread::get_id());
         }
         if (const int ms = slow_ms.load()) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        if (x < 0) throw std::runtime_error("no space");
         note("x" + std::to_string(x) + "@" + ctx.uri());
+        if (const auto thrown = ctx.exceptions().total) note("thrown " + std::to_string(thrown));
         ctx.wrote(4);
     }
     void on_s(fw::PluginContext& ctx, fw::Msg<std::string> s) {
@@ -165,6 +167,24 @@ TEST_CASE(writes_run_on_the_plugin_writer_thread_in_order) {
     const auto* w = writes_of(st, "rec://log.txt");
     CHECK(w && w->writes == 11 && w->bytes == 10 * 4 + 1 && w->dropped == 0 && w->max_queued >= 1 &&
           w->write.count == 11);
+    c.shutdown();
+}
+
+TEST_CASE(a_write_handler_that_throws_is_degraded_and_counted) {
+    clear();
+    Project p;
+    fw::GraphSpec g;
+    g.root = p.root.string();
+    g.add("r", "relay").connect("r.y", "rec://log.txt:x");
+    fw::Container c(g);
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    for (const int x : {1, -1, -1, 2}) c.push("r.x", fw::make_msg(x, fw::Time{1}));
+    CHECK(c.wait_quiescent(3s));
+    const auto n = notes();
+    CHECK(n.size() == 4 && n[1] == "x1@rec://log.txt" && n[3] == "thrown 2");
+    const auto st = c.stats();
+    const auto* w = writes_of(st, "rec://log.txt");
+    CHECK(w && w->last_error.find("no space") != std::string::npos);
     c.shutdown();
 }
 

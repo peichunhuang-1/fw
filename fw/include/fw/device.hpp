@@ -62,6 +62,8 @@ public:
     void report(Health h, std::string message) {
         if (inv_.ctx) inv_.ctx->report(h, std::move(message));
     }
+    // What its handlers have thrown, as fw::Context::exceptions
+    ExceptionCount exceptions() const { return inv_.ctx ? inv_.ctx->exceptions() : ExceptionCount{}; }
 
 private:
     std::optional<AnyMsg>& slot(std::string_view port, TypeId type) {

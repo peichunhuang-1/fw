@@ -185,6 +185,37 @@ struct SyncRt {
 struct ResourceRt;
 struct BehaviorRt;
 
+// What a block's handlers have thrown. A handler reads it at any time without a lock: each count is the difference of
+// two of these, and the marks only move on.
+class ExceptionTally {
+public:
+    void add() { thrown_.fetch_add(1); }
+    ExceptionCount count() const {
+        const std::uint64_t made = made_.load(), recent = recent_.load(), now = thrown_.load();
+        return {now - made, now - recent};
+    }
+    // The statistics window ends: what was thrown in it
+    std::uint64_t end_window() {
+        std::lock_guard<std::mutex> lk(mu_);
+        const std::uint64_t now = thrown_.load(), before = std::exchange(window_, now);
+        recent_ = before;
+        return now - before;
+    }
+    // The block has a new instance, which has thrown nothing yet
+    void start_over() {
+        std::lock_guard<std::mutex> lk(mu_);
+        window_ = thrown_.load();
+        recent_ = made_ = window_;
+    }
+
+private:
+    std::atomic<std::uint64_t> thrown_{0};
+    std::atomic<std::uint64_t> made_{0}, recent_{0};  // as many as there were at the instance's start, and at the
+                                                      // start of the window before the one now running
+    std::mutex mu_;                                   // the timer and a restart move the marks
+    std::uint64_t window_ = 0;                        // at the start of the window now running
+};
+
 struct HandlerRt {
     const HandlerDesc* d = nullptr;
     SyncRt* sync = nullptr;                       // ON_SYNC, SYNC_TIMEOUT: the ports it takes groups of, and
@@ -546,7 +577,7 @@ struct BlockRt {
     }
 
     std::string last_exception;  // guarded by health_write_mu
-    std::atomic<std::uint64_t> exceptions_in_window{0};
+    ExceptionTally exceptions;
 
     // on_error. The restart state is guarded by mu (claim reads it). An algorithm's restart: backoff ->
     // idle (waiting for running handlers and their outputs) -> running (rebuilding on a worker, holding the
@@ -917,6 +948,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         void report(Health h, std::string message) override {
             c_.set_health(b_, HealthSource::report, h, std::move(message));
         }
+        ExceptionCount exceptions() const override { return b_.exceptions.count(); }
         std::size_t threads() const override { return b_.threads; }
         void parallel_chunks(std::size_t begin, std::size_t end, std::size_t grain,
                              const std::function<void(std::size_t, std::size_t)>& chunk) override {
@@ -1408,6 +1440,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         void report(Health h, std::string message) override {
             core_->set_health(*b_, HealthSource::report, h, std::move(message));
         }
+        ExceptionCount exceptions() const override { return b_->exceptions.count(); }
         void warn(const std::string& message) override {
             core_->emit(Severity::warning, "plugin '" + b_->name + "': " + message);
         }

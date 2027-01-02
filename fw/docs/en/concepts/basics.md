@@ -88,7 +88,7 @@ A block that needs internal parallelism declares the number of threads it needs 
 
 The framework catches exceptions thrown by handlers. That execution is skipped, the block's health becomes degraded, and the next data is processed as usual; the process does not exit. The status recovers automatically once a statistics window passes without another exception.
 
-The framework never decides that a block is broken because of how many exceptions it threw; that judgment belongs to the developer. A handler can report it explicitly with `ctx.report(fw::Health::error, "reason")`, and the graph file's `on_error` then specifies whether to report it, restart the block, or stop the whole box ([Graph file](../reference/graph-file.md)).
+The framework never decides that a block is broken because of how many exceptions it threw; that judgment belongs to the developer. A handler can report it explicitly with `ctx.report(fw::Health::error, "reason")`, also by the count that `ctx.exceptions()` gives ([Deciding by the number of exceptions](health.md#deciding-by-the-number-of-exceptions)), and the graph file's `on_error` then specifies whether to report it, restart the block, or stop the whole box ([Graph file](../reference/graph-file.md)).
 
 For the sources of health status, `input_timeout`, `/diagnostics` and `on_error`, see [Health and error handling](health.md).
 

@@ -186,6 +186,7 @@ A handler that needs to interact with the framework adds `fw::Context&` as its *
 | Member | Purpose |
 |---|---|
 | `ctx.report(fw::Health::ok / degraded / error, "message")` | Reports health status, shown in `/diagnostics` and the editor |
+| `ctx.exceptions()` | How many exceptions this block has thrown, `total` and `recent` ([Deciding by the number of exceptions](health.md#deciding-by-the-number-of-exceptions)) |
 | `ctx.threads()` | This block's thread budget |
 | `ctx.call("port", request)` | Calls another block ([Call connections](calls.md)) |
 

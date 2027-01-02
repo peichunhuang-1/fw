@@ -8,7 +8,7 @@ namespace fw {
 
 // A leaf threw: the block's exceptions health, as a handler's
 void Container::Core::note_failure(BlockRt& b, const std::string& what) {
-    b.exceptions_in_window.fetch_add(1);
+    b.exceptions.add();
     {
         std::lock_guard<std::mutex> lk(b.health_write_mu);
         b.last_exception = what;

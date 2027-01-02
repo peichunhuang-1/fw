@@ -85,8 +85,10 @@ public:
         return out;
     }
     const std::vector<Report>& reports() const { return reports_; }
+    void set_exceptions(ExceptionCount n) { exceptions_ = n; }  // what ctx.exceptions() gives; 0 without it
 
     void report(Health h, std::string message) override { reports_.push_back({h, std::move(message)}); }
+    ExceptionCount exceptions() const override { return exceptions_; }
     std::size_t threads() const override { return block_.options.threads; }
     // In the ranges fw would give the block's threads, one after the other on this thread
     void parallel_chunks(std::size_t begin, std::size_t end, std::size_t grain,
@@ -104,6 +106,7 @@ private:
     bool in_parallel_ = false;
     std::vector<std::vector<AnyMsg>> calls_;
     std::vector<Report> reports_;
+    ExceptionCount exceptions_;
 };
 
 // The fw::DriverContext of a driver. Its time starts at 0 and moves only when the driver sleeps. Safe from several
@@ -180,6 +183,7 @@ public:
     }
     bool ended() const { return inv.eos; }  // it called eos()
     const std::vector<Report>& reports() const { return health.reports(); }
+    void set_exceptions(ExceptionCount n) { health.set_exceptions(n); }
 
 private:
     void collect();
@@ -197,6 +201,7 @@ public:
     void set_now(Time now);
     void set_target(InputPortDesc target);
     void set_source(std::size_t input, Source source);
+    void set_exceptions(ExceptionCount n);
     template <class T>
     void set_params(T value) {
         testing::detail::check_params(descriptor(), type_id<T>());
@@ -219,6 +224,7 @@ public:
     const InputPortDesc& target() const override;
     const std::string& root() const override;
     void report(Health h, std::string message) override;
+    ExceptionCount exceptions() const override;
     void wrote(std::size_t bytes) override;
     Source source(std::size_t input) const override;
     Time now() const override;

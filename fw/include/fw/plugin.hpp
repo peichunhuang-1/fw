@@ -74,6 +74,8 @@ public:
     // Reports the plugin's health; writes a warning to the box's log. A write that failed reports degraded or
     // error with the reason (it is the plugin's last error in the statistics)
     virtual void report(Health h, std::string message) = 0;
+    // What its write handlers have thrown, as fw::Context::exceptions
+    virtual ExceptionCount exceptions() const = 0;
     // A write handler wrote this many bytes (the plugin's write statistics)
     virtual void wrote(std::size_t bytes) = 0;
     // What feeds a write port: "block.port" and its output (type, .msg form, serialization); port null when

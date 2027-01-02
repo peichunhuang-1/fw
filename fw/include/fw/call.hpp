@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -155,6 +156,12 @@ private:
     std::shared_ptr<detail::CallRecord> r_;
 };
 
+// The exceptions a block's handlers have thrown (ctx.exceptions())
+struct ExceptionCount {
+    std::uint64_t total = 0;   // since this instance of the block was made: a restart (on_error) begins at 0
+    std::uint64_t recent = 0;  // in the statistics window now running and the one before it; 0 once health is ok again
+};
+
 // Runtime interface of a handler: declare `fw::Context& ctx` as its first parameter to use it.
 class Context {
 public:
@@ -168,6 +175,10 @@ public:
 
     // Reports the block's health
     virtual void report(Health h, std::string message) = 0;
+
+    // What all the block's handlers have thrown, for a block that acts on it itself: reports error, starts over. fw
+    // reports degraded by itself while there are recent ones. In a behavior tree: what the whole tree has thrown.
+    virtual ExceptionCount exceptions() const = 0;
 
     // The block's thread budget (THREADS), for OpenMP / TBB and fw::parallel_for
     virtual std::size_t threads() const = 0;

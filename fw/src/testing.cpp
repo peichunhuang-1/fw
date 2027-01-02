@@ -220,6 +220,7 @@ struct FakePluginContext::State {
     AnyMsg params;
     mutable std::mutex mu;  // what follows: the plugin's own threads write it
     Time now;
+    ExceptionCount exceptions;
     std::vector<Report> reports;
     std::vector<std::string> warnings;
     std::size_t bytes = 0;
@@ -244,6 +245,11 @@ void FakePluginContext::set_now(Time now) {
 void FakePluginContext::set_target(InputPortDesc target) { s_->target = std::move(target); }
 void FakePluginContext::set_source(std::size_t input, Source source) { s_->sources[input] = std::move(source); }
 void FakePluginContext::set_params_any(AnyMsg m) { s_->params = std::move(m); }
+
+void FakePluginContext::set_exceptions(ExceptionCount n) {
+    std::lock_guard<std::mutex> lk(s_->mu);
+    s_->exceptions = n;
+}
 
 const detail::Sent& FakePluginContext::sent_() const { return s_->sent; }
 std::vector<Report> FakePluginContext::reports() const {
@@ -280,6 +286,10 @@ Time FakePluginContext::now() const {
 void FakePluginContext::report(Health h, std::string message) {
     std::lock_guard<std::mutex> lk(s_->mu);
     s_->reports.push_back({h, std::move(message)});
+}
+ExceptionCount FakePluginContext::exceptions() const {
+    std::lock_guard<std::mutex> lk(s_->mu);
+    return s_->exceptions;
 }
 void FakePluginContext::warn(const std::string& message) {
     std::lock_guard<std::mutex> lk(s_->mu);

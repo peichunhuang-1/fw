@@ -225,7 +225,7 @@ void Container::Core::restart_instance(BlockRt& b) {
     b.restarts.add();
     for (auto src : {HealthSource::report, HealthSource::exceptions, HealthSource::lifecycle})
         set_health(b, src, Health::ok, {});
-    b.exceptions_in_window = 0;
+    b.exceptions.start_over();
     emit(Severity::info, "block '" + b.name + "' restarted (" + std::to_string(b.restarts.get()) + ")");
     {
         std::lock_guard<std::mutex> lk(b.mu);
@@ -274,7 +274,7 @@ void Container::Core::restart_driver(BlockRt& b) {
 // ---- automatic health ----
 
 void Container::Core::note_exception(BlockRt& b, std::size_t h, const std::string& what) {
-    b.exceptions_in_window.fetch_add(1);
+    b.exceptions.add();
     {
         std::lock_guard<std::mutex> lk(b.health_write_mu);
         b.last_exception = b.h[h].d->name + " threw: " + what;
@@ -288,7 +288,7 @@ void Container::Core::note_exception(BlockRt& b, std::size_t h, const std::strin
 void Container::Core::check_exceptions() {
     for (auto& bp : blocks) {
         BlockRt& b = *bp;
-        const auto n = b.exceptions_in_window.exchange(0);
+        const auto n = b.exceptions.end_window();
         if (n == 0) {
             set_health(b, HealthSource::exceptions, Health::ok, {});
             continue;

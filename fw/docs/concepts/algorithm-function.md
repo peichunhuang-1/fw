@@ -186,6 +186,7 @@ FW_REGISTER_ALGORITHM(pair_up,
 | 成員 | 用途 |
 |---|---|
 | `ctx.report(fw::Health::ok / degraded / error, "訊息")` | 回報健康狀態，顯示於 `/diagnostics` 與編輯器 |
+| `ctx.exceptions()` | 這個 block 拋出過幾次例外：`total` 與 `recent`（[依例外的次數決定](health.md#依例外的次數決定)） |
 | `ctx.threads()` | 此 block 的執行緒預算 |
 | `ctx.call("埠", 請求)` | 呼叫另一個 block（[呼叫連線](calls.md)） |
 

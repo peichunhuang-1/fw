@@ -126,7 +126,7 @@ FW_REGISTER_ALGORITHM_CLASS(WheelMotors, INPUTS(("params", WheelParams, latest))
 **device**
 
 - 只有類別形式（`fw/device.hpp`）。`OUTPUTS` 是它讀的東西，由 `ON_READ(&Cls::fn, USES(...))`（handler 0，kind period；`void fn(fw::ReadContext&, <USES>)`）送出；每個 `ON((port, T, trigger), fn)` 是一個寫通道；`INPUTS` 只能是 latest（參數）；`ON_CONFIGURE` 開連線、`ON_CLEANUP` 關連線（可 USES 參數）；`PERIOD` 是 group 外讀取的預設週期
-- `ReadContext`：`now()`（這次讀取排定的 ROS 時間）、`emit`（每個輸出每次最多一筆）、`eos()`、`report()`
+- `ReadContext`：`now()`（這次讀取排定的 ROS 時間）、`emit`（每個輸出每次最多一筆）、`eos()`、`report()`、`exceptions()`
 - **編譯期錯誤**：非 class；trigger / sync 的 `INPUTS`；有 `OUTPUTS` 而沒有 `ON_READ`，或反之；兩者（讀、寫）都沒有；`ON` 有 `EMITS`、是 latest / sync；`PERIOD` 沒有 `ON_READ`；`SAFE_STOP`、`WATCHDOG`、`ON_EMERGENCY`、`RESOURCES`、`OPTIONS`、`ON_PERIOD`、`ON_SYNC`、`ON_EOS`、`CALLS`、`SERVES`、`PARAMS`；`ON_READ` 用在 device 以外
 - **寫入**：送到寫通道的值不經佇列，在 `deliver` 時於**送出端的執行緒上當場**呼叫該 `ON` 函式（`device_write`）。group 內因此在同一週期完成、順序確定；group 的拓撲排序不計入連到 device 的線
 - **互斥**：device 的讀、寫、生命週期不同時執行（以 `BlockRt::running` 互斥；寫入端等 device 空閒）。讀在 group 的執行緒（或 group 外它自己的執行緒）上經一般的 claim 執行

@@ -64,7 +64,7 @@ FW_REGISTER_ALGORITHM(detect,
       OPTIONS(SYNC_EXACT));
   ```
 
-  - **執行期介面 `fw::Context&`**：任何處理函式（含一般函式形式與生命週期回呼）可在**第一個參數**宣告 `fw::Context& ctx`，依型別辨識、不對應任何埠，提供 `ctx.call()`、`ctx.report()`、`ctx.threads()`；不需要時不宣告。下表的參數順序接在它之後
+  - **執行期介面 `fw::Context&`**：任何處理函式（含一般函式形式與生命週期回呼）可在**第一個參數**宣告 `fw::Context& ctx`，依型別辨識、不對應任何埠，提供 `ctx.call()`、`ctx.report()`、`ctx.exceptions()`（框的處理函式丟出的例外：`total` 是這個實例建立以來的，`recent` 是目前與前一個統計窗格的；行為樹是整棵樹的）、`ctx.threads()`；不需要時不宣告。下表的參數順序接在它之後
   - **參數順序**（依位置對應，型別於編譯期檢查；`USES` 中的呼叫埠只授權、不產生參數）：
 
     | 處理函式 | 參數 |

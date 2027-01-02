@@ -153,6 +153,41 @@ struct Two {
     void on_y(const int&) {}
 };
 
+// Notes ctx.exceptions() as each value comes. 2: throws; 3: reports error
+struct Seen {
+    std::uint64_t total, recent;
+    bool operator==(const Seen& o) const { return total == o.total && recent == o.recent; }
+};
+std::mutex smu;
+std::vector<Seen> seen;
+std::vector<Seen> seen_now() {
+    std::lock_guard<std::mutex> lk(smu);
+    return std::exchange(seen, {});
+}
+struct Counted {
+    void on_x(fw::Context& ctx, const int& x) { take(ctx, x); }
+    void on_y(fw::Context& ctx, const int& y) { take(ctx, y); }
+    static void take(fw::Context& ctx, int v) {
+        const fw::ExceptionCount n = ctx.exceptions();
+        {
+            std::lock_guard<std::mutex> lk(smu);
+            seen.push_back({n.total, n.recent});
+        }
+        if (v == 2) throw std::runtime_error("boom");
+        if (v == 3) ctx.report(fw::Health::error, "too many");
+    }
+};
+// Runs on several workers at once and throws at every odd value. Each count it reads is one that there was
+std::atomic<std::uint64_t> most{0};
+std::atomic<bool> wrong_count{false};
+void crowd(fw::Context& ctx, const int& x) {
+    const auto before = ctx.exceptions(), after = ctx.exceptions();
+    if (before.recent > before.total || after.total < before.total) wrong_count = true;
+    std::uint64_t m = most.load();
+    while (m < after.total && !most.compare_exchange_weak(m, after.total)) {}
+    if (x % 2) throw std::runtime_error("odd");
+}
+
 FW_REGISTER_TYPE(Svc::Request, "test/HealthSvc_Request")
 FW_REGISTER_TYPE(Svc::Response, "test/HealthSvc_Response")
 FW_REGISTER_ALGORITHM_CLASS(Mixed, INPUTS(("x", int, trigger, QUEUE(8, drop_oldest))));
@@ -170,6 +205,9 @@ FW_REGISTER_ALGORITHM_CLASS(Global, INPUTS(("x", int, trigger)), OPTIONS(RESTART
 FW_REGISTER_DRIVER(gated_end, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(forever, OUTPUTS(("out", int)));
 FW_REGISTER_ALGORITHM_CLASS(Two, ON(("x", int, trigger), &Two::on_x), ON(("y", int, trigger), &Two::on_y));
+FW_REGISTER_ALGORITHM_CLASS(Counted, ON(("x", int, trigger, QUEUE(16, drop_oldest)), &Counted::on_x),
+                            ON(("y", int, trigger, QUEUE(16, drop_oldest)), &Counted::on_y));
+FW_REGISTER_ALGORITHM(crowd, INPUTS(("x", int, trigger, QUEUE(4096, drop_oldest))), OPTIONS(FW_REENTRANT));
 
 TEST_CASE(sources_are_kept_apart) {
     Logs logs;
@@ -211,6 +249,70 @@ TEST_CASE(sources_are_kept_apart) {
         return h && h->health == fw::Health::ok && h->sources.empty();
     }));
     CHECK(changes >= 4);
+    c.shutdown();
+}
+
+TEST_CASE(a_block_reads_how_many_exceptions_it_threw) {
+    using V = std::vector<Seen>;
+    seen_now();
+    const auto run = [](fw::Container& c, const std::string& port, std::initializer_list<int> values) {
+        for (const int v : values) c.push("c." + port, fw::make_msg(v, fw::Time{1}));
+        CHECK(c.wait_quiescent(5s));
+    };
+    {  // All its handlers count, until it is restarted. No window ends here
+        Logs logs;
+        fw::GraphSpec g;
+        g.box("box").stats_window = 1h;
+        g.add("c", "Counted");
+        g.block("c").on_error = fw::OnError::restart;
+        g.block("c").restart_backoff = 1ms;
+        fw::Container c(g, {nullptr, logs.sink()});
+        CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+        run(c, "x", {1, 2, 2, 1});
+        CHECK((seen_now() == V{{0, 0}, {0, 0}, {1, 1}, {2, 2}}));
+        run(c, "y", {2, 1});
+        CHECK((seen_now() == V{{2, 2}, {3, 3}}));
+        run(c, "x", {3});
+        run(c, "x", {1, 2, 1});
+        CHECK((seen_now() == V{{3, 3}, {0, 0}, {0, 0}, {1, 1}}));
+        CHECK(logs.has("block 'c' restarted (1)"));
+        c.shutdown();
+    }
+    {  // The recent ones are over when the block's health is ok again
+        fw::GraphSpec g;
+        g.box("box").stats_window = 30ms;
+        g.add("c", "Counted");
+        fw::Container c(g, {nullptr, [](fw::Severity, const std::string&) {}});
+        CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+        for (int total = 1; total <= 3; ++total) {
+            run(c, "x", {2});
+            CHECK(wait_until([&] {
+                const auto s = c.stats();
+                const auto* h = health(s, "c");
+                return h && h->health == fw::Health::ok;
+            }));
+            seen_now();
+            run(c, "x", {1});
+            CHECK((seen_now() == V{{static_cast<std::uint64_t>(total), 0}}));
+        }
+        c.shutdown();
+    }
+}
+
+TEST_CASE(exceptions_of_several_workers_are_all_counted) {
+    most = 0;
+    wrong_count = false;
+    fw::GraphSpec g;
+    g.box("box").workers = 4;
+    g.box("box").stats_window = 1ms;  // windows end all the time
+    g.add("c", "crowd");
+    fw::Container c(g, {nullptr, [](fw::Severity, const std::string&) {}});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    for (int k = 1; k <= 2000; ++k) c.push("c.x", fw::make_msg(k, fw::Time{k}));
+    CHECK(c.wait_quiescent(20s));
+    c.push("c.x", fw::make_msg(0, fw::Time{2001}));
+    CHECK(c.wait_quiescent(5s));
+    CHECK(most == 1000 && !wrong_count);
     c.shutdown();
 }
 
