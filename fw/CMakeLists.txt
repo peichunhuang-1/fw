@@ -229,6 +229,8 @@ add_executable(fw
   tools/fw/edit_operations.cpp
   tools/fw/graph.cpp
   tools/fw/graph_edit.cpp
+  tools/fw/tree.cpp
+  tools/fw/tree_edit.cpp
   tools/fw/yaml_text.cpp
   tools/fw/packages.cpp
   tools/fw/pack.cpp
@@ -1157,6 +1159,11 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_graph.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_graph_scratch)
       set_tests_properties(fw_graph PROPERTIES TIMEOUT 120)
+      # fw tree: the same for a behavior tree's file
+      add_test(NAME fw_tree
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_tree.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_tree_scratch)
+      set_tests_properties(fw_tree PROPERTIES TIMEOUT 120)
       # fw ps, stop, stats, tap, crashes and build
       add_test(NAME fw_running
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_running.py $<TARGET_FILE:fw>

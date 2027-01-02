@@ -182,19 +182,6 @@ bool reads_number(const std::string& s) {
     return std::regex_match(s, number);
 }
 
-// The lines of s that are not the first, moved to `column`, keeping how far in each is from the others
-std::string reindented(const std::string& s, std::size_t column) {
-    auto lines = fw::internal::split(s, '\n');
-    std::size_t least = std::string::npos;
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        if (!lines[i].empty() && lines[i].back() == '\r') lines[i].pop_back();
-        if (i > 0 && !all_space(lines[i])) least = std::min(least, lines[i].find_first_not_of(" \t"));
-    }
-    for (std::size_t i = 1; i < lines.size(); ++i)
-        if (!all_space(lines[i])) lines[i] = std::string(column, ' ') + lines[i].substr(least);
-    return fw::internal::joined(lines, "\n");
-}
-
 // Its line ends, with the spaces around them, each as one space
 std::string one_line(std::string_view s) {
     std::string out;
@@ -268,6 +255,24 @@ std::string plain_or_quoted(const std::string& s, bool in_flow) {
         return s;
     if (s.find('"') != std::string::npos && s.find_first_of("'\n\\") == std::string::npos) return "'" + s + "'";
     return quoted(s);
+}
+
+std::string value_text(const std::string& typed) {
+    const auto t = fw::internal::trim(typed);
+    if (t == "null" || reads_bool(t) || (!t.empty() && reads_number(t))) return t;
+    return !t.empty() && plain_or_quoted(t, true) == t ? t : quoted(t);
+}
+
+std::string reindented(const std::string& s, std::size_t column) {
+    auto lines = fw::internal::split(s, '\n');
+    std::size_t least = std::string::npos;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (!lines[i].empty() && lines[i].back() == '\r') lines[i].pop_back();
+        if (i > 0 && !all_space(lines[i])) least = std::min(least, lines[i].find_first_not_of(" \t"));
+    }
+    for (std::size_t i = 1; i < lines.size(); ++i)
+        if (!all_space(lines[i])) lines[i] = std::string(column, ' ') + lines[i].substr(least);
+    return fw::internal::joined(lines, "\n");
 }
 
 // ---- The document ----

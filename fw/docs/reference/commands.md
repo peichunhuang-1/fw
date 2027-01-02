@@ -53,6 +53,12 @@ fw graph edit <graph> --json                    給編輯器用：內容與操�
 fw graph extract <graph> --blocks <a,b,...> --name <name> [--description <text>] [--json]
                                                 把幾個 block 移進子圖檔，原位放上這個子圖
 fw graph operations [--json]                    列出所有操作與各自的參數
+fw tree new <tree>                              寫出一個空的樹檔
+fw tree edit <tree> <operation> [<name>=<value>]...
+                                                修改樹檔，和樹分頁做的一樣
+fw tree edit <tree> --ops <file | ->            一次做好幾個操作（JSON 陣列）：全部成功才寫檔
+fw tree edit <tree> --json                      給編輯器用：內容與操作從 stdin 讀，新的內容寫到 stdout
+fw tree operations [--json]                     列出所有操作與各自的參數
 fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>
                                                 只檢查，不執行
 fw check --json [--stdin-files] --tree <tree.yaml>
@@ -121,6 +127,21 @@ fw graph edit graphs/nav.graph.yaml remove nodes=plan        # 連它的連線�
 - 它懂圖檔的寫法，不判斷圖合不合理：改完要執行 `fw check`。`*.subgraph.yaml` 也可以改；子圖檔沒有框，`port://<名稱>` 是它的埠。
 - `fw graph extract` 寫出 `graphs/subgraphs/<name>.subgraph.yaml`，跨越邊界的每條連線都經過一個埠；哪些埠是資源或服務，從已建置的套件得知。子圖自己的埠或 probe 所指的 block 不能再往下移。
 - 不會動到圖的 `.layout.json`：在畫布上，新的 block 自動排位置，改名的 block 會失去原本的位置。
+
+`fw tree edit` 以同樣的方式修改樹檔（`*.tree.yaml`），樹分頁的每個修改都是呼叫它：
+
+```bash
+fw tree new graphs/trees/patrol.tree.yaml
+fw tree edit graphs/trees/patrol.tree.yaml add_node kind=Sequence name=main          # 沒有 parent：它是根節點
+fw tree edit graphs/trees/patrol.tree.yaml add_node kind=GoTo parent=main
+fw tree edit graphs/trees/patrol.tree.yaml add_key section=inputs name=goal type=fw/bool mode=trigger depth=1
+fw tree edit graphs/trees/patrol.tree.yaml connect node=GoTo port=goal key=goal
+fw tree edit graphs/trees/patrol.tree.yaml move_node node=GoTo parent=main index=0
+```
+
+- 節點以名稱指定；沒有寫 `name:` 的節點，名稱和 `fw check` 給的相同（種類，重複時加上 `_2`、`_3`）。也可以用位置指定：`.` 是根節點，`0.2` 是它第一個子節點的第三個子節點。
+- 節點和鍵擁有自己行上的註解，以及緊接在上方的註解行：移動時跟著走，刪除時一起刪除。寫成 `{ }` 的節點要加入或拿掉子節點時，先展開成多行，子節點的寫法不變。
+- 改鍵的名稱時，宣告它的地方和每個用到它的節點一起改。內建節點必須有的鍵（例如 `SkipUnlessUpdated` 的 `entry`）不能拿掉，要先接到別的鍵。
 
 `fw robots root [--json]` 顯示固定 robot 根目錄的路徑與掛載狀態（主機 `~/.local/share/fw/assets/robots`，在 dev container 裡唯讀掛載於 `/robots`，由 `fw_sim` 管理）。`fw robots list [--json]` 列出目前 `/robots` 下可用的機器人與其驗證／git 狀態，以及因為種類不認得而略過的感測器與致動器。`fw robots migrate` 將舊專案的 `.devcontainer/devcontainer.json` 更新為固定根目錄掛載，Rebuild Container 後生效（[模擬](../concepts/sim.md#機器人與世界)）。
 

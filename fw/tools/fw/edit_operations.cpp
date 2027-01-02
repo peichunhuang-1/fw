@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../../src/text.hpp"
+#include "cli.hpp"
 
 namespace fw_cli {
 
@@ -100,6 +101,7 @@ void read_argument(const Operation& op, const std::string& argument, Json& out) 
     if (eq == std::string::npos || !p)
         throw EditError(std::string(op.name) + ": '" + argument + "': it takes <name>=<value>, with " +
                         parameter_names(op));
+    if (out.contains(name)) throw EditError(std::string(op.name) + ": '" + name + "' is given twice");
     const auto value = argument.substr(eq + 1);
     const auto wrong = [&] {
         throw EditError(std::string(op.name) + ": '" + name + "' is " + said(p->kind) + ", not '" + value + "'");
@@ -154,6 +156,72 @@ std::string operation_list(const std::vector<Operation>& all, bool json) {
         out.push_back(Json{{"op", o.name}, {"about", o.about}, {"parameters", parameters}});
     }
     return json ? out.dump() + "\n" : lines;
+}
+
+// ---- As commands ----
+
+int edit_failed(const std::string& command, const std::string& why) {
+    std::fprintf(stderr, "fw %s: %s\n", command.c_str(), why.c_str());
+    return 1;
+}
+int new_file(const std::string& command, const std::string& file, const std::string& text) {
+    std::error_code ec;
+    if (fs::exists(file, ec)) return edit_failed(command, file + " is there already");
+    if (const auto folder = fs::path(file).parent_path(); !folder.empty()) fs::create_directories(folder, ec);
+    if (const auto why = write_text(file, text); !why.empty()) return edit_failed(command, why);
+    std::printf("wrote %s\n", file.c_str());
+    return 0;
+}
+int edit_answer(const Json& j) {
+    std::printf("%s\n", j.dump().c_str());
+    return 0;
+}
+std::string all_of_stdin() { return {std::istreambuf_iterator<char>(std::cin), {}}; }
+
+int edit_file(const std::string& what, const std::string& file, const std::vector<std::string>& args,
+              const std::string& ops_file, bool json, const std::vector<Operation>& operations,
+              const std::function<std::string(const std::string& text, const Json& ops)>& edit) {
+    const std::string command = what + " edit";
+    try {
+        if (json) {
+            std::string why;
+            const auto in = parse_json(all_of_stdin(), &why);
+            if (!in || !member(*in, "text").is_string())
+                return edit_answer(
+                    Json{{"error", "stdin is {\"text\": ..., \"ops\": [...]}" + (why.empty() ? "" : ": " + why)}});
+            return edit_answer(Json{{"text", edit(need_str(*in, "text"), member(*in, "ops"))}});
+        }
+        Json ops = Json::array();
+        if (!ops_file.empty()) {
+            std::string text, why;
+            if (ops_file == "-") text = all_of_stdin();
+            else if (!read_text(ops_file, text)) return edit_failed(command, "cannot read " + ops_file);
+            const auto in = parse_json(text, &why);
+            if (!in) return edit_failed(command, ops_file + ": not JSON: " + why);
+            ops = *in;
+        } else {
+            const Operation* op = find_operation(operations, args[0]);
+            if (!op)
+                return edit_failed(command,
+                                   "there is no operation '" + args[0] + "': fw " + what + " operations lists them");
+            Json one{{"op", op->name}};
+            for (std::size_t i = 1; i < args.size(); ++i) read_argument(*op, args[i], one);
+            ops.push_back(one);
+        }
+        std::string text;
+        if (!read_text(file, text)) return edit_failed(command, "cannot read " + file);
+        const auto now = edit(text, ops);
+        if (now == text) {
+            std::printf("%s: nothing to change\n", file.c_str());
+            return 0;
+        }
+        if (const auto why = write_text(file, now); !why.empty()) return edit_failed(command, why);
+        std::printf("%s: changed\n", file.c_str());
+        return 0;
+    } catch (const std::exception& e) {
+        if (json) return edit_answer(Json{{"error", e.what()}});
+        return edit_failed(command, e.what());
+    }
 }
 
 }  // namespace fw_cli

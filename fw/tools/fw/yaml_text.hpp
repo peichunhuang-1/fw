@@ -85,6 +85,7 @@ public:
     const std::string text;
     const Node* root() const { return root_ ? &*root_ : nullptr; }  // null: there is nothing in the text
     bool has_comment(std::size_t start, std::size_t end) const;
+    std::vector<std::string> comments_in(std::size_t start, std::size_t end) const;  // each as written ("# ...")
 
     std::size_t line_start(std::size_t at) const;
     std::size_t next_line(std::size_t at) const;
@@ -138,7 +139,6 @@ private:
     Splice fill(const Node& parent, const Pair& pair, const std::vector<std::string>& path,
                 const std::string& line) const;
     std::string nested_lines(const std::vector<std::string>& path, const std::string& line, std::size_t column) const;
-    std::vector<std::string> comments_in(std::size_t start, std::size_t end) const;
     std::string flow_text(const Node& n, std::size_t from, std::size_t indent) const;
     std::string flow_scalar(const Node& n, bool requote) const;
 };
@@ -148,6 +148,12 @@ std::string scalar_text(const std::string& s, bool in_flow);
 // The same, with quotes wherever a value without them could be misread: 'true' and '1.0' are text here
 std::string plain_or_quoted(const std::string& s, bool in_flow);
 std::string quoted(const std::string& s);  // as a JSON string
+// A value as a person typed it, for a place in { }: as it is when YAML reads it as itself there (text, a number, true,
+// null), else in quotes: {goal} would be a map, "{goal}" is a text
+std::string value_text(const std::string& typed);
+
+// The lines of s that are not the first, moved to `column`, keeping how far in each is from the others
+std::string reindented(const std::string& s, std::size_t column);
 
 // How a file is written apart from its text: a byte order mark, and lines that all end as on Windows. An edit is made
 // on the text without them, and they are put back

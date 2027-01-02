@@ -47,6 +47,7 @@ UNITS = {
     "crashes": ["crashes"],
     "build": ["build"],
     "graph": ["graph"],
+    "tree": ["tree"],
     "data": ["data"],
     "bt": ["bt", "bt_trace_command"],
     "rec": ["rec_command"],

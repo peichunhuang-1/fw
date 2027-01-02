@@ -62,6 +62,7 @@ def ci_changes():
         ("pull_request", ["fw/viewer/test/fixtures/expected.json"], ({"cpp", "editor"}, "", one)),
         ("pull_request", ["fw/tests/fixtures/agent_messages.json"], ({"cpp", "editor"}, "", one)),
         ("pull_request", ["fw/tests/fixtures/graph_operations.json"], ({"cpp", "editor"}, "", one)),
+        ("pull_request", ["fw/tests/fixtures/tree_operations.json"], ({"cpp", "editor"}, "", one)),
         ("pull_request", ["fw/include/fw/sim_protocol.hpp"], ({"cpp", "deb", "editor", "lint"}, "", one)),
         ("push", ["fw/src/units.cpp"], ({"cpp", "deb", "editor", "examples", "lint"}, "", both)),
         ("pull_request", ["fw/tests/fixtures/rules/bindings.yaml"], ({"cpp", "editor"}, "", one)),
