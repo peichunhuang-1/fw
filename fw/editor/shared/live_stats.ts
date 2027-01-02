@@ -273,10 +273,13 @@ export function edgeLive(graph: GraphView, edge: GraphEdge, live: Live): EdgeLiv
     }
   }
 
+  // /_fw/<box>/<block>/<port>; a box of fw 0.3 says /fw/...
   const topic =
-    sourceBox !== null && sourceBox !== targetBox && from ? `/fw/${sourceBox}/${from.block}/${from.port}` : null;
+    sourceBox !== null && sourceBox !== targetBox && from ? `fw/${sourceBox}/${from.block}/${from.port}` : null;
   const lost =
-    topic === null ? 0 : sample.now.stats.remote_in.filter((r) => r.topic === topic).reduce((n, r) => n + r.lost, 0);
+    topic === null
+      ? 0
+      : sample.now.stats.remote_in.filter((r) => r.topic.endsWith(topic)).reduce((n, r) => n + r.lost, 0);
 
   const ports = sample.now.stats.ports.filter(matches);
   if (ports.length > 0) {

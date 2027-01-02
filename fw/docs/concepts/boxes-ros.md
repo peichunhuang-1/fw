@@ -41,7 +41,7 @@ boxes:
 
 ## 跨框連線
 
-跨框的連線在圖上與框內的連線寫法相同，不需要任何程式。框架為每個跨框的輸出建立一個 topic，名稱為 `/fw/<框>/<block>/<埠>`，內容是框架的信封型別，其中保有原訊息與信封上的時間戳記。這些 topic 屬於框架內部；要以原本的型別觀察資料，應使用 tap，或接到 ROS 輸出。
+跨框的連線在圖上與框內的連線寫法相同，不需要任何程式。框架為每個跨框的輸出建立一個 topic，名稱為 `/_fw/<框>/<block>/<埠>`，內容是框架的信封型別，其中保有原訊息與信封上的時間戳記。這些 topic 屬於框架內部；要以原本的型別觀察資料，應使用 tap，或接到 ROS 輸出。
 
 QoS 由連線兩端的宣告推導：
 
@@ -96,7 +96,7 @@ edges:
 兩種方式的行為相同：ring 裡存放的是與 DDS 傳輸相同的信封，接收端的序號、遺失統計、EOS、型別核對與 QoS 的深度都一樣。寫滿時覆蓋最舊的一筆（等同 DDS 的 keep_last），被覆蓋而沒讀到的計入傳輸遺失；送出端從不等待接收端，停滯或崩潰的接收端不會阻塞送出端。不同的地方：
 
 - 只限同一台機器。框架不會自動改用 DDS：接收端找不到送出端的 ring 時，該輸入收不到資料並記錄原因。
-- 使用 `prod` 時 `/fw/<框>/...` 上沒有資料，無法以 `ros2 topic echo` 觀察；觀察資料一律使用 tap。
+- 使用 `prod` 時 `/_fw/<框>/...` 上沒有資料，無法以 `ros2 topic echo` 觀察；觀察資料一律使用 tap。
 - 訊息直接寫進共享記憶體（`/dev/shm`），接收端也直接在那裡讀取，中間沒有複製。ring 用到多少才占用多少：接收端都跟得上時是兩、三筆訊息的大小；有接收端落後時，每個接收端最多約為深度的兩倍。沒有大小上限。`fw new` 產生的開發容器以 `--ipc=host` 執行，使用主機的 `/dev/shm`（通常為記憶體的一半）；自行以 `docker run` 啟動、沒有 `--ipc=host` 的容器只有 64 MB，傳影像等大訊息時要加上 `--ipc=host` 或 `--shm-size`，或把該連線寫成 `link: ros`。
 - 同一次執行的所有框必須使用同一個 profile。不一致時，收到這條連線的 block 健康狀態為 error，訊息指出兩邊的 profile 不同。
 
@@ -184,6 +184,27 @@ FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamp
 ```
 
 讀取 TF 則使用內建的 `tf_in`（ROS 邊界，輸出 `tf` 與 `tf_static`）與 `tf_buffer`（algorithm，輸出型別為 `fw::TfBuffer` 的 `buffer`）。需要查詢座標轉換的 block 以 `latest` 埠接收 buffer，再呼叫 `tf.lookup("map", "base_link", time)`；回傳值在失敗時帶有 `error`。該檔案要 `#include "fw/ros/tf.hpp"`，套件要連結 `fw::tf`：`fw_add_blocks(LIBRARIES fw::tf)`。埠的型別選 `fw/TfBuffer` 時，編輯器與 `fw scaffold` 會自動加上這兩項。
+
+## topic 與 service 的名稱
+
+`ros2 topic list` 與 `ros2 service list` 只列出你要的：ROS 邊界與勾了 **publish** 的 tap，再加上 ROS 自己的。fw 自己的名稱都有一段以 `_` 開頭，ROS 2 把這種名稱當作隱藏的：
+
+| 名稱 | 是什麼 | 預設列出 |
+|---|---|---|
+| ROS 邊界的 topic 與 service、`/fw/tap/...` | 你在圖上寫的 | 是 |
+| `/diagnostics`、`/clock`、`/tf`、`/tf_static` | ROS 慣用的名稱，其他工具會找它們 | 是 |
+| `/rosout`、`/parameter_events` | 每個 ROS 2 節點都有 | 是 |
+| `/<框>/change_state`、`get_state`、`get_available_transitions` | `ros2 lifecycle` 需要它們 | 是 |
+| `/_fw/<框>/<block>/<埠>`、`/_fw/<框>/flow` | 跨框的連線 | 否 |
+| `/<框>/_fw/...` | 其餘的 lifecycle 介面 | 否 |
+
+除錯時要看全部，加上 `--include-hidden-topics` 或 `--include-hidden-services`：
+
+```bash
+ros2 topic list --include-hidden-topics
+```
+
+框沒有 ROS 參數的 service：fw 的參數在 `config://`，以 `fw params` 修改（[參數](params.md)）。
 
 ## 優先權與崩潰處理
 

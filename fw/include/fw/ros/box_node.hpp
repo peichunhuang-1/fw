@@ -5,9 +5,9 @@
 // A process box as a ROS 2 LifecycleNode: the standard lifecycle services drive the box, and the box's clock is the
 // node's ROS clock (use_sim_time supported).
 //
-// Cross-box connections become ROS 2 topics /fw/<source box>/<block>/<port> of type fw_msgs/msg/Envelope: one publisher
-// per output that feeds other boxes, one subscription per (source output, this box); latest inputs get their own
-// transient_local one while active. A connection over the shared memory link carries the same envelopes in the
+// Cross-box connections become ROS 2 topics /_fw/<source box>/<block>/<port> of type fw_msgs/msg/Envelope: one
+// publisher per output that feeds other boxes, one subscription per (source output, this box); latest inputs get their
+// own transient_local one while active. A connection over the shared memory link carries the same envelopes in the
 // output's ring instead; the receiving box attaches to the ring its sender names in its flow state, and one thread of
 // the box takes from its rings. ROS boundary blocks get a subscription per ROS input port and a publisher per ROS
 // output port, of the port's .msg type; tf_out ports share /tf and /tf_static. ROS service blocks get a service server
@@ -232,7 +232,7 @@ private:
     // Health: /diagnostics on every change and once a second (a plain publisher: also while inactive, e.g.
     // after a stop_box stop); stop_box runs the lifecycle deactivate on a thread of its own
     void publish_diagnostics();
-    // EOS across boxes: our outputs' state on /fw/<box>/flow, the senders' states we receive. Published on every
+    // EOS across boxes: our outputs' state on /_fw/<box>/flow, the senders' states we receive. Published on every
     // change and once a second, so that a receiver can count what never arrived (count_unarrived)
     void publish_flow();
     void on_flow(const std::string& source, const rclcpp::SerializedMessage& m);

@@ -259,7 +259,7 @@ In realtime too, the world publishes its sensor and truth topics **reliable**: f
 
    ```json
    { "proto": 1, "op": "done", "launch": "7f3a9c", "box": "ctl", "epoch": 0, "k": 1500,
-     "links": { "/fw/sense/imu/out>ctl": [600, 600] },
+     "links": { "/_fw/sense/imu/out>ctl": [600, 600] },
      "cmds": { "/r1/wheels/cmd": 750 },
      "next_ns": 3002000000 }
    ```

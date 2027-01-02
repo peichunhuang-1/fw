@@ -13,6 +13,7 @@
 #include "bt_plan.hpp"
 #include "handler_graph.hpp"
 #include "model.hpp"
+#include "ros_names.hpp"
 #include "text.hpp"
 
 namespace fw::internal {
@@ -611,7 +612,7 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
         const auto from = local[edge.from.block], to = local[edge.to.block];
         if (!from && !to) continue;
         const auto& out = w.desc[edge.from.block]->outputs[edge.from.port];
-        const std::string topic = "/fw/" + w.box[edge.from.block] + "/" + w.names[edge.from.block] + "/" + out.name;
+        const std::string topic = internal::cross_box_topic(w.box[edge.from.block], w.names[edge.from.block], out.name);
         auto q = connection_qos(w, e, g.mode);
         // Lockstep (sim-protocol.md): a step waits until everything sent across has arrived, so nothing may be lost
         if (g.target == Target::sim && g.sim && g.sim->mode == SimSpec::Mode::lockstep) {

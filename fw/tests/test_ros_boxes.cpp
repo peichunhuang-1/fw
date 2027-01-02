@@ -14,6 +14,7 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -277,12 +278,12 @@ TEST_CASE(envelope_layout_matches_rosidl) {
 
 TEST_CASE(flow_layout_matches_rosidl) {
     std::vector<fw::ros::FlowOutputState> outs = {
-        {"/fw/a/b/c", true, 5, 9, true, ""}, {"/fw/a/bb/cc", false, 0, 9, true, ""}, {"/x", true, 77, 1, true, ""}};
+        {"/_fw/a/b/c", true, 5, 9, true, ""}, {"/_fw/a/bb/cc", false, 0, 9, true, ""}, {"/x", true, 77, 1, true, ""}};
     rclcpp::SerializedMessage m;
     fw::ros::encode_flow(m, "box1", outs);
     fw_msgs::msg::Flow f;
     rclcpp::Serialization<fw_msgs::msg::Flow>().deserialize_message(&m, &f);
-    CHECK(f.box == "box1" && f.outputs.size() == 3 && f.outputs[0].topic == "/fw/a/b/c" && f.outputs[0].ended &&
+    CHECK(f.box == "box1" && f.outputs.size() == 3 && f.outputs[0].topic == "/_fw/a/b/c" && f.outputs[0].ended &&
           f.outputs[0].sent == 5 && f.outputs[0].run == 9 && !f.outputs[1].ended && f.outputs[2].sent == 77 &&
           f.outputs[2].run == 1);
     rclcpp::SerializedMessage back;
@@ -290,7 +291,7 @@ TEST_CASE(flow_layout_matches_rosidl) {
     std::string box;
     std::vector<fw::ros::FlowOutputState> got;
     CHECK(fw::ros::decode_flow(back, box, got));
-    CHECK(box == "box1" && got.size() == 3 && got[1].topic == "/fw/a/bb/cc" && !got[1].ended && got[2].sent == 77 &&
+    CHECK(box == "box1" && got.size() == 3 && got[1].topic == "/_fw/a/bb/cc" && !got[1].ended && got[2].sent == 77 &&
           got[2].run == 1 && got[0].run == 9);
 }
 
@@ -455,10 +456,10 @@ TEST_CASE(eos_after_the_sender_restarted) {
     g.add("r", "relay", "xa").add("k", "EosSink", "xb").connect("r.y", "k.x");
     auto b = dds_box(g, "xb");  // its sender is a raw DDS publisher
     auto raw = rclcpp::Node::make_shared("restarted_sender");
-    auto pub = raw->create_generic_publisher("/fw/xa/r/y", fw::ros::kEnvelopeType, rclcpp::QoS(64).reliable());
+    auto pub = raw->create_generic_publisher("/_fw/xa/r/y", fw::ros::kEnvelopeType, rclcpp::QoS(64).reliable());
     rclcpp::QoS fq{rclcpp::KeepLast(1)};
     fq.reliable().transient_local();
-    auto flow = raw->create_generic_publisher("/fw/xa/flow", fw::ros::kFlowType, fq);
+    auto flow = raw->create_generic_publisher("/_fw/xa/flow", fw::ros::kFlowType, fq);
     rclcpp::executors::MultiThreadedExecutor exec;
     exec.add_node(b->get_node_base_interface());
     exec.add_node(raw);
@@ -479,7 +480,7 @@ TEST_CASE(eos_after_the_sender_restarted) {
     for (std::uint64_t k = 1; k <= 3; ++k) send(111, k);  // the earlier process, which then crashed
     CHECK(wait_until([&] { return got_of("eos_sink").size() == 3; }));
     rclcpp::SerializedMessage f;
-    fw::ros::encode_flow(f, "xa", {{"/fw/xa/r/y", true, 3, 222, true, ""}});  // the new process: ended after 3
+    fw::ros::encode_flow(f, "xa", {{"/_fw/xa/r/y", true, 3, 222, true, ""}});  // the new process: ended after 3
     flow->publish(f);
     std::this_thread::sleep_for(300ms);
     CHECK(!b->box().eos_done());
@@ -509,10 +510,10 @@ TEST_CASE(what_never_arrives_counts_as_lost) {
     g.add("r", "relay", "na").add("k", "EosSink", "nb").connect("r.y", "k.x");
     auto b = dds_box(g, "nb");  // its sender is a raw DDS publisher
     auto raw = rclcpp::Node::make_shared("unarrived_sender");
-    auto pub = raw->create_generic_publisher("/fw/na/r/y", fw::ros::kEnvelopeType, rclcpp::QoS(64).reliable());
+    auto pub = raw->create_generic_publisher("/_fw/na/r/y", fw::ros::kEnvelopeType, rclcpp::QoS(64).reliable());
     rclcpp::QoS fq{rclcpp::KeepLast(1)};
     fq.reliable().transient_local();
-    auto flow = raw->create_generic_publisher("/fw/na/flow", fw::ros::kFlowType, fq);
+    auto flow = raw->create_generic_publisher("/_fw/na/flow", fw::ros::kFlowType, fq);
     rclcpp::executors::MultiThreadedExecutor exec;
     exec.add_node(b->get_node_base_interface());
     exec.add_node(raw);
@@ -533,7 +534,7 @@ TEST_CASE(what_never_arrives_counts_as_lost) {
     };
     auto state = [&](std::uint64_t sent, bool ended = false) {
         rclcpp::SerializedMessage f;
-        fw::ros::encode_flow(f, "na", {{"/fw/na/r/y", ended, sent, run, true, ""}});
+        fw::ros::encode_flow(f, "na", {{"/_fw/na/r/y", ended, sent, run, true, ""}});
         flow->publish(f);
         std::this_thread::sleep_for(700ms);  // longer than a message is given to arrive
     };
@@ -572,7 +573,7 @@ TEST_CASE(what_was_sent_before_the_first_state_counts_at_the_end) {
     auto raw = rclcpp::Node::make_shared("ended_sender");
     rclcpp::QoS fq{rclcpp::KeepLast(1)};
     fq.reliable().transient_local();
-    auto flow = raw->create_generic_publisher("/fw/pa/flow", fw::ros::kFlowType, fq);
+    auto flow = raw->create_generic_publisher("/_fw/pa/flow", fw::ros::kFlowType, fq);
     rclcpp::executors::MultiThreadedExecutor exec;
     exec.add_node(b->get_node_base_interface());
     exec.add_node(raw);
@@ -581,7 +582,7 @@ TEST_CASE(what_was_sent_before_the_first_state_counts_at_the_end) {
     CHECK(b->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
     CHECK(wait_until([&] { return flow->get_subscription_count() == 1; }));
     rclcpp::SerializedMessage f;
-    fw::ros::encode_flow(f, "pa", {{"/fw/pa/r/y", true, 5, 9, true, ""}});  // ended after 5, none of them here
+    fw::ros::encode_flow(f, "pa", {{"/_fw/pa/r/y", true, 5, 9, true, ""}});  // ended after 5, none of them here
     flow->publish(f);
     CHECK(wait_until([&] { return b->box().eos_done(); }, 5000ms));
     const auto st = b->box().stats();
@@ -605,14 +606,14 @@ TEST_CASE(a_box_is_cleaned_up_while_its_senders_speak) {
     auto raw = rclcpp::Node::make_shared("speaking_sender");
     rclcpp::QoS q{rclcpp::KeepLast(1)};
     q.reliable().transient_local();
-    auto flow = raw->create_generic_publisher("/fw/ua/flow", fw::ros::kFlowType, q);
+    auto flow = raw->create_generic_publisher("/_fw/ua/flow", fw::ros::kFlowType, q);
     std::atomic<bool> stop{false};
     std::thread speaker([&] {  // every output ended after 3 messages that never come, each time in a new run
         for (std::uint64_t run = 1; !stop; ++run) {
             const std::string ring = over_shm() ? "/fw_no_ring_" + std::to_string(run) : "";
             std::vector<fw::ros::FlowOutputState> outs;
             for (int i = 0; i < kInputs; ++i)
-                outs.push_back({"/fw/ua/r" + std::to_string(i) + "/y", true, 3, run, true, ring});
+                outs.push_back({"/_fw/ua/r" + std::to_string(i) + "/y", true, 3, run, true, ring});
             rclcpp::SerializedMessage m;
             fw::ros::encode_flow(m, "ua", outs);
             flow->publish(m);
@@ -680,10 +681,10 @@ TEST_CASE(three_boxes_in_one_process) {
         ordered = s[i].value == int(i) + 2 && s[i].stamp == 1000 + int(i) && s2[i].value == int(i) + 1 &&
                   s2[i].stamp == 1000 + int(i);
     CHECK(ordered);  // STREAM: reliable, every item, in order, the envelope stamp preserved over two boxes
-    CHECK(counted(c, "/fw/b/r2/y", 50) && counted(c, "/fw/a/r1/y", 50));
+    CHECK(counted(c, "/_fw/b/r2/y", 50) && counted(c, "/_fw/a/r1/y", 50));
     const auto cs = c->box().stats();
-    CHECK(rin(cs, "/fw/b/r2/y") && rin(cs, "/fw/b/r2/y")->received == 50 && rin(cs, "/fw/b/r2/y")->lost == 0);
-    CHECK(rin(cs, "/fw/a/r1/y") && rin(cs, "/fw/a/r1/y")->received == 50);
+    CHECK(rin(cs, "/_fw/b/r2/y") && rin(cs, "/_fw/b/r2/y")->received == 50 && rin(cs, "/_fw/b/r2/y")->lost == 0);
+    CHECK(rin(cs, "/_fw/a/r1/y") && rin(cs, "/_fw/a/r1/y")->received == 50);
     CHECK(a->box().wait_quiescent(1s));  // the sender, too, counts after it has sent
     const auto as = a->box().stats();
     CHECK(as.remote_out.size() == 1 && as.remote_out[0].sent == 50);  // one publisher for two boxes
@@ -796,7 +797,7 @@ TEST_CASE(large_messages_stream_without_loss) {
     CHECK(wait_until([] { return got_of("big").size() == n; }, 10000ms));
     const auto r = got_of("big");
     CHECK(std::all_of(r.begin(), r.end(), [](const Got& x) { return x.value == 1920 * 1080 * 3; }));
-    CHECK(counted(b, "/fw/a/f/out", n));
+    CHECK(counted(b, "/_fw/a/f/out", n));
     const auto bs = b->box().stats();
     CHECK(bs.remote_in.size() == 1 && bs.remote_in[0].lost == 0 && bs.remote_in[0].received == std::uint64_t(n));
     down(nodes);
@@ -820,7 +821,7 @@ TEST_CASE(cross_box_cycle_through_latest) {
     CHECK(wait_until([] { return got_of("ping").size() == 1; }));
     CHECK(wait_until([&] {
         const auto st = a->box().stats();
-        return rin(st, "/fw/b/pong/y") && rin(st, "/fw/b/pong/y")->received == 1;
+        return rin(st, "/_fw/b/pong/y") && rin(st, "/_fw/b/pong/y")->received == 1;
     }));
     a->box().push("ping.tick", msg(i32(2)));  // fb = 10: out 12
     CHECK(wait_until([] { return got_of("ping").size() == 2; }));
@@ -894,7 +895,7 @@ TEST_CASE(receiver_lifecycle) {
     }
     const auto r = got_of("collect");
     CHECK(r.size() >= 3 && r[0].value == 2 && r[1].value == 21 && r[2].value >= 31);
-    CHECK(counted(b, "/fw/la/r/y", 1));
+    CHECK(counted(b, "/_fw/la/r/y", 1));
     const auto st = b->box().stats();  // stats start again at configure; the sender's sequence went on: no loss
     CHECK(!st.remote_in.empty() && st.remote_in[0].received >= 1 && st.remote_in[0].lost == 0);
     down(nodes);
@@ -998,7 +999,7 @@ TEST_CASE(sequence_gaps_types_and_garbage) {
     g.add("q", "relay", "qa").add("s", "collect", "qb").connect("q.y", "s.x");
     auto b = dds_box(g, "qb");  // its sender is a raw DDS publisher
     auto raw = rclcpp::Node::make_shared("raw_sender");
-    auto pub = raw->create_generic_publisher("/fw/qa/q/y", fw::ros::kEnvelopeType, rclcpp::QoS(16).reliable());
+    auto pub = raw->create_generic_publisher("/_fw/qa/q/y", fw::ros::kEnvelopeType, rclcpp::QoS(16).reliable());
     rclcpp::executors::MultiThreadedExecutor exec;
     exec.add_node(b->get_node_base_interface());
     exec.add_node(raw);
@@ -1078,6 +1079,27 @@ fw::GraphSpec link_graph(const std::string& a, const std::string& b, std::option
     return g;
 }
 
+// One graph runs once per robot, each in the robot's namespace (--target sim): a box's hidden services keep apart, and
+// what the caller gave the node stays
+TEST_CASE(a_box_hides_what_rclcpp_adds_in_its_namespace) {
+    auto g = link_graph("nsa", "nsb");
+    rclcpp::NodeOptions o;
+    o.arguments({"--ros-args", "-r", "__ns:=/r1"});
+    o.parameter_overrides({rclcpp::Parameter("use_sim_time", true)});
+    auto n = std::make_shared<fw::ros::BoxNode>(g, "nsa", o);
+    CHECK(std::string(n->get_node_base_interface()->get_fully_qualified_name()) == "/r1/nsa");
+    CHECK(n->get_parameter("use_sim_time").as_bool());
+    std::set<std::string> mine;
+    CHECK(wait_until([&] {
+        mine.clear();
+        for (const auto& [name, types] : n->get_service_names_and_types_by_node("nsa", "/r1")) mine.insert(name);
+        return mine.size() >= 5;
+    }));
+    CHECK((mine == std::set<std::string>{"/r1/nsa/_fw/get_available_states", "/r1/nsa/_fw/get_transition_graph",
+                                         "/r1/nsa/change_state", "/r1/nsa/get_available_transitions",
+                                         "/r1/nsa/get_state"}));
+}
+
 TEST_CASE(prod_sends_over_the_ring_only) {
     for (const auto pinned : {false, true}) {
         clear_got();
@@ -1093,8 +1115,8 @@ TEST_CASE(prod_sends_over_the_ring_only) {
         const auto r = got_of("collect");
         CHECK(r.size() == 20 && r.front().value == 1 && r.front().stamp == 100 && r.back().value == 20);
         // The data topic has a DDS publisher only when the connection is pinned to ros
-        CHECK((b->count_publishers("/fw/ma/r/y") > 0) == pinned);
-        CHECK(counted(b, "/fw/ma/r/y", 20));
+        CHECK((b->count_publishers("/_fw/ma/r/y") > 0) == pinned);
+        CHECK(counted(b, "/_fw/ma/r/y", 20));
         const auto st = b->box().stats();
         CHECK(st.remote_in.size() == 1 && st.remote_in[0].lost == 0 && st.remote_in[0].received == 20);
         down(nodes);

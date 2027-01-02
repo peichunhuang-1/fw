@@ -647,7 +647,7 @@ test("fw launch's output: a box that did not start and why, one that ended later
     `[fw_container_drive-2] [ERROR] [1797941172.116580395] [r1.drive]: block 'robot://diffbot/hardware#pid/hw' reports error (lifecycle): configure: ${why}`,
     "[fw_container_drive-2] error: box 'drive' did not start (see the log above)",
     "[ERROR] [fw_container_drive-2]: process has died [pid 8239, exit code 1, cmd '/opt/fw/bin/fw_container --box drive'].",
-    "[fw_container_control-1] [fw:control] lockstep: not connected yet: drive (/fw/control/flow)",
+    "[fw_container_control-1] [fw:control] lockstep: not connected yet: drive (/_fw/control/flow)",
     "[INFO] [fw_container_control-1]: process has finished cleanly [pid 8237]",
     "",
   ].join("\n");

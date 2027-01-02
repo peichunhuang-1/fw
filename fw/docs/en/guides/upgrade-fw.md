@@ -52,6 +52,19 @@ The 0.4 image has clangd, and a project made by `fw new` installs its extension,
 
 This is only for people and scripts that write specs themselves: fw editor always gives the handlers. Given a spec without `handlers` for a class or device that exists, fw 0.3 put empty handlers of its own in place of the file's, or took out an input declared only in `ON(...)`. fw 0.4 refuses the change and leaves the file as it is. Its `problems` list what to put in `handlers`: add that and apply it again ([fw spec apply](../reference/spec.md#fw-spec-apply)).
 
+## From 0.3 to 0.4: fw's own topics are hidden
+
+`ros2 topic list` and `ros2 service list` no longer show the framework's own names ([Names of topics and services](../concepts/boxes-ros.md#names-of-topics-and-services)). Graphs and recordings stay as they are. This is for your own scripts and programs:
+
+| fw 0.3 | fw 0.4 |
+|---|---|
+| `/fw/<box>/<block>/<port>` (a cross-box connection), `/fw/<box>/flow` | `/_fw/<box>/<block>/<port>`, `/_fw/<box>/flow` |
+| `/fw/tap/<box>/<block>/_trace`, `_tree_info`, `_checkpoint` (a tree's trace with publish) | `/fw/tap/<box>/<block>/bt/trace`, `bt/tree_info`, `bt/checkpoint` |
+| `/fw/tap/<box>/<block>/_key/<key>` | `/fw/tap/<box>/<block>/key/<key>` |
+| `/<box>/get_parameters` and the other services of ROS parameters | Gone; parameters change with `fw params` |
+
+The boxes of one graph need the same fw: a box of 0.3 and one of 0.4 do not get each other's data.
+
 ## From 0.2 to 0.3: Cyclone DDS
 
 fw 0.3 uses Cyclone DDS instead of Fast DDS, ROS 2 Humble's default ([The RMW](../concepts/boxes-ros.md#the-rmw)). A project gets it when its dev container is rebuilt on the 0.3 image: nothing in the project changes. ROS nodes outside fw that exchange data with it should switch too (`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`), and so does fw sim's `fwSim.rmw`, whose default is Cyclone DDS from the version that goes with fw 0.3. To keep Fast DDS, set `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` in `devcontainer.json`'s `containerEnv`.

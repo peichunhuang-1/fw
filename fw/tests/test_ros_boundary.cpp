@@ -380,7 +380,7 @@ TEST_CASE(boundary_across_boxes) {
     CHECK(up({a, b}));
     CHECK(wait_until([&] {
         return pub->get_subscription_count() == 1 && b->count_subscribers("/xb/env") >= 1 &&
-               a->count_subscribers("/fw/xa/in/pose") >= 1;
+               a->count_subscribers("/_fw/xa/in/pose") >= 1;
     }));
     pub->publish(pose(11, 22, 0.5));
     CHECK(wait_until([&] { return ext.poses_on("/xb/env").size() == 1; }));

@@ -180,7 +180,7 @@ void check_lockstep_order(const GraphSpec& g, const Model& m, LoadReport& report
     }
 }
 
-// Boxes and names: names are segments of /fw/<box>/<block>/<port>
+// Boxes and names: names are segments of /_fw/<box>/<block>/<port>
 void check_boxes(const GraphSpec& g, LoadReport& report) {
     for (const auto& [name, spec] : g.boxes) {
         if (!internal::plain_name(name))
