@@ -1,5 +1,5 @@
 // The operations of fw graph edit the canvas asks for, as they go to it in JSON. What each does and takes is said by
-// fw graph operations; test/unit_graph_operations.ts compares the two lists. null takes a value out, left out it stays.
+// fw graph operations; test/unit_operations.ts compares the two lists. null takes a value out, left out it stays.
 import type { Target } from "../shared/protocol";
 import type { QueuePolicy } from "../shared/queues";
 

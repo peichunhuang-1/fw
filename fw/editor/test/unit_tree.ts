@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { InternalNode } from "@xyflow/react";
 import type { YAMLMap } from "yaml";
-import { parse as parseYaml, parseDocument } from "yaml";
+import { parseDocument } from "yaml";
 import type { LiveSample } from "../shared/live_stats";
 import {
   connectProblem,
@@ -21,51 +21,12 @@ import type { TreeStatsJson } from "../shared/tree_live";
 import { blockTrees, installedTree, isInstalledTree, tapRequest, treeInstances, treeLive } from "../shared/tree_live";
 import type { TreeNodeView } from "../shared/tree_protocol";
 import type { Manifest } from "../src/manifest";
-import type { EditResult, KeyParams } from "../src/tree_edits";
-import {
-  addEntry,
-  chain,
-  connectPort,
-  dropStaleSync,
-  flowValueProblem,
-  freeName,
-  insertNode,
-  moveEntry,
-  moveNode,
-  newNodeText,
-  removeKey,
-  removeNodes,
-  removeResource,
-  renameKey,
-  setEntryField,
-  setEntryText,
-  setNodeKey,
-  setTreeSetting,
-  valueText,
-} from "../src/tree_edits";
-import { parseTree, takenNames, treePalette } from "../src/tree_model";
+import { parseTree, treePalette } from "../src/tree_model";
 import type { ReplayTreeState } from "../src/tree_replay";
 import { keySlot, keyTopic, messageText, nodeIndex, replayLive } from "../src/tree_replay";
 import { elkLayout } from "../webview/elk_layout";
 import { cardHeight, cardLines, layoutTree, nearestSlot } from "../webview/tree_layout";
 import { boxStats } from "./samples";
-
-const CLASSES = new Map([
-  ["Sequence", "control"],
-  ["Fallback", "control"],
-  ["Inverter", "decorator"],
-  ["SkipUnlessUpdated", "decorator"],
-  ["AlwaysSuccess", "leaf"],
-  ["SubTree", "subtree"],
-]);
-const ok = (r: EditResult) => {
-  assert.ok("text" in r, "error" in r ? r.error : "");
-  return r.text;
-};
-const err = (r: EditResult) => {
-  assert.ok("error" in r, "should be refused");
-  return r.error;
-};
 
 const BLOCK = `version: 1
 inputs:
@@ -79,150 +40,6 @@ root:
           child: { AlwaysFailure: {} }
       - MoveTo: { goal: "{goal}" }   # keep me
 `;
-
-test("a node goes into a block list at its place; nothing else changes", () => {
-  const t = ok(insertNode(BLOCK, [], 1, newNodeText("Fallback", "Fallback"), CLASSES));
-  assert.equal(t, BLOCK.replace("      - Inverter:", "      - Fallback: { name: Fallback }\n      - Inverter:"));
-  const end = ok(insertNode(BLOCK, [], 3, newNodeText("AlwaysSuccess", "AlwaysSuccess_2"), CLASSES));
-  assert.equal(end, BLOCK + "      - AlwaysSuccess: { name: AlwaysSuccess_2 }\n");
-});
-
-test("a node is not put under a leaf, nor a second child under a decorator", () => {
-  assert.match(err(insertNode(BLOCK, [0], 0, "X: {}", CLASSES)), /leaf: it has no children/);
-  assert.match(err(insertNode(BLOCK, [1], 0, "X: {}", CLASSES)), /already has its child/);
-});
-
-test("a flow node that gets a child is written over several lines, its children keeping their text", () => {
-  const text =
-    'version: 1\nroot:\n  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: "{g}" } } ] }\n';
-  const t = ok(insertNode(text, [], 2, "Fallback: { name: f }", CLASSES));
-  assert.equal(
-    t,
-    "version: 1\nroot:\n  Sequence:\n    name: s\n    children:\n      - { AlwaysSuccess: {} }\n" +
-      '      - { MoveTo: { goal: "{g}" } }\n      - Fallback: { name: f }\n',
-  );
-  // A flow node inside a flow decorator: both are written out
-  const nested =
-    "version: 1\nroot:\n  Sequence:\n    children:\n      - SkipUnlessUpdated: { entry: goal, child: { Sequence: { children: [ { A: {} } ] } } }\n";
-  const n = ok(insertNode(nested, [0, 0], 1, "B: {}", CLASSES));
-  assert.equal(
-    n,
-    "version: 1\nroot:\n  Sequence:\n    children:\n      - SkipUnlessUpdated:\n          entry: goal\n" +
-      "          child:\n            Sequence:\n              children:\n                - { A: {} }\n                - B: {}\n",
-  );
-});
-
-test("a control node without children gets them; an empty decorator gets its child", () => {
-  const text = "version: 1\nroot:\n  Sequence: { name: s }\n";
-  assert.equal(
-    ok(insertNode(text, [], 0, "A: {}", CLASSES)),
-    "version: 1\nroot:\n  Sequence:\n    name: s\n    children:\n      - A: {}\n",
-  );
-  const dec = "version: 1\nroot:\n  Inverter:\n";
-  assert.equal(
-    ok(insertNode(dec, [], 0, "A: {}", CLASSES)),
-    "version: 1\nroot:\n  Inverter:\n    child:\n      A: {}\n",
-  );
-});
-
-test("the root goes in when there is none", () => {
-  assert.equal(
-    ok(insertNode("version: 1\n", null, 0, "Sequence: { name: s }", CLASSES)),
-    "version: 1\nroot:\n  Sequence: { name: s }\n",
-  );
-  assert.equal(
-    ok(insertNode("version: 1\nroot:\n", null, 0, "Sequence: { name: s }", CLASSES)),
-    "version: 1\nroot:\n  Sequence: { name: s }\n",
-  );
-  assert.match(err(insertNode(BLOCK, null, 0, "A: {}", CLASSES)), /has its root/);
-});
-
-test("removing takes the node's lines with its children; of a node and its descendant the node is enough", () => {
-  assert.equal(
-    ok(removeNodes(BLOCK, [[1]])),
-    BLOCK.replace("      - Inverter:\n          child: { AlwaysFailure: {} }\n", ""),
-  );
-  assert.equal(
-    ok(removeNodes(BLOCK, [[1, 0], [1]])),
-    BLOCK.replace("      - Inverter:\n          child: { AlwaysFailure: {} }\n", ""),
-  );
-  assert.equal(ok(removeNodes(BLOCK, [[1, 0]])), BLOCK.replace("          child: { AlwaysFailure: {} }\n", ""));
-  assert.equal(
-    ok(removeNodes(BLOCK, [[0], [2]])),
-    BLOCK.replace("      - AlwaysSuccess: {}\n", "").replace('      - MoveTo: { goal: "{goal}" }   # keep me\n', ""),
-  );
-  assert.equal(ok(removeNodes(BLOCK, [[]])), BLOCK.slice(0, BLOCK.indexOf("root:")));
-  const flow = "version: 1\nroot:\n  Sequence: { children: [ { A: {} }, { B: {} } ] }\n";
-  assert.equal(ok(removeNodes(flow, [[0]])), "version: 1\nroot:\n  Sequence:\n    children:\n      - { B: {} }\n");
-});
-
-test("moving keeps the node's text, within its list and to another parent", () => {
-  const down = ok(moveNode(BLOCK, [0], [], 3, CLASSES));
-  assert.equal(down, BLOCK.replace("      - AlwaysSuccess: {}\n", "") + "      - AlwaysSuccess: {}\n");
-  const up = ok(moveNode(BLOCK, [2], [], 0, CLASSES));
-  assert.ok(
-    up.startsWith(
-      BLOCK.slice(0, BLOCK.indexOf("      - AlwaysSuccess")) +
-        '      - MoveTo: { goal: "{goal}" }\n      - AlwaysSuccess: {}',
-    ),
-    up,
-  );
-  // A block node with its children, into a decorator that has none
-  const text =
-    "version: 1\nroot:\n  Sequence:\n    children:\n      - Inverter:\n      - Fallback:\n          children:\n            - A: {}\n";
-  assert.equal(
-    ok(moveNode(text, [1], [0], 0, CLASSES)),
-    "version: 1\nroot:\n  Sequence:\n    children:\n      - Inverter:\n          child:\n            Fallback:\n              children:\n                - A: {}\n",
-  );
-  assert.equal(ok(moveNode(BLOCK, [0], [], 1, CLASSES)), BLOCK, "to where it is: nothing changes");
-  assert.match(err(moveNode(BLOCK, [1], [1], 0, CLASSES)), /inside itself/);
-});
-
-test("settings: changed in place, added, removed; values quoted only when they must be", () => {
-  assert.equal(ok(setNodeKey(BLOCK, [], "name", "top")), BLOCK.replace("name: main", "name: top"));
-  assert.match(err(setNodeKey(BLOCK, [], "name", "2x")), /not a node name/);
-  assert.equal(ok(setNodeKey(BLOCK, [2], "goal", "{other}")), BLOCK.replace('"{goal}"', '"{other}"'));
-  assert.equal(
-    ok(setNodeKey(BLOCK, [2], "speed", "0.5")),
-    BLOCK.replace('{ goal: "{goal}" }', '{ goal: "{goal}", speed: 0.5 }'),
-  );
-  assert.equal(ok(setNodeKey(BLOCK, [2], "goal", null)), BLOCK.replace('{ goal: "{goal}" }', "{}"));
-  assert.equal(
-    ok(setNodeKey(BLOCK, [0], "name", "a")),
-    BLOCK.replace("AlwaysSuccess: {}", "AlwaysSuccess: { name: a }"),
-  );
-  assert.equal(ok(setNodeKey(BLOCK, [], "num", "3")), BLOCK + "    num: 3\n");
-  assert.equal(ok(setNodeKey(BLOCK, [], "name", null)), BLOCK.replace("    name: main\n", ""));
-  assert.equal(
-    ok(setNodeKey("version: 1\nroot:\n  Sequence:\n", [], "name", "s")),
-    "version: 1\nroot:\n  Sequence: { name: s }\n",
-  );
-  assert.match(err(setNodeKey(BLOCK, [], "children", "x")), /moving nodes/);
-  assert.equal(valueText("3"), "3");
-  assert.equal(valueText("500ms"), "500ms");
-  assert.equal(valueText("{goal}"), '"{goal}"');
-  assert.equal(valueText("a: b"), '"a: b"');
-  assert.equal(valueText("true"), "true");
-  assert.equal(valueText(""), '""');
-  // What would end or split it inside the node's { ... }, where most values stand
-  for (const t of ["hello, world", "a}b", "[1", "x # y", "'", 'say "hi"']) {
-    const text = ok(setNodeKey("root:\n  LogMessage: { name: say, message: x }\n", [], "message", t));
-    assert.equal(parseYaml(text).root.LogMessage.message, t, text);
-    assert.deepEqual(Object.keys(parseYaml(text).root.LogMessage), ["name", "message"]);
-  }
-});
-
-test("YAML typed as a key's start value is one value inside the key's braces", () => {
-  for (const ok of ["0", "-1.5", "true", "word", '"a: b # c"', "[1, 2]", "{ x: 1, y: [2] }", "''"])
-    assert.equal(flowValueProblem(ok), null, ok);
-  for (const bad of ["a: b", "1 # one", "1, w: 2", "1, 2", "[1", "'", "}", "1 }", '"', "{ x: 1"])
-    assert.match(flowValueProblem(bad) ?? "", /not one YAML value/, bad);
-});
-
-test("a new node's name is its kind, numbered past the names taken", () => {
-  assert.equal(freeName("MoveTo", new Set()), "MoveTo");
-  assert.equal(freeName("MoveTo", new Set(["MoveTo", "MoveTo_2"])), "MoveTo_3");
-});
 
 // ---- What the canvas draws ----
 
@@ -306,7 +123,6 @@ test("the structure comes from the text, the names from fw check when it read th
     named.nodes.map((n) => n.name),
     ["main", "AlwaysSuccess", "Inverter", "AlwaysFailure", "MoveTo"],
   );
-  assert.deepEqual([...takenNames(named)].sort(), ["AlwaysFailure", "AlwaysSuccess", "Inverter", "MoveTo", "main"]);
   const stale = parseTree(BLOCK.replace("      - AlwaysSuccess: {}\n", ""), checked, [], MANIFEST).tree!;
   assert.equal(stale.nodes[1]!.name, null, "a structure fw check has not seen yet has no names but the written ones");
   // A leaf's ports from the manifest, with what is written for them; an InOut port once
@@ -401,17 +217,6 @@ const DATA_MANIFEST: Manifest = {
     },
   ],
 };
-const PARAMS: KeyParams = new Map([
-  ["SkipUnlessUpdated", new Map([["entry", { form: "key", required: true }]])],
-  [
-    "SetBlackboard",
-    new Map([
-      ["output_key", { form: "key", required: true }],
-      ["value", { form: "value", required: true }],
-    ]),
-  ],
-]);
-
 const DATA = `version: 1
 inputs:
   goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }
@@ -555,22 +360,7 @@ test("the data view's auto layout: ELK places every card, key and resource, the 
       assert.ok(line[i]![0] === line[i - 1]![0] || line[i]![1] === line[i - 1]![1], "right angles");
 });
 
-test("connecting writes the key as the port takes it; types are checked when both are known", () => {
-  assert.equal(
-    ok(connectPort(DATA, [2], "cmd", "out", null)),
-    DATA.replace('n: "{count}" }', 'n: "{count}", cmd: "{out}" }'),
-  );
-  assert.equal(
-    ok(connectPort(DATA, [2], "goal", "goal", null)),
-    DATA.replace("goal: true,", 'goal: "{goal}",'),
-    "a literal is replaced",
-  );
-  assert.equal(
-    ok(connectPort(DATA, [0], "entry", "count", "key")),
-    DATA.replace("entry: goal", "entry: count"),
-    "entry takes the bare name",
-  );
-  assert.match(err(connectPort(DATA, [2], "cmd", "a-b", null)), /not a key name/);
+test("a port connects to a key of its type, when both are known", () => {
   const checked: TreeInfo = { ...info([]), keys: { route: "fw/int32" }, nodes: [] };
   const d = parseTree(DATA, checked, [], DATA_MANIFEST).tree!.data;
   assert.match(connectProblem(d, "0.0", "goal", "count")!, /goal is fw\/bool, key 'count' is fw\/int32/);
@@ -640,74 +430,6 @@ test("a new key is named after its port, or is the key of that name when the typ
   assert.match(renameProblem("goal", keys, "other")!, /make the two one/);
   assert.match(renameProblem("status", keys, "goal")!, /built-in output/);
   assert.equal(renameProblem("goal", keys, "goal"), null);
-});
-
-test("renaming a key changes its declaration and every place that names it, and nothing else", () => {
-  const t = ok(renameKey(DATA, "goal", "target", PARAMS));
-  assert.equal(
-    t,
-    DATA.replace("  goal: { type", "  target: { type")
-      .replace("entry: goal", "entry: target")
-      .replace('Plan: { goal: "{goal}"', 'Plan: { goal: "{target}"'),
-  );
-  const c = ok(renameKey(DATA, "count", "total", PARAMS));
-  assert.equal(
-    c,
-    DATA.replace("  count: {", "  total: {")
-      .replace("output_key: count", "output_key: total")
-      .replace('"{count}"', '"{total}"'),
-  );
-  // A resource port written "{map}" names the resource, not a key of that name
-  const withMap = DATA.replace('path: "{route}" }', 'path: "{route}", map: "{map}" }');
-  assert.equal(ok(renameKey(withMap, "map", "m", PARAMS, [{ path: [0, 0], port: "map" }])), withMap);
-  assert.match(err(renameKey(DATA, "goal", "status", PARAMS)), /built-in output/);
-});
-
-test("removing a key takes its declaration and connections; not while a built-in node needs it", () => {
-  assert.match(err(removeKey(DATA, "goal", PARAMS)), /SkipUnlessUpdated\.entry \(line 12\)/);
-  // value is not required here, so its wire goes with the key
-  const loose: KeyParams = new Map([
-    ...PARAMS,
-    [
-      "SetBlackboard",
-      new Map([
-        ["output_key", { form: "key", required: true }],
-        ["value", { form: "value", required: false }],
-      ]),
-    ],
-  ]);
-  assert.match(err(removeKey(DATA, "route", PARAMS)), /SetBlackboard\.value/);
-  const t = ok(removeKey(DATA, "route", loose));
-  assert.equal(t, DATA.replace(', path: "{route}"', "").replace(', value: "{route}"', ""));
-  const last = ok(
-    removeKey(DATA.replace("SetBlackboard: { output_key: count, ", "SetBlackboard: { "), "count", PARAMS),
-  );
-  assert.match(last, /^blackboard: \{\}$/m, "the last key leaves an empty map, which fw check reads");
-  assert.ok(!last.includes("{count}"));
-  const noMap = ok(removeResource(DATA, "map", []));
-  assert.match(noMap, /^resources: \{\}$/m);
-});
-
-test("header entries: added under what is there or in a new section, fields set", () => {
-  assert.equal(
-    ok(addEntry(DATA, "blackboard", "route", "{ type: fw/int32 }")),
-    DATA.replace(
-      "  count: { type: fw/int32, init: 0 }\n",
-      "  count: { type: fw/int32, init: 0 }\n  route: { type: fw/int32 }\n",
-    ),
-  );
-  const fresh = "version: 1\nroot:\n  AlwaysSuccess: {}\n";
-  assert.equal(
-    ok(addEntry(fresh, "resources", "map", "{ type: nav/Map }")),
-    "version: 1\nresources:\n  map: { type: nav/Map }\nroot:\n  AlwaysSuccess: {}\n",
-  );
-  assert.equal(
-    ok(addEntry("version: 1\nblackboard: {}\nroot:\n  AlwaysSuccess: {}\n", "blackboard", "k", "{ type: fw/bool }")),
-    "version: 1\nblackboard:\n  k: { type: fw/bool }\nroot:\n  AlwaysSuccess: {}\n",
-  );
-  assert.match(err(addEntry(DATA, "blackboard", "count", "{ type: fw/int32 }")), /already/);
-  assert.equal(ok(setEntryField(DATA, "blackboard", "count", "init", "5")), DATA.replace("init: 0", "init: 5"));
-  assert.equal(ok(setEntryField(DATA, "blackboard", "count", "init", null)), DATA.replace(", init: 0", ""));
 });
 
 // ---- What runs ----
@@ -984,62 +706,4 @@ test("the header as written: an input's mode and queue, the tree's tick and sync
   assert.deepEqual(h2.inputs[0]!.queue, { depth: "2", policy: null }, "queue: 2 is a depth");
   assert.equal(h2.settings.tickPeriod, "1s");
   assert.equal(h2.settings.tickLine, 4);
-});
-
-test("the tree's settings: added before root, changed in place, a field and then the setting removed", () => {
-  const plain = "version: 1\nroot:\n  AlwaysSuccess: {}\n";
-  const ticked = ok(setTreeSetting(plain, "tick", "period", "100ms"));
-  assert.equal(ticked, "version: 1\ntick: { period: 100ms }\nroot:\n  AlwaysSuccess: {}\n");
-  assert.equal(ok(setTreeSetting(ticked, "tick", "period", "1s")), ticked.replace("100ms", "1s"));
-  assert.equal(ok(setTreeSetting(ticked, "tick", "period", null)), plain);
-  assert.equal(ok(setTreeSetting(plain, "tick", "period", null)), plain, "nothing to remove");
-  // slop and exact: one or the other
-  const exact = ok(
-    chain(HEADER, [(t) => setTreeSetting(t, "sync", "exact", "true"), (t) => setTreeSetting(t, "sync", "slop", null)]),
-  );
-  assert.ok(exact.includes("sync: { exact: true }\n"), exact);
-  // Written over lines: a field set in place
-  const block = HEADER.replace("sync: { slop: 10ms }\n", "sync:\n  slop: 10ms  # how close\n");
-  assert.equal(ok(setTreeSetting(block, "sync", "slop", "5ms")), block.replace("10ms", "5ms"), "the comment stays");
-  assert.equal(ok(setTreeSetting(block, "sync", null, null)), block.replace("sync:\n  slop: 10ms  # how close\n", ""));
-});
-
-test("an input's fields written as they are; a key moved between sections; sync goes with the last sync input", () => {
-  assert.equal(
-    ok(setEntryText(HEADER, "inputs", "goal", "queue", "{ depth: 8 }")),
-    HEADER.replace("{ depth: 4, policy: drop_oldest }", "{ depth: 8 }"),
-  );
-  assert.equal(
-    ok(setEntryText(HEADER, "inputs", "goal", "mode", "latest")),
-    HEADER.replace("mode: trigger", "mode: latest"),
-  );
-  assert.match(err(setEntryText(HEADER, "inputs", "nope", "mode", "latest")), /no 'nope'/);
-  // blackboard -> inputs, its fields anew
-  const moved = ok(moveEntry(HEADER, "n", "blackboard", "inputs", "{ type: fw/int32, mode: latest, init: 0 }"));
-  assert.ok(
-    moved.includes("  b: { type: fw/float64, mode: sync }\n  n: { type: fw/int32, mode: latest, init: 0 }\n"),
-    moved,
-  );
-  assert.ok(moved.includes("blackboard: {}"), "the last key leaves an empty map");
-  // To an implicit key: the declaration goes, nothing else
-  assert.equal(
-    ok(moveEntry(HEADER, "n", "blackboard", null, "")),
-    HEADER.replace("  n: { type: fw/int32, init: 0 }\n", "").replace("blackboard:\n", "blackboard: {}\n"),
-  );
-  // From an implicit key: declared
-  assert.ok(
-    ok(moveEntry(HEADER, "k", null, "outputs", "{ type: fw/bool }")).includes(
-      "outputs:\n  k: { type: fw/bool }\nroot:",
-    ),
-  );
-  // sync: while an input is sync
-  assert.equal(ok(dropStaleSync(HEADER)), HEADER);
-  const noSync = ok(
-    chain(HEADER, [
-      (t) => setEntryText(t, "inputs", "a", "mode", "latest"),
-      (t) => setEntryText(t, "inputs", "b", "mode", "trigger"),
-      dropStaleSync,
-    ]),
-  );
-  assert.ok(!noSync.includes("sync:"), noSync);
 });

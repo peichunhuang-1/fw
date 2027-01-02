@@ -2584,13 +2584,9 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
         error: `'${name}' cannot be a tree file's name: letters, digits, _ and -`,
       });
     const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", "trees", name + TREE_SUFFIX);
-    try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, "version: 1\n", { flag: "wx" }); // its root comes from the palette
-    } catch (e) {
-      const why = (e as NodeJS.ErrnoException).code === "EEXIST" ? "it exists" : (e as Error).message;
-      return this.post({ type: "editResult", error: `The tree file ${file} was not written: ${why}` });
-    }
+    // Its root comes from the palette
+    const why = await this.editor.newFile(["tree", "new", file], file);
+    if (why !== null) return this.post({ type: "editResult", error: `The tree was not made: ${why}` });
     this.post({ type: "editResult", error: null });
     await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
   }
@@ -3502,15 +3498,18 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     const name = (await this.askGraphName((v) => graphNameProblem(root, v)))?.trim();
     if (!name) return;
     const uri = vscode.Uri.file(path.join(root, "graphs", name + ".graph.yaml"));
-    await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(uri.fsPath)));
-    const args = ["graph", "new", uri.fsPath, "--ros-distro", distro.trim()];
-    const env = await this.editEnv(uri);
-    const why = typeof env === "string" ? env : fwRunProblem(args, await runFw(args, { cwd: root, env }));
+    const why = await this.newFile(["graph", "new", uri.fsPath, "--ros-distro", distro.trim()], uri.fsPath);
     if (why !== null) {
       void vscode.window.showErrorMessage(`The graph was not made: ${why}`);
       return;
     }
     await vscode.commands.executeCommand("vscode.openWith", uri, VIEW_TYPE);
+  }
+
+  // fw graph new and fw tree new; null: the file is made, else why not
+  async newFile(args: string[], file: string): Promise<string | null> {
+    const env = await this.editEnv(vscode.Uri.file(file));
+    return typeof env === "string" ? env : fwRunProblem(args, await runFw(args, { cwd: projectRoot(file), env }));
   }
 
   resolveCustomTextEditor(doc: vscode.TextDocument, panel: vscode.WebviewPanel): void {

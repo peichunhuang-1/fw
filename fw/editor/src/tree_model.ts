@@ -167,8 +167,3 @@ function portsOf(n: TreeNodeView, manifest: Manifest | null, others: TreeInfo[])
     ...b.resources.map((p) => ({ name: p.name, dir: "resource" as const, type: p.type, value: value(p.name) })),
   ];
 }
-
-// The names taken in this file, for a new node's: written ones and the ones fw check gave
-export function takenNames(tree: TreeView | null): Set<string> {
-  return new Set((tree?.nodes ?? []).flatMap((n) => (n.name ? [n.name] : [])));
-}

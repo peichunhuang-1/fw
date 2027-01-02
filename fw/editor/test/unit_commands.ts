@@ -18,7 +18,7 @@ type Way =
 const fw = (command: string): Way => ({ fw: command });
 const none = (why: string): Way => ({ none: why });
 const GRAPH = fw("graph edit");
-const TREE: Way = { lacks: "the tree file" };
+const TREE = fw("tree edit");
 const HOST: Way = { lacks: "the fw images on the host, where there is no fw" };
 const PAGE = none("the page telling its host of itself");
 const LOOK = none("where things are on the screen, and what it shows");
