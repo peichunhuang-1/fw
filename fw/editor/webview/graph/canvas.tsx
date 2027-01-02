@@ -811,7 +811,7 @@ export function Canvas({
                         <button
                           id="build"
                           className="tool"
-                          title="Build this project's package (colcon build): its output is in Output, fw build"
+                          title="Build this project's package (fw build): its output is in Output, fw build"
                           onClick={() => host.postMessage({ type: "build" })}
                         >
                           Build

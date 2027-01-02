@@ -1417,7 +1417,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     });
     if (specSession) {
       specSession.confirmBuild = (m, actions) => this.confirmBuild(m, actions);
-      specSession.build = (w, pkg, e, signal) => this.build(w, pkg, e, signal);
+      specSession.build = (r, w, e, signal) => this.build(r, w, e, signal);
       specSession.tell = (m) => this.tell(m);
       specSession.openFile = async (f) => {
         await this.openFile(f);

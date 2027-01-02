@@ -608,7 +608,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
           void this.writeAdapter(m.portType, m.msg);
           break;
         case "stop":
-          void this.run.stop(this.editor.boxesOf(this.doc.uri.fsPath));
+          void this.run.stop();
           break;
         case "refreshParams":
           this.refreshParams();
@@ -2308,10 +2308,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   // What to run fw with, or why it cannot run
-  private async fwEnv(): Promise<NodeJS.ProcessEnv | string> {
-    const script = this.editor.setupScript(this.doc.uri);
-    const env = script === null ? null : await this.editor.env.get(script);
-    return env?.env ?? env?.failure ?? "fw.setupScript is relative and this file is outside the workspace folders";
+  private fwEnv(): Promise<NodeJS.ProcessEnv | string> {
+    return this.editor.fwEnv(this.doc.uri);
   }
 
   // fw itself, from the graph's folder; what it printed, or why not. An error of its own is all its "error:" lines.
@@ -2383,7 +2381,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   private wireSpecSession(session: SpecEditorSession): SpecEditorSession {
     session.confirmBuild = (m, actions) => this.confirmBuild(m, actions);
-    session.build = (w, pkg, env, signal) => this.build(w, pkg, env, signal);
+    session.build = (r, w, env, signal) => this.build(r, w, env, signal);
     session.tell = (m) => this.tell(m);
     session.openFile = async (f, line) => {
       await this.openFile(f, line);
@@ -2620,7 +2618,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       firstEnv: () => this.firstBuildEnv(),
       output: this.editor.buildOutput,
       confirmBuild: (m, actions) => this.confirmBuild(m, actions),
-      build: (w, pkg, env, signal) => this.build(w, pkg, env, signal),
+      build: (r, w, env, signal) => this.build(r, w, env, signal),
       tell: (m) => this.tell(m),
       openFile: (f) => this.openFile(f),
       fail: (error) => this.post({ type: "editResult", error }),
@@ -3435,11 +3433,22 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     if (this.sessions.size === 0) this.agent.close();
   }
 
+  // What to run fw with for a file, or why it cannot run
+  async fwEnv(uri: vscode.Uri): Promise<NodeJS.ProcessEnv | string> {
+    const script = this.setupScript(uri);
+    const env = script === null ? null : await this.env.get(script);
+    return env?.env ?? env?.failure ?? "fw.setupScript is relative and this file is outside the workspace folders";
+  }
+
   // Lasts as long as the window, tab or no tab: what it started goes on without one
   runFor(file: string): GraphRun {
     let run = this.runs.get(file);
     if (!run) {
-      run = new GraphRun(file, () => this.runEvents.fire(run!));
+      run = new GraphRun(
+        file,
+        () => this.fwEnv(vscode.Uri.file(file)),
+        () => this.runEvents.fire(run!),
+      );
       this.runs.set(file, run);
     }
     return run;
