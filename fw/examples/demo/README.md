@@ -30,6 +30,7 @@ In VS Code with the graph editor: open `graphs/average.graph.yaml`, press **Buil
 | `threshold` | A behavior tree | by itself | `csv/sine.csv`, `csv/total.csv` |
 | `ros` | Topics and a service from and to ROS 2 | Ctrl-C | |
 | `log` | A file kept from run to run, with backups | by itself | `data/log.csv` |
+| `range` | A block that reports its health | Ctrl-C | |
 
 `replay` needs the recording first: `fw launch graphs/record.graph.yaml`, then copy `out/sine.mcap` to `bags/`.
 
@@ -46,6 +47,7 @@ In VS Code with the graph editor: open `graphs/average.graph.yaml`, press **Buil
 | `ResetBridge` | An algorithm that answers one service by calling another |
 | `stamp_sample` | An algorithm in one function, with the project's own message |
 | `CsvLog` | An algorithm that writes a file which fw looks after |
+| `check_range` | An algorithm in one function that reports when something is wrong |
 | `value_in`, `mean_out`, `reset_in` | Two ROS topics and a ROS service |
 | `beyond`, `count` | A condition and an action of a behavior tree |
 | `CsvFile` | The file plugin of `csv://` |

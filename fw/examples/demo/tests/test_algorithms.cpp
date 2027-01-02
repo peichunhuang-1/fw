@@ -3,6 +3,7 @@
 #include "algorithms/PlaySeries/PlaySeries.cpp"
 #include "algorithms/ResetBridge/ResetBridge.cpp"
 #include "algorithms/SpeedCommand/SpeedCommand.cpp"
+#include "algorithms/check_range/check_range.cpp"
 #include "algorithms/stamp_sample/stamp_sample.cpp"
 
 #include <gtest/gtest.h>
@@ -120,4 +121,13 @@ TEST(stamp_sample, has_the_time_of_the_value) {
     EXPECT_EQ(sample.header.stamp.sec, 12);
     EXPECT_EQ(sample.header.stamp.nanosec, 34u);
     EXPECT_DOUBLE_EQ(sample.value, 2.5);
+}
+
+TEST(check_range, reports_what_is_outside_and_when_it_is_over) {
+    fw::testing::FakeContext ctx("check_range");
+    for (double x : {1.5, 1.6, -1.6, -1.5}) check_range(ctx, number(x), demo::RangeParams{1.5});
+    std::vector<fw::Health> health;
+    for (const auto& r : ctx.reports()) health.push_back(r.health);
+    using fw::Health;
+    EXPECT_EQ(health, (std::vector{Health::ok, Health::degraded, Health::degraded, Health::ok}));
 }

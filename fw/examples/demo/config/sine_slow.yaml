@@ -1,0 +1,4 @@
+# SineSource: one turn in ten seconds, until it is stopped
+amplitude: 2.0
+frequency: 0.1
+rate: 100

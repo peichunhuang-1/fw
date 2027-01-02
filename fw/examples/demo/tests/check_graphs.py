@@ -10,6 +10,7 @@ import math
 import os
 import pathlib
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -234,6 +235,17 @@ after = log.read_text()
 check(
     after.startswith(good) and after.count("\n") == 600, f"log: goes on from the last good copy: {after.count(chr(10))}"
 )
+
+# Chapter 10: a block that reports: one line when the value goes outside its limits, one when it is back
+said = scratch / "range.log"
+with running("range"):
+    until("range: outside twice", lambda: said.read_text().count("reports degraded") >= 2)
+reports = re.findall(r"block 'check' reports (\w+)", said.read_text())
+check(
+    len(reports) >= 3 and reports == (["degraded", "ok"] * len(reports))[: len(reports)],
+    f"range: in turn outside and back: {reports}",
+)
+check("reports degraded: the value is outside its limits" in said.read_text(), "range: with its message")
 
 shutil.rmtree(scratch, ignore_errors=True) if not failures else print(f"logs: {scratch}")
 sys.exit(1 if failures else 0)

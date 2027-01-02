@@ -1,0 +1,2 @@
+# check_range: how far from 0 a value may be. The sine of config/sine_slow.yaml goes to 2
+limit: 1.5
