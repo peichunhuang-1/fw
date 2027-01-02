@@ -64,7 +64,7 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 刪除、改名 | 選取後按 Delete；雙擊名稱改名，相關的連線一併更新 |
 | 選取連線 | 滑鼠靠近連線時，最近的那條亮起，點一下選取的就是它。幾條連線重疊時，滑鼠旁的提示寫出這是其中的第幾條，在原處再點一次即換到下一條 |
 | 查看選取的東西 | 點選 block、resource、群組，或樹分頁裡的節點與鍵：右上角的 **Details** 列顯示它的名稱，預設收合。點這一列打開詳情面板；打開之後，之後選取的東西也都顯示詳情，直到再次收起 |
-| 接上 URI | 在埠上按右鍵，選 `Connect a URI...` |
+| 接上 URI | 在埠上按右鍵，選 `Connect a URI...`。只列出符合該埠型別的：參數列 `config/` 的檔案，檔案系統 plugin 能讀或能寫的型別列它的檔案，有 `.msg` 形式的型別列 `state://` 與 `out://`。還沒有的檔案選 `New <前綴>://...` 再輸入檔名；沒有任何 URI 能接時，編輯器會說明原因 |
 | 替換 block | 在 block 上按右鍵，選 `Replace block...` |
 | 建立新 block 或型別 | 面板的 `New block…`：先選種類，再到[區塊編輯器](#區塊編輯器)完成。種類包含 block（`algorithm`、`device`、`driver`、`mcap_driver`、`fs_plugin`、ROS 邊界）、行為樹（`tree`）、型別（`type`、`params`、`hardware`、`enum`、`msg`、`service`、`file_validator`），以及只存在於世界的感測器 |
 | 修改 block 的埠與選項 | 在 block 上按右鍵，選 `Edit block…`（[修改既有的 block](#修改既有的-block)） |

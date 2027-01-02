@@ -124,6 +124,8 @@ import {
   treePaletteItems,
 } from "./tree_files";
 import { durationProblem } from "./tree_header";
+import type { UriScheme } from "./uri_choices";
+import { uriChoices, uriFits, withPort } from "./uri_choices";
 
 const CHECK_DEBOUNCE_MS = 300;
 const MANIFEST_POLL_MS = 1000;
@@ -321,9 +323,18 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
   // undefined: cancelled; NEW_ONE: not one of these
   pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
-  // files: config files not on the graph yet, offered after its own URIs
-  pickUri = (title: string, uris: string[], files: string[] = []) =>
-    pickOrNew(title, uris, "New URI…", files, "a file of the project, not on the graph yet");
+  // files: those not on the graph yet, offered after its own URIs; fresh: the schemes of a new one, each a row
+  pickUri = async (title: string, uris: string[], files: string[], fresh: string[]): Promise<string | undefined> =>
+    (
+      await vscode.window.showQuickPick(
+        [
+          ...uris.map((label) => ({ label, description: "on the graph", value: label })),
+          ...files.map((label) => ({ label, description: "not on the graph yet", value: label })),
+          ...fresh.map((value) => ({ label: `New ${value}…`, description: NEW_URI[value], value, alwaysShow: true })),
+        ],
+        { title },
+      )
+    )?.value;
   confirmCreate = async (message: string, action: string) =>
     (await vscode.window.showInformationMessage(message, action)) === action;
   // more: kinds only some graphs offer (a block from the world's resources, under sim:)
@@ -736,45 +747,59 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
   }
 
   async connectUri(node: string, port: string, side: "in" | "out") {
-    // A URI's node takes no wire, so one already in the graph is chosen here: it reads into inputs, or is written by outputs
-    const title = `The URI to connect to ${node}.${port}`;
-    // Every URI of the graph but the ones that cannot go this way (an input reads no out://): first those used this way
-    // already, then the others (a state:// one output writes, which an input reads back at the next start)
-    const uris = this.lastGraph?.uris ?? [];
-    const fits = (u: GraphUri) => side === "out" || !u.id.startsWith("out://");
-    const used = (u: GraphUri) => (side === "in" ? u.outgoing : u.incoming);
-    const there = [...uris.filter((u) => fits(u) && used(u)), ...uris.filter((u) => fits(u) && !used(u))].map(
-      (u) => u.id,
+    const ours = `${node}.${port}`;
+    const title = `The URI to connect to ${ours}`;
+    const block = this.lastGraph?.blocks.find((b) => b.id === node);
+    const p = (side === "in" ? block?.inputs : block?.outputs)?.find((x) => x.name === port);
+    const choices = uriChoices(
+      {
+        side,
+        type: p?.type ?? null,
+        generic: p?.generic ?? true,
+        config: p?.config ?? false,
+        source: p?.source ?? null,
+      },
+      this.manifest,
+      this.lastGraph?.world.robotName ?? null,
     );
+    if (choices.why !== null) return this.post({ type: "editResult", error: `No URI goes to ${ours}: ${choices.why}` });
+    // A URI's node takes no wire, so one already in the graph is chosen here: first those used this way already, then
+    // the others (a state:// one output writes, which an input reads back at the next start)
+    const uris = (this.lastGraph?.uris ?? []).filter((u) => uriFits(u.id, choices));
+    const used = (u: GraphUri) => (side === "in" ? u.outgoing : u.incoming);
+    const there = [...uris.filter(used), ...uris.filter((u) => !used(u))].map((u) => u.id);
     // An input also reads a file that is there but on no line of the graph (its last reader was taken away)
-    const files = side === "in" ? this.fileUris().filter((f) => !there.includes(f)) : [];
-    const chosen = there.length + files.length > 0 ? await this.pickUri(title, there, files) : NEW_ONE;
+    const files = [...choices.exact, ...(side === "in" ? this.fileUris(choices.schemes) : [])].filter(
+      (f) => !there.includes(f),
+    );
+    // A new one starts as its scheme: which of them is chosen here, its name is typed next
+    const fresh = [...new Set(choices.schemes.map((s) => s.prefix))];
+    const chosen =
+      there.length + files.length + fresh.length > 1 ? await this.pickUri(title, there, files, fresh) : fresh[0];
     if (chosen === undefined) return;
-    const uri =
-      chosen === NEW_ONE
-        ? await this.ask(
-            title,
-            side === "in" ? "config://cam.yaml" : "out://logs/run.mcap",
-            undefined,
-            side === "in" ? "config://" : undefined,
-          )
-        : chosen;
+    const uri = fresh.includes(chosen)
+      ? await this.ask(
+          title,
+          side === "out" && chosen === "out://" ? "out://logs/run.mcap" : `${chosen}${NEW_URI_HINT[chosen] ?? "file"}`,
+          (v) => (v.trim() === chosen ? `the file's name after ${chosen}` : null),
+          chosen,
+        )
+      : chosen;
     if (!uri) return;
-    const uriText = uri.trim();
+    const uriText = withPort(uri.trim(), choices);
     if (!uriText.includes("://"))
       return this.post({ type: "editResult", error: `'${uriText}' is not a URI: it is written scheme://path` });
-    const ours = `${node}.${port}`;
     await this.edit([
       side === "in" ? { op: "connect", from: uriText, to: ours } : { op: "connect", from: ours, to: uriText },
     ]);
   }
 
-  // The project's files an input can read, as URIs: config/'s .yaml files (config://<path>) and state/'s files
-  // (state://<path>, a value an earlier run kept); tests set them
-  fileUris = (): string[] => {
+  // The files an input can read, as URIs of these schemes: in the project's folder of each (config/, state/, a plugin's
+  // prefix). Not those an installed package has in its share folder: its own sub-graphs alone read them
+  private fileUris(schemes: UriScheme[]): string[] {
     const root = projectRoot(this.doc.uri.fsPath);
-    const out: string[] = [];
-    const walk = (dir: string, rel: string, scheme: string, take: (name: string) => boolean) => {
+    const out = new Set<string>();
+    const walk = (dir: string, rel: string, s: UriScheme) => {
       let names: fs.Dirent[] = [];
       try {
         names = fs.readdirSync(dir, { withFileTypes: true });
@@ -783,14 +808,13 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       }
       for (const d of names.sort((a, b) => a.name.localeCompare(b.name))) {
         if (d.name.startsWith(".")) continue;
-        if (d.isDirectory()) walk(path.join(dir, d.name), `${rel}${d.name}/`, scheme, take);
-        else if (take(d.name)) out.push(`${scheme}://${rel}${d.name}`);
+        if (d.isDirectory()) walk(path.join(dir, d.name), `${rel}${d.name}/`, s);
+        else if (s.files.test(d.name)) out.add(`${s.prefix}${rel}${d.name}${s.suffix}`);
       }
     };
-    walk(path.join(root, "config"), "", "config", (n) => /\.ya?ml$/.test(n));
-    walk(path.join(root, "state"), "", "state", () => true);
-    return out;
-  };
+    for (const s of schemes) walk(path.join(root, s.folder), "", s);
+    return [...out];
+  }
 
   // Whether this graph's check put diagnostics in that tree file
   placesDiagnosticsIn(uri: vscode.Uri): boolean {
@@ -3373,6 +3397,14 @@ function robotYamlName(dir: string): string | null {
     return null;
   }
 }
+
+// What a new URI of a scheme is, and an example of the name after it; a plugin's prefix has the plugin's own files
+const NEW_URI: Record<string, string> = {
+  "config://": "parameters, a .yaml file in config/",
+  "state://": "a value kept from one run to the next, in state/",
+  "out://": "what a run writes, .mcap or .yaml, in out/",
+};
+const NEW_URI_HINT: Record<string, string> = { "config://": "cam.yaml", "state://": "last_pose" };
 
 // One of these, or the last row: something that is not there yet
 export const NEW_ONE = "\0new";

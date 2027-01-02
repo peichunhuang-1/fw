@@ -3897,89 +3897,171 @@ edges:
     assert.ok(text.includes('      file_1: { plugin: "data://maps/site.db" }\n'), text);
   });
 
-  test("a port's context menu connects a URI, which then has its node", async () => {
-    const { uri, session } = await open(HEAD + "      n: { algorithm: fw/Not }\nedges: []\n");
-    session.fileUris = () => []; // the files of the project an input reads: none here, till the last part
-    session.pickUri = async () => NEW_ONE; // an output is offered every URI of the graph (config:// is a proposal): a new one here
-    await nodesReady(session, 1);
-    assert.deepEqual(
-      JSON.parse(
-        (await session.probe({ action: "attr", selector: '[data-port="n.a"]', name: "data-vscode-context" })) as string,
-      ),
-      {
-        webviewSection: "port",
-        node: "n",
-        port: "a",
-        side: "in",
-        type: "fw/bool",
-        preventDefaultContextMenuItems: true,
-      },
+  // What is offered fits the port, as fw check has it: a config file for parameters, a plugin's file for its type, state://
+  // and out:// for what has a .msg form; for the rest, why no URI goes there
+  test("a port's context menu connects a URI of its type, which then has its node", async () => {
+    const io = (name: string, type: string) => ({ name, type, trigger: "latest" });
+    const installed = installPackage(
+      extraPrefix,
+      "uri_pkg",
+      [
+        manifestBlock("plan", "algorithm", {
+          inputs: [
+            io("pose", "uri_pkg/Pose"),
+            io("gains", "uri_pkg::Gains"),
+            io("gains2", "uri_pkg::Gains"),
+            io("table", "uri_pkg/Table"),
+            io("hw", "uri_pkg::Wheels"),
+            io("on", "fw/bool"),
+          ].map((p) => (p.type.includes("::") ? { ...p, params: p.type } : p)),
+          outputs: [
+            { name: "out", type: "uri_pkg/Pose" },
+            { name: "tuned", type: "uri_pkg::Gains" },
+            { name: "row", type: "uri_pkg/Rows" },
+            { name: "done", type: "fw/bool" },
+          ],
+        }),
+        manifestBlock("tables", "fs_plugin", {
+          prefix: "csv",
+          inputs: [io("row", "uri_pkg/Rows")],
+          outputs: [io("rows", "uri_pkg/Rows"), io("table", "uri_pkg/Table")],
+        }),
+      ],
+      [
+        { type: "uri_pkg::Gains", hardware: false, groups: [], fields: [] },
+        { type: "uri_pkg::Wheels", hardware: true, groups: [], fields: [] },
+      ],
+      [
+        { name: "uri_pkg/Pose", wire: "geometry_msgs/msg/Pose", stamped: false, enum: null },
+        { name: "uri_pkg/Table", wire: null, stamped: false, enum: null },
+        { name: "fw/bool", wire: null, stamped: false, enum: null },
+      ],
     );
-    session.ask = async () => "config://n.yaml";
-    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "a", side: "in" });
-    await editedTo(uri, (t) => t.includes("  - config://n.yaml -> n.a\n"));
-    await until(
-      "the URI node",
-      () => count(session, ".uri"),
-      (n) => n === 1,
-    );
-    session.ask = async () => "out://logs/n.mcap";
-    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "out", side: "out" });
-    await editedTo(uri, (t) => t.includes("  - n.out -> out://logs/n.mcap\n"));
-    // A URI the graph already reads from is offered to a second input; one that is written is not
-    const offered: string[][] = [];
-    const files: string[][] = [];
-    session.fileUris = () => ["config://n.yaml", "config://sensors/cam.yaml", "state://last"];
-    session.pickUri = async (_title, uris, more = []) => {
-      offered.push(uris);
-      files.push(more);
-      return NEW_ONE;
-    };
-    session.ask = async () => "not a uri";
-    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });
-    await until(
-      "refused",
-      () => session.probe({ action: "text", selector: "#edit-error" }),
-      (t) => /not a URI/.test(String(t)),
-    );
-    assert.deepEqual(offered, [["config://n.yaml"]], "an input reads no out://");
-    assert.deepEqual(files, [["config://sensors/cam.yaml", "state://last"]], "a file on no line is offered too, once");
-    session.pickUri = async (_title, uris) => uris[0];
-    session.ask = async () => {
-      throw new Error("a URI that is there is not typed again");
-    };
-    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });
-    await editedTo(uri, (t) => t.includes("  - config://n.yaml -> n.b\n"));
-    await until(
-      "still one node for it",
-      () => count(session, ".uri"),
-      (n) => n === 2,
-    );
-    await session.probe({ action: "click", selector: node("config://n.yaml") });
-    await until(
-      "selected",
-      () => count(session, ".react-flow__node.selected"),
-      (n) => n === 1,
-    );
-    await session.probe({ action: "key", key: "Delete" });
-    await editedTo(uri, (t) => !t.includes("config://"));
-    // A state:// URI an output writes is offered to an input, which reads it back at the next start; after those read already (config://n.yaml went with its node)
-    session.ask = async () => "state://kept";
-    session.pickUri = async () => NEW_ONE;
-    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "out", side: "out" });
-    await editedTo(uri, (t) => t.includes("state://kept")); // with n.out's other line: one edge, a list of two
-    const seen: string[][] = [];
-    session.pickUri = async (_title, uris) => {
-      seen.push(uris);
-      return undefined;
-    };
-    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "a", side: "in" });
-    await until(
-      "asked",
-      () => seen.length,
-      (n) => n === 1,
-    );
-    assert.deepEqual(seen[0], ["state://kept"]);
+    const files = ["config/gains.yaml", "config/notes.txt", "state/last", "csv/a/log.csv"];
+    for (const f of files) {
+      fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+      fs.writeFileSync(path.join(root, f), "");
+    }
+    const inPackage = path.join(extraPrefix, "share", "uri_pkg", "csv");
+    fs.mkdirSync(inPackage, { recursive: true });
+    fs.writeFileSync(path.join(inPackage, "given.csv"), "");
+    try {
+      const { uri, session } = await open(HEAD + "      n: { algorithm: plan }\nedges: []\n");
+      await nodesReady(session, 1);
+      assert.deepEqual(
+        JSON.parse(
+          (await session.probe({
+            action: "attr",
+            selector: '[data-port="n.pose"]',
+            name: "data-vscode-context",
+          })) as string,
+        ),
+        {
+          webviewSection: "port",
+          node: "n",
+          port: "pose",
+          side: "in",
+          type: "uri_pkg/Pose",
+          preventDefaultContextMenuItems: true,
+        },
+      );
+      type Offer = { uris: string[]; files: string[]; fresh: string[] };
+      let offered: Offer[] = [];
+      const answers = (pick: (o: Offer) => string | undefined) => {
+        offered = [];
+        session.pickUri = async (_title, uris, files, fresh) => {
+          const o = { uris, files, fresh };
+          offered.push(o);
+          return pick(o);
+        };
+      };
+      const connect = (port: string, side: "in" | "out") =>
+        vscode.commands.executeCommand("fw.connectUri", { node: "n", port, side });
+      const notTyped = async () => {
+        throw new Error("a URI that is there is not typed again");
+      };
+
+      // Parameters: config/'s .yaml files, and a new one
+      session.ask = notTyped;
+      answers((o) => o.files.find((f) => f === "config://gains.yaml"));
+      await connect("gains", "in");
+      await editedTo(uri, (t) => t.includes("  - config://gains.yaml -> n.gains\n"));
+      assert.ok(offered[0]!.files.every((f) => f.startsWith("config://") && f.endsWith(".yaml")));
+      assert.deepEqual([offered[0]!.uris, offered[0]!.fresh], [[], ["config://"]]);
+      await until(
+        "the URI node",
+        () => count(session, ".uri"),
+        (n) => n === 1,
+      );
+      // What the graph has comes first, and once: a second line from the one node
+      answers((o) => o.uris[0]);
+      await connect("gains2", "in");
+      await editedTo(uri, (t) => t.includes("  - config://gains.yaml -> n.gains2\n"));
+      assert.deepEqual(offered[0]!.uris, ["config://gains.yaml"]);
+      assert.ok(!offered[0]!.files.includes("config://gains.yaml"));
+      assert.equal(await count(session, ".uri"), 1);
+
+      // A plugin's type: the files of its folder in the project, with the output that gives the type. The package's own are
+      // read by its sub-graphs alone
+      answers((o) => o.files[0]);
+      await connect("table", "in");
+      await editedTo(uri, (t) => t.includes("csv://a/log.csv:table -> n.table"));
+      assert.deepEqual(offered, [{ uris: [], files: ["csv://a/log.csv:table"], fresh: ["csv://"] }]);
+
+      // A .msg form: state:// goes both ways, out:// only out; a new one starts as the scheme chosen
+      const asked: unknown[][] = [];
+      session.ask = async (...args) => (asked.push(args), "out://logs/n.mcap");
+      answers(() => "out://");
+      await connect("out", "out");
+      await editedTo(uri, (t) => t.includes("  - n.out -> out://logs/n.mcap\n"));
+      assert.deepEqual(offered, [{ uris: [], files: [], fresh: ["out://", "state://"] }]);
+      assert.equal(asked[0]![3], "out://", "the field starts with it");
+      assert.match(String((asked[0]![2] as (v: string) => string | null)("out://")), /name after out:/);
+      session.ask = async () => "state://kept";
+      answers(() => "state://");
+      await connect("out", "out");
+      await editedTo(uri, (t) => t.includes("state://kept"));
+      session.ask = async () => "not a uri";
+      answers(() => "state://");
+      await connect("pose", "in");
+      await until(
+        "refused",
+        () => session.probe({ action: "text", selector: "#edit-error" }),
+        (t) => /not a URI/.test(String(t)),
+      );
+      assert.deepEqual(offered, [{ uris: ["state://kept"], files: ["state://last"], fresh: ["state://"] }]);
+
+      // What a plugin writes: its prefix alone, so nothing is chosen and the name is typed
+      answers(() => assert.fail("nothing to choose"));
+      session.ask = async (...args) => (asked.push(args), "csv://b.csv");
+      await connect("row", "out");
+      await editedTo(uri, (t) => t.includes("  - n.row -> csv://b.csv\n"));
+      assert.equal(asked.at(-1)![3], "csv://");
+
+      // Proposed parameters: the config files the graph reads
+      session.ask = notTyped;
+      answers((o) => o.uris[0]);
+      await connect("tuned", "out");
+      await editedTo(uri, (t) => t.includes("n.tuned -> config://gains.yaml"));
+
+      // Nothing a file could give: said, with what does
+      answers(() => assert.fail("nothing to choose"));
+      for (const [port, side, why] of [
+        ["on", "in", /No URI goes to n\.on: no file gives a fw\/bool/],
+        ["done", "out", /No URI goes to n\.done: .*fw\/bool has none/],
+        ["hw", "in", /No URI goes to n\.hw: .*Add robot…/],
+      ] as const) {
+        await connect(port, side);
+        await until(
+          `why none goes to ${port}`,
+          () => session.probe({ action: "text", selector: "#edit-error" }),
+          (t) => why.test(String(t)),
+        );
+      }
+    } finally {
+      installed.remove();
+      for (const f of files) fs.rmSync(path.join(root, f), { force: true });
+    }
   });
 
   test("Replace lists what fits first and what does not with its reason, and changes only the block's type", async () => {
