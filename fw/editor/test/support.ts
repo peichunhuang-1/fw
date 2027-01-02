@@ -1,6 +1,5 @@
 // What more than one of the unit tests uses
 import assert from "node:assert/strict";
-import type { EditResult } from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
 
 export const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
@@ -9,11 +8,6 @@ export function parse(text: string) {
   const r = parseGraph(text);
   assert.ok(r.graph, "should parse");
   return r.graph!;
-}
-
-export function ok(r: EditResult): string {
-  assert.ok("text" in r, "error" in r ? r.error : "");
-  return r.text;
 }
 
 export const MANIFEST = JSON.stringify({

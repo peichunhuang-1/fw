@@ -1,6 +1,6 @@
 // fw as a child process: re-exports shared runner and adds colcon build progress parsing
 import * as fs from "node:fs";
-export { FW_TIMEOUT_MS, type FwRun, fwRunProblem, lastLine, runFw } from "../../shared/fw_process";
+export { FW_TIMEOUT_MS, type FwRun, fwOnPath, fwRunProblem, lastLine, runFw } from "../../shared/fw_process";
 
 // ---- A colcon build's progress, from its log while it runs ----
 

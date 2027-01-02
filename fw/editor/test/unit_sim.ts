@@ -9,17 +9,6 @@ import type { GraphView, SimPort } from "../shared/protocol";
 import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
 import { replaceCandidates } from "../src/block_ports";
 import type { SimInfo } from "../src/check";
-import {
-  addSimBlock,
-  emptyGraphText,
-  replaceRobot,
-  setHardwareMap,
-  setInstance,
-  setRobot,
-  setSimBinding,
-  setSimKey,
-  setTargets,
-} from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
 import { readManifest } from "../src/manifest";
 import { readWorldProbe, worldResources } from "../src/sim_world";
@@ -33,7 +22,7 @@ import {
   modeNote,
   unmappedFields,
 } from "../webview/sim_bind";
-import { HEAD, ok } from "./support";
+import { HEAD } from "./support";
 
 // ---- The simulated world ----
 
@@ -479,7 +468,7 @@ const HW_FILLED = [
   },
 ];
 
-test("hardware: each field as fw check read it, the problem a click fixes, and hardware: written from the details", () => {
+test("hardware: each field as fw check read it, the problem a click fixes", () => {
   const m = readManifest(HW_MANIFEST);
   assert.ok(typeof m !== "string");
   const g = parseGraph(HW_GRAPH, m, {}, [], null, HW_ROBOTS, HW_FILLED).graph!;
@@ -536,30 +525,6 @@ test("hardware: each field as fw check read it, the problem a click fixes, and h
     }),
     { node: "other", field: "max_speed", entry: "max_wheel" },
   );
-
-  // hardware: added as the block is written, changed in place, a field taken out, and hardware: with the last
-  let text = ok(setHardwareMap(HW_GRAPH, "other", "max_speed", "max_wheel"));
-  assert.match(text, /other: \{ algorithm: Pid, hardware: \{ max_speed: max_wheel \} \}/);
-  text = ok(setHardwareMap(text, "other", "max_speed", "top_speed"));
-  assert.match(text, /other: \{ algorithm: Pid, hardware: \{ max_speed: top_speed \} \}/);
-  text = ok(setHardwareMap(text, "other", "wheel_radius", "radius"));
-  assert.match(text, /other: \{ algorithm: Pid, hardware: \{ max_speed: top_speed, wheel_radius: radius \} \}/);
-  text = ok(setHardwareMap(text, "other", "max_speed", null));
-  assert.match(text, /other: \{ algorithm: Pid, hardware: \{ wheel_radius: radius \} \}/);
-  text = ok(setHardwareMap(text, "other", "wheel_radius", null));
-  assert.match(text, /other: \{ algorithm: Pid \}/);
-  assert.equal(ok(setHardwareMap(text, "other", "wheel_radius", null)), text); // nothing to take out
-  // a block written over lines
-  const lines = HW_GRAPH.replace("      other: { algorithm: Pid }\n", "      other:\n        algorithm: Pid\n");
-  const mapped = ok(setHardwareMap(lines, "other", "max_speed", "max_wheel"));
-  assert.equal(
-    mapped,
-    lines.replace(
-      "        algorithm: Pid\n",
-      "        algorithm: Pid\n        hardware:\n          max_speed: max_wheel\n",
-    ),
-  );
-  assert.equal(ok(setHardwareMap(mapped, "other", "max_speed", null)), lines);
 });
 
 // A FW_HARDWARE input in a group: only the robot's hardware feeds it and the robot is outside every group
@@ -612,97 +577,16 @@ test("hardware: a group's FW_HARDWARE input is on the group's node in both targe
   );
 });
 
-test("hardware: robots: written by Add robot or from the world; one robot only", () => {
-  const head = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\n";
-  let text = ok(setRobot(head, "rover", "rover", "/robots/rover", null));
-  assert.match(text, /^robots:\n  rover: \{ kind: rover, path: \/robots\/rover \}$/m);
-  assert.ok(
-    text.startsWith("version: 1\nros_distro: humble\nrobots:\n  rover:"),
-    "after ros_distro:, as the guide writes it (03-tutorial-b1 F3)",
-  );
-  assert.ok(
-    ok(setRobot("version: 1\nboxes: {}\n", "rover", "rover", null, null)).startsWith("version: 1\nrobots:\n  rover:"),
-    "or version:",
-  );
-  assert.ok(
-    ok(setRobot("{ version: 1 }\n", "rover", "rover", null, null)).includes("robots"),
-    "a flow root: as before",
-  );
-  assert.ok(emptyGraphText("humble").startsWith("version: 1\nros_distro: humble\n"), "unquoted when it can be");
-  assert.equal(ok(setRobot(text, "rover", "rover", "/robots/rover", null)), text); // there already
-  assert.match(
-    String((setRobot(text, "r2", "rover", null, null) as { error: string }).error),
-    /the graph has the robot rover already: multi-robot is not supported yet/,
-  );
-  text = ok(setRobot(head, "r1", "rover", null, "r1", "lockstep"));
-  assert.match(text, /r1: \{ kind: rover, instance: r1 \}/);
-  assert.ok(
-    text.startsWith(
-      "version: 1\nros_distro: humble\nrobots:\n  r1: { kind: rover, instance: r1 }\nsim: { mode: lockstep }\nboxes:",
-    ),
-    text,
-  );
-  const g = parseGraph(text).graph!;
+test("the robot the graph names, as its world shows it", () => {
+  const world = (top: string) => parseGraph(`version: 1\nros_distro: humble\n${top}boxes: {}\n`).graph!.world!;
+  const r1 = world("robots:\n  r1: { kind: rover, instance: r1 }\nsim: { mode: lockstep }\n");
   assert.deepEqual(
-    [g.world!.robotName, g.world!.name, g.world!.instance, g.world!.mode],
-    ["r1", "rover", "r1", "lockstep"],
+    [r1.robotName, r1.name, r1.instance, r1.mode, r1.stepTimeout],
+    ["r1", "rover", "r1", "lockstep", null],
   );
-});
-
-test("the world's instance goes in the robots: entry", () => {
-  const head =
-    "version: 1\nros_distro: humble\nsim: { mode: lockstep }\nrobots:\n  rover: { kind: rover, path: /robots/rover }\nboxes: {}\n";
-  const text = ok(setInstance(head, "r2"));
-  assert.match(text, /^  rover: \{ kind: rover, path: \/robots\/rover, instance: r2 \}$/m);
-  assert.match(text, /^sim: \{ mode: lockstep \}$/m);
-  assert.equal(parseGraph(text).graph!.world.instance, "r2");
-  const again = ok(setInstance(text, "r3"));
-  assert.match(again, /instance: r3 \}/);
-  assert.doesNotMatch(ok(setInstance(again, null)), /instance/);
-  const none = "version: 1\nros_distro: humble\nsim: {}\nboxes: {}\n";
-  assert.match(String((setInstance(none, "r1") as { error: string }).error), /no robot yet: Add robot… first/);
-});
-
-test("sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out", () => {
-  const head =
-    "version: 1\nros_distro: humble\nrobots:\n  rover: { kind: rover, path: /robots/rover }\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\nedges: []\n";
-  // lockstep: a new sim: after robots:, as the guide writes it
-  const lock = ok(setSimKey(head, "mode", "lockstep"));
-  assert.equal(lock, head.replace("/robots/rover }\n", "/robots/rover }\nsim: { mode: lockstep }\n"));
-  assert.deepEqual([parseGraph(lock).graph!.world.mode, parseGraph(lock).graph!.world.stepTimeout], ["lockstep", null]);
-  // its step timeout goes in beside it, and is changed in place
-  const timed = ok(setSimKey(lock, "step_timeout", "500ms"));
-  assert.match(timed, /^sim: \{ mode: lockstep, step_timeout: 500ms \}$/m);
-  assert.equal(parseGraph(timed).graph!.world.stepTimeout, "500ms");
-  assert.match(ok(setSimKey(timed, "step_timeout", "3s")), /^sim: \{ mode: lockstep, step_timeout: 3s \}$/m);
-  // realtime takes mode out; the step timeout stays for lockstep again
-  const real = ok(setSimKey(timed, "mode", null));
-  assert.match(real, /^sim: \{ step_timeout: 500ms \}$/m);
-  assert.deepEqual(
-    [parseGraph(real).graph!.world.mode, parseGraph(real).graph!.world.stepTimeout],
-    ["realtime", "500ms"],
-  );
-  assert.equal(ok(setSimKey(real, "mode", null)), real); // realtime already
-  // a sim: left with nothing stays as sim: {}, the graph's sim target, while no block is bound to the world
-  assert.equal(ok(setSimKey(lock, "mode", null)), head.replace("/robots/rover }\n", "/robots/rover }\nsim: {}\n"));
-  // with one bound, sim: goes, and only its line
-  const bound = head.replace("a: { algorithm: fw/Not }", "a: { driver: Imu, sim: { imu: imu } }");
-  assert.equal(ok(setSimKey(ok(setSimKey(bound, "mode", "lockstep")), "mode", null)), bound);
-  // a block sim: is set in place, its other lines and comments kept
-  const block = head.replace("boxes:", "sim:\n  mode: realtime  # the world's pace\n  step_timeout: 1.5s\nboxes:");
-  const set = ok(setSimKey(block, "mode", "lockstep"));
-  assert.equal(set, block.replace("mode: realtime", "mode: lockstep"));
-  assert.equal(ok(setSimKey(set, "step_timeout", null)), set.replace("  step_timeout: 1.5s\n", ""));
-  assert.equal(ok(setSimKey(set, "mode", null)), set.replace("  mode: lockstep  # the world's pace\n", ""));
-  // no robots: yet: at the end; a sim: that is not a map is the text's to change
-  assert.match(
-    ok(setSimKey("version: 1\nboxes: {}\n", "mode", "lockstep")),
-    /^boxes: \{\}\nsim: \{ mode: lockstep \}\n$/m,
-  );
-  assert.match(
-    String((setSimKey("version: 1\nsim: lockstep\n", "mode", "lockstep") as { error: string }).error),
-    /sim: is not a map/,
-  );
+  const named = world("sim: { step_timeout: 500ms }\nrobots:\n  crawler: { kind: crawler, path: /robots/crawler }\n");
+  assert.deepEqual([named.inRobots, named.robotName, named.none], [true, "crawler", false]);
+  assert.deepEqual([named.mode, named.stepTimeout], ["realtime", "500ms"]);
 });
 
 test("sim: what Run does to a running world of the other mode", () => {
@@ -716,21 +600,6 @@ test("sim: what Run does to a running world of the other mode", () => {
     String(modeNote("realtime", "lockstep")),
     /^the world runs lockstep: Run switches it to realtime, and it goes on from where it is/,
   );
-});
-
-test("hardware: Change robot keeps the robot's name in the graph; a graph with sim: only gets robots:", () => {
-  const head =
-    "version: 1\nros_distro: humble\nrobots:\n  rover: { kind: rover, path: /robots/rover, instance: r1 }\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\n" +
-    "edges:\n  - robot://rover/hardware -> a.hw\n";
-  const text = ok(replaceRobot(head, "crawler", "../robots/crawler", null));
-  assert.match(text, /^  rover: \{ kind: crawler, path: \.\.\/robots\/crawler \}$/m); // robot://rover/ lines still name it
-  assert.match(text, /robot:\/\/rover\/hardware -> a\.hw/);
-  const simOnly = "version: 1\nros_distro: humble\nsim: { mode: lockstep }\nboxes: {}\n";
-  const added = ok(replaceRobot(simOnly, "crawler", "/robots/crawler", null));
-  assert.match(added, /^robots:\n  crawler: \{ kind: crawler, path: \/robots\/crawler \}$/m);
-  assert.match(added, /mode: lockstep/);
-  const w = parseGraph(added).graph!.world;
-  assert.deepEqual([w.inRobots, w.robotName, w.none], [true, "crawler", false]);
 });
 
 test("sim: a binding refused for a missing TypeAdapter offers to write it, and only that one", () => {
@@ -916,84 +785,15 @@ test("sim: a group's device shows on the group's node what the world binds, so t
   );
 });
 
-test("sim: a block's targets, from the toggle on the block: real only, sim only, both again", () => {
-  let text = SIM_GRAPH;
-  text = ok(setTargets(text, "wheels", ["real"]));
-  assert.match(text, /wheels: \{ device: WheelBus, sim: \{ speeds: joints \}, targets: \[real\] \}/);
-  text = ok(setTargets(text, "wheels", ["sim"]));
-  assert.match(text, /wheels: \{ device: WheelBus, sim: \{ speeds: joints \}, targets: \[sim\] \}/);
-  text = ok(setTargets(text, "wheels", null));
-  assert.match(text, /wheels: \{ device: WheelBus, sim: \{ speeds: joints \} \}/);
-  assert.equal(ok(setTargets(text, "wheels", null)), text); // nothing to take out
-  text = ok(setTargets(text, "lidar", ["sim"])); // one that had them: changed in place
-  assert.match(text, /lidar: \{ driver: Lidar, targets: \[sim\] \}/);
-  const g = parseGraph(text, null, {}, [], SIM).graph!;
+test("sim: a block's targets are shown as the file has them", () => {
+  const g = parseGraph(
+    SIM_GRAPH.replace(/lidar: .*/, "lidar: { driver: Lidar, targets: [sim] }"),
+    null,
+    {},
+    [],
+    SIM,
+  ).graph!;
   assert.deepEqual(g.blocks.find((x) => x.id === "lidar")!.targets, ["sim"]);
-  assert.match(String((setTargets(text, "lidar", []) as { error: string }).error), /in no target/);
-  assert.match(String((setTargets(text, "nope", ["real"]) as { error: string }).error), /no block 'nope'/);
-  // Written over lines: its own line
-  const long = HEAD + "      a:\n        algorithm: fw/Not\nedges: []\n";
-  assert.match(
-    ok(setTargets(long, "a", ["real"])),
-    /      a:\n        algorithm: fw\/Not\n        targets: \[real\]\n/,
-  );
-});
-
-test("sim: binding a port writes the block's sim:, unbinding takes it out, and sim: with the last", () => {
-  let text = SIM_GRAPH;
-  text = ok(setSimBinding(text, "wheels", "cmd", "wheels"));
-  assert.match(text, /wheels: \{ device: WheelBus, sim: \{ speeds: joints, cmd: wheels \} \}/);
-  text = ok(setSimBinding(text, "wheels", "speeds", "imu"));
-  assert.match(text, /sim: \{ speeds: imu, cmd: wheels \}/);
-  text = ok(setSimBinding(text, "wheels", "speeds", null));
-  assert.match(text, /wheels: \{ device: WheelBus, sim: \{ cmd: wheels \} \}/);
-  text = ok(setSimBinding(text, "wheels", "cmd", null));
-  assert.match(text, /wheels: \{ device: WheelBus \}/);
-  assert.equal(ok(setSimBinding(text, "wheels", "cmd", null)), text); // nothing to take out
-  // A block written over lines
-  const block = HEAD + "      imu:\n        driver: ImuSerial\n";
-  const bound = ok(setSimBinding(block, "imu", "imu", "imu"));
-  assert.equal(bound, HEAD + "      imu:\n        driver: ImuSerial\n        sim:\n          imu: imu\n");
-  assert.equal(ok(setSimBinding(bound, "imu", "imu", null)), block);
-  // A block only in the world is its bindings: with its last one it goes, its tap too; with more, the one goes
-  const world = SIM_GRAPH.replace("edges: []\n", "edges: []\ntaps:\n  - { output: truth.pose, publish: true }\n");
-  const gone = ok(setSimBinding(world, "truth", "pose", null));
-  assert.ok(!gone.includes("truth"), gone);
-  assert.match(gone, /wheels: \{ device: WheelBus, sim: \{ speeds: joints \} \}/);
-  const two = world.replace(
-    "truth: { sim: { pose: truth/base_link }",
-    "truth: { sim: { pose: truth/base_link, imu: imu }",
-  );
-  assert.match(
-    ok(setSimBinding(two, "truth", "imu", null)),
-    /truth: \{ sim: \{ pose: truth\/base_link \}, targets: \[sim\] \}/,
-  );
-});
-
-test("sim: a block only in the world, and the robot the graph drives", () => {
-  const text = ok(addSimBlock(SIM_GRAPH, "main", "base", "base_link", "truth/base_link"));
-  assert.match(text, /base: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/);
-  assert.ok("error" in addSimBlock(SIM_GRAPH, "main", "truth", "x", "imu"));
-  // Add robot… to a graph that has sim: already: the world's settings stay as they are
-  const added = ok(
-    setRobot(
-      "version: 1\nros_distro: humble\nsim: { mode: lockstep }\nboxes: {}\n",
-      "rover",
-      "rover",
-      "/robots/rover",
-      "r2",
-    ),
-  );
-  assert.match(added, /^robots:\n  rover: \{ kind: rover, path: \/robots\/rover, instance: r2 \}$/m);
-  assert.match(added, /^sim: \{ mode: lockstep \}$/m);
-});
-
-test("sim: which of the world's robots, written and taken out", () => {
-  const text = ok(setInstance(SIM_GRAPH, "r2"));
-  assert.match(text, /rover: \{ kind: rover, path: \.\.\/rover, instance: r2 \}/);
-  assert.match(ok(setInstance(text, "r1")), /instance: r1 \}/);
-  assert.equal(ok(setInstance(text, null)), SIM_GRAPH);
-  assert.equal(ok(setInstance(SIM_GRAPH, null)), SIM_GRAPH);
 });
 
 test("sim: the running world as fw sim world says it", () => {

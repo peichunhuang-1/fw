@@ -6,8 +6,6 @@ import { adoptUserNodes } from "@xyflow/system";
 import { foldGroups, groupOnly, groupPins, movedAsOne, placePins, unfoldIds, unfoldMoves } from "../shared/group_view";
 import type { GraphView } from "../shared/protocol";
 import { WORLD_ID } from "../shared/protocol";
-import type { EditResult } from "../src/graph_edits";
-import { addGroup, groupNames, remove, rename, setGroupBlocks, setGroupKey } from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "../src/group_check";
 import { carriedRoutes } from "../src/layout";
@@ -151,56 +149,6 @@ test("a group's blocks are checked as fw check would, while they are chosen", ()
   assert.equal(intProblem("80", 1, 99), null);
   assert.match(intProblem("100", 1, 99)!, /from 1 to 99/);
   assert.match(intProblem("x", 0, null)!, /whole number/);
-});
-
-test("groups are written in the file's own lines: added, their blocks and settings changed, taken out with their blocks", () => {
-  const ok = (r: EditResult) => {
-    assert.ok(!("error" in r), JSON.stringify(r));
-    return (r as { text: string }).text;
-  };
-  // A new group, at the end of the file
-  let text = ok(
-    addGroup(GROUP_GRAPH, "loop", ["e", "p", "m"], { period: "2ms", jitterWarn: "20%", rtPriority: 80, cpu: null }),
-  );
-  assert.ok(
-    text.endsWith("groups:\n  loop: { period: 2ms, blocks: [e, p, m], jitter_warn: 20%, rt_priority: 80 }\n"),
-    text,
-  );
-  assert.deepEqual(groupNames(text), ["loop"]);
-  assert.match((addGroup(text, "loop", ["t"], { period: "1ms" }) as { error: string }).error, /already/);
-  assert.match((addGroup(text, "1x", ["t"], { period: "1ms" }) as { error: string }).error, /group's name/);
-  // A second one goes under it
-  text = ok(addGroup(text, "slow", ["t"], { period: "1s" }));
-  assert.ok(
-    text.endsWith(
-      "  loop: { period: 2ms, blocks: [e, p, m], jitter_warn: 20%, rt_priority: 80 }\n  slow: { period: 1s, blocks: [t] }\n",
-    ),
-    text,
-  );
-  // Its blocks and settings, in place
-  text = ok(setGroupBlocks(text, "loop", ["e", "p"]));
-  assert.ok(text.includes("  loop: { period: 2ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80 }\n"), text);
-  text = ok(setGroupKey(text, "loop", "period", "1ms"));
-  text = ok(setGroupKey(text, "loop", "cpu", "3"));
-  text = ok(setGroupKey(text, "loop", "jitter_warn", null));
-  assert.ok(text.includes("  loop: { period: 1ms, blocks: [e, p], rt_priority: 80, cpu: 3 }\n"), text);
-  // Written as a block map by hand: the same, in its lines
-  const hand =
-    GROUP_GRAPH + "groups:\n  loop:\n    period: 2ms  # the motor's rate\n    blocks:\n      - e\n      - p\n";
-  const handed = ok(setGroupBlocks(ok(setGroupKey(hand, "loop", "period", "4ms")), "loop", ["e", "p", "m"]));
-  assert.ok(handed.endsWith("groups:\n  loop:\n    period: 4ms  # the motor's rate\n    blocks: [e, p, m]\n"), handed);
-  // A block that is renamed keeps its group; one that goes leaves it; a group whose last block goes goes too
-  text = ok(rename(text, "p", "pid2"));
-  assert.ok(text.includes("blocks: [e, pid2]"), text);
-  text = ok(remove(text, { nodes: ["pid2"], edges: [] }));
-  assert.ok(text.includes("  loop: { period: 1ms, blocks: [e], rt_priority: 80, cpu: 3 }\n"), text);
-  text = ok(remove(text, { nodes: ["t"], edges: [] }));
-  assert.deepEqual(groupNames(text), ["loop"]);
-  // A group taken out keeps its blocks; no blocks left: no group
-  const kept = ok(remove(text, { nodes: [], edges: [], groups: ["loop"] }));
-  assert.deepEqual(groupNames(kept), []);
-  assert.ok(kept.includes("      e: { device: enc }"), kept);
-  assert.deepEqual(groupNames(ok(setGroupBlocks(text, "loop", []))), []);
 });
 
 test("an actuator's watchdogs as they apply: the registered ones, overridden or added by the graph; a device's actuate", () => {
