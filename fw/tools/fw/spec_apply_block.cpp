@@ -78,7 +78,7 @@ bool handler_same_renamed(const ViewHandler& a, const ViewHandler& b,
         a.emits.size() != b.emits.size() || a.catchup != b.catchup || map_rename(a.call, renamed_to) != b.call ||
         map_rename(a.serve, renamed_to) != b.serve || !duration_same(a.period, b.period) ||
         !duration_same(a.timeout, b.timeout) || !duration_same(a.max_wait, b.max_wait) ||
-        a.uses.size() != b.uses.size()) {
+        a.sync_exact != b.sync_exact || !duration_same(a.sync_slop, b.sync_slop) || a.uses.size() != b.uses.size()) {
         return false;
     }
     for (std::size_t i = 0; i < a.triggers.size(); ++i)
@@ -191,6 +191,8 @@ std::string format_handler_options(const ViewHandler& h) {
     if (!u.empty()) s += ", USES(" + joined(u, ", ") + ")";
     if (!e.empty()) s += ", EMITS(" + joined(e, ", ") + ")";
     if (!h.max_wait.empty()) s += ", MAX_WAIT(" + h.max_wait + ")";
+    if (h.sync_exact) s += ", SYNC_EXACT";
+    if (!h.sync_slop.empty()) s += ", SYNC_SLOP(" + h.sync_slop + ")";
     return s;
 }
 
@@ -562,9 +564,18 @@ const ViewHandler* declared_by(const std::vector<ViewHandler>& handlers, const V
 // A file's handlers for the ports that a changed spec still has, by their names now
 std::vector<ViewHandler> kept_handlers(const SpecView& before, const SpecView& now,
                                        const std::map<std::string, std::string>& renamed_to) {
-    std::vector<std::string> group;
-    for (const auto& i : now.inputs)
-        if (i.role == "sync") group.push_back(i.name);
+    // The only sync handler of the file pairs every sync input there is now; one of several, those it had that are
+    // still sync
+    const bool one_group = std::count_if(before.handlers.begin(), before.handlers.end(),
+                                         [](const ViewHandler& h) { return h.kind == "sync"; }) < 2;
+    const auto group_of = [&](const ViewHandler& h) {
+        std::vector<std::string> group;
+        for (const auto& i : now.inputs)
+            if (i.role == "sync" &&
+                (one_group || std::find(h.triggers.begin(), h.triggers.end(), i.name) != h.triggers.end()))
+                group.push_back(i.name);
+        return group;
+    };
     const auto usable = [&](const std::string& port) {
         const ViewPort* in = find_port(now.inputs, port);
         return in ? !starts(*in) : find_port(now.resources, port) || find_call(now.calls, port);
@@ -574,7 +585,7 @@ std::vector<ViewHandler> kept_handlers(const SpecView& before, const SpecView& n
         for (auto* name : {&h.call, &h.serve}) *name = map_rename(*name, renamed_to);
         for (auto* list : {&h.triggers, &h.emits})
             for (auto& port : *list) port = map_rename(port, renamed_to);
-        if (h.kind == "sync" || h.kind == "sync_timeout") h.triggers = group;
+        if (h.kind == "sync" || h.kind == "sync_timeout") h.triggers = group_of(h);
 
         const ViewPort* first = h.triggers.empty() ? nullptr : find_port(now.inputs, h.triggers[0]);
         const bool data = h.kind == "data" || h.kind == "emergency",
@@ -613,7 +624,7 @@ public:
     // An input that the file declares in its handler's clause, and the spec has no handler for
     bool inputs(EditPlan& plan) const {
         if (!triggers_in_clauses(shown_, now_)) return false;
-        // fw writes its own handlers for several starts: only one of them, an input or the sync group, can have none
+        // fw writes its own handlers for several starts: only one of them, an input or a sync group, can have none
         std::vector<std::string> lost;
         std::size_t at = 0;  // the first one in inputs
         for (std::size_t i = 0; i < now_.inputs.size(); ++i) {
@@ -801,13 +812,17 @@ private:
         const std::size_t before = i == 0 ? name_end_ : shown_.clauses[i - 1].span.end;
         edits_.push_back(remove_clause_edit(raw_, blanked_, before, shown_.clauses[i].span));
     }
-    // After the last clause of the same word; with none, after the last one that comes before it in the usual order
+    // After the last clause of the same word, an ON_SYNC after the SYNC_TIMEOUT that follows the last one; with none,
+    // after the last clause that comes before it in the usual order
     void add_clause(const std::string& word, const std::string& clause_text) {
         const int rank = clause_rank(word);
         std::size_t same = 0, before = name_end_;
+        std::string previous;
         for (const auto& c : shown_.clauses) {
-            if (c.word == word) same = c.span.end;
+            if (c.word == word || (word == "ON_SYNC" && c.word == "SYNC_TIMEOUT" && previous == word))
+                same = c.span.end;
             if (clause_rank(c.word) <= rank) before = c.span.end;
+            previous = c.word;
         }
         new_clauses_[same ? same : before].push_back({rank, clause_text});
     }
@@ -976,7 +991,11 @@ private:
 
     // ---- Handler clauses: ON, ON_SYNC, ON_PERIOD, ON_CONFIGURE, CALLS, SERVES ... ----
     void handler_clauses() {
-        std::set<const ViewHandler*> kept;
+        struct Has {
+            std::size_t clause;
+            const ViewHandler* was;
+        };
+        std::map<const ViewHandler*, Has> kept;  // the handlers that the file has already
         for (std::size_t ci = 0; ci < shown_.clauses.size(); ++ci) {
             const auto& c = shown_.clauses[ci];
             const ViewHandler* was = handler_of(c);
@@ -988,13 +1007,49 @@ private:
                 remove_clause(ci);
                 continue;
             }
-            kept.insert(&*now);
-            handler_clause(c, *was, *now);
+            kept[&*now] = {ci, was};
+        }
+        // With several groups, a SYNC_TIMEOUT stands right after the ON_SYNC whose group it waits for: those that do
+        // not yet are written there
+        std::map<const ViewHandler*, std::string> after_sync;
+        std::set<const ViewHandler*> placed;
+        for (const auto& h : new_.handlers) {
+            const ViewHandler* group = group_of_several(h);
+            if (!group) continue;
+            const auto has = kept.find(&h), of = kept.find(group);
+            if (has == kept.end()) {
+                after_sync[group] = format_handler_clause(new_, h, types_);
+            } else if (of == kept.end() || has->second.clause != of->second.clause + 1) {
+                after_sync[group] = clause_now(shown_.clauses[has->second.clause], *has->second.was, h);
+                remove_clause(has->second.clause);
+            } else {
+                continue;
+            }
+            placed.insert(&h);
         }
         for (const auto& h : new_.handlers) {
             const std::string word = handler_clause_word(h.kind);
-            if (!kept.count(&h) && !word.empty()) add_clause(word, format_handler_clause(new_, h, types_));
+            if (word.empty() || placed.count(&h)) continue;
+            const auto has = kept.find(&h);
+            const auto next = after_sync.find(&h);
+            if (has != kept.end()) {
+                const ClauseSpan& c = shown_.clauses[has->second.clause];
+                handler_clause(c, *has->second.was, h);
+                if (next != after_sync.end()) new_clauses_[c.span.end].push_back({kDirectlyAfter, next->second});
+            } else {
+                add_clause(word, format_handler_clause(new_, h, types_) +
+                                     (next == after_sync.end() ? "" : ",\n" + indent_ + next->second));
+            }
         }
+    }
+    // The sync handler whose group a sync_timeout handler waits for, in a block with several groups; else null
+    const ViewHandler* group_of_several(const ViewHandler& h) const {
+        const auto is_sync = [](const ViewHandler& x) { return x.kind == "sync"; };
+        if (h.kind != "sync_timeout" || std::count_if(new_.handlers.begin(), new_.handlers.end(), is_sync) < 2)
+            return nullptr;
+        const auto g = std::find_if(new_.handlers.begin(), new_.handlers.end(),
+                                    [&](const ViewHandler& x) { return is_sync(x) && x.triggers == h.triggers; });
+        return g == new_.handlers.end() ? nullptr : &*g;
     }
     // The handler that a clause registers; null for a clause that is no handler's
     const ViewHandler* handler_of(const ClauseSpan& c) const {
@@ -1004,25 +1059,35 @@ private:
         return nullptr;
     }
     void handler_clause(const ClauseSpan& c, const ViewHandler& was, const ViewHandler& now) {
-        const bool same_first = first_argument_same(was, now);
-        if (same_first && handler_same_renamed(was, now, renamed_to_)) {  // the same, but for the names of ports
-            if (!renamed_to_.empty()) patch_quoted_port_names(raw_, blanked_, c.span, renamed_to_, edits_);
-            return;
-        }
+        if (!same_clause(was, now)) replace(c.span, clause_now(c, was, now));
+        else if (!renamed_to_.empty()) patch_quoted_port_names(raw_, blanked_, c.span, renamed_to_, edits_);
+    }
+    bool same_clause(const ViewHandler& was, const ViewHandler& now) const {  // but for the names of ports
+        return first_argument_same(was, now) && handler_same_renamed(was, now, renamed_to_);
+    }
+    // The text that says what the handler is now, with the parts nobody changed as they are written
+    std::string clause_now(const ClauseSpan& c, const ViewHandler& was, const ViewHandler& now) {
+        if (same_clause(was, now)) return renamed_text(c.span);
         // Its first argument (the ports, the period, the time) as it is written, when it says the same
         static const std::set<std::string> with_argument = {"data",         "emergency", "sync", "period",
                                                             "sync_timeout", "reply",     "serve"};
         std::string first;
-        if (same_first && !c.args.empty() && with_argument.count(now.kind)) {
-            std::vector<RawEdit> names;
-            patch_quoted_port_names(raw_, blanked_, c.args[0], renamed_to_, names);
-            for (auto& e : names) {
-                e.start -= c.args[0].start;
-                e.end -= c.args[0].start;
-            }
-            first = with_edits(text(c.args[0]), names);
+        if (first_argument_same(was, now) && !c.args.empty() && with_argument.count(now.kind))
+            first = renamed_text(c.args[0]);
+        ViewHandler h = now;
+        if (duration_same(was.max_wait, now.max_wait)) h.max_wait = was.max_wait;  // 20ms stays 20ms
+        if (duration_same(was.sync_slop, now.sync_slop)) h.sync_slop = was.sync_slop;
+        return format_handler_clause(new_, h, types_, first);
+    }
+    // A part of the file, with the ports' names now
+    std::string renamed_text(const SourceSpan& s) const {
+        std::vector<RawEdit> names;
+        patch_quoted_port_names(raw_, blanked_, s, renamed_to_, names);
+        for (auto& e : names) {
+            e.start -= s.start;
+            e.end -= s.start;
         }
-        replace(c.span, format_handler_clause(new_, now, types_, first));
+        return with_edits(text(s), names);
     }
     // Whether the port, call or time in the clause's first argument is the same, but for the names of ports
     bool first_argument_same(const ViewHandler& was, const ViewHandler& now) const {
@@ -1152,6 +1217,7 @@ private:
     bool inline_triggers_ = false;
     bool call_operator_ = false;  // its one handler is operator()
     std::vector<RawEdit> edits_;
+    static constexpr int kDirectlyAfter = -1;  // before every clause that has a rank
     std::map<std::size_t, std::vector<std::pair<int, std::string>>> new_clauses_;  // by where they go: rank, text
 };
 

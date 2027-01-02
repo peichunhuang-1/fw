@@ -229,6 +229,46 @@ SPECS = [
             {"kind": "cleanup", "uses": [{"port": "m"}]},
         ],
     },
+    # Several sync groups, each with its own match and timeout; one names no inputs and has the rest
+    {
+        "kind": "algorithm",
+        "name": "Pairs",
+        "inputs": [
+            {"name": "left", "type": T("fw/float64"), "role": "sync", "queue": {"depth": 4, "policy": "drop_oldest"}},
+            {"name": "right", "type": T("fw/float64"), "role": "sync"},
+            {"name": "gain", "type": T("fw/float64"), "role": "latest"},
+            {"name": "wheel", "type": T("fw/int32"), "role": "sync"},
+            {"name": "imu", "type": T("fw/int32"), "role": "sync"},
+        ],
+        "outputs": [{"name": "o", "type": T("fw/float64")}],
+        "handlers": [
+            {
+                "kind": "sync",
+                "triggers": ["left", "right"],
+                "uses": [{"port": "gain"}],
+                "emits": ["o"],
+                "sync_exact": True,
+            },
+            {"kind": "sync", "method": "odometry", "emits": ["o"], "sync_slop": 20000000, "max_wait": 50000000},
+            {"kind": "sync_timeout", "triggers": ["wheel", "imu"], "timeout": 200000000, "emits": ["o"]},
+            {"kind": "sync_timeout", "triggers": ["left", "right"], "timeout": 100000000, "method": "one_eye"},
+        ],
+        "options": {"sync_slop": 5000000},
+    },
+    # A sync group given, and fw's own handler for the inputs that are left
+    {
+        "kind": "algorithm",
+        "name": "Rest",
+        "inputs": [
+            {"name": "a", "type": T("fw/float64"), "role": "sync"},
+            {"name": "b", "type": T("fw/float64"), "role": "sync"},
+            {"name": "c", "type": T("fw/float64"), "role": "sync"},
+            {"name": "d", "type": T("fw/float64"), "role": "sync"},
+        ],
+        "outputs": [{"name": "o", "type": T("fw/float64")}],
+        "handlers": [{"kind": "sync", "triggers": ["a", "c"]}],
+        "options": {"sync_exact": True},
+    },
     {
         "kind": "algorithm",
         "name": "Op",

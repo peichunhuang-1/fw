@@ -271,6 +271,105 @@ def check_lost_inputs():
     check(r.returncode == 0, f"a sync handler without triggers names its group: {r.stdout}")
 
 
+# One sync group, whose timeout stands apart from it: see check_sync_groups
+WAITS = """#include <chrono>
+
+#include "fw/fw.hpp"
+
+using namespace std::chrono_literals;
+class Waits {
+public:
+    void on_pair(const double& a, const double& b, fw::Optional<double>& y) { y = a + b; }
+    void alone(fw::Optional<const double&> a, fw::Optional<const double&> b) {}
+    void tick() {}
+};
+FW_REGISTER_ALGORITHM_CLASS(Waits,
+    OUTPUTS(("y", double)),
+    ON_SYNC((("a", double), ("b", double)), &Waits::on_pair, EMITS("y")),  // the two eyes
+    ON_PERIOD(1s, &Waits::tick),
+    SYNC_TIMEOUT(50ms, &Waits::alone));
+"""
+
+
+def check_sync_groups():
+    """Several sync groups in a file: a SYNC_TIMEOUT stands right after the ON_SYNC whose group it waits for."""
+    p = make_project("sync_groups")
+    path, target = p / "algorithms/waits.cpp", "algorithms/waits.cpp#Waits"
+    path.write_text(WAITS, encoding="utf-8")
+
+    def port(name):
+        return {"name": name, "type": {"id": "fw/float64"}, "role": "sync"}
+
+    def clauses(text):
+        words = ("ON_SYNC", "SYNC_TIMEOUT", "ON_PERIOD")
+        lines = [line.strip().split("(")[0] for line in text.partition("FW_REGISTER")[2].splitlines()]
+        return [w for w in lines if w in words]
+
+    # A second group, after the first and its timeout, which comes to stand after its group as it is written
+    spec = spec_of(target, p)
+    pair, tick, alone = spec["handlers"]
+    check(alone["triggers"] == ["a", "b"], f"the only group's timeout, wherever it stands: {alone}")
+    other = {"kind": "sync", "method": "on_c_d", "triggers": ["c", "d"], "emits": ["y"], "sync_slop": 20000000}
+    late = {"kind": "sync_timeout", "method": "on_c_d_timeout", "triggers": ["c", "d"], "timeout": 1000000}
+    spec["inputs"] = [port(n) for n in "abcd"]
+    spec["handlers"] = [pair, alone, other, late, tick]
+    text = applied(path, target, p, spec, "a second sync group")
+    check(clauses(text) == ["ON_SYNC", "SYNC_TIMEOUT"] * 2 + ["ON_PERIOD"], f"each timeout after its group: {text}")
+    check(
+        "// the two eyes" in text and "SYNC_TIMEOUT(50ms, &Waits::alone)" in text and "SYNC_SLOP(std::chrono" in text,
+        f"what nobody changed is as it was written: {text}",
+    )
+
+    # A third one, and the first group's own match
+    spec["inputs"] += [port("e"), port("f")]
+    spec["handlers"] = [
+        {**pair, "sync_exact": True},
+        alone,
+        other,
+        late,
+        {"kind": "sync", "method": "on_e_f", "triggers": ["e", "f"]},
+        tick,
+    ]
+    text = applied(path, target, p, spec, "a third sync group")
+    check(clauses(text) == [*["ON_SYNC", "SYNC_TIMEOUT"] * 2, "ON_SYNC", "ON_PERIOD"], f"the third one is last: {text}")
+    check('EMITS("y"), SYNC_EXACT)' in text, f"the first group's own match: {text}")
+
+    # Its timeout, later; an input goes from one group to another, whose times stay as they are written
+    path.write_text(text.replace("SYNC_SLOP(std::chrono::milliseconds(20))", "SYNC_SLOP(20ms)"), encoding="utf-8")
+    spec["inputs"] = [port(n) for n in "abcefd"]
+    spec["handlers"] = [
+        pair,
+        alone,
+        {**other, "triggers": ["c", "e"]},
+        {**late, "triggers": ["c", "e"]},
+        {"kind": "sync", "method": "on_e_f", "triggers": ["f", "d"]},
+        {"kind": "sync_timeout", "method": "on_f_d_timeout", "triggers": ["f", "d"], "timeout": 3000000},
+        tick,
+    ]
+    text = applied(path, target, p, spec, "an input of another group, and a timeout")
+    check(clauses(text) == ["ON_SYNC", "SYNC_TIMEOUT"] * 3 + ["ON_PERIOD"], f"each timeout after its group: {text}")
+    check("SYNC_SLOP(20ms))" in text, f"a time nobody changed stays as it is written: {text}")
+
+    # A group with no handler given would be fw's own: refused with the file's handlers
+    less = {k: v for k, v in spec.items() if k != "handlers"}
+    r = run("spec", "apply", target, "--json", cwd=p, stdin=json.dumps(less))
+    said = json.loads(r.stdout)
+    given = json.loads(said["problems"][0]["message"].partition("in handlers: ")[2] or "null")
+    check(r.returncode == 1 and given == spec["handlers"], f"a spec without the groups' handlers: {said}")
+
+    # A renamed input, in its group's ON_SYNC
+    spec["inputs"][0]["name"] = "left"
+    spec["handlers"][0] = {**pair, "triggers": ["left", "b"]}
+    spec["handlers"][1] = {**alone, "triggers": ["left", "b"]}
+    applied(path, target, p, spec, "a renamed input of a group", "--rename", "a=left")
+
+    # The groups but one go, with their timeouts
+    spec["inputs"] = spec["inputs"][:2]
+    spec["handlers"] = [*spec["handlers"][:2], tick]
+    text = applied(path, target, p, spec, "one sync group left")
+    check(clauses(text) == ["ON_SYNC", "SYNC_TIMEOUT", "ON_PERIOD"], f"one sync group left: {text}")
+
+
 # What fw would write itself in place of these handlers, or not at all: see check_lost_handlers
 GAIN = """#include "fw/fw.hpp"
 
@@ -1426,6 +1525,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
 
     check_lost_inputs()
     check_lost_handlers()
+    check_sync_groups()
     check_stop_outputs()
     finish()
 

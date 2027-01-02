@@ -102,7 +102,7 @@ bool any_chrono(const BlockRequest& r) {
     for (const auto& c : r.calls)
         if (chrono_in(c.timeout)) return true;
     return std::any_of(r.handlers.begin(), r.handlers.end(), [](const ViewHandler& h) {
-        return chrono_in(h.period) || chrono_in(h.timeout) || chrono_in(h.max_wait);
+        return chrono_in(h.period) || chrono_in(h.timeout) || chrono_in(h.max_wait) || chrono_in(h.sync_slop);
     });
 }
 
@@ -163,7 +163,7 @@ struct Ports {
         first.insert(first.end(), e.begin(), e.end());
         return first;
     }
-    // After the method: catchup, USES, EMITS, MAX_WAIT
+    // After the method: catchup, USES, EMITS, MAX_WAIT, SYNC_EXACT or SYNC_SLOP
     static std::string options(const ViewHandler& h, const std::vector<std::string>& sent) {
         std::string s;
         if (h.catchup) s += ", catchup";
@@ -173,6 +173,8 @@ struct Ports {
         if (!u.empty()) s += ", USES(" + joined(u, ", ") + ")";
         if (!e.empty()) s += ", EMITS(" + joined(e, ", ") + ")";
         if (!h.max_wait.empty()) s += ", MAX_WAIT(" + h.max_wait + ")";
+        if (h.sync_exact) s += ", SYNC_EXACT";
+        if (!h.sync_slop.empty()) s += ", SYNC_SLOP(" + h.sync_slop + ")";
         return s;
     }
     // A reply or a serve handler: its method and its clause, CALLS or SERVES
@@ -240,7 +242,7 @@ std::string scaffold_text(const BlockRequest& r, bool driver, const std::string&
                "    while (ctx.sleep_period(" + (period.empty() ? "std::chrono::milliseconds(100)" : period) +
                ")) {\n        // TODO: read the source and send what it gives\n    }\n}\n";
     } else if (r.as_class && !r.call_operator) {
-        // Every trigger input has its own handler, a sync group one, the period one (or the spec's handlers). Which
+        // Every trigger input has its own handler, each sync group one, the period one (or the spec's handlers). Which
         // handler sends what is the block's design, so each may send every output, as an Optional: a handler left as
         // it is sends nothing rather than a default-constructed value. Latest inputs and resources are used by every
         // handler.

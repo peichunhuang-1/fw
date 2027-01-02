@@ -106,17 +106,20 @@ public:
           plugin(kind == "fs_plugin"),
           actuator(writes_device) {
         for (const auto& i : r.inputs)
-            if (i.role == "sync") group.push_back(i.name);
+            if (i.role == "sync") syncs.push_back(i.name);
     }
 
     // Where in the spec, and why, when a handler cannot be written
     std::string at, why;
 
     bool resolve() {
+        for (const auto& h : r.handlers)
+            if (!known(h)) return false;
+        if (!sync_groups()) return false;
         for (std::size_t n = 0; n < r.handlers.size(); ++n) {
             ViewHandler& h = r.handlers[n];
-            if (!known(h) || !given_once(n) || !triggers(h)) return false;
-            if (!h.has_method) h.method = handler_method(kind, h);
+            if (!given_once(n) || !triggers(h)) return false;
+            if (!h.has_method) h.method = handler_method(kind, h, groups.size() < 2);
             if (!uses(h) || !emits(h) || !max_wait(h)) return false;
         }
         choose_call_operator();
@@ -127,7 +130,7 @@ public:
         // editor ticks the missing cell
         r.handlers = std::move(all);
         r.handlers_resolved = true;
-        return every_port_used();
+        return lone_why.empty() ? every_port_used() : no(lone_at, lone_why);
     }
 
 private:
@@ -181,13 +184,96 @@ private:
             if (h.kind == "reply" || h.kind == "serve")
                 return no(h.path + "/" + (h.kind == "reply" ? "call" : "serve"),
                           fmt("'%s' has a %s handler already", (h.call + h.serve).c_str(), h.kind.c_str()));
+            if (h.kind == "sync_timeout")
+                return no(h.path,
+                          fmt("the group of %s has a sync_timeout handler already", joined(h.triggers, ", ").c_str()));
             return no(h.path, fmt("a block has one %s handler", h.kind.c_str()));
         }
         return true;
     }
 
-    // A data handler's trigger input, a sync or sync_timeout handler's group
-    bool triggers(ViewHandler& h) {
+    // Which sync inputs each sync handler pairs, and whose group each sync_timeout handler waits for
+    bool sync_groups() {
+        ViewHandler* rest = nullptr;  // the one that names no inputs: it pairs those that no other names
+        for (auto& h : r.handlers) {
+            if (h.kind != "sync" && h.kind != "sync_timeout") continue;
+            if (syncs.empty())
+                return no(h.path, fmt("a %s handler is a sync group's, and there is no sync input", h.kind.c_str()));
+            if (h.kind == "sync_timeout") continue;
+            if (!h.sync_slop.empty() && h.sync_exact)
+                return no(h.path + "/sync_slop", "SYNC_SLOP applies to approximate matching; SYNC_EXACT has no slop");
+            if (!h.has_triggers) {
+                if (rest) return no(h.path, "two sync handlers name no triggers: give the sync inputs each one pairs");
+                rest = &h;
+                continue;
+            }
+            if (!group_inputs(h)) return false;
+            groups.push_back(h.triggers);
+        }
+        std::vector<std::string> left = unpaired_syncs(r);
+        if (rest) {
+            if (left.empty()) return no(rest->path, "the other sync handlers pair every sync input: this one has none");
+            if (left.size() < 2) lone(rest->path, left[0]);
+            rest->triggers = left;
+        } else if (left.size() == 1 && !groups.empty()) {
+            lone(find_port(r.inputs, left[0])->path, left[0]);
+        }
+        if (!left.empty()) groups.push_back(std::move(left));  // rest's, or fw's own handler's
+        std::vector<std::string> named;
+        for (const auto& g : groups) named.push_back(joined(g, ", "));
+        for (auto& h : r.handlers) {
+            if (h.kind != "sync_timeout") continue;
+            if (!h.has_triggers && groups.size() > 1)
+                return no(h.path,
+                          fmt("a sync_timeout handler of a block with several sync groups names its group: give "
+                              "it the triggers %s",
+                              joined(named, "; or ").c_str()));
+            if (!h.has_triggers) h.triggers = groups[0];
+            if (std::find(groups.begin(), groups.end(), h.triggers) == groups.end())
+                return no(
+                    h.path + "/triggers",
+                    fmt("a sync_timeout handler's triggers are those of the sync handler whose group it waits for, "
+                        "in their order: %s",
+                        joined(named, "; or ").c_str()));
+        }
+        return true;
+    }
+    // The sync inputs that a sync handler names: two or more, each in one group, in the order of the inputs
+    bool group_inputs(const ViewHandler& h) {
+        std::size_t last = 0;
+        for (std::size_t k = 0; k < h.triggers.size(); ++k) {
+            const std::string& t = h.triggers[k];
+            const std::string trigger_at = h.path + "/triggers/" + std::to_string(k);
+            const ScaffoldPort* in = find_port(r.inputs, t);
+            if (!in) return no(trigger_at, fmt("'%s' is not an input", t.c_str()));
+            if (role(*in) != "sync")
+                return no(trigger_at,
+                          fmt("'%s' is %s: a sync handler's triggers are sync inputs", t.c_str(), role(*in).c_str()));
+            for (const auto& g : groups)
+                if (std::find(g.begin(), g.end(), t) != g.end())
+                    return no(trigger_at,
+                              fmt("'%s' is in the group of another sync handler: an input is in one", t.c_str()));
+            const auto place = static_cast<std::size_t>(std::find(syncs.begin(), syncs.end(), t) - syncs.begin()) + 1;
+            if (place <= last)
+                return no(h.path + "/triggers",
+                          "a sync handler's triggers are in the order of the inputs, each of them once");
+            last = place;
+        }
+        if (h.triggers.empty()) return no(h.path + "/triggers", "a sync handler pairs two sync inputs or more");
+        if (h.triggers.size() < 2) lone(h.path + "/triggers", h.triggers[0]);
+        return true;
+    }
+    // An input alone in its group is said once the handlers are known, so that the editor has the rows of a group its
+    // user is still making
+    void lone(const std::string& path, const std::string& input) {
+        if (!lone_why.empty()) return;
+        lone_at = path;
+        lone_why = fmt("'%s' is alone in its sync group: a group pairs two sync inputs or more by time stamp",
+                       input.c_str());
+    }
+
+    // A data handler's trigger input
+    bool triggers(const ViewHandler& h) {
         if (h.kind == "data") {
             if (h.triggers.size() != 1) return no(h.path + "/triggers", "a data handler has one trigger input");
             const std::string& t = h.triggers[0];
@@ -199,14 +285,7 @@ private:
             if (role(*in) != "trigger")
                 return no(h.path + "/triggers/0",
                           fmt("'%s' is %s: a data handler's trigger is a trigger input", t.c_str(), role(*in).c_str()));
-        } else if (h.kind == "sync" || h.kind == "sync_timeout") {
-            if (group.empty())
-                return no(h.path, fmt("a %s handler is the sync group's, and there is no sync input", h.kind.c_str()));
-            if (h.has_triggers && h.triggers != group)
-                return no(h.path + "/triggers", fmt("a %s handler's triggers are the sync inputs, in their order: %s",
-                                                    h.kind.c_str(), joined(group, ", ").c_str()));
-            h.triggers = group;
-        } else if (h.kind != "emergency" && h.has_triggers) {
+        } else if (h.kind != "sync" && h.kind != "sync_timeout" && h.kind != "emergency" && h.has_triggers) {
             return no(h.path + "/triggers", "only a data, sync, sync_timeout or emergency handler has triggers");
         }
         return true;
@@ -302,7 +381,7 @@ private:
 
     // operator(): a class the spec says is a class, whose one start source no given handler takes
     void choose_call_operator() {
-        std::size_t sources = group.empty() ? 0 : 1;
+        std::size_t sources = syncs.empty() ? 0 : 1;
         sources += period.empty() ? 0 : 1;
         for (const auto& i : r.inputs) sources += role(i) == "trigger" ? 1 : 0;
         const bool source_given = std::any_of(r.handlers.begin(), r.handlers.end(), [](const ViewHandler& h) {
@@ -325,7 +404,8 @@ private:
         return all;
     }
 
-    // What starts it, then the end of the data and the lifecycle; handlers of one kind in the order of their ports
+    // What starts it, then the end of the data and the lifecycle; handlers of one kind in the order of their ports. A
+    // SYNC_TIMEOUT comes right after the ON_SYNC whose group it waits for
     void in_order(std::vector<ViewHandler>& all) const {
         const std::vector<std::string> order =
             plugin   ? std::vector<std::string>{"data",     "serve",      "eos",     "configure",
@@ -333,20 +413,20 @@ private:
             : device ? std::vector<std::string>{"read", "data", "configure", "activate", "deactivate", "cleanup"}
             : bt     ? std::vector<std::string>{"tick",      "start",    "running",    "halted",
                                                 "configure", "activate", "deactivate", "cleanup"}
-                     : std::vector<std::string>{"data",     "sync",       "sync_timeout", "period", "reply",
-                                                "serve",    "emergency",  "safe_stop",    "eos",    "configure",
-                                                "activate", "deactivate", "cleanup"};
+                     : std::vector<std::string>{"data",      "sync", "period",    "reply",    "serve",      "emergency",
+                                                "safe_stop", "eos",  "configure", "activate", "deactivate", "cleanup"};
         auto place = [&](const ViewHandler& h) {
-            const auto rank = std::find(order.begin(), order.end(), h.kind) - order.begin();
-            long input = 0;  // a data handler's trigger, a reply's call port, a serve handler's port: in their order
-            if (h.kind == "data")
+            const bool waits = h.kind == "sync_timeout";
+            const auto rank = std::find(order.begin(), order.end(), waits ? "sync" : h.kind) - order.begin();
+            long input = 0;  // a data handler's trigger, a group's first, a reply's call port, a serve handler's port
+            if (h.kind == "data" || h.kind == "sync" || waits)
                 for (std::size_t i = 0; i < r.inputs.size(); ++i)
                     if (r.inputs[i].name == h.triggers[0]) input = static_cast<long>(i);
             for (const auto* list : {&r.calls, &r.serves})
                 for (std::size_t i = 0; i < list->size(); ++i)
                     if ((*list)[i].name == (h.kind == "reply" ? h.call : h.kind == "serve" ? h.serve : std::string()))
                         input = static_cast<long>(i);
-            return std::make_pair(static_cast<long>(rank), input);
+            return std::make_tuple(static_cast<long>(rank), input, waits);
         };
         std::stable_sort(all.begin(), all.end(),
                          [&](const ViewHandler& a, const ViewHandler& b) { return place(a) < place(b); });
@@ -416,7 +496,9 @@ private:
     const std::string& kind;
     const std::string& period;
     const bool device, stateful, bt, plugin, actuator;
-    std::vector<std::string> group;  // the sync inputs
+    std::vector<std::string> syncs;                // the sync inputs
+    std::vector<std::vector<std::string>> groups;  // those that each sync handler pairs, fw's own among them
+    std::string lone_at, lone_why;                 // the first group with one input
 };
 
 // The checks, a method for each part of the request, in the order their messages were always given in; then the file.
