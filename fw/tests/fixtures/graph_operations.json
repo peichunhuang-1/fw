@@ -636,6 +636,24 @@
   ]
  },
  {
+  "op": "set_graph",
+  "about": "a setting of the graph itself",
+  "parameters": [
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "mode"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "service or job; empty: taken out"
+   }
+  ]
+ },
+ {
   "op": "set_sim",
   "about": "a setting of the simulated world",
   "parameters": [

@@ -63,6 +63,7 @@ const GRAPH: Sent<GraphOperation> = {
   set_group_blocks: { group: "text", blocks: "list" },
   set_group: { group: "text", key: "text", value: "text" },
   set_sim_time: { on: "flag" },
+  set_graph: { key: "text", value: "text" },
   set_sim: { key: "text", value: "text" },
   add_robot: { kind: "text", name: "text", path: "text", instance: "text", sim_mode: "text" },
   replace_robot: { kind: "text", path: "text", instance: "text" },

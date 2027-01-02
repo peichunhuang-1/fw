@@ -79,6 +79,7 @@ const graphPage: Record<FromWebview["type"], Way> = {
   setEdgeQos: GRAPH,
   setQueue: GRAPH,
   setSimTime: GRAPH,
+  setGraph: GRAPH,
   bindRos: GRAPH,
   setTopicOptions: GRAPH,
   setServiceOption: GRAPH,

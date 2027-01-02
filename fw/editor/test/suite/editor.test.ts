@@ -2422,7 +2422,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     }
   });
 
-  test("with nothing selected the details are the graph's: use_sim_time is turned on and off there", async () => {
+  test("with nothing selected the details are the graph's: use_sim_time and mode are set there", async () => {
     const text = HEAD + "      a: { algorithm: fw/Not }\n";
     const { uri, session } = await open(text);
     await paletteReady(session);
@@ -2441,6 +2441,22 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
       (n) => n === 1,
     );
     await session.probe({ action: "click", selector: tick });
+    await editedTo(uri, (t) => t === text);
+    // service is what it is without: chosen, the line goes
+    const mode = "#graph-settings #graph-mode";
+    const chosen = async (value: string, note: RegExp) => {
+      await until(
+        `${value} is shown`,
+        () => count(session, `${mode}:not(.tool-error) option[value="${value}"]:checked`),
+        (n) => n === 1,
+      );
+      assert.match(String(await session.probe({ action: "text", selector: "#graph-settings" })), note);
+    };
+    await chosen("service", /It runs until it is stopped/);
+    await session.probe({ action: "select", selector: mode, value: "job" });
+    await editedTo(uri, (t) => t === text.replace("ros_distro: humble\n", "ros_distro: humble\nmode: job\n"));
+    await chosen("job", /Devices are not opened/);
+    await session.probe({ action: "select", selector: mode, value: "service" });
     await editedTo(uri, (t) => t === text);
     await session.probe({ action: "click", selector: node("a") });
     await until(

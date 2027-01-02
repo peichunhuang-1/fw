@@ -635,6 +635,9 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
         case "setSimTime":
           void this.edit([{ op: "set_sim_time", on: m.on }]);
           break;
+        case "setGraph":
+          void this.edit([{ op: "set_graph", key: m.key, value: m.value }]);
+          break;
         case "bindRos":
           void this.bindRos(m.node, m.name);
           break;

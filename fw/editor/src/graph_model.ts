@@ -530,6 +530,7 @@ export function parseGraph(
     fixed: player ? `${player.id} plays a recording: the graph's clock is the recording's` : null,
   };
 
+  const mode = asText((root as Record<string, unknown>).mode) ?? "service";
   const graph: GraphView = {
     boxes: boxNames,
     blocks: [...blocks.values()],
@@ -538,7 +539,7 @@ export function parseGraph(
     edges,
     groups,
     world,
-    ...(subgraphPorts ? { subgraph: true } : { simTime }),
+    ...(subgraphPorts ? { subgraph: true } : { simTime, mode }),
   };
   placeNodes(graph, layout);
   placeWorld(graph, layout);

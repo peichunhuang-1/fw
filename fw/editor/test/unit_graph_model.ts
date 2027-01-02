@@ -420,6 +420,16 @@ test("a graph's use_sim_time, and the mcap driver that keeps it on; a sub-graph 
   assert.equal(time(SLAM, true), undefined);
 });
 
+test("a graph's mode, service when it says none; a sub-graph has none of its own", () => {
+  const TEXT = `${HEAD}      a: { algorithm: x }\n`;
+  const mode = (text: string, subgraph = false) =>
+    parseGraph(text, null, {}, [], null, [], [], [], subgraph).graph!.mode;
+  assert.equal(mode(TEXT), "service");
+  assert.equal(mode(`mode: job\n${TEXT}`), "job");
+  assert.equal(mode(`mode: jobs\n${TEXT}`), "jobs", "as it is written: the menu says that it is not known");
+  assert.equal(mode(TEXT, true), undefined);
+});
+
 test("resources are nodes, whichever box or none, and only what fits one is an edge to it", () => {
   const g = parse(`boxes:
   m:

@@ -79,6 +79,7 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 設定資源的共用、儲存與備份 | 選取資源：Details 面板列出 `policy` 到 `copy_on_open` 的每個選項，按 **Change…** 修改。需要先設定另一項的會變灰，滑鼠移上去寫出是哪一項；拿掉一項時，沒有它就沒有意義的也一併拿掉。`validate` 列出已建置的套件註冊的檔案檢查函式（[fw::File](../concepts/resources.md#fwfile)） |
 | 設定 ROS 的 topic 與 service | 選取 ROS 邊界 block：詳情面板列出它的 topic 或 service，`Change…` 改名稱，選項在名稱下面：topic 的 `stamp`、`reliability`、`depth`、`durability`；TF 輸出的 `/tf` 或 `/tf_static`；由外部呼叫的 service 的 `timeout` 與 `max_inflight`。和預設值相同的不寫進圖檔（[ROS topic](../concepts/boxes-ros.md#ros-topic)） |
 | 使用 `/clock` 的時間 | 不選取任何東西時，**Details** 列寫著 `Graph`：打開它，勾選 `use_sim_time`。圖上有 mcap driver 時不能關掉 |
+| 讓圖自己結束 | 不選取任何東西時，在同一個 **Details**：`mode`，`service`（執行到被停止為止）或 `job`（資料結束就結束；[離線評估與 job 模式](../concepts/recording.md#離線評估與-job-模式)） |
 | 設定框的執行緒 | 雙擊框標題列上的執行緒數（`2 threads`；空的框寫著 `workers`）：詢問框的 `workers`（留空：2） |
 | 建置 | 工具列的 **Build**，或命令面板的 `fw: Build`：執行 `fw build`（對專案的套件執行 `colcon build`），輸出在 Output 的 fw build。建置成功時會跳出通知，直到手動關閉。第一次建置之前，畫布上方的提示列與 palette 也提供這個按鈕 |
 | 匯出 launch 檔 | 命令面板的 `fw: Export the launch file` |

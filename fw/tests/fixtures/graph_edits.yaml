@@ -1788,6 +1788,90 @@
     - op: set_sim_time
       'on': false
     changes: ''
+- about: the graph's mode goes near the top, in place when it is there, and the default is taken out
+  text: |
+    version: 1
+    ros_distro: humble
+    use_sim_time: true  # the recording's
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_graph
+      key: mode
+      value: job
+    changes: "--- \n+++ \n@@ -3,0 +4 @@\n+mode: job"
+  - ops:
+    - op: set_graph
+      key: mode
+      value: service
+    changes: ''
+  - ops:
+    - op: set_graph
+      key: mode
+      value: null
+    changes: ''
+- about: the graph's mode goes near the top, in place when it is there, and the default is taken out
+  text: |
+    version: 1
+    mode: job  # ends by itself
+    ros_distro: humble
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_graph
+      key: mode
+      value: job
+    changes: ''
+  - ops:
+    - op: set_graph
+      key: mode
+      value: service
+    changes: "--- \n+++ \n@@ -2 +1,0 @@\n-mode: job  # ends by itself"
+  - ops:
+    - op: set_graph
+      key: mode
+      value: null
+    changes: "--- \n+++ \n@@ -2 +1,0 @@\n-mode: job  # ends by itself"
+  - ops:
+    - op: set_graph
+      key: mode
+      value: jobs
+    error: 'mode: is service or job, not ''jobs'''
+- about: the graph's mode goes near the top, in place when it is there, and the default is taken out
+  text: |
+    version: 1
+    mode: service  # for now
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_graph
+      key: mode
+      value: job
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-mode: service  # for now\n+mode: job  # for now"
+  - ops:
+    - op: set_graph
+      key: mode
+      value: service
+    changes: ''
+- about: the graph's mode goes near the top, in place when it is there, and the default is taken out
+  text: |
+    version: 1
+    mode: [job]
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_graph
+      key: mode
+      value: job
+    error: 'mode: is not a single value: change it in the text'
 - about: 'on_error is set from the panel: report is taken out, and the restart keys go with anything but restart'
   text: |
     version: 1

@@ -1296,8 +1296,10 @@ export function SubgraphProbes() {
 
 // The graph's own settings, when nothing is selected
 export function GraphSettings() {
-  const time = useContext(GraphContext)?.simTime;
+  const graph = useContext(GraphContext);
+  const time = graph?.simTime;
   if (!time) return null;
+  const mode = graph.mode ?? "service";
   return (
     <div id="graph-settings" className="details">
       <div className="details-title">Graph</div>
@@ -1318,6 +1320,22 @@ export function GraphSettings() {
             : "The time is the computer's. On, it is what /clock says, as ros2 bag play --clock publishes it")}
       </div>
       <div className="stat-note">Under the sim target the world gives the time, on or off.</div>
+      <Choice
+        mark={{ id: "graph-mode" }}
+        name="mode"
+        value={mode}
+        byDefault="service"
+        options={[
+          { value: "service", title: "It runs until it is stopped" },
+          { value: "job", title: "It ends by itself when its data ends" },
+        ]}
+        onChoose={(value) => host.postMessage({ type: "setGraph", key: "mode", value })}
+      />
+      <div className="stat-note">
+        {mode === "job"
+          ? "It ends by itself once everything that sends has ended, as a recording does at its end. Devices are not opened, except those with actuate: true"
+          : "It runs until it is stopped. As a job it ends by itself when its data does"}
+      </div>
     </div>
   );
 }
