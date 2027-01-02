@@ -26,7 +26,7 @@ taps:
 | `resource: 名稱`、`period: 5s` | 定期觀察一個資源；`period` 必填 |
 | `trace: <behavior block>` | 行為樹每個 tick 的狀態變化。`checkpoint` 是完整狀態的間隔（預設 3 s），間隔越短回放時跳轉越快，檔案也越大 |
 | `key: <block>/<鍵>` | 行為樹的一個鍵，每次寫入一筆。子樹內的鍵寫作 `mission/patrol/goal` |
-| `publish: true` | 發布到 `/fw/tap/<框>/<block>/<埠>` |
+| `publish: true` | 發布到 `/fw/tap/<框>/<block>/<埠>`；行為樹的 trace 是 `.../bt/trace`、`.../bt/tree_info`、`.../bt/checkpoint`，鍵是 `.../key/<鍵>`（錄製檔裡仍是 `_trace` 等與 `_key/<鍵>`） |
 | `record: true` | 錄進所屬框的錄製檔；該框需設定 `tap_record: true` |
 
 能夠 tap 的型別必須有 `.msg` 形式，或宣告了 `VIEW`（[VIEW](types.md#view)）。`fw/int32`、`fw/float64` 之類的基本型別與一般的行程內型別不能 tap；觀察這類值時，可以在編輯器中查看統計，或讓 block 另外輸出一個訊息型別。上例的 `grid` 是行程內型別，錄下的是 `VIEW` 轉換出的 `GridSummary`。
@@ -37,7 +37,7 @@ taps:
 ros2 topic echo --once /fw/tap/est/ekf/status
 ```
 
-`/fw/tap/<框>/...` 是 tap，內容為原本的型別；`/fw/<框>/...` 是跨框連線本身，內容為框架的信封。兩者不可混淆。
+`/fw/tap/<框>/...` 是 tap，內容為原本的型別；`/_fw/<框>/...` 是跨框連線本身，內容為框架的信封，`ros2 topic list` 預設不列出（[topic 與 service 的名稱](boxes-ros.md#topic-與-service-的名稱)）。兩者不可混淆。
 
 tap 的序列化、錄製與發布在每個框自己的背景執行緒進行，處理函式送出輸出時只把訊息的參照放進框的 tap 佇列。佇列的深度是框的 `tap_queue`（預設 256 筆）；佇列存的是參照，但會讓影像這類大物件留在記憶體中。佇列滿時丟棄並計入 tap 統計的 `dropped`，紀錄中警示一次。佇列中的項目視為未完成的工作：`lossless` 的 driver 與 job 模式都會等它錄完。停止時，框在 `stop_timeout` 剩餘的時間內等待佇列清空，未及處理的項目丟棄並計數。
 
@@ -262,7 +262,7 @@ fw launch graphs/nav_eval.graph.yaml
 同一次執行中，其他框則可能印出這樣的警告：
 
 ```text
-[fw_container_mission-3] [WARN] [mission]: input /fw/est/ekf/pose ended; box 'mission' lost 258 of its message(s) (received 2231): 258 lost on the way (sequence gaps, or not arrived within eos_timeout)
+[fw_container_mission-3] [WARN] [mission]: input /_fw/est/ekf/pose ended; box 'mission' lost 258 of its message(s) (received 2231): 258 lost on the way (sequence gaps, or not arrived within eos_timeout)
 ```
 
 這正是前述限制的實例：`est` 框以遠高於即時的速度送出位姿，跨框的連線沒有背壓，`mission` 框來不及接收的部分因而遺失。評估的對象在 `est` 框內，所以結果不受影響；若任務邏輯也是評估的對象，應將其置於同一個框。

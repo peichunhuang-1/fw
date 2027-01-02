@@ -26,7 +26,7 @@ taps:
 | `resource: name`, `period: 5s` | Observes a resource periodically; `period` is required |
 | `trace: <behavior block>` | The state changes of a behavior tree on every tick. `checkpoint` is the interval of complete states (3 s by default); shorter intervals make seeking during playback faster and files larger |
 | `key: <block>/<key>` | One key of a behavior tree, one record per write. Keys inside a subtree are written `mission/patrol/goal` |
-| `publish: true` | Publishes to `/fw/tap/<box>/<block>/<port>` |
+| `publish: true` | Publishes to `/fw/tap/<box>/<block>/<port>`; a tree's trace to `.../bt/trace`, `.../bt/tree_info` and `.../bt/checkpoint`, a key to `.../key/<key>` (in a recording they are still `_trace` and so on, and `_key/<key>`) |
 | `record: true` | Records to the recording of the owning box; that box must set `tap_record: true` |
 
 A tapped type must have a `.msg` form or declare a `VIEW` ([VIEW](types.md#view)). Basic types such as `fw/int32` and `fw/float64` and ordinary in-process types cannot be tapped; to observe such values, view the statistics in the editor or have the block output a message type as well. `grid` above is an in-process type, and what is recorded is the `GridSummary` its `VIEW` produces.
@@ -37,7 +37,7 @@ Published taps can be observed directly with ROS tools:
 ros2 topic echo --once /fw/tap/est/ekf/status
 ```
 
-`/fw/tap/<box>/...` are taps, carrying the original type; `/fw/<box>/...` are the cross-box connections themselves, carrying the framework's envelope. Do not confuse the two.
+`/fw/tap/<box>/...` are taps, carrying the original type; `/_fw/<box>/...` are the cross-box connections themselves, carrying the framework's envelope, and `ros2 topic list` leaves them out ([Names of topics and services](boxes-ros.md#names-of-topics-and-services)). Do not confuse the two.
 
 Serialization, recording and publishing of taps take place on each box's own background thread; when a handler sends an output, only a reference to the message is put in the box's tap queue. The queue depth is the box's `tap_queue` (256 by default); the queue stores references, but it keeps large objects such as images in memory. When the queue is full, items are dropped and counted as `dropped` in the tap statistics, with one warning in the log. Items in the queue count as unfinished work: a `lossless` driver and job mode both wait until they are recorded. When stopping, the box waits for the queue to drain within what remains of `stop_timeout`; items not processed in time are dropped and counted.
 
@@ -262,7 +262,7 @@ Compare with the counts of `fw rec show` earlier: 2364 wheel values plus 233 GPS
 In the same run, other boxes may print a warning like this:
 
 ```text
-[fw_container_mission-3] [WARN] [mission]: input /fw/est/ekf/pose ended; box 'mission' lost 258 of its message(s) (received 2231): 258 lost on the way (sequence gaps, or not arrived within eos_timeout)
+[fw_container_mission-3] [WARN] [mission]: input /_fw/est/ekf/pose ended; box 'mission' lost 258 of its message(s) (received 2231): 258 lost on the way (sequence gaps, or not arrived within eos_timeout)
 ```
 
 This is an instance of the limitation described above: the `est` box sends poses far faster than real time, cross-box connections have no back-pressure, and the part the `mission` box could not receive in time is lost. The subject of evaluation is in the `est` box, so the results are unaffected; if the mission logic were also being evaluated, it should be placed in the same box.

@@ -802,7 +802,7 @@ const char* to_string(PushResult r);
 // A cross-box connection seen from this box. The ROS boundary creates one publisher per RemoteOut
 // and one subscription per RemoteIn; indices are stable from configure to cleanup.
 struct RemoteEndpoint {
-    std::string topic;  // /fw/<source box>/<block>/<port>
+    std::string topic;  // /_fw/<source box>/<block>/<port>
     TypeId wire;        // content type (.msg form)
     TypeId type;        // port type (differs from wire for TypeAdapter types)
     const WireCodec* codec = nullptr;

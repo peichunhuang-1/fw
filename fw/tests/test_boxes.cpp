@@ -209,9 +209,9 @@ TEST_CASE(each_box_runs_its_part) {
     CHECK(b.configure() == fw::Result::ok);
     const auto outs = a.remote_outputs();
     const auto ins = b.remote_inputs();
-    CHECK(outs.size() == 1 && outs[0].topic == "/fw/a/r1/y" && outs[0].wire == "test_msgs/msg/Int");
+    CHECK(outs.size() == 1 && outs[0].topic == "/_fw/a/r1/y" && outs[0].wire == "test_msgs/msg/Int");
     CHECK(outs.size() == 1 && outs[0].reliability == fw::Reliability::best_effort && outs[0].depth == 1);
-    CHECK(ins.size() == 1 && ins[0].topic == "/fw/a/r1/y" && ins[0].type == "fw/int32");
+    CHECK(ins.size() == 1 && ins[0].topic == "/_fw/a/r1/y" && ins[0].type == "fw/int32");
     CHECK(b.remote_outputs().empty() && a.remote_inputs().empty());
     CHECK(a.activate() == fw::Result::ok);
     CHECK(b.activate() == fw::Result::ok);
@@ -357,7 +357,7 @@ TEST_CASE(an_ended_remote_input_says_what_it_lost) {
         for (const auto& l : logs.lines) {
             if (l.find("ended; box") == std::string::npos) continue;
             ++said;
-            CHECK(l.find("input /fw/a/r1/y ended; box 'b' lost 6 of its message(s) (received 4): ") !=
+            CHECK(l.find("input /_fw/a/r1/y ended; box 'b' lost 6 of its message(s) (received 4): ") !=
                   std::string::npos);
             CHECK(l.find("3 lost on the way") != std::string::npos);
             CHECK(l.find("1 turned away") != std::string::npos);
@@ -522,7 +522,7 @@ TEST_CASE(egress_failures_are_counted_and_logged_once) {
     CHECK(s.remote_out.size() == 1 && s.remote_out[0].failed == 3 && s.remote_out[0].sent == 0);
     int logged = 0;
     for (const auto& l : logs.lines)
-        if (l.find("cross-box output 'r1.y' (/fw/a/r1/y) failed: no route") != std::string::npos) ++logged;
+        if (l.find("cross-box output 'r1.y' (/_fw/a/r1/y) failed: no route") != std::string::npos) ++logged;
     CHECK(logged == 1);
     a.shutdown();
 }
@@ -629,13 +629,13 @@ TEST_CASE(cross_box_qos) {
         const auto outs = a.remote_outputs();
         CHECK(outs.size() == 2);
         for (const auto& o : outs) {
-            if (o.topic == "/fw/a/r/y") CHECK(o.reliability == fw::Reliability::reliable && o.depth == 4);
-            if (o.topic == "/fw/a/p/y") CHECK(o.reliability == fw::Reliability::reliable && o.depth == 8);
+            if (o.topic == "/_fw/a/r/y") CHECK(o.reliability == fw::Reliability::reliable && o.depth == 4);
+            if (o.topic == "/_fw/a/p/y") CHECK(o.reliability == fw::Reliability::reliable && o.depth == 8);
         }
         fw::Container b(g, {nullptr, [](fw::Severity, const std::string&) {}, "b"});
         CHECK(b.configure() == fw::Result::ok);
         for (const auto& i : b.remote_inputs()) {
-            if (i.topic == "/fw/a/r/y") CHECK(i.reliability == fw::Reliability::reliable && i.depth == 4);
+            if (i.topic == "/_fw/a/r/y") CHECK(i.reliability == fw::Reliability::reliable && i.depth == 4);
         }
     }
     {  // one output to two boxes: one publisher, the strongest QoS of its connections
@@ -665,16 +665,16 @@ TEST_CASE(cross_box_qos) {
         fw::Container a(g, {nullptr, [](fw::Severity, const std::string&) {}, "a"});
         CHECK(a.configure() == fw::Result::ok);
         for (const auto& o : a.remote_outputs()) {
-            if (o.topic == "/fw/a/p/y")  // the strongest: reliable and transient_local from the latest connection
+            if (o.topic == "/_fw/a/p/y")  // the strongest: reliable and transient_local from the latest connection
                 CHECK(o.reliability == fw::Reliability::reliable && o.durability == fw::Durability::transient_local &&
                       o.depth == 16);
-            if (o.topic == "/fw/a/q/y") CHECK(o.durability == fw::Durability::volatile_);
+            if (o.topic == "/_fw/a/q/y") CHECK(o.durability == fw::Durability::volatile_);
         }
         fw::Container b(g, {nullptr, [](fw::Severity, const std::string&) {}, "b"});
         CHECK(b.configure() == fw::Result::ok);
         int latest = 0, trig = 0;
         for (const auto& i : b.remote_inputs()) {
-            if (i.topic != "/fw/a/p/y") continue;
+            if (i.topic != "/_fw/a/p/y") continue;
             if (i.latest) {
                 ++latest;
                 CHECK(i.reliability == fw::Reliability::reliable && i.durability == fw::Durability::transient_local &&
@@ -691,7 +691,7 @@ TEST_CASE(cross_box_qos) {
         std::size_t li = 0, ti = 0;
         const auto ins = b.remote_inputs();
         for (std::size_t k = 0; k < ins.size(); ++k)
-            if (ins[k].topic == "/fw/a/p/y") (ins[k].latest ? li : ti) = k;
+            if (ins[k].topic == "/_fw/a/p/y") (ins[k].latest ? li : ti) = k;
         got.clear();
         CHECK(b.push_remote(li, {"fw/int32", fw::Time{5}, nullptr, std::make_shared<int>(40)}) ==
               fw::PushResult::accepted);
@@ -813,12 +813,12 @@ TEST_CASE(cross_box_link) {
         CHECK(a.validate().ok());
         CHECK(a.configure() == fw::Result::ok);
         for (const auto& o : a.remote_outputs()) {
-            if (o.topic == "/fw/a/p/y") {  // to b twice: a trigger input and a latest one, two readers
+            if (o.topic == "/_fw/a/p/y") {  // to b twice: a trigger input and a latest one, two readers
                 CHECK(o.over_ros == !prod);
                 CHECK(prod ? (o.shm_readers == std::vector<std::string>{"b#stream", "b#latest"})
                            : o.shm_readers.empty());
             }
-            if (o.topic == "/fw/a/q/y") {  // to b (the profile's) and to c (link: ros)
+            if (o.topic == "/_fw/a/q/y") {  // to b (the profile's) and to c (link: ros)
                 CHECK(o.over_ros);
                 CHECK(prod ? (o.shm_readers == std::vector<std::string>{"b#stream"}) : o.shm_readers.empty());
             }

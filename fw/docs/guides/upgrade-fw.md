@@ -52,6 +52,19 @@ fw 0.4 把收到的每份 JSON 都當成嚴格的 JSON（RFC 8259）讀取；fw 
 
 只和自己寫 spec 的人或腳本有關；fw editor 送出的 spec 一定寫明 handler。對已有的 class 或 device 套用沒有寫 `handlers` 的 spec，fw 0.3 會把檔案裡的 handler 換成空的，或拿掉只宣告在 `ON(...)` 裡的輸入。fw 0.4 拒絕這樣的修改，檔案不變，並在 `problems` 列出要放進 `handlers` 的內容：補上後再套用一次（[fw spec apply](../reference/spec.md#fw-spec-apply)）。
 
+## 從 0.3 升到 0.4：框架自己的 topic 改為隱藏
+
+`ros2 topic list` 與 `ros2 service list` 不再列出框架自己的名稱（[topic 與 service 的名稱](../concepts/boxes-ros.md#topic-與-service-的名稱)）。圖檔與錄製檔不用改。會受影響的是自己的腳本或程式：
+
+| fw 0.3 | fw 0.4 |
+|---|---|
+| `/fw/<框>/<block>/<埠>`（跨框連線）、`/fw/<框>/flow` | `/_fw/<框>/<block>/<埠>`、`/_fw/<框>/flow` |
+| `/fw/tap/<框>/<block>/_trace`、`_tree_info`、`_checkpoint`（行為樹的 trace 勾了 publish） | `/fw/tap/<框>/<block>/bt/trace`、`bt/tree_info`、`bt/checkpoint` |
+| `/fw/tap/<框>/<block>/_key/<鍵>` | `/fw/tap/<框>/<block>/key/<鍵>` |
+| `/<框>/get_parameters` 等 ROS 參數的 service | 沒有了；以 `fw params` 修改參數 |
+
+同一張圖的框要用同一個版本的 fw：0.3 與 0.4 的框收不到彼此的資料。
+
 ## 從 0.2 升到 0.3：Cyclone DDS
 
 fw 0.3 改用 Cyclone DDS，而不是 ROS 2 Humble 預設的 Fast DDS（[RMW](../concepts/boxes-ros.md#rmw)）。專案的開發容器以 0.3 的映像重建後就會使用它，專案本身不用改。與 fw 交換資料的外部 ROS 節點也要一起換（`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`），fw sim 的 `fwSim.rmw` 也是：搭配 fw 0.3 的 fw sim 版本起，它預設就是 Cyclone DDS。要繼續用 Fast DDS，在 `devcontainer.json` 的 `containerEnv` 設定 `RMW_IMPLEMENTATION=rmw_fastrtps_cpp`。

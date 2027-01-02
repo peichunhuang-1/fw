@@ -108,7 +108,7 @@ r = subprocess.run(
 )
 # Under prod the line goes on with ", shared memory)"
 check(
-    r.returncode == 1 and "not ready within connect_timeout: back (/fw/front/burst/pose" in r.stderr,
+    r.returncode == 1 and "not ready within connect_timeout: back (/_fw/front/burst/pose" in r.stderr,
     f"a missing receiver: {r.returncode}\n{r.stderr[-3000:]}",
 )
 

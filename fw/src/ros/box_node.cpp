@@ -7,6 +7,7 @@
 #include <set>
 #include <thread>
 
+#include "../ros_names.hpp"
 #include "../threads.hpp"
 
 #include <lifecycle_msgs/msg/state.hpp>
@@ -21,6 +22,9 @@
 #include "shm_ring.hpp"
 
 namespace fw::ros {
+
+using internal::flow_topic;
+using internal::source_box;
 
 namespace {
 // Guards every BoxNode's RosIn subs: set and dropped on ROS threads, read by ros_input_publishers on the lockstep
@@ -138,10 +142,19 @@ void publish(rclcpp::GenericPublisher& pub, const std::uint8_t* data, std::size_
 // The ring reader of an input: one per subscription the box would have
 std::string reader_key(const std::string& box, bool latest) { return box + (latest ? "#latest" : "#stream"); }
 
-// The source box of a cross-box topic /fw/<box>/<block>/<port>
-std::string source_box(const std::string& topic) {
-    const auto a = topic.find('/', 1), b = a == std::string::npos ? a : topic.find('/', a + 1);
-    return b == std::string::npos ? std::string() : topic.substr(a + 1, b - a - 1);
+// The node of a box: of what rclcpp gives every lifecycle node, the services that a person or `ros2 lifecycle` uses
+// stay; the others are hidden under the node's own name, since a graph runs once per robot, each in its namespace.
+// fw's parameters are in config://, not ROS parameters: no parameter services.
+rclcpp::NodeOptions node_options(rclcpp::NodeOptions o) {
+    auto args = o.arguments();
+    args.push_back("--ros-args");
+    for (const char* name : {"get_available_states", "get_transition_graph", "transition_event"}) {
+        args.push_back("-r");
+        args.push_back(std::string("~/") + name + ":=~/_fw/" + name);
+    }
+    o.arguments(args);
+    o.start_parameter_services(false);
+    return o;
 }
 
 // A shared memory link that cannot be made: configure fails with the reason, without the fw_msgs hint
@@ -171,7 +184,7 @@ BoxNode::BoxNode(GraphSpec graph, std::string box, const rclcpp::NodeOptions& op
               options) {}
 
 BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options)
-    : rclcpp_lifecycle::LifecycleNode(node_name(p.graph, box), options),
+    : rclcpp_lifecycle::LifecycleNode(node_name(p.graph, box), node_options(options)),
       restart_process_(p.restart_process),  // declared before box_, so set before it (box_ is last on purpose)
       box_(std::move(p.graph), [&] {
           auto o = options_for(*this);
@@ -334,7 +347,7 @@ std::string BoxNode::receivers_missing() {
         for (const auto& b : o->ep.receivers)
             if (std::find(all.begin(), all.end(), b) == all.end()) all.push_back(b);
     }
-    if (flow_pub_) check(flow_pub_, "/fw/" + box_.box() + "/flow", all, rclcpp::DurabilityPolicy::TransientLocal);
+    if (flow_pub_) check(flow_pub_, flow_topic(box_.box()), all, rclcpp::DurabilityPolicy::TransientLocal);
     return missing;
 }
 
@@ -378,7 +391,7 @@ void BoxNode::wait_acknowledged() {
             RCLCPP_WARN(get_logger(), "%s: a receiver did not take what was sent within eos_timeout (shared memory)",
                         o->ep.topic.c_str());
     }
-    if (flow_pub_) acked(*flow_pub_, "/fw/" + box_.box() + "/flow");
+    if (flow_pub_) acked(*flow_pub_, flow_topic(box_.box()));
 }
 
 // ---- EOS across boxes ----
@@ -782,7 +795,7 @@ void BoxNode::open_remote() {
     if (!outs.empty()) {  // our EOS state: the current one only, for receivers that start later
         rclcpp::QoS q{rclcpp::KeepLast(1)};
         q.reliable().transient_local();
-        flow_pub_ = create_generic_publisher("/fw/" + box_.box() + "/flow", kFlowType, q);
+        flow_pub_ = create_generic_publisher(flow_topic(box_.box()), kFlowType, q);
     }
     if (shm_in) {
         try {
@@ -815,7 +828,7 @@ void BoxNode::open_remote() {
         rclcpp::SubscriptionOptions so;
         so.callback_group = data_group_;
         flow_subs_.push_back(create_generic_subscription(
-            "/fw/" + src + "/flow", kFlowType, q,
+            flow_topic(src), kFlowType, q,
             [this, src](std::shared_ptr<rclcpp::SerializedMessage> m) { on_flow(src, *m); }, so));
     }
 
@@ -998,7 +1011,8 @@ void BoxNode::tap(std::size_t i, const TapEndpoint& ep, const AnyMsg& msg, const
             auto qos = ep.port == "_tree_info" || ep.port == "_checkpoint"
                            ? rclcpp::QoS(1).reliable().transient_local()
                            : rclcpp::QoS(10).reliable().durability_volatile();
-            pub = create_generic_publisher(ep.topic, std::string(ep.schema), qos);
+            pub = create_generic_publisher(internal::published_tap_topic(ep.topic, ep.port), std::string(ep.schema),
+                                           qos);
         }
         publish(*pub, data, size);
     }

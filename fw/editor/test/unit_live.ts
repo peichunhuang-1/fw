@@ -98,8 +98,8 @@ test("an edge's drops are the receiving port's, and between boxes also what its 
     sample("two", 2, 1000, {
       ports: [port("c", "a", 4, 2)],
       remote_in: [
-        { topic: "/fw/one/a/out", received: 4, lost: 5 },
-        { topic: "/fw/one/other/out", received: 4, lost: 100 },
+        { topic: "/_fw/one/a/out", received: 4, lost: 5 },
+        { topic: "/_fw/one/other/out", received: 4, lost: 100 },
       ],
     }),
   );
@@ -108,6 +108,14 @@ test("an edge's drops are the receiving port's, and between boxes also what its 
   const across = edgeLive(LIVE_GRAPH, liveEdge("a.out", "c.a"), live)!;
   assert.deepEqual([across.dropped, across.lost], [2, 5]);
   assert.equal(edgeText(across), "– /s · dropped 2 (queue full) · lost 5 (between boxes)");
+  const older = addSample(
+    NO_LIVE,
+    sample("two", 2, 1000, {
+      ports: [port("c", "a", 4)],
+      remote_in: [{ topic: "/fw/one/a/out", received: 4, lost: 3 }],
+    }),
+  );
+  assert.equal(edgeLive(LIVE_GRAPH, liveEdge("a.out", "c.a"), older)!.lost, 3, "the name a box of fw 0.3 has");
   assert.equal(
     edgeLive(LIVE_GRAPH, liveEdge("a.out", "c.a"), addSample(NO_LIVE, sample("one", 1, 1000, {}))),
     null,
@@ -223,7 +231,10 @@ test("a sub-graph instance's ports are its inner ports in what runs: an edge's r
   });
   const remote = addSample(
     NO_LIVE,
-    sample("two", 2, 0, { ports: [port("c", "a", 1)], remote_in: [{ topic: "/fw/one/b__q/y", received: 1, lost: 4 }] }),
+    sample("two", 2, 0, {
+      ports: [port("c", "a", 1)],
+      remote_in: [{ topic: "/_fw/one/b__q/y", received: 1, lost: 4 }],
+    }),
   );
   assert.equal(edgeLive(across, across.edges.at(-1)!, remote)!.lost, 4);
 });
@@ -373,14 +384,14 @@ edges:
     live,
     sample("two", 2, 1000, {
       ports: [port("sink", "in", 100)],
-      remote_in: [{ topic: "/fw/one/drv/state", received: 100, lost: 4 }],
+      remote_in: [{ topic: "/_fw/one/drv/state", received: 100, lost: 4 }],
     }),
   );
   live = addSample(
     live,
     sample("two", 2, 3000, {
       ports: [port("sink", "in", 300)],
-      remote_in: [{ topic: "/fw/one/drv/state", received: 300, lost: 4 }],
+      remote_in: [{ topic: "/_fw/one/drv/state", received: 300, lost: 4 }],
     }),
   );
 

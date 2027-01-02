@@ -41,7 +41,7 @@ Note that high-rate data that must not lose a single value still bears the cost 
 
 ## Cross-box connections
 
-A cross-box connection is written in the graph like a connection within a box and needs no code. For each cross-box output the framework creates a topic named `/fw/<box>/<block>/<port>`, whose content is the framework's envelope type, holding the original message and the envelope's timestamp. These topics are internal to the framework; to observe data in its original type, use a tap or connect it to a ROS output.
+A cross-box connection is written in the graph like a connection within a box and needs no code. For each cross-box output the framework creates a topic named `/_fw/<box>/<block>/<port>`, whose content is the framework's envelope type, holding the original message and the envelope's timestamp. These topics are internal to the framework; to observe data in its original type, use a tap or connect it to a ROS output.
 
 The QoS is derived from the declarations at both ends of the connection:
 
@@ -96,7 +96,7 @@ edges:
 Both transports behave the same: the ring holds the same envelopes that DDS carries, and the receiver's sequence numbers, loss statistics, EOS, type checks and QoS depth are identical. When the ring is full, the oldest value is overwritten (like DDS keep_last), and values overwritten before being read count as transport losses; the sender never waits for the receiver, so a stalled or crashed receiver never blocks the sender. The differences:
 
 - Same machine only. The framework does not fall back to DDS: when the receiver cannot find the sender's ring, that input receives no data and the reason is logged.
-- With `prod`, there is no data on `/fw/<box>/...`, so `ros2 topic echo` shows nothing; always observe data with taps.
+- With `prod`, there is no data on `/_fw/<box>/...`, so `ros2 topic echo` shows nothing; always observe data with taps.
 - A message is written straight into the shared memory (`/dev/shm`) and read there, without a copy in between. The ring takes that memory as it needs it: two or three messages while every receiver keeps up, and up to about twice the depth per receiver when one lags. There is no size limit. The development container created by `fw new` runs with `--ipc=host` and uses the host's `/dev/shm` (usually half of memory); a container started by hand with `docker run` and without `--ipc=host` has only 64 MB, so add `--ipc=host` or `--shm-size` when sending large messages such as images, or write that connection as `link: ros`.
 - All boxes of one run must use the same profile. If they differ, the block receiving the connection has health status error, and the message states that the two sides' profiles differ.
 
@@ -184,6 +184,27 @@ FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamp
 ```
 
 TF is read with the built-in `tf_in` (a ROS boundary block with outputs `tf` and `tf_static`) and `tf_buffer` (an algorithm whose output `buffer` has type `fw::TfBuffer`). A block that needs to look up transforms receives the buffer on a `latest` port and calls `tf.lookup("map", "base_link", time)`; on failure the result carries an `error`. Its file includes `fw/ros/tf.hpp`, and the package links `fw::tf`: `fw_add_blocks(LIBRARIES fw::tf)`. The editor and `fw scaffold` add both when a port's type is `fw/TfBuffer`.
+
+## Names of topics and services
+
+`ros2 topic list` and `ros2 service list` show what you asked for: the ROS boundaries and the taps with **publish**, and ROS's own. Each of fw's own names has a part that starts with `_`, which ROS 2 takes as hidden:
+
+| Name | What it is | Listed by default |
+|---|---|---|
+| The topics and services of a ROS boundary, `/fw/tap/...` | What the graph says | Yes |
+| `/diagnostics`, `/clock`, `/tf`, `/tf_static` | ROS's usual names, which other tools look for | Yes |
+| `/rosout`, `/parameter_events` | Every ROS 2 node has them | Yes |
+| `/<box>/change_state`, `get_state`, `get_available_transitions` | `ros2 lifecycle` needs them | Yes |
+| `/_fw/<box>/<block>/<port>`, `/_fw/<box>/flow` | The cross-box connections | No |
+| `/<box>/_fw/...` | The rest of the lifecycle interface | No |
+
+To see all of them while debugging, add `--include-hidden-topics` or `--include-hidden-services`:
+
+```bash
+ros2 topic list --include-hidden-topics
+```
+
+A box has no ROS parameter services: fw's parameters are in `config://` and change with `fw params` ([Parameters](params.md)).
 
 ## Priority and crash handling
 

@@ -55,7 +55,7 @@ pubs = {
 }
 wheels = node.create_publisher(JointState, "/r1/wheels/cmd", 10)
 node.create_subscription(JointState, "/r1/joints", lambda m: None, 10)
-LINK = "/fw/a/x/out>b"
+LINK = "/_fw/a/x/out>b"
 
 
 def spin_until(pred, seconds):

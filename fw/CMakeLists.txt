@@ -1138,8 +1138,13 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_job.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_job_scratch)
       set_tests_properties(fw_job PROPERTIES TIMEOUT 300)
+      # What ros2 topic list and ros2 service list show of a running graph
+      add_test(NAME ros_names
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ros_names.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/ros_names_scratch)
+      set_tests_properties(ros_names PROPERTIES TIMEOUT 180)
       # The same over the shared memory link: boxes in processes of their own, restarts, cleanup
-      foreach(t fw_container fw_supervise fw_launch fw_job)
+      foreach(t fw_container fw_supervise fw_launch fw_job ros_names)
         add_test(NAME ${t}_shm
           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_${t}.py $<TARGET_FILE:fw>
                   $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} "${fw_odd_scratch}/${t}_shm")
