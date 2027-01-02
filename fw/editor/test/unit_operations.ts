@@ -1,14 +1,19 @@
-// The operations the canvas sends are those fw graph edit has, with the same parameters. tests/fixtures/graph_operations.json
-// is what `fw graph operations --json` says, which fw's own test (check_fw_graph.py) holds it to.
+// The operations the canvases send are those fw graph edit and fw tree edit have, with the same parameters.
+// tests/fixtures/<graph|tree>_operations.json is what `fw <graph|tree> operations --json` says, which fw's own tests
+// (check_fw_graph.py, check_fw_tree.py) hold it to.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
 import type { GraphOperation } from "../src/graph_operations";
+import type { TreeOperation } from "../src/tree_operations";
+import { nodeAt } from "../src/tree_operations";
 
 type Kind = "text" | "number" | "flag" | "list" | "map" | "edges";
-// Every operation of GraphOperation and every key of it: one that is missing here, or too many, does not compile
-const SENT: { [O in GraphOperation as O["op"]]: Record<Exclude<keyof O, "op">, Kind> } = {
+// Every operation of the type and every key of it: one that is missing here, or too many, does not compile
+type Sent<All extends { op: string }> = { [O in All as O["op"]]: Record<Exclude<keyof O, "op">, Kind> };
+
+const GRAPH: Sent<GraphOperation> = {
   add_block: {
     name: "text",
     kind: "text",
@@ -71,11 +76,43 @@ const SENT: { [O in GraphOperation as O["op"]]: Record<Exclude<keyof O, "op">, K
   rename_probe: { from: "text", to: "text" },
 };
 
-test("the operations the canvas sends are fw graph edit's, parameter for parameter", () => {
-  const file = path.resolve(__dirname, "../../../tests/fixtures/graph_operations.json");
-  const has = JSON.parse(fs.readFileSync(file, "utf8")) as { op: string; parameters: { name: string; kind: Kind }[] }[];
-  assert.deepEqual(
-    SENT,
-    Object.fromEntries(has.map((o) => [o.op, Object.fromEntries(o.parameters.map((p) => [p.name, p.kind]))])),
-  );
+const INPUT = { mode: "text", depth: "number", policy: "text", init: "text" } as const;
+const TREE: Sent<TreeOperation> = {
+  add_node: { kind: "text", name: "text", parent: "text", index: "number", tree: "text" },
+  remove_nodes: { nodes: "list" },
+  move_node: { node: "text", parent: "text", index: "number" },
+  set_node: { node: "text", key: "text", value: "text" },
+  connect: { node: "text", port: "text", key: "text" },
+  add_key: { section: "text", name: "text", type: "text", ...INPUT },
+  set_key: { key: "text", field: "text", value: "text" },
+  set_mode: { key: "text", mode: "text", depth: "number", policy: "text" },
+  set_queue: { key: "text", depth: "number", policy: "text" },
+  move_key: { key: "text", to: "text", type: "text", ...INPUT },
+  rename_key: { from: "text", to: "text" },
+  remove_key: { key: "text" },
+  remove_resource: { resource: "text" },
+  set_tick: { period: "text" },
+  set_sync: { slop: "text", exact: "flag" },
+};
+
+for (const [what, sent] of [
+  ["graph", GRAPH],
+  ["tree", TREE],
+] as const)
+  test(`the operations the ${what} canvas sends are fw ${what} edit's, parameter for parameter`, () => {
+    const file = path.resolve(__dirname, `../../../tests/fixtures/${what}_operations.json`);
+    const has = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      op: string;
+      parameters: { name: string; kind: Kind }[];
+    }[];
+    assert.deepEqual(
+      sent,
+      Object.fromEntries(has.map((o) => [o.op, Object.fromEntries(o.parameters.map((p) => [p.name, p.kind]))])),
+    );
+  });
+
+test("a node is named to fw by where it is", () => {
+  assert.equal(nodeAt([]), ".");
+  assert.equal(nodeAt([0]), "0");
+  assert.equal(nodeAt([0, 2, 11]), "0.2.11");
 });

@@ -53,6 +53,12 @@ fw graph edit <graph> --json                    for editors: the text and the op
 fw graph extract <graph> --blocks <a,b,...> --name <name> [--description <text>] [--json]
                                                 moves blocks into a sub-graph file, and places it in their stead
 fw graph operations [--json]                    lists the operations and what each takes
+fw tree new <tree>                              writes an empty tree file
+fw tree edit <tree> <operation> [<name>=<value>]...
+                                                changes a tree file, as the tree tab does
+fw tree edit <tree> --ops <file | ->            several operations, a JSON list: all of them or none
+fw tree edit <tree> --json                      for editors: the text and the operations on stdin, the new text on stdout
+fw tree operations [--json]                     lists the operations and what each takes
 fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>
                                                 checks without running
 fw check --json [--stdin-files] --tree <tree.yaml>
@@ -121,6 +127,21 @@ fw graph edit graphs/nav.graph.yaml remove nodes=plan        # its edges and tap
 - It knows how a graph file is written, not whether the graph makes sense: run `fw check` after it. It works on a `*.subgraph.yaml` too, which has no boxes; there `port://<name>` is one of its ports.
 - `fw graph extract` writes `graphs/subgraphs/<name>.subgraph.yaml`. Each connection that crossed goes through a port; which ports are resources or services comes from the built packages. Blocks that a sub-graph's own ports or probes name stay in it.
 - The graph's `.layout.json` is not touched: on the canvas a new block is placed automatically, and a renamed one loses its place.
+
+`fw tree edit` changes a tree file (`*.tree.yaml`) in the same way; the tree tab calls it for each of its changes:
+
+```bash
+fw tree new graphs/trees/patrol.tree.yaml
+fw tree edit graphs/trees/patrol.tree.yaml add_node kind=Sequence name=main          # no parent: it is the root
+fw tree edit graphs/trees/patrol.tree.yaml add_node kind=GoTo parent=main
+fw tree edit graphs/trees/patrol.tree.yaml add_key section=inputs name=goal type=fw/bool mode=trigger depth=1
+fw tree edit graphs/trees/patrol.tree.yaml connect node=GoTo port=goal key=goal
+fw tree edit graphs/trees/patrol.tree.yaml move_node node=GoTo parent=main index=0
+```
+
+- A node is named by its name; one without a `name:` has the name `fw check` gives it (its kind, with `_2`, `_3` when that is taken). Or by its place: `.` is the root, `0.2` the third child of its first child.
+- A node or a key owns the comments on its lines and the comment lines right above it: moved, it takes them with it; deleted, they go with it. A node written in `{ }` is first written over several lines when a child goes in or out; its children stay as they are written.
+- Renaming a key changes where it is declared and every node that names it. A key that a built-in node must have (the `entry` of `SkipUnlessUpdated`, for one) cannot be removed until the node is connected to another.
 
 `fw robots root [--json]` shows the fixed robots root path and mount status (`~/.local/share/fw/assets/robots` on the host, mounted read-only at `/robots` in the dev container, managed by `fw_sim`). `fw robots list [--json]` lists available robots under `/robots` with validation and git status, and the sensors and actuators skipped because their kind is not known. `fw robots migrate` updates an older project's `.devcontainer/devcontainer.json` to mount the fixed root (takes effect after a Rebuild Container; [Simulation](../concepts/sim.md#the-robot-and-the-world)).
 

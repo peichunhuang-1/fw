@@ -2,6 +2,7 @@
 // come their arguments on the command line and in JSON, the checks of them, and the list the help prints.
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -63,7 +64,7 @@ struct Operation {
     const char* name;
     std::vector<Parameter> parameters;
     const char* about;
-    std::string (*run)(const std::string& text, const Arguments& a);
+    std::function<std::string(const std::string& text, const Arguments& a)> run;
 };
 
 const Operation* find_operation(const std::vector<Operation>& all, const std::string& name);
@@ -78,5 +79,20 @@ void read_argument(const Operation& op, const std::string& argument, Json& out);
 
 // The operations and what each takes, as the help shows them; json: the same for a program
 std::string operation_list(const std::vector<Operation>& all, bool json);
+
+// ---- fw graph edit and fw tree edit, as commands ----
+
+int edit_failed(const std::string& command, const std::string& why);  // said on stderr: 1
+// Writes a file that is not there yet, in a folder that is made for it when it has to be
+int new_file(const std::string& command, const std::string& file, const std::string& text);
+// What the editor reads: {"text": ...} or {"error": ...}, and 0 in both cases. Anything else is a bug
+int edit_answer(const Json& j);
+std::string all_of_stdin();
+
+// fw <what> edit <file>: one operation with its arguments (args), several from a file (ops_file; -: stdin), or the
+// text and the operations on stdin (json), where no file is read or written
+int edit_file(const std::string& what, const std::string& file, const std::vector<std::string>& args,
+              const std::string& ops_file, bool json, const std::vector<Operation>& operations,
+              const std::function<std::string(const std::string& text, const Json& ops)>& edit);
 
 }  // namespace fw_cli

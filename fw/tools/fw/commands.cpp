@@ -120,6 +120,14 @@ const std::vector<Command>& commands() {
          "and what each takes. An empty value (policy=) takes the setting out. --ops: a JSON list, all of it or nothing.\n"
          "extract moves blocks into graphs/subgraphs/<name>.subgraph.yaml. --json, for editors: the text and what to do\n"
          "come on stdin, the new text goes to stdout, and no file is read or written.\n"},
+        {"tree", kCore, "new|edit|operations", "Change a behavior tree's file, as the tree editor does", tree,
+         "fw tree new <tree>\n"
+         "fw tree edit <tree> <operation> [<name>=<value>]...\n"
+         "fw tree edit <tree> --ops <file | ->\n"
+         "fw tree edit <tree> --json\n"
+         "fw tree operations [--json]\n",
+         "As fw graph edit, for a *.tree.yaml. A node is named by its name in the tree, or by where it is: . the root,\n"
+         "0.2 the third child of its first. fw tree operations lists the operations and what each takes.\n"},
 
         {"ps", kRuntime, "[--json]", "List the graphs that run on this machine, and their boxes", ps,
          "fw ps [--json]\n", ""},

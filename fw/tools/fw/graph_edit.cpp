@@ -1363,6 +1363,9 @@ const Parameter kNewBox{"new_box", Kind::flag, false, "true: that box is made fo
 const Parameter kFrom{"from", Kind::text, true, "block.port, a resource or a URI"};
 const Parameter kTo{"to", Kind::text, true, "block.port or a URI"};
 
+// Of a name with overloads, the one that is an operation
+using Run = std::string (*)(const std::string&, const Arguments&);
+
 }  // namespace
 
 const std::vector<Operation>& operations() {
@@ -1378,7 +1381,7 @@ const std::vector<Operation>& operations() {
           {"service", Kind::text, false, "a ROS boundary's service"},
           {"timeout", Kind::text, false, "the service's"}},
          "a block in a box",
-         add_block},
+         Run{add_block}},
         {"add_resource",
          {{"name", Kind::text, true, "its name in the graph"},
           {"type", Kind::text, false, "its type"},
@@ -1401,7 +1404,7 @@ const std::vector<Operation>& operations() {
           {"boxes", Kind::list, false, "boxes, with all that is in them"},
           {"groups", Kind::list, false, "groups; their blocks stay"}},
          "takes things out, and with a block its edges, taps and place in a group",
-         remove},
+         Run{remove}},
         {"connect", {kFrom, kTo}, "an edge", connect},
         {"set_edge_qos",
          {kFrom,
@@ -1492,7 +1495,7 @@ const std::vector<Operation>& operations() {
         {"set_group_blocks",
          {{"group", Kind::text, true, "the group"}, {"blocks", Kind::list, true, "empty: the group goes"}},
          "the blocks of a group",
-         set_group_blocks},
+         Run{set_group_blocks}},
         {"set_group",
          {{"group", Kind::text, true, "the group"},
           {"key", Kind::text, true, "period, jitter_warn, rt_priority or cpu"},
@@ -1503,7 +1506,7 @@ const std::vector<Operation>& operations() {
         {"set_sim",
          {{"key", Kind::text, true, "mode or step_timeout"}, {"value", Kind::text, false, "empty: taken out"}},
          "a setting of the simulated world",
-         set_sim},
+         Run{set_sim}},
         {"add_robot",
          {{"kind", Kind::text, true, "the robot's kind"},
           {"name", Kind::text, false, "its name in the graph (its instance, or its kind)"},

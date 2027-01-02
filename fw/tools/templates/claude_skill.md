@@ -48,6 +48,7 @@ pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (o
 - A graph file can be changed by hand or with `fw graph edit <graph> <operation> <name>=<value>...`
   (`fw graph operations` lists them: add_block, connect, rename, remove, set_queue, ...), which changes only the lines
   it is about, in every place that names a block. Several at once: `--ops -` with a JSON list on stdin.
+  `fw tree new` and `fw tree edit` do the same for `*.tree.yaml` (`fw tree operations`: add_node, connect, add_key, ...).
 - What runs: `fw ps`, `fw stats <graph> --json` (rates, losses), `fw tap <graph> --output <block.port> --publish on`
   then `ros2 topic echo /fw/tap/<box>/<block>/<port>`, `fw crashes`, and `fw stop <graph>`, which waits until it stopped.
 - Test a block without a graph: a GoogleTest in `tests/` that includes the block's `.cpp` and gives it the fake
