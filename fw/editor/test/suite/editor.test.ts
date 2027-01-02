@@ -4049,7 +4049,7 @@ edges:
       const answers = (pick: (o: Offer) => string | undefined) => {
         offered = [];
         session.pickUri = async (_title, uris, files, fresh) => {
-          const o = { uris, files, fresh };
+          const o = { uris, files, fresh: fresh.map((s) => s.prefix) };
           offered.push(o);
           return pick(o);
         };

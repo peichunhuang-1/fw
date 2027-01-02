@@ -237,6 +237,8 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       prompt,
       placeHolder: exampleHint(placeHolder),
       value,
+      // A name is typed over; what starts with a scheme goes on after it
+      valueSelection: value?.endsWith("://") ? [value.length, value.length] : undefined,
       validateInput: problem ? (v) => problem(v) ?? undefined : undefined,
     });
   // A choice shown at once with what is known now; what comes later (the running world, asked for seconds) is added
@@ -323,14 +325,15 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
   // undefined: cancelled; NEW_ONE: not one of these
   pickBox = (title: string, boxes: string[]) => pickOrNew(title, boxes, "New box…");
-  // files: those not on the graph yet, offered after its own URIs; fresh: the schemes of a new one, each a row
-  pickUri = async (title: string, uris: string[], files: string[], fresh: string[]): Promise<string | undefined> =>
+  // files: those not on the graph yet, offered after its own URIs; fresh: the schemes of a new one, each a row, which
+  // answers with its prefix
+  pickUri = async (title: string, uris: string[], files: string[], fresh: UriScheme[]): Promise<string | undefined> =>
     (
       await vscode.window.showQuickPick(
         [
           ...uris.map((label) => ({ label, description: "on the graph", value: label })),
           ...files.map((label) => ({ label, description: "not on the graph yet", value: label })),
-          ...fresh.map((value) => ({ label: `New ${value}…`, description: NEW_URI[value], value, alwaysShow: true })),
+          ...fresh.map((s) => ({ label: `New ${s.prefix}…`, description: s.note, value: s.prefix, alwaysShow: true })),
         ],
         { title },
       )
@@ -776,11 +779,13 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       (f) => !there.includes(f),
     );
     // A new one starts as its scheme: which of them is chosen here, its name is typed next
-    const fresh = [...new Set(choices.schemes.map((s) => s.prefix))];
+    const fresh = [...new Map(choices.schemes.map((s) => [s.prefix, s])).values()];
     const chosen =
-      there.length + files.length + fresh.length > 1 ? await this.pickUri(title, there, files, fresh) : fresh[0];
+      there.length + files.length + fresh.length > 1
+        ? await this.pickUri(title, there, files, fresh)
+        : fresh[0]?.prefix;
     if (chosen === undefined) return;
-    const uri = fresh.includes(chosen)
+    const uri = fresh.some((s) => s.prefix === chosen)
       ? await this.ask(
           title,
           side === "out" && chosen === "out://" ? "out://logs/run.mcap" : `${chosen}${NEW_URI_HINT[chosen] ?? "file"}`,
@@ -3404,12 +3409,7 @@ function robotYamlName(dir: string): string | null {
 // A block goes in a box, and nothing said which: it was dropped outside them, or made by New block…
 const boxFor = (what: string) => `The box to put ${what} in`;
 
-// What a new URI of a scheme is, and an example of the name after it; a plugin's prefix has the plugin's own files
-const NEW_URI: Record<string, string> = {
-  "config://": "parameters, a .yaml file in config/",
-  "state://": "a value kept from one run to the next, in state/",
-  "out://": "what a run writes, .mcap or .yaml, in out/",
-};
+// An example of the name after a new URI's scheme
 const NEW_URI_HINT: Record<string, string> = { "config://": "cam.yaml", "state://": "last_pose" };
 
 // One of these, or the last row: something that is not there yet

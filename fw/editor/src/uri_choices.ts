@@ -8,6 +8,7 @@ import type { Manifest } from "./manifest";
 export interface UriScheme {
   prefix: string; // config://
   folder: string; // the project's folder of its files
+  note: string; // what a file of it is, for the row of a new one
   files: RegExp;
   port: string | null; // a plugin's port of the type
   suffix: string; // that port as the URI names it, when the plugin has several on that side: :snapshot
@@ -30,14 +31,15 @@ export interface UriPort {
 const scheme = (name: string, more: Partial<UriScheme> = {}): UriScheme => ({
   prefix: `${name}://`,
   folder: name,
+  note: "",
   files: /./,
   port: null,
   suffix: "",
   ...more,
 });
-const CONFIG = scheme("config", { files: /\.ya?ml$/ });
-const STATE = scheme("state");
-const OUT = scheme("out");
+const CONFIG = scheme("config", { note: "parameters, a .yaml file in config/", files: /\.ya?ml$/ });
+const STATE = scheme("state", { note: "a value kept from one run to the next, in state/" });
+const OUT = scheme("out", { note: "what a run writes, .mcap or .yaml, in out/" });
 
 export function uriChoices(port: UriPort, manifest: Manifest | null, robot: string | null): UriChoices {
   const of = (schemes: UriScheme[], why: string | null = null, exact: string[] = []): UriChoices => ({
@@ -49,19 +51,23 @@ export function uriChoices(port: UriPort, manifest: Manifest | null, robot: stri
   // A plugin's ports an output writes to are its inputs, those an input reads its outputs
   const plugins = [...(manifest?.blocks.values() ?? [])]
     .filter((b) => b.kind === "fs_plugin" && b.prefix)
-    .map((b) => ({ prefix: b.prefix!, ports: port.side === "in" ? b.outputs : b.inputs }))
+    .map((b) => ({
+      prefix: b.prefix!,
+      ports: port.side === "in" ? b.outputs : b.inputs,
+      note: `a file ${b.name} ${port.side === "in" ? "reads" : "writes"}, in ${b.prefix}/`,
+    }))
     .filter((p) => p.ports.length > 0);
-  const ofType = plugins.flatMap(({ prefix, ports }) =>
+  const ofType = plugins.flatMap(({ prefix, ports, note }) =>
     ports
       .filter((o) => o.type === type)
-      .map((o) => scheme(prefix, { port: o.name, suffix: ports.length > 1 ? `:${o.name}` : "" })),
+      .map((o) => scheme(prefix, { note, port: o.name, suffix: ports.length > 1 ? `:${o.name}` : "" })),
   );
   if (port.config) return of([CONFIG]);
   // Of a type that is not known, or not settled, fw check says what does not fit
   if (type === null || port.generic || !manifest)
     return of([
       ...(port.side === "in" ? [CONFIG, STATE] : [OUT, STATE, CONFIG]),
-      ...plugins.map((p) => scheme(p.prefix)),
+      ...plugins.map((p) => scheme(p.prefix, { note: p.note })),
     ]);
   const struct = manifest.params.get(type);
   const message = manifest.wires?.has(type) ?? false;

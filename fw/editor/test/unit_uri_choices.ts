@@ -70,6 +70,12 @@ test("an output is offered what takes its type", () => {
   // A plugin's write ports; one with a single port is not named
   assert.deepEqual(shown(of("p/Row", "out")), ["row://", "table://:a"]);
   assert.deepEqual(shown(of("p/Map", "out")), ["table://:b"]);
+  // Which plugin, and where its files are
+  assert.deepEqual(
+    of("p/Row", "out").schemes.map((s) => s.note),
+    ["a file Rows writes, in row/", "a file Tables writes, in table/"],
+  );
+  assert.equal(of("p/Voc").schemes[0]!.note, "a file Vocabulary reads, in voc/");
 });
 
 test("where no URI goes, why", () => {
