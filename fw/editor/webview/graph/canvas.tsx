@@ -3,7 +3,7 @@
 import type { Connection, Edge, NodeChange, OnBeforeDelete } from "@xyflow/react";
 import { Background, Panel, ReactFlow, useEdgesState, useNodesState, useReactFlow, useStore } from "@xyflow/react";
 import type { DragEvent } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   foldedInto,
   foldGroups,
@@ -35,7 +35,7 @@ import { edgesInFocus, focusOf } from "../edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "../edge_lift";
 import { EdgeHint, lineHint, useEdgePick } from "../edge_pick";
 import { autoLayout } from "../elk_layout";
-import { freeSpot, NEW_NODE } from "../free_spot";
+import { asideOf, freeSpot, NEW_NODE } from "../free_spot";
 import { GlassControls } from "../glass_lens";
 import { OrthoEdgeView } from "../ortho_edge";
 import type { Point, Rect as RouteRect, Wire } from "../ortho_route";
@@ -49,6 +49,7 @@ import {
   OpenDetailsContext,
   OverPortContext,
   ProblemContext,
+  RenameContext,
   SelectionContext,
   TargetContext,
 } from "./contexts";
@@ -120,6 +121,7 @@ export let canvasMiddle: () => { x: number; y: number; box: string | null } | nu
 const nodeTypes = { block: Block, loop: LoopBlock, resource: Resource, uri: Uri, box: Box, group: Group, world: World };
 const edgeTypes = { ortho: OrthoEdgeView };
 const FIT = { maxZoom: 1 };
+const STANDS_MS = 200; // nothing moved and no line changed for so long: the frames have their size
 const FIT_GROUP = { maxZoom: 1, padding: 0.25 }; // a group's tab: its pins' names are outside its outline
 
 // focus: a group's tab, which shows its blocks; else the graph's, with each group folded into one node
@@ -448,6 +450,31 @@ export function Canvas({
     [frames, groupFrames, nodes, dropGroup],
   );
 
+  // What was added or moved here, and so may have made its box grow over the robot node: once it is shown with its size
+  // and stands, the robot node goes aside. Not for what only the text or the layout file says: that is as it was left.
+  const [placed, setPlaced] = useState<string[] | null>(null);
+  const { node: added } = useContext(RenameContext);
+  useEffect(() => {
+    if (added !== null) setPlaced([added]);
+  }, [added]);
+  useEffect(() => {
+    if (!placed || standing === null) return;
+    const timer = setTimeout(() => {
+      const size = (n: AnyNode) => ({ ...n.position, width: n.measured?.width ?? 0, height: n.measured?.height ?? 0 });
+      if (!placed.every((id) => nodes.some((n) => n.id === id && size(n).width > 0))) return;
+      setPlaced(null);
+      const robot = nodes.find((n) => n.id === WORLD_ID);
+      const to =
+        robot &&
+        asideOf(size(robot), [
+          ...frames.filter((f) => !f.data.empty).map((f) => ({ ...f.position, width: f.width!, height: f.height! })),
+          ...nodes.filter((n) => n.type === "uri").map(size),
+        ]);
+      if (to) host.postMessage({ type: "moved", nodes: [{ id: WORLD_ID, ...to }] });
+    }, STANDS_MS);
+    return () => clearTimeout(timer);
+  }, [placed, standing, nodes, frames]);
+
   // The frames are worked out, not kept: what happens to one is what happens to the nodes in it
   const onShownChange = (changes: NodeChange<ShownNode>[]) => {
     for (const c of changes) {
@@ -775,6 +802,7 @@ export function Canvas({
                           positions.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })),
                         ),
                       });
+                      if (!dragged.some((n) => n.id === WORLD_ID)) setPlaced(positions.map((n) => n.id));
                       setDropGroup(null);
                       const going = t.box === null ? [] : t.ids.filter((id) => boxOfNode(full, id) !== t.box);
                       if (going.length > 0) return host.postMessage({ type: "moveToBox", nodes: going, box: t.box! });

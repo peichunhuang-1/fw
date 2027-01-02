@@ -951,6 +951,68 @@ suite("graph editor", () => {
     assert.ok(!(await textOf(uri)).includes("not_5"), "cancelled: nothing added");
   });
 
+  // A box is as large as what is in it. What is added or moved on the canvas can make it grow over the robot node, which
+  // then goes aside; where a file was left with them so, it stays
+  test("the robot node goes aside of a box that grows over it", async () => {
+    type Rect = { x: number; y: number; width: number; height: number };
+    const robot = ".react-flow__node-world";
+    const box = frame("main");
+    const text = `${HEAD}      a: { algorithm: fw/Not }\nedges: []\n`;
+    const { uri, session } = await open(text);
+    await nodesReady(session, 1);
+    await paletteReady(session);
+    const rect = async (selector: string) => (await session.probe({ action: "rect", selector })) as Rect;
+    const covered = async () => {
+      const [r, b] = [await rect(robot), await rect(box)];
+      return r.x < b.x + b.width && b.x < r.x + r.width && r.y < b.y + b.height && b.y < r.y + r.height;
+    };
+    const clear = (what: string) => until(what, covered, (c) => !c);
+    assert.equal(await covered(), false, "as it is laid out");
+    session.pickBox = async () => "main";
+
+    // Dropped on it: the block goes beside it, and its box's frame stands out from the block
+    await session.probe({ action: "paletteDropOn", item: '.palette-item[data-item="fw/Not"]', on: robot });
+    await editedTo(uri, (t) => t.includes("not_1: { algorithm: fw/Not }"));
+    await nodesReady(session, 2);
+    await clear("clear of the new block's box");
+    await session.probe({ action: "type", selector: ".name-input", text: "", end: "Escape" });
+
+    // Dragged over it
+    const [at, a] = [await rect(robot), await rect(node("a"))];
+    await session.probe({ action: "dragBy", from: node("a"), dx: at.x - a.x, dy: at.y + 20 - a.y });
+    await until(
+      "moved over it",
+      () => rect(node("a")),
+      (r) => Math.abs(r.x - a.x) + Math.abs(r.y - a.y) > 20,
+    );
+    await clear("clear of the box of the block that was moved");
+    await vscode.workspace.openTextDocument(uri).then((d) => d.save());
+    await until(
+      "the layout",
+      () => fs.existsSync(layoutOf(uri)),
+      (there) => there,
+    );
+    const kept = JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")) as { nodes: Record<string, Rect> };
+    assert.ok(kept.nodes["@world"], JSON.stringify(kept));
+
+    // A layout that has it over the box is shown as it is
+    const again = vscode.Uri.file(uri.fsPath.replace(".graph.yaml", "b.graph.yaml"));
+    fs.writeFileSync(again.fsPath, text);
+    const left = JSON.stringify({ nodes: { a: { x: 0, y: 0 }, "@world": { x: 40, y: 20 } } });
+    fs.writeFileSync(layoutOf(again), left);
+    await vscode.commands.executeCommand("vscode.openWith", again, "fw.graph");
+    const api = await editorApi();
+    const second = (await until("the second session", () => api.session(again)))!;
+    await nodesReady(second, 1);
+    await settled();
+    const [r, b] = [
+      (await second.probe({ action: "rect", selector: robot })) as Rect,
+      (await second.probe({ action: "rect", selector: box })) as Rect,
+    ];
+    assert.ok(r.x > b.x && r.x < b.x + b.width, "over the box");
+    assert.equal(fs.readFileSync(layoutOf(again), "utf8"), left);
+  });
+
   test("edits asked for at once, and typing while fw makes them: all of it is in the file", async () => {
     const not = (name: string) => `      ${name}: { algorithm: fw/Not }\n`;
     const head = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
