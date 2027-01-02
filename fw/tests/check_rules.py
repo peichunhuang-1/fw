@@ -1,6 +1,6 @@
-"""The editor's group, binding, queue and stamp rules decide as fw check does: the cases of
+"""The editor's group, binding, queue, stamp and resource rules decide as fw check does: the cases of
 tests/fixtures/rules (README.md there). For each case fw check --json runs, as the editor runs it (both targets), on
-the graph with the case's group, binding, queue or stamp written in. The case is refused when that has an error the graph
+the graph with the case's group, binding, queue, stamp or resource options written in. The case is refused when that has an error the graph
 alone does not have, and fw: names a part of it; a queue's has the depth it names, and a port takes the stamps it names
 and no other. editor/test/unit_rules.ts runs the editor's side of the same cases, from fw.json: what fw says of the blocks
 and of each graph, which this test checks is current.
@@ -102,8 +102,8 @@ for file in sorted(f for f in os.listdir(fixtures) if f.endswith(".yaml")):
     for c in fixture["cases"]:
         what = "{}: {}".format(file, c.get("case"))
         check(
-            sum(k in c for k in ("group", "bind", "queue", "stamps")) == 1,
-            f"{what}: a case is a group, a bind, a queue or stamps",
+            sum(k in c for k in ("group", "bind", "queue", "stamps", "resource")) == 1,
+            f"{what}: a case is a group, a bind, a queue, stamps or a resource",
         )
         doc = copy.deepcopy(base)
         if "stamps" in c:
@@ -137,6 +137,9 @@ for file in sorted(f for f in os.listdir(fixtures) if f.endswith(".yaml")):
                 groups[c["own"]]["blocks"] = c["group"]
             else:
                 groups[c.get("name", "cycle")] = {"period": "10ms", "blocks": c["group"]}
+        elif "resource" in c:
+            box = next(b for b in doc["boxes"].values() if c["resource"]["name"] in (b.get("resources") or {}))
+            box["resources"][c["resource"]["name"]].update(c["resource"]["options"])
         else:
             block(doc, c["bind"]["block"])["sim"] = c["bind"]["sim"]
         new = sorted(errors(fw_check(stem + ".case", doc)) - errors(before))

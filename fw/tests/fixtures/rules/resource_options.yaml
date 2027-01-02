@@ -1,0 +1,73 @@
+# The options of a resource that the editor's details panel offers (optionOff, editor/shared/resource_options.ts) and what
+# fw check takes of a file resource and of a stored one (check_file_spec, src/sources.cpp). README.md says how the cases
+# are run.
+graph: |
+  version: 1
+  ros_distro: humble
+  boxes:
+    near:
+      resources:
+        db: { plugin: "data://run.db" }
+        speed: { type: rules/Speed }
+      blocks:
+        arm: { algorithm: Joints }
+cases:
+  # A file (plugin:)
+  - case: a file, made when it is not there
+    resource: { name: db, options: { create_if_missing: true } }
+    expect: ok
+  - case: a file with backups
+    resource: { name: db, options: { create_if_missing: true, backup_on_open: true, keep: 3 } }
+    expect: ok
+  - case: a file whose last clean backup is restored
+    resource: { name: db, options: { backup_on_open: true, keep: 3, after_crash: restore_last_clean } }
+    expect: ok
+  - case: a file whose backup is checked before it is restored
+    resource:
+      {
+        name: db,
+        options: { backup_on_open: true, keep: 3, after_crash: restore_last_clean, validate: rules },
+      }
+    expect: ok
+  - case: a copy of a file
+    resource: { name: db, options: { copy_on_open: true } }
+    expect: ok
+  - case: a file's keep without backups
+    resource: { name: db, options: { keep: 3 } }
+    expect: refused
+    fw: keep applies with backup_on_open
+    editor: It is how many backups backup_on_open keeps
+  - case: restoring a backup without backups
+    resource: { name: db, options: { after_crash: restore_last_clean } }
+    expect: refused
+    fw: it needs backup_on_open
+    editor: restore_last_clean restores a backup that backup_on_open made
+  - case: a check without a backup to restore
+    resource: { name: db, options: { backup_on_open: true, keep: 3, validate: rules } }
+    expect: refused
+    fw: it needs restore_last_clean
+    editor: "It checks the backup that after_crash: restore_last_clean restores"
+  - case: a copy of a file that is to be made
+    resource: { name: db, options: { copy_on_open: true, create_if_missing: true } }
+    expect: refused
+    fw: copy_on_open leaves the file as it is
+    editor: leaves the file as it is
+  - case: a copy of a file with backups
+    resource: { name: db, options: { copy_on_open: true, backup_on_open: true, keep: 3 } }
+    expect: refused
+    fw: copy_on_open leaves the file as it is
+    editor: leaves the file as it is
+  # A shared resource, kept in a file (store:)
+  - case: a stored resource
+    resource: { name: speed, options: { store: "data://speed.txt", create_if_missing: true, backup_on_open: true, keep: 2 } }
+    expect: ok
+  - case: a resource that is not stored, made when its file is not there
+    resource: { name: speed, options: { create_if_missing: true } }
+    expect: refused
+    fw: "apply to a file (plugin: data://...) or a store:"
+    editor: set store first
+  - case: a resource that is not stored, with backups
+    resource: { name: speed, options: { backup_on_open: true, keep: 2 } }
+    expect: refused
+    fw: "apply to a file (plugin: data://...) or a store:"
+    editor: set store first

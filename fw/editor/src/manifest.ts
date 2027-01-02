@@ -88,6 +88,7 @@ export interface Manifest {
   // to an input whose type decodes from it, as fw check's sim target does
   wires?: Map<string, string>;
   stamped?: Map<string, boolean>; // of each of those types: it has a header at the top
+  validators?: Map<string, string>; // the functions a file resource can name (validate:), each with its package
 }
 
 // The filesystem plugins, by what they read files into
@@ -124,6 +125,7 @@ export function readManifest(stdout: string): Manifest | string {
       blocks: ManifestBlock[];
       params?: ParamsSchema[];
       types?: { name: string; wire: string | null; stamped?: boolean }[];
+      libraries?: { validators?: string[] }[];
     }[];
     builtin?: ManifestBlock[];
     bt_builtins?: BtBuiltin[];
@@ -152,6 +154,7 @@ export function readManifest(stdout: string): Manifest | string {
   const params = new Map<string, ParamsSchema>();
   const wires = new Map<string, string>();
   const stamped = new Map<string, boolean>();
+  const validators = new Map<string, string>();
   for (const p of doc.packages) {
     read(p.package, p.blocks);
     for (const s of Array.isArray(p.params) ? p.params : []) if (!params.has(s.type)) params.set(s.type, s);
@@ -159,6 +162,8 @@ export function readManifest(stdout: string): Manifest | string {
       if (t.wire && !wires.has(t.name)) wires.set(t.name, t.wire);
       if (typeof t.stamped === "boolean" && !stamped.has(t.name)) stamped.set(t.name, t.stamped);
     }
+    for (const l of Array.isArray(p.libraries) ? p.libraries : [])
+      for (const v of l.validators ?? []) if (!validators.has(v)) validators.set(v, p.package);
   }
   read("built-in", doc.builtin);
   for (const [type, group] of resourceTypes) palette.push({ group, section: "resource", key: "resource", name: type });
@@ -170,6 +175,7 @@ export function readManifest(stdout: string): Manifest | string {
     params,
     wires,
     stamped,
+    validators,
   };
 }
 

@@ -1,4 +1,4 @@
-// The editor's group, binding, queue and stamp rules decide as fw check does: the cases of
+// The editor's group, binding, queue, stamp and resource rules decide as fw check does: the cases of
 // tests/fixtures/rules (README.md there), on each graph as the canvas has it from what fw says of it (fw.json, which the
 // ctest rules keeps current). fw check's side of the same cases is tests/check_rules.py.
 import assert from "node:assert/strict";
@@ -8,11 +8,12 @@ import test from "node:test";
 import type { YAMLMap } from "yaml";
 import { parse as parseYaml, parseDocument } from "yaml";
 import type { QueuePolicy } from "../shared/queues";
+import { optionOff } from "../shared/resource_options";
 import type { RosStamp } from "../shared/ros_topics";
 import type { RobotInfo, SimInfo } from "../src/check";
 import { parseGraph } from "../src/graph_model";
 import { groupNameProblem, groupProblem } from "../src/group_check";
-import { readManifest } from "../src/manifest";
+import { FILE_RESOURCE, readManifest } from "../src/manifest";
 import { bindProblem } from "../webview/sim_bind";
 
 interface Case {
@@ -27,6 +28,7 @@ interface Case {
   queue?: { port: string; graph?: number | { depth: number; policy: QueuePolicy } };
   depth?: number;
   stamps?: { port: string; takes: RosStamp[] };
+  resource?: { name: string; options: Record<string, string | number | boolean> };
 }
 
 const dir = path.join(path.resolve(__dirname, "../.."), "../tests/fixtures/rules");
@@ -97,8 +99,15 @@ for (const file of files) {
           Object.entries(bindings)
             .map(([port, res]) => bindProblem(graph, block, port, res))
             .find((p) => p !== null) ?? null;
+      } else if (c.resource) {
+        // Each option as the panel has it once the others are there
+        const { name, options } = c.resource;
+        const written = Object.entries(options).map(([k, v]) => [k, String(v)] as const);
+        const file = graph.resources.find((r) => r.id === name)!.type === FILE_RESOURCE;
+        const off = (key: string) => optionOff(file, Object.fromEntries(written.filter(([k]) => k !== key)), key);
+        problem = written.map(([k]) => off(k)).find((p) => p !== null) ?? null;
       } else {
-        return assert.fail(`${what}: a case is a group, a bind, a queue or stamps`);
+        return assert.fail(`${what}: a case is a group, a bind, a queue, stamps or a resource`);
       }
       if (c.expect === "ok") assert.equal(problem, null, what);
       else {

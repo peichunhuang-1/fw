@@ -2147,6 +2147,140 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.equal(await count(session, "#details-backoff"), 0);
   });
 
+  test("a resource's options in the details panel: each is written and taken out, and one that needs another says so", async () => {
+    const graph = (db: string, r: string) =>
+      HEAD +
+      `      a: { algorithm: fw/Not }\n    resources:\n      db: { plugin: "data://run.db"${db} }\n      r: { type: fw/int${r} }\n`;
+    const { uri, session } = await open(graph("", ""));
+    await paletteReady(session);
+    const change = (key: string) => `[data-resource-option="${key}"]`;
+    const offered = async () => {
+      const on = [];
+      for (const key of ["create_if_missing", "backup_on_open", "keep", "after_crash", "validate", "copy_on_open"])
+        if ((await count(session, `${change(key)}:not(:disabled)`)) === 1) on.push(key);
+      return on.join(" ");
+    };
+    let asked: string[] = [];
+    let answer: string | undefined;
+    session.pick = async (_title, choices) => {
+      asked = choices.map((c) => c.label);
+      return choices.find((c) => c.label === answer)?.value;
+    };
+    let typed: string | undefined;
+    session.ask = async () => typed;
+    // Changes an option as the user does, and gives the two resources as the file then has them
+    let [db, r] = ["", ""];
+    const set = async (key: string, want: { db?: string; r?: string }) => {
+      await until(
+        `${key} can be changed`,
+        () => count(session, `${change(key)}:not(:disabled)`),
+        (n) => n === 1,
+      );
+      await session.probe({ action: "click", selector: change(key) });
+      [db, r] = [want.db ?? db, want.r ?? r];
+      await editedTo(uri, (t) => t === graph(db, r));
+    };
+    const offers = (want: string) => until("what can be changed", offered, (now) => now === want);
+
+    // A file
+    await session.probe({ action: "click", selector: node("db") });
+    await openDetails(session);
+    await offers("create_if_missing backup_on_open copy_on_open");
+    answer = undefined; // the menu is closed: nothing is written
+    await session.probe({ action: "click", selector: change("copy_on_open") });
+    await until(
+      "asked",
+      async () => asked.join(),
+      (a) => a === "true,not written",
+    );
+    await settled();
+    assert.equal(await textOf(uri), graph("", ""));
+    answer = "true";
+    await set("copy_on_open", { db: ", copy_on_open: true" });
+    await offers("copy_on_open");
+    answer = "not written";
+    await set("copy_on_open", { db: "" });
+    answer = "true";
+    await set("create_if_missing", { db: ", create_if_missing: true" });
+    await offers("create_if_missing backup_on_open");
+    answer = "not written";
+    await set("create_if_missing", { db: "" });
+
+    answer = "true";
+    typed = undefined; // how many are kept is not said: no backups either
+    await session.probe({ action: "click", selector: change("backup_on_open") });
+    await settled();
+    assert.equal(await textOf(uri), graph("", ""));
+    typed = "3";
+    await set("backup_on_open", { db: ", backup_on_open: true, keep: 3" });
+    await offers("create_if_missing backup_on_open keep after_crash");
+    typed = "5";
+    await set("keep", { db: ", backup_on_open: true, keep: 5" });
+    typed = "";
+    await session.probe({ action: "click", selector: change("keep") });
+    await until(
+      "keep stays with the backups",
+      () => session.probe({ action: "text", selector: "#edit-error" }),
+      (t) => /backup_on_open needs keep/.test(String(t)),
+    );
+    answer = "restore_last_clean";
+    await set("after_crash", { db: ", backup_on_open: true, keep: 5, after_crash: restore_last_clean" });
+    await offers("create_if_missing backup_on_open keep after_crash validate");
+    answer = "sample"; // of the package fw_sample
+    const checked = ", backup_on_open: true, keep: 5, after_crash: restore_last_clean, validate: sample";
+    await set("validate", { db: checked });
+    assert.deepEqual(asked, ["not written", "sample"]);
+    answer = "not written";
+    await set("validate", { db: checked.replace(", validate: sample", "") });
+    answer = "sample";
+    await set("validate", { db: checked });
+    answer = "use_as_is"; // no backup is restored: there is none to check
+    await set("after_crash", { db: ", backup_on_open: true, keep: 5" });
+    answer = "restore_last_clean";
+    await set("after_crash", { db: ", backup_on_open: true, keep: 5, after_crash: restore_last_clean" });
+    answer = "sample";
+    await set("validate", { db: checked });
+    answer = "not written"; // no backups: nothing of what was done with them stays
+    await set("backup_on_open", { db: "" });
+    await offers("create_if_missing backup_on_open copy_on_open");
+    await session.setResourceOption("db", "validate"); // asked for by a page that is behind
+    await until(
+      "why not",
+      () => session.probe({ action: "text", selector: "#edit-error" }),
+      (t) => /db's validate: It checks the backup that after_crash: restore_last_clean restores/.test(String(t)),
+    );
+
+    // A shared resource
+    await session.probe({ action: "click", selector: node("r") });
+    await offers("");
+    assert.equal(await count(session, change("validate")), 0, "it is a file's");
+    typed = "data://r.txt";
+    await set("store", { r: ', store: "data://r.txt"' });
+    await offers("create_if_missing backup_on_open");
+    answer = "true";
+    await set("create_if_missing", { r: ', store: "data://r.txt", create_if_missing: true' });
+    typed = "2";
+    await set("backup_on_open", {
+      r: ', store: "data://r.txt", create_if_missing: true, backup_on_open: true, keep: 2',
+    });
+    assert.equal(await count(session, change("max_retained_tiles")), 0);
+    answer = "versioned";
+    await set("policy", {
+      r: ', store: "data://r.txt", create_if_missing: true, backup_on_open: true, keep: 2, policy: versioned',
+    });
+    typed = "64";
+    await set("max_retained_tiles", {
+      r: ', store: "data://r.txt", create_if_missing: true, backup_on_open: true, keep: 2, policy: versioned, max_retained_tiles: 64',
+    });
+    answer = "writer_pref";
+    await set("policy", {
+      r: ', store: "data://r.txt", create_if_missing: true, backup_on_open: true, keep: 2',
+    });
+    typed = "";
+    await set("store", { r: "" });
+    await offers("");
+  });
+
   test("a block's details show its inputs: what gives each, and its queue, which writes queue: and goes back", async () => {
     const input = (name: string, type: string, params: string | null = null) => ({
       ...{ name, type, trigger: "latest", params },
