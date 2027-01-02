@@ -136,6 +136,8 @@ sub: { ros: scan_in, topics: { scan: { topic: /scan, qos: { reliability: best_ef
 
 輸入的 `header.stamp` 為 0 時，框架不會自行改用接收時間，因為這等同於替使用者決定混用兩種時鐘。遇到這種來源時，明確設定 `stamp: header_or_receive`。
 
+`qos` 沒有寫時是 reliable、volatile、深度 10。在 fw editor 中選取這個 block，詳情面板的每個 topic 下面就是這些選項：`stamp`、`reliability`、`depth`、`durability`。選了就寫進圖檔，選回預設值則拿掉。
+
 資料只在 activate 與 deactivate 之間流動，在這之外送達的 ROS 輸入會被拒收。`qos` 為 `durability: transient_local` 的輸入（例如 `tf_in` 的 `/tf_static`），發布者保留的最後幾筆只會在與該發布者初次配對時收到一次。因此它與跨框的 `latest` 輸入一樣，在框 activate 時才訂閱、deactivate 時取消。這樣每次 activate 都會收到這幾筆，即使框 configure 之後過了一段時間才 activate 也一樣。
 
 ### 接收的執行緒
@@ -172,9 +174,9 @@ FW_REGISTER_ROS_SERVICE_IN(nav_reset_in, std_srvs::srv::Trigger, &reset_failed);
 reset: { ros: nav_reset_in, service: { name: /nav/reset, timeout: 2s } }
 ```
 
-ROS service 沒有回報錯誤的通道，所以 `ROS_SERVICE_IN` 可以附帶一個函式，在圖內的呼叫未以 `ok` 結束時填寫回應；沒有這個函式時外部的呼叫者收不到回應，`fw check` 會警告。`service:` 的 `timeout` 對 `ROS_SERVICE_IN` 是必填的；`ROS_SERVICE_OUT` 的逾時與並行數屬於呼叫者的 `CALLS`，不寫在這裡。
+ROS service 沒有回報錯誤的通道，所以 `ROS_SERVICE_IN` 可以附帶一個函式，在圖內的呼叫未以 `ok` 結束時填寫回應；沒有這個函式時外部的呼叫者收不到回應，`fw check` 會警告。`service:` 的 `timeout` 對 `ROS_SERVICE_IN` 是必填的；`max_inflight` 是同時等待回應的外部呼叫的上限，預設 1，超過的以 `busy` 結束。`ROS_SERVICE_OUT` 的這兩項屬於呼叫者的 `CALLS`，不寫在這裡。
 
-TF 的發布使用 `FW_REGISTER_TF_OUTPUT`，輸入為 `geometry_msgs::msg::TransformStamped`；圖上寫 `topics: { 埠: { static: true } }` 時發布到 `/tf_static`。
+TF 的發布使用 `FW_REGISTER_TF_OUTPUT`，輸入為 `geometry_msgs::msg::TransformStamped`、`tf2_msgs::msg::TFMessage`，或以它們為 `.msg` 形式的型別，例如 `fw::TransformStamped`。圖上寫 `topics: { 埠: { static: true } }` 時發布到 `/tf_static`；在 fw editor 的詳情面板選 `/tf` 或 `/tf_static`。
 
 ```cpp
 #include "fw/ros/tf.hpp"

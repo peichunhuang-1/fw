@@ -30,6 +30,8 @@ import {
   outHandle,
   resHandle,
   RESOURCE_IN,
+  ROLES,
+  roleText,
 } from "../shared/tree_data";
 import { INPUT_MODES, queued } from "../shared/tree_inputs";
 import type { KeyLive, NodeLive, TreeLive } from "../shared/tree_live";
@@ -703,13 +705,6 @@ function wireProblem(d: DataModel, c: Connection | Edge): string | null {
   }
   const w = wireOf(c);
   if (!w) return "a port connects to a key (or a resource port to a resource), not to another port";
-  if (w.resource) {
-    const port = d.cards.find((x) => x.id === w.card)?.ports.find((p) => p.name === w.port);
-    const r = d.resources.find((x) => x.name === w.name);
-    return port?.type && r?.type && port.type !== r.type
-      ? `${w.port} is ${port.type}, resource '${w.name}' is ${r.type}`
-      : null;
-  }
   return connectProblem(d, w.card, w.port, w.name);
 }
 
@@ -894,7 +889,7 @@ function DataView({
             const e = "changedTouches" in event ? event.changedTouches[0] : event;
             if (!e) return;
             const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-            host.postMessage({ type: "newKey", path: pathOf(from.nodeId), port, x: at.x, y: at.y });
+            host.postMessage({ type: "newKey", path: pathOf(from.nodeId), port, at: { x: at.x, y: at.y } });
           }}
           onSelectionChange={({ nodes: chosen }) => {
             const ids = new Set(chosen.map((n) => n.id));
@@ -1160,19 +1155,36 @@ function KeyTable({ keys }: { keys: DataKey[] }) {
   );
 }
 
-// A key's role: a change to or from the tree's interface is asked first
-const ROLES: [KeyOrigin, string][] = [
-  ["implicit", "a key of this tree (implicit)"],
-  ["blackboard", "blackboard"],
-  ["inputs", "tree input"],
-  ["outputs", "tree output"],
-];
+// A declared key's type, chosen from fw's types; that of a key nothing declares is that of the ports on it
+function KeyType({ dataKey: key }: { dataKey: DataKey }) {
+  const readOnly = useContext(ReadOnlyContext);
+  const implicit = key.origin === "implicit";
+  return (
+    <div className="tree-field">
+      <span className="tree-field-label">type</span>
+      <button
+        id="field-key-type"
+        type="button"
+        className={`tree-field-input tree-field-pick${key.type === null && !implicit ? " tool-error" : ""}`}
+        disabled={readOnly || implicit}
+        onClick={() => host.postMessage({ type: "keyType", name: key.name })}
+      >
+        {key.type ?? (implicit ? "not known" : "not set")}
+        {!implicit && <Icon name="chevronDown" size={12} />}
+      </button>
+      {implicit && (
+        <span className="tree-field-label">that of the ports connected to it; declared, it has its own</span>
+      )}
+    </div>
+  );
+}
 
 function KeyDetails({ dataKey: key, tree }: { dataKey: DataKey; tree: TreeView }) {
   const users = tree.data.edges.filter((e) => e.source === key.id || e.target === key.id);
   const setPort = (field: PortField) => (v: string | null) =>
     host.postMessage({ type: "setPort", name: key.name, field, value: v });
   const mode = key.mode ?? "latest";
+  const hasInit = key.origin === "blackboard" || (key.origin === "inputs" && mode === "latest");
   return (
     <div className="details tree-details" id="key-details">
       <div className="tree-details-kind">
@@ -1191,26 +1203,7 @@ function KeyDetails({ dataKey: key, tree }: { dataKey: DataKey; tree: TreeView }
         options={ROLES}
         onSet={(v) => host.postMessage({ type: "changeRole", name: key.name, to: v as KeyOrigin })}
       />
-      {key.origin === "blackboard" && (
-        <>
-          <Field
-            id="field-key-type"
-            label="type"
-            value={key.type ?? ""}
-            onSet={(v) => host.postMessage({ type: "setKey", name: key.name, field: "type", value: v })}
-          />
-          <Field
-            id="field-key-init"
-            label="init"
-            value={key.init ?? ""}
-            placeholder="none"
-            onSet={(v) => host.postMessage({ type: "setKey", name: key.name, field: "init", value: v })}
-          />
-        </>
-      )}
-      {(key.origin === "inputs" || key.origin === "outputs") && (
-        <Field id="field-key-type" label="type" value={key.type ?? ""} placeholder="required" onSet={setPort("type")} />
-      )}
+      <KeyType dataKey={key} />
       {key.origin === "inputs" && (
         <>
           <Choose
@@ -1239,16 +1232,16 @@ function KeyDetails({ dataKey: key, tree }: { dataKey: DataKey; tree: TreeView }
               />
             </>
           )}
-          {mode === "latest" && (
-            <Field id="field-key-init" label="init" value={key.init ?? ""} placeholder="none" onSet={setPort("init")} />
-          )}
         </>
       )}
-      {key.origin === "implicit" && (
-        <div className="tree-line">
-          type: {key.type ?? "not known"}
-          {key.inferred ? " (inferred)" : ""}
-        </div>
+      {hasInit && (
+        <Field
+          id="field-key-init"
+          label="init"
+          value={key.init ?? ""}
+          placeholder="none"
+          onSet={(v) => host.postMessage({ type: "setInit", name: key.name, value: v })}
+        />
       )}
       <KeyNumbers name={key.name} />
       <div className="tree-ports">
@@ -1471,12 +1464,14 @@ function Field({
   label,
   value,
   placeholder,
+  focus = false,
   onSet,
 }: {
   id: string;
   label: string;
   value: string;
   placeholder?: string;
+  focus?: boolean; // the focus goes to it as it appears
   onSet: (v: string | null) => void;
 }) {
   const readOnly = useContext(ReadOnlyContext);
@@ -1496,6 +1491,7 @@ function Field({
         value={text}
         placeholder={placeholder}
         readOnly={readOnly}
+        autoFocus={focus}
         onChange={(e) => setText(e.target.value)}
         onBlur={(e) => send(e.currentTarget.value)}
         onKeyDown={(e) => {
@@ -1545,13 +1541,93 @@ function Choose({
   );
 }
 
-// Why a port takes no value
-const PORT_NOTE = {
-  out: "an output writes a key: connect it in the data view",
-  inout: "an inout port reads and writes a key: connect it in the data view",
-  resource: "a resource port names one of the tree's resources: connect it in the data view",
-  in: "",
-} as const;
+// What a port is connected to: one of the tree's keys (a resource port: of its resources), a new one or, for an input, a
+// constant, typed under the menu. What does not fit stays in the menu, greyed, with why. What the file says and the tree
+// does not have is shown too, as an entry of its own.
+const NOTHING = "";
+const CONSTANT = "=";
+const NEW = "+";
+function PortChoice({ node, port: p, data }: { node: TreeNodeView; port: DataPort; data: DataModel }) {
+  const readOnly = useContext(ReadOnlyContext);
+  const [typing, setTyping] = useState(false); // a constant is chosen and not typed yet
+  useEffect(() => setTyping(false), [p.key, p.literal]);
+  const resource = p.dir === "resource";
+  const takesConstant = p.dir === "in" && (p.form === null || p.form === "value");
+  const inFile = p.key ?? (p.literal === null ? NOTHING : takesConstant ? CONSTANT : p.literal);
+  const value = typing ? CONSTANT : inFile;
+  const groups: [string, { name: string; type: string | null }[]][] = resource
+    ? [["resources", data.resources]]
+    : ROLES.map(([origin]) => [roleText(origin), data.keys.filter((k) => k.origin === origin)]);
+  const known =
+    value === NOTHING || value === CONSTANT || groups.some(([, names]) => names.some((k) => k.name === value));
+  const at = { path: node.path, port: p.name };
+  const choose = (v: string) => {
+    setTyping(v === CONSTANT);
+    if (v === NEW) host.postMessage({ type: "newKey", ...at, at: null });
+    else if (v === NOTHING) host.postMessage({ type: "disconnect", ...at });
+    else if (v !== CONSTANT) host.postMessage({ type: "connect", ...at, key: v });
+  };
+  return (
+    <>
+      <label className="tree-field">
+        <span className="tree-field-label">{p.type ? `${p.name}: ${p.type}` : p.name}</span>
+        <select
+          id={`field-port-${p.name}`}
+          className={`tree-field-input${known && !(p.required && value === NOTHING) ? "" : " tool-error"}`}
+          value={value}
+          disabled={readOnly}
+          onChange={(e) => e.target.value !== value && choose(e.target.value)}
+        >
+          {(!p.required || value === NOTHING) && (
+            <option value={NOTHING}>
+              {resource && data.resources.some((r) => r.name === p.name) ? `${p.name}, by its name` : "(not connected)"}
+            </option>
+          )}
+          {takesConstant && <option value={CONSTANT}>a constant</option>}
+          <option value={NEW}>{resource ? "new resource…" : "new key…"}</option>
+          {!known && <option value={value}>{`${value}: not a ${resource ? "resource" : "key"} of this tree`}</option>}
+          {groups.map(
+            ([label, names]) =>
+              names.length > 0 && (
+                <optgroup key={label} label={label}>
+                  {names.map((k) => {
+                    const why = connectProblem(data, node.id, p.name, k.name);
+                    return (
+                      <option
+                        key={k.name}
+                        value={k.name}
+                        disabled={why !== null && k.name !== value}
+                        title={why ?? undefined}
+                      >
+                        {k.type ? `${k.name}: ${k.type}` : k.name}
+                      </option>
+                    );
+                  })}
+                </optgroup>
+              ),
+          )}
+        </select>
+      </label>
+      {value === CONSTANT && (
+        <Field
+          id={`field-const-${p.name}`}
+          label={`${p.name}'s constant`}
+          value={unquote(p.literal ?? "")}
+          placeholder={p.type ?? "a value"}
+          focus={typing}
+          onSet={(v) => host.postMessage({ type: "set", path: node.path, key: p.name, value: v })}
+        />
+      )}
+    </>
+  );
+}
+
+const PORT_GROUPS: [DataPort["dir"], string][] = [
+  ["in", "inputs"],
+  ["out", "outputs"],
+  ["inout", "read and written"],
+  ["resource", "resources"],
+];
 
 const unquote = (t: string): string => {
   if (t.length < 2 || !t.startsWith('"') || !t.endsWith('"')) return t;
@@ -1563,10 +1639,48 @@ const unquote = (t: string): string => {
   }
 };
 
-function Details({ node, builtins }: { node: TreeNodeView; builtins: Map<string, BuiltinView> }) {
+// A built-in node's setting that names no key: true or false by a menu, where its default takes the setting out of the
+// file; the rest typed
+function Setting({
+  param: p,
+  written,
+  onSet,
+}: {
+  param: BuiltinView["params"][number];
+  written: string | null;
+  onSet: (v: string | null) => void;
+}) {
+  const text = unquote(written ?? "");
+  const id = `field-${p.name}`;
+  if (p.form !== "flag")
+    return (
+      <Field
+        id={id}
+        label={p.required ? p.name : `${p.name} (default ${p.default})`}
+        value={text}
+        placeholder={p.form}
+        onSet={onSet}
+      />
+    );
+  const now = text || p.default;
+  return (
+    <Choose
+      id={id}
+      label={p.name}
+      value={now}
+      options={[...new Set(["true", "false", now])].map((v) => [v, v === p.default ? `${v} (default)` : v])}
+      onSet={(v) => onSet(v === p.default ? null : v)}
+    />
+  );
+}
+
+function Details({ node, tree, builtins }: { node: TreeNodeView; tree: TreeView; builtins: Map<string, BuiltinView> }) {
   const set = (key: string, value: string | null) => host.postMessage({ type: "set", path: node.path, key, value });
   const written = new Map(node.settings.map((s) => [s.key, s.text]));
   const b = builtins.get(node.kind);
+  const ports = tree.data.cards.find((c) => c.id === node.id)?.ports ?? [];
+  const own = ports.filter((p) => p.form === null); // a leaf's or SubTree's, not a built-in node's parameters
+  const choice = (p: DataPort) => <PortChoice key={p.name} node={node} port={p} data={tree.data} />;
   return (
     <div className="details tree-details" id="tree-details">
       <div className="tree-details-kind">
@@ -1580,35 +1694,27 @@ function Details({ node, builtins }: { node: TreeNodeView; builtins: Map<string,
         onSet={(v) => set("name", v)}
       />
       <NodeNumbers node={node} />
-      {b?.params.map((p) => (
-        <Field
-          key={p.name}
-          id={`field-${p.name}`}
-          label={p.required ? p.name : `${p.name} (default ${p.default})`}
-          value={unquote(written.get(p.name) ?? "")}
-          placeholder={p.form}
-          onSet={(v) => set(p.name, v)}
-        />
-      ))}
-      {node.ports.length > 0 && (
+      {b?.params.map((p) => {
+        const port = ports.find((x) => x.name === p.name);
+        return port ? (
+          choice(port)
+        ) : (
+          <Setting key={p.name} param={p} written={written.get(p.name) ?? null} onSet={(v) => set(p.name, v)} />
+        );
+      })}
+      {own.length > 0 && (
         <div className="tree-ports">
-          <div className="palette-section">ports: a value, or {"{key}"} to connect</div>
-          {node.ports.map((p) =>
-            p.dir === "in" ? (
-              <Field
-                key={p.name}
-                id={`field-port-${p.name}`}
-                label={`${p.name}: ${p.type}`}
-                value={unquote(p.value ?? "")}
-                placeholder="not connected"
-                onSet={(v) => set(p.name, v)}
-              />
-            ) : (
-              <div key={p.name} className="tree-line" title={PORT_NOTE[p.dir]}>
-                {p.dir} {p.name}: {p.type} {p.value ? `→ ${p.value}` : ""}
-              </div>
-            ),
-          )}
+          {PORT_GROUPS.map(([dir, head]) => {
+            const these = own.filter((p) => p.dir === dir);
+            return (
+              these.length > 0 && (
+                <div key={dir}>
+                  <div className="palette-section">{head}</div>
+                  {these.map(choice)}
+                </div>
+              )
+            );
+          })}
         </div>
       )}
       {!b &&
@@ -2004,7 +2110,7 @@ function App() {
                           setSettingLit(null);
                         }}
                       >
-                        {one && <Details node={one} builtins={builtins} />}
+                        {one && <Details key={one.id} node={one} tree={tree} builtins={builtins} />}
                         {oneKey && <KeyDetails dataKey={oneKey} tree={tree} />}
                         {oneResource && <ResourceDetails resource={oneResource} />}
                         {settingsShown && (

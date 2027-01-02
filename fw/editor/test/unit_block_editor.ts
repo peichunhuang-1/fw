@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultQueue, queueInWords } from "../shared/queues";
+import { stampOriginalNames } from "../shared/spec_edit_model";
 import {
   changeGroup,
   fieldIsNumber,
@@ -38,15 +39,17 @@ import {
   renameInTable,
   toggleCell,
   unusedPorts,
+  withFileHandlers,
   withPeriod,
 } from "../shared/spec_handlers";
+import { forgetKinds, leftByKind, switchSpecKind } from "../shared/spec_kind_change";
 import {
   cleanupSpecForSend,
   leavesAs,
+  nearestPath,
   newPort,
   portNames,
   selectionFromPointer,
-  switchSpecKind,
   withErrorFunction,
   withLeaves,
   withName,
@@ -545,6 +548,86 @@ test("a port left out stays so while another handler has it, or until the user t
   assert.deepEqual(backToOperator(ended, without(ended, "c")).handlers, [{ kind: "eos" }], "the others stay");
 });
 
+// ---- The handlers of a file ----
+
+// A class of a file, as fw spec show gives it: each handler with its method
+const ON_A = { kind: "data", method: "take", triggers: ["a"], uses: [{ port: "b", optional: true }], emits: ["o"] };
+const ON_C = { kind: "data", method: "on_c", triggers: ["c"], emits: ["o"] };
+const ON_EOS = { kind: "eos", method: "finish" };
+const IN_FILE: Spec = stampOriginalNames({ ...TWO, handlers: [ON_A, ON_C, ON_EOS] });
+// As the page changes a file's spec
+const changed = (spec: Spec, change: Spec, file = IN_FILE): Spec =>
+  withFileHandlers(fitHandlers({ ...spec, ...change }), file);
+const withRole = (spec: Spec, port: string, role: string): Spec => ({
+  inputs: (spec.inputs as Spec[]).map((p) => (p.name === port ? { ...p, role } : p)),
+});
+
+test("a file's own handler comes back with what starts it", () => {
+  assert.equal(withFileHandlers(IN_FILE, IN_FILE), IN_FILE, "nothing has gone");
+  const read = changed(IN_FILE, withRole(IN_FILE, "c", "latest"));
+  assert.deepEqual(handlersOf(read), [ON_A, ON_EOS]);
+  assert.deepEqual(handlersOf(changed(read, withRole(read, "c", "trigger"))), [ON_A, ON_EOS, ON_C], "its method too");
+  // A port removed and added again; its own ports may have other names by then, or be gone
+  const inputs = (IN_FILE.inputs as Spec[]).filter((p) => p.name !== "a");
+  const gone = renameInHandlers(
+    changed(IN_FILE, { inputs: inputs.map((p) => (p.name === "b" ? { ...p, name: "gain" } : p)) }),
+    "b",
+    "gain",
+  );
+  const again = changed(gone, { inputs: [...(gone.inputs as Spec[]), { name: "a", type: F64, role: "trigger" }] });
+  assert.deepEqual(handlersOf(again)?.at(-1), { ...ON_A, uses: [{ port: "gain", optional: true }] });
+  const silent = changed(read, { ...withRole(read, "c", "trigger"), outputs: [] });
+  assert.deepEqual(handlersOf(silent)?.at(-1), { kind: "data", method: "on_c", triggers: ["c"] });
+  // One that the user took out stays out, and so does one of a new port that fw names
+  const ended = removeHandler(IN_FILE, TWO_TABLE, row(IN_FILE, TWO_TABLE, "eos"));
+  assert.equal(withFileHandlers(ended, IN_FILE), ended);
+  const more = { inputs: [...(IN_FILE.inputs as Spec[]), { name: "d", type: F64, role: "trigger" }] };
+  assert.deepEqual(handlersOf(changed(IN_FILE, more)), IN_FILE.handlers);
+});
+
+test("a file's period, sync group, device and call bring their handlers back", () => {
+  const tick = { kind: "period", method: "tick", period: 5, catchup: true, emits: ["o"] };
+  const timed: Spec = { ...IN_FILE, handlers: [ON_A, ON_C, tick] };
+  const still = withFileHandlers(withPeriod(timed, undefined), timed);
+  assert.deepEqual(handlersOf(still), [ON_A, ON_C]);
+  const again = withFileHandlers(withPeriod(still, { period: 20 }), timed);
+  assert.deepEqual(handlersOf(again)?.at(-1), { kind: "period", method: "tick", period: 20, emits: ["o"] });
+  assert.equal("period" in again, false, "the period is in its handler");
+
+  const pair = { kind: "sync", method: "on_pair", emits: ["o"] };
+  const synced = { inputs: (IN_FILE.inputs as Spec[]).map((p) => ({ ...p, role: "sync" })) };
+  const group: Spec = { ...IN_FILE, ...synced, handlers: [pair] };
+  const apart = changed(group, { inputs: IN_FILE.inputs }, group);
+  assert.deepEqual(handlersOf(apart), [], "two inputs start it: fw writes their handlers");
+  assert.deepEqual(handlersOf(changed(apart, synced, group)), [pair]);
+
+  const halt = { kind: "safe_stop", method: "halt" };
+  const motor: Spec = { ...IN_FILE, outputs: [{ name: "o", type: F64, device: true }], handlers: [ON_A, ON_C, halt] };
+  const moved = { ...motor, outputs: TWO.outputs, handlers: [ON_A, ON_C] };
+  assert.equal(withFileHandlers(moved, motor), moved);
+  assert.deepEqual(handlersOf(changed(moved, { outputs: motor.outputs }, motor))?.at(-1), halt);
+
+  const replied = { kind: "reply", method: "was_reset", call: "reset" };
+  const calls: Spec = { ...IN_FILE, calls: [{ name: "reset", srv: TRIGGER }], handlers: [ON_A, ON_C, replied] };
+  const quiet = changed(calls, { calls: [] }, calls);
+  assert.deepEqual(handlersOf(quiet), [ON_A, ON_C]);
+  assert.deepEqual(handlersOf(changed(quiet, { calls: calls.calls }, calls))?.at(-1), replied);
+});
+
+test("the one start left in a file whose clauses declare them has a handler: no clause declares operator()'s", () => {
+  const one: Spec = { ...IN_FILE, inputs: (IN_FILE.inputs as Spec[]).slice(1), handlers: [ON_C] };
+  const other = { inputs: [{ name: "z", type: F64, role: "trigger" }, (IN_FILE.inputs as Spec[])[2]] };
+  const all = { uses: [{ port: "b" }], emits: ["o"] };
+  assert.deepEqual(handlersOf(changed(one, other, one)), [{ kind: "data", triggers: ["z"], ...all }]);
+  const timed = withPeriod(changed(one, { inputs: other.inputs.slice(1) }, one), { period: 5 });
+  assert.deepEqual(handlersOf(withFileHandlers(timed, one)), [{ kind: "period", ...all, period: 5 }]);
+  // operator() in the file: its spec names the other handlers only
+  const called: Spec = { ...one, handlers: [ON_EOS] };
+  assert.deepEqual(handlersOf(changed(called, other, called)), [ON_EOS]);
+  const bare = { ...one, handlers: undefined };
+  assert.equal(withFileHandlers(bare, bare), bare);
+});
+
 test("a call that no handler uses: fw says so at its port, and the table says where to tick it", () => {
   const ports = [{ name: "reset", path: "/calls/0" }];
   const problem = { severity: "error", path: "/calls/0", message: "'reset' is used by no handler" } as const;
@@ -580,10 +663,21 @@ test("a problem of a handler selects it by what starts it", () => {
   assert.deepEqual(selectionFromPointer("/handlers/0/uses/0", own), { kind: "handler", key: "data:scan" });
 });
 
+test("a problem goes to the control of what it is of, or of what that is in", () => {
+  const paths = ["/inputs/1/type", "/inputs/1", "/inputs/1/queue", "/inputs/1/queue/depth", "/inputs/11/type", "/name"];
+  assert.equal(nearestPath(paths, "/inputs/1/type/id"), "/inputs/1/type");
+  assert.equal(nearestPath(paths, "/inputs/1/queue/depth"), "/inputs/1/queue/depth");
+  assert.equal(nearestPath(paths, "/inputs/1/queue/policy"), "/inputs/1/queue");
+  assert.equal(nearestPath(paths, "/inputs/1/role"), "/inputs/1");
+  assert.equal(nearestPath(paths, "/inputs/2/type"), undefined);
+  assert.equal(nearestPath(paths, ""), undefined, "of the whole spec: there is no one place");
+});
+
 // ---- What the schema says ----
 
 const ROLES: SchemaProperty = {
   enum: ["trigger", "latest", "sync", "inout"],
+  "x-fw-clause": "trigger, latest, sync, inout",
   "x-fw-values": {
     trigger: { description: "each new value runs a handler", "x-fw-kinds": ["algorithm", "device"] },
     latest: { description: "the newest value" },
@@ -595,7 +689,7 @@ const LIST: SchemaProperty = { type: "array" };
 const SCHEMA: SpecSchema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   "x-fw-version": "1.3",
-  "x-fw-kinds": ["algorithm", "bt_action", "device", "ros_input", "type", "params"],
+  "x-fw-kinds": ["algorithm", "bt_action", "bt_condition", "device", "ros_input", "type", "params", "msg", "enum"],
   $defs: {
     spec: {
       type: "object",
@@ -604,16 +698,39 @@ const SCHEMA: SpecSchema = {
         fw_spec: { type: "string" },
         kind: { type: "string", "x-fw-values": { algorithm: { description: "computes" } } },
         name: { type: "string" },
-        inputs: { ...LIST, "x-fw-kinds": ["algorithm", "bt_action", "device"] },
+        inputs: { ...LIST, "x-fw-kinds": ["algorithm", "bt_action", "bt_condition", "device"] },
         outputs: { ...LIST, "x-fw-kinds": ["algorithm", "bt_action", "device", "ros_input"] },
         resources: { ...LIST, "x-fw-kinds": ["algorithm", "bt_action"] },
         calls: { ...LIST, "x-fw-kinds": ["algorithm"] },
         handlers: { ...LIST, "x-fw-kinds": ["algorithm", "bt_action", "device"] },
         period: { $ref: "#/$defs/period", "x-fw-kinds": ["algorithm", "device"] },
         options: { $ref: "#/$defs/options", "x-fw-kinds": ["algorithm"] },
-        fields: { ...LIST, "x-fw-kinds": ["type", "params"] },
+        fields: { ...LIST, "x-fw-kinds": ["type", "params", "hardware", "msg"] },
         groups: { ...LIST, "x-fw-kinds": ["params"] },
         wire: { $ref: "#/$defs/type", "x-fw-kinds": ["type"], "x-fw-types": { "*": ["message"] } },
+        values: { type: "array", items: { type: "string" }, "x-fw-kinds": ["enum"] },
+      },
+    },
+    field: {
+      type: "object",
+      required: ["name", "type"],
+      properties: {
+        name: { type: "string" },
+        type: { $ref: "#/$defs/field_type" },
+        default: { $ref: "#/$defs/field_value", "x-fw-kinds": ["params"] },
+        init: { $ref: "#/$defs/field_value", "x-fw-kinds": ["type"] },
+        min: { type: "number", "x-fw-kinds": ["params"] },
+        max: { type: "number", "x-fw-kinds": ["params"] },
+        desc: { type: "string", "x-fw-kinds": ["params", "hardware"] },
+        unit: { type: "string", "x-fw-kinds": ["params", "hardware"] },
+        group: { type: "string", "x-fw-kinds": ["params"] },
+      },
+    },
+    group: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        persist: { enum: ["ask", "never"], default: "ask", "x-fw-clause": "PERSIST(ask|never)" },
       },
     },
     period: {
@@ -662,6 +779,7 @@ const SCHEMA: SpecSchema = {
         type: { $ref: "#/$defs/type", "x-fw-values": { "fw/File": { description: "a file" } } },
         access: {
           enum: ["read", "write", "read_write"],
+          "x-fw-clause": "read, write, read_write",
           "x-fw-values": {
             read: { description: "a snapshot" },
             write: {
@@ -743,6 +861,17 @@ test("a menu has what can be chosen there: by kind, by the item itself, and the 
   assert.equal(valueNote(SCHEMA, "resource", "access", "newer"), "");
 });
 
+test("a clause that is its choices names those that can be chosen there, as the menu has them", () => {
+  const clause = (kind: string, object: string, item: Spec, key: string) =>
+    fieldOf(context(kind), object, item, key)?.clause;
+  assert.equal(clause("algorithm", "input", {}, "role"), "trigger, latest, sync");
+  assert.equal(clause("bt_action", "input", {}, "role"), "latest, inout");
+  assert.equal(clause("bt_action", "input", { role: "sync" }, "role"), "latest, inout", "not the one fw refuses");
+  assert.equal(clause("algorithm", "resource", { type: { id: "fw/File" } }, "access"), "read, read_write");
+  assert.equal(clause("algorithm", "resource", { type: F64, access: "read_write" }, "access"), "read, write");
+  assert.equal(clause("params", "group", {}, "persist"), "PERSIST(ask|never)", "any other says what is written");
+});
+
 test("what does not apply is greyed where fw says why, and is not there where it does not", () => {
   const paired = context("algorithm", { inputs: [{ name: "a", role: "sync" }] });
   const slop = (ctx: SpecContext, options: Spec) => fieldOf(ctx, "options", options, "sync_slop");
@@ -793,6 +922,7 @@ test("an item fits after a change of it: a choice that is gone gives way, and wh
   assert.deepEqual(fitItem(alg, "input", watched), watched);
 });
 
+const TRANSFORM = "geometry_msgs/msg/TransformStamped";
 const TYPES: SpecTypeRow[] = [
   { id: "fw/float64", source: "fw", group: "fw", wire: null, tag: "value" },
   { id: "fw/Imu", source: "fw_messages", group: "fw", wire: "sensor_msgs/msg/Imu", tag: "message" },
@@ -800,6 +930,8 @@ const TYPES: SpecTypeRow[] = [
   { id: "pkg/msg/Status", source: "ros", group: "pkg (not built)", wire: "pkg/msg/Status", tag: "message" },
   { id: "pkg/Pose", source: "package", group: "pkg", wire: null, tag: "type" },
   { id: "pkg::Gains", source: "package", group: "pkg", wire: null, tag: "params" },
+  { id: "fw/TransformStamped", source: "fw_messages", group: "fw", wire: TRANSFORM, tag: "message" },
+  { id: TRANSFORM, source: "ros", group: "geometry_msgs", wire: TRANSFORM, tag: "message" },
 ].map((t) => ({ cpp: "", header: "types/pose.hpp", enum: null, ...t }) as SpecTypeRow);
 const SERVICES: SpecServiceRow[] = [
   { id: "std_srvs/srv/Trigger", group: "std_srvs", cpp: "std_srvs::srv::Trigger" },
@@ -809,13 +941,17 @@ const SERVICES: SpecServiceRow[] = [
 test("a type menu has the types its key takes, the project's own first; and what can be made for it", () => {
   const taken = (takes?: string[]) => typesTaken(TYPES, takes).map((t) => t.id);
   assert.equal(taken().length, TYPES.length);
-  assert.deepEqual(taken(["message"]), ["sensor_msgs/msg/Imu", "pkg/msg/Status"]);
-  assert.deepEqual(taken(["wire"]), ["fw/Imu", "sensor_msgs/msg/Imu", "pkg/msg/Status"]);
+  const ros = ["sensor_msgs/msg/Imu", "pkg/msg/Status", TRANSFORM];
+  assert.deepEqual(taken(["message"]), ros);
+  assert.deepEqual(taken(["wire"]), ["fw/Imu", ...ros.slice(0, 2), "fw/TransformStamped", TRANSFORM]);
   assert.deepEqual(taken(["params"]), ["pkg::Gains"]);
   assert.deepEqual(taken(["pkg/Pose"]), ["pkg/Pose"]);
+  assert.deepEqual(taken([TRANSFORM]), ["fw/TransformStamped", TRANSFORM], "what crosses as that .msg is taken too");
   assert.deepEqual(
     ownFirst(TYPES, "pkg").map((t) => t.id),
-    ["pkg/msg/Status", "pkg/Pose", "pkg::Gains", "fw/float64", "fw/Imu", "sensor_msgs/msg/Imu"],
+    ["pkg/msg/Status", "pkg/Pose", "pkg::Gains"].concat(
+      TYPES.flatMap((t) => (t.group.startsWith("pkg") ? [] : [t.id])),
+    ),
   );
   assert.ok(TYPES.every(canInclude));
   const pose = TYPES.find((t) => t.id === "pkg/Pose")!;
@@ -867,6 +1003,133 @@ test("another kind of block keeps the user's ports as that kind can have them, n
   assert.deepEqual(switchSpecKind({ ...timed, kind: "algorithm" }, "device", SCHEMA).period, { period: 5 });
 });
 
+// A spec as its page draws it: without what it keeps of its other kinds
+const drawn = (spec: Spec): Spec => JSON.parse(JSON.stringify(forgetKinds(spec))) as Spec;
+const became = (spec: Spec, ...kinds: SpecKind[]) => kinds.reduce((s, kind) => switchSpecKind(s, kind, SCHEMA), spec);
+
+test("what another kind cannot have is said, and is there again once the kind has it", () => {
+  const dock: Spec = {
+    fw_spec: "1.3",
+    kind: "bt_action",
+    name: "Dock",
+    inputs: [
+      { name: "battery", type: F64, role: "inout" },
+      { name: "pose", type: F64, role: "latest", init: 1 },
+    ],
+    outputs: [
+      { name: "cmd", type: F64 },
+      { name: "status", type: F64 },
+    ],
+  };
+  const asked = became(dock, "bt_condition");
+  assert.deepEqual(drawn(asked), {
+    fw_spec: "1.3",
+    kind: "bt_condition",
+    name: "Dock",
+    inputs: [
+      { name: "battery", type: F64, role: "latest" },
+      { name: "pose", type: F64, role: "latest", init: 1 },
+    ],
+  });
+  assert.deepEqual(leftByKind(asked), ["outputs: cmd, status", "role inout (now latest): battery"]);
+  assert.deepEqual(Object.keys(cleanupSpecForSend(asked, SCHEMA)), ["fw_spec", "kind", "name", "inputs"], "fw's");
+  for (const back of [became(asked, "bt_action"), became(asked, "ros_input", "params", "bt_action")]) {
+    assert.deepEqual(drawn(back), dock);
+    assert.deepEqual(leftByKind(back), []);
+  }
+  // With what has changed since: that is the user's too
+  const [battery, pose] = asked.inputs as Spec[];
+  const changed = {
+    ...asked,
+    name: "Undock",
+    inputs: [
+      { ...pose, init: 2 },
+      { ...battery, type: TRIGGER },
+      { name: "map", type: F64, role: "latest" },
+    ],
+  };
+  assert.deepEqual(drawn(became(changed, "device", "bt_action")), {
+    ...dock,
+    name: "Undock",
+    inputs: [
+      { name: "pose", type: F64, role: "latest", init: 2 },
+      { name: "battery", type: TRIGGER, role: "inout" },
+      { name: "map", type: F64, role: "latest" },
+    ],
+  });
+  assert.deepEqual(leftByKind(forgetKinds(asked)), [], "once it is in a file nothing is left");
+  assert.deepEqual((became(forgetKinds(asked), "bt_action").inputs as Spec[])[0]!.role, "latest");
+});
+
+test("what a kind begins with is not the user's: it is neither taken along nor said", () => {
+  const first = { fw_spec: "1.3", kind: "device", name: "MyDevice", inputs: [], outputs: [{ name: "out", type: F64 }] };
+  assert.deepEqual(leftByKind(became(first, "bt_condition")), []);
+  assert.deepEqual(drawn(became(first, "bt_condition", "device")), first);
+  // One more port, and the one it began with is there too
+  const more = { ...first, outputs: [...first.outputs, { name: "amps", type: F64 }] };
+  assert.deepEqual(leftByKind(became(more, "bt_condition")), ["outputs: out, amps"]);
+  // A trigger is what an input is when nothing is said of it
+  const alg = { ...FUSE, calls: [] };
+  assert.deepEqual(leftByKind(became(alg, "device")), []);
+  assert.deepEqual(leftByKind(became(alg, "bt_condition")), ["outputs: odom", "role trigger (now latest): imu, scan"]);
+});
+
+test("a kind's handlers are its own: they are there again with it, as its ports are then", () => {
+  const ticked = toggleCell(FUSE, FUSE_TABLE, row(FUSE, FUSE_TABLE, "data:imu"), "reset", "uses");
+  const own: Spec = {
+    ...ticked,
+    form: "class",
+    handlers: [...handlersOf(ticked)!, { kind: "period", method: "tick", period: 5, catchup: true }],
+  };
+  const device = became(own, "device");
+  assert.deepEqual([device.handlers, device.form, device.period], [undefined, undefined, { period: 5 }]);
+  assert.deepEqual(leftByKind(device), ["calls: reset", "algorithm's handlers", "period: catchup"]);
+  assert.deepEqual(drawn(became(device, "algorithm")), own);
+  const less = { ...device, outputs: [], period: { period: 7 } };
+  const back = became(less, "algorithm");
+  assert.deepEqual(handlersOf(back), [
+    { kind: "data", triggers: ["imu"], uses: [{ port: "pose" }] },
+    { kind: "period", method: "tick", period: 7, catchup: true },
+  ]);
+  assert.equal(back.period, undefined, "its handler has it");
+  assert.deepEqual(backToOperator(less, back), back, "none of them has just gone");
+});
+
+test("the fields of a struct go along, and come back, as its ports do", () => {
+  const gains: Spec = {
+    fw_spec: "1.3",
+    kind: "params",
+    name: "Gains",
+    fields: [
+      { name: "kp", type: "float64", default: 2, min: 0, max: 5, desc: "proportional gain" },
+      { name: "mode", type: "string", default: "fast", group: "tuning" },
+    ],
+    groups: [{ name: "tuning", persist: "never" }],
+  };
+  const type = became(gains, "type");
+  assert.deepEqual(type.fields, [
+    { name: "kp", type: "float64", init: 2 },
+    { name: "mode", type: "string", init: "fast" },
+  ]);
+  const left = ["groups: tuning", "min: kp", "max: kp", "desc: kp", "group: mode"];
+  assert.deepEqual(leftByKind(type), left, "its default is there: the member's first value");
+  assert.deepEqual((became(gains, "hardware").fields as Spec[])[0], {
+    name: "kp",
+    type: "float64",
+    desc: "proportional gain",
+    unit: "1",
+  });
+  assert.deepEqual(drawn(became(type, "msg", "params")), gains);
+  const set = { ...type, fields: (type.fields as Spec[]).map((f) => ({ ...f, init: undefined })) };
+  assert.equal((became(set, "params").fields as Spec[])[1]!.default, undefined, "a value taken away stays away");
+
+  const mode: Spec = { fw_spec: "1.3", kind: "enum", name: "Mode", values: ["Idle", "Fast"] };
+  assert.deepEqual(leftByKind(became(mode, "msg")), ["values: Idle, Fast"]);
+  assert.deepEqual(drawn(became(mode, "msg", "enum")), mode);
+  const at: Spec = { fw_spec: "1.3", kind: "type", name: "At", fields: [{ name: "at", type: "pkg/Pose" }] };
+  assert.deepEqual(leftByKind(became(at, "params")), ["type pkg/Pose (now float64): at"]);
+});
+
 test("what a type leaves its box as is one choice, and the functions fw writes follow the name", () => {
   const msg = { id: "geometry_msgs/msg/Pose" };
   const pose: Spec = { fw_spec: "1.3", kind: "type", name: "RobotPose", fields: [] };
@@ -912,7 +1175,7 @@ test("the types of a field: those that kind of struct takes, a message by its pa
       .flatMap((g) => g.bases.map((b) => b.base));
   assert.deepEqual(bases("params"), ["pkg::Gains"]);
   assert.deepEqual(bases("hardware"), []);
-  assert.deepEqual(bases("msg"), ["sensor_msgs/Imu", "Status"]);
+  assert.deepEqual(bases("msg"), ["sensor_msgs/Imu", "Status", "geometry_msgs/TransformStamped"]);
   const odd = fieldTypeGroups("msg", [{ ...TYPES.find((t) => t.id === "pkg/msg/Status")!, id: "Status" }], "pkg");
   assert.deepEqual(
     odd.slice(1).flatMap((g) => g.bases.map((b) => b.base)),
@@ -942,14 +1205,17 @@ test("a field keeps what its new type can have, and gets what that needs", () =>
   assert.equal(fieldIsNumber({ type: { cpp: "Eigen::Vector3d" } }), false);
   // The fields of a struct that becomes one of another kind
   const fields = [
-    { name: "at", type: "pkg/Pose", init: 3 },
+    { name: "at", type: "pkg/Pose", init: { cpp: "Pose{1}" } },
     { name: "w", type: "float64[3]", default: [1, 2, 3], group: "g" },
   ];
-  assert.deepEqual(fieldsForKind("params", fields), [
+  assert.deepEqual(fieldsForKind(SCHEMA, "params", fields), [
     { name: "at", type: "float64" },
     { name: "w", type: "float64[3]", default: [1, 2, 3], group: "g" },
   ]);
-  assert.deepEqual(fieldsForKind("type", fields)[0], { name: "at", type: "pkg/Pose" });
+  assert.deepEqual(fieldsForKind(SCHEMA, "type", fields), [
+    { name: "at", type: "pkg/Pose", init: { cpp: "Pose{1}" } },
+    { name: "w", type: "float64[3]", init: [1, 2, 3] },
+  ]);
 });
 
 test("a value is read as it is typed: text is a string field's own, and a list is one once it is whole", () => {

@@ -1,9 +1,9 @@
-"""The editor's group, binding and queue rules decide as fw check does: the cases of
+"""The editor's group, binding, queue and stamp rules decide as fw check does: the cases of
 tests/fixtures/rules (README.md there). For each case fw check --json runs, as the editor runs it (both targets), on
-the graph with the case's group, binding or queue written in. The case is refused when that has an error the graph
-alone does not have, and fw: names a part of it; a queue's has the depth it names. editor/test/unit_rules.ts runs the
-editor's side of the same cases, from fw.json: what fw says of the blocks and of each graph, which this test checks is
-current.
+the graph with the case's group, binding, queue or stamp written in. The case is refused when that has an error the graph
+alone does not have, and fw: names a part of it; a queue's has the depth it names, and a port takes the stamps it names
+and no other. editor/test/unit_rules.ts runs the editor's side of the same cases, from fw.json: what fw says of the blocks
+and of each graph, which this test checks is current.
 
 usage: check_rules.py [--write] <fw> <build dir> <scratch dir> <source dir>
   --write  writes fw.json again: after a change to tests/rules_pkg, to a fixture's graph or to its robot
@@ -82,6 +82,7 @@ r = subprocess.run([fw, "manifest"], capture_output=True, text=True, env=env, ti
 packages = [p for p in json.loads(r.stdout)["packages"] if p["package"] == "fw_rules"]
 check(len(packages) == 1, f"fw manifest has fw_rules: {r.stderr}")
 package = {k: v for k, v in packages[0].items() if k in ("package", "blocks", "params")} if packages else {}
+package["types"] = [{"name": t["name"], "stamped": t["stamped"]} for t in packages[0]["types"]] if packages else []
 for b in package.get("blocks", []):
     b.pop("source", None)
 said = {
@@ -90,6 +91,7 @@ said = {
     "fixtures": {},
 }
 
+STAMPS = ["header", "header_or_receive", "receive", "envelope", "message"]  # all that a graph may write
 cases = 0
 for file in sorted(f for f in os.listdir(fixtures) if f.endswith(".yaml")):
     fixture = yaml.safe_load(pathlib.Path(fixtures, file).read_text())
@@ -99,8 +101,23 @@ for file in sorted(f for f in os.listdir(fixtures) if f.endswith(".yaml")):
     said["fixtures"][file] = {"sim": relative(before["sim"]), "robots": relative(before["robots"])}
     for c in fixture["cases"]:
         what = "{}: {}".format(file, c.get("case"))
-        check(sum(k in c for k in ("group", "bind", "queue")) == 1, f"{what}: a case is a group, a bind or a queue")
+        check(
+            sum(k in c for k in ("group", "bind", "queue", "stamps")) == 1,
+            f"{what}: a case is a group, a bind, a queue or stamps",
+        )
         doc = copy.deepcopy(base)
+        if "stamps" in c:
+            name, port = c["stamps"]["port"].split(".")
+            topics = block(doc, name)["topics"]
+            topic = topics[port]
+            takes = []
+            for stamp in STAMPS:
+                topics[port] = {"topic": topic, "stamp": stamp}
+                if not errors(fw_check(stem + ".case", doc)):
+                    takes.append(stamp)
+            cases += 1
+            check(takes == c["stamps"]["takes"], f"{what}: fw check takes {takes}, not {c['stamps']['takes']}")
+            continue
         if "queue" in c:
             name, port = c["queue"]["port"].split(".")
             if "graph" in c["queue"]:

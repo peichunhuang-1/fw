@@ -24,7 +24,9 @@ import {
   renameInHandlers,
   renameInTable,
   toggleCell,
+  withFileHandlers,
 } from "../shared/spec_handlers";
+import { forgetKinds, leftByKind, switchSpecKind } from "../shared/spec_kind_change";
 import type { PortList, SpecSelection } from "../shared/spec_model";
 import {
   cleanupSpecForSend,
@@ -33,13 +35,13 @@ import {
   formatDurationValue,
   highestSeverity,
   moveItem,
+  nearestPath,
   newPort,
   nextPortName,
   portNames,
   portSource,
   problemsAtPath,
   selectionFromPointer,
-  switchSpecKind,
   TYPE_EDITOR_KINDS,
   typeRowOf,
   withName,
@@ -72,7 +74,7 @@ import type { TableColumn } from "./spec_handlers_table";
 import { HandlersTable } from "./spec_handlers_table";
 import { blockFields, PORT_LIST_OF, SpecPropertyPanel } from "./spec_property_panel";
 import { TypeEditorStage } from "./spec_type_view";
-import { InputPinIcon, OutputPinIcon, SearchableSelect } from "./spec_widgets";
+import { InputPinIcon, OutputPinIcon, RereadTypes, SearchableSelect } from "./spec_widgets";
 import "./spec_editor.css";
 
 interface VsCodeApi {
@@ -114,6 +116,14 @@ async function runSpecProbe(probe: SpecProbe): Promise<unknown> {
       return first && "checked" in first ? (first as HTMLInputElement).checked : null;
     case "disabled":
       return first && "disabled" in first ? (first as HTMLButtonElement).disabled : null;
+    case "focused":
+      return first?.contains(document.activeElement) ?? null;
+    case "width":
+      return first?.offsetWidth ?? null;
+    case "height":
+      return first?.offsetHeight ?? null;
+    case "overflow":
+      return first ? first.scrollWidth - first.clientWidth : null;
     case "click": {
       if (!first) return false;
       first.click();
@@ -276,6 +286,23 @@ function whereOf(sel: SpecSelection, where: Record<string, SourcePos>): SourcePo
   const list: Record<string, string> = { ...PORT_LIST_OF, field: "fields", group: "groups", constant: "constants" };
   const at = "index" in sel ? `/${list[sel.kind] ?? sel.kind}/${sel.index}` : "key" in sel ? `handler:${sel.key}` : "";
   return where[at] ?? where[""] ?? null;
+}
+
+// The keys go to the control that a problem is of (data-path: FieldShell, FieldCell), and it comes into sight
+function focusControl(problem: string) {
+  const fields = Array.from(document.querySelectorAll<HTMLElement>("[data-path]"));
+  const at = nearestPath(
+    fields.map((e) => e.dataset.path ?? ""),
+    problem,
+  );
+  const field = at === undefined ? undefined : fields.find((e) => e.dataset.path === at);
+  field?.scrollIntoView({ block: "nearest" });
+  field?.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
+}
+const askForTypes = () => vscodeApi.postMessage({ type: "refreshTypes" });
+// What is as it was stays the same object: nothing that is drawn of it is drawn again
+function unlessSame<T>(now: T): (was: T) => T {
+  return (was) => (JSON.stringify(was) === JSON.stringify(now) ? was : now);
 }
 
 // ---- The symbol: the block's ports around it ----
@@ -497,6 +524,8 @@ function App() {
   const [paramsYamlCreated, setParamsYamlCreated] = useState<string | null>(null);
 
   const [selection, setSelection] = useState<SpecSelection>({ kind: "block" });
+  const [goTo, setGoTo] = useState<{ problem: string } | null>(null); // the path of the one that was clicked last
+  const [leftSeen, setLeftSeen] = useState(false); // what the last change of kind left out: dismissed
   const [bottomTab, setBottomTab] = useState<"problems" | "preview" | "diff" | "build">("preview");
   const [activePreviewFile, setActivePreviewFile] = useState<string>("");
 
@@ -529,6 +558,11 @@ function App() {
   useEffect(() => {
     readOnlyRef.current = readOnly;
   }, [readOnly]);
+
+  // Once what it is of is selected, and drawn
+  useEffect(() => {
+    if (goTo) focusControl(goTo.problem);
+  }, [goTo]);
 
   // What is here and in no file goes with this page: the extension keeps it
   useEffect(() => {
@@ -667,8 +701,8 @@ function App() {
         setApplyDiffs([]);
         setAppliedInfo({ edited: data.edited, created: data.created, plan: data.plan });
       } else if (data.type === "types") {
-        setTypes(data.types);
-        setServices(data.services);
+        setTypes(unlessSame(data.types));
+        setServices(unlessSame(data.services));
       } else if (data.type === "plugins") {
         setPlugins(data.plugins);
       } else if (data.type === "created") {
@@ -688,7 +722,10 @@ function App() {
             return updated;
           });
         } else {
-          setSaved(sentRef.current);
+          const sent = sentRef.current;
+          const made = sent && forgetKinds(sent);
+          setSaved(made);
+          setSpec((now) => (now === sent ? made : now));
           setCreated(data.result);
           setParamsYamlCreated(null);
         }
@@ -741,13 +778,13 @@ function App() {
           if (!prev) return prev;
           const changed = updater(prev);
           // The handlers of a file are its own: only a new block's go back to fw
-          const next = editMode ? changed : backToOperator(prev, changed);
+          const next = editMode && saved ? withFileHandlers(changed, saved) : backToOperator(prev, changed);
           scheduleCheck(next, schema, false);
           return next;
         });
       }
     },
-    [inSubView, readOnly, editMode, schema, scheduleCheck],
+    [inSubView, readOnly, editMode, saved, schema, scheduleCheck],
   );
 
   const openSubView = (target: SubViewTarget) => {
@@ -914,6 +951,7 @@ function App() {
   const nameProblems = problemsAtPath(problems, "/name");
   const nameSev = highestSeverity(nameProblems);
   const inEdit = editMode && !inSubView; // fw spec apply changes neither the kind, the name nor the form
+  const leftOut = leftSeen ? [] : leftByKind(activeSpec);
   const kindMenu: readonly SpecKind[] = subViewTarget?.kinds ?? (isBlock ? [] : TYPE_EDITOR_KINDS);
   const kindOptions = (kinds: readonly SpecKind[]) =>
     kinds.map((k) => ({ value: k, label: k, note: kindNote(schema, k) }));
@@ -1025,6 +1063,30 @@ function App() {
           )}
         </div>
       )}
+      {leftOut.length > 0 && (
+        <div className="se-banner se-banner-info se-banner-stack" data-testid="left-by-kind">
+          <div className="se-banner-head">
+            <span>
+              Left out: a <b>{kind}</b> cannot have it. Choose the old kind again, and it is back.
+            </span>
+            <button
+              type="button"
+              className="se-btn se-btn-xs"
+              data-testid="left-by-kind-dismiss"
+              onClick={() => setLeftSeen(true)}
+            >
+              Dismiss
+            </button>
+          </div>
+          <div className="se-todo-list">
+            {leftOut.map((line) => (
+              <span key={line} className="se-todo-item">
+                {line}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       {newerMinor && (
         <div className="se-banner se-banner-info" data-testid="newer-minor-banner">
           <span>
@@ -1066,7 +1128,7 @@ function App() {
 
       {/* ---- Top Bar ---- */}
       <div className="se-topbar">
-        <div className="se-top-group">
+        <div className="se-top-group" data-path="/kind">
           <span className="se-top-label">Kind</span>
           {inEdit || kindMenu.length === 1 ? (
             <span className="se-top-fact" data-testid="kind-text" title={kindNote(schema, kind)}>
@@ -1085,6 +1147,7 @@ function App() {
               options={isBlock ? undefined : kindOptions(kindMenu)}
               onChange={(next) => {
                 setActiveSelection({ kind: "block" });
+                setLeftSeen(false);
                 if (!inSubView) {
                   setCreated(null);
                   setParamsYamlCreated(null);
@@ -1096,7 +1159,7 @@ function App() {
           )}
         </div>
 
-        <div className="se-top-group">
+        <div className="se-top-group" data-path="/name">
           <span className="se-top-label">Name</span>
           {inEdit ? (
             <span className="se-top-fact" data-testid="name-text">
@@ -1158,396 +1221,395 @@ function App() {
           </span>
         )}
 
-        <div className="se-top-spacer" />
+        <div className="se-top-actions">
+          {!inSubView && editMode && editTarget ? (
+            <span className="se-target-path" data-testid="target-path" title={editTarget}>
+              {editTarget}
+            </span>
+          ) : derived?.writes && derived.writes.length > 0 ? (
+            <span className="se-target-path" data-testid="target-path" title={derived.writes.join(", ")}>
+              {derived.writes.join(", ")}
+            </span>
+          ) : null}
 
-        {!inSubView && editMode && editTarget ? (
-          <span className="se-target-path" data-testid="target-path" title={editTarget}>
-            {editTarget}
-          </span>
-        ) : derived?.writes && derived.writes.length > 0 ? (
-          <span className="se-target-path" data-testid="target-path" title={derived.writes.join(", ")}>
-            {derived.writes.join(", ")}
-          </span>
-        ) : null}
+          {!inSubView && editMode && sourceFile && (
+            <button
+              type="button"
+              className="se-btn"
+              data-testid="btn-open-source"
+              title={`Open ${sourceFile}:${sourceLine}`}
+              onClick={() => vscodeApi.postMessage({ type: "openSource" })}
+            >
+              Open source
+            </button>
+          )}
 
-        {!inSubView && editMode && sourceFile && (
-          <button
-            type="button"
-            className="se-btn"
-            data-testid="btn-open-source"
-            title={`Open ${sourceFile}:${sourceLine}`}
-            onClick={() => vscodeApi.postMessage({ type: "openSource" })}
-          >
-            Open source
-          </button>
-        )}
-
-        {inSubView ? (
-          <button
-            type="button"
-            className="se-btn se-btn-primary"
-            data-testid="btn-subview-create"
-            disabled={hasErrors || checking || creating}
-            onClick={() => triggerCreate(false)}
-          >
-            {creating ? "Creating…" : "Create & Use"}
-          </button>
-        ) : editMode ? (
-          !isReadOnlyActive && (
+          {inSubView ? (
+            <button
+              type="button"
+              className="se-btn se-btn-primary"
+              data-testid="btn-subview-create"
+              disabled={hasErrors || checking || creating}
+              onClick={() => triggerCreate(false)}
+            >
+              {creating ? "Creating…" : "Create & Use"}
+            </button>
+          ) : editMode ? (
+            !isReadOnlyActive && (
+              <>
+                <button
+                  type="button"
+                  className="se-btn"
+                  data-testid="btn-apply"
+                  disabled={hasErrors || checking || applying || !hasEditChanges}
+                  onClick={() => triggerApply(false)}
+                >
+                  {applying ? "Applying…" : hasEditChanges ? `Apply (${applyDiffs.length})` : "No changes"}
+                </button>
+                <button
+                  type="button"
+                  className="se-btn se-btn-primary"
+                  data-testid="btn-apply-build"
+                  disabled={hasErrors || checking || applying || !hasEditChanges}
+                  onClick={() => triggerApply(true)}
+                >
+                  Apply &amp; Build
+                </button>
+              </>
+            )
+          ) : (
             <>
               <button
                 type="button"
                 className="se-btn"
-                data-testid="btn-apply"
-                disabled={hasErrors || checking || applying || !hasEditChanges}
-                onClick={() => triggerApply(false)}
+                data-testid="btn-create"
+                disabled={hasErrors || checking || creating}
+                onClick={() => triggerCreate(false)}
               >
-                {applying ? "Applying…" : hasEditChanges ? `Apply (${applyDiffs.length})` : "No changes"}
+                {creating ? "Creating…" : "Create"}
               </button>
               <button
                 type="button"
                 className="se-btn se-btn-primary"
-                data-testid="btn-apply-build"
-                disabled={hasErrors || checking || applying || !hasEditChanges}
-                onClick={() => triggerApply(true)}
+                data-testid="btn-create-build"
+                disabled={hasErrors || checking || creating}
+                onClick={() => triggerCreate(true)}
               >
-                Apply &amp; Build
+                Create &amp; Build
               </button>
             </>
-          )
-        ) : (
-          <>
-            <button
-              type="button"
-              className="se-btn"
-              data-testid="btn-create"
-              disabled={hasErrors || checking || creating}
-              onClick={() => triggerCreate(false)}
-            >
-              {creating ? "Creating…" : "Create"}
-            </button>
-            <button
-              type="button"
-              className="se-btn se-btn-primary"
-              data-testid="btn-create-build"
-              disabled={hasErrors || checking || creating}
-              onClick={() => triggerCreate(true)}
-            >
-              Create &amp; Build
-            </button>
-          </>
-        )}
+          )}
+        </div>
       </div>
 
-      {/* ---- Main Workspace ---- */}
-      <div className="se-main">
-        <div className="se-left">
-          <div className={`se-stage${isReadOnlyActive ? " se-readonly-stage" : ""}`}>
-            {!isBlock ? (
-              <TypeEditorStage
-                ctx={ctx}
-                derived={derived}
-                problems={problems}
-                packageName={packageName}
-                types={types}
-                services={services}
-                selection={activeSelection}
-                robotHardware={robotHardware}
-                paramsYaml={
-                  !inSubView && created && kind === "params"
-                    ? {
-                        created: paramsYamlCreated,
-                        onCreate: () =>
-                          vscodeApi.postMessage({
-                            type: "createParamsYaml",
-                            spec: cleanupSpecForSend(activeSpec, schema),
-                          }),
-                      }
-                    : null
-                }
-                onSelect={setActiveSelection}
-                onUpdateSpec={updateActiveSpec}
-              />
-            ) : (
-              <>
-                {/* ---- KiCad-style Symbol Box ---- */}
-                <div className="se-symbol-wrap">
-                  <div className={`se-symbol-box ${activeSelection.kind === "block" ? "selected" : ""}`}>
-                    <div
-                      className="se-symbol-header"
-                      data-testid="symbol-header"
-                      onClick={() => setActiveSelection({ kind: "block" })}
-                    >
-                      <span className="se-symbol-title">{name || "<unnamed>"}</span>
-                      <div className="se-symbol-meta">
-                        {checking && <span className="se-muted se-late">checking…</span>}
-                        <span className="se-pill">{kind}</span>
-                      </div>
-                    </div>
-
-                    <div className="se-symbol-body">
-                      {has("inputs") && (
-                        <Pins {...portActions} list="inputs" ports={portsOf(activeSpec, "inputs")} types={allTypes} />
-                      )}
-                      <div className="se-symbol-core" onClick={() => setActiveSelection({ kind: "block" })}>
-                        <Core ctx={ctx} types={allTypes} />
-                      </div>
-                      {has("outputs") && (
-                        <Pins {...portActions} list="outputs" ports={portsOf(activeSpec, "outputs")} types={allTypes} />
-                      )}
-                    </div>
-
-                    {STRIP_LISTS.some(has) && (
-                      <div className="se-peripherals">
-                        {STRIP_LISTS.filter(has).map((list) => (
-                          <StripGroup key={list} {...portActions} list={list} ports={portsOf(activeSpec, list)} />
-                        ))}
-                      </div>
-                    )}
+      {/* ---- Main: the stage, the drawer and the properties, placed by the page's width ---- */}
+      <div className={`se-main${isBlock ? "" : " se-main-type"}`}>
+        <div className={`se-stage${isReadOnlyActive ? " se-readonly-stage" : ""}`}>
+          {!isBlock ? (
+            <TypeEditorStage
+              ctx={ctx}
+              derived={derived}
+              problems={problems}
+              packageName={packageName}
+              types={types}
+              services={services}
+              selection={activeSelection}
+              robotHardware={robotHardware}
+              paramsYaml={
+                !inSubView && created && kind === "params"
+                  ? {
+                      created: paramsYamlCreated,
+                      onCreate: () =>
+                        vscodeApi.postMessage({
+                          type: "createParamsYaml",
+                          spec: cleanupSpecForSend(activeSpec, schema),
+                        }),
+                    }
+                  : null
+              }
+              onSelect={setActiveSelection}
+              onUpdateSpec={updateActiveSpec}
+            />
+          ) : (
+            <>
+              {/* ---- KiCad-style Symbol Box ---- */}
+              <div className={`se-symbol-box ${activeSelection.kind === "block" ? "selected" : ""}`}>
+                <div
+                  className="se-symbol-header"
+                  data-testid="symbol-header"
+                  onClick={() => setActiveSelection({ kind: "block" })}
+                >
+                  <span className="se-symbol-title">{name || "<unnamed>"}</span>
+                  <div className="se-symbol-meta">
+                    {checking && <span className="se-muted se-late">checking…</span>}
+                    <span className="se-pill">{kind}</span>
                   </div>
                 </div>
 
-                {rows.length === 0 && signatures.length > 0 ? (
-                  <div className="se-section" data-testid="signatures-box">
-                    <div className="se-section-head">
-                      <span>Its function</span>
-                    </div>
-                    <div className="se-sig-list">
-                      {signatures.map((sig) => (
-                        <div key={sig} className="se-sig-line">
-                          {sig}
-                        </div>
-                      ))}
-                    </div>
+                <div className="se-symbol-body">
+                  {has("inputs") && (
+                    <Pins {...portActions} list="inputs" ports={portsOf(activeSpec, "inputs")} types={allTypes} />
+                  )}
+                  <div className="se-symbol-core" onClick={() => setActiveSelection({ kind: "block" })}>
+                    <Core ctx={ctx} types={allTypes} />
                   </div>
-                ) : has("handlers") && (rows.length > 0 || answered) ? (
-                  <HandlersTable
-                    kind={kind}
-                    rows={rows}
-                    brought={bringsHandler(activeSpec)}
-                    hintOf={hintOf}
-                    canAdd={known?.table.canAdd ?? []}
-                    columns={columns}
-                    problems={problems}
-                    schema={schema}
-                    selected={activeSelection.kind === "handler" ? activeSelection.key : null}
-                    readOnly={isReadOnlyActive}
-                    onSelect={(key) => setActiveSelection({ kind: "handler", key })}
-                    onToggle={(row, port, mark) =>
-                      changeHandlers((prev, table) => toggleCell(prev, table, row, port, mark))
-                    }
-                    onAdd={(handlerKind) => {
-                      changeHandlers((prev, table) => addHandler(prev, table, handlerKind));
-                      setActiveSelection({ kind: "handler", key: handlerKind });
-                    }}
-                    onRemove={(row) => {
-                      changeHandlers((prev, table) => removeHandler(prev, table, row));
-                      setActiveSelection({ kind: "block" });
-                    }}
-                  />
-                ) : null}
-              </>
-            )}
-          </div>
+                  {has("outputs") && (
+                    <Pins {...portActions} list="outputs" ports={portsOf(activeSpec, "outputs")} types={allTypes} />
+                  )}
+                </div>
 
-          {/* ---- Bottom Drawer: Problems / Preview / Build ---- */}
-          <div className="se-bottom">
-            <div className="se-tabs">
+                {STRIP_LISTS.some(has) && (
+                  <div className="se-peripherals">
+                    {STRIP_LISTS.filter(has).map((list) => (
+                      <StripGroup key={list} {...portActions} list={list} ports={portsOf(activeSpec, list)} />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {rows.length === 0 && signatures.length > 0 ? (
+                <div className="se-section" data-testid="signatures-box">
+                  <div className="se-section-head">
+                    <span>Its function</span>
+                  </div>
+                  <div className="se-sig-list">
+                    {signatures.map((sig) => (
+                      <div key={sig} className="se-sig-line">
+                        {sig}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : has("handlers") && (rows.length > 0 || answered) ? (
+                <HandlersTable
+                  kind={kind}
+                  rows={rows}
+                  brought={bringsHandler(activeSpec)}
+                  hintOf={hintOf}
+                  canAdd={known?.table.canAdd ?? []}
+                  columns={columns}
+                  problems={problems}
+                  schema={schema}
+                  selected={activeSelection.kind === "handler" ? activeSelection.key : null}
+                  readOnly={isReadOnlyActive}
+                  onSelect={(key) => setActiveSelection({ kind: "handler", key })}
+                  onToggle={(row, port, mark) =>
+                    changeHandlers((prev, table) => toggleCell(prev, table, row, port, mark))
+                  }
+                  onAdd={(handlerKind) => {
+                    changeHandlers((prev, table) => addHandler(prev, table, handlerKind));
+                    setActiveSelection({ kind: "handler", key: handlerKind });
+                  }}
+                  onRemove={(row) => {
+                    changeHandlers((prev, table) => removeHandler(prev, table, row));
+                    setActiveSelection({ kind: "block" });
+                  }}
+                />
+              ) : null}
+            </>
+          )}
+        </div>
+
+        {/* ---- Drawer: Problems / Diff / Preview / Build ---- */}
+        <div className="se-bottom">
+          <div className="se-tabs">
+            <button
+              type="button"
+              className={`se-tab ${bottomTab === "problems" ? "active" : ""}`}
+              data-testid="tab-problems"
+              onClick={() => setBottomTab("problems")}
+            >
+              <span>Problems</span>
+              <span
+                className={`se-tab-count${errors.length > 0 ? " se-tab-count-err" : ""}`}
+                data-testid="problems-count"
+              >
+                {errors.length}E / {warnings.length}W
+              </span>
+            </button>
+            {editMode && !inSubView && !isReadOnlyActive && (
               <button
                 type="button"
-                className={`se-tab ${bottomTab === "problems" ? "active" : ""}`}
-                data-testid="tab-problems"
-                onClick={() => setBottomTab("problems")}
+                className={`se-tab ${bottomTab === "diff" ? "active" : ""}`}
+                data-testid="tab-diff"
+                onClick={() => setBottomTab("diff")}
               >
-                <span>Problems</span>
-                <span
-                  className={`se-tab-count${errors.length > 0 ? " se-tab-count-err" : ""}`}
-                  data-testid="problems-count"
-                >
-                  {errors.length}E / {warnings.length}W
+                <span>Diff</span>
+                <span className="se-tab-count" data-testid="diff-count">
+                  {applyDiffs.length}
                 </span>
               </button>
-              {editMode && !inSubView && !isReadOnlyActive && (
-                <button
-                  type="button"
-                  className={`se-tab ${bottomTab === "diff" ? "active" : ""}`}
-                  data-testid="tab-diff"
-                  onClick={() => setBottomTab("diff")}
-                >
-                  <span>Diff</span>
-                  <span className="se-tab-count" data-testid="diff-count">
-                    {applyDiffs.length}
-                  </span>
-                </button>
-              )}
-              <button
-                type="button"
-                className={`se-tab ${bottomTab === "preview" ? "active" : ""}`}
-                data-testid="tab-preview"
-                onClick={() => setBottomTab("preview")}
-              >
-                <span>Preview</span>
-                <span className="se-tab-count">{previewFiles.length}</span>
-              </button>
-              <button
-                type="button"
-                className={`se-tab ${bottomTab === "build" ? "active" : ""}`}
-                data-testid="tab-build"
-                onClick={() => setBottomTab("build")}
-              >
-                <span>Build</span>
-                <span className="se-tab-count">{derived?.build.length ?? 0}</span>
-              </button>
-            </div>
+            )}
+            <button
+              type="button"
+              className={`se-tab ${bottomTab === "preview" ? "active" : ""}`}
+              data-testid="tab-preview"
+              onClick={() => setBottomTab("preview")}
+            >
+              <span>Preview</span>
+              <span className="se-tab-count">{previewFiles.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`se-tab ${bottomTab === "build" ? "active" : ""}`}
+              data-testid="tab-build"
+              onClick={() => setBottomTab("build")}
+            >
+              <span>Build</span>
+              <span className="se-tab-count">{derived?.build.length ?? 0}</span>
+            </button>
+          </div>
 
-            <div className="se-bottom-body">
-              {bottomTab === "problems" && (
-                <div className="se-problem-list" data-testid="problems-list">
-                  {problems.length === 0 ? (
-                    <div className="se-muted">No problems</div>
-                  ) : (
-                    problems.map((p, i) => (
-                      <div
-                        key={i}
-                        className={`se-problem-item se-problem-item-${p.severity}`}
-                        data-testid={`problem-item-${i}`}
-                        onClick={() => setActiveSelection(selectionFromPointer(p.path, activeSpec))}
-                      >
-                        <span className={`se-problem-sev se-problem-sev-${p.severity}`}>{p.severity}</span>
-                        <span className="se-problem-path">{p.path || "/"}</span>
-                        <span>{p.message}</span>
+          <div className="se-bottom-body">
+            {bottomTab === "problems" && (
+              <div className="se-problem-list" data-testid="problems-list">
+                {problems.length === 0 ? (
+                  <div className="se-muted">No problems</div>
+                ) : (
+                  problems.map((p, i) => (
+                    <div
+                      key={i}
+                      className={`se-problem-item se-problem-item-${p.severity}`}
+                      data-testid={`problem-item-${i}`}
+                      onClick={() => {
+                        setActiveSelection(selectionFromPointer(p.path, activeSpec));
+                        setGoTo({ problem: p.path });
+                      }}
+                    >
+                      <span className={`se-problem-sev se-problem-sev-${p.severity}`}>{p.severity}</span>
+                      <span className="se-problem-path">{p.path || "/"}</span>
+                      <span>{p.message}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {bottomTab === "diff" && editMode && !inSubView && !isReadOnlyActive && (
+              <div data-testid="diff-pane">
+                {pendingRenames.length > 0 && (
+                  <div className="se-rename-strip" data-testid="rename-strip">
+                    <span className="se-field-label">Explicit renames:</span>
+                    {pendingRenames.map((rn) => (
+                      <span key={`${rn.from}->${rn.to}`} className="se-pill">
+                        {rn.from} → {rn.to}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {applyPreviewError ? (
+                  <div className="se-muted">{applyPreviewError}</div>
+                ) : applyDiffs.length === 0 ? (
+                  <div className="se-muted">
+                    {effectiveLevel === "refused"
+                      ? "Cannot apply automatically — no files will be modified"
+                      : hasErrors
+                        ? "Fix errors above to preview cross-file diff"
+                        : "No pending edits (matches source)"}
+                  </div>
+                ) : (
+                  <>
+                    <div className="se-preview-tabs">
+                      {applyDiffs.map((d) => (
+                        <button
+                          key={d.file}
+                          type="button"
+                          className={`se-btn se-btn-xs ${activeDiffFile === d.file ? "se-btn-primary" : ""}`}
+                          data-testid={`diff-file-tab-${d.file}`}
+                          onClick={() => setActiveDiffFile(d.file)}
+                        >
+                          {d.file} {d.kind === "create" ? "(new)" : `(+${d.added} -${d.removed})`}
+                        </button>
+                      ))}
+                    </div>
+                    <pre className="se-code se-diff-code" data-testid="diff-code">
+                      {(applyDiffs.find((d) => d.file === activeDiffFile) ?? applyDiffs[0])?.lines.map((ln, idx) => (
+                        <div key={idx} className={`se-diff-line se-diff-${ln.kind}`}>
+                          {ln.kind === "add"
+                            ? `+ ${ln.text}`
+                            : ln.kind === "del"
+                              ? `- ${ln.text}`
+                              : ln.kind === "hunk"
+                                ? ln.text
+                                : `  ${ln.text}`}
+                        </div>
+                      ))}
+                    </pre>
+                  </>
+                )}
+                {applyPlan && applyPlan.unmodified_notes.length > 0 && (
+                  <div className="se-notes-box" data-testid="unmodified-notes">
+                    <span className="se-field-label">Not modified automatically:</span>
+                    {applyPlan.unmodified_notes.map((n, i) => (
+                      <div key={i} className="se-muted">
+                        • {n}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {bottomTab === "preview" && (
+              <div data-testid="preview-pane">
+                {previewFiles.length === 0 ? (
+                  <div className="se-muted">
+                    {hasErrors ? "Fix errors above to preview generated files" : "No file preview available"}
+                  </div>
+                ) : (
+                  <>
+                    <div className="se-preview-tabs">
+                      {previewFiles.map(([file]) => (
+                        <button
+                          key={file}
+                          type="button"
+                          className={`se-btn se-btn-xs ${activePreviewFile === file ? "se-btn-primary" : ""}`}
+                          onClick={() => setActivePreviewFile(file)}
+                        >
+                          {file}
+                        </button>
+                      ))}
+                    </div>
+                    <pre className="se-code" data-testid="preview-code">
+                      <code>{previewFiles.find(([f]) => f === activePreviewFile)?.[1] ?? ""}</code>
+                    </pre>
+                  </>
+                )}
+              </div>
+            )}
+
+            {bottomTab === "build" && (
+              <div data-testid="build-pane">
+                <div className="se-field">
+                  <span className="se-field-label">Files to write</span>
+                  {derived?.writes.length ? (
+                    derived.writes.map((w) => (
+                      <div key={w} className="se-sig-line">
+                        {w}
                       </div>
                     ))
-                  )}
-                </div>
-              )}
-
-              {bottomTab === "diff" && editMode && !inSubView && !isReadOnlyActive && (
-                <div data-testid="diff-pane">
-                  {pendingRenames.length > 0 && (
-                    <div className="se-rename-strip" data-testid="rename-strip">
-                      <span className="se-field-label">Explicit renames:</span>
-                      {pendingRenames.map((rn) => (
-                        <span key={`${rn.from}->${rn.to}`} className="se-pill">
-                          {rn.from} → {rn.to}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {applyPreviewError ? (
-                    <div className="se-muted">{applyPreviewError}</div>
-                  ) : applyDiffs.length === 0 ? (
-                    <div className="se-muted">
-                      {effectiveLevel === "refused"
-                        ? "Cannot apply automatically — no files will be modified"
-                        : hasErrors
-                          ? "Fix errors above to preview cross-file diff"
-                          : "No pending edits (matches source)"}
-                    </div>
                   ) : (
-                    <>
-                      <div className="se-preview-tabs">
-                        {applyDiffs.map((d) => (
-                          <button
-                            key={d.file}
-                            type="button"
-                            className={`se-btn se-btn-xs ${activeDiffFile === d.file ? "se-btn-primary" : ""}`}
-                            data-testid={`diff-file-tab-${d.file}`}
-                            onClick={() => setActiveDiffFile(d.file)}
-                          >
-                            {d.file} {d.kind === "create" ? "(new)" : `(+${d.added} -${d.removed})`}
-                          </button>
-                        ))}
-                      </div>
-                      <pre className="se-code se-diff-code" data-testid="diff-code">
-                        {(applyDiffs.find((d) => d.file === activeDiffFile) ?? applyDiffs[0])?.lines.map((ln, idx) => (
-                          <div key={idx} className={`se-diff-line se-diff-${ln.kind}`}>
-                            {ln.kind === "add"
-                              ? `+ ${ln.text}`
-                              : ln.kind === "del"
-                                ? `- ${ln.text}`
-                                : ln.kind === "hunk"
-                                  ? ln.text
-                                  : `  ${ln.text}`}
-                          </div>
-                        ))}
-                      </pre>
-                    </>
-                  )}
-                  {applyPlan && applyPlan.unmodified_notes.length > 0 && (
-                    <div className="se-notes-box" data-testid="unmodified-notes">
-                      <span className="se-field-label">Not modified automatically:</span>
-                      {applyPlan.unmodified_notes.map((n, i) => (
-                        <div key={i} className="se-muted">
-                          • {n}
-                        </div>
-                      ))}
-                    </div>
+                    <div className="se-muted">—</div>
                   )}
                 </div>
-              )}
-
-              {bottomTab === "preview" && (
-                <div data-testid="preview-pane">
-                  {previewFiles.length === 0 ? (
-                    <div className="se-muted">
-                      {hasErrors ? "Fix errors above to preview generated files" : "No file preview available"}
-                    </div>
+                <div className="se-field">
+                  <span className="se-field-label">Packages added to CMakeLists.txt / package.xml</span>
+                  {derived?.build.length ? (
+                    derived.build.map((pkg) => (
+                      <div key={pkg} className="se-sig-line">
+                        {pkg}
+                      </div>
+                    ))
                   ) : (
-                    <>
-                      <div className="se-preview-tabs">
-                        {previewFiles.map(([file]) => (
-                          <button
-                            key={file}
-                            type="button"
-                            className={`se-btn se-btn-xs ${activePreviewFile === file ? "se-btn-primary" : ""}`}
-                            onClick={() => setActivePreviewFile(file)}
-                          >
-                            {file}
-                          </button>
-                        ))}
-                      </div>
-                      <pre className="se-code" data-testid="preview-code">
-                        <code>{previewFiles.find(([f]) => f === activePreviewFile)?.[1] ?? ""}</code>
-                      </pre>
-                    </>
+                    <div className="se-muted">None</div>
                   )}
                 </div>
-              )}
-
-              {bottomTab === "build" && (
-                <div data-testid="build-pane">
-                  <div className="se-field">
-                    <span className="se-field-label">Files to write</span>
-                    {derived?.writes.length ? (
-                      derived.writes.map((w) => (
-                        <div key={w} className="se-sig-line">
-                          {w}
-                        </div>
-                      ))
-                    ) : (
-                      <div className="se-muted">—</div>
-                    )}
-                  </div>
-                  <div className="se-field">
-                    <span className="se-field-label">Packages added to CMakeLists.txt / package.xml</span>
-                    {derived?.build.length ? (
-                      derived.build.map((pkg) => (
-                        <div key={pkg} className="se-sig-line">
-                          {pkg}
-                        </div>
-                      ))
-                    ) : (
-                      <div className="se-muted">None</div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* ---- Right Sidebar: Schema-driven Property Panel ---- */}
+        {/* ---- Schema-driven Property Panel ---- */}
         <aside className="se-props" data-testid="property-panel">
           <SpecPropertyPanel
             ctx={ctx}
@@ -1588,6 +1650,8 @@ if (document.body.hasAttribute("data-probe"))
   });
 createRoot(document.getElementById("root")!).render(
   <PageGuard tell={tellError} safe="No file was changed" log="fw">
-    <App />
+    <RereadTypes.Provider value={askForTypes}>
+      <App />
+    </RereadTypes.Provider>
   </PageGuard>,
 );

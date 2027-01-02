@@ -76,8 +76,9 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Statistics and taps | While it runs, select a block to view each port's rate and count and switch taps in the details panel at the top right; hover over a connection to see its rate. A colored connection has dropped data |
 | Parameters and crash records | The parameter panel and crash list in the toolbar |
 | Setting an input's queue | Select the block and change the depth and the policy under **Inputs** in its details panel: this writes `queue:` in the graph, and `Default` takes it out ([Queues](../concepts/algorithm-function.md#queues)) |
+| Setting a ROS topic or service | Select the ROS boundary block: its details panel lists its topics or its service. `Change…` gives another name, and the options are below the name: a topic's `stamp`, `reliability`, `depth` and `durability`; `/tf` or `/tf_static` for a TF output; `timeout` and `max_inflight` for a service called from outside. What is the same as the default is not written in the graph ([ROS topics](../concepts/boxes-ros.md#ros-topics)) |
 | Taking the time from `/clock` | With nothing selected, the **Details** bar reads `Graph`: open it and tick `use_sim_time`. With an mcap driver in the graph it cannot be turned off |
-| Setting a box's threads | Double-click the thread count in the box's header (`2 threads`): it asks for the box's `workers` (empty: 2) |
+| Setting a box's threads | Double-click the thread count in the box's header (`2 threads`; an empty box has `workers` there): it asks for the box's `workers` (empty: 2) |
 | Building | **Build** in the toolbar, or `fw: Build` in the command palette: `colcon build` of the project's package, its output in Output, fw build. A good build says so in a notification that stays until closed. Before the first build the bar above the canvas and the palette offer it too |
 | Exporting the launch file | `fw: Export the launch file` in the command palette |
 
@@ -85,8 +86,9 @@ The canvas and the text are two views of one file; the layout is stored separate
 
 A `*.tree.yaml` opens in a tree tab with two views sharing selection and undo: the **control view** shows the node hierarchy, where nodes can be dragged in from the palette and reordered by dragging; the **data view** shows the wiring between keys and ports. A tree's interface can be edited entirely here:
 
-- "+ input" and "+ output" in the toolbar add external inputs and outputs, asking for the name, type and `mode` in turn.
-- Select a key in the data view and open the **Details** bar at the top right to change its type, `mode`, queue and initial value, or its role (a key within the tree, blackboard, input, output).
+- Select a node and open the **Details** bar at the top right: each of its ports is a menu of the tree's keys (for a resource port, the tree's `resources:`). Those of another type are greyed, and the mouse over one says why. `a constant` takes a value instead, and `new key…` makes a key and connects it.
+- "+ input" and "+ output" in the toolbar add external inputs and outputs, "+ blackboard" a variable of the tree's own. A key that nodes use and the tree does not declare yet is in the menu: choosing it declares it, with the type of the port that uses it; `a new key…` asks for a name and a type. An input's `mode` is asked next.
+- Select a key in the data view and open the **Details** bar to change its name, type, `mode`, queue and initial value, or its role (a key within the tree, blackboard, input, output).
 - With nothing selected, the **Details** bar reads `tick and sync` and opens the tree's `tick` and `sync` settings.
 - `New block…` in the tree tab's palette creates a new BT algorithm: choose its kind, finish it in the [block editor](#the-block-editor), and once built it is in the palette.
 - XML import and export are `fw: Import BehaviorTree.CPP XML...` in the command palette and `fw: Export as BehaviorTree.CPP XML` in the tree tab's "…" menu.
@@ -107,12 +109,13 @@ Blocks and types are created, and existing registrations changed, on one page. W
 | `Edit block…` in a block's right-click menu; `Edit in fw Block Editor` above a registration in the source | An existing block or type |
 
 - **On the left is what is being made**: a block's inputs, outputs, resources, calls and services, or a struct's fields, added and removed there.
-- **The right edits the item selected on the left**: a port, a handler, or the block itself (click its title). A struct's fields are edited in the table on the left; the right has only the settings the table has no room for.
+- **The right edits the item selected on the left**: a port, a handler, or the block itself (click its title). A struct's fields are edited in the table on the left; the right has only the settings the table has no room for. On a narrow page (beside a graph, for example) this part is below the block instead.
+- **The kind can be changed until it is created**: what the new kind has too (the name, ports, fields, descriptions) stays. What it cannot have is listed at the top of the page under `Left out`, and is back once the old kind is chosen again.
 - **Wherever the choices are fixed there is a menu**, with a search bar when it is long. A type's menu lists the types of `fw types`, those of the project that are not built yet too; `New type…` makes one on the spot, and for one not in the list, `C++ type…` takes its C++ name.
 - **What cannot be changed is shown as text**: a type's ID is always `<package>/<Name>`, its namespace the package's, and a file's place follows from the kind and the name.
 - **What is of no use now is greyed**, with the reason beside it: `sync_slop` once `sync_exact` is ticked, for example, or `read_write`, which only a `fw/File` takes.
 - **An input that no other block feeds is marked**: parameters (`params`, from `config://`), the robot's hardware values (`hardware`, from `robot://`), transforms (`TF`, from the built-in `tf_buffer`). **Inputs** in the details panel of the canvas has the same marks. Where a filesystem plugin can read an input's type, its `<prefix>://` is named as well.
-- Below, **Problems** lists errors and warnings, and a click on one goes to its field; **Preview** is the full text of the files to be written; **Build** lists the packages that will be added to `CMakeLists.txt` and `package.xml`.
+- Below (on a wide page, beside the block), **Problems** lists errors and warnings, and a click on one goes to its field; **Preview** is the full text of the files to be written; **Build** lists the packages that will be added to `CMakeLists.txt` and `package.xml`.
 
 With an error, nothing can be created. With warnings only, it can: they are what is not decided yet, which fw writes as names beginning with `TODO_`, to be changed before it compiles. `Create` only writes the files, and for a block asks whether to build; `Create & Build` builds at once. A block created from the canvas is placed in the graph once it is built, and the ROS boundary and an mcap driver ask for their bindings first.
 
@@ -150,6 +153,8 @@ A type can be just a C++ struct. It needs a `.msg` only to cross boxes or to be 
 | Stays in its box | The struct and its registration only |
 | Crosses boxes as a .msg | A TypeAdapter in the header as well: the conversions both ways, to fill in |
 | Stays in its box; a tap records it as a .msg | The `VIEW` function in `types/<snake>.cpp`, which makes that `.msg` from the type, to fill in |
+
+For the last two, choose the `.msg` in the **Message** menu below the choice; until then it is an error.
 
 #### Changing an existing block
 

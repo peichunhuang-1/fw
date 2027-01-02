@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 import { BtXml } from "./bt_xml";
+import { CppCompletion } from "./cpp_completion";
 import { GraphEditor, VIEW_TYPE } from "./graph_editor";
 import type { AssetEntry, LibraryEntry, LibraryNode } from "./library_view";
 import { LibraryView } from "./library_view";
@@ -18,6 +19,7 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
   editor.newProject = new NewProject(context.extension.packageJSON.version);
   editor.trees = new TreeEditor(context, editor);
   editor.btXml = new BtXml(editor);
+  editor.cppCompletion = new CppCompletion(context.workspaceState);
   const specEditor = new SpecEditorManager(context, editor);
   editor.specEditor = specEditor;
   editor.onLibraryAdd = (group, root) => {
@@ -37,6 +39,7 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
   context.subscriptions.push(
     specEditor,
     library,
+    editor.cppCompletion,
     vscode.window.registerTreeDataProvider("fw.library", library),
     vscode.window.registerCustomEditorProvider(VIEW_TYPE, editor, {
       supportsMultipleEditorsPerDocument: true,

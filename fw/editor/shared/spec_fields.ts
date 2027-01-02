@@ -1,7 +1,8 @@
 // A struct's fields: the type of one taken apart for its menus (what it is of, and whether it is one, a list or an array
 // of it), what follows from a change of it, their values as text, and the groups of a FW_PARAMS (no React, no VS Code
 // imports)
-import type { RobotHardwareCandidate, SpecKind, SpecTypeRow } from "./spec_protocol";
+import type { RobotHardwareCandidate, SpecKind, SpecSchema, SpecTypeRow } from "./spec_protocol";
+import { schemaFieldsFor } from "./spec_schema";
 
 type Field = Record<string, unknown>;
 
@@ -165,19 +166,18 @@ export function fitField(kind: SpecKind, field: Field): Field {
   return out;
 }
 
-// The fields of a struct that has become one of another kind
-export function fieldsForKind(kind: SpecKind, fields: readonly Field[]): Field[] {
-  const keys: Partial<Record<SpecKind, string[]>> = {
-    params: ["default", "min", "max", "unit", "desc", "key", "group"],
-    hardware: ["unit", "desc", "key"],
-    type: ["init"],
-  };
+// The fields of a struct that has become one of another kind: each keeps what a field of that kind can have. Its first
+// value is a FW_PARAMS' default, and a type's init.
+export function fieldsForKind(schema: SpecSchema, kind: SpecKind, fields: readonly Field[]): Field[] {
+  const keys = schemaFieldsFor(schema, "field", kind).flatMap(({ name }) => (/^(name|type)$/.test(name) ? [] : [name]));
   return fields.map((f) => {
     const parts = partsOf(f);
     const known = parts && (kind === "msg" ? ROSIDL : PLAIN).includes(parts.base);
-    const kept = known && fieldShapes(kind, parts.base).includes(parts.shape);
-    const out: Field = { name: f.name, type: kind === "type" && f.type ? f.type : kept ? typeText(f) : "float64" };
-    for (const key of keys[kind] ?? []) if (f[key] !== undefined) out[key] = f[key];
+    const kept = (kind === "type" && f.type) || (known && fieldShapes(kind, parts.base).includes(parts.shape));
+    const first = kept ? (f.default ?? f.init) : undefined;
+    const has: Field = { ...f, default: first, init: first };
+    const out: Field = { name: f.name, type: !kept ? "float64" : kind === "type" ? f.type : typeText(f) };
+    for (const key of keys) if (has[key] !== undefined) out[key] = has[key];
     return fitField(kind, out);
   });
 }

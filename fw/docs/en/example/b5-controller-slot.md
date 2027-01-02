@@ -102,9 +102,9 @@ Copy `graphs/drive.graph.yaml` to `graphs/diffbot.graph.yaml` and open it on the
 1. Delete `cmd` (the `/cmd_vel` input): the controller gives the commands now.
 2. Press **New box** and name it `control` (the new box is placed below the others: **Fit View** shows it). Drag `GoToGoal` into it and name it `go`. Drag `goal_in` in too: it asks the topic first (replace the `/goal` in the field with `/goal_pose`), and then you name the block `goal`.
 3. Connect: `odom.pose` → `go.pose`, `goal.goal` → `go.goal`, `go.cmd` → `kinematics.cmd`; `config://go_to_goal.yaml` to `go.params` (right-click the port → **Connect a URI...**, as in B2).
-4. Open the graph as text and add `workers: 1` to the box `control`.
+4. Double-click the thread count in the header of `control` (`2 threads`) and enter `1`: this writes `workers: 1`.
 
-The timestamp of `/goal_pose`: the message RViz's **2D Goal Pose** sends has a `header.stamp`, but one sent by hand with `ros2 topic pub` has 0. In the graph file, write `goal`'s topic in the form below; `header_or_receive` takes the time of arrival when the stamp is 0:
+The timestamp of `/goal_pose`: the message RViz's **2D Goal Pose** sends has a `header.stamp`, but one sent by hand with `ros2 topic pub` has 0. Select `goal`, open **Details** at the top right, and set `stamp` to `header_or_receive`: it takes the time of arrival when the stamp is 0. The graph file then has:
 
 ```yaml
       goal: { ros: goal_in, topics: { goal: { topic: /goal_pose, stamp: header_or_receive } } }

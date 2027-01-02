@@ -271,6 +271,126 @@ def check_lost_inputs():
     check(r.returncode == 0, f"a sync handler without triggers names its group: {r.stdout}")
 
 
+# What fw would write itself in place of these handlers, or not at all: see check_lost_handlers
+GAIN = """#include "fw/fw.hpp"
+
+class Gain {
+public:
+    void open() {}
+    void operator()(const double& a, fw::Optional<double>& y) { y = a; }
+};
+FW_REGISTER_ALGORITHM_CLASS(Gain,
+    INPUTS(("a", double, trigger)),
+    OUTPUTS(("y", double)),
+    ON_CONFIGURE(&Gain::open));
+"""
+BUS = """#include "fw/fw.hpp"
+
+class Bus {
+public:
+    void connect() {}
+    void hang_up() {}
+    void sample(fw::ReadContext& ctx) { ctx.emit("speed", 1.0, ctx.now()); }
+    void send(const double&) {}
+};
+FW_REGISTER_DEVICE(Bus,
+    OUTPUTS(("speed", double)),
+    ON_READ(&Bus::sample),
+    ON(("cmd", double, trigger), &Bus::send),
+    ON_CONFIGURE(&Bus::connect),
+    ON_CLEANUP(&Bus::hang_up));
+"""
+# As fw writes it: nothing of its own
+PLAIN = """#include "fw/fw.hpp"
+
+class Plain {
+public:
+    void on_a(const double& a, fw::Optional<double>& y) { y = a; }
+    void on_b(const double& b, fw::Optional<double>& y) { y = -b; }
+};
+FW_REGISTER_ALGORITHM_CLASS(Plain,
+    OUTPUTS(("y", double)),
+    ON(("a", double, trigger), &Plain::on_a, EMITS("y")),
+    ON(("b", double, trigger), &Plain::on_b, EMITS("y")));
+"""
+
+
+def check_lost_handlers():
+    """A spec that leaves out the file's handlers, where fw would write its own or none: refused, with those to give."""
+    p = make_project("lost_handlers")
+
+    def without(*methods):
+        return lambda spec: spec.update(handlers=[h for h in spec["handlers"] if h["method"] not in methods])
+
+    def none(spec):
+        spec["handlers"] = []
+
+    def unsaid(spec):
+        del spec["handlers"]
+
+    def another_output(spec):
+        unsaid(spec)
+        spec["outputs"].append({"name": "z", "type": {"id": "fw/float64"}})
+
+    def another_name(spec):
+        unsaid(spec)
+        spec["inputs"][0]["name"] = "left"
+
+    on_v = {"kind": "data", "method": "on_v", "triggers": ["v"], "emits": ["out"]}
+    on_stop = {"kind": "emergency", "method": "on_stop", "triggers": ["estop"]}
+    halt = {"kind": "safe_stop", "method": "halt"}
+    sample, send = {"kind": "read", "method": "sample"}, {"kind": "data", "method": "send", "triggers": ["cmd"]}
+    connect, hang_up = {"kind": "configure", "method": "connect"}, {"kind": "cleanup", "method": "hang_up"}
+    opened = {"kind": "configure", "method": "open"}
+    on_a = {"kind": "data", "method": "on_a", "triggers": ["a"], "emits": ["y"]}
+    on_b = {"kind": "data", "method": "on_b", "triggers": ["b"], "uses": [{"port": "gain"}], "emits": ["y", "z"]}
+    plain_b = {"kind": "data", "method": "on_b", "triggers": ["b"], "emits": ["y"]}
+    # A file, what its spec says of its handlers, and those that the problem gives; None: it applies
+    cases = [
+        ("Motor", MOTOR, "no handlers", unsaid, [on_v, on_stop, halt]),
+        ("Motor", MOTOR, "an empty list", none, [on_v, on_stop, halt]),
+        ("Motor", MOTOR, "no handlers, and another output", another_output, [on_v, on_stop, halt]),
+        ("Motor", MOTOR, "none for SAFE_STOP", without("halt"), [on_v, on_stop, halt]),
+        ("Motor", MOTOR, "none for the emergency input, which then commands it", without("on_stop"), None),
+        ("Gain", GAIN, "no handlers", unsaid, [opened]),
+        ("Gain", GAIN, "an empty list, which takes out the one that nothing brings", none, None),
+        ("Bus", BUS, "no handlers", unsaid, [sample, send, connect, hang_up]),
+        ("Bus", BUS, "an empty list", none, [sample, send, connect, hang_up]),
+        ("Bus", BUS, "none for what it reads", without("sample"), [sample, send, connect, hang_up]),
+        ("Bus", BUS, "none at configure and cleanup", without("connect", "hang_up"), None),
+        ("Two", TWO, "no handlers, where fw's own would take other ports", unsaid, [on_a, on_b]),
+        ("Plain", PLAIN, "no handlers, and fw writes the same", unsaid, None),
+        ("Plain", PLAIN, "no handlers, and another output, which fw's own send", another_output, None),
+        ("Plain", PLAIN, "no handlers, and a renamed input", another_name, [{**on_a, "triggers": ["left"]}, plain_b]),
+    ]  # fmt: skip
+    for name, source, what, change, handlers in cases:
+        what = f"{name}'s spec with {what}"
+        path, target = p / f"algorithms/{name.lower()}.cpp", f"algorithms/{name.lower()}.cpp#{name}"
+        path.write_text(source, encoding="utf-8")
+        spec = spec_of(target, p)
+        change(spec)
+        names = ["--rename", "a=left"] if change is another_name else []
+        if handlers is not None:
+            for command in (["check", "--json", "--edit", target], ["apply", target, "--json"]):
+                r = run("spec", *command, *names, cwd=p, stdin=json.dumps(spec))
+                said = json.loads(r.stdout)
+                problem = said["problems"][0] if len(said["problems"]) == 1 else {"path": None, "message": ""}
+                given = json.loads(problem["message"].partition("in handlers: ")[2] or "null")
+                check(
+                    (r.returncode, said["level"], said["todo"], problem["path"], given)
+                    == (1, "refused", [], "/handlers", handlers),
+                    f"{what}: fw spec {command[0]} gives the handlers to keep: {said}",
+                )
+            check(path.read_text(encoding="utf-8") == source, f"{what}: a refused spec changed the file")
+            spec["handlers"] = handlers
+            if change is another_output:  # which one of them has to send
+                spec["handlers"] = [{**on_v, "emits": ["out", "z"]}, on_stop, halt]
+        r = run("spec", "apply", target, "--json", *names, cwd=p, stdin=json.dumps(spec))
+        check(r.returncode == 0, f"{what}: {r.stdout}{r.stderr}")
+        ok, err = compiles(path, p)
+        check(ok, f"{what}: it does not compile: {err}")
+
+
 DRIVE = """#include "fw/fw.hpp"
 
 class Drive {
@@ -350,6 +470,19 @@ def main():
             scaffolded += 1
     cases_count = check_unchanged(proj, "spec_cases")
     print(f"unchanged specs of spec_cases: scaffolded={scaffolded}, checked={cases_count}")
+    # ... nor does the spec that made a block, when it left the handlers to fw
+    with_handlers = ("algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "fs_plugin")
+    for item in json.loads(run("spec", "list", "--json", cwd=proj).stdout)["items"]:
+        made = next((s for s in SPECS if s.get("name") == item["name"] and s["kind"] == item["kind"]), None)
+        if made is None or "handlers" in made or item["kind"] not in with_handlers:
+            continue
+        target = f"{item['file']}#{item['name']}"
+        r = run("spec", "apply", target, "--edits", cwd=proj, stdin=json.dumps({"fw_spec": "1.3", **made}))
+        plan = json.loads(r.stdout)
+        check(
+            (r.returncode, plan["level"], plan["edits"]) == (0, "auto", []),
+            f"{target}: the spec it was made from, without handlers, changes it: {r.stdout}",
+        )
 
     # ---- 3. Direct CLI mode (without --edits) + UTF-8 Chinese comments stays byte-identical ----
     p_utf8 = make_project("utf8_noop")
@@ -1248,6 +1381,15 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         ok, err = compiles(fv_path, p_st)
         check(ok, f"file_validator failed to compile: {err}")
 
+    # ... and a spec that does not name the function keeps the file's, whatever fw would name it
+    fv_before = fv_path.read_text(encoding="utf-8")
+    del fv_spec["function"]
+    sr_fv = run("spec", "apply", f"{fv_rel}#map_v1", "--json", cwd=p_st, stdin=json.dumps(fv_spec))
+    check(
+        json.loads(sr_fv.stdout)["level"] == "auto" and fv_path.read_text(encoding="utf-8") == fv_before,
+        f"a file_validator's function that the spec leaves out stays: {sr_fv.stdout}",
+    )
+
     # 21) fw scaffold --spec - --edits --json --stdin-files: writes nothing, gives the files to create and the build edits
     p_sc = make_project("scaffold_edits_2b3")
     unsaved_cmake = (p_sc / "CMakeLists.txt").read_text(encoding="utf-8") + "\n# unsaved comment\n"
@@ -1283,6 +1425,7 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         check(not (p_sc / "algorithms/ImuNorm/ImuNorm.cpp").exists(), "scaffold --edits must NOT write to disk!")
 
     check_lost_inputs()
+    check_lost_handlers()
     check_stop_outputs()
     finish()
 

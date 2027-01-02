@@ -102,9 +102,9 @@ FW_REGISTER_ALGORITHM_CLASS(GoToGoal,
 1. 刪除 `cmd`（`/cmd_vel` 的輸入）：命令改由控制器給出。
 2. 按 **New box**，名稱 `control`（新的框放在其他框的下方：按 **Fit View** 就看得到）。把 `GoToGoal` 拖進去，命名為 `go`。把 `goal_in` 也拖進去：它先問 topic（把欄位裡的 `/goal` 改成 `/goal_pose`），最後為 block 命名 `goal`。
 3. 拉線：`odom.pose` → `go.pose`、`goal.goal` → `go.goal`、`go.cmd` → `kinematics.cmd`；`go.params` 接 `config://go_to_goal.yaml`（在埠上按右鍵 → **Connect a URI...**，如 B2）。
-4. 以文字開啟圖檔，在 `control` 框加上 `workers: 1`。
+4. 雙擊 `control` 標題列上的執行緒數（`2 threads`），填 `1`：寫入 `workers: 1`。
 
-`/goal_pose` 的時間戳記：RViz 的 **2D Goal Pose** 送出的訊息有 `header.stamp`，但以 `ros2 topic pub` 手動送出時是 0。在圖檔把 `goal` 的 topic 改寫成下面的形式，`header_or_receive` 在 stamp 為 0 時改用收到的時間：
+`/goal_pose` 的時間戳記：RViz 的 **2D Goal Pose** 送出的訊息有 `header.stamp`，但以 `ros2 topic pub` 手動送出時是 0。選取 `goal`，打開右上角的 **Details**，把 `stamp` 選成 `header_or_receive`：stamp 為 0 時改用收到的時間。圖檔裡寫成：
 
 ```yaml
       goal: { ros: goal_in, topics: { goal: { topic: /goal_pose, stamp: header_or_receive } } }

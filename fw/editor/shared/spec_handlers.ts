@@ -2,6 +2,7 @@
 // spec's own over them. The spec holds only the handlers that were changed or added, so a new port, the period and the
 // tree still bring theirs by themselves. The rows of fw's last answer are kept while a check fails: the table does not
 // empty under the user's hands.
+import { computeExplicitRenames } from "./spec_edit_model";
 import type { SpecDerived, SpecHandlerItem, SpecProblem, SpecUseItem } from "./spec_protocol";
 
 type Spec = Record<string, unknown>;
@@ -286,8 +287,7 @@ function portsToTake(spec: Spec): { used: string[]; sent: string[] } {
 
 // ---- A port's name ----
 
-function renamedIn(h: SpecHandlerItem, from: string, to: string): SpecHandlerItem {
-  const name = (p: string) => (p === from ? to : p);
+function withPortNames(h: SpecHandlerItem, name: (port: string) => string): SpecHandlerItem {
   const out: SpecHandlerItem = { ...h };
   if (h.triggers) out.triggers = h.triggers.map(name);
   if (h.uses) out.uses = h.uses.map((u) => ({ ...u, port: name(u.port) }));
@@ -295,6 +295,10 @@ function renamedIn(h: SpecHandlerItem, from: string, to: string): SpecHandlerIte
   if (h.call) out.call = name(h.call);
   if (h.serve) out.serve = name(h.serve);
   return out;
+}
+
+function renamedIn(h: SpecHandlerItem, from: string, to: string): SpecHandlerItem {
+  return withPortNames(h, (p) => (p === from ? to : p));
 }
 
 // The spec's handlers follow a port's new name: port names are unique within a block, and the caller keeps them so
@@ -387,9 +391,9 @@ function leftOut(spec: Spec, h: SpecHandlerItem): string[] {
 
 // The spec after a change of the user's, its one handler fw's operator() again where that is what it comes to: another
 // handler has just gone and this one was not named, its name has just been taken away, or it has every port again. A
-// name the user gave stays, and so does a port left to another handler.
+// name the user gave stays, and so does a port left to another handler. Of a spec of another kind no handler has gone.
 export function backToOperator(before: Spec, spec: Spec): Spec {
-  const h = loneHandler(spec);
+  const h = before.kind === spec.kind ? loneHandler(spec) : undefined;
   if (!h) return spec;
   const others = (ownHandlers(spec) ?? []).filter((x) => x !== h);
   const left = leftOut(spec, h);
@@ -409,6 +413,42 @@ export function operatorHint(spec: Spec, row: HandlerRow): string | null {
   return h.method
     ? "Only this starts the block: clear its name and it is operator(), which takes every port"
     : "Only this starts the block: with every port ticked it is operator()";
+}
+
+// ---- The handlers of a file ----
+
+// Whether a port or the period brings it: fw writes an empty one of its own for it when the spec gives none
+function comesWithPorts(spec: Spec, h: SpecHandlerItem): boolean {
+  if (h.kind === "safe_stop") return portsOf(spec, "outputs").some((p) => p.device);
+  return ["data", "sync", "period", "reply", "serve", "read"].includes(h.kind) && isBrought(spec, h);
+}
+function withMore(spec: Spec, more: readonly SpecHandlerItem[]): Spec {
+  const period = periodOf(spec);
+  const next: Spec = { ...spec, handlers: [...(ownHandlers(spec) ?? []), ...more] };
+  if (!more.some((h) => h.kind === "period")) return fitHandlers(next);
+  delete next.period; // it is in the handler now
+  return fitHandlers(withPeriod(next, period));
+}
+
+// The changed spec of a file. What starts a handler may go and come back (a role, a port, the period): the file's own
+// handler comes back with it, and not an empty one of fw's. And a class whose handlers' clauses declare what starts
+// them has no operator(): the one start left has a handler that the spec gives.
+export function withFileHandlers(spec: Spec, file: Spec): Spec {
+  const files = ownHandlers(file);
+  if (!ownHandlers(spec) || !files) return spec;
+  const now = new Map(computeExplicitRenames(spec).map(({ from, to }) => [from, to]));
+  const has = (x: Spec, key: string) => ownHandlers(x)?.some((h) => handlerKey(h) === key);
+  const back = files
+    .map((h) => withPortNames(h, (port) => now.get(port) ?? port))
+    .filter((h) => !has(spec, handlerKey(h)) && comesWithPorts(spec, h));
+  const next = back.length > 0 ? withMore(spec, back) : spec;
+  const inClauses = files.some((h) => ["data", "sync", "emergency", "period"].includes(h.kind));
+  const lone = inClauses ? loneStart(next) : null;
+  if (lone === null || has(next, lone)) return next;
+  const [kind = "", trigger] = lone.split(":");
+  const { used, sent } = portsToTake(next);
+  const uses = used.map((port) => ({ port }));
+  return withMore(next, [{ kind, ...(trigger && { triggers: [trigger] }), uses, emits: sent }]);
 }
 
 // ---- What fw says of a handler, by its place in the spec's handlers ----

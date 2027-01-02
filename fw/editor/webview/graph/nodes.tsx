@@ -210,8 +210,8 @@ function PortCell({
 }
 
 // Where a block exists, on the block itself: a click goes Both -> Real only -> Sim only -> Both and
-// writes its targets:. Only in a graph with sim:, and not on a block only in the world (it has no kind to run as on the
-// robot).
+// writes its targets:. Not in a sub-graph, which runs in the graph that places it, and not on a block only in the world
+// (it has no kind to run as on the robot).
 const TARGET_STATES: { targets: Target[] | null; label: string; title: string }[] = [
   { targets: null, label: "real+sim", title: "In both targets" },
   { targets: ["real"], label: "real", title: "Only on the robot (targets: [real])" },

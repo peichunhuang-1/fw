@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parse as parseYaml } from "yaml";
+import type { TopicChange } from "../shared/ros_topics";
 import type { EditResult } from "../src/graph_edits";
 import {
   addBlock,
@@ -24,8 +25,10 @@ import {
   setQueue,
   setResourceKey,
   setRosKey,
+  setServiceOption,
   setSimTime,
   setTap,
+  setTopicOptions,
   tapsOf,
 } from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
@@ -474,13 +477,17 @@ resources:
   db: { plugin: "data://db/run.txt", keep: 2 }
 `;
   const g = parseGraph(text, manifest).graph!;
-  assert.deepEqual(g.blocks.find((b) => b.id === "ros")!.ros, [
-    { map: "topics", key: "pose", value: "/nav/pose" },
-    { map: "topics", key: "map", value: null },
-  ]);
+  assert.deepEqual(
+    g.blocks.find((b) => b.id === "ros")!.ros!.map(({ map, key, value }) => [map, key, value]),
+    [
+      ["topics", "pose", "/nav/pose"],
+      ["topics", "map", null],
+    ],
+  );
   assert.deepEqual(g.blocks.find((b) => b.id === "reset")!.ros, [
     { map: "service", key: "name", value: "/nav/reset" },
     { map: "service", key: "timeout", value: null },
+    { map: "service", key: "max_inflight", value: null },
   ]);
   assert.deepEqual(
     parseGraph(text, null).graph!.blocks.find((b) => b.id === "ros")!.ros,
@@ -565,6 +572,134 @@ test("a ROS block's bindings are read, added to and changed in place, in either 
       "      goal:\n        ros: goal_in\n        topics:\n          goal:\n            stamp: receive\n            topic: /g\n",
   );
   assert.deepEqual([...rosBoundOf(text, "goal")!.topics], [["goal", "/g"]]);
+});
+
+test("a ROS topic's options: each as the file writes it, with what applies where it says nothing", () => {
+  const ros = (name: string, kind: string, ports: object, more: object = {}) =>
+    [name, { name, kind, inputs: [], outputs: [], calls: [], serves: [], resources: [], ...ports, ros: more }] as const;
+  const port = (name: string, type: string) => ({ name, type });
+  const manifest = {
+    blocks: new Map([
+      ros("scan_in", "ros_input", { outputs: [port("scan", "sensor/Scan"), port("go", "std/Bool")] }),
+      ros("pose_out", "ros_output", { inputs: [port("pose", "geo/PoseStamped"), port("cmd", "geo/Twist")] }),
+      ros("tf_out", "ros_output", { inputs: [port("base", "geo/Tf")] }, { tf_output: true }),
+      ros(
+        "tf_in",
+        "ros_input",
+        { outputs: [port("tf_static", "tf/TF")] },
+        { defaults: { tf_static: { topic: "/tf_static", qos: { depth: 100, durability: "transient_local" } } } },
+      ),
+    ]),
+    stamped: new Map([
+      ["sensor/Scan", true],
+      ["std/Bool", false],
+      ["geo/PoseStamped", true],
+      ["geo/Twist", false],
+    ]),
+  } as never;
+  const text = `${HEAD}      scan:
+        ros: scan_in
+        topics:
+          scan: { topic: /scan, stamp: header_or_receive, qos: { reliability: best_effort, depth: 5 } }
+          go: /go
+      pose: { ros: pose_out, topics: { pose: /pose, cmd: { topic: /cmd, stamp: odd, qos: { depth: many } } } }
+      tf: { ros: tf_out, topics: { base: { static: true } } }
+      heard: { ros: tf_in }
+`;
+  const shown = (id: string, from = manifest) => parseGraph(text, from).graph!.blocks.find((b) => b.id === id)!.ros!;
+  const nothing = { stamp: null, reliability: null, depth: null, durability: null };
+  const without = { topic: null, reliability: "reliable", depth: 10, durability: "volatile" };
+  assert.deepEqual(shown("scan"), [
+    {
+      map: "topics",
+      key: "scan",
+      value: "/scan",
+      topic: {
+        dir: "in",
+        stamps: ["header", "header_or_receive", "receive"],
+        written: { ...nothing, stamp: "header_or_receive", reliability: "best_effort", depth: 5 },
+        without,
+      },
+    },
+    { map: "topics", key: "go", value: "/go", topic: { dir: "in", stamps: ["receive"], written: nothing, without } },
+  ]);
+  assert.deepEqual(
+    shown("pose").map((n) => [n.topic!.stamps, n.topic!.written.stamp, n.topic!.written.depth]),
+    [
+      [["envelope", "message"], null, null],
+      [["message"], "odd", null],
+    ],
+    "a value that fw does not know is shown as it is",
+  );
+  assert.deepEqual(shown("tf"), [{ map: "topics", key: "base", value: null, tf: { static: true } }]);
+  assert.deepEqual(shown("heard"), [
+    {
+      map: "topics",
+      key: "tf_static",
+      value: null,
+      topic: {
+        dir: "in",
+        stamps: [], // its type is in no package's manifest: nothing is said of its header
+        written: nothing,
+        without: { topic: "/tf_static", reliability: "reliable", depth: 100, durability: "transient_local" },
+      },
+    },
+  ]);
+});
+
+test("a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one", () => {
+  const lines = (...l: string[]) => HEAD + l.map((x) => `      ${x}\n`).join("");
+  const set = (text: string, port: string, change: TopicChange) => ok(setTopicOptions(text, "n", port, change));
+  // Written as its name alone: it becomes a map, and is one from then on
+  const named = lines("n: { ros: scan_in, topics: { scan: /scan, go: /go } }  # kept");
+  let text = set(named, "scan", { stamp: "receive" });
+  assert.equal(text, lines("n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: receive }, go: /go } }  # kept"));
+  text = set(text, "scan", { reliability: "best_effort", depth: 5 });
+  assert.equal(
+    text,
+    lines(
+      "n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: receive, qos: { reliability: best_effort, depth: 5 } }, go: /go } }  # kept",
+    ),
+  );
+  text = set(text, "scan", { stamp: "header_or_receive", depth: null });
+  assert.equal(
+    text,
+    lines(
+      "n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: header_or_receive, qos: { reliability: best_effort } }, go: /go } }  # kept",
+    ),
+  );
+  text = set(text, "scan", { stamp: null, reliability: null, depth: null, durability: null });
+  assert.equal(text, lines("n: { ros: scan_in, topics: { scan: { topic: /scan }, go: /go } }  # kept"));
+  assert.equal(set(named, "scan", { reliability: null }), named, "nothing written to take out");
+  // On lines of its own
+  const block = ["n:", "  ros: scan_in", "  topics:", "    scan:", "      topic: /scan   # the front one"];
+  text = set(lines(...block), "scan", { durability: "transient_local", depth: 1 });
+  assert.equal(text, lines(...block, "      qos:", "        depth: 1", "        durability: transient_local"));
+  assert.equal(set(text, "scan", { durability: null, depth: null }), lines(...block));
+  // A TF output's port names no topic: it is written for static: alone
+  const tf = lines("n: { ros: tf_out }", "m: { algorithm: X }");
+  text = set(tf, "base", { static: true });
+  assert.equal(text, lines("n: { ros: tf_out, topics: { base: { static: true } } }", "m: { algorithm: X }"));
+  assert.equal(set(text, "base", { static: null }), tf);
+  text = set(text, "arm", { static: true });
+  assert.equal(
+    set(text, "base", { static: null }),
+    lines("n: { ros: tf_out, topics: { arm: { static: true } } }", "m: { algorithm: X }"),
+  );
+  assert.match((setTopicOptions(named, "n", "scan", { depth: 0 }) as { error: string }).error, /1 or more/);
+  assert.match((setTopicOptions(named, "x", "scan", { depth: 2 }) as { error: string }).error, /no block 'x'/);
+
+  // A service's: in its map, and service: goes with its last one
+  const service = lines("n: { ros: reset_in, service: { name: /reset } }");
+  const option = (t: string, key: "timeout" | "max_inflight", value: string | null) =>
+    ok(setServiceOption(t, "n", key, value));
+  text = option(option(service, "timeout", "2s"), "max_inflight", "4");
+  assert.equal(text, lines("n: { ros: reset_in, service: { name: /reset, timeout: 2s, max_inflight: 4 } }"));
+  text = option(text, "timeout", "500ms");
+  assert.equal(
+    option(text, "max_inflight", null),
+    lines("n: { ros: reset_in, service: { name: /reset, timeout: 500ms } }"),
+  );
 });
 
 test("what an mcap driver plays is read and changed in place: one recording or several, however it is written", () => {

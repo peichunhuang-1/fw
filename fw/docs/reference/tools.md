@@ -76,8 +76,9 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 統計與 tap | 執行中點選 block，在右上的詳情面板查看各埠的速率與筆數並開關 tap；滑鼠停在連線上可看它的速率。連線變色表示丟過資料 |
 | 參數與崩潰紀錄 | 工具列的參數面板與崩潰清單 |
 | 設定輸入的佇列 | 選取 block，在詳情面板的 **Inputs** 修改深度與策略：寫入圖的 `queue:`，`Default` 將它移除（[佇列](../concepts/algorithm-function.md#佇列)） |
+| 設定 ROS 的 topic 與 service | 選取 ROS 邊界 block：詳情面板列出它的 topic 或 service，`Change…` 改名稱，選項在名稱下面：topic 的 `stamp`、`reliability`、`depth`、`durability`；TF 輸出的 `/tf` 或 `/tf_static`；由外部呼叫的 service 的 `timeout` 與 `max_inflight`。和預設值相同的不寫進圖檔（[ROS topic](../concepts/boxes-ros.md#ros-topic)） |
 | 使用 `/clock` 的時間 | 不選取任何東西時，**Details** 列寫著 `Graph`：打開它，勾選 `use_sim_time`。圖上有 mcap driver 時不能關掉 |
-| 設定框的執行緒 | 雙擊框標題列上的執行緒數（`2 threads`）：詢問框的 `workers`（留空：2） |
+| 設定框的執行緒 | 雙擊框標題列上的執行緒數（`2 threads`；空的框寫著 `workers`）：詢問框的 `workers`（留空：2） |
 | 建置 | 工具列的 **Build**，或命令面板的 `fw: Build`：對專案的套件執行 `colcon build`，輸出在 Output 的 fw build。建置成功時會跳出通知，直到手動關閉。第一次建置之前，畫布上方的提示列與 palette 也提供這個按鈕 |
 | 匯出 launch 檔 | 命令面板的 `fw: Export the launch file` |
 
@@ -85,8 +86,9 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 
 `*.tree.yaml` 以樹分頁開啟，有兩種視圖並共用選取與復原：**控制視圖**顯示節點的階層，可從面板拖入節點、拖動以調整順序；**資料視圖**顯示鍵與埠之間的接線。樹的介面可以完全在此編輯：
 
-- 工具列的「+ input」「+ output」新增對外的輸入與輸出，依序詢問名稱、型別與 `mode`。
-- 在資料視圖選取一個鍵，點開右上角的 **Details** 列，修改它的型別、`mode`、佇列、初值，或變更它的角色（樹內的鍵、blackboard、輸入、輸出）。
+- 選取一個節點，點開右上角的 **Details** 列：它的每個埠是一個選單，列出樹的鍵（資源埠列出樹的 `resources:`），型別不合的變灰，滑鼠移上去寫出原因。`a constant` 改填一個常數，`new key…` 當場建立一個鍵並接上。
+- 工具列的「+ input」「+ output」新增對外的輸入與輸出，「+ blackboard」新增樹自己的變數。節點已經用到、樹還沒有宣告的鍵列在選單上，選了就宣告它，型別和用它的埠相同；`a new key…` 則詢問名稱與型別。輸入接著詢問 `mode`。
+- 在資料視圖選取一個鍵，點開 **Details** 列，修改它的名稱、型別、`mode`、佇列與初值，或變更它的角色（樹內的鍵、blackboard、輸入、輸出）。
 - 未選取任何東西時，**Details** 列寫著 `tick and sync`，點開是這棵樹的 `tick` 與 `sync` 設定。
 - 樹分頁面板的 `New block…` 建立新的 BT algorithm：選擇它的種類，在[區塊編輯器](#區塊編輯器)完成，建置後即出現在面板上。
 - XML 的匯入與匯出分別在命令面板的 `fw: Import BehaviorTree.CPP XML...` 與樹分頁「…」選單的 `fw: Export as BehaviorTree.CPP XML`。
@@ -107,12 +109,13 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | block 右鍵的 `Edit block…`；原始碼中註冊上方的 `Edit in fw Block Editor` | 既有的 block 或型別 |
 
 - **左側是要建立的東西**：block 的輸入、輸出、資源、呼叫與服務，或結構的欄位，在此加入與移除。
-- **右側編輯左側選取的那一項**：一個埠、一個 handler，或 block 本身（點它的標題）。結構的欄位直接在左側的表格編輯，右側只有表格放不下的設定。
+- **右側編輯左側選取的那一項**：一個埠、一個 handler，或 block 本身（點它的標題）。結構的欄位直接在左側的表格編輯，右側只有表格放不下的設定。頁面窄的時候（例如和圖並排），這一塊移到 block 的下方。
+- **建立之前可以換種類**：新的種類也有的（名稱、埠、欄位、說明）留著；不能有的列在頁面上方的 `Left out`，換回原來的種類就回來。
 - **選項固定的都是選單**，較長的附搜尋列。型別選單列出 `fw types` 的型別，包含專案裡尚未建置的；`New type…` 當場建立一個，清單上沒有的以 `C++ type…` 寫出 C++ 名稱。
 - **不能改的只以文字顯示**：型別 ID 一律是 `<套件>/<名稱>`，命名空間一律是套件的，檔案的位置由種類與名稱決定。
 - **現在用不到的變灰**，旁邊寫原因：例如 `sync_exact` 勾選後的 `sync_slop`，或只有 `fw/File` 能選的 `read_write`。
 - **不由其他 block 供應的輸入有標記**：參數（`params`，來自 `config://`）、機器人的硬體數值（`hardware`，來自 `robot://`）、座標轉換（`TF`，來自內建的 `tf_buffer`）。畫布上詳情面板的 **Inputs** 用同樣的標記。有 filesystem plugin 能讀出某個輸入的型別時，也寫出它的 `<前綴>://`。
-- 下方的 **Problems** 列出錯誤與警告，點一則即跳到它的欄位；**Preview** 是將寫出的檔案全文；**Build** 列出將補進 `CMakeLists.txt` 與 `package.xml` 的套件。
+- 下方（很寬的頁面上是 block 的旁邊）的 **Problems** 列出錯誤與警告，點一則即跳到它的欄位；**Preview** 是將寫出的檔案全文；**Build** 列出將補進 `CMakeLists.txt` 與 `package.xml` 的套件。
 
 有錯誤時不能建立。只有警告時可以：那是還沒決定的部分，fw 寫成 `TODO_` 開頭的名稱，修改後才能編譯。`Create` 只寫檔，是 block 時再詢問是否建置；`Create & Build` 直接建置。從畫布建立的 block 建置成功後放進圖裡，ROS 邊界與 mcap driver 先詢問它們的綁定。
 
@@ -150,6 +153,8 @@ algorithm 中自己出現的 handler 使用每個 `latest` 輸入與資源，也
 | Stays in its box | 只有結構與註冊 |
 | Crosses boxes as a .msg | 標頭裡再加上 TypeAdapter：兩個方向的轉換函式，內容待填 |
 | Stays in its box; a tap records it as a .msg | `types/<snake>.cpp` 裡的 `VIEW` 函式，由型別算出那個 `.msg`，內容待填 |
+
+後兩項接著在下面的 **Message** 選單選那個 `.msg`；選了之前是錯誤。
 
 #### 修改既有的 block
 

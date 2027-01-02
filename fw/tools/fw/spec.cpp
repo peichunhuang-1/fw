@@ -230,6 +230,7 @@ const std::vector<std::string> kKinds = {
 // "*=params". why: "<one of when's keys>=<text>", why it does not apply where that one does not hold: the editor shows
 // it greyed there, with the text, as x-fw-why says; without it, it is not shown. What they say is for the editor to
 // offer; the rules are in scaffold_block.cpp, and check_fw_spec.py holds the two together.
+// by_default: the value fw takes when none is given, where a menu has it among the others.
 struct Key {
     const char* object;
     const char* name;
@@ -241,6 +242,7 @@ struct Key {
     const char* when = "";
     const char* types = "";
     const char* why = "";
+    const char* by_default = "";
 };
 const Key kKeys[] = {
     {"spec", "fw_spec", "string", "*", "", "the version the spec is written in, major.minor", true},
@@ -306,8 +308,7 @@ const Key kKeys[] = {
     {"input", "type", "type", "", "the port's type", "the type it reads", false, "",
      "ros_output=wire;tf_output=geometry_msgs/msg/TransformStamped|tf2_msgs/msg/TFMessage"},
     {"input", "role", "enum:trigger|latest|sync|inout", "algorithm,bt_action,bt_stateful,bt_condition,device",
-     "trigger, latest, sync, inout",
-     "trigger: runs it; latest: the newest value; sync: paired by time; inout: a BT leaf's", false},
+     "trigger, latest, sync, inout", "how the block takes its values", false},
     {"input", "queue", "object:queue", "algorithm,fs_plugin", "QUEUE(n, policy)", "its queue", false,
      "role=trigger|sync"},
     {"input", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", false,
@@ -330,8 +331,7 @@ const Key kKeys[] = {
 
     {"resource", "name", "string", "", "the port's name", "the port's name", true},
     {"resource", "type", "type", "", "the resource's type", "the resource's type", false},
-    {"resource", "access", "enum:read|write|read_write", "", "read, write, read_write",
-     "read with others, write alone; read_write is a fw::File's", false},
+    {"resource", "access", "enum:read|write|read_write", "", "read, write, read_write", "how the block uses it", false},
     {"resource", "nonblocking", "boolean", "", "NONBLOCKING", "read without waiting for a writer", false,
      "access=read;type/id=!fw/File"},
 
@@ -403,7 +403,8 @@ const Key kKeys[] = {
     {"field", "group", "string", "params", "GROUP(\"g\", ...)", "its group", false},
 
     {"group", "name", "string", "", "GROUP(\"g\", ...)", "the group's name", true},
-    {"group", "persist", "enum:ask|never", "", "PERSIST(ask|never)", "whether a change is offered to be kept", false},
+    {"group", "persist", "enum:ask|never", "", "PERSIST(ask|never)", "whether a change is offered to be kept", false,
+     "", "", "", "ask"},
     {"group", "apply_immediate", "boolean", "", "APPLY(immediate)", "a proposal applies at once", false},
 
     {"view", "msg", "type", "", "VIEW(msg, ...)", "the .msg a tap records", true, "", "*=message"},
@@ -539,6 +540,7 @@ std::string schema_property(const Key& k) {
     if (k.when[0] != '\0') s += ",\"x-fw-when\":" + when_json(k.when);
     if (k.why[0] != '\0') s += ",\"x-fw-why\":" + why_json(k.why);
     if (k.types[0] != '\0') s += ",\"x-fw-types\":" + when_json(k.types);
+    if (k.by_default[0] != '\0') s += ",\"default\":" + json_string(k.by_default);
     std::vector<std::string> values;
     for (const auto& x : kValues)
         if (std::string(x.object) == k.object && std::string(x.name) == k.name)
@@ -661,16 +663,16 @@ struct Reader {
                 return fail(path, fmt("'%s' is missing", k.name));
         return true;
     }
-    // A type: its ID, and its spelling (cpp) where a key takes one: written as it is
-    bool type(const Json& n, const std::string& path, std::string& id, std::string* cpp = nullptr,
-              const char* why_id = nullptr) {
+    // A type: its ID, and its spelling (cpp) where a key takes one: written as it is. what: to be chosen
+    bool type(const Json& n, const std::string& path, const std::string& what, std::string& id,
+              std::string* cpp = nullptr, const char* why_id = nullptr) {
         if (!keys(n, "type", path)) return false;
         if (has(n, "cpp") && !cpp)
             return fail(path + "/cpp", fmt("fw writes %s's C++ itself: give its ID only", why_id ? why_id : "it"));
         if (has(n, "cpp") && !spelling(member(n, "cpp"), path + "/cpp", *cpp)) return false;
         if (!has(n, "id") && !(cpp && has(n, "cpp"))) return fail(path, "a type is given by its ID ('id')");
         if (has(n, "id") && !string(member(n, "id"), path + "/id", id)) return false;
-        if (has(n, "id") && id.empty()) return fail(path + "/id", "no type is given: its ID is empty");
+        if (has(n, "id") && id.empty()) return fail(path + "/id", fmt("choose %s: its ID is empty", what.c_str()));
         return true;
     }
     // A C++ spelling of a type: one line, no ; or braces, which would end the declaration it goes in
@@ -740,7 +742,8 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
                            fmt("port '%s' is given twice: a block's ports have names of their own", out.name.c_str()));
         names.push_back(out.name);
         out.path = at;
-        return !has(p, "type") || rd.type(member(p, "type"), at + "/type", out.type, &out.cpp);
+        return !has(p, "type") ||
+               rd.type(member(p, "type"), at + "/type", find_key(object, "type")->doc, out.type, &out.cpp);
     };
     if (!rd.each(find_member(doc, "inputs"), "/inputs", [&](const Json& p, const std::string& at) {
             ScaffoldPort in;
@@ -812,7 +815,7 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
                            fmt("port '%s' is given twice: a block's ports have names of their own", c.name.c_str()));
         names.push_back(c.name);
         c.path = at;
-        return rd.type(member(p, "srv"), at + "/srv", c.srv, &c.srv_cpp);
+        return rd.type(member(p, "srv"), at + "/srv", find_key(object, "srv")->doc, c.srv, &c.srv_cpp);
     };
     if (!rd.each(find_member(doc, "calls"), "/calls", [&](const Json& p, const std::string& at) {
             CallPort c;
@@ -993,7 +996,8 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
     }
     // A ROS service's .srv, and ROS_SERVICE_IN's function that answers a call that does not end ok
     if (has(doc, "srv")) {
-        if (!rd.type(member(doc, "srv"), "/srv", r.srv, nullptr, "a ROS service's .srv")) return false;
+        if (!rd.type(member(doc, "srv"), "/srv", find_key("spec", "srv")->doc, r.srv, nullptr, "a ROS service's .srv"))
+            return false;
         r.srv_path = "/srv/id";
     }
     if (has(doc, "on_error")) {
@@ -1004,11 +1008,13 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
                                r.on_error.c_str()));
     }
     if (has(doc, "params") && r.kind == "fs_plugin") {  // a filesystem plugin's PARAMS(T), beside its write ports
-        if (!rd.type(member(doc, "params"), "/params", r.plugin_params, &r.plugin_params_cpp)) return false;
+        if (!rd.type(member(doc, "params"), "/params", find_key("spec", "params")->doc, r.plugin_params,
+                     &r.plugin_params_cpp))
+            return false;
         r.plugin_params_path = "/params/id";
     } else if (has(doc, "params")) {  // a driver's PARAMS(T): fw scaffold's input params
         std::string id, cpp;
-        if (!rd.type(member(doc, "params"), "/params", id, &cpp)) return false;
+        if (!rd.type(member(doc, "params"), "/params", find_key("spec", "params")->doc, id, &cpp)) return false;
         r.inputs.insert(r.inputs.begin(), scaffold_port("params", id, "", "/params"));
         r.inputs.front().cpp = cpp;
     }
@@ -1187,7 +1193,7 @@ bool read_struct(Reader& rd, const Json& doc, StructRequest& r) {
             // Its type: a FieldType, or {id, cpp} with the file's spelling, written as it is
             std::string type_at = at + "/type";
             if (member(p, "type").is_object()) {
-                if (!rd.type(member(p, "type"), type_at, f.type, &f.cpp)) return false;
+                if (!rd.type(member(p, "type"), type_at, "the member's type", f.type, &f.cpp)) return false;
                 if (!f.type.empty()) type_at += "/id";
             } else if (!rd.string(member(p, "type"), type_at, f.type)) {
                 return false;
@@ -1320,7 +1326,8 @@ bool read_struct(Reader& rd, const Json& doc, StructRequest& r) {
     if (const Json* vp = find_member(doc, "view")) {
         const Json& v = *vp;
         if (!rd.keys(v, "view", "/view") ||
-            !rd.type(member(v, "msg"), "/view/msg", r.view_msg, nullptr, "a view's .msg") ||
+            !rd.type(member(v, "msg"), "/view/msg", find_key("view", "msg")->doc, r.view_msg, nullptr,
+                     "a view's .msg") ||
             !rd.string(member(v, "fn"), "/view/fn", r.view_fn))
             return false;
         r.view_path = "/view";
@@ -1350,7 +1357,8 @@ bool read_struct(Reader& rd, const Json& doc, StructRequest& r) {
         if (r.values.empty() || r.values.size() > 24) return rd.fail("/values", "FW_ENUM takes 1 to 24 names");
     }
     if (has(doc, "wire")) {
-        if (!rd.type(member(doc, "wire"), "/wire", r.to, nullptr, "a wire .msg")) return false;
+        if (!rd.type(member(doc, "wire"), "/wire", find_key("spec", "wire")->doc, r.to, nullptr, "a wire .msg"))
+            return false;
         r.to_path = "/wire/id";
     }
     if (has(doc, "adapter")) {
@@ -2062,6 +2070,7 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
     if (!r.plugin_params.empty() || !r.plugin_params_cpp.empty()) v.params = {r.plugin_params, r.plugin_params_cpp};
     v.options = r.options;
     v.handlers = r.handlers;  // as scaffold_block resolved them
+    v.handlers_given = r.handlers_given;
     return v;
 }
 
@@ -2400,8 +2409,7 @@ int spec(int argc, char** argv) {
             out.problem = why;
             edit_plan.level = "refused";
         } else {
-            block.edit_mode = structure.edit_mode = true;
-            block.edit_file = structure.edit_file = rel_file;
+            edit_in_place(old_shown, rel_file, block, structure);
         }
     }
     if (ok) {

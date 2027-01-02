@@ -16,9 +16,10 @@ inline bool type_same(const ViewType& a, const ViewType& b) { return a.id == b.i
 // The name after the renames
 std::string map_rename(const std::string& name, const std::map<std::string, std::string>& renamed_to);
 
-// Refuses a spec that would lose an input: the file declares it in its handler's clause and the spec has no handler for
-// it. The problem gives the handlers with which the spec says what the file has
-void refuse_lost_input(const Shown& old_shown, const SpecView& new_view, EditPlan& plan);
+// Refuses a spec that leaves out handlers and would lose by it what the file has: an input that the file declares in
+// its handler's clause, or a handler that fw would write itself. The problem gives the handlers that say what the file
+// has
+void refuse_left_out(const Shown& old_shown, const SpecView& new_view, EditPlan& plan);
 void plan_block_edits(const std::string& root, const Shown& old_shown, const std::string& raw, const SpecView& new_view,
                       const std::map<std::string, std::string>& unsaved, EditPlan& plan);
 void plan_struct_edits(const std::string& root, const Shown& old_shown, const std::string& raw,

@@ -597,6 +597,107 @@ std::vector<ViewHandler> kept_handlers(const SpecView& before, const SpecView& n
     return out;
 }
 
+// What the file has and a spec that leaves handlers out would lose: fw's own take the place of those it leaves out, and
+// a class with one start left has operator(), which no clause declares
+class LeftOut {
+public:
+    LeftOut(const Shown& shown, const SpecView& now, const std::vector<RenamePair>& renames)
+        : shown_(shown), before_(shown.view), now_(now) {
+        for (const auto& rn : renames) {
+            renamed_to_[rn.from] = rn.to;
+            renamed_from_[rn.to] = rn.from;
+        }
+        kept_ = kept_handlers(before_, now_, renamed_to_);
+    }
+
+    // An input that the file declares in its handler's clause, and the spec has no handler for
+    bool inputs(EditPlan& plan) const {
+        if (!triggers_in_clauses(shown_, now_)) return false;
+        // fw writes its own handlers for several starts: only one of them, an input or the sync group, can have none
+        std::vector<std::string> lost;
+        std::size_t at = 0;  // the first one in inputs
+        for (std::size_t i = 0; i < now_.inputs.size(); ++i) {
+            const ViewPort& input = now_.inputs[i];
+            if (!starts(input) || declared_by(now_.handlers, input)) continue;
+            const ViewPort* was = find_port(before_.inputs, map_rename(input.name, renamed_from_));
+            if (was && starts(*was) && !declared_by(before_.handlers, *was)) continue;  // in INPUTS, where it stays
+            if (lost.empty()) at = i;
+            lost.push_back(input.name);
+        }
+        if (lost.empty()) return false;
+        std::vector<ViewHandler> give = kept_;
+        if (!declared_by(give, now_.inputs[at])) give.insert(give.begin(), operator_as_handler(now_));
+        refuse(plan, "/inputs/" + std::to_string(at),
+               fmt("'%s' would be lost: this file declares what starts a handler in that handler's clause, and the "
+                   "spec has no handler for it. Give these in handlers: [%s]",
+                   joined(lost, "', '").c_str(), as_json(give).c_str()));
+        return true;
+    }
+
+    // A handler that the spec gives none for: fw's own calls another function; or the spec gives none at all, which
+    // says nothing of those that fw does not write, or wires otherwise
+    void handlers(EditPlan& plan) const {
+        const auto given = [](const ViewHandler& h) { return !h.path.empty(); };
+        const bool gives_some = std::any_of(now_.handlers.begin(), now_.handlers.end(), given);
+        // An empty list does say that there is none, where fw writes none either
+        const bool unsaid = !gives_some && (!now_.handlers_given || !now_.handlers.empty());
+        const auto loses = [&](const ViewHandler& h) {
+            const auto at = std::find_if(now_.handlers.begin(), now_.handlers.end(),
+                                         [&](const ViewHandler& x) { return same_source(x, h); });
+            if (at == now_.handlers.end()) return unsaid;
+            return !given(*at) && (at->method != h.method || (unsaid && !wired_as(h, *at)));
+        };
+        std::vector<std::string> lost;
+        for (const auto& h : kept_)
+            if (loses(h)) lost.push_back(h.method);
+        if (lost.empty()) return;
+        refuse(
+            plan, "/handlers",
+            fmt("the spec leaves out '%s', which the file has: fw would write handlers of its own in their place, or "
+                "none. To keep them, give these in handlers: [%s]",
+                joined(lost, "', '").c_str(), as_json(kept_).c_str()));
+    }
+
+private:
+    // These handlers of the file, as the spec has those that it gives, and the spec's others
+    std::string as_json(std::vector<ViewHandler> file) const {
+        for (const auto& h : now_.handlers) {
+            if (h.path.empty()) continue;  // fw's own
+            const auto at = std::find_if(file.begin(), file.end(),
+                                         [&](const ViewHandler& f) { return same_source(f, h); });
+            if (at == file.end()) file.push_back(h);
+            else *at = h;
+        }
+        std::vector<std::string> items;
+        for (const auto& h : file) items.push_back(handler_json(h));
+        return joined(items, ",");
+    }
+
+    // Whether fw's own handler takes and sends what the file's does, of the ports that the file has
+    bool wired_as(const ViewHandler& file, const ViewHandler& own) const {
+        const auto had = [&](const std::string& port) {
+            const std::string was = map_rename(port, renamed_from_);
+            return find_port(before_.inputs, was) || find_port(before_.outputs, was) ||
+                   find_port(before_.resources, was) || find_call(before_.calls, was);
+        };
+        const auto wires = [&](const ViewHandler& h) {
+            std::set<std::string> out;
+            for (const auto& u : h.uses)
+                if (had(u.port)) out.insert((u.optional ? "may use " : "uses ") + u.port);
+            for (const auto& port : h.emits)
+                if (had(port) && h.kind != "safe_stop")
+                    out.insert("emits " + port);  // SAFE_STOP's: the outputs' device
+            return out;
+        };
+        return wires(file) == wires(own) && duration_same(file.max_wait, own.max_wait);
+    }
+
+    const Shown& shown_;
+    const SpecView &before_, &now_;
+    std::map<std::string, std::string> renamed_to_, renamed_from_;
+    std::vector<ViewHandler> kept_;  // the file's that still hold, by their ports' names now
+};
+
 // The part of a block's text that a changed spec changes. A method's body is never deleted, a C++ parameter never
 // renamed.
 class BlockRewrite {
@@ -1056,36 +1157,10 @@ private:
 
 }  // namespace
 
-void refuse_lost_input(const Shown& old_shown, const SpecView& new_view, EditPlan& plan) {
-    if (!triggers_in_clauses(old_shown, new_view)) return;
-    const SpecView& old_v = old_shown.view;
-    std::map<std::string, std::string> renamed_to, renamed_from;
-    for (const auto& rn : plan.port_renames) {
-        renamed_to[rn.from] = rn.to;
-        renamed_from[rn.to] = rn.from;
-    }
-    // fw writes its own handlers for several starts: only one of them, an input or the sync group, can have none
-    std::vector<std::string> lost;
-    std::size_t at = 0;  // the first one in inputs
-    for (std::size_t i = 0; i < new_view.inputs.size(); ++i) {
-        const ViewPort& now = new_view.inputs[i];
-        if (!starts(now) || declared_by(new_view.handlers, now)) continue;
-        const ViewPort* before = find_port(old_v.inputs, map_rename(now.name, renamed_from));
-        if (before && starts(*before) && !declared_by(old_v.handlers, *before)) continue;  // in INPUTS, where it stays
-        if (lost.empty()) at = i;
-        lost.push_back(now.name);
-    }
-    if (lost.empty()) return;
-
-    std::vector<ViewHandler> handlers = kept_handlers(old_v, new_view, renamed_to);
-    if (!declared_by(handlers, new_view.inputs[at])) handlers.insert(handlers.begin(), operator_as_handler(new_view));
-    std::vector<std::string> items;
-    for (const auto& h : handlers) items.push_back(handler_json(h));
-    refuse(
-        plan, "/inputs/" + std::to_string(at),
-        fmt("'%s' would be lost: this file declares what starts a handler in that handler's clause, and the spec has "
-            "no handler for it. Give these in handlers: [%s]",
-            joined(lost, "', '").c_str(), joined(items, ",").c_str()));
+void refuse_left_out(const Shown& old_shown, const SpecView& new_view, EditPlan& plan) {
+    const LeftOut left(old_shown, new_view, plan.port_renames);
+    if (left.inputs(plan)) return;
+    left.handlers(plan);
 }
 
 void plan_block_edits(const std::string& root, const Shown& old_shown, const std::string& raw, const SpecView& new_view,

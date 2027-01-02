@@ -1,0 +1,23 @@
+# Which stamp: a ROS boundary's topic can have: what the editor offers in the block's details (stampsOf,
+# editor/shared/ros_topics.ts) and what fw takes (check_ros_boundary, src/validate.cpp). README.md says how the cases are
+# run.
+graph: |
+  version: 1
+  ros_distro: humble
+  boxes:
+    io:
+      blocks:
+        from: { ros: rules_in, topics: { joints: /joints, flag: /flag } }
+        to: { ros: rules_out, topics: { joints: /joints_again, flag: /flag_again } }
+  edges:
+    - from.joints -> to.joints
+    - from.flag -> to.flag
+cases:
+  - case: an input whose type has a header
+    stamps: { port: from.joints, takes: [header, header_or_receive, receive] }
+  - case: an input whose type has none
+    stamps: { port: from.flag, takes: [receive] }
+  - case: an output whose type has a header
+    stamps: { port: to.joints, takes: [envelope, message] }
+  - case: an output whose type has none
+    stamps: { port: to.flag, takes: [message] }

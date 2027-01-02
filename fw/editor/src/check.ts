@@ -1,6 +1,7 @@
 // fw check --json in a child process, so that a block crashing while it loads stays there
 import * as path from "node:path";
-import type { Elsewhere, Problem, Reliability, SimPort, Target, ThreadBudget, WorldResource } from "../shared/protocol";
+import type { Elsewhere, Problem, SimPort, Target, ThreadBudget, WorldResource } from "../shared/protocol";
+import type { Reliability } from "../shared/ros_topics";
 import type { TreeInfo } from "../shared/tree_info";
 import { FW_TIMEOUT_MS, lastLine, runFw } from "./fw_process";
 

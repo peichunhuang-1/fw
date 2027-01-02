@@ -5,6 +5,7 @@ import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { beforeFirst } from "../../shared/text";
 import type { FileTap, FileTapKind, Target } from "../shared/protocol";
 import type { QueuePolicy } from "../shared/queues";
+import type { TopicChange } from "../shared/ros_topics";
 import type { RosBinding } from "./manifest";
 import type { Located, Splice } from "./yaml_spans";
 import { appendTo, apply, contentEnd, cut, itemSpan, lineStart, movedEntry, nextLine, startOf } from "./yaml_spans";
@@ -311,6 +312,48 @@ export function setRosKey(
   return placed(text, p.root!, ["boxes", d.box, "blocks", name, map], `${key}: ${scalarText(value, !!flow)}`);
 }
 
+// The options of a ROS boundary's topic. One written as its name alone becomes { topic: <name>, ... }; what has nothing
+// left goes with its last option: qos:, a TF output's port (it names no topic) and topics:
+export function setTopicOptions(text: string, name: string, port: string, change: TopicChange): EditResult {
+  const { depth } = change;
+  if (depth !== undefined && depth !== null && (!Number.isInteger(depth) || depth < 1))
+    return { error: "a topic's depth is a whole number, 1 or more" };
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  if (!d || d.box === null) return { error: `there is no block '${name}' in a box of this file` };
+  if (!isMap(d.pair.value)) return { error: `'${name}' is not written as a map: add its topics in the text` };
+  const at = pairOf(pairOf(d.pair.value, "topics")?.value, port)?.value;
+  const path = ["boxes", d.box, "blocks", name, "topics", port];
+  const block = path.slice(0, 4);
+  const options = (["stamp", "static", "reliability", "depth", "durability"] as const).flatMap((key) => {
+    const value = change[key];
+    const where = key === "stamp" || key === "static" ? path : [...path, "qos"];
+    return value === undefined ? [] : [{ where, key, value: value === null ? null : String(value) }];
+  });
+  let out: EditResult = { text };
+  if (isScalar(at) && at.value !== null) {
+    if (options.every((o) => o.value === null)) return { text };
+    const [start, end] = (at as unknown as Located).range;
+    out = { text: apply(text, [[start, end, `{ topic: ${scalarText(String(at.value), true)} }`]]) };
+  }
+  for (const { where, key, value } of options)
+    if (!("error" in out))
+      out = value === null ? dropField(out.text, where, key, block.length) : setField(out.text, where, key, value);
+  return out;
+}
+
+// An option of a ROS service's: its timeout, or how many calls of it wait for their answer at once; null takes it out
+export function setServiceOption(
+  text: string,
+  name: string,
+  key: "timeout" | "max_inflight",
+  value: string | null,
+): EditResult {
+  if (value !== null) return setRosKey(text, name, "service", key, value);
+  return dropBlockMapKey(text, name, "service", key);
+}
+
 // A block's own key, set to a single value: in place if it is there, added if not. Only those lines change.
 function setBlockKey(text: string, name: string, key: string, value: string): EditResult {
   const p = parse(text);
@@ -482,6 +525,30 @@ function setField(text: string, path: string[], key: string, value: string | nul
   return { text: apply(text, [[start, end, value]]) };
 }
 
+// One key of the map at `path` taken out, and with the last one of a map the map itself; those of the first `keep` of the
+// path stay
+function dropField(text: string, path: string[], key: string, keep: number): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const pairs: { map: YAMLMap; pair: Pair }[] = [];
+  let map: unknown = p.root;
+  for (const k of [...path, key]) {
+    const pair = pairOf(map, k);
+    if (!pair) return { text };
+    pairs.push({ map: map as YAMLMap, pair });
+    map = pair.value;
+  }
+  let i = pairs.length - 1;
+  while (i > keep && pairs[i]!.map.items.length === 1) i--;
+  const { map: from, pair } = pairs[i]!;
+  return {
+    text: apply(
+      text,
+      dropItems(text, from, null, (x) => x === pair),
+    ),
+  };
+}
+
 // One key of a block's map (its sim: or hardware:): set in place or added; null takes it out, and the map with its last
 function setBlockMapKey(
   text: string,
@@ -492,7 +559,12 @@ function setBlockMapKey(
 ): EditResult {
   return value === null ? dropBlockMapKey(text, name, map, key) : setRosKey(text, name, map, key, value);
 }
-function dropBlockMapKey(text: string, name: string, map: "sim" | "hardware" | "queue", key: string): EditResult {
+function dropBlockMapKey(
+  text: string,
+  name: string,
+  map: "sim" | "hardware" | "queue" | "service",
+  key: string,
+): EditResult {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);

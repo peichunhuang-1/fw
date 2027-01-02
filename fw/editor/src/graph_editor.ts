@@ -60,6 +60,7 @@ import type {
 } from "./check";
 import { forTarget, runCheck, runGraphCheckFiles, runningPorts, runTreeCheck } from "./check";
 import { overridesTemplate } from "./config_overrides";
+import type { CppCompletion } from "./cpp_completion";
 import { fwRunProblem, lastLine, runFw } from "./fw_process";
 import type { EditResult, OnError, RosBound } from "./graph_edits";
 import {
@@ -103,11 +104,13 @@ import {
   setResourceKey,
   setRobot,
   setRosKey,
+  setServiceOption,
   setSimBinding,
   setSimKey,
   setSimTime,
   setTap,
   setTargets,
+  setTopicOptions,
   subgraphPortSide,
   tapsOf,
 } from "./graph_edits";
@@ -143,6 +146,7 @@ import {
   subgraphPaletteItems,
 } from "./subgraph_files";
 import { graphToSubgraph, isSubgraphFile, SUBGRAPH_BOX, subgraphToGraph } from "./subgraph_view";
+import { tabIcon } from "./tab_icon";
 import { inTestReach } from "./testing";
 import type { TreeEditor } from "./tree_editor";
 import { treeRelative } from "./tree_editor";
@@ -455,6 +459,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   attach(panel: vscode.WebviewPanel) {
     this.panels.add(panel);
+    panel.iconPath = tabIcon("graph");
     // The tab's title bar shows this graph's target while one of its tabs is in front
     panel.onDidChangeViewState(() => this.showTitleTarget());
     this.showTitleTarget();
@@ -648,6 +653,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
           break;
         case "bindRos":
           void this.bindRos(m.node, m.name);
+          break;
+        case "setTopicOptions":
+          void this.edit((text) => setTopicOptions(text, m.node, m.port, m.change));
+          break;
+        case "setServiceOption":
+          void this.edit((text) => setServiceOption(text, m.node, m.key, m.value));
           break;
         case "setResourceOption":
           void this.setResourceOption(m.resource, m.key);
@@ -3319,6 +3330,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
   newProject?: NewProject; // here so that tests reach it
   trees?: TreeEditor; // the tree files' editor, here so that tests reach it
   btXml?: BtXml; // BehaviorTree.CPP XML in and out, here so that tests reach it
+  cppCompletion?: CppCompletion; // here so that tests reach it
   library?: LibraryView; // sidebar fw Library TreeView
   specEditor?: SpecEditorManager; // Symbol & Type Editor WebviewPanel manager
   onLibraryAdd?: (group: LibraryGroupId, root: string) => void | Promise<void>;

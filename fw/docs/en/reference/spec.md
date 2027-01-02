@@ -88,7 +88,7 @@ A number is written into the C++ as the shortest text that reads back as the sam
 | `constants` | msg | The `.msg`'s constants; see [Constants](#constants-constant) |
 | `request` | service | The service's `struct Request` fields; see [Fields](#fields-field) |
 | `response` | service | The service's `struct Response` fields; see [Fields](#fields-field) |
-| `function` | file_validator | The function that checks a file; left out, its name plus `_ok` |
+| `function` | file_validator | The function that checks a file; left out, `<snake>_ok`: `run_db_ok` for `RunDb` |
 | `derived` | all | What `fw spec check` derives; ignored when given back to fw |
 
 A new file goes where fw puts its kind:
@@ -454,6 +454,7 @@ The exit code is 1 with an error, 0 with warnings only. With `--stdin-files`, st
 - The kind, the name, a type's ID and the form (function, class) cannot be changed.
 - A new name is said with `--rename <old>=<new>`; without it, the old one is removed and a new one added. A port's new name is also written in the graphs and tree files that use the block.
 - In a class whose `ON(...)` and `ON_SYNC(...)` clauses declare its inputs, a spec that leaves one trigger input (or one sync group) and no handler for it is refused, because the input would be lost. `problems` gives what to put in `handlers`, as the file has it: add it and apply again.
+- A spec without `handlers`, or without the handler of something that always has one (an input that triggers it, a device's read, `SAFE_STOP`), is refused when the file has one of its own there: fw would write an empty one in its place. `problems` gives the file's. To take out a handler that is there by choice, such as `ON_CONFIGURE`, give the others, or `"handlers": []` when there are none.
 - `fw spec check --edit <file>[#<name>]` checks whether the changed spec can be used, and writes nothing.
 - `--edits` prints the changes it would make (JSON) and writes nothing; `--json` writes the files and prints the same. With `--stdin-files`, stdin reads `{"spec": {...}, "files": {...}, "renames": [{"from": "...", "to": "..."}]}`.
 
@@ -476,7 +477,8 @@ Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-1
 | `x-fw-when` | It applies only when these hold: the values of other keys of the same object, or of a path of the spec (starting with `/`). `queue`, for example, is only for an input whose `role` is trigger or sync |
 | `x-fw-why` | Why it cannot be used when one of the conditions of `x-fw-when` does not hold: the editor shows it greyed with this text, and does not show one without the note. `sync_slop` while `sync_exact` is true, for example |
 | `x-fw-values` | Each value of an enum: what it is, and the kinds, conditions and reasons (as above) it is for. Of a type key, the types `fw types` does not list, such as a resource's `fw/File` |
-| `x-fw-types` | By kind, the types it takes: a type ID, or `params` (a FW_PARAMS structure), `message` (a `.msg`), `wire` (a type that can cross boxes), `srv` (a `.srv`), `service` (a `.srv` or a service struct of the project's own) |
+| `x-fw-types` | By kind, the types it takes: a type ID (and the types whose `.msg` form it is: `geometry_msgs/msg/TransformStamped` also takes `fw/TransformStamped`), or `params` (a FW_PARAMS structure), `message` (a `.msg`), `wire` (a type that can cross boxes), `srv` (a `.srv`), `service` (a `.srv` or a service struct of the project's own) |
+| `default` | The value when the key is not given, for an enum that has it among its values: the editor marks it as the default, and choosing it gives none. `ask` of `persist`, for example |
 
 ## Strict and incomplete
 

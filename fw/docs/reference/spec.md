@@ -88,7 +88,7 @@ FW_REGISTER_ALGORITHM(Smooth,
 | `constants` | msg | `.msg` 的常數，見[常數](#常數constant) |
 | `request` | service | 服務的 `struct Request` 欄位，見[欄位](#欄位field) |
 | `response` | service | 服務的 `struct Response` 欄位，見[欄位](#欄位field) |
-| `function` | file_validator | 檢查檔案的函式；不寫時是名稱加 `_ok` |
+| `function` | file_validator | 檢查檔案的函式；不寫時是 `<snake>_ok`，例如 `RunDb` 的 `run_db_ok` |
 | `derived` | 全部 | `fw spec check` 推導出的結果；送回 fw 時忽略 |
 
 新建時 fw 把檔案放在固定的位置：
@@ -454,6 +454,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 - 種類、名稱、型別 ID 與形式（function、class）不能改。
 - 改名要以 `--rename <舊>=<新>` 說明，否則是移除舊的、加入新的。埠的新名稱一併寫進用到這個 block 的圖與樹檔。
 - class 的輸入宣告在 `ON(...)`、`ON_SYNC(...)` 裡時，spec 若只剩一個 trigger 輸入（或一個 sync 組）而沒有給它 handler，會拒絕修改，否則這個輸入會消失。`problems` 寫出要放進 `handlers` 的內容（照檔案裡原有的），補上後再套用一次。
+- spec 沒寫 `handlers`，或漏了一定要有的 handler（觸發它的輸入、device 的讀取、`SAFE_STOP`），而檔案裡有自己的，會拒絕修改，否則 fw 會換成空的。`problems` 列出檔案裡的 handler。要拿掉自己加的 handler（例如 `ON_CONFIGURE`），寫出其他的就好；沒有其他的就寫 `"handlers": []`。
 - `fw spec check --edit <檔案>[#<名稱>]` 檢查修改後的 spec 能不能用，不寫檔。
 - `--edits` 輸出將做的修改（JSON）而不寫檔；`--json` 寫檔並輸出同樣的內容。加 `--stdin-files` 時從 stdin 讀 `{"spec": {...}, "files": {...}, "renames": [{"from": "...", "to": "..."}]}`。
 
@@ -476,7 +477,8 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 | `x-fw-when` | 只在這些條件成立時適用：同一個物件其他鍵的值，或 spec 裡某個路徑（以 `/` 開頭）的值。例如 `queue` 只用於 `role` 是 trigger 或 sync 的輸入 |
 | `x-fw-why` | `x-fw-when` 的某個條件不成立時，為什麼不能用：編輯器把它變灰並寫出這句，沒有這個註記的就不顯示。例如 `sync_exact` 為 true 時的 `sync_slop` |
 | `x-fw-values` | 列舉的每個值：說明，以及它適用的 kind、條件與原因（同上）。型別的鍵則列出 `fw types` 沒有的型別，例如資源的 `fw/File` |
-| `x-fw-types` | 依 kind 列出收哪些型別：型別 ID，或 `params`（FW_PARAMS 結構）、`message`（`.msg`）、`wire`（能跨框的型別）、`srv`（`.srv`）、`service`（`.srv` 或專案自己的服務 struct） |
+| `x-fw-types` | 依 kind 列出收哪些型別：型別 ID（`.msg` 形式是它的型別也收，例如 `geometry_msgs/msg/TransformStamped` 也收 `fw/TransformStamped`），或 `params`（FW_PARAMS 結構）、`message`（`.msg`）、`wire`（能跨框的型別）、`srv`（`.srv`）、`service`（`.srv` 或專案自己的服務 struct） |
+| `default` | 沒有給這個鍵時的值，而它也是列舉的值之一：編輯器把它標成預設，選它就是不給。例如 `persist` 的 `ask` |
 
 ## 嚴格與不完整
 

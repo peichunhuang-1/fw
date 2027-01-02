@@ -13,7 +13,6 @@ import {
   PORT_LISTS,
   portNames,
   portSource,
-  problemsAtPath,
   withErrorFunction,
 } from "../shared/spec_model";
 import type {
@@ -186,11 +185,11 @@ function PortPanel({ list, index, props }: { list: PortList; index: number; prop
   return (
     <Panel title={`${PORT_TITLES[list]}: ${name}`} note={note} props={props}>
       {fields.map((f) => {
-        const said = problemsAtPath(problems, `${path}/${f.name}`);
+        const at = `${path}/${f.name}`;
         const testId = `prop-${object}-${f.name}`;
         if (f.name === "name")
           return (
-            <FieldShell key={path} label="name" clause={f.clause} problems={said}>
+            <FieldShell key={path} label="name" clause={f.clause} path={at} problems={problems}>
               <NameInput
                 value={name}
                 taken={portNames(ctx.spec).filter((n) => n !== name)}
@@ -203,7 +202,7 @@ function PortPanel({ list, index, props }: { list: PortList; index: number; prop
         const target = { list, index, key: f.name as "type" | "srv", label: `${object} "${name}"`, kinds };
         return (
           <SchemaFieldControl
-            key={`${path}/${f.name}`}
+            key={at}
             ctx={ctx}
             field={f}
             item={port}
@@ -211,7 +210,8 @@ function PortPanel({ list, index, props }: { list: PortList; index: number; prop
             onChange={(v) => change(f, v)}
             types={types}
             services={services}
-            problems={said}
+            path={at}
+            problems={problems}
             onNewType={f.widget === "type" && kinds.length > 0 ? () => onNewType(target) : undefined}
             testId={testId}
           />
@@ -225,6 +225,7 @@ function HandlerPanel({ row, props }: { row: HandlerRow; props: SpecPropertyPane
   const { ctx, types, services, problems, hintOf, onSelect, onChangeHandler } = props;
   const h = row.handler;
   const path = handlerPath(row);
+  const at = (key: string) => (path ? `${path}/${key}` : undefined);
   const own = row.own >= 0 ? h.method : undefined; // the name the spec gives it
   const change = (key: string, value: unknown) => onChangeHandler(row, (cur) => withKey(cur, key, value));
   const fields = itemFields(ctx, "handler", h)
@@ -250,7 +251,7 @@ function HandlerPanel({ row, props }: { row: HandlerRow; props: SpecPropertyPane
         </button>
       )}
       {h.kind === "emergency" && (
-        <FieldShell label="trigger" problems={path ? problemsAtPath(problems, `${path}/triggers`) : []}>
+        <FieldShell label="trigger" path={at("triggers")} problems={problems}>
           <SearchableSelect
             testId="prop-handler-trigger"
             value={h.triggers?.[0] ?? ""}
@@ -266,7 +267,8 @@ function HandlerPanel({ row, props }: { row: HandlerRow; props: SpecPropertyPane
             key={`${row.key}/method`}
             label="method"
             description={hintOf(row) ?? undefined}
-            problems={path ? problemsAtPath(problems, `${path}/method`) : []}
+            path={at("method")}
+            problems={problems}
           >
             <NameInput
               value={own ?? ""}
@@ -285,7 +287,8 @@ function HandlerPanel({ row, props }: { row: HandlerRow; props: SpecPropertyPane
             onChange={(v) => change(f.name, v)}
             types={types}
             services={services}
-            problems={path ? problemsAtPath(problems, `${path}/${f.name}`) : []}
+            path={at(f.name)}
+            problems={problems}
             testId={`prop-handler-${f.name}`}
           />
         ),
@@ -317,11 +320,10 @@ function BlockPanel(props: SpecPropertyPanelProps) {
     <Panel title={kind} note={kindNote(ctx.schema, kind)} props={props}>
       {KIND_HINTS[kind] && <div className="se-props-note">{KIND_HINTS[kind]}</div>}
       {blockFields(ctx).map((f) => {
-        const said = problemsAtPath(problems, `/${f.name}`);
         const testId = `prop-block-${f.name}`;
         if (f.name === "on_error")
           return (
-            <FieldShell key={f.name} label={f.name} clause={f.clause} problems={said}>
+            <FieldShell key={f.name} label={f.name} clause={f.clause} path="/on_error" problems={problems}>
               <label className="se-check-label">
                 <input
                   type="checkbox"
@@ -351,7 +353,8 @@ function BlockPanel(props: SpecPropertyPanelProps) {
             }
             types={types}
             services={services}
-            problems={said}
+            path={`/${f.name}`}
+            problems={problems}
             onNewType={f.name === "params" ? () => onNewType(target) : undefined}
             testId={testId}
           />
@@ -384,7 +387,8 @@ function StructPanel(props: SpecPropertyPanelProps) {
       onChange={change}
       types={types}
       services={services}
-      problems={problemsAtPath(problems, `${path}/${f.name}`)}
+      path={`${path}/${f.name}`}
+      problems={problems}
       testId={`prop-${what}-${f.name}`}
     />
   );

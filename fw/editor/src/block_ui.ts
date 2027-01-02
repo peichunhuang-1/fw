@@ -12,10 +12,10 @@ import { buildNeeds, packageName, typeIdProblem, typeLabel } from "./new_block";
 export const BUILD_TIMEOUT_MS = 30 * 60_000;
 const BUILT_WAIT_MS = 20_000; // after a build, for its manifest to show the new block
 
-// fw types' rows by where they come from, searchable by C++ name too; the last row takes a type ID it does not list,
-// which fw check then judges
+// fw types' rows by where they come from, searchable by C++ name too, from the one there is now (now); the last row
+// takes a type ID it does not list, which fw check then judges
 const OTHER_TYPE = "Other…";
-export async function pickTypeRow(title: string, types: TypeRow[]): Promise<string | undefined> {
+export async function pickTypeRow(title: string, types: TypeRow[], now?: string | null): Promise<string | undefined> {
   const items: vscode.QuickPickItem[] = [];
   let group: string | null = null;
   for (const t of types) {
@@ -32,6 +32,7 @@ export async function pickTypeRow(title: string, types: TypeRow[]): Promise<stri
     pick.title = title;
     pick.matchOnDescription = true;
     pick.items = items;
+    pick.activeItems = items.filter((i) => i.label === now);
     let chosen: string | undefined;
     pick.onDidAccept(() => {
       chosen = pick.selectedItems[0]?.label;

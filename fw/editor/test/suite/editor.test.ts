@@ -1006,6 +1006,98 @@ suite("graph editor", () => {
     assert.ok(!(await textOf(uri)).includes("odom"), "cancelled: nothing written");
   });
 
+  test("a ROS boundary's options are chosen in its details: a topic's stamp and QoS, TF's topic, a service's timeout", async () => {
+    const one = (line: string) =>
+      `version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      ${line}  # kept\n`;
+    const { uri, session } = await open(one("s: { ros: scan_in, topics: { scan: /scan } }"));
+    await paletteReady(session);
+    type Known = { blocks: Map<string, object>; stamped: Map<string, boolean> };
+    const { blocks, stamped } = (session as unknown as { manifest: Known }).manifest;
+    const block = (name: string, kind: string, more: object) =>
+      blocks.set(name, {
+        name,
+        kind,
+        inputs: [],
+        outputs: [],
+        calls: [],
+        serves: [],
+        resources: [],
+        handlers: [],
+        ...more,
+      });
+    block("scan_in", "ros_input", { outputs: [{ name: "scan", type: "sense/Scan" }] });
+    block("tf_out", "ros_output", { inputs: [{ name: "base", type: "sense/Tf" }], ros: { tf_output: true } });
+    block("reset_in", "ros_service_in", {});
+    stamped.set("sense/Scan", true);
+    const write = async (text: string) => replaceAll(await vscode.workspace.openTextDocument(uri), text);
+    const choose = (selector: string, value: string) => session.probe({ action: "select", selector, value });
+    const type = (selector: string, text: string) => session.probe({ action: "type", selector, text, end: "Enter" });
+    const there = (what: string, selector: string) =>
+      until(
+        what,
+        () => count(session, selector),
+        (n) => n === 1,
+      );
+    const written = (line: string) => editedTo(uri, (t) => t === one(line));
+
+    (session as unknown as { reparse(): void }).reparse(); // with what the manifest says now
+    await there("the block", '.block:has([data-port="s.scan"])');
+    await session.probe({ action: "click", selector: node("s") });
+    await openDetails(session);
+    const [stamp, reliability, depth] = ["stamp", "reliability", "depth"].map((o) => `[data-topic-${o}="s.scan"]`);
+    await there("its stamp", stamp!);
+    assert.deepEqual(await session.probe({ action: "texts", selector: `${stamp} option` }), [
+      "header (default)",
+      "header_or_receive",
+      "receive",
+    ]);
+    const details = String(await session.probe({ action: "text", selector: "#details" }));
+    assert.match(details, /A ROS boundary: it has no handlers/);
+    assert.doesNotMatch(details, /No handlers known/);
+    await choose(stamp!, "header_or_receive");
+    await written("s: { ros: scan_in, topics: { scan: { topic: /scan, stamp: header_or_receive } } }");
+    await choose(reliability!, "best_effort");
+    await type(depth!, "5");
+    await written(
+      "s: { ros: scan_in, topics: { scan: { topic: /scan, stamp: header_or_receive, qos: { reliability: best_effort, depth: 5 } } } }",
+    );
+    await there("its stamp as written", `${stamp} option[value="header_or_receive"]:checked`);
+    await choose(stamp!, "header");
+    await written(
+      "s: { ros: scan_in, topics: { scan: { topic: /scan, qos: { reliability: best_effort, depth: 5 } } } }",
+    );
+    await choose(reliability!, "reliable");
+    await written("s: { ros: scan_in, topics: { scan: { topic: /scan, qos: { depth: 5 } } } }");
+    await there("the depth as written", `#details-ros .stat-row:has(${depth}):has(.block-type)`);
+    assert.match(
+      String(await session.probe({ action: "text", selector: `#details-ros .stat-row:has(${depth})` })),
+      /\(default: 10\)/,
+    );
+    await type(depth!, "10");
+    await written("s: { ros: scan_in, topics: { scan: { topic: /scan } } }");
+
+    await write(one("s: { ros: tf_out }"));
+    const tf = '[data-topic-static="s.base"]';
+    await there("which topic of TF", `${tf} option[value="/tf"]:checked`);
+    await choose(tf, "/tf_static");
+    await written("s: { ros: tf_out, topics: { base: { static: true } } }");
+    await there("as written", `${tf} option[value="/tf_static"]:checked`);
+    await choose(tf, "/tf");
+    await written("s: { ros: tf_out }");
+
+    await write(one("s: { ros: reset_in, service: { name: /reset, timeout: 1.5s } }"));
+    const [timeout, inflight] = ["timeout", "max_inflight"].map((o) => `[data-service-option="s.${o}"]`);
+    await there("its timeout", timeout!);
+    assert.equal(await session.probe({ action: "value", selector: timeout! }), "1.5");
+    await type(timeout!, "500");
+    await written("s: { ros: reset_in, service: { name: /reset, timeout: 500s } }");
+    await choose(`${timeout} + select`, "ms");
+    await written("s: { ros: reset_in, service: { name: /reset, timeout: 500ms } }");
+    await type(inflight!, "4");
+    await written("s: { ros: reset_in, service: { name: /reset, timeout: 500ms, max_inflight: 4 } }");
+    assert.deepEqual(session.cspViolations, []);
+  });
+
   test("an mcap driver is given its recording and topics on the canvas: asked for as it is dropped, changed in its details", async () => {
     const bags = path.join(root, "bags"),
       runs = path.join(root, "out", "runs");
@@ -4492,6 +4584,55 @@ edges:
       assert.equal(told.length, 1);
     } finally {
       process.env.PATH = saved;
+    }
+  });
+
+  test("clangd is offered once to a project whose dev container does not install it, as a C++ file is shown", async () => {
+    const completion = (await editorApi()).cppCompletion!;
+    const dir = path.join(root, ".devcontainer");
+    const file = path.join(dir, "devcontainer.json");
+    const list = (ids: string[]) =>
+      `{\n  // the robot's own\n  "customizations": { "vscode": {\n    "extensions": [\n` +
+      `${ids.map((id) => `      "${id}"`).join(",\n")}\n    ] } }\n}\n`;
+    const fws = ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix"];
+    const source = (name: string) => {
+      const cpp = path.join(root, `${name}.cpp`);
+      fs.writeFileSync(cpp, "int main() {}\n");
+      return vscode.window.showTextDocument(vscode.Uri.file(cpp));
+    };
+    const said: string[] = [];
+    const installs: string[] = [];
+    let here = true;
+    const own = { say: completion.say, installed: completion.installed, install: completion.install };
+    completion.say = async (m, ...actions) => (said.push(m), actions[0]);
+    completion.installed = (id) => here && id === "ms-vscode.cpptools";
+    completion.install = async (id) => void installs.push(id);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, list([...fws, "anthropic.claude-code"]));
+      await source("first");
+      await new Promise((r) => setTimeout(r, 300));
+      assert.deepEqual(said, [], "another extension completes C++ already");
+      here = false;
+      await source("second");
+      await until(
+        "it is installed",
+        () => said.length,
+        (n) => n === 2,
+      );
+      assert.match(said[0]!, /C\+\+ completion .*\/devcontainer\.json and install it here/);
+      const clangd = "llvm-vs-code-extensions.vscode-clangd";
+      assert.deepEqual(installs, [clangd]);
+      assert.equal(fs.readFileSync(file, "utf8"), list([...fws, clangd, "anthropic.claude-code"]));
+      fs.writeFileSync(file, list(fws));
+      await source("third");
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(said.length, 2, "asked once in a workspace");
+    } finally {
+      Object.assign(completion, own);
+      await closeAll();
+      fs.rmSync(dir, { recursive: true });
+      for (const name of ["first", "second", "third"]) fs.rmSync(path.join(root, `${name}.cpp`), { force: true });
     }
   });
 

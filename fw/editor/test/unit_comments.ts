@@ -40,11 +40,13 @@ import {
   setResourceKey,
   setRobot,
   setRosKey,
+  setServiceOption,
   setSimBinding,
   setSimKey,
   setSimTime,
   setTap,
   setTargets,
+  setTopicOptions,
 } from "../src/graph_edits";
 import { commentOffsets } from "../src/yaml_spans";
 
@@ -77,6 +79,30 @@ boxes:
             policy: drop_newest   #@gate,queued-d
       wheels: { device: WheelBus, sim: { speeds: joints } }   #@wheels
       goal: { ros: goal_in, topics: { goal: /goal } }   #@goal
+      scans:
+        ros: scans_in   #@scans
+        topics:   #@scans
+          #@scans
+          front:   #@scans
+            topic: /front   #@scans
+            stamp: receive   #@scans,stamp
+            #@scans,qos
+            qos:   #@scans,qos
+              reliability: best_effort   #@scans,qos,reliability
+              depth: 5   #@scans,qos,depth
+          back: /back   #@scans
+      reset:
+        ros: reset_in   #@reset
+        service:   #@reset
+          name: /reset   #@reset
+          timeout: 2s   #@reset
+          #@reset,inflight
+          max_inflight: 4   #@reset,inflight
+      tf:
+        ros: tf_out   #@tf
+        topics:   #@tf,static
+          base:   #@tf,static
+            static: true   #@tf,static
     resources:
       #@map
       map: { type: sample/Counts }   #@map
@@ -122,7 +148,15 @@ boxes:
         queue: { in: 4,   #@gate,queued-in
           d: { depth: 8, policy: drop_newest } } },   #@gate
       wheels: { device: WheelBus, sim: { speeds: joints } },
-      goal: { ros: goal_in, topics: { goal: /goal } } },
+      goal: { ros: goal_in, topics: { goal: /goal } },
+      scans: { ros: scans_in, topics: { front: { topic: /front,   #@scans
+          stamp: receive,   #@scans,stamp
+          qos: { reliability: best_effort,   #@scans,qos,reliability
+            depth: 5 } },   #@scans
+        back: /back } },   #@scans
+      reset: { ros: reset_in, service: { name: /reset, timeout: 2s,   #@reset
+          max_inflight: 4 } },   #@reset
+      tf: { ros: tf_out, topics: { base: { static: true } } } },
     resources: { map: { type: sample/Counts } } }   #@sense
   act:
     blocks: { motor: { driver: Motor },   #@motor
@@ -201,6 +235,19 @@ const CASES: [string, (t: string) => EditResult, string[]][] = [
   ["setBoxKey off", (t) => setBoxKey(t, "sense", "workers", null), ["sense"]],
   ["setSimKey", (t) => setSimKey(t, "step_timeout", "1s"), []],
   ["setRosKey", (t) => setRosKey(t, "goal", "topics", "goal", "/g"), []],
+  ["setTopicOptions on a name", (t) => setTopicOptions(t, "scans", "back", { stamp: "receive", depth: 2 }), []],
+  ["setTopicOptions on a map", (t) => setTopicOptions(t, "scans", "front", { stamp: "header", depth: 2 }), []],
+  ["setTopicOptions, one more", (t) => setTopicOptions(t, "scans", "front", { durability: "transient_local" }), []],
+  ["setTopicOptions off", (t) => setTopicOptions(t, "scans", "front", { stamp: null }), ["stamp"]],
+  ["setTopicOptions off, one of qos:", (t) => setTopicOptions(t, "scans", "front", { depth: null }), ["depth"]],
+  [
+    "setTopicOptions off, all of qos:",
+    (t) => setTopicOptions(t, "scans", "front", { reliability: null, depth: null, durability: null }),
+    ["qos", "reliability", "depth"],
+  ],
+  ["setTopicOptions off, a TF output's last", (t) => setTopicOptions(t, "tf", "base", { static: null }), ["static"]],
+  ["setServiceOption", (t) => setServiceOption(t, "reset", "timeout", "1s"), []],
+  ["setServiceOption off", (t) => setServiceOption(t, "reset", "max_inflight", null), ["inflight"]],
   ["setRobot", (t) => setRobot(t, "rover", "rover", "../r2", null), []],
   ["replaceRobot", (t) => replaceRobot(t, "crawler", "../crawler", null), []],
   ["setInstance", (t) => setInstance(t, "r1"), []],

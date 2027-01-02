@@ -75,6 +75,11 @@ export const ICON_SHAPES = {
     { tag: "line", x1: 8, y1: 7.2, x2: 8, y2: 10.8 },
     { tag: "circle", cx: 8, cy: 5.2, r: 0.5, fill: "currentColor", stroke: "none" },
   ],
+  graph: [
+    { tag: "rect", x: 1.5, y: 3, width: 5, height: 4, rx: 0.8 },
+    { tag: "rect", x: 9.5, y: 9, width: 5, height: 4, rx: 0.8 },
+    { tag: "path", d: "M6.5 5H12v4" },
+  ],
   tree: [
     { tag: "rect", x: 6, y: 2, width: 4, height: 3, rx: 0.6 },
     { tag: "rect", x: 2, y: 11, width: 4, height: 3, rx: 0.6 },

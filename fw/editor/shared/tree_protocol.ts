@@ -42,8 +42,8 @@ export interface TreeView {
 // ---- The data view ----
 
 export type KeyOrigin = "inputs" | "outputs" | "blackboard" | "implicit";
-// What the panel of a tree input or output sets
-export type PortField = "type" | "mode" | "depth" | "policy" | "init";
+// What the panel of a tree input sets, beside its init
+export type PortField = "mode" | "depth" | "policy";
 
 // A blackboard key: declared in the file's header, or named only by what is connected to it
 export interface DataKey {
@@ -195,12 +195,13 @@ export type FromTreeWebview =
   // The data view
   | { type: "connect"; path: number[]; port: string; key: string }
   | { type: "disconnect"; path: number[]; port: string }
-  | { type: "newKey"; path: number[]; port: string; x: number; y: number }
+  // at: where the port was let go (the key is named as the port); null: from its menu, and the name is asked
+  | { type: "newKey"; path: number[]; port: string; at: { x: number; y: number } | null }
   | { type: "renameKey"; from: string; to: string }
   | { type: "removeKey"; name: string }
   | { type: "removeResource"; name: string }
-  | { type: "declareKey"; name: string }
-  | { type: "setKey"; name: string; field: "type" | "init"; value: string | null }
+  | { type: "keyType"; name: string } // choose the type of a key that is declared
+  | { type: "setInit"; name: string; value: string | null } // a blackboard key's, or a latest input's
   // The tree's interface
   | { type: "addPort"; section: "inputs" | "outputs" | "blackboard" }
   // A card's output dragged to another card's input: both on one key (the output's, or a new key of the tree)

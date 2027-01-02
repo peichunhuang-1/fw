@@ -347,7 +347,7 @@ private:
 
     // ---- A file validator ----
     // std::string fn(const std::filesystem::path&), empty when the file is fine, else why not, and
-    // FW_REGISTER_FILE_VALIDATOR("name", &fn), in types/<name>_validator.cpp. Its name is what the graph's validate:
+    // FW_REGISTER_FILE_VALIDATOR("name", &fn), in types/<snake>_validator.cpp. Its name is what the graph's validate:
     // says.
     bool validator() {
         const auto named = [](char c) {
@@ -358,9 +358,9 @@ private:
                 "/name", "",
                 fmt("'%s' cannot be a validator's name: letters, digits, _, - and . (the graph's validate: names it)",
                     name.c_str()));
-        std::string stem;  // the file's: lowercase, - and . as _
-        for (const char c : name)
-            stem += c == '-' || c == '.' ? '_' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        std::string stem = name;  // the file's, as message_header has it
+        std::replace_if(stem.begin(), stem.end(), [](char c) { return c == '-' || c == '.'; }, '_');
+        stem = message_header(stem);
         if (r.function.empty()) {
             r.function = stem + "_ok";
             if (!is_identifier(r.function))

@@ -14,6 +14,7 @@ import {
   stampOriginalNames,
 } from "../shared/spec_edit_model";
 import { fitHandlers, renameInHandlers } from "../shared/spec_handlers";
+import { switchSpecKind } from "../shared/spec_kind_change";
 import {
   cleanupSpecForSend,
   createdTypeRef,
@@ -27,7 +28,6 @@ import {
   selectionFromPointer,
   snakeCase,
   splitDurationNs,
-  switchSpecKind,
   TYPE_EDITOR_KINDS,
 } from "../shared/spec_model";
 import type { SpecApplyResult, SpecListItem, SpecProblem, SpecSchema, SpecTypeRow } from "../shared/spec_protocol";

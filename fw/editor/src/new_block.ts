@@ -43,7 +43,7 @@ export type Choice<T extends string> = { value: T; label: string; description?: 
 export interface Asker {
   pick<T extends string>(title: string, choices: Choice<T>[]): Promise<T | undefined>;
   ask(prompt: string, placeHolder: string, problem: (value: string) => string | null): Promise<string | undefined>;
-  pickType(title: string): Promise<string | undefined>;
+  pickType(title: string, now?: string | null): Promise<string | undefined>; // now: the one it has
 }
 
 // A whole number above 0 and its unit (used for periods/durations)

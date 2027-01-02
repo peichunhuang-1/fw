@@ -1,4 +1,4 @@
-// The editor's group, binding and queue rules decide as fw check does: the cases of
+// The editor's group, binding, queue and stamp rules decide as fw check does: the cases of
 // tests/fixtures/rules (README.md there), on each graph as the canvas has it from what fw says of it (fw.json, which the
 // ctest rules keeps current). fw check's side of the same cases is tests/check_rules.py.
 import assert from "node:assert/strict";
@@ -7,6 +7,7 @@ import * as path from "node:path";
 import test from "node:test";
 import { parse as parseYaml } from "yaml";
 import type { QueuePolicy } from "../shared/queues";
+import type { RosStamp } from "../shared/ros_topics";
 import type { RobotInfo, SimInfo } from "../src/check";
 import { setQueue } from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
@@ -26,6 +27,7 @@ interface Case {
   editor?: string;
   queue?: { port: string; graph?: number | { depth: number; policy: QueuePolicy } };
   depth?: number;
+  stamps?: { port: string; takes: RosStamp[] };
 }
 
 const dir = path.join(path.resolve(__dirname, "../.."), "../tests/fixtures/rules");
@@ -67,6 +69,12 @@ for (const file of files) {
         if (over && "policy" in over) assert.equal(queue?.policy, over.policy, what);
         continue;
       }
+      if (c.stamps) {
+        const [block, port] = c.stamps.port.split(".") as [string, string];
+        const topic = graph.blocks.find((b) => b.id === block)?.ros?.find((n) => n.key === port)?.topic;
+        assert.deepEqual(topic?.stamps, c.stamps.takes, what);
+        continue;
+      }
       let problem: string | null;
       if (c.group) {
         problem =
@@ -83,7 +91,7 @@ for (const file of files) {
             .map(([port, res]) => bindProblem(graph, block, port, res))
             .find((p) => p !== null) ?? null;
       } else {
-        return assert.fail(`${what}: a case is a group, a bind or a queue`);
+        return assert.fail(`${what}: a case is a group, a bind, a queue or stamps`);
       }
       if (c.expect === "ok") assert.equal(problem, null, what);
       else {

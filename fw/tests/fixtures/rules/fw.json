@@ -1235,9 +1235,131 @@
       "one_instance": false,
       "watches_file": false,
       "ros": null
+     },
+     {
+      "name": "rules_in",
+      "kind": "ros_input",
+      "bt_kind": "none",
+      "inputs": [],
+      "outputs": [
+       {
+        "name": "joints",
+        "type": "sensor_msgs/msg/JointState",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       },
+       {
+        "name": "flag",
+        "type": "std_msgs/msg/Bool",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "watches_file": false,
+      "ros": {
+       "defaults": {},
+       "tf_output": false,
+       "service_error_reply": false
+      }
+     },
+     {
+      "name": "rules_out",
+      "kind": "ros_output",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "joints",
+        "type": "sensor_msgs/msg/JointState",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "coalesce": false,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       },
+       {
+        "name": "flag",
+        "type": "std_msgs/msg/Bool",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "coalesce": false,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "watches_file": false,
+      "ros": {
+       "defaults": {},
+       "tf_output": false,
+       "service_error_reply": false
+      }
      }
     ],
-    "params": []
+    "params": [],
+    "types": [
+     {
+      "name": "fw/bool",
+      "stamped": false
+     },
+     {
+      "name": "fw/int32",
+      "stamped": false
+     },
+     {
+      "name": "rules/Speed",
+      "stamped": false
+     },
+     {
+      "name": "sensor_msgs/msg/Imu",
+      "stamped": true
+     },
+     {
+      "name": "sensor_msgs/msg/JointState",
+      "stamped": true
+     },
+     {
+      "name": "std_msgs/msg/Bool",
+      "stamped": false
+     }
+    ]
    }
   ],
   "builtin": [],
@@ -1333,6 +1455,10 @@
    "robots": []
   },
   "regroup.yaml": {
+   "sim": null,
+   "robots": []
+  },
+  "stamps.yaml": {
    "sim": null,
    "robots": []
   }

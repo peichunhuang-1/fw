@@ -5,7 +5,17 @@ import type { InternalNode } from "@xyflow/react";
 import type { YAMLMap } from "yaml";
 import { parse as parseYaml, parseDocument } from "yaml";
 import type { LiveSample } from "../shared/live_stats";
-import { connectProblem, keyNameProblem, layoutData, newKeyFor, readHeader } from "../shared/tree_data";
+import {
+  connectProblem,
+  declarable,
+  declaredNameProblem,
+  freeKeyName,
+  layoutData,
+  newKeyFor,
+  newNameProblem,
+  readHeader,
+  renameProblem,
+} from "../shared/tree_data";
 import type { TreeInfo } from "../shared/tree_info";
 import type { TreeStatsJson } from "../shared/tree_live";
 import { blockTrees, installedTree, isInstalledTree, tapRequest, treeInstances, treeLive } from "../shared/tree_live";
@@ -566,6 +576,50 @@ test("connecting writes the key as the port takes it; types are checked when bot
   assert.match(connectProblem(d, "0.0", "goal", "count")!, /goal is fw\/bool, key 'count' is fw\/int32/);
   assert.equal(connectProblem(d, "0.0", "path", "count"), null);
   assert.match(connectProblem(d, "1", "value", "goal")!, /SetBlackboard copies value into output_key/);
+  assert.equal(connectProblem(d, "0.0", "map", "map"), null);
+  const other = parseTree(
+    DATA.replace("map: { type: nav/Map }", "map: { type: nav/Grid }"),
+    checked,
+    [],
+    DATA_MANIFEST,
+  );
+  assert.match(
+    connectProblem(other.tree!.data, "0.0", "map", "map")!,
+    /map is nav\/Map, resource 'map' is nav\/Grid/,
+    "a resource port's resource",
+  );
+});
+
+test("a key that nothing declares has the type of what writes it, else of what reads it, as fw finds it", () => {
+  const types = (text: string, checked: TreeInfo | null = null) =>
+    Object.fromEntries(
+      parseTree(text, checked, [], DATA_MANIFEST).tree!.data.keys.map((k) => [k.name, [k.type, k.inferred]]),
+    );
+  // route is written by Plan's path, and SetBlackboard's value says nothing of its type
+  assert.deepEqual(types(DATA), { goal: ["fw/bool", false], count: ["fw/int32", false], route: ["fw/int32", true] });
+  // Read only: of the port that reads it
+  const read = DATA.replace('goal: "{goal}", path: "{route}"', 'goal: "{start}"');
+  assert.deepEqual(types(read)["start"], ["fw/bool", true]);
+  assert.deepEqual(types(read)["route"], [null, false], "named by SetBlackboard only");
+  // Read as one type before MoveTo's n reads and writes it as another
+  const both = DATA.replace('goal: "{goal}"', 'goal: "{n}"').replace('n: "{count}"', 'n: "{n}"');
+  assert.deepEqual(types(both)["n"], ["fw/int32", true]);
+  const checked: TreeInfo = { ...info([]), keys: { route: "fw/float64" }, nodes: [] };
+  assert.deepEqual(types(DATA, checked)["route"], ["fw/float64", true], "what fw check found wins");
+});
+
+test("a new input, output or blackboard key can be one that the nodes name and nothing declares", () => {
+  const text = DATA.replace('goal: "{goal}"', 'goal: "{start}"');
+  const { data } = parseTree(text, null, [], DATA_MANIFEST).tree!;
+  const names = (section: "inputs" | "outputs" | "blackboard") => declarable(data, section).map((k) => k.name);
+  assert.deepEqual(names("inputs"), ["start"], "nothing writes it");
+  assert.deepEqual(names("outputs"), ["route"], "Plan writes it");
+  assert.deepEqual(names("blackboard"), ["start", "route"]);
+  assert.equal(declaredNameProblem("start", data.keys), null);
+  assert.equal(declaredNameProblem("brand_new", data.keys), null);
+  assert.match(declaredNameProblem("goal", data.keys)!, /a key 'goal' already \(tree input\): its Details.*its role/);
+  assert.match(declaredNameProblem("count", data.keys)!, /\(blackboard\)/);
+  assert.match(declaredNameProblem("status", data.keys)!, /built-in output/);
 });
 
 test("a new key is named after its port, or is the key of that name when the type fits", () => {
@@ -577,10 +631,15 @@ test("a new key is named after its port, or is the key of that name when the typ
   assert.deepEqual(newKeyFor({ name: "goal", type: "fw/int32" }, keys), { name: "goal_2", exists: false });
   assert.deepEqual(newKeyFor({ name: "status", type: null }, keys), { name: "status_2", exists: false });
   assert.deepEqual(newKeyFor({ name: "cmd", type: "fw/int32" }, keys), { name: "cmd", exists: false });
-  assert.match(keyNameProblem("status", keys, null)!, /built-in output/);
-  assert.match(keyNameProblem("2x", keys, null)!, /not a key name/);
-  assert.match(keyNameProblem("goal", keys, "other")!, /make the two one/);
-  assert.equal(keyNameProblem("goal", keys, "goal"), null);
+  assert.equal(freeKeyName("goal", keys), "goal_2");
+  assert.equal(freeKeyName("goal", [...keys, { name: "goal_2" }]), "goal_3");
+  assert.match(newNameProblem("status", keys)!, /built-in output/);
+  assert.match(newNameProblem("2x", keys)!, /not a key name/);
+  assert.match(newNameProblem("goal", keys)!, /a 'goal' already: the port's menu has it/);
+  assert.equal(newNameProblem("cmd", keys), null);
+  assert.match(renameProblem("goal", keys, "other")!, /make the two one/);
+  assert.match(renameProblem("status", keys, "goal")!, /built-in output/);
+  assert.equal(renameProblem("goal", keys, "goal"), null);
 });
 
 test("renaming a key changes its declaration and every place that names it, and nothing else", () => {

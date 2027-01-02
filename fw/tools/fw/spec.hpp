@@ -130,6 +130,7 @@ struct SpecView {
     bool one_instance = false;
     std::string function;  // a file validator's
     std::vector<ViewHandler> handlers;
+    bool handlers_given = false;      // the spec has the key, if only for none
     std::string period, loop_period;  // std::chrono expressions, or C++ as written
     bool period_catchup = false;
     ViewType params, wire;
@@ -385,6 +386,8 @@ TextEdit diff_to_edit(const std::string& rel, const std::string& before, const s
 bool load_edit_target(const std::string& root, const std::string& target,
                       const std::map<std::string, std::string>& unsaved, Shown& out, std::string& rel_file,
                       std::string& file_text, std::string& why);
+// The request is of what rel_file has (shown): checked and written there. What it does not name keeps its name.
+void edit_in_place(const Shown& shown, const std::string& rel_file, BlockRequest& block, StructRequest& structure);
 // Classify an edit (old_shown -> new_view): auto, listed or refused; is_noop: both say the same.
 void classify_edit(const Shown& old_shown, const std::string& file_text, const SpecView& new_view,
                    const std::vector<RenamePair>& renames, EditPlan& plan, bool& is_noop);
