@@ -43,9 +43,8 @@ std::string default_runtime_dir_for(const std::string& package_name) {
 }
 
 std::string resolve_runtime_dir(const std::string& package_root, const std::string& explicit_override) {
-    if (!explicit_override.empty()) return fs::absolute(fs::path(explicit_override)).lexically_normal().string();
-    if (const char* env = std::getenv("FW_RUNTIME_DIR"); env && *env)
-        return fs::absolute(fs::path(env)).lexically_normal().string();
+    if (!explicit_override.empty()) return internal::folder_path(explicit_override).string();
+    if (const char* env = std::getenv("FW_RUNTIME_DIR"); env && *env) return internal::folder_path(env).string();
     if (package_root.empty()) return {};
     if (is_installed_package_root(package_root)) return default_runtime_dir_for(package_name_from_root(package_root));
     return package_root;

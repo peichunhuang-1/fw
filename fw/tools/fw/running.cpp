@@ -584,7 +584,7 @@ int build(int argc, char** argv) {
         else if (a == "--workspace" && i + 1 < argc) workspace = argv[++i];
         else return bad_argument("build", a);
     }
-    root = root.empty() ? project_root_from(fs::current_path()) : fs::absolute(root).lexically_normal().string();
+    root = root.empty() ? project_root_from(fs::current_path()) : fw::internal::folder_path(root).string();
     const std::string pkg = root.empty() ? "" : package_name(root);
     if (pkg.empty()) {
         std::fprintf(stderr, "fw build: no package.xml with a <name> in %s; run it in the project or give --root\n",

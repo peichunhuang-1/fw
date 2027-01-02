@@ -29,7 +29,7 @@ int data(int argc, char** argv) {
         std::fprintf(stderr, "fw data: '%s' is not a data:// URI\n", uri.c_str());
         return 1;
     }
-    root = root.empty() ? project_root_from(fs::current_path()) : fs::absolute(root).lexically_normal().string();
+    root = root.empty() ? project_root_from(fs::current_path()) : fw::internal::folder_path(root).string();
     if (root.empty()) {
         std::fprintf(stderr, "fw data: no package.xml in this folder or above; run it in the project or give --root\n");
         return 1;

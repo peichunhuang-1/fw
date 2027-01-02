@@ -66,8 +66,7 @@ OwnRobot own_robot(const fs::path& folder) {
 std::optional<OwnRobot> find_own(const std::string& root, const std::string& what, std::string& why) {
     std::error_code ec;
     if (what.find('/') != std::string::npos || what == ".") {
-        fs::path folder = fs::absolute(what, ec).lexically_normal();
-        if (!folder.has_filename()) folder = folder.parent_path();
+        const fs::path folder = fw::internal::folder_path(what);
         if (!fs::is_regular_file(folder / "robot.yaml", ec)) {
             why = folder.string() + " has no robot.yaml";
             return std::nullopt;

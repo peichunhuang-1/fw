@@ -182,7 +182,7 @@ int launch(int argc, char** argv) {
         namespace fs = std::filesystem;
         std::error_code ec;
         // Under it the graph's folder as it is in the project: graphs of one name in two folders keep their own files.
-        const fs::path folder = fs::absolute(graph, ec).parent_path().lexically_normal();
+        const fs::path folder = fw::internal::folder_path(fs::absolute(graph, ec).parent_path());
         const std::string root = run ? project_root_from(folder) : std::string();
         const std::string rw_root = run ? fw::resolve_runtime_dir(root, runtime_dir) : std::string();
         fs::path dir = fs::path(graph).parent_path();
@@ -201,7 +201,7 @@ int launch(int argc, char** argv) {
             std::fprintf(stderr, "fw launch: %s\n", rt_err.c_str());
             return 1;
         }
-        setenv("FW_RUNTIME_DIR", fs::absolute(runtime_dir).lexically_normal().c_str(), 1);
+        setenv("FW_RUNTIME_DIR", fw::internal::folder_path(runtime_dir).c_str(), 1);
     }
     const std::string layout_path = for_install && !gf->project_root.empty()
                                         ? (fs::path(gf->project_root) / "launch" / fs::path(out).filename()).string()
