@@ -7,6 +7,7 @@ import { Icon } from "../../../shared/icons";
 import type { ParamsResult, PendingGroup } from "../../shared/pending_view";
 import { unitKey } from "../../shared/pending_view";
 import type { CrashRecord, GraphView, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
+import { WORLD_ID } from "../../shared/protocol";
 import { ElsewhereContext, GraphContext, TargetContext } from "./contexts";
 import { host } from "./host";
 import type { Held } from "./layout";
@@ -57,6 +58,9 @@ export function WireHint({ full, held, done }: { full: GraphView; held: Held | n
   );
 }
 
+// The problem that is about the robot node, whose details say where its robot differs from the shared one
+export const ROBOT_DIFFERS = "robot_differs";
+
 // What the whole of a problem points at, for its row in the list
 export function problemItems(p: Problem): { nodes: string[]; edges: string[] } {
   return {
@@ -65,6 +69,7 @@ export function problemItems(p: Problem): { nodes: string[]; edges: string[] } {
       ...p.resources,
       ...p.boxes.map((b) => BOX_ID + b),
       ...p.ports.map((x) => x.slice(0, x.indexOf("."))),
+      ...(p.code === ROBOT_DIFFERS ? [WORLD_ID] : []),
     ],
     edges: p.edges.map((e) => `${e.from} -> ${e.to}`),
   };

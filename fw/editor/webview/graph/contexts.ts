@@ -51,6 +51,8 @@ export const ElsewhereContext = createContext<Elsewhere | null>(null);
 export type WorldLiveState = { live: WorldLive | null; failure: string | null; looking: boolean };
 export const WorldLiveContext = createContext<WorldLiveState>({ live: null, failure: null, looking: false }); // what the canvas shows: the robot, or the simulated world
 export const SelectionContext = createContext<string[]>([]); // the selected blocks
+// Unfolds the details of what is selected, for a part of a node that is a summary of them
+export const OpenDetailsContext = createContext<() => void>(() => {});
 
 export interface TapControl {
   asked: ReadonlyMap<string, TapState>;

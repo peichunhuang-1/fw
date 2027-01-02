@@ -58,6 +58,7 @@ const graphPage: Record<FromWebview["type"], Way> = {
   setTargets: GRAPH,
   addRobot: GRAPH,
   migrateRobotsRoot: fw("robots migrate"),
+  syncRobot: fw("robots sync"),
   newHardware: fw("scaffold"),
   probeWorld: fw("sim world"),
   setInstance: GRAPH,

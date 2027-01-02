@@ -1,6 +1,14 @@
 // fw check --json in a child process, so that a block crashing while it loads stays there
 import * as path from "node:path";
-import type { Elsewhere, Problem, SimPort, Target, ThreadBudget, WorldResource } from "../shared/protocol";
+import type {
+  Elsewhere,
+  Problem,
+  SharedRobotView,
+  SimPort,
+  Target,
+  ThreadBudget,
+  WorldResource,
+} from "../shared/protocol";
 import type { Reliability } from "../shared/ros_topics";
 import type { TreeInfo } from "../shared/tree_info";
 import { FW_TIMEOUT_MS, lastLine, runFw } from "./fw_process";
@@ -20,13 +28,14 @@ export interface SimInfo {
 }
 
 // The graph's robots as fw check read them: name in the graph, kind, robot.yaml, instance, and
-// the hardware of its robot.yaml (null: named only, or the file did not read)
+// the hardware of its robot.yaml (null: named only, or the file did not read); shared: whether it is the shared robot
 export interface RobotInfo {
   name: string;
   kind: string;
   file: string;
   instance: string;
   hardware: { name: string; value: string; unit: string; doc: string }[] | null;
+  shared?: SharedRobotView | null;
 }
 
 // A block's FW_HARDWARE input, field by field as fw check read its robot's hardware: the entry

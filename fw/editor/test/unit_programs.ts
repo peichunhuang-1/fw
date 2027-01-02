@@ -20,6 +20,7 @@ import { manifestStamp } from "../src/manifest";
 import { baseImage, createProject } from "../src/project_create";
 import { ProjectEnv } from "../src/project_env";
 import { HOST_ASSETS_REL, readRobotsRoot, resolveRobotsRootDir, ROBOTS_ROOT } from "../src/robots_root";
+import { isRobotFile, lostQuestion, readRobotsSync, readRobotStates, syncDone, syncQuestion } from "../src/robots_sync";
 import { graphSha, runView } from "../src/run_state";
 
 test("what a build leaves is noticed, merged or not, and nothing else counts", () => {
@@ -142,6 +143,70 @@ test("the agent's socket: the default uid is the process's, with no user lookup"
   } finally {
     nodeOs.userInfo = lookup;
   }
+});
+
+test("a robot's sync: what fw robots sync --json and diff --json say, and the questions before files are written over", () => {
+  const json = (more: object) =>
+    JSON.stringify({
+      fw_robots_sync: 1,
+      name: "rover",
+      from: "/p/robots/rover",
+      to: "/robots/rover",
+      dry_run: true,
+      done: false,
+      written: ["robot.yaml", "urdf/rover.urdf"],
+      new: ["urdf/rover.urdf"],
+      only_there: ["README.md"],
+      lost: ["robot.yaml"],
+      note: "",
+      error: "",
+      ...more,
+    });
+  const plan = readRobotsSync(json({}))!;
+  assert.deepEqual(plan.fresh, ["urdf/rover.urdf"]);
+  assert.deepEqual(plan.onlyThere, ["README.md"]);
+  const q = syncQuestion(plan, true);
+  assert.equal(q.message, "Copy 2 files of this project's rover over the shared one?");
+  assert.equal(
+    q.detail,
+    "To /robots/rover:\n  robot.yaml\n  urdf/rover.urdf (new)\nOnly there, left as they are:\n  README.md\n" +
+      "Every project and simulated world that uses this robot reads the shared one.",
+  );
+  const first = { ...plan, written: ["robot.yaml"], fresh: ["robot.yaml"], onlyThere: [], lost: [] };
+  assert.equal(syncQuestion(first, false).message, "Copy the shared rover (1 file) into this project?");
+  const many = { ...plan, written: Array.from({ length: 30 }, (_, i) => `m${i}.stl`), fresh: [], onlyThere: [] };
+  assert.match(syncQuestion(many, false).detail, /m11\.stl\n {2}and 18 more$/);
+  assert.match(lostQuestion(plan).message, /^What is in 1 file of \/robots\/rover now is not committed/);
+  assert.match(syncDone({ ...plan, note: "x" }, true), /^Copied 2 files into \/robots\/rover\. Note: x\. .*reload it/);
+  assert.doesNotMatch(syncDone(plan, false), /reload/);
+  assert.equal(readRobotsSync(json({ fw_robots_sync: 2 })), null);
+  assert.equal(readRobotsSync("fw robots sync: no"), null);
+
+  const states = readRobotStates(
+    JSON.stringify({
+      fw_robots_diff: 1,
+      robots: [
+        { folder: "/p/robots/a", state: "same", differences: [] },
+        { folder: "/p/robots/b", state: "different", differences: [{ path: "x", project: "1", shared: "2" }] },
+        { folder: "/p/robots/c", state: "not_shared", differences: [] },
+        { folder: "/p/robots/d", state: "unknown", differences: [], why: "not mounted" },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    [...states.values()],
+    [
+      "same as the shared robot",
+      "1 difference from the shared robot",
+      "not shared yet",
+      "not compared with the shared robot",
+    ],
+  );
+  assert.equal(readRobotStates("").size, 0);
+
+  assert.ok(isRobotFile("/robots/rover", "/robots/rover/urdf/rover.urdf"));
+  assert.ok(!isRobotFile("/robots/rover", "/robots/rover/.git/index"));
+  assert.ok(!isRobotFile("/robots/rover", "/robots/rover_2/robot.yaml"));
 });
 
 test("the fixed robots root: fw robots root --json, and the same constants as fw's sim_protocol.hpp", () => {

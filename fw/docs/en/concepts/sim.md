@@ -74,7 +74,7 @@ The meshes a URDF names are not compared; a sync copies them along. A robot that
 
 To make the two the same:
 
-- On the canvas, the robot node says whether its robot is the shared one. Select it: **Shared robot** in the details panel lists each difference, with **Update the shared robot** (project to shared) and **Take the shared robot** (shared to project).
+- On the canvas, under Sim, the robot node says whether its robot is the shared one. Select it: **Shared robot** in the details panel lists each difference, with **Update the shared robot…** (project to shared) and **Take the shared robot…** (shared to project).
 - The commands are `fw robots diff` and `fw robots sync` ([Commands](../reference/commands.md)).
 
 When the files changed after the world loaded the robot, reload the robot in fw sim; the error says so. For a graph with a sim target, `fw check` warns of a different robot before you launch.

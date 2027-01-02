@@ -46,6 +46,7 @@ import {
   GraphContext,
   indexProblems,
   LiveContext,
+  OpenDetailsContext,
   OverPortContext,
   ProblemContext,
   SelectionContext,
@@ -57,6 +58,7 @@ import {
   GroupDetails,
   HardwareMap,
   ResourceDetails,
+  RobotDetails,
   SimBinding,
   SubgraphProbes,
 } from "./details";
@@ -105,6 +107,7 @@ import {
   ParamsPanel,
   problemItems,
   ProblemList,
+  ROBOT_DIFFERS,
   RunButtons,
   WireHint,
 } from "./panels";
@@ -207,6 +210,7 @@ export function Canvas({
   const [connecting, setConnecting] = useState(false);
   const [layoutError, setLayoutError] = useState<string | null>(null);
   const [detailsFolded, setDetailsFolded] = useState(true);
+  const openDetails = useCallback(() => setDetailsFolded(false), []);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const flow = useReactFlow();
@@ -540,6 +544,7 @@ export function Canvas({
     setNodes((old) => old.map((n) => ({ ...n, selected: nodeSet.has(n.id) })));
     setEdges((old) => old.map((e) => ({ ...e, selected: edgeSet.has(e.id) })));
     setSelectedBoxes(new Set([...nodeSet].filter(isBoxId)));
+    if (p.code === ROBOT_DIFFERS) setDetailsFolded(false);
     const look = [...nodeSet, ...ends].map((id) => ({ id }));
     if (look.length > 0) requestAnimationFrame(() => void flow.fitView({ ...FIT, nodes: look, duration: 200 }));
   };
@@ -574,6 +579,8 @@ export function Canvas({
     only !== null && only.id === detailsFor && only.type === "block" ? (only as BlockNode).data.block : null;
   const onlyResource =
     only !== null && only.id === detailsFor && only.type === "resource" ? (only as ResourceNode).data.resource : null;
+  const onlyRobot =
+    only !== null && only.id === detailsFor && only.type === "world" && !graph.world.none ? graph.world : null;
   const onlyLoop =
     only !== null && only.id === detailsFor && only.type === "loop"
       ? (graph.groups.find((g) => g.id === loopGroup(only.id)) ?? null)
@@ -641,302 +648,312 @@ export function Canvas({
     <GraphContext.Provider value={graph}>
       <TargetContext.Provider value={target}>
         <SelectionContext.Provider value={selectedBlocks}>
-          <ProblemContext.Provider value={index}>
-            <OverPortContext.Provider value={setOverPort}>
-              <LiveContext.Provider value={live}>
-                <ReactFlow<ShownNode, Edge>
-                  nodes={shown}
-                  edges={shownEdges}
-                  nodeTypes={nodeTypes}
-                  edgeTypes={edgeTypes}
-                  onNodesChange={onShownChange}
-                  onNodeMouseEnter={(_, n) => setOverNode(isFrameId(n.id) ? null : n.id)}
-                  onNodeMouseLeave={() => setOverNode(null)}
-                  {...lineEvents}
-                  onEdgesChange={(changes) => onEdgesChange(keepLinesOnPress(changes, nodePress.current))}
-                  onBeforeDelete={onBeforeDelete}
-                  deleteKeyCode={["Backspace", "Delete"]}
-                  isValidConnection={isValidConnection}
-                  onConnect={(c) => {
-                    // To the outline's side: the port is shown on the group's node
-                    if (focus !== null && (isGroupId(c.source) || isGroupId(c.target))) {
-                      const port = isGroupId(c.source)
-                        ? `${c.target}.${c.targetHandle}`
-                        : `${c.source}.${c.sourceHandle}`;
-                      return host.postMessage({ type: "expose", group: focus, port, on: true });
-                    }
-                    // From the robot's hardware: robot://<robot>/hardware -> block.port
-                    if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE) {
-                      const name = graphRef.current.world?.robotName;
-                      if (!name || !c.target || !c.targetHandle) return;
-                      return host.postMessage({
+          <OpenDetailsContext.Provider value={openDetails}>
+            <ProblemContext.Provider value={index}>
+              <OverPortContext.Provider value={setOverPort}>
+                <LiveContext.Provider value={live}>
+                  <ReactFlow<ShownNode, Edge>
+                    nodes={shown}
+                    edges={shownEdges}
+                    nodeTypes={nodeTypes}
+                    edgeTypes={edgeTypes}
+                    onNodesChange={onShownChange}
+                    onNodeMouseEnter={(_, n) => setOverNode(isFrameId(n.id) ? null : n.id)}
+                    onNodeMouseLeave={() => setOverNode(null)}
+                    {...lineEvents}
+                    onEdgesChange={(changes) => onEdgesChange(keepLinesOnPress(changes, nodePress.current))}
+                    onBeforeDelete={onBeforeDelete}
+                    deleteKeyCode={["Backspace", "Delete"]}
+                    isValidConnection={isValidConnection}
+                    onConnect={(c) => {
+                      // To the outline's side: the port is shown on the group's node
+                      if (focus !== null && (isGroupId(c.source) || isGroupId(c.target))) {
+                        const port = isGroupId(c.source)
+                          ? `${c.target}.${c.targetHandle}`
+                          : `${c.source}.${c.sourceHandle}`;
+                        return host.postMessage({ type: "expose", group: focus, port, on: true });
+                      }
+                      // From the robot's hardware: robot://<robot>/hardware -> block.port
+                      if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE) {
+                        const name = graphRef.current.world?.robotName;
+                        if (!name || !c.target || !c.targetHandle) return;
+                        return host.postMessage({
+                          type: "connect",
+                          from: `robot://${name}/hardware`,
+                          to: endpointText(c.target, c.targetHandle),
+                        });
+                      }
+                      // To or from the world: the port is bound to the resource (its sim:)
+                      if (c.source === WORLD_ID || c.target === WORLD_ID) {
+                        const [node, handle, resource] =
+                          c.source === WORLD_ID
+                            ? [c.target, c.targetHandle, c.sourceHandle]
+                            : [c.source, c.sourceHandle, c.targetHandle];
+                        if (!handle || !resource) return;
+                        const [block, port] = isLoopId(node)
+                          ? [handle.slice(0, handle.indexOf(".")), handle.slice(handle.indexOf(".") + 1)]
+                          : [node, handle];
+                        return host.postMessage({ type: "bind", node: block, port, resource });
+                      }
+                      host.postMessage({
                         type: "connect",
-                        from: `robot://${name}/hardware`,
+                        from: endpointText(c.source, c.sourceHandle),
                         to: endpointText(c.target, c.targetHandle),
                       });
-                    }
-                    // To or from the world: the port is bound to the resource (its sim:)
-                    if (c.source === WORLD_ID || c.target === WORLD_ID) {
-                      const [node, handle, resource] =
-                        c.source === WORLD_ID
-                          ? [c.target, c.targetHandle, c.sourceHandle]
-                          : [c.source, c.sourceHandle, c.targetHandle];
-                      if (!handle || !resource) return;
-                      const [block, port] = isLoopId(node)
-                        ? [handle.slice(0, handle.indexOf(".")), handle.slice(handle.indexOf(".") + 1)]
-                        : [node, handle];
-                      return host.postMessage({ type: "bind", node: block, port, resource });
-                    }
-                    host.postMessage({
-                      type: "connect",
-                      from: endpointText(c.source, c.sourceHandle),
-                      to: endpointText(c.target, c.targetHandle),
-                    });
-                  }}
-                  onConnectStart={() => {
-                    setHeld(null);
-                    setConnecting(true);
-                  }}
-                  onConnectEnd={(event, state) => {
-                    setConnecting(false);
-                    // A sensor of the world dropped where there is nothing: a block only in the world, bound to it
-                    if (
-                      !state.toNode &&
-                      state.fromNode?.id === WORLD_ID &&
-                      state.fromHandle?.type === "target" &&
-                      state.fromHandle.id &&
-                      "clientX" in event
-                    ) {
-                      const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
-                      return host.postMessage({
-                        type: "newSimBlock",
-                        resource: state.fromHandle.id,
-                        at: { ...at, box: boxAt(graphRef.current, nodesRef.current, at) },
+                    }}
+                    onConnectStart={() => {
+                      setHeld(null);
+                      setConnecting(true);
+                    }}
+                    onConnectEnd={(event, state) => {
+                      setConnecting(false);
+                      // A sensor of the world dropped where there is nothing: a block only in the world, bound to it
+                      if (
+                        !state.toNode &&
+                        state.fromNode?.id === WORLD_ID &&
+                        state.fromHandle?.type === "target" &&
+                        state.fromHandle.id &&
+                        "clientX" in event
+                      ) {
+                        const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+                        return host.postMessage({
+                          type: "newSimBlock",
+                          resource: state.fromHandle.id,
+                          at: { ...at, box: boxAt(graphRef.current, nodesRef.current, at) },
+                        });
+                      }
+                      if (state.isValid !== false || !state.toHandle || !state.fromHandle) return;
+                      const [src, dst] =
+                        state.fromHandle.type === "source"
+                          ? [state.fromHandle, state.toHandle]
+                          : [state.toHandle, state.fromHandle];
+                      setHeld(
+                        heldOf(fullRef.current, graphRef.current, {
+                          source: src.nodeId,
+                          sourceHandle: src.id ?? null,
+                          target: dst.nodeId,
+                          targetHandle: dst.id ?? null,
+                        }),
+                      );
+                    }}
+                    onNodeDrag={(event, _, dragged) => {
+                      const t = dropTarget(event as unknown as MouseEvent, dragged);
+                      const elsewhere = t.box !== null && t.ids.some((id) => boxOfNode(full, id) !== t.box);
+                      setDropBox(elsewhere ? t.box : null);
+                      const at =
+                        "clientX" in event ? flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }) : null;
+                      const g =
+                        at && !elsewhere && !t.ids.some(isFrameId)
+                          ? groupMoves(
+                              full,
+                              nodesRef.current,
+                              at,
+                              dragged.map((n) => n.id),
+                            )
+                          : null;
+                      setDropGroup(g?.group ?? null);
+                    }}
+                    onNodeDragStop={(event, _, dragged) => {
+                      setDropBox(null);
+                      const t = dropTarget(event as unknown as MouseEvent, dragged);
+                      // A frame carries what is in it; what is dragged itself, and is not a frame, is where it says
+                      const boxes = new Set(dragged.filter((n) => isBoxId(n.id)).map((n) => (n as BoxNode).data.box));
+                      const grouped = new Set(
+                        dragged.flatMap((n) => (isGroupId(n.id) ? (n as GroupNode).data.group.blocks : [])),
+                      );
+                      const positions = nodesRef.current.filter(
+                        (n) =>
+                          dragged.some((d) => d.id === n.id) ||
+                          grouped.has(n.id) ||
+                          (n.type !== "uri" && boxes.has(boxOfNode(graph, n.id) ?? "")),
+                      );
+                      host.postMessage({
+                        type: "moved",
+                        nodes: unfoldMoves(
+                          full,
+                          graph,
+                          positions.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })),
+                        ),
                       });
-                    }
-                    if (state.isValid !== false || !state.toHandle || !state.fromHandle) return;
-                    const [src, dst] =
-                      state.fromHandle.type === "source"
-                        ? [state.fromHandle, state.toHandle]
-                        : [state.toHandle, state.fromHandle];
-                    setHeld(
-                      heldOf(fullRef.current, graphRef.current, {
-                        source: src.nodeId,
-                        sourceHandle: src.id ?? null,
-                        target: dst.nodeId,
-                        targetHandle: dst.id ?? null,
-                      }),
-                    );
-                  }}
-                  onNodeDrag={(event, _, dragged) => {
-                    const t = dropTarget(event as unknown as MouseEvent, dragged);
-                    const elsewhere = t.box !== null && t.ids.some((id) => boxOfNode(full, id) !== t.box);
-                    setDropBox(elsewhere ? t.box : null);
-                    const at =
-                      "clientX" in event ? flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }) : null;
-                    const g =
-                      at && !elsewhere && !t.ids.some(isFrameId)
-                        ? groupMoves(
-                            full,
-                            nodesRef.current,
-                            at,
-                            dragged.map((n) => n.id),
-                          )
-                        : null;
-                    setDropGroup(g?.group ?? null);
-                  }}
-                  onNodeDragStop={(event, _, dragged) => {
-                    setDropBox(null);
-                    const t = dropTarget(event as unknown as MouseEvent, dragged);
-                    // A frame carries what is in it; what is dragged itself, and is not a frame, is where it says
-                    const boxes = new Set(dragged.filter((n) => isBoxId(n.id)).map((n) => (n as BoxNode).data.box));
-                    const grouped = new Set(
-                      dragged.flatMap((n) => (isGroupId(n.id) ? (n as GroupNode).data.group.blocks : [])),
-                    );
-                    const positions = nodesRef.current.filter(
-                      (n) =>
-                        dragged.some((d) => d.id === n.id) ||
-                        grouped.has(n.id) ||
-                        (n.type !== "uri" && boxes.has(boxOfNode(graph, n.id) ?? "")),
-                    );
-                    host.postMessage({
-                      type: "moved",
-                      nodes: unfoldMoves(
+                      setDropGroup(null);
+                      const going = t.box === null ? [] : t.ids.filter((id) => boxOfNode(full, id) !== t.box);
+                      if (going.length > 0) return host.postMessage({ type: "moveToBox", nodes: going, box: t.box! });
+                      // In its box: dropped in another group's outline it goes to it, elsewhere it only moves
+                      if (boxes.size > 0 || grouped.size > 0 || !("clientX" in event)) return;
+                      const e = event as unknown as MouseEvent;
+                      const g = groupMoves(
                         full,
-                        graph,
-                        positions.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })),
-                      ),
-                    });
-                    setDropGroup(null);
-                    const going = t.box === null ? [] : t.ids.filter((id) => boxOfNode(full, id) !== t.box);
-                    if (going.length > 0) return host.postMessage({ type: "moveToBox", nodes: going, box: t.box! });
-                    // In its box: dropped in another group's outline it goes to it, elsewhere it only moves
-                    if (boxes.size > 0 || grouped.size > 0 || !("clientX" in event)) return;
-                    const e = event as unknown as MouseEvent;
-                    const g = groupMoves(
-                      full,
-                      nodesRef.current,
-                      flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }),
-                      dragged.map((n) => n.id),
-                    );
-                    if (g) host.postMessage({ type: "groupMembers", nodes: g.nodes, group: g.group });
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "copy";
-                  }}
-                  onDrop={onDrop}
-                  // Only a click selects, and so opens the details. A hand moves a little during a click: within this it is still one.
-                  selectNodesOnDrag={false}
-                  nodeClickDistance={CLICK_SLOP}
-                  nodeDragThreshold={CLICK_SLOP}
-                  zoomOnDoubleClick={false}
-                  fitView
-                  fitViewOptions={focus === null ? FIT : FIT_GROUP}
-                  minZoom={0.1}
-                >
-                  <Background />
-                  <GlassControls fit={focus === null ? FIT : FIT_GROUP} />
-                  <Panel position="top-right" className="side">
-                    {/* Rows that do not wrap, each right-aligned, what changes width at the left end of its row. The buttons first:
+                        nodesRef.current,
+                        flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }),
+                        dragged.map((n) => n.id),
+                      );
+                      if (g) host.postMessage({ type: "groupMembers", nodes: g.nodes, group: g.group });
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "copy";
+                    }}
+                    onDrop={onDrop}
+                    // Only a click selects, and so opens the details. A hand moves a little during a click: within this it is still one.
+                    selectNodesOnDrag={false}
+                    nodeClickDistance={CLICK_SLOP}
+                    nodeDragThreshold={CLICK_SLOP}
+                    zoomOnDoubleClick={false}
+                    fitView
+                    fitViewOptions={focus === null ? FIT : FIT_GROUP}
+                    minZoom={0.1}
+                  >
+                    <Background />
+                    <GlassControls fit={focus === null ? FIT : FIT_GROUP} />
+                    <Panel position="top-right" className="side">
+                      {/* Rows that do not wrap, each right-aligned, what changes width at the left end of its row. The buttons first:
               Run's row and the edit row. Under a line, the notices, which come and go, and the budget: so that a notice
               coming moves no button, and what tells is not read as what does. */}
-                    <div className="toolbar">
-                      {run && (
-                        <div className="toolbar-row" id="toolbar-run">
-                          <RunButtons run={run} />
-                        </div>
-                      )}
-                      <div className="toolbar-row" id="toolbar-edit">
-                        <button
-                          id="build"
-                          className="tool"
-                          title="Build this project's package (fw build): its output is in Output, fw build"
-                          onClick={() => host.postMessage({ type: "build" })}
-                        >
-                          Build
-                        </button>
-                        {focus === null && (
-                          <button id="new-box" className="tool" onClick={() => host.postMessage({ type: "newBox" })}>
-                            New box
-                          </button>
-                        )}
-                        {focus === null && (
-                          <button
-                            id="new-group"
-                            className="tool"
-                            disabled={selectedBlocks.length === 0}
-                            title={
-                              selectedBlocks.length === 0
-                                ? "Select the devices and blocks of a control loop first"
-                                : "A control-loop group of the selected blocks: one after the other, once per period, on its own thread"
-                            }
-                            onClick={() => host.postMessage({ type: "newGroup", nodes: selectedBlocks })}
-                          >
-                            New group
-                          </button>
-                        )}
-                        <button
-                          id="auto-layout"
-                          className="tool"
-                          title={
-                            focus === null
-                              ? "Place every node again, ignoring where it is now"
-                              : "Place this group's blocks again; the group stays where it is in the graph"
-                          }
-                          onClick={() => {
-                            setLayoutError(null);
-                            const laying =
-                              focus === null || !pins
-                                ? autoLayout(
-                                    graphRef.current,
-                                    (id) => flow.getInternalNode(id),
-                                    { margin: MARGIN, title: TITLE },
-                                    bindEdges.map((e) => ({
-                                      id: e.id,
-                                      source: e.source,
-                                      sourceHandle: e.sourceHandle ?? null,
-                                      target: e.target,
-                                      targetHandle: e.targetHandle ?? null,
-                                    })),
-                                  )
-                                : groupLayout(graphRef.current, focus, pins, (id) => flow.getInternalNode(id));
-                            void laying.then(
-                              ({ nodes: laid, routes }) => {
-                                refit.current = true;
-                                host.postMessage(
-                                  focus === null
-                                    ? { type: "autoLayout", nodes: unfoldMoves(full, graphRef.current, laid), routes }
-                                    : { type: "autoLayout", nodes: laid, routes, only: true },
-                                );
-                              },
-                              (e: unknown) => setLayoutError(`Auto layout failed: ${String(e)}`),
-                            );
-                          }}
-                        >
-                          Auto layout
-                        </button>
-                      </div>
-                      <div className="toolbar-row toolbar-notices" id="toolbar-status">
+                      <div className="toolbar">
                         {run && (
-                          <CrashList
-                            crashes={run.crashes}
-                            open={openList === "crashes"}
-                            toggle={() => setOpenList(openList === "crashes" ? null : "crashes")}
-                          />
+                          <div className="toolbar-row" id="toolbar-run">
+                            <RunButtons run={run} />
+                          </div>
                         )}
-                        <ParamsPanel
-                          state={params}
-                          open={openList === "params"}
-                          toggle={() => {
-                            forgetParamsResult(); // what the panel said about the last change ends with it
-                            if (openList !== "params") host.postMessage({ type: "refreshParams" }); // a file can have changed unseen: a conflict
-                            setOpenList(openList === "params" ? null : "params");
-                          }}
-                        />
-                        <ProblemList
-                          problems={problems}
-                          go={go}
-                          fix={fix}
-                          open={openList === "problems"}
-                          toggle={() => setOpenList(openList === "problems" ? null : "problems")}
-                        />
-                        <BudgetView budget={budget} />
-                      </div>
-                      <ParamsOutcome result={params.result} forget={forgetParamsResult} />
-                      {layoutError && (
-                        <div className="banner banner-error" id="layout-error">
-                          {layoutError}
+                        <div className="toolbar-row" id="toolbar-edit">
+                          <button
+                            id="build"
+                            className="tool"
+                            title="Build this project's package (fw build): its output is in Output, fw build"
+                            onClick={() => host.postMessage({ type: "build" })}
+                          >
+                            Build
+                          </button>
+                          {focus === null && (
+                            <button id="new-box" className="tool" onClick={() => host.postMessage({ type: "newBox" })}>
+                              New box
+                            </button>
+                          )}
+                          {focus === null && (
+                            <button
+                              id="new-group"
+                              className="tool"
+                              disabled={selectedBlocks.length === 0}
+                              title={
+                                selectedBlocks.length === 0
+                                  ? "Select the devices and blocks of a control loop first"
+                                  : "A control-loop group of the selected blocks: one after the other, once per period, on its own thread"
+                              }
+                              onClick={() => host.postMessage({ type: "newGroup", nodes: selectedBlocks })}
+                            >
+                              New group
+                            </button>
+                          )}
+                          <button
+                            id="auto-layout"
+                            className="tool"
+                            title={
+                              focus === null
+                                ? "Place every node again, ignoring where it is now"
+                                : "Place this group's blocks again; the group stays where it is in the graph"
+                            }
+                            onClick={() => {
+                              setLayoutError(null);
+                              const laying =
+                                focus === null || !pins
+                                  ? autoLayout(
+                                      graphRef.current,
+                                      (id) => flow.getInternalNode(id),
+                                      { margin: MARGIN, title: TITLE },
+                                      bindEdges.map((e) => ({
+                                        id: e.id,
+                                        source: e.source,
+                                        sourceHandle: e.sourceHandle ?? null,
+                                        target: e.target,
+                                        targetHandle: e.targetHandle ?? null,
+                                      })),
+                                    )
+                                  : groupLayout(graphRef.current, focus, pins, (id) => flow.getInternalNode(id));
+                              void laying.then(
+                                ({ nodes: laid, routes }) => {
+                                  refit.current = true;
+                                  host.postMessage(
+                                    focus === null
+                                      ? { type: "autoLayout", nodes: unfoldMoves(full, graphRef.current, laid), routes }
+                                      : { type: "autoLayout", nodes: laid, routes, only: true },
+                                  );
+                                },
+                                (e: unknown) => setLayoutError(`Auto layout failed: ${String(e)}`),
+                              );
+                            }}
+                          >
+                            Auto layout
+                          </button>
                         </div>
+                        <div className="toolbar-row toolbar-notices" id="toolbar-status">
+                          {run && (
+                            <CrashList
+                              crashes={run.crashes}
+                              open={openList === "crashes"}
+                              toggle={() => setOpenList(openList === "crashes" ? null : "crashes")}
+                            />
+                          )}
+                          <ParamsPanel
+                            state={params}
+                            open={openList === "params"}
+                            toggle={() => {
+                              forgetParamsResult(); // what the panel said about the last change ends with it
+                              if (openList !== "params") host.postMessage({ type: "refreshParams" }); // a file can have changed unseen: a conflict
+                              setOpenList(openList === "params" ? null : "params");
+                            }}
+                          />
+                          <ProblemList
+                            problems={problems}
+                            go={go}
+                            fix={fix}
+                            open={openList === "problems"}
+                            toggle={() => setOpenList(openList === "problems" ? null : "problems")}
+                          />
+                          <BudgetView budget={budget} />
+                        </div>
+                        <ParamsOutcome result={params.result} forget={forgetParamsResult} />
+                        {layoutError && (
+                          <div className="banner banner-error" id="layout-error">
+                            {layoutError}
+                          </div>
+                        )}
+                      </div>
+                      {(onlyBlock ||
+                        onlyResource ||
+                        onlyRobot ||
+                        onlyGroup ||
+                        onlyLoop ||
+                        settingsShown ||
+                        probesShown) && (
+                        <DetailsFold
+                          name={
+                            onlyBlock?.label ??
+                            onlyResource?.id ??
+                            onlyRobot?.robotName ??
+                            (onlyGroup ?? onlyLoop)?.id ??
+                            (settingsShown ? "Graph" : "Probes")
+                          }
+                          folded={detailsFolded}
+                          fold={setDetailsFolded}
+                        >
+                          {onlyBlock && <Details block={onlyBlock} />}
+                          {onlyBlock && <HardwareMap block={onlyBlock} />}
+                          {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
+                          {onlyResource && <ResourceDetails resource={onlyResource} />}
+                          {onlyRobot && <RobotDetails world={onlyRobot} />}
+                          {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
+                          {settingsShown && <GraphSettings />}
+                          {probesShown && <SubgraphProbes />}
+                        </DetailsFold>
                       )}
-                    </div>
-                    {(onlyBlock || onlyResource || onlyGroup || onlyLoop || settingsShown || probesShown) && (
-                      <DetailsFold
-                        name={
-                          onlyBlock?.label ??
-                          onlyResource?.id ??
-                          (onlyGroup ?? onlyLoop)?.id ??
-                          (settingsShown ? "Graph" : "Probes")
-                        }
-                        folded={detailsFolded}
-                        fold={setDetailsFolded}
-                      >
-                        {onlyBlock && <Details block={onlyBlock} />}
-                        {onlyBlock && <HardwareMap block={onlyBlock} />}
-                        {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
-                        {onlyResource && <ResourceDetails resource={onlyResource} />}
-                        {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
-                        {settingsShown && <GraphSettings />}
-                        {probesShown && <SubgraphProbes />}
-                      </DetailsFold>
-                    )}
-                  </Panel>
-                  <WireHint full={full} held={held} done={() => setHeld(null)} />
-                  {hint.length > 0 && <EdgeHint from={mouse.current} lines={hint} />}
-                </ReactFlow>
-              </LiveContext.Provider>
-            </OverPortContext.Provider>
-          </ProblemContext.Provider>
+                    </Panel>
+                    <WireHint full={full} held={held} done={() => setHeld(null)} />
+                    {hint.length > 0 && <EdgeHint from={mouse.current} lines={hint} />}
+                  </ReactFlow>
+                </LiveContext.Provider>
+              </OverPortContext.Provider>
+            </ProblemContext.Provider>
+          </OpenDetailsContext.Provider>
         </SelectionContext.Provider>
       </TargetContext.Provider>
     </GraphContext.Provider>

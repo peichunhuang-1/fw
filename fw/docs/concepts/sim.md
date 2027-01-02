@@ -74,7 +74,7 @@ URDF 再指到的 mesh 不比對，同步時會一起複製。真的是另一台
 
 讓兩邊相同：
 
-- 畫布上 robot 節點標示它和共用的是否相同；選取它，詳情面板的 **Shared robot** 列出每一處不同，並有 **Update the shared robot**（專案 → 共用）與 **Take the shared robot**（共用 → 專案）。
+- 畫布切到 Sim 時，robot 節點標示它和共用的是否相同；選取它，詳情面板的 **Shared robot** 列出每一處不同，並有 **Update the shared robot…**（專案 → 共用）與 **Take the shared robot…**（共用 → 專案）。
 - 指令是 `fw robots diff` 與 `fw robots sync`（[指令](../reference/commands.md)）。
 
 世界載入機器人之後檔案才改的話，要在 fw sim 裡 Reload 那台機器人，錯誤訊息會這樣寫。有 sim target 的圖，`fw check` 在啟動前就會對不同的機器人提出警告。

@@ -13,6 +13,7 @@ import type {
   GraphGroup,
   GraphPort,
   GraphResource,
+  GraphWorld,
   HardwareEntryView,
   HardwareField as HardwareFieldView,
   RosName,
@@ -23,6 +24,7 @@ import { POLICIES, queueInWords, queueOrigin } from "../../shared/queues";
 import { optionOff, optionsOf } from "../../shared/resource_options";
 import type { Durability, Reliability, RosStamp, RosTopic, TopicChange } from "../../shared/ros_topics";
 import { STAMPS } from "../../shared/ros_topics";
+import { sharedInWords } from "../../shared/shared_robot";
 import { traceTapTarget } from "../../shared/tree_live";
 import { bindable } from "../sim_bind";
 import { SourceMark } from "../source_mark";
@@ -372,6 +374,87 @@ export function ResourceDetails({ resource }: { resource: GraphResource }) {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// The graph's robot: whether it is the shared one of its name, where not, and the two ways to make them the same
+export function RobotDetails({ world }: { world: GraphWorld }) {
+  const s = world.shared;
+  return (
+    <div id="details" className="details">
+      <div className="details-title">
+        {world.robotName ?? "robot"} <span className="block-type">{world.name ?? "?"}</span>
+      </div>
+      {world.robot && (
+        <div>
+          <span className="details-key">folder</span> {world.robot}
+        </div>
+      )}
+      {s ? (
+        <SharedRobot world={world} />
+      ) : (
+        <div className="stat-note">
+          {world.robot
+            ? "Once fw check reads its robot.yaml, whether it is the shared robot shows here"
+            : "The graph only names the robot: the world says what it is. Change robot… gives it a folder"}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SharedRobot({ world }: { world: GraphWorld }) {
+  const s = world.shared!;
+  const own = s.state !== "shared";
+  const words = own ? sharedInWords(s.state, s.differences.length) : "the robot of this graph is the shared one itself";
+  return (
+    <div id="details-shared-robot" className="details-handler" data-shared={s.state}>
+      <div className="details-name">
+        Shared robot <span className="block-type">{s.folder}</span>
+      </div>
+      <div className={`shared-state world-shared-${s.state}`}>
+        {words}
+        {s.why ? `: ${s.why}` : ""}
+      </div>
+      <div className="stat-note">
+        The simulated world reads the shared robot
+        {s.state === "different" ? ": no box starts in it while the two differ" : ""}
+      </div>
+      <div className="world-tools">
+        {own && (
+          <button
+            id="robot-to-shared"
+            className="tool"
+            title="fw robots sync --to-shared: this project's files over the shared robot's. Asks first, with the files"
+            onClick={() => host.postMessage({ type: "syncRobot", to: "shared" })}
+          >
+            Update the shared robot…
+          </button>
+        )}
+        <button
+          id="robot-from-shared"
+          className="tool"
+          disabled={s.state === "not_shared"}
+          title={
+            s.state === "not_shared"
+              ? `${s.folder} is not there: nothing to take`
+              : "fw robots sync --from-shared: the shared robot's files over this project's. Asks first, with the files"
+          }
+          onClick={() => host.postMessage({ type: "syncRobot", to: "project" })}
+        >
+          {own ? "Take the shared robot…" : "Copy it into this project…"}
+        </button>
+      </div>
+      {s.differences.map((d) => (
+        <div key={d.path} className="robot-difference" data-difference={d.path}>
+          <div>{d.path}</div>
+          <span className="details-key">this project</span>
+          <span>{d.project || "none"}</span>
+          <span className="details-key">shared</span>
+          <span>{d.shared || "none"}</span>
+        </div>
+      ))}
     </div>
   );
 }

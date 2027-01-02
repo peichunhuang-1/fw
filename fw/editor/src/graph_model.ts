@@ -161,6 +161,7 @@ function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: Rob
     inRobots: rname !== null,
     none: rname === null,
     hardware: info?.hardware ?? null,
+    shared: info?.shared ?? null,
     x: 0,
     y: 0,
   };

@@ -95,7 +95,9 @@ import { configTarget, paramsFileText } from "./params_template";
 import { ProjectEnv } from "./project_env";
 import type { RecordedTopic, Recording } from "./recordings";
 import { bagFile, bagUri, copyToBags, listRecordings, playable, readTopics, sizeText } from "./recordings";
-import { HOST_ASSETS_REL, resolveRobotsRootDir, ROBOTS_ROOT } from "./robots_root";
+import { HOST_ASSETS_REL, readRobotsRoot, resolveRobotsRootDir, ROBOTS_ROOT } from "./robots_root";
+import type { RobotsSync } from "./robots_sync";
+import { isRobotFile, lostQuestion, readRobotsSync, readRobotStates, syncDone, syncQuestion } from "./robots_sync";
 import { graphSha, runView } from "./run_state";
 import { readWorldProbe } from "./sim_world";
 import { isUnderProjectRoot, SpecClient } from "./spec_client";
@@ -236,13 +238,14 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       validateInput: problem ? (v) => problem(v) ?? undefined : undefined,
     });
   // A choice shown at once with what is known now; what comes later (the running world, asked for seconds) is added
-  // below it as it comes, the list busy till then. The rows shown do not move and the highlighted one stays highlighted:
-  // put first, the late rows took the Enter or the click meant for the row the user was on.
+  // below it as it comes, the list busy till then; a row that is there already gets its late description. The rows shown
+  // do not move and the highlighted one stays highlighted: put first, the late rows took the Enter or the click meant for
+  // the row the user was on.
   // Tests answer in place of it.
   pickSoon = async <T extends string>(
     title: string,
     now: Choice<T>[],
-    later: Promise<Choice<T>[]>,
+    ...later: Promise<Choice<T>[]>[]
   ): Promise<T | undefined> => {
     type Item = vscode.QuickPickItem & { value: T };
     const qp = vscode.window.createQuickPick<Item>();
@@ -250,19 +253,23 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     qp.items = now.map((c) => ({ ...c }));
     qp.busy = true;
     let open = true;
-    void later
-      .then(
+    const arrived = later.map((l) =>
+      l.then(
         (more) => {
           if (!open || more.length === 0) return;
-          const on = qp.activeItems[0];
-          qp.items = [...qp.items, ...more.map((c) => ({ ...c }))];
-          if (on) qp.activeItems = [on];
+          const on = qp.activeItems[0]?.value;
+          const late = new Map(more.map((c) => [c.value, { ...c }]));
+          const shown = qp.items.map((i) => late.get(i.value) ?? i);
+          qp.items = [...shown, ...[...late.values()].filter((c) => !shown.includes(c))];
+          const again = qp.items.find((i) => i.value === on);
+          if (again) qp.activeItems = [again];
         },
         () => undefined,
-      )
-      .finally(() => {
-        if (open) qp.busy = false;
-      });
+      ),
+    );
+    void Promise.all(arrived).finally(() => {
+      if (open) qp.busy = false;
+    });
     return new Promise<T | undefined>((resolve) => {
       qp.onDidAccept(() => {
         const v = qp.selectedItems[0]?.value;
@@ -302,6 +309,9 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       })
     )?.[0]?.fsPath;
   warn = async (message: string, actions: string[]) => vscode.window.showWarningMessage(message, ...actions);
+  // Before files are written over: which ones, and the action to go on
+  confirmFiles = async (q: { message: string; detail: string }, action: string) =>
+    (await vscode.window.showWarningMessage(q.message, { modal: true, detail: q.detail }, action)) === action;
   confirmSave = async (action = "Save and run") =>
     (await vscode.window.showWarningMessage(
       "This graph has unsaved changes, and fw launch reads the file.",
@@ -539,6 +549,9 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
           break;
         case "addRobot":
           void this.addRobot();
+          break;
+        case "syncRobot":
+          void this.syncRobot(m.to);
           break;
         case "migrateRobotsRoot":
           void this.migrateRobotsRoot();
@@ -980,6 +993,8 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     this.probing?.abort();
     clearTimeout(this.paramsTimer);
     this.watcher?.dispose();
+    clearTimeout(this.robotChanged);
+    for (const w of this.robotWatchers) w.dispose();
     this.treeWatcher.dispose();
     this.subgraphWatcher.dispose();
     this.stopFollowing.dispose();
@@ -1901,8 +1916,8 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
   }
 
   // ---- The robot's repository ----
-  // Shared robot repositories live on the host at ~/<HOST_ASSETS_REL>/robots (managed by fw_sim) and are mounted
-  // read-only at ROBOTS_ROOT (/robots) in fw's dev container; tests may override this property.
+  // Shared robot repositories live on the host at ~/<HOST_ASSETS_REL>/robots (managed by fw_sim) and are mounted at
+  // ROBOTS_ROOT (/robots) in fw's dev container; tests may override this property.
   robotsRoot = resolveRobotsRootDir();
 
   // The robots under the fixed robots root: each folder with a robot.yaml whose name: is the folder's
@@ -1919,6 +1934,133 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       const dir = path.join(this.robotsRoot, n);
       return robotYamlName(dir) === n ? [{ name: n, dir, graphDir: path.posix.join(graphBase, n) }] : [];
     });
+  }
+
+  // The project's own robots: robots/<folder>/robot.yaml, each by its name:
+  private ownRobots(): { name: string; dir: string; folder: string }[] {
+    const robots = path.join(projectRoot(this.doc.uri.fsPath), "robots");
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(robots).sort();
+    } catch {
+      return [];
+    }
+    return names.flatMap((n) => {
+      const dir = path.join(robots, n);
+      const name = robotYamlName(dir);
+      return name ? [{ name, dir, folder: `robots/${n}` }] : [];
+    });
+  }
+
+  // By folder, whether each is the shared robot of its name, in words (fw robots diff)
+  private async ownRobotStates(own: { dir: string }[]): Promise<Map<string, string>> {
+    const run = own.length > 0 ? await this.runFwJson(["robots", "diff", "--json"]) : "";
+    return readRobotStates(typeof run === "string" ? "" : run.stdout);
+  }
+
+  // fw's answer in JSON, whatever its exit code says; or why there is none
+  private async runFwJson(args: string[]): Promise<{ stdout: string } | string> {
+    const env = await this.fwEnv();
+    if (typeof env === "string") return env;
+    const run = await runFw(args, {
+      cwd: path.dirname(this.doc.uri.fsPath),
+      env,
+      signal: new AbortController().signal,
+    });
+    if (run.kind === "ended" && !run.signal && run.stdout.trim().startsWith("{")) return { stdout: run.stdout };
+    return fwRunProblem(args, run) ?? `fw ${args.slice(0, 2).join(" ")} gave no result`;
+  }
+
+  // Update the shared robot (to: shared) and Take the shared robot (to: project): fw robots sync of the graph's robot,
+  // once the files it writes are agreed to
+  private syncing = false;
+  async syncRobot(to: "shared" | "project"): Promise<boolean> {
+    if (this.syncing) return false;
+    this.syncing = true;
+    try {
+      return await this.sync(to);
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  private async sync(to: "shared" | "project"): Promise<boolean> {
+    const toShared = to === "shared";
+    const fail = (why: string) => {
+      this.post({ type: "editResult", error: `The robot was not copied: ${why}` });
+      return false;
+    };
+    this.post({ type: "editResult", error: null });
+    const world = this.lastGraph?.world;
+    const info = this.robotInfos.find((r) => r.name === world?.robotName);
+    if (!info?.file) return fail("the graph names no folder of its robot");
+    // The graph's folder of it, wherever that is; the shared one itself is copied into the project by its name
+    const which = info.shared?.state === "shared" ? info.kind : path.dirname(info.file);
+    const args = ["robots", "sync", which, toShared ? "--to-shared" : "--from-shared", "--json"];
+    const run = async (more: string[]): Promise<RobotsSync | string> => {
+      const out = await this.runFwJson([...args, ...more]);
+      if (typeof out === "string") return out;
+      return readRobotsSync(out.stdout) ?? "fw robots sync gave a result this editor does not know";
+    };
+    const plan = await run(["--dry-run"]);
+    if (typeof plan === "string") return fail(plan);
+    if (plan.error) {
+      const root = toShared ? await this.runFwJson(["robots", "root", "--json"]) : "";
+      const status = typeof root === "string" ? "" : readRobotsRoot(root.stdout)?.status;
+      if (status !== "mounted_ro" && status !== "unmounted") return fail(plan.error);
+      const update = "Update .devcontainer…";
+      if ((await this.warn(plan.error, [update])) === update) await this.migrateRobotsRoot();
+      return false;
+    }
+    if (plan.written.length === 0) {
+      this.tell(`${plan.to} already has the files of ${plan.from}`);
+      return true;
+    }
+    const open = vscode.workspace.textDocuments.find(
+      (d) => d.isDirty && [plan.from, plan.to].some((f) => isRobotFile(f, d.uri.fsPath)),
+    );
+    if (open) return fail(`${open.uri.fsPath} has unsaved changes: save it first`);
+    if (
+      !(await this.confirmFiles(
+        syncQuestion(plan, toShared),
+        toShared ? "Update the shared robot" : "Take the shared robot",
+      ))
+    )
+      return false;
+    if (plan.lost.length > 0 && !(await this.confirmFiles(lostQuestion(plan), "Lose it and copy"))) return false;
+    const done = await run(plan.lost.length > 0 ? ["--force"] : []);
+    if (typeof done === "string") return fail(done);
+    if (done.error) return fail(done.error);
+    void this.check();
+    this.tell(syncDone(done, toShared));
+    return true;
+  }
+
+  // The robot's own files and the shared one's, changed by anyone (fw sim, an editor of the URDF): checked again. Saved
+  // in VS Code too: its watcher of the workspace misses what is in a folder made a moment ago
+  private robotWatchers: vscode.Disposable[] = [];
+  private robotWatching = "";
+  private robotChanged: ReturnType<typeof setTimeout> | undefined;
+  private watchRobot() {
+    const info = this.robotInfos.find((r) => r.name === this.lastGraph?.world.robotName);
+    const folders = info?.file ? [path.dirname(info.file), info.shared?.folder ?? ""] : [];
+    const watch = [...new Set(folders)].filter((f) => f !== "" && fs.existsSync(f));
+    if (watch.join("\n") === this.robotWatching) return;
+    this.robotWatching = watch.join("\n");
+    for (const w of this.robotWatchers.splice(0)) w.dispose();
+    const again = (u: vscode.Uri) => {
+      if (!watch.some((folder) => isRobotFile(folder, u.fsPath))) return;
+      clearTimeout(this.robotChanged); // a clone or a sync writes many at once
+      this.robotChanged = setTimeout(() => void this.check(), 300);
+    };
+    for (const folder of watch) {
+      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), "**/*"));
+      w.onDidCreate(again);
+      w.onDidChange(again);
+      w.onDidDelete(again);
+      this.robotWatchers.push(w);
+    }
+    if (watch.length > 0) this.robotWatchers.push(vscode.workspace.onDidSaveTextDocument((d) => again(d.uri)));
   }
 
   // Older dev container without the fixed /robots mount: the robot node says so, with a one-time warning to update
@@ -1946,13 +2088,14 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     const update = "Update .devcontainer…";
     void this.warn(
       `${root} is not mounted in this container, so the robot '${w.robotName ?? w.name ?? "?"}' has no hardware and no ` +
-        `resources here. Update .devcontainer/devcontainer.json to mount ~/${HOST_ASSETS_REL}/robots read-only at ${root}, then Rebuild Container.`,
+        `resources here. Update .devcontainer/devcontainer.json to mount ~/${HOST_ASSETS_REL}/robots at ${root}, then Rebuild Container.`,
       [update],
     ).then((a) => (a === update ? this.migrateRobotsRoot() : undefined));
   }
 
   // Add robot… (Change robot… once the graph has one): the one robot the graph runs on, written into robots:.
-  // Offered: the fixed robots root's robots (managed by fw sim), the running world's, and a robot.yaml from anywhere.
+  // Offered: the project's own robots, the fixed robots root's (managed by fw sim), the running world's, and a robot.yaml
+  // from anywhere.
   private choosingRobot = false;
   async addRobot(): Promise<boolean> {
     if (this.subgraphMode) {
@@ -1982,12 +2125,15 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
         value: `world:${i.ns}`,
       }));
     });
+    const own = this.ownRobots();
     const under = this.robotsUnderRoot();
     const FILE = "\0file";
+    const OWN = (r: { folder: string }) => `${r.folder}: this project's`;
     const chosen = await this.pickSoon(
       has ? "The robot this graph runs on, in place of its own" : "The robot this graph runs on",
       [
-        ...under.map((r) => ({ label: r.name, description: r.graphDir, value: `root:${r.name}` })),
+        ...own.map((r) => ({ label: r.name, description: OWN(r), value: `own:${r.folder}` })),
+        ...under.map((r) => ({ label: r.name, description: `${r.graphDir}: shared`, value: `root:${r.name}` })),
         {
           label: "A robot.yaml…",
           description:
@@ -1998,6 +2144,12 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
         },
       ],
       asking,
+      this.ownRobotStates(own).then((states) =>
+        own.flatMap((r) => {
+          const state = states.get(r.dir);
+          return state ? [{ label: r.name, description: `${OWN(r)}, ${state}`, value: `own:${r.folder}` }] : [];
+        }),
+      ),
     );
     if (chosen === undefined) return false;
     let robot: { kind: string; dir: string | null; instance: string | null; mode: string | null } | null = null;
@@ -2024,6 +2176,9 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
           )
         : rel || ".";
       robot = { kind, dir: graphPath, instance: null, mode: null };
+    } else if (chosen.startsWith("own:")) {
+      const r = own.find((x) => `own:${x.folder}` === chosen)!;
+      robot = { kind: r.name, dir: path.relative(dir, r.dir).split(path.sep).join("/"), instance: null, mode: null };
     } else if (chosen.startsWith("root:")) {
       const r = under.find((x) => `root:${x.name}` === chosen)!;
       robot = { kind: r.name, dir: r.graphDir, instance: null, mode: null };
@@ -3204,6 +3359,7 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     // A behavior block's ports come from its tree file; the world's resources, the ports a binding may name and the
     // robot's hardware from what fw check read
     if (portsChanged) this.reparse();
+    this.watchRobot();
     this.editor.trees?.graphChanged(this);
     this.checkEnded();
   }

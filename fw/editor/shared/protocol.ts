@@ -178,6 +178,14 @@ export interface HardwareEntryView {
   doc: string;
 }
 
+// The graph's robot against the shared one of its name, which the simulated world reads (fw robots diff)
+export interface SharedRobotView {
+  state: "shared" | "same" | "different" | "not_shared" | "unknown"; // shared: the graph has the shared one itself
+  folder: string; // the shared one's
+  differences: { path: string; project: string; shared: string }[]; // a value is empty where that side has none
+  why: string; // why it could not be compared (unknown)
+}
+
 // The graph's robot on the canvas: its top-level robots: (or sim:), what it offers the sim
 // target, and its hardware (a port for both targets)
 export interface GraphWorld {
@@ -193,6 +201,7 @@ export interface GraphWorld {
   none: boolean; // no robot chosen yet: neither robots: nor sim: robot:
   hardware: HardwareEntryView[] | null; // null: not known (named only, or fw check has not read it)
   unmounted?: string | null; // the robots root, when the robot is under it and it is not mounted in this container
+  shared?: SharedRobotView | null; // null: a robot named only, or fw check has not read it
   x: number;
   y: number;
 }
@@ -436,6 +445,7 @@ export type FromWebview =
   | { type: "setTargets"; node: string; targets: Target[] | null } // null: both
   | { type: "addRobot" } // Add robot… / Change robot…
   | { type: "migrateRobotsRoot" }
+  | { type: "syncRobot"; to: "shared" | "project" } // the graph's robot copied over the shared one, or the other way
   | { type: "newHardware" } // New struct… on the robot node: a FW_HARDWARE struct from its entries
   | { type: "probeWorld" } // look at the running world again
   | { type: "setInstance"; instance: string | null } // null: the world's only robot of the graph's kind
