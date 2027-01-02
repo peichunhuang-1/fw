@@ -1,0 +1,3 @@
+# mcap_driver: every value is handled, however long it takes, so that two replays give the same
+rate: 1.0
+lossless: true

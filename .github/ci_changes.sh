@@ -33,7 +33,7 @@ kind() {
     # ctest compares them with fw's C++ (viewer_fixture, agent_messages, fw_graph, fw_tree) or runs fw on them, and the editor's
     # and the viewer's tests read them
     fw/viewer/test/fixtures/* | fw/tests/fixtures/agent_messages.json | fw/tests/fixtures/*_operations.json | fw/tests/fixtures/rules/* | fw/tests/fixtures/ekf_nav/graphs/*) echo fixtures ;;
-    fw/tests/* | fw/bench/* | fw/examples/*.cpp | fw/examples/*.hpp) echo tests ;;
+    fw/tests/* | fw/bench/* | fw/examples/*.cpp | fw/examples/*.hpp | fw/examples/demo/*) echo tests ;;
     # What the docs' tests read (ctest label docs in fw/CMakeLists.txt)
     fw/docs/* | fw/examples/tutorial.yaml) echo docs ;;
     fw/editor/* | fw/viewer/* | fw/host/* | fw/shared/*) echo editor ;;

@@ -1,0 +1,14 @@
+# Chapters 02 and 04: a sine and the average of its last values. It ends by itself; both are then in csv/
+version: 1
+ros_distro: humble
+mode: job
+boxes:
+  main:
+    blocks:
+      sine:    { driver: SineSource }
+      average: { algorithm: MovingAverage }
+edges:
+  - config://sine.yaml    -> sine.params
+  - config://average.yaml -> average.params
+  - sine.out              -> [average.in, csv://sine.csv]
+  - average.mean          -> csv://average.csv

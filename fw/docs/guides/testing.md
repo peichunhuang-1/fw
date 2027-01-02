@@ -87,6 +87,8 @@ private:
 
 要連同連線一起測試，就執行一張會自行結束的小圖（`mode: job`）：由 driver 或檔案提供資料，以 `out://` 寫出結果，再用腳本比對檔案（[離線評估與 job 模式](../concepts/recording.md#離線評估與-job-模式)）。job 不會開啟 device。
 
+[`fw/examples/demo/`](../../examples/demo/) 是一個兩種測試都有的小專案：`tests/test_*.cpp` 逐一測試它的 block，`tests/check_graphs.py` 執行它的每一張圖並比對寫出的結果。
+
 ## 只用在測試
 
 替身到不了機器人上。`fw/testing.hpp` 在 `fw_add_test()` 的測試以外會讓建置停下來，`fw_add_blocks()` 拒絕帶有 `fw::testing` 的函式庫，就算繞過這兩關，帶有它的 block 函式庫也不會被載入。`fw pack` 不會打包測試。

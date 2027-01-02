@@ -1,0 +1,14 @@
+# Chapter 06: a file of numbers in, their average out. Runs until stopped (Ctrl-C); csv/smooth.csv is then complete.
+# Save csv/input.csv while it runs, and it starts over with the new numbers
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      player:  { algorithm: PlaySeries }
+      average: { algorithm: MovingAverage }
+edges:
+  - csv://input.csv       -> player.series
+  - config://average.yaml -> average.params
+  - player.value          -> average.in
+  - average.mean          -> csv://smooth.csv

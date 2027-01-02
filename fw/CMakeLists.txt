@@ -1104,6 +1104,11 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_add_test.py $<TARGET_FILE:fw>
                 "${fw_odd_scratch}/fw_add_test" ${CMAKE_CURRENT_BINARY_DIR})
       set_tests_properties(fw_add_test PROPERTIES TIMEOUT 600)
+      # examples/demo, the tutorial's blocks: built with colcon on this fw, its unit tests, and each of its graphs run
+      add_test(NAME demo_project
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_demo_project.py
+                ${CMAKE_CURRENT_BINARY_DIR}/demo_project_scratch ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(demo_project PROPERTIES TIMEOUT 900)
       # The difference test: fw spec check decides as building and loading do; what
       # compiles (fw's tests, the test packages, ekf_nav) it takes, what compile_fail has it refuses
       add_test(NAME fw_spec_diff

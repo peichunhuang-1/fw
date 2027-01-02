@@ -1,0 +1,17 @@
+build/
+install/
+log/
+# this machine's pending parameters, history and run output
+.fw/
+# the runs' recordings (fw launch --record, the editor's Run)
+out/
+# written by fw launch from the graphs
+graphs/*.launch.py
+graphs/__pycache__/
+systems/*.launch.py
+systems/__pycache__/
+# what the graphs write
+bags/
+data/
+csv/*
+!csv/input.csv

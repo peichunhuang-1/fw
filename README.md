@@ -69,6 +69,9 @@ Two fw projects, each its own repository, are submodules under `fw/examples/`. T
   controller slot, on the robot and in a test world.
 - [orb_slam3_fw](https://github.com/peichunhuang-1/orb_slam3_fw): ORB-SLAM3 as an fw graph, run on recordings.
 
+[`fw/examples/demo/`](fw/examples/demo/README.md) is a third, in this repository: small blocks of every kind, each with
+a test and a graph that runs without hardware.
+
 ## Repository layout
 
 | Path | What |

@@ -1,0 +1,18 @@
+# Chapter 03: the motor follows a sine, a little late and never faster than it can. Runs until stopped (Ctrl-C);
+# its speed is then in csv/motor_speed.csv
+version: 1
+ros_distro: humble
+robots:
+  test_motor: { kind: test_motor, path: ../robots/test_motor }
+boxes:
+  main:
+    blocks:
+      target:  { driver: SineSource }
+      command: { algorithm: SpeedCommand }
+      motor:   { device: SimMotor }
+edges:
+  - config://sine_endless.yaml   -> target.params
+  - robot://test_motor/hardware  -> [command.spec, motor.spec]
+  - target.out                   -> command.target
+  - command.cmd                  -> motor.cmd
+  - motor.speed                  -> csv://motor_speed.csv

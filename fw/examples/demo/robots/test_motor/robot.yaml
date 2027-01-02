@@ -1,0 +1,6 @@
+# A motor on a bench. What it is made of: the blocks that need it read robot://test_motor/hardware
+fw_robot: 1
+name: test_motor
+hardware:
+  time_constant: { value: 100, unit: ms,    doc: "63% of the way to a new speed takes this long" }
+  max_speed:     { value: 1.5, unit: rad/s, doc: "the top speed it is commanded" }

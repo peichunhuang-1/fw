@@ -1,0 +1,15 @@
+# Chapter 05: graphs/average.graph.yaml with the recording in place of the sine. Every value is played
+version: 1
+ros_distro: humble
+mode: job
+use_sim_time: true
+boxes:
+  main:
+    blocks:
+      sine:    { driver: SineReplay, file: bags://sine.mcap, topics: { out: sine.out } }
+      average: { algorithm: MovingAverage }
+edges:
+  - config://replay.yaml  -> sine.params
+  - config://average.yaml -> average.params
+  - sine.out              -> [average.in, csv://replayed.csv]
+  - average.mean          -> csv://replayed_average.csv

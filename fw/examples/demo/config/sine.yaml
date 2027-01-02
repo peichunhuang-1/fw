@@ -1,0 +1,5 @@
+# SineSource: two turns, then the end
+amplitude: 1.0
+frequency: 1.0
+rate: 100
+samples: 200

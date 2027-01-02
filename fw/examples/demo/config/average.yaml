@@ -1,0 +1,2 @@
+# MovingAverage: of how many values. Save it while a graph runs, and the next value uses it
+window: 5

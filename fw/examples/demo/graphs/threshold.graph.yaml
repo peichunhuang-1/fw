@@ -1,0 +1,14 @@
+# Chapter 07: how often the sine is above the limit of the tree. It ends by itself; csv/total.csv has a line for each
+# time: 1, 2, 3, ...
+version: 1
+ros_distro: humble
+mode: job
+boxes:
+  main:
+    blocks:
+      sine:      { driver: SineSource }
+      threshold: { tree: trees/threshold.tree.yaml }
+edges:
+  - config://sine.yaml -> sine.params
+  - sine.out           -> [threshold.value, csv://sine.csv]
+  - threshold.total    -> csv://total.csv
