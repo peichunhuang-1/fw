@@ -109,7 +109,7 @@ hardware:
 
 ### robot 的根目錄
 
-fw 與 `fw_sim` 共用的機器人與世界放在主機固定的根目錄 `~/.local/share/fw/assets/` 下（機器人在 `~/.local/share/fw/assets/robots/<name>`，世界在 `~/.local/share/fw/assets/worlds/<name>`），由 `fw_sim` 負責取得、版控與管理。機器人的資料夾名稱等於 `robot.yaml` 的 `name:`（`~/.local/share/fw/assets/robots/rover/robot.yaml` 的 `name: rover`）。世界與 fw 的 dev container 都把機器人目錄唯讀掛在 `/robots`，所以兩邊的 `/robots/<name>` 是同一台機器人；新專案由 `fw new` 自動寫入這個掛載，舊專案可用 `fw robots migrate` 更新。
+fw 與 `fw_sim` 共用的機器人與世界放在主機固定的根目錄 `~/.local/share/fw/assets/` 下（機器人在 `~/.local/share/fw/assets/robots/<name>`，世界在 `~/.local/share/fw/assets/worlds/<name>`），由 `fw_sim` 負責取得、版控與管理。機器人的資料夾名稱等於 `robot.yaml` 的 `name:`（`~/.local/share/fw/assets/robots/rover/robot.yaml` 的 `name: rover`）。世界與 fw 的 dev container 都把機器人目錄掛在 `/robots`（世界唯讀；fw 只在 `fw robots sync` 時寫入），所以兩邊的 `/robots/<name>` 是同一台機器人；新專案由 `fw new` 自動寫入這個掛載，舊專案可用 `fw robots migrate` 更新。
 
 ### 訊息的約定
 
@@ -149,7 +149,7 @@ fw 與 `fw_sim` 共用的機器人與世界放在主機固定的根目錄 `~/.lo
   "mode": "realtime",
   "physics_dt": 0.002,
   "epoch": 0,
-  "proto_minor": 2,
+  "proto_minor": 3,
   "geo_origin": { "lat": 47.3977, "lon": 8.5456, "alt": 488.0 },
   "instances": [
     {
@@ -158,7 +158,9 @@ fw 與 `fw_sim` 共用的機器人與世界放在主機固定的根目錄 `~/.lo
       "actuators": { "wheels": { "kind": "joint_velocity", "topic": "/r1/wheels/cmd", "type": "sensor_msgs/msg/JointState" } },
       "truth":     { "base_link": "/r1/truth/base_link" },
       "hardware":  { "wheel_radius": { "value": 60, "unit": "mm", "doc": "wheel radius, to the tread" } },
-      "robot_dir": "/robots/rover"
+      "robot_dir": "/robots/rover",
+      "robot_text": "fw_robot: 1\nname: rover\n...",
+      "model_sha256": "9f86d081884c7d65..."
     }
   ]
 }
@@ -167,10 +169,11 @@ fw 與 `fw_sim` 共用的機器人與世界放在主機固定的根目錄 `~/.lo
 - `mode`：`realtime` 或 `lockstep`，見[時間](#時間)。世界照連進來的 launch 的 mode 跑（見 [hello](#hello)）。
 - `epoch`：從 0 起，每次 reset 加 1；世界切到 lockstep 時也加 1。
 - `instances[].sensors` 等欄位是世界端依 `robot.yaml` 實際建立的項目，fw 以這裡為準。
-- `proto_minor`（沒有時為 0）是 `proto` 1 之內的新增；minor 1 加上 `geo_origin`、`hardware` 與 `robot_dir`；minor 2 為 lockstep 加上 reset 的 `sent` 與 ready 的 `links`（見 [reset 與 start](#reset-與-start)）。
+- `proto_minor`（沒有時為 0）是 `proto` 1 之內的新增；minor 1 加上 `geo_origin`、`hardware` 與 `robot_dir`；minor 2 為 lockstep 加上 reset 的 `sent` 與 ready 的 `links`（見 [reset 與 start](#reset-與-start)）；minor 3 加上 `robot_text` 與 `model_sha256`。
 - `geo_origin`：世界座標原點的 WGS84 位置，gps 感測器以它為準（fw_sim 的世界檔 `world.yaml` 的 `geo_origin`）。
-- `instances[].hardware`：機器人 `robot.yaml` 的 `hardware:` 原樣，不換算；沒有時欄位不存在。sim target 下 fw 從這裡取得機器人的硬體參數；圖也指名機器人自己的檔案時，兩邊逐項比對，不同就是啟動錯誤。
+- `instances[].hardware`：機器人 `robot.yaml` 的 `hardware:` 原樣，不換算；沒有時欄位不存在。sim target 下 fw 從這裡取得機器人的硬體參數。
 - `instances[].robot_dir`：世界讀取這台機器人的資料夾 `/robots/<name>`；從 robot 根目錄外複製進世界的機器人沒有這個欄位。
+- `instances[].robot_text` 與 `model_sha256`：世界載入這台機器人時 `robot.yaml` 的原文，以及 `model:` 指到的檔案的 SHA-256（十六進位；沒有這個檔案時欄位不存在）。圖指名機器人自己的檔案時，fw 用它判斷兩邊是不是[同一台機器人](../concepts/sim.md#兩邊是同一台機器人)。世界沒有送（`proto_minor` 2 以下）時，改比 `robot_dir` 裡現在的檔案；兩者都沒有，就只比 `hardware`。
 
 ### hello
 
@@ -202,6 +205,7 @@ fw 的框在 activate 前檢查：
 | `proto` 或 `ros_distro` 不同 | 啟動失敗，列出兩邊的值；`ros_distro` 不同時，也說明世界端該用哪個版本啟動 |
 | 圖指定的實例不存在 | 啟動失敗，列出現有的實例 |
 | 圖沒有指定實例，而世界內這種機器人不只一台 | 啟動失敗，列出可選的實例 |
+| 圖的 `robot.yaml` 和世界載入的不是[同一台機器人](../concepts/sim.md#兩邊是同一台機器人) | 啟動失敗，列出每一處不同與兩邊的值 |
 | 圖上綁定的感測器或致動器不在該實例裡，或種類不同 | 啟動失敗 |
 | 送出 hello 後 5 s 內，`/fw_sim/world` 的 `mode` 沒有變成圖的 mode | 啟動失敗：有另一個 mode 的 launch 連在世界上 |
 | realtime：activate 後 5 s 內 `/clock` 沒有前進 | 啟動失敗：世界暫停中，或沒有發布 `/clock` |

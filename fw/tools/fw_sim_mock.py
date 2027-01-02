@@ -25,6 +25,7 @@ they were sent, in order; 0 ends it).
 
 import argparse
 import collections
+import hashlib
 import json
 import math
 import os
@@ -112,8 +113,9 @@ def load_robot(path):
     import yaml
 
     try:
-        with open(path) as f:
-            doc = yaml.safe_load(f)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        doc = yaml.safe_load(text)
     except OSError as e:
         raise RobotError(f"{path}: {e.strerror}") from e
     except yaml.YAMLError as e:
@@ -163,7 +165,18 @@ def load_robot(path):
         "actuators": actuators,
         "truth": truth,
         "hardware": hardware,
+        "text": text,
+        "model_sha256": sha256_of(os.path.join(os.path.dirname(path), str(doc["model"]))) if doc.get("model") else None,
     }
+
+
+def sha256_of(path):
+    """None when there is no such file."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
 
 
 def sensor_type(e):
@@ -421,6 +434,9 @@ class Instance:
             },
             "truth": {line: f"/{self.ns}/truth/{line}" for line in r["truth"]},
             **({"hardware": r["hardware"]} if r["hardware"] is not None else {}),
+            # what it was built from, for fw to tell whether the graph was written for this same robot
+            "robot_text": r["text"],
+            **({"model_sha256": r["model_sha256"]} if r["model_sha256"] else {}),
             # the robots root: a robot read from /robots/<name> has that folder on both sides
             **(
                 {"robot_dir": os.path.dirname(r["path"])}
@@ -536,7 +552,7 @@ class World:
             ros_distro=self.args.ros_distro,
             name=self.args.name,
             mode=self.mode,
-            proto_minor=2,
+            proto_minor=3,
             geo_origin=GEO_ORIGIN,
             physics_dt=self.dt,
             epoch=self.epoch,

@@ -359,7 +359,7 @@ async function upgradeProjectCommand(runsHere: boolean): Promise<void> {
     // modal: a notification hides itself after some seconds, with the version changed and the mount not
     const pick = await vscode.window.showInformationMessage(
       `${target} mounts the shared robots folder (~/.local/share/fw/assets/robots) at /robots: ` +
-        `${path.basename(projectDir)}'s devcontainer.json does not yet. Update it now with fw robots migrate ` +
+        `${path.basename(projectDir)}'s devcontainer.json does not yet, or only for reading. Update it now with fw robots migrate ` +
         "(your other settings stay)?",
       { modal: true },
       run,

@@ -55,7 +55,29 @@ A graph has a sim target when it has `sim:` or a block bound to the world (a blo
 
 A robot's names use only `a-z`, `0-9` and `_`: the keys of `robots:`, `kind`, `instance`, and the `name:` of its `robot.yaml`.
 
-The robots root: shared robots and worlds live under the fixed host directory `~/.local/share/fw/assets/` (`robots/` and `worlds/`), managed by `fw_sim`. Projects created by `fw new` automatically ensure these folders exist and mount `~/.local/share/fw/assets/robots` read-only at `/robots` in the dev container; older projects can update with `fw robots migrate` and Rebuild Container.
+The robots root: shared robots and worlds live under the fixed host directory `~/.local/share/fw/assets/` (`robots/` and `worlds/`), managed by `fw_sim`. Projects created by `fw new` automatically ensure these folders exist and mount `~/.local/share/fw/assets/robots` at `/robots` in the dev container; older projects can update with `fw robots migrate` and Rebuild Container. fw writes to this folder only when you sync a robot.
+
+### The same robot on both sides
+
+A graph can use the project's own robot (`path: ../robots/rover`), while the world uses the shared one of that name. When the two are not alike, the topics still connect and the behavior is wrong: another rate, frame or joint name, for example. So a box compares them when it connects to the world, and does not start when they are not the same robot; it lists each difference.
+
+There is one rule, whatever the field, and fields fw does not know count too: read as data, the two `robot.yaml` are the same, and so is the content of the file `model:` names.
+
+| Difference | Does it count? |
+|---|---|
+| Comments, indentation, `{ }` or line by line, `200` and `200.0` | No |
+| The order of the fields on one level | No |
+| A field on another level, one more, one less, or another value | Yes |
+| The order of a list: `[fl, fr]` and `[fr, fl]` | Yes |
+
+The meshes a URDF names are not compared; a sync copies them along. A robot that is meant to be another one gets another `name:`. A graph that names only a `kind`, without a `path`, has nothing to compare: the world says what the robot is.
+
+To make the two the same:
+
+- On the canvas, the robot node says whether its robot is the shared one. Select it: **Shared robot** in the details panel lists each difference, with **Update the shared robot** (project to shared) and **Take the shared robot** (shared to project).
+- The commands are `fw robots diff` and `fw robots sync` ([Commands](../reference/commands.md)).
+
+When the files changed after the world loaded the robot, reload the robot in fw sim; the error says so. For a graph with a sim target, `fw check` warns of a different robot before you launch.
 
 ## The robot's hardware
 
@@ -88,7 +110,7 @@ A robot's hardware parameters (wheel radius, track, a motor's top speed) belong 
      - robot://rover/hardware -> [speed.hw, motors.hw]
    ```
 4. What the block gets: each field takes the entry the block's `hardware:` names, or else the entry of the field's own name, converted to the field's `UNIT` (60 mm → 0.06). The values are then read as a `config://` file's would be: `hw.wheel_radius == 0.06`, `hw.track == 0.34`, `hw.max_speed == 30`. They are sent once, at configure, and never change.
-5. Where they come from: under the real target, the robot's `robot.yaml` (`path`; a robot named only has none, which is an error there). Under the sim target, what the world sent (`instances[].hardware`); with a `path` too, the two are compared entry by entry, and a difference stops the start.
+5. Where they come from: under the real target, the robot's `robot.yaml` (`path`; a robot named only has none, which is an error there). Under the sim target, what the world sent (`instances[].hardware`); with a `path` too, both sides must be [the same robot](#the-same-robot-on-both-sides).
 
 These are errors, in `fw check` and at start:
 
@@ -233,8 +255,8 @@ Under Sim:
 - A block only in the other target is shown faint.
 - The robot's hardware: with `robots:` the robot node is on the canvas under both targets (under Real with its hardware only). Its **hardware** port is the whole of the robot's hardware: dragging it to a block's `FW_HARDWARE` input writes `robot://<robot>/hardware -> block.port`; for a block in a group, that input is always on the group's node, to drag to there. Fields the robot names otherwise are mapped in the block's `hardware:`: select the block, and under **Hardware** in the details panel each field has a choice of the entries in a unit that fits, with the value each gives; when the robot has no entry of a field's name, its problem in the problem list has **Map <field> to <entry>**, which writes the nearest in one click. A line from it to another input, or into a `FW_HARDWARE` input from anything else, is refused with the reason.
 - The robot node's **New struct…** writes a `FW_HARDWARE` struct, finished in the [block editor](../reference/tools.md#the-block-editor): **From robot.yaml** lists the robot's entries, to add one by one or all at once, each field in its name and unit (of the same name, the block needs no `hardware:`), and you can add fields of your own. **New block…**'s kind **hardware** opens the same page.
-- Every graph's canvas has the robot node; with no robot yet it says `No robot configured (required for Sim)`. Its **Add robot…** button (**Change robot…** once there is one; also **fw: Add robot… / Change robot…** in the command palette) lists robots under `/robots/<kind>` (managed by `fw_sim`), the running world's robots, and a `robot.yaml` from anywhere, writing the one picked into `robots:`. The list shows at once; the running world's robots are added at its bottom when the world answers (a few seconds, while the list is busy), and the entry you are on stays highlighted. Changing the robot keeps its name in the graph (the `robot://<name>/` lines still hold) and changes its kind, folder and instance; the old `robot` and `instance` of `sim:` are taken out (an instance written there stays the robot's). A robot of the running world is named as the world's instance, with its folder when this side has it too, and the canvas switches to Sim.
-- New projects mount the host's fixed `~/.local/share/fw/assets/robots` read-only at `/robots` automatically. When an older container has no `/robots` mount and the graph's robot is under `/robots` (or has `robot://` lines and no folder), the robot node says **not mounted** with an **Update .devcontainer…** button, its hardware port says not mounted, and the editor warns once; the action runs `fw robots migrate` and offers Rebuild Container. `fw check` gives an error.
+- Every graph's canvas has the robot node; with no robot yet it says `No robot configured (required for Sim)`. Its **Add robot…** button (**Change robot…** once there is one; also **fw: Add robot… / Change robot…** in the command palette) lists the project's own robots (`robots/<name>/`, each with whether it is the shared one), robots under `/robots/<kind>` (managed by `fw_sim`), the running world's robots, and a `robot.yaml` from anywhere, writing the one picked into `robots:`. The list shows at once; the running world's robots are added at its bottom when the world answers (a few seconds, while the list is busy), and the entry you are on stays highlighted. Changing the robot keeps its name in the graph (the `robot://<name>/` lines still hold) and changes its kind, folder and instance; the old `robot` and `instance` of `sim:` are taken out (an instance written there stays the robot's). A robot of the running world is named as the world's instance, with its folder when this side has it too, and the canvas switches to Sim.
+- New projects mount the host's fixed `~/.local/share/fw/assets/robots` at `/robots` automatically. When an older container has no `/robots` mount and the graph's robot is under `/robots` (or has `robot://` lines and no folder), the robot node says **not mounted** with an **Update .devcontainer…** button, its hardware port says not mounted, and the editor warns once; the action runs `fw robots migrate` and offers Rebuild Container. `fw check` gives an error.
 - In a graph (not in a sub-graph), each block has a small toggle on its type line showing where it exists: **real+sim**, **real** or **sim**. A click moves it to the next state and writes its `targets:` (both takes `targets:` out). A block not in the target shown is drawn dashed and faint, all but its toggle, which stays clear so it can be clicked back. A block only in the world shows a fixed **sim** that does not click: it has no kind to run as on the robot. On the canvas its ports connect to an input whose type decodes from their message (`sensor_msgs/msg/Image` to `fw::Image`, for example), by the same rule as `fw check`. Its bindings are its ports, so deleting its last binding line deletes the block too, with its connections and taps (undo brings them back). To make such a block, drag one of the sensors from the robot node to an empty spot on the canvas, or use New block's from the world (sim only): either creates the block and binds the sensor in one step. While the graph file has an error that keeps `fw check` from reading it, the robot node keeps the resources and binding lines of the last check that read it. The toolbar's Run says which target it runs (**Run · real** or **Run · sim**).
 
 The world node's place is kept in the layout file, like every other node's; Real and Sim each have an arrangement of their own.

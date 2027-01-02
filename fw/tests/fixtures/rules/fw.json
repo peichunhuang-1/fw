@@ -1442,6 +1442,12 @@
      "kind": "rover",
      "file": "rover/robot.yaml",
      "instance": "",
+     "shared": {
+      "state": "not_shared",
+      "folder": "assets/robots/rover",
+      "differences": [],
+      "why": ""
+     },
      "hardware": []
     }
    ]

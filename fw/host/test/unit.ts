@@ -163,12 +163,17 @@ test("Upgrade: a downgrade is told; fw robots migrate is offered to a project wi
   assert.equal(isDowngrade(`${r}:0.2.1`, `${r}:0.3.0`), false);
   assert.equal(isDowngrade(`${r}:0.3.0`, "fw-humble:local"), false, "a local build is not a version");
   const old = '{\n  // "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"],\n}\n';
-  const fixed =
+  const readOnly =
     '{ "mounts": ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"] }';
+  const fixed = readOnly.replace(",readonly", "");
   assert.equal(needsRobotsMigrate(old, `${r}:0.3.0`), true);
   assert.equal(needsRobotsMigrate(old, `${r}:0.2.1`), false, "0.2 has no fixed root");
   assert.equal(needsRobotsMigrate(old, "fw-humble:local"), true);
   assert.equal(needsRobotsMigrate(fixed, `${r}:0.3.0`), false);
+  assert.equal(needsRobotsMigrate(fixed, `${r}:0.4.0`), false);
+  assert.equal(needsRobotsMigrate(readOnly, `${r}:0.3.1`), false, "0.3 only reads it");
+  assert.equal(needsRobotsMigrate(readOnly, `${r}:0.4.0`), true, "fw robots sync writes there");
+  assert.equal(needsRobotsMigrate(`// ${fixed}\n${readOnly}`, `${r}:0.4.0`), true, "a comment is no mount");
   assert.equal(needsRobotsMigrate(null, `${r}:0.3.0`), false);
   assert.deepEqual(dockerMigrateArgs("/p/demo", `${r}:0.3.0`, { uid: 1000, gid: 1000 }), [
     "run",

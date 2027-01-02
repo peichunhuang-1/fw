@@ -1,9 +1,9 @@
-// fw robots root | list | migrate
+// fw robots root | list | migrate; diff and sync are in robots_sync.cpp
 //
-// Shared robot repositories live on the host at ~/<host_assets_rel>/robots (managed by fw_sim) and are mounted
-// read-only at /robots in fw's dev container. fw only reads them:
+// Shared robot repositories live on the host at ~/<host_assets_rel>/robots (managed by fw_sim) and are mounted at
+// /robots in fw's dev container:
 //   fw robots root [--json] [--root <project>]     fixed paths, mount status, and devcontainer status
-//   fw robots list [--json]                        robots available under the robots root
+//   fw robots list [--json] [--root <project>]     robots available under the robots root, and the project's own
 //   fw robots migrate [--root <project>]           update an older .devcontainer/devcontainer.json to the fixed mount
 #include "cli.hpp"
 
@@ -50,7 +50,7 @@ std::string devcontainer_status(const std::string& root, fs::path& file_out) {
     std::ifstream in(file_out, std::ios::binary);
     if (!in) return "missing";
     std::string line;
-    const std::string fixed_mount = fw::internal::fixed_devcontainer_mount();
+    const std::string fixed_mount = "\"" + fw::internal::fixed_devcontainer_mount() + "\"";  // no option after it
     const std::string target = fw::sim_protocol::robots_root;
     bool compose = false;
     bool has_fixed = false;
@@ -69,6 +69,7 @@ std::string devcontainer_status(const std::string& root, fs::path& file_out) {
         while (cin && std::getline(cin, cl)) {
             const auto first = cl.find_first_not_of(" \t");
             if (first != std::string::npos && cl[first] == '#') continue;
+            if (cl.find(vol + ":ro") != std::string::npos) return "legacy";  // fw robots sync writes there
             if (cl.find(vol) != std::string::npos) return "fixed";
         }
         return "compose";
@@ -110,7 +111,7 @@ int robots_root_cmd(const std::string& root_arg, bool json) {
     return 0;
 }
 
-int robots_list_cmd(bool json) {
+int robots_list_cmd(const std::string& root_arg, bool json) {
     const auto info = fw::internal::resolve_robots_root();
     const std::string target = fw::sim_protocol::robots_root;
 
@@ -128,6 +129,8 @@ int robots_list_cmd(bool json) {
         bool git_dirty = false;
     };
     std::vector<Entry> entries;
+    const std::string project = project_root_from(root_arg.empty() ? fs::current_path() : fs::path(root_arg));
+    const auto own = own_robots(project);
 
     std::error_code ec;
     if (info.available) {
@@ -186,34 +189,57 @@ int robots_list_cmd(bool json) {
                 << ",\"git_commit\":" << (e.git_commit.empty() ? "null" : fw::json_string(e.git_commit))
                 << ",\"git_dirty\":" << (e.git_dirty ? "true" : "false") << "}";
         }
+        out << "],\"project\":[";
+        for (std::size_t i = 0; i < own.size(); ++i) {
+            const auto s = shared_of(own[i]);
+            out << (i ? "," : "") << "{\"name\":" << fw::json_string(own[i].name)
+                << ",\"folder\":" << fw::json_string(own[i].folder.string())
+                << ",\"state\":" << fw::json_string(fw::internal::to_string(s.state))
+                << ",\"differences\":" << s.differences.size() << ",\"why\":" << fw::json_string(s.why) << "}";
+        }
         out << "]}\n";
         std::printf("%s", out.str().c_str());
         return 0;
     }
 
-    if (!info.available) {
-        if (info.in_container && info.status == "unmounted")
-            std::printf("%s is not mounted in this container (run 'fw robots migrate' and Rebuild Container)\n",
-                        target.c_str());
-        else
-            std::printf("no robots folder at %s (manage robots with fw_sim; host folder: %s)\n",
-                        info.dir.string().c_str(), fw::internal::fixed_host_robots_display().c_str());
-        return 0;
-    }
-    if (entries.empty()) {
-        std::printf("no robots under %s (clone or import robots with fw_sim)\n", info.dir.string().c_str());
-        return 0;
-    }
-    for (const auto& e : entries) {
-        const std::string sha = e.git_commit.empty() ? "-" : e.git_commit.substr(0, 7) + (e.git_dirty ? "*" : "");
-        if (e.valid) {
-            std::printf("%-20s  %-10s  %zu sensor(s), %zu actuator(s), %zu hardware\n", e.name.c_str(), sha.c_str(),
-                        e.sensors, e.actuators, e.hardware);
-            for (const auto& w : e.warnings) std::printf("  warning: %s\n", w.c_str());
-        } else {
-            std::printf("%-20s  %-10s  INVALID: %s\n", e.name.c_str(), sha.c_str(),
-                        e.errors.empty() ? "invalid robot.yaml" : e.errors[0].c_str());
+    const auto print_shared = [&] {
+        if (!info.available) {
+            if (info.in_container && info.status == "unmounted")
+                std::printf("%s is not mounted in this container (run 'fw robots migrate' and Rebuild Container)\n",
+                            target.c_str());
+            else
+                std::printf("no robots folder at %s (manage robots with fw_sim; host folder: %s)\n",
+                            info.dir.string().c_str(), fw::internal::fixed_host_robots_display().c_str());
+            return;
         }
+        if (entries.empty()) {
+            std::printf("no robots under %s (clone or import robots with fw_sim)\n", info.dir.string().c_str());
+            return;
+        }
+        for (const auto& e : entries) {
+            const std::string sha = e.git_commit.empty() ? "-" : e.git_commit.substr(0, 7) + (e.git_dirty ? "*" : "");
+            if (e.valid) {
+                std::printf("%-20s  %-10s  %zu sensor(s), %zu actuator(s), %zu hardware\n", e.name.c_str(), sha.c_str(),
+                            e.sensors, e.actuators, e.hardware);
+                for (const auto& w : e.warnings) std::printf("  warning: %s\n", w.c_str());
+            } else {
+                std::printf("%-20s  %-10s  INVALID: %s\n", e.name.c_str(), sha.c_str(),
+                            e.errors.empty() ? "invalid robot.yaml" : e.errors[0].c_str());
+            }
+        }
+    };
+    print_shared();
+    if (!own.empty()) std::printf("the project's own, against the shared robot of its name:\n");
+    for (const auto& o : own) {
+        const auto s = shared_of(o);
+        using State = fw::internal::SharedRobot::State;
+        const std::string name = o.name.empty() ? o.folder.filename().string() : o.name;
+        std::string said = "the same";
+        if (s.state == State::different)
+            said = std::to_string(s.differences.size()) + " difference(s): fw robots diff " + name;
+        else if (s.state == State::not_shared) said = "not shared yet: fw robots sync " + name + " --to-shared";
+        else if (s.state == State::unknown) said = "cannot be compared: " + s.why;
+        std::printf("%-20s  %s\n", name.c_str(), said.c_str());
     }
     return 0;
 }
@@ -288,8 +314,8 @@ int robots_migrate_cmd(const std::string& root_arg) {
         }
         std::fprintf(
             stderr,
-            "fw robots migrate: %s uses dockerComposeFile; add this to .devcontainer/compose.yaml under volumes:\n"
-            "      - ${HOME}/%s/robots:%s:ro\n"
+            "fw robots migrate: %s uses dockerComposeFile; have this in .devcontainer/compose.yaml under volumes:\n"
+            "      - ${HOME}/%s/robots:%s\n"
             "  and ensure the host folders exist in your initializeCommand:\n"
             "      mkdir -p \"$HOME/%s/robots\" \"$HOME/%s/worlds\" && chmod o+rx \"$HOME/%s/robots\" \"$HOME/%s/worlds\"\n",
             file.string().c_str(), fw::sim_protocol::host_assets_rel, target.c_str(), fw::sim_protocol::host_assets_rel,
@@ -309,6 +335,8 @@ int robots_migrate_cmd(const std::string& root_arg) {
 
     std::string old_source;  // the host folder the project mounted before, when it was another
     const std::string quoted_mount = "\"" + fixed_mount + "\"";
+    const std::string mount_comment = "// The robots this machine's projects and simulated worlds share, at " + target +
+                                      "; fw writes there only in fw robots sync.";
     if (!has_fixed_mount) {
         if (entry_line != kNone) {
             auto& l = lines[entry_line];
@@ -316,6 +344,11 @@ int robots_migrate_cmd(const std::string& root_arg) {
             if (const auto s = old.find("source="); s != kNone)
                 old_source = old.substr(s + 7, old.find(',', s) - s - 7);
             l.replace(entry_begin, entry_end - entry_begin, fixed_mount);
+            // and the comment fw new 0.3 wrote above its mount, which said that fw only reads it
+            for (std::size_t k = entry_line; k-- > 0 && entry_line - k <= 3;)
+                if (is_comment_line(lines[k]) &&
+                    lines[k].find("Shared robot repositories (plan 2026-12-20): read-only at") != kNone)
+                    lines[k] = lines[k].substr(0, lines[k].find_first_not_of(" \t")) + mount_comment;
         } else if (mounts_key != kNone) {
             // Find the opening '[' of the mounts array on mounts_key's line or on a following non-blank/comment line
             std::size_t bracket_line = mounts_key;
@@ -368,9 +401,7 @@ int robots_migrate_cmd(const std::string& root_arg) {
             if (stale) {
                 lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(above),
                             lines.begin() + static_cast<std::ptrdiff_t>(legacy_comment));
-                lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(above),
-                             indent + "// Shared robot repositories (plan 2026-12-20): read-only at " + target +
-                                 " in fw; managed by fw_sim on the host.");
+                lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(above), indent + mount_comment);
             }
         } else {
             lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(open_brace + 1),
@@ -387,7 +418,7 @@ int robots_migrate_cmd(const std::string& root_arg) {
         std::fprintf(stderr, "fw robots migrate: %s\n", why.c_str());
         return 1;
     }
-    std::printf("fw robots migrate: updated %s (%s -> %s, read-only); run Dev Containers: Rebuild Container\n",
+    std::printf("fw robots migrate: updated %s (%s -> %s); run Dev Containers: Rebuild Container\n",
                 file.string().c_str(), fw::internal::fixed_host_robots_display().c_str(), target.c_str());
     if (has_init)
         std::printf(
@@ -406,14 +437,16 @@ int robots_migrate_cmd(const std::string& root_arg) {
 
 int robots(int argc, char** argv) {
     const std::string sub = argc > 0 ? argv[0] : "", command = "robots " + sub;
+    if (sub == "diff") return robots_diff(argc - 1, argv + 1);
+    if (sub == "sync") return robots_sync(argc - 1, argv + 1);
     if (sub != "root" && sub != "list" && sub != "migrate")
-        return bad_usage("robots",
-                         argc > 0 ? "there is no '" + sub + "': root, list or migrate" : "root, list or migrate?");
+        return bad_usage("robots", argc > 0 ? "there is no '" + sub + "': root, list, diff, sync or migrate"
+                                            : "root, list, diff, sync or migrate?");
     std::string root, extra;
     bool json = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--root" && sub != "list" && i + 1 < argc) root = argv[++i];
+        if (a == "--root" && i + 1 < argc) root = argv[++i];
         else if (a == "--json" && sub != "migrate") json = true;
         else if (sub == "root" && extra.empty() && !a.empty() && a[0] != '-') extra = a;
         else return bad_argument(command, a);
@@ -422,14 +455,14 @@ int robots(int argc, char** argv) {
         if (!extra.empty()) {
             std::fprintf(stderr,
                          "fw robots root: custom host folders are no longer set per project; shared robots live at %s "
-                         "(mounted read-only at %s, managed by fw_sim). Run 'fw robots migrate' to update an older "
+                         "(mounted at %s, managed by fw_sim). Run 'fw robots migrate' to update an older "
                          ".devcontainer/devcontainer.json\n",
                          fw::internal::fixed_host_robots_display().c_str(), fw::sim_protocol::robots_root);
             return 1;
         }
         return robots_root_cmd(root, json);
     }
-    return sub == "list" ? robots_list_cmd(json) : robots_migrate_cmd(root);
+    return sub == "list" ? robots_list_cmd(root, json) : robots_migrate_cmd(root);
 }
 
 }  // namespace fw_cli

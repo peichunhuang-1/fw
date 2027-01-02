@@ -6,6 +6,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +24,8 @@
 #include "fw/robot_hardware.hpp"
 #include "fw/sim_protocol.hpp"
 #include "../json.hpp"
+#include "../robot_compare.hpp"
+#include "../robots_root.hpp"
 #include "../text.hpp"
 
 #ifndef FW_VERSION
@@ -82,6 +85,41 @@ std::string list(const std::vector<std::string>& v) {
     return s.empty() ? "none" : s;
 }
 
+// The robot the world loaded: robot_text and model_sha256 (proto_minor 3). An older world says only which folder of
+// the robots root it read, whose files are the next best: they may have changed since. None when it says neither.
+std::optional<internal::RobotContent> content_in_world(const Json& instance) {
+    if (const Json& text = member(instance, "robot_text"); text.is_string())
+        return internal::RobotContent{text.get<std::string>(), {}, str(instance, "model_sha256")};
+    const std::string dir = str(instance, "robot_dir");
+    if (dir.empty()) return std::nullopt;
+    std::string why;
+    return internal::read_robot_content(internal::resolve_robots_root().dir / std::filesystem::path(dir).filename(),
+                                        why);
+}
+
+// Why the graph's robot, when the graph names its robot.yaml, is not the one of this instance; empty when it is
+std::string another_robot(const GraphSpec::Robot& robot, const Json& instance) {
+    if (robot.file.empty()) return {};
+    const auto theirs = content_in_world(instance);
+    if (!theirs) return {};
+    std::string why;
+    const auto ours = internal::read_robot_content(std::filesystem::path(robot.file).parent_path(), why);
+    if (!ours) return why;
+    const auto differences = internal::robot_differences(*ours, *theirs, why);
+    const std::string its = "the world's '" + robot.instance + "'";
+    if (!why.empty()) return its + " cannot be compared with " + robot.file + ": " + why;
+    if (differences.empty()) return {};
+    // The shared robot is the graph's already: only the world has not read it since
+    const auto shared = internal::read_robot_content(internal::resolve_robots_root().dir / robot.kind, why);
+    const bool stale = shared && internal::robot_differences(*ours, *shared, why).empty() && why.empty();
+    return its + " is not the robot of " + robot.file + ": " +
+           internal::differences_text(differences, "the file", "the world") +
+           (stale ? ". The world loaded it before its robot.yaml changed: reload the robot in fw sim"
+                  : ". Make them the same: fw robots sync " + robot.kind +
+                        " --to-shared (then reload the robot in fw sim) or --from-shared, or the robot's card on the "
+                        "canvas; another robot has another name:");
+}
+
 }  // namespace
 
 std::string check_world(const std::string& world_json, GraphSpec& g) {
@@ -134,6 +172,7 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
         return "the world's '" + robot.instance + "' is described with fw_robot " + str(chosen, "fw_robot") +
                "; this fw reads fw_robot " + std::to_string(sim_protocol::fw_robot_oldest) + " to " +
                std::to_string(sim_protocol::fw_robot);
+    if (const auto why = another_robot(robot, chosen); !why.empty()) return why;
     // Its hardware: as its robot.yaml writes it; none and {} are the same. Read as robot.yaml is: a robot file whose
     // hardware is the world's JSON, which YAML reads as it is (a flow mapping; strings in double quotes)
     {

@@ -165,13 +165,19 @@ const std::vector<Command>& commands() {
          "time: 2026-11-10, 2026-11-10T08:00, or back from now: 30m, 2h, 3d, 1w. session: its name or a unique prefix.\n"
          "Recordings are looked for in the project's out/runs, FW_RUNTIME_DIR's and ~/.local/share/fw/<package>'s\n"
          "(--all: every package's there); --runtime-dir <dir>: only that folder's.\n"},
-        {"robots", kRuntime, "root|list|migrate [...]", "Inspect fixed robots root or migrate old devcontainer", robots,
+        {"robots", kRuntime, "root|list|diff|sync|migrate", "The shared robots, and the project's own against them",
+         robots,
          "fw robots root [--json] [--root <project>]\n"
-         "fw robots list [--json]\n"
+         "fw robots list [--json] [--root <project>]\n"
+         "fw robots diff [<robot>] [--json] [--root <project>]\n"
+         "fw robots sync <robot> --to-shared|--from-shared [--dry-run] [--force] [--json] [--root <project>]\n"
          "fw robots migrate [--root <project>]\n",
          std::string("Shared robot repositories live on the host at ~/") + fw::sim_protocol::host_assets_rel +
-             "/robots (managed by fw_sim)\nand are mounted read-only at " + fw::sim_protocol::robots_root +
-             " in fw's dev container.\n"},
+             "/robots (managed by fw_sim)\nand are mounted at " + fw::sim_protocol::robots_root +
+             " in fw's dev container; the simulated world reads them there too.\n"
+             "diff: whether the project's robot (robots/<name>/) is the shared one of its name, and where not; exits 1 "
+             "when\none of them is not. sync copies the robot's folder, one way or the other: it deletes nothing, and "
+             "stops before it\nwrites over what is committed nowhere, unless --force.\n"},
         {"sim", kRuntime, "world [...]", "Inspect simulated world state", sim,
          "fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]\n",
          "The simulated world on this ROS domain, and whether the graph may run in it; starts nothing.\n"},

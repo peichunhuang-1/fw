@@ -109,7 +109,7 @@ hardware:
 
 ### The robots root
 
-Robots and worlds shared by fw and `fw_sim` live under the fixed host directory `~/.local/share/fw/assets/` (robots in `~/.local/share/fw/assets/robots/<name>`, worlds in `~/.local/share/fw/assets/worlds/<name>`), managed by `fw_sim`. Each robot's folder is named as its `robot.yaml`'s `name:` (`~/.local/share/fw/assets/robots/rover/robot.yaml` has `name: rover`). Both the simulated world and fw's dev container mount the robots folder read-only at `/robots`, so `/robots/<name>` is the same robot on both sides. `fw new` writes this mount automatically; older projects update with `fw robots migrate`.
+Robots and worlds shared by fw and `fw_sim` live under the fixed host directory `~/.local/share/fw/assets/` (robots in `~/.local/share/fw/assets/robots/<name>`, worlds in `~/.local/share/fw/assets/worlds/<name>`), managed by `fw_sim`. Each robot's folder is named as its `robot.yaml`'s `name:` (`~/.local/share/fw/assets/robots/rover/robot.yaml` has `name: rover`). Both the simulated world and fw's dev container mount the robots folder at `/robots` (the world read-only; fw writes there only in `fw robots sync`), so `/robots/<name>` is the same robot on both sides. `fw new` writes this mount automatically; older projects update with `fw robots migrate`.
 
 ### Message conventions
 
@@ -149,7 +149,7 @@ Published once when the world starts, and again whenever it changes (an instance
   "mode": "realtime",
   "physics_dt": 0.002,
   "epoch": 0,
-  "proto_minor": 2,
+  "proto_minor": 3,
   "geo_origin": { "lat": 47.3977, "lon": 8.5456, "alt": 488.0 },
   "instances": [
     {
@@ -158,7 +158,9 @@ Published once when the world starts, and again whenever it changes (an instance
       "actuators": { "wheels": { "kind": "joint_velocity", "topic": "/r1/wheels/cmd", "type": "sensor_msgs/msg/JointState" } },
       "truth":     { "base_link": "/r1/truth/base_link" },
       "hardware":  { "wheel_radius": { "value": 60, "unit": "mm", "doc": "wheel radius, to the tread" } },
-      "robot_dir": "/robots/rover"
+      "robot_dir": "/robots/rover",
+      "robot_text": "fw_robot: 1\nname: rover\n...",
+      "model_sha256": "9f86d081884c7d65..."
     }
   ]
 }
@@ -167,10 +169,11 @@ Published once when the world starts, and again whenever it changes (an instance
 - `mode`: `realtime` or `lockstep`; see [Time](#time). The world runs in the mode of the launch that connects (see [hello](#hello)).
 - `epoch`: starts at 0 and goes up by 1 at every reset, and when the world switches to lockstep.
 - `instances[].sensors` and the fields beside it list what the world actually built from `robot.yaml`. fw goes by this list.
-- `proto_minor` (absent: 0) counts additions within `proto` 1; minor 1 adds `geo_origin`, `hardware` and `robot_dir`; minor 2 adds, for lockstep, `sent` in reset and `links` in ready ([reset and start](#reset-and-start)).
+- `proto_minor` (absent: 0) counts additions within `proto` 1; minor 1 adds `geo_origin`, `hardware` and `robot_dir`; minor 2 adds, for lockstep, `sent` in reset and `links` in ready ([reset and start](#reset-and-start)); minor 3 adds `robot_text` and `model_sha256`.
 - `geo_origin`: the WGS84 point of the world frame's origin, which its gps sensors measure from (fw_sim's world file, `world.yaml`'s `geo_origin`).
-- `instances[].hardware`: the robot's `hardware:` as its `robot.yaml` writes it, not converted; absent when it has none. Under the sim target fw takes the robot's hardware from here, and compares it entry by entry with the robot's own file when the graph names one (a difference is a start-up error).
+- `instances[].hardware`: the robot's `hardware:` as its `robot.yaml` writes it, not converted; absent when it has none. Under the sim target fw takes the robot's hardware from here.
 - `instances[].robot_dir`: the folder the world read the robot from, `/robots/<name>`; absent for a robot copied into the world from outside the robots root.
+- `instances[].robot_text` and `model_sha256`: the text of `robot.yaml` as the world loaded it, and the SHA-256 (hexadecimal) of the file its `model:` names, absent when there is no such file. When the graph names the robot's own file, fw tells by these whether the two are [the same robot](../concepts/sim.md#the-same-robot-on-both-sides). For a world that does not send them (`proto_minor` 2 or less), fw reads the files in `robot_dir` as they are now; with neither, it compares `hardware` only.
 
 ### hello
 
@@ -202,6 +205,7 @@ Before it activates, an fw box checks:
 | `proto` or `ros_distro` differ | Fails to start, naming both values; for `ros_distro`, also the distribution to start the world with |
 | The instance the graph names does not exist | Fails to start, listing the instances there are |
 | The graph names no instance and the world has more than one robot of this kind | Fails to start, listing the instances to choose from |
+| The graph's `robot.yaml` and the one the world loaded are not [the same robot](../concepts/sim.md#the-same-robot-on-both-sides) | Fails to start, listing each difference with both values |
 | A sensor or actuator the graph binds to is not in the instance, or is of another kind | Fails to start |
 | Within 5 s of its hello, `/fw_sim/world`'s `mode` has not become the graph's | Fails to start: a launch in the other mode is connected to the world |
 | realtime: `/clock` has not moved within 5 s of activating | Fails to start: the world is paused, or does not publish `/clock` |

@@ -48,6 +48,7 @@
 #include "../../src/bt_xml.hpp"
 #include "../../src/package_xml.hpp"
 #include "../../src/rec.hpp"
+#include "../../src/robot_compare.hpp"
 #include "../../src/json.hpp"
 #include "../../src/text.hpp"
 #include "../../src/write_text.hpp"
@@ -424,6 +425,20 @@ const char* explanation_fix(const std::string& code);
 
 // robots.cpp
 int robots(int argc, char** argv);
+
+// robots_sync.cpp
+// A robot of the project: robots/<folder>/robot.yaml
+struct OwnRobot {
+    std::string name;  // its robot.yaml's; empty: it cannot be read, and errors say why
+    fs::path folder;
+    std::vector<std::string> errors;
+};
+std::vector<OwnRobot> own_robots(const std::string& root);  // by folder; none without a project (root empty)
+fw::internal::SharedRobot shared_of(const OwnRobot& robot);
+// [{"path", "project", "shared"}, ...]
+std::string robot_differences_json(const std::vector<fw::internal::RobotDifference>& differences);
+int robots_diff(int argc, char** argv);
+int robots_sync(int argc, char** argv);
 
 // new.cpp
 int skill(int argc, char** argv);

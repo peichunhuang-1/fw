@@ -45,6 +45,23 @@ std::string tap_as_written(const fw::GraphFile& gf, std::string m) {
     return m;
 }
 
+// The graph's robot and the shared one of its name, which the simulated world reads, are not the same: a box will not
+// start in that world. A warning: the world may be another one, and the real target needs no shared robot.
+void warn_of_another_robot(const fw::GraphFile& gf, fw::LoadReport& r) {
+    const auto* robot = gf.spec.sim_robot();
+    if (!robot || robot->file.empty() || !robot->described) return;
+    const auto s = fw::internal::compare_with_shared(fs::path(robot->file).parent_path(), robot->kind);
+    if (s.state != fw::internal::SharedRobot::State::different) return;
+    fw::Diagnostic d;
+    d.severity = fw::Severity::warning;
+    d.message = "robot '" + robot->name + "' is not the robot of " + s.folder.string() +
+                ", which the simulated world reads: " +
+                fw::internal::differences_text(s.differences, "the project's", "the shared one") + "; fw robots sync " +
+                robot->kind + " --to-shared or --from-shared makes them the same";
+    d.where.code("robot_differs");
+    r.add(std::move(d));
+}
+
 fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target> only,
                                std::vector<std::string>* only_in = nullptr) {
     auto run = [&](fw::Target t) {
@@ -57,6 +74,7 @@ fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target
         for (auto* list : {&r.errors, &r.warnings, &r.notes})
             for (auto& m : *list) m = tap_as_written(gf, m);
         for (auto& d : r.diagnostics) d.message = tap_as_written(gf, d.message);
+        if (t == fw::Target::sim) warn_of_another_robot(gf, r);
         return r;
     };
     if (only) return run(*only);
@@ -485,19 +503,24 @@ std::string sim_json(const fw::GraphFile& gf) {
 }
 
 // The graph's robots, for the editor's robot node: its name in the graph, its kind, file and
-// instance, and the hardware its robot.yaml gives (each entry's value as text, its unit and doc). A robot named only
-// has no file and no hardware here: the world says, when a box connects.
+// instance, whether it is the shared robot of its name, and the hardware its robot.yaml gives (each entry's value as
+// text, its unit and doc). A robot named only has no file and no hardware here: the world says, when a box connects.
 std::string robots_json(const fw::GraphFile& gf) {
     std::string out = "[";
     for (std::size_t i = 0; i < gf.spec.robots.size(); ++i) {
         const auto& r = gf.spec.robots[i];
         out += std::string(i ? "," : "") + "{\"name\":" + fw::json_string(r.name) +
                ",\"kind\":" + fw::json_string(r.kind) + ",\"file\":" + fw::json_string(r.file) +
-               ",\"instance\":" + fw::json_string(r.instance) + ",\"hardware\":";
+               ",\"instance\":" + fw::json_string(r.instance);
         if (r.file.empty() || !r.described) {  // named only, or its robot.yaml has errors (reported)
-            out += "null}";
+            out += ",\"shared\":null,\"hardware\":null}";
             continue;
         }
+        const auto shared = fw::internal::compare_with_shared(fs::path(r.file).parent_path(), r.kind);
+        out += ",\"shared\":{\"state\":" + json_string(fw::internal::to_string(shared.state)) +
+               ",\"folder\":" + json_string(shared.folder.string()) +
+               ",\"differences\":" + robot_differences_json(shared.differences) +
+               ",\"why\":" + json_string(shared.why) + "},\"hardware\":";
         std::string hw;
         for (const auto& [name, e] : r.hardware) {
             std::string value;

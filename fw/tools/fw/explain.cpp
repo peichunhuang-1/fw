@@ -134,6 +134,16 @@ const std::vector<Explanation>& explanations() {
           "a block type of another package written only in a graph file"},
          "<exec_depend>orb_slam3_fw</exec_depend> in package.xml (<depend> when the project also builds against it), or "
          "move a graph that combines packages to systems/"},
+        {"robot_differs",
+         "warning",
+         "the project's robot and the shared one of its name are not the same",
+         "The simulated world reads the shared robot (/robots/<name>); the graph names the project's own by its path. A "
+         "box compares the two when it connects to the world, and does not start when they differ: another rate, frame "
+         "or joint name would connect and go wrong. Comments and layout do not count.",
+         {"robot.yaml, or the file its model: names, was changed on one side only",
+          "the shared robot is another version of it"},
+         "fw robots diff shows each difference. fw robots sync <robot> --to-shared (then reload the robot in fw sim), or "
+         "--from-shared. A robot that is meant to be another one gets another name:."},
         {"subgraph_parent_key",
          "error",
          "a key a sub-graph cannot have",
