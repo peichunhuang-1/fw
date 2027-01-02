@@ -44,7 +44,8 @@ pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (o
   `bags/`, `data/`, `graphs/`, `graphs/trees/`. `fw_add_blocks()` collects every `.cpp` under the block folders, so
   a new file needs no CMake change. Put a file's handler functions in an anonymous namespace.
 - After changing C++: `colcon build && source install/setup.bash`. After changing a graph: `fw check <graph>`, then
-  `fw launch <graph>`. A parameter file (`config/*.yaml`) applies when saved.
+  `fw launch <graph>`. A parameter file (`config/*.yaml`) applies when saved; `fw params edit config://<file>
+  <key>=<value>` changes one key of it and keeps its comments.
 - A graph file can be changed by hand or with `fw graph edit <graph> <operation> <name>=<value>...`
   (`fw graph operations` lists them: add_block, connect, rename, remove, set_queue, ...), which changes only the lines
   it is about, in every place that names a block. Several at once: `--ops -` with a JSON list on stdin.

@@ -63,7 +63,7 @@ edges:
 
 影像、點雲這類大訊息經 DDS 傳送時，會拆成許多 UDP 片段。在 best_effort 下，只要遺失一個片段，整則訊息就遺失，也不會重送。接收端的 socket 緩衝區滿了（例如接收的行程正忙）就會丟片段，這時大部分甚至全部的訊息都可能不見。接收的框會把它們計為 `lost`：收到的兩則之間缺的，以及最後收到的那則之後缺的，一則都沒收到時也一樣；傳送的框每秒回報一次送了幾則。某段時間內傳送端送出的大部分都沒收到時，接收的框會在 log 中警告一次。Linux 會把這類丟棄記在 `/proc/net/snmp` 中 `Udp:` 那一行的 `RcvbufErrors`。自行設定 `MALLOC_*` 變數（見 [fw_container](../reference/commands.md)）會讓每則大訊息在接收端的成本變高，更容易發生這種情況。傳送大訊息時，擇一處理：
 
-- 在同一台機器上，使用 `link: shm`。
+- 在同一台機器上，使用 `link: shm`（在 fw editor 中是連線的 `link` 選單，在 QoS 上方）。
 - 讓連線改為 reliable：照上面的方式覆寫，或在上游輸出宣告 `STREAM(n)`。遺失的片段會再送一次。
 - 加大接收端 socket 的緩衝區。使用預設的 RMW Cyclone DDS 時，把 `CYCLONEDDS_URI` 設為 `<CycloneDDS><Domain><Internal><SocketReceiveBufferSize min="4MB"/></Internal></Domain></CycloneDDS>`。核心的 `net.core.rmem_max` 必須容許這個大小。
 
@@ -225,6 +225,8 @@ priority: { realtime: 50, cpus: [2, 3], lock_memory: true }
 | `on_crash: restart` | 重啟該框，其他框不受影響 |
 | `restart_backoff` | 重啟前等待的時間；`restart` 時必填 |
 | `max_restarts`、`restart_window` | 時間視窗內重啟次數的上限，超過即放棄。預設不設上限 |
+
+在 fw editor 中點框的外框：詳情面板有 `on_crash` 與這些鍵，**Priority** 下有 `nice`、`realtime`、`cpus` 與 `lock_memory`。
 
 `ekf_nav` 的 `mission` 框設定為自動重啟。專案附有一個故障注入用的 block `Chaos`，把 `config/chaos.yaml` 的 `crash_after_s` 設為正值（例如 20），`mission` 框即會在啟動若干秒後呼叫 `abort()`。此時 `fw launch` 印出框崩潰與重啟的訊息，兩秒後 `mission` 回到執行狀態，其他三個框持續運作。有框崩潰過的那次執行，`fw launch` 最後的結束碼為 5。
 

@@ -71,18 +71,23 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 選擇要重播的錄製檔 | mcap driver 拖進框時詢問播放哪個檔、每個輸出播放哪個 topic；之後在詳情面板按 `Change…`，或按右鍵選 `Recording and topics...`（[重播](../concepts/recording.md#重播)） |
 | 建立控制迴圈的 group | 選取 group 的成員（device 與 algorithm），右鍵或工具列的 `New group`，回答名稱、週期與選填的設定；不能組成 group 時立即說明原因。group 在圖上收合成一個節點：拖曳它一起移動成員，把 block 拖到它上面即加入，點它開啟詳情面板，雙擊開啟只有成員的分頁，在那裡的詳情面板按 `Take out` 移出，按 Ctrl+S（Cmd+S）儲存整張圖（[控制迴圈](../concepts/control-loop.md#在編輯器裡建立)） |
 | 加入行為樹 | 面板的「tree」一組列出 `graphs/` 下的樹檔，拖入框內。雙擊 tree block 開啟樹分頁 |
-| 檢視問題 | Problems 面板，或畫布右上角的問題清單 |
+| 檢視問題 | Problems 面板，或畫布右上角的問題清單。清單中，問題下面的 **Why, and how to fix it** 說明原因與最小的修法，和 [`fw explain`](commands.md) 相同 |
 | 啟動與停止 | 工具列的 Run 與 Stop，輸出顯示於下方的終端。在終端機以 `fw launch` 啟動的圖，也能在這裡 Stop；反過來 `fw stop` 也能停下從這裡 Run 的圖 |
 | 統計與 tap | 執行中點選 block，在右上的詳情面板查看各埠的速率與筆數並開關 tap；滑鼠停在連線上可看它的速率。連線變色表示丟過資料 |
-| 參數與崩潰紀錄 | 工具列的參數面板與崩潰清單 |
-| 設定輸入的佇列 | 選取 block，在詳情面板的 **Inputs** 修改深度與策略：寫入圖的 `queue:`，`Default` 將它移除（[佇列](../concepts/algorithm-function.md#佇列)） |
-| 設定資源的共用、儲存與備份 | 選取資源：Details 面板列出 `policy` 到 `copy_on_open` 的每個選項，按 **Change…** 修改。需要先設定另一項的會變灰，滑鼠移上去寫出是哪一項；拿掉一項時，沒有它就沒有意義的也一併拿掉。`validate` 列出已建置的套件註冊的檔案檢查函式（[fw::File](../concepts/resources.md#fwfile)） |
+| 設定參數 | 選取 `config://` 節點：它的詳情面板是這個檔案的表單，每個欄位附單位、範圍與說明。填入的值寫進檔案，**Default** 再把它拿掉。讀這個檔案的框正在執行時，值改送到執行中的框，在工具列的 **unsaved params** 清單 commit 之後才寫進檔案（[參數](../concepts/params.md#編輯器裡的表單)） |
+| 崩潰紀錄 | 工具列的崩潰清單 |
+| 設定 block | 選取它：詳情面板列出[圖檔](graph-file.md)中對這個 block 有意義的設定：`on_error` 與它的重啟、`threads`、device 的 `period` 與 `actuate`、`fw/Compare` 的 `op`。**Default** 把設定從檔案拿掉。不適用的變灰並寫出原因（例如在 group 裡，`period` 與 `threads` 由 group 決定） |
+| 設定輸入 | 在同一個面板的 **Inputs**：佇列的深度與策略（[佇列](../concepts/algorithm-function.md#佇列)）、`max_wait`、`input_timeout`、actuator 的 `watchdog`、`fw/Gate` 與 `fw/Switch` 的 `init` |
+| 設定連線 | 選取連線來源的 block。**To other boxes** 有每條連線的 `link` 與 QoS（[跨框連線](../concepts/boxes-ros.md#跨框連線)），**To files** 有寫入檔案的連線的 `queue` |
+| 設定資源的共用、儲存與備份 | 選取資源：Details 面板列出 `policy` 到 `copy_on_open` 的每個選項，按 **Change…** 修改。需要先設定另一項的會變灰，滑鼠移上去寫出是哪一項；拿掉一項時，沒有它就沒有意義的也一併拿掉。`validate` 列出已建置的套件註冊的檔案檢查函式（[fw::File](../concepts/resources.md#fwfile)）。**Restore…** 列出它檔案的備份，選一個放回去 |
 | 設定 ROS 的 topic 與 service | 選取 ROS 邊界 block：詳情面板列出它的 topic 或 service，`Change…` 改名稱，選項在名稱下面：topic 的 `stamp`、`reliability`、`depth`、`durability`；TF 輸出的 `/tf` 或 `/tf_static`；由外部呼叫的 service 的 `timeout` 與 `max_inflight`。和預設值相同的不寫進圖檔（[ROS topic](../concepts/boxes-ros.md#ros-topic)） |
 | 使用 `/clock` 的時間 | 不選取任何東西時，**Details** 列寫著 `Graph`：打開它，勾選 `use_sim_time`。圖上有 mcap driver 時不能關掉 |
+| 圖的核心數與 ROS 2 版本 | 不選取任何東西時，在同一個 **Details**：`cores`，`fw check` 以它比對圖的執行緒數；以及 `ros_distro` |
 | 讓圖自己結束 | 不選取任何東西時，在同一個 **Details**：`mode`，`service`（執行到被停止為止）或 `job`（資料結束就結束；[離線評估與 job 模式](../concepts/recording.md#離線評估與-job-模式)） |
-| 設定框的執行緒 | 雙擊框標題列上的執行緒數（`2 threads`；空的框寫著 `workers`）：詢問框的 `workers`（留空：2） |
+| 設定框 | 點它的外框：詳情面板有 `workers`、時間限制（例如 `stop_timeout`）、統計與 tap 的設定、`on_crash` 與它的重啟，以及 **Priority** 下的行程排程（[優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理)）。雙擊框標題列上的執行緒數（`2 threads`；空的框寫著 `workers`）也可以改 `workers` |
 | 建置 | 工具列的 **Build**，或命令面板的 `fw: Build`：執行 `fw build`（對專案的套件執行 `colcon build`），輸出在 Output 的 fw build。建置成功時會跳出通知，直到手動關閉。第一次建置之前，畫布上方的提示列與 palette 也提供這個按鈕 |
 | 匯出 launch 檔 | 命令面板的 `fw: Export the launch file` |
+| 環境、skill 與文件 | Explorer 中 **fw Library** 的「…」選單，或命令面板：**Open the fw Documentation**、**Generate the Project's Documentation**（`fw docs`）、**Check the Environment**（`fw doctor`）、**Update the Claude Code Skill**（`fw skill --update`） |
 
 畫布與文字是同一份檔案的兩種檢視，版面另存於 `<圖>.layout.json`，Real 與 Sim 各一份（Sim 的在 `sim` 一節，和 Real 相同時不寫），建議納入版本控制。執行中修改圖不會生效，畫布會提示目前執行的不是這份內容，需要重新 Run。block 的埠宣告在 C++ 原始碼中，不在圖檔裡：以 `Edit block…` 修改，重新建置後畫布才會改變。
 

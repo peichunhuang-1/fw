@@ -210,7 +210,7 @@ graph: { type: ekf_nav/PoseGraph, store: "data://graph/graph.txt", create_if_mis
 | `backup_on_open: true` | Backs up the existing file at startup; backups are stored in `<file>.backups/` |
 | `keep: N` | The number of backups kept. Required with `backup_on_open` |
 
-Saving happens only on a normal exit (cleanup); there is no automatic saving while running. Writing is atomic; after a crash the previously saved file remains. Backups are listed with `fw data backups data://graph/graph.txt` and, once the box has stopped, restored with `fw data restore data://graph/graph.txt --backup 0`.
+Saving happens only on a normal exit (cleanup); there is no automatic saving while running. Writing is atomic; after a crash the previously saved file remains. Backups are listed with `fw data backups data://graph/graph.txt` and, once the box has stopped, restored with `fw data restore data://graph/graph.txt --backup 0`. In fw editor, **Restore…** in the resource's details lists them and puts the one chosen back.
 
 ## Snapshots
 

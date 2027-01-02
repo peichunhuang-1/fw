@@ -26,7 +26,7 @@ fw check graphs/<graph>.graph.yaml
 fw skill --update    # 更新 .claude/skills/fw/SKILL.md，使它指向新版的文件
 ```
 
-刪除 `build/`、`install/`、`log/` 是為了確保沒有任何 `.so` 仍以舊的標頭建置。`fw packages` 中仍為 `mismatch` 的套件是安裝在其他 prefix（例如 `/opt/ros/humble`）的套件，需要以新版 fw 重新建置並重新打包。
+刪除 `build/`、`install/`、`log/` 是為了確保沒有任何 `.so` 仍以舊的標頭建置。skill 也可以在 fw editor 更新：**fw Library** 的「…」選單中的 **Update the Claude Code Skill**。`fw packages` 中仍為 `mismatch` 的套件是安裝在其他 prefix（例如 `/opt/ros/humble`）的套件，需要以新版 fw 重新建置並重新打包。
 
 ## 開發容器
 

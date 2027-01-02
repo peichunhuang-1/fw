@@ -271,8 +271,8 @@ Open `graphs/drive.graph.yaml`:
 
    ![The group wheel_loop just after New group: red until motors' own period is removed](../../img/b3-new-group.png)
 
-5. Open the graph as text and remove `period: 2ms` from `motors`: in a group, the group decides when a device is read.
-6. Turn on the taps in each block's details, under **Startup taps (saved in graph file)**: tick **record** for `estimator.speeds`, `kinematics.setpoint` and `pid.torque`, and untick **publish** for `motors.encoders`. `motors`, `estimator` and `pid` are inside the group now: double-click the `wheel_loop` node to open the group's own tab and click them there. Save in the graph's tab, `drive.graph.yaml`.
+5. Double-click the `wheel_loop` node to open the group's own tab, click `motors` there, and press **Default** beside `period` in its details: this takes `period: 2ms` out. In a group, the group decides when a device is read.
+6. Turn on the taps in each block's details, under **Startup taps (saved in graph file)**: tick **record** for `estimator.speeds`, `kinematics.setpoint` and `pid.torque`, and untick **publish** for `motors.encoders`. `motors`, `estimator` and `pid` are inside the group now: click them in the group's tab. Save in the graph's tab, `drive.graph.yaml`.
 
    ![The group's tab: estimator's details, its speeds ticked for record](../../img/b3-startup-taps.png)
 

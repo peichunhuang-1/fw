@@ -210,7 +210,7 @@ graph: { type: ekf_nav/PoseGraph, store: "data://graph/graph.txt", create_if_mis
 | `backup_on_open: true` | 啟動時先備份既有的檔案，備份存於 `<檔案>.backups/` |
 | `keep: N` | 保留的備份份數。設定 `backup_on_open` 時必填 |
 
-存檔只在正常結束（cleanup）時進行，執行中不會自動存檔。寫入是原子的；行程崩潰時保留的是上一次存下的檔案。備份可以用 `fw data backups data://graph/graph.txt` 列出，並在框停止後以 `fw data restore data://graph/graph.txt --backup 0` 還原。
+存檔只在正常結束（cleanup）時進行，執行中不會自動存檔。寫入是原子的；行程崩潰時保留的是上一次存下的檔案。備份可以用 `fw data backups data://graph/graph.txt` 列出，並在框停止後以 `fw data restore data://graph/graph.txt --backup 0` 還原。在 fw editor 中，資源詳情面板的 **Restore…** 列出這些備份，選一個放回去。
 
 ## 快照
 

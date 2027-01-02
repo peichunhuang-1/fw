@@ -274,7 +274,7 @@ rm -r drivers/example_count drivers/example_pulse algorithms/example
 3. 從 robot 節點的 **hardware** 埠拉到 `motors.hw`。這個埠只接得上 `FW_HARDWARE` 型別的輸入；拉到其他輸入時放不下去，滑鼠旁會說明原因。
 4. 點選 `motors`，在詳情面板的 **Startup taps (saved in graph file)** 勾選 `encoders` 的 **publish**。
 
-`fw check` 這時回報 `device 'motors' (Motors) has no period`：device 不在 group 裡時，要由圖指定多久讀一次。畫布沒有這一項，按分頁標題列的 **Open the graph as text** 圖示（命令面板的 `fw: Open the graph as text`），在 `motors` 加上 `period: 2ms`。B3 把它放進 group 之後，這一項會拿掉。
+`fw check` 這時回報 `device 'motors' (Motors) has no period`：device 不在 group 裡時，要由圖指定多久讀一次。在 `motors` 詳情面板的 `period` 欄位填 `2ms`：寫入 `period: 2ms`。B3 把它放進 group 之後，這一項會拿掉。
 
 此時 `fw check` 只剩一則錯誤，前面標著 `sim target:`：
 

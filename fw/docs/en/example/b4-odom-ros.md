@@ -177,7 +177,7 @@ Open `graphs/drive.graph.yaml` and press **Build** on the canvas toolbar (`fw: B
 3. Drag `odom_reset_in` into `drive`. It asks the service name (answer `/reset_odom`), then the timeout (`1s`: the grey `2s` is only an example; an outside ROS client gives no default to go by, so this question has none), and then you name the block on the canvas: `reset`. Connect `reset.call` → `odom.reset`.
 4. Drag `odom_out` outside the box and choose **New box…**. It asks the box's name (`io`; the grey text is an example), then the topic (`/odom`, already in the field), and then you name the block `ros`. Drag `odom_tf` into `io` and name it `tf`. Connect `odom.odom` → `ros.odom` and `odom.tf` → `tf.base`.
 5. Click `odom`; in its details, under **Startup taps (saved in graph file)**, tick **record** for `pose`.
-6. Open the graph as text and add `workers: 1` and `priority: { nice: 10 }` to `io`.
+6. Click the frame of the box `io`. In its details, set `workers` to `1`, and under **Priority** set `scheduling` to `nice` and the value beside it to `10`: this writes `workers: 1` and `priority: { nice: 10 }`.
 
 What the graph file gains:
 
