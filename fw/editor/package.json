@@ -152,6 +152,26 @@
         "category": "fw"
       },
       {
+        "command": "fw.doctor",
+        "title": "Check the Environment",
+        "category": "fw"
+      },
+      {
+        "command": "fw.updateSkill",
+        "title": "Update the Claude Code Skill",
+        "category": "fw"
+      },
+      {
+        "command": "fw.openDocs",
+        "title": "Open the fw Documentation",
+        "category": "fw"
+      },
+      {
+        "command": "fw.generateDocs",
+        "title": "Generate the Project's Documentation",
+        "category": "fw"
+      },
+      {
         "command": "fw.exposePort",
         "title": "Expose as Sub-graph Port…",
         "category": "fw"
@@ -247,6 +267,26 @@
           "command": "fw.showTypeDoc",
           "when": "view == fw.library",
           "group": "1_fw"
+        },
+        {
+          "command": "fw.openDocs",
+          "when": "view == fw.library",
+          "group": "2_fw@1"
+        },
+        {
+          "command": "fw.generateDocs",
+          "when": "view == fw.library",
+          "group": "2_fw@2"
+        },
+        {
+          "command": "fw.doctor",
+          "when": "view == fw.library",
+          "group": "2_fw@3"
+        },
+        {
+          "command": "fw.updateSkill",
+          "when": "view == fw.library",
+          "group": "2_fw@4"
         }
       ],
       "view/item/context": [

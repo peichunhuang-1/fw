@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
+import { parse as parseYaml } from "yaml";
 import type { LinePoint } from "../../shared/protocol";
 import type { ReplaceCandidate } from "../../src/block_ports";
 import type { BuildSteps } from "../../src/block_ui";
@@ -2030,6 +2032,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
         /on_a/.test(String(t)) &&
         /max 5\.0 µs/.test(String(t)),
     );
+    assert.equal(await count(session, "#details > .details-title + #details-live"), 1, "before its settings: in sight");
 
     await clickWhenThere(session, "#stop");
     await until(
@@ -3405,22 +3408,656 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.ok(saved.nodes.a && saved.nodes.b);
   });
 
-  // A box's workers, set from the canvas
-  test("double-clicking a box's thread count sets its workers", async () => {
-    const { uri, session } = await open(TWO_BOXES);
-    await until(
-      "the frames",
-      () => count(session, ".box-frame"),
-      (n) => n === 2,
+  // ---- The settings in the details (shared/settings.ts): each is written as it is set, and Default takes it out. What
+  // the file then says is compared as YAML, and fw check takes it at the end of each test.
+
+  const setting = (at: string) => `[data-setting="${at}"]`;
+  type Yaml = Record<string, Record<string, Record<string, unknown>>>;
+  const yamlOf = async (uri: vscode.Uri) => parseYaml(await textOf(uri)) as Yaml;
+  // What is at these keys of the file is this
+  const says = (uri: vscode.Uri, at: string, want: unknown) =>
+    until(
+      `${at} is ${JSON.stringify(want)}`,
+      async () => at.split("/").reduce<unknown>((v, k) => (v as Record<string, unknown>)?.[k], await yamlOf(uri)),
+      (v) => isDeepStrictEqual(v, want),
     );
-    const asked: (string | undefined)[] = [];
-    session.ask = async (_prompt, _hint, _problem, value) => {
-      asked.push(value);
-      return "6";
-    };
+  const typed = async (s: GraphSession, selector: string, text: string, end: "Enter" | "blur" = "Enter") => {
+    await until(
+      `${selector} to type in`,
+      () => count(s, `${selector}:not(:disabled)`),
+      (n) => n === 1,
+    );
+    await s.probe({ action: "type", selector, text, end });
+  };
+  const chosen = async (s: GraphSession, selector: string, value: string) => {
+    await until(
+      `${selector} to choose from`,
+      () => count(s, `${selector}:not(:disabled)`),
+      (n) => n === 1,
+    );
+    await s.probe({ action: "select", selector, value });
+  };
+  const pressed = async (s: GraphSession, selector: string) => {
+    await until(
+      `${selector} to press`,
+      () => count(s, `${selector}:not(:disabled)`),
+      (n) => n === 1,
+    );
+    await s.probe({ action: "click", selector });
+  };
+  const takenOut = (s: GraphSession, at: string) => pressed(s, `[data-setting-default="${at}"]`);
+  const noErrors = async (uri: vscode.Uri, session: GraphSession) => {
+    await (session as unknown as { check(): Promise<void> }).check(); // of the text as it is now
+    await until(
+      "fw check takes it",
+      () => errorsOf(uri).map((d) => d.message),
+      (e) => e.length === 0,
+    );
+  };
+  const selectBox = async (s: GraphSession, box: string) => {
+    await until(
+      "its frame",
+      () => count(s, `${frame(box)} .box-threads`),
+      (n) => n === 1,
+    );
+    await s.probe({ action: "click", selector: `${frame(box)} .box-threads` });
+    await openDetails(s);
+    await until(
+      "its details",
+      () => s.probe({ action: "text", selector: "#details .details-title" }),
+      (t) => t === `${box} box`,
+    );
+  };
+
+  const ONE_BOX = "version: 1\nros_distro: humble\nboxes:\n  p:\n    blocks:\n      e: { device: Encoder }\n";
+
+  test("a box's settings are in its details: threads, times, taps, each written and taken out", async () => {
+    const { uri, session } = await open(ONE_BOX);
+    const blocks = (await yamlOf(uri))["boxes"]!["p"];
+    await until(
+      "its frame",
+      () => count(session, `${frame("p")} .box-threads`),
+      (n) => n === 1,
+    );
+    // The thread count in the header leads there: a double-click opens them
+    assert.equal(await count(session, "#details"), 0);
+    await session.probe({ action: "click", selector: `${frame("p")} .box-threads` });
+    await until(
+      "the bar names it",
+      () => session.probe({ action: "text", selector: "#details-toggle" }),
+      (t) => /p$/.test(String(t)),
+    );
     await session.probe({ action: "dblclick", selector: `${frame("p")} .box-threads` });
-    await editedTo(uri, (t) => /\n  p:\n(.*\n)*?    workers: 6\n/.test(t));
-    assert.deepEqual(asked, [undefined], "no workers written: none offered");
+    await selectBox(session, "p");
+
+    for (const [key, text, want] of [
+      ["workers", "4", 4],
+      ["detection_min_samples", "50", 50],
+      ["tap_queue", "64", 64],
+      ["stop_timeout", "3", "3s"],
+      ["eos_timeout", "2.5", "2.5s"],
+      ["connect_timeout", "45", "45s"],
+    ] as const) {
+      await typed(session, setting(`p/${key}`), text, key === "workers" ? "blur" : "Enter");
+      await says(uri, `boxes/p/${key}`, want);
+    }
+    // A time in another unit: the unit alone is a change too
+    await chosen(session, `[data-setting-unit="p/stats_window"]`, "ms");
+    await says(uri, "boxes/p/stats_window", "1ms");
+    await typed(session, setting("p/stats_window"), "500");
+    await says(uri, "boxes/p/stats_window", "500ms");
+    await session.probe({ action: "click", selector: setting("p/tap_record") });
+    await says(uri, "boxes/p/tap_record", true);
+
+    // What cannot be is not written: the field goes back
+    await typed(session, setting("p/workers"), "0");
+    await typed(session, setting("p/stop_timeout"), "-1");
+    await settled();
+    assert.equal(await session.probe({ action: "value", selector: setting("p/workers") }), "4");
+    assert.equal((await yamlOf(uri))["boxes"]!["p"]!["workers"], 4);
+    await noErrors(uri, session);
+
+    // The default, typed, is not written; Default takes out the others
+    await typed(session, setting("p/workers"), "2");
+    await says(uri, "boxes/p/workers", undefined);
+    await session.probe({ action: "click", selector: setting("p/tap_record") });
+    for (const key of [
+      "stop_timeout",
+      "eos_timeout",
+      "connect_timeout",
+      "stats_window",
+      "detection_min_samples",
+      "tap_queue",
+    ])
+      await takenOut(session, `p/${key}`);
+    await says(uri, "boxes/p", blocks);
+    assert.equal(await count(session, "#details-settings [data-setting-default]"), 0);
+  });
+
+  test("what happens when a box crashes, and its priority, are in its details", async () => {
+    const { uri, session } = await open(ONE_BOX);
+    const before = (await yamlOf(uri))["boxes"]!["p"];
+    await selectBox(session, "p");
+    // restart asks how long to wait; no answer writes nothing
+    let answer: string | undefined;
+    session.ask = async () => answer;
+    await chosen(session, "#details-on-crash", "restart");
+    await settled();
+    await says(uri, "boxes/p", before);
+    assert.equal(await count(session, setting("p/max_restarts")), 0, "a limit of restarts only where there are some");
+    answer = "2s";
+    await chosen(session, "#details-on-crash", "restart");
+    await says(uri, "boxes/p/on_crash", "restart");
+    await says(uri, "boxes/p/restart_backoff", "2s");
+    await typed(session, setting("p/max_restarts"), "3");
+    await says(uri, "boxes/p/max_restarts", 3);
+    await typed(session, setting("p/restart_window"), "60");
+    await says(uri, "boxes/p/restart_window", "60s");
+    answer = "5s";
+    await pressed(session, "#details-crash-backoff");
+    await says(uri, "boxes/p/restart_backoff", "5s");
+    await takenOut(session, "p/restart_window");
+    await says(uri, "boxes/p/restart_window", undefined);
+    await noErrors(uri, session);
+    await chosen(session, "#details-on-crash", "report");
+    await says(uri, "boxes/p", before);
+
+    const priority = (key: string) => `[data-priority="${key}"]`;
+    await chosen(session, priority("scheduling"), "nice");
+    await says(uri, "boxes/p/priority", { nice: 5 });
+    await typed(session, priority("nice"), "-5");
+    await says(uri, "boxes/p/priority", { nice: -5 });
+    await chosen(session, priority("scheduling"), "realtime");
+    await says(uri, "boxes/p/priority", { realtime: 50 });
+    await typed(session, priority("realtime"), "100"); // more than there is
+    await typed(session, priority("cpus"), "2, x");
+    await settled();
+    await says(uri, "boxes/p/priority", { realtime: 50 });
+    await typed(session, priority("realtime"), "80");
+    await says(uri, "boxes/p/priority", { realtime: 80 });
+    await typed(session, priority("cpus"), "2, 3");
+    await says(uri, "boxes/p/priority", { realtime: 80, cpus: [2, 3] });
+    await session.probe({ action: "click", selector: priority("lock_memory") });
+    await says(uri, "boxes/p/priority", { realtime: 80, cpus: [2, 3], lock_memory: true });
+    await noErrors(uri, session);
+    await chosen(session, priority("scheduling"), "normal");
+    await says(uri, "boxes/p/priority", { cpus: [2, 3], lock_memory: true });
+    await typed(session, priority("cpus"), "");
+    await says(uri, "boxes/p/priority", { lock_memory: true });
+    await session.probe({ action: "click", selector: priority("lock_memory") });
+    await says(uri, "boxes/p", before);
+  });
+
+  const SETTINGS =
+    HEAD +
+    "      e: { device: Encoder }\n      a: { algorithm: Arm }\n      g: { algorithm: fw/Gate, init: { when: true } }\n" +
+    "edges:\n  - e.angle -> [a.joint, g.in]\n  - a.out -> e.cmd\n";
+
+  test("a block's own settings are in its details: a device's period and actuate, threads, op, and restarts", async () => {
+    const { uri, session } = await open(SETTINGS);
+    await paletteReady(session);
+    const at = (block: string) => `boxes/main/blocks/${block}`;
+    const select = async (block: string) => {
+      await session.probe({ action: "click", selector: node(block) });
+      await openDetails(session);
+      await until(
+        `${block}'s details`,
+        () => session.probe({ action: "text", selector: "#details .details-title" }),
+        (t) => String(t).startsWith(`${block} `),
+      );
+    };
+    await select("e");
+    // Its PERIOD until the file says another
+    assert.equal(await session.probe({ action: "value", selector: setting("e/period") }), "5");
+    await typed(session, setting("e/period"), "20");
+    await says(uri, `${at("e")}/period`, "20ms");
+    await session.probe({ action: "click", selector: setting("e/actuate") });
+    await says(uri, `${at("e")}/actuate`, true);
+    await noErrors(uri, session);
+    await takenOut(session, "e/period");
+    await session.probe({ action: "click", selector: setting("e/actuate") });
+    await says(uri, at("e"), { device: "Encoder" });
+
+    await select("a");
+    assert.equal(await count(session, setting("a/period")), 0, "an algorithm's period is in its code");
+    await typed(session, setting("a/threads"), "3");
+    await says(uri, `${at("a")}/threads`, 3);
+    session.ask = async () => "1s";
+    await chosen(session, "#details-on-error", "restart");
+    await typed(session, setting("a/max_restarts"), "2");
+    await says(uri, `${at("a")}/max_restarts`, 2);
+    await typed(session, setting("a/restart_window"), "30");
+    await says(uri, `${at("a")}/restart_window`, "30s");
+    await noErrors(uri, session);
+    await chosen(session, "#details-on-error", "report");
+    await says(uri, at("a"), { algorithm: "Arm", threads: 3 });
+
+    const compared = await open(HEAD + "      c: { algorithm: fw/Compare, op: gt }\n");
+    await paletteReady(compared.session);
+    await compared.session.probe({ action: "click", selector: node("c") });
+    await openDetails(compared.session);
+    await chosen(compared.session, setting("c/op"), "le");
+    await says(compared.uri, `${at("c")}/op`, "le");
+    assert.equal(await count(compared.session, '[data-setting-default="c/op"]'), 0, "it has to have one");
+  });
+
+  test("an input's settings are under it: a watchdog, a limit of waiting, what a gate starts with", async () => {
+    const { uri, session } = await open(SETTINGS);
+    await paletteReady(session);
+    const at = (block: string) => `boxes/main/blocks/${block}`;
+    await session.probe({ action: "click", selector: node("a") });
+    await openDetails(session);
+    // The WATCHDOG of its code; off is a choice, and another time
+    await until(
+      "its watchdog",
+      () => session.probe({ action: "value", selector: setting("a.joint/watchdog") }),
+      (v) => v === "250",
+    );
+    await chosen(session, `[data-setting-unit="a.joint/watchdog"]`, "0");
+    await says(uri, `${at("a")}/watchdog`, { joint: 0 });
+    assert.equal(await count(session, setting("a.joint/watchdog")), 0, "off: no time to give");
+    await noErrors(uri, session);
+    await chosen(session, `[data-setting-unit="a.joint/watchdog"]`, "ms");
+    await typed(session, setting("a.joint/watchdog"), "100");
+    await says(uri, `${at("a")}/watchdog`, { joint: "100ms" });
+    await takenOut(session, "a.joint/watchdog");
+    await says(uri, at("a"), { algorithm: "Arm" });
+    assert.equal(await count(session, setting("a.estop/watchdog")), 0, "its emergency input takes no command");
+
+    // The others are a click away, until the file has one
+    const more = '[data-more="a.joint"]';
+    assert.equal(await count(session, `${more}:not([open])`), 1);
+    await session.probe({ action: "click", selector: `${more} summary` });
+    await typed(session, setting("a.joint/input_timeout"), "2");
+    await says(uri, `${at("a")}/input_timeout`, { joint: "2s" });
+    await until(
+      "seen at once",
+      () => count(session, `${more} ${setting("a.joint/input_timeout")}`),
+      (n) => n === 0,
+    );
+    await chosen(session, `[data-setting-unit="a.joint/max_wait"]`, "unbounded");
+    await says(uri, `${at("a")}/max_wait`, { joint: "unbounded" });
+    await noErrors(uri, session);
+    await takenOut(session, "a.joint/max_wait");
+    await takenOut(session, "a.joint/input_timeout");
+    await says(uri, at("a"), { algorithm: "Arm" });
+
+    await session.probe({ action: "click", selector: node("g") });
+    await chosen(session, setting("g.when/init"), "false");
+    await says(uri, `${at("g")}/init`, { when: false });
+    await noErrors(uri, session);
+    await takenOut(session, "g.when/init");
+    await says(uri, at("g"), { algorithm: "fw/Gate" });
+  });
+
+  test("in a group a block's threads and a device's period are greyed, with the reason", async () => {
+    const { session } = await open(LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n");
+    await paletteReady(session);
+    await until(
+      "its node",
+      () => count(session, loop),
+      (n) => n === 1,
+    );
+    await openTab(session);
+    for (const [block, key] of [
+      ["e", "period"],
+      ["a", "threads"],
+    ]) {
+      await session.probe({ action: "click", selector: node(block!) }, "loop");
+      await openDetails(session, "loop");
+      await until(
+        `${block}'s ${key} greyed`,
+        () => inTab(session, `${setting(`${block}/${key}`)}:disabled`),
+        (n) => n === 1,
+      );
+      assert.match(
+        String(await session.probe({ action: "text", selector: "#details-settings .stat-note" }, "loop")),
+        /loop/,
+      );
+    }
+  });
+
+  test("a connection's link is chosen for all that share its subscription", async () => {
+    const { uri, session } = await open(`version: 1
+ros_distro: humble
+boxes:
+  p:
+    blocks:
+      e: { device: Encoder }
+  q:
+    blocks:
+      a: { algorithm: Arm }
+      b: { algorithm: Arm }
+      s: { algorithm: scale }
+edges:
+  - e.angle -> [a.joint, b.joint, s.gain]
+`);
+    await paletteReady(session);
+    await session.probe({ action: "click", selector: node("e") });
+    await openDetails(session);
+    const link = (to: string) => `[data-edge-link="e.angle -> ${to}"]`;
+    await until(
+      "fw check said which input keeps only the latest",
+      () => session.probe({ action: "text", selector: `[data-edge-qos="e.angle -> s.gain"]` }),
+      (t) => /depth 1/.test(String(t)),
+    );
+    await chosen(session, link("a.joint"), "shm");
+    const links = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          ["a.joint", "b.joint", "s.gain"].map(async (to) => [
+            to,
+            await session.probe({ action: "value", selector: link(to) }),
+          ]),
+        ),
+      ) as Record<string, string>;
+    await until("both triggers, not the latest one", links, (v) =>
+      isDeepStrictEqual(v, { "a.joint": "shm", "b.joint": "shm", "s.gain": "" }),
+    );
+    await chosen(session, link("s.gain"), "ros");
+    await until("the latest one alone", links, (v) =>
+      isDeepStrictEqual(v, { "a.joint": "shm", "b.joint": "shm", "s.gain": "ros" }),
+    );
+    await chosen(session, link("b.joint"), "");
+    await chosen(session, link("s.gain"), "");
+    await until("the run's again", links, (v) => isDeepStrictEqual(v, { "a.joint": "", "b.joint": "", "s.gain": "" }));
+    assert.ok(!(await textOf(uri)).includes("link"), await textOf(uri));
+  });
+
+  test("what goes into a file has a queue, which writes queue: and goes back", async () => {
+    const into = "e.angle -> out://angle.mcap";
+    const { uri, session } = await open(`${HEAD}      e: { device: Encoder }\nedges:\n  - ${into}\n`);
+    await paletteReady(session);
+    await session.probe({ action: "click", selector: node("e") });
+    await openDetails(session);
+    await until(
+      "what there is without one",
+      () => session.probe({ action: "value", selector: `[data-queue-depth="${into}"]` }),
+      (v) => v === "1024",
+    );
+    const edge = async () =>
+      ((await yamlOf(uri))["edges"] as unknown as unknown[]).find((e) => JSON.stringify(e).includes("out://")) as
+        string | { queue?: unknown };
+    await typed(session, `[data-queue-depth="${into}"]`, "16");
+    await until("its depth", edge, (e) => typeof e !== "string" && e.queue === 16);
+    await chosen(session, `[data-queue-policy="${into}"]`, "drop_oldest");
+    await until("its policy", edge, (e) =>
+      isDeepStrictEqual(typeof e !== "string" && e.queue, { depth: 16, policy: "drop_oldest" }),
+    );
+    await pressed(session, `[data-queue-default="${into}"]`);
+    await until("out of the file", edge, (e) => typeof e === "string" || e.queue === undefined);
+    assert.equal(await count(session, `[data-queue-default="${into}"]`), 0);
+  });
+
+  test("the graph's cores and distribution, and how often a tap samples, are in the details", async () => {
+    const { uri, session } = await open(
+      HEAD +
+        "      a: { algorithm: fw/Not }\n    resources:\n      r: { type: fw/int }\n" +
+        "taps:\n  - { resource: r, period: 1s, publish: true }\n",
+    );
+    await paletteReady(session);
+    await openDetails(session); // nothing is selected: the graph's
+    await typed(session, setting("graph/cores"), "8");
+    await says(uri, "cores", 8);
+    await takenOut(session, "graph/cores");
+    await says(uri, "cores", undefined);
+    assert.equal(await session.probe({ action: "value", selector: "#graph-distro" }), "humble");
+    await replaceAll(
+      await vscode.workspace.openTextDocument(uri),
+      (await textOf(uri)).replace("ros_distro: humble", "ros_distro: noetic"),
+    );
+    await until(
+      "one that fw does not know",
+      () => session.probe({ action: "text", selector: "#graph-distro option:checked" }),
+      (t) => t === "noetic (not known)",
+    );
+    await chosen(session, "#graph-distro", "humble");
+    await says(uri, "ros_distro", "humble");
+
+    await session.probe({ action: "click", selector: node("r") });
+    await typed(session, setting("tap/r/period"), "5");
+    await says(uri, "taps", [{ resource: "r", period: "5s", publish: true }]);
+    assert.equal(await count(session, '[data-setting-default="tap/r/period"]'), 0, "a resource's tap needs one");
+
+    // What it holds: one of the types that a block uses
+    let offered: string[] = [];
+    session.pick = async (_title, choices) => {
+      offered = choices.map((c) => c.label);
+      return choices[0]?.value;
+    };
+    await pressed(session, '[data-resource-option="type"]');
+    await until("the types", () => offered.length > 0 && !offered.includes("fw/File"));
+    await says(uri, "boxes/main/resources/r/type", offered[0]);
+  });
+
+  test("a config:// node's details are the form of its file: every kind of field, a refusal, and out of the file", async () => {
+    const field = (key: string, type: string, more: object = {}) => ({
+      ...{ key, group: "", type, default: null, min: null, max: null, desc: "", unit: "" },
+      ...more,
+    });
+    const gains = "form_pkg::Gains";
+    const given = installPackage(
+      extraPrefix,
+      "form_pkg",
+      [
+        manifestBlock("form_block", "algorithm", {
+          inputs: [{ name: "gains", type: gains, trigger: "latest", params: gains }],
+        }),
+      ],
+      [
+        {
+          type: gains,
+          hardware: false,
+          groups: [
+            { name: "", persist: "ask" },
+            { name: "filter", persist: "ask" },
+          ],
+          fields: [
+            field("kp", "float64", { default: "0.5", min: 0, max: 10, desc: "how hard it pulls" }),
+            field("steps", "int32"),
+            field("name", "string", { default: '"base"' }),
+            field("limits", "float64[2]", { default: "[0, 1]" }),
+            field("on", "bool", { default: "true", group: "filter" }),
+          ],
+        },
+      ],
+    );
+    const file = path.join(root, "config", "form.yaml");
+    fs.rmSync(file, { force: true });
+    try {
+      const { session } = await open(
+        HEAD + "      n: { algorithm: form_block }\nedges:\n  - config://form.yaml -> n.gains\n",
+      );
+      const at = (key: string) => `[data-config="/${key}"]`;
+      const said = (want: object) =>
+        until(
+          `the file says ${JSON.stringify(want)}`,
+          () => (fs.existsSync(file) ? (parseYaml(fs.readFileSync(file, "utf8")) as unknown) : null),
+          (v) => isDeepStrictEqual(v, want),
+        );
+      await nodesReady(session, 2);
+      await session.probe({ action: "click", selector: node("config://form.yaml") });
+      await openDetails(session);
+      await until(
+        "its fields",
+        () => session.probe({ action: "attrs", selector: "[data-config]", name: "data-config" }),
+        (keys) => isDeepStrictEqual(keys, ["/kp", "/steps", "/name", "/limits", "/on"]),
+      );
+      assert.equal(await session.probe({ action: "value", selector: at("kp") }), "0.5", "its DEFAULT");
+      assert.match(
+        String(await session.probe({ action: "text", selector: '[data-config-problem="/steps"]' })),
+        /given/,
+      );
+
+      // There is no such file yet: the first value makes it
+      await typed(session, at("steps"), "4");
+      await said({ steps: 4 });
+      await until(
+        "no problem left",
+        () => count(session, "[data-config-problem]"),
+        (n) => n === 0,
+      );
+      // Written by someone else, with a comment: seen at once, and the comment stays
+      fs.writeFileSync(file, "steps: 4   # of the plan\nkp: 20\nold: 1\n");
+      await until(
+        "what fw refuses",
+        () => session.probe({ action: "text", selector: '[data-config-problem="/kp"]' }),
+        (t) => /0 to 10/.test(String(t)),
+      );
+      assert.match(
+        String(await session.probe({ action: "text", selector: "[data-config-unknown]" })),
+        /^The file has old, /,
+      );
+      await typed(session, at("kp"), "11"); // outside its RANGE: the field goes back
+      await until(
+        "what the file has",
+        () => session.probe({ action: "value", selector: at("kp") }),
+        (v) => v === "20",
+      );
+      await settled();
+      assert.match(fs.readFileSync(file, "utf8"), /kp: 20/);
+      await typed(session, at("kp"), "2.5", "blur");
+      await said({ steps: 4, kp: 2.5, old: 1 });
+      await typed(session, at("name"), "no");
+      await typed(session, at("limits"), "[3, 4]");
+      await chosen(session, at("on"), "false");
+      await said({ steps: 4, kp: 2.5, old: 1, name: "no", limits: [3, 4], on: false });
+      assert.match(fs.readFileSync(file, "utf8"), /^steps: 4 {3}# of the plan$/m);
+      // The DEFAULT, chosen or by its button, is not written
+      await chosen(session, at("on"), "true");
+      for (const key of ["kp", "name", "limits"]) await pressed(session, `[data-config-default="/${key}"]`);
+      await said({ steps: 4, old: 1 });
+      assert.equal(await count(session, "[data-config-default]"), 0, "steps has none");
+      await pressed(session, '[data-config-unknown="/old"] button');
+      await said({ steps: 4 });
+      await until(
+        "nothing more that is no field",
+        () => count(session, "[data-config-unknown]"),
+        (n) => n === 0,
+      );
+
+      // Open in VS Code with changes that are not saved: it changes there, and they stay the user's to save
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      await replaceAll(doc, "steps: 5\n");
+      await until(
+        "the text as it is there",
+        () => session.probe({ action: "value", selector: at("steps") }),
+        (v) => v === "5",
+      );
+      await typed(session, at("kp"), "3");
+      await until(
+        "in the open file",
+        () => parseYaml(doc.getText()) as unknown,
+        (v) => isDeepStrictEqual(v, { steps: 5, kp: 3 }),
+      );
+      assert.ok(doc.isDirty && !fs.readFileSync(file, "utf8").includes("steps: 5"));
+      await doc.save();
+      await typed(session, at("kp"), "4");
+      await said({ steps: 5, kp: 4 });
+    } finally {
+      given.remove();
+      fs.rmSync(file, { force: true });
+    }
+  });
+
+  test("a group, the robot and a sub-graph's port are renamed where they are", async () => {
+    const { uri, session } = await open(
+      LOOP.replace("boxes:\n", "robots: { rover: { kind: rover } }\nboxes:\n") +
+        "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n",
+    );
+    await paletteReady(session);
+    const rename = async (name: string, field: string, to: string, group?: string) => {
+      await session.probe({ action: "dblclick", selector: name }, group);
+      await until(
+        "its field",
+        () => session.probe({ action: "count", selector: field }, group) as Promise<number>,
+        (n) => n === 1,
+      );
+      await session.probe({ action: "type", selector: field, text: to, end: "Enter" }, group);
+    };
+    const world = ".react-flow__node-world";
+    await rename(`${world} .block-name`, `${world} .name-input`, "turtle");
+    await says(uri, "robots", { turtle: { kind: "rover" } });
+
+    // On its folded node, where it stays
+    await intoView(session, "loop:loop");
+    await session.probe({ action: "dragBy", from: loop, dx: 40, dy: 60 });
+    await until("its place is kept", () => fs.existsSync(layoutOf(uri)));
+    const spot = JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")).nodes["loop:loop"];
+    await openTab(session); // its tab stays open, as the new name's
+    await rename(`${loop} .block-name`, `${loop} .name-input`, "drive");
+    await says(uri, "groups", { drive: { period: "2ms", blocks: ["e", "a"] } });
+    await until(
+      "its place, by its new name",
+      () => JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")).nodes["loop:drive"],
+      (at) => isDeepStrictEqual(at, spot),
+    );
+    await until(
+      "its tab shows it",
+      () => session.probe({ action: "count", selector: node("e") }, "drive") as Promise<number>,
+      (n) => n === 1,
+    );
+    // In its tab, on its frame
+    await rename(".group-frame .group-name", ".group-frame .name-input", "wheels", "drive");
+    await says(uri, "groups", { wheels: { period: "2ms", blocks: ["e", "a"] } });
+    await until(
+      "its tab again",
+      () => session.probe({ action: "count", selector: node("a") }, "wheels") as Promise<number>,
+      (n) => n === 1,
+    );
+  });
+
+  test("a sub-graph file: its description, a device's port as a sim port, and a port renamed in place", async () => {
+    const dir = path.join(root, "graphs", "subgraphs");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `s${++counter}.subgraph.yaml`);
+    const user = path.join(root, "graphs", `u${counter}.graph.yaml`);
+    fs.writeFileSync(file, "version: 1\nblocks:\n  e: { device: Encoder }\n");
+    fs.writeFileSync(
+      user,
+      `${HEAD}      left: { subgraph: subgraphs/${path.basename(file)} }\n      n: { algorithm: Arm }\n` +
+        "edges:\n  - left.angle -> n.joint\n",
+    );
+    const uri = vscode.Uri.file(file);
+    try {
+      await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+      const api = await editorApi();
+      const session = (await until("the session", () => api.session(uri)))!;
+      await paletteReady(session);
+      await openDetails(session);
+      await typed(session, "#subgraph-description", "Two wheels\nand their encoder", "blur");
+      await says(uri, "description", "Two wheels\nand their encoder");
+      assert.equal(await count(session, ".box-threads"), 0, "its box is that of the graph that places it");
+
+      let as = "data";
+      session.pick = async (_title, choices) => choices.find((c) => c.value === as)?.value;
+      session.ask = async (_prompt, _hint, _problem, value) => value;
+      await session.exposePort("e", "angle", "out");
+      await says(uri, "ports", { outputs: { angle: { from: "e.angle" } } });
+      as = "sim";
+      session.ask = async () => "wheel";
+      await session.exposePort("e", "angle", "out");
+      await says(uri, "ports", { outputs: { angle: { from: "e.angle" } }, sim: { wheel: { bind: "e.angle" } } });
+
+      const port = node("port://angle");
+      await until(
+        "its port",
+        () => count(session, `${port} .port-name`),
+        (n) => n === 1,
+      );
+      let told = "";
+      session.tell = (m) => void (told = m);
+      await session.probe({ action: "dblclick", selector: `${port} .port-name` });
+      await typed(session, `${port} .name-input`, "turn");
+      await says(uri, "ports", { outputs: { turn: { from: "e.angle" } }, sim: { wheel: { bind: "e.angle" } } });
+      await until(
+        "who still names it",
+        () => told,
+        (t) => t.includes(`${path.basename(user)} still names the port angle`),
+      );
+    } finally {
+      for (const f of [file, user, layoutOf(uri)]) fs.rmSync(f, { force: true });
+    }
   });
 
   test("a new box, its new name, and deleting it with all that is in it", async () => {
@@ -3506,6 +4143,11 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
       await session.probe({ action: "style", selector: "#problems-list .problem-error", property: "white-space" }),
       "normal",
     );
+    // Why it is a problem and how to fix it, as fw explain has it: read without going to what it is about
+    const why = '#problems-list [data-problem-why="R1"]';
+    await session.probe({ action: "click", selector: `${why} summary` });
+    assert.match(String(await session.probe({ action: "text", selector: why })), /Make one input on the cycle latest/);
+    assert.equal(await count(session, ".react-flow__node.selected"), 0);
     await session.probe({ action: "click", selector: "#problems-list .problem-error" });
     await until(
       "selected",

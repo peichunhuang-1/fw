@@ -1,6 +1,6 @@
 // The details panel of what is selected: a block's (its taps, numbers, settings, inputs, ROS names, the robot's hardware
 // it reads, binding to the world), a resource's and a group's; with nothing selected, the graph's own settings
-import { useContext, useEffect, useState } from "react";
+import { useContext } from "react";
 import { Icon } from "../../../shared/icons";
 import { LOOP_ID } from "../../shared/group_view";
 import { filesInWords } from "../../shared/input_source";
@@ -17,18 +17,29 @@ import type {
   HardwareEntryView,
   HardwareField as HardwareFieldView,
   RosName,
+  SimPort,
   TapKind,
 } from "../../shared/protocol";
 import type { InputQueue, QueuePolicy } from "../../shared/queues";
 import { POLICIES, queueInWords, queueOrigin } from "../../shared/queues";
-import { optionOff, optionsOf } from "../../shared/resource_options";
+import { dataFileOf, optionOff, optionsOf } from "../../shared/resource_options";
 import type { Durability, Reliability, RosStamp, RosTopic, TopicChange } from "../../shared/ros_topics";
 import { STAMPS } from "../../shared/ros_topics";
+import {
+  blockSettings,
+  inputSettings,
+  LINKS,
+  restartsOf,
+  ROS_DISTROS,
+  TAP_CHECKPOINT,
+  TAP_PERIOD,
+} from "../../shared/settings";
 import { sharedInWords } from "../../shared/shared_robot";
 import { traceTapTarget } from "../../shared/tree_live";
-import { bindable } from "../sim_bind";
+import { bindable, onlyInWorld } from "../sim_bind";
 import { SourceMark } from "../source_mark";
 import { FileTapContext, GraphContext, LiveContext, TapContext } from "./contexts";
+import { Choice, CountInput, SettingRow, TextInput, TimeInput } from "./fields";
 import { host } from "./host";
 
 export function GroupDetails({ group }: { group: GraphGroup }) {
@@ -135,7 +146,15 @@ function FileTapSwitches({
         {one("record")}
         {one("publish")}
       </span>
-      {tap?.period && <div className="stat-note">every {tap.period}</div>}
+      {tap && (kind === "resource" || kind === "trace") && (
+        <SettingRow
+          mark={`tap/${refName}/${kind === "trace" ? "checkpoint" : "period"}`}
+          setting={
+            kind === "trace" ? { ...TAP_CHECKPOINT, written: tap.checkpoint } : { ...TAP_PERIOD, written: tap.period }
+          }
+          onSet={(key, value) => host.postMessage({ type: "setTapOption", kind, ref: refName, key, value })}
+        />
+      )}
     </>
   );
 }
@@ -202,6 +221,8 @@ function TapSwitches({ pid, kind, target }: { pid: number; kind: TapKind; target
   );
 }
 
+// While it runs, what it does comes before its settings: it is what one looks at then, and it is in sight without
+// scrolling
 function BlockNumbers({ block }: { block: GraphBlock }) {
   const all = useContext(LiveContext);
   const live = blockLive(all, block.id, block.box, block.subgraph?.ports);
@@ -314,8 +335,22 @@ const OPTION_EMPTY: Record<string, string> = {
 function ResourceOptions({ resource }: { resource: GraphResource }) {
   const options = resource.options ?? {};
   const file = resource.type === "fw/File";
+  const kept = dataFileOf(resource);
+  const change = (key: string) => host.postMessage({ type: "setResourceOption", resource: resource.id, key });
+  const what = file ? "plugin" : "type";
   return (
     <div id="details-options" className="details-live">
+      <div className="stat-row">
+        <span className="details-key">{what}</span> {resource.plugin ?? (resource.type || "?")}{" "}
+        <button
+          className="tool details-change"
+          data-resource-option={what}
+          title={file ? "The file it opens" : "What it holds: a type that a block of a built package uses"}
+          onClick={() => change(what)}
+        >
+          Change…
+        </button>
+      </div>
       {optionsOf(file, options).map((k) => {
         const off = optionOff(file, options, k);
         return (
@@ -326,13 +361,26 @@ function ResourceOptions({ resource }: { resource: GraphResource }) {
               className="tool details-change"
               data-resource-option={k}
               disabled={off !== null}
-              onClick={() => host.postMessage({ type: "setResourceOption", resource: resource.id, key: k })}
+              onClick={() => change(k)}
             >
               Change…
             </button>
           </div>
         );
       })}
+      {kept && (
+        <div className="stat-row">
+          <span className="details-key">backups</span>{" "}
+          <button
+            id="resource-restore"
+            className="tool details-change"
+            title={`Lists the backups of ${kept}, to put one back (fw data restore). What uses the file is stopped first`}
+            onClick={() => host.postMessage({ type: "restoreBackup", resource: resource.id })}
+          >
+            Restore…
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -344,16 +392,6 @@ export function ResourceDetails({ resource }: { resource: GraphResource }) {
       <div className="details-title">
         {resource.id} <span className="block-type">{resource.type}</span>
       </div>
-      <ResourceOptions resource={resource} />
-      {!r && <div className="block-type">Live metrics appear while running</div>}
-      {!r && (
-        <div id="details-taps" className="details-live">
-          <div className="stat-row">
-            <span className="details-key">tap</span>{" "}
-            <FileTapSwitches kind="resource" refName={resource.id} box={resource.box} />
-          </div>
-        </div>
-      )}
       {r && (
         <div id="details-live" className="details-live">
           <div className="stat-row">
@@ -371,6 +409,16 @@ export function ResourceDetails({ resource }: { resource: GraphResource }) {
           )}
           <div className="stat-row">
             <span className="details-key">tap</span> <TapSwitches pid={r.pid} kind="resource" target={resource.id} />
+          </div>
+        </div>
+      )}
+      <ResourceOptions resource={resource} />
+      {!r && <div className="block-type">Live metrics appear while running</div>}
+      {!r && (
+        <div id="details-taps" className="details-live">
+          <div className="stat-row">
+            <span className="details-key">tap</span>{" "}
+            <FileTapSwitches kind="resource" refName={resource.id} box={resource.box} />
           </div>
         </div>
       )}
@@ -459,59 +507,10 @@ function SharedRobot({ world }: { world: GraphWorld }) {
   );
 }
 
-// One of the values that fw knows, written in the file as it is chosen; what there is where the file says nothing is
-// marked, once, in its place. A value that fw does not know stays shown, so that the menu does not hide what the file
-// says. off: why one cannot be chosen.
-interface Known {
-  value: string;
-  title?: string;
-  off?: string;
-}
-function Choice({
-  mark,
-  name,
-  title,
-  value,
-  byDefault,
-  options,
-  disabled = false,
-  onChoose,
-}: {
-  mark: Record<string, string>;
-  name: string;
-  title?: string;
-  value: string;
-  byDefault?: string;
-  options: readonly Known[];
-  disabled?: boolean;
-  onChoose: (value: string) => void;
-}) {
-  const known = options.some((o) => o.value === value);
-  const text = (v: string) => (v === byDefault ? `${v} (default)` : v);
-  return (
-    <label title={title}>
-      <span className="details-key">{name}</span>{" "}
-      <select
-        {...mark}
-        className={known ? "details-select" : "details-select tool-error"}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => e.target.value !== value && onChoose(e.target.value)}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value} disabled={!!o.off && o.value !== value} title={o.off ?? o.title}>
-            {text(o.value)}
-          </option>
-        ))}
-        {!known && <option value={value}>{value} (not known)</option>}
-      </select>
-    </label>
-  );
-}
-
 // What the block does once it is in error
 function OnErrorChoice({ block }: { block: GraphBlock }) {
-  const value = block.onError ?? "report";
+  const value = block.written?.on_error ?? "report";
+  const backoff = block.written?.restart_backoff ?? null;
   const send = (v: string, backoff: string | null) =>
     host.postMessage({ type: "setOnError", node: block.id, value: v as "report" | "restart" | "stop_box", backoff });
   const restartWhy =
@@ -531,16 +530,16 @@ function OnErrorChoice({ block }: { block: GraphBlock }) {
           { value: "stop_box" },
           { value: "restart", off: block.canRestart ? undefined : restartWhy },
         ]}
-        onChoose={(v) => send(v, block.restartBackoff)}
+        onChoose={(v) => send(v, backoff)}
       />
       {value === "restart" && (
         <button
           id="details-backoff"
           className="details-link"
           title="How long to wait before each restart (restart_backoff)"
-          onClick={() => send("restart", block.restartBackoff)}
+          onClick={() => send("restart", backoff)}
         >
-          after {block.restartBackoff ?? "?"}
+          after {backoff ?? "?"}
         </button>
       )}
     </div>
@@ -562,12 +561,6 @@ function ActuatorDetails({ block }: { block: GraphBlock }) {
     <div id="details-actuator" className="details-live">
       <div className="stat-row">
         <span className="details-key">actuator</span> SAFE_STOP sends its devices the stop values
-      </div>
-      <div className="stat-row">
-        <span className="details-key">watchdog</span>{" "}
-        {block.watchdogs.length === 0
-          ? "none"
-          : block.watchdogs.map((w) => `${w.port} ${w.time === "0" ? "off" : w.time}`).join(", ")}
       </div>
       {emergency.length > 0 && (
         <div className="stat-row">
@@ -591,37 +584,55 @@ function ActuatorDetails({ block }: { block: GraphBlock }) {
   );
 }
 
-// A device: whether it is opened here; while it runs, what it wrote and read
-function DeviceDetails({ block }: { block: GraphBlock }) {
-  const d = useContext(LiveContext)
-    .get(block.box)
-    ?.now.stats.devices.find((x) => x.block === block.id);
+// Its settings that are one value each, and how often it may be restarted (beside on_error, which restarts it)
+function BlockSettings({ block }: { block: GraphBlock }) {
+  const graph = useContext(GraphContext);
+  const group = graph?.groups.find((g) => g.blocks.includes(block.id))?.id ?? null;
+  const restart = block.written?.on_error === "restart";
+  const rows = [
+    ...restartsOf(block.written, 1).filter((s) => restart || s.written !== null),
+    ...blockSettings(block, group),
+  ];
+  if (rows.length === 0) return null;
   return (
-    <div id="details-device" className="details-live">
-      {block.actuate !== null && (
-        <div className="stat-row">
-          <span className="details-key">actuate</span> {String(block.actuate)}
-        </div>
-      )}
-      {d && (
-        <>
-          <div className="stat-row" id="details-device-state">
-            {d.drives ? "opened" : "not opened here (a replay or a job): what it is sent is counted, not written"}
-          </div>
-          <div className="stat-note">
-            writes {d.writes}
-            {d.write_errors > 0 ? ` (${d.write_errors} failed)` : ""} · reads {d.reads}
-            {d.read_errors > 0 ? ` (${d.read_errors} failed)` : ""}
-            {d.suppressed > 0 ? ` · not written ${d.suppressed}` : ""}
-          </div>
-        </>
-      )}
+    <div id="details-settings" className="details-live">
+      {rows.map((s) => (
+        <SettingRow
+          key={s.key}
+          mark={`${block.id}/${s.key}`}
+          setting={s}
+          fixed={graph?.readOnly}
+          onSet={(key, value) => host.postMessage({ type: "setBlock", node: block.id, key, value })}
+        />
+      ))}
     </div>
   );
 }
 
-// Its inputs: what gives each its value where that is no block, and the queue of each that waits in one
-const WITH_INPUTS = ["algorithm", "driver", "device"];
+// A device, while it runs: whether it is opened, and what it wrote and read
+function DeviceDetails({ block }: { block: GraphBlock }) {
+  const d = useContext(LiveContext)
+    .get(block.box)
+    ?.now.stats.devices.find((x) => x.block === block.id);
+  if (!d) return null;
+  return (
+    <div id="details-device" className="details-live">
+      <div className="stat-row" id="details-device-state">
+        {d.drives ? "opened" : "not opened here (a replay or a job): what it is sent is counted, not written"}
+      </div>
+      <div className="stat-note">
+        writes {d.writes}
+        {d.write_errors > 0 ? ` (${d.write_errors} failed)` : ""} · reads {d.reads}
+        {d.read_errors > 0 ? ` (${d.read_errors} failed)` : ""}
+        {d.suppressed > 0 ? ` · not written ${d.suppressed}` : ""}
+      </div>
+    </div>
+  );
+}
+
+// Its inputs: what gives each its value where that is no block, the queue of each that waits in one, and its settings.
+// A tree's queues are in its file
+const WITH_INPUTS = ["algorithm", "driver", "device", "tree"];
 function BlockInputs({ block }: { block: GraphBlock }) {
   const inputs = block.inputs.filter((p) => p.role === "input" && !p.unknown);
   if (!WITH_INPUTS.includes(block.kind) || inputs.length === 0) return null;
@@ -635,29 +646,72 @@ function BlockInputs({ block }: { block: GraphBlock }) {
             {p.source ? <SourceMark source={p.source} /> : <span className="block-type">{p.trigger}</span>}
           </div>
           {p.files && <div className="stat-note">{filesInWords(p.files)}</div>}
-          {p.queue && <QueueChoice block={block} port={p} queue={p.queue} />}
+          {p.queue && (
+            <QueueChoice
+              at={`${block.id}.${p.name}`}
+              title={
+                p.trigger === "sync"
+                  ? "How many items wait for the ones they match; the least depth among the sync inputs counts for them all"
+                  : "How many items wait for the handler"
+              }
+              queue={p.queue}
+              send={(queue) => host.postMessage({ type: "setQueue", node: block.id, port: p.name, queue })}
+            />
+          )}
+          <InputSettings block={block} port={p} />
         </div>
       ))}
     </div>
   );
 }
 
-// Written in the graph's queue: as it is changed. The depth alone keeps the policy its block gives it.
-function QueueChoice({ block, port, queue: q }: { block: GraphBlock; port: GraphPort; queue: InputQueue }) {
+// An input's settings: an actuator's watchdog, what a gate starts with and what the file says are seen at once, the
+// others that it may have are a click away
+const SEEN = ["watchdog", "init"];
+function InputSettings({ block, port }: { block: GraphBlock; port: GraphPort }) {
   const fixed = useContext(GraphContext)?.readOnly;
-  const at = `${block.id}.${port.name}`;
-  const send = (queue: { depth: number; policy?: QueuePolicy | null } | null) =>
-    host.postMessage({ type: "setQueue", node: block.id, port: port.name, queue });
+  const all = inputSettings(block, port);
+  const seen = all.filter((s) => s.written !== null || SEEN.includes(s.key));
+  const more = all.filter((s) => !seen.includes(s));
+  const row = (s: (typeof all)[number]) => (
+    <SettingRow
+      key={s.key}
+      mark={`${block.id}.${port.name}/${s.key}`}
+      setting={s}
+      fixed={fixed}
+      onSet={(key, value) => host.postMessage({ type: "setInput", node: block.id, port: port.name, key, value })}
+    />
+  );
+  return (
+    <>
+      {seen.map(row)}
+      {more.length > 0 && (
+        <details className="details-more" data-more={`${block.id}.${port.name}`}>
+          <summary>{more.map((s) => s.key).join(", ")}</summary>
+          {more.map(row)}
+        </details>
+      )}
+    </>
+  );
+}
+
+// A queue, written as it is changed: an input's (the graph's queue:), or what waits to be written into a URI (the
+// connection's queue:). The depth alone keeps the policy that its block or plugin gives it.
+function QueueChoice({
+  at,
+  title,
+  queue: q,
+  send,
+}: {
+  at: string;
+  title: string;
+  queue: InputQueue;
+  send: (queue: { depth: number; policy?: QueuePolicy | null } | null) => void;
+}) {
+  const fixed = useContext(GraphContext)?.readOnly;
   return (
     <div className="stat-row">
-      <label
-        title={
-          fixed ??
-          (port.trigger === "sync"
-            ? "How many items wait for the ones they match; the least depth among the sync inputs counts for them all"
-            : "How many items wait for the handler")
-        }
-      >
+      <label title={fixed ?? title}>
         <span className="details-key">queue</span>{" "}
         <CountInput
           mark={{ "data-queue-depth": at }}
@@ -689,7 +743,7 @@ function QueueChoice({ block, port, queue: q }: { block: GraphBlock; port: Graph
         <button
           className="tool details-change"
           data-queue-default={at}
-          title={`Take the graph's queue: out: ${queueInWords(q.without)} (${queueOrigin(q.without)})`}
+          title={`Take the file's queue: out: ${queueInWords(q.without)} (${queueOrigin(q.without)})`}
           disabled={Boolean(fixed)}
           onClick={() => send(null)}
         >
@@ -718,24 +772,62 @@ function BlockConnections({ block }: { block: GraphBlock }) {
   );
 }
 
+// What it writes into files: each connection's queue, where what is sent waits for the disk
+function BlockFiles({ block }: { block: GraphBlock }) {
+  const out = (useContext(GraphContext)?.edges ?? []).filter((e) => e.source === block.id && e.queue !== undefined);
+  if (out.length === 0) return null;
+  return (
+    <div id="details-files" className="details-live">
+      <div className="details-name">To files</div>
+      {out.map((e) => (
+        <div className="details-connection" data-edge-queue={e.id} key={e.id}>
+          <div className="stat-row">
+            <span className="details-key">out</span> {e.sourcePort} → {e.to}
+          </div>
+          <QueueChoice
+            at={e.id}
+            title="How many items wait to be written; what a full queue drops is missing from the file"
+            queue={e.queue!}
+            send={(queue) => host.postMessage({ type: "setEdgeQueue", from: e.from, to: e.to, queue })}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ConnectionQos({ edge }: { edge: GraphEdge }) {
   const q = edge.qos;
   const head = (
     <div className="stat-row">
       <span className="details-key">out</span> {edge.sourcePort} → {edge.to}
-      {q && (
-        <span className="block-type">
-          {" "}
-          box {q.toBox}
-          {q.link ? ` · link: ${q.link}` : ""}
-        </span>
-      )}
+      {q && <span className="block-type"> box {q.toBox}</span>}
+    </div>
+  );
+  const link = (
+    <div className="stat-row">
+      <Choice
+        mark={{ "data-edge-link": edge.id }}
+        name="link"
+        title="How it travels. Every connection of the same output into the same box takes the same way: they change together"
+        value={edge.link ?? ""}
+        options={LINKS}
+        onChoose={(v) =>
+          host.postMessage({
+            type: "setEdgeLink",
+            from: edge.from,
+            to: edge.to,
+            link: v === "shm" || v === "ros" ? v : null,
+          })
+        }
+      />
     </div>
   );
   if (!q)
     return (
       <div className="details-connection" data-edge-qos={edge.id}>
         {head}
+        {link}
         <div className="block-type">Its QoS shows once fw check has read the graph</div>
       </div>
     );
@@ -803,105 +895,8 @@ function ConnectionQos({ edge }: { edge: GraphEdge }) {
             : "best_effort: a lost message is not sent again, and a large one is lost whole when one of its UDP fragments is"}
         </div>
       )}
+      {link}
     </div>
-  );
-}
-
-// A whole number of at least min, written when it is left or Enter is pressed
-function CountInput({
-  mark,
-  label,
-  value,
-  min = 1,
-  disabled = false,
-  onCommit,
-}: {
-  mark: Record<`data-${string}`, string>;
-  label: string;
-  value: number;
-  min?: number;
-  disabled?: boolean;
-  onCommit: (n: number) => void;
-}) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
-  const fits = (t: string) => Number.isInteger(Number(t)) && Number(t) >= min;
-  const commit = (t: string) => {
-    if (fits(t) && Number(t) !== value) onCommit(Number(t));
-    else setText(String(value));
-  };
-  return (
-    <input
-      type="number"
-      min={min}
-      step={1}
-      className={`details-number${fits(text) ? "" : " tool-error"}`}
-      {...mark}
-      aria-label={label}
-      value={text}
-      disabled={disabled}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={(e) => commit(e.currentTarget.value)}
-      onKeyDown={(e) => e.key === "Enter" && commit(e.currentTarget.value)}
-    />
-  );
-}
-
-// How long: a number and its unit, written when the number is left, Enter is pressed or another unit is chosen.
-// What the file has in another form stays in the title, until one is written.
-const UNITS = ["us", "ms", "s"];
-function TimeInput({
-  mark,
-  label,
-  value,
-  onCommit,
-}: {
-  mark: Record<`data-${string}`, string>;
-  label: string;
-  value: string | null;
-  onCommit: (time: string) => void;
-}) {
-  const [, n = "", u = "s"] = /^(\d+\.?\d*|\.\d+)([a-z]+)$/.exec(value ?? "") ?? [];
-  const [text, setText] = useState(n);
-  const [unit, setUnit] = useState(u);
-  useEffect(() => {
-    setText(n);
-    setUnit(u);
-  }, [n, u]);
-  const fits = (t: string) => Number(t) > 0;
-  const commit = (t: string, in_: string) => {
-    if (!fits(t)) setText(n);
-    else if (t + in_ !== value) onCommit(`${Number(t)}${in_}`);
-  };
-  return (
-    <>
-      <input
-        type="number"
-        min={0}
-        step="any"
-        className={`details-number${fits(text) ? "" : " tool-error"}`}
-        {...mark}
-        aria-label={label}
-        title={value !== null && n === "" ? `the file says ${value}` : undefined}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={(e) => commit(e.currentTarget.value, unit)}
-        onKeyDown={(e) => e.key === "Enter" && commit(e.currentTarget.value, unit)}
-      />{" "}
-      <select
-        className="details-select"
-        aria-label={`${label}'s unit`}
-        value={unit}
-        onChange={(e) => {
-          setUnit(e.target.value);
-          if (fits(text)) commit(text, e.target.value);
-        }}
-      >
-        {(UNITS.includes(unit) ? UNITS : [...UNITS, unit]).map((x) => (
-          <option key={x}>{x}</option>
-        ))}
-      </select>
-    </>
   );
 }
 
@@ -1336,6 +1331,51 @@ export function GraphSettings() {
           ? "It ends by itself once everything that sends has ended, as a recording does at its end. Devices are not opened, except those with actuate: true"
           : "It runs until it is stopped. As a job it ends by itself when its data does"}
       </div>
+      <SettingRow
+        mark="graph/cores"
+        setting={{
+          key: "cores",
+          as: "count",
+          byDefault: null,
+          without: "this machine's",
+          title: "The CPU cores of the machine the graph is for: fw check compares its threads with them",
+          written: graph.cores ?? null,
+        }}
+        onSet={(key, value) => host.postMessage({ type: "setGraph", key, value })}
+      />
+      <div className="stat-row details-option">
+        <Choice
+          mark={{ id: "graph-distro" }}
+          name="ros_distro"
+          title="The ROS 2 distribution the graph is for: the one its fw is built for"
+          value={graph.rosDistro ?? ""}
+          options={ROS_DISTROS}
+          onChoose={(value) => host.postMessage({ type: "setGraph", key: "ros_distro", value })}
+        />
+      </div>
+    </div>
+  );
+}
+
+// A sub-graph file's own settings, when nothing is selected
+export function SubgraphSettings() {
+  const graph = useContext(GraphContext);
+  if (!graph?.subgraph) return null;
+  return (
+    <div id="subgraph-settings" className="details">
+      <div className="details-title">Sub-graph</div>
+      <label>
+        <span className="details-key">description</span>
+        <TextInput
+          mark={{ id: "subgraph-description" }}
+          label="description"
+          value={graph.description ?? ""}
+          hint="What it does: the palette and its node show it"
+          rows={3}
+          disabled={graph.readOnly !== undefined}
+          onCommit={(t) => host.postMessage({ type: "setDescription", value: t === "" ? null : t })}
+        />
+      </label>
     </div>
   );
 }
@@ -1344,8 +1384,7 @@ export function GraphSettings() {
 function withoutHandlers(block: GraphBlock): string {
   if (block.kind === "tree") return "A behavior tree: double-click to open it";
   if (block.kind === "subgraph") return "A sub-graph: double-click to open it";
-  if (block.kind === "" && Object.keys(block.sim).length > 0)
-    return "Only in the world: it has no code, its ports are bound to the world (sim:)";
+  if (onlyInWorld(block)) return "Only in the world: it has no code, its ports are bound to the world (sim:)";
   if (block.kind === "driver" && !block.missing) return "A driver: it has no handlers, it sends from its own thread";
   if (block.kind === "ros" && !block.missing) return "A ROS boundary: it has no handlers, fw receives and sends for it";
   return "No handlers known: is it in the manifest?";
@@ -1363,11 +1402,10 @@ export function Details({ block }: { block: GraphBlock }) {
       <div className="details-title">
         {block.label} <span className="block-type">{block.type}</span>
       </div>
-      <div className="details-options">
-        {block.threads !== null && <span>THREADS {block.threads}</span>}
-        {block.reentrant && <span> · reentrant</span>}
-      </div>
-      {block.kind !== "transport" && <OnErrorChoice block={block} />}
+      <BlockNumbers block={block} />
+      <div className="details-options">{block.reentrant && <span>reentrant</span>}</div>
+      {block.kind !== "transport" && block.kind !== "subgraph" && <OnErrorChoice block={block} />}
+      <BlockSettings block={block} />
       {block.kind === "subgraph" && <InstanceConfig block={block} />}
       {block.kind === "subgraph" && <InstanceProbes block={block} />}
       <BlockProbes block={block} />
@@ -1377,7 +1415,7 @@ export function Details({ block }: { block: GraphBlock }) {
       <BlockGroup block={block} />
       <BlockInputs block={block} />
       <BlockConnections block={block} />
-      <BlockNumbers block={block} />
+      <BlockFiles block={block} />
       <BlockFileTaps block={block} />
       {block.handlers.length === 0 && <div className="block-type">{withoutHandlers(block)}</div>}
       {block.handlers.map((h) => (
@@ -1494,14 +1532,20 @@ function HardwareField({
   );
 }
 
-// A device's or driver's ports and the world's resource each is bound to (its sim:)
+// A device's or driver's ports and the world's resource each is bound to (its sim:); of a block only in the world, whose
+// bindings are its outputs, those it has, and another one
 export function SimBinding({ block }: { block: GraphBlock }) {
   const graph = useContext(GraphContext);
-  if (!graph?.world || graph.subgraph || !block.simPorts || block.simPorts.length === 0) return null;
+  const own = onlyInWorld(block);
+  const ports = own
+    ? Object.keys(block.sim).map((port): SimPort => ({ port, dir: "output", type: "", wire: "", cpp: "" }))
+    : (block.simPorts ?? []);
+  if (!graph?.world || graph.subgraph || ports.length === 0) return null;
+  const sensors = own ? (graph.world.resources ?? []).filter((r) => !r.actuator) : [];
   return (
     <div id="details-sim" className="details">
       <div className="details-name">Sim binding</div>
-      {block.simPorts.map((p) => {
+      {ports.map((p) => {
         const now = block.sim[p.port] ?? "";
         const fit = bindable(graph, block, p.port).map((r) => r.name);
         const choices = now && !fit.includes(now) ? [now, ...fit] : fit;
@@ -1517,7 +1561,9 @@ export function SimBinding({ block }: { block: GraphBlock }) {
                 host.postMessage({ type: "bind", node: block.id, port: p.port, resource: e.target.value || null })
               }
             >
-              <option value="">— not bound</option>
+              <option value="">
+                {own ? (ports.length > 1 ? "— take it out" : "— delete the block") : "— not bound"}
+              </option>
               {choices.map((c) => (
                 <option key={c} value={c}>
                   {c}
@@ -1530,6 +1576,29 @@ export function SimBinding({ block }: { block: GraphBlock }) {
           </div>
         );
       })}
+      {own && (
+        <div className="stat-row">
+          <select
+            id="sim-add-output"
+            className="details-select"
+            value=""
+            disabled={sensors.length === 0}
+            title={
+              sensors.length === 0
+                ? "The robot's sensors are not known: fw check has not read its robot.yaml"
+                : "Another output of this block, from a sensor of the world"
+            }
+            onChange={(e) => host.postMessage({ type: "newSimOutput", block: block.id, resource: e.target.value })}
+          >
+            <option value="">Add an output…</option>
+            {sensors.map((r) => (
+              <option key={r.name} value={r.name}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </div>
   );
 }

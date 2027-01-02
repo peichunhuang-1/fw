@@ -1,9 +1,11 @@
 // What the extension host and the page in the webview say to each other
+import type { ConfigView } from "./config_form";
 import type { InputSource } from "./input_source";
 import type { LiveSample, TapRefused, TapSwitch } from "./live_stats";
 import type { ParamsResult, ParamsUnit, PendingGroup } from "./pending_view";
 import type { InputQueue, QueuePolicy } from "./queues";
 import type { Reliability, RosTopic, TopicChange } from "./ros_topics";
+import type { BlockKey, BoxKey, InputKey } from "./settings";
 
 export type TapKind = "output" | "resource" | "trace" | "key";
 
@@ -26,7 +28,8 @@ export interface FileTap {
   ref: string;
   record: boolean;
   publish: boolean;
-  period: string | null;
+  period: string | null; // a resource's: how often it is sampled
+  checkpoint: string | null; // a trace's: how often it writes its whole state
 }
 
 export type PortRole = "input" | "output" | "call" | "serve" | "resource";
@@ -48,6 +51,8 @@ export interface GraphPort {
   queue?: InputQueue; // of a trigger or sync input of a block that the graph can give one: what it has, and from where
   source?: InputSource; // what gives an input its value, where that is not a block
   files?: string[]; // the filesystem plugins' prefixes that can feed an input (maps://), while nothing is connected to it
+  written?: Partial<Record<InputKey, string>>; // an input's settings in the file, by key
+  declared?: { watchdog: string | null; maxWait: string | null }; // what its WATCHDOG and MAX_WAIT (or its block's) say
 }
 
 // A FW_HARDWARE input's field and, once fw check read the robot's hardware, how the robot fills it
@@ -107,16 +112,13 @@ export interface GraphBlock {
   inputs: GraphPort[];
   outputs: GraphPort[];
   handlers: GraphHandler[];
-  threads: number | null; // null: not known
+  // Its settings in the file that are one value each, by key (threads, on_error, ...), and what its code says where the
+  // file does not. period only of a device that reads; null: its code gives none
+  written?: Readonly<Record<string, string>>;
+  declared?: { threads?: string; period?: string | null };
   reentrant: boolean;
-  onError: string | null; // as the file writes it; null: not written, so report
-  restartBackoff: string | null;
   canRestart: boolean; // an algorithm, driver, device or tree without RESTART_PROCESS: one the framework can rebuild in place
-  // An actuator: an algorithm with SAFE_STOP; each command port's watchdog as it applies (the graph's watchdog:,
-  // else its WATCHDOG; "0": off)
-  actuator: boolean;
-  watchdogs: { port: string; time: string }[];
-  actuate: boolean | null; // a device's actuate: (null: not written)
+  actuator: boolean; // an algorithm with SAFE_STOP
   // The simulated world (sim-protocol.md): its sim: as the file writes it (port -> the robot's resource), its targets:
   // (null: both), and the ports a binding may name with their .msg form, as fw check read them (null: not known)
   sim: Record<string, string>;
@@ -147,6 +149,7 @@ export interface GraphResource {
   version: boolean; // has a version port; a fw::File does not
   // Its options as the file writes them (policy, store, keep, ...), by key; type and plugin are not among them
   options?: Record<string, string>;
+  plugin?: string; // of a fw::File: the file it opens
   x: number;
   y: number;
 }
@@ -227,6 +230,7 @@ export interface WorldLive {
 
 export interface GraphUri {
   id: string; // the URI as written
+  config?: ConfigView; // config://: what the file says of the structure that reads it
   incoming: boolean;
   outgoing: boolean;
   x: number;
@@ -242,7 +246,9 @@ export interface GraphEdge {
   target: string;
   targetPort: string | null;
   crossesBoxes: boolean; // both ends are in boxes, not the same one: the data is serialized
+  link?: "ros" | "shm"; // written on it; otherwise the run's profile decides
   qos?: EdgeQos; // a connection between boxes, once fw check resolved it
+  queue?: InputQueue; // into a URI: what waits to be written there
 }
 
 // A connection between boxes as fw check resolved it: its QoS, the graph's override of it, and how far an override may
@@ -255,7 +261,6 @@ export interface EdgeQos {
   override: { reliability: Reliability | null; depth: number | null } | null;
   stream: number | null;
   job: boolean;
-  link: "ros" | "shm" | null; // written on it; otherwise the run's profile decides
   toBox: string;
 }
 
@@ -263,6 +268,8 @@ export interface EdgeQos {
 export interface Problem {
   severity: "error" | "warning" | "info";
   code: string;
+  cause?: string; // what the code means, and the smallest change that fixes it: as fw explain has them
+  suggestion?: string;
   message: string;
   line: number;
   column: number;
@@ -295,8 +302,15 @@ export interface ThreadBudget {
   boxes: { name: string; workers: number; threads: number }[];
 }
 
+// A box's settings in the file, by key, and its process's priority
+export interface BoxSettings {
+  written: Readonly<Record<string, string>>;
+  priority: { nice: number | null; realtime: number | null; cpus: string[]; lockMemory: boolean };
+}
+
 export interface GraphView {
   boxes: string[];
+  boxSettings?: Record<string, BoxSettings>; // by box. Not of a sub-graph: its blocks run in the box that places it
   blocks: GraphBlock[];
   resources: GraphResource[];
   uris: GraphUri[];
@@ -308,6 +322,9 @@ export interface GraphView {
   // Its use_sim_time; fixed: why it has to stay on. Not of a sub-graph: its time is that of the graph that places it
   simTime?: { on: boolean; fixed: string | null };
   mode?: string; // service (what it is without) or job, as the file writes it. Not of a sub-graph either
+  cores?: string | null; // of the machine the thread budget is checked for; null: this one's
+  rosDistro?: string | null;
+  description?: string | null; // a sub-graph's: what its file says it does
   // A sub-graph's probes as its file writes them (a sub-graph's view only): name -> block.port or block (a trace)
   probes?: Record<string, string[]>;
   // Why this file is shown only (an installed package's sub-graph); absent: it can be edited
@@ -324,6 +341,9 @@ export interface GraphGroup {
   cpu: number | null;
   at?: { x: number; y: number }; // where its folded node is, once the layout file says; else its blocks' corner
 }
+
+// A sub-graph file's own port, as the node that stands for it is named
+export const PORT_SCHEME = "port://";
 
 // A group's folded node, by its group: also its name in the layout file. A block's name has no colon.
 export const LOOP_ID = "loop:";
@@ -415,7 +435,15 @@ export type FromWebview =
   // at: the middle of the canvas when it was pressed, where the block goes once built
   | { type: "newBlock"; at?: { x: number; y: number; box: string | null } | null }
   | { type: "renameBox"; from: string; to: string }
-  | { type: "setBoxWorkers"; box: string } // ask for the box's workers
+  // A box's settings; null: taken out. on_crash: restart asks how long to wait first, from the backoff the file has now
+  | { type: "setBox"; box: string; key: BoxKey; value: string | null }
+  | { type: "setOnCrash"; box: string; value: "report" | "restart"; backoff: string | null }
+  // Its process's priority: what is left out stays, null (or no cpus) is taken out
+  | {
+      type: "setPriority";
+      box: string;
+      change: { nice?: number | null; realtime?: number | null; cpus?: string[]; lock_memory?: boolean };
+    }
   | { type: "moveToBox"; nodes: string[]; box: string }
   // Control-loop groups: a new one of these blocks; blocks dragged into a group (null: out of theirs);
   // one of its settings (null: taken out)
@@ -424,6 +452,9 @@ export type FromWebview =
   | { type: "openGroup"; group: string } // its own tab, with its blocks
   | { type: "expose"; group: string; port: string; on: boolean } // block.port, on the group's folded node or not
   | { type: "setGroup"; group: string; key: "period" | "jitter_warn" | "rt_priority" | "cpu" }
+  | { type: "renameGroup"; from: string; to: string }
+  | { type: "renameRobot"; to: string }
+  | { type: "renamePort"; from: string; to: string } // a port of the sub-graph file
   | { type: "rename"; from: string; to: string }
   | { type: "moved"; nodes: { id: string; x: number; y: number }[] }
   // Every node placed again, and the edges' lines as the layout drew them
@@ -453,15 +484,27 @@ export type FromWebview =
   | { type: "setSimMode"; mode: "realtime" | "lockstep" } // sim: mode; realtime takes it out
   | { type: "setStepTimeout" } // asks for sim: step_timeout (empty: the default)
   | { type: "newSimBlock"; resource: string; at: { x: number; y: number; box: string | null } }
+  | { type: "newSimOutput"; block: string; resource: string } // another output of a block only in the world
   | { type: "writeAdapter"; portType: string; msg: string } // fw scaffold --kind adapter: the type crosses as the msg
   | { type: "clearCrashes" }
   | { type: "refreshParams" }
+  // A field of a parameter file (shared/config_form.ts), as typed; null: out of the file. In what runs, while it reads
+  // the file, else in the file
+  | { type: "setConfig"; uri: string; key: string; value: string | null }
   | { type: "commitParams"; units: ParamsUnit[] }
   | { type: "discardParams"; units: ParamsUnit[] }
   // target as the statistics' taps name it: block.port, a resource, block._trace, block._key/<key>
   | { type: "tap"; pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }
   // A switch of a tap in the file's taps: (ref as the file writes it: imu.imu, grid, mission)
   | { type: "setFileTap"; kind: Exclude<FileTapKind, "key">; ref: string; which: TapSwitch; on: boolean }
+  // How often a resource's tap samples it, or a tree's writes its whole state; null: taken out
+  | {
+      type: "setTapOption";
+      kind: "resource" | "trace";
+      ref: string;
+      key: "period" | "checkpoint";
+      value: string | null;
+    }
   // A sub-graph's probes: entries added to one (asked which, or a new one); an entry or a whole probe (entry null)
   // taken out; a probe renamed (the name asked for)
   | { type: "probeAdd"; entries: string[] }
@@ -469,13 +512,26 @@ export type FromWebview =
   | { type: "probeRename"; probe: string }
   // restart asks how long to wait first; backoff: what the file has now, to start from
   | { type: "setOnError"; node: string; value: "report" | "restart" | "stop_box"; backoff: string | null }
+  // A block's settings that are one value each, and an input's; null: taken out
+  | { type: "setBlock"; node: string; key: BlockKey; value: string | null }
+  | { type: "setInput"; node: string; port: string; key: InputKey; value: string | null }
   // A connection's qos: in the graph: a field left out stays as written, null takes it out (with both, the QoS its
   // ports give)
   | { type: "setEdgeQos"; from: string; to: string; reliability?: Reliability | null; depth?: number | null }
+  // How a connection between boxes travels (null: as the run's profile says), and every other that shares its
+  // subscription: the same output into the same box. The queue of one into a URI, as setQueue
+  | { type: "setEdgeLink"; from: string; to: string; link: "shm" | "ros" | null }
+  | {
+      type: "setEdgeQueue";
+      from: string;
+      to: string;
+      queue: { depth: number; policy?: QueuePolicy | null } | null;
+    }
   // An input's queue: in the graph: no policy leaves it as written, null is the block's own; queue null takes it out
   | { type: "setQueue"; node: string; port: string; queue: { depth: number; policy?: QueuePolicy | null } | null }
   | { type: "setSimTime"; on: boolean }
-  | { type: "setGraph"; key: "mode"; value: string }
+  | { type: "setGraph"; key: "mode" | "cores" | "ros_distro"; value: string | null } // null: taken out
+  | { type: "setDescription"; value: string | null } // what the sub-graph file says it does
   // What a ROS boundary block or an mcap driver is bound to: the one named, or with none what is not written yet
   | { type: "bindRos"; node: string; name: RosName | null }
   // The options of a ROS boundary's topic, and those of its service; null: taken out
@@ -483,6 +539,7 @@ export type FromWebview =
   | { type: "setServiceOption"; node: string; key: "timeout" | "max_inflight"; value: string | null }
   // A resource's option from its details: asked for by the host, as the option needs
   | { type: "setResourceOption"; resource: string; key: string }
+  | { type: "restoreBackup"; resource: string } // of its data:// file: which one is asked for by the host
   | { type: "answer"; id: number; value: unknown }; // tests only
 
 /** Of a connection: a point of the page it runs through, and the connection that is on top there */

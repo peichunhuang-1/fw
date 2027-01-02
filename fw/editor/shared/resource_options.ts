@@ -4,6 +4,12 @@
 
 export type ResourceOptions = Readonly<Record<string, string>>; // as the file writes them, by key
 
+// The file it is kept in, whose backups fw has: a typed one's store, a fw::File's plugin. null: none under data/
+export function dataFileOf(resource: { plugin?: string; options?: ResourceOptions }): string | null {
+  const uri = resource.options?.store ?? resource.plugin;
+  return uri?.startsWith("data://") ? uri : null;
+}
+
 const SHARED = ["policy", "max_retained_tiles", "store", "create_if_missing", "backup_on_open", "keep"];
 const FILE = ["create_if_missing", "backup_on_open", "keep", "after_crash", "validate", "copy_on_open"];
 

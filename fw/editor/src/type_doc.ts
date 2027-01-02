@@ -15,7 +15,8 @@ export interface TypeDocHost {
   setupScript(uri: vscode.Uri): string | null;
 }
 
-async function projectEnv(host: TypeDocHost, root: string): Promise<NodeJS.ProcessEnv> {
+// The environment the project is built in, or the window's before it is
+export async function projectEnv(host: TypeDocHost, root: string): Promise<NodeJS.ProcessEnv> {
   const setup = host.setupScript(vscode.Uri.file(path.join(root, "package.xml")));
   if (setup) {
     const res = await host.env.get(setup);

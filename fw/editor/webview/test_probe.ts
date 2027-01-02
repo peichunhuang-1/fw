@@ -202,10 +202,13 @@ export async function answerProbe(probe: Probe): Promise<unknown> {
       setTimeout(() => first?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 })));
       return first !== undefined;
     case "type": {
-      const input = first as HTMLInputElement | undefined;
+      const input = first as HTMLInputElement | HTMLTextAreaElement | undefined;
       if (!input) return false;
-      input.value = probe.text;
-      if (probe.end === "blur") input.blur();
+      // As typing is: past React's own record of the value, which would else take it for no change
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, probe.text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      // Told as left: blur() tells nothing in a window that the system has not given focus
+      if (probe.end === "blur") input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
       else input.dispatchEvent(new KeyboardEvent("keydown", { key: probe.end, bubbles: true }));
       return true;
     }

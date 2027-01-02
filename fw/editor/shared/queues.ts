@@ -12,6 +12,14 @@ export interface Queue {
   policy: QueuePolicy;
 }
 
+// What waits to be written into a URI whose writer is fw's own, by its prefix (src/ros/fs_writers.cpp,
+// src/config_plugin.cpp): of state:// and config:// only the newest is written
+export const WRITTEN_BY_FW: Readonly<Record<string, Queue>> = {
+  out: { depth: 1024, policy: "drop_newest" },
+  state: { depth: 1, policy: "drop_oldest" },
+  config: { depth: 1, policy: "drop_oldest" },
+};
+
 // What one starts with where the user gives one: a size to go on from, not what fw gives
 export const FIRST_QUEUE: Queue = { depth: 16, policy: "drop_oldest" };
 
@@ -36,10 +44,11 @@ export interface QueueSources {
   block?: Queue | null;
   stream?: { depth: number; of: string } | null;
   port?: string | null;
+  fw?: Queue; // fw's default where it is not an input's: WRITTEN_BY_FW
 }
 
 export function inputQueue(role: string | null, said: QueueSources): InputQueue {
-  const fallback = defaultQueue(role);
+  const fallback = said.fw ?? defaultQueue(role);
   const without: OwnQueue = said.block
     ? { ...said.block, from: "block" }
     : said.stream

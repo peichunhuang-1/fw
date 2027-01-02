@@ -7,6 +7,7 @@ import type { AssetEntry, LibraryEntry, LibraryNode } from "./library_view";
 import { LibraryView } from "./library_view";
 import { NewProject } from "./new_project";
 import { exportPackage } from "./package_export";
+import { checkEnvironment, generateDocs, openDocs, updateSkill } from "./project_commands";
 import type { OpenSpecEditorArgs } from "./spec_codelens";
 import { SpecCodeLensProvider } from "./spec_codelens";
 import { SPEC_VIEW_TYPE, SpecEditorManager } from "./spec_editor";
@@ -118,6 +119,18 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     ),
     vscode.commands.registerCommand("fw.exportPackage", (root?: string) =>
       exportPackage((uri) => editor.setupScript(uri), typeof root === "string" ? root : undefined),
+    ),
+    vscode.commands.registerCommand("fw.doctor", (root?: string) =>
+      checkEnvironment(editor, editor.log, typeof root === "string" ? root : undefined),
+    ),
+    vscode.commands.registerCommand("fw.updateSkill", (root?: string) =>
+      updateSkill(editor, typeof root === "string" ? root : undefined),
+    ),
+    vscode.commands.registerCommand("fw.openDocs", (root?: string) =>
+      openDocs(editor, typeof root === "string" ? root : undefined),
+    ),
+    vscode.commands.registerCommand("fw.generateDocs", (root?: string) =>
+      generateDocs(editor, typeof root === "string" ? root : undefined),
     ),
     vscode.workspace.registerTextDocumentContentProvider(TYPE_DOC_SCHEME, new TypeDocProvider(editor)),
     // From a project type in the fw Library (its entry), an installed one (id and project root), a port's type on the

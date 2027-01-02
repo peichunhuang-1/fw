@@ -8,6 +8,7 @@ import type { ParamsResult, PendingGroup } from "../../shared/pending_view";
 import { unitKey } from "../../shared/pending_view";
 import type { CrashRecord, GraphView, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
 import { WORLD_ID } from "../../shared/protocol";
+import { ProblemWhy } from "../problem_why";
 import { ElsewhereContext, GraphContext, TargetContext } from "./contexts";
 import { host } from "./host";
 import type { Held } from "./layout";
@@ -156,6 +157,7 @@ export function ProblemList({
                     {f.label}
                   </button>
                 )}
+                <ProblemWhy problem={p} />
               </div>
             );
           })}

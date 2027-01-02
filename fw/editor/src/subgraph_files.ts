@@ -214,6 +214,36 @@ export function graphSubgraphs(
   return refs.map((ref) => readSubgraphInfo(ref, graphsDir, includingDir, prefixes, manifest));
 }
 
+// The project's graphs and sub-graphs (relative to graphs/) that place this sub-graph file and name this port of it
+export function placesNaming(file: string, port: string, graphsDir: string, prefixes: readonly string[]): string[] {
+  return filesUnder(graphsDir, ".yaml").filter((rel) => {
+    const at = path.join(graphsDir, ...rel.split("/"));
+    let text: string;
+    try {
+      text = fs.readFileSync(at, "utf8");
+    } catch {
+      return false;
+    }
+    const from = at.endsWith(EXT) ? path.dirname(at) : null;
+    const placed = blockSubgraphs(text).filter(
+      (s) => resolveSubgraphRef(s.ref, graphsDir, from, prefixes)?.file === file,
+    );
+    return placed.some(({ block }) => namesPort(text, block, port));
+  });
+}
+
+// An instance's port in a graph: at an end of a connection, in a tap, or in the instance's own sim:
+function namesPort(text: string, instance: string, port: string): boolean {
+  if (new RegExp(`(^|[^\\w./])${instance}\\.${port}(?![\\w.])`, "m").test(text)) return true;
+  const root = parse(text) as unknown;
+  const blocks = (b: unknown): unknown => (isMap(b) && isMap(b.blocks) ? b.blocks[instance] : undefined);
+  const boxes = isMap(root) && isMap(root.boxes) ? Object.values(root.boxes) : [];
+  return [...boxes, root].some((b) => {
+    const one = blocks(b);
+    return isMap(one) && isMap(one.sim) && port in one.sim;
+  });
+}
+
 // Every sub-graph a graph can place: the project's own under graphs/ (written relative to it), then those of the
 // installed packages (pkg://<pkg>/<rel>)
 export function listSubgraphRefs(
