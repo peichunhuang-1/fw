@@ -98,7 +98,7 @@ SDL 的順序（和 ROS 2 的 `game_controller_node` 相同）：
 - 模式 manual / auto，由手把的按鍵切換，模式本身是一個輸出（接 `PadFeedback` 的 LED）：
   - manual：按住 deadman 時送遙控的命令；放開時送零（明確的停止），不交給其他來源。
   - auto：必須明確按鍵切入。auto 中按下 deadman 立即切回 manual；放開 deadman 不會回到 auto。
-  - 選擇來源用內建的 `fw/Select`（依模式），不靠「誰比較新」。
+  - 選擇來源依模式，不靠「誰比較新」：自主端的命令經過 `fw/Gate`（`when` 接「現在是 auto」，`init: false`），再和 `Teleop` 的命令用 `fw/Merge` 合併；`Teleop` 只在 manual 送。**不用 `fw/Select`**（2027-01-03 改，原因見 §12）。
 - 任何來源停了（不再有新的命令），致動器的 WATCHDOG 讓它 `SAFE_STOP`。
 - 錄示範：手把的鍵標記 episode 的開始、結束、作廢。這些標記怎麼寫進現有的錄音 session，L0 設計。diffbot 改成可以遙控。
 
@@ -239,7 +239,7 @@ N 份完整的 `fw_container`，連同 DDS 與 fw_sim，份數少（例如 4–1
 
 | 期 | 內容 | repo |
 |---|---|---|
-| **L0 遙控** | `Gamepad`（SDL2）、選用的 `GamepadImu` / `GamepadTouch`、`PadFeedback` 致動者、`kind: gamepad` 與 `gamepad_feedback`、fw_sim 的虛擬手把與主機手把、`Teleop` 與 manual / auto 模式、`fw/Select`、episode 標記、diffbot 遙控；確認力回饋裝置的介面放得下 | fw、fw_sim、diffbot_fw |
+| **L0 遙控** | `Gamepad`（SDL2）、選用的 `GamepadImu` / `GamepadTouch`、`PadFeedback` 致動者、`kind: gamepad` 與 `gamepad_feedback`、fw_sim 的虛擬手把與主機手把、`Teleop` 與 manual / auto 模式（`fw/Gate` + `fw/Merge`）、episode 標記、diffbot 遙控；確認力回饋裝置的介面放得下 | fw、fw_sim、diffbot_fw |
 | **L1 第一個閉環** | `joint_pd` 與致動者的安全停止；`fw::Tensor`；依設定產生 descriptor 的 `fw/ToTensor` / `fw/FromTensor`；ONNX metadata 的契約與 `fw check`；計算型 `fw/Model`（行程內 ONNX）與它的 fallback 介面；模型的取得、lock、由 fw-host 下載；`fw-learn` 的最小部分；diffbot 的 BC policy 部署 | fw、fw_sim、fw-learn（新）、diffbot_fw |
 | **L2 Python** | 呼叫者 + 提供者的機制與內建的呼叫者 helper；Python worker（共享記憶體協定）；契約的匯入器；robot.yaml 的致動器動態與 tolerances；LeRobot 格式；離線 reward | fw、fw-learn |
 | **L3 遠端模型** | HTTP 提供者（Open Inference Protocol、OpenAI 相容、Jev）、`fw/Compare`、`fw/Gate`、secrets、錄下的提供者（重播與 lockstep） | fw |
@@ -254,7 +254,7 @@ N 份完整的 `fw_container`，連同 DDS 與 fw_sim，份數少（例如 4–1
 | # | 問題 | 預設 |
 |---|---|---|
 | 1 | 實機上手把的接收端在哪裡：機器人上，還是操作者的筆電（多機）？ | 機器人上；多機另議 |
-| 2 | 軸的正負與扳機的值域：對照 `game_controller_node` 實際的輸出 | 左、上為正，扳機 0–1；L0 開工時實測 |
+| 2 | 軸的正負與扳機的值域。已對照原始碼（joy 3.3.0，2027-01-03）：`game_controller_node` 把六個軸全部反向，所以左、上為正，扳機按到底是 **−1**，不是 1（§12） | 左、上為正，扳機 0–1；和 `game_controller_node` 只差扳機的正負，寫進文件 |
 | 3 | `GamepadTouch` 的輸出型別 | L0 設計 |
 | 4 | 部署到實機時權重怎麼過去：打包進 `.deb`，或在機器人上依 lock 檔下載 | L1 開工時決定 |
 | 5 | 「模式切換」的框架事件、`input_timeout` 通知 block（記憶的歸零要用） | L1 設計 |
@@ -269,3 +269,42 @@ N 份完整的 `fw_container`，連同 DDS 與 fw_sim，份數少（例如 4–1
 - Jev（TypeSafe AI 的 System One）：非生成式的結構化評估模型；託管、閉源；Cloudflare Workers AI 的 `/ai/run` 或 Vercel 的 `experimental_decide`；模型 id `typesafe/jev`（1.13）與 `typesafe/jev-1.14.0`；影像輸入為 beta；32k context；延遲 70–500 ms（廠商數字）。
 - 平行環境的原理：一個模擬器、N 份狀態，同一批 GPU 運算一次推進全部；模型、運算核心、時鐘、policy 的權重共用，狀態、隨機化參數、亂數、有記憶模型的記憶各一份，逐列重置。CPU 多程序（Stable-Baselines3 的 `SubprocVecEnv`、EnvPool）是另一條路，慢一到兩個數量級，但什麼程式都能放進迴圈。
 - Linux 上 DDS 的 domain ID 只有 0–101 安全，102 起探索用的 port 落在暫用 port 範圍（[2026-12-21-other-rmw](issues/2026-12-21-other-rmw.md)）。
+
+## 12. L0 開工前的準備（2027-01-03）
+
+**前置工作都已就緒**：
+
+| L0 要用的 | 狀態 |
+|---|---|
+| 依模式選來源 | 內建的 `fw/Gate` 與 `fw/Merge` 已有，不需要新的 block |
+| 新的 kind 不會弄壞舊的讀者 | `fw_robot: 2` 與「不認得的 kind 只警告並略過」已在 0.3.0 |
+| 停止的安全值 | 致動者的 `SAFE_STOP` 與 WATCHDOG 已有 |
+| 手把 block 自己判斷要不要降級 | `ctx.exceptions()`（[手把之前的框架工作](2026-12-30-plan-sync-groups-and-exception-count.md) §2） |
+
+**原本的 `fw/Select` 不能用**（讀 `src/builtin_blocks.cpp` 查到）：它的兩個來源都是 `latest` 埠，`when` 每到一次就送一次目前的值。
+
+- 自主端停了，它仍一直重送最後一筆命令，致動器一直收到「新」命令，WATCHDOG 不會觸發，車子照舊命令繼續走。§3.4 要的是「任何來源停了就 `SAFE_STOP`」。
+- 兩個來源都送過值之前它什麼都不送，所以自主端還沒啟動時，遙控也動不了。
+
+`fw/Gate` 與 `fw/Merge` 只在來源真的送來時才轉送，兩個問題都沒有。L0 的測試要包含這兩種情形：auto 中自主端停掉要 `SAFE_STOP`；自主端從未啟動時 manual 要能動。
+
+**查到的事實**：
+
+- **軸**：`game_controller_node` 對每個軸乘上 −1（為了左、上為正），扳機也一起反了，放開是 0、按到底是 −1。它的死區預設 0.05，過了死區從 0 開始算，輸出連續。
+- **SDL2**：Ubuntu 22.04 是 2.0.20，有我們要的功能（LED、陀螺儀、觸控板都是 2.0.14 加入的）。執行時的套件約 13 MB；開發用的約 222 MB，只放進建置用的映像，不進基底映像。
+- **沒有手把也能測**：在 `fw-dev:humble` 裡實測，SDL 2.0.20 的虛擬搖桿（`SDL_JoystickAttachVirtual`）會被認成標準手把，軸、按鍵、拔除都讀得到，不需要 `/dev/input`。注意虛擬搖桿的扳機原始值 0 會讀成按下一半，測試一開始要先設成 −32768。它沒有 LED 與震動，那兩項要用實體手把試。
+- **主機上的手把（fw_sim）**：VS Code 的 webview 可以用瀏覽器的 Gamepad API（1.151.1 實測：沒有被權限擋掉；手邊沒有手把，所以還沒有實際讀到按鍵）。虛擬手把的面板可以自己讀主機的手把，不必另寫主機端的 SDL 程式。限制：面板要看得到，且要先按一下手把的鍵，瀏覽器才會回報它；LED 不能設定，震動要實測。
+
+**開工時第一個要確認的**（其餘照 §10）：
+
+| 問題 | 預設 |
+|---|---|
+| `Gamepad` 放在哪裡。現在沒有「基本套件」，內建 block 都編進 `libfw_core` | 隨 `fw-humble` 出貨，但自成一個函式庫，用到才載入，核心不連結 SDL2 |
+| 扳機的正負 | 0–1（按到底是 1）：看圖與寫程式都直覺 |
+| fw_sim 讀主機手把 | 用面板的 Gamepad API；不能用時再考慮主機端的程式 |
+
+**建議的 PR 順序**（一個接一個，不疊）：
+
+1. fw：`Gamepad`、`PadFeedback`、`Teleop`（manual / auto）、協定的 `gamepad` 與 `gamepad_feedback`，以及文件。測試用 SDL 的虛擬搖桿。
+2. fw_sim：兩個 kind、虛擬手把的面板、主機的手把。
+3. diffbot_fw：改成可以遙控；之後才是 episode 標記與錄示範。

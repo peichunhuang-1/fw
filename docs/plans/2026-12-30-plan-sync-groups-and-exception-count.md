@@ -1,10 +1,12 @@
 # 手把之前的框架工作：多組 sync、例外次數、安全寫入、圖檔設定、指令、ROS 名稱
 
-> 狀態：2026-12-30 建立，2027-01-02 加入 §4–§6。**§6 已合併（PR #59）；§5 的指令、圖與樹的編輯已合併（#60–#62，由 #63 帶進 main）；§4 與 §5 剩下的已合併（PR #67，2027-01-03）**；§1–§3 進行中（分支 `feat/sync-groups`）。使用者定的先後（2027-01-02）：排在 [遙控與學習類 block](2026-12-23-plan-learning-and-teleop.md) 之前。
+> 狀態：2026-12-30 建立，2027-01-02 加入 §4–§6。**§6 已合併（PR #59）；§5 的指令、圖與樹的編輯已合併（#60–#62，由 #63 帶進 main）；§4 與 §5 剩下的已合併（PR #67，2027-01-03）**；**§1–§3 已做完，在 [PR #68](https://github.com/peichunhuang-1/fw/pull/68)（ABI 16），等合併**。使用者定的先後（2027-01-02）：排在 [遙控與學習類 block](2026-12-23-plan-learning-and-teleop.md) 之前。
 >
 > §1–§3 從 [小修計畫](2026-12-26-plan-small-fixes.md) 的 S1、S3、S33(b) 移來，都要改 ABI（descriptor 或 context 的 vtable），只能進 minor 版本；§4 是 S37 剩下的部分；§5、§6 是使用者 2027-01-02 提出的。§6 改 topic 的名稱，也適合在 minor 版本做。
 
 ## 1. 多組 sync（原 S1）
+
+> **做完了（2027-01-03，PR #68）**。定案：class 可以有多個 `ON_SYNC`，每組寫自己的 `SYNC_EXACT` / `SYNC_SLOP`，`SYNC_TIMEOUT` 緊接在它的 `ON_SYNC` 後面；一個埠只屬於一組；函式形式與行為樹維持一組；統計分組，用 handler 的名字；`fw_spec` 升到 1.4；Block 編輯器的 sync 輸入有 **sync group** 選單。規則寫在 `framework/04-01-algorithms.md`。以下是動工前的記錄。
 
 **現況**：一個 block 至多一組 `sync` 埠（函式與 class 形式皆然）。`fw/include/fw/descriptor.hpp` 裡 `sync_exact`、`sync_slop`、`sync_timeout` 都是整個 block 一份，不是一組一份。無法在同一 block 內宣告兩組彼此獨立的配對，例如 `(a, b)` 與 `(c, d)`。
 
@@ -20,6 +22,8 @@
 
 ## 2. `fw::Context` 查詢例外次數（原 S3）
 
+> **做完了（2027-01-03，PR #68）**。定案：`ctx.exceptions()` 回 `{ total, recent }`，整個 block 一份；`recent` 是這個統計視窗加上前一個。以下是動工前的記錄。
+
 **現況**：`fw::Context`（`fw/include/fw/call.hpp`）只有 `call`、`report`、`threads`、`parallel_chunks`。框架已經在數例外（`src/container_core.hpp` 每個 handler 的 `exceptions` counter，`src/container_errors.cpp` 拿它把 block 轉成 degraded，一整個統計視窗沒有例外才清掉），但 block 的程式碼拿不到，只能自己在 `try/catch` 裡數。
 
 **目標**：block 能查自己的例外次數（總數，或最近一個統計視窗內的次數），例如據此自己降級、重置狀態或回報 error。
@@ -33,6 +37,8 @@
 - 測試：計數與統計視窗的清除、多執行緒（`THREADS`、`FW_REENTRANT`）下的正確性。
 
 ## 3. 寫入檔案的 plugin 安全寫入（原小修計畫 S33 的 (b)）
+
+> **做完了（2027-01-03，PR #68）**。定案：`ctx.output()` 是串流，資料結束才換上檔名，中途失敗或當掉時上一次的檔案還在；`ctx.write_file(content)` 一次換掉整個檔案。兩個都只能在 plugin 的 callback 裡用。以下是動工前的記錄。
 
 **現況**：寫入埠的 handler 直接對 `ctx.path()` 寫；寫到一半當掉，檔案就是壞的，也沒有備份。`fw::File` 資源有 `backup_on_open`、`after_crash`，`out://` 用 `write_file`（寫完並 fsync），plugin 都沒有。小修只做了 (a)：文件說明 plugin 自己要怎麼寫。
 

@@ -38,7 +38,7 @@
 - 起因：全功能實測 `fw` 並逐頁重整中文文件（`fw/docs/`）的過程中，收集到的框架／編輯器小修項目與文件補強清單。
 - 排在第 3 組（手把與學習類 block）之前；細節與清單見 [2026-12-26-plan-small-fixes.md](2026-12-26-plan-small-fixes.md)。
 
-## 2.9 手把之前的框架工作（未開始：[2026-12-30-plan-sync-groups-and-exception-count.md](2026-12-30-plan-sync-groups-and-exception-count.md)）
+## 2.9 手把之前的框架工作（已做完，最後一個 PR #68 等合併：[2026-12-30-plan-sync-groups-and-exception-count.md](2026-12-30-plan-sync-groups-and-exception-count.md)）
 
 - 多組 sync、例外次數查詢、plugin 的安全寫入、圖檔還只能改文字的設定、介面操作對應的 `fw` 指令、隱藏框架自己的 ROS topic 與 service。
 - 排在第 2.8 組之後、第 3、4 組之前（2027-01-02 定）。
