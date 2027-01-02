@@ -969,6 +969,70 @@ FW_REGISTER_TYPE(ws_pkg::LateType, "ws_pkg/LateType")
     }
   });
 
+  test("sync inputs in two groups: each has a handler, a timeout of its own and its way to pair", async () => {
+    const session = await openSymbolEditor(await editorApi());
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const click = (testId: string) => session.probe({ action: "click", selector: at(testId) });
+    const input = (testId: string, value: string) => session.probe({ action: "input", selector: at(testId), value });
+    const select = (testId: string, value: string) => session.probe({ action: "select", selector: at(testId), value });
+    const rows = () => session.probe({ action: "texts", selector: ".se-handler-method" }) as Promise<string[]>;
+    const code = async () => String(await session.probe({ action: "text", selector: at("preview-code") }));
+    const problems = () => session.probe({ action: "text", selector: at("problems-count") });
+    const agree = (what: string, want: string[]) =>
+      until(
+        what,
+        async () => ({ rows: await rows(), problems: await problems() }),
+        (s) => JSON.stringify(s.rows) === JSON.stringify(want) && s.problems === "0E / 0W",
+      );
+    try {
+      await input("name-input", "Cameras");
+      for (const name of ["left", "right", "color", "depth"]) {
+        await click("add-input");
+        await input("prop-input-name", name);
+        await select("prop-input-role", "sync");
+      }
+      await click("add-output");
+      await agree("one group of four", ["Cameras"]);
+
+      await click("pin-in-2");
+      await select("prop-input-sync-group", "new");
+      await until("color waits for another", problems, (p) => p === "1E / 0W");
+      await click("pin-in-3");
+      await select("prop-input-sync-group", "1");
+      await agree("two groups", ["on_left_right", "on_color_depth"]);
+      const pins = () => session.probe({ action: "texts", selector: ".se-pin-type" }) as Promise<string[]>;
+      assert.match((await pins())[0]!, /sync · with right/);
+
+      await select("add-handler", "sync_timeout:color,depth");
+      await agree("a timeout for the second", ["on_left_right", "on_color_depth", "on_color_depth_timeout"]);
+      await click("handler-row-0");
+      await click("prop-handler-sync_exact");
+      const written = await until("the first by equal stamps", code, (c) => c.includes("SYNC_EXACT"));
+      const text = written.replace(/\s+/g, " ");
+      assert.match(
+        text,
+        /ON_SYNC\(\(\("left", double\), \("right", double\)\), &Cameras::on_left_right,[^&]* SYNC_EXACT\)/,
+      );
+      assert.match(
+        text,
+        /&Cameras::on_color_depth, EMITS\("out"\)\), SYNC_TIMEOUT\([^)]*100\), &Cameras::on_color_depth_timeout/,
+      );
+
+      await until(
+        "created",
+        async () => (await session.probe({ action: "disabled", selector: at("btn-create") })) === false,
+      );
+      await click("btn-create");
+      createdFiles.push(path.join(root, "algorithms/Cameras"));
+      await until("the banner", () => session.probe({ action: "count", selector: at("created-banner") }));
+      const file = fs.readFileSync(path.join(root, "algorithms/Cameras/Cameras.cpp"), "utf8");
+      assert.equal(file.match(/ON_SYNC\(/g)?.length, 2);
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+    }
+  });
+
   test("the Handlers table says what the code registers, whatever is added, removed and renamed", async () => {
     const session = await openSymbolEditor(await editorApi());
     const at = (testId: string) => `[data-testid="${testId}"]`;
@@ -1904,6 +1968,59 @@ FW_REGISTER_ALGORITHM_CLASS(Two,
       const text = (await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(proj, rel)))).getText();
       assert.match(text, /ON\(\("in", double, trigger\), &Two::on_in, EMITS\("out"\)\)/);
       assert.match(text, /void on_in\(const double& in, /);
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+      fs.rmSync(path.join(proj, rel));
+    }
+  });
+
+  test("a file's sync input in another group: only what that changes is written, and its handlers keep their names", async () => {
+    const manager = (await editorApi()).specEditor!;
+    const rel = "algorithms/cameras.cpp";
+    fs.writeFileSync(
+      path.join(proj, rel),
+      `#include <fw/fw.hpp>
+class Cameras {
+public:
+    void stereo(const double& left, const double& right, const double& ir) { last_ = left + right + ir; }
+    void rgbd(const double& color, const double& depth) { last_ = color * depth; }
+
+private:
+    double last_ = 0;
+};
+FW_REGISTER_ALGORITHM_CLASS(Cameras,
+    ON_SYNC((("left", double), ("right", double), ("ir", double)), &Cameras::stereo, SYNC_EXACT),  // by the trigger
+    ON_SYNC((("color", double), ("depth", double)), &Cameras::rgbd, SYNC_SLOP(20ms)));
+`,
+      "utf8",
+    );
+    const at = (testId: string) => `[data-testid="${testId}"]`;
+    const session = manager.openEditTarget(proj, `${rel}#Cameras`);
+    const click = (testId: string) => session.probe({ action: "click", selector: at(testId) });
+    try {
+      await until("ready", () => session.isReady);
+      await until(
+        "its two handlers",
+        () => session.probe({ action: "texts", selector: ".se-handler-method" }) as Promise<string[]>,
+        (r) => r.join(" ") === "stereo rgbd",
+      );
+      await click("pin-in-2");
+      await session.probe({ action: "select", selector: at("prop-input-sync-group"), value: "1" });
+      await until(
+        "to apply",
+        async () => (await session.probe({ action: "disabled", selector: at("btn-apply") })) === false,
+      );
+      await click("btn-apply");
+      await until("applied", () => session.probe({ action: "count", selector: at("applied-banner") }));
+      const text = (await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(proj, rel)))).getText();
+      assert.match(
+        text,
+        /ON_SYNC\(\(\("left", double\), \("right", double\)\), &Cameras::stereo, SYNC_EXACT\), +\/\/ by the trigger/,
+      );
+      assert.match(text, /&Cameras::rgbd, SYNC_SLOP\(20ms\)\)/);
+      assert.match(text, /void stereo\(const double& left, const double& right\) \{ last_ = left \+ right \+ ir; \}/);
+      assert.match(text, /void rgbd\(const double& ir, const double& color, const double& depth\)/);
       assert.equal(session.cspViolations.length, 0);
     } finally {
       session.panel.dispose();

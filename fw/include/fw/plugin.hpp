@@ -29,14 +29,14 @@
 // A write port must declare its QUEUE (the graph may override it on the connection); any drop makes it degraded.
 //
 //   struct TrajWriter {
-//       void on_pose(fw::PluginContext& ctx, const Pose& p) { /* write it */ }
-//       void on_eos(fw::PluginContext& ctx) { /* flush, fsync, close */ }
+//       void on_pose(fw::PluginContext& ctx, const Pose& p) { ctx.output() << p.x << ' ' << p.y << '\n'; }
 //   };
 //   FW_REGISTER_FS_PLUGIN(TrajWriter, PREFIX("traj"),
-//       ON(("pose", Pose, trigger, QUEUE(256, drop_newest)), &TrajWriter::on_pose), ON_EOS(&TrajWriter::on_eos));
+//       ON(("pose", Pose, trigger, QUEUE(256, drop_newest)), &TrajWriter::on_pose));
 
 #include <array>
 #include <memory>
+#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -74,7 +74,17 @@ public:
     // Reports the plugin's health; writes a warning to the box's log. A write that failed reports degraded or
     // error with the reason (it is the plugin's last error in the statistics)
     virtual void report(Health h, std::string message) = 0;
-    // A write handler wrote this many bytes (the plugin's write statistics)
+    // What its write handlers have thrown, as fw::Context::exceptions
+    virtual ExceptionCount exceptions() const = 0;
+    // The file to write, piece by piece: ctx.output() << x. What is written goes to <path>.partial, which fw gives its
+    // name once the file is complete: after ON_EOS (or the end of the data, without one), and after ON_CLEANUP when the
+    // graph is stopped before that. Until then, and when a write fails or the process crashes, the file of the last run
+    // is there. Only from the plugin's callbacks, not from its own threads (keep()).
+    virtual std::ostream& output() = 0;
+    // The whole file at once, for a plugin that keeps the latest value or answers a request to save: it is on disk, and
+    // in place, when this returns. Throws, and leaves the file as it is, when it cannot
+    virtual void write_file(std::string_view content) = 0;
+    // A write handler wrote this many bytes by itself (the plugin's write statistics have those of the two above)
     virtual void wrote(std::size_t bytes) = 0;
     // What feeds a write port: "block.port" and its output (type, .msg form, serialization); port null when
     // nothing is connected

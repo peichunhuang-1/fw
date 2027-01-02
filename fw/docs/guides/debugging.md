@@ -37,7 +37,7 @@
    `fw explain <代碼>` 會更詳細地說明一個代碼，`fw explain --list` 列出所有代碼；編譯與載入時的訊息見[錯誤訊息](../reference/errors.md)。
 2. **執行中看計數。** 在畫布上點選 block：詳情面板列出每個埠的頻率與筆數。trigger 輸入的筆數一直是 0 的話，問題在上游：點選餵它的 block 看輸出的筆數，一路往回找到來源。
 3. **看框的狀態。** 框的標題列顯示它的 lifecycle 狀態。送到不是 `active` 的框的資料會被拒收；輸入結束時，框的報告會寫 `turned away (box not active, wrong type or malformed)`。
-4. **`sync` 輸入要看時間戳記。** 所有輸入的時間戳記對得上，才會湊成一組。一直對不上時，執行中會警告一次：`sync block 'b': items are being dropped and no group has formed yet; check that the stamps of its ports line up`。設為 `stamp: header` 的 ROS 輸入會丟掉 `header.stamp` 為 0 的訊息，並說 `received header.stamp 0 and dropped it`；在那個輸入改設 `stamp: header_or_receive`。
+4. **`sync` 輸入要看時間戳記。** 所有輸入的時間戳記對得上，才會湊成一組。一直對不上時，執行中會警告一次：`sync block 'b': items are being dropped and no group of 'left', 'right' has formed yet; check that the stamps of these ports line up`。設為 `stamp: header` 的 ROS 輸入會丟掉 `header.stamp` 為 0 的訊息，並說 `received header.stamp 0 and dropped it`；在那個輸入改設 `stamp: header_or_receive`。
 5. **group 裡的 block 要看 group。** group 的 block 依 group 的週期執行；group 的詳情面板列出週期數與延遲啟動的次數（[控制迴圈](../concepts/control-loop.md#抖動與超時)）。
 
 ## 資料變少

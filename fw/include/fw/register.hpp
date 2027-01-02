@@ -533,10 +533,17 @@ template <class Port, class Fn, class U, class E> struct ServesClause {
     Fn fn;
     const char* fn_name;
 };
+// SYNC_EXACT or SYNC_SLOP(t) in an ON_SYNC: how this group pairs, whatever OPTIONS says
+struct SyncMatch {
+    bool given = false;
+    bool exact = false;
+    std::optional<Duration> slop;
+};
 template <class Ports, class Fn, class U, class E> struct OnSyncClause {
     Ports ports;
     Fn fn;
     const char* fn_name;
+    SyncMatch match;
 };
 template <class Fn, class U, class E> struct SyncTimeoutClause {
     Duration timeout;
@@ -574,10 +581,20 @@ inline void apply_h(std::optional<MaxWait>&, bool& c, catchup_t) { c = true; }
 inline void apply_h(std::optional<MaxWait>&, bool&, BadKeyword) {}
 template <class... N> void apply_h(std::optional<MaxWait>&, bool&, Uses<N...>) {}
 template <class... N> void apply_h(std::optional<MaxWait>&, bool&, Emits<N...>) {}
+inline void apply_h(std::optional<MaxWait>&, bool&, SyncExactOpt) {}
+inline void apply_h(std::optional<MaxWait>&, bool&, SyncSlopOpt) {}
+template <class O> void apply_match(SyncMatch&, const O&) {}
+inline void apply_match(SyncMatch& m, const SyncExactOpt&) { m = {true, true, std::nullopt}; }
+inline void apply_match(SyncMatch& m, const SyncSlopOpt& o) { m = {true, false, o.t}; }
 
 template <class... Os>
 constexpr bool single_uses_emits() {
     return count_inst<Uses, Os...> <= 1 && count_inst<Emits, Os...> <= 1;
+}
+// How sync ports pair is ON_SYNC's to say
+template <class... Os>
+constexpr bool no_sync_match() {
+    return count_same<SyncExactOpt, Os...> + count_same<SyncSlopOpt, Os...> == 0;
 }
 
 template <class Port, class Fn, class... Os>
@@ -586,6 +603,8 @@ auto make_on(Port port, Fn fn, const char* fn_name, Os... os) {
                   "fw: ON takes one trigger port; a group of sync ports goes in ON_SYNC");
     static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
     static_assert(count_same<catchup_t, Os...> == 0, "fw: catchup belongs to ON_PERIOD / PERIOD, not ON");
+    static_assert(no_sync_match<Os...>(),
+                  "fw: SYNC_EXACT and SYNC_SLOP belong to ON_SYNC, or to OPTIONS for every group");
     std::optional<MaxWait> mw;
     bool catchup = false;
     (apply_h(mw, catchup, os), ...);
@@ -602,19 +621,23 @@ auto make_on_sync(std::tuple<Ps...> ports, Fn fn, const char* fn_name, Os... os)
     static_assert(sizeof...(Ps) >= 2, "fw: ON_SYNC aligns two or more ports; a single port goes in ON");
     static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
     static_assert(count_same<catchup_t, Os...> == 0, "fw: catchup belongs to ON_PERIOD / PERIOD, not ON_SYNC");
+    static_assert(count_same<SyncExactOpt, Os...> + count_same<SyncSlopOpt, Os...> <= 1,
+                  "fw: a group of sync ports pairs by SYNC_EXACT or by SYNC_SLOP(t), not both");
     std::optional<MaxWait> mw;
     bool catchup = false;
     (apply_h(mw, catchup, os), ...);
     (void)catchup;
     if (mw) std::get<0>(ports).desc.max_wait = mw;  // the group's detection is kept on its first port
+    SyncMatch match;
+    (apply_match(match, os), ...);
     return OnSyncClause<std::tuple<Ps...>, Fn, typename first_inst<Uses, Os...>::type,
-                        typename first_inst<Emits, Os...>::type>{std::move(ports), fn, fn_name};
+                        typename first_inst<Emits, Os...>::type>{std::move(ports), fn, fn_name, match};
 }
 
 template <class R, class P, class Fn, class... Os>
 auto make_sync_timeout(std::chrono::duration<R, P> t, Fn fn, const char* fn_name, Os...) {
     static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
-    static_assert(count_same<catchup_t, Os...> == 0 && count_same<MaxWaitOpt, Os...> == 0,
+    static_assert(count_same<catchup_t, Os...> == 0 && count_same<MaxWaitOpt, Os...> == 0 && no_sync_match<Os...>(),
                   "fw: SYNC_TIMEOUT takes only USES and EMITS");
     return SyncTimeoutClause<Fn, typename first_inst<Uses, Os...>::type, typename first_inst<Emits, Os...>::type>{
         std::chrono::duration_cast<Duration>(t), fn, fn_name};
@@ -624,6 +647,8 @@ template <class Port, class Fn, class... Os>
 auto make_calls(Port port, Fn fn, const char* fn_name, Os... os) {
     static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
     static_assert(count_same<catchup_t, Os...> == 0, "fw: catchup belongs to ON_PERIOD / PERIOD, not CALLS");
+    static_assert(no_sync_match<Os...>(),
+                  "fw: SYNC_EXACT and SYNC_SLOP belong to ON_SYNC, or to OPTIONS for every group");
     std::optional<MaxWait> mw;
     bool catchup = false;
     (apply_h(mw, catchup, os), ...);
@@ -637,6 +662,8 @@ template <class Port, class Fn, class... Os>
 auto make_serves(Port port, Fn fn, const char* fn_name, Os... os) {
     static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
     static_assert(count_same<catchup_t, Os...> == 0, "fw: catchup belongs to ON_PERIOD / PERIOD, not SERVES");
+    static_assert(no_sync_match<Os...>(),
+                  "fw: SYNC_EXACT and SYNC_SLOP belong to ON_SYNC, or to OPTIONS for every group");
     std::optional<MaxWait> mw;
     bool catchup = false;
     (apply_h(mw, catchup, os), ...);
@@ -650,6 +677,8 @@ template <class R, class P, class Fn, class... Os>
 auto make_on_period(std::chrono::duration<R, P> d, Fn fn, const char* fn_name, Os... os) {
     static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
     static_assert(count_same<MaxWaitOpt, Os...> == 0, "fw: MAX_WAIT applies to trigger ports; ON_PERIOD has none");
+    static_assert(no_sync_match<Os...>(),
+                  "fw: SYNC_EXACT and SYNC_SLOP belong to ON_SYNC, or to OPTIONS for every group");
     std::optional<MaxWait> mw;
     bool catchup = false;
     (apply_h(mw, catchup, os), ...);
@@ -660,7 +689,7 @@ auto make_on_period(std::chrono::duration<R, P> d, Fn fn, const char* fn_name, O
 template <class Fn, class... Os>
 auto make_on_eos(Fn fn, const char* fn_name, Os...) {
     static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
-    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
+    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0 && no_sync_match<Os...>(),
                   "fw: ON_EOS takes only USES and EMITS");
     return OnEosClause<Fn, typename first_inst<Uses, Os...>::type, typename first_inst<Emits, Os...>::type>{fn,
                                                                                                             fn_name};
@@ -671,7 +700,7 @@ auto make_lifecycle(Fn fn, const char* fn_name, Os...) {
     static_assert(count_inst<Emits, Os...> == 0,
                   "fw: lifecycle callbacks cannot EMITS; outputs at the end of the data go in ON_EOS");
     static_assert(count_inst<Uses, Os...> <= 1, "fw: USES may appear at most once per handler");
-    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
+    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0 && no_sync_match<Os...>(),
                   "fw: lifecycle callbacks take only USES");
     return LifecycleClause<K, Fn, typename first_inst<Uses, Os...>::type>{fn, fn_name};
 }
@@ -680,7 +709,7 @@ template <class Fn, class... Os>
 auto make_safe_stop(Fn fn, const char* fn_name, Os...) {
     static_assert(count_inst<Uses, Os...> <= 1 && count_inst<Emits, Os...> <= 1,
                   "fw: USES and EMITS may each appear at most once per handler");
-    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
+    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0 && no_sync_match<Os...>(),
                   "fw: SAFE_STOP takes only USES and EMITS");
     return SafeStopClause<Fn, typename first_inst<Uses, Os...>::type, typename first_inst<Emits, Os...>::type>{fn,
                                                                                                                fn_name};
@@ -693,7 +722,7 @@ auto make_emergency(Port port, Fn fn, const char* fn_name, Os...) {
                   "fw: ON_EMERGENCY cannot EMITS: it returns whether to stop, and SAFE_STOP(emergency) sends the stop "
                   "values");
     static_assert(count_inst<Uses, Os...> <= 1, "fw: USES may appear at most once per handler");
-    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
+    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0 && no_sync_match<Os...>(),
                   "fw: ON_EMERGENCY takes only USES");
     return EmergencyClause<Port, Fn, typename first_inst<Uses, Os...>::type>{std::move(port), fn, fn_name};
 }
@@ -1462,17 +1491,31 @@ constexpr std::size_t on_ordinal() {
     return n;
 }
 
-// The clause index of ON_SYNC (the end when there is none) and its number of ports
-template <class... Cs>
-constexpr std::size_t on_sync_index() {
+// The clause index of the ON_SYNC whose group clause I is about (the end when there is none): itself, or for a
+// SYNC_TIMEOUT the one right before it. The block's only ON_SYNC may also come after its SYNC_TIMEOUT
+template <std::size_t I, class... Cs>
+constexpr std::size_t sync_clause_of() {
     constexpr bool m[] = {is_on_sync<Cs>::value..., false};
+    if (m[I]) return I;
+    if (I > 0 && m[I - 1]) return I - 1;
     std::size_t k = 0;
     while (k < sizeof...(Cs) && !m[k]) ++k;
     return k;
 }
+// Whether every SYNC_TIMEOUT follows an ON_SYNC directly
 template <class... Cs>
-inline constexpr std::size_t sync_port_count =
-    (std::size_t{0} + ... + (is_on_sync<Cs>::value ? tlen<typename on_port_list<Cs>::type>::value : 0));
+constexpr bool sync_timeouts_follow() {
+    constexpr bool on[] = {is_on_sync<Cs>::value..., false}, late[] = {is_sync_timeout<Cs>::value..., false};
+    for (std::size_t k = 0; k < sizeof...(Cs); ++k)
+        if (late[k] && (k == 0 || !on[k - 1])) return false;
+    return true;
+}
+// The number of ports clause I declares (ON, ON_SYNC)
+template <std::size_t I, class... Cs>
+constexpr std::size_t on_port_count() {
+    constexpr std::size_t n[] = {tlen<typename on_port_list<Cs>::type>::value..., 0};
+    return n[I];
+}
 
 template <template <std::size_t> class Src, std::size_t Base, class IS> struct src_range;
 template <template <std::size_t> class Src, std::size_t Base, std::size_t... K>
@@ -1529,8 +1572,9 @@ void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
             h.calls = RU::calls();
             std::size_t first_use = 0;
             using Rest = typename tconcat<typename RU::srcs, typename RE::srcs>::type;
-            constexpr std::size_t NS = sync_port_count<Cs...>;
-            constexpr std::size_t sync_base = NI + on_ordinal<on_sync_index<Cs...>(), Cs...>();
+            constexpr std::size_t group = sync_clause_of<I, Cs...>();  // ON_SYNC and SYNC_TIMEOUT: whose ports
+            constexpr std::size_t NS = on_port_count<group, Cs...>();
+            constexpr std::size_t sync_base = NI + on_ordinal<group, Cs...>();
             using Srcs = std::conditional_t<
                 is_on<C>::value || is_emergency<C>::value,
                 typename tconcat<tlist<InSrc<NI + on_ordinal<I, Cs...>()>>, Rest>::type,
@@ -1576,9 +1620,11 @@ void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
                 h.kind = HandlerKind::data;
                 for (std::size_t k = 0; k < NS; ++k) h.trigger_ports.push_back(sync_base + k);
                 std::apply([&](const auto&... port) { (d.inputs.push_back(port.desc), ...); }, c.ports);
+                h.sync_exact = c.match.given ? c.match.exact : d.options.sync_exact;
+                h.sync_slop = c.match.given ? c.match.slop : d.options.sync_slop;
                 first_use = NS;
             } else if constexpr (is_sync_timeout<C>::value) {
-                h.kind = HandlerKind::data;  // it waits for and ends with the same ports as ON_SYNC
+                h.kind = HandlerKind::data;  // it waits for and ends with the same ports as its ON_SYNC
                 for (std::size_t k = 0; k < NS; ++k) h.trigger_ports.push_back(sync_base + k);
                 h.sync_timeout = c.timeout;
                 first_use = NS;
@@ -1742,9 +1788,10 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
                       count_inst<ResourcesClause, Cs...> <= 1,
                   "fw: INPUTS, OUTPUTS, RESOURCES, OPTIONS and PERIOD may each appear at most once");
     static_assert(count_if<is_on_eos, Cs...> <= 1, "fw: ON_EOS may appear at most once");
-    static_assert(count_if<is_on_sync, Cs...> <= 1, "fw: a block has at most one group of sync ports");
     static_assert(count_if<is_sync_timeout, Cs...> <= count_if<is_on_sync, Cs...>,
-                  "fw: SYNC_TIMEOUT needs ON_SYNC, and appears at most once");
+                  "fw: SYNC_TIMEOUT needs ON_SYNC, and appears at most once for each");
+    static_assert(count_if<is_on_sync, Cs...> <= 1 || sync_timeouts_follow<Cs...>(),
+                  "fw: with two or more ON_SYNC, a SYNC_TIMEOUT comes right after the ON_SYNC whose ports it is for");
     static_assert(count_same<PrefixClause, Cs...> == 0 && count_inst<FileChangedClause, Cs...> == 0,
                   "fw: PREFIX and ON_FILE_CHANGED belong to FW_REGISTER_FS_PLUGIN");
     static_assert(count_inst<ParamsClause, Cs...> == 0,
@@ -1837,12 +1884,16 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
         for (std::size_t j = 0; j < NO; ++j) h.emits.push_back(j);
         for (std::size_t r = 0; r < NR; ++r) h.resources.push_back(r);
         if constexpr (has_period) h.period = get_clause<PeriodClause>(cs...).spec;
+        if constexpr (count_policy<sync_t, DeclIns>::value > 0) {
+            h.sync_exact = d.options.sync_exact;
+            h.sync_slop = d.options.sync_slop;
+        }
         d.handlers.push_back(std::move(h));
     } else {
         static_assert(!std::is_void_v<Cls>, "fw: ON / ON_PERIOD need a class; use FW_REGISTER_ALGORITHM_CLASS");
         static_assert(count_policy<trigger_t, DeclIns>::value == 0 && count_policy<sync_t, DeclIns>::value == 0,
                       "fw: with two or more data handlers, INPUTS holds only latest ports; declare each trigger port "
-                      "with ON and a sync group with ON_SYNC");
+                      "with ON and each group of sync ports with ON_SYNC");
         static_assert(!has_period,
                       "fw: with ON / ON_PERIOD handlers, declare the timer with ON_PERIOD instead of PERIOD");
         static_assert(!reentrant,
@@ -2126,12 +2177,15 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_IS_HOPT_EMITS(...) FW_PP_PROBE
 #define FW_IS_HOPT_MAX_WAIT(...) FW_PP_PROBE
 #define FW_IS_HOPT_catchup FW_PP_PROBE
+#define FW_IS_HOPT_SYNC_EXACT FW_PP_PROBE
+#define FW_IS_HOPT_SYNC_SLOP(...) FW_PP_PROBE
 #define FW_DETAIL_HANDLER_OPT(o) \
     FW_PP_IIF(FW_PP_CHECK(FW_IS_HOPT_##o))(FW_DETAIL_HANDLER_OPT_OK, FW_DETAIL_HANDLER_OPT_BAD)(o)
 #define FW_DETAIL_HANDLER_OPT_OK(o) FW_HOPT_##o
-#define FW_DETAIL_HANDLER_OPT_BAD(o)                                                                                \
-    FW_PP_ERROR("fw: unknown handler option; expected USES(...), EMITS(...), MAX_WAIT(t) or catchup")::fw::detail:: \
-        BadKeyword {}
+#define FW_DETAIL_HANDLER_OPT_BAD(o)                                                                                                            \
+    FW_PP_ERROR(                                                                                                                                \
+        "fw: unknown handler option; expected USES(...), EMITS(...), MAX_WAIT(t), catchup (ON_PERIOD), SYNC_EXACT or SYNC_SLOP(t) (ON_SYNC)"):: \
+        fw::detail::BadKeyword {}
 #define FW_DETAIL_NAME(s) FW_CSTR(s)
 #define FW_HOPT_USES(...) \
     ::fw::detail::Uses<FW_PP3_MAP(FW_DETAIL_NAME, __VA_ARGS__)> {}
@@ -2140,6 +2194,9 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_HOPT_MAX_WAIT(t) ::fw::detail::MaxWaitOpt(t)
 #define FW_HOPT_catchup \
     ::fw::detail::catchup_t {}
+#define FW_HOPT_SYNC_EXACT \
+    ::fw::detail::SyncExactOpt {}
+#define FW_HOPT_SYNC_SLOP(t) ::fw::detail::SyncSlopOpt(t)
 
 // Block options
 #define FW_IS_BLOCK_OPT_FW_REENTRANT FW_PP_PROBE

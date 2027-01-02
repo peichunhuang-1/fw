@@ -6,10 +6,12 @@ namespace fw {
 
 // ---- sync groups ----
 
-// Each of these holds b.mu.
-void Container::Core::push_group(BlockRt& b, internal::Fifo<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs,
-                                 Time stamp, SteadyTime now) {
-    auto& s = *b.sync;
+// Each of these holds b.mu. `s` is one of the block's groups; each pairs by itself.
+
+// A group for h, the group's ON_SYNC or SYNC_TIMEOUT
+void Container::Core::push_group(BlockRt& b, std::size_t h, std::vector<AnyMsg> msgs, Time stamp, SteadyTime now) {
+    auto& s = *b.h[h].sync;
+    auto& q = *b.h[h].groups;
     if (q.size() >= s.depth) {
         q.pop_front();
         s.ready_dropped.add();
@@ -24,8 +26,7 @@ void Container::Core::push_group(BlockRt& b, internal::Fifo<SyncGroup>& q, std::
 }
 
 // The heads of every port are a group for ON_SYNC
-void Container::Core::emit_sync_group(BlockRt& b, SteadyTime now) {
-    auto& s = *b.sync;
+void Container::Core::emit_sync_group(BlockRt& b, SyncRt& s, SteadyTime now) {
     std::vector<AnyMsg> msgs;
     msgs.reserve(s.ports.size());
     std::int64_t lo = 0, hi = 0;
@@ -45,12 +46,11 @@ void Container::Core::emit_sync_group(BlockRt& b, SteadyTime now) {
         first.last_arrival = now;
     }
     const Time stamp = msgs[0].stamp;  // the first declared port's
-    push_group(b, s.ready, s.handler, std::move(msgs), stamp, now);
+    push_group(b, s.handler, std::move(msgs), stamp, now);
 }
 
 // Forms what the queues allow. `arrived`: the stamp just taken in. `final`: no port gets more data.
-void Container::Core::sync_match(BlockRt& b, std::optional<std::int64_t> arrived, bool final) {
-    auto& s = *b.sync;
+void Container::Core::sync_match(BlockRt& b, SyncRt& s, std::optional<std::int64_t> arrived, bool final) {
     auto count = [&](std::size_t p) { return b.in[s.ports[p]].items.size(); };
     auto stamp = [&](std::size_t p, std::size_t i) { return b.in[s.ports[p]].items[i].msg.stamp.ns; };
     const SteadyTime now = Steady::now();
@@ -64,7 +64,7 @@ void Container::Core::sync_match(BlockRt& b, std::optional<std::int64_t> arrived
                 s.lost_unformed = s.lost_unformed || !s.formed;
             }
         }
-        emit_sync_group(b, now);
+        emit_sync_group(b, s, now);
         return;
     }
     auto ended = [&](std::size_t p) { return final || b.in[s.ports[p]].upstream_ended.load(); };
@@ -72,7 +72,7 @@ void Container::Core::sync_match(BlockRt& b, std::optional<std::int64_t> arrived
         const auto step = internal::approximate_step(s.ports.size(), s.slop_ns, count, stamp, ended);
         if (step.kind == internal::SyncStep::Kind::wait) return;
         if (step.kind == internal::SyncStep::Kind::emit) {
-            emit_sync_group(b, now);
+            emit_sync_group(b, s, now);
             continue;
         }
         auto& in = b.in[s.ports[step.port]];
@@ -82,14 +82,18 @@ void Container::Core::sync_match(BlockRt& b, std::optional<std::int64_t> arrived
     }
 }
 
-// Takes the group of the item that has waited longest: SYNC_TIMEOUT's, or ON_SYNC's when complete
-void Container::Core::take_anchor_group(BlockRt& b, SteadyTime now) {
-    auto& s = *b.sync;
+// The item that has waited longest in the group's ports; null: they are empty
+const Item* Container::Core::sync_anchor(const BlockRt& b, const SyncRt& s) {
     const Item* anchor = nullptr;
     for (auto p : s.ports)
         if (!b.in[p].items.empty() && (!anchor || b.in[p].items.front().seq < anchor->seq))
             anchor = &b.in[p].items.front();
-    const std::int64_t at = anchor->msg.stamp.ns;
+    return anchor;
+}
+
+// Takes the group of the item that has waited longest (there is one): SYNC_TIMEOUT's, or ON_SYNC's when complete
+void Container::Core::take_anchor_group(BlockRt& b, SyncRt& s, SteadyTime now) {
+    const std::int64_t at = sync_anchor(b, s)->msg.stamp.ns;
     auto count = [&](std::size_t p) { return b.in[s.ports[p]].items.size(); };
     auto stamp = [&](std::size_t p, std::size_t i) { return b.in[s.ports[p]].items[i].msg.stamp.ns; };
     std::vector<AnyMsg> msgs(s.ports.size());
@@ -119,62 +123,67 @@ void Container::Core::take_anchor_group(BlockRt& b, SteadyTime now) {
         s.groups.add();
         s.span.record(hi - lo);
         const Time stamp0 = msgs[0].stamp;
-        push_group(b, s.ready, s.handler, std::move(msgs), stamp0, now);
+        push_group(b, s.handler, std::move(msgs), stamp0, now);
         return;
     }
     s.timeouts.add();
-    push_group(b, s.timed, *s.timeout_handler, std::move(msgs), *first_stamp, now);
+    push_group(b, *s.timeout_handler, std::move(msgs), *first_stamp, now);
 }
 
-bool Container::Core::sync_has_items(const BlockRt& b) {
-    for (auto p : b.sync->ports)
-        if (!b.in[p].items.empty()) return true;
-    return false;
-}
-
-bool Container::Core::sync_runnable(const BlockRt& b) {
-    const auto& s = *b.sync;
+bool Container::Core::sync_runnable(const SyncRt& s) {
     return (!s.ready.empty() && s.ready.front().it.runnable_since) ||
            (!s.timed.empty() && s.timed.front().it.runnable_since);
 }
 
-// No port gets more data (deactivate's drain, or every port ended): complete groups for ON_SYNC first, the rest
-// for SYNC_TIMEOUT when it can run; what stays is step c's. Whether any group can run now.
-bool Container::Core::sync_flush(BlockRt& b) {
-    auto& s = *b.sync;
-    sync_match(b, std::nullopt, true);
+// No port of the group gets more data: complete groups for ON_SYNC first, the rest for SYNC_TIMEOUT when it can run
+void Container::Core::sync_finish(BlockRt& b, SyncRt& s) {
+    sync_match(b, s, std::nullopt, true);
     if (s.timeout_handler && ready(b, *s.timeout_handler))
-        while (sync_has_items(b)) take_anchor_group(b, Steady::now());
-    return sync_runnable(b);
+        while (sync_anchor(b, s)) take_anchor_group(b, s, Steady::now());
+}
+
+// Deactivate's drain: no port gets more data; what stays is step c's. Whether any group can run now.
+bool Container::Core::sync_flush(BlockRt& b) {
+    bool runnable = false;
+    for (auto& s : b.syncs) {
+        sync_finish(b, *s);
+        runnable = runnable || sync_runnable(*s);
+    }
+    return runnable;
 }
 
 // EOS reached some of the sync ports: an ended port has no next item, which settles groups early
 bool Container::Core::sync_after_eos(BlockRt& b) {
-    bool any = false, all = true;
-    for (auto p : b.sync->ports) {
-        if (b.in[p].upstream_ended.load()) any = true;
-        else all = false;
+    bool runnable = false;
+    for (auto& s : b.syncs) {
+        bool any = false, all = true;
+        for (auto p : s->ports) {
+            if (b.in[p].upstream_ended.load()) any = true;
+            else all = false;
+        }
+        if (!any) continue;
+        if (all) sync_finish(b, *s);
+        else sync_match(b, *s, std::nullopt, false);
+        runnable = runnable || sync_runnable(*s);
     }
-    if (!any) return false;
-    if (all) return sync_flush(b);
-    sync_match(b, std::nullopt, false);
-    return sync_runnable(b);
+    return runnable;
 }
 
 // The ROS clock went back, or a new round: stamps start over
 void Container::Core::sync_reset(BlockRt& b) {
-    for (auto p : b.sync->ports) {
-        auto& in = b.in[p];
-        in.sync_unmatched.add(in.items.size());
-        in.items.clear();
-        in.sync_last.reset();
-    }
+    for (auto& s : b.syncs)
+        for (auto p : s->ports) {
+            auto& in = b.in[p];
+            in.sync_unmatched.add(in.items.size());
+            in.items.clear();
+            in.sync_last.reset();
+        }
 }
 
 bool Container::Core::take_in_sync(BlockRt& t, std::size_t port, AnyMsg msg, SteadyTime now,
                                    std::unique_lock<std::mutex>& lk) {
     auto& in = t.in[port];
-    auto& s = *t.sync;
+    auto& s = *in.sync;
     const std::int64_t stamp = msg.stamp.ns;
     if (in.sync_last && stamp <= *in.sync_last) {
         in.sync_out_of_order.add();
@@ -193,9 +202,10 @@ bool Container::Core::take_in_sync(BlockRt& t, std::size_t port, AnyMsg msg, Ste
     const auto finish = [&] {
         if (s.timeout_ns || s.formed || !s.lost_unformed || s.no_group_warned) return true;
         s.no_group_warned = true;
-        const std::string why = "sync block '" + t.name +
-                                "': items are being dropped and no group has formed yet; "
-                                "check that the stamps of its ports line up (warned once)";
+        std::string ports;
+        for (auto p : s.ports) ports += (ports.empty() ? "'" : ", '") + t.in[p].name + "'";
+        const std::string why = "sync block '" + t.name + "': items are being dropped and no group of " + ports +
+                                " has formed yet; check that the stamps of these ports line up (warned once)";
         lk.unlock();
         emit(Severity::warning, why);
         return false;
@@ -207,14 +217,14 @@ bool Container::Core::take_in_sync(BlockRt& t, std::size_t port, AnyMsg msg, Ste
         in.items.pop_front();
     }
     in.sync_last = stamp;
-    const bool was_empty = !sync_has_items(t);
+    const bool was_empty = !sync_anchor(t, s);
     Item it;
     it.msg = std::move(msg);
     it.seq = t.seq++;
     it.arrived = now;
     if (s.timeout_ns) it.arrived_ros = clock->now().ns;
     in.items.push_back(std::move(it));
-    sync_match(t, stamp, false);
+    sync_match(t, s, stamp, false);
     if (s.timeout_ns && was_empty) kick_timer();
     return finish();
 }
@@ -228,26 +238,24 @@ std::optional<SteadyTime> Container::Core::check_sync_timeouts() {
     std::optional<SteadyTime> next;
     for (auto& bp : blocks) {
         BlockRt& b = *bp;
-        if (!b.sync || !b.sync->timeout_ns) continue;
+        if (b.syncs.empty()) continue;
         bool took = false;
         {
             std::lock_guard<std::mutex> lk(b.mu);
             if (b.ended || b.finishing) continue;
-            for (;;) {
-                const Item* anchor = nullptr;
-                for (auto p : b.sync->ports)
-                    if (!b.in[p].items.empty() && (!anchor || b.in[p].items.front().seq < anchor->seq))
-                        anchor = &b.in[p].items.front();
-                if (!anchor) break;
-                const std::int64_t left = anchor->arrived_ros + *b.sync->timeout_ns - now_ros;
-                if (left > 0) {  // the ROS clock may run at another rate: look again then, at least 1 ms later
-                    const SteadyTime t = now +
-                                         std::max(std::chrono::nanoseconds(left), std::chrono::nanoseconds(1000000));
-                    if (!next || t < *next) next = t;
-                    break;
+            for (auto& s : b.syncs) {
+                if (!s->timeout_ns) continue;
+                while (const Item* anchor = sync_anchor(b, *s)) {
+                    const std::int64_t left = anchor->arrived_ros + *s->timeout_ns - now_ros;
+                    if (left > 0) {  // the ROS clock may run at another rate: look again then, at least 1 ms later
+                        const SteadyTime t = now + std::max(std::chrono::nanoseconds(left),
+                                                            std::chrono::nanoseconds(1000000));
+                        if (!next || t < *next) next = t;
+                        break;
+                    }
+                    take_anchor_group(b, *s, now);
+                    took = true;
                 }
-                take_anchor_group(b, now);
-                took = true;
             }
         }
         if (took)

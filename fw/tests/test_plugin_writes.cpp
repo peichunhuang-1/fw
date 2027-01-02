@@ -4,6 +4,8 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <set>
 #include <string>
@@ -57,7 +59,9 @@ struct Recorder {
             writer_threads.insert(std::this_thread::get_id());
         }
         if (const int ms = slow_ms.load()) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        if (x < 0) throw std::runtime_error("no space");
         note("x" + std::to_string(x) + "@" + ctx.uri());
+        if (const auto thrown = ctx.exceptions().total) note("thrown " + std::to_string(thrown));
         ctx.wrote(4);
     }
     void on_s(fw::PluginContext& ctx, fw::Msg<std::string> s) {
@@ -77,6 +81,31 @@ struct Recorder {
         Exclusive ex;
         note("configure " + ctx.path().substr(ctx.root().size()));
     }
+};
+
+// Writes through ctx.output(), and at a negative value the whole file at once
+struct Lines {
+    void on_x(fw::PluginContext& ctx, const int& x) {
+        if (x < 0) ctx.write_file("latest " + std::to_string(x) + "\n");
+        else ctx.output() << x << "\n";
+    }
+};
+// The same, with a first and a last line. A test says what goes wrong
+std::atomic<bool> eos_throws{false}, writes_late{false};
+struct Framed {
+    void on_configure(fw::PluginContext& ctx) { ctx.output() << "begin\n"; }
+    void on_x(fw::PluginContext& ctx, const int& x) { ctx.output() << x << "\n"; }
+    void on_eos(fw::PluginContext& ctx) {
+        ctx.output() << "end\n";
+        if (eos_throws) throw std::runtime_error("no end");
+    }
+    void on_cleanup(fw::PluginContext& ctx) {
+        if (writes_late) ctx.output() << "late\n";
+    }
+};
+struct NoStart {
+    void operator()(const int&) {}
+    void on_configure() { throw std::runtime_error("no device"); }
 };
 
 // A source-only plugin: it takes no writes
@@ -104,6 +133,10 @@ FW_REGISTER_FS_PLUGIN(Recorder, PREFIX("rec"), ON(("x", int, trigger, QUEUE(64, 
                       ON(("s", std::string, trigger, QUEUE(64, drop_newest)), &Recorder::on_s),
                       ON(("c", int, trigger, QUEUE(1, drop_oldest), COALESCE), &Recorder::on_c),
                       ON_EOS(&Recorder::on_eos), ON_CONFIGURE(&Recorder::on_configure));
+FW_REGISTER_FS_PLUGIN(Lines, PREFIX("lines"), ON(("x", int, trigger, QUEUE(64, drop_newest)), &Lines::on_x));
+FW_REGISTER_FS_PLUGIN(Framed, PREFIX("framed"), ON(("x", int, trigger, QUEUE(64, drop_newest)), &Framed::on_x),
+                      ON_CONFIGURE(&Framed::on_configure), ON_EOS(&Framed::on_eos), ON_CLEANUP(&Framed::on_cleanup));
+FW_REGISTER_ALGORITHM_CLASS(NoStart, INPUTS(("x", int, trigger)), ON_CONFIGURE(&NoStart::on_configure));
 FW_REGISTER_FS_PLUGIN(Source, PREFIX("src"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&Source::on_configure));
 FW_REGISTER_ALGORITHM(relay, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(text, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("s", std::string)));
@@ -124,6 +157,22 @@ bool has(const std::vector<std::string>& v, const std::string& part) {
     std::printf("  missing: %s\n", part.c_str());
     for (const auto& s : v) std::printf("    have: %s\n", s.c_str());
     return false;
+}
+
+std::string text_of(const fs::path& file) {
+    std::ifstream in(file);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+std::string lines_to(int n) {
+    std::string s;
+    for (int k = 1; k <= n; ++k) s += std::to_string(k) + "\n";
+    return s;
+}
+// What is wrong with a plugin, and its message
+std::pair<fw::Health, std::string> health_of(const fw::BoxStats& s, const std::string& block) {
+    for (const auto& h : s.health)
+        if (h.block == block) return {h.health, h.sources.empty() ? "" : h.sources.front().message};
+    return {fw::Health::ok, "no such block"};
 }
 
 const fw::PluginWriteStats* writes_of(const fw::BoxStats& s, const std::string& block) {
@@ -166,6 +215,167 @@ TEST_CASE(writes_run_on_the_plugin_writer_thread_in_order) {
     CHECK(w && w->writes == 11 && w->bytes == 10 * 4 + 1 && w->dropped == 0 && w->max_queued >= 1 &&
           w->write.count == 11);
     c.shutdown();
+}
+
+TEST_CASE(a_write_handler_that_throws_is_degraded_and_counted) {
+    clear();
+    Project p;
+    fw::GraphSpec g;
+    g.root = p.root.string();
+    g.add("r", "relay").connect("r.y", "rec://log.txt:x");
+    fw::Container c(g);
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    for (const int x : {1, -1, -1, 2}) c.push("r.x", fw::make_msg(x, fw::Time{1}));
+    CHECK(c.wait_quiescent(3s));
+    const auto n = notes();
+    CHECK(n.size() == 4 && n[1] == "x1@rec://log.txt" && n[3] == "thrown 2");
+    const auto st = c.stats();
+    const auto* w = writes_of(st, "rec://log.txt");
+    CHECK(w && w->last_error.find("no space") != std::string::npos);
+    c.shutdown();
+}
+
+// A file of the last run in <root>/<prefix>/run.txt, and a graph that writes it: 1 to 20, then the data ends
+struct Output : Project {
+    explicit Output(const std::string& prefix, bool ends = true) : uri(prefix + "://run.txt") {
+        file = root / prefix / "run.txt";
+        partial = file.string() + ".partial";
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << "old\n";
+        g.root = root.string();
+        g.add("r", "relay").connect("r.y", uri);
+        if (ends) g.add("d", "count").connect("d.n", "r.x");
+    }
+    std::string uri;
+    fs::path file, partial;
+    fw::GraphSpec g;
+};
+
+TEST_CASE(an_output_file_gets_its_name_when_the_data_ends) {
+    eos_throws = writes_late = false;
+    for (const std::string prefix : {"lines", "framed"}) {  // without ON_EOS, and with it
+        Output p(prefix);
+        fw::Container c(p.g);
+        CHECK(c.configure() == fw::Result::ok);
+        CHECK(text_of(p.file) == "old\n");
+        CHECK(c.activate() == fw::Result::ok);
+        CHECK(wait_until([&] { return c.eos_done(); }));
+        const std::string want = prefix == "lines" ? lines_to(20) : "begin\n" + lines_to(20) + "end\n";
+        CHECK(text_of(p.file) == want && !fs::exists(p.partial));  // the box still runs
+        const auto st = c.stats();
+        const auto* w = writes_of(st, p.uri);
+        CHECK(w && w->writes == 20 && w->bytes >= lines_to(20).size() && w->bytes <= want.size());
+        CHECK(health_of(st, p.uri).first == fw::Health::ok);
+        // Started again, it is another file
+        CHECK(c.deactivate() == fw::Result::ok && c.activate() == fw::Result::ok);
+        CHECK(wait_until([&] { return c.eos_done(); }));
+        CHECK(c.deactivate() == fw::Result::ok && c.cleanup() == fw::Result::ok);
+        CHECK(text_of(p.file) == (prefix == "lines" ? lines_to(20) : lines_to(20) + "end\n"));
+        CHECK(!fs::exists(p.partial));
+    }
+}
+
+TEST_CASE(an_output_file_of_a_stopped_graph_has_what_there_was) {
+    eos_throws = writes_late = false;
+    Output p("lines", false);
+    fw::Container c(p.g);
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    CHECK(!fs::exists(p.partial));
+    for (int k = 1; k <= 3; ++k) c.push("r.x", fw::make_msg(k, fw::Time{k}));
+    CHECK(c.wait_quiescent(3s));
+    CHECK(text_of(p.file) == "old\n" && fs::exists(p.partial));  // who reads it now gets the last run's
+    c.shutdown();
+    CHECK(text_of(p.file) == lines_to(3) && !fs::exists(p.partial));
+
+    Output none("lines", false);  // nothing came: the file is left as it is
+    fw::Container d(none.g);
+    CHECK(d.configure() == fw::Result::ok && d.activate() == fw::Result::ok);
+    d.shutdown();
+    CHECK(text_of(none.file) == "old\n" && !fs::exists(none.partial));
+}
+
+TEST_CASE(an_output_file_that_is_not_complete_does_not_replace_the_old_one) {
+    eos_throws = writes_late = false;
+    {  // A full disk
+        Output p("lines", false);
+        fs::create_symlink("/dev/full", p.partial);
+        fw::Container c(p.g);
+        CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+        for (int round = 0; round < 200; ++round) {  // more than a stream keeps in memory
+            for (int k = 0; k < 50; ++k) c.push("r.x", fw::make_msg(1000000000 + k, fw::Time{1}));
+            CHECK(c.wait_quiescent(3s));
+        }
+        auto [health, why] = health_of(c.stats(), p.uri);
+        CHECK(health == fw::Health::error && why.find("cannot write " + p.partial.string()) == 0);
+        c.shutdown();
+        CHECK(text_of(p.file) == "old\n");
+        fs::remove(p.partial);
+    }
+    {  // A folder that cannot be made: each value is an exception, as from any handler
+        Output p("lines", false);
+        fs::remove_all(p.file.parent_path());
+        std::ofstream(p.file.parent_path()) << "a file";
+        fw::Container c(p.g);
+        CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+        c.push("r.x", fw::make_msg(1, fw::Time{1}));
+        CHECK(c.wait_quiescent(3s));
+        auto [health, why] = health_of(c.stats(), p.uri);
+        CHECK(health == fw::Health::degraded && why.find("cannot create " + p.partial.string()) != std::string::npos);
+        c.shutdown();
+    }
+    {  // ON_EOS threw: what it wrote may be half of it
+        eos_throws = true;
+        Output p("framed");
+        fw::Container c(p.g);
+        CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+        CHECK(wait_until([&] { return c.eos_done(); }));
+        auto [health, why] = health_of(c.stats(), p.uri);
+        CHECK(health == fw::Health::error && text_of(p.file) == "old\n" && fs::exists(p.partial));
+        c.shutdown();
+        CHECK(text_of(p.file) == "old\n");
+        eos_throws = false;
+    }
+    {  // Another block did not start: the graph never ran
+        Output p("framed");
+        p.g.add("n", "NoStart").connect("r.y", "n.x");
+        fw::Container c(p.g);
+        CHECK(c.configure() == fw::Result::error);
+        CHECK(text_of(p.file) == "old\n" && !fs::exists(p.partial));
+    }
+    {  // Written to after its end: said, and the file stays whole
+        writes_late = true;
+        fwtest::Logs logs;
+        Output p("framed");
+        fw::Container c(p.g, {nullptr, logs.sink()});
+        CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+        CHECK(wait_until([&] { return c.eos_done(); }));
+        c.shutdown();
+        CHECK(logs.has("cleanup: fw: ctx.output() after the end"));
+        CHECK(text_of(p.file) == "begin\n" + lines_to(20) + "end\n" && !fs::exists(p.partial));
+        writes_late = false;
+    }
+}
+
+TEST_CASE(a_plugin_writes_its_file_whole) {
+    Output p("lines", false);
+    fw::Container c(p.g);
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    for (const int x : {-1, -22}) {
+        c.push("r.x", fw::make_msg(x, fw::Time{1}));
+        CHECK(c.wait_quiescent(3s));
+        CHECK(text_of(p.file) == "latest " + std::to_string(x) + "\n" && !fs::exists(p.partial));
+    }
+    const auto st = c.stats();
+    const auto* w = writes_of(st, p.uri);
+    CHECK(w && w->bytes == 10 + 11);
+    // Not while it is being written piece by piece
+    c.push("r.x", fw::make_msg(1, fw::Time{1}));
+    c.push("r.x", fw::make_msg(-3, fw::Time{2}));
+    CHECK(c.wait_quiescent(3s));
+    CHECK(health_of(c.stats(), p.uri).second.find("replaces the whole file that ctx.output() is writing") !=
+          std::string::npos);
+    c.shutdown();
+    CHECK(text_of(p.file) == "1\n");
 }
 
 TEST_CASE(queue_on_the_connection_and_drops_degrade) {

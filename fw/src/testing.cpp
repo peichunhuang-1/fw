@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <stdexcept>
 
+#include "fw/data_file.hpp"
 #include "fw/registry.hpp"
 
 // load_library() refuses a block library that brings this symbol: a robot's process never runs with the fakes
@@ -220,9 +221,11 @@ struct FakePluginContext::State {
     AnyMsg params;
     mutable std::mutex mu;  // what follows: the plugin's own threads write it
     Time now;
+    ExceptionCount exceptions;
     std::vector<Report> reports;
     std::vector<std::string> warnings;
     std::size_t bytes = 0;
+    data::OutputFile output;  // the test's thread, which calls the callbacks
 };
 
 FakePluginContext::FakePluginContext(const std::string& block_name, std::string path)
@@ -245,6 +248,11 @@ void FakePluginContext::set_target(InputPortDesc target) { s_->target = std::mov
 void FakePluginContext::set_source(std::size_t input, Source source) { s_->sources[input] = std::move(source); }
 void FakePluginContext::set_params_any(AnyMsg m) { s_->params = std::move(m); }
 
+void FakePluginContext::set_exceptions(ExceptionCount n) {
+    std::lock_guard<std::mutex> lk(s_->mu);
+    s_->exceptions = n;
+}
+
 const detail::Sent& FakePluginContext::sent_() const { return s_->sent; }
 std::vector<Report> FakePluginContext::reports() const {
     std::lock_guard<std::mutex> lk(s_->mu);
@@ -256,7 +264,11 @@ std::vector<std::string> FakePluginContext::warnings() const {
 }
 std::size_t FakePluginContext::bytes_written() const {
     std::lock_guard<std::mutex> lk(s_->mu);
-    return s_->bytes;
+    return s_->bytes += s_->output.take_written();
+}
+void FakePluginContext::end_output() {
+    wrote(s_->output.take_written());
+    if (std::string why = s_->output.end(true); !why.empty()) report(Health::error, std::move(why));
 }
 
 const std::string& FakePluginContext::uri() const { return s_->uri; }
@@ -281,6 +293,10 @@ void FakePluginContext::report(Health h, std::string message) {
     std::lock_guard<std::mutex> lk(s_->mu);
     s_->reports.push_back({h, std::move(message)});
 }
+ExceptionCount FakePluginContext::exceptions() const {
+    std::lock_guard<std::mutex> lk(s_->mu);
+    return s_->exceptions;
+}
 void FakePluginContext::warn(const std::string& message) {
     std::lock_guard<std::mutex> lk(s_->mu);
     s_->warnings.push_back(message);
@@ -288,6 +304,19 @@ void FakePluginContext::warn(const std::string& message) {
 void FakePluginContext::wrote(std::size_t bytes) {
     std::lock_guard<std::mutex> lk(s_->mu);
     s_->bytes += bytes;
+}
+void FakePluginContext::in_callback(const char* what) const {
+    if (kept_)
+        throw std::logic_error(std::string("fw: ctx.") + what +
+                               "() is for a plugin's callbacks, and keep() gave this context to its own threads");
+}
+std::ostream& FakePluginContext::output() {
+    in_callback("output");
+    return s_->output.stream(s_->path);
+}
+void FakePluginContext::write_file(std::string_view content) {
+    in_callback("write_file");
+    s_->output.replace(s_->path, content);
 }
 std::shared_ptr<PluginContext> FakePluginContext::keep() const {
     return std::shared_ptr<PluginContext>(new FakePluginContext(s_));

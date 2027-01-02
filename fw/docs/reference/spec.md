@@ -2,7 +2,7 @@
 
 # spec：以 JSON 描述 block 與型別
 
-spec 是 `fw scaffold` 要產生的東西的 JSON 寫法（`fw_spec` 1.3）：一份 spec 描述一個註冊或一個 struct，例如一個 block 的種類、埠、handler 與選項，或一個參數結構的欄位。旗標能說的它都能說，旗標說不了的（handler、埠與 block 的選項、型別的選項）它也能說。fw editor 與 Claude Code 都用它。
+spec 是 `fw scaffold` 要產生的東西的 JSON 寫法（`fw_spec` 1.4）：一份 spec 描述一個註冊或一個 struct，例如一個 block 的種類、埠、handler 與選項，或一個參數結構的欄位。旗標能說的它都能說，旗標說不了的（handler、埠與 block 的選項、型別的選項）它也能說。fw editor 與 Claude Code 都用它。
 
 這些指令讀寫 spec：
 
@@ -55,7 +55,7 @@ FW_REGISTER_ALGORITHM(Smooth,
 
 | 鍵 | 用於 | 意義 |
 |---|---|---|
-| `fw_spec` | 全部 | 版本，寫成「主.次」，例如 `"1.3"`。fw 讀任何 1.x |
+| `fw_spec` | 全部 | 版本，寫成「主.次」，例如 `"1.4"`。fw 讀任何 1.x |
 | `kind` | 全部 | 種類，見[種類](#種類kind) |
 | `name` | 全部 | block：函式或 class 的名稱，也是註冊的名稱。struct：C++ 名稱，不含 namespace |
 | `file` | 全部 | 檔案的位置。新建時可以不寫；寫了就必須是 fw 放的位置（見下表）。讀出時一定有 |
@@ -135,7 +135,7 @@ FW_REGISTER_ALGORITHM(Smooth,
 
 ### 形式
 
-- 沒寫 `form` 時：有 handler、呼叫或服務，是致動者，或者啟動它的來源有兩個以上（trigger 輸入、一組 sync 輸入、`period`），就是 class，否則是 function。`fw spec check` 的 `derived.form.forced_by` 說明它為什麼不能是 function，寫明 `"form": "class"` 時也一樣。
+- 沒寫 `form` 時：有 handler、呼叫或服務，是致動者，或者啟動它的來源有兩個以上（trigger 輸入、sync 輸入的組、`period`），就是 class，否則是 function。`fw spec check` 的 `derived.form.forced_by` 說明它為什麼不能是 function，寫明 `"form": "class"` 時也一樣。
 - **function**：一個函式，參數依序是 inputs、resources、outputs。啟動它的來源只能有一個。
 - **只有一個處理函式的 class**：寫明 `"form": "class"` 而且不寫處理資料的 handler 時，處理函式是 `operator()`，成員可以保留狀態；`handlers` 只列生命週期等回呼。
 - **有多個 handler 的 class**：每個啟動來源各有一個 handler。spec 沒寫的，fw 補上自己的。
@@ -258,11 +258,13 @@ msg 的欄位照 `.msg` 的寫法：`float64`、`string<=16`、`T[]`、`T[N]`、
 | 鍵 | 意義 |
 |---|---|
 | `kind` | handler 的種類，見下表。必填 |
-| `method` | 成員函式的名稱；不寫時用 fw 的名稱：`on_<觸發埠>`、`on_synced`、`on_period`、`on_eos`、`on_configure`；device 是 `write_<埠>`、`read`、`open`、`close`；致動者是 `safe_stop`；BT 是 `tick`、`start`、`running`、`halted` |
-| `triggers` | data 與 emergency：觸發它的那一個埠。sync：那一組 sync 埠，可以不寫 |
+| `method` | 成員函式的名稱；不寫時用 fw 的名稱：`on_<觸發埠>`、`on_synced`、`on_period`、`on_eos`、`on_configure`；有幾組 sync 時是 `on_<埠>_<埠>` 與 `on_<埠>_<埠>_timeout`；device 是 `write_<埠>`、`read`、`open`、`close`；致動者是 `safe_stop`；BT 是 `tick`、`start`、`running`、`halted` |
+| `triggers` | data 與 emergency：觸發它的那一個埠。sync 與 sync_timeout：那一組的 sync 埠，依輸入的順序；只有一組時可以不寫，見[幾組 sync](#幾組-sync) |
 | `period` | period handler 的週期（`ON_PERIOD(t, ...)`） |
 | `catchup` | period handler：錯過的週期補跑，而不是跳過 |
 | `timeout` | sync_timeout handler 等待一組 sync 的時間（`SYNC_TIMEOUT(t, ...)`） |
+| `sync_exact` | sync handler：這一組自己的 `SYNC_EXACT`。和 `sync_slop` 互斥；都不寫時照 `options` 的 |
+| `sync_slop` | sync handler：這一組自己的 `SYNC_SLOP(t)` |
 | `uses` | 用到的 latest 輸入、資源與呼叫埠（`USES(...)`），見[uses](#usesuse) |
 | `emits` | 會送出的輸出（`EMITS(...)`） |
 | `max_wait` | data、sync handler：觸發埠的 `MAX_WAIT`；reply、serve handler：呼叫埠、服務埠的 `MAX_WAIT` |
@@ -293,6 +295,22 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 - 某個啟動來源沒有 handler 時，fw 寫上自己的：用到全部 latest、資源與呼叫埠，送出全部輸出。device 的 `open`、`close` 與 fs plugin 的 `configure` 只在完全沒寫 `handlers` 時補上；寫成 `"handlers": []` 就是不要它們。
 - handler 的順序由 fw 決定，和 spec 裡的順序無關。
 
+### 幾組 sync
+
+一個 sync handler 配對一組輸入。有幾組時，每個 sync handler 以 `triggers` 寫出自己的那一組，每組可以有自己的配對方式與逾時（[幾組 sync](../concepts/algorithm-class.md#幾組-sync)）：
+
+```json
+"handlers": [
+  { "kind": "sync", "triggers": ["left", "right"], "emits": ["pose"], "sync_exact": true },
+  { "kind": "sync", "triggers": ["wheel", "gyro"], "emits": ["pose"], "sync_slop": 5000000 },
+  { "kind": "sync_timeout", "triggers": ["wheel", "gyro"], "timeout": 200000000 }
+]
+```
+
+- 一組至少兩個 sync 輸入，一個輸入只在一組裡。
+- 沒寫 `triggers` 的 sync handler 配對其他 sync handler 沒有寫到的輸入，所以最多一個可以不寫。沒有任何 sync handler 寫到的輸入，由 fw 補上一個 handler 配對。
+- sync_timeout handler 的 `triggers` 和它所等的那一組相同；只有一組時可以不寫。
+
 ### uses（`use`）
 
 | 鍵 | 意義 |
@@ -318,8 +336,8 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 | `threads` | `THREADS(n)` | 至少 1，不寫時是 1。BT leaf 只有這一項 |
 | `reentrant` | `FW_REENTRANT` | 只用於只有一個處理函式的 block（function、`operator()`） |
 | `restart_process` | `RESTART_PROCESS` | |
-| `sync_exact` | `SYNC_EXACT` | 和 `sync_slop` 互斥；block 要有 sync 輸入 |
-| `sync_slop` | `SYNC_SLOP(t)` | block 要有 sync 輸入 |
+| `sync_exact` | `SYNC_EXACT` | 和 `sync_slop` 互斥；block 要有 sync 輸入。sync handler 自己寫的優先 |
+| `sync_slop` | `SYNC_SLOP(t)` | block 要有 sync 輸入。sync handler 自己寫的優先 |
 | `max_wait` | block 的 `MAX_WAIT(t)` | |
 
 ### 佇列（`queue`）
@@ -395,7 +413,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 {
   "fw_spec_check": 1,
   "problems": [],
-  "spec": { "fw_spec": "1.3", "kind": "algorithm", "name": "Smooth", "file": "algorithms/Smooth/Smooth.cpp", "form": "function", "...": "..." },
+  "spec": { "fw_spec": "1.4", "kind": "algorithm", "name": "Smooth", "file": "algorithms/Smooth/Smooth.cpp", "form": "function", "...": "..." },
   "derived": {
     "actuator": false,
     "form": { "value": "function", "forced_by": null },
@@ -503,6 +521,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 | 1.1 | 輸入加上 `optional` |
 | 1.2 | 欄位型別可以寫成 `{id, cpp}`；欄位的值可以是 JSON 陣列 |
 | 1.3 | 新增 `service` 種類（`request`、`response`）；`check` 支援 `--stdin-files` 與 `derived.files` 預覽；`scaffold --spec` 支援 `--json` |
+| 1.4 | 幾組 sync：sync handler 的 `triggers` 可以是一部分的 sync 輸入，並加上 `sync_exact`、`sync_slop`；sync_timeout handler 的 `triggers` 說明是哪一組 |
 
 新增選填的鍵升次版本，改名、改意義或刪除鍵升主版本。fw 讀任何 1.x；主版本不同時拒絕。
 

@@ -1,4 +1,4 @@
-// fw_spec 1.3 (docs/plans/2026-11-30-plan-block-editor-spec.md): what fw scaffold makes, read
+// fw_spec 1.4 (docs/plans/2026-11-30-plan-block-editor-spec.md): what fw scaffold makes, read
 // from its flags or from a spec into one request, which one generator writes from. What this fw cannot write
 // yet is refused when the spec is read, never dropped.
 #pragma once
@@ -83,13 +83,15 @@ struct ViewHandler {
     std::string kind, method;
     std::vector<std::string> triggers, emits;
     std::vector<ViewUse> uses;
-    std::string period;       // a period handler's: a std::chrono expression, or C++ as written
-    bool catchup = false;     // a period handler's catchup: a missed period is run, not skipped
-    std::string timeout;      // a sync_timeout handler's SYNC_TIMEOUT(t, ...)
+    std::string period;     // a period handler's: a std::chrono expression, or C++ as written
+    bool catchup = false;   // a period handler's catchup: a missed period is run, not skipped
+    std::string timeout;    // a sync_timeout handler's SYNC_TIMEOUT(t, ...)
+    std::string sync_slop;  // a sync handler's own SYNC_SLOP(t) and SYNC_EXACT; neither: the block's OPTIONS
+    bool sync_exact = false;
     std::string max_wait;     // a data, sync, reply or serve handler's MAX_WAIT(t): std::chrono, fw::unbounded or C++
     std::string call, serve;  // a reply handler's call port, a serve handler's serve port
-    // A spec's handler: what it leaves out is none, but a method it does not name is fw's,
-    // and a sync handler's triggers are the sync group
+    // A spec's handler: what it leaves out is none, but a method it does not name is fw's, and a sync handler with no
+    // triggers pairs every sync input that no other one names
     bool has_method = false, has_triggers = false;
     std::string path;
 };
@@ -297,11 +299,15 @@ std::vector<std::string> handler_kinds(const std::string& block_kind, bool actua
 bool may_call(const std::string& handler_kind);
 // Whether the two are for the same thing: of one kind and, where a block may have several, of the same port
 bool same_source(const ViewHandler& a, const ViewHandler& b);
-// The handlers fw writes for a block of its own: one per trigger input, the sync group's, the period's, a device's
-// read, write, open and close, an actuator's emergency and SAFE_STOP, a BT leaf's tick or start / running / halted
+// The handlers fw writes for a block of its own: one per trigger input, one for the sync inputs that no handler of r
+// pairs, the period's, a device's read, write, open and close, an actuator's emergency and SAFE_STOP, a BT leaf's tick
+// or start / running / halted
 std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, const std::string& period);
-// A handler's member function when a spec does not name it, as derived_handlers names it
-std::string handler_method(const std::string& block_kind, const ViewHandler& h);
+// A handler's member function when a spec does not name it, as derived_handlers names it. one_group: the block has one
+// sync group; the handlers of several are named after their inputs
+std::string handler_method(const std::string& block_kind, const ViewHandler& h, bool one_group = true);
+// The sync inputs that no sync handler of r names, in their order
+std::vector<std::string> unpaired_syncs(const BlockRequest& r);
 // What operator() does, as a handler with the name fw gives one: its start, every use and every output
 ViewHandler operator_as_handler(const SpecView& v);
 SpecView block_view(const BlockRequest& r, const SpecResult& out);

@@ -815,6 +815,10 @@ struct Reading {
             } else if (o.word == "MAX_WAIT" && o.call && o.args.size() == 1 &&
                        (h.kind == "data" || h.kind == "sync" || h.kind == "reply" || h.kind == "serve")) {
                 h.max_wait = o.args[0].text;
+            } else if (o.word == "SYNC_EXACT" && !o.call && h.kind == "sync") {
+                h.sync_exact = true;
+            } else if (o.word == "SYNC_SLOP" && o.call && o.args.size() == 1 && h.kind == "sync") {
+                h.sync_slop = o.args[0].text;
             } else if (o.word == "catchup" && !o.call && h.kind == "period") {
                 h.catchup = true;
             } else {
@@ -938,6 +942,7 @@ struct Reading {
                 ViewHandler h;
                 h.kind = "sync_timeout";
                 h.timeout = c.args[0].text;
+                if (head(f.args[i - 1]).word == "ON_SYNC") h.triggers = v.handlers.back().triggers;
                 if (!method(c.args[1], h) || !options(c.args, 2, h)) return false;
                 where("/handlers/" + std::to_string(v.handlers.size()), a.at);
                 v.handlers.push_back(std::move(h));
@@ -1034,13 +1039,17 @@ struct Reading {
             if (in == v.inputs.end()) return no("WATCHDOG of '" + port + "', which is not an input");
             in->watchdog = d;
         }
-        // SYNC_TIMEOUT's ports are ON_SYNC's group
+        // A SYNC_TIMEOUT's ports are the group's of the ON_SYNC right before it; those of the only ON_SYNC, wherever
+        // it stands
+        const auto is_sync = [](const ViewHandler& h) { return h.kind == "sync"; };
+        const auto sync = std::find_if(v.handlers.begin(), v.handlers.end(), is_sync);
         for (auto& h : v.handlers)
-            if (h.kind == "sync_timeout") {
-                const auto g = std::find_if(v.handlers.begin(), v.handlers.end(),
-                                            [](const ViewHandler& x) { return x.kind == "sync"; });
-                if (g == v.handlers.end()) return no("SYNC_TIMEOUT without ON_SYNC, the group it waits for");
-                h.triggers = g->triggers;
+            if (h.kind == "sync_timeout" && h.triggers.empty()) {
+                if (sync == v.handlers.end()) return no("SYNC_TIMEOUT without ON_SYNC, the group it waits for");
+                if (std::count_if(v.handlers.begin(), v.handlers.end(), is_sync) > 1)
+                    return no(
+                        "with several ON_SYNC, a SYNC_TIMEOUT comes right after the ON_SYNC whose group it waits for");
+                h.triggers = sync->triggers;
             }
         // A driver's parameters are its PARAMS, not an input
         return optionals();

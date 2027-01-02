@@ -116,11 +116,10 @@ bool Container::Core::latest_never_comes(const BlockRt& b, std::size_t h, bool g
 // b.mu held.
 bool Container::Core::blocked_resolvable(const BlockRt& b, bool global) const {
     auto handler_dead = [&](std::size_t h) { return latest_never_comes(b, h, global); };
-    if (b.sync) {
-        for (const auto& g : b.sync->ready)
-            if (!g.it.runnable_since && !handler_dead(b.sync->handler)) return false;
-        for (const auto& g : b.sync->timed)
-            if (!g.it.runnable_since && !handler_dead(*b.sync->timeout_handler)) return false;
+    for (std::size_t h = 0; h < b.h.size(); ++h) {
+        if (!b.h[h].groups) continue;
+        for (const auto& g : *b.h[h].groups)
+            if (!g.it.runnable_since && !handler_dead(h)) return false;
     }
     for (std::size_t i = 0; i < b.in.size(); ++i) {
         const auto& in = b.in[i];
@@ -162,12 +161,12 @@ std::uint64_t Container::Core::discard_blocked(BlockRt& b) {
         in.discarded.add(in.items.size());
         in.items.clear();
     }
-    if (b.sync) {
-        const auto groups = b.sync->ready.size() + b.sync->timed.size();
+    for (auto& s : b.syncs) {
+        const auto groups = s->ready.size() + s->timed.size();
         n += groups;
-        b.in[b.sync->ports[0]].discarded.add(groups);
-        b.sync->ready.clear();
-        b.sync->timed.clear();
+        b.in[s->ports[0]].discarded.add(groups);
+        s->ready.clear();
+        s->timed.clear();
     }
     for (auto& hr : b.h) {
         if (hr.tick_pending) {
@@ -215,6 +214,11 @@ void Container::Core::begin_finish(BlockRt& b, EosNotes& n) {
                 take_latest(b, *w);
             }
         }
+    }
+    if (!w && why.empty() && b.output_open) {  // a plugin without ON_EOS: on its writer thread, as its handlers
+        std::lock_guard<std::mutex> lk(b.mu);
+        w = hold(b, 0);
+        w->eos_finish = w->only_output = true;
     }
     if (w) {
         outstanding.fetch_add(1);
@@ -298,7 +302,7 @@ bool Container::Core::eval_block(BlockRt& b, bool global, EosNotes& n) {
     bool changed = false;
     std::unique_lock<std::mutex> lk(b.mu);
     if (b.finishing) return false;
-    if (b.sync && sync_after_eos(b)) n.kicks.push_back(&b);
+    if (sync_after_eos(b)) n.kicks.push_back(&b);
     for (auto& in : b.in) purge_expired(in);  // a request whose call ended is not waited for
     // No instance and none to come (the restart failed for good): what is queued can never run. inst is
     // read only once the restart is over.
@@ -335,11 +339,10 @@ bool Container::Core::eval_block(BlockRt& b, bool global, EosNotes& n) {
                 // what is left on a sync port can never align; its groups are below
                 else if (b.in[p].trigger != Trigger::sync && pending_in(p, h)) done = false;
             }
-            if (b.sync && (h == b.sync->handler || b.sync->timeout_handler == h)) {
-                const auto& q = h == b.sync->handler ? b.sync->ready : b.sync->timed;
+            if (const auto* q = b.h[h].groups) {
                 bool runnable = false;
-                for (const auto& g : q) runnable = runnable || g.it.runnable_since.has_value();
-                if (pending(!q.empty(), runnable, h)) done = false;
+                for (const auto& g : *q) runnable = runnable || g.it.runnable_since.has_value();
+                if (pending(!q->empty(), runnable, h)) done = false;
             }
         } else if (hd.kind == HandlerKind::reply) {
             if (!b.call_done[*hd.call_port]) done = false;  // done with its port (below)
@@ -447,7 +450,8 @@ bool Container::Core::eval_block(BlockRt& b, bool global, EosNotes& n) {
         }
     for (const auto& in : b.in)
         if (!in.items.empty()) blocked = true;  // only blocked items are left (the handlers are done)
-    if (b.sync && (!b.sync->ready.empty() || !b.sync->timed.empty())) blocked = true;
+    for (const auto& s : b.syncs)
+        if (!s->ready.empty() || !s->timed.empty()) blocked = true;
     if (blocked) {
         if (!no_instance && !blocked_resolvable(b, global)) {
             if (!global && trigger_sources_ended()) eos_quiescence = true;
@@ -651,7 +655,7 @@ void Container::Core::build_eos() {
         bool has_res = false;
         for (const auto* r : b.res) has_res = has_res || r;
         b.eos_always = !runs_handlers(d.kind) || !has_data || !d.calls.empty() || !d.serves.empty() || has_res ||
-                       b.sync || b.bt;
+                       !b.syncs.empty() || b.bt;
     }
 }
 

@@ -112,6 +112,8 @@ struct SyncGroup {
     Time stamp;
 };
 
+struct SyncRt;
+
 struct InputRt {
     enum class Kind { data, reply, request };
     Kind kind = Kind::data;  // reply / request: the internal queues of a CALLS / SERVES port
@@ -156,9 +158,10 @@ struct InputRt {
     internal::Counter sync_out_of_order;
     std::optional<std::int64_t> sync_last;  // the last stamp taken in
     bool sync_warned = false;
+    SyncRt* sync = nullptr;  // the group it belongs to
 };
 
-// A block's group of sync ports; guarded by BlockRt::mu
+// A group of a block's sync ports, one for each ON_SYNC; guarded by BlockRt::mu
 struct SyncRt {
     // Items lost before the first group ever formed: warned once per activation
     bool formed = false;
@@ -182,8 +185,41 @@ struct SyncRt {
 struct ResourceRt;
 struct BehaviorRt;
 
+// What a block's handlers have thrown. A handler reads it at any time without a lock: each count is the difference of
+// two of these, and the marks only move on.
+class ExceptionTally {
+public:
+    void add() { thrown_.fetch_add(1); }
+    ExceptionCount count() const {
+        const std::uint64_t made = made_.load(), recent = recent_.load(), now = thrown_.load();
+        return {now - made, now - recent};
+    }
+    // The statistics window ends: what was thrown in it
+    std::uint64_t end_window() {
+        std::lock_guard<std::mutex> lk(mu_);
+        const std::uint64_t now = thrown_.load(), before = std::exchange(window_, now);
+        recent_ = before;
+        return now - before;
+    }
+    // The block has a new instance, which has thrown nothing yet
+    void start_over() {
+        std::lock_guard<std::mutex> lk(mu_);
+        window_ = thrown_.load();
+        recent_ = made_ = window_;
+    }
+
+private:
+    std::atomic<std::uint64_t> thrown_{0};
+    std::atomic<std::uint64_t> made_{0}, recent_{0};  // as many as there were at the instance's start, and at the
+                                                      // start of the window before the one now running
+    std::mutex mu_;                                   // the timer and a restart move the marks
+    std::uint64_t window_ = 0;                        // at the start of the window now running
+};
+
 struct HandlerRt {
     const HandlerDesc* d = nullptr;
+    SyncRt* sync = nullptr;                       // ON_SYNC, SYNC_TIMEOUT: the ports it takes groups of, and
+    internal::Fifo<SyncGroup>* groups = nullptr;  // the queue it takes them from
     std::vector<ResourceRt*> locks;  // the resources it locks, each once, in the order every block takes them
     bool tick_pending = false;
     std::uint64_t tick_seq = 0;
@@ -453,10 +489,10 @@ using WorkPtr = std::unique_ptr<Work>;
 
 struct BlockRt {
     std::size_t index = 0;
-    GroupRt* group = nullptr;      // the group it runs in: only the group's thread runs its data
-    std::size_t n_in = 0;          // data inputs; reply queues follow, then request queues
-    std::unique_ptr<SyncRt> sync;  // it has sync ports
-    bool retry_claim = false;      // claim_locked popped an expired request; pick again
+    GroupRt* group = nullptr;                    // the group it runs in: only the group's thread runs its data
+    std::size_t n_in = 0;                        // data inputs; reply queues follow, then request queues
+    std::vector<std::unique_ptr<SyncRt>> syncs;  // the groups of its sync ports
+    bool retry_claim = false;                    // claim_locked popped an expired request; pick again
     std::string name;
     const BlockDescriptor* desc = nullptr;
     std::unique_ptr<BlockInstance> inst;
@@ -468,7 +504,9 @@ struct BlockRt {
     std::optional<ConfigOverrides> overrides;  // config:// of a sub-graph instance with its config pin connected
     std::string path_pattern;  // path as the graph wrote it: {box} and {start} are filled in at each configure
     std::vector<std::atomic<bool>> plugin_sent;
-    std::mutex plugin_mu;                // its callbacks never overlap: lifecycle, ON_FILE_CHANGED, write handlers
+    std::mutex plugin_mu;     // its callbacks never overlap: lifecycle, ON_FILE_CHANGED, write handlers
+    data::OutputFile output;  // ctx.output() and ctx.write_file(); guarded by plugin_mu
+    std::atomic<bool> output_open{false};
     std::unique_ptr<WorkerPool> writer;  // a plugin with write ports: its writer thread, configure to cleanup
     // An instance that runs handlers: an algorithm's, or a plugin with write ports
     bool has_handlers() const { return inst || (plugin && writer) || (bt && bt->exec); }
@@ -541,7 +579,7 @@ struct BlockRt {
     }
 
     std::string last_exception;  // guarded by health_write_mu
-    std::atomic<std::uint64_t> exceptions_in_window{0};
+    ExceptionTally exceptions;
 
     // on_error. The restart state is guarded by mu (claim reads it). An algorithm's restart: backoff ->
     // idle (waiting for running handlers and their outputs) -> running (rebuilding on a worker, holding the
@@ -595,6 +633,7 @@ struct Work {
     BlockRt* b = nullptr;
     std::size_t h = 0;
     bool eos_finish = false;         // ON_EOS: the block ends when it returns
+    bool only_output = false;        // a plugin's end without ON_EOS: no handler runs, its file gets its name
     bool halt_tree = false;          // a behavior block's halt when the box stops
     bool tree_eos_halt = false;      // a behavior block's halt at EOS: its halted outputs end after it
     bool snapshot_tree = false;      // only a behavior block's statistics snapshot, no tick
@@ -912,6 +951,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         void report(Health h, std::string message) override {
             c_.set_health(b_, HealthSource::report, h, std::move(message));
         }
+        ExceptionCount exceptions() const override { return b_.exceptions.count(); }
         std::size_t threads() const override { return b_.threads; }
         void parallel_chunks(std::size_t begin, std::size_t end, std::size_t grain,
                              const std::function<void(std::size_t, std::size_t)>& chunk) override {
@@ -1167,13 +1207,13 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::optional<SteadyTime> check_watchdogs();
 
     // ---- sync groups ---- container_sync.cpp
-    void push_group(BlockRt& b, internal::Fifo<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs, Time stamp,
-                    SteadyTime now);
-    void emit_sync_group(BlockRt& b, SteadyTime now);
-    void sync_match(BlockRt& b, std::optional<std::int64_t> arrived, bool final);
-    void take_anchor_group(BlockRt& b, SteadyTime now);
-    static bool sync_has_items(const BlockRt& b);
-    static bool sync_runnable(const BlockRt& b);
+    void push_group(BlockRt& b, std::size_t h, std::vector<AnyMsg> msgs, Time stamp, SteadyTime now);
+    void emit_sync_group(BlockRt& b, SyncRt& s, SteadyTime now);
+    void sync_match(BlockRt& b, SyncRt& s, std::optional<std::int64_t> arrived, bool final);
+    static const Item* sync_anchor(const BlockRt& b, const SyncRt& s);
+    void take_anchor_group(BlockRt& b, SyncRt& s, SteadyTime now);
+    static bool sync_runnable(const SyncRt& s);
+    void sync_finish(BlockRt& b, SyncRt& s);
     bool sync_flush(BlockRt& b);
     bool sync_after_eos(BlockRt& b);
     static void sync_reset(BlockRt& b);
@@ -1385,7 +1425,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // Filesystem plugins: their callbacks get this context; they send from configure or their own threads
     class PluginCtx final : public PluginContext {
     public:
-        PluginCtx(std::shared_ptr<Core> core, BlockRt* b) : core_(std::move(core)), b_(b) {}
+        PluginCtx(std::shared_ptr<Core> core, BlockRt* b, bool kept = false)
+            : core_(std::move(core)), b_(b), kept_(kept) {}
         const std::string& uri() const override { return b_->uri; }
         const std::string& path() const override { return b_->path; }
         const std::string& fragment() const override { return b_->fragment; }
@@ -1403,10 +1444,21 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         void report(Health h, std::string message) override {
             core_->set_health(*b_, HealthSource::report, h, std::move(message));
         }
+        ExceptionCount exceptions() const override { return b_->exceptions.count(); }
         void warn(const std::string& message) override {
             core_->emit(Severity::warning, "plugin '" + b_->name + "': " + message);
         }
         void wrote(std::size_t bytes) override { b_->bytes_written.add(bytes); }
+        std::ostream& output() override {
+            in_callback("output");
+            std::ostream& out = b_->output.stream(b_->path);
+            b_->output_open = true;
+            return out;
+        }
+        void write_file(std::string_view content) override {
+            in_callback("write_file");
+            b_->output.replace(b_->path, content);
+        }
         Source source(std::size_t input) const override {
             for (const auto& e : core_->model.edges)
                 if (e.to.block == b_->index && e.to.port == input) {
@@ -1416,7 +1468,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             return {};
         }
         Time now() const override { return core_->clock->now(); }
-        std::shared_ptr<PluginContext> keep() const override { return std::make_shared<PluginCtx>(core_, b_); }
+        std::shared_ptr<PluginContext> keep() const override { return std::make_shared<PluginCtx>(core_, b_, true); }
 
     protected:
         AnyMsg params_any() const override {  // its PARAMS port
@@ -1434,11 +1486,20 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
 
     private:
+        void in_callback(const char* what) const {
+            if (kept_)
+                throw std::logic_error(
+                    std::string("fw: ctx.") + what +
+                    "() is for a plugin's callbacks, and keep() gave this context to its own threads");
+        }
         std::shared_ptr<Core> core_;
         BlockRt* b_;
+        bool kept_;
     };
 
     bool run_plugins(HandlerKind kind);
+    void output_written(BlockRt& b);
+    void end_output(BlockRt& b, bool complete);
     std::vector<std::string> watched_paths();
     std::mutex tap_record_mu;
     std::shared_ptr<const TapRecording> recording;  // this configure's; null: not recording

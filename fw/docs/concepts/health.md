@@ -2,7 +2,7 @@
 
 # 健康狀態與錯誤處置
 
-每個 block 隨時處於三種健康狀態之一：**ok**、**degraded**（仍在運作，但有異常）、**error**（不能再信任它的輸出）。框架只負責偵測與回報；某種異常是否視為損壞、損壞後如何處置，由開發者在程式與圖檔中決定。框架不會因為例外的次數而自行判定 block 已經損壞，也不會自動降級或重試。
+每個 block 隨時處於三種健康狀態之一：**ok**、**degraded**（仍在運作，但有異常）、**error**（不能再信任它的輸出）。框架只負責偵測與回報；某種異常是否視為損壞、損壞後如何處置，由開發者在程式與圖檔中決定。框架不會因為例外的次數而自行判定 block 已經損壞，也不會自動重試。
 
 本篇補充[基本概念](basics.md#錯誤處理)中「錯誤處理」一節的細節。整個行程崩潰的處置（`on_crash`）見[優先權與崩潰處理](boxes-ros.md#優先權與崩潰處理)。
 
@@ -28,6 +28,31 @@
 ```
 
 處理函式拋出的例外只算 degraded。若某種例外代表 block 已經不能用，請在處理函式中自行捕捉，再呼叫 `ctx.report(fw::Health::error, "原因")`。
+
+## 依例外的次數決定
+
+一張影像處理失敗不值得重啟 block，兩秒內的第十張也許就值得。`ctx.exceptions()` 把框架本來就在計的次數交給處理函式，block 不需要自己寫 `try` 與計數：
+
+```cpp
+void Detector::on_image(fw::Context& ctx, const fw::Image& image, fw::Optional<Boxes>& boxes) {
+    if (ctx.exceptions().recent >= 10)
+        return ctx.report(fw::Health::error, "10 exceptions in the last moments");   // 由 on_error 處置
+    boxes = detect(image);   // 可能拋出例外：這張影像略過，並計入次數
+}
+```
+
+| | 計算範圍 |
+|---|---|
+| `total` | 這個 block 實例建立以來。新的實例（`on_error: restart`，或重新 configure）從 0 開始 |
+| `recent` | 進行中的統計視窗，加上前一個。`exceptions` 來源恢復 ok 時即為 0 |
+
+兩者都以整個 block 計：所有處理函式合計；behavior tree 則是所有葉節點合計。處理函式自己即將拋出的那一次還不在內。`fw::ReadContext` 與 `fw::PluginContext` 也有同一個函式。
+
+三種做法的選擇：
+
+- **什麼都不寫**：處理不了的那一筆略過，情形持續多久，block 就 degraded 多久。多數 block 這樣就夠了。
+- **在 `catch` 裡呼叫 `ctx.report`**：單憑這一次例外就知道 block 的狀態，例如裝置已經不在了。
+- **`ctx.exceptions()`**：單一次例外無妨，重要的是次數。
 
 ## input_timeout
 

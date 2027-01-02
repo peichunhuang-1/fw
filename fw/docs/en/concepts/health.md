@@ -2,7 +2,7 @@
 
 # Health and error handling
 
-Every block is always in one of three health states: **ok**, **degraded** (still working, but with an anomaly) and **error** (its output can no longer be trusted). The framework only detects and reports; whether an anomaly counts as a failure, and how a failure is handled, is decided by the developer in code and in the graph file. The framework never decides that a block is broken because of how many exceptions it threw, and never degrades or retries automatically.
+Every block is always in one of three health states: **ok**, **degraded** (still working, but with an anomaly) and **error** (its output can no longer be trusted). The framework only detects and reports; whether an anomaly counts as a failure, and how a failure is handled, is decided by the developer in code and in the graph file. The framework never decides that a block is broken because of how many exceptions it threw, and never retries automatically.
 
 This page adds detail to the "Error handling" section of [Basic concepts](basics.md#error-handling). For the handling of a whole process crashing (`on_crash`), see [Priority and crash handling](boxes-ros.md#priority-and-crash-handling).
 
@@ -28,6 +28,31 @@ The statistics list a block's status, with each non-ok source and its message; w
 ```
 
 An exception thrown by a handler counts only as degraded. If an exception means the block can no longer be used, catch it in the handler and call `ctx.report(fw::Health::error, "reason")`.
+
+## Deciding by the number of exceptions
+
+One bad image is no reason to restart a block; the tenth within two seconds may be. `ctx.exceptions()` gives a handler the count that the framework keeps anyway, so that the block needs no `try` and no counter of its own:
+
+```cpp
+void Detector::on_image(fw::Context& ctx, const fw::Image& image, fw::Optional<Boxes>& boxes) {
+    if (ctx.exceptions().recent >= 10)
+        return ctx.report(fw::Health::error, "10 exceptions in the last moments");   // on_error acts on it
+    boxes = detect(image);   // may throw: this image is skipped and counted
+}
+```
+
+| | Counts |
+|---|---|
+| `total` | Since this instance of the block was made. A new instance (`on_error: restart`, or configuring again) begins at 0 |
+| `recent` | Those of the statistics window now running and the one before it. It is 0 once the `exceptions` source is ok again |
+
+Both are of the whole block: of all its handlers, and in a behavior tree of all its leaves. The exception that a handler is about to throw is not in them yet. `fw::ReadContext` and `fw::PluginContext` have the same function.
+
+Which of the three to use:
+
+- **Nothing**: a data item that cannot be processed is skipped, and the block is degraded for as long as that goes on. This is enough for most blocks.
+- **`ctx.report`** in a `catch`: this exception alone already says what state the block is in, such as a device that is gone.
+- **`ctx.exceptions()`**: a single exception is harmless and only their number matters.
 
 ## input_timeout
 

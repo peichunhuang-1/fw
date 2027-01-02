@@ -205,6 +205,10 @@ TEST_CASE(calls_and_replies) {
     CHECK(other.reports().size() == 1 && other.reports()[0].health == fw::Health::degraded);
     CHECK(has(thrown<std::logic_error>([&] { block.on_y(other, -1); }), "without listing it in its USES"));
     CHECK(has(thrown<std::invalid_argument>([] { ft::FakeContext c("Caller", "on_z"); }), "no handler 'on_z'"));
+
+    CHECK(ctx.exceptions().total == 0);
+    ctx.set_exceptions({7, 2});
+    CHECK(ctx.exceptions().total == 7 && ctx.exceptions().recent == 2);
 }
 
 TEST_CASE(requests) {
@@ -245,6 +249,8 @@ TEST_CASE(device_reads) {
     CHECK(v.size() == 2 && *v[1] == 1.0 && v[1].stamp().ns == 200);
     CHECK(ctx.ended() && ctx.reports().size() == 2);
     CHECK(has(thrown<std::logic_error>([&] { ctx.next_read(fw::Time{300}); }), "not read again"));
+    ctx.set_exceptions({3, 1});
+    CHECK(ctx.exceptions().total == 3 && ctx.exceptions().recent == 1);
 }
 
 TEST_CASE(plugin_reads_and_writes) {
@@ -263,7 +269,30 @@ TEST_CASE(plugin_reads_and_writes) {
     CHECK(text.size() == 2 && *text[0] == 6 && text[0].stamp().ns == 42 && *text[1] == 7);
     CHECK(ctx.bytes_written() == 4 && ctx.warnings() == std::vector<std::string>{"negative"});
     CHECK(std::filesystem::file_size(file) == 5);
+    ctx.set_exceptions({2, 2});
+    CHECK(block.later->exceptions().total == 2);  // what keep() gave has it too
     CHECK(has(thrown<std::logic_error>([&] { ctx.target(); }), "set_target() first"));
+    std::filesystem::remove(file);
+
+    // What fw does with the file it writes, without fw
+    const auto content = [&] {
+        std::ifstream in(file);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    std::ofstream(file) << "old";
+    ft::FakePluginContext out("Notes", file.string());
+    out.output() << "new" << 1;
+    CHECK(content() == "old" && out.bytes_written() == 4);
+    out.output() << 2;
+    out.end_output();
+    CHECK(content() == "new12" && out.bytes_written() == 5 && out.reports().empty());
+    CHECK(has(thrown<std::logic_error>([&] { out.output() << 3; }), "after the end"));
+    out.write_file("whole");
+    CHECK(content() == "whole" && out.bytes_written() == 10);
+    CHECK(has(thrown<std::logic_error>([&] { out.keep()->output(); }), "its own threads"));
+    ft::FakePluginContext broken("Notes", file.string() + "/none/x");
+    CHECK(has(thrown<std::runtime_error>([&] { broken.output(); }), "cannot create"));
+    CHECK(has(thrown<std::runtime_error>([&] { broken.write_file("x"); }), "cannot create"));
     std::filesystem::remove(file);
 }
 

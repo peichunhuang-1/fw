@@ -18,6 +18,7 @@
 | `an output is not emitted by any handler` | 加上 `EMITS`，或移除該輸出 |
 | `USES names a port that does not exist in this block` | `USES` 中的名稱拼錯 |
 | `with two or more data handlers, INPUTS holds only latest ports` | 把 `trigger` 埠移到 `ON` |
+| `with two or more ON_SYNC, a SYNC_TIMEOUT comes right after the ON_SYNC whose ports it is for` | 有[幾組 sync](../concepts/algorithm-class.md#幾組-sync) 時，把 `SYNC_TIMEOUT` 移到它所等的 `ON_SYNC` 後面 |
 | `INIT applies to latest ports` | `INIT` 用在非 `latest` 的埠上 |
 | `FW_REENTRANT is only allowed on blocks with a single data handler` | 多個處理函式的 block 不可重入 |
 | `type has no stable type ID` | 缺少 `FW_REGISTER_TYPE` |

@@ -57,7 +57,7 @@ FW_REGISTER_DEVICE(WheelBus,
 - **寫**：每個 `ON((port, T, trigger), fn)` 是它寫的一個通道。值送到時，在送出端的執行緒上**當場**呼叫，不經過佇列（[寫入與讀取](#寫入與讀取)）
 - **開關**：`ON_CONFIGURE` 開連線，可以 `USES` 它的參數（接到 `config://`）；`ON_CLEANUP` 關連線。`ON_ACTIVATE` / `ON_DEACTIVATE` 也可以用
 - `INPUTS` 只能是 latest（參數）。只讀不寫、只寫不讀都可以，至少要有一種
-- `ReadContext`：`now()` 是這次讀取排定的 ROS 時間；資料有限（模擬、讀檔）時呼叫 `eos()`，這次送的照送，之後不再讀
+- `ReadContext`：`now()` 是這次讀取排定的 ROS 時間；資料有限（模擬、讀檔）時呼叫 `eos()`，這次送的照送，之後不再讀；`report()` 與 `exceptions()` 見 [health](health.md)
 - 它的所有呼叫（讀、寫、生命週期）不會同時執行，不必加鎖
 - 不接受：`SAFE_STOP`、`WATCHDOG`、`ON_EMERGENCY`（屬於寫它的致動者）、`RESOURCES`、`ON_PERIOD`、`ON_SYNC`、`ON_EOS`、`CALLS`、`SERVES`、`OPTIONS`；`ON` 不接受 `EMITS`。這些都是編譯錯誤
 

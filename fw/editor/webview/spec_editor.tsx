@@ -16,6 +16,7 @@ import {
   fitHandlers,
   handlerKeyAt,
   handlerRows,
+  handlersToAdd,
   handlerTable,
   operatorHint,
   optionalToUses,
@@ -24,6 +25,7 @@ import {
   renameInHandlers,
   renameInTable,
   toggleCell,
+  toSyncGroup,
   withFileHandlers,
 } from "../shared/spec_handlers";
 import { forgetKinds, leftByKind, switchSpecKind } from "../shared/spec_kind_change";
@@ -68,6 +70,7 @@ import type {
 import { BLOCK_KIND_GROUPS } from "../shared/spec_protocol";
 import type { SpecContext } from "../shared/spec_schema";
 import { canInclude, handlerKinds, kindApplies, kindNote, ownFirst, valueNote } from "../shared/spec_schema";
+import { syncGroups } from "../shared/spec_sync";
 import { TYPE_TAG_LABEL } from "../shared/type_tags";
 import { SourceMark } from "./source_mark";
 import type { TableColumn } from "./spec_handlers_table";
@@ -326,9 +329,12 @@ const SIDES = {
   outputs: { title: "Outputs", word: "output", testId: "out" },
 } as const;
 
-function marksOf(port: Item): string {
+// group: the inputs of its sync group, where the block has several
+function marksOf(port: Item, group?: readonly string[]): string {
+  const others = group?.filter((name) => name !== port.name) ?? [];
   return [
     typeof port.role === "string" ? port.role : "",
+    others.length > 0 ? `with ${others.join(", ")}` : "",
     port.watchdog !== undefined ? "wd" : "",
     port.queue !== undefined ? "q" : "",
     port.init !== undefined ? "init" : "",
@@ -353,7 +359,13 @@ function Pins({
   onMove,
   onRemove,
   onSelect,
-}: PortActions & { list: "inputs" | "outputs"; ports: readonly Item[]; types: readonly SpecTypeRow[] }) {
+  groups,
+}: PortActions & {
+  list: "inputs" | "outputs";
+  ports: readonly Item[];
+  types: readonly SpecTypeRow[];
+  groups?: readonly string[][]; // the block's sync groups, where there are several
+}) {
   const { title, word, testId } = SIDES[list];
   const button = (
     label: string,
@@ -409,7 +421,7 @@ function Pins({
               </div>
               <div className="se-pin-type">
                 {shortTypeLabel(port.type)}
-                {marksOf(port)}
+                {marksOf(port, port.role === "sync" ? groups?.find((g) => g.includes(String(port.name))) : undefined)}
               </div>
             </div>
             <div className="se-pin-controls" onClick={(e) => e.stopPropagation()}>
@@ -879,6 +891,7 @@ function App() {
   const form = activeSpec.form === "class" ? "class" : (ctx.derived?.form?.value ?? "function");
   const forcedBy = ctx.derived?.form?.forced_by ?? null;
   const rows = isBlock && has("handlers") ? handlerRows(activeSpec, known?.table ?? null) : [];
+  const groups = syncGroups(activeSpec);
   const hintOf = (row: HandlerRow) => (editMode ? null : operatorHint(activeSpec, row));
   const signatures = Object.values(derived?.signatures ?? {});
   const answered = known !== null || (checkResult !== null && !checking); // until then, no rows is not that there are none
@@ -897,7 +910,7 @@ function App() {
     setActiveSelection({ kind: "block" });
   };
   const movePort = (list: PortList, index: number, delta: -1 | 1) => {
-    updateActiveSpec((prev) => ({ ...prev, [list]: moveItem(portsOf(prev, list), index, delta) }));
+    updateActiveSpec((prev) => fitHandlers({ ...prev, [list]: moveItem(portsOf(prev, list), index, delta) }));
     setActiveSelection({ kind: SELECTION_OF[list], index: index + delta });
   };
   const renamePort = (list: PortList, index: number, to: string) => {
@@ -1349,7 +1362,13 @@ function App() {
 
                 <div className="se-symbol-body">
                   {has("inputs") && (
-                    <Pins {...portActions} list="inputs" ports={portsOf(activeSpec, "inputs")} types={allTypes} />
+                    <Pins
+                      {...portActions}
+                      list="inputs"
+                      ports={portsOf(activeSpec, "inputs")}
+                      types={allTypes}
+                      groups={groups.length > 1 ? groups : undefined}
+                    />
                   )}
                   <div className="se-symbol-core" onClick={() => setActiveSelection({ kind: "block" })}>
                     <Core ctx={ctx} types={allTypes} />
@@ -1387,7 +1406,7 @@ function App() {
                   rows={rows}
                   brought={bringsHandler(activeSpec)}
                   hintOf={hintOf}
-                  canAdd={known?.table.canAdd ?? []}
+                  canAdd={handlersToAdd(activeSpec, known?.table.canAdd ?? [])}
                   columns={columns}
                   problems={problems}
                   schema={schema}
@@ -1397,9 +1416,9 @@ function App() {
                   onToggle={(row, port, mark) =>
                     changeHandlers((prev, table) => toggleCell(prev, table, row, port, mark))
                   }
-                  onAdd={(handlerKind) => {
-                    changeHandlers((prev, table) => addHandler(prev, table, handlerKind));
-                    setActiveSelection({ kind: "handler", key: handlerKind });
+                  onAdd={(key) => {
+                    changeHandlers((prev, table) => addHandler(prev, table, key));
+                    setActiveSelection({ kind: "handler", key });
                   }}
                   onRemove={(row) => {
                     changeHandlers((prev, table) => removeHandler(prev, table, row));
@@ -1633,6 +1652,7 @@ function App() {
             onChangeHandler={(row: HandlerRow, change) =>
               changeHandlers((prev, table) => changeHandler(prev, table, row, change))
             }
+            onSyncGroup={(port, group) => changeHandlers((prev, table) => toSyncGroup(prev, table, port, group))}
             onNewType={openSubView}
           />
         </aside>

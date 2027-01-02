@@ -62,7 +62,7 @@ Every input port declares a trigger policy, which decides whether the handler ru
 |---|---|
 | `trigger` | The data is queued and the handler runs |
 | `latest` | The handler does not run; only the newest value is kept, to be read when the handler runs |
-| `sync` | The data is matched by timestamp with the other `sync` ports; the handler runs once a complete set is available |
+| `sync` | The data is matched by timestamp with the other `sync` ports of its group (all of them, unless the block has [several groups](algorithm-class.md#several-sync-groups)); the handler runs once a complete set is available |
 
 Besides data, a block can also be triggered by a timer (`PERIOD`). A block can have several trigger sources, in which case each source has its own handler ([Algorithm: class form](algorithm-class.md)).
 
@@ -88,7 +88,7 @@ A block that needs internal parallelism declares the number of threads it needs 
 
 The framework catches exceptions thrown by handlers. That execution is skipped, the block's health becomes degraded, and the next data is processed as usual; the process does not exit. The status recovers automatically once a statistics window passes without another exception.
 
-The framework never decides that a block is broken because of how many exceptions it threw; that judgment belongs to the developer. A handler can report it explicitly with `ctx.report(fw::Health::error, "reason")`, and the graph file's `on_error` then specifies whether to report it, restart the block, or stop the whole box ([Graph file](../reference/graph-file.md)).
+The framework never decides that a block is broken because of how many exceptions it threw; that judgment belongs to the developer. A handler can report it explicitly with `ctx.report(fw::Health::error, "reason")`, also by the count that `ctx.exceptions()` gives ([Deciding by the number of exceptions](health.md#deciding-by-the-number-of-exceptions)), and the graph file's `on_error` then specifies whether to report it, restart the block, or stop the whole box ([Graph file](../reference/graph-file.md)).
 
 For the sources of health status, `input_timeout`, `/diagnostics` and `on_error`, see [Health and error handling](health.md).
 

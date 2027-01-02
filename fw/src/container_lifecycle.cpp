@@ -183,7 +183,9 @@ bool Container::Core::run_plugins(HandlerKind kind) {
         std::string why;
         try {
             std::lock_guard<std::mutex> pl(b.plugin_mu);
+            if (kind == HandlerKind::activate) b.output.start_over();
             b.plugin->call(kind, ctx);
+            output_written(b);
         } catch (const std::exception& e) { why = e.what(); } catch (...) {
             why = "a non-standard exception";
         }
@@ -191,6 +193,7 @@ bool Container::Core::run_plugins(HandlerKind kind) {
             for (std::size_t j = 0; j < b.desc->outputs.size(); ++j)
                 if (b.desc->outputs[j].guaranteed && !b.plugin_sent[j])
                     why = "output '" + b.desc->outputs[j].name + "' is GUARANTEED but its ON_CONFIGURE sent no value";
+        if (kind == HandlerKind::cleanup) end_output(b, why.empty());
         if (why.empty()) continue;
         ok = false;
         const char* when = kind == HandlerKind::configure    ? "configure"
@@ -201,6 +204,24 @@ bool Container::Core::run_plugins(HandlerKind kind) {
         set_health(b, HealthSource::lifecycle, Health::error, std::string(when) + ": " + why);
     }
     return ok;
+}
+
+// After a callback that may have written to ctx.output(); plugin_mu held
+void Container::Core::output_written(BlockRt& b) {
+    if (const std::size_t n = b.output.take_written()) b.bytes_written.add(n);
+    if (std::string why = b.output.take_failure(); !why.empty())
+        set_health(b, HealthSource::report, Health::error, std::move(why));
+}
+
+// The plugin has written its last: its file gets its name. complete: the callback that ends it did not throw
+void Container::Core::end_output(BlockRt& b, bool complete) {
+    std::string why;
+    {
+        std::lock_guard<std::mutex> pl(b.plugin_mu);
+        b.output_open = false;
+        why = b.output.end(complete);
+    }
+    if (!why.empty()) set_health(b, HealthSource::report, Health::error, std::move(why));
 }
 
 // Hot reload: the files of plugins with ON_FILE_CHANGED, watched from configure to cleanup. The watch starts
@@ -266,6 +287,7 @@ void Container::Core::file_changed(const std::string& path) {
         try {
             std::lock_guard<std::mutex> pl(b.plugin_mu);
             b.plugin->file_changed(ctx);
+            output_written(b);
         } catch (const std::exception& e) {
             set_health(b, HealthSource::lifecycle, Health::error, std::string("ON_FILE_CHANGED threw: ") + e.what());
         }

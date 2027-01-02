@@ -57,7 +57,7 @@ FW_REGISTER_DEVICE(WheelBus,
 - **Writes**: each `ON((port, T, trigger), fn)` is one channel it writes. A value sent to it is written **at once**, on the sender's thread, without a queue ([Writes and reads](#writes-and-reads))
 - **Open and close**: `ON_CONFIGURE` opens the connection and may `USES` its parameters (connected to `config://`); `ON_CLEANUP` closes it. `ON_ACTIVATE` / `ON_DEACTIVATE` may be used too
 - Its `INPUTS` are latest only (its parameters). A device may only read, only write, or both
-- `ReadContext`: `now()` is the ROS time this read was due; when its data is finite (a simulation, a file) it calls `eos()`: what it sent this time is sent, and it is not read again
+- `ReadContext`: `now()` is the ROS time this read was due; when its data is finite (a simulation, a file) it calls `eos()`: what it sent this time is sent, and it is not read again; for `report()` and `exceptions()` see [health](health.md)
 - None of its calls (reads, writes, lifecycle) overlap, so it needs no lock
 - Not accepted: `SAFE_STOP`, `WATCHDOG` and `ON_EMERGENCY` (they belong to the actuator that writes it), `RESOURCES`, `ON_PERIOD`, `ON_SYNC`, `ON_EOS`, `CALLS`, `SERVES`, `OPTIONS`; `ON` takes no `EMITS`. Each is a compile error
 

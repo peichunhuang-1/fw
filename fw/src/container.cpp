@@ -401,10 +401,10 @@ Result Container::activate() {
                 std::lock_guard<std::mutex> sl(bp->sim_state->mu);
                 for (auto& m : bp->sim_state->latest) m.reset();
             }
-            if (bp->sync) {
-                bp->sync->formed = false;
-                bp->sync->lost_unformed = false;
-                bp->sync->no_group_warned = false;
+            for (auto& s : bp->syncs) {
+                s->formed = false;
+                s->lost_unformed = false;
+                s->no_group_warned = false;
             }
         }
         for (auto& bp : c.blocks) {
@@ -532,7 +532,7 @@ Result Container::deactivate() {
         // (a) sync groups
         bool sync_ran = false;
         for (auto& bp : c.blocks) {
-            if (!bp->sync) continue;
+            if (bp->syncs.empty()) continue;
             bool runnable;
             {
                 std::lock_guard<std::mutex> blk(bp->mu);
@@ -1538,9 +1538,9 @@ BoxStats Container::stats() const {
                                in.sync_unmatched.get(), in.sync_out_of_order.get()});
         }
         if (bp->is_driver()) continue;
-        if (bp->sync)
-            s.syncs.push_back({bp->name, bp->sync->groups.get(), bp->sync->timeouts.get(),
-                               bp->sync->ready_dropped.get(), bp->sync->span.snapshot()});
+        for (const auto& g : bp->syncs)
+            s.syncs.push_back({bp->name, bp->desc->handlers[g->handler].name, g->groups.get(), g->timeouts.get(),
+                               g->ready_dropped.get(), g->span.snapshot()});
         for (std::size_t k = 0; k < bp->calls.size(); ++k) {
             const auto& cr = bp->calls[k];
             s.calls.push_back({bp->name, bp->desc->calls[k].name, cr.sent.get(), cr.ok.get(), cr.failed.get(),
@@ -1550,7 +1550,8 @@ BoxStats Container::stats() const {
         if (bp->writer) {  // a plugin's writes
             PluginWriteStats pw;
             pw.block = bp->name;
-            for (const auto& hr : bp->h) pw.writes += hr.calls.get();
+            for (const auto& hr : bp->h)
+                if (hr.d->kind != HandlerKind::eos) pw.writes += hr.calls.get();
             for (std::size_t i = 0; i < bp->n_in; ++i) pw.dropped += bp->in[i].dropped.get();
             pw.bytes = bp->bytes_written.get();
             pw.write = bp->write_time.snapshot();

@@ -8,7 +8,7 @@ namespace fw {
 
 // A leaf threw: the block's exceptions health, as a handler's
 void Container::Core::note_failure(BlockRt& b, const std::string& what) {
-    b.exceptions_in_window.fetch_add(1);
+    b.exceptions.add();
     {
         std::lock_guard<std::mutex> lk(b.health_write_mu);
         b.last_exception = what;
@@ -55,7 +55,7 @@ void Container::Core::tree_run(Work& w) {
         } else {
             if (w.port && *w.port < b.n_in) bt.exec->set_input(*w.port, w.trig);
             for (std::size_t k = 0; k < w.group.size(); ++k)
-                if (w.group[k]) bt.exec->set_input(b.sync->ports[k], w.group[k]);
+                if (w.group[k]) bt.exec->set_input(b.h[w.h].sync->ports[k], w.group[k]);
             if (back) bt.exec->clock_reset(clock->now());
             bt.exec->tick(stamp);
         }

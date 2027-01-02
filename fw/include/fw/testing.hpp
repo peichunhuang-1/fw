@@ -85,8 +85,10 @@ public:
         return out;
     }
     const std::vector<Report>& reports() const { return reports_; }
+    void set_exceptions(ExceptionCount n) { exceptions_ = n; }  // what ctx.exceptions() gives; 0 without it
 
     void report(Health h, std::string message) override { reports_.push_back({h, std::move(message)}); }
+    ExceptionCount exceptions() const override { return exceptions_; }
     std::size_t threads() const override { return block_.options.threads; }
     // In the ranges fw would give the block's threads, one after the other on this thread
     void parallel_chunks(std::size_t begin, std::size_t end, std::size_t grain,
@@ -104,6 +106,7 @@ private:
     bool in_parallel_ = false;
     std::vector<std::vector<AnyMsg>> calls_;
     std::vector<Report> reports_;
+    ExceptionCount exceptions_;
 };
 
 // The fw::DriverContext of a driver. Its time starts at 0 and moves only when the driver sleeps. Safe from several
@@ -180,6 +183,7 @@ public:
     }
     bool ended() const { return inv.eos; }  // it called eos()
     const std::vector<Report>& reports() const { return health.reports(); }
+    void set_exceptions(ExceptionCount n) { health.set_exceptions(n); }
 
 private:
     void collect();
@@ -197,6 +201,7 @@ public:
     void set_now(Time now);
     void set_target(InputPortDesc target);
     void set_source(std::size_t input, Source source);
+    void set_exceptions(ExceptionCount n);
     template <class T>
     void set_params(T value) {
         testing::detail::check_params(descriptor(), type_id<T>());
@@ -210,7 +215,10 @@ public:
     }
     std::vector<Report> reports() const;
     std::vector<std::string> warnings() const;
-    std::size_t bytes_written() const;  // the sum of wrote()
+    std::size_t bytes_written() const;  // what it wrote to output() and write_file(), and the sum of wrote()
+    // What fw does once ON_EOS, or ON_CLEANUP, has returned: the file written to output() gets its name. A file that is
+    // not complete is reported, as in a graph
+    void end_output();
 
     const std::string& uri() const override;
     const std::string& path() const override;
@@ -219,6 +227,9 @@ public:
     const InputPortDesc& target() const override;
     const std::string& root() const override;
     void report(Health h, std::string message) override;
+    ExceptionCount exceptions() const override;
+    std::ostream& output() override;
+    void write_file(std::string_view content) override;
     void wrote(std::size_t bytes) override;
     Source source(std::size_t input) const override;
     Time now() const override;
@@ -231,10 +242,12 @@ protected:
 
 private:
     struct State;
-    explicit FakePluginContext(std::shared_ptr<State> s) : s_(std::move(s)) {}
+    explicit FakePluginContext(std::shared_ptr<State> s) : s_(std::move(s)), kept_(true) {}
+    void in_callback(const char* what) const;
     const detail::Sent& sent_() const;
     void set_params_any(AnyMsg m);
     std::shared_ptr<State> s_;  // shared with what keep() gave
+    bool kept_ = false;
 };
 
 // The reply a handler of a CALLS port gets: FakeReply<Srv>(request, response), or how the call failed

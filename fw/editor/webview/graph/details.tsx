@@ -18,6 +18,7 @@ import type {
   HardwareField as HardwareFieldView,
   RosName,
   SimPort,
+  SyncWay,
   TapKind,
 } from "../../shared/protocol";
 import type { InputQueue, QueuePolicy } from "../../shared/queues";
@@ -27,6 +28,7 @@ import type { Durability, Reliability, RosStamp, RosTopic, TopicChange } from ".
 import { STAMPS } from "../../shared/ros_topics";
 import {
   blockSettings,
+  durationText,
   inputSettings,
   LINKS,
   restartsOf,
@@ -651,7 +653,7 @@ function BlockInputs({ block }: { block: GraphBlock }) {
               at={`${block.id}.${p.name}`}
               title={
                 p.trigger === "sync"
-                  ? "How many items wait for the ones they match; the least depth among the sync inputs counts for them all"
+                  ? "How many items wait for the ones they match; the least depth among the sync inputs of its group counts for them all"
                   : "How many items wait for the handler"
               }
               queue={p.queue}
@@ -1390,6 +1392,14 @@ function withoutHandlers(block: GraphBlock): string {
   return "No handlers known: is it in the manifest?";
 }
 
+// What a handler does with its sync group: the label and the words
+function syncInWords(way: SyncWay): [string, string] {
+  if ("timeoutNs" in way) return ["waits", `${durationText(way.timeoutNs)} for a group, then takes what has come`];
+  if (way.exact) return ["pairs", "equal stamps"];
+  const apart = way.slopNs === null ? "" : `, at most ${durationText(way.slopNs)} apart`;
+  return ["pairs", `the closest stamps${apart}`];
+}
+
 export function Details({ block }: { block: GraphBlock }) {
   const list = (label: string, items: string[]) =>
     items.length > 0 ? (
@@ -1419,11 +1429,13 @@ export function Details({ block }: { block: GraphBlock }) {
       <BlockFileTaps block={block} />
       {block.handlers.length === 0 && <div className="block-type">{withoutHandlers(block)}</div>}
       {block.handlers.map((h) => (
-        <div className="details-handler" key={h.name}>
+        <div className="details-handler" data-handler={h.name} key={h.name}>
           <div className="details-name">
-            {h.name} <span className="block-type">{h.kind}</span>
+            {h.name}{" "}
+            <span className="block-type">{h.sync ? ("timeoutNs" in h.sync ? "sync_timeout" : "sync") : h.kind}</span>
           </div>
           {list("triggers", h.triggers)}
+          {h.sync && list(syncInWords(h.sync)[0], [syncInWords(h.sync)[1]])}
           {list(
             "USES",
             h.uses.map((u) => (u.optional ? `${u.port} (optional)` : u.port)),

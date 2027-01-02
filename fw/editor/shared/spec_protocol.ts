@@ -4,7 +4,7 @@ import type { FilePlugin } from "./input_source";
 import type { PortList } from "./spec_model";
 
 export const SPEC_MAJOR = 1;
-export const SPEC_MINOR = 3;
+export const SPEC_MINOR = 4;
 export const SPEC_VERSION = `${SPEC_MAJOR}.${SPEC_MINOR}`;
 
 export const BLOCK_KINDS = [

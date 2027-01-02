@@ -45,6 +45,8 @@
          "cmd"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [
@@ -61,6 +63,8 @@
         "kind": "safe_stop",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [
@@ -109,6 +113,8 @@
         "kind": "period",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": {
          "period_ns": 5000000,
          "catchup": false
@@ -177,6 +183,8 @@
          "x"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],
@@ -193,6 +201,8 @@
         "kind": "reply",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],
@@ -299,6 +309,8 @@
          "cmd"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [
@@ -317,6 +329,8 @@
          "estop"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],
@@ -331,6 +345,8 @@
         "kind": "safe_stop",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [
@@ -408,6 +424,8 @@
          "x"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [
          {
@@ -508,6 +526,8 @@
          "cmd"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [
@@ -524,6 +544,8 @@
         "kind": "safe_stop",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [
@@ -599,6 +621,8 @@
         "kind": "period",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": {
          "period_ns": 20000000,
          "catchup": false
@@ -625,6 +649,8 @@
          "cmd"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],
@@ -693,6 +719,8 @@
          "b"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],
@@ -750,6 +778,8 @@
          "x"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],
@@ -804,6 +834,8 @@
          "x"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],
@@ -857,6 +889,8 @@
         "kind": "period",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": {
          "period_ns": 5000000,
          "catchup": false
@@ -909,6 +943,8 @@
         "kind": "period",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": {
          "period_ns": 5000000,
          "catchup": false
@@ -974,6 +1010,8 @@
         "kind": "period",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": {
          "period_ns": 20000000,
          "catchup": false
@@ -995,6 +1033,8 @@
          "cmd"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],
@@ -1040,6 +1080,8 @@
         "kind": "serve",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],
@@ -1094,6 +1136,8 @@
          "x"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],
@@ -1140,6 +1184,8 @@
         "kind": "period",
         "triggers": [],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": {
          "period_ns": 20000000,
          "catchup": false
@@ -1213,6 +1259,8 @@
          "b"
         ],
         "sync_timeout_ns": null,
+        "sync_exact": false,
+        "sync_slop_ns": null,
         "period": null,
         "uses": [],
         "emits": [],

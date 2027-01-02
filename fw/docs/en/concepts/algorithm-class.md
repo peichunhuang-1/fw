@@ -182,3 +182,32 @@ FW_REGISTER_ALGORITHM_CLASS(PairBlock,
 ```
 
 Ports inside `ON_SYNC` need no `sync`, but the whole group is wrapped in one more pair of parentheses. Without `SYNC_TIMEOUT` there is no timeout; unmatched data is discarded according to the queue policy and counted in the statistics.
+
+### Several sync groups
+
+A block can have several `ON_SYNC` clauses. Each is a group of its own, with its own matching, queues, timeout and statistics:
+
+```cpp
+class StereoOdometry {
+public:
+    void on_images(const fw::Image& left, const fw::Image& right, fw::Optional<Pose>& pose);
+    void on_wheels(const Wheel& wheel, const Gyro& gyro, fw::Optional<Pose>& pose);
+    void on_still(fw::Optional<const Wheel&> wheel, fw::Optional<const Gyro&> gyro);
+
+private:
+    Filter filter_;   // one state, updated by both groups
+};
+
+FW_REGISTER_ALGORITHM_CLASS(StereoOdometry,
+    OUTPUTS(("pose", Pose)),
+    ON_SYNC((("left", fw::Image), ("right", fw::Image)), &StereoOdometry::on_images, EMITS("pose"), SYNC_EXACT),
+    ON_SYNC((("wheel", Wheel), ("gyro", Gyro)), &StereoOdometry::on_wheels, EMITS("pose"), SYNC_SLOP(5ms)),
+    SYNC_TIMEOUT(200ms, &StereoOdometry::on_still));
+```
+
+- Each group can give its own `SYNC_EXACT` or `SYNC_SLOP(t)` in its `ON_SYNC`. A group that gives neither uses the one in `OPTIONS`; with none there either, matching is approximate with no limit.
+- With two or more `ON_SYNC` clauses, a `SYNC_TIMEOUT` comes right after the `ON_SYNC` whose group it waits for. A group without one never times out.
+- A port belongs to one group: a value is matched once.
+- Whichever group is complete first is handled first, and one handler runs at a time, so member variables need no lock.
+
+Write a block this way when both groups update **the same state**: the filter above is updated in the order in which the two kinds of pairs become complete. Split into two blocks, the state would have to be a shared resource, and scheduling would decide the order of the updates. When the groups share no state, two blocks are simpler and can run at the same time.

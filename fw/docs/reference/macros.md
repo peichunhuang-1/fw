@@ -40,7 +40,8 @@ FW_ENUM(T, "pkg/Name", NAME, NAME, ...)
 | `PERIOD` | ✓ | ✓（單一處理函式） | | | ✓（group 外讀取的預設週期） |
 | `PARAMS` | | | ✓ | ✓ | |
 | `ON`、`ON_EOS`、生命週期回呼 | | ✓ | | ✓（不接受 `USES`、`EMITS`） | `ON`（它寫的通道，不接受 `EMITS`）、生命週期回呼 |
-| `ON_SYNC`、`SYNC_TIMEOUT`、`ON_PERIOD` | | ✓ | | | |
+| `ON_SYNC`、`SYNC_TIMEOUT` | | ✓（可以有[幾組](../concepts/algorithm-class.md#幾組-sync)） | | | |
+| `ON_PERIOD` | | ✓ | | | |
 | `CALLS` | | ✓ | | | |
 | `SERVES` | | ✓ | | ✓ | |
 | `PREFIX`、`ONE_INSTANCE`、`ON_FILE_CHANGED` | | | | ✓ | |

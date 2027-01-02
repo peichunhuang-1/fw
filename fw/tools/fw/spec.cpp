@@ -1,4 +1,4 @@
-// fw spec, and fw scaffold --spec: fw_spec 1.3, docs/plans/2026-11-30-plan-block-editor-spec.md.
+// fw spec, and fw scaffold --spec: fw_spec 1.4, docs/plans/2026-11-30-plan-block-editor-spec.md.
 //
 //   fw spec schema [--json]
 //       What a spec may say: each kind's keys and what each is in the registration.
@@ -215,7 +215,7 @@ bool is_block_kind(const std::string& k) {
 bool is_bt_kind(const std::string& k) { return k == "bt_action" || k == "bt_stateful" || k == "bt_condition"; }
 
 namespace {
-constexpr const char* kVersion = "1.3";
+constexpr const char* kVersion = "1.4";
 const std::vector<std::string> kKinds = {
     "algorithm", "bt_action", "bt_stateful", "bt_condition", "device",         "driver",          "mcap_driver",
     "fs_plugin", "ros_input", "ros_output",  "tf_output",    "ros_service_in", "ros_service_out", "params",
@@ -349,13 +349,19 @@ const Key kKeys[] = {
      "ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, ON_EMERGENCY, SAFE_STOP, ON_READ, ON_TICK, ON_START, ON_RUNNING, ON_HALTED, ON_FILE_CHANGED",
      "what runs it", true},
     {"handler", "method", "string", "", "&Cls::method", "the member function", false},
-    {"handler", "triggers", "strings", "", "the ports that run it", "the trigger port, or the sync group", false,
+    {"handler", "triggers", "strings", "", "the ports that run it",
+     "the trigger port, or the sync inputs of its group; a block may have several groups (1.4)", false,
      "kind=data|sync|sync_timeout|emergency"},
     {"handler", "period", "duration", "algorithm", "ON_PERIOD(t, ...)", "its timer", false, "kind=period"},
     {"handler", "catchup", "boolean", "algorithm", "catchup", "a missed period is run, not skipped", false,
      "kind=period"},
     {"handler", "timeout", "duration", "algorithm", "SYNC_TIMEOUT(t, ...)", "how long a sync group waits", false,
      "kind=sync_timeout"},
+    {"handler", "sync_exact", "boolean", "algorithm", "SYNC_EXACT",
+     "this group pairs equal times only; not given: as the options say (1.4)", false, "kind=sync"},
+    {"handler", "sync_slop", "duration", "algorithm", "SYNC_SLOP(t)",
+     "the widest span this group pairs; not given: as the options say (1.4)", false, "kind=sync;sync_exact=!true", "",
+     "sync_exact=sync_exact pairs equal times only: there is no slop"},
     {"handler", "uses", "array:use", "", "USES(...)", "the latest inputs, resources and call ports it uses", false},
     {"handler", "emits", "strings", "", "EMITS(...)", "the outputs it may send", false},
     {"handler", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning",
@@ -374,10 +380,11 @@ const Key kKeys[] = {
     {"options", "reentrant", "boolean", "algorithm", "FW_REENTRANT", "it may run more than once at a time", false},
     {"options", "restart_process", "boolean", "algorithm", "RESTART_PROCESS", "a restart restarts the whole process",
      false},
-    {"options", "sync_exact", "boolean", "algorithm", "SYNC_EXACT", "a sync group pairs equal times only", false,
-     "/inputs/*/role=sync"},
-    {"options", "sync_slop", "duration", "algorithm", "SYNC_SLOP(t)", "the widest span a sync group pairs", false,
-     "/inputs/*/role=sync;sync_exact=!true", "", "sync_exact=sync_exact pairs equal times only: there is no slop"},
+    {"options", "sync_exact", "boolean", "algorithm", "SYNC_EXACT",
+     "every sync group pairs equal times only, but one that says its own", false, "/inputs/*/role=sync"},
+    {"options", "sync_slop", "duration", "algorithm", "SYNC_SLOP(t)",
+     "the widest span each sync group pairs, but one that says its own", false, "/inputs/*/role=sync;sync_exact=!true",
+     "", "sync_exact=sync_exact pairs equal times only: there is no slop"},
     {"options", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning",
      false},
 
@@ -455,7 +462,7 @@ const Value kValues[] = {
     {"spec", "tile", "unchecked", "you vouch for it: a tile is only ever replaced whole"},
     {"input", "role", "trigger", "each new value runs a handler", "algorithm,device"},
     {"input", "role", "latest", "the newest value, read when a handler runs"},
-    {"input", "role", "sync", "paired with the other sync inputs by time stamp", "algorithm"},
+    {"input", "role", "sync", "paired with the other sync inputs of its group by time stamp", "algorithm"},
     {"input", "role", "inout", "read and written: a key of the behavior tree", "bt_action,bt_stateful"},
     {"resource", "type", "fw/File", "a file that a library reads and writes itself"},
     {"resource", "access", "read", "shared with other readers"},
@@ -464,8 +471,8 @@ const Value kValues[] = {
     {"resource", "access", "read_write", "a file, read and written", "algorithm,bt_action,bt_stateful",
      "type/id=fw/File", "type/id=for a fw/File only: a shared resource is read or write"},
     {"handler", "kind", "data", "a trigger input has a new value"},
-    {"handler", "kind", "sync", "the sync inputs have values of one time"},
-    {"handler", "kind", "sync_timeout", "the sync inputs did not pair in time"},
+    {"handler", "kind", "sync", "the sync inputs of its group have values of one time"},
+    {"handler", "kind", "sync_timeout", "the sync inputs of its group did not pair in time"},
     {"handler", "kind", "period", "the block's period has passed"},
     {"handler", "kind", "eos", "the data has ended: what to send last"},
     {"handler", "kind", "configure", "once, before the data flows: load, open, allocate"},
@@ -876,9 +883,9 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
         }))
         return false;
     // Handlers: written as given; what one leaves out is none, but a method it does not name
-    // is fw's, and a sync handler's triggers are the sync group. fw writes its own for each start source none of them
-    // takes (scaffold_block). An emergency handler also says which input is the emergency's, and a period handler a
-    // class's timer.
+    // is fw's, and a sync handler with no triggers pairs the sync inputs no other one names. fw writes its own for each
+    // start source none of them takes (scaffold_block). An emergency handler also says which input is the emergency's,
+    // and a period handler a class's timer.
     static const std::vector<std::string> handler_kinds = {
         "data",       "sync",    "sync_timeout", "period", "eos",         "configure", "activate",
         "deactivate", "cleanup", "reply",        "serve",  "emergency",   "safe_stop", "read",
@@ -946,6 +953,13 @@ bool read_block(Reader& rd, const Json& doc, BlockRequest& r) {
             } else if (v.kind == "sync_timeout") {
                 return rd.fail(at, "a sync_timeout handler gives its timeout");
             }
+            for (const char* key : {"sync_exact", "sync_slop"})
+                if (has(h, key) && v.kind != "sync")
+                    return rd.fail(at + "/" + key, "how inputs pair is a sync handler's (ON_SYNC), or the options'");
+            if (has(h, "sync_exact") && !rd.boolean(member(h, "sync_exact"), at + "/sync_exact", v.sync_exact))
+                return false;
+            if (has(h, "sync_slop") && !rd.duration(member(h, "sync_slop"), at + "/sync_slop", v.sync_slop))
+                return false;
             if (has(h, "max_wait")) {
                 if (v.kind != "data" && v.kind != "sync" && v.kind != "reply" && v.kind != "serve")
                     return rd.fail(at + "/max_wait",
@@ -1427,6 +1441,8 @@ std::string handler_keys(const ViewHandler& h) {
            (h.emits.empty() ? "" : ",\"emits\":" + strings_json(h.emits)) +
            (h.period.empty() ? "" : ",\"period\":" + duration_json(h.period)) + (h.catchup ? ",\"catchup\":true" : "") +
            (h.timeout.empty() ? "" : ",\"timeout\":" + duration_json(h.timeout)) +
+           (h.sync_exact ? ",\"sync_exact\":true" : "") +
+           (h.sync_slop.empty() ? "" : ",\"sync_slop\":" + duration_json(h.sync_slop)) +
            (h.max_wait.empty() ? "" : ",\"max_wait\":" + wait(h.max_wait)) +
            (h.call.empty() ? "" : ",\"call\":" + json_string(h.call)) +
            (h.serve.empty() ? "" : ",\"serve\":" + json_string(h.serve));
@@ -1469,11 +1485,12 @@ std::vector<MatrixRow> matrix_rows(const BlockRequest& r, const SpecView& v, boo
                                            [](const ScaffoldPort& o) { return o.role == "device"; });
     const std::vector<ViewHandler> own = derived_handlers(r, actuator, r.period_cpp);
     for (const auto& h : r.handlers) {
-        // An emergency handler, and SAFE_STOP with no output that writes a device, are the spec's own
-        const bool always = h.kind != "emergency" && (h.kind != "safe_stop" || writes_device) &&
-                            !is_lifecycle(h.kind) && std::any_of(own.begin(), own.end(), [&](const ViewHandler& o) {
-                                return same_source(o, h);
-                            });
+        // An emergency handler, and SAFE_STOP with no output that writes a device, are the spec's own. A sync input
+        // left without a handler gets fw's
+        const bool always = h.kind == "sync" || (h.kind != "emergency" && (h.kind != "safe_stop" || writes_device) &&
+                                                 !is_lifecycle(h.kind) &&
+                                                 std::any_of(own.begin(), own.end(),
+                                                             [&](const ViewHandler& o) { return same_source(o, h); }));
         rows.push_back({h, always});
     }
     return rows;
@@ -1485,15 +1502,21 @@ std::vector<std::string> can_add(const BlockRequest& r, bool actuator) {
         return std::any_of(r.handlers.begin(), r.handlers.end(), [&](const ViewHandler& h) { return h.kind == kind; });
     };
     const auto syncs = port_names(r.inputs, "sync");
+    const auto handlers_of = [&](const char* kind) {
+        return std::count_if(r.handlers.begin(), r.handlers.end(),
+                             [&](const ViewHandler& h) { return h.kind == kind; });
+    };
     const auto commands = std::count_if(r.inputs.begin(), r.inputs.end(),
                                         [](const ScaffoldPort& i) { return i.role.empty() || i.role == "trigger"; });
     std::vector<std::string> kinds;
     for (const auto& k : handler_kinds(r.kind, actuator)) {
-        const bool can = k == "sync_timeout" ? !syncs.empty()
+        const bool can = k == "sync_timeout" ? !syncs.empty()  // one for each group
                          : k == "eos"        ? r.kind != "fs_plugin" || !r.inputs.empty() || !r.serves.empty()
                          : k == "emergency"  ? commands > 1  // one input stops it, another commands it
                                              : is_lifecycle(k) || k == "file_changed";
-        if (can && !has(k.c_str())) kinds.push_back(k);
+        const bool all = k == "sync_timeout" ? handlers_of("sync_timeout") >= std::max<long>(1, handlers_of("sync"))
+                                             : has(k.c_str());
+        if (can && !all) kinds.push_back(k);
     }
     // SAFE_STOP makes an algorithm one that writes a device: its commands start it, and it has no eos
     if (r.kind == "algorithm" && !actuator && commands > 0 && syncs.empty() && !has("eos"))
@@ -1652,7 +1675,7 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
     auto handler = [&](const std::string& name, const std::string& kind, const std::vector<std::string>& triggers,
                        const std::vector<ViewUse>& uses, const std::vector<std::string>& emits,
                        const std::string& period, bool catchup, const std::string& timeout, bool emergency,
-                       const std::string& call, const std::string& serve) {
+                       const std::string& call, const std::string& serve, bool exact, const std::string& slop) {
         std::vector<std::string> in, res, called;
         for (const auto& u : uses) {
             if (const ViewPort* p = find(v.inputs, u.port))
@@ -1661,15 +1684,16 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
             else if (find(v.resources, u.port)) res.push_back(u.port);
             else called.push_back(u.port);
         }
-        handlers.push_back(
-            "{\"name\":" + json_string(name) + ",\"kind\":\"" + kind + "\",\"triggers\":" + strings_json(triggers) +
-            ",\"sync_timeout_ns\":" + wait_json(timeout) + ",\"period\":" +
-            (period.empty() ? std::string("null")
-                            : "{\"period_ns\":" + wait_json(period) + ",\"catchup\":" + b(catchup) + "}") +
-            ",\"uses\":[" + joined(in, ",") + "],\"emits\":" + strings_json(emits) +
-            ",\"calls\":" + strings_json(called) + ",\"resources\":" + strings_json(res) +
-            ",\"call_port\":" + (call.empty() ? "null" : json_string(call)) + ",\"serve_port\":" +
-            (serve.empty() ? "null" : json_string(serve)) + ",\"emergency\":" + b(emergency) + "}");
+        handlers.push_back("{\"name\":" + json_string(name) + ",\"kind\":\"" + kind +
+                           "\",\"triggers\":" + strings_json(triggers) + ",\"sync_timeout_ns\":" + wait_json(timeout) +
+                           ",\"sync_exact\":" + b(exact) + ",\"sync_slop_ns\":" + wait_json(slop) + ",\"period\":" +
+                           (period.empty()
+                                ? std::string("null")
+                                : "{\"period_ns\":" + wait_json(period) + ",\"catchup\":" + b(catchup) + "}") +
+                           ",\"uses\":[" + joined(in, ",") + "],\"emits\":" + strings_json(emits) +
+                           ",\"calls\":" + strings_json(called) + ",\"resources\":" + strings_json(res) +
+                           ",\"call_port\":" + (call.empty() ? "null" : json_string(call)) + ",\"serve_port\":" +
+                           (serve.empty() ? "null" : json_string(serve)) + ",\"emergency\":" + b(emergency) + "}");
     };
     static const std::map<std::string, std::string> kinds = {{"data", "data"},
                                                              {"sync", "data"},
@@ -1703,13 +1727,18 @@ std::string manifest_view(const SpecView& v, bool call_operator) {
         // SAFE_STOP sends what writes a device; a device's read sends every output (no EMITS)
         const auto& emits = h.kind == "safe_stop" ? devices : h.kind == "read" ? outputs : h.emits;
         const auto& triggers = h.kind == "sync" && h.triggers.empty() ? syncs : h.triggers;
+        // How a group pairs: its own, else the block's
+        const bool pairs = h.kind == "sync", own = h.sync_exact || !h.sync_slop.empty();
         handler(h.method, kind->second, triggers, h.uses, emits,
                 h.kind == "period" ? h.period
                 : h.kind == "read" ? v.period
                                    : "",
                 h.kind == "period" ? h.catchup : h.kind == "read" && v.period_catchup,
                 h.kind == "sync_timeout" ? h.timeout : "", h.kind == "emergency", h.kind == "reply" ? h.call : "",
-                h.kind == "serve" ? h.serve : "");
+                h.kind == "serve" ? h.serve : "", pairs && (own ? h.sync_exact : v.options.sync_exact),
+                !pairs ? ""
+                : own  ? h.sync_slop
+                       : v.options.sync_slop);
     }
     const auto& o = v.options;
     return "{\"name\":" + json_string(v.name) + ",\"kind\":\"" +
@@ -1881,7 +1910,8 @@ namespace {
 // design. Those that data or the timer starts may call each call port too; in a block nothing else starts, its serve
 // handlers may.
 
-// One for each thing that starts an algorithm by itself: a trigger input, the sync group, the timer
+// One for each thing that starts an algorithm by itself: a trigger input, the sync inputs that no given handler pairs,
+// the timer
 std::vector<ViewHandler> start_handlers(const BlockRequest& r, const std::string& period,
                                         const std::vector<std::string>& uses, const std::vector<std::string>& outputs) {
     std::vector<ViewHandler> out;
@@ -1890,8 +1920,10 @@ std::vector<ViewHandler> start_handlers(const BlockRequest& r, const std::string
     for (const auto& i : r.inputs)
         if (i.role.empty() || i.role == "trigger")
             out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(all), outputs));
-    if (const auto syncs = port_names(r.inputs, "sync"); !syncs.empty())
-        out.push_back(handler("sync", "on_synced", syncs, use_list(all), outputs));
+    if (const auto syncs = unpaired_syncs(r); !syncs.empty()) {
+        out.push_back(handler("sync", "", syncs, use_list(all), outputs));
+        out.back().method = handler_method(r.kind, out.back(), syncs.size() == port_names(r.inputs, "sync").size());
+    }
     if (!period.empty()) {
         out.push_back(handler("period", "on_period", {}, use_list(all), outputs, period));
         out.back().catchup = r.period_catchup;
@@ -1932,14 +1964,27 @@ bool may_call(const std::string& handler_kind) {
     return !is_lifecycle(handler_kind) && handler_kind != "eos" && handler_kind != "safe_stop";
 }
 bool same_source(const ViewHandler& a, const ViewHandler& b) {
-    return a.kind == b.kind && (a.kind != "data" || a.triggers == b.triggers) && a.call == b.call && a.serve == b.serve;
+    const bool by_triggers = a.kind == "data" || a.kind == "sync" || a.kind == "sync_timeout";
+    return a.kind == b.kind && (!by_triggers || a.triggers == b.triggers) && a.call == b.call && a.serve == b.serve;
 }
 
-std::string handler_method(const std::string& block_kind, const ViewHandler& h) {
+std::vector<std::string> unpaired_syncs(const BlockRequest& r) {
+    std::vector<std::string> out;
+    for (const auto& name : port_names(r.inputs, "sync"))
+        if (std::none_of(r.handlers.begin(), r.handlers.end(), [&](const ViewHandler& h) {
+                return h.kind == "sync" && std::find(h.triggers.begin(), h.triggers.end(), name) != h.triggers.end();
+            }))
+            out.push_back(name);
+    return out;
+}
+
+std::string handler_method(const std::string& block_kind, const ViewHandler& h, bool one_group) {
     const std::string& k = h.kind;
     const std::string trigger = h.triggers.empty() ? "" : h.triggers[0];
     if (k == "data") return (block_kind == "device" ? "write_" : "on_") + trigger;
     if (k == "emergency") return "on_" + trigger;
+    if ((k == "sync" || k == "sync_timeout") && !one_group)
+        return "on_" + joined(h.triggers, "_") + (k == "sync" ? "" : "_timeout");
     if (k == "sync") return "on_synced";
     if (k == "reply") return "on_" + h.call + "_reply";
     if (k == "serve") return "on_" + h.serve;

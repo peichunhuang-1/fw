@@ -220,7 +220,7 @@ edges:
   );
   const m = g.blocks.find((b) => b.id === "m")!;
   assert.deepEqual(scaffoldSpec(g, m), {
-    fw_spec: "1.3",
+    fw_spec: "1.4",
     kind: "algorithm",
     name: "gone",
     inputs: [{ name: "image", type: { id: "x/Image" } }, { name: "k" }],
@@ -236,7 +236,7 @@ edges:
       call.blocks.find((b) => b.id === "m")!,
     ),
     {
-      fw_spec: "1.3",
+      fw_spec: "1.4",
       kind: "algorithm",
       name: "gone",
       inputs: [{ name: "plan" }],
@@ -261,7 +261,7 @@ edges:
       dev.blocks.find((b) => b.id === "m")!,
     ),
     {
-      fw_spec: "1.3",
+      fw_spec: "1.4",
       kind: "algorithm",
       name: "gone",
       outputs: [
@@ -270,7 +270,7 @@ edges:
       ],
     },
   );
-  // A driver's wired `params` input maps to top-level `params` rather than `inputs` (fw_spec 1.3 driver schema)
+  // A driver's wired `params` input maps to top-level `params` rather than `inputs` (the driver schema)
   const drv = replaceGraph(
     HEAD +
       "      p: { driver: cam_live }\n      d: { driver: my_drv }\n      s: { algorithm: sink }\nedges:\n  - p.image -> d.params\n  - d.out -> s.image\n",
@@ -281,7 +281,7 @@ edges:
       drv.blocks.find((b) => b.id === "d")!,
     ),
     {
-      fw_spec: "1.3",
+      fw_spec: "1.4",
       kind: "driver",
       name: "my_drv",
       params: { id: "x/Image" },

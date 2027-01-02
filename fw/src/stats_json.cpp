@@ -75,6 +75,7 @@ std::string stats_json(const BoxStats& b) {
     o.raw("syncs", list(b.syncs, [](const SyncStats& s) {
               return Obj()
                   .str("block", s.block)
+                  .str("handler", s.handler)
                   .num("groups", s.groups)
                   .num("timeouts", s.timeouts)
                   .num("ready_dropped", s.ready_dropped)

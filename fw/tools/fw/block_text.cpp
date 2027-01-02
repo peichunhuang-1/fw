@@ -102,7 +102,7 @@ bool any_chrono(const BlockRequest& r) {
     for (const auto& c : r.calls)
         if (chrono_in(c.timeout)) return true;
     return std::any_of(r.handlers.begin(), r.handlers.end(), [](const ViewHandler& h) {
-        return chrono_in(h.period) || chrono_in(h.timeout) || chrono_in(h.max_wait);
+        return chrono_in(h.period) || chrono_in(h.timeout) || chrono_in(h.max_wait) || chrono_in(h.sync_slop);
     });
 }
 
@@ -163,7 +163,7 @@ struct Ports {
         first.insert(first.end(), e.begin(), e.end());
         return first;
     }
-    // After the method: catchup, USES, EMITS, MAX_WAIT
+    // After the method: catchup, USES, EMITS, MAX_WAIT, SYNC_EXACT or SYNC_SLOP
     static std::string options(const ViewHandler& h, const std::vector<std::string>& sent) {
         std::string s;
         if (h.catchup) s += ", catchup";
@@ -173,6 +173,8 @@ struct Ports {
         if (!u.empty()) s += ", USES(" + joined(u, ", ") + ")";
         if (!e.empty()) s += ", EMITS(" + joined(e, ", ") + ")";
         if (!h.max_wait.empty()) s += ", MAX_WAIT(" + h.max_wait + ")";
+        if (h.sync_exact) s += ", SYNC_EXACT";
+        if (!h.sync_slop.empty()) s += ", SYNC_SLOP(" + h.sync_slop + ")";
         return s;
     }
     // A reply or a serve handler: its method and its clause, CALLS or SERVES
@@ -240,7 +242,7 @@ std::string scaffold_text(const BlockRequest& r, bool driver, const std::string&
                "    while (ctx.sleep_period(" + (period.empty() ? "std::chrono::milliseconds(100)" : period) +
                ")) {\n        // TODO: read the source and send what it gives\n    }\n}\n";
     } else if (r.as_class && !r.call_operator) {
-        // Every trigger input has its own handler, a sync group one, the period one (or the spec's handlers). Which
+        // Every trigger input has its own handler, each sync group one, the period one (or the spec's handlers). Which
         // handler sends what is the block's design, so each may send every output, as an Optional: a handler left as
         // it is sends nothing rather than a default-constructed value. Latest inputs and resources are used by every
         // handler.
@@ -689,7 +691,8 @@ std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, Sp
         "    // A filesystem plugin: its files are " +
         r.prefix + "://<file>, in the project's " + r.prefix +
         "/ folder. Its\n"
-        "    // handlers run one at a time, each with the file's fw::PluginContext: ctx.path(), ctx.emit(), ctx.params<T>().\n";
+        "    // handlers run one at a time, each with the file's fw::PluginContext: ctx.path(), ctx.emit(), ctx.output(),\n"
+        "    // ctx.params<T>().\n";
     for (const auto& h : r.handlers) {
         const std::string fn = "&" + name + "::" + h.method;
         std::vector<std::string> params{"fw::PluginContext& ctx"};
@@ -698,7 +701,8 @@ std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, Sp
             const ScaffoldPort& w = ports.input(h.triggers[0]);
             const std::string t = types.spelled(w.type, w.cpp);
             params.push_back("const " + t + "& " + w.name);
-            todo = "write it to the file (ctx.path()); ctx.wrote(bytes) counts what was written";
+            todo =
+                "write it: ctx.output() << ...; the file gets its name once it is complete, until then the old one is there";
             voided += "        (void)" + w.name + ";\n";
             clauses.push_back("ON((\"" + w.name + "\", " + t + ", trigger" + port_options(w) + "), " + fn +
                               Ports::options(h, {}) + ")");
@@ -712,11 +716,11 @@ std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, Sp
             clauses.push_back("SERVES((\"" + c.name + "\", " + srv + "), " + fn + Ports::options(h, {}) + ")");
         } else {
             todo = h.kind == "configure"
-                       ? (r.outputs.empty() ? "open the file (ctx.path())"
+                       ? (r.outputs.empty() ? "what the writes need; ctx.output() opens the file at the first one"
                                             : "read the file (ctx.path()) and send what it holds: ctx.emit(\"" +
                                                   r.outputs[0].name + "\", value)")
                    : h.kind == "file_changed" ? "the file changed: read it again and send it"
-                   : h.kind == "eos"          ? "the end of the data: write what is left and close the file"
+                   : h.kind == "eos"          ? "the end of the data: write what comes last, ctx.output() << ..."
                                               : lifecycle_todo(h.kind);
             clauses.push_back(clause_of(h.kind) + "(" + fn + ")");
         }

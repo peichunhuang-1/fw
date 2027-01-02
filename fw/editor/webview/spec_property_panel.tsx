@@ -26,6 +26,7 @@ import type {
 } from "../shared/spec_protocol";
 import type { SchemaFieldDescriptor, SpecContext } from "../shared/spec_schema";
 import { fitItem, itemFields, kindNote, kindsToMake, schemaFieldsFor, valueNote, withKey } from "../shared/spec_schema";
+import { isSyncKind, syncGroups } from "../shared/spec_sync";
 import { FieldShell, NameInput, SchemaFieldControl, SearchableSelect } from "./spec_widgets";
 
 type Spec = Record<string, unknown>;
@@ -91,6 +92,7 @@ export interface SpecPropertyPanelProps {
   onUpdateSpec: (updater: (prev: Spec) => Spec) => void;
   onRenamePort: (list: PortList, index: number, name: string) => void;
   onChangeHandler: (row: HandlerRow, change: (h: SpecHandlerItem) => SpecHandlerItem) => void;
+  onSyncGroup: (port: string, group: number | null) => void; // its place in syncGroups; null: a new one
   onNewType: (target: SubViewTarget) => void;
 }
 
@@ -166,6 +168,47 @@ function givenBy(port: Spec, types: readonly SpecTypeRow[], plugins: readonly Fi
   return files.length > 0 ? filesInWords(files) : undefined;
 }
 
+// Which group a sync input is in, by the handler that pairs it
+function SyncGroupField({ port, path, props }: { port: string; path: string; props: SpecPropertyPanelProps }) {
+  const { ctx, rows, problems, onSyncGroup } = props;
+  const groups = syncGroups(ctx.spec);
+  const at = groups.findIndex((g) => g.includes(port));
+  const handlers = rows.filter((r) => r.handler.kind === "sync");
+  const alone = groups[at]?.length === 1;
+  return (
+    <FieldShell
+      label="sync group"
+      clause="ON_SYNC"
+      description="The inputs of a group are paired with each other. Each group has a handler of its own"
+      path={`${path}/group`}
+      problems={problems}
+    >
+      <SearchableSelect
+        testId="prop-input-sync-group"
+        value={String(at)}
+        options={[
+          ...groups.map((g, i) => ({
+            value: String(i),
+            label: g.join(", "),
+            note: handlers.find((r) => r.handler.triggers?.join() === g.join())?.method,
+          })),
+          {
+            value: "new",
+            label: "A new group",
+            note: "with a handler of its own; put the inputs it is paired with in it too",
+            off: alone
+              ? "It is the only input of its group already"
+              : ctx.spec.form === "function"
+                ? "A function has one sync group: several are a class's"
+                : undefined,
+          },
+        ]}
+        onChange={(v) => onSyncGroup(port, v === "new" ? null : Number(v))}
+      />
+    </FieldShell>
+  );
+}
+
 function PortPanel({ list, index, props }: { list: PortList; index: number; props: SpecPropertyPanelProps }) {
   const { ctx, types, services, plugins, problems, onUpdateSpec, onRenamePort, onNewType } = props;
   const object = PORT_LISTS[list];
@@ -217,8 +260,15 @@ function PortPanel({ list, index, props }: { list: PortList; index: number; prop
           />
         );
       })}
+      {list === "inputs" && port.role === "sync" && <SyncGroupField port={name} path={path} props={props} />}
     </Panel>
   );
+}
+
+// How a group pairs: with one group it is the block's options that say it, unless its handler does already
+const MATCH = ["sync_exact", "sync_slop"];
+function matchesByOptions(spec: Spec, h: SpecHandlerItem): boolean {
+  return h.kind === "sync" && syncGroups(spec).length < 2 && MATCH.every((key) => h[key] === undefined);
 }
 
 function HandlerPanel({ row, props }: { row: HandlerRow; props: SpecPropertyPanelProps }) {
@@ -228,8 +278,9 @@ function HandlerPanel({ row, props }: { row: HandlerRow; props: SpecPropertyPane
   const at = (key: string) => (path ? `${path}/${key}` : undefined);
   const own = row.own >= 0 ? h.method : undefined; // the name the spec gives it
   const change = (key: string, value: unknown) => onChangeHandler(row, (cur) => withKey(cur, key, value));
+  const byOptions = matchesByOptions(ctx.spec, h);
   const fields = itemFields(ctx, "handler", h)
-    .filter((f) => !HANDLER_ELSEWHERE.has(f.name))
+    .filter((f) => !HANDLER_ELSEWHERE.has(f.name) && !(byOptions && MATCH.includes(f.name)))
     // A function and operator() have no name of their own; a data handler's MAX_WAIT is its input's
     .filter(
       (f) => !(f.name === "method" && row.single) && !(f.name === "max_wait" && h.kind === "data" && !h.max_wait),
@@ -249,6 +300,21 @@ function HandlerPanel({ row, props }: { row: HandlerRow; props: SpecPropertyPane
         <button type="button" className="se-link-btn" onClick={() => onSelect({ kind: "block" })}>
           The period is the block&apos;s
         </button>
+      )}
+      {byOptions && (
+        <button type="button" className="se-link-btn" onClick={() => onSelect({ kind: "block" })}>
+          How it pairs is in the block&apos;s options
+        </button>
+      )}
+      {isSyncKind(h.kind) && (
+        <FieldShell
+          label="inputs"
+          description="Each of them says which group it is in"
+          path={at("triggers")}
+          problems={problems}
+        >
+          <span data-testid="prop-handler-inputs">{h.triggers?.join(", ")}</span>
+        </FieldShell>
       )}
       {h.kind === "emergency" && (
         <FieldShell label="trigger" path={at("triggers")} problems={problems}>

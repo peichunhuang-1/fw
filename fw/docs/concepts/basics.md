@@ -62,7 +62,7 @@ edges:
 |---|---|
 | `trigger` | 排入佇列，執行處理函式 |
 | `latest` | 不執行；只保留最新一筆，供處理函式執行時讀取 |
-| `sync` | 與其他 `sync` 埠依時間戳記配對，湊齊一組才執行 |
+| `sync` | 與同一組的其他 `sync` 埠依時間戳記配對，湊齊一組才執行（block 沒有[分成幾組](algorithm-class.md#幾組-sync)時，所有 `sync` 埠是一組） |
 
 除了資料之外，block 也可以由計時器觸發（`PERIOD`）。一個 block 可以有多個觸發來源，此時每個來源各有自己的處理函式（[Algorithm：class 形式](algorithm-class.md)）。
 
@@ -88,7 +88,7 @@ block 需要在內部平行運算時，以 `OPTIONS(THREADS(n))` 宣告所需的
 
 處理函式拋出的例外由框架捕捉。該次執行被略過，block 的健康狀態轉為 degraded，之後照常處理下一筆資料；行程不會因此結束。一個統計視窗內沒有再發生例外時，狀態自動恢復。
 
-框架不會因為例外的次數多寡而判定 block 已經損壞，這個判斷屬於開發者：處理函式可以呼叫 `ctx.report(fw::Health::error, "原因")` 明確回報，圖檔再以 `on_error` 指定此時要回報、重啟該 block 還是停止整個框（[圖檔](../reference/graph-file.md)）。
+框架不會因為例外的次數多寡而判定 block 已經損壞，這個判斷屬於開發者：處理函式可以呼叫 `ctx.report(fw::Health::error, "原因")` 明確回報，也可以依 `ctx.exceptions()` 給的次數決定（[依例外的次數決定](health.md#依例外的次數決定)），圖檔再以 `on_error` 指定此時要回報、重啟該 block 還是停止整個框（[圖檔](../reference/graph-file.md)）。
 
 健康狀態的各個來源、`input_timeout`、`/diagnostics` 與 `on_error` 的細節見[健康狀態與錯誤處置](health.md)。
 

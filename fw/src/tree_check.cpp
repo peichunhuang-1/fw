@@ -887,6 +887,8 @@ private:
             auto h = proto;
             h.name = "tick(sync)";
             h.trigger_ports = sync;
+            h.sync_exact = t.sync_exact;
+            h.sync_slop = t.sync_slop;
             d->handlers.push_back(std::move(h));
         }
         if (t.tick_period) {
@@ -897,8 +899,6 @@ private:
             d->handlers.push_back(std::move(h));
         }
         d->options.threads = threads_;
-        d->options.sync_exact = t.sync_exact;
-        d->options.sync_slop = t.sync_slop;
         return d;
     }
 };

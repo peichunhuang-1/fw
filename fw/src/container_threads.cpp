@@ -216,7 +216,7 @@ std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
         if (bp->bt && bp->bt->want_activate) ask_tree(*bp);
     if (back)
         for (auto& bp : blocks)
-            if (bp->sync) {
+            if (!bp->syncs.empty()) {
                 std::lock_guard<std::mutex> lk(bp->mu);
                 sync_reset(*bp);
             }

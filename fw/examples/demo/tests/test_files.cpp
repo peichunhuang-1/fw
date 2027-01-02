@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 
 #include "fw/testing.hpp"
@@ -62,8 +64,8 @@ TEST_F(Csv, the_old_file_stays_until_the_new_one_is_complete) {
     CsvFile plugin;
     for (double x : {0.1, 1.0 / 3}) plugin.on_value(ctx, number(x));
     EXPECT_EQ(text(file), "9\n");
-    plugin.on_cleanup(ctx);
-    EXPECT_EQ(ctx.bytes_written(), 16u);
+    ctx.end_output();  // as fw does when the data has ended, or the graph is stopped
+    EXPECT_EQ(ctx.bytes_written(), text(file).size());
     EXPECT_FALSE(std::filesystem::exists(file + ".partial"));
     const auto rows = demo::read_csv(file);
     ASSERT_EQ(rows.size(), 2u);
@@ -73,7 +75,7 @@ TEST_F(Csv, the_old_file_stays_until_the_new_one_is_complete) {
 TEST_F(Csv, a_run_without_values_leaves_the_file) {
     const auto file = write("9\n");
     fw::testing::FakePluginContext ctx("CsvFile", file);
-    CsvFile{}.on_cleanup(ctx);
+    ctx.end_output();
     EXPECT_EQ(text(file), "9\n");
 }
 

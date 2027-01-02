@@ -49,10 +49,12 @@ colcon test-result --verbose
 | `fw::DriverContext` | `FakeDriverContext ctx("<driver>")` | `set_params(...)`、`stop_at(<時間>)`、`stop()` | `sent<T>("<埠>")`、`ended()`、`elapsed()` |
 | `fw::ReadContext` | `FakeReadContext ctx("<device>", <時間>)` | 之後每次讀取前呼叫 `next_read(<時間>)` | `sent<T>("<埠>")`、`ended()`、`reports()` |
 | `fw::Context` | `FakeContext ctx("<block>", "<處理函式>")` | | `called<Request>("<埠>")`、`reports()` |
-| `fw::PluginContext` | `FakePluginContext ctx("<plugin>", "<檔案>")` | `set_params(...)`、`set_now(...)`、`set_fragment(...)` | `sent<T>("<埠>")`、`bytes_written()`、`warnings()`、`reports()` |
+| `fw::PluginContext` | `FakePluginContext ctx("<plugin>", "<檔案>")` | `set_params(...)`、`set_now(...)`、`set_fragment(...)` | `sent<T>("<埠>")`、`bytes_written()`、`warnings()`、`reports()`；呼叫 `end_output()` 之後看檔案 |
 | `fw::Reply<Srv>` | `FakeReply<Srv>(request, response)`，或 `(request, fw::CallStatus::timeout)` | | |
 | `fw::Responder<Srv>` | `FakeRequest<Srv> q(request)`，再用 `q.request()` 與 `q.responder()` | | `q.status()`、`q.response()`、`q.error()` |
 
+- `FakeReadContext`、`FakeContext`、`FakePluginContext` 另有 `set_exceptions({<total>, <recent>})`，之後 `ctx.exceptions()` 給的就是這組值。
+- `FakePluginContext::end_output()` 做的是 `ON_EOS` 或 `ON_CLEANUP` 返回之後 fw 做的事：寫到 `ctx.output()` 的檔案得到它的檔名。
 - 都在 `fw::testing` 裡。`sent` 給出一串 `fw::Msg<T>`：`*m` 是值，`m.stamp()` 是它的時間。
 - 替身知道 block 的註冊內容，執行時會被拒絕的，在這裡也以同樣的例外拒絕：沒宣告的埠、型別不符的值、處理函式的 `USES` 沒列的呼叫、`ctx.eos()` 之後再送的值。
 - 一直跑到被停止的 driver 要設 `stop_at`：到了那個時間，`ctx.ok()` 與睡眠函式就回傳 `false`。沒設時，driver 在自己的時間過一小時後被停止。

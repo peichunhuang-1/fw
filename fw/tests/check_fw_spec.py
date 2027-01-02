@@ -66,7 +66,7 @@ WQ = {"depth": 8, "policy": "drop_newest"}
 r = run("spec", "schema", "--json")
 check(r.returncode == 0, "fw spec schema --json runs")
 schema = json.loads(r.stdout)
-check(schema["$schema"].endswith("2020-12/schema") and schema["x-fw-version"] == "1.3", "a JSON Schema of fw_spec 1.3")
+check(schema["$schema"].endswith("2020-12/schema") and schema["x-fw-version"] == "1.4", "a JSON Schema of fw_spec 1.4")
 for o in (
     "spec",
     "type",
@@ -713,6 +713,8 @@ BESIDES = {
     ("handler", "period"): {"kind": "period"},
     ("handler", "catchup"): {"kind": "period", "period": 1000000},
     ("handler", "timeout"): {"kind": "sync_timeout"},
+    ("handler", "sync_exact"): {"kind": "sync"},
+    ("handler", "sync_slop"): {"kind": "sync"},
     ("handler", "max_wait"): {"kind": "data", "triggers": ["a"]},
     ("handler", "call"): {"kind": "reply"},
     ("handler", "serve"): {"kind": "serve"},
@@ -837,6 +839,7 @@ print(f"{strict} cases tried strictly, from the schema")
 check(files(p) == before, "fw spec check writes nothing")
 
 # ---- The flags' rules, said for the spec where they are about ----
+SYNC4 = [{"name": n, "role": "sync"} for n in "abcd"]
 rules = [
     (
         spec("algorithm", "X", inputs=[{"name": "a", "role": "sync"}]),
@@ -1076,7 +1079,110 @@ rules = [
             handlers=[{"kind": "sync", "triggers": ["s2", "s1"]}],
         ),
         "/handlers/0/triggers",
-        "in their order: s1, s2",
+        "in the order of the inputs",
+    ),
+    (
+        spec(
+            "algorithm",
+            "X",
+            inputs=SYNC4,
+            handlers=[{"kind": "sync", "triggers": ["a", "b"]}, {"kind": "sync", "triggers": ["b", "c", "d"]}],
+        ),
+        "/handlers/1/triggers/0",
+        "'b' is in the group of another sync handler",
+    ),
+    (
+        spec(
+            "algorithm",
+            "X",
+            inputs=SYNC4,
+            handlers=[{"kind": "sync", "triggers": ["a", "b"]}, {"kind": "sync", "triggers": ["c"]}],
+        ),
+        "/handlers/1/triggers",
+        "'c' is alone in its sync group",
+    ),
+    (
+        spec("algorithm", "X", inputs=SYNC4, handlers=[{"kind": "sync", "triggers": ["a", "b", "c"]}]),
+        "/inputs/3",
+        "'d' is alone in its sync group",
+    ),
+    (
+        spec(
+            "algorithm", "X", inputs=SYNC4, handlers=[{"kind": "sync", "triggers": ["a", "b", "c"]}, {"kind": "sync"}]
+        ),
+        "/handlers/1",
+        "'d' is alone in its sync group",
+    ),
+    (
+        spec("algorithm", "X", inputs=SYNC4, handlers=[{"kind": "sync", "triggers": [*"abcd"]}, {"kind": "sync"}]),
+        "/handlers/1",
+        "pair every sync input: this one has none",
+    ),
+    (
+        spec("algorithm", "X", inputs=SYNC4, handlers=[{"kind": "sync"}, {"kind": "sync", "method": "other"}]),
+        "/handlers/1",
+        "two sync handlers name no triggers",
+    ),
+    (
+        spec("algorithm", "X", inputs=SYNC4, handlers=[{"kind": "sync", "triggers": ["a", "x"]}]),
+        "/handlers/0/triggers/1",
+        "'x' is not an input",
+    ),
+    (
+        spec("algorithm", "X", inputs=SYNC4, handlers=[{"kind": "sync", "triggers": ["a", "a"]}]),
+        "/handlers/0/triggers",
+        "each of them once",
+    ),
+    (
+        spec(
+            "algorithm",
+            "X",
+            inputs=SYNC4,
+            handlers=[
+                {"kind": "sync", "triggers": ["a", "b"]},
+                {"kind": "sync", "triggers": ["c", "d"]},
+                {"kind": "sync_timeout", "timeout": 1000},
+            ],
+        ),
+        "/handlers/2",
+        "names its group: give it the triggers a, b; or c, d",
+    ),
+    (
+        spec(
+            "algorithm",
+            "X",
+            inputs=SYNC4,
+            handlers=[
+                {"kind": "sync", "triggers": ["a", "b"]},
+                {"kind": "sync_timeout", "triggers": ["b", "c"], "timeout": 1000},
+            ],
+        ),
+        "/handlers/1/triggers",
+        "in their order: a, b; or c, d",
+    ),
+    (
+        spec(
+            "algorithm",
+            "X",
+            inputs=SYNC4,
+            handlers=[
+                {"kind": "sync", "triggers": ["a", "b"]},
+                {"kind": "sync_timeout", "triggers": ["a", "b"], "timeout": 1000},
+                {"kind": "sync_timeout", "triggers": ["a", "b"], "timeout": 1, "method": "m"},
+            ],
+        ),
+        "/handlers/2",
+        "the group of a, b has a sync_timeout handler already",
+    ),
+    (
+        spec("algorithm", "X", inputs=SYNC4, handlers=[{"kind": "sync", "sync_exact": True, "sync_slop": 1000}]),
+        "/handlers/0/sync_slop",
+        "SYNC_EXACT has no slop",
+    ),
+    (
+        spec("algorithm", "X", inputs=SYNC4, handlers=[{"kind": "sync_timeout", "timeout": 1000, "sync_exact": True}]),
+        "/handlers/0/sync_exact",
+        "how inputs pair is a sync handler's",
     ),
     (
         spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "sync_timeout", "timeout": 1000}]),
@@ -1802,7 +1908,7 @@ check(
     code == 0
     and out["spec"]
     == {
-        "fw_spec": "1.3",
+        "fw_spec": "1.4",
         "kind": "file_validator",
         "name": "site-db",
         "file": "types/site_db_validator.cpp",
@@ -1947,7 +2053,7 @@ check(
     code == 0
     and out["spec"]
     == {
-        "fw_spec": "1.3",
+        "fw_spec": "1.4",
         "kind": "enum",
         "name": "Mode",
         "file": "types/mode.hpp",
@@ -1980,7 +2086,7 @@ check(
     code == 0
     and out["spec"]
     == {
-        "fw_spec": "1.3",
+        "fw_spec": "1.4",
         "kind": "msg",
         "name": "Status",
         "file": "msg/Status.msg",
@@ -2485,7 +2591,7 @@ check(
     code == 0
     and out["spec"]
     == {
-        "fw_spec": "1.3",
+        "fw_spec": "1.4",
         "kind": "service",
         "name": "CalcSrv",
         "file": "types/calc_srv.hpp",
@@ -2781,6 +2887,23 @@ check(
 SYNC = [{"name": "a", "type": F, "role": "sync"}, {"name": "b", "type": F, "role": "sync"}]
 got, by, can, bad = rows("algorithm", "RowsS", form="class", inputs=SYNC)
 check(got == {"operator()": True} and can == ["sync_timeout", "eos", *LIFE], f"a sync group: {got}, {can}, {bad}")
+# Each of several groups may have a sync_timeout; what a sync handler leaves, fw's own pairs, so its row stays
+FOUR = [{"name": n, "type": F, "role": "sync"} for n in "abcd"]
+AB = {"kind": "sync", "triggers": ["a", "b"]}
+LATE = {"kind": "sync_timeout", "triggers": ["a", "b"], "timeout": 1000}
+got, by, can, bad = rows("algorithm", "RowsG", inputs=FOUR, handlers=[AB, LATE])
+check(
+    got == {"on_a_b": True, "on_a_b_timeout": False, "on_c_d": True} and can == ["sync_timeout", "eos", *LIFE],
+    f"two sync groups, one with a timeout: {got}, {can}, {bad}",
+)
+got, by, can, bad = rows("algorithm", "RowsG", inputs=FOUR, handlers=[AB, LATE, {**LATE, "triggers": ["c", "d"]}])
+check(can == ["eos", *LIFE], f"both with a timeout: {got}, {can}, {bad}")
+# A group that has one input yet has its row, beside what is wrong with it
+got, by, can, bad = rows("algorithm", "RowsG", inputs=FOUR[:3], handlers=[AB, {"kind": "sync", "triggers": ["c"]}])
+check(
+    got == {"on_a_b": True, "on_c": True} and [x["path"] for x in bad] == ["/handlers/1/triggers"],
+    f"a group of one: {got}, {can}, {bad}",
+)
 DEV = [{"name": "o", "type": F, "device": True}]
 got, by, can, bad = rows("algorithm", "RowsA", inputs=IN2, outputs=DEV)
 check(
@@ -3003,6 +3126,8 @@ KEYS = {
     "catchup": True,
     "timeout": 1000000,
     "max_wait": 1000000,
+    "sync_exact": True,
+    "sync_slop": 1000000,
     "call": "c",
     "serve": "s",
 }
@@ -3020,6 +3145,14 @@ for hk in ("data", "sync", "sync_timeout", "period", "eos", *LIFE, "reply", "ser
             **rest,
             handlers=[{**given, key: value}],
         )
+agrees(
+    holds(notes("handler", "sync_slop")["x-fw-when"], {"kind": "sync", "sync_exact": True}),
+    "algorithm",
+    "/handlers/0/sync_slop",
+    "handler.sync_slop with sync_exact",
+    inputs=SYNC,
+    handlers=[{"kind": "sync", "sync_exact": True, "sync_slop": 1000000}],
+)
 # The options that pair sync inputs; a device's period, which has no catchup
 for key, value, other, tries in (
     ("sync_exact", True, {}, ([IN2[0]], SYNC)),

@@ -7,7 +7,7 @@ import { draftInWords, SpecTabs } from "../src/spec_tabs";
 
 const OPTIONS = { root: "/ws", mode: "symbol", title: "New Block" } as const;
 const draft = (name: string, more: object = {}): SpecDraft => ({
-  spec: { fw_spec: "1.3", kind: "algorithm", name, ...more },
+  spec: { fw_spec: "1.4", kind: "algorithm", name, ...more },
 });
 const WEEK = 7 * 24 * 60 * 60 * 1_000;
 
