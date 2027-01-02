@@ -470,7 +470,7 @@ for f in sorted((pl / "algorithms" / "t").glob("*.cpp")):
         if it["kind"] == "fs_plugin":
             plugins[it["name"]] = it
 check(
-    len(plugins) == 10
+    len(plugins) == 12
     and all(i["readable"] or "a macro of the project's own" in (i["why"] or "") for i in plugins.values()),
     f"fw's tests' plugins: {[(n, i['why']) for n, i in plugins.items() if not i['readable']]}",
 )

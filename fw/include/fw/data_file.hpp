@@ -5,7 +5,10 @@
 // Next to the file (or folder) <f> the plugin keeps <f>.backups/: state.json (open while a box uses it, clean once
 // all users cleaned up), backups <YYYYmmdd-HHMMSS>-<clean|after_crash>[-n]<ext>, and copies copy-<box>-<start>.
 #include <cstddef>
+#include <fstream>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fw/container.hpp"
@@ -54,5 +57,33 @@ std::string atomic_write(const std::string& path, const std::string& content);
 std::string atomic_write(const std::string& path, const std::string& head, const void* data,
                          std::size_t size);  // head, then data
 std::string fsync_path(const std::string& path);
+
+// The file a plugin writes (PluginContext::output and write_file): piece by piece into <path>.partial, which gets the
+// file's name once it is complete, or whole. Until then, and after a failure, the file is as it was before. One thread
+// at a time: a plugin's callbacks do not overlap.
+class OutputFile {
+public:
+    OutputFile() = default;
+    ~OutputFile();  // one that was never ended (the graph did not come to run) leaves nothing
+    OutputFile(const OutputFile&) = delete;
+    OutputFile& operator=(const OutputFile&) = delete;
+
+    std::ostream& stream(const std::string& path);  // opens the .partial at its first call; throws when it cannot
+    void replace(const std::string& path, std::string_view content);  // the whole file now; throws when it cannot
+    bool open() const { return out_.has_value(); }
+    std::size_t take_written();  // the bytes written since the last call
+    std::string take_failure();  // why the stream has failed: once, then empty
+    // The plugin has written all of it: fsync, and the .partial gets its name. complete: false when the callback that
+    // ends it threw. Empty when done or when nothing was open, else why not: the .partial then stays, to look at
+    std::string end(bool complete);
+    void start_over() { ended_ = false; }  // the box runs again: what comes now is another file
+
+private:
+    std::string path_, partial_;
+    std::optional<std::ofstream> out_;
+    std::streamoff counted_ = 0;
+    std::size_t replaced_ = 0;
+    bool failed_ = false, ended_ = false;
+};
 
 }  // namespace fw::data

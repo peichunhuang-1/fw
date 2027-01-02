@@ -95,7 +95,7 @@ edges:
 | `PARAMS(T)` | The plugin's own parameters; written in the graph as `config://ws.yaml -> maps://site/:params` |
 | `ONE_INSTANCE` | The same file is loaded only once in the whole graph |
 
-All plugin callbacks take a `fw::PluginContext&`, which provides `path()` (the actual file path), `uri()`, `fragment()`, `root()`, `emit()`, `report()`, `warn()` and `params<T>()`. When a plugin has several outputs, connections name the port: `map://site.bin:snapshot -> loc.map`.
+All plugin callbacks take a `fw::PluginContext&`, which provides `path()` (the actual file path), `uri()`, `fragment()`, `root()`, `emit()`, `report()`, `exceptions()`, `warn()` and `params<T>()`. When a plugin has several outputs, connections name the port: `map://site.bin:snapshot -> loc.map`.
 
 When a file a plugin reads belongs to the package itself (such as `orb_slam3_fw`'s vocabulary `orb_vocabulary://ORBvoc.bin`), the project installs it to `share/<package>/<prefix>/` with an ordinary `install()` in its `CMakeLists.txt`:
 
@@ -109,23 +109,15 @@ For data larger than memory, where parts must be loaded by location, the framewo
 
 ## File-writing plugins
 
-To store an in-process type in a custom format, declare write ports on a plugin. The write handlers run on the plugin's dedicated thread:
+To store an in-process type in a custom format, declare write ports on a plugin and write to `ctx.output()`, an ordinary `std::ostream`. The write handlers run on the plugin's dedicated thread:
 
 ```cpp
 struct TrajWriter {
-    std::ofstream f;
-    void on_configure(fw::PluginContext& ctx) { f.open(ctx.path()); }
-    void on_n(fw::PluginContext& ctx, const int& n) {
-        f << n << "\n";
-        ctx.wrote(sizeof(n));  // write statistics
-    }
-    void on_eos(fw::PluginContext&) { f.close(); }
+    void on_n(fw::PluginContext& ctx, const int& n) { ctx.output() << n << "\n"; }
 };
 
 FW_REGISTER_FS_PLUGIN(TrajWriter, PREFIX("traj"),
-    ON(("n", int, trigger, QUEUE(256, drop_newest)), &TrajWriter::on_n),
-    ON_CONFIGURE(&TrajWriter::on_configure),
-    ON_EOS(&TrajWriter::on_eos));
+    ON(("n", int, trigger, QUEUE(256, drop_newest)), &TrajWriter::on_n));
 ```
 
 ```yaml
@@ -133,51 +125,48 @@ edges:
   - src.n -> traj://run.txt
 ```
 
-A write port must declare a `QUEUE`, because dropped data means an incomplete file; the plugin becomes degraded when any data is dropped. The target folder (`traj/` here) must exist beforehand.
+A write port must declare a `QUEUE`, because dropped data means an incomplete file; the plugin becomes degraded when any data is dropped.
 
 ### Writing without damaging a file
 
-`ctx.path()` is the real file, and fw does not stand between it and the plugin: what the plugin does to it is done. `TrajWriter` above empties the file of the last run as soon as it opens it, and a crash halfway leaves a file cut short. Only some writes are protected by fw:
+What is written to `ctx.output()` goes to `<file>.partial`, and fw gives it the file's name once it is complete. Until then the file of the last run is there, for whoever reads it and after a crash:
+
+| When | What happens |
+|---|---|
+| The first `ctx.output()` | The folder and the `.partial` are made. A run that writes nothing leaves the old file |
+| The data ends | After `ON_EOS` returned (or at once, without one), the `.partial` is put on disk (`fsync`) and replaces the file in one step |
+| The graph is stopped before that | The same, after `ON_CLEANUP` returned: the file has what there was until then |
+| A write fails (a full disk), or `ON_EOS` or `ON_CLEANUP` throws | The plugin is in error and says so. The old file stays, and the `.partial` too, to look at |
+| The process crashes, or the power is cut | The old file stays; the next run writes its `.partial` over the one left behind |
+
+A format with an end of its own, such as a closing bracket, writes it in both callbacks, because `ON_EOS` runs only when the data ends, and `ON_CLEANUP` always. After the end of the data the file is complete, and `ctx.output()` throws:
+
+```cpp
+struct JsonWriter {
+    bool open = false;
+    void on_n(fw::PluginContext& ctx, const int& n) {
+        ctx.output() << (std::exchange(open, true) ? "," : "[") << n;
+    }
+    void end(fw::PluginContext& ctx) {  // ON_EOS(&JsonWriter::end), ON_CLEANUP(&JsonWriter::end)
+        if (std::exchange(open, false)) ctx.output() << "]";
+    }
+};
+```
+
+For a file that is replaced as a whole, such as the latest map or the answer to a request to save, `ctx.write_file(bytes)` does all of the above in one call: when it returns, the new file is on disk. It throws when it cannot, and the old file stays.
+
+```cpp
+void on_map(fw::PluginContext& ctx, const Map& map) { ctx.write_file(to_bytes(map)); }
+```
+
+Both count the bytes for the statistics, and both are for the plugin's callbacks only, not for threads of its own.
+
+Who else writes a file, and what fw does for it:
 
 | Who writes | What fw does |
 |---|---|
-| `out://`, `state://` | Writes `<file>.partial` and renames it when it is complete |
-| A resource's `store:` | The same: after a crash, the file saved last is still there |
+| `out://`, `state://`, a resource's `store:` | The same as above |
 | `fw::File` (`data://`) | Backs up what a crash left before anything opens it; with `backup_on_open`, also at every start ([Resources](resources.md)) |
-| A plugin of your own | Nothing: the plugin has to do it |
-
-Do in a plugin what fw does: write another file, and give it the real name once it is complete. The old file is then there until the new one is:
-
-```cpp
-struct SafeTrajWriter {
-    std::ofstream f;
-    std::string partial;
-    void on_n(fw::PluginContext& ctx, const int& n) {
-        if (!f.is_open()) {  // at the first value: a run that writes nothing leaves the old file
-            partial = ctx.path() + ".partial";
-            std::filesystem::create_directories(std::filesystem::path(partial).parent_path());
-            f.open(partial);
-        }
-        f << n << "\n";
-        if (!f) return ctx.report(fw::Health::error, "cannot write " + partial);  // a full disk, for example
-        ctx.wrote(sizeof(n));
-    }
-    void on_cleanup(fw::PluginContext& ctx) {
-        if (!f.is_open()) return;
-        f.close();
-        if (!f) return ctx.report(fw::Health::error, partial + " is incomplete");  // the old file stays
-        std::filesystem::rename(partial, ctx.path());
-    }
-};
-
-FW_REGISTER_FS_PLUGIN(SafeTrajWriter, PREFIX("safe_traj"),
-    ON(("n", int, trigger, QUEUE(256, drop_newest)), &SafeTrajWriter::on_n),
-    ON_CLEANUP(&SafeTrajWriter::on_cleanup));
-```
-
-- Rename in `ON_CLEANUP`, which also runs when the graph is stopped; `ON_EOS` runs only when the data ends.
-- Check the stream after writing and after closing, and `report` the failure: a stream that fails says nothing by itself, and the run would look healthy.
-- The `.partial` must be in the same folder as the file: a rename within one file system replaces the file in one step.
-- This is enough for a crash of the process. To be safe from a power cut too, `fsync` the `.partial` before the rename.
+| A library that opens `ctx.path()` by itself | Nothing: it writes the real file. Give it `ctx.path() + ".partial"`, check its errors, `report` them, and rename the file in `ON_CLEANUP`; `ctx.wrote(bytes)` counts what it wrote |
 
 When the caller needs to confirm that data has reached the disk, use a call connection with `fw::WriteFile<T>` instead of a plain output; see `fw/include/fw/write_file.hpp`.

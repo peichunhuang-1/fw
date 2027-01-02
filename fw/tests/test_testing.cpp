@@ -273,6 +273,27 @@ TEST_CASE(plugin_reads_and_writes) {
     CHECK(block.later->exceptions().total == 2);  // what keep() gave has it too
     CHECK(has(thrown<std::logic_error>([&] { ctx.target(); }), "set_target() first"));
     std::filesystem::remove(file);
+
+    // What fw does with the file it writes, without fw
+    const auto content = [&] {
+        std::ifstream in(file);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    std::ofstream(file) << "old";
+    ft::FakePluginContext out("Notes", file.string());
+    out.output() << "new" << 1;
+    CHECK(content() == "old" && out.bytes_written() == 4);
+    out.output() << 2;
+    out.end_output();
+    CHECK(content() == "new12" && out.bytes_written() == 5 && out.reports().empty());
+    CHECK(has(thrown<std::logic_error>([&] { out.output() << 3; }), "after the end"));
+    out.write_file("whole");
+    CHECK(content() == "whole" && out.bytes_written() == 10);
+    CHECK(has(thrown<std::logic_error>([&] { out.keep()->output(); }), "its own threads"));
+    ft::FakePluginContext broken("Notes", file.string() + "/none/x");
+    CHECK(has(thrown<std::runtime_error>([&] { broken.output(); }), "cannot create"));
+    CHECK(has(thrown<std::runtime_error>([&] { broken.write_file("x"); }), "cannot create"));
+    std::filesystem::remove(file);
 }
 
 int main() { return fwtest::run_all(); }

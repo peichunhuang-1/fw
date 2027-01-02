@@ -95,7 +95,7 @@ edges:
 | `PARAMS(T)` | plugin 自己的參數；圖上寫作 `config://ws.yaml -> maps://site/:params` |
 | `ONE_INSTANCE` | 同一個檔案在整張圖上只載入一份 |
 
-plugin 的回呼都以 `fw::PluginContext&` 為參數，它提供 `path()`（實際的檔案路徑）、`uri()`、`fragment()`、`root()`、`emit()`、`report()`、`warn()` 與 `params<T>()`。plugin 有多個輸出時，連線要指明埠：`map://site.bin:snapshot -> loc.map`。
+plugin 的回呼都以 `fw::PluginContext&` 為參數，它提供 `path()`（實際的檔案路徑）、`uri()`、`fragment()`、`root()`、`emit()`、`report()`、`exceptions()`、`warn()` 與 `params<T>()`。plugin 有多個輸出時，連線要指明埠：`map://site.bin:snapshot -> loc.map`。
 
 plugin 讀的檔案若屬於套件本身（例如 `orb_slam3_fw` 的詞彙檔 `orb_vocabulary://ORBvoc.bin`），由專案自己在 `CMakeLists.txt` 以一般的 `install()` 安裝到 `share/<套件>/<前綴>/`：
 
@@ -109,23 +109,15 @@ install(FILES orb_vocabulary/ORBvoc.bin DESTINATION share/${PROJECT_NAME}/orb_vo
 
 ## 寫入檔案的 plugin
 
-要把行程內型別存成自訂的格式時，為 plugin 宣告寫入埠。寫入的處理函式在 plugin 專屬的執行緒上執行：
+要把行程內型別存成自訂的格式時，為 plugin 宣告寫入埠，寫到 `ctx.output()`，它是一般的 `std::ostream`。寫入的處理函式在 plugin 專屬的執行緒上執行：
 
 ```cpp
 struct TrajWriter {
-    std::ofstream f;
-    void on_configure(fw::PluginContext& ctx) { f.open(ctx.path()); }
-    void on_n(fw::PluginContext& ctx, const int& n) {
-        f << n << "\n";
-        ctx.wrote(sizeof(n));  // write statistics
-    }
-    void on_eos(fw::PluginContext&) { f.close(); }
+    void on_n(fw::PluginContext& ctx, const int& n) { ctx.output() << n << "\n"; }
 };
 
 FW_REGISTER_FS_PLUGIN(TrajWriter, PREFIX("traj"),
-    ON(("n", int, trigger, QUEUE(256, drop_newest)), &TrajWriter::on_n),
-    ON_CONFIGURE(&TrajWriter::on_configure),
-    ON_EOS(&TrajWriter::on_eos));
+    ON(("n", int, trigger, QUEUE(256, drop_newest)), &TrajWriter::on_n));
 ```
 
 ```yaml
@@ -133,51 +125,48 @@ edges:
   - src.n -> traj://run.txt
 ```
 
-寫入埠必須宣告 `QUEUE`，因為丟棄資料意味著檔案內容不完整；有任何資料被丟棄時 plugin 轉為 degraded。目標資料夾（此例為 `traj/`）要事先建立。
+寫入埠必須宣告 `QUEUE`，因為丟棄資料意味著檔案內容不完整；有任何資料被丟棄時 plugin 轉為 degraded。
 
 ### 寫入時不弄壞檔案
 
-`ctx.path()` 就是真正的檔案，fw 不會擋在中間：plugin 對它做了什麼就是什麼。上面的 `TrajWriter` 一開檔就清空上一次執行留下的檔案，寫到一半當掉則留下不完整的檔案。有 fw 保護的只有這些寫入：
+寫到 `ctx.output()` 的內容先進 `<檔案>.partial`，完整之後 fw 才把它改成真正的檔名。在那之前，不論是誰來讀、或是當掉之後，看到的都是上一次執行的檔案：
+
+| 何時 | 發生什麼 |
+|---|---|
+| 第一次呼叫 `ctx.output()` | 建立資料夾與 `.partial`。整次執行沒有寫入時，舊檔案不動 |
+| 資料結束 | `ON_EOS` 返回之後（沒有宣告則立即），`.partial` 確實寫入磁碟（`fsync`），再一步取代檔案 |
+| 在那之前圖就被停止 | 同上，在 `ON_CLEANUP` 返回之後：檔案裡是到那時為止的內容 |
+| 寫入失敗（磁碟滿了），或 `ON_EOS`、`ON_CLEANUP` 拋出例外 | plugin 轉為 error 並說明原因。舊檔案還在，`.partial` 也留著供檢視 |
+| 行程當掉，或斷電 | 舊檔案還在；下一次執行直接覆寫留下的 `.partial` |
+
+格式本身有結尾（例如右括號）時，兩個回呼都要寫它：`ON_EOS` 只在資料結束時執行，`ON_CLEANUP` 則一定會執行。資料結束之後檔案已經完整，再呼叫 `ctx.output()` 會拋出例外：
+
+```cpp
+struct JsonWriter {
+    bool open = false;
+    void on_n(fw::PluginContext& ctx, const int& n) {
+        ctx.output() << (std::exchange(open, true) ? "," : "[") << n;
+    }
+    void end(fw::PluginContext& ctx) {  // ON_EOS(&JsonWriter::end), ON_CLEANUP(&JsonWriter::end)
+        if (std::exchange(open, false)) ctx.output() << "]";
+    }
+};
+```
+
+整份取代的檔案，例如最新的地圖，或回應一次「存檔」的請求，用 `ctx.write_file(bytes)` 一次做完上述的事：它返回時，新檔案已經在磁碟上。做不到時拋出例外，舊檔案還在。
+
+```cpp
+void on_map(fw::PluginContext& ctx, const Map& map) { ctx.write_file(to_bytes(map)); }
+```
+
+兩者都會把位元組數計入統計，也都只能在 plugin 的回呼裡使用，不能在 plugin 自己的執行緒使用。
+
+其他寫檔案的方式，以及 fw 為它做了什麼：
 
 | 誰在寫 | fw 做了什麼 |
 |---|---|
-| `out://`、`state://` | 先寫 `<檔案>.partial`，完整後才改名 |
-| 資源的 `store:` | 同上：當掉後，上一次存好的檔案還在 |
+| `out://`、`state://`、資源的 `store:` | 與上述相同 |
 | `fw::File`（`data://`） | 當掉留下的檔案先備份才開檔；設了 `backup_on_open` 則每次啟動都備份（[資源](resources.md)） |
-| 自己寫的 plugin | 沒有：要由 plugin 自己做 |
-
-在 plugin 裡照 fw 的做法：先寫到另一個檔案，完整後才改成真正的名稱。新檔案完成之前，舊檔案一直都在：
-
-```cpp
-struct SafeTrajWriter {
-    std::ofstream f;
-    std::string partial;
-    void on_n(fw::PluginContext& ctx, const int& n) {
-        if (!f.is_open()) {  // at the first value: a run that writes nothing leaves the old file
-            partial = ctx.path() + ".partial";
-            std::filesystem::create_directories(std::filesystem::path(partial).parent_path());
-            f.open(partial);
-        }
-        f << n << "\n";
-        if (!f) return ctx.report(fw::Health::error, "cannot write " + partial);  // a full disk, for example
-        ctx.wrote(sizeof(n));
-    }
-    void on_cleanup(fw::PluginContext& ctx) {
-        if (!f.is_open()) return;
-        f.close();
-        if (!f) return ctx.report(fw::Health::error, partial + " is incomplete");  // the old file stays
-        std::filesystem::rename(partial, ctx.path());
-    }
-};
-
-FW_REGISTER_FS_PLUGIN(SafeTrajWriter, PREFIX("safe_traj"),
-    ON(("n", int, trigger, QUEUE(256, drop_newest)), &SafeTrajWriter::on_n),
-    ON_CLEANUP(&SafeTrajWriter::on_cleanup));
-```
-
-- 在 `ON_CLEANUP` 改名，圖被停止時它也會執行；`ON_EOS` 只在資料結束時執行。
-- 寫入後與關檔後都檢查 stream，失敗就 `report`：stream 失敗時不會自己出聲，執行看起來會一切正常。
-- `.partial` 要與檔案放在同一個資料夾：同一個檔案系統裡的改名會一步取代舊檔。
-- 這足以應付程式當掉。要連斷電也安全，改名前先對 `.partial` 做 `fsync`。
+| 自行開啟 `ctx.path()` 的函式庫 | 沒有：它寫的就是真正的檔案。請給它 `ctx.path() + ".partial"`，檢查它的錯誤並 `report`，在 `ON_CLEANUP` 改名；以 `ctx.wrote(bytes)` 計入它寫的量 |
 
 呼叫者需要確認資料已經寫入磁碟時，以呼叫連線搭配 `fw::WriteFile<T>` 取代單純的輸出，用法見 `fw/include/fw/write_file.hpp`。

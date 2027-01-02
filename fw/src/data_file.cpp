@@ -19,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -471,6 +472,67 @@ std::string atomic_write(const std::string& path, const std::string& head, const
 
 std::string atomic_write(const std::string& path, const std::string& content) {
     return atomic_write(path, {}, content.data(), content.size());
+}
+
+OutputFile::~OutputFile() {
+    if (!out_) return;
+    out_->close();
+    std::error_code ec;
+    fs::remove(partial_, ec);
+}
+
+std::ostream& OutputFile::stream(const std::string& path) {
+    if (ended_)
+        throw std::logic_error("fw: ctx.output() after the end: " + path +
+                               " got its name when its data ended; what comes last is written in ON_EOS");
+    if (out_) return *out_;
+    if (is_folder(path)) throw std::logic_error("fw: ctx.output() writes a file, and " + path + " is a folder");
+    path_ = path;
+    partial_ = path + ".partial";
+    std::error_code ec;
+    if (const fs::path folder = fs::path(path).parent_path(); !folder.empty()) fs::create_directories(folder, ec);
+    errno = 0;
+    std::ofstream out(partial_, std::ios::binary | std::ios::trunc);
+    if (!out) throw std::runtime_error("cannot create " + partial_ + ": " + std::strerror(errno));
+    out_ = std::move(out);
+    counted_ = 0;
+    failed_ = false;
+    return *out_;
+}
+
+void OutputFile::replace(const std::string& path, std::string_view content) {
+    if (out_)
+        throw std::logic_error("fw: ctx.write_file() replaces the whole file that ctx.output() is writing: " + path);
+    if (const std::string why = atomic_write(path, {}, content.data(), content.size()); !why.empty())
+        throw std::runtime_error(why);
+    replaced_ += content.size();
+}
+
+std::size_t OutputFile::take_written() {
+    std::size_t n = std::exchange(replaced_, 0);
+    if (!out_) return n;
+    const std::streamoff at = out_->tellp();  // -1 once it has failed
+    if (at > counted_) n += static_cast<std::size_t>(at - std::exchange(counted_, at));
+    return n;
+}
+
+std::string OutputFile::take_failure() {
+    if (!out_ || out_->good() || std::exchange(failed_, true)) return {};
+    return "cannot write " + partial_ + ": is the disk full?";
+}
+
+std::string OutputFile::end(bool complete) {
+    if (!out_) return {};
+    out_->close();
+    const bool written = out_->good();
+    out_.reset();
+    ended_ = true;
+    std::string why = !complete ? "the callback that ends it threw" : written ? fsync_path(partial_) : "a write failed";
+    if (why.empty() && ::rename(partial_.c_str(), path_.c_str()) != 0)
+        why = std::string("cannot rename it: ") + std::strerror(errno);
+    if (!why.empty()) return partial_ + " is not complete (" + why + "); " + path_ + " is as it was before";
+    if (const fs::path folder = fs::path(path_).parent_path(); !folder.empty()) (void)fsync_path(folder.string());
+    return {};
 }
 
 }  // namespace fw::data

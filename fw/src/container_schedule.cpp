@@ -747,6 +747,7 @@ bool Container::Core::call(Work& w, InvCtx& ctx) {
             w.inv.plugin_ctx = &pctx;
             std::lock_guard<std::mutex> pl(b.plugin_mu);
             b.plugin->invoke(w.h, w.inv);
+            output_written(b);
         } else {
             b.inst->invoke(w.h, w.inv);
         }
@@ -816,6 +817,13 @@ void Container::Core::execute_tree(Work& w) {
 void Container::Core::execute(Work& w) {
     BlockRt& b = *w.b;
     if (b.bt) return execute_tree(w);
+    if (w.only_output) {
+        end_output(b, true);
+        w.done_at = Steady::now();
+        std::lock_guard<std::mutex> lk(b.mu);
+        if (b.running == 1) b.running_h = -1;
+        return;
+    }
     const HandlerDesc& d = *b.h[w.h].d;
     fill_invocation(w);
     const bool command = b.actuator && !w.stop && d.kind == HandlerKind::data;  // or an emergency port
@@ -828,6 +836,7 @@ void Container::Core::execute(Work& w) {
     w.ok = call(w, ctx);
     w.done_at = Steady::now();
     if (!w.ok) note_exception(b, w.h, w.error);                     // degraded; not an error by itself
+    if (b.plugin && w.eos_finish) end_output(b, w.ok);              // the block ends after it
     w.sample_eos = w.inv.eos && b.desc->kind == BlockKind::device;  // its outputs of this call are sent first
     if (b.dev && w.h == 0 && b.desc->device_reads()) (w.ok ? b.dev->reads : b.dev->read_errors).add();
     if (b.actuator && w.stop) {

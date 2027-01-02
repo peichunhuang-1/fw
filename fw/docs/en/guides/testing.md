@@ -49,11 +49,12 @@ A test is a [GoogleTest](https://google.github.io/googletest/) program. It links
 | `fw::DriverContext` | `FakeDriverContext ctx("<driver>")` | `set_params(...)`, `stop_at(<time>)`, `stop()` | `sent<T>("<port>")`, `ended()`, `elapsed()` |
 | `fw::ReadContext` | `FakeReadContext ctx("<device>", <time>)` | `next_read(<time>)` before each further read | `sent<T>("<port>")`, `ended()`, `reports()` |
 | `fw::Context` | `FakeContext ctx("<block>", "<handler>")` | | `called<Request>("<port>")`, `reports()` |
-| `fw::PluginContext` | `FakePluginContext ctx("<plugin>", "<file>")` | `set_params(...)`, `set_now(...)`, `set_fragment(...)` | `sent<T>("<port>")`, `bytes_written()`, `warnings()`, `reports()` |
+| `fw::PluginContext` | `FakePluginContext ctx("<plugin>", "<file>")` | `set_params(...)`, `set_now(...)`, `set_fragment(...)` | `sent<T>("<port>")`, `bytes_written()`, `warnings()`, `reports()`; the file, after `end_output()` |
 | `fw::Reply<Srv>` | `FakeReply<Srv>(request, response)`, or `(request, fw::CallStatus::timeout)` | | |
 | `fw::Responder<Srv>` | `FakeRequest<Srv> q(request)`, then `q.request()` and `q.responder()` | | `q.status()`, `q.response()`, `q.error()` |
 
 - `FakeReadContext`, `FakeContext` and `FakePluginContext` also take `set_exceptions({<total>, <recent>})`, which is what `ctx.exceptions()` then gives.
+- `FakePluginContext::end_output()` does what fw does once `ON_EOS` or `ON_CLEANUP` has returned: the file written to `ctx.output()` gets its name.
 - All are in `fw::testing`. `sent` gives a list of `fw::Msg<T>`: `*m` is the value, `m.stamp()` its time.
 - They know the block's registration and refuse what a run refuses, with the same exception: a port that is not declared, a value of another type, a call missing from the handler's `USES`, a value sent after `ctx.eos()`.
 - A driver that runs until it is stopped needs `stop_at`: `ctx.ok()` and the sleeps then give `false` at that time. Without it the driver is stopped after an hour of its own time.

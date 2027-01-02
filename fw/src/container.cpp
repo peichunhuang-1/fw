@@ -1550,7 +1550,8 @@ BoxStats Container::stats() const {
         if (bp->writer) {  // a plugin's writes
             PluginWriteStats pw;
             pw.block = bp->name;
-            for (const auto& hr : bp->h) pw.writes += hr.calls.get();
+            for (const auto& hr : bp->h)
+                if (hr.d->kind != HandlerKind::eos) pw.writes += hr.calls.get();
             for (std::size_t i = 0; i < bp->n_in; ++i) pw.dropped += bp->in[i].dropped.get();
             pw.bytes = bp->bytes_written.get();
             pw.write = bp->write_time.snapshot();

@@ -504,7 +504,9 @@ struct BlockRt {
     std::optional<ConfigOverrides> overrides;  // config:// of a sub-graph instance with its config pin connected
     std::string path_pattern;  // path as the graph wrote it: {box} and {start} are filled in at each configure
     std::vector<std::atomic<bool>> plugin_sent;
-    std::mutex plugin_mu;                // its callbacks never overlap: lifecycle, ON_FILE_CHANGED, write handlers
+    std::mutex plugin_mu;     // its callbacks never overlap: lifecycle, ON_FILE_CHANGED, write handlers
+    data::OutputFile output;  // ctx.output() and ctx.write_file(); guarded by plugin_mu
+    std::atomic<bool> output_open{false};
     std::unique_ptr<WorkerPool> writer;  // a plugin with write ports: its writer thread, configure to cleanup
     // An instance that runs handlers: an algorithm's, or a plugin with write ports
     bool has_handlers() const { return inst || (plugin && writer) || (bt && bt->exec); }
@@ -631,6 +633,7 @@ struct Work {
     BlockRt* b = nullptr;
     std::size_t h = 0;
     bool eos_finish = false;         // ON_EOS: the block ends when it returns
+    bool only_output = false;        // a plugin's end without ON_EOS: no handler runs, its file gets its name
     bool halt_tree = false;          // a behavior block's halt when the box stops
     bool tree_eos_halt = false;      // a behavior block's halt at EOS: its halted outputs end after it
     bool snapshot_tree = false;      // only a behavior block's statistics snapshot, no tick
@@ -1422,7 +1425,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // Filesystem plugins: their callbacks get this context; they send from configure or their own threads
     class PluginCtx final : public PluginContext {
     public:
-        PluginCtx(std::shared_ptr<Core> core, BlockRt* b) : core_(std::move(core)), b_(b) {}
+        PluginCtx(std::shared_ptr<Core> core, BlockRt* b, bool kept = false)
+            : core_(std::move(core)), b_(b), kept_(kept) {}
         const std::string& uri() const override { return b_->uri; }
         const std::string& path() const override { return b_->path; }
         const std::string& fragment() const override { return b_->fragment; }
@@ -1445,6 +1449,16 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             core_->emit(Severity::warning, "plugin '" + b_->name + "': " + message);
         }
         void wrote(std::size_t bytes) override { b_->bytes_written.add(bytes); }
+        std::ostream& output() override {
+            in_callback("output");
+            std::ostream& out = b_->output.stream(b_->path);
+            b_->output_open = true;
+            return out;
+        }
+        void write_file(std::string_view content) override {
+            in_callback("write_file");
+            b_->output.replace(b_->path, content);
+        }
         Source source(std::size_t input) const override {
             for (const auto& e : core_->model.edges)
                 if (e.to.block == b_->index && e.to.port == input) {
@@ -1454,7 +1468,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             return {};
         }
         Time now() const override { return core_->clock->now(); }
-        std::shared_ptr<PluginContext> keep() const override { return std::make_shared<PluginCtx>(core_, b_); }
+        std::shared_ptr<PluginContext> keep() const override { return std::make_shared<PluginCtx>(core_, b_, true); }
 
     protected:
         AnyMsg params_any() const override {  // its PARAMS port
@@ -1472,11 +1486,20 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
 
     private:
+        void in_callback(const char* what) const {
+            if (kept_)
+                throw std::logic_error(
+                    std::string("fw: ctx.") + what +
+                    "() is for a plugin's callbacks, and keep() gave this context to its own threads");
+        }
         std::shared_ptr<Core> core_;
         BlockRt* b_;
+        bool kept_;
     };
 
     bool run_plugins(HandlerKind kind);
+    void output_written(BlockRt& b);
+    void end_output(BlockRt& b, bool complete);
     std::vector<std::string> watched_paths();
     std::mutex tap_record_mu;
     std::shared_ptr<const TapRecording> recording;  // this configure's; null: not recording

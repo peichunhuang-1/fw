@@ -691,7 +691,8 @@ std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, Sp
         "    // A filesystem plugin: its files are " +
         r.prefix + "://<file>, in the project's " + r.prefix +
         "/ folder. Its\n"
-        "    // handlers run one at a time, each with the file's fw::PluginContext: ctx.path(), ctx.emit(), ctx.params<T>().\n";
+        "    // handlers run one at a time, each with the file's fw::PluginContext: ctx.path(), ctx.emit(), ctx.output(),\n"
+        "    // ctx.params<T>().\n";
     for (const auto& h : r.handlers) {
         const std::string fn = "&" + name + "::" + h.method;
         std::vector<std::string> params{"fw::PluginContext& ctx"};
@@ -700,7 +701,8 @@ std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, Sp
             const ScaffoldPort& w = ports.input(h.triggers[0]);
             const std::string t = types.spelled(w.type, w.cpp);
             params.push_back("const " + t + "& " + w.name);
-            todo = "write it to the file (ctx.path()); ctx.wrote(bytes) counts what was written";
+            todo =
+                "write it: ctx.output() << ...; the file gets its name once it is complete, until then the old one is there";
             voided += "        (void)" + w.name + ";\n";
             clauses.push_back("ON((\"" + w.name + "\", " + t + ", trigger" + port_options(w) + "), " + fn +
                               Ports::options(h, {}) + ")");
@@ -714,11 +716,11 @@ std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, Sp
             clauses.push_back("SERVES((\"" + c.name + "\", " + srv + "), " + fn + Ports::options(h, {}) + ")");
         } else {
             todo = h.kind == "configure"
-                       ? (r.outputs.empty() ? "open the file (ctx.path())"
+                       ? (r.outputs.empty() ? "what the writes need; ctx.output() opens the file at the first one"
                                             : "read the file (ctx.path()) and send what it holds: ctx.emit(\"" +
                                                   r.outputs[0].name + "\", value)")
                    : h.kind == "file_changed" ? "the file changed: read it again and send it"
-                   : h.kind == "eos"          ? "the end of the data: write what is left and close the file"
+                   : h.kind == "eos"          ? "the end of the data: write what comes last, ctx.output() << ..."
                                               : lifecycle_todo(h.kind);
             clauses.push_back(clause_of(h.kind) + "(" + fn + ")");
         }

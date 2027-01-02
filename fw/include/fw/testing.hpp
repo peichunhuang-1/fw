@@ -215,7 +215,10 @@ public:
     }
     std::vector<Report> reports() const;
     std::vector<std::string> warnings() const;
-    std::size_t bytes_written() const;  // the sum of wrote()
+    std::size_t bytes_written() const;  // what it wrote to output() and write_file(), and the sum of wrote()
+    // What fw does once ON_EOS, or ON_CLEANUP, has returned: the file written to output() gets its name. A file that is
+    // not complete is reported, as in a graph
+    void end_output();
 
     const std::string& uri() const override;
     const std::string& path() const override;
@@ -225,6 +228,8 @@ public:
     const std::string& root() const override;
     void report(Health h, std::string message) override;
     ExceptionCount exceptions() const override;
+    std::ostream& output() override;
+    void write_file(std::string_view content) override;
     void wrote(std::size_t bytes) override;
     Source source(std::size_t input) const override;
     Time now() const override;
@@ -237,10 +242,12 @@ protected:
 
 private:
     struct State;
-    explicit FakePluginContext(std::shared_ptr<State> s) : s_(std::move(s)) {}
+    explicit FakePluginContext(std::shared_ptr<State> s) : s_(std::move(s)), kept_(true) {}
+    void in_callback(const char* what) const;
     const detail::Sent& sent_() const;
     void set_params_any(AnyMsg m);
     std::shared_ptr<State> s_;  // shared with what keep() gave
+    bool kept_ = false;
 };
 
 // The reply a handler of a CALLS port gets: FakeReply<Srv>(request, response), or how the call failed

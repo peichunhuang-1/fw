@@ -215,6 +215,11 @@ void Container::Core::begin_finish(BlockRt& b, EosNotes& n) {
             }
         }
     }
+    if (!w && why.empty() && b.output_open) {  // a plugin without ON_EOS: on its writer thread, as its handlers
+        std::lock_guard<std::mutex> lk(b.mu);
+        w = hold(b, 0);
+        w->eos_finish = w->only_output = true;
+    }
     if (w) {
         outstanding.fetch_add(1);
         n.posts.push_back(std::move(w));

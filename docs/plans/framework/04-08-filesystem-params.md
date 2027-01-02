@@ -202,5 +202,9 @@ amcl ──每 2 s 輸出 Pose──► [state://amcl_last_pose] ──► disk 
 - **`fw::WriteFile<T>`**：服務型別，回應 `{ std::string path }`（實際寫入的路徑）；plugin 寫入並 fsync 後 `reply()`，失敗 `fail()`。請求以 `fw::WriteFile<T>::Request{value}` 建立，寫入端以 `req.value()` 取得 `const T&`（M4 S6 實作時決定：請求內部存值的共享指標與其序列化方式，依型別在載入時建立的內建 writer 不知道 `T` 也能寫入）
 - **內建 writer 的實作**（M4 S6）：`out://`、`state://` 需要 rmw 序列化、mcap 與 `.msg` 定義，放在 ROS 函式庫（fw_ros），以 writer factory 依寫入的型別建立（每型別一份；`state://` 的來源 factory 與 writer factory 產生同一份）；純核心建置（macOS 開發）沒有這兩個前綴。`fw` CLI 在 ROS 建置中連結它們，`fw check` 看得到。寫入埠的序列化方式在執行時取自來源輸出（每個寫入埠只有一條連線）；`.yaml` 用 ROS 為訊息產生的 `to_yaml`
 - **`PluginContext` 的寫入用介面**（M4 S6）：`source(port)`（來源 `block.port` 與其輸出描述）、`now()`（框的 ROS 時鐘）、`wrote(bytes)`（統計）；`path()` 已代入 `{box}` / `{start}`。plugin 的寫入埠沒接連線不警示（內建 writer 同時有 `in` 與 `save`，只用其一是常態）
+- **寫入檔案不留半個檔案**：`PluginContext` 的 `output()` 是 plugin 的檔案的 `std::ostream`，寫到 `<檔名>.partial`，完整後才改名；`write_file(content)` 一次換掉整個檔案。兩者都先 fsync 再改名，也都計入 `wrote()`
+  - 「完整」的時候：`ON_EOS` 返回後（沒有 `ON_EOS` 的，在資料結束時由寫入執行緒收尾）、`ON_CLEANUP` 返回後。之後的 `output()` 丟 `std::logic_error`；再次 activate 是一個新的檔案
+  - 寫入失敗、或 `ON_EOS` / `ON_CLEANUP` 丟出例外：health error，原來的檔案不動，`.partial` 留著給人看。configure 失敗（沒有開始過）的 `.partial` 刪掉
+  - `keep()` 取得的 context 不提供這兩個：那些執行緒與寫入執行緒之間沒有順序
 - **資源的 `store:`**：M4 S7 與 `data://` 一起定案，見 §4.4 `fw::File` 的實作規則（F13）
 - `fw_agent` 只擁有參數檔與 `.fw/`，資料檔由容器內的 plugin 寫入，兩者的檔案範圍不重疊；唯一例外是行程框停止時的手動還原（`fw data restore`），此時沒有 plugin 持有該檔案
