@@ -2,6 +2,7 @@
 // C++ registration CodeLens locator, and cross-file unified diff preview).
 // Zero VS Code / Node-only imports so both extension host and React webview can share it cleanly.
 import type { SourcePos, SpecApplyResult, SpecRenamePair, SpecTextEdit } from "./spec_protocol";
+import { SPEC_VERSION } from "./spec_protocol";
 
 export const ORIGIN_KEY = "__fwOrigin";
 
@@ -33,6 +34,9 @@ export interface ManifestBlockLike {
     calls: string[];
     resources: string[];
     emergency?: boolean;
+    sync_timeout_ns?: number | null;
+    sync_exact?: boolean;
+    sync_slop_ns?: number | null;
   }[];
   options?: { reentrant?: boolean; threads?: number; restart_process?: boolean };
   ros?: { defaults?: Record<string, { topic?: string }>; tf_output?: boolean } | null;
@@ -118,7 +122,7 @@ export function manifestBlockToSpec(block: ManifestBlockLike): Record<string, un
     kind = "tf_output";
   }
   const spec: Record<string, unknown> = {
-    fw_spec: "1.3",
+    fw_spec: SPEC_VERSION,
     kind,
     name: block.name,
   };
@@ -149,12 +153,19 @@ export function manifestBlockToSpec(block: ManifestBlockLike): Record<string, un
   }
   if (block.handlers && block.handlers.length > 0) {
     spec.form = "class";
+    // A manifest has the handlers of sync inputs as data handlers
+    const pairs = (name: string | undefined) => block.inputs.some((p) => p.name === name && p.trigger === "sync");
     spec.handlers = block.handlers.map((h) => {
+      const late = typeof h.sync_timeout_ns === "number";
+      const sync = h.kind === "data" && pairs(h.triggers[0]);
       const out: Record<string, unknown> = {
-        kind: h.emergency ? "emergency" : h.kind,
+        kind: h.emergency ? "emergency" : late ? "sync_timeout" : sync ? "sync" : h.kind,
         method: h.name,
       };
       if (h.triggers.length > 0) out.triggers = [...h.triggers];
+      if (late) out.timeout = h.sync_timeout_ns;
+      if (h.sync_exact) out.sync_exact = true;
+      if (typeof h.sync_slop_ns === "number") out.sync_slop = h.sync_slop_ns;
       if (h.uses.length > 0) {
         out.uses = h.uses.map((u) => (u.optional ? { port: u.port, optional: true } : { port: u.port }));
       }

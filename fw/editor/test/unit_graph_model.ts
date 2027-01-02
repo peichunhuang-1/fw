@@ -278,7 +278,7 @@ test("only blocks in two boxes count as crossing; a block's handlers come from t
             {
               name: "x",
               kind: "algorithm",
-              inputs: [],
+              inputs: ["l", "r"].map((name) => ({ name, type: "fw/float64", trigger: "sync" })),
               outputs: [],
               calls: [],
               serves: [],
@@ -293,6 +293,18 @@ test("only blocks in two boxes count as crossing; a block's handlers come from t
                   calls: [],
                   resources: [],
                 },
+                ...[{ sync_slop_ns: 2e7 }, { sync_exact: true }, { sync_timeout_ns: 5e7 }].map((way, i) => ({
+                  ...{
+                    name: `h${i}`,
+                    kind: "data",
+                    triggers: ["l", "r"],
+                    uses: [],
+                    emits: [],
+                    calls: [],
+                    resources: [],
+                  },
+                  ...way,
+                })),
               ],
               options: { reentrant: true, threads: 3 },
             },
@@ -311,6 +323,11 @@ test("only blocks in two boxes count as crossing; a block's handlers come from t
   assert.deepEqual(g.blocks[1]!.written, { threads: "5" }, "the graph's override");
   assert.equal(g.blocks[0]!.reentrant, true);
   assert.deepEqual(g.blocks[0]!.handlers[0]!.uses, [{ port: "b", optional: true }]);
+  assert.deepEqual(
+    g.blocks[0]!.handlers.map((h) => h.sync),
+    [null, { exact: false, slopNs: 2e7 }, { exact: true, slopNs: null }, { timeoutNs: 5e7 }],
+    "how each group of sync inputs pairs",
+  );
 });
 
 // Inputs that wait in a queue and inputs that no block feeds, and what can feed them

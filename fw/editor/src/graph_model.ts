@@ -15,6 +15,7 @@ import type {
   PortRole,
   Positions,
   RosName,
+  SyncWay,
   Target,
 } from "../shared/protocol";
 import { HARDWARE_HANDLE, LOOP_ID, PORT_SCHEME, WORLD_ID } from "../shared/protocol";
@@ -26,7 +27,7 @@ import { durationText } from "../shared/settings";
 import type { SubgraphInfo, SubgraphPortInfo } from "../shared/subgraph_info";
 import type { TreeInfo } from "../shared/tree_info";
 import type { HardwareInfo, RobotInfo, SimInfo } from "./check";
-import type { Manifest, ManifestBlock } from "./manifest";
+import type { Manifest, ManifestBlock, ManifestHandler, ManifestPort } from "./manifest";
 import { FILE_RESOURCE, filePlugins, isMcapDriver, rosNeeds } from "./manifest";
 
 const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree", "subgraph"];
@@ -135,6 +136,13 @@ const BOX_KEYS = [
   ...["workers", "stop_timeout", "eos_timeout", "connect_timeout", "stats_window", "detection_min_samples"],
   ...["tap_record", "tap_queue", "on_crash", "restart_backoff", "max_restarts", "restart_window"],
 ];
+
+// A manifest has the handlers of sync inputs as data handlers
+function syncWayOf(h: ManifestHandler, inputs: readonly ManifestPort[]): SyncWay | null {
+  if (typeof h.sync_timeout_ns === "number") return { timeoutNs: h.sync_timeout_ns };
+  const pairs = inputs.some((p) => p.trigger === "sync" && h.triggers.includes(p.name));
+  return h.kind === "data" && pairs ? { exact: h.sync_exact === true, slopNs: h.sync_slop_ns ?? null } : null;
+}
 
 // What the block's code says where the graph can say something else (shared/settings.ts)
 function declaredOf(m: ManifestBlock | undefined): GraphBlock["declared"] {
@@ -378,6 +386,7 @@ export function parseGraph(
           calls: h.calls,
           resources: h.resources,
           emergency: h.emergency === true,
+          sync: syncWayOf(h, inManifest?.inputs ?? []),
         })),
         written: valuesOf(b, BLOCK_KEYS),
         declared: declaredOf(inManifest),

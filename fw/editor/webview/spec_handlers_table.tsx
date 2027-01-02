@@ -1,7 +1,7 @@
 // The Handlers table of the Symbol Editor: what runs the block, and what each handler uses and sends.
 // Security: pure React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
 import { Icon } from "../../shared/icons";
-import type { CellMark, HandlerRow, TablePort } from "../shared/spec_handlers";
+import type { CellMark, HandlerChoice, HandlerRow, TablePort } from "../shared/spec_handlers";
 import { handlerPath, startsWith, unusedPorts } from "../shared/spec_handlers";
 import { highestSeverity, problemsAtPath } from "../shared/spec_model";
 import type { SpecKind, SpecProblem, SpecSchema } from "../shared/spec_protocol";
@@ -99,7 +99,7 @@ export function HandlersTable({
   rows: readonly HandlerRow[];
   brought: boolean; // something in the block brings a handler
   hintOf: (row: HandlerRow) => string | null;
-  canAdd: readonly string[];
+  canAdd: readonly HandlerChoice[];
   columns: readonly TableColumn[];
   problems: readonly SpecProblem[];
   schema: SpecSchema;
@@ -107,7 +107,7 @@ export function HandlersTable({
   readOnly: boolean;
   onSelect: (key: string) => void;
   onToggle: (row: HandlerRow, port: string, mark: CellMark) => void;
-  onAdd: (kind: string) => void;
+  onAdd: (key: string) => void;
   onRemove: (row: HandlerRow) => void;
 }) {
   const unused = unusedPorts(columns, rows, problems);
@@ -122,7 +122,11 @@ export function HandlersTable({
             ariaLabel="Add a handler"
             value=""
             placeholder="+ Handler"
-            options={canAdd.map((k) => ({ value: k, label: k, note: valueNote(schema, "handler", "kind", k) }))}
+            options={canAdd.map(({ key, kind: k, group }) => ({
+              value: key,
+              label: group ? `${k}: ${group.join(", ")}` : k,
+              note: valueNote(schema, "handler", "kind", k),
+            }))}
             minMenuWidth={320}
             alignRight
             onChange={onAdd}

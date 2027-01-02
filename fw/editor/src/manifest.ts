@@ -10,7 +10,7 @@ import type { ParamsSchema } from "./params_template";
 
 type MaxWait = number | "unbounded" | null;
 type NullableQos = { [K in keyof TopicQos]?: TopicQos[K] | null };
-interface ManifestPort {
+export interface ManifestPort {
   name: string;
   type: string;
   trigger?: "trigger" | "latest" | "sync";
@@ -36,6 +36,9 @@ export interface ManifestHandler {
   calls: string[];
   resources: string[];
   emergency?: boolean; // an actuator's ON_EMERGENCY
+  sync_timeout_ns?: number | null; // SYNC_TIMEOUT, for the group of its triggers
+  sync_exact?: boolean; // ON_SYNC: how its group pairs
+  sync_slop_ns?: number | null;
   period?: { period_ns: number; catchup: boolean } | null;
 }
 export interface ManifestBlock {

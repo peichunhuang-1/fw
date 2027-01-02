@@ -196,7 +196,7 @@ test("collectUnsavedProjectFiles selects only dirty source files inside project 
 
 test("SpecClient caches schema, disables on major mismatch, and guards unsaved paths", async () => {
   const calls: { args: string[]; stdin?: string }[] = [];
-  let schemaVersion = "1.3";
+  let schemaVersion = "1.4";
   const runner: FwRunner = async (args, opts) => {
     calls.push({ args, stdin: opts.stdin });
     if (args[0] === "spec" && args[1] === "schema") {
@@ -253,7 +253,7 @@ test("SpecClient caches schema, disables on major mismatch, and guards unsaved p
   const chk = await client.check(
     "/ws/p",
     {},
-    { fw_spec: "1.3", kind: "algorithm", name: "9Bad" },
+    { fw_spec: "1.4", kind: "algorithm", name: "9Bad" },
     undefined,
     ac.signal,
   );
@@ -265,7 +265,7 @@ test("SpecClient caches schema, disables on major mismatch, and guards unsaved p
   const esc = await client.check(
     "/ws/p",
     {},
-    { fw_spec: "1.3", kind: "algorithm", name: "A" },
+    { fw_spec: "1.4", kind: "algorithm", name: "A" },
     { "../p2/a.hpp": "" },
     ac.signal,
   );
@@ -277,7 +277,7 @@ test("SpecClient caches schema, disables on major mismatch, and guards unsaved p
   assert.equal(calls.length, beforeCalls, "fw must not be spawned for escaping show target");
 
   // scaffold --spec --json
-  const sc = await client.scaffold("/ws/p", {}, { fw_spec: "1.3", kind: "algorithm", name: "A" }, ac.signal);
+  const sc = await client.scaffold("/ws/p", {}, { fw_spec: "1.4", kind: "algorithm", name: "A" }, ac.signal);
   assert.equal(sc.ok, true);
   if (sc.ok) assert.deepEqual(sc.data.wrote, ["algorithms/A/A.cpp"]);
 });
@@ -542,14 +542,14 @@ test("JSON pointer navigation maps problem paths to selection and prefix matches
 });
 
 test("defaultSpecForKind covers all 13 block kinds and switchSpecKind preserves compatible fields", () => {
-  const schema = sampleSchema("1.3");
+  const schema = sampleSchema("1.4");
   for (const kind of BLOCK_KINDS) {
     const s = defaultSpecForKind(kind);
     assert.equal(s.kind, kind);
     assert.ok(typeof s.name === "string" && s.name.length > 0);
   }
   const cur = {
-    fw_spec: "1.3",
+    fw_spec: "1.4",
     kind: "algorithm",
     name: "KeepMe",
     inputs: [{ name: "a", type: { id: "fw/float64" }, role: "trigger" }],
@@ -567,8 +567,8 @@ test("a list's order, a fresh port name, and the spec as fw gets it", () => {
   assert.deepEqual(moveItem(["a", "b", "c"], 1, -1), ["b", "a", "c"]);
   assert.equal(nextPortName("in", ["in", "in1"]), "in2");
   const cleaned = cleanupSpecForSend(
-    { fw_spec: "1.3", kind: "algorithm", name: "X", inputs: [], derived: { bad: 1 } },
-    sampleSchema("1.3"),
+    { fw_spec: "1.4", kind: "algorithm", name: "X", inputs: [], derived: { bad: 1 } },
+    sampleSchema("1.4"),
   );
   assert.equal(cleaned.inputs, undefined);
   assert.equal(cleaned.derived, undefined);
@@ -647,7 +647,7 @@ test("D2 paramsConfigYamlFromSpec generates valid config YAML", () => {
 test("schemaFieldsFor filters sub-object fields by x-fw-kinds (guaranteed/coalesce hidden on algorithm)", () => {
   const subSchema: SpecSchema = {
     $schema: "https://json-schema.org/draft/2020-12/schema",
-    "x-fw-version": "1.3",
+    "x-fw-version": "1.4",
     "x-fw-kinds": ["algorithm", "fs_plugin"],
     $defs: {
       output: {
@@ -879,7 +879,7 @@ test("parseApplyOutput and SpecClient.apply / scaffoldEdits enforce root bounds 
     "/ws/pkg",
     {},
     "types/p.hpp#P",
-    { fw_spec: "1.3", kind: "type", name: "P" },
+    { fw_spec: "1.4", kind: "type", name: "P" },
     [],
     { "types/p.hpp": "struct P {};" },
     new AbortController().signal,
@@ -899,7 +899,7 @@ test("parseApplyOutput and SpecClient.apply / scaffoldEdits enforce root bounds 
   const okScaff = await client.scaffoldEdits(
     "/ws/pkg",
     {},
-    { fw_spec: "1.3", kind: "algorithm", name: "A" },
+    { fw_spec: "1.4", kind: "algorithm", name: "A" },
     { "CMakeLists.txt": "# unsaved" },
     new AbortController().signal,
   );
@@ -1055,7 +1055,7 @@ test("renameLayoutText updates edges and exposed pins only for matching instance
 
 test("2b.5 explicit rename tracking stamps origins, never guesses delete+add, syncs handlers, and strips origin keys", () => {
   const loaded: Record<string, unknown> = {
-    fw_spec: "1.3",
+    fw_spec: "1.4",
     kind: "algorithm",
     name: "Ekf",
     form: "class",
@@ -1096,7 +1096,7 @@ test("2b.5 explicit rename tracking stamps origins, never guesses delete+add, sy
 
   // Service struct Request / Response field renames
   const srv = stampOriginalNames({
-    fw_spec: "1.3",
+    fw_spec: "1.4",
     kind: "service",
     name: "Calib",
     request: [{ name: "mode", type: { id: "int32" } }],
@@ -1545,7 +1545,7 @@ test("typeTag: hardware and params from their header, messages, enums, built-in 
 test("switchSpecKind sanitizes {cpp} field types when switching from type to params/hardware", () => {
   const schema = SAMPLE_SCHEMA;
   const typeSpec = {
-    fw_spec: "1.3",
+    fw_spec: "1.4",
     kind: "type",
     name: "Pose",
     fields: [

@@ -111,7 +111,7 @@ const handlersOf = (spec: Spec) => spec.handlers as SpecHandlerItem[] | undefine
 
 // Two trigger inputs, one read, one call: fw gives each trigger input and the call its handler
 const FUSE: Spec = {
-  fw_spec: "1.3",
+  fw_spec: "1.4",
   kind: "algorithm",
   name: "Fuse",
   inputs: [
@@ -163,7 +163,7 @@ const FUSE_TABLE = table(
 );
 // One trigger input: a function, whose inputs say what it may run without
 const HALF: Spec = {
-  fw_spec: "1.3",
+  fw_spec: "1.4",
   kind: "algorithm",
   name: "Half",
   inputs: [
@@ -180,7 +180,7 @@ const HALF_TABLE = table(
     NOT_BY_PORTS,
   ),
 );
-const DEVICE: Spec = { fw_spec: "1.3", kind: "device", name: "Imu", outputs: [{ name: "o", type: F64 }] };
+const DEVICE: Spec = { fw_spec: "1.4", kind: "device", name: "Imu", outputs: [{ name: "o", type: F64 }] };
 const DEVICE_TABLE = table(
   answer(
     "class",
@@ -299,7 +299,9 @@ test("a handler is added next to fw's own ones, which then stay as they are", ()
   assert.deepEqual(stop.handlers, [{ kind: "emergency", triggers: ["scan"] }]);
   assert.deepEqual(keys(stop, FUSE_TABLE), ["data:imu", "reply:reset", "emergency"]);
   const paired = { ...FUSE, inputs: (FUSE.inputs as Spec[]).map((p) => ({ ...p, role: "sync" })) };
-  assert.deepEqual(handlersOf(addHandler(paired, null, "sync_timeout")), [{ kind: "sync_timeout", timeout: 1e8 }]);
+  assert.deepEqual(handlersOf(addHandler(paired, null, "sync_timeout")), [
+    { kind: "sync_timeout", triggers: ["imu", "scan", "pose"], timeout: 1e8 },
+  ]);
 });
 
 test("a function: its inputs say what it may run without, and it has a handler of its own once that is changed", () => {
@@ -428,7 +430,7 @@ test("a period is the block's, or its period handler's once that is the spec's o
 });
 
 test("a function that nothing starts yet has a row; a class, and what fw has refused since, have none", () => {
-  const empty: Spec = { fw_spec: "1.3", kind: "algorithm", name: "New", inputs: [], outputs: [] };
+  const empty: Spec = { fw_spec: "1.4", kind: "algorithm", name: "New", inputs: [], outputs: [] };
   const t = table(answer("function", [{ kind: "period", method: "New", always: true }], { New: {} }));
   assert.deepEqual(keys(empty, t), ["period"], "the function itself");
   assert.deepEqual(keys({ ...empty, form: "class" }, t), [], "a class has no handler until something starts it");
@@ -448,7 +450,7 @@ test("a function that nothing starts yet has a row; a class, and what fw has ref
 
 // A class of two trigger inputs, each with its handler, as the user changes one of them
 const TWO: Spec = {
-  fw_spec: "1.3",
+  fw_spec: "1.4",
   kind: "algorithm",
   name: "Two",
   form: "class",
@@ -596,7 +598,7 @@ test("a file's period, sync group, device and call bring their handlers back", (
   assert.deepEqual(handlersOf(again)?.at(-1), { kind: "period", method: "tick", period: 20, emits: ["o"] });
   assert.equal("period" in again, false, "the period is in its handler");
 
-  const pair = { kind: "sync", method: "on_pair", emits: ["o"] };
+  const pair = { kind: "sync", method: "on_pair", triggers: ["a", "c", "b"], emits: ["o"] };
   const synced = { inputs: (IN_FILE.inputs as Spec[]).map((p) => ({ ...p, role: "sync" })) };
   const group: Spec = { ...IN_FILE, ...synced, handlers: [pair] };
   const apart = changed(group, { inputs: IN_FILE.inputs }, group);
@@ -690,7 +692,7 @@ const ROLES: SchemaProperty = {
 const LIST: SchemaProperty = { type: "array" };
 const SCHEMA: SpecSchema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  "x-fw-version": "1.3",
+  "x-fw-version": "1.4",
   "x-fw-kinds": ["algorithm", "bt_action", "bt_condition", "device", "ros_input", "type", "params", "msg", "enum"],
   $defs: {
     spec: {
@@ -997,7 +999,7 @@ test("another kind of block keeps the user's ports as that kind can have them, n
     (bt.inputs as Spec[]).map((p) => p.role),
     ["latest", "latest", "latest"],
   );
-  const began = switchSpecKind({ fw_spec: "1.3", kind: "device", name: "MyDevice" }, "ros_input", SCHEMA);
+  const began = switchSpecKind({ fw_spec: "1.4", kind: "device", name: "MyDevice" }, "ros_input", SCHEMA);
   assert.equal(began.name, "MyRosInput");
   // The period of a handler of its own is the block's
   const timed = { ...DEVICE, handlers: [{ kind: "period", period: 5, catchup: true }] };
@@ -1011,7 +1013,7 @@ const became = (spec: Spec, ...kinds: SpecKind[]) => kinds.reduce((s, kind) => s
 
 test("what another kind cannot have is said, and is there again once the kind has it", () => {
   const dock: Spec = {
-    fw_spec: "1.3",
+    fw_spec: "1.4",
     kind: "bt_action",
     name: "Dock",
     inputs: [
@@ -1025,7 +1027,7 @@ test("what another kind cannot have is said, and is there again once the kind ha
   };
   const asked = became(dock, "bt_condition");
   assert.deepEqual(drawn(asked), {
-    fw_spec: "1.3",
+    fw_spec: "1.4",
     kind: "bt_condition",
     name: "Dock",
     inputs: [
@@ -1064,7 +1066,7 @@ test("what another kind cannot have is said, and is there again once the kind ha
 });
 
 test("what a kind begins with is not the user's: it is neither taken along nor said", () => {
-  const first = { fw_spec: "1.3", kind: "device", name: "MyDevice", inputs: [], outputs: [{ name: "out", type: F64 }] };
+  const first = { fw_spec: "1.4", kind: "device", name: "MyDevice", inputs: [], outputs: [{ name: "out", type: F64 }] };
   assert.deepEqual(leftByKind(became(first, "bt_condition")), []);
   assert.deepEqual(drawn(became(first, "bt_condition", "device")), first);
   // One more port, and the one it began with is there too
@@ -1099,7 +1101,7 @@ test("a kind's handlers are its own: they are there again with it, as its ports 
 
 test("the fields of a struct go along, and come back, as its ports do", () => {
   const gains: Spec = {
-    fw_spec: "1.3",
+    fw_spec: "1.4",
     kind: "params",
     name: "Gains",
     fields: [
@@ -1125,16 +1127,16 @@ test("the fields of a struct go along, and come back, as its ports do", () => {
   const set = { ...type, fields: (type.fields as Spec[]).map((f) => ({ ...f, init: undefined })) };
   assert.equal((became(set, "params").fields as Spec[])[1]!.default, undefined, "a value taken away stays away");
 
-  const mode: Spec = { fw_spec: "1.3", kind: "enum", name: "Mode", values: ["Idle", "Fast"] };
+  const mode: Spec = { fw_spec: "1.4", kind: "enum", name: "Mode", values: ["Idle", "Fast"] };
   assert.deepEqual(leftByKind(became(mode, "msg")), ["values: Idle, Fast"]);
   assert.deepEqual(drawn(became(mode, "msg", "enum")), mode);
-  const at: Spec = { fw_spec: "1.3", kind: "type", name: "At", fields: [{ name: "at", type: "pkg/Pose" }] };
+  const at: Spec = { fw_spec: "1.4", kind: "type", name: "At", fields: [{ name: "at", type: "pkg/Pose" }] };
   assert.deepEqual(leftByKind(became(at, "params")), ["type pkg/Pose (now float64): at"]);
 });
 
 test("what a type leaves its box as is one choice, and the functions fw writes follow the name", () => {
   const msg = { id: "geometry_msgs/msg/Pose" };
-  const pose: Spec = { fw_spec: "1.3", kind: "type", name: "RobotPose", fields: [] };
+  const pose: Spec = { fw_spec: "1.4", kind: "type", name: "RobotPose", fields: [] };
   const wired = withLeaves(pose, "wire", msg);
   assert.deepEqual([wired.wire, wired.view, leavesAs(wired)], [msg, undefined, "wire"]);
   const viewed = withLeaves(wired, "view", msg);
@@ -1265,7 +1267,7 @@ test("parameter groups: a field names one by choosing it, and a new name or an e
   const gone = renameGroup(spec, "speed", undefined);
   assert.equal("group" in (gone.fields as Spec[])[0]!, false);
   // fw refuses a group with no fields: it is sent once one is in it
-  assert.deepEqual(cleanupSpecForSend({ ...spec, fw_spec: "1.3", name: "Gains" }, SCHEMA).groups, [
+  assert.deepEqual(cleanupSpecForSend({ ...spec, fw_spec: "1.4", name: "Gains" }, SCHEMA).groups, [
     { name: "speed", persist: "never" },
   ]);
 });

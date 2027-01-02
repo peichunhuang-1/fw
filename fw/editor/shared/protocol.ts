@@ -81,7 +81,11 @@ export interface GraphHandler {
   calls: string[];
   resources: string[];
   emergency: boolean; // an actuator's ON_EMERGENCY
+  sync: SyncWay | null; // what it does with the sync group of its triggers
 }
+// A sync handler pairs its group: by equal stamps, or the closest ones, at most slopNs apart where that is given. A
+// sync_timeout handler takes what there is after timeoutNs.
+export type SyncWay = { timeoutNs: number } | { exact: boolean; slopNs: number | null };
 
 // A top-level sub-graph instance's config, as fw check read it: the overrides file on its
 // config pin (null: the defaults), and each config file it reads with the keys the overrides set

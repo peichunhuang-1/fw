@@ -4,6 +4,7 @@
 // empty under the user's hands.
 import { computeExplicitRenames } from "./spec_edit_model";
 import type { SpecDerived, SpecHandlerItem, SpecProblem, SpecUseItem } from "./spec_protocol";
+import { fitGroups, groupsWithoutTimeout, isSyncKind, syncGroups, syncInputs, withGroups } from "./spec_sync";
 
 type Spec = Record<string, unknown>;
 type Port = { name?: string; role?: string; optional?: boolean; [k: string]: unknown };
@@ -39,17 +40,29 @@ export function triggerNames(spec: Spec): string[] {
     .filter((p) => p.name && roleOf(p, spec.kind) === "trigger")
     .map((p) => String(p.name));
 }
-function hasSync(spec: Spec): boolean {
-  return portsOf(spec, "inputs").some((p) => p.role === "sync");
-}
 function ownHandlers(spec: Spec): SpecHandlerItem[] | null {
   return Array.isArray(spec.handlers) ? (spec.handlers as SpecHandlerItem[]) : null;
 }
 
-// What starts a handler: a block has one of each. A port's handler goes by its port, any other by its kind.
+// Whether the spec has the handlers of its sync groups itself
+function ownsGroups(spec: Spec): boolean {
+  return Boolean(ownHandlers(spec)?.some((h) => h.kind === "sync"));
+}
+
+// What starts a handler: a block has one of each. A port's handler goes by its port, a sync group's by its inputs, any
+// other by its kind.
 export function handlerKey(h: SpecHandlerItem): string {
-  const port = h.kind === "data" ? h.triggers?.[0] : h.kind === "reply" ? h.call : h.kind === "serve" ? h.serve : "";
-  return port ? `${h.kind}:${port}` : h.kind;
+  const on =
+    h.kind === "data"
+      ? h.triggers?.[0]
+      : isSyncKind(h.kind)
+        ? h.triggers?.join(",")
+        : h.kind === "reply"
+          ? h.call
+          : h.kind === "serve"
+            ? h.serve
+            : "";
+  return on ? `${h.kind}:${on}` : h.kind;
 }
 
 function rowOf(handler: SpecHandlerItem, own: number): HandlerRow {
@@ -95,7 +108,7 @@ function isBrought(spec: Spec, h: SpecHandlerItem): boolean {
     case "data":
       return triggerNames(spec).includes(h.triggers?.[0] ?? "") && emergencyInput(spec) !== h.triggers?.[0];
     case "sync":
-      return hasSync(spec);
+      return syncInputs(spec).length > 0;
     case "reply":
       return hasPort(spec, "calls", h.call);
     case "serve":
@@ -124,19 +137,35 @@ function withOptional(spec: Spec, row: HandlerRow): HandlerRow {
 export function handlerRows(spec: Spec, table: HandlerTable | null): HandlerRow[] {
   const own = ownHandlers(spec);
   const left = new Map((own ?? []).map((h, i) => [handlerKey(h), i]));
+  // The spec's own handler of a row; a sync group's may have got and lost inputs since fw answered
+  const ownKey = (row: HandlerRow): string | undefined => {
+    if (left.has(row.key) || !isSyncKind(row.handler.kind)) return row.key;
+    return [...left].find(([key, i]) => {
+      const { kind, triggers } = own![i]!; // left holds indices of own
+      const shares = triggers?.some((name) => row.handler.triggers?.includes(name));
+      return kind === row.handler.kind && shares && !table?.rows.some((r) => r.key === key);
+    })?.[0];
+  };
   const out: HandlerRow[] = [];
   for (const row of table?.rows ?? []) {
-    const at = left.get(row.key);
-    left.delete(row.key);
+    const key = ownKey(row) ?? row.key;
+    const at = left.get(key);
+    left.delete(key);
     if (own && at !== undefined) {
-      const handler = own[at]!; // left holds indices of own
-      out.push({ ...row, handler, own: at, method: handler.method ?? row.method, single: false });
-    } else if (row.always ? isBrought(spec, row.handler) : !own) {
+      const handler = own[at]!;
+      const cells = key === row.key ? row.cells : withoutTriggers(row.cells);
+      out.push({ ...row, key, handler, cells, own: at, method: handler.method ?? row.method, single: false });
+    } else if (row.always ? isBrought(spec, row.handler) && !(row.handler.kind === "sync" && ownsGroups(spec)) : !own) {
       out.push(row.single ? withOptional(spec, row) : row);
     }
   }
   for (const at of left.values()) if (own) out.push(rowOf(own[at]!, at));
   return out;
+}
+
+// What can be chosen in a row whose triggers are others now
+function withoutTriggers(cells: HandlerRow["cells"]): HandlerRow["cells"] {
+  return Object.fromEntries(Object.entries(cells).map(([port, can]) => [port, can.filter((m) => m !== "trigger")]));
 }
 
 // Whether a port, the period or the tree brings a handler. With no row then, fw found an error before it got to them.
@@ -154,11 +183,9 @@ export function bringsHandler(spec: Spec): boolean {
 
 // ---- Changes: each gives the changed spec ----
 
-// A row as the spec's own: without the name fw gave it, which follows its port's, and a sync group is the inputs' roles
+// A row as the spec's own: without the name fw gave it, which follows its port's
 function asOwn({ method: _method, ...handler }: SpecHandlerItem): SpecHandlerItem {
-  const own = JSON.parse(JSON.stringify(handler)) as SpecHandlerItem;
-  if (own.kind === "sync" || own.kind === "sync_timeout") delete own.triggers;
-  return own;
+  return JSON.parse(JSON.stringify(handler)) as SpecHandlerItem;
 }
 
 // The spec's handlers to change. fw adds the ones nothing brings (a device's open and close) only to a spec that gives
@@ -233,11 +260,57 @@ export function optionalToUses(spec: Spec, table: HandlerTable): Spec | null {
 
 const SYNC_TIMEOUT_NS = 100_000_000;
 
-export function addHandler(spec: Spec, table: HandlerTable | null, kind: string): Spec {
+// A handler to add, by the key it will have. group: the sync group it waits for, where there are several
+export interface HandlerChoice {
+  key: string;
+  kind: string;
+  group?: string[];
+}
+// canAdd as fw gives it, by kind: a sync_timeout is for one group
+export function handlersToAdd(spec: Spec, canAdd: readonly string[]): HandlerChoice[] {
+  const several = syncGroups(spec).length > 1;
+  return canAdd.flatMap((kind) =>
+    kind !== "sync_timeout"
+      ? [{ key: kind, kind }]
+      : groupsWithoutTimeout(spec).map((group) => ({
+          key: handlerKey({ kind, triggers: group }),
+          kind,
+          ...(several ? { group } : {}),
+        })),
+  );
+}
+
+export function addHandler(spec: Spec, table: HandlerTable | null, key: string): Spec {
+  const [kind = "", on] = key.split(":");
   const handler: SpecHandlerItem = { kind };
-  if (kind === "sync_timeout") handler.timeout = SYNC_TIMEOUT_NS;
+  if (kind === "sync_timeout") {
+    handler.triggers = on?.split(",") ?? syncInputs(spec);
+    handler.timeout = SYNC_TIMEOUT_NS;
+  }
   if (kind === "emergency") handler.triggers = triggerNames(spec).slice(-1);
   return fitHandlers({ ...spec, handlers: [...toChange(spec, table), handler] });
+}
+
+// The sync input in another group, by its place in syncGroups; null: in a new one, whose handler uses and sends
+// everything, as fw's own do. The spec has the handler of each group from here on.
+export function toSyncGroup(spec: Spec, table: HandlerTable | null, port: string, to: number | null): Spec {
+  const { used, sent } = portsToTake(spec);
+  const all = { uses: used.map((p) => ({ port: p })), emits: sent };
+  const fws = () =>
+    handlerRows(spec, table).find((r) => r.handler.kind === "sync") ??
+    rowOf({ kind: "sync", triggers: syncInputs(spec), ...all }, -1);
+  const own = ownsGroups(spec) ? spec : changeHandler(spec, table, fws(), (h) => h);
+  const handlers = [...(ownHandlers(own) ?? [])];
+  const sync = handlers.filter((h) => h.kind === "sync");
+  const groups = new Map(sync.map((h) => [h, (h.triggers ?? []).filter((name) => name !== port)] as const));
+  const into = to === null ? undefined : sync[to];
+  if (into) groups.get(into)?.push(port);
+  else {
+    const made: SpecHandlerItem = { kind: "sync", ...all };
+    handlers.push(made);
+    groups.set(made, [port]);
+  }
+  return fitHandlers({ ...own, handlers: withGroups(handlers, syncInputs(own), groups) });
 }
 
 // The list stays when it is empty: given and empty, fw adds no open and close
@@ -255,13 +328,11 @@ export function fitHandlers(spec: Spec): Spec {
   const own = ownHandlers(spec);
   if (!own) return spec;
   const { used, sent } = portsToTake(spec);
-  const handlers = own
+  const handlers = fitGroups(own, spec)
     .filter((h) => (h.kind === "period" ? true : h.kind === "emergency" ? startsOne(spec, h) : isBrought(spec, h)))
-    .filter((h) => h.kind !== "sync_timeout" || hasSync(spec))
     .map((h) => {
       const { uses, emits, ...rest } = h;
       const next: SpecHandlerItem = rest;
-      if (h.kind === "sync" || h.kind === "sync_timeout") delete next.triggers;
       const nextUses = (uses ?? []).filter((u) => used.includes(u.port));
       const nextEmits = (emits ?? []).filter((e) => sent.includes(e));
       if (nextUses.length > 0) next.uses = nextUses;
@@ -366,7 +437,7 @@ function loneStart(spec: Spec): string | null {
   if (spec.kind !== "algorithm" || portsOf(spec, "calls").length > 0 || portsOf(spec, "serves").length > 0) return null;
   if (ownHandlers(spec)?.some((h) => h.kind === "sync_timeout" || h.kind === "emergency")) return null;
   const starts = triggerNames(spec).map((port) => `data:${port}`);
-  if (hasSync(spec)) starts.push("sync");
+  starts.push(...syncGroups(spec).map((triggers) => handlerKey({ kind: "sync", triggers })));
   if (periodOf(spec)) starts.push("period");
   return starts.length === 1 ? starts[0]! : null;
 }
@@ -417,8 +488,10 @@ export function operatorHint(spec: Spec, row: HandlerRow): string | null {
 
 // ---- The handlers of a file ----
 
-// Whether a port or the period brings it: fw writes an empty one of its own for it when the spec gives none
+// Whether a port or the period brings it: fw writes an empty one of its own for it when the spec gives none. A sync
+// input that comes back while the spec has a group of its own is in that one (fitGroups).
 function comesWithPorts(spec: Spec, h: SpecHandlerItem): boolean {
+  if (h.kind === "sync") return !ownsGroups(spec) && syncInputs(spec).some((name) => h.triggers?.includes(name));
   if (h.kind === "safe_stop") return portsOf(spec, "outputs").some((p) => p.device);
   return ["data", "sync", "period", "reply", "serve", "read"].includes(h.kind) && isBrought(spec, h);
 }
@@ -445,10 +518,10 @@ export function withFileHandlers(spec: Spec, file: Spec): Spec {
   const inClauses = files.some((h) => ["data", "sync", "emergency", "period"].includes(h.kind));
   const lone = inClauses ? loneStart(next) : null;
   if (lone === null || has(next, lone)) return next;
-  const [kind = "", trigger] = lone.split(":");
+  const [kind = "", on] = lone.split(":");
   const { used, sent } = portsToTake(next);
   const uses = used.map((port) => ({ port }));
-  return withMore(next, [{ kind, ...(trigger && { triggers: [trigger] }), uses, emits: sent }]);
+  return withMore(next, [{ kind, ...(on && { triggers: on.split(",") }), uses, emits: sent }]);
 }
 
 // ---- What fw says of a handler, by its place in the spec's handlers ----
