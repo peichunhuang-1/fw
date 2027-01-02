@@ -491,9 +491,10 @@ struct PortStats {
     std::uint64_t sync_out_of_order = 0;  // sync ports: items whose stamp did not increase
 };
 
-// A block's group of sync ports. span is in ns of stamps, not a time waited.
+// A group of a block's sync ports (each ON_SYNC has one). span is in ns of stamps, not a time waited.
 struct SyncStats {
     std::string block;
+    std::string handler;              // its ON_SYNC's
     std::uint64_t groups = 0;         // aligned groups
     std::uint64_t timeouts = 0;       // incomplete groups given to SYNC_TIMEOUT
     std::uint64_t ready_dropped = 0;  // groups dropped from a full queue while waiting for a latest input

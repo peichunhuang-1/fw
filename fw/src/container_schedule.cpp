@@ -48,11 +48,9 @@ void Container::Core::mark_runnable(BlockRt& b, std::size_t h, SteadyTime now) {
         for (auto& it : b.in[p].items)
             if (!it.runnable_since) start_waiting(b, b.in[p], it, now);
     }
-    if (b.sync) {
-        auto* q = h == b.sync->handler ? &b.sync->ready : b.sync->timeout_handler == h ? &b.sync->timed : nullptr;
-        for (std::size_t k = 0; q && k < q->size(); ++k)
-            if (!(*q)[k].it.runnable_since) start_waiting(b, b.in[b.sync->ports[0]], (*q)[k].it, now);
-    }
+    if (auto* q = b.h[h].groups)
+        for (auto& g : *q)
+            if (!g.it.runnable_since) start_waiting(b, b.in[b.h[h].sync->ports[0]], g.it, now);
     if (b.h[h].tick_pending && !b.h[h].tick_runnable) b.h[h].tick_runnable = now;
 }
 
@@ -452,14 +450,15 @@ WorkPtr Container::Core::claim_locked(BlockRt& b, SteadyTime now) {
         if (b.bt && k == b.bt->fw_h && !sources_on) continue;  // no framework tick once the sources stop
         best = {hr.tick_seq, k, no_port, nullptr, false};
     }
-    if (b.sync && !emergency_only) {
-        auto consider = [&](internal::Fifo<SyncGroup>& q, std::size_t h) {
-            if (!q.empty() && q.front().it.seq < best.seq && ready(b, h))
-                best = {q.front().it.seq, h, no_port, &q, false};
-        };
-        consider(b.sync->ready, b.sync->handler);
-        if (b.sync->timeout_handler) consider(b.sync->timed, *b.sync->timeout_handler);
-    }
+    if (!emergency_only)
+        for (auto& s : b.syncs) {
+            auto consider = [&](internal::Fifo<SyncGroup>& q, std::size_t h) {
+                if (!q.empty() && q.front().it.seq < best.seq && ready(b, h))
+                    best = {q.front().it.seq, h, no_port, &q, false};
+            };
+            consider(s->ready, s->handler);
+            if (s->timeout_handler) consider(s->timed, *s->timeout_handler);
+        }
     if (best.seq == none) return nullptr;
 
     WorkPtr w = new_work(b, best.h);
@@ -474,7 +473,8 @@ WorkPtr Container::Core::claim_locked(BlockRt& b, SteadyTime now) {
         SyncGroup g = best.group->pop_front();
         w->stamp = g.stamp;
         w->group = std::move(g.msgs);
-        note_wait(b, b.in[b.sync->ports[0]], best.h, g.it, now);  // a group's waits are kept on its first port
+        note_wait(b, b.in[b.h[best.h].sync->ports[0]], best.h, g.it,
+                  now);  // a group's waits are kept on its first port
     } else if (best.port != no_port) {
         auto& in = b.in[best.port];
         Item it = in.items.pop_front();
@@ -724,7 +724,7 @@ void Container::Core::fill_invocation(Work& w) {
     inv.inputs.assign(b.desc->inputs.size(), nullptr);
     inv.outputs.resize(b.desc->outputs.size());
     for (std::size_t k = 0; k < w.group.size(); ++k)
-        if (w.group[k]) inv.inputs[b.sync->ports[k]] = &w.group[k];
+        if (w.group[k]) inv.inputs[b.h[w.h].sync->ports[k]] = &w.group[k];
     if (w.port && *w.port < b.n_in) inv.inputs[*w.port] = &w.trig;
     else if (w.port) inv.trigger = &w.trig;  // a reply or a request
     const auto& uses = b.h[w.h].d->uses;

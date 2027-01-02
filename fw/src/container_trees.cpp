@@ -55,7 +55,7 @@ void Container::Core::tree_run(Work& w) {
         } else {
             if (w.port && *w.port < b.n_in) bt.exec->set_input(*w.port, w.trig);
             for (std::size_t k = 0; k < w.group.size(); ++k)
-                if (w.group[k]) bt.exec->set_input(b.sync->ports[k], w.group[k]);
+                if (w.group[k]) bt.exec->set_input(b.h[w.h].sync->ports[k], w.group[k]);
             if (back) bt.exec->clock_reset(clock->now());
             bt.exec->tick(stamp);
         }

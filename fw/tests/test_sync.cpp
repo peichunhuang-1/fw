@@ -1,6 +1,8 @@
 // Sync groups: the approximate rule, exact, SYNC_SLOP, stamps that do not increase, groups waiting for a latest
-// input, SYNC_TIMEOUT on the ROS clock, the drain and EOS; the load checks (R3: a sync port on a cycle).
+// input, SYNC_TIMEOUT on the ROS clock, the drain and EOS, two groups in a block; the load checks (R3: a sync port on a
+// cycle).
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -92,6 +94,38 @@ struct TimedLatest {
     }
 };
 
+// Two groups: (a, b) within 50 ns, (c, d) of equal stamps and only once k is there, each with a timeout of its own
+struct Groups {
+    void on_ab(fw::Msg<int> a, fw::Msg<int> b, int& x) {
+        ev("AB " + st(a) + " " + st(b));
+        x = 0;
+    }
+    void late_ab(fw::Optional<const int&> a, fw::Optional<const int&> b) { ev("ab " + opt(a) + " " + opt(b)); }
+    void on_cd(fw::Msg<int> c, fw::Msg<int> d, const int& k, int& y) {
+        ev("CD " + st(c) + " " + st(d) + " k" + std::to_string(k));
+        y = 0;
+    }
+    void late_cd(fw::Optional<const int&> c, fw::Optional<const int&> d) { ev("cd " + opt(c) + " " + opt(d)); }
+    void on_eos() { ev("eos"); }
+};
+// OPTIONS says how the groups pair that do not say it themselves
+struct Defaults {
+    void on_ab(fw::Msg<int> a, fw::Msg<int> b) { ev("AB " + st(a) + " " + st(b)); }
+    void on_cd(fw::Msg<int> c, fw::Msg<int> d) { ev("CD " + st(c) + " " + st(d)); }
+};
+struct EndSink {
+    void on_x(const int&) {}
+    void on_eos() { ev("x ended"); }
+};
+std::atomic<bool> second_may_run{false};
+void second_script(fw::DriverContext& ctx) {
+    ctx.emit("k", 1, fw::Time{1});
+    while (!second_may_run && ctx.sleep_for(1ms)) {}
+    ctx.emit("c", 40, fw::Time{40});
+    ctx.emit("d", 40, fw::Time{40});
+    ctx.eos();
+}
+
 // A slow handler beside the group: the group's wait is what the detection judges
 struct Waits {
     void on_pair(const int&, const int&) {}
@@ -162,9 +196,10 @@ struct Box {
             if (p.port == port) return p.sync_unmatched;
         return ~std::uint64_t{0};
     }
-    fw::SyncStats sync(const std::string& block) const {
+    // Of the block's group whose ON_SYNC is handler; any: its only one
+    fw::SyncStats sync(const std::string& block, const std::string& handler = {}) const {
         for (const auto& s : c->stats().syncs)
-            if (s.block == block) return s;
+            if (s.block == block && (handler.empty() || s.handler == handler)) return s;
         return {};
     }
 };
@@ -209,6 +244,18 @@ FW_REGISTER_ALGORITHM_CLASS(TimedExact, ON_SYNC((("a", int), ("b", int)), &Timed
 FW_REGISTER_ALGORITHM_CLASS(TimedLatest, INPUTS(("k", int, latest)),
                             ON_SYNC((("a", int), ("b", int)), &TimedLatest::on_pair, USES("k")),
                             SYNC_TIMEOUT(200ms, &TimedLatest::on_timeout, USES("k")));
+FW_REGISTER_ALGORITHM_CLASS(Groups, INPUTS(("k", int, latest)), OUTPUTS(("x", int), ("y", int)),
+                            ON_SYNC((("a", int), ("b", int)), &Groups::on_ab, EMITS("x"),
+                                    SYNC_SLOP(std::chrono::nanoseconds(50))),
+                            SYNC_TIMEOUT(200ms, &Groups::late_ab),
+                            ON_SYNC((("c", int), ("d", int)), &Groups::on_cd, USES("k"), EMITS("y"), SYNC_EXACT),
+                            SYNC_TIMEOUT(400ms, &Groups::late_cd), ON_EOS(&Groups::on_eos));
+FW_REGISTER_ALGORITHM_CLASS(Defaults, ON_SYNC((("a", int), ("b", int)), &Defaults::on_ab),
+                            ON_SYNC((("c", int), ("d", int)), &Defaults::on_cd,
+                                    SYNC_SLOP(std::chrono::nanoseconds(50))),
+                            OPTIONS(SYNC_EXACT));
+FW_REGISTER_ALGORITHM_CLASS(EndSink, ON(("x", int, trigger), &EndSink::on_x), ON_EOS(&EndSink::on_eos));
+FW_REGISTER_DRIVER(second_script, OUTPUTS(("c", int), ("d", int), ("k", int)));
 FW_REGISTER_ALGORITHM_CLASS(Waits, ON_SYNC((("a", int), ("b", int)), &Waits::on_pair, MAX_WAIT(1ms)),
                             ON(("slow", int, trigger), &Waits::on_slow));
 FW_REGISTER_ALGORITHM_CLASS(Depth, ON_SYNC((("a", int, QUEUE(2, drop_newest)), ("b", int)), &Depth::on_pair));
@@ -339,7 +386,7 @@ TEST_CASE(exact_takes_equal_stamps_and_drops_older_ones) {
 }
 
 TEST_CASE(losing_items_before_any_group_warns_once) {
-    constexpr const char* kWarning = "no group has formed yet";
+    constexpr const char* kWarning = "no group of 'a', 'b' has formed yet";
     {  // Exact: stamps that never meet overflow the queues
         Box b(fed("Exact"));
         CHECK(b.start());
@@ -605,6 +652,149 @@ TEST_CASE(eos_gives_the_leftovers_to_timeout_before_on_eos) {
     while (!b.c->eos_done() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(2ms);
     CHECK(b.c->eos_done());
     CHECK((take() == Events{"P 10 11", "T 100 -", "T 200 -", "eos"}));
+    b.c->shutdown();
+}
+
+// ---- two groups ----
+
+TEST_CASE(each_group_pairs_by_itself_and_by_its_own_rule) {
+    Box b(fed("Groups", {"a", "b", "c", "d", "k"}));
+    CHECK(b.start());
+    b.in("a", 5);
+    b.in("c", 5);
+    b.in("b", 6);
+    b.in("d", 6);
+    CHECK(take().empty());  // a's next item settles the first; c and d have no equal stamps
+    b.in("a", 30);
+    CHECK((take() == Events{"AB 5 6"}));
+    b.in("c", 6);
+    CHECK(take().empty());  // complete, and it waits for k, which the first group did not
+    CHECK(b.sync("p", "on_ab").groups == 1);
+    CHECK(b.sync("p", "on_cd").groups == 1);
+    CHECK(b.unmatched("c") == 1);
+    CHECK(b.unmatched("a") == 0);
+    b.value("k", 7);
+    CHECK((take() == Events{"CD 6 6 k7"}));
+    b.in("b", 500);  // beyond the first group's slop: a's item can never pair
+    CHECK(b.unmatched("a") == 1);
+    b.c->shutdown();
+}
+
+TEST_CASE(each_group_has_its_own_timeout) {
+    Box b(fed("Groups", {"a", "b", "c", "d", "k"}));
+    CHECK(b.start());
+    b.value("k", 1);
+    b.set(1000);
+    b.in("c", 70);
+    b.in("a", 71);
+    b.set(1000 + 200'000'000);
+    b.settle();
+    CHECK((take() == Events{"ab 71 -"}));
+    b.set(1000 + 300'000'000);
+    b.in("b", 72);
+    b.set(1000 + 400'000'000);
+    b.settle();
+    CHECK((take() == Events{"cd 70 -"}));  // b's item has waited 100 ms only
+    CHECK(b.sync("p", "on_ab").timeouts == 1);
+    CHECK(b.sync("p", "on_cd").timeouts == 1);
+    b.c->shutdown();
+}
+
+TEST_CASE(the_groups_run_in_the_order_they_formed) {
+    Box b(fed("Groups", {"a", "b", "c", "d", "k"}));
+    CHECK(b.start());
+    b.value("k", 1);
+    std::vector<std::string> want;
+    for (int i = 1; i <= 20; ++i) {  // a's item n + 1 settles its group n
+        b.in("a", 100 * i);
+        b.in("b", 100 * i);
+        b.in("c", i);
+        b.in("d", i);
+        want.push_back("AB " + std::to_string(100 * i) + " " + std::to_string(100 * i));
+        want.push_back("CD " + std::to_string(i) + " " + std::to_string(i) + " k1");
+    }
+    CHECK(take() == want);
+    b.c->shutdown();
+}
+
+TEST_CASE(options_are_for_the_groups_that_do_not_say_it) {
+    Box b(fed("Defaults", {"a", "b", "c", "d"}));
+    CHECK(b.start());
+    b.in("a", 1);
+    b.in("b", 2);
+    b.in("a", 30);
+    b.in("c", 1);
+    b.in("d", 2);
+    b.in("c", 30);
+    CHECK((take() == Events{"CD 1 2"}));  // (a, b) pairs equal stamps only
+    b.in("b", 30);
+    CHECK((take() == Events{"AB 30 30"}));
+    b.c->shutdown();
+}
+
+TEST_CASE(the_warning_that_no_group_forms_names_its_ports) {
+    Box b(fed("Groups", {"a", "b", "c", "d", "k"}));
+    CHECK(b.start());
+    b.in("a", 1);
+    b.in("b", 1);
+    b.in("c", 1);
+    b.in("d", 2);
+    b.in("c", 3);
+    b.in("d", 3);
+    CHECK(b.sync("p", "on_cd").groups == 1);
+    b.c->shutdown();
+    Box w(fed("Defaults", {"a", "b", "c", "d"}));
+    CHECK(w.start());
+    w.in("c", 1);
+    w.in("d", 1);  // this group forms, and says nothing of the other
+    for (int i = 0; i < 12; ++i) w.in("a", 2 * i + 1);
+    CHECK(w.logs.count("no group of 'a', 'b' has formed yet") == 1);
+    CHECK(w.logs.count("no group of 'c', 'd'") == 0);
+    w.c->shutdown();
+}
+
+TEST_CASE(deactivate_settles_every_group) {
+    Box b(fed("Groups", {"a", "b", "c", "d", "k"}));
+    CHECK(b.start());
+    b.in("a", 10);
+    b.in("b", 11);
+    b.in("b", 200);
+    b.in("c", 3);
+    CHECK(take().empty());
+    CHECK(b.c->deactivate() == fw::Result::ok);
+    auto got = take();
+    std::sort(got.begin(), got.end());  // what both groups have left runs in the order it was taken out
+    CHECK((got == Events{"AB 10 11", "ab - 200", "cd 3 -"}));
+    CHECK(b.c->stats().discarded_blocked == 0);
+    b.c->shutdown();
+}
+
+// The first group's ports end while the second's still wait: what it emits ends then, and the block goes on
+TEST_CASE(a_group_ends_with_its_own_ports) {
+    second_may_run = false;
+    fw::GraphSpec g;
+    g.add("d1", "pair_script").add("d2", "second_script").add("p", "Groups").add("s", "EndSink");
+    g.connect("d1.a", "p.a").connect("d1.b", "p.b");
+    g.connect("d2.c", "p.c").connect("d2.d", "p.d").connect("d2.k", "p.k").connect("p.x", "s.x");
+    Box b(g);
+    CHECK(b.start());
+    Events got;
+    const auto until = [&](auto done) {
+        const auto end = std::chrono::steady_clock::now() + 5s;
+        while (!done() && std::chrono::steady_clock::now() < end) {
+            for (auto& e : take()) got.push_back(std::move(e));
+            std::this_thread::sleep_for(2ms);
+        }
+        return done();
+    };
+    CHECK(until([&] { return !got.empty() && got.back() == "x ended"; }));
+    CHECK((got == Events{"AB 10 11", "AB 20 21", "AB 30 31", "x ended"}));
+    CHECK(!b.c->eos_done());
+    got.clear();
+    second_may_run = true;
+    CHECK(until([&] { return b.c->eos_done(); }));
+    for (auto& e : take()) got.push_back(std::move(e));
+    CHECK((got == Events{"CD 40 40 k1", "eos"}));
     b.c->shutdown();
 }
 

@@ -80,6 +80,7 @@
   - **排空與 EOS**（Y8）：不會再有新資料時，配對器先把等待確認的完整組交給 `ON_SYNC`，其餘依逾時的組法逐組交給 `SYNC_TIMEOUT`，沒有宣告或不可執行時走排空第 c 步。某一埠已 EOS 即視為該埠沒有下一筆，可提前確定配對；block 結束仍要所有 sync 埠都 EOS
   - **阻塞偵測**（Y9）：`ON_SYNC` 可宣告 `MAX_WAIT(t)`，以組為單位偵測
   - **統計**：`PortStats` 的 `sync_unmatched`、`sync_out_of_order`；`BoxStats::syncs` 的組數、逾時次數、`ready_dropped`、`span`。組的等待時間記在第一個 sync 埠。佇列溢出沿用 `dropped`
+  - **多組**：一個 class 可有多個 `ON_SYNC`，各為獨立的一組：各自配對、佇列、逾時與統計（`SyncStats.handler`）。一個埠只屬於一組。`ON_SYNC` 內可寫 `SYNC_EXACT` 或 `SYNC_SLOP(t)`，沒寫的用 `OPTIONS` 的；描述子記錄每組解析後的結果。有兩組以上時，`SYNC_TIMEOUT` 必須緊接在它等待的 `ON_SYNC` 之後（編譯期檢查）。函式形式與 behavior tree 維持一組
   - **實作**：配對規則為純函式（`src/sync_match.hpp`），sync 埠的資料本身不可執行，只有組才進排程；`SYNC_TIMEOUT` 在描述子中是 `kind == data`、與 `ON_SYNC` 同一組觸發埠，R1 / R6 與 EOS 判定因此不需另外處理
 - **呼叫連線（call）**：需要「發出請求、等回應再繼續」時使用，圖內 block 之間與外部 ROS service（§4.7）共用同一套 API：
 

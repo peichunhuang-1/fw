@@ -112,6 +112,8 @@ struct SyncGroup {
     Time stamp;
 };
 
+struct SyncRt;
+
 struct InputRt {
     enum class Kind { data, reply, request };
     Kind kind = Kind::data;  // reply / request: the internal queues of a CALLS / SERVES port
@@ -156,9 +158,10 @@ struct InputRt {
     internal::Counter sync_out_of_order;
     std::optional<std::int64_t> sync_last;  // the last stamp taken in
     bool sync_warned = false;
+    SyncRt* sync = nullptr;  // the group it belongs to
 };
 
-// A block's group of sync ports; guarded by BlockRt::mu
+// A group of a block's sync ports, one for each ON_SYNC; guarded by BlockRt::mu
 struct SyncRt {
     // Items lost before the first group ever formed: warned once per activation
     bool formed = false;
@@ -184,6 +187,8 @@ struct BehaviorRt;
 
 struct HandlerRt {
     const HandlerDesc* d = nullptr;
+    SyncRt* sync = nullptr;                       // ON_SYNC, SYNC_TIMEOUT: the ports it takes groups of, and
+    internal::Fifo<SyncGroup>* groups = nullptr;  // the queue it takes them from
     std::vector<ResourceRt*> locks;  // the resources it locks, each once, in the order every block takes them
     bool tick_pending = false;
     std::uint64_t tick_seq = 0;
@@ -453,10 +458,10 @@ using WorkPtr = std::unique_ptr<Work>;
 
 struct BlockRt {
     std::size_t index = 0;
-    GroupRt* group = nullptr;      // the group it runs in: only the group's thread runs its data
-    std::size_t n_in = 0;          // data inputs; reply queues follow, then request queues
-    std::unique_ptr<SyncRt> sync;  // it has sync ports
-    bool retry_claim = false;      // claim_locked popped an expired request; pick again
+    GroupRt* group = nullptr;                    // the group it runs in: only the group's thread runs its data
+    std::size_t n_in = 0;                        // data inputs; reply queues follow, then request queues
+    std::vector<std::unique_ptr<SyncRt>> syncs;  // the groups of its sync ports
+    bool retry_claim = false;                    // claim_locked popped an expired request; pick again
     std::string name;
     const BlockDescriptor* desc = nullptr;
     std::unique_ptr<BlockInstance> inst;
@@ -1167,13 +1172,13 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::optional<SteadyTime> check_watchdogs();
 
     // ---- sync groups ---- container_sync.cpp
-    void push_group(BlockRt& b, internal::Fifo<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs, Time stamp,
-                    SteadyTime now);
-    void emit_sync_group(BlockRt& b, SteadyTime now);
-    void sync_match(BlockRt& b, std::optional<std::int64_t> arrived, bool final);
-    void take_anchor_group(BlockRt& b, SteadyTime now);
-    static bool sync_has_items(const BlockRt& b);
-    static bool sync_runnable(const BlockRt& b);
+    void push_group(BlockRt& b, std::size_t h, std::vector<AnyMsg> msgs, Time stamp, SteadyTime now);
+    void emit_sync_group(BlockRt& b, SyncRt& s, SteadyTime now);
+    void sync_match(BlockRt& b, SyncRt& s, std::optional<std::int64_t> arrived, bool final);
+    static const Item* sync_anchor(const BlockRt& b, const SyncRt& s);
+    void take_anchor_group(BlockRt& b, SyncRt& s, SteadyTime now);
+    static bool sync_runnable(const SyncRt& s);
+    void sync_finish(BlockRt& b, SyncRt& s);
     bool sync_flush(BlockRt& b);
     bool sync_after_eos(BlockRt& b);
     static void sync_reset(BlockRt& b);

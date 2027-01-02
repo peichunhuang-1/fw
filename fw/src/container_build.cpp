@@ -40,11 +40,13 @@ void Container::Core::build_tree(BlockRt& b, const GraphSpec::Block& spec) {
     bt->halt_out = internal::tree_halt_outputs(*spec.plan, d.outputs.size());
     for (std::size_t o = 0; o < d.outputs.size(); ++o)
         if (bt->halt_out[o]) fw.emits.push_back(o);
-    {  // HandlerRt holds atomics: a new vector, only `d` and `period_ns` are set so far
+    {  // HandlerRt holds atomics: a new vector, with what is set so far
         std::vector<HandlerRt> h(b.h.size() + bt->extra.size());
         for (std::size_t k = 0; k < b.h.size(); ++k) {
             h[k].d = b.h[k].d;
             h[k].period_ns = b.h[k].period_ns;  // tick: period:
+            h[k].sync = b.h[k].sync;            // mode: sync
+            h[k].groups = b.h[k].groups;
         }
         for (std::size_t k = 0; k < bt->extra.size(); ++k) h[b.h.size() + k].d = &bt->extra[k];
         b.h.swap(h);
@@ -251,26 +253,34 @@ void Container::Core::build() {
             const bool detect = !b->reentrant && d.data_handlers() >= 2;
             for (auto& in : b->in)
                 in.track = detect && in.trigger != Trigger::latest && !(in.max_wait && in.max_wait->unbounded);
+            // Each ON_SYNC has a group of ports of its own, and its SYNC_TIMEOUT the same one
             for (std::size_t k = 0; k < d.handlers.size(); ++k) {
                 const auto& hd = d.handlers[k];
                 if (hd.kind != HandlerKind::data || hd.trigger_ports.empty() ||
                     d.inputs[hd.trigger_ports[0]].trigger != Trigger::sync)
                     continue;
-                if (!b->sync) b->sync = std::make_unique<SyncRt>();
+                auto& first = b->in[hd.trigger_ports[0]];
+                if (!first.sync) {
+                    SyncRt& made = *b->syncs.emplace_back(std::make_unique<SyncRt>());
+                    made.ports = hd.trigger_ports;
+                    made.depth = first.queue.depth;
+                    for (auto p : hd.trigger_ports) {
+                        b->in[p].sync = &made;
+                        made.depth = std::min(made.depth, b->in[p].queue.depth);
+                        if (p != hd.trigger_ports[0]) b->in[p].track = false;  // detection is per group
+                    }
+                }
+                SyncRt& s = *first.sync;
+                b->h[k].sync = &s;
+                b->h[k].groups = hd.sync_timeout ? &s.timed : &s.ready;
                 if (hd.sync_timeout) {
-                    b->sync->timeout_handler = k;
-                    b->sync->timeout_ns = hd.sync_timeout->count();
+                    s.timeout_handler = k;
+                    s.timeout_ns = hd.sync_timeout->count();
                     continue;
                 }
-                b->sync->handler = k;
-                b->sync->ports = hd.trigger_ports;
-                b->sync->exact = d.options.sync_exact;
-                if (d.options.sync_slop) b->sync->slop_ns = d.options.sync_slop->count();
-                b->sync->depth = b->in[hd.trigger_ports[0]].queue.depth;
-                for (auto p : hd.trigger_ports) {
-                    b->sync->depth = std::min(b->sync->depth, b->in[p].queue.depth);
-                    if (p != hd.trigger_ports[0]) b->in[p].track = false;  // detection is per group
-                }
+                s.handler = k;
+                s.exact = hd.sync_exact;
+                if (hd.sync_slop) s.slop_ns = hd.sync_slop->count();
             }
         }
         if (b->desc->safe_stop_handler()) build_actuator(*b, spec);

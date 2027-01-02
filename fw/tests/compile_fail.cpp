@@ -29,9 +29,18 @@ FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON_SYNC((("a", int), ("b", int)), &SyncCa
 #elif defined(CASE_slop_and_exact)
 FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON_SYNC((("a", int), ("b", int)), &SyncCases::on_two),
                             OPTIONS(SYNC_EXACT, SYNC_SLOP(std::chrono::seconds(1))));
-#elif defined(CASE_two_sync_groups)
+#elif defined(CASE_on_sync_slop_and_exact)
+FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON_SYNC((("a", int), ("b", int)), &SyncCases::on_two, SYNC_EXACT,
+                                               SYNC_SLOP(std::chrono::seconds(1))));
+#elif defined(CASE_on_sync_slop)
+FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON(("a", int, trigger), &SyncCases::on_one, SYNC_EXACT));
+#elif defined(CASE_port_in_two_sync_groups)
 FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON_SYNC((("a", int), ("b", int)), &SyncCases::on_two),
-                            ON_SYNC((("c", int), ("d", int)), &SyncCases::on_plain));
+                            ON_SYNC((("b", int), ("c", int)), &SyncCases::on_plain));
+#elif defined(CASE_sync_timeout_of_which_group)
+FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON_SYNC((("a", int), ("b", int)), &SyncCases::on_two),
+                            ON_SYNC((("c", int), ("d", int)), &SyncCases::on_plain), OPTIONS(SYNC_EXACT),
+                            SYNC_TIMEOUT(std::chrono::seconds(1), &SyncCases::on_opt));
 #endif
 
 #if defined(CASE_two_triggers)

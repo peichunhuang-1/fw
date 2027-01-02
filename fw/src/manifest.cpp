@@ -313,6 +313,10 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         j.key("sync_timeout_ns");
         if (h.sync_timeout) j.val(ns(*h.sync_timeout));
         else j.null();
+        j.key("sync_exact").val(h.sync_exact);  // how this group pairs: its own, or the block's OPTIONS
+        j.key("sync_slop_ns");
+        if (h.sync_slop) j.val(ns(*h.sync_slop));
+        else j.null();
         j.key("period");
         if (h.period) j.obj().key("period_ns").val(ns(h.period->period)).key("catchup").val(h.period->catchup).end();
         else j.null();

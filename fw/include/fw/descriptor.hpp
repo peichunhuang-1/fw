@@ -20,7 +20,7 @@
 // refers to the one of the version it is compiled with. A library built against another version therefore fails at
 // dlopen with an undefined fw_abi_v<old> (the loader reports it as an ABI mismatch), before any of its code runs:
 // the descriptor's tag below is compared only after a descriptor has crossed, too late when its layout changed.
-#define FW_ABI_VERSION 15
+#define FW_ABI_VERSION 16
 #define FW_ABI_CAT(a, b) FW_ABI_CAT_I(a, b)
 #define FW_ABI_CAT_I(a, b) a##b
 #define FW_ABI_ANCHOR FW_ABI_CAT(fw_abi_v, FW_ABI_VERSION)
@@ -247,7 +247,7 @@ struct PeriodSpec {
 };
 
 enum class HandlerKind {
-    data,       // ON / the single-handler shorthand: triggered by trigger ports (or a sync group)
+    data,       // ON / ON_SYNC / the single-handler shorthand: triggered by trigger ports (or a sync group)
     period,     // ON_PERIOD / PERIOD
     eos,        // ON_EOS
     configure,  // ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP
@@ -298,9 +298,12 @@ struct HandlerDesc {
     std::vector<std::size_t> calls;         // call ports this handler may call (USES), indices into calls
     std::optional<std::size_t> call_port;   // kind == reply: its call port
     std::optional<std::size_t> serve_port;  // kind == serve: its serve port
-    std::optional<Duration> sync_timeout;   // SYNC_TIMEOUT (kind == data, the same ports as ON_SYNC)
-    std::vector<std::size_t> resources;     // resource ports it USES (the shorthand: all), indices into resources
-    bool emergency = false;                 // actuators: ON_EMERGENCY (kind data); its function returns bool
+    std::optional<Duration> sync_timeout;   // SYNC_TIMEOUT (kind == data, the same ports as its ON_SYNC)
+    // ON_SYNC: how its group pairs, as its own SYNC_EXACT / SYNC_SLOP says, or the block's (BlockOptions)
+    bool sync_exact = false;
+    std::optional<Duration> sync_slop;
+    std::vector<std::size_t> resources;  // resource ports it USES (the shorthand: all), indices into resources
+    bool emergency = false;              // actuators: ON_EMERGENCY (kind data); its function returns bool
 };
 
 struct BlockOptions {
@@ -308,6 +311,7 @@ struct BlockOptions {
     std::optional<MaxWait> max_wait;
     std::size_t threads = 1;
     bool restart_process = false;
+    // For the sync groups that do not say it themselves (HandlerDesc has what each group does)
     bool sync_exact = false;
     std::optional<Duration> sync_slop;  // SYNC_SLOP(t): the largest span of an approximate group
 };

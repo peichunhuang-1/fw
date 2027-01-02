@@ -234,10 +234,10 @@ void Container::Core::restart_instance(BlockRt& b) {
         for (auto& in : b.in)
             for (auto& it : in.items)
                 if (it.runnable_since) start_waiting(b, in, it, now);
-        if (b.sync)
-            for (auto* q : {&b.sync->ready, &b.sync->timed})
+        for (auto& s : b.syncs)
+            for (auto* q : {&s->ready, &s->timed})
                 for (auto& g : *q)
-                    if (g.it.runnable_since) start_waiting(b, b.in[b.sync->ports[0]], g.it, now);
+                    if (g.it.runnable_since) start_waiting(b, b.in[s->ports[0]], g.it, now);
         for (auto& hr : b.h)
             if (hr.tick_runnable) hr.tick_runnable = now;
         b.restart = BlockRt::Restart::none;
