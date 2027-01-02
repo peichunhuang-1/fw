@@ -1,6 +1,8 @@
-# 多組 sync 與例外次數查詢（0.4.0 以後）
+# 手把之前的框架工作：多組 sync、例外次數、安全寫入、圖檔設定、指令、ROS 名稱
 
-> 狀態：2026-12-30 建立，**收集中（未開始）**。從 [小修計畫](2026-12-26-plan-small-fixes.md) 的 S1、S3 移來：兩者都要改 ABI（descriptor 或 `fw::Context` 的 vtable），不是小修，只能進 minor 版本（0.4.0 或之後）。和其他工作的先後由使用者排。
+> 狀態：2026-12-30 建立，2027-01-02 加入 §4–§6，**未開始**。使用者定的先後（2027-01-02）：排在 [遙控與學習類 block](2026-12-23-plan-learning-and-teleop.md) 之前。
+>
+> §1–§3 從 [小修計畫](2026-12-26-plan-small-fixes.md) 的 S1、S3、S33(b) 移來，都要改 ABI（descriptor 或 context 的 vtable），只能進 minor 版本；§4 是 S37 剩下的部分；§5、§6 是使用者 2027-01-02 提出的。§6 改 topic 的名稱，也適合在 minor 版本做。
 
 ## 1. 多組 sync（原 S1）
 
@@ -42,3 +44,72 @@
 - 執行中被讀（別的程式看著檔案）時看到的是舊檔還是寫到一半的。
 - `PluginContext` 加虛擬函式會改 vtable：只能進 minor 版本，並更新 ABI 版本號。
 
+## 4. 圖檔還只能改文字的設定（原小修計畫 S37）
+
+**分工**：資源的 `validate` 與 `copy_on_open` 隨教學先做（教學 09 §11、T8 要用到），留在小修計畫；其餘在這裡。
+
+**範圍**：
+
+- 框：`priority`、`on_crash`、`stop_timeout` 等 `workers` 以外的設定；
+- block：`threads`、`max_wait`、`input_timeout`、`watchdog`、`actuate`、`period`、`max_restarts`、`restart_window`，內建 block 的 `op`、`init`；
+- 連線的 `link`，寫入資源的 `queue`，圖的 `mode`、`cores`，tap 的 `checkpoint`。
+
+**做法**：放進 Details，照 UI 原則：值固定的用選單，不能改的變灰並說明原因，寫入時保留註解，和預設值相同的不寫。做完一項就從 `fw/docs/reference/limits.md`（中英）的清單拿掉。若 §5 採用「編輯邏輯移到 `fw`」，這些設定直接做在那裡，不先在編輯器寫一次。
+
+## 5. 介面的每個操作都有對應的 `fw` 指令
+
+**目標**：介面能做的事，終端機、腳本與 agent 也能做，而且結果相同。
+
+**現況（2027-01-02 對照編輯器、viewer、host 的訊息與指令，和 `fw` 的指令表）**：
+
+| 操作 | 指令 | 狀態 |
+|---|---|---|
+| 新專案、新 block / 型別、改 block、adapter、檢查、Run（含 real / sim）、匯出 launch、匯出 .deb、Library、Type Doc、參數的 diff / commit / discard、樹的 XML 匯入匯出、看 world、更新 devcontainer 的掛載 | `new`、`scaffold`、`spec`、`check`、`launch`、`pack`、`packages`、`docs`、`params`、`bt`、`sim world`、`robots migrate` | 有 |
+| 錄製：清單、改名、刪除、註記、修復 | `rec` | 有 |
+| Build | 沒有；介面直接執行 `colcon build --packages-select` | 缺 |
+| 執行中的圖：看有哪些框在跑、**Stop**、即時統計、即時切換 tap、清除當機紀錄 | 沒有；`fw_agent` 已有後四項中的統計、tap、清除（`subscribe`、`tap`、`clear_crashes`），Stop 由編輯器送 SIGINT | 缺 |
+| **編輯圖檔**：加 block、連線、刪除、改名、框、group、robot、綁資源、ROS topic 與其選項、佇列、QoS、startup tap、probe、抽成子圖、config overrides… | 沒有；只在編輯器的 TypeScript（`graph_edits.ts`，約 1700 行） | **缺，最大的一塊** |
+| **編輯樹檔**：加節點、搬移、連埠、key、型別、role… | 沒有；只在 `tree_edits.ts`（約 670 行） | **缺** |
+| 管理 fw 版本與映像、升級專案（host 擴充功能） | 沒有；主機上通常沒有 `fw`，要另外決定放在哪 | 待定 |
+| 畫面本身：節點位置、自動排版、開檔、顯示資料夾 | 不需要 | — |
+
+**做法**：
+
+1. 先補執行中的部分（`fw_agent` 多半已有，成本低）：列出執行中的圖與框、停止、統計、tap、清除當機紀錄。
+2. 再做圖檔與樹檔的編輯。比照 `fw spec apply`：`fw` 收一串操作、回傳改好的文字或 edits，編輯器改成呼叫它。邏輯只有一份，註解的保留沿用現有規則與測試（`yaml_spans.ts`、`unit_comments.ts` 的案例改成兩邊共用的 fixture）。
+3. 加一個測試：編輯器的每種訊息與指令都要在一張表裡，寫明對應的 `fw` 指令，或寫明為什麼不需要；新按鈕沒有填就失敗。
+
+**要決定的**：
+
+- 第 2 步的實作放哪裡。**建議移到 C++ 的 `fw`**（一份邏輯，沒有編輯器也能用）；另一個選擇是把現有的 TypeScript 包成指令，較快，但 `fw` 要依賴 Node。編輯器每次操作要多一次行程呼叫，動工前先量延遲。
+- 指令的名稱（暫定 `fw ps`、`fw stop`、`fw stats`、`fw tap`、`fw build`、`fw graph`、`fw tree`）。
+- Build 要不要有 `fw build`，或在文件與對照表寫明就是 `colcon build`。
+
+## 6. 框架自己的 ROS topic 與 service 預設隱藏
+
+**目標**：`ros2 topic list` 與 `ros2 service list` 只有使用者自己要的：ROS 邊界，和勾了 **publish** 的 tap。
+
+**依據**：ROS 2 的名稱只要有一段以 `_` 開頭就是隱藏的（`rclpy` 的 `topic_or_service_is_hidden`；action 的 `/x/_action/feedback` 就是這樣）。`ros2 topic list --include-hidden-topics` 仍列得出來，知道名稱就能 `echo`。
+
+**現況（實測：兩個框、三個 ROS 邊界 topic、一條跨框連線）**：`dev` 列出 10 個 topic、22 個 service，沒有一個是隱藏的。
+
+| 名稱 | 來源 | 建議 |
+|---|---|---|
+| `/fw/<框>/<block>/<埠>`（跨框連線；`prod` 走共享記憶體時沒有） | fw | 改成 `/_fw/<框>/<block>/<埠>` |
+| `/fw/<框>/flow` | fw | 改成 `/_fw/<框>/flow` |
+| `/fw/tap/...` | 使用者勾了 publish | 保留。但 `_trace`、`_tree_info`、`_checkpoint`、`_key/<key>` 有一段以 `_` 開頭，**現在已經是隱藏的**，即使使用者勾了 publish：見下方待決 |
+| 每個框 6 個參數 service（`get_parameters` 等） | rclcpp | 關掉（`start_parameter_services(false)`）：fw 的參數在 `config://`，不是 ROS 參數 |
+| 每個框 5 個 lifecycle service 與 `transition_event` | rclcpp 的 lifecycle node | 見下方待決 |
+| `/diagnostics`、`/clock`、`/tf` | ROS 的慣例名稱，其他工具靠它 | 保留 |
+| `/rosout`、`/parameter_events` | ROS 2 的每個節點都有，`ros2` 指令自己也會建立 | 不動 |
+| `/fw_sim/*` | 與世界的協定，fw 與 fw_sim 兩邊共用 | 改成 `/_fw_sim/*` 要兩個 repo 一起改、一起發版；排在本節最後 |
+
+**除錯怎麼看**：`ros2 topic list --include-hidden-topics`，以及 §5 第 1 步的指令列出一張圖的跨框連線、topic 名稱與速率。
+
+**牽動**：`src/resolve.cpp`、`src/ros/box_node.cpp`、遺失訊息的警告文字、約十個測試、docs（`boxes-ros.md`、`recording.md`、`upgrade-fw.md`，中英兩份）。一張圖的每個框要用同一版的 fw，新舊名稱混用時收不到彼此的資料。錄製檔的 channel 名稱是 `/fw/tap/...`，不變，舊的錄製照樣能播。
+
+**要決定的**：
+
+- lifecycle 的 service：隱藏後 `ros2 lifecycle set / get <框>` 就不能用，因為它靠 `/<框>/get_state` 這個名稱找節點。**建議先保留 `change_state` 與 `get_state`**，等 §5 有 `fw` 指令可以暫停、恢復一個框再決定；其餘三個與 `transition_event` 隱藏。能不能以 remap 做到、`ros2 lifecycle` 是否仍可用，動工時先驗證。
+- 勾了 publish 的 trace 與 key 要不要改成看得見（改名會影響 viewer 與錄製檔的名稱；建議只改發布的 topic，錄製的 channel 不動）。
+- 守護測試：跑一張圖，`ros2 topic list` 與 `service list` 的結果必須剛好等於邊界、publish 的 tap 與上表保留的名稱。
