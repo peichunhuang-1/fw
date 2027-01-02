@@ -176,6 +176,7 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
     vscode.commands.registerCommand("fw.viewer.deleteRecording", (item?: Item, selected?: Item[]) =>
       view.delete(selected?.length ? selected : item ? [item] : []),
     ),
+    vscode.commands.registerCommand("fw.viewer.pruneRecordings", (item?: Item) => view.prune(item)),
     vscode.commands.registerCommand("fw.viewer.noteRecording", (item?: Item) => item && view.note(item)),
     vscode.commands.registerCommand("fw.viewer.recoverRecording", (item?: Item) => item && view.recover(item)),
     vscode.commands.registerCommand("fw.viewer.revealRecording", (item?: Item) => {

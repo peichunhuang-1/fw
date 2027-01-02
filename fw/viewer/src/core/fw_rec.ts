@@ -79,7 +79,7 @@ export async function recList(fw: Fw, root: string, timeoutMs = FW_TIMEOUT_MS): 
 // One action on a session, in its own place: mv <new>, rm, note <text>, recover
 export async function recAction(
   fw: Fw,
-  s: RecSession,
+  s: Pick<RecSession, "session" | "location">,
   root: string,
   op: "mv" | "rm" | "note" | "recover",
   arg?: string,
@@ -97,6 +97,38 @@ export async function recAction(
   ];
   const r = await runFw(fw, args, root);
   return r.code === 0 ? null : r.stderr.trim() || r.stdout.trim() || `fw rec ${op} ended with ${r.code}`;
+}
+
+// What fw rec prune would remove: the newest are kept, or those since a time (7d, 2026-11-10)
+export interface PruneRule {
+  keep?: number;
+  olderThan?: string;
+  graph?: string; // of this graph alone
+}
+export interface PruneRow {
+  session: string;
+  dir: string;
+  graph: string;
+  size: number;
+  recording: boolean; // still being recorded: it stays
+}
+
+// fw rec prune --json of one place: nothing is removed. A string: why not
+export async function pruneList(fw: Fw, place: Place, rule: PruneRule): Promise<PruneRow[] | string> {
+  const args = [
+    ...["rec", "prune", "--json", "--runtime-dir", place.location, "--root", place.root],
+    ...(rule.keep !== undefined ? ["--keep", String(rule.keep)] : []),
+    ...(rule.olderThan !== undefined ? ["--older-than", rule.olderThan] : []),
+    ...(rule.graph !== undefined ? ["--graph", rule.graph] : []),
+  ];
+  const r = await runFw(fw, args, place.root);
+  if (r.code !== 0) return r.stderr.trim() || `fw rec prune ended with ${r.code}`;
+  try {
+    const doc = JSON.parse(r.stdout) as { fw_rec_prune?: number; sessions?: PruneRow[] };
+    return doc.fw_rec_prune === 1 && Array.isArray(doc.sessions) ? doc.sessions : "fw rec prune gave no sessions";
+  } catch {
+    return "fw rec prune gave no JSON";
+  }
 }
 
 // A place's recordings, for the view: the project's of each workspace folder, then the others that have any

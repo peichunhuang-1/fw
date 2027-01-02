@@ -132,6 +132,71 @@ suite("the viewer on the real fw", () => {
     assert.equal(launch.exitCode === 0 || launch.signalCode === null, true, `fw launch: ${log.slice(-2000)}`);
   });
 
+  test("old recordings removed: what would go is asked first, and only that goes", async () => {
+    const v = await api();
+    const view = v.__test.recordings;
+    const runs = path.join(root, "out/runs");
+    const real = fs.readdirSync(runs).sort(); // the fixture's, and the run of the test before
+    const recorded = path.join(
+      runs,
+      real.find((n) => n.endsWith("_live"))!,
+    );
+    // Older ones, of the same graph and of another: the start and the graph are those of their session.yaml
+    const old = { a: "live", b: "other", c: "other" };
+    for (const [i, [name, of]] of Object.entries(old).entries()) {
+      fs.cpSync(recorded, path.join(runs, name), { recursive: true });
+      const start = Date.UTC(2020, 0, 1 + i) / 1000;
+      fs.writeFileSync(path.join(runs, name, "session.yaml"), `graph: ${of}\nstart: ${start}\n`);
+    }
+    view.refresh();
+    const there = () => fs.readdirSync(runs).sort();
+    const everything = there();
+
+    const told: string[] = [];
+    const said: string[] = [];
+    let answers: string[] = [];
+    let asked = { message: "", detail: "" };
+    let sure = false;
+    view.tell = (m) => void told.push(m);
+    view.say = (m) => void said.push(m);
+    view.choose = async (_title, rows) => {
+      const want = answers.shift();
+      const row = rows.find((r) => r.label === want);
+      assert.ok(row, `${want} in ${JSON.stringify(rows.map((r) => r.label))}`);
+      return row.value;
+    };
+    view.ask = async () => answers.shift();
+    view.confirm = async (message, _yes, detail = "") => ((asked = { message, detail }), sure);
+    const prune = async (...given: string[]) => {
+      answers = given;
+      asked = { message: "", detail: "" };
+      await vscode.commands.executeCommand("fw.viewer.pruneRecordings");
+      assert.deepEqual(answers, [], "every answer was asked for");
+    };
+
+    await prune("other", "All but the newest…", "1");
+    assert.match(asked.message, /^Delete 1 recording \(.*\) of .*\? They are removed for good/);
+    assert.match(asked.detail, /^b /);
+    assert.deepEqual(there(), everything, "no means nothing removed");
+    sure = true;
+    await prune("other", "All but the newest…", "1");
+    assert.deepEqual(
+      there(),
+      everything.filter((n) => n !== "b"),
+    );
+    await prune("Every graph", "The older ones…", "2020-06-01");
+    assert.match(asked.message, /^Delete 2 recordings/);
+    assert.deepEqual(there(), real);
+    assert.deepEqual([told, said], [[], []]);
+
+    await prune("live", "All but the newest…", "3");
+    assert.deepEqual(said, ["Nothing to remove"]);
+    await prune("live", "All but the newest…", "many");
+    await prune("live", "The older ones…", "a while");
+    assert.match(told.join("\n"), /^'many' is no number of recordings\nfw rec: cannot read the time 'a while'/);
+    assert.deepEqual(there(), real);
+  });
+
   // The view manages the recordings with fw rec, and what it shows is what fw rec list says
   test("a session renamed, noted and deleted from the recordings view, as fw rec list sees it", async () => {
     const v = await api();
