@@ -718,6 +718,31 @@ test("SpecClient caches types results and deduplicates concurrent clean types fe
   assert.equal(client.cachedTypes("/ws/pkg", env), null);
 });
 
+test("the types as they are now are not those of a run that began before the change", async () => {
+  const files = ["a/Old"];
+  const ends: (() => void)[] = [];
+  const client = new SpecClient(async () => {
+    const types = files.map((id) => ({ id, source: "p", wire: null, enum: null })); // read as it begins
+    await new Promise<void>((r) => ends.push(r));
+    const stdout = JSON.stringify({ fw_types: 1, types, services: [], errors: [] });
+    return { kind: "ended", code: 0, signal: null, stdout, stderr: "" };
+  });
+  const asked = [{ PATH: "/usr/bin" }, undefined, new AbortController().signal] as const;
+  const ids = (r: Awaited<ReturnType<SpecClient["types"]>>) => (r.ok ? r.data.types.map((t) => t.id) : r.error);
+  const opened = client.types("/ws/pkg", ...asked);
+  files.push("a/New");
+  const again = [client.typesNow("/ws/pkg", ...asked), client.typesNow("/ws/pkg", ...asked)];
+  await new Promise((r) => setTimeout(r));
+  assert.equal(ends.length, 1, "the one that runs is waited out");
+  ends[0]!();
+  assert.deepEqual(ids(await opened), ["a/Old"]);
+  await new Promise((r) => setTimeout(r));
+  assert.equal(ends.length, 2, "one more run, for both");
+  ends[1]!();
+  for (const r of await Promise.all(again)) assert.deepEqual(ids(r), ["a/Old", "a/New"]);
+  assert.equal(client.cachedTypes("/ws/pkg", asked[0])?.types.length, 2);
+});
+
 // ---- WorkspaceEdit helpers and SpecClient apply / scaffoldEdits ----
 
 test("utf8ColToUtf16 converts 1-based UTF-8 byte columns to 0-based UTF-16 positions across CJK and emoji (D5)", () => {

@@ -775,7 +775,7 @@ export class SpecEditorSession {
   private async refreshTypes(): Promise<void> {
     const { env } = await this.resolveEnv();
     const ac = new AbortController();
-    const res = await this.editor.specClient.types(this.options.root, env, this.unsavedFiles(), ac.signal);
+    const res = await this.editor.specClient.typesNow(this.options.root, env, this.unsavedFiles(), ac.signal);
     if (res.ok) {
       this.post({ type: "types", types: this.tagged(res.data.types), services: res.data.services });
     }
