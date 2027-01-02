@@ -222,6 +222,7 @@ add_executable(fw
   tools/fw/packages.cpp
   tools/fw/pack.cpp
   tools/fw/robots.cpp
+  tools/fw/running.cpp
   tools/fw/sim_world.cpp
 )
 add_executable(fw::fw ALIAS fw)
@@ -1138,6 +1139,11 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_job.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_job_scratch)
       set_tests_properties(fw_job PROPERTIES TIMEOUT 300)
+      # fw ps, stop, stats, tap, crashes and build
+      add_test(NAME fw_running
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_running.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_running_scratch)
+      set_tests_properties(fw_running PROPERTIES TIMEOUT 300)
       # What ros2 topic list and ros2 service list show of a running graph
       add_test(NAME ros_names
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ros_names.py $<TARGET_FILE:fw>

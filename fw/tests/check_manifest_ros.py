@@ -33,6 +33,7 @@ check(
         "pose_crash",
         "pose_drip",
         "pose_in",
+        "pose_mark",
         "pose_offset",
         "pose_ok",
         "pose_out",

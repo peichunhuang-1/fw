@@ -9,7 +9,7 @@
 | The graph does not start | The output of `fw check <graph>`, or the errors at the start of `fw launch` |
 | A block is not found | Whether you rebuilt and ran `source install/setup.bash`; list every known block with `fw manifest` |
 | A block is never called | [A handler never runs](#a-handler-never-runs) |
-| Data goes missing | [Data goes missing](#data-goes-missing) |
+| Data goes missing | `fw stats`: lost and dropped; [Data goes missing](#data-goes-missing) |
 | Internal values are wrong | [A value looks wrong](#a-value-looks-wrong) |
 | SCHED_FIFO or "late" warnings | [Realtime warnings](#realtime-warnings) |
 | Abnormal health status | `ros2 topic echo /diagnostics` |
@@ -18,7 +18,7 @@
 | A job does not end | Whether a driver does not call `ctx.eos()`, or the graph has ROS inputs |
 | Stopping takes long after Ctrl-C | Whether a driver is blocked in a read without a timeout |
 | The canvas says "Box … did not start" or "ended with exit code …" | What follows the colon is that box's error. The other boxes run on without its data, and in lockstep the world waits for it at every step. Fix it, press Stop, then Run again |
-| A process disappears | The exit code, the crash log, gdb (see below) |
+| A process disappears | `fw crashes`, the exit code, the crash log, gdb (see below) |
 | A tree produces no output | Whether a required input of a leaf never has a value; `missing_input` in the statistics |
 | A tree's root stays RUNNING | Whether new data causes ticks ([Tree files](../concepts/behavior-tree.md#tree-files)) |
 | A graph, tree or recording tab stays on "Loading…", or says it could not be drawn | Close the tab and open it again, or press **Draw again**; the file is not changed. If it comes back, the Output panel has the error: channel `fw`, or `fw viewer` for a recording |
@@ -51,7 +51,7 @@ Work down the list; each step rules out one cause.
 
 ## A value looks wrong
 
-1. Tap the output. In the block's details panel, tick **publish** under its taps, then read it: `ros2 topic echo /fw/tap/<box>/<block>/<port>` ([tap](../concepts/recording.md#tap)).
+1. Tap the output. In the block's details panel, tick **publish** under its taps, or run `fw tap --output <block>.<port> --publish on`, then read it: `ros2 topic echo /fw/tap/<box>/<block>/<port>` ([tap](../concepts/recording.md#tap)).
 2. To see it over time, tick **record** instead (the box needs `tap_record: true`; the switch writes it). Each run then leaves a recording under `out/runs/`: open it in fw viewer and plot the port ([fw viewer](../concepts/recording.md#fw-viewer)).
 3. Inside a block, `printf` and `fflush(stdout)`; the output is in the run's log (below).
 

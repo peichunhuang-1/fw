@@ -27,6 +27,8 @@ A graph cannot be modified while it runs: adding or removing blocks and changing
 
 Selecting a running block makes the details panel list its statistics. Statistics are accumulated in fixed-size counters and histograms, and reading them never delays scheduling; the default queues drop data, and one purpose of the statistics is to make such drops visible.
 
+In a terminal, `fw stats` shows rates, counts and losses ([Commands](../reference/commands.md)).
+
 | Subject | Content |
 |---|---|
 | Input ports | Values received, values dropped on queue overflow and when draining; **waiting time** (from when data could run to when it started running, the delay caused by scheduling) and **blocked time** (from arrival to when it could run, counted only for data that waited for `latest`), recorded separately |
@@ -45,7 +47,7 @@ The statistics window is set by the box's `stats_window` (1 s by default), which
 
 ## fw_agent
 
-`fw_agent` is the control channel between running graphs and the tools. The editor's statistics, tap switches, parameter panel and crash list, `fw params`, and the viewer's live view all communicate with the boxes through it.
+`fw_agent` is the control channel between running graphs and the tools. The editor's statistics, tap switches, parameter panel and crash list, `fw params`, `fw ps`, `fw stop`, `fw stats`, `fw tap`, `fw crashes`, and the viewer's live view all communicate with the boxes through it.
 
 - **One per machine and user.** It opens only a unix socket readable and writable by that user (`/tmp/fw-$(id -u)/`, or `$XDG_RUNTIME_DIR/fw/` when `XDG_RUNTIME_DIR` is set), opens no network ports, and needs no token. Remote development connects to that machine through VS Code Remote.
 - **Started on demand.** Each box at configure, and `fw params` and the editor when used, start it in the background if they cannot find it. It is not part of the launch file, so stopping one launch never stops an agent that other projects are using.

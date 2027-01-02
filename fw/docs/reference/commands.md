@@ -44,6 +44,7 @@ fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--versio
 fw packages [--json]                            列出 AMENT_PREFIX_PATH 搜尋順序、已發現的 fw 套件、被遮蔽前綴與 ABI 狀態
 fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]
                                                 將專案匯出成可 apt-get install 的 .deb（預設安裝於 /opt/ros/$ROS_DISTRO）
+fw build [--root <project>] [--workspace <dir>]  建置專案的套件（以 colcon build）
 fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>
                                                 只檢查，不執行
 fw check --json [--stdin-files] --tree <tree.yaml>
@@ -52,6 +53,15 @@ fw explain <code> [--json] | fw explain --list [--json]
                                                 fw check 診斷碼（code）的成因、常見情境與最小修正範例
 fw launch <graph> [-o <file>] [--no-run] [--for-install] [--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]
                                                 產生 launch 檔並執行
+fw ps [--json]                                  列出這台機器上執行中的圖與它們的框
+fw stop [<graph>] [--timeout <s>] [--no-wait]   停止執行中的圖，等同於在它的 fw launch 按 Ctrl-C
+fw stats [<graph>] [--box <box>] [--json]       執行中的圖每個埠與 topic 的頻率、筆數與遺失
+fw tap [<graph>]                                列出可以開 tap 的對象與目前的開關
+fw tap [<graph>] --output <block.port> | --trace <tree> | --key <tree>/<key> | --resource <name>
+       [--record on|off] [--publish on|off] [--period <n>ms|s]
+                                                開關執行中的 tap；不修改圖檔
+fw crashes [<graph>] [--json]                   框最近的崩潰
+fw crashes <graph> --clear                      清除這張圖的崩潰紀錄
 fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
                                                 看執行中的模擬世界，不啟動任何東西
 fw params set [--runtime-dir <dir>] [<instance>:]'config://<file>#/<key>' <value>
@@ -80,6 +90,14 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 `--target` 決定圖在哪裡執行（[模擬](../concepts/sim.md#執行)）：`real`（預設）在實體硬體上，`sim` 在模擬世界裡，驅動圖的 `robots:` 指名的機器人。世界裡有好幾台同種機器人時，用 `--instance` 指名其中一台，它覆寫 `robots:` 那一項的 `instance`。圖有 `sim:`，或有 block 綁定到世界時，才有 sim target。不寫 `--target` 時，`fw check` 檢查 real target，圖有 sim target 時也檢查 sim target，只有其中一個 target 才有的訊息前面標 `real target:` 或 `sim target:`，兩者都有的不標。對這種圖，`fw launch` 把兩者寫成 launch 檔參數 `target` 與 `instance` 的預設值。
 
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` 不啟動任何東西，看看執行中的模擬世界：它的名字、模式、機器人與 `/clock`（每秒幾次、與實際時間的比值）。給了圖時，還會跑框啟動前的同一套檢查，說明圖能不能在這個世界裡執行、會驅動哪一台機器人，以及圖綁定的每個 topic 世界有沒有在發布（感測器）或訂閱（致動器）。找不到世界時，會說明它是用哪個 `ROS_DOMAIN_ID` 與 RMW 找的。都沒問題時結束碼為 0。`--json` 給編輯器的 world 節點用。
+
+`fw ps`、`fw stop`、`fw stats`、`fw tap`、`fw crashes` 看與操作執行中的圖，和編輯器做的是同一件事。它們向 [`fw_agent`](../concepts/tools-agent.md#fw_agent) 詢問；除了讀取崩潰紀錄的 `fw crashes`，都不會為此啟動它。省略 `<graph>` 時指唯一在執行的那張圖；同時有好幾張在執行時，會列出它們並要求指名。
+
+- `fw stop` 對啟動這張圖的 `fw launch` 送 SIGINT，等所有框停下才返回；超過 `--timeout`（預設 60 秒）還沒停，結束碼為 1，但停止仍在進行。`--no-wait` 送出後就返回。由 `ros2 launch` 或 `fw_container` 直接啟動的框，`fw stop` 不會碰，會說明它們是哪些行程。
+- `fw stats` 取相隔一秒的兩次統計來算頻率；`--json` 輸出這兩次的原始內容。欄位的意義見[執行時的統計](../concepts/tools-agent.md#執行時的統計)。
+- `fw tap` 只影響這一次執行：沒有寫出的開關保持原狀，圖檔不變。要每次執行都有，寫在圖檔的 `taps:`（[tap](../concepts/recording.md#tap)）。`--record on` 需要框有 `tap_record: true`；資源要用 `--period` 說明多久取樣一次。
+
+`fw build` 在工作區執行 `colcon build --packages-select <套件>`，結束碼就是 colcon 的。工作區是專案往上最近一個有 `install/setup.bash` 的資料夾，都沒有時就是專案本身；`--workspace` 可以另外指定。建置之後仍要自己 `source install/setup.bash`，指令改不了呼叫它的 shell。
 
 `fw robots root [--json]` 顯示固定 robot 根目錄的路徑與掛載狀態（主機 `~/.local/share/fw/assets/robots`，在 dev container 裡唯讀掛載於 `/robots`，由 `fw_sim` 管理）。`fw robots list [--json]` 列出目前 `/robots` 下可用的機器人與其驗證／git 狀態，以及因為種類不認得而略過的感測器與致動器。`fw robots migrate` 將舊專案的 `.devcontainer/devcontainer.json` 更新為固定根目錄掛載，Rebuild Container 後生效（[模擬](../concepts/sim.md#機器人與世界)）。
 
