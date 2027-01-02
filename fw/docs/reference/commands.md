@@ -30,7 +30,7 @@ fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit>] [--field <
                                                 演算法要的機器人硬體（FW_HARDWARE），值來自 robot://
 fw scaffold <Type> --kind adapter --to <msg>    專案已有的型別的 TypeAdapter：以 <msg> 傳送
 fw scaffold --spec <file | -> [--json] [--edits] [--stdin-files] [--root <project>]
-                                                依 spec 產生（fw_spec 1.3）；--edits 回傳修改組而不寫磁碟
+                                                依 spec 產生（fw_spec 1.4）；--edits 回傳修改組而不寫磁碟
 fw spec schema [--json]                         spec 能寫什麼：每種 kind 的鍵；--json 是 JSON Schema
 fw spec check [--json] [--stdin-files] [--edit <file>[#<name>]] [--rename <old>=<new>]... [--root <project>]
                                                 stdin 的 spec：fw scaffold 寫不寫得出來，或 --edit 檢查既有修改；不寫檔
@@ -159,7 +159,7 @@ fw tree edit graphs/trees/patrol.tree.yaml move_node node=GoTo parent=main index
 - 會蓋掉的內容沒有 commit、也不是之前同步寫的，就不做，並列出是哪些檔案；`--force` 照樣蓋過去。
 - `--to-shared` 時共用資料夾還沒有這台，就建立它，並成為一個 git repository；已經有時，改動留在那裡，由你在 fw sim 裡 commit。已經開著的世界要在 fw sim 裡 Reload 這台機器人。大型的 mesh 要放 Git LFS 時，第一次改用 fw sim 的 Import。
 
-`fw spec` 與 `fw scaffold --spec` 讀寫 spec：以 JSON 描述 `fw scaffold` 要產生的東西（fw_spec 1.3）。旗標能說的它都能說，旗標說不了的 handler 與選項它也能說；編輯器與 Claude Code 都用它，完整的寫法見 [spec](spec.md)。讀的時候很嚴格：不認得的鍵、用在別的 kind 的鍵都是錯誤，不會默默略過。`fw spec schema` 列出每種 kind 的鍵；`--json` 輸出 JSON Schema。`fw spec check` 從 stdin 讀一份 spec（加 `--stdin-files` 時讀 `{"spec": {...}, "files": {<路徑>: <內容>}}`），說明 `fw scaffold --spec` 會不會寫它：會的話列出 fw 讀到的 spec 與它推導出的東西（形式、是不是致動者、要寫的檔與其完整預覽 `files`、需要的 ROS 套件、每個函式的簽名、class 每個 handler 對每個埠可以勾的格，以及 block 建置後在 manifest 裡的那一筆）；不會的話指出第一個問題在 spec 的哪裡（JSON pointer）與原因。會寫出 `TODO_` 的地方（沒給的角色、存取方式或型別、沒有東西啟動的 function、fw 叫不出名字的型別），以及找不到標頭的型別寫法、`fw types` 沒列出的 `.msg`，只給 warning，`fw scaffold --spec` 仍會寫檔。它不寫任何檔，有錯誤時結束碼為 1。`fw scaffold --spec` 加 `--json` 時改輸出 `{"wrote": [...], "added": [...], "left": [...]}`。
+`fw spec` 與 `fw scaffold --spec` 讀寫 spec：以 JSON 描述 `fw scaffold` 要產生的東西（fw_spec 1.4）。旗標能說的它都能說，旗標說不了的 handler 與選項它也能說；編輯器與 Claude Code 都用它，完整的寫法見 [spec](spec.md)。讀的時候很嚴格：不認得的鍵、用在別的 kind 的鍵都是錯誤，不會默默略過。`fw spec schema` 列出每種 kind 的鍵；`--json` 輸出 JSON Schema。`fw spec check` 從 stdin 讀一份 spec（加 `--stdin-files` 時讀 `{"spec": {...}, "files": {<路徑>: <內容>}}`），說明 `fw scaffold --spec` 會不會寫它：會的話列出 fw 讀到的 spec 與它推導出的東西（形式、是不是致動者、要寫的檔與其完整預覽 `files`、需要的 ROS 套件、每個函式的簽名、class 每個 handler 對每個埠可以勾的格，以及 block 建置後在 manifest 裡的那一筆）；不會的話指出第一個問題在 spec 的哪裡（JSON pointer）與原因。會寫出 `TODO_` 的地方（沒給的角色、存取方式或型別、沒有東西啟動的 function、fw 叫不出名字的型別），以及找不到標頭的型別寫法、`fw types` 沒列出的 `.msg`，只給 warning，`fw scaffold --spec` 仍會寫檔。它不寫任何檔，有錯誤時結束碼為 1。`fw scaffold --spec` 加 `--json` 時改輸出 `{"wrote": [...], "added": [...], "left": [...]}`。
 
 `fw spec show` 把檔案裡的每個註冊讀成 spec，並附上每個部分在檔案中的行與欄。讀不懂的會說明原因：專案自己的巨集、被 `#if` 包住，或是 spec 沒有地方放的寫法。`fw spec list` 列出專案的每個註冊與 struct：種類、名稱、檔案與行，block 是否已建置，以及 show 讀不讀得懂。兩者都只讀不寫；`--stdin-files` 從 stdin 讀 `{"files": {<路徑>: <內容>}}`，也就是編輯器還沒存檔的內容。`fw spec apply` 從 stdin 讀修改後的 spec，只改寫註冊中不同的部分，處理函式的本體不動（[fw spec apply](spec.md#fw-spec-apply)）。
 

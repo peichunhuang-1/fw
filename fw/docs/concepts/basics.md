@@ -62,7 +62,7 @@ edges:
 |---|---|
 | `trigger` | 排入佇列，執行處理函式 |
 | `latest` | 不執行；只保留最新一筆，供處理函式執行時讀取 |
-| `sync` | 與其他 `sync` 埠依時間戳記配對，湊齊一組才執行 |
+| `sync` | 與同一組的其他 `sync` 埠依時間戳記配對，湊齊一組才執行（block 沒有[分成幾組](algorithm-class.md#幾組-sync)時，所有 `sync` 埠是一組） |
 
 除了資料之外，block 也可以由計時器觸發（`PERIOD`）。一個 block 可以有多個觸發來源，此時每個來源各有自己的處理函式（[Algorithm：class 形式](algorithm-class.md)）。
 

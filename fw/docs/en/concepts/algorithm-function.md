@@ -175,7 +175,7 @@ The matching method is given in `OPTIONS`:
 | `SYNC_SLOP(t)` | Approximate matching; values more than `t` apart are not matched |
 | `SYNC_EXACT` | Matched only when the timestamps are identical; mutually exclusive with `SYNC_SLOP` |
 
-The output's timestamp is that of the first `sync` port. A block has at most one group of `sync` ports.
+The output's timestamp is that of the first `sync` port. A function's `sync` ports are one group; a block with several groups, each matched on its own, uses the class form ([Several sync groups](algorithm-class.md#several-sync-groups)).
 
 Every `sync` port is required: if any one stream stops, the whole block stops executing. A fusion that must keep working with one stream missing should not use `sync`; use the class form instead, handling the main data with `ON` and reading the others as `latest`. If a missing stream needs special handling, use `SYNC_TIMEOUT` ([ON_SYNC and SYNC_TIMEOUT](algorithm-class.md#on_sync-and-sync_timeout)). If a block is never called while the log warns that data was dropped before it could be matched, first check whether the two streams' timestamps come from the same clock.
 
@@ -216,7 +216,7 @@ The framework adds up each box's workers and all blocks' extra threads, and warn
 
 | Option in `OPTIONS` | Meaning |
 |---|---|
-| `SYNC_EXACT`, `SYNC_SLOP(t)` | How `sync` matches ([sync](#sync)) |
+| `SYNC_EXACT`, `SYNC_SLOP(t)` | How `sync` matches ([sync](#sync)); with several groups, how those match that do not say it themselves |
 | `MAX_WAIT(t)` | The warning threshold for waiting time ([Detecting waiting time](algorithm-class.md#detecting-waiting-time)) |
 | `THREADS(n)` | The thread budget ([Context and parallel computation](#context-and-parallel-computation)) |
 | `FW_REENTRANT` | Allows the same block to execute several times concurrently. Use only when the function is known to be safe to run in parallel, and only for blocks with a single handler |

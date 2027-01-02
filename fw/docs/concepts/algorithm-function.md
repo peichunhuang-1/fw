@@ -175,7 +175,7 @@ FW_REGISTER_ALGORITHM(pair_up,
 | `SYNC_SLOP(t)` | 近似配對，時間差超過 `t` 的不配對 |
 | `SYNC_EXACT` | 時間戳記完全相同才配對；與 `SYNC_SLOP` 互斥 |
 
-輸出的時間戳記取第一個 `sync` 埠的時間。一個 block 至多有一組 `sync` 埠。
+輸出的時間戳記取第一個 `sync` 埠的時間。function 的 `sync` 埠都是同一組；一個 block 要有幾組各自配對的埠時，用 class 形式（[幾組 sync](algorithm-class.md#幾組-sync)）。
 
 `sync` 的各埠缺一不可：任一路中斷，整個 block 即不再執行。缺少一路時仍須運作的融合不應使用 `sync`，而應改用 class 形式，以 `ON` 處理主要資料、以 `latest` 讀取其他資料。若缺一路時需要特別處理，使用 `SYNC_TIMEOUT`（[ON_SYNC 與 SYNC_TIMEOUT](algorithm-class.md#on_sync-與-sync_timeout)）。block 從未被呼叫、而紀錄中出現「尚未配對成功就丟棄資料」的警告時，應先檢查兩路資料的時間戳記是否出自同一個時鐘。
 
@@ -216,7 +216,7 @@ FW_REGISTER_ALGORITHM(optimize,
 
 | `OPTIONS` 內的選項 | 意義 |
 |---|---|
-| `SYNC_EXACT`、`SYNC_SLOP(t)` | `sync` 的配對方式（[sync](#sync)） |
+| `SYNC_EXACT`、`SYNC_SLOP(t)` | `sync` 的配對方式（[sync](#sync)）；有幾組時，是沒有自己寫的那幾組用的 |
 | `MAX_WAIT(t)` | 等待時間的警告門檻（[等待時間的偵測](algorithm-class.md#等待時間的偵測)） |
 | `THREADS(n)` | 執行緒預算（[Context 與平行運算](#context-與平行運算)） |
 | `FW_REENTRANT` | 允許同一個 block 同時執行多次。只有確定函式可以並行時才使用，且只適用於單一處理函式的 block |

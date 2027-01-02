@@ -18,6 +18,7 @@
 | `an output is not emitted by any handler` | Add `EMITS`, or remove the output |
 | `USES names a port that does not exist in this block` | A misspelled name in `USES` |
 | `with two or more data handlers, INPUTS holds only latest ports` | Move the `trigger` ports into `ON` |
+| `with two or more ON_SYNC, a SYNC_TIMEOUT comes right after the ON_SYNC whose ports it is for` | With [several sync groups](../concepts/algorithm-class.md#several-sync-groups), move the `SYNC_TIMEOUT` after the `ON_SYNC` it waits for |
 | `INIT applies to latest ports` | `INIT` on a port that is not `latest` |
 | `FW_REENTRANT is only allowed on blocks with a single data handler` | A block with several handlers cannot be reentrant |
 | `type has no stable type ID` | `FW_REGISTER_TYPE` is missing |

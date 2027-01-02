@@ -182,3 +182,32 @@ FW_REGISTER_ALGORITHM_CLASS(PairBlock,
 ```
 
 `ON_SYNC` 內的埠不必寫 `sync`，但整組埠須再以一層括號包住。未宣告 `SYNC_TIMEOUT` 時沒有逾時，配不上的資料依佇列策略淘汰並計入統計。
+
+### 幾組 sync
+
+一個 block 可以有幾個 `ON_SYNC`，每個是一組，各自配對、各有自己的佇列、逾時與統計：
+
+```cpp
+class StereoOdometry {
+public:
+    void on_images(const fw::Image& left, const fw::Image& right, fw::Optional<Pose>& pose);
+    void on_wheels(const Wheel& wheel, const Gyro& gyro, fw::Optional<Pose>& pose);
+    void on_still(fw::Optional<const Wheel&> wheel, fw::Optional<const Gyro&> gyro);
+
+private:
+    Filter filter_;   // one state, updated by both groups
+};
+
+FW_REGISTER_ALGORITHM_CLASS(StereoOdometry,
+    OUTPUTS(("pose", Pose)),
+    ON_SYNC((("left", fw::Image), ("right", fw::Image)), &StereoOdometry::on_images, EMITS("pose"), SYNC_EXACT),
+    ON_SYNC((("wheel", Wheel), ("gyro", Gyro)), &StereoOdometry::on_wheels, EMITS("pose"), SYNC_SLOP(5ms)),
+    SYNC_TIMEOUT(200ms, &StereoOdometry::on_still));
+```
+
+- 每組可以在 `ON_SYNC` 裡寫自己的 `SYNC_EXACT` 或 `SYNC_SLOP(t)`；沒寫的用 `OPTIONS` 的，`OPTIONS` 也沒寫就是沒有上限的近似配對。
+- 有兩個以上的 `ON_SYNC` 時，`SYNC_TIMEOUT` 要緊接在它所等的那個 `ON_SYNC` 後面。沒有 `SYNC_TIMEOUT` 的組不會逾時。
+- 一個埠只屬於一組：一筆資料只配對一次。
+- 哪一組先湊齊就先處理哪一組，同一時間只有一個處理函式在執行，所以成員變數不需要鎖。
+
+兩組資料要更新**同一份狀態**時才需要這樣寫：上例的濾波器依兩種配對湊齊的先後更新。拆成兩個 block，狀態就得放進共享資源，而且更新的先後由排程決定。兩組之間沒有共用的狀態時，拆成兩個 block 比較簡單，也能同時執行。

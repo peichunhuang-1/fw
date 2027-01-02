@@ -2,7 +2,7 @@
 
 # spec: blocks and types as JSON
 
-A spec is what `fw scaffold` makes, written as JSON (`fw_spec` 1.3): one spec describes one registration or one struct, such as a block's kind, ports, handlers and options, or the fields of a parameter structure. It says everything the flags say, and what they cannot (handlers, port and block options, a type's options). fw editor and Claude Code both use it.
+A spec is what `fw scaffold` makes, written as JSON (`fw_spec` 1.4): one spec describes one registration or one struct, such as a block's kind, ports, handlers and options, or the fields of a parameter structure. It says everything the flags say, and what they cannot (handlers, port and block options, a type's options). fw editor and Claude Code both use it.
 
 These commands read and write specs:
 
@@ -55,7 +55,7 @@ A number is written into the C++ as the shortest text that reads back as the sam
 
 | Key | For | Meaning |
 |---|---|---|
-| `fw_spec` | all | The version, major.minor, such as `"1.3"`. fw reads any 1.x |
+| `fw_spec` | all | The version, major.minor, such as `"1.4"`. fw reads any 1.x |
 | `kind` | all | What it is; see [Kinds](#kinds-kind) |
 | `name` | all | A block: its function's or class's name, which is also its registered name. A struct: its C++ name, without the namespace |
 | `file` | all | Where it is. May be left out for a new one; when given, it must be where fw puts it (table below). Always there when read |
@@ -135,7 +135,7 @@ A new file goes where fw puts its kind:
 
 ### Form
 
-- With no `form`: it is a class when it has handlers, calls or serves, is an actuator, or two or more things start it (trigger inputs, a group of sync inputs, `period`); otherwise a function. `fw spec check`'s `derived.form.forced_by` says why it cannot be a function, with `"form": "class"` written out too.
+- With no `form`: it is a class when it has handlers, calls or serves, is an actuator, or two or more things start it (trigger inputs, groups of sync inputs, `period`); otherwise a function. `fw spec check`'s `derived.form.forced_by` says why it cannot be a function, with `"form": "class"` written out too.
 - **A function**: one function whose parameters are its inputs, resources and outputs, in order. One thing starts it.
 - **A class with one handler**: with `"form": "class"` and no handler for its data, its handler is `operator()`, and its members keep state; `handlers` lists only its lifecycle callbacks and the like.
 - **A class with several handlers**: one handler per thing that starts it. fw writes its own for what the spec leaves out.
@@ -258,11 +258,13 @@ Each serve port has a `serve` handler; fw writes `on_<port>` when the spec has n
 | Key | Meaning |
 |---|---|
 | `kind` | The handler's kind; see the table below. Required |
-| `method` | The member function's name; left out, fw's: `on_<trigger port>`, `on_synced`, `on_period`, `on_eos`, `on_configure`; a device's `write_<port>`, `read`, `open`, `close`; an actuator's `safe_stop`; a BT leaf's `tick`, `start`, `running`, `halted` |
-| `triggers` | data and emergency: the one port that runs it. sync: the group of sync ports, which may be left out |
+| `method` | The member function's name; left out, fw's: `on_<trigger port>`, `on_synced`, `on_period`, `on_eos`, `on_configure`; with several sync groups, `on_<port>_<port>` and `on_<port>_<port>_timeout`; a device's `write_<port>`, `read`, `open`, `close`; an actuator's `safe_stop`; a BT leaf's `tick`, `start`, `running`, `halted` |
+| `triggers` | data and emergency: the one port that runs it. sync and sync_timeout: the sync ports of its group, in the order of the inputs; with one group they may be left out. See [Several sync groups](#several-sync-groups) |
 | `period` | a period handler's period (`ON_PERIOD(t, ...)`) |
 | `catchup` | a period handler: a missed period is run, not skipped |
 | `timeout` | how long a sync_timeout handler waits for its sync group (`SYNC_TIMEOUT(t, ...)`) |
+| `sync_exact` | a sync handler: its group's own `SYNC_EXACT`. Not with `sync_slop`; with neither, as `options` says |
+| `sync_slop` | a sync handler: its group's own `SYNC_SLOP(t)` |
 | `uses` | the latest inputs, resources and call ports it uses (`USES(...)`); see [Uses](#uses-use) |
 | `emits` | the outputs it may send (`EMITS(...)`) |
 | `max_wait` | a data or sync handler: its trigger port's `MAX_WAIT`; a reply or serve handler: its call or serve port's |
@@ -293,6 +295,22 @@ A handler with no `uses` or `emits` uses nothing and sends nothing. The member f
 - What starts the block and has no handler gets fw's own: it uses every latest input, resource and call port, and sends every output. A device's `open` and `close` and a filesystem plugin's `configure` are added only when `handlers` is not given at all; `"handlers": []` leaves them out.
 - fw orders the handlers itself, whatever the spec's order.
 
+### Several sync groups
+
+A sync handler matches one group of inputs. With several groups, each sync handler lists its own in `triggers`, and each group can have its own way of matching and its own timeout ([Several sync groups](../concepts/algorithm-class.md#several-sync-groups)):
+
+```json
+"handlers": [
+  { "kind": "sync", "triggers": ["left", "right"], "emits": ["pose"], "sync_exact": true },
+  { "kind": "sync", "triggers": ["wheel", "gyro"], "emits": ["pose"], "sync_slop": 5000000 },
+  { "kind": "sync_timeout", "triggers": ["wheel", "gyro"], "timeout": 200000000 }
+]
+```
+
+- A group has two or more sync inputs, and an input is in one group.
+- A sync handler without `triggers` matches the inputs that no other sync handler lists, so at most one can leave them out. Inputs that no sync handler lists get a handler of fw's own.
+- A sync_timeout handler's `triggers` are those of the group it waits for; with one group they may be left out.
+
 ### Uses (`use`)
 
 | Key | Meaning |
@@ -318,8 +336,8 @@ A handler with no `uses` or `emits` uses nothing and sends nothing. The member f
 | `threads` | `THREADS(n)` | at least 1; 1 when left out. A BT leaf's only option |
 | `reentrant` | `FW_REENTRANT` | a block with one handler only (a function, `operator()`) |
 | `restart_process` | `RESTART_PROCESS` | |
-| `sync_exact` | `SYNC_EXACT` | not with `sync_slop`; the block has sync inputs |
-| `sync_slop` | `SYNC_SLOP(t)` | the block has sync inputs |
+| `sync_exact` | `SYNC_EXACT` | not with `sync_slop`; the block has sync inputs. A sync handler's own comes first |
+| `sync_slop` | `SYNC_SLOP(t)` | the block has sync inputs. A sync handler's own comes first |
 | `max_wait` | the block's `MAX_WAIT(t)` | |
 
 ### Queues (`queue`)
@@ -395,7 +413,7 @@ Reads a spec from stdin. With `--json`, it prints:
 {
   "fw_spec_check": 1,
   "problems": [],
-  "spec": { "fw_spec": "1.3", "kind": "algorithm", "name": "Smooth", "file": "algorithms/Smooth/Smooth.cpp", "form": "function", "...": "..." },
+  "spec": { "fw_spec": "1.4", "kind": "algorithm", "name": "Smooth", "file": "algorithms/Smooth/Smooth.cpp", "form": "function", "...": "..." },
   "derived": {
     "actuator": false,
     "form": { "value": "function", "forced_by": null },
@@ -503,6 +521,7 @@ Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-1
 | 1.1 | An input's `optional` |
 | 1.2 | A field's type as `{id, cpp}`; a field's value as a JSON array |
 | 1.3 | `service` kind (`request`, `response`); `check --stdin-files` and `derived.files` preview; `scaffold --spec --json` |
+| 1.4 | Several sync groups: a sync handler's `triggers` may be some of the sync inputs, and it has `sync_exact` and `sync_slop`; a sync_timeout handler's `triggers` say which group |
 
 A new optional key raises the minor version; renaming, changing the meaning of or removing a key raises the major version. fw reads any 1.x and refuses another major version.
 

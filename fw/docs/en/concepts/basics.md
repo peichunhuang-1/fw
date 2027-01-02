@@ -62,7 +62,7 @@ Every input port declares a trigger policy, which decides whether the handler ru
 |---|---|
 | `trigger` | The data is queued and the handler runs |
 | `latest` | The handler does not run; only the newest value is kept, to be read when the handler runs |
-| `sync` | The data is matched by timestamp with the other `sync` ports; the handler runs once a complete set is available |
+| `sync` | The data is matched by timestamp with the other `sync` ports of its group (all of them, unless the block has [several groups](algorithm-class.md#several-sync-groups)); the handler runs once a complete set is available |
 
 Besides data, a block can also be triggered by a timer (`PERIOD`). A block can have several trigger sources, in which case each source has its own handler ([Algorithm: class form](algorithm-class.md)).
 

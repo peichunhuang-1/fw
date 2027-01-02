@@ -40,7 +40,8 @@ The clauses each macro accepts:
 | `PERIOD` | ✓ | ✓ (a single handler) | | | ✓ (how often it reads outside a group) |
 | `PARAMS` | | | ✓ | ✓ | |
 | `ON`, `ON_EOS`, lifecycle callbacks | | ✓ | | ✓ (without `USES` and `EMITS`) | `ON` (the channels it writes, without `EMITS`), lifecycle callbacks |
-| `ON_SYNC`, `SYNC_TIMEOUT`, `ON_PERIOD` | | ✓ | | | |
+| `ON_SYNC`, `SYNC_TIMEOUT` | | ✓ ([several groups](../concepts/algorithm-class.md#several-sync-groups) too) | | | |
+| `ON_PERIOD` | | ✓ | | | |
 | `CALLS` | | ✓ | | | |
 | `SERVES` | | ✓ | | ✓ | |
 | `PREFIX`, `ONE_INSTANCE`, `ON_FILE_CHANGED` | | | | ✓ | |
